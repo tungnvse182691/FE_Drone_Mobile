@@ -56,32 +56,15 @@ test('Group 5 regenerates native Android security settings from the Expo templat
   assert.doesNotMatch(gradle,/storePassword\s+['"][^a][^n]/);
 });
 
-test('Group 5 iOS config delegates export determination and declares native Secure Enclave APIs',()=>{
+test('Expo keeps the iPhone preview configuration and registers Offline Crypto only on Android',()=>{
   const appJson=JSON.parse(fs.readFileSync('app.json','utf8'));
   assert.equal(appJson.expo.ios.bundleIdentifier,'com.hoanghai.roadguard');
   assert.equal(appJson.expo.ios.infoPlist.ITSAppUsesNonExemptEncryption,undefined);
   assert.ok(appJson.expo.plugins.some(p=>Array.isArray(p)&&p[0]==='expo-sqlite'&&p[1]?.useSQLCipher===true));
 
   const expoModCfg=JSON.parse(fs.readFileSync('modules/roadguard-offline-crypto/expo-module.config.json','utf8'));
-  assert.deepEqual(expoModCfg.platforms,['android','ios']);
-  assert.deepEqual(expoModCfg.ios,{modules:['RoadguardOfflineCryptoModule']});
-
-  const podspec=fs.readFileSync('modules/roadguard-offline-crypto/ios/RoadguardOfflineCrypto.podspec','utf8');
-  assert.match(podspec,/ExpoModulesCore/);
-  assert.match(podspec,/:ios => '15\.0'/);
-
-  const swift=fs.readFileSync('modules/roadguard-offline-crypto/ios/RoadguardOfflineCryptoModule.swift','utf8');
-  assert.match(swift,/Name\("RoadguardOfflineCrypto"\)/);
-  assert.match(swift,/SecureEnclave\.isAvailable/);
-  assert.match(swift,/UNAVAILABLE_NO_SECURE_ENCLAVE/);
-  assert.match(swift,/kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly/);
-  assert.match(swift,/kSecAttrSynchronizable:\s*kCFBooleanFalse/);
-  assert.match(swift,/P256\.Signing\.ECDSASignature/);
-  assert.doesNotMatch(swift,/ECDSAKeySignature/);
-  assert.match(swift,/roadguard\.h5\.direct-sync\.v1\\0/);
-  assert.match(swift,/huy-final\.offline\.bundle\.v1/);
-  assert.match(swift,/roadguard\.h5\.recipient-key\.v1/);
-  assert.match(swift,/RGLOCAL\\u\{01\}/);
-  assert.doesNotMatch(swift,/AsyncFunction\("qa/);
-  assert.doesNotMatch(swift,/agreementProof/);
+  assert.deepEqual(expoModCfg,{
+    platforms:['android'],
+    android:{modules:['roadguard.offline.RoadguardOfflineCryptoModule']},
+  });
 });
