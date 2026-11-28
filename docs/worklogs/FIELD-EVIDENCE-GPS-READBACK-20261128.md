@@ -37,6 +37,8 @@ TypeScript exit 0. Targeted GPS/readback/UI 44/44 qua `node --test tests/crew-fi
 
 Kiểm lại trước checkpoint test/evidence bằng `node --test tests/crew-field-gps-readback.test.cjs tests/crew-photo-gps.test.cjs tests/c10a.test.cjs` đạt 48/48, không skip. `tsc --noEmit` và `git diff --check` trả 0. Runtime FE vẫn tại `acd351e` khi chạy Android. Dung lượng khi kết thúc phép thử là C: 5,45 GiB và D: 4,80 GiB.
 
+Sau replay, PM gọi GET `/field-inspection-tasks/{taskId}/history` nhận `200`. `details.submissions` có đúng hai dòng, revision 1 và revision 2, xác nhận lần gửi lại không tạo hồ sơ thứ ba. Evidence `android-loss-20261129-pm-history.json`.
+
 ### Giới hạn nghiệm thu
 
 - Emulator đứng tại một vị trí. Hai ảnh thực có metadata và timestamp riêng nhưng cùng cặp tọa độ. Ca hai vị trí khác nhau đã có test logic, chưa chạy với ảnh thực. Không bơm vị trí giả để đạt ca.
