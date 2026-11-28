@@ -20,9 +20,13 @@ export async function confirmReporterReset(email: string, otp: string, newPasswo
   const response = await bareClient.post('/auth/reporter/password-reset/confirm', { email: emailValue(email), otp, newPassword }, anonymous());
   if (response.status !== 204) throw Error('reset_unexpected_status');
 }
-export function reporterResetError(error: unknown): string {
+export function reporterResetError(error: unknown, operation: 'request' | 'confirm' = 'confirm'): string {
   const status = (error as { response?: { status?: number } })?.response?.status;
   const code = extractProblemCode(error);
+  if (operation === 'request') {
+    if (status === 400 && code === 'validation_error') return 'Vui lòng kiểm tra email người phản ánh.';
+    return 'Chưa xác nhận được yêu cầu gửi mã. Vui lòng chờ trước khi thử lại.';
+  }
   if (status === 400 && code === 'invalid_reset_otp') return 'Mã không hợp lệ, hết hạn hoặc không còn được chấp nhận. Bạn có thể yêu cầu mã mới.';
   if (status === 400 && code === 'validation_error') return 'Kiểm tra email, mã gồm 6 chữ số và mật khẩu mới.';
   if (status === 422 && code === 'password_policy_failed') return 'Mật khẩu chưa đạt chính sách máy chủ. Nhập mật khẩu khác rồi xác nhận lại nếu mã còn hiệu lực.';

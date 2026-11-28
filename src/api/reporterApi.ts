@@ -61,6 +61,22 @@ export interface VerifyOtpResult {
   email: string;
 }
 
+function readRegistrationIntent(
+  response: { status: number; data: RegistrationIntentResponseDto },
+  expectedIntentId?: string,
+): RegistrationIntentResponseDto {
+  const intent = response.data;
+  if (response.status !== 202 || intent?.status !== 'PENDING_VERIFICATION' ||
+      typeof intent.intentId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(intent.intentId) ||
+      intent.intentId === '00000000-0000-0000-0000-000000000000' ||
+      (expectedIntentId !== undefined && intent.intentId.toLowerCase() !== expectedIntentId.toLowerCase()) ||
+      !Number.isSafeInteger(intent.resendAfterSeconds) || intent.resendAfterSeconds < 0) {
+    throw new Error('reporter_registration_intent_unexpected');
+  }
+  return intent;
+}
+
 // ---------------------------------------------------------------------------
 // Utility
 // ---------------------------------------------------------------------------
@@ -98,7 +114,7 @@ export async function registerReporterReal(
     },
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
-  return response.data;
+  return readRegistrationIntent(response);
 }
 
 // ---------------------------------------------------------------------------
@@ -118,7 +134,7 @@ export async function resendReporterOtpReal(
     { intentId },
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
-  return response.data;
+  return readRegistrationIntent(response, intentId);
 }
 
 // ---------------------------------------------------------------------------
@@ -139,6 +155,7 @@ export async function verifyReporterOtpReal(
     { intentId, otp: otp.trim() },
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
+  if (response.status !== 200) throw new Error('reporter_verification_unexpected_status');
   // email không có trong response — caller truyền lại từ params
   return { tokens: response.data, email: '' };
 }

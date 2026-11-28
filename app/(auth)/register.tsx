@@ -32,11 +32,10 @@ const REPORTER_TYPES: { value: ReporterTypeValue; label: string; hint: string }[
 ];
 
 const REGISTER_ERRORS: Record<string, string> = {
-  validation_error: 'Thông tin đăng ký chưa hợp lệ. Vui lòng kiểm tra lại.',
+  validation_error: 'Thông tin đăng ký chưa hợp lệ. Vui lòng kiểm tra họ tên, email và mật khẩu.',
   identity_email_conflict: 'Email này đã có tài khoản. Vui lòng đăng nhập.',
-  duplicate_request: 'Yêu cầu đăng ký đang được xử lý. Vui lòng thử lại sau.',
-  internal_error: 'Hệ thống đang bận. Vui lòng thử lại sau ít phút.',
 };
+const UNKNOWN_REGISTRATION = 'Kết quả đăng ký chưa được xác nhận. Giữ nguyên thông tin khi thử lại trong phiên ứng dụng này.';
 
 // Memory only: uncertain attempts survive screen remount, never disk/routes/logs.
 let pendingRegistration: { environment: string; key: string; input: Parameters<typeof registerReporterReal>[0] } | null = null;
@@ -63,14 +62,15 @@ export default function ReporterRegisterScreen() {
   }, []));
 
   const canSubmit =
-    displayName.trim().length >= 2 &&
+    Boolean(displayName.trim()) &&
+    email.trim().length <= 254 &&
     EMAIL_PATTERN.test(email.trim()) &&
-    password.length >= 8;
+    Boolean(password.trim());
 
   const handleRegister = async () => {
     if (busy.current) return;
     if (!canSubmit) {
-      setError('Vui lòng nhập đủ họ tên, email hợp lệ và mật khẩu từ 8 ký tự.');
+      setError('Vui lòng nhập họ tên, email hợp lệ và mật khẩu.');
       return;
     }
 
@@ -114,13 +114,16 @@ export default function ReporterRegisterScreen() {
       const definitivelyRejected = firstDispatch &&
         ((status === 400 && code === 'validation_error') ||
          (status === 409 && code === 'identity_email_conflict'));
-      if (definitivelyRejected) pendingRegistration = null;
-      setError(
-        !definitivelyRejected
-          ? 'Kết quả đăng ký chưa được xác nhận. Đã giữ yêu cầu trong phiên ứng dụng này; giữ nguyên thông tin khi thử lại. Không đăng ký lại sau khi đóng ứng dụng nếu chưa đối soát kết quả.'
-          : (code && REGISTER_ERRORS[code]) ||
-          'Không đăng ký được. Vui lòng kiểm tra kết nối rồi thử lại.',
-      );
+      if (definitivelyRejected) {
+        pendingRegistration = null;
+        setError(REGISTER_ERRORS[code]);
+      } else if (status === 429) {
+        setError(`Đã có quá nhiều yêu cầu đăng ký. Vui lòng chờ rồi thử lại. ${UNKNOWN_REGISTRATION}`);
+      } else if (status === 503) {
+        setError(`Dịch vụ gửi mã xác thực đang gián đoạn. ${UNKNOWN_REGISTRATION}`);
+      } else {
+        setError(`${UNKNOWN_REGISTRATION} Hãy đối soát kết quả trước khi đăng ký lại sau khi đóng ứng dụng.`);
+      }
     } finally {
       busy.current = false;
       setLoading(false);
@@ -183,7 +186,7 @@ export default function ReporterRegisterScreen() {
                 setPassword(text);
                 if (error) setError(null);
               }}
-              placeholder="Tối thiểu 8 ký tự"
+              placeholder="Nhập mật khẩu"
               secureTextEntry={!showPassword}
               autoCorrect={false}
               trailingAction={
@@ -226,7 +229,7 @@ export default function ReporterRegisterScreen() {
               })}
             </View>
 
-            {error ? <Text style={[typography.caption, styles.error]}>{error}</Text> : null}
+            {error ? <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{error}</Text> : null}
 
             <Button
               variant="primary"

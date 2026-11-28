@@ -34,6 +34,33 @@ test('OTP rate limit gives a cooldown and does not claim wrong OTP', async () =>
   assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại mã sau 90s'));
   assert.match(JSON.stringify(s.nodes()),/quá nhiều yêu cầu/); s.unmount();
 });
+test('OTP verify maps 429/validation_error to the attempt limit', async () => {
+  const s = screen('app/(auth)/otp-verify.tsx', {api: {verifyReporterOtpReal: async () => {
+    throw {code: 'validation_error', response: {status: 429}};
+  }}});
+  s.render();
+  await s.flush();
+  s.nodes().find(n => n.props?.testID === 'otp-input').props.onChangeText('012345');
+  s.render();
+  await s.press('Xác nhận OTP');
+  await s.flush();
+  assert.match(JSON.stringify(s.nodes()), /quá giới hạn số lần xác thực/);
+  assert.doesNotMatch(JSON.stringify(s.nodes()), /Mã hoặc điều kiện xác thực chưa hợp lệ/);
+  assert.equal(s.nav.length, 0);
+  s.unmount();
+});
+test('OTP resend maps 503 to a delivery problem and keeps the existing intent', async () => {
+  const s = screen('app/(auth)/otp-verify.tsx', {api: {resendReporterOtpReal: async () => {
+    throw {code: 'internal_error', response: {status: 503}};
+  }}});
+  s.render();
+  await s.flush();
+  await s.press('Gửi lại mã xác thực');
+  await s.flush();
+  assert.match(JSON.stringify(s.nodes()), /Dịch vụ gửi mã xác thực/);
+  assert.equal(s.nav.length, 0);
+  s.unmount();
+});
 test('registration ignores late reply even if auth returns to its initial snapshot', async () => {
   const d=deferred(); const s=screen('app/(auth)/register.tsx',{modules:{'../../src/utils/uuid':{uuidv4:()=> 'fixture-key'}},api:{registerReporterReal:()=>d.promise}});
   s.render(); await s.flush(); const initial={...s.h.getAuth()};

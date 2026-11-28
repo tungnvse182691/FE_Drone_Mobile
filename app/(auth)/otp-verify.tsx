@@ -157,8 +157,11 @@ export default function OtpVerifyScreen() {
         : REPORTER_HOME);
     } catch (err) {
       if (!isCurrent()) return;
+      const status = (err as { response?: { status?: number } }).response?.status;
       const code = extractProblemCode(err);
-      setError(errorMessages[code] ?? 'Không thể xác thực. Vui lòng thử lại.');
+      setError(status === 429
+        ? 'Đã quá giới hạn số lần xác thực. Hãy yêu cầu mã mới khi có thể gửi lại.'
+        : errorMessages[code] ?? 'Không thể xác thực. Vui lòng thử lại.');
     } finally {
       busy.current = false;
       setLoading(false);
@@ -187,7 +190,8 @@ export default function OtpVerifyScreen() {
     } catch (err) {
       if (!isCurrent()) return;
       const response = (err as { status?: number; response?: { status?: number; headers?: Record<string, unknown> } }).response;
-      if ((response?.status ?? (err as { status?: number }).status) === 429) {
+      const status = response?.status ?? (err as { status?: number }).status;
+      if (status === 429) {
         const value = response?.headers?.['retry-after'];
         const date = typeof value === 'string' ? Date.parse(value) : NaN;
         const seconds = value != null && Number.isFinite(Number(value))
@@ -198,7 +202,9 @@ export default function OtpVerifyScreen() {
         return;
       }
       const code = extractProblemCode(err);
-      setError(errorMessages[code] ?? 'Không thể gửi lại mã.');
+      setError(status === 503
+        ? 'Dịch vụ gửi mã xác thực đang gián đoạn. Vui lòng thử lại với cùng yêu cầu.'
+        : errorMessages[code] ?? 'Không thể gửi lại mã.');
     } finally {
       busy.current = false;
       setResending(false);
@@ -254,7 +260,7 @@ export default function OtpVerifyScreen() {
           {error ? (
             <View style={styles.errorRow}>
               <MaterialIcons name="error-outline" size={16} color={colors.error} />
-              <Text style={[typography.caption, styles.error]}>{error}</Text>
+              <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{error}</Text>
             </View>
           ) : null}
 

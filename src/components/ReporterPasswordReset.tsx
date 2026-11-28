@@ -33,7 +33,7 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.trim().length > 254) { setMessage('Vui lòng nhập email hợp lệ.'); return; }
     if (confirm && (!/^[0-9]{6}$/.test(otp) || !password.trim() || password.length > 1024)) { setMessage('Nhập mã gồm 6 chữ số và mật khẩu mới (tối đa 1024 ký tự).'); return; }
     lock.current = true; setBusy(true); setMessage('');
-    if (!confirm) { setSeconds(60); setRequested(true); setOtp(''); setPassword(''); }
+    if (!confirm) setSeconds(60);
     try {
       if (confirm) await confirmReporterReset(email, otp, password);
       else await requestReporterReset(email);
@@ -42,8 +42,18 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
         setOtp(''); setPassword('');
         clearResetReporterSession(useAuthStore.getState(), initial.current, email);
         onComplete();
-      } else setMessage(REPORTER_RESET_ACK);
-    } catch (error) { if (valid()) setMessage(reporterResetError(error)); }
+      } else {
+        setRequested(true);
+        setOtp('');
+        setPassword('');
+        setMessage(REPORTER_RESET_ACK);
+      }
+    } catch (error) {
+      if (!valid()) return;
+      const status = (error as { response?: { status?: number } }).response?.status;
+      if (!confirm && status === 400) setSeconds(0);
+      setMessage(reporterResetError(error, confirm ? 'confirm' : 'request'));
+    }
     finally { lock.current = false; if (alive.current) setBusy(false); }
   };
   return <View style={{ gap: spacing.md }}>
