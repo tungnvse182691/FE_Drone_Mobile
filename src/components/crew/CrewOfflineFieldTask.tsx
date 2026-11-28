@@ -1,11 +1,12 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { AppHeader } from '../AppHeader';
 import { SafeAreaScreen } from '../SafeAreaScreen';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { colors, spacing, typography } from '../../design-tokens';
+import { colors, radius, spacing, typography } from '../../design-tokens';
 import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-queue';
 import { readOfflineCrewTask, recordOfflineFieldStart, prepareOfflineFieldSubmission } from '../../api/crewOfflineField';
 import { prepareOfflineRepairAssessment, prepareOfflineRepairStart, prepareOfflineRepairFinish } from '../../api/crewOfflineRepair';
@@ -18,11 +19,14 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
   const router=useRouter(),[identity]=useState(currentQueueIdentity);
   const [source,setSource]=useState<Awaited<ReturnType<typeof readOfflineCrewTask>>|null>(null);
   const [localStarted,setLocalStarted]=useState(false);
+  const [reading,setReading]=useState(true);
+  const [instructionsExpanded,setInstructionsExpanded]=useState(false);
   const [record,setRecord]=useState<OfflineJournalRecord|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const live=useRef(true),running=useRef(false);
   useFocusEffect(useCallback(()=>{
     let active=true;
     live.current=true;
+    setReading(true);
     if(identity)void (async()=>{
       try {
         const loaded=await readOfflineCrewTask(identity,projectId,taskId);
@@ -34,6 +38,7 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
             (JSON.parse(r.body).operations??[]).some((o:{taskId?:string})=>o.taskId===taskId)).at(-1)??null);
         }
       }catch {if(active&&live.current&&identity&&sameQueueIdentity(identity))setNotice('Chưa đọc được dữ liệu offline hợp lệ. Dữ liệu hiện có được giữ nguyên.');}
+      finally {if(active&&live.current&&sameQueueIdentity(identity))setReading(false);}
     })();
     return()=>{active=false;live.current=false;};
   },[identity,projectId,taskId]));
@@ -127,40 +132,81 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
   const submission=!!record&&(JSON.parse(record.body).operations??[]).some((o:{kind?:string})=>o.kind==='FIELD_SUBMISSION');
   return <SafeAreaScreen scroll header={<AppHeader subtitle="Nhiệm vụ offline" showBack fallbackRoute="/(crew)/sync"/>}>
     <Card style={styles.card}>
-      <Text style={typography.titleLg}>Dữ liệu đã tải</Text>
-      <Text style={styles.body}>{typeof source?.facts.instructions==='string'?source.facts.instructions:'Đang đọc dữ liệu nhiệm vụ…'}</Text>
-      {source?<Text style={styles.caption}>Đã tải: {new Date(source.snapshot.downloadedAt).toLocaleString('vi-VN')}</Text>:null}
-      <Text style={styles.caption}>Đây là bản đã lưu trên thiết bị. Máy chủ sẽ kiểm tra lại quyền, phân công và phiên bản khi đồng bộ.</Text>
-      {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<Button title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} variant="secondary" loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>:null}
+      <View style={styles.headingRow}>
+        <View style={styles.savedIcon}><MaterialIcons name="save-alt" size={24} color={colors.brandGold} accessible={false}/></View>
+        <View style={styles.headingText}>
+          <Text style={styles.title}>Bản lưu nhiệm vụ</Text>
+          {source?<Text style={styles.caption}>Đã tải: {new Date(source.snapshot.downloadedAt).toLocaleString('vi-VN')}</Text>:null}
+        </View>
+      </View>
+      <View style={styles.instructions}>
+        <Pressable accessibilityRole="button" accessibilityState={{expanded:instructionsExpanded}}
+          accessibilityLabel={instructionsExpanded?'Thu gọn hướng dẫn nhiệm vụ':'Xem đầy đủ hướng dẫn nhiệm vụ'}
+          android_ripple={{color:colors.border}} style={({pressed})=>[styles.disclosure,pressed&&styles.pressed]}
+          onPress={()=>setInstructionsExpanded(value=>!value)}>
+          <Text style={styles.disclosureLabel}>Hướng dẫn nhiệm vụ</Text>
+          <MaterialIcons name={instructionsExpanded?'expand-less':'expand-more'} size={24} color={colors.secondary} accessible={false}/>
+        </Pressable>
+        <Text numberOfLines={instructionsExpanded?undefined:2} style={styles.body}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
+      </View>
+      <Text style={styles.caption}>Bản lưu trên thiết bị. Quyền, phân công và phiên bản được máy chủ kiểm tra lại khi đồng bộ.</Text>
+      {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<Button title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>:null}
     </Card>
     <Card style={styles.card}>
-      <Text style={typography.titleMd}>Thao tác hiện trường</Text>
+      <Text style={styles.title}>Thao tác hiện trường</Text>
       {repair?<>
-        <Text style={styles.body}>{typeof repair.repairPlan==='string'&&repair.repairPlan.trim()?repair.repairPlan:'Phương án xử lý chưa có trong bản đã tải.'}</Text>
-        <Text style={styles.caption}>Trạng thái hạng mục: {repair.state==='Assigned'?'Đã phân công':repair.state==='InProgress'?'Đang thi công':'Chưa xác định'}. Quyền và phiên bản sẽ được máy chủ kiểm tra lại khi đồng bộ.</Text>
-        {state==='InProgress'&&repair.state==='Assigned'?<Button title="Mở số đo và ảnh" variant="secondary" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>:null}
-        {record&&record.phase!=='RECONCILED'?<Text style={styles.body}>Gói ký đang chờ gửi hoặc đối soát tại Đồng bộ.</Text>:null}
-        {usedSnapshot?<Text style={styles.body}>Thao tác trên bản dữ liệu này đã được xác nhận. Chọn Tải phiên bản mới để đọc trạng thái tiếp theo.</Text>:null}
-        {repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&!approved?<Text style={styles.body}>Chưa có phê duyệt phương án khớp bản dữ liệu. Tải phiên bản mới sau khi người phụ trách phê duyệt.</Text>:null}
-        {repair.currentExecutionFinishId!=null?<Text style={styles.body}>Đã ghi nhận kết thúc thi công; đây không phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp hồ sơ riêng khi có nguồn hợp lệ.</Text>:null}
-        {source&&!usedSnapshot&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId==null?<Button title="Ký đánh giá hiện trường" variant="secondary" loading={busy} disabled={busy} onPress={()=>void prepareRepair('assessment')}/>:null}
-        {source&&!usedSnapshot&&approved&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&repair.mode==='Normal'?<Button title="Ký bắt đầu sửa chữa" variant="secondary" loading={busy} disabled={busy} onPress={()=>void prepareRepair('start')}/>:null}
-        {source&&!usedSnapshot&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='InProgress'&&repair.currentExecutionStartId!=null&&repair.currentExecutionFinishId==null?<Button title="Ký kết thúc sửa chữa" variant="secondary" loading={busy} disabled={busy} onPress={()=>void prepareRepair('finish')}/>:null}
+        <View style={styles.facts}>
+          <Text style={styles.caption}>Trạng thái trong bản lưu</Text>
+          <Text style={styles.status}>{repair.state==='Assigned'?'Đã phân công':repair.state==='InProgress'?'Đang thi công':'Chưa xác định'}</Text>
+          <Text style={styles.planLabel}>Phương án xử lý</Text>
+          <Text style={styles.body}>{typeof repair.repairPlan==='string'&&repair.repairPlan.trim()?repair.repairPlan:'Phương án xử lý chưa có trong bản đã tải.'}</Text>
+        </View>
+        {record&&record.phase!=='RECONCILED'?<Text style={styles.callout}>Gói ký đang chờ gửi hoặc đối soát tại Đồng bộ.</Text>:null}
+        {usedSnapshot?<View style={styles.callout}>
+          <Text style={styles.status}>Cần cập nhật bản lưu</Text>
+          <Text style={styles.body}>Thao tác đã được xác nhận. Chọn Tải phiên bản mới để xem trạng thái tiếp theo.</Text>
+        </View>:null}
+        {repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&!approved?<Text style={styles.callout}>Chưa có phê duyệt phương án khớp bản dữ liệu. Tải phiên bản mới sau khi người phụ trách phê duyệt.</Text>:null}
+        {repair.currentExecutionFinishId!=null?<Text style={styles.callout}>Đã ghi nhận kết thúc thi công; đây không phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp hồ sơ riêng khi có nguồn hợp lệ.</Text>:null}
+        {state==='InProgress'&&repair.state==='Assigned'?<Button title="Mở số đo và ảnh" variant="secondary" style={styles.secondaryAction} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>:null}
+        {source&&!usedSnapshot&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId==null?<Button title="Ký đánh giá hiện trường" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareRepair('assessment')}/>:null}
+        {source&&!usedSnapshot&&approved&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&repair.mode==='Normal'?<Button title="Ký bắt đầu sửa chữa" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareRepair('start')}/>:null}
+        {source&&!usedSnapshot&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='InProgress'&&repair.currentExecutionStartId!=null&&repair.currentExecutionFinishId==null?<Button title="Ký kết thúc sửa chữa" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareRepair('finish')}/>:null}
       </>:record?<>
         <Text accessibilityLiveRegion="polite" style={styles.body}>{submission
           ?record.phase==='RECONCILED'?'Máy chủ đã xác nhận hồ sơ đo kiểm. Chưa phải kết quả nghiệm thu.':'Hồ sơ đã ký được giữ trên thiết bị. Gửi và kiểm tra biên nhận tại Đồng bộ.'
           :record.phase==='RECONCILED'?'Máy chủ đã xác nhận thao tác nhận / bắt đầu.':'Đã có thao tác nhận / bắt đầu lưu trên thiết bị. Kiểm tra kết quả tại Đồng bộ.'}</Text>
       </>:source&&!localStarted&&['NewAssigned','Accepted'].includes(state)?<>
         <Text style={styles.body}>{state==='NewAssigned'?'Lưu thao tác nhận và bắt đầu nhiệm vụ. Thứ tự hai thao tác được giữ trong gói ký.':'Lưu thao tác bắt đầu cho nhiệm vụ đã nhận.'}</Text>
-        <Button title={state==='NewAssigned'?'Nhận và bắt đầu offline':'Bắt đầu offline'} variant="secondary" loading={busy} disabled={busy} onPress={()=>void prepare()}/>
-      </>:<Text style={styles.body}>Bản dữ liệu này không cho phép tạo thao tác nhận / bắt đầu mới.</Text>}
+        <Button title={state==='NewAssigned'?'Nhận và bắt đầu offline':'Bắt đầu offline'} variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepare()}/>
+      </>:<Text style={styles.body}>{!source?reading?'Đang đọc trạng thái nhiệm vụ…':'Cần bản lưu hợp lệ để hiển thị các thao tác.':'Bản dữ liệu này không cho phép tạo thao tác nhận / bắt đầu mới.'}</Text>}
       {!repair&&source&&(state==='InProgress'||localStarted)&&!submission&&(!record||record.phase==='RECONCILED')?<>
         <Text style={styles.body}>Ký hồ sơ từ số đo và ảnh đã lưu của nhiệm vụ. Có thể ký với ảnh gốc chưa tải lên; khi có mạng, ứng dụng tải và xác minh ảnh trước khi đối soát hồ sơ.</Text>
-        <Button title="Mở hồ sơ đo kiểm" variant="secondary" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>
-        <Button title="Ký hồ sơ từ nháp đã lưu" variant="secondary" loading={busy} disabled={busy} onPress={()=>void prepareSubmission()}/>
+        <Button title="Mở hồ sơ đo kiểm" variant="secondary" style={styles.secondaryAction} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>
+        <Button title="Ký hồ sơ từ nháp đã lưu" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareSubmission()}/>
       </>:null}
-      {notice?<Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>:null}
+      {notice?<Text accessibilityLiveRegion="polite" style={styles.callout}>{notice}</Text>:null}
     </Card>
   </SafeAreaScreen>;
 }
-const styles=StyleSheet.create({card:{gap:spacing.sm,marginBottom:spacing.md},body:{...typography.bodyMd,color:colors.secondary},caption:{...typography.caption,color:colors.secondary}});
+const styles=StyleSheet.create({
+  card:{gap:spacing.md,marginBottom:spacing.md},
+  title:{...typography.titleMd,color:colors.neutral},
+  body:{...typography.bodyMd,color:colors.secondary},
+  caption:{...typography.caption,color:colors.secondary},
+  headingRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  headingText:{flex:1,gap:spacing.xs},
+  savedIcon:{width:40,height:40,borderRadius:radius.md,backgroundColor:colors.primary+'14',alignItems:'center',justifyContent:'center'},
+  instructions:{gap:spacing.xs},
+  disclosure:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderRadius:radius.md},
+  disclosureLabel:{...typography.labelLg,color:colors.secondary,flex:1},
+  pressed:{backgroundColor:colors.surfaceAlt},
+  facts:{padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,gap:spacing.xs},
+  status:{...typography.labelLg,color:colors.neutral},
+  planLabel:{...typography.caption,color:colors.secondary,marginTop:spacing.sm},
+  callout:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.primary+'14',gap:spacing.sm},
+  refreshAction:{borderWidth:1,borderColor:colors.border},
+  secondaryAction:{borderColor:colors.border,backgroundColor:colors.surfaceAlt},
+  primaryAction:{backgroundColor:colors.brandGold},
+  primaryPressed:{backgroundColor:colors.primaryDark},
+});

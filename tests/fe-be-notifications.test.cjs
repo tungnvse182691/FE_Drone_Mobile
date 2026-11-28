@@ -1,5 +1,31 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
 const id=n=>`${String(n).padStart(8,'0')}-1111-4111-8111-111111111111`;
+function presentation(message){
+ const m={exports:{}};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/crew/notificationPresentation.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:m,exports:m.exports});
+ return m.exports.crewNotificationPresentation(message);
+}
+test('Crew notice display translates only exact known generic messages, never guesses permission from text',()=>{
+ const shown=presentation('A task has been assigned. Open the protected task to review its current scope.');
+ assert.equal(shown.title,'Nhiệm vụ được giao');assert.match(shown.body,/phạm vi/);
+ assert.deepEqual(Object.keys(shown).sort(),['appearance','body','title']);
+ assert.equal(shown.appearance,'assigned');
+ const ended=presentation('Your measurement task was reassigned. Your assignment has ended.');
+ assert.equal(ended.title,'Đã kết thúc lượt giao');assert.match(ended.body,/luân chuyển/);
+ assert.equal(ended.appearance,'ended');
+ const overdue=presentation('A business deadline has passed. This notification does not approve or close any work.');
+ assert.match(overdue.body,/không phê duyệt hay đóng/);
+ assert.equal(overdue.appearance,'overdue');
+ const revision=presentation('A task requires additional evidence or rework. Open the protected task for details.');
+ assert.equal(revision.appearance,'revision');
+ assert.equal(presentation('A task submission is awaiting project manager review.').appearance,'review');
+ assert.equal(presentation('The project manager has confirmed fast-track work. This information does not request normal-mode approval.').appearance,'confirmed');
+});
+test('Crew notice display preserves unknown, custom and near-match messages in full',()=>{
+ for(const message of ['A task has been assigned. Custom instructions.', 'Thông báo riêng '+ 'x'.repeat(2000), '__proto__', '']){
+  const shown=presentation(message);assert.equal(shown.body,message);assert.equal(shown.title,'Thông báo nhiệm vụ');assert.equal(shown.appearance,'general');
+ }
+});
 function fixture(role='REPAIR_CREW'){
  let actor=id(1),session='session',environment='fixture',respond;const listeners=new Set(),calls=[];
  const detail={id:id(2),message:'Misleading task '+id(99),resourceId:id(99),read:false,occurredAt:'2026-11-22T00:00:00Z',version:'v1'};

@@ -1,12 +1,14 @@
 import React from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Button } from '../../src/components/Button';
 import { Card } from '../../src/components/Card';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
-import { colors, spacing, typography } from '../../src/design-tokens';
+import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { crewNotificationPresentation, type CrewNoticeAppearance } from '../../src/components/crew/notificationPresentation';
 import { apiClient } from '../../src/api/client';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../../src/api/crewApi';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
@@ -15,6 +17,17 @@ import { listNotifications, readNotificationTarget } from '../../src/api/notific
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
 import { crewDateTime, useCrewIdentity } from './tasks';
+
+// Event appearance only. Scope and current authority still come from protected API reads.
+const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<typeof MaterialIcons>['name']; accent: string; ink: string }> = {
+  assigned: { icon: 'assignment-ind', accent: colors.primary, ink: colors.brandGold },
+  ended: { icon: 'person-off', accent: colors.secondary, ink: colors.secondary },
+  review: { icon: 'hourglass-empty', accent: colors.info, ink: colors.secondary },
+  revision: { icon: 'edit-note', accent: colors.warning, ink: colors.primaryDark },
+  confirmed: { icon: 'verified', accent: colors.success, ink: colors.secondary },
+  overdue: { icon: 'alarm', accent: colors.error, ink: colors.error },
+  general: { icon: 'notifications-none', accent: colors.secondary, ink: colors.secondary },
+};
 
 export default function CrewNotifications() {
   const { scope, enabled } = useCrewIdentity();
@@ -64,40 +77,79 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
   return <SafeAreaScreen scroll header={<AppHeader subtitle="Thông báo" showBack fallbackRoute={CREW_TASKS} />}>
-    <View style={{ gap: spacing.md }}>
+    <View style={styles.list}>
       {feed.isPending || feed.isError || !items.length ? <Card style={{ gap: spacing.sm }}>
         <Text style={typography.bodyMd} accessibilityLiveRegion="polite">
           {!enabled ? 'Vui lòng đăng nhập lại.' : feed.isError ? 'Chưa tải được thông báo.' : feed.isPending ? 'Đang tải thông báo…' : 'Chưa có thông báo.'}
         </Text>
         {feed.isError ? <Button title="Tải lại" variant="secondary" onPress={() => { void feed.refetch(); }} /> : null}
       </Card> : null}
-      {items.map(item => <Card key={item.id} style={{ gap: spacing.sm }}>
+      {items.map(item => {
+        const presentation = crewNotificationPresentation(item.message);
+        const visual = noticeVisuals[presentation.appearance];
+        return <Card key={item.id} style={[styles.notification, { borderLeftColor: visual.accent }]}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected === item.id }}
-          android_ripple={{ color: colors.border }} style={{ paddingVertical: spacing.sm, gap: spacing.xs }}
+          accessibilityHint={selected === item.id ? 'Thu gọn nội dung thông báo' : 'Mở nội dung và kiểm tra quyền xem nhiệm vụ'}
+          android_ripple={{ color: colors.border }} style={({ pressed }) => [styles.row, pressed && styles.pressed]}
           onPress={() => { acknowledgment.reset(); select(selected === item.id ? null : item.id); }}>
-          <Text style={typography.labelLg}>{item.message}</Text>
-          <Text style={[typography.caption, { color: colors.secondary }]}>{crewDateTime(item.occurredAt)} · {item.read ? 'Đã đọc' : 'Chưa đọc'}</Text>
+          <View style={[styles.eventIcon, { backgroundColor: visual.accent + '14' }]}>
+            <MaterialIcons name={visual.icon} size={24} color={visual.ink} accessible={false} />
+          </View>
+          <View style={styles.rowContent}>
+            <Text style={styles.title}>{presentation.title}</Text>
+            <Text style={styles.metadata}>{crewDateTime(item.occurredAt)}</Text>
+            <View style={styles.readState}>
+              {!item.read ? <View style={styles.unreadDot} /> : null}
+              <Text style={[styles.metadata, !item.read && styles.unreadLabel]}>{item.read ? 'Đã đọc' : 'Chưa đọc'}</Text>
+            </View>
+          </View>
+          <MaterialIcons name={selected === item.id ? 'expand-less' : 'expand-more'} size={24} color={colors.secondary} accessible={false} />
         </Pressable>
-        {active?.id !== item.id ? null : <>
-          {detail.isPending || detail.isError ? <Text style={typography.bodyMd} accessibilityLiveRegion="polite">
+        {active?.id !== item.id ? null : <View style={styles.detail}>
+          <Text style={styles.body}>{presentation.body}</Text>
+          {detail.isPending || detail.isError ? <View style={styles.feedback}>
+            {detail.isPending ? <ActivityIndicator size="small" color={colors.brandGold} /> : null}
+            <Text style={styles.feedbackText} accessibilityLiveRegion="polite">
             {detail.isPending ? 'Đang đối chiếu thông báo…' : 'Chưa đối chiếu được quyền xem thông báo.'}
-          </Text> : null}
+            </Text>
+          </View> : null}
           {detail.isError ? <Button title="Thử lại" variant="secondary" onPress={() => { void detail.refetch(); }} /> : null}
           {target?.kind === 'crew-assignment-ended' ? <>
-            <Text style={typography.bodyMd} accessibilityLiveRegion="polite">
+            <Text style={styles.body} accessibilityLiveRegion="polite">
               {detail.data?.ended ? `${CREW_ASSIGNMENT_ENDED}. Nháp và dữ liệu chưa đồng bộ vẫn được giữ.` : 'Thông báo thuộc lượt giao trước. Bạn hiện có quyền xem nhiệm vụ.'}
             </Text>
             {!item.read && !acknowledgment.isSuccess ? <Button variant="secondary" title="Đánh dấu đã đọc" loading={acknowledgment.isPending}
               onPress={() => acknowledgment.mutate(item.id)} /> : null}
           </> : null}
           {target?.kind === 'crew-task' || target?.kind === 'crew-assignment-ended' && !detail.data?.ended ?
-            <Button variant="secondary" title="Xem nhiệm vụ" onPress={() => router.push({ pathname: CREW_WO_DETAIL,
+            <Button variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} title="Xem nhiệm vụ" onPress={() => router.push({ pathname: CREW_WO_DETAIL,
               params: { id: target.taskId, projectId: target.projectId } })} /> : null}
           {acknowledgment.isError ? <Text style={typography.bodyMd} accessibilityLiveRegion="polite">Chưa xác nhận đã đọc. Thử lại để đối soát.</Text> : null}
-        </>}
-      </Card>)}
+        </View>}
+      </Card>;
+      })}
       {feed.hasNextPage && !feed.isError ? <Button title="Tải thêm" variant="secondary" loading={feed.isFetchingNextPage}
         onPress={() => { void feed.fetchNextPage(); }} /> : null}
     </View>
   </SafeAreaScreen>;
 }
+
+const styles = StyleSheet.create({
+  list: { gap: spacing.sm },
+  notification: { padding: 0, overflow: 'hidden', borderLeftWidth: 3 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, minHeight: 80 },
+  eventIcon: { width: 40, height: 40, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+  rowContent: { flex: 1, gap: spacing.xs },
+  readState: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: colors.brandGold },
+  unreadLabel: { color: colors.brandGold },
+  title: { ...typography.titleMd, color: colors.neutral },
+  metadata: { ...typography.caption, color: colors.secondary },
+  pressed: { backgroundColor: colors.surfaceAlt },
+  detail: { marginHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.md },
+  body: { ...typography.bodyMd, color: colors.secondary },
+  feedback: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
+  feedbackText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
+  primaryAction: { backgroundColor: colors.brandGold },
+  primaryPressed: { backgroundColor: colors.primaryDark },
+});

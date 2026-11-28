@@ -2,6 +2,21 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 function load(file,deps={}){if(!fs.existsSync(file))return {};const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
 const sha=async s=>crypto.createHash('sha256').update(s).digest('hex'),id=crypto.randomUUID;
 
+test('offline task separates a pending snapshot read from a failed read without enabling signed actions',async()=>{
+ const {screen,deferred}=require('./helpers/roadfe-screen.cjs'),h=fixture(),wait=deferred();
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTask',props:{projectId:h.project,taskId:h.task},modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
+  '../../api/crewOfflineField':{readOfflineCrewTask:()=>wait.promise},'../../api/crewOfflineJournal':{},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{}
+ }});
+ ui.render();await ui.flush();assert.match(JSON.stringify(ui.nodes()),/Đang đọc bản lưu nhiệm vụ/);
+ assert.doesNotMatch(JSON.stringify(ui.nodes()),/Chưa đọc được bản lưu nhiệm vụ/);
+ wait.reject(Error('BLOCKED_NATIVE'));await ui.flush();
+ assert.match(JSON.stringify(ui.nodes()),/Chưa đọc được bản lưu nhiệm vụ/);
+ assert.doesNotMatch(JSON.stringify(ui.nodes()),/Đang đọc bản lưu nhiệm vụ/);
+ assert.equal(ui.nodes().some(n=>n.type==='Button'&&/^Ký |^Nhận |^Bắt đầu/.test(n.props.title)),false);ui.unmount();
+});
+
 function repairFixture(){
  const h=submissionFixture(),ctx={schemaVersion:1,packageId:id(),itemId:id(),bindingId:id(),itemVersion:'AAAAAAAAB9E=',taskId:h.h.task,assignmentId:h.h.snapshot.assignmentId,crewId:h.h.identity.actor,mode:'Normal',state:'Assigned',approvedBy:id(),approvedPlanHash:'a'.repeat(64),proposalPlanHash:'a'.repeat(64),originalCrewFirstStartId:h.origin,currentAssessmentId:null,currentExecutionStartId:null,currentExecutionFinishId:null,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION'};
  h.h.snapshot.snapshot.repair=ctx;
