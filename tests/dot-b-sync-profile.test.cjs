@@ -4,6 +4,23 @@ function functions(file,names,context={}){const source=ts.createSourceFile(file,
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).filter(v=>typeof v==='string'||typeof v==='number').join('')).join('\n');
 const common={'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Toast':{Toast:'Toast'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'}};
 
+test('Crew logout requires explicit confirmation; cancel and dismiss preserve the session',()=>{
+ let logouts=0;const alerts=[],navigation=[];
+ const s=screen('app/(crew)/profile.tsx',{alert:(...args)=>alerts.push(args),modules:{...common,
+  './tasks':{useCrewInbox:()=>({enabled:true,tasks:[],error:null,query:{isPending:false,isFetching:false}})},
+  '../../src/api/crewApi':{crewTaskIsComplete:()=>false},
+  '../../src/store/auth':{useAuthStore:selector=>selector({user:null,logout:()=>logouts++})},
+  'expo-router':{useRouter:()=>({push(){},replace:route=>navigation.push(route)})},
+ }});
+ s.render();const button=s.nodes().find(n=>n.type==='Pressable'&&JSON.stringify(n.props.children).includes('Đăng xuất'));
+ button.props.onPress();assert.equal(logouts,0);assert.equal(navigation.length,0);assert.equal(alerts.length,1);
+ const [, ,buttons,options]=alerts[0];assert.equal(options.cancelable,true);
+ assert.equal(buttons[0].text,'Hủy');assert.equal(buttons[0].style,'cancel');buttons[0].onPress?.();
+ assert.equal(logouts,0);assert.equal(navigation.length,0);
+ button.props.onPress();const confirm=alerts[1][2].find(b=>b.text==='Đăng xuất');confirm.onPress();
+ assert.equal(logouts,1);assert.deepEqual(navigation,['/(auth)']);s.unmount();
+});
+
 test('Crew reconcile reloads partial checkpoints after failure and gives unchanged-result feedback',async()=>{
  for(const fail of [true,false]){
  const identity={actor:'A',scope:'S',environment:'E'},record={id:'partial',identity,phase:'RECEIVED',proof:{kind:'signed-field-batch'},receipt:{items:[]}};let rows=[record],reads=0;

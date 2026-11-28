@@ -23,9 +23,10 @@ interface BottomNavProps {
   activeRoute: string;
   onNavigate?: (route: string) => void;
   appearance?: 'default' | 'reporter' | 'crew';
+  activeColor?: string;
 }
 
-export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default' }: BottomNavProps) {
+export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default', activeColor = colors.primary }: BottomNavProps) {
   const router = useRouter();
   const isWarm = appearance === 'reporter' || appearance === 'crew';
   const activeIndex = tabs.findIndex(tab =>
@@ -35,7 +36,7 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
     <View style={isWarm ? [styles.container, styles.reporterContainer] : styles.container}>
       {tabs.map((tab, index) => {
         const isActive = index === activeIndex;
-        const iconColor = isActive ? colors.primary : colors.secondary;
+        const iconColor = isActive ? activeColor : colors.secondary;
         return (
           <Pressable
             key={tab.route}

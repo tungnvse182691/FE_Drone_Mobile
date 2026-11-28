@@ -67,7 +67,7 @@ function screenHarness(file,options={}){
   }},{filename:relative});cache.set(relative,module.exports);return module.exports;
  }
  const route=load('app/(crew)/'+file+'.tsx'),shared=load('app/(crew)/tasks.tsx');
- const tree=route.default();
+ const tree=route.default({});
  function guard(operational=true,localDraft=false){return shared.CrewTaskBoundary({operational,localDraft,children:()=>{mounted++;return 'PRIVATE';}});}
  return {tree,state,params,configs,effects,guard,shared,get mounted(){return mounted;}};
 }

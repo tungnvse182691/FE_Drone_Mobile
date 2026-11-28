@@ -16,6 +16,9 @@ import { NATIVE_ACCEPTANCE_VERIFIED } from '../../../modules/roadguard-offline-c
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { sendSignedFieldIntent } from '../../offline/crewSignedSync';
 import { fieldErrorMessage } from '../../api/crewFieldDraft';
+import { CREW_SYNC_DETAILS } from '../../constants/routes';
+
+export type CrewOfflineSection = 'all' | 'overview' | 'queue' | 'downloads' | 'device';
 
 function pendingEvidence(r:OfflineJournalRecord):boolean {
   return ((r.receipt as {items?:{originId?:string;durableAcknowledgment?:boolean;state?:string;code?:string}[]})?.items??[])
@@ -62,7 +65,7 @@ function recordHeading(record: OfflineJournalRecord, sources: OfflineJournalReco
 }
 const preparationKinds = new Set(['snapshot', 'enrollment', 'revocation']);
 /** Real Crew sync route, actor/session keyed by parent. Read never changes pending/legacy state. */
-export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIdentity; refreshSignal?: number}) {
+export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{identity:QueueIdentity; refreshSignal?: number; section?: CrewOfflineSection}) {
   const router=useRouter();
   const [probe,setProbe]=useState<Awaited<ReturnType<typeof inspectOfflineDevice>>|null>(null);
   const [records,setRecords]=useState<OfflineJournalRecord[]>([]),[confirmedSnapshots,setConfirmedSnapshots]=useState<Set<string>>(new Set()),[confirmedRegistrations,setConfirmedRegistrations]=useState<Set<string>>(new Set()),[revokedRegistrations,setRevokedRegistrations]=useState<Set<string>>(new Set()),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -70,6 +73,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIden
   const [showHistory,setShowHistory]=useState(false);
   const [showPreparation, setShowPreparation] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
   const [progress,setProgress]=useState('');
   const sequence=useRef(0),running=useRef(false),refreshQueued=useRef(false);
   useEffect(()=>()=>{sequence.current++;},[]);
@@ -201,7 +205,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIden
     (sameQueueIdentity(record.identity, identity) || (sameOfflinePartition(record.identity, identity) && confirmedSnapshots.has(record.id)));
   const downloaded = preparation.filter(record => record.proof.kind === 'snapshot' && record.phase === 'RECONCILED');
   const taskCount = (snapshots: OfflineJournalRecord[]) => new Set(snapshots.map(record => JSON.stringify([record.projectId, (record.receipt as {taskId?: string})?.taskId ?? record.id]))).size;
-  const renderRecord = (r: OfflineJournalRecord) => <View key={r.id} style={styles.record}>
+  const renderRecord = (r: OfflineJournalRecord, commonSnapshotNotice = false) => <View key={r.id} style={styles.record}>
     <View style={styles.recordTitle}>
       <Text style={styles.recordName}>{recordHeading(r, preparation)}</Text>
       <Text style={styles.phase}>{r.proof.kind === 'snapshot' && r.phase === 'RECONCILED'
@@ -210,9 +214,9 @@ export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIden
     </View>
     {r.proof.kind === 'snapshot' && r.phase === 'RECONCILED' ? <>
       {typeof (r.receipt as { downloadedAt?: string })?.downloadedAt === 'string' ? <Text style={styles.description}>Tải lúc {new Date((r.receipt as { downloadedAt: string }).downloadedAt).toLocaleString('vi-VN')}</Text> : null}
-      {canOpenSnapshot(r) ? <Button title="Mở dữ liệu nhiệm vụ" variant="secondary" disabled={busy} onPress={() => {
+      {canOpenSnapshot(r) ? <Button title="Mở dữ liệu nhiệm vụ" variant="text" style={styles.softAction} disabled={busy} onPress={() => {
         if (sameQueueIdentity(identity)) router.push({pathname:'/(crew)/wo-detail',params:{id:JSON.parse(r.body).taskId,projectId:r.projectId,offline:'1'}});
-      }} /> : <Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại phiên hoặc cập nhật dữ liệu.</Text>}
+      }} /> : !commonSnapshotNotice ? <Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại phiên hoặc cập nhật dữ liệu.</Text> : null}
     </> : null}
     {recoveryTask(r)?<Button title="Khôi phục dữ liệu từ lần đăng nhập trước" variant="secondary" disabled={busy} onPress={()=>void recoverDevice(r)}/>:null}
     {!sameQueueIdentity(r.identity,identity)&&sameOfflinePartition(r.identity,identity)&&['enrollment','snapshot'].includes(String(r.proof.kind))&&r.phase!=='RECONCILED'&&!recoveryTask(r)?<Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại dữ liệu.</Text>:null}
@@ -220,9 +224,82 @@ export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIden
     {r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' && !needsAttention(r) ? <Text style={styles.description}>Để tiếp tục, kiểm tra ủy quyền nhận trong mục Bàn giao hồ sơ.</Text> : null}
-    {canRecoverSignedBatch(r)&&(['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)||(r.phase==='RECEIVED'&&pendingEvidence(r)))?<Button title={r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="secondary" disabled={busy} onPress={()=>void send(r)}/>:null}
+    {canRecoverSignedBatch(r)&&(['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)||(r.phase==='RECEIVED'&&pendingEvidence(r)))?<Button title={r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="primary" disabled={busy} onPress={()=>void send(r)}/>:null}
     {(sameQueueIdentity(r.identity,identity)||canRecoverSignedBatch(r))&&((r.phase==='RECEIVED'&&['signed-field-batch','start-reconciliation','enrollment','snapshot','revocation'].includes(String(r.proof.kind)))||(['UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)&&['signed-field-batch','start-reconciliation','enrollment','snapshot'].includes(String(r.proof.kind))))?<Button title="Đối soát kết quả" variant="secondary" disabled={busy} onPress={()=>void reconcile(r)}/>:null}
   </View>;
+  const openSection = (next: string) => { if (sameQueueIdentity(identity)) router.push({ pathname: CREW_SYNC_DETAILS, params: { section: next } }); };
+  const link = (title: string, detail: string, icon: React.ComponentProps<typeof MaterialIcons>['name'], next: string) =>
+    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={() => openSection(next)} style={styles.link}>
+      <View style={styles.linkIcon}><MaterialIcons name={icon} size={24} color={colors.brandGold}/></View>
+      <View style={styles.linkBody}><Text style={styles.recordName}>{title}</Text><Text style={styles.description}>{detail}</Text></View>
+      <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
+    </Pressable>;
+  const notices = <>
+    {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+    {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
+    {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
+  </>;
+  const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED ? <View style={styles.warning}>
+    <MaterialIcons name="info-outline" size={20} color={colors.primaryDark}/>
+    <Text style={styles.warningText}>Chưa có bằng chứng native đủ để mở gửi offline.</Text>
+  </View> : null;
+  if (section === 'overview') return <>
+    <View style={styles.overview}>
+      <Text style={styles.overline}>HÀNG ĐỢI HỒ SƠ</Text>
+      <View style={styles.summaryTop}>
+        <View style={styles.linkBody}><Text style={styles.largeValue}>{loaded ? waiting : '–'}</Text><Text style={styles.recordName}>Đang chờ xử lý</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Xem hàng đợi" style={styles.primaryLink} onPress={() => openSection('queue')}>
+          <Text style={styles.primaryLinkText}>Xem hàng đợi</Text><MaterialIcons name="arrow-forward" size={20} color={colors.surface}/>
+        </Pressable>
+      </View>
+      <View style={styles.summaryBottom}>
+        <View style={styles.metric}><Text style={[styles.metricValue, attention > 0 && styles.error]}>{loaded ? attention : '–'}</Text><Text style={styles.description}>Cần xử lý</Text></View>
+        <View style={styles.metric}><Text style={styles.metricValue}>{loaded ? confirmedCount : '–'}</Text><Text style={styles.description}>Đã xác nhận</Text></View>
+      </View>
+      {notices}
+      {loaded && !error ? <Text style={styles.description}>{attention ? 'Có hồ sơ cần kiểm tra. Mở hàng đợi để xem lý do và cách xử lý.' : waiting ? 'Mở hàng đợi để xem trạng thái và bước tiếp theo của từng hồ sơ.' : 'Không có hồ sơ đang chờ hoặc cần xử lý.'}</Text> : null}
+    </View>
+    <Text style={styles.sectionHeading}>Làm việc ngoại tuyến</Text>
+    <View style={styles.linkGroup}>
+      {link('Bản tải & khôi phục', !loaded ? 'Đang đọc bản tải…' : error ? 'Chưa đọc được bản tải trên thiết bị' : `${taskCount(downloaded)} nhiệm vụ đã tải · ${taskCount(downloaded.filter(canOpenSnapshot))} có bản tải cho phiên này`, 'download', 'downloads')}
+      {link('Thiết bị & nhật ký', 'Đăng ký, xác nhận và thông tin kỹ thuật', 'phonelink-lock', 'device')}
+    </View>
+    {securityNotice}
+  </>;
+  if (section === 'device') return <View style={styles.panel}>
+    <Text style={styles.title}>Thiết bị và bảo mật</Text>
+    {notices}{securityNotice}
+    <Text style={styles.description}>Thiết bị: {probe?.capability?.apiLevel || 'Chưa đọc'}</Text>
+    {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã có bằng chứng native trong phạm vi đã kiểm.</Text> : null}
+    <Button title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
+    <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
+    {loaded && !error && !preparation.some(r => r.proof.kind !== 'snapshot') ? <Text style={styles.description}>Chưa có bản ghi đăng ký hoặc thu hồi trên thiết bị.</Text> : null}
+    {preparation.filter(r => r.proof.kind !== 'snapshot').map(r => renderRecord(r))}
+  </View>;
+  if (section === 'downloads') {
+    // Group for display only. Every retained record keeps its own status/actions.
+    const groups = new Map<string, OfflineJournalRecord[]>();
+    for (const row of preparation.filter(r => r.proof.kind === 'snapshot')) {
+      const key = JSON.stringify([row.projectId, (row.receipt as {taskId?: string})?.taskId ?? JSON.parse(row.body).taskId ?? row.id]);
+      groups.set(key, [...(groups.get(key) ?? []), row]);
+    }
+    return <>
+      {notices}
+      <Text style={styles.intro}>Tất cả bản tải được giữ nguyên. Trạng thái xác nhận được hiển thị riêng cho từng bản.</Text>
+      {loaded && !error && !groups.size ? <Text style={styles.description}>Chưa có bản tải. Mở nhiệm vụ khi có mạng để tải dữ liệu.</Text> : null}
+      {[...groups].map(([key, versions]) => <View key={key} style={styles.versionGroup}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${recordHeading(versions[0], preparation)} · ${versions.length} bản tải`} accessibilityState={{expanded: expandedTasks.includes(key)}} style={styles.link}
+          onPress={() => setExpandedTasks(keys => keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key])}>
+          <View style={styles.linkBody}><Text style={styles.title}>{recordHeading(versions[0], preparation)}</Text><Text style={styles.description}>{versions.length} bản tải · {versions.filter(canOpenSnapshot).length} đã xác nhận cho phiên này</Text></View>
+          <MaterialIcons name={expandedTasks.includes(key) ? 'expand-less' : 'expand-more'} size={24} color={colors.brandGold}/>
+        </Pressable>
+        {expandedTasks.includes(key) ? <>
+          {versions.some(r => r.phase === 'RECONCILED' && !canOpenSnapshot(r)) ? <Text style={styles.groupNotice}>Với các bản “Cần xác nhận lại”: mở nhiệm vụ gốc khi có mạng để xác nhận lại phiên hoặc cập nhật dữ liệu.</Text> : null}
+          {versions.map(r => renderRecord(r, true))}
+        </> : null}
+      </View>)}
+    </>;
+  }
   return <>
     <Card style={styles.panel}>
       <Text style={styles.title}>Hàng đợi hồ sơ</Text>
@@ -235,11 +312,11 @@ export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIden
       {progress&&!error?<Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text>:null}
       {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
       {loaded && !error && activeRecords.length === 0 ? <Text style={styles.description}>Không có hồ sơ đang chờ hoặc cần xử lý.</Text> : null}
-      {activeRecords.map(renderRecord)}
+      {activeRecords.map(r => renderRecord(r))}
       {historyRecords.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Lịch sử đã xác nhận" accessibilityState={{expanded:showHistory}} onPress={()=>setShowHistory(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Lịch sử đã xác nhận</Text><MaterialIcons name={showHistory?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable> : null}
-      {showHistory ? historyRecords.map(renderRecord) : null}
+      {showHistory ? historyRecords.map(r => renderRecord(r)) : null}
     </Card>
-    <Card style={styles.panel}>
+    {section === 'all' ? <Card style={styles.panel}>
       <Text style={styles.title}>Chuẩn bị làm việc ngoại tuyến</Text>
       {error && !downloaded.length ? <Text style={styles.description}>Chưa đọc được bản tải trên thiết bị.</Text> : !loaded ? <Text style={styles.description}>Đang đọc bản tải trên thiết bị…</Text> : downloaded.length ?
         <Text style={styles.description}>{taskCount(downloaded)} nhiệm vụ đã tải · {taskCount(downloaded.filter(canOpenSnapshot))} có bản tải cho phiên này</Text> :
@@ -248,24 +325,44 @@ export function CrewOfflinePanel({identity, refreshSignal=0}:{identity:QueueIden
         <Text style={styles.toggleLabel}>Xem bản tải và khôi phục</Text><MaterialIcons name={showPreparation ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
       </Pressable> : null}
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
-        ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(renderRecord) : null}
+        ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
       {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Thiết bị: {probe?.capability.apiLevel || 'Chưa đọc'}</Text><Text style={styles.description}>{NATIVE_ACCEPTANCE_VERIFIED?'Đã có bằng chứng native trong phạm vi đã kiểm.':'Chưa có bằng chứng native đủ để mở gửi offline.'}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
-    </Card>
+    </Card> : securityNotice}
   </>;
 }
 
 const styles = StyleSheet.create({
-  panel: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, gap: spacing.sm, marginBottom: spacing.md },
+  overview: { backgroundColor: `${colors.primary}1A`, padding: spacing.lg, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.lg },
+  overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
+  summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
+  largeValue: { ...typography.headlineLg, fontFamily: typography.titleLg.fontFamily, fontSize: 48, lineHeight: 56, color: colors.primaryDark, fontVariant: ['tabular-nums'] },
+  primaryLink: { minHeight: 48, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  primaryLinkText: { ...typography.labelLg, color: colors.surface },
+  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: `${colors.brandGold}26`, paddingTop: spacing.md },
+  metric: { flex: 1, minWidth: 80, gap: spacing.xs },
+  metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },
+  sectionHeading: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
+  linkGroup: { backgroundColor: colors.surface, borderRadius: radius.xl, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  link: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
+  linkIcon: { width: 44, height: 44, borderRadius: radius.lg, backgroundColor: `${colors.primary}14`, alignItems: 'center', justifyContent: 'center' },
+  linkBody: { flex: 1, gap: spacing.xs, minWidth: 120 },
+  warning: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: `${colors.warning}14`, marginBottom: spacing.md },
+  warningText: { ...typography.caption, color: colors.primaryDark, flex: 1 },
+  intro: { ...typography.bodyMd, color: colors.secondary, marginBottom: spacing.md },
+  versionGroup: { backgroundColor: colors.surface, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  panel: { backgroundColor: colors.surface, padding: spacing.md, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.md },
+  softAction: { backgroundColor: `${colors.primary}14`, alignSelf: 'flex-start', maxWidth: '100%' },
+  groupNotice: { ...typography.caption, color: colors.primaryDark, backgroundColor: `${colors.primary}14`, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
   description: { ...typography.caption, color: colors.secondary },
   title: { ...typography.titleMd, color: colors.neutral },
   recordName: { ...typography.labelLg, color: colors.neutral, flexGrow: 1, flexShrink: 1 },
   toggleLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
-  stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.sm },
-  stateCell: { flexBasis:'28%', flexGrow:1, backgroundColor:colors.surfaceAlt, borderRadius:radius.lg, padding:spacing.sm },
-  value: { ...typography.titleMd, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.neutral, textAlign:'center' },
-  label: { ...typography.caption, color: colors.secondary, textAlign:'center' },
-  record: { gap: spacing.xs, borderBottomWidth:1, borderColor:colors.border, paddingVertical:spacing.sm },
+  stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor: `${colors.primary}14`, padding:spacing.md, borderRadius:radius.lg },
+  stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs },
+  value: { ...typography.titleLg, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.primaryDark },
+  label: { ...typography.caption, color: colors.secondary },
+  record: { gap: spacing.sm, borderTopWidth:1, borderColor:colors.border, paddingVertical:spacing.md },
   recordTitle: { flexDirection:'row', flexWrap:'wrap', justifyContent:'space-between', gap: spacing.sm },
   phase: { ...typography.caption, color: colors.secondary },
   error: { color: colors.error },

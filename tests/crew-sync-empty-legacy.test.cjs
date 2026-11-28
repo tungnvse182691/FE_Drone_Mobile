@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const same=(a,b)=>!b||['actor','scope','environment','role'].every(key=>a[key]===b[key]);
-async function mount(rows,read=async()=>rows,subscribe){
+async function mount(rows,read=async()=>rows,subscribe,section='overview'){
  const identity={actor:'crew',scope:'session',environment:'test',role:'REPAIR_CREW'};
- const s=screen('app/(crew)/sync.tsx',{expose:'CrewSyncContent',exportName:'CrewSyncContent',props:{identity},modules:{
+ const s=screen('app/(crew)/sync.tsx',{expose:'CrewSyncContent',exportName:'CrewSyncContent',props:{identity,section},modules:{
   'expo-sqlite':{},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
   '../../src/offline/database':{openDatabase:()=>({}),initDatabase:async()=>{}},
@@ -25,14 +25,16 @@ test('empty legacy queue does not display unrelated zero totals above current FI
 test('retained legacy commands remain visible without granting send or ACK authority',async()=>{
  const s=await mount([{id:'old',kind:'FIELD_SUBMISSION',status:'ACKED',attempt:1,max_attempts:3}]);
  const toggle=s.nodes().find(n=>n.props.accessibilityLabel==='Hồ sơ cũ cần đối soát');
- assert.ok(toggle);assert.equal(toggle.props.accessibilityState.expanded,false);
+ assert.ok(toggle);assert.equal(toggle.props.accessibilityState,undefined);
  toggle.props.onPress();s.render();
- const text=JSON.stringify(s.nodes());
+ assert.equal(s.nav[0].params.section,'legacy');
+ const detail=await mount([{id:'old',kind:'FIELD_SUBMISSION',status:'ACKED',attempt:1,max_attempts:3}],undefined,undefined,'legacy');
+ const text=JSON.stringify(detail.nodes());
  assert.match(text,/Phản hồi cũ chưa được đối soát/);
  assert.doesNotMatch(text,/Đã xác nhận|Đồng bộ ngay|Lần thử/);
  assert.ok(!s.nodes().some(n=>n.type==='CrewHandoverPanel'));
  assert.equal(s.nodes().filter(n=>n.props.accessibilityLabel==='Bàn giao hồ sơ').length,1);
- s.unmount();
+ detail.unmount();s.unmount();
 });
 
 test('refresh labels follow the real pending read, retain content and prevent duplicate taps',async()=>{

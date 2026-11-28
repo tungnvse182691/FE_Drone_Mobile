@@ -53,3 +53,26 @@ test('Home inbox groups one timestamp with refresh and retains pagination withou
  const busy=setup('home',{isFetching:true});
  assert.equal(busy.s.nodes().find(n=>n.props.accessibilityLabel==='Tải lại nhiệm vụ').props.disabled,true);busy.s.unmount();
 });
+
+test('Home reports the end of a loaded list without adding an action or blocking refresh',()=>{
+ const {s,calls}=setup('home',{hasNextPage:false,data:{pages:[{asOf:'2026-11-20T07:02:00Z'},{items:[{}]}]}});
+ assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đã tải hết nhiệm vụ')));
+ assert.equal(s.nodes().some(n=>n.type==='Button'),false);
+ s.nodes().find(n=>n.props.accessibilityLabel==='Tải lại nhiệm vụ').props.onPress();
+ assert.deepEqual(calls,['refresh']);s.unmount();
+});
+
+test('End-of-list feedback is Home-only and never claims success for pending, empty or unavailable reads',()=>{
+ const cases=[
+  [undefined,{},{}],['tasks',{},{}],
+  ['home',{isPending:true},{}],['home',{}, {tasks:[]}],
+  ['home',{}, {enabled:false}],['home',{}, {error:'Không tải được dữ liệu nhiệm vụ.',stale:true}],
+  ['home',{hasNextPage:true},{}],['home',{hasNextPage:undefined},{}],
+  ['home',{hasNextPage:false,data:{pages:[{asOf:'2026-11-20T07:02:00Z'}]}},{}],
+ ];
+ for(const [presentation,query,inbox] of cases){
+  const {s}=setup(presentation,{hasNextPage:false,data:{pages:[{asOf:'2026-11-20T07:02:00Z'},{items:[{}]}]},...query},inbox);
+  assert.equal(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đã tải hết nhiệm vụ')),false);
+  s.unmount();
+ }
+});

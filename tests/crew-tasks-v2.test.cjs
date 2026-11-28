@@ -24,3 +24,18 @@ test('code preview preserves prefix and original code case; only display is shor
  assert.equal(preview('ABC-123'),'ABC-123');
  assert.equal(preview('60a04265-1234-4567-890a-123456789abc'),'60a04265…');
 });
+
+test('completed and historical lists describe past deadlines without implying late completion',()=>{
+ const group=helper('crewTasksDueGroups');
+ const now=Date.parse('2026-11-28T05:00:00Z');
+ const tasks=[{id:'completed-on-time',due_label:'2026-11-21T08:00:00Z'},{id:'missing',due_label:''}];
+ const active=group(tasks,now,'active');
+ assert.equal(active[0].label,'Quá hạn');
+ for(const segment of ['done','other']){
+  const history=group(tasks,now,segment);
+  assert.equal(history[0].label,'Hạn đã qua');
+  assert.deepEqual(history.map(g=>g.tasks),active.map(g=>g.tasks));
+  assert.equal(history[0].tasks[0],tasks[0]);
+  assert.equal(history[1].label,'Chưa có hạn');
+ }
+});

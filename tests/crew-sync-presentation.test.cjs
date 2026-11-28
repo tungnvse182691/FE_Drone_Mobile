@@ -1,0 +1,76 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
+const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
+const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
+const identity={actor:'crew',scope:'current',environment:'api',role:'REPAIR_CREW'};
+function panel(section,records=[],current=()=>true){return screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:{identity,section},modules:{
+ '../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{apiLevel:34}})},
+ '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>records}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment},
+ '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false},
+ }});}
+test('overview routes to long sections and exposes native gate without embedding histories',async()=>{
+ let current=true;const s=panel('overview',[],()=>current);s.render();await s.flush();
+ assert.match(texts(s),/Không có hồ sơ đang chờ/);assert.match(texts(s),/Chưa có bằng chứng native/);
+ assert.ok(!s.nodes().some(n=>n.props.accessibilityLabel==='Chi tiết kỹ thuật'));
+ for(const label of ['Xem hàng đợi','Bản tải & khôi phục','Thiết bị & nhật ký'])s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();
+ assert.deepEqual(s.nav.map(n=>n.params.section),['queue','downloads','device']);
+ const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem hàng đợi').props.onPress;current=false;action();assert.equal(s.nav.length,3);s.unmount();
+});
+test('download grouping retains every timestamp and distinct recovery instructions, sharing only identical notice',async()=>{
+ const records=[0,1,2].map(i=>({id:'snapshot-'+i,identity:{...identity,scope:'old'},projectId:'project',proof:{kind:'snapshot'},phase:'RECONCILED',body:JSON.stringify({taskId:'task'}),receipt:{taskId:'task',taskCode:'SAU-03',downloadedAt:`2026-11-${20+i}T10:00:00Z`}}));
+ records.push({id:'pending',identity:{...identity,scope:'old'},projectId:'project',proof:{kind:'snapshot'},phase:'RECEIVED',body:JSON.stringify({taskId:'task'}),receipt:{taskId:'task'},terminalItems:[{state:'STALE_SNAPSHOT'}]});
+ const s=panel('downloads',records);s.render();await s.flush();
+ const toggle=s.nodes().find(n=>n.props.accessibilityLabel?.includes('4 bản tải'));assert.ok(toggle);toggle.props.onPress();s.render();
+ const text=texts(s);assert.equal((text.match(/xác nhận lại phiên hoặc cập nhật dữ liệu/g)||[]).length,1);
+ assert.equal((text.match(/Tải lúc /g)||[]).length,3);assert.match(text,/Dữ liệu nguồn đã thay đổi/);
+ assert.equal((text.match(/^Cần xác nhận lại$/gm)||[]).length,3);assert.ok(!s.nodes().some(n=>n.props.title==='Mở dữ liệu nhiệm vụ'));s.unmount();
+});
+test('device details read real diagnostics and retain the disabled native gate',async()=>{
+ const s=panel('device');s.render();await s.flush();assert.match(texts(s),/34/);assert.match(texts(s),/Chưa có bằng chứng native/);
+ assert.ok(s.nodes().some(n=>n.props.title==='Đọc lại nhật ký'));s.press('Đọc lại nhật ký');await s.flush();assert.match(texts(s),/Chưa có bản ghi/);s.unmount();
+});
+test('child route accepts only Crew presentation sections',()=>{
+ for(const [value,expected] of [['downloads','downloads'],[['device','queue'],'device'],['arbitrary','queue'],[undefined,'queue']]){
+  const s=screen('app/(crew)/sync-details.tsx',{params:{section:value},modules:{'./sync':{default:'CrewSyncScreen',__esModule:true}}});s.render();assert.equal(s.nodes()[0].props.section,expected);s.unmount();
+ }
+});
+test('each retained draft opens its own exact read-only presentation; current workflow route is unchanged',async()=>{
+ const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678-1234-1234-1234-123456789abc',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
+ const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
+  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
+  '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>rows,readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:rows[0],versions:2,hasCommand:false}]},
+ }});s.render();await s.flush();assert.match(texts(s),/Hồ sơ đo kiểm/);assert.match(texts(s),/Mã nguồn: FIELD-/);
+ s.nodes().find(n=>n.props.accessibilityLabel==='Xem 2 bản lưu').props.onPress();s.render();
+ for(let i=0;i<2;i++){s.press(`Xem bản lưu ${i+1}`);s.render();const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(preview.props.row.id,rows[i].id);preview.props.onClose();s.render();}
+ s.press('Mở hồ sơ');assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(s.nav[0].params.id,'task');s.unmount();
+});
+function reader(db,current=()=>true){
+ const file='src/components/crew/CrewDraftPreview.tsx',source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ const fn=source.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='readCrewDraftPresentation');
+ const code=ts.transpileModule(fn.getText().replace(/^export /,''),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ return vm.runInNewContext(code+';readCrewDraftPresentation',{openDatabase:()=>db,sameQueueIdentity:current,decodeFieldDraft:JSON.parse});
+}
+const key='t05b:'+JSON.stringify(['api','crew','project','task']);
+const row={id:key+':'+JSON.stringify('current')+':generation-1',projectId:'project',taskId:'task'};
+const draft={actor:'crew',scope:'current',environment:'api',projectId:'project',taskId:'task',measurements:[{type:'Area',value:2,unit:'m²',notes:'private'}],captures:[{purpose:'BEFORE',verified:true,uri:'private-uri',checksum:'private-checksum',capturedAt:null}],command:{body:'private-command'}};
+test('exact draft presentation queries by ID and kind, returns no URI, command, scope or transport metadata',async()=>{
+ const calls=[],read=reader({getFirstAsync:async(...args)=>{calls.push(args);return {payload:JSON.stringify(draft)};}});
+ const result=await read(identity,row);assert.equal(calls.length,1);assert.deepEqual(calls[0].slice(1),[row.id,'T05B_FIELD']);
+ assert.equal(result.measurements[0].value,2);assert.doesNotMatch(JSON.stringify(result),/private|scope|command|checksum/);
+});
+test('exact draft read fails closed on session change during await',async()=>{
+ let current=true;const pending=deferred(),read=reader({getFirstAsync:()=>pending.promise},()=>current);
+ const result=read(identity,row);current=false;pending.resolve({payload:JSON.stringify(draft)});await assert.rejects(result,/crew_session_changed/);
+});
+test('draft preview refuses wrong identity, resource, scope provenance, missing row and foreign row ID',async()=>{
+ for(const patch of [{actor:'other'},{environment:'other'},{projectId:'other'},{taskId:'other'},{scope:'["other","old"]'}]){
+  const read=reader({getFirstAsync:async()=>({payload:JSON.stringify({...draft,...patch})})});await assert.rejects(read(identity,row));
+ }
+ await assert.rejects(reader({getFirstAsync:async()=>null})(identity,row));
+ await assert.rejects(reader({getFirstAsync:async()=>{throw Error('should not read');}})(identity,{...row,id:'foreign'}),/field_draft_invalid/);
+ await assert.rejects(reader({})(identity.role==='REPAIR_CREW'?{...identity,role:'REPORTER'}:identity,row),/crew_session_changed/);
+});
+test('retained old-session generation remains readable without becoming current authority',async()=>{
+ const old=JSON.stringify(['crew','old']),oldRow={...row,id:key+':'+JSON.stringify(old)+':generation-2'};
+ const result=await reader({getFirstAsync:async()=>({payload:JSON.stringify({...draft,scope:old})})})(identity,oldRow);
+ assert.equal(result.photos.length,1);assert.equal(result.scope,undefined);
+});

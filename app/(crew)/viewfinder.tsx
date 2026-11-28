@@ -1,6 +1,7 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { useRouter, useLocalSearchParams, useFocusEffect, useIsFocused } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { CameraCapturedPicture } from 'expo-camera';
@@ -221,6 +222,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
+      {isFocused ? <StatusBar style="light" /> : null}
       <View style={styles.topBar}>
         <CrewPressable onPress={closeCamera} accessibilityRole="button" accessibilityLabel="Đóng máy ảnh" style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}>
           <MaterialIcons name="close" size={20} color={colors.surface} />

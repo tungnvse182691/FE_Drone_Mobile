@@ -12,6 +12,7 @@ interface ButtonProps {
   title: string;
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
+  pressedStyle?: StyleProp<ViewStyle>;
   disabledStyle?: StyleProp<ViewStyle>;
   disabledTextStyle?: StyleProp<TextStyle>;
 }
@@ -25,7 +26,7 @@ const baseButtonStyle = {
   minHeight: 48,
 };
 
-export function Button({ variant, onPress, disabled, loading = false, title, icon, style, disabledStyle, disabledTextStyle }: ButtonProps) {
+export function Button({ variant, onPress, disabled, loading = false, title, icon, style, pressedStyle, disabledStyle, disabledTextStyle }: ButtonProps) {
   const explicitlyDisabled = !!disabled;
   const isDisabled = explicitlyDisabled || !!loading;
 
@@ -44,6 +45,7 @@ export function Button({ variant, onPress, disabled, loading = false, title, ico
         explicitlyDisabled && styles.disabled,
         explicitlyDisabled && disabledStyle,
         style,
+        pressed && !isDisabled && pressedStyle,
       ]}
     >
       <View style={styles.content}>

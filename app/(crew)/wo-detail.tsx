@@ -268,8 +268,8 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           <Text style={styles.hint}>{fresh.coordinates ? `${fresh.coordinates.latitude}, ${fresh.coordinates.longitude}` : 'Chưa có tọa độ dẫn đường'}</Text></View></View>
         {fresh.coordinates ? <Button variant="secondary" title="Dẫn đường" onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>
-      <CrewTaskFacts key={JSON.stringify([scope,task.projectId,task.id])} projectId={task.projectId} taskId={task.id} />
-      <CrewOfflinePreparation key={JSON.stringify([scope,task.projectId,task.id])} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}/>
+      <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
+      <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}/>
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
       <Card style={[styles.taskActionCard, styles.detailCard]}>
         <Text style={styles.detailTasteHeading}>Hồ sơ liên quan</Text>
@@ -635,7 +635,7 @@ const styles = StyleSheet.create({
   closeoutIcon: {padding:spacing.xs,borderRadius:radius.md},
   closeoutStat: {flexGrow:1,flexBasis:80,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:6,backgroundColor:'#F3F5F6'},
   evidenceCounts: {gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
-  repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:'#DCE2E7',borderRadius:radius.lg,padding:16,gap:12,marginBottom:4},
+  repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:'#DCE2E7',borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
   repairNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.sm},
   compactAction: {alignSelf:"flex-start",maxWidth:"100%",backgroundColor:"#FBF8EE"},
   repairTechnicalLink: {borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},

@@ -132,10 +132,10 @@ test('local panel labels exact assessment, keeps newer unsent draft separate fro
  const identity={actor:'actor',scope:'session',environment:'api'};
  const grouped=[{latest:{id:'confirmed',projectId:'project',taskId:'full-task-identifier',photos:1,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:true},versions:1,hasCommand:false},
  {latest:{id:'new',projectId:'project',taskId:'new-task-identifier',photos:2,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:false},versions:2,hasCommand:true}];
- const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>grouped.map(g=>g.latest),readCrewLocalTaskCode:async()=>('LONG-'.repeat(15)),groupCrewLocalDrafts:rows=>grouped.filter(g=>rows.some(r=>r.id===g.latest.id)).map(g=>({...g,latest:rows.find(r=>r.id===g.latest.id)}))}}});
+ const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>grouped.map(g=>g.latest),readCrewLocalTaskCode:async()=>('LONG-'.repeat(15)),groupCrewLocalDrafts:rows=>grouped.filter(g=>rows.some(r=>r.id===g.latest.id)).map(g=>({...g,latest:rows.find(r=>r.id===g.latest.id)}))}}});
  s.render();await s.flush();
  const value=s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
  assert.match(value,/Đánh giá trước sửa đã xác nhận/);assert.match(value,/Nháp chưa gửi/);assert.match(value,/Bản lưu cũ có lịch sử gửi/);assert.doesNotMatch(value,/Nhiệm vụ đã hoàn thành/);
- const codes=s.nodes().filter(n=>n.type==='Text'&&n.props.ellipsizeMode==='middle');assert.equal(codes.length,2);assert.equal(codes[0].props.numberOfLines,1);assert.ok(codes[0].props.accessibilityLabel.includes('LONG-'));
+ const codes=s.nodes().filter(n=>n.type==='Text'&&n.props.children.includes('LONG-'.repeat(15)));assert.equal(codes.length,2);assert.equal(codes[0].props.numberOfLines,undefined);
  const buttons=s.nodes().filter(n=>n.props.title==='Mở hồ sơ');buttons[0].props.onPress();assert.equal(s.nav[0].params.id,'full-task-identifier');s.unmount();
 });

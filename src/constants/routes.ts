@@ -40,6 +40,7 @@ export const CREW_REPAIR_CORRECTION = '/(crew)/repair-correction';
 export const CREW_FIELD_REVIEW = '/(crew)/field-review';
 export const CREW_RECEIVING = '/(crew)/receiving';
 export const CREW_SYNC = '/(crew)/sync';
+export const CREW_SYNC_DETAILS = '/(crew)/sync-details';
 export const CREW_HANDOVER = '/(crew)/handover';
 
 export const DRONE_HOME = '/(drone)/home';

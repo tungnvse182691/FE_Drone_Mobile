@@ -15,7 +15,7 @@ const PERFORMANCE_STATS = [
   {
     value: '',
     label: 'Hoàn thành',
-    color: colors.secondary,
+    color: colors.brandGold,
   },
   {
     value: '',
@@ -36,7 +36,7 @@ const SETTINGS_ROWS = [
     action: 'profile' as const,
   },
   {
-    icon: 'history' as const,
+    icon: 'lock-outline' as const,
     label: 'Đổi mật khẩu',
     action: 'password' as const,
   },
@@ -73,6 +73,18 @@ export default function CrewProfileScreen() {
     router.replace('/(auth)');
   };
 
+  const confirmLogout = () => {
+    Alert.alert(
+      'Đăng xuất?',
+      'Bạn muốn đăng xuất khỏi tài khoản hiện tại?',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        { text: 'Đăng xuất', style: 'destructive', onPress: handleLogout },
+      ],
+      { cancelable: true },
+    );
+  };
+
   const handleRow = (row: (typeof SETTINGS_ROWS)[number]) => {
     switch (row.action) {
       case 'sync':
@@ -99,10 +111,11 @@ export default function CrewProfileScreen() {
   return (
     <SafeAreaScreen scroll header={<AppHeader subtitle="Hồ sơ" />}>
       <CrewContentTransition ready>
-      <Card style={styles.profileHeader}>
+      <View style={styles.profileHeader}>
+        <Text style={styles.eyebrow}>TÀI KHOẢN HOÀNG HẢI</Text>
         <View style={styles.identityRow}>
           <View style={styles.avatar} accessibilityLabel="Biểu tượng tài khoản">
-            <MaterialIcons name="person" size={28} color={colors.secondary} />
+            <MaterialIcons name="person" size={32} color={colors.primaryDark} />
           </View>
           <View style={styles.identityText}>
             <Text style={[typography.titleLg, styles.name]}>{displayName}</Text>
@@ -115,7 +128,7 @@ export default function CrewProfileScreen() {
             Mã nhân viên: {user?.employee_code?.trim() || 'Chưa có dữ liệu'}
           </Text>
         </View>
-      </Card>
+      </View>
 
       <Card style={styles.statsCard}>
         <View style={styles.statsHeading}><View style={styles.statsHeadingText}><Text style={[typography.titleMd, styles.statsTitle]}>Tiến độ nhiệm vụ</Text></View><CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại thống kê" disabled={!inbox.enabled || inbox.query.isFetching} onPress={() => { void inbox.query.refetch(); }} style={styles.refreshButton}>
@@ -127,7 +140,7 @@ export default function CrewProfileScreen() {
         <View style={styles.statsRow}>
           {PERFORMANCE_STATS.map((stat, idx) => (
             <React.Fragment key={stat.label}>
-              <View style={styles.statCol}>
+              <View style={[styles.statCol, idx === 0 && styles.completedStat]}>
                 <Text style={[typography.titleLg, styles.statNumber, { color: stat.color }]}>
                   {inbox.error || inbox.query.isPending ? '—' : String(idx === 0 ? completed : idx === 1 ? inbox.tasks.length - completed : inbox.tasks.length)}
                 </Text>
@@ -145,15 +158,19 @@ export default function CrewProfileScreen() {
 
       <Text style={[typography.labelSm, styles.sectionLabel]}>Cài đặt hệ thống</Text>
 
-      <Card style={styles.settingsCard}>
-        {SETTINGS_ROWS.map((row, index) => (
+      {[
+        { title: 'Tài khoản & bảo mật', rows: SETTINGS_ROWS.slice(0, 2) },
+        { title: 'Ứng dụng & hỗ trợ', rows: SETTINGS_ROWS.slice(2) },
+      ].map(group => <View key={group.title} style={styles.settingsCard}>
+        <Text style={styles.groupTitle}>{group.title}</Text>
+        {group.rows.map((row, index) => (
           <CrewPressable
             key={row.label}
             accessibilityRole="button"
-            style={({ pressed }) => [styles.row, index < SETTINGS_ROWS.length && styles.rowBorder, pressed && styles.rowPressed]}
+            style={({ pressed }) => [styles.row, index < group.rows.length - 1 && styles.rowBorder, pressed && styles.rowPressed]}
             onPress={() => handleRow(row)}
           >
-            <View style={styles.settingIcon}><MaterialIcons name={row.icon} size={20} color={colors.secondary} /></View>
+            <View style={styles.settingIcon}><MaterialIcons name={row.icon} size={22} color={colors.brandGold} /></View>
             <View style={styles.rowText}>
               <Text style={[typography.bodyMd, styles.rowLabel]}>{row.label}</Text>
               {row.subtitle ? <Text style={[typography.caption, styles.rowSubtitle]}>{row.subtitle}</Text> : null}
@@ -161,19 +178,19 @@ export default function CrewProfileScreen() {
             <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
           </CrewPressable>
         ))}
-        <View style={styles.row}>
+      </View>)}
+        <View style={styles.appearanceRow}>
           <MaterialIcons name="light-mode" size={20} color={colors.secondary} />
           <View style={styles.rowText}>
             <Text style={[typography.bodyMd, styles.rowLabel]}>Giao diện: Tương phản cao ngoài trời</Text>
             <Text style={[typography.caption, styles.rowSubtitle]}>Cố định chế độ sáng</Text>
           </View>
         </View>
-      </Card>
 
       <CrewPressable
         accessibilityRole="button"
         style={({ pressed }) => [styles.logoutBtn, pressed && styles.logoutPressed]}
-        onPress={handleLogout}
+        onPress={confirmLogout}
       >
         <MaterialIcons name="logout" size={18} color={colors.error} />
         <Text style={[typography.labelLg, styles.logoutText]}>Đăng xuất</Text>
@@ -188,29 +205,29 @@ export default function CrewProfileScreen() {
 }
 
 const styles = StyleSheet.create({
+  eyebrow: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1, marginBottom: spacing.md },
+  groupTitle: { ...typography.caption, color: colors.brandGold, paddingHorizontal: spacing.sm, paddingTop: spacing.sm, marginBottom: spacing.xs },
+  appearanceRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingHorizontal: spacing.md, paddingBottom: spacing.lg },
   profileHeader: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radius.xl,
+    backgroundColor: `${colors.primary}1A`,
+    marginBottom: spacing.lg,
   },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   identityText: { flex: 1, minWidth: 0, gap: spacing.xs },
-  accountDetails: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: spacing.md, paddingTop: spacing.sm, gap: spacing.xs },
+  accountDetails: { marginTop: spacing.md, gap: spacing.sm },
   avatar: {
-    width: 48,
-    height: 48,
+    width: 64,
+    height: 64,
     flexShrink: 0,
     borderRadius: radius.full,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   name: {
-    color: colors.secondary,
-    fontSize: 18,
-    lineHeight: 26,
+    color: colors.neutral,
   },
   meta: {
     color: colors.secondary,
@@ -225,10 +242,8 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto',
   },
   statsCard: {
-    borderRadius: radius.lg,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radius.xl,
+    marginBottom: spacing.lg,
   },
   statsRow: {
     flexDirection: 'row',
@@ -238,17 +253,19 @@ const styles = StyleSheet.create({
   },
   statsHeading: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.sm, gap: spacing.sm },
   statsHeadingText: { flex: 1, gap: 2 },
-  statsTitle: { color: colors.secondary },
+  statsTitle: { color: colors.neutral },
   statsCaption: { color: colors.secondary, marginTop: spacing.sm },
   refreshButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
   statCol: {
     flex: 1,
-    minWidth: 88,
+    minWidth: 80,
     alignItems: 'center',
-    padding: spacing.sm,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.lg,
     backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
   },
+  completedStat: { backgroundColor: `${colors.primary}1A` },
   statLabel: {
     color: colors.secondary,
     marginTop: spacing.xs,
@@ -257,28 +274,27 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     fontFamily: 'Roboto',
   },
-  statNumber: { fontSize: 24, lineHeight: 32, color: colors.secondary, fontVariant: ['tabular-nums'] },
+  statNumber: { fontSize: 32, lineHeight: 40, color: colors.secondary, fontVariant: ['tabular-nums'] },
   sectionLabel: {
     color: colors.secondary,
-    fontSize: 13,
-    lineHeight: 18,
+    ...typography.titleMd,
     marginBottom: spacing.sm,
   },
   settingsCard: {
-    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
     marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
     paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
   },
-  settingIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
+  settingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: `${colors.primary}14`, borderRadius: radius.lg },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingVertical: spacing.sm,
+    paddingVertical: spacing.md,
     paddingHorizontal: spacing.xs,
-    minHeight: 56,
+    minHeight: 64,
     borderRadius: radius.md,
   },
   rowBorder: {
@@ -306,12 +322,10 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingVertical: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: '#FFFAFA',
-    borderWidth: 1,
-    borderColor: colors.error,
+    backgroundColor: `${colors.error}0D`,
   },
   logoutPressed: {
-    backgroundColor: '#F8EFEF',
+    backgroundColor: `${colors.error}1A`,
   },
   logoutText: {
     color: colors.error,

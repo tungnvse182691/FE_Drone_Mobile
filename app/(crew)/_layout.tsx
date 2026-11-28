@@ -4,7 +4,8 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
-import { CREW_HANDOVER, CREW_SYNC } from '../../src/constants/routes';
+import { CREW_HANDOVER, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { colors } from '../../src/design-tokens';
 
 const CREW_TABS = [
   { icon: 'home', iconFamily: 'material' as const, label: 'Trang chủ', route: '/(crew)/home' },
@@ -27,7 +28,7 @@ const CREW_TABS = [
       '/(crew)/receiving',
     ],
   },
-  { icon: 'sync', iconFamily: 'material' as const, label: 'Đồng bộ', route: CREW_SYNC, activePrefixes: [CREW_SYNC, CREW_HANDOVER] },
+  { icon: 'sync', iconFamily: 'material' as const, label: 'Đồng bộ', route: CREW_SYNC, activePrefixes: [CREW_SYNC, CREW_SYNC_DETAILS, CREW_HANDOVER] },
   { icon: 'person', iconFamily: 'material' as const, label: 'Hồ sơ', route: '/(crew)/profile' },
 ];
 
@@ -48,7 +49,8 @@ export default function CrewLayout() {
           </Stack>
         </View>
         <SafeAreaView edges={['bottom']}>
-          <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew" />
+          <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew"
+            activeColor={colors.brandGold} />
         </SafeAreaView>
       </CrewScreenShell>
     </ProviderInsetScreens>

@@ -15,7 +15,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { CrewOfflinePanel } from '../../src/components/crew/CrewOfflinePanel';
 import { CrewLocalDraftPanel } from '../../src/components/crew/CrewLocalDraftPanel';
-import { CREW_HANDOVER } from '../../src/constants/routes';
+import { CREW_HANDOVER, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { subscribeToCrewHandoverChange } from '../../src/store/crewHandoverRefresh';
 
 const OUTBOX_KIND_LABELS: Record<string, string> = {
@@ -52,18 +52,19 @@ export function crewSyncPayload(item: OutboxItem): Record<string, unknown> {
   return payload as Record<string, unknown>;
 }
 
-export default function CrewSyncScreen() {
+export type CrewSyncSection = 'overview' | 'queue' | 'downloads' | 'drafts' | 'device' | 'legacy';
+const SECTION_TITLES: Record<CrewSyncSection, string> = { overview: 'Đồng bộ dữ liệu', queue: 'Hàng đợi & lịch sử', downloads: 'Bản tải & khôi phục', drafts: 'Hồ sơ trên thiết bị', device: 'Thiết bị & nhật ký', legacy: 'Hồ sơ cũ cần đối soát' };
+export default function CrewSyncScreen({ section = 'overview' }: { section?: CrewSyncSection }) {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
   if(!identity||identity.role!=='REPAIR_CREW')return <SafeAreaScreen header={<AppHeader subtitle="Đồng bộ" />}><Text>Cần phiên đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
-  return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} />;
+  return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} />;
 }
-function CrewSyncContent({ identity }: { identity: QueueIdentity }) {
+function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueIdentity; section?: CrewSyncSection }) {
   const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
-  const [showLegacy, setShowLegacy] = useState(false);
   const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
@@ -121,12 +122,12 @@ function CrewSyncContent({ identity }: { identity: QueueIdentity }) {
   };
 
   return (
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Đồng bộ" />}>
+    <SafeAreaScreen scroll header={<AppHeader subtitle={section === 'overview' ? 'Đồng bộ' : SECTION_TITLES[section]} showBack={section !== 'overview'} fallbackRoute={CREW_SYNC} />}>
       <CrewContentTransition ready>
         <View style={styles.titleRow}>
           <View style={styles.titleGroup}>
-            <Text style={styles.pageTitle}>Đồng bộ dữ liệu</Text>
-            <Text style={styles.caption}>Chưa xác định trạng thái kết nối</Text>
+            <Text style={styles.pageTitle}>{SECTION_TITLES[section]}</Text>
+            {section === 'overview' ? <Text style={styles.caption}>Chưa xác định trạng thái kết nối</Text> : null}
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
             accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
@@ -135,11 +136,11 @@ function CrewSyncContent({ identity }: { identity: QueueIdentity }) {
           </Pressable>
         </View>
 
-        <CrewOfflinePanel identity={identity} refreshSignal={panelRefreshSignal} />
-        <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} />
-        <Card style={styles.support}>
+        {['overview', 'queue', 'downloads', 'device'].includes(section) ? <CrewOfflinePanel identity={identity} refreshSignal={panelRefreshSignal} section={section as 'overview' | 'queue' | 'downloads' | 'device'} /> : null}
+        {section === 'overview' || section === 'drafts' ? <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} overview={section === 'overview'} /> : null}
+        {section === 'overview' || section === 'legacy' ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Hỗ trợ và khôi phục</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Bàn giao hồ sơ" style={styles.supportRow} onPress={() => {
+          {section === 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Bàn giao hồ sơ" style={styles.supportRow} onPress={() => {
             if (active()) router.navigate(CREW_HANDOVER);
           }}>
             <MaterialIcons name="lock-outline" size={22} color={colors.brandGold} />
@@ -148,15 +149,15 @@ function CrewSyncContent({ identity }: { identity: QueueIdentity }) {
               <Text style={styles.caption}>Gửi hoặc nhận hồ sơ đã ký</Text>
             </View>
             <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
-          </Pressable>
+          </Pressable> : null}
           {outboxRows.length > 0 ? <>
-            <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ cũ cần đối soát" accessibilityState={{ expanded: showLegacy }}
-              style={styles.supportRow} onPress={() => setShowLegacy(value => !value)}>
+            {section === 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ cũ cần đối soát"
+              style={styles.supportRow} onPress={() => { if (active()) router.push({pathname: CREW_SYNC_DETAILS, params: {section: 'legacy'}}); }}>
               <MaterialIcons name="history" size={22} color={colors.brandGold} />
               <Text style={[styles.label, styles.rowBody]}>Hồ sơ cũ cần đối soát ({outboxRows.length})</Text>
-              <MaterialIcons name={showLegacy ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
-            </Pressable>
-            {showLegacy ? <View style={styles.legacyList}>
+              <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+            </Pressable> : null}
+            {section === 'legacy' ? <View style={styles.legacyList}>
               <Text style={styles.caption}>Các mục này được giữ trên máy để kiểm tra với người phụ trách.</Text>
               {outboxRows.map(row => <View key={row.id} style={styles.legacyItem}>
                 <Text style={styles.label}>{OUTBOX_KIND_LABELS[row.kind] ?? 'Thao tác đã lưu'}</Text>
@@ -165,8 +166,8 @@ function CrewSyncContent({ identity }: { identity: QueueIdentity }) {
                 {!/^[a-f0-9]{64}$/i.test(row.checksum_sha256 ?? '') ? <Text style={styles.caption}>Cần kiểm tra tính toàn vẹn của hồ sơ.</Text> : null}
               </View>)}
             </View> : null}
-          </> : null}
-        </Card>
+          </> : section === 'legacy' ? <Text style={styles.caption}>Chưa có hồ sơ cũ cần đối soát.</Text> : null}
+        </Card> : null}
         {toast ? <Toast type="info" message={toast} /> : null}
       </CrewContentTransition>
     </SafeAreaScreen>
@@ -178,9 +179,9 @@ const styles = StyleSheet.create({
   titleGroup: { flexGrow: 1, flexBasis: 170, flexShrink: 1, gap: spacing.xs },
   pageTitle: { ...typography.titleLg, color: colors.neutral },
   refresh: { minWidth: 48, minHeight: 48, flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  support: { borderWidth: 1, borderColor: colors.border, gap: spacing.sm },
+  support: { gap: spacing.sm, borderRadius: radius.xl, marginBottom: spacing.md },
   sectionTitle: { ...typography.titleMd, color: colors.neutral },
-  supportRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+  supportRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
   rowBody: { flex: 1, gap: spacing.xs },
   label: { ...typography.labelLg, color: colors.neutral },
   caption: { ...typography.caption, color: colors.secondary },

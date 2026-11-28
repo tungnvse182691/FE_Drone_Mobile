@@ -132,9 +132,15 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
     </View> : null}
     {inbox.query.hasNextPage && !inbox.error ? <View style={[styles.inboxMore, homePresentation && styles.homeInboxMore]}>
       <Button variant="secondary" title="Tải thêm" icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />}
+        pressedStyle={{ backgroundColor: '#F3ECD6' }}
         style={[styles.inboxMoreButton, tasksPresentation && styles.tasksInboxMoreButton, homePresentation && styles.homeInboxMoreButton]}
         loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} />
-    </View> : null}
+    </View> : homePresentation && inbox.enabled && !inbox.error && !inbox.query.isPending && inbox.query.hasNextPage === false && (inbox.query.data?.pages.length ?? 0) > 1 && inbox.tasks.length > 0 ?
+      <View style={[styles.inboxMore, styles.homeInboxMore]}>
+        <View style={[styles.inboxMoreButton, styles.homeInboxMoreButton, styles.homeInboxEnd]}>
+          <Text style={[typography.labelLg, styles.inboxSubtitle]}>Đã tải hết nhiệm vụ</Text>
+        </View>
+      </View> : null}
     </View>
     </View>
   </Card>;
@@ -236,12 +242,12 @@ export const TASK_MODE_CHIP: Record<CrewTask['task_mode'], { variant: ChipVarian
 };
 
 /** Calendar grouping is presentation only: original deadlines and task order are retained. */
-export function crewTasksDueGroups(tasks: CrewTask[], now = Date.now()) {
+export function crewTasksDueGroups(tasks: CrewTask[], now = Date.now(), segment: TaskSegment = 'active') {
   const day = (value: number) => Math.floor((value + 7 * 60 * 60 * 1000) / 86400000);
   const today = day(now);
   const weekday = new Date(today * 86400000).getUTCDay();
   const weekEnd = today + (weekday === 0 ? 0 : 7 - weekday);
-  const labels = ['Quá hạn', 'Hôm nay', 'Ngày mai', 'Tuần này', 'Sau tuần này', 'Chưa có hạn'];
+  const labels = [segment === 'active' ? 'Quá hạn' : 'Hạn đã qua', 'Hôm nay', 'Ngày mai', 'Tuần này', 'Sau tuần này', 'Chưa có hạn'];
   const groups = labels.map(label => ({ label, tasks: [] as CrewTask[] }));
   for (const task of tasks) {
     const due = Date.parse(task.due_label);
@@ -317,7 +323,7 @@ export default function CrewTasksScreen() {
   ];
   // API037 has already applied the AND filters across the full server collection.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
-  const groups = crewTasksDueGroups(list);
+  const groups = crewTasksDueGroups(list, Date.now(), segment);
   const tabCount = (key: TaskSegment) => summaryItems.size ? (key === 'done' ? completed : key === 'active' ? loaded.filter(task => !crewTaskIsComplete(task) && !['CANCELLED', 'REJECTED', 'UNKNOWN'].includes(task.status.toUpperCase())).length : loaded.filter(task => ['CANCELLED', 'REJECTED', 'UNKNOWN'].includes(task.status.toUpperCase())).length) : key === segment && !inbox.query.isPending ? list.length : '—';
   const ripple = { color: '#1A1D2020' };
 
@@ -504,6 +510,7 @@ const styles = StyleSheet.create({
   homeInboxBody: { paddingHorizontal: 0, paddingVertical: 0 },
   homeInboxMore: { width: '100%', marginLeft: 0, marginTop: spacing.sm },
   homeInboxMoreButton: { width: '100%' },
+  homeInboxEnd: { alignItems: 'center', justifyContent: 'center', paddingVertical: 12, borderColor: 'transparent', backgroundColor: 'transparent' },
   inboxPanel: {
     padding: 0,
     marginBottom: spacing.md,

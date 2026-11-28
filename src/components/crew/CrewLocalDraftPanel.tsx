@@ -8,11 +8,21 @@ import { Button } from '../Button';
 import { groupCrewLocalDrafts, readCrewLocalDrafts, readCrewLocalTaskCode, type CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { colors, radius, spacing, typography } from '../../design-tokens';
+import { CREW_SYNC_DETAILS } from '../../constants/routes';
+import { CrewDraftPreview } from './CrewDraftPreview';
 
-export function CrewLocalDraftPanel({identity,refreshSignal=0}:{identity:QueueIdentity;refreshSignal?:number}) {
+/** Technical fixture codes remain available as secondary, selectable metadata. */
+export function crewDraftHeading(code?: string | null): string {
+  if (!code || /^(FIELD|REPAIR)-[a-f0-9-]{32,36}$/i.test(code)) return code?.startsWith('REPAIR-') ? 'Hồ sơ sửa chữa' : code?.startsWith('FIELD-') ? 'Hồ sơ đo kiểm' : 'Hồ sơ nhiệm vụ';
+  return code;
+}
+
+export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{identity:QueueIdentity;refreshSignal?:number;overview?:boolean}) {
   const router = useRouter();
   const [rows,setRows]=useState<CrewLocalDraftSummary[]>([]),[error,setError]=useState('');
   const [loading,setLoading]=useState(false),[expanded,setExpanded]=useState(false);
+  const [showVersions,setShowVersions]=useState<string[]>([]);
+  const [preview,setPreview]=useState<CrewLocalDraftSummary|null>(null);
   const sequence=useRef(0);
   const lookup=useRef<AbortController|null>(null);
   useEffect(()=>()=>{sequence.current++;lookup.current?.abort();},[]);
@@ -40,9 +50,16 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0}:{identity:QueueId
   useEffect(()=>{if(refreshSignal>0)void refresh();},[refresh,refreshSignal]);
   if(!sameQueueIdentity(identity))return null;
   const groups=groupCrewLocalDrafts(rows),visible=expanded?groups:groups.slice(0,3);
-  return <Card style={{gap:spacing.sm,marginBottom:spacing.md,borderWidth:1,borderColor:'#DCE2E7'}}>
+  if (overview) return <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ trên thiết bị" style={styles.overview} onPress={() => {
+    if (sameQueueIdentity(identity)) router.push({pathname:CREW_SYNC_DETAILS,params:{section:'drafts'}});
+  }}>
+    <View style={styles.overviewIcon}><MaterialIcons name="folder-open" size={24} color={colors.brandGold}/></View>
+    <View style={styles.overviewBody}><Text style={styles.taskTitle}>Hồ sơ trên thiết bị</Text><Text style={styles.secondaryText}>{loading ? 'Đang đọc hồ sơ…' : error || `${groups.length} nhiệm vụ · ${rows.length} bản lưu`}</Text></View>
+    <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
+  </Pressable>;
+  return <Card style={{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.xl}}>
     <View style={{flexDirection:'row',alignItems:'center',gap:spacing.sm}}>
-      <Text style={[typography.titleMd,{flex:1,color:'#192D40',fontSize:16,lineHeight:24}]}>Hồ sơ trên thiết bị</Text>
+      <Text style={[typography.titleMd,{flex:1,color:colors.neutral}]}>Hồ sơ trên thiết bị</Text>
     </View>
     {loading?<View style={styles.loadingNotice} accessibilityLiveRegion="polite">
       <ActivityIndicator size="small" color={colors.brandGold}/>
@@ -51,15 +68,30 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0}:{identity:QueueId
     {error?<Text accessibilityLiveRegion="polite" style={{color:colors.error}}>{error}</Text>:null}
     {!loading&&!error&&!rows.length?<Text style={[typography.bodyMd,{color:colors.secondary}]}>Chưa có hồ sơ lưu trên thiết bị.</Text>:null}
     {visible.map(({latest:row,versions,hasCommand})=><View key={JSON.stringify([row.projectId,row.taskId])} style={styles.draftRow}>
-      <Text selectable numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={row.taskCode ? `Mã nhiệm vụ: ${row.taskCode}` : undefined} style={styles.taskTitle}>{row.taskCode || 'Hồ sơ nhiệm vụ'}</Text>
+      <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{crewDraftHeading(row.taskCode)}</Text></View>
+      {row.taskCode && row.taskCode !== crewDraftHeading(row.taskCode) ? <Text selectable style={styles.technicalCode}>Mã nguồn: {row.taskCode}</Text> : null}
       <Text style={[typography.caption,styles.secondaryText]}>
         {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
       </Text>
       {row.updatedAt ? <Text style={[typography.caption,styles.secondaryText]}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
       <Text style={[typography.bodyMd,styles.stateText]}>{row.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':row.hasCommand?'Có lịch sử gửi · mở hồ sơ để xem kết quả':row.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
       {hasCommand&&!row.hasCommand?<Text style={typography.caption}>Bản lưu cũ có lịch sử gửi</Text>:null}
-      {versions>1?<Text style={typography.caption}>{versions} bản lưu được giữ trên máy</Text>:null}
-      <Button style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId}});}}/>
+      {versions>1?<>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${versions} bản lưu`} accessibilityState={{expanded:showVersions.includes(row.id)}} style={styles.versionsButton} onPress={()=>setShowVersions(keys=>keys.includes(row.id)?keys.filter(key=>key!==row.id):[...keys,row.id])}>
+          <Text style={styles.taskTitle}>{versions} bản lưu được giữ trên máy</Text><MaterialIcons name={showVersions.includes(row.id)?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
+        </Pressable>
+        {showVersions.includes(row.id)?rows.filter(value=>value.projectId===row.projectId&&value.taskId===row.taskId).map((version,index)=><View key={version.id} style={styles.version}>
+          <Text style={styles.taskTitle}>Bản lưu {index+1}</Text>
+          <Text style={styles.secondaryText}>{version.measurements} số đo · {version.photos} ảnh · {version.verifiedPhotos} ảnh đã xác minh</Text>
+          <Text style={styles.secondaryText}>{version.updatedAt?new Date(version.updatedAt).toLocaleString('vi-VN'):'Chưa có thời điểm lưu'}</Text>
+          <Text style={styles.secondaryText}>{version.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':version.hasCommand?'Có lịch sử gửi':version.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
+          <Button title={`Xem bản lưu ${index+1}`} variant="text" style={styles.openButton} onPress={()=>{if(sameQueueIdentity(identity))setPreview(version);}}/>
+        </View>):null}
+      </>:null}
+      <View style={styles.actions}>
+        <Button style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId}});}}/>
+        {versions===1?<Button title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
+      </View>
     </View>)}
     {groups.length>3?<Pressable
       accessibilityRole="button"
@@ -71,22 +103,31 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0}:{identity:QueueId
       <Text style={styles.expandLabel}>{expanded?'Thu gọn':`Xem thêm ${groups.length-3} nhiệm vụ`}</Text>
       <MaterialIcons name={expanded?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
     </Pressable>:null}
+    {preview?<CrewDraftPreview identity={identity} row={preview} onClose={()=>setPreview(null)}/>:null}
   </Card>;
 }
 
 const styles=StyleSheet.create({
-  loadingNotice:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:12,borderRadius:radius.md,backgroundColor:'#FBF8EE',borderWidth:1,borderColor:'#E9E1CC'},
+  overview:{flexDirection:'row',alignItems:'center',gap:spacing.md,backgroundColor:colors.surface,padding:spacing.md,borderRadius:radius.xl,marginBottom:spacing.lg,minHeight:80},
+  overviewIcon:{width:44,height:44,borderRadius:radius.lg,backgroundColor:`${colors.primary}14`,alignItems:'center',justifyContent:'center'},
+  overviewBody:{flex:1,gap:spacing.xs},
+  draftHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  technicalCode:{...typography.caption,color:colors.secondary},
+  versionsButton:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,minHeight:48},
+  version:{padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,gap:spacing.xs},
+  loadingNotice:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:`${colors.primary}14`},
   loadingText:{color:colors.secondary,flex:1,lineHeight:18},
-  draftRow:{gap:spacing.xs,borderTopWidth:1,borderColor:colors.border,paddingTop:spacing.sm},
-  secondaryText:{color:colors.secondary,lineHeight:18},
+  draftRow:{gap:spacing.sm,borderTopWidth:1,borderColor:colors.border,paddingTop:spacing.md,paddingBottom:spacing.md},
+  secondaryText:{...typography.caption,color:colors.secondary,lineHeight:18},
+  actions:{flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,alignItems:'center'},
   stateText:{color:colors.secondary},
   expandButton:{
     alignSelf:'center',minHeight:48,marginTop:spacing.sm,paddingVertical:12,paddingHorizontal:spacing.md,
     flexDirection:'row',alignItems:'center',justifyContent:'center',gap:spacing.sm,
-    borderWidth:1,borderColor:'#89939F',borderRadius:radius.lg,backgroundColor:'#FBF8EE',
+    borderRadius:radius.lg,backgroundColor:`${colors.primary}14`,
   },
-  expandButtonPressed:{backgroundColor:'#F3ECD6'},
+  expandButtonPressed:{backgroundColor:`${colors.primary}26`},
   taskTitle:{...typography.labelLg,color:colors.neutral},
-  openButton:{alignSelf:'flex-end',minHeight:48,maxWidth:'100%',paddingHorizontal:spacing.md,borderWidth:1,borderColor:'#89939F',borderRadius:radius.lg,backgroundColor:'#FBF8EE'},
+  openButton:{alignSelf:'flex-start',minHeight:48,maxWidth:'100%',paddingHorizontal:spacing.md,borderRadius:radius.md,backgroundColor:`${colors.primary}14`},
   expandLabel:{...typography.labelLg,color:colors.secondary,flexShrink:1,textAlign:'center'},
 });
