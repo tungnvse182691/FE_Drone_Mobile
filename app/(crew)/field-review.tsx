@@ -10,7 +10,7 @@ import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/Button';
 import { Chip } from '../../src/components/Chip';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
-import { CrewPressable, CrewContentTransition } from '../../src/components/crew/CrewMotion';
+import { CrewPressable, CrewContentTransition, useCrewReducedMotion } from '../../src/components/crew/CrewMotion';
 import { FastTrackDraftChecklist } from '../../src/components/crew/CrewFastTrackEligibility';
 import { fastTrackDraftIssues, measurementDraftIssues } from '../../src/api/crewFastTrackFeedback';
 import { CrewFastTrackMeasurementGuide } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
@@ -217,6 +217,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const context=()=>currentFieldContext(task.projectId,task.id);
   const current=(c: NonNullable<ReturnType<typeof context>>)=>active.current&&JSON.stringify(context())===JSON.stringify(c);
   const [transferProgress,setTransferProgress]=useState<{captureId:string;percent:number}|null>(null);
+  const reduced = useCrewReducedMotion();
   const loadRepairRecovery=useCallback(async(c:NonNullable<ReturnType<typeof context>>,fieldSubmissionId?:string)=>{
     const sequence=loadSequence.current;
     if(!supplementMode){setRepairRecovery(null);return;}
@@ -538,7 +539,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </CrewPressable><CrewPhotoInfo label={`Ảnh ${index+1} · ${label}`} coordinates={local?.coordinates} capturedAt={e.capturedAt??local?.capturedAt} localMetadata={!!local}/></View>;
         })}</View>
       </Card>:serverLoaded&&!loading?<Card style={styles.card}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Chưa có hồ sơ đã gửi.</Text></Card>:null}
-      <Modal visible={!!preview} transparent animationType="fade" onRequestClose={()=>setPreview(null)}>
+      <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
         <View style={styles.previewBackdrop} accessibilityViewIsModal>
           {preview?<Image accessibilityLabel="Ảnh bằng chứng từ máy chủ" source={{uri:preview}} style={styles.previewImage} resizeMode="contain"/>:null}
           <Button variant="secondary" title="Đóng ảnh" style={styles.previewClose} onPress={()=>setPreview(null)}/>
@@ -626,7 +627,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </SafeAreaProvider>
         </Modal>
         {!showEvidenceSection?evidenceCard:null}
-        {showEvidenceSection?<Modal visible animationType="slide" onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
+        {showEvidenceSection?<Modal visible animationType={reduced?'none':'slide'} onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
           <SafeAreaProvider><SafeAreaScreen scroll header={<AppHeader subtitle="Ảnh bằng chứng" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>}>
             {evidenceCard}
           </SafeAreaScreen></SafeAreaProvider>
@@ -664,14 +665,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 
       </>:null}
       {serverLoaded&&latest&&repairContext?<Button variant="secondary" title={linkedSubmission||finalConfirmed||repairAccepted?'Xem hồ sơ hoàn tất':'Tiếp tục hồ sơ hoàn tất'} disabled={busy||cancelling||loading} onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
-      <Modal visible={!!deleteTarget} transparent animationType="fade" onRequestClose={()=>setDeleteTarget(null)}>
+      <Modal visible={!!deleteTarget} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setDeleteTarget(null)}>
         <View style={styles.modalBackdrop}><View style={styles.confirmModal} accessibilityViewIsModal>
           <Text style={styles.sectionTitle}>Xóa ảnh cục bộ?</Text>
           <Text style={styles.muted}>Chỉ ảnh đã chứng minh còn LOCAL mới được xóa. Ảnh đang tải, đã xác minh hoặc có lệnh chưa đối soát sẽ được giữ nguyên.</Text>
           <View style={styles.modalActions}><Button variant="text" title="Hủy" onPress={()=>setDeleteTarget(null)} /><Button variant="secondary" title="Xóa ảnh" onPress={confirmRemoveLocalCapture} /></View>
         </View></View>
       </Modal>
-      <Modal visible={!!cancelTarget} transparent animationType="fade" onRequestClose={()=>setCancelTarget(null)}>
+      <Modal visible={!!cancelTarget} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setCancelTarget(null)}>
         <View style={styles.modalBackdrop}><View style={styles.confirmModal}>
           <Text style={styles.sectionTitle}>{draft?.captures.find(c=>c.id===cancelTarget)?.cancelState?'Đối soát phiên hủy?':'Hủy phiên tải ảnh?'}</Text>
           <Text style={styles.muted}>Ảnh trên thiết bị và lệnh đã lưu vẫn được giữ. Nếu kết quả hủy chưa rõ, thao tác này có thể gửi lại yêu cầu hủy đúng phiên cũ; máy chủ sẽ quyết định trạng thái cuối.</Text>

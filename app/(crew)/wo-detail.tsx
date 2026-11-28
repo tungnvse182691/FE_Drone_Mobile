@@ -228,7 +228,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
     <SafeAreaScreen scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
       <CrewContentTransition ready={ready}>
       <CrewPressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách" testID="crew-detail-back" style={styles.backRow} onPress={() => router.replace('/(crew)/tasks')}>
-        <MaterialIcons name="arrow-back" size={20} color={colors.secondary} /><Text style={[typography.labelLg, { color: colors.secondary }]}>Quay lại danh sách</Text>
+        <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>
       </CrewPressable>
       <Card style={[styles.card, styles.detailCard, styles.detailHero]}>
         <Text selectable style={styles.detailId}>{fresh.wo_code || `ID nhiệm vụ: ${fresh.id.slice(0,8)}`}</Text>
@@ -654,7 +654,8 @@ const styles = StyleSheet.create({
   statHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   repairPlan: {gap:spacing.sm,padding:spacing.md,marginTop:spacing.md,borderWidth:1,borderColor:colors.border},
 
-  backRow: { alignSelf: 'flex-start', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm, paddingHorizontal: spacing.sm },
+  backRow: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: '#FBF8EE', borderWidth: 1, borderColor: '#E8D9A8', borderRadius: radius.lg, overflow: 'hidden' },
+  backLabel: { ...typography.labelLg, lineHeight: 21, color: colors.primaryDark, flexShrink: 1 },
   topBar: { padding: spacing.md },
   card: { marginBottom: spacing.md, gap: spacing.md, borderWidth: 1, borderColor: '#E8D9A8', borderRadius: radius.lg },
   hero: { backgroundColor: '#FFFCF4' },

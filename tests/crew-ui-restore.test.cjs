@@ -35,6 +35,14 @@ test('Crew Submitted detail renders instructions with null GPS, hidden technical
  const buttons=s.nodes().filter(n=>n.type==='Button');for(const title of ['Dẫn đường','Nhận nhiệm vụ','Từ chối nhiệm vụ','Bắt đầu nhiệm vụ'])assert.equal(buttons.some(n=>n.props.title===title),false);
  assert.equal(s.h.calls.length,0);const toggle=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityState?.expanded===false);toggle.props.onPress();s.render();assert.match(textNodes(s),new RegExp(taskId));s.unmount();
 });
+
+test('Crew return-to-list control retains the original Crew route and does not issue commands',async()=>{
+ const {s,nav}=detailScreen(task());s.render();await s.flush();
+ const back=s.nodes().find(n=>n.props.testID==='crew-detail-back');
+ assert.equal(back.props.accessibilityRole,'button');
+ assert.equal(back.props.accessibilityLabel,'Quay lại danh sách');
+ back.props.onPress();assert.deepEqual(nav,['/(crew)/tasks']);assert.equal(s.h.calls.length,0);s.unmount();
+});
 for(const [status,expected] of [[401,/đăng nhập/],[403,/quyền/],[409,/thay đổi/],[412,/thay đổi/]])test(`Crew read ${status} remains actionable without granting capability`,()=>{
  const label=pure('crewReadError');assert.match(label({response:{status}}),expected);
 });

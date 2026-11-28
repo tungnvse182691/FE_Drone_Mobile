@@ -78,7 +78,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewFastTrackMeasurementGuide'))return{CrewFastTrackMeasurementGuide:'CrewFastTrackMeasurementGuide'};
     // Screen handler tests keep motion as a transparent native-control boundary.
     // CrewMotion itself is exercised with a Reanimated mock in crew-home-motion.
-    if(name.endsWith('/crew/CrewMotion')||name==='./CrewMotion')return{CrewPressable:'Pressable',CrewContentTransition:'CrewContentTransition'};
+    if(name.endsWith('/crew/CrewMotion')||name==='./CrewMotion')return{CrewPressable:'Pressable',CrewContentTransition:'CrewContentTransition',useCrewReducedMotion:()=>true};
     if(name.endsWith('/crew/CrewRepairFacts'))return{CrewRepairFacts:'CrewRepairFacts'};
     if(name.endsWith('/crew/CrewOfflinePreparation'))return{CrewOfflinePreparation:'CrewOfflinePreparation'};
     if(name.endsWith('/crew/CrewOfflineFieldTask'))return{CrewOfflineFieldTask:'CrewOfflineFieldTask'};

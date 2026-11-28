@@ -4,7 +4,7 @@ import Animated, { cancelAnimation, ReduceMotion, useAnimatedStyle, useSharedVal
 import { useFocusEffect } from 'expo-router';
 
 /** Crew-only opt-in. Stay static until the OS preference is known; listen live. */
-function useCrewReducedMotion() {
+export function useCrewReducedMotion() {
   const [reduced, setReduced] = useState(true);
   useEffect(() => {
     let active = true, changed = false;
