@@ -16,7 +16,10 @@ export function measurementDraftIssues(measurements: readonly FieldMeasurementIn
     const add=(message:string,invalid=false)=>issues.push({section:'measurements',sampleId:m.sampleId,message:`${name}: ${message}`,invalid});
     if(!m.instrument?.trim())add('nhập dụng cụ đo thực tế.',true);
     if(!m.method?.trim())add('nhập phương pháp đo thực tế.',true);
-    if(!m.unit?.trim()||!m.dimension?.trim())add('kiểm tra đơn vị và đại lượng đo.',true);
+    const unit=m.unit?.trim().toLowerCase();
+    if(!unit||!m.dimension?.trim()||(measurementTypes.includes(m.type)&&(m.type==='Area'
+      ?m.dimension!=='AREA'||unit!=='m²'
+      :m.dimension!=='LENGTH'||!['mm','cm','m'].includes(unit))))add('kiểm tra đơn vị và đại lượng đo.',true);
     if(m.value===null){add('chưa xác định giá trị; giữ nguyên nếu chưa đo được.');if(m.state!=='UNKNOWN'||!m.unknownReason?.trim())add('ghi lý do chưa đo.',true);}
     else if(m.state!=='KNOWN'||!Number.isFinite(m.value)||m.value<0)add('nhập số thực tế từ 0 trở lên.',true);
     if(m.latitude==null||m.longitude==null){if(!m.locationReason?.trim())add('ghi lý do chưa có tọa độ quan sát.',true);}

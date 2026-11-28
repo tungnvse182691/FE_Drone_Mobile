@@ -88,6 +88,19 @@ test('owner FT validation identifies method/instrument/unknown reason and observ
  issues=api.measurementDraftIssues([{...measurement,state:'UNKNOWN',value:null,unknownReason:''}]);assert.ok(issues.some(i=>i.invalid&&i.message.includes('lý do chưa đo')));
  for(const value of [NaN,Infinity,-1])assert.ok(api.measurementDraftIssues([{...measurement,value}]).some(i=>i.invalid));
 });
+
+test('owner FT reports nonempty dimension/unit mismatches using the captured-measurement contract without rewriting input',()=>{
+ const {api,measurement}=feedbackFixture();
+ for(const change of [{dimension:'AREA'},{unit:'kg'},{type:'Area',dimension:'LENGTH',unit:'m²'},{type:'Area',dimension:'AREA',unit:'cm'}]){
+  const input={...measurement,...change},before=JSON.stringify(input);
+  assert.ok(api.measurementDraftIssues([input]).some(i=>i.invalid&&i.sampleId==='sample'&&/đơn vị và đại lượng đo/.test(i.message)),JSON.stringify(change));
+  assert.equal(JSON.stringify(input),before);
+ }
+ for(const type of ['DepressionDepth','SlabFaultingHeight','ShoulderErosionExtent','DepressionLength','DepressionWidth'])for(const unit of ['mm','cm','m','CM']){
+  assert.equal(api.measurementDraftIssues([{...measurement,type,unit}]).length,0);
+ }
+ assert.equal(api.measurementDraftIssues([{...measurement,type:'Area',dimension:'AREA',unit:'m²',value:0}]).length,0);
+});
 test('owner FT evidence/location checklist explains exact remediation and never assumes policy safety flags',()=>{
  const {api,draft,task}=feedbackFixture();
  for(const proof of [null,{kind:'UNKNOWN'},{kind:'GPS_CAPTURE'},{kind:'POSITION_CHECKLIST',checklist:'SLAB_MARKINGS_CONFIRMED',observedSlabId:'another'}])assert.ok(api.fastTrackDraftIssues({...draft,locationProof:proof},task).some(i=>i.section==='position'));
@@ -102,6 +115,17 @@ test('owner FT evidence/location checklist explains exact remediation and never 
 test('owner FT unavailable or contradictory policy never supplies invented ranges',()=>{
  const {api,draft,task,view}=feedbackFixture();
  for(const override of [{policyState:'UNAVAILABLE'},{policyRevisionId:null},{rules:[]},{rules:[{code:'Area',unit:'m2',minimum:3,maximum:1}]},{missingReasons:['PINNED_POLICY_SOURCE_MISMATCH']}])assert.ok(!api.fastTrackDraftIssues(draft,task,{...view,...override}).some(i=>i.message.includes('chính sách')));
+});
+
+test('owner FT distinguishes missing segment, chainage, route mismatch and duplicate policy samples',()=>{
+ const {api,draft,task,view,measurement}=feedbackFixture();
+ const segmentTask={...task,slabId:null,segmentSetId:'set'};
+ for(const proof of [
+  {kind:'POSITION_CHECKLIST',checklist:'SEGMENT_MARKINGS_CONFIRMED',observedChainageMeters:2},
+  {kind:'POSITION_CHECKLIST',checklist:'ROUTE_CHAINAGE_MARKINGS_CONFIRMED',observedRouteVersionId:'route',observedChainageMeters:null},
+  {kind:'POSITION_CHECKLIST',checklist:'ROUTE_CHAINAGE_MARKINGS_CONFIRMED',observedRouteVersionId:'other',observedChainageMeters:2},
+ ])assert.ok(api.fastTrackDraftIssues({...draft,locationProof:proof},segmentTask,view).some(i=>i.section==='position'));
+ assert.ok(api.fastTrackDraftIssues({...draft,measurements:[measurement,{...measurement,sampleId:'second'}]},task,view).some(i=>i.message.includes('cần đúng một số đo')));
 });
 test('owner FT maps every current policy/execution enum reason and leaves unknown safe trace code',()=>{
  const {api}=feedbackFixture();const enums=['NOTCONFIGURED','UNKNOWNMEASUREMENT','WRONGUNIT','THRESHOLDNOTMET','STOPCONDITION','MEASUREONLY','UNPROVENTIME','EXPIRED','SCOPEMISMATCH','CURRENTAUTHORITYDENIED','ROADNOTHANDEDOVER','COVERAGEUNKNOWN','COVERAGEDENIED','POLICYUNAVAILABLE','LOCATIONUNVERIFIED','CHECKLISTINCOMPLETE','REVOKED'];

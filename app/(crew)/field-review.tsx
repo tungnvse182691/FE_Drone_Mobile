@@ -14,13 +14,16 @@ import { CrewPressable, CrewContentTransition, useCrewReducedMotion } from '../.
 import { FastTrackDraftChecklist } from '../../src/components/crew/CrewFastTrackEligibility';
 import { fastTrackDraftIssues, measurementDraftIssues } from '../../src/api/crewFastTrackFeedback';
 import { CrewFastTrackMeasurementGuide } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
+import { readAssignedFastTrackEligibility } from '../../src/api/crewFastTrackEligibility';
+import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
 import { CrewTaskBoundary, useCrewIdentity, TASK_MODE_CHIP } from './tasks';
-import { repairSupplementBlock, crewLocalReadUnavailable, fieldCapabilityBlock, validateCrewTaskDetail, getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, getFieldTaskGeometryReal,
-  type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact } from '../../src/api/crewApi';
+import { repairSupplementBlock, crewLocalReadUnavailable, fieldCapabilityBlock, validateCrewTaskDetail, getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, getFieldTaskGeometryReal, getFieldTaskHistoryReal,
+  type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact, type RepairEligibilityReadView } from '../../src/api/crewApi';
 import { chooseCrewPosition, crewPositionSources, crewPositionInputError } from '../../src/utils/crew-position-proof';
+import { currentFieldSupplementReason } from '../../src/utils/crew-field-supplement';
 import { prepareFieldRepairSupplement, reconcileFieldDraft, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, measurementTemplate, saveFieldMeasurements,
   uploadFieldCapture, cancelFieldUpload, uploadAndSubmitFieldDraft, acknowledgeFieldResult, fieldDraftPending, fieldErrorMessage, downloadFieldPhoto, removeLocalFieldCapture,
   type FieldDraft } from '../../src/api/crewFieldDraft';
@@ -199,11 +202,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [repairRecovery,setRepairRecovery]=useState<RepairJournalRecord|null>(null);
   const [repairRecoveryConfirmed,setRepairRecoveryConfirmed]=useState<{key:string;context:string}|null>(null);
   const [notice,setNotice]=useState(''),[noticeDetail,setNoticeDetail]=useState(''),[preview,setPreview]=useState<string|null>(null);
+  const [fieldSupplementReason,setFieldSupplementReason]=useState<string|null>(null);
   const [localRecoveryBlocked,setLocalRecoveryBlocked]=useState(false);
   const [historicalDraft,setHistoricalDraft]=useState<FieldDraft|null>(null);
   const [localRecoveryError,setLocalRecoveryError]=useState('');
   const [recoveryDecision,setRecoveryDecision]=useState<'new'|'replay'|null>(null);
   const [serverLoaded,setServerLoaded]=useState(false);
+  const [checklistPolicy,setChecklistPolicy]=useState<RepairEligibilityReadView|null>(null);
+  const [checklistPolicyError,setChecklistPolicyError]=useState('');
   const [localOnly,setLocalOnly]=useState(false);
   // The boundary scopes this snapshot to the current actor, session, environment and task.
   // Definitive read failures revoke it until a successful read replaces it.
@@ -231,8 +237,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const load=useCallback(async(refresh=false)=>{
     const c=currentFieldContext(task.projectId,task.id);if(!c)return;
     const sequence=++loadSequence.current;
+    setFieldSupplementReason(null);
     const isLatest=()=>current(c)&&fieldRequestIsCurrent(sequence,loadSequence.current);
-    setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);
+    setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setChecklistPolicy(null);setChecklistPolicyError('');
     if(!refresh){setDraft(null);setLatest(null);setPreview(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
     let saved:FieldDraft|null=null, localError='', historical:FieldDraft|null=null;
     try {
@@ -270,6 +277,28 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       const prior = previous?.measurements?.length ? previous.measurements : [];
       setPreviousMeasurements(prior);
       if(!refresh&&!localError)setMeasurements(saved?.measurements.length ? saved.measurements : initial ? [initial] : []);
+      if(fresh.data.status==='SupplementRequired'&&!fresh.data.repairContext&&previous){
+        try{
+          const history=await getFieldTaskHistoryReal(task.projectId,task.id);
+          if(!isLatest())return;
+          const currentTask=await getFieldInspectionTaskDetailReal(task.projectId,task.id);
+          validateCrewTaskDetail(currentTask.data,currentTask.etag,task.projectId,task.id,c.actor);
+          if(!isLatest())return;
+          if(currentTask.data.version===fresh.data.version&&currentTask.data.latestSubmissionId===previous.id&&currentTask.data.assignmentId===fresh.data.assignmentId)
+            setFieldSupplementReason(currentFieldSupplementReason(currentTask.data,previous,history));
+        }catch{/* Keep an explicit unavailable message; never substitute a previous review. */}
+      }
+      if(fresh.data.mode==='CONDITIONAL_FT'){
+        try {
+          const reader=currentQueueIdentity();
+          if(!reader||reader.actor!==c.actor||reader.scope!==c.scope||reader.environment!==c.environment)throw Error('field_session_changed');
+          const result=await readAssignedFastTrackEligibility(reader,task.projectId,task.id);
+          if(!isLatest())return;
+          if(result.task.version!==fresh.data.version||result.task.assignmentId!==fresh.data.assignmentId||
+            (['packageId','itemId','bindingId','itemVersion'] as const).some(key=>result.task.repairContext?.[key]!==fresh.data.repairContext?.[key]))throw Error('crew_task_changed');
+          setChecklistPolicy(result.eligibility);
+        }catch{if(isLatest())setChecklistPolicyError('Chưa đối chiếu được chính sách sửa nhanh hiện tại. Tải lại hồ sơ để kiểm tra; giữ nguyên số đo thực tế.');}
+      }
     } catch(e){if(isLatest()){
       setServerLoaded(false);setVerifiedTask(null);setVerifiedEtag('');
       if(!crewLocalReadUnavailable(e))localSnapshot.current=null;
@@ -491,6 +520,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </View>
         {supplementMode||draft?.repairClaim?<Text style={styles.muted}>{supplementMode?'Bổ sung hồ sơ sửa chữa':'Đo kiểm sau sửa chữa'}</Text>:null}
       </Card>
+      {serverLoaded&&verifiedTask?.status==='SupplementRequired'&&!verifiedTask.repairContext?<Card style={styles.card}>
+        <Text style={styles.sectionTitle}>Quản lý yêu cầu bổ sung</Text>
+        <Text style={styles.muted} accessibilityLiveRegion="polite">{fieldSupplementReason??'Chưa xác minh được nội dung yêu cầu hiện hành. Tải lại hồ sơ để kiểm tra trước khi bổ sung.'}</Text>
+      </Card>:null}
       {serverLoaded&&supplementAllowed?<View style={{gap:spacing.sm}}>
         <Button variant="secondary" title="Xem yêu cầu bổ sung" onPress={()=>router.push({pathname:'/(crew)/repair-correction',params:{id:task.id,projectId:task.projectId}})}/>
         {supplementMode&&draft?.command?.phase==='confirmed'&&linkedSubmission?<Button variant="primary" title="Tạo bản bổ sung từ hồ sơ đã xác nhận" disabled={busy||cancelling||localRecoveryBlocked} onPress={()=>void run('prepare-supplement')}/>:null}
@@ -548,7 +581,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       {localOnly?<Card style={styles.card}><Text style={styles.sectionTitle}>Đang làm việc với dữ liệu đã tải</Text><Text style={styles.muted}>Chỉ lưu nháp trên máy. Kết nối mạng để xác minh trạng thái và gửi hồ sơ.</Text></Card>:null}
       {draft&&(serverLoaded||localOnly)&&!localRecoveryBlocked?<>
         {!taskReadOnly&&!frozen?<>
-        {verifiedTask?.mode==='CONDITIONAL_FT'?<Card style={styles.card}><FastTrackDraftChecklist issues={fastTrackDraftIssues({...draft,measurements,locationProof:locationProof?{...locationProof,observedChainageMeters:chainage.trim()?Number(chainage.replace(',','.')):null}:null},verifiedTask)} onOpen={issue=>{if(busy||cancelling)return;if(issue.section==='measurements'){setShowMeasurements(true);setEditingSampleId(issue.sampleId??null);}else if(issue.section==='position')setShowPosition(true);else setShowEvidenceSection(true);}}/></Card>:null}
+        {verifiedTask?.mode==='CONDITIONAL_FT'?<Card style={styles.card}>{checklistPolicyError?<Text style={styles.muted} accessibilityLiveRegion="polite">{checklistPolicyError}</Text>:null}<FastTrackDraftChecklist issues={fastTrackDraftIssues({...draft,measurements,locationProof:locationProof?{...locationProof,observedChainageMeters:chainage.trim()?Number(chainage.replace(',','.')):null}:null},verifiedTask,checklistPolicy)} onOpen={issue=>{if(busy||cancelling)return;if(issue.section==='measurements'){setShowMeasurements(true);setEditingSampleId(issue.sampleId??null);}else if(issue.section==='position')setShowPosition(true);else setShowEvidenceSection(true);}}/></Card>:null}
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><MaterialIcons name="straighten" size={24} color={colors.primaryDark}/></View>
           {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{m.value===null?'Chưa đo':`${m.value} ${m.unit}`}</Text></View>)}

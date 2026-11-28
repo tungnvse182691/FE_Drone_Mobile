@@ -135,6 +135,15 @@ test('FT closeout requires a confirmed finish and preserves API095/096 claim rea
   assert.equal(h.posted().evidence[0].attemptChecklist,'POST_REPAIR_CAPTURE');
 });
 
+test('FT closeout cannot submit without a new attested AFTER capture after confirmed finish',async()=>{
+ for(const change of [d=>d.captures=[],d=>d.captures[0].purpose='BEFORE',d=>d.captures[0].postRepairCapture=false,d=>d.captures[0].capturedAt='2026-10-28T00:00:00Z']){
+  const h=closeout.claimHarness();h.task.mode='CONDITIONAL_FT';h.task.repairContext.mode='FAST_TRACK';
+  await h.runtime.write(h.d);const draft=await h.m.prepareFieldRepairClaim(h.ctx,h.runtime);change(draft);
+  await assert.rejects(h.m.submitFieldDraft(draft,h.runtime),/repair_after_camera_required/);
+  assert.equal(h.posted(),undefined);
+ }
+});
+
 test('FT intake reuses confirmed finish and verified claim rather than a local completion flag',async()=>{
   const h=await closeout.finishedForIntake();try{
     h.task.mode='CONDITIONAL_FT';h.task.repairContext.mode='FAST_TRACK';
