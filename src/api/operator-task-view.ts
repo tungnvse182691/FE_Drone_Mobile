@@ -35,6 +35,13 @@ export function operatorTaskStatusLabel(status: string): string {
   return STATUS_LABEL[status] ?? STATUS_LABEL[status?.toUpperCase()] ?? 'Đang cập nhật';
 }
 
+export function formatOperatorTaskDeadline(dueAt?: string | null): string | null {
+  if (!dueAt) return null;
+  const date = new Date(dueAt);
+  if (!Number.isFinite(date.getTime())) return null;
+  return `${date.toLocaleDateString('vi-VN')} ${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
 /** Display only; current DTO has no server task code. Never trust a route label as authority. */
 export function operatorTaskDisplayCode(taskId: string, _routeLabel?: string | null): string {
   return taskId?.slice(0, 8) || 'Chưa có mã';

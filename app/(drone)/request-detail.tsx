@@ -20,6 +20,7 @@ import {
   type SurveyTaskWorkPackageDto,
 } from '../../src/api/droneApi';
 import {
+  formatOperatorTaskDeadline,
   operatorTaskDisplayCode,
   operatorTaskSegmentCount,
   operatorTaskStatusLabel,
@@ -38,20 +39,6 @@ const ACCESS_POINT_SOURCE_LABEL: Record<string, string> = {
   EXIF: 'Theo thông tin ảnh',
   DERIVED: 'Theo dữ liệu tính toán',
 };
-
-function formatDateTime(iso: string | null): string {
-  if (!iso) {
-    return 'Chưa đặt hạn';
-  }
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return 'Chưa đặt hạn';
-  }
-  return `${date.toLocaleDateString('vi-VN')} ${date.toLocaleTimeString('vi-VN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  })}`;
-}
 
 function formatCoordinates(longitude: number, latitude: number): string {
   return `${Math.abs(latitude).toFixed(6)}°${latitude < 0 ? 'N' : 'B'}, ${Math.abs(longitude).toFixed(6)}°${longitude < 0 ? 'T' : 'Đ'}`;
@@ -236,7 +223,7 @@ export default function DroneRequestDetailScreen() {
               </View>
             </View>
             <View style={styles.deadlineRow}>
-              <Text style={styles.infoText}>Hạn bay: <Text style={styles.medium}>{formatDateTime(workPackage?.dueAt ?? null)}</Text></Text>
+              <Text style={styles.infoText}>Hạn nộp: <Text style={styles.medium}>{formatOperatorTaskDeadline(task.dueAt === undefined ? workPackage?.dueAt : task.dueAt) ?? 'Chưa đặt hạn'}</Text></Text>
             </View>
           </View>
         </Card>

@@ -19,3 +19,18 @@ test('integrated row marks only accepted/in-progress tasks and preserves the nav
     s.unmount();
   }
 });
+
+test('integrated row shows the assigned deadline only when the server supplies a date', () => {
+  for (const [dueAt, expected] of [['2026-11-28T05:30:00Z', true], [null, false], ['invalid', false]]) {
+    const s = screen('src/components/drone/OperatorTaskRow.tsx', {
+      exportName: 'OperatorTaskRow',
+      props: { task: { id: 'task-1', status: 'NEW_ASSIGNED', scope: [], dueAt }, onPress() {} },
+      modules: { '../Card': { Card: 'Card' }, '../AnimatedPressable': { AnimatedPressable: 'AnimatedPressable' } },
+    });
+    s.render();
+    const due = s.nodes().find(n => n.props.testID === 'operator-task-deadline');
+    assert.equal(Boolean(due), expected);
+    if (expected) assert.match(due.props.children.join(''), /Hạn nộp .*28\/11\/2026/);
+    s.unmount();
+  }
+});

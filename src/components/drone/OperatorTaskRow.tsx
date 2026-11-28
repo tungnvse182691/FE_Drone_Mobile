@@ -6,7 +6,7 @@ import { Card } from '../Card';
 import { operatorAppearance } from './appearance';
 import { colors, typography } from '../../design-tokens';
 import type { SurveyTaskV2ResponseDto } from '../../api/droneApi';
-import { operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../api/operator-task-view';
+import { formatOperatorTaskDeadline, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../api/operator-task-view';
 
 interface OperatorTaskRowProps {
   task: SurveyTaskV2ResponseDto;
@@ -28,6 +28,7 @@ export function operatorTaskVisual(status: string) {
 export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
   const label = operatorTaskStatusLabel(task.status);
   const code = operatorTaskDisplayCode(task.id);
+  const deadline = formatOperatorTaskDeadline(task.dueAt);
   const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
   const status = task.status?.toUpperCase();
   const ongoing = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS'].includes(status);
@@ -39,7 +40,7 @@ export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
 
   return <AnimatedPressable onPress={onPress} style={styles.touch} pressedScale={0.985}
     android_ripple={{ color: operatorAppearance.pressed }}
-    accessibilityRole="button" accessibilityLabel={`Xem nhiệm vụ ${code}, ${label}`}>
+    accessibilityRole="button" accessibilityLabel={`Xem nhiệm vụ ${code}, ${label}${deadline ? `, hạn nộp ${deadline}` : ''}`}>
     <Card style={styles.card}>
       <View style={styles.body}>
       <View style={styles.metadata}>
@@ -50,6 +51,7 @@ export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
         <Text style={styles.title}>Khảo sát {operatorTaskTargetBand(task)}</Text>
         <MaterialIcons name="chevron-right" size={22} color="#192D40" accessible={false} />
       </View>
+      {deadline ? <Text testID="operator-task-deadline" style={styles.metaText}>Hạn nộp {deadline}</Text> : null}
       </View>
       <View style={styles.footer}>
       <View style={[styles.status, { backgroundColor: visual.background }]}>
