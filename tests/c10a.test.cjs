@@ -43,6 +43,41 @@ for(const reason of ['plain','Hoàng Hải / 😀','quote " slash \\ <>&\' + `',
  assert.equal(oracle({mode:'verify',claim:Buffer.from(manifest).toString('base64'),signature,publicKey}).valid,true);
  assert.equal(oracle({mode:'verify',claim:Buffer.from(manifest+'x').toString('base64'),signature,publicKey}).valid,false);
 });
+test('C10A .NET FIELD and REPAIR match signed bytes for per-capture GPS', async () => {
+  for (const kind of ['FIELD_SUBMISSION', 'REPAIR_ASSESSMENT']) {
+    const op = operation(kind);
+    op.fieldAction = null;
+    const photo = {
+      fileId: null, purpose: 'BEFORE', checksumSha256: 'a'.repeat(64),
+      mediaType: 'image/jpeg', sizeBytes: 1,
+    };
+    const input = {
+      originId: op.originId,
+      deviceId: op.sourceDeviceId,
+      evidence: [
+        { ...photo, captureOriginId: guid(), coordinates: { longitude: 0, latitude: 0, accuracyMeters: 0, source: 'CAPTURE', acquiredAt: '2026-11-28T01:02:03.120Z' } },
+        { ...photo, captureOriginId: guid(), coordinates: { longitude: -1e-7, latitude: Number.MIN_VALUE, accuracyMeters: 1e17, source: 'EXIF' } },
+        { ...photo, captureOriginId: guid() },
+      ],
+    };
+    if (kind === 'FIELD_SUBMISSION') {
+      op.fieldSubmission = { ...input, startOriginId: guid(), captureType: 'MEASUREMENT' };
+      op.corePayloadHash = await p.fieldCoreHash(op, sha);
+    } else {
+      op.repair = { resourceId: guid(), action: 'assessment', assessment: { ...input, fieldFirstStartId: guid() } };
+      op.corePayloadHash = await p.repairCoreHash(op, sha);
+    }
+    const r = reference(op);
+    assert.ok(!r.error, r.error);
+    assert.equal(p.serializeOfflineOperation(op), r.operation);
+    const descriptor = await p.describeOfflineOperation(op, sha);
+    assert.equal(JSON.stringify(descriptor), JSON.stringify(r.descriptor));
+    const manifest = p.canonicalOfflineManifest(projectId, batchId, registrationId, [descriptor]);
+    assert.equal(manifest, r.manifest);
+    assert.equal(Buffer.from(await c.directSyncDigest(Buffer.from(manifest), digest)).toString('hex'), r.digest);
+    assert.equal(await p.canonicalOfflineAttached(batchId, registrationId, [op], r.signature, sha), r.attached);
+  }
+});
 for(const date of ['2026-10-28T01:02:03Z','2026-10-28T01:02:03.1200000+07:00','2026-10-28T01:02:03.1234567-04:30'])test('C10A .NET timestamp and Guid normalization '+date,async()=>{const o=operation('FIELD_START');o.originId=o.originId.toUpperCase();o.effectId=o.originId;o.fieldAction=null;o.claimedFinishedAt=date;o.fieldStart={originId:o.originId,claimedAt:date,deviceId:o.sourceDeviceId};const r=reference(o);assert.ok(!r.error,r.error);o.corePayloadHash=await p.fieldCoreHash(o,sha);assert.equal(p.serializeOfflineOperation(o),r.operation);assert.equal((await p.describeOfflineOperation(o,sha)).envelopeHash,r.descriptor.envelopeHash);});
 test('C10A .NET repair null/default and assessment optional property parity',async()=>{for(const kind of ['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH']){const o=operation(kind);o.fieldAction=null;const body={originId:o.originId,deviceId:o.sourceDeviceId};const action=kind==='REPAIR_ASSESSMENT'?'assessment':kind==='REPAIR_EXECUTION_START'?'execution-start':'execution-finish';if(action==='assessment'){body.fieldFirstStartId=guid();body.stopConditions={'a&b':null,ok:true};}else{body.claimedAt='2026-10-28T01:02:03Z';body[action==='execution-start'?'fieldFirstStartId':'executionStartId']=guid();if(action==='execution-start')body.assessmentId=guid();}o.repair={resourceId:guid(),action,[action==='assessment'?'assessment':action==='execution-start'?'start':'finish']:body};const r=reference(o);assert.ok(!r.error,r.error);assert.equal(typeof p.repairCoreHash,'function');o.corePayloadHash=await p.repairCoreHash(o,sha);assert.equal(o.corePayloadHash,JSON.parse(r.operation).corePayloadHash);assert.equal(p.serializeOfflineOperation(o),r.operation);assert.equal((await p.describeOfflineOperation(o,sha)).envelopeHash,r.descriptor.envelopeHash);await assert.rejects(p.describeOfflineOperation({...o,corePayloadHash:'0'.repeat(64)},sha));}});
 test('C10A manifest canonical sort normalizes case, rejects duplicates and invalid hash',async()=>{const o=operation();o.corePayloadHash=await p.fieldCoreHash(o,sha);const a=await p.describeOfflineOperation(o,sha),b={...a,originId:guid(),effectId:null};b.effectId=b.originId;const m=p.canonicalOfflineManifest(projectId,batchId,registrationId,[a,b]);assert.equal(m,p.canonicalOfflineManifest(projectId,batchId,registrationId,[b,a]));assert.throws(()=>p.canonicalOfflineManifest(projectId,batchId,registrationId,[a,a]));assert.throws(()=>p.canonicalOfflineManifest(projectId,batchId,registrationId,[{...a,envelopeHash:'not-a-hash'}]));});

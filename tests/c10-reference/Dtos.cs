@@ -29,7 +29,11 @@ public sealed record FieldMeasurementInput(string SampleId, string Type, decimal
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FieldEvidenceDeclaration(Guid CaptureOriginId, Guid? FileId, string Purpose,
     string ChecksumSha256, string MediaType, DateTimeOffset? CapturedAt, string? AttemptChecklist,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SizeBytes = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? SizeBytes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FieldCaptureCoordinates? Coordinates = null);
+
+public sealed record FieldCaptureCoordinates(double? Longitude, double? Latitude,
+    double? AccuracyMeters = null, string? Source = null, DateTimeOffset? AcquiredAt = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FieldPositionProofInput(string Kind, string? Checklist, double? Longitude, double? Latitude, string? ObservedSlabId = null, Guid? ObservedSegmentId = null, Guid? ObservedRouteVersionId = null, double? ObservedChainageMeters = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
