@@ -130,7 +130,14 @@ test('FIELD evidence capture persists camera and gallery provenance only for an 
     async getFirstAsync() { return null; },
   };
   const saveDraft = async (_db, _id, _kind, draft) => { stored = structuredClone(draft); };
+  const assignmentDeps = {
+    '../offline/upload-queue': {
+      currentQueueIdentity: () => ({ actor, scope, environment: 'https://test.local', role: 'REPAIR_CREW', partition: 'fixture' }),
+    },
+    './crewAssignmentAuthority': { hasCrewAssignmentEnded: async () => false },
+  };
   const crew = loadCommonJs('src/api/crewApi.ts', {
+    ...assignmentDeps,
     './client': { apiClient: { defaults: { baseURL: 'https://test.local' } } },
     './problemDetails': { parseProblemDetails: () => ({}) },
   });
@@ -141,6 +148,7 @@ test('FIELD evidence capture persists camera and gallery provenance only for an 
   };
   const auth = { useAuthStore: { getState: () => ({ user: { id: actor, role_code: 'REPAIR_CREW' }, token: 'token', status: 'AUTHENTICATED' }) } };
   const field = loadCommonJs('src/api/crewFieldDraft.ts', {
+    ...assignmentDeps,
     'expo-crypto': { randomUUID: nextUuid },
     'expo-file-system': { Directory: FakeDirectory, File: FakeFile, Paths },
     '../utils/photoGps': loadCommonJs('src/utils/photoGps.ts'),
@@ -202,6 +210,7 @@ test('FIELD evidence capture persists camera and gallery provenance only for an 
   const blockedTask = { ...task, status: 'Completed' };
   const blockedUuid = () => '77777777-7777-4777-8777-777777777777';
   const blockedField = loadCommonJs('src/api/crewFieldDraft.ts', {
+    ...assignmentDeps,
     'expo-crypto': { randomUUID: blockedUuid },
     'expo-file-system': { Directory: FakeDirectory, File: FakeFile, Paths },
     '../utils/photoGps': loadCommonJs('src/utils/photoGps.ts'),

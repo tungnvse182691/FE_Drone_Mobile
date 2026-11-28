@@ -16,6 +16,8 @@ import { fastTrackDraftIssues, measurementDraftIssues } from '../../src/api/crew
 import { CrewFastTrackMeasurementGuide } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
 import { readAssignedFastTrackEligibility } from '../../src/api/crewFastTrackEligibility';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
+import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
+import { CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
@@ -204,6 +206,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [notice,setNotice]=useState(''),[noticeDetail,setNoticeDetail]=useState(''),[preview,setPreview]=useState<string|null>(null);
   const [fieldSupplementReason,setFieldSupplementReason]=useState<string|null>(null);
   const [localRecoveryBlocked,setLocalRecoveryBlocked]=useState(false);
+  const [assignmentEnded,setAssignmentEnded]=useState(false);
   const [historicalDraft,setHistoricalDraft]=useState<FieldDraft|null>(null);
   const [localRecoveryError,setLocalRecoveryError]=useState('');
   const [recoveryDecision,setRecoveryDecision]=useState<'new'|'replay'|null>(null);
@@ -242,9 +245,11 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setChecklistPolicy(null);setChecklistPolicyError('');
     if(!refresh){setDraft(null);setLatest(null);setPreview(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
     let saved:FieldDraft|null=null, localError='', historical:FieldDraft|null=null;
+    let revokedDraft=false;
     try {
       const runtime=await openFieldRuntime(c);
       try{saved=await loadFieldDraft(c,runtime);}catch(e){
+        revokedDraft=(e as Error | null)?.message==='field_assignment_reassigned';
         localError=fieldErrorMessage(e);
         if((e as Error)?.message==='field_previous_session_requires_reconciliation'){
           try{historical=await runtime.recoveryRead?.()??null;}catch(recoveryError){localError=fieldErrorMessage(recoveryError);}
@@ -262,6 +267,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       if(previous&&(previous.taskId!==task.id||previous.id!==fresh.data.latestSubmissionId))throw Error('field_lineage_invalid');
       if(!isLatest())return;
       if(!localError)setDraft(saved);
+      setAssignmentEnded(false);
       localSnapshot.current=fresh;
       setLatest(previous);setVerifiedTask(fresh.data);setVerifiedEtag(fresh.etag);setServerLoaded(true);
       setPositionGeometry(null);
@@ -301,9 +307,16 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       }
     } catch(e){if(isLatest()){
       setServerLoaded(false);setVerifiedTask(null);setVerifiedEtag('');
-      if(!crewLocalReadUnavailable(e))localSnapshot.current=null;
+      const unavailable=crewLocalReadUnavailable(e);
+      if(isCrewAssignmentEnded(e)||(revokedDraft&&unavailable)){
+        localSnapshot.current=null;
+        setAssignmentEnded(true);
+        setDraft(null);
+        return;
+      }
+      if(!unavailable){localSnapshot.current=null;setAssignmentEnded(false);}
       const snapshot=localSnapshot.current;
-      if(crewLocalReadUnavailable(e)&&snapshot&&!localError){
+      if(unavailable&&snapshot&&!localError){
         try {
           validateCrewTaskDetail(snapshot.data,snapshot.etag,task.projectId,task.id,c.actor);
           setDraft(saved);setLatest(null);setVerifiedTask(snapshot.data);setVerifiedEtag(snapshot.etag);setLocalOnly(true);
@@ -503,6 +516,20 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           {!evidenceModel.readOnly&&captureBlock?<Text>{captureBlock}</Text>:null}
           {evidenceModel.canCapture&&!frozen?<Button variant="secondary" style={styles.compactAction} title="Chụp / chọn ảnh" disabled={busy||cancelling} onPress={()=>void run('camera')}/>:null}
         </Card>:null;
+  if(assignmentEnded)return <SafeAreaScreen scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />}>
+    <View style={styles.content}>
+      <Card style={[styles.card,styles.recoveryCard]}>
+        <View style={styles.recoveryHeading}>
+          <MaterialIcons name="swap-horiz" size={24} color={colors.brandGold}/>
+          <Text style={[typography.titleMd,styles.assignmentEndedTitle]} accessibilityRole="header" accessibilityLiveRegion="polite">{CREW_ASSIGNMENT_ENDED}</Text>
+        </View>
+        <Text style={styles.taskTitle}>{task.title||'Nhiệm vụ hiện trường'}</Text>
+        {task.wo_code?<Text style={styles.taskCode}>{task.wo_code}</Text>:null}
+        <Text style={styles.recoveryCopy}>Lượt giao cũ đã đóng. Nháp và ảnh chưa gửi vẫn được giữ trên thiết bị.</Text>
+        <Button variant="secondary" title="Xem nháp đã lưu" onPress={()=>router.push({pathname:CREW_SYNC_DETAILS,params:{section:'drafts'}})}/>
+      </Card>
+    </View>
+  </SafeAreaScreen>;
   return <SafeAreaScreen scroll header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
     {showNotice||showRepairDecision||showLinkedSubmission?<FieldNotice model={noticeModel} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
   </>}>
@@ -734,6 +761,7 @@ const styles = StyleSheet.create({
   recoveryHeading: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
   recoveryTitle: {...typography.labelLg,color:colors.neutral,lineHeight:21},
   recoveryCopy: {...typography.bodyMd,color:colors.secondary},
+  assignmentEndedTitle: {flex:1,color:colors.neutral},
   recoveryToggle: {minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:'#FBF8EE',borderWidth:1,borderColor:'#E8D9A8'},
   recoveryDetail: {borderTopWidth:1,borderTopColor:'#E8D9A8',paddingTop:spacing.sm},
   recoveryActions: {flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-end',gap:spacing.sm,marginTop:spacing.sm},

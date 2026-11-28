@@ -20,7 +20,7 @@ export interface MobileNotificationScope {
   priority?: string; priorityReasonCode?: string | null; priorityEvaluatedAt?: string | null;
 }
 export type MobileNotificationTarget =
-  | { kind: 'crew-task' | 'operator-task'; taskId: string; projectId: string }
+  | { kind: 'crew-task' | 'crew-assignment-ended' | 'operator-task'; taskId: string; projectId: string }
   | { kind: 'operator-assessment'; taskId: string; projectId: string; datasetId: string; assessmentId: string };
 
 /** No write caller until a dedicated fixture and durable immutable replay are approved. */
@@ -93,6 +93,9 @@ export async function readNotificationTarget(id: string): Promise<MobileNotifica
     if (!s.taskId || !s.taskProjectId || s.projectId !== s.taskProjectId || !s.eventCode) return null;
     const base = { taskId: s.taskId, projectId: s.taskProjectId };
     if (g.role === 'REPAIR_CREW') {
+      if (s.eventCode === 'field.task.assignment_ended.v1' && s.sourceKind === 'FieldTask' && s.sourceId === s.taskId) {
+        return { kind: 'crew-assignment-ended', ...base };
+      }
       const field = ['field.task.assigned.v1','field.task.submitted.v1','field.task.supplement_requested.v1'].includes(s.eventCode) &&
         ['FieldTask','FieldInspectionTask'].includes(s.sourceKind) && s.sourceId === s.taskId;
       const repair = ['repair.work.assigned.v1','repair.work.submitted.v1','repair.work.rework_requested.v1','repair.work.fast_track_confirmed.v1'].includes(s.eventCode) && s.sourceKind === 'RepairWork';

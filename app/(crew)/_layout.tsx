@@ -16,6 +16,7 @@ const CREW_TABS = [
     route: '/(crew)/tasks',
     activePrefixes: [
       '/(crew)/tasks',
+      '/(crew)/notifications',
       '/(crew)/wo-detail',
       '/(crew)/navigation',
       '/(crew)/task-map',

@@ -9,12 +9,14 @@ import { prepareSignedFieldBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
 import { validateFieldMeasurements, signedCaptureReady, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from './crewFieldDraft';
+import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
 
 /** Explicit local mode: never invoked as a fallback from a forbidden HTTP read.
  * Reconciled snapshot is a preparation source, not current server permission.
  */
 export async function readOfflineCrewTask(identity:QueueIdentity,projectId:string,taskId:string) {
   requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
+  if(await hasCrewAssignmentEnded(identity,projectId,taskId))throw Error('field_assignment_reassigned');
   const j=await openOfflineJournal(identity),rows=await j.list();crewReadGuard(identity);
   const confirmedSnapshots=new Set(rows.filter(r=>r.projectId===projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition)
     .flatMap(r=>Array.isArray(r.proof.snapshotIds)?r.proof.snapshotIds.map(String):[]));

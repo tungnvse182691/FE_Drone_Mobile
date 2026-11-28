@@ -1,6 +1,7 @@
 import { openDatabase, initDatabase } from '../offline/database';
 import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import { isCrewResourceId, validateCrewTaskDetail, type CrewTask } from './crewApi';
+import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
 
 export const CREW_EDITOR_SOURCE_KIND = 'CREW_FIELD_EDITOR_SOURCE_V1';
 
@@ -27,6 +28,7 @@ export async function readValidatedCrewEditorTask(
   }
   const db = openDatabase();
   await initDatabase(db);
+  if (await hasCrewAssignmentEnded(identity, projectId, taskId)) throw Error('field_assignment_reassigned');
   const row = await db.getFirstAsync<{ payload: string }>(
     'SELECT payload FROM local_draft WHERE id=? AND kind=?',
     crewEditorSourceKey(identity, projectId, taskId),

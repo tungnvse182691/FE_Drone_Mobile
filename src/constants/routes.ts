@@ -35,6 +35,7 @@ export const AUTH_FORCE_CHANGE_PASSWORD = '/(auth)/force-change-password';
 export const CREW_HOME = '/(crew)/home';
 export const CREW_TASK_MAP = '/(crew)/task-map';
 export const CREW_TASKS = '/(crew)/tasks';
+export const CREW_NOTIFICATIONS = '/(crew)/notifications';
 export const CREW_WO_DETAIL = '/(crew)/wo-detail';
 export const CREW_REPAIR_CORRECTION = '/(crew)/repair-correction';
 export const CREW_FIELD_REVIEW = '/(crew)/field-review';

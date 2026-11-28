@@ -3,7 +3,7 @@ const {screen,harness}=require('./helpers/roadfe-screen.cjs');
 const actor='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000-8000-000000000002';
 function fixture(modes,cache,motion=true){
  const copied=[], queries=[];
- const api=harness().load('src/api/crewApi.ts');
+ const api=harness({modules:{axios:require('axios')}}).load('src/api/crewApi.ts');
  const rows=(modes??[['Completed','MEASURE_ONLY'],['Completed','INSPECT_AND_REPAIR'],['Completed','FUTURE'],['Submitted','MEASURE_ONLY'],['Assigned','INSPECT_AND_REPAIR']]).map(([status,mode],i)=>({id:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000001'+i,assignmentStatus:'ACTIVE',projectId,crewId:actor,mode,status,version:'v1',defectIds:[]}));
  const query={data:{pages:[{items:rows.slice(0,2)},{items:rows.slice(2)}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
  const listeners=new Map();

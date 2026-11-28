@@ -15,6 +15,11 @@ test('FE4 reads notifications and fresh verified RepairWork target uses task IDs
  const target=await h.readNotificationTarget(id(2));assert.equal(target.kind,'crew-task');assert.equal(target.taskId,id(6));assert.equal(target.projectId,id(3));
  assert.ok(h.calls.includes(`/notifications/${id(2)}/scope`));assert.equal(h.listeners.size,0);
 });
+test('Crew assignment-ended scope points to a historical notice, never an active task grant',async()=>{
+ const h=fixture();Object.assign(h.scope,{sourceKind:'FieldTask',sourceId:id(6),eventCode:'field.task.assignment_ended.v1'});
+ const target=await h.readNotificationTarget(id(2));assert.equal(target.kind,'crew-assignment-ended');assert.equal(target.taskId,id(6));
+ h.scope.sourceId=id(8);assert.equal(await h.readNotificationTarget(id(2)),null);
+});
 test('FE4 exact assessment scope, unknown code and mismatched lineage fail closed',async()=>{
  const h=fixture('DRONE_OPERATOR');Object.assign(h.scope,{sourceKind:'SurveyTask',sourceId:id(6),eventCode:'survey.dataset.assessed.v1',datasetId:id(7),assessmentId:id(8)});
  const target=await h.readNotificationTarget(id(2));assert.equal(target.assessmentId,id(8));assert.equal(target.datasetId,id(7));

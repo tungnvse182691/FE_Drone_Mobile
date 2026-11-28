@@ -240,6 +240,28 @@ function fieldScreen(phase,responseId){
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});return {s,reconciles};
 }
+test('Crew FIELD groups reassignment into one notice and opens saved drafts read-only',async()=>{
+ const h=harness(),c=h.identity;
+ const reassigned={response:{status:403,data:{code:'field_assignment_reassigned'}}};
+ const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'MEASURE_ONLY',status:'InProgress',title:'Nhiệm vụ đo kiểm'}},modules:{
+  'expo-crypto':{randomUUID:require('node:crypto').randomUUID},
+  './tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
+  '../../src/api/crewApi':{getFieldInspectionTaskDetailReal:async()=>{throw reassigned;},crewLocalReadUnavailable:()=>false},
+  '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>{throw Error('field_assignment_reassigned');},fieldErrorMessage:e=>e.message,fieldDraftPending:()=>false},
+  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
+ }});
+ s.render();await s.flush();
+ const copy=s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children);
+ assert.equal(copy.filter(value=>value==='Công việc đã được luân chuyển').length,1);
+ assert.doesNotMatch(copy.join(' '),/Hồ sơ cần kiểm tra kết quả|Chưa đọc được hồ sơ cũ/);
+ assert.equal(s.nodes().filter(n=>n.type==='Card').length,1);
+ assert.equal(s.nodes().some(n=>n.type==='CrewTaskStatus'),false);
+ assert.deepEqual(s.nodes().filter(n=>n.type==='Button').map(n=>n.props.title),['Xem nháp đã lưu']);
+ s.press('Xem nháp đã lưu');
+ assert.equal(s.nav.at(-1).pathname,'/(crew)/sync-details');
+ assert.equal(s.nav.at(-1).params.section,'drafts');
+ s.unmount();
+});
 test('Crew FIELD supplement saves local edits before camera and carries mode without remote mutation',async()=>{
  const h=harness(),c=h.identity,nav=[],events=[];let posts=0;
  const draft={...c,captures:[],measurements:[],locationProof:null};

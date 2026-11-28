@@ -37,6 +37,8 @@ import { parseProblemDetails, type ParsedProblemDetails } from './problemDetails
 import type { CrewFieldTaskCard } from './mock/field-tasks';
 import type { TaskMode } from '../types/enums';
 import type { CrewWgs84Line } from '../utils/crew-map-geometry';
+import { currentQueueIdentity, sameQueueIdentity } from '../offline/upload-queue';
+import { crewAssignmentEndRevision, isCrewAssignmentEnded, recordCrewAssignmentEnded } from './crewAssignmentAuthority';
 
 export interface CrewProject { projectId:string; projectCode:string; name:string; status:string }
 /** API-049: Crew coverage is restricted by active task/binding, not all memberships. */
@@ -909,10 +911,20 @@ export async function getFieldInspectionTaskDetailReal(
   signal?: AbortSignal,
 ): Promise<{ data: FieldTaskViewFact; etag: string }> {
   if (!isCrewResourceId(projectId) || !isCrewResourceId(taskId)) throw new Error('crew_identity_missing');
+  const owner = currentQueueIdentity();
+  const revision = owner ? crewAssignmentEndRevision(owner, projectId, taskId) : 0;
   const response = await apiClient.get<FieldTaskViewFact>(
-    `/projects/${projectId}/field-inspection-tasks/${taskId}`,
-    { signal },
-  );
+    `/projects/${projectId}/field-inspection-tasks/${taskId}`, { signal },
+  ).catch(async error => {
+    if (owner?.role === 'REPAIR_CREW' && !signal?.aborted && sameQueueIdentity(owner) && isCrewAssignmentEnded(error)) {
+      // The current process remains locked if durable storage is unavailable.
+      await recordCrewAssignmentEnded(owner, projectId, taskId).catch(() => {});
+    }
+    throw error;
+  });
+  if (owner && (!sameQueueIdentity(owner) || revision !== crewAssignmentEndRevision(owner, projectId, taskId))) {
+    throw Error('crew_task_read_superseded');
+  }
   // Read contract requires the actual strong ETag, not a generated fallback.
   const etag = String(response.headers['etag'] ?? '').trim();
   return { data: response.data, etag };

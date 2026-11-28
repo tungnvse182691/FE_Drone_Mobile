@@ -6,7 +6,7 @@ const detail=(status='NewAssigned')=>({id,projectId:project,assignedToUserId:act
 function harness(){
  const calls=[],m={exports:{}};let scope='A/s1',row=null,status='NewAssigned',failure=null;
  const client={get:async url=>{calls.push(['GET',url]);return {data:detail(status),headers:{etag}}},post:async(...args)=>{calls.push(['POST',...args]);if(failure)throw failure;status=args[0].endsWith('/accept')?'Accepted':'Rejected';return {data:detail(status),headers:{etag}}}};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewApi.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>n==='./client'?{apiClient:client}:n==='axios'?require('axios'):{parseProblemDetails:()=>({})}});
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewApi.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>n==='./client'?{apiClient:client}:n==='axios'?require('axios'):n==='../offline/upload-queue'?{currentQueueIdentity:()=>null}:{parseProblemDetails:()=>({})}});
  const port={currentScope:()=>scope,currentActor:()=>scope.startsWith('B/')?id:actor,read:async()=>row,write:async r=>{row=JSON.parse(JSON.stringify(r))}};
  return {api:m.exports,port,calls,client,setScope:s=>scope=s,setFailure:f=>failure=f,get row(){return row}};
 }

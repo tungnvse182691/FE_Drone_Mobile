@@ -23,12 +23,14 @@ import {
 import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
+import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CREW_NOTIFICATIONS, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -63,6 +65,9 @@ export function useCrewIdentity() {
   return { user, scope: enabled ? scope : null, enabled };
 }
 export function crewReadError(error: unknown): string {
+  if (isCrewAssignmentEnded(error) || (error as Error | null)?.message === 'field_assignment_reassigned') {
+    return 'Nháp và dữ liệu chưa đồng bộ vẫn được lưu trên thiết bị.';
+  }
   const status = (error as { response?: { status?: number } })?.response?.status;
   if (status === 400) return 'Bộ lọc hoặc trang tiếp theo không còn hợp lệ. Tải lại danh sách từ đầu.';
   if (status === 401) return 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.';
@@ -161,7 +166,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const item = inbox.tasks.find(t => t.id === id);
   const projectId = typeof params.projectId === 'string' ? params.projectId : item?.projectId ?? '';
   const validIds = isCrewResourceId(id) && isCrewResourceId(projectId);
-  const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id];
+  const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id, localDraft];
   const assertCurrent = () => {
     const current = useAuthStore.getState();
     if (!inbox.enabled || passwordSessionIdentity(current.token) !== inbox.scope ||
@@ -197,9 +202,18 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
             const saved = await readCrewEditorSource(owner, projectId, id);
             assertCurrent();
             return saved;
-          } catch { /* A missing or stale source must not become an editor capability. */ }
+          } catch (savedError) {
+            if ((savedError as Error)?.message === 'field_assignment_reassigned') {
+              assertCurrent();
+              client.setQueryData(queryKey, null);
+              throw savedError;
+            }
+          }
         }
-        if (!cancelled && !crewLocalReadUnavailable(error)) client.setQueryData(queryKey, null);
+        if (!cancelled && !crewLocalReadUnavailable(error)) {
+          assertCurrent();
+          client.setQueryData(queryKey, null);
+        }
         throw error;
       }
     },
@@ -210,10 +224,21 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const executionRoute = /\/(progress|complete|repair-correction)$/.test(pathname);
   const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
   const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
+  const reassigned = isCrewAssignmentEnded(query.error) || (query.error as Error | null)?.message === 'field_assignment_reassigned';
+  if (reassigned && pathname.endsWith('/field-review')) return <SafeAreaScreen scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack fallbackRoute="/(crew)/tasks" />}>
+    <Card style={{ gap: spacing.sm }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        <MaterialIcons name="swap-horiz" size={24} color={colors.brandGold}/>
+        <Text style={[typography.titleMd, { flex: 1, color: colors.neutral }]} accessibilityRole="header" accessibilityLiveRegion="polite">{CREW_ASSIGNMENT_ENDED}</Text>
+      </View>
+      <Text style={[typography.bodyMd, { color: colors.secondary }]}>Lượt giao cũ đã đóng. Nháp và ảnh chưa gửi vẫn được giữ trên thiết bị.</Text>
+      <Button variant="secondary" title="Xem nháp đã lưu" onPress={() => router.push({ pathname: CREW_SYNC_DETAILS, params: { section: 'drafts' } })}/>
+    </Card>
+  </SafeAreaScreen>;
   if (!task || blocked) return <SafeAreaScreen scroll header={<AppHeader subtitle="Nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.md, marginBottom: spacing.md }}>
       <MaterialIcons name={readUnavailable ? 'cloud-off' : 'assignment'} size={28} color={colors.secondary} />
-      <Text style={[typography.titleLg, { color: colors.neutral }]}>{blocked ? 'Chưa thể thao tác' : readUnavailable ? 'Chưa có dữ liệu để mở nhiệm vụ' : query.isError ? 'Chưa mở được nhiệm vụ' : 'Thông tin nhiệm vụ'}</Text>
+      <Text style={[typography.titleLg, { color: colors.neutral }]}>{reassigned ? CREW_ASSIGNMENT_ENDED : blocked ? 'Chưa thể thao tác' : readUnavailable ? 'Chưa có dữ liệu để mở nhiệm vụ' : query.isError ? 'Chưa mở được nhiệm vụ' : 'Thông tin nhiệm vụ'}</Text>
       <Text style={[typography.bodyMd, { color: colors.secondary }]}>{blocked ?? (!inbox.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : !id ? 'Chưa chọn nhiệm vụ.' : !validIds ? 'Chưa xác định được dự án của nhiệm vụ. Chọn nhiệm vụ trong danh sách.' : readUnavailable ? 'Chưa kết nối được máy chủ và chưa có dữ liệu hợp lệ trong phiên này. Kết nối mạng rồi thử lại.' : query.isError ? crewReadError(query.error) : 'Đang tải nhiệm vụ…')}</Text>
       {query.isError || readUnavailable ? <Button variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={() => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
     </Card>
@@ -328,7 +353,7 @@ export default function CrewTasksScreen() {
   const ripple = { color: '#1A1D2020' };
 
   return <View style={styles.screen}>
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Công việc" />}>
+    <SafeAreaScreen scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
       <View style={v2.controls}>
         <View style={v2.tabs} accessibilityRole="tablist">
           {segments.map(item => <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}

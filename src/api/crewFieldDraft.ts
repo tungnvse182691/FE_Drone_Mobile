@@ -13,6 +13,8 @@ import { readRepairHistory } from './crewRepairHistory';
 import { sealCrewPhoto, readCrewPhotoBytes } from './crewMediaVault';
 import type { MediaVaultReference } from '../offline/mediaVaultAccess';
 import { expiredPartUrlReceipt, sameUploadPartNumbers, type ExpiredPartUrlReceipt, type PartUrlIssuance } from './uploadPartUrlRenewal';
+import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
+import { currentQueueIdentity } from '../offline/upload-queue';
 
 export interface FieldContext { actor: string; scope: string; environment: string; projectId: string; taskId: string }
 export interface FieldCapture {
@@ -161,7 +163,16 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
       const drafts=await stored();check();
       // Never hide another session's unresolved write behind a new empty draft.
       if(drafts.some(d=>!sameContext(d,context)&&(fieldDraftPending(d)||fieldCancelPending(d))))throw Error('field_previous_session_requires_reconciliation');
-      return drafts.filter(d=>sameContext(d,context)).at(-1)??drafts.at(-1)??null;
+      const latest = drafts.filter(d=>sameContext(d,context)).at(-1)??drafts.at(-1)??null;
+      // Legacy drafts are task-scoped. A subsequent assignment to the same
+      // person does not make the contents of a previous assignment reusable.
+      const owner = currentQueueIdentity();
+      if (latest && owner && await hasCrewAssignmentEnded(owner,context.projectId,context.taskId)) {
+        check();
+        throw Error('field_assignment_reassigned');
+      }
+      check();
+      return latest;
     },
     historicalRead:async scope=>{
       const drafts=await stored();check();
@@ -875,6 +886,11 @@ export function fieldErrorMessage(error: unknown): string {
   const status = response?.status;
   const code = (error as {code?:unknown})?.code;
   const uploadStage = (error as {uploadStage?:unknown})?.uploadStage;
+  const message=(error as Error)?.message;
+  if (status === 403 && response?.data?.code === 'field_assignment_reassigned' ||
+      message === 'field_assignment_reassigned' || message === 'field_assignment_changed') {
+    return 'Công việc đã được luân chuyển. Nháp và dữ liệu chưa đồng bộ vẫn được lưu trên thiết bị.';
+  }
   if (uploadStage === 'upload_put' && status === 403) return 'Dịch vụ lưu ảnh từ chối đường tải. Cần kiểm tra chữ ký, thời hạn và cấu hình endpoint; ảnh và phiên tải cũ được giữ.';
   if (status === 401) return 'Phiên đăng nhập hết hiệu lực. Lệnh cũ được giữ để đối soát.';
   if (status === 403) return 'Không còn quyền trên nhiệm vụ hoặc bằng chứng này.';
@@ -886,7 +902,6 @@ export function fieldErrorMessage(error: unknown): string {
   if (uploadStage === 'upload_put' && (code === 'ERR_NETWORK' || code === 'ECONNABORTED')) {
     return 'Không kết nối được dịch vụ lưu ảnh. Ảnh chưa xác minh; nháp vẫn được giữ. Kiểm tra mạng rồi đối soát trước khi thử lại.';
   }
-  const message=(error as Error)?.message;
   if (message === 'field_upload_failed') return 'Máy chủ không xác minh được ảnh. Ảnh và phiên tải cũ được giữ; cần kiểm tra trước khi tạo lần tải khác.';
   const repairMessages: Record<string,string>={
     repair_finish_required:'Cần biên nhận kết thúc thi công đã đối soát đúng nhiệm vụ, liên kết phân công và phiên bản.',

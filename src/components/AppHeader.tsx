@@ -11,10 +11,11 @@ interface AppHeaderProps {
   variant?: 'operatorCompact';
   showBack?: boolean;
   onBack?: () => void;
+  onNotifications?: () => void;
   fallbackRoute?: string;
 }
 
-export function AppHeader({ subtitle, showBack = false, onBack, fallbackRoute, variant }: AppHeaderProps) {
+export function AppHeader({ subtitle, showBack = false, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
   const router = useRouter();
   const role = useAuthStore((state) => state.role);
 
@@ -72,14 +73,14 @@ export function AppHeader({ subtitle, showBack = false, onBack, fallbackRoute, v
       </View>
 
       <View style={[styles.actionGroup, operatorCompact && styles.operatorActions]}>
-        {!compact ? <Pressable
+        {!compact || onNotifications ? <Pressable
           style={({ pressed }) => [styles.iconButton, pressed && styles.actionPressed]}
-          onPress={handleNotificationPress}
+          onPress={onNotifications ?? handleNotificationPress}
           accessibilityRole="button"
           accessibilityLabel="Thông báo"
         >
           <MaterialIcons name="notifications-none" size={20} color={colors.secondary} />
-          <View style={styles.dot} />
+          {!compact ? <View style={styles.dot} /> : null}
         </Pressable> : null}
         <Pressable
           style={({ pressed }) => [styles.avatar, compact && styles.compactAvatar, pressed && styles.actionPressed]}
