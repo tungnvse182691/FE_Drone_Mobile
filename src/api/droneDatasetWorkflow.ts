@@ -2,7 +2,7 @@ import { useAuthStore } from '../store/auth';
 import { apiClient } from './client';
 import { passwordSessionIdentity } from './authApi';
 import { cancelOperatorUploadReal, completeOperatorUploadReal, createOperatorUploadSessionReal, getOperatorUploadPartUrlsReal, getOperatorUploadSessionReal, getOperatorFileMetadataReal, putUploadPartBytesDirect, getOperatorDatasetReal, getOperatorDatasetCoverageReal, getOperatorSurveyTaskDetailReal, submitOperatorDatasetReal, type BandScopeDto, type UploadSessionResponseDto, type UploadPartUrlsResponseDto, type FileMetadataResponseDto, type SubmitDatasetRequestDto } from './droneApi';
-import { openDroneUploadJournal, type DroneUploadIntent } from './droneTaskJournal';
+import { openDroneUploadJournal, type DroneUploadIntent, type DroneUploadIntentError } from './droneTaskJournal';
 import { expiredPartUrlReceipt, sameUploadPartNumbers, type PartUrlIssuance } from './uploadPartUrlRenewal';
 
 // Neither a seed ID nor a user-entered UUID proves an active aircraft assignment.
@@ -117,9 +117,14 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
   activeUploads.add(lock);
   let journal: Awaited<ReturnType<typeof openDroneUploadJournal>> | undefined;
   try {
-    const currentTask = await transport.readTask(plan.taskId); guard();
-    const actorId = useAuthStore.getState().user?.id;
-    if (currentTask.data?.id !== plan.taskId || currentTask.data.operatorId !== actorId || currentTask.data.projectId !== plan.projectId || !['ACCEPTED','IN_PROGRESS'].includes(currentTask.data.status) || currentTask.data.version !== plan.taskVersion || currentTask.etag !== `"${plan.taskVersion}"`) throw Error('drone_upload_assignment_changed');
+    const requireTaskAuthority = async () => {
+      const current = await transport.readTask(plan.taskId); guard();
+      const task = current.data;
+      if (task?.id !== plan.taskId || task.operatorId !== useAuthStore.getState().user?.id ||
+          task.projectId !== plan.projectId || !['ACCEPTED', 'IN_PROGRESS'].includes(task.status) ||
+          task.version !== plan.taskVersion || current.etag !== `"${plan.taskVersion}"`) throw Error('drone_upload_assignment_changed');
+    };
+    await requireTaskAuthority();
     journal = await openDroneUploadJournal(plan.taskId); guard();
     const body = { projectId: plan.projectId, targetId: plan.targetId, fileName: plan.file.name, mediaType: plan.file.mediaType, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256 };
     let intent = await journal.prepare({ kind: 'upload', projectId: plan.projectId, localFileId: plan.file.id, localUri: plan.file.uri, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256, purpose: plan.file.purpose, mimeType: plan.file.mediaType, version: plan.taskVersion, ifMatch: `"${plan.taskVersion}"`, body }); guard();
@@ -217,6 +222,9 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         pause();
         if (bytes.byteLength!==part.sizeBytes) throw Error('drone_upload_part_size_changed');
         if (Date.parse(intent.partUrlRequest!.expiresAt!) <= Date.now()) await admit();
+        // The presigned storage URL cannot re-check a reassigned or cancelled task.
+        await requireTaskAuthority();
+        pause();
         const url=byNumber.get(part.partNumber);
         if (!url || !/^https?:\/\//.test(url.url) || Date.parse(url.expiresAt)<=Date.now()) throw Error('drone_upload_part_url_invalid');
         try {
@@ -336,25 +344,79 @@ function datasetResponseError(status: number, code: string): Error & { response:
   error.response = { status, data: { code } };
   return error;
 }
+const datasetRejectionStatuses = [403, 404, 409, 412, 422];
+const canReplayDataset = (intent: DroneUploadIntent) => intent.status === 'DATASET_UNKNOWN' ||
+  (intent.status === 'FAILED' && intent.error?.status === 401);
+
+function datasetRejection(error: unknown, status: number): DroneUploadIntentError {
+  const data = (error as { response?: { data?: Record<string, unknown> } })?.response?.data;
+  const fallback = status === 409 ? 'idempotency_key_reused' : status === 412 ? 'task_version_changed' : 'dataset_submission_rejected';
+  const code = typeof data?.code === 'string' && /^[a-z_]{1,64}$/.test(data.code) ? data.code : fallback;
+  const result: DroneUploadIntentError = { status, code };
+  if (status === 422 && code === 'survey_outside_warranty' && data?.field === 'recordedAt') {
+    result.field = 'recordedAt';
+    for (const key of ['warrantyStartDate', 'warrantyEndDate'] as const) {
+      const value = data[key];
+      if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) result[key] = value;
+    }
+  }
+  return result;
+}
+
+async function reconcileDatasetRejection(
+  journal: Awaited<ReturnType<typeof openDroneUploadJournal>>,
+  intent: DroneUploadIntent,
+  transport: DroneDatasetTransport,
+  guard: () => void,
+): Promise<DroneUploadIntent> {
+  const rejection = intent.error;
+  if (!rejection?.status || !datasetRejectionStatuses.includes(rejection.status) ||
+      (intent.status !== 'FAILED' && intent.status !== 'CONFLICT')) throw Error('drone_dataset_rejection_missing');
+  const current = await transport.readTask(intent.taskId);
+  guard();
+  const task = current.data;
+  if (task?.id !== intent.taskId || task.projectId !== intent.projectId || task.operatorId !== intent.actor ||
+      !text(task.version) || current.etag !== strongIfMatch(task.version)) throw Error('dataset_task_mismatch');
+  if (rejection.field === 'recordedAt' && !['ACCEPTED', 'IN_PROGRESS'].includes(task.status)) {
+    throw Error('drone_upload_assignment_changed');
+  }
+  return journal.update(intent.key, { error: { ...rejection, reconciled: true } });
+}
+
 async function sendDatasetIntent(journal: Awaited<ReturnType<typeof openDroneUploadJournal>>, intent: DroneUploadIntent, transport: DroneDatasetTransport, replay: boolean, guard: () => void): Promise<DroneUploadIntent> {
-  if (intent.kind !== 'DRONE_DATASET_INTENT' || (replay ? intent.status !== 'DATASET_UNKNOWN' : intent.status !== 'PREPARED')) throw Error('drone_dataset_intent_not_dispatchable');
+  if (intent.kind !== 'DRONE_DATASET_INTENT' || (replay ? !canReplayDataset(intent) : intent.status !== 'PREPARED')) throw Error('drone_dataset_intent_not_dispatchable');
   if (!intent.ifMatch || !intent.body || !isDroneResourceId(intent.projectId)) throw Error('drone_dataset_intent_invalid');
   guard();
   await journal.update(intent.key, { status: 'DATASET_UNKNOWN' }); guard();
   try {
     const response = await transport.submitDataset(intent.taskId, intent.body as unknown as SubmitDatasetRequestDto, intent.ifMatch, intent.key); guard();
     if (!response?.data || !isDroneResourceId(response.data.id) || response.data.surveyTaskId !== intent.taskId || !text(response.etag)) throw Error('drone_dataset_receipt_invalid');
-    return journal.update(intent.key, { status: 'DATASET_CONFIRMED', receipt: { datasetId: response.data.id, surveyTaskId: response.data.surveyTaskId, etag: response.etag, replayed: replay } });
+    const location = response.location === `/api/v1/datasets/${response.data.id}` ? response.location : undefined;
+    return journal.update(intent.key, {
+      status: 'DATASET_CONFIRMED',
+      receipt: { datasetId: response.data.id, surveyTaskId: response.data.surveyTaskId, etag: response.etag, replayed: replay, ...(location ? { location } : {}) },
+      error: null,
+    });
   } catch (error) {
     guard();
     const status = uploadErrorStatus(error);
-    if (status === 409) { await journal.update(intent.key, { status: 'CONFLICT', error: { status, code: 'idempotency_key_reused' } }); throw error; }
-    if (status === 412) {
-      try { await transport.readTask(intent.taskId); } catch { /* readback is evidence only; keep the original 412 */ }
-      guard(); await journal.update(intent.key, { status: 'CONFLICT', error: { status, code: 'task_version_changed' } }); throw error;
+    if (status !== undefined && datasetRejectionStatuses.includes(status)) {
+      const rejected = await journal.update(intent.key, {
+        status: status === 409 || status === 412 ? 'CONFLICT' : 'FAILED',
+        error: datasetRejection(error, status),
+      });
+      guard();
+      try {
+        await reconcileDatasetRejection(journal, rejected, transport, guard);
+      } catch {
+        // Leave the recorded rejection pending readback. Preserve the original response.
+        guard();
+      }
+      throw error;
     }
-    const uncertain = isUncertain(error);
-    await journal.update(intent.key, { status: uncertain ? 'DATASET_UNKNOWN' : 'FAILED', error: { status, code: uncertain ? 'dataset_transport_unknown' : 'dataset_submission_rejected' } });
+    const uncertain = status === 401 || isUncertain(error);
+    const code = status === 401 ? 'dataset_authentication_required' : uncertain ? 'dataset_transport_unknown' : 'dataset_submission_rejected';
+    await journal.update(intent.key, { status: uncertain ? 'DATASET_UNKNOWN' : 'FAILED', error: { status, code } });
     throw error;
   }
 }
@@ -392,10 +454,20 @@ export async function submitDroneDataset(plan: DroneDatasetPlan, transport: Dron
 export async function replayDroneDataset(plan: DroneDatasetPlan, transport: DroneDatasetTransport = realDroneDatasetTransport): Promise<DroneUploadIntent> {
   validateDatasetPlan(plan);
   return withDatasetJournal(plan.taskId, async (journal,guard) => {
-    const intents = await journal.read('dataset'); guard();
+    const intents = (await journal.read('dataset')).filter(canReplayDataset); guard();
     if (intents.length !== 1) throw Error('drone_dataset_intent_missing');
     const intent = intents[0];
     if (intent.projectId !== plan.projectId || !sameJson(intent.body,plan.payload)) throw datasetResponseError(409,'idempotency_key_reused');
     return sendDatasetIntent(journal,intent,transport,true,guard);
+  });
+}
+
+/** Reconcile a rejected command using GET only. It never re-sends the rejected body. */
+export async function reconcileDroneDataset(taskId: string, key: string): Promise<DroneUploadIntent> {
+  return withDatasetJournal(taskId, async (journal, guard) => {
+    const intent = (await journal.read('dataset')).find(item => item.key === key);
+    guard();
+    if (!intent) throw Error('drone_dataset_intent_missing');
+    return reconcileDatasetRejection(journal, intent, realDroneDatasetTransport, guard);
   });
 }

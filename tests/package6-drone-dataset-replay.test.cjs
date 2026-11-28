@@ -40,7 +40,7 @@ function loadWorkflow(journalFactory, suppliedAuth) {
   return mod.exports;
 }
 
-function journalRuntime(initialStatus = 'PREPARED', initialBody = payload(), initialKey = id(40), initialTaskId = taskId) {
+function journalRuntime(initialStatus = 'PREPARED', initialBody = payload(), initialKey = id(40), initialTaskId = taskId, history = []) {
   let intent = {
     schema: 1, key: initialKey, kind: 'DRONE_DATASET_INTENT', actor: id(1), environment: 'https://fixture.test', session: JSON.stringify([id(1), 'sid']),
     projectId: id(3), taskId: initialTaskId, body: clone(initialBody), uploadId: null, fileId: null, version: 'AAAAAAAAAAE=', ifMatch: '"AAAAAAAAAAE="',
@@ -52,7 +52,7 @@ function journalRuntime(initialStatus = 'PREPARED', initialBody = payload(), ini
     get intent() { return clone(intent); },
     factory: async () => ({
       prepare: async () => clone(intent),
-      read: async () => [clone(intent)],
+      read: async () => [clone(intent), ...clone(history)],
       update: async (key, patch) => { assert.equal(key, intent.key); intent = { ...intent, ...clone(patch) }; updates.push(clone(patch)); return clone(intent); },
       close() {},
     }),
@@ -124,4 +124,72 @@ test('Operator initial send never implicitly replays an unknown dataset command'
   const runtime=journalRuntime('DATASET_UNKNOWN'),workflow=loadWorkflow(runtime.factory);let sends=0;
   await assert.rejects(workflow.submitDroneDataset(plan(),{submitDataset:async()=>sends++,readTask:async()=>{}}),/not_dispatchable/);
   assert.equal(sends,0);assert.equal(runtime.intent.status,'DATASET_UNKNOWN');
+});
+
+test('Operator keeps a 401 dataset command for exact replay after a valid session is available', async () => {
+  const runtime = journalRuntime(), workflow = loadWorkflow(runtime.factory);
+  const requests = [];
+  const transport = {
+    submitDataset: async (...args) => {
+      requests.push(args);
+      if (requests.length === 1) throw { response: { status: 401 } };
+      return { data: { id: id(90), surveyTaskId: taskId }, etag: '"version"' };
+    },
+    readTask: async () => { throw Error('authentication must be restored first'); },
+  };
+  await assert.rejects(workflow.submitDroneDataset(plan(), transport));
+  assert.equal(runtime.intent.status, 'DATASET_UNKNOWN');
+  await workflow.replayDroneDataset(plan(), transport);
+  assert.deepEqual(requests[0], requests[1]);
+});
+
+test('Operator exact replay also recovers a legacy 401 journal row previously marked failed', async () => {
+  const runtime = journalRuntime('FAILED'), workflow = loadWorkflow(runtime.factory);
+  const journal = await runtime.factory();
+  await journal.update(id(40), { error: { status: 401, code: 'dataset_submission_rejected' } });
+  const receipt = await workflow.replayDroneDataset(plan(), {
+    submitDataset: async (_taskId, body, ifMatch, key) => {
+      assert.deepEqual(body, payload());
+      assert.equal(ifMatch, '"AAAAAAAAAAE="');
+      assert.equal(key, id(40));
+      return { data: { id: id(90), surveyTaskId: taskId }, etag: '"version"' };
+    },
+    readTask: async () => { throw Error('the journal already contains the request'); },
+  });
+  assert.equal(receipt.status, 'DATASET_CONFIRMED');
+});
+
+test('Operator keeps the warranty rejection and its range, then verifies task authority before marking it correctable', async () => {
+  const runtime = journalRuntime(), workflow = loadWorkflow(runtime.factory);
+  const problem = { code: 'survey_outside_warranty', field: 'recordedAt', warrantyStartDate: '2026-11-07', warrantyEndDate: '2026-11-27' };
+  let reads = 0;
+  const transport = {
+    submitDataset: async () => { throw { response: { status: 422, data: problem } }; },
+    readTask: async () => {
+      reads++;
+      const version = 'AAAAAAAAAAI=';
+      return { data: { id: taskId, projectId: id(3), operatorId: id(1), status: 'ACCEPTED', version, scope: payload().scope }, etag: `"${version}"` };
+    },
+  };
+  await assert.rejects(workflow.submitDroneDataset(plan(), transport), error => error.response.data === problem);
+  assert.equal(reads, 1);
+  assert.equal(runtime.intent.status, 'FAILED');
+  assert.deepEqual(runtime.intent.error, { status: 422, ...problem, reconciled: true });
+  assert.deepEqual(runtime.intent.body, payload());
+  assert.equal(runtime.intent.ifMatch, '"AAAAAAAAAAE="');
+  await assert.rejects(workflow.replayDroneDataset(plan(), transport));
+});
+
+test('Operator replays only the active dataset command when immutable warranty history also exists', async () => {
+  const runtime = journalRuntime('DATASET_UNKNOWN', payload(), id(40), taskId, [{ status: 'FAILED', key: id(39) }]);
+  const workflow = loadWorkflow(runtime.factory);
+  const location = `/api/v1/datasets/${id(90)}`;
+  const result = await workflow.replayDroneDataset(plan(), {
+    submitDataset: async (_taskId, _body, _version, key) => {
+      assert.equal(key, id(40));
+      return { data: { id: id(90), surveyTaskId: taskId }, etag: '"version"', location };
+    },
+    readTask: async () => { throw Error('must not read'); },
+  });
+  assert.equal(result.receipt.location, location);
 });

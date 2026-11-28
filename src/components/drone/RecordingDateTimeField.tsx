@@ -18,8 +18,8 @@ function format(date: Date) {
 }
 
 /** Local wall-clock time, matching the existing upload draft and submit contract. */
-export function RecordingDateTimeField({value,onChangeText,disabled=false}: {
-  value: string; onChangeText: (value: string) => void; disabled?: boolean;
+export function RecordingDateTimeField({value,onChangeText,disabled=false,error}: {
+  value: string; onChangeText: (value: string) => void; disabled?: boolean; error?: string | null;
 }) {
   const insets = useSafeAreaInsets();
   const [mode,setMode] = useState<'date'|'time'|null>(null);
@@ -58,12 +58,16 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false}: {
     }):<View style={styles.fields}>
       {(['date','time'] as const).map(kind=><Pressable key={kind} testID={`recording-${kind}`} accessibilityRole="button"
         accessibilityLabel={kind==='date'?'Chọn ngày ghi hình':'Chọn giờ ghi hình'} accessibilityState={{disabled}}
-        disabled={disabled} onPress={()=>open(kind)} style={[styles.field,disabled&&styles.disabled]}>
+        disabled={disabled} onPress={()=>open(kind)} style={[styles.field,error&&styles.invalid,disabled&&styles.disabled]}>
         <MaterialIcons name={kind==='date'?'calendar-today':'access-time'} size={22} color={colors.secondary}/>
         <View style={styles.copy}><Text style={styles.label}>{kind==='date'?'Ngày':'Giờ'}</Text>
           <Text style={styles.value}>{current ? kind==='date'?`${pad(current.getDate())}/${pad(current.getMonth()+1)}/${current.getFullYear()}`:`${pad(current.getHours())}:${pad(current.getMinutes())}` : kind==='date'?'Chọn ngày':'Chọn giờ'}</Text></View>
       </Pressable>)}
     </View>}
+    {error ? <View style={styles.errorRow}>
+      <MaterialIcons name="error-outline" size={20} color={colors.error} accessible={false}/>
+      <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+    </View> : null}
     {Platform.OS==='android'?nativePicker:null}
     {Platform.OS==='ios' && mode && !disabled ? <Modal visible transparent animationType="slide" onRequestClose={()=>setMode(null)}>
       <View style={[styles.overlay,{paddingTop:insets.top+16,paddingLeft:insets.left,paddingRight:insets.right}]}>
@@ -81,6 +85,9 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false}: {
 }
 const styles=StyleSheet.create({
   container:{gap:8},fields:{flexDirection:'row',flexWrap:'wrap',gap:12},
+  invalid:{borderColor:colors.error},
+  errorRow:{flexDirection:'row',alignItems:'flex-start',gap:8},
+  errorText:{...typography.bodyMd,flex:1,color:colors.error},
   field:{flex:1,minWidth:130,minHeight:76,flexDirection:'row',alignItems:'center',gap:10,padding:12,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surfaceAlt},
   copy:{flex:1,gap:4},label:{...typography.bodyMd,color:colors.secondary},value:{...typography.titleMd,color:colors.neutral},disabled:{opacity:0.5},
   overlay:{flex:1,backgroundColor:'rgba(0,0,0,0.4)',justifyContent:'flex-end'},

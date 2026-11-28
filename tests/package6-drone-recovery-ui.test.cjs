@@ -246,3 +246,75 @@ test('Operator one press transfers verified video then submits and reads the dat
  assert.ok(!s.nodes().some(n=>n.type==='RecordingDateTimeField'));
  assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator').length,0);s.unmount();
 });
+
+test('Operator can correct a reconciled warranty rejection from the retained draft', async () => {
+ const file={...saved,taskId:id(2),projectId:id(3)};
+ const telemetry={...file,key:id(6),kind:'TELEMETRY',name:'retained.srt'};
+ const initialDate = '2026-11-06 08:30';
+ const rejected = { key:id(9), taskId:id(2), status:'FAILED',
+  body:{recordedAt:new Date(initialDate.replace(' ', 'T') + ':00').toISOString()},
+  error:{status:422,code:'survey_outside_warranty',field:'recordedAt',warrantyStartDate:'2026-11-07',warrantyEndDate:'2026-11-27',reconciled:true} };
+ const verifiedUpload = { localFileId:file.key, status:'VERIFIED', fileId:id(8) };
+ const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',scope:[{routeVersionId:id(5)}],version:'version'};
+ let sent, savedDraft;
+ const s=drone('upload',{
+  getOperatorSurveyTaskDetailReal:async()=>({data:task,etag:'"version"'}),
+  listEligibleOperatorDronesReal:async()=>({items:[{id:id(7),serialNo:'QA'}],nextCursor:null}),
+ },{params:{taskId:id(2),projectId:id(3)},modules:{
+  '../../src/api/operatorUploadDraft':{openOperatorUploadDraft:async()=>({
+   read:async()=>({videoKey:file.key,telemetryKey:telemetry.key,recordedAt:initialDate,timeOffset:'0'}),
+   save:async draft=>{savedDraft=draft;},close(){},
+  })},
+  '../../src/api/droneSelectionJournal':{openDroneSelectionJournal:async()=>({read:async()=>({droneId:id(7)}),close(){}})},
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({
+   read:async kind=>kind==='dataset'?[rejected]:[verifiedUpload],close(){},
+  })},
+  '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file,telemetry],close(){}})},
+  '../../src/api/droneDatasetWorkflow':{
+   operatorDatasetScope:()=> 'owner',
+   orchestrateDroneUpload:async ()=>verifiedUpload,
+   submitDroneDataset:async plan=>{sent=plan;return {status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};},
+   readOperatorDatasetReadback:async()=>({dataset:{surveyTaskId:id(2)}}),
+  },
+ }});
+ s.render();await s.flush();
+ const date=()=>s.nodes().find(n=>n.type==='RecordingDateTimeField');
+ const send=()=>s.nodes().find(n=>n.props.title==='Nộp bộ dữ liệu 4K RGB');
+ assert.equal(date()?.props.value,initialDate);
+ assert.equal(date().props.disabled,false);
+ assert.match(date().props.error,/07\/11\/2026.*27\/11\/2026/);
+ assert.equal(send().props.disabled,true);
+ assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
+ assert.match(JSON.stringify(s.nodes()),/SRT đã chọn/);
+ s.nodes().find(n=>n.props.title==='Bỏ SRT khỏi bản nháp').props.onPress();await s.flush();
+ date().props.onChangeText('2026-11-10 08:30');await s.flush();
+ assert.equal(send().props.disabled,false);
+ send().props.onPress();await s.flush();
+ assert.deepEqual(Array.from(sent.payload.telemetryFileIds),[]);
+ assert.deepEqual(Array.from(sent.payload.videoFileIds),[id(8)]);
+ assert.equal(savedDraft.videoKey,file.key);
+ assert.equal(savedDraft.telemetryKey,null);
+ assert.equal(savedDraft.recordedAt,'2026-11-10 08:30');
+ s.unmount();
+});
+
+test('Operator preserves a confirmed dataset receipt when the readback is unavailable', async () => {
+ const receipt={status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};
+ let reads=0;
+ const s=drone('upload',{}, {params:{taskId:id(2)},modules:{
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async kind=>kind==='dataset'?[receipt]:[],close(){}})},
+  '../../src/api/droneDatasetWorkflow':{
+   operatorDatasetScope:()=> 'owner',
+   readOperatorDatasetReadback:async()=>{reads++;throw Error('GET unavailable');},
+  },
+ }});
+ s.render();await s.flush();
+ const read=()=>s.nodes().find(n=>n.props.title==='Đọc lại kết quả nộp');
+ assert.match(JSON.stringify(s.nodes()),/Máy chủ đã nhận bộ dữ liệu/);
+ read().props.onPress();await s.flush();
+ assert.equal(reads,1);
+ assert.match(JSON.stringify(s.nodes()),/Máy chủ đã nhận bộ dữ liệu\. Chưa đọc lại được kết quả/);
+ assert.ok(read());
+ assert.equal(s.nodes().some(n=>n.props.title==='Nộp bộ dữ liệu 4K RGB'),false);
+ s.unmount();
+});

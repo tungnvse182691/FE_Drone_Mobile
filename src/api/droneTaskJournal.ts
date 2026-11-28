@@ -15,6 +15,15 @@ export const DRONE_UPLOAD_INTENT_KIND = 'DRONE_UPLOAD_INTENT';
 export const DRONE_DATASET_INTENT_KIND = 'DRONE_DATASET_INTENT';
 export type DroneUploadIntentStatus = 'PREPARED' | 'SESSION_CREATED' | 'PARTS_IN_PROGRESS' | 'COMPLETE_UNKNOWN' | 'VERIFY_PENDING' | 'VERIFIED' | 'DATASET_UNKNOWN' | 'DATASET_CONFIRMED' | 'CONFLICT' | 'FAILED';
 export type DroneUploadPart = { partNumber: number; sizeBytes: number; etag: string };
+export type DroneUploadIntentError = {
+  status?: number;
+  code: string;
+  storageCode?: string;
+  field?: 'recordedAt';
+  warrantyStartDate?: string;
+  warrantyEndDate?: string;
+  reconciled?: true;
+};
 export type DroneUploadIntent = {
   schema: 1; key: string; kind: typeof DRONE_UPLOAD_INTENT_KIND | typeof DRONE_DATASET_INTENT_KIND;
   actor: string; environment: string; session: string; projectId: string; taskId: string;
@@ -25,7 +34,7 @@ export type DroneUploadIntent = {
   partUrlRequest?: { generation: number; expiresAt?: string; key?: string; partNumbers?: PartUrlIssuance['partNumbers']; history?: RetiredPartUrlIssuance[] };
   cancelRequest?: { requestedAt: string; phase: 'UNKNOWN' | 'CONFIRMED' | 'REJECTED' };
   ifMatch: string | null; parts: DroneUploadPart[]; status: DroneUploadIntentStatus;
-  updatedAt: string; receipt: Record<string, unknown> | null; error: { status?: number; code: string; storageCode?: string } | null;
+  updatedAt: string; receipt: Record<string, unknown> | null; error: DroneUploadIntentError | null;
 };
 type UploadInput = Omit<DroneUploadIntent, 'schema'|'key'|'kind'|'actor'|'environment'|'session'|'taskId'|'updatedAt'|'uploadId'|'fileId'|'version'|'ifMatch'|'parts'|'status'|'receipt'|'error'> & { kind: 'upload'|'dataset'; uploadId?: string|null; fileId?: string|null; version?: string|null; ifMatch?: string|null };
 // A task may be open in detail, decline and recovery screens at once. Keep the
@@ -259,6 +268,18 @@ export async function openDroneUploadJournal(taskId: string) {
       const body = clone(input.body); const existing = (await readRows()).filter(item => item.kind === kind);
       const same = existing.find(item => JSON.stringify(item.body) === JSON.stringify(body) && item.localFileId === input.localFileId && !(input.kind === 'upload' && item.cancelRequest?.phase === 'CONFIRMED' && item.error?.code === 'upload_cancelled'));
       if (same) return clone(same);
+      if (input.kind === 'dataset') {
+        const recordedAt = typeof body.recordedAt === 'string' ? Date.parse(body.recordedAt) : NaN;
+        const unresolvedRejection = existing.some(item => {
+          if (item.status !== 'FAILED' && item.status !== 'CONFLICT') return false;
+          const status = item.error?.status;
+          if (status === 401 || ([403, 404, 409, 412, 422].includes(status ?? 0) && !item.error?.reconciled)) return true;
+          if (item.error?.code !== 'survey_outside_warranty' || item.error.field !== 'recordedAt') return false;
+          const rejectedAt = typeof item.body.recordedAt === 'string' ? Date.parse(item.body.recordedAt) : NaN;
+          return !Number.isFinite(recordedAt) || !Number.isFinite(rejectedAt) || recordedAt === rejectedAt;
+        });
+        if (unresolvedRejection) throw Error('drone_upload_intent_pending');
+      }
       if (existing.some(item => item.status !== 'FAILED' && item.status !== 'CONFLICT' && !(input.kind === 'upload' && item.status === 'VERIFIED'))) throw Error('drone_upload_intent_pending');
       const now = new Date().toISOString();
       const intent: DroneUploadIntent = { schema: 1, key: randomUUID(), kind, ...owner, taskId, projectId: input.projectId, localFileId: input.localFileId, localUri: input.localUri, sizeBytes: input.sizeBytes, checksumSha256: input.checksumSha256, purpose: input.purpose, mimeType: input.mimeType, body, uploadId: input.uploadId ?? null, fileId: input.fileId ?? null, version: input.version ?? null, ifMatch: input.ifMatch ?? null, parts: [], status: 'PREPARED', updatedAt: now, receipt: null, error: null };
@@ -268,6 +289,7 @@ export async function openDroneUploadJournal(taskId: string) {
     }),
     update: (key: string, patch: Partial<Pick<DroneUploadIntent, 'uploadId'|'fileId'|'version'|'ifMatch'|'parts'|'status'|'receipt'|'error'|'completeRequest'|'partUrlRequest'|'cancelRequest'>>) => exclusive(async () => {
       if (!uuid(key)) throw Error('drone_upload_intent_invalid'); const items = await readRows(); const current = items.find(item => item.key === key); if (!current) throw Error('drone_upload_intent_missing');
+      if (current.kind === DRONE_DATASET_INTENT_KIND && (('version' in patch && patch.version !== current.version) || ('ifMatch' in patch && patch.ifMatch !== current.ifMatch))) throw Error('drone_dataset_intent_immutable');
       if ('status' in patch && (!patch.status || !uploadStates.has(patch.status))) throw Error('drone_upload_intent_invalid_state');
       if (current.completeRequest && patch.completeRequest && JSON.stringify(current.completeRequest) !== JSON.stringify(patch.completeRequest)) throw Error('drone_upload_complete_immutable');
       assertJournalSafe(patch); const next = { ...current, ...clone(patch), updatedAt: new Date().toISOString() } as DroneUploadIntent; validateUploadIntent(next, owner, taskId);

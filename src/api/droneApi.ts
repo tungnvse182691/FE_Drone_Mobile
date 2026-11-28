@@ -655,14 +655,14 @@ export async function getOperatorFileMetadataReal(
 
 /**
  * API-229: POST /api/v1/survey-tasks/{taskId}/datasets
- * Nộp bộ dữ liệu khảo sát hoàn chỉnh gồm video và telemetry đã xác minh.
+ * Nộp video đã xác minh, kèm telemetry đã xác minh nếu có.
  */
 export async function submitOperatorDatasetReal(
   taskId: string,
   payload: SubmitDatasetRequestDto,
   ifMatch: string,
   idempotencyKey: string,
-): Promise<{ data: DatasetResponseDto; etag: string }> {
+): Promise<{ data: DatasetResponseDto; etag: string; location?: string }> {
   try {
     const res = await apiClient.post<DatasetResponseDto>(
       `/survey-tasks/${encodeURIComponent(taskId)}/datasets`,
@@ -674,9 +674,11 @@ export async function submitOperatorDatasetReal(
         },
       },
     );
+    const location = res.headers?.location ?? res.headers?.Location;
     return {
       data: res.data,
       etag: extractEtagFromResponse(res),
+      ...(typeof location === 'string' ? { location } : {}),
     };
   } catch (error) {
     if (axios.isAxiosError(error) && error.response?.status === 400) {

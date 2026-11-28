@@ -53,6 +53,31 @@ test('Upload recovery inventory is scoped, durable and read only, with no local 
  await f.db.runAsync('UPDATE local_draft SET payload = ?',JSON.stringify({...item,status:'invented'}));
  await assert.rejects(f.api.listDroneUploadRecovery());assert.equal(f.rows().length,1);
 });
+
+test('Warranty correction keeps the original dataset body, key and version across reopen', async () => {
+ const f=fixture();
+ const plan={kind:'dataset',projectId:id(3),ifMatch:'"AAAAAAAAAAE="',body:{videoFileIds:[id(9)],recordedAt:'2026-11-06T00:00:00.000Z'}};
+ let journal=await f.api.openDroneUploadJournal(id(2));
+ const rejected=await journal.prepare(plan);
+ const warranty={status:422,code:'survey_outside_warranty',field:'recordedAt'};
+ await journal.update(rejected.key,{status:'FAILED',error:warranty});
+ const corrected={...plan,body:{...plan.body,recordedAt:'2026-11-07T00:00:00.000Z'}};
+ await assert.rejects(journal.prepare(corrected), /drone_upload_intent_pending/);
+ await journal.update(rejected.key,{error:{...warranty,reconciled:true}});
+ journal.close();
+ f.reopen();
+ journal=await f.api.openDroneUploadJournal(id(2));
+ const equivalent = {...plan,body:{...plan.body,recordedAt:'2026-11-06T07:00:00+07:00'}};
+ await assert.rejects(journal.prepare(equivalent), /drone_upload_intent_pending/);
+ const next=await journal.prepare(corrected);
+ assert.notEqual(next.key,rejected.key);
+ const prior=(await journal.read('dataset')).find(item=>item.key===rejected.key);
+ assert.equal(prior.body.recordedAt,plan.body.recordedAt);
+ assert.equal(prior.ifMatch,plan.ifMatch);
+ await assert.rejects(journal.update(prior.key,{ifMatch:'"AAAAAAAAAAI="'}), /drone_dataset_intent_immutable/);
+ await assert.rejects(journal.prepare({...corrected,body:{...corrected.body,recordedAt:'2026-11-08T00:00:00.000Z'}}), /drone_upload_intent_pending/);
+ journal.close();
+});
 function panel(runtime){return screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskCommandPanel',props:{taskId:id(2),operation:'accept'},modules:{'../../api/droneTaskJournal':{openDroneTaskJournal:async()=>runtime},'../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'},'../../design-tokens':{typography:{},spacing:{},colors:{}}}});}
 test('Recovery distinguishes interrupted part transport from a frozen completion command',async()=>{
  const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
@@ -370,6 +395,29 @@ test('Operator transfer uses server part size and fresh version after URL admiss
  const f=uploadScenario();assert.equal((await f.workflow.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
  assert.deepEqual(f.calls.filter(c=>c[0]==='put').map(c=>c[1]),[[1,2],[3,4],[5]]);
  assert.equal(f.calls.find(c=>c[0]==='complete')[2],'AAAAAAAAAAM=');
+});
+
+test('Operator stops before the next storage PUT if the server revokes the assignment', async () => {
+ const f = uploadScenario();
+ const readTask = f.transport.readTask;
+ const putPart = f.transport.putPart;
+ let reassigned = false;
+ f.transport.readTask = async () => {
+  const current = await readTask();
+  return reassigned ? { data: { ...current.data, operatorId: id(99), status: 'REASSIGNED' }, etag: current.etag } : current;
+ };
+ f.transport.putPart = async (...args) => {
+  const etag = await putPart(...args);
+  reassigned = true;
+  return etag;
+ };
+ await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan, f.transport), /drone_upload_assignment_changed/);
+ assert.deepEqual(f.calls.filter(call => call[0] === 'put').map(call => call[1]), [[1, 2]]);
+ assert.equal(f.calls.some(call => call[0] === 'complete'), false);
+ assert.equal(f.intent.key, id(40));
+ assert.equal(f.intent.uploadId, id(41));
+ assert.equal(f.intent.parts.length, 1);
+ assert.equal(f.intent.parts[0].etag, 'etag-1');
 });
 
 test('Operator resumes storage 403 with the same upload and retained part receipts',async()=>{

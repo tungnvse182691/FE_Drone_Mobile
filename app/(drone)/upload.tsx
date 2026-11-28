@@ -12,7 +12,7 @@ import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
-import { cancelOperatorUploadSession, orchestrateDroneUpload, operatorDatasetScope, readOperatorDatasetReadback, submitDroneDataset, replayDroneDataset, type DroneDatasetPlan } from '../../src/api/droneDatasetWorkflow';
+import { cancelOperatorUploadSession, orchestrateDroneUpload, operatorDatasetScope, readOperatorDatasetReadback, reconcileDroneDataset, submitDroneDataset, replayDroneDataset, type DroneDatasetPlan } from '../../src/api/droneDatasetWorkflow';
 import { openDroneUploadJournal, type DroneUploadIntent } from '../../src/api/droneTaskJournal';
 import { getOperatorSurveyTaskDetailReal, listEligibleOperatorDronesReal, type EligibleDroneDto } from '../../src/api/droneApi';
 import { openDroneLocalFiles, readDroneFileRange, type DroneLocalFile } from '../../src/api/droneLocalFiles';
@@ -20,26 +20,26 @@ import { openDroneSelectionJournal } from '../../src/api/droneSelectionJournal';
 import { openOperatorUploadDraft } from '../../src/api/operatorUploadDraft';
 import { useAuthStore } from '../../src/store/auth';
 
+function parseRecordingTime(value: string): Date | null {
+  const parts = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value);
+  if (!parts) return null;
+  const [year, month, day, hour, minute] = parts.slice(1).map(Number);
+  const date = new Date(value.replace(' ', 'T') + ':00');
+  return date.getFullYear() === year && date.getMonth() + 1 === month && date.getDate() === day &&
+    date.getHours() === hour && date.getMinutes() === minute ? date : null;
+}
+
+function warrantyDateLabel(value: string): string {
+  return value.split('-').reverse().join('/');
+}
+
 export default function DroneUploadScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ code?: string; taskId?: string; projectId?: string }>();
   const scope = useOperatorReadScope(params.taskId ?? '');
 
-  // File state (Video & SRT)
-  const [videoName, setVideoName] = useState('Chưa chọn tệp');
-  const [videoSize, setVideoSize] = useState('—');
-  const [videoSha, setVideoSha] = useState('—');
-
-  const [srtName, setSrtName] = useState('Chưa chọn tệp');
-  const [srtSize, setSrtSize] = useState('—');
-  const [srtSha, setSrtSha] = useState('—');
-
-  // Upload workflow state: LOCAL -> QUEUED -> UPLOADING -> SERVER_CONFIRMED
-  const [uploadStep, setUploadStep] = useState<'LOCAL' | 'QUEUED' | 'UPLOADING' | 'SERVER_CONFIRMED'>('LOCAL');
   const [uploadProgress, setUploadProgress] = useState(0);
   const [transferPhase, setTransferPhase] = useState<'UPLOAD' | 'VERIFY' | null>(null);
-  const [note, setNote] = useState('');
-  const [statusMsg] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const sending = useRef(false);
@@ -48,6 +48,7 @@ export default function DroneUploadScreen() {
   const [uploadIntents, setUploadIntents] = useState<DroneUploadIntent[]>([]);
   const [videoFile, setVideoFile] = useState<DroneLocalFile | null>(null);
   const [telemetryFile, setTelemetryFile] = useState<DroneLocalFile | null>(null);
+  const videoName = videoFile?.name ?? 'Chưa chọn tệp';
   const [recordedAt, setRecordedAt] = useState('');
   const [timeOffset, setTimeOffset] = useState('');
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
@@ -56,10 +57,27 @@ export default function DroneUploadScreen() {
   const [journalReady, setJournalReady] = useState(false);
   const [transferMessage, setTransferMessage] = useState<string | null>(null);
   const [pendingDataset, setPendingDataset] = useState<DroneUploadIntent | null>(null);
+  const warrantyError = pendingDataset?.status === 'FAILED' && pendingDataset.error?.field === 'recordedAt' &&
+    pendingDataset.error.code === 'survey_outside_warranty' ? pendingDataset.error : null;
+  const canCorrectWarranty = warrantyError?.reconciled === true;
+  const datasetLocksDraft = !!pendingDataset && !canCorrectWarranty;
+  const recordedDate = parseRecordingTime(recordedAt);
+  const rejectedRecordedAt = pendingDataset?.body?.recordedAt;
+  const recordingTimeNeedsCorrection = Boolean(warrantyError && typeof rejectedRecordedAt === 'string' &&
+    recordedDate?.getTime() === Date.parse(rejectedRecordedAt));
+  const warrantyRange = warrantyError?.warrantyStartDate && warrantyError.warrantyEndDate
+    ? ` Khoảng bảo hành ${warrantyDateLabel(warrantyError.warrantyStartDate)} – ${warrantyDateLabel(warrantyError.warrantyEndDate)}.`
+    : warrantyError?.warrantyStartDate ? ` Bắt đầu bảo hành ${warrantyDateLabel(warrantyError.warrantyStartDate)}.`
+    : warrantyError?.warrantyEndDate ? ` Hết hạn bảo hành ${warrantyDateLabel(warrantyError.warrantyEndDate)}.` : '';
+  const recordedAtError = warrantyError && (!recordedDate || recordingTimeNeedsCorrection)
+    ? `Thời gian ghi hình bị từ chối vì nằm ngoài thời hạn bảo hành.${warrantyRange}` : null;
+  const datasetAccepted = pendingDataset?.status === 'DATASET_CONFIRMED';
+  const datasetNeedsReplay = pendingDataset?.status === 'DATASET_UNKNOWN' ||
+    (pendingDataset?.status === 'FAILED' && pendingDataset.error?.status === 401);
+  const datasetNeedsReconciliation = !!pendingDataset && !pendingDataset.error?.reconciled &&
+    [403, 404, 409, 412, 422].includes(pendingDataset.error?.status ?? 0);
   const [received, setReceived] = useState(false);
   const [verifiedFiles, setVerifiedFiles] = useState<string[]>([]);
-  const [videoUri, setVideoUri] = useState<string | null>(null);
-  const [srtUri, setSrtUri] = useState<string | null>(null);
   const [savedFiles, setSavedFiles] = useState<(DroneLocalFile & {availability: string})[]>([]);
   const [filesExpanded, setFilesExpanded] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -72,7 +90,6 @@ export default function DroneUploadScreen() {
   const [selectionProjectId, setSelectionProjectId] = useState<string | null>(params.projectId ?? null);
   const selectionJournalRef = useRef<Awaited<ReturnType<typeof openDroneSelectionJournal>> | null>(null);
   const selectionLoadedRef = useRef(false);
-  const selectedDrone = eligibleDrones.find(item => item.id === selectedDroneId);
   const eligibleRequest = useRef(0);
   const [copying, setCopying] = useState(false);
   const picking = useRef(false);
@@ -215,14 +232,9 @@ export default function DroneUploadScreen() {
     setDraftMessage(null);
     if (file.kind === 'VIDEO') {
       setVideoFile(file);
-      setVideoName(file.name); setVideoUri(file.uri); setVideoSize(`${(file.size / (1024 * 1024)).toFixed(1)} MB`);
-      setVideoSha(file.checksumSha256 ? 'Đã kiểm tra SHA-256' : 'Chưa kiểm tra SHA-256');
     } else {
       setTelemetryFile(file);
-      setSrtName(file.name); setSrtUri(file.uri); setSrtSize(`${Math.max(1, Math.round(file.size / 1024))} KB`);
-      setSrtSha(file.checksumSha256 ? 'Đã kiểm tra SHA-256' : 'Chưa kiểm tra SHA-256');
     }
-    setUploadStep('LOCAL');
   };
   const restoreFile = async (key: string) => {
     const isCurrent = scope.capture();
@@ -300,7 +312,7 @@ export default function DroneUploadScreen() {
   };
   const saveDraft = async () => {
     const isCurrent = scope.capture();
-    if (!isCurrent() || !params.taskId || savingDraft.current || draftLoading || sending.current || copying || pendingDataset) return;
+    if (!isCurrent() || !params.taskId || savingDraft.current || draftLoading || sending.current || copying || datasetLocksDraft) return;
     savingDraft.current = true;
     let draft: Awaited<ReturnType<typeof openOperatorUploadDraft>> | undefined;
     try {
@@ -312,13 +324,9 @@ export default function DroneUploadScreen() {
   };
   useEffect(() => {
     setPreviewScope(scope.key);
-    setVideoName('Chưa chọn tệp'); setVideoSize('—'); setVideoSha('—');
-    setSrtName('Chưa chọn tệp'); setSrtSize('—'); setSrtSha('—');
-    setVideoUri(null); setSrtUri(null); setUploadStep('LOCAL');
     setVideoFile(null); setTelemetryFile(null); setRecordedAt(''); setTimeOffset(''); setJournalReady(false); setPendingDataset(null); setReceived(false); setVerifiedFiles([]); setTransferMessage(null); setTransferPhase(null);
     void readDatasetIntent();
     setUploadProgress(0); setSubmitError(null);
-    setNote('');
     setSavedFiles([]); setFileError(null);
     setDraftMessage(null); void restoreDraft();
     eligibleRequest.current++;
@@ -330,7 +338,7 @@ export default function DroneUploadScreen() {
   }, [scope.key]);
 
   // Chọn video 4K RGB từ thẻ nhớ SD
-  const pickFile = async (kind: 'VIDEO' | 'TELEMETRY') => {
+  const handlePickVideo = async () => {
     const isCurrent = scope.capture();
     if (!isCurrent() || picking.current || sending.current) return;
     if (!params.taskId) { setSubmitError('Chọn nhiệm vụ máy chủ trước khi lưu tệp.'); return; }
@@ -338,14 +346,14 @@ export default function DroneUploadScreen() {
     let runtime: Awaited<ReturnType<typeof openDroneLocalFiles>> | undefined;
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: kind === 'VIDEO' ? ['video/*', 'video/mp4'] : '*/*',
+        type: ['video/*', 'video/mp4'],
         copyToCacheDirectory: false,
       });
       if (!isCurrent()) return;
       if (!result.canceled && result.assets && result.assets.length > 0) {
         runtime = await openDroneLocalFiles(params.taskId);
         if (!isCurrent()) return;
-        const file = await runtime.preserve(kind,result.assets[0]);
+        const file = await runtime.preserve('VIDEO',result.assets[0]);
         if (!isCurrent()) return;
         selectFile(file); setSubmitError(null);
       }
@@ -356,8 +364,6 @@ export default function DroneUploadScreen() {
       if (isCurrent()) await refreshFiles();
     }
   };
-  const handlePickVideo = () => pickFile('VIDEO');
-  const handlePickSrt = () => pickFile('TELEMETRY');
 
   const readDatasetIntent = async () => {
     const isCurrent=scope.capture(); if(!isCurrent() || !params.taskId)return;
@@ -365,7 +371,13 @@ export default function DroneUploadScreen() {
     try {journal=await openDroneUploadJournal(params.taskId);if(!isCurrent())return;
       const items=await journal.read('dataset');
       const uploads=await journal.read('upload');
-      if(isCurrent()){setUploadIntents(uploads);setPendingDataset(items.at(-1)??null);setJournalReady(true);}
+      if(isCurrent()){
+        const active = items.find(item => !['FAILED', 'CONFLICT'].includes(item.status));
+        const latestRejection = items.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+        setUploadIntents(uploads);
+        setPendingDataset(active ?? latestRejection ?? null);
+        setJournalReady(true);
+      }
     } catch {if(isCurrent()){setJournalReady(false);setSubmitError('Chưa đọc được lịch sử nộp. Tệp cũ vẫn được giữ.');}}
     finally {journal?.close();}
   };
@@ -374,16 +386,27 @@ export default function DroneUploadScreen() {
     const datasetId=intent.receipt?.datasetId;
     const owner=operatorDatasetScope();
     if(typeof datasetId!=='string'||!owner)throw Error('dataset_receipt_missing');
-    const result=await readOperatorDatasetReadback(owner,datasetId);
-    if(!isCurrent())throw Error('operator_session_changed');
-    if(result.dataset.surveyTaskId!==params.taskId)throw Error('dataset_task_mismatch');
-    setReceived(true);setTransferMessage('Máy chủ đã nhận bộ dữ liệu. Phạm vi phủ được đánh giá riêng.');
+    try {
+      const result=await readOperatorDatasetReadback(owner,datasetId);
+      if(!isCurrent())throw Error('operator_session_changed');
+      if(result.dataset.surveyTaskId!==params.taskId)throw Error('dataset_task_mismatch');
+      setReceived(true);setTransferMessage('Máy chủ đã nhận bộ dữ liệu. Phạm vi phủ được đánh giá riêng.');
+    } catch {
+      if (isCurrent()) setTransferMessage('Máy chủ đã nhận bộ dữ liệu. Chưa đọc lại được kết quả.');
+    }
   };
   const submitFailure = (error: unknown) => {
+    const status = (error as { response?: { status?: number } })?.response?.status;
+    if (status === 401) return 'Cần phiên đăng nhập hợp lệ. Sau khi khôi phục phiên, hãy gửi lại yêu cầu đã lưu.';
+    if (status === 403) return 'Bạn không còn quyền nộp dữ liệu cho nhiệm vụ này.';
+    if (status === 404) return 'Không tìm thấy nhiệm vụ hoặc bộ dữ liệu.';
+    if (status === 409 || status === 412) return 'Trạng thái nhiệm vụ đã thay đổi hoặc có xung đột. Kiểm tra lại nhiệm vụ.';
+    if (status === 422) return 'Máy chủ từ chối thông tin bộ dữ liệu. Kiểm tra lại nhiệm vụ và bản nháp.';
     const code=(error as Error).message;
     return code==='drone_upload_paused'?'Đã dừng gửi. Tệp và các phần đã tải vẫn được giữ.':
       code==='drone_upload_cancel_pending'?'Yêu cầu hủy chưa có kết quả. Đối soát hủy trước khi tiếp tục.':
       code==='drone_upload_verify_pending'?'Máy chủ đang xác minh tệp. Bấm tiếp tục để đọc lại, không tải lại tệp.':
+      code==='drone_upload_assignment_changed'?'Trạng thái hoặc người thực hiện nhiệm vụ đã thay đổi. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':
       code==='telemetry_offset_invalid'?'Nhập độ lệch thời gian SRT; dùng 0 nếu video và SRT cùng mốc.':
       code==='recorded_at_invalid'?'Nhập thời gian ghi hình theo dạng năm-tháng-ngày giờ:phút.':
       code==='drone_dataset_intent_not_dispatchable'?'Đã có yêu cầu nộp. Đọc lại trạng thái hoặc gửi lại yêu cầu đã lưu.':
@@ -392,15 +415,13 @@ export default function DroneUploadScreen() {
   };
   const handleStartSubmitDataset = async () => {
     const isCurrent=scope.capture();
-    if(!isCurrent()||sending.current||savingDraft.current||copying||draftLoading||!params.taskId||!videoFile?.checksumSha256||!selectedDroneId||pendingDataset||!journalReady)return;
+    if(!isCurrent()||sending.current||savingDraft.current||copying||draftLoading||!params.taskId||!videoFile?.checksumSha256||!selectedDroneId||datasetLocksDraft||recordingTimeNeedsCorrection||!journalReady)return;
     pauseRequested.current=false;setPausePending(false);
     sending.current=true;setSubmitting(true);setSubmitError(null);setReceived(false);setTransferPhase(null);setTransferMessage('Đang chuẩn bị gửi…');
     const guard=()=>{if(!isCurrent()||!mounted.current)throw Error('operator_session_changed');};
     try {
-      if(!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(recordedAt))throw Error('recorded_at_invalid');
+      if(!recordedDate)throw Error('recorded_at_invalid');
       if(telemetryFile && (!/^-?\d+$/.test(timeOffset)||!Number.isSafeInteger(Number(timeOffset))))throw Error('telemetry_offset_invalid');
-      const date=new Date(recordedAt.replace(' ','T')+':00');
-      if(!Number.isFinite(date.getTime()) || date.getFullYear()!==Number(recordedAt.slice(0,4)) || date.getMonth()+1!==Number(recordedAt.slice(5,7)) || date.getDate()!==Number(recordedAt.slice(8,10)))throw Error('recorded_at_invalid');
       // Persist the form before the first upload HTTP request. Logout must not
       // leave a durable transfer with only volatile file/date selections.
       const draft = await openOperatorUploadDraft(params.taskId);
@@ -435,7 +456,7 @@ export default function DroneUploadScreen() {
       let cursor: string|null=null,eligible=false,pages=0;
       do {const page=await listEligibleOperatorDronesReal(params.taskId,cursor,100);guard();eligible=page.items.some(item=>item.id===selectedDroneId);cursor=page.nextCursor;pages++;}while(!eligible&&cursor&&pages<20);
       if(!eligible)throw Error('drone_device_unavailable');
-      const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:telemetryId?[telemetryId]:[],deviceId:selectedDroneId,recordedAt:date.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:telemetryId,timeOffsetMilliseconds:telemetryId?Number(timeOffset):0}]}};
+      const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:telemetryId?[telemetryId]:[],deviceId:selectedDroneId,recordedAt:recordedDate.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:telemetryId,timeOffsetMilliseconds:telemetryId?Number(timeOffset):0}]}};
       setTransferPhase(null);setTransferMessage('Đang nộp bộ dữ liệu…');
       const result=await submitDroneDataset(plan);guard();setPendingDataset(result);await confirmDataset(result,isCurrent);
     } catch(error) {if(isCurrent()&&mounted.current){setSubmitError(submitFailure(error));setTransferMessage('Tệp và tiến trình đã lưu trên thiết bị.');}}
@@ -475,6 +496,31 @@ export default function DroneUploadScreen() {
     finally{sending.current=false;if(isCurrent()&&mounted.current){setSubmitting(false);await readDatasetIntent();}}
   };
 
+  const handleDatasetReconciliation = async () => {
+    const isCurrent = scope.capture();
+    if (!isCurrent() || sending.current || !pendingDataset) return;
+    sending.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
+    setTransferMessage('Đang kiểm tra lại nhiệm vụ…');
+    try {
+      const result = await reconcileDroneDataset(pendingDataset.taskId, pendingDataset.key);
+      if (!isCurrent()) return;
+      setPendingDataset(result);
+      setTransferMessage(result.error?.field === 'recordedAt'
+        ? 'Nhiệm vụ còn hiệu lực. Kiểm tra lại thời gian ghi hình.'
+        : 'Đã đọc lại nhiệm vụ. Kiểm tra trạng thái trong chi tiết nhiệm vụ.');
+    } catch (error) {
+      if (isCurrent()) {
+        setSubmitError(submitFailure(error));
+        setTransferMessage('Chưa kiểm tra lại được nhiệm vụ. Tệp và bản nháp đã lưu trên máy.');
+      }
+    } finally {
+      sending.current = false;
+      if (isCurrent() && mounted.current) setSubmitting(false);
+    }
+  };
+
   const handleBack = () => {
     if (router.canGoBack()) {
       router.back();
@@ -490,34 +536,36 @@ export default function DroneUploadScreen() {
     : !videoFile?.checksumSha256 ? 'Chọn video MP4 trước khi nộp.'
     : !selectedDroneId ? 'Chọn máy bay thực hiện khảo sát trước khi nộp.'
     : !recordedAt.trim() ? 'Nhập thời gian ghi hình theo tệp video trước khi nộp.'
+    : !recordedDate ? 'Kiểm tra lại thời gian ghi hình.'
+    : recordingTimeNeedsCorrection ? 'Sửa thời gian ghi hình trước khi nộp lại.'
     : !journalReady ? 'Chưa mở được lịch sử nộp. Hãy mở lại màn này để thử lại; bản nháp vẫn được giữ.'
     : null;
 
-  const fileCard = (kind: 'VIDEO' | 'TELEMETRY', title: string, name: string, size: string) => {
-    const file = kind==='VIDEO'?videoFile:telemetryFile;
+  const videoCard = () => {
+    const file = videoFile;
     return <Card style={styles.card}>
       <View style={styles.row}>
-        <View style={styles.fileIcon}><MaterialIcons name={kind==='VIDEO'?'videocam':'subtitles'} size={24} color={colors.secondary}/></View>
-        <View style={{flex:1,gap:3}}><Text style={styles.heading}>{title}</Text><Text style={styles.caption}>{kind==='VIDEO'?'Bắt buộc · 4K RGB':'Không bắt buộc'}</Text></View>
-        <Pressable accessibilityRole="button" accessibilityLabel={kind==='VIDEO'?'Chọn video MP4':'Chọn tệp SRT'} accessibilityState={{disabled:copying||submitting||draftLoading}} disabled={copying||submitting||draftLoading} onPress={kind==='VIDEO'?handlePickVideo:handlePickSrt} android_ripple={{color:operatorAppearance.pressed}} style={styles.chooseFile}>
+        <View style={styles.fileIcon}><MaterialIcons name="videocam" size={24} color={colors.secondary}/></View>
+        <View style={{flex:1,gap:3}}><Text style={styles.heading}>Video MP4</Text><Text style={styles.caption}>Bắt buộc · 4K RGB</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Chọn video MP4" accessibilityState={{disabled:copying||submitting||draftLoading}} disabled={copying||submitting||draftLoading} onPress={handlePickVideo} android_ripple={{color:operatorAppearance.pressed}} style={styles.chooseFile}>
           <MaterialIcons name={file?'swap-horiz':'add'} size={20} color={colors.secondary}/><Text style={styles.chooseLabel}>{file?'Đổi tệp':'Chọn tệp'}</Text>
         </Pressable>
       </View>
       {file?<View style={styles.fileRow}><MaterialIcons name="insert-drive-file" size={22} color={colors.secondary}/><View style={{flex:1,gap:4,minWidth:0}}>
-        <Text testID={kind==='VIDEO'?'selected-video':'selected-telemetry'} numberOfLines={2} ellipsizeMode="middle" style={typography.bodyMd}>{name}</Text>
-        <Text style={styles.caption}>{size} · {verifiedFiles.includes(file.key)?'Máy chủ đã xác minh tệp':'Đã lưu trên thiết bị'}</Text>
-      </View></View>:kind==='VIDEO'?<Text style={styles.caption}>Chọn video từ thiết bị để bắt đầu.</Text>:null}
+        <Text testID="selected-video" numberOfLines={2} ellipsizeMode="middle" style={typography.bodyMd}>{videoName}</Text>
+        <Text style={styles.caption}>{(file.size / (1024 * 1024)).toFixed(1)} MB · {verifiedFiles.includes(file.key)?'Máy chủ đã xác minh tệp':'Đã lưu trên thiết bị'}</Text>
+      </View></View>:<Text style={styles.caption}>Chọn video từ thiết bị để bắt đầu.</Text>}
     </Card>;
   };
   return <SafeAreaScreen scroll header={<View style={styles.header}>
     <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={handleBack} android_ripple={{color:operatorAppearance.pressed}} style={styles.iconButton}><MaterialIcons name="arrow-back" size={24} color={colors.secondary}/></Pressable>
     <View style={{flex:1}}><Text style={styles.heading}>Dữ liệu khảo sát</Text><Text style={styles.caption}>{params.taskId?`Nhiệm vụ ${params.taskId.slice(0,8)}`:'Chọn nhiệm vụ để tiếp tục'}</Text></View>
   </View>}>
-    {!submitting&&!received&&!pendingDataset?<>
+    {!submitting&&!received&&!datasetLocksDraft?<>
     {!params.taskId?<Button title="Chọn nhiệm vụ từ máy chủ" variant="secondary" onPress={()=>router.push('/(drone)/requests')}/>:null}
     <Card style={styles.card}>
       <View style={styles.row}><Text style={styles.heading}>Máy bay</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Tải lại máy bay đủ điều kiện" disabled={eligibleLoading} onPress={()=>void loadEligibleDrones()} android_ripple={{color:operatorAppearance.pressed}} style={styles.iconButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tải lại máy bay đủ điều kiện" disabled={eligibleLoading||datasetLocksDraft} onPress={()=>void loadEligibleDrones()} android_ripple={{color:operatorAppearance.pressed}} style={styles.iconButton}>
           {eligibleLoading?<ActivityIndicator color={colors.secondary}/>:<MaterialIcons name="refresh" size={22} color={colors.secondary}/>}
         </Pressable>
       </View>
@@ -528,7 +576,7 @@ export default function DroneUploadScreen() {
       </Pressable>)}</View>
       {eligibleCursor?<Button style={styles.secondaryAction} title="Tải thêm máy bay" variant="secondary" disabled={eligibleLoading} loading={eligibleLoading} onPress={()=>void loadEligibleDrones(true)}/>:null}
     </Card>
-    {fileCard('VIDEO','Video MP4',videoName,videoSize)}
+    {videoCard()}
     {copying?<View accessibilityRole="alert" style={styles.notice}><ActivityIndicator color={colors.secondary}/><Text style={styles.noticeText}>Đang chọn hoặc sao lưu tệp. Chờ hoàn tất trước khi chọn tệp tiếp theo.</Text></View>:null}
     <Card style={styles.card}>
       <View style={styles.row}>
@@ -547,28 +595,33 @@ export default function DroneUploadScreen() {
       </>:null}
       {fileError?<Text accessibilityRole="alert" style={styles.error}>{fileError}</Text>:null}
     </Card>
-    <Card style={styles.card}><Text style={styles.heading}>Thời gian ghi hình</Text>
-      <RecordingDateTimeField key={`${scope.key}:${params.taskId}`} value={recordedAt} disabled={submitting||!!pendingDataset||draftLoading} onChangeText={v=>{setRecordedAt(v);setDraftMessage(null);}}/>
-      <Text style={styles.caption}>Chọn theo thời điểm quay video · giờ địa phương.</Text>
-      {telemetryFile?<><Text style={typography.bodyMd}>Độ lệch SRT so với video (ms)</Text><TextInput accessibilityLabel="Độ lệch thời gian SRT" placeholder="0 nếu video và SRT cùng mốc" value={timeOffset} editable={!submitting&&!pendingDataset&&!draftLoading} onChangeText={v=>{setTimeOffset(v);setDraftMessage(null);}} keyboardType="numbers-and-punctuation" style={styles.input}/></>:null}
-      {!pendingDataset?<Button style={styles.secondaryAction} title="Lưu nháp trên máy" variant="secondary" disabled={submitting||copying||draftLoading||!params.taskId} onPress={()=>void saveDraft()}/>:null}
-      {draftMessage?<Text accessibilityLiveRegion="polite" style={styles.caption}>{draftMessage}</Text>:null}
-    </Card>
     </>:null}
+    {!submitting&&!received&&(!datasetLocksDraft||warrantyError)?<Card style={styles.card}><Text style={styles.heading}>Thời gian ghi hình</Text>
+      <RecordingDateTimeField key={`${scope.key}:${params.taskId}`} value={recordedAt} error={recordedAtError} disabled={submitting||datasetLocksDraft||draftLoading} onChangeText={v=>{setRecordedAt(v);setDraftMessage(null);setSubmitError(null);}}/>
+      <Text style={styles.caption}>Chọn theo thời điểm quay video · giờ địa phương.</Text>
+      {telemetryFile&&!datasetLocksDraft?<>
+        <Text style={typography.bodyMd}>SRT đã chọn · {telemetryFile.name}</Text>
+        <Button style={styles.secondaryAction} title="Bỏ SRT khỏi bản nháp" variant="secondary" disabled={copying||draftLoading} onPress={()=>{setTelemetryFile(null);setTimeOffset('');setDraftMessage(null);}}/>
+        <Text style={typography.bodyMd}>Độ lệch SRT so với video (ms)</Text>
+        <TextInput accessibilityLabel="Độ lệch thời gian SRT" placeholder="0 nếu video và SRT cùng mốc" value={timeOffset} editable={!draftLoading} onChangeText={v=>{setTimeOffset(v);setDraftMessage(null);}} keyboardType="numbers-and-punctuation" style={styles.input}/>
+      </>:null}
+      {!datasetLocksDraft?<Button style={styles.secondaryAction} title="Lưu nháp trên máy" variant="secondary" disabled={submitting||copying||draftLoading||!params.taskId} onPress={()=>void saveDraft()}/>:null}
+      {draftMessage?<Text accessibilityLiveRegion="polite" style={styles.caption}>{draftMessage}</Text>:null}
+    </Card>:null}
     {transferMessage||pendingDataset?<View testID="dataset-transfer-card" accessibilityLiveRegion="polite"><Card style={[styles.card,styles.transferCard,received&&styles.transferComplete]}>
       <View style={styles.row}>
         <View style={[styles.transferIcon,received&&styles.completeIcon]}><MaterialIcons name={received?'check-circle-outline':'cloud-upload'} size={28} color={received?colors.success:colors.primary}/></View>
-        <View style={styles.transferCopy}><Text style={styles.heading}>{received?'Đã gửi dữ liệu':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
+        <View style={styles.transferCopy}><Text style={styles.heading}>{datasetAccepted||received?'Đã gửi dữ liệu':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
       </View>
       <View style={styles.transferStatus}>
         {submitting&&transferPhase!=='UPLOAD'?<ActivityIndicator size="small" color={colors.primary}/>:null}
-        <Text style={styles.noticeText}>{transferMessage??'Đọc lại kết quả để kiểm tra trạng thái mới nhất.'}</Text>
+        <Text style={styles.noticeText}>{transferMessage??(datasetAccepted?'Máy chủ đã nhận bộ dữ liệu. Đọc lại kết quả để kiểm tra trạng thái mới nhất.':datasetNeedsReconciliation?'Máy chủ đã từ chối yêu cầu. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':canCorrectWarranty?'Tệp và bản nháp đã lưu. Sửa thời gian ghi hình trước khi nộp lại.':'Đọc lại kết quả để kiểm tra trạng thái mới nhất.')}</Text>
         {submitting&&transferPhase!==null?<Text style={styles.percentage}>{uploadProgress}%</Text>:null}
       </View>
       {submitting&&transferPhase!==null?<View accessibilityRole="progressbar" accessibilityLabel="Tiến trình tải tệp" accessibilityValue={{min:0,max:100,now:uploadProgress}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${uploadProgress}%`}]}/></View>:null}
       {submitting&&transferPhase==='UPLOAD'?<Button title={pausePending?'Đang dừng…':'Dừng tải lên'} variant="secondary" disabled={pausePending} onPress={()=>{pauseRequested.current=true;setPausePending(true);}}/>:null}
     {pendingDataset&&!submitting?<View style={styles.recoveryActions}>
-      {pendingDataset.status==='DATASET_CONFIRMED'?<Button title="Đọc lại kết quả nộp" variant="secondary" loading={submitting} disabled={submitting} onPress={()=>void handleRetainedDataset()}/>:pendingDataset.status==='DATASET_UNKNOWN'?<Button title="Gửi lại đúng yêu cầu đã lưu" variant="secondary" loading={submitting} disabled={submitting} onPress={()=>void handleRetainedDataset(true)}/>:pendingDataset.status==='PREPARED'?<Button title="Tiếp tục nộp yêu cầu đã lưu" variant="secondary" loading={submitting} disabled={submitting} onPress={()=>void handleRetainedDataset()}/>:<Text style={styles.caption}>Yêu cầu không được máy chủ chấp nhận. Kiểm tra lại nhiệm vụ trước khi nộp một bộ dữ liệu mới.</Text>}
+      {datasetAccepted?<Button title="Đọc lại kết quả nộp" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReplay?<Button title="Gửi lại đúng yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset(true)}/>:pendingDataset.status==='PREPARED'?<Button title="Tiếp tục nộp yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReconciliation?<Button title="Kiểm tra lại nhiệm vụ" variant="secondary" onPress={()=>void handleDatasetReconciliation()}/>:null}
     </View>:null}
     </Card></View>:null}
     {!submitting&&!pendingDataset?uploadIntents.filter(item=>item.uploadId&&item.status!=='VERIFIED').map(item=><Card key={item.key} style={styles.card}>
@@ -578,7 +631,7 @@ export default function DroneUploadScreen() {
       {item.error?.code!=='upload_cancelled'&&item.status!=='VERIFY_PENDING'?<Button title={item.cancelRequest?.phase==='UNKNOWN'?'Đối soát hủy':'Hủy phiên tải lên'} variant="secondary" onPress={()=>handleCancelUpload(item)}/>:null}
     </Card>):null}
     {!submitting?<>
-    {!pendingDataset?<>
+    {!datasetLocksDraft?<>
       {submitRequirement?<View testID="dataset-submit-requirement" accessibilityLiveRegion="polite" style={styles.notice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={styles.noticeText}>{submitRequirement}</Text></View>:null}
       <Button title="Nộp bộ dữ liệu 4K RGB" variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
     </>:null}
