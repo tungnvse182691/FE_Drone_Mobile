@@ -109,7 +109,7 @@ export function requireOfflineNativeAcceptance(identity?:QueueIdentity):void {
 }
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */
-export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity):Promise<OfflineJournalRecord> {
+export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
   requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   const base=offlineProjectPath(record.projectId);
@@ -117,6 +117,8 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
     !['/devices','/snapshots','/sync','/starts/reconcile'].some(s=>record.path===base+s)&&
     !new RegExp('^'+base+'/devices/[a-fA-F0-9-]{36}/revoke$').test(record.path))throw Error('offline_write_not_admitted');
   const journal=await openOfflineJournal(authority);
+  if(checkBeforeSend)await checkBeforeSend();
+  crewReadGuard(authority);
   // CAS before transport makes concurrent taps fail closed; IN_FLIGHT after crash requires explicit reconciliation.
   const pending=await journal.transition(record,'IN_FLIGHT');
   try {

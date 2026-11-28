@@ -501,6 +501,11 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
   const admission = c.offlineUpload
     ? await (await import('./crewOfflineAdmission')).admissionCaptureTransport(draft,c,runtime) : null;
   const response = admission ? null : await freshTask(draft,runtime,'capture');
+  const checkAssignment = admission?.checkAssignment ?? (response?.data.mode === 'MEASURE_ONLY' ? async () => {
+    const latest = await guarded(draft,runtime,() => runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId));
+    runtime.api.validateCrewTaskDetail(latest.data,latest.etag,draft.projectId,draft.taskId,draft.actor);
+    if (latest.data.assignmentId !== response.data.assignmentId) throw Error('field_assignment_changed');
+  } : undefined);
   checkCancel();
   if (response && c.purpose === 'AFTER' && response.data.purpose !== 'PostRepair') throw new Error('field_after_not_allowed');
   if(response&&draft.repairClaim)await verifyRepairClaim(draft,response.data,runtime);
@@ -515,6 +520,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     c.localOnly = false;
     c.uploadAttempt = { key: c.createKey, stage: 'CREATE_INTENT', startedAt: new Date().toISOString() };
     await persist(draft,runtime);
+    if(checkAssignment)await checkAssignment();
     try {
       c.upload = await guarded(draft,runtime,() => admission ? admission.create() : runtime.api.createCrewUploadSession(draft.projectId,draft.taskId,
         `${c.id}.${c.mediaType === 'image/png' ? 'png' : 'jpg'}`,c.mediaType,c.size,c.checksum,c.purpose,c.createKey));
@@ -547,6 +553,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
       for(let attempt=0;attempt<2;attempt++){
         const issuance=c.partCommands[part];
         if(!issuance.key||!sameUploadPartNumbers(issuance.partNumbers,[part]))throw Error('field_part_url_missing');
+        if(checkAssignment)await checkAssignment();
         try{
           urls=await guarded(draft,runtime,()=>runtime.api.requestCrewUploadPartUrls(session.id,issuance.partNumbers,issuance.key));
           break;
@@ -571,6 +578,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
       checkCancel();
       let result: Awaited<ReturnType<typeof runtime.api.putCrewUploadPartBytes>>;
       onStage?.('upload_put');
+      if(checkAssignment)await checkAssignment();
       try {
         result = await guarded(draft,runtime,() => runtime.api.putCrewUploadPartBytes(url,bytes.slice((part-1)*session.partSizeBytes,part*session.partSizeBytes),c.mediaType,controller.signal,loaded => {
           // Transport progress is presentation only: never write it into the durable ledger.
@@ -599,6 +607,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     // On timeout, replay retains this original version/body/key, never a newly assembled command.
     checkCancel();
     onStage?.('upload_complete');
+    if(checkAssignment)await checkAssignment();
     await guarded(draft,runtime,() => runtime.api.completeCrewUpload(session.id,c.complete!.parts,c.checksum,c.complete!.version,c.completeKey));
     checkCancel();
     c.completed = true; await persist(draft,runtime);

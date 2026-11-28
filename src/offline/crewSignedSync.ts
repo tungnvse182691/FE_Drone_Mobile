@@ -1,5 +1,6 @@
 import type { QueueIdentity } from './upload-queue';
 import { crewReadGuard } from '../api/crewSafetyWorkflow';
+import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../api/crewApi';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem } from '../api/crewOfflineJournal';
 import { canonicalOfflineAttached, canonicalOfflineManifest, describeOfflineOperation, type OfflineRecord, type Sha256 } from '../api/crewOfflineProtocol';
 import { offlineP1363 } from '../api/crewOfflineCrypto';
@@ -29,7 +30,8 @@ export async function sendSignedFieldIntent(record:OfflineJournalRecord,authorit
     if(current.phase==='IN_FLIGHT')current=await journal.transition(current,'UNKNOWN_OUTCOME');
   }
   if(!['PREPARED','UNKNOWN_OUTCOME'].includes(current.phase))throw Error('offline_batch_source_phase_invalid');
-  onStage?.('batch_receipt');const received=await dispatchOfflineIntent(current,authority);crewReadGuard(authority);
+  const sending=current;
+  onStage?.('batch_receipt');const received=await dispatchOfflineIntent(sending,authority,()=>assertSignedAssignments(sending,authority));crewReadGuard(authority);
   return continueReceivedBatch(received,authority,onStage);
 }
 
@@ -47,7 +49,7 @@ async function continueReceivedBatch(record:OfflineJournalRecord,authority:Queue
   if(reconciled.terminalItems?.length||items.some(i=>!i.durableAcknowledgment&&i.state!=='PENDING_DEPENDENCY'))return reconciled;
   // The original journal row still owns body/signature/key. Transport only changed
   // capture mapping and upload state, so dispatch exactly these persisted bytes.
-  onStage?.('batch_receipt');const received=await dispatchOfflineIntent(reconciled,authority);crewReadGuard(authority);
+  onStage?.('batch_receipt');const received=await dispatchOfflineIntent(reconciled,authority,()=>assertSignedAssignments(reconciled,authority));crewReadGuard(authority);
   onStage?.('reconcile');return reconcileSignedBatch(received,authority);
 }
 
@@ -190,6 +192,24 @@ function sourceDescriptors(r:OfflineJournalRecord):OfflineRecord[]{
         ['originId','effectId','kind','taskId','assignmentId','snapshotId'].some(k=>d[k]!==o[k]);
     }))throw Error('offline_origin_source_invalid');
   return expected;
+}
+
+async function assertSignedAssignments(record:OfflineJournalRecord,authority:QueueIdentity):Promise<void> {
+  const assignments = new Map<string, unknown>();
+  for (const descriptor of sourceDescriptors(record)) {
+    if (!resourceId(descriptor.taskId) || !resourceId(descriptor.assignmentId) ||
+        assignments.has(descriptor.taskId) && assignments.get(descriptor.taskId) !== descriptor.assignmentId) {
+      throw Error('offline_batch_source_invalid');
+    }
+    assignments.set(descriptor.taskId, descriptor.assignmentId);
+  }
+  for (const [taskId, assignmentId] of assignments) {
+    crewReadGuard(authority);
+    const task = await getFieldInspectionTaskDetailReal(record.projectId,taskId);
+    crewReadGuard(authority);
+    validateCrewTaskDetail(task.data,task.etag,record.projectId,taskId,authority.actor);
+    if(task.data.assignmentId!==assignmentId)throw Error('field_assignment_changed');
+  }
 }
 /** API123 cannot supply a server batch ID. Preserve UNKNOWN_OUTCOME until exact POST replay yields a receipt. */
 export async function recoverSignedOrigins(record:OfflineJournalRecord,authority:QueueIdentity=record.identity):Promise<OfflineJournalRecord>{

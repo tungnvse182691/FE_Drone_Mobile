@@ -6,6 +6,7 @@ import { dispatchOfflineIntent, readOfflineResource, type OfflineItemReceipt } f
 import { openFieldRuntime, uploadFieldCapture, assertFieldContext, type FieldDraft, type FieldCapture, type FieldRuntime } from './crewFieldDraft';
 import type { OfflineRecord } from './crewOfflineProtocol';
 import type { CrewUploadSessionDto } from './crewApi';
+import * as crew from './crewApi';
 import { uuidv4 } from '../utils/uuid';
 
 const guid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v)&&!/^0+-0+-0+-0+-0+$/.test(v);
@@ -86,6 +87,14 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
     fresh.durableAcknowledgment||fresh.state!=='PENDING_DEPENDENCY'||
     !['evidence_upload_required','evidence_verification_pending'].includes(fresh.code??''))return fail();
   if(capture.upload&&(capture.upload.id!==remote.uploadId||capture.upload.fileId!==remote.fileId))return fail();
+  const checkAssignment=batch.proof.kind==='signed-field-batch' ? async()=>{
+    crewReadGuard(identity);
+    const task=await runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId);
+    crewReadGuard(identity);assertFieldContext(draft,runtime);
+    runtime.api.validateCrewTaskDetail(task.data,task.etag,draft.projectId,draft.taskId,identity.actor);
+    if(task.data.assignmentId!==operation.assignmentId)throw Error('field_assignment_changed');
+  } : undefined;
+  if(checkAssignment)await checkAssignment();
   const body=JSON.stringify({admissionId:admission.id,captureOriginId:capture.id,upload:{purpose:capture.purpose,projectId:draft.projectId,
     targetId:draft.taskId,fileName:`${capture.id}.${capture.mediaType==='image/png'?'png':'jpg'}`,mediaType:capture.mediaType,sizeBytes:capture.size,checksumSha256:capture.checksum}});
   const intent=await journal.prepare({id:mapping.createIntentId,identity,projectId:draft.projectId,path:'/offline/uploads',key:capture.createKey,body,
@@ -96,12 +105,12 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
     if(upload.id!==remote.uploadId||upload.fileId!==remote.fileId)return fail();
     capture.upload=upload;capture.localOnly=false;await runtime.write(draft);crewReadGuard(identity);
   }
-  return {create:async():Promise<CrewUploadSessionDto>=>{
+  return {checkAssignment,create:async():Promise<CrewUploadSessionDto>=>{
     crewReadGuard(identity);assertFieldContext(draft,runtime);
     if(capture.upload)return capture.upload;
     // RECEIVED contains the original create receipt; uncertain dispatch reuses its exact body/key.
     const replay=intent.phase==='IN_FLIGHT'?await journal.transition(intent,'UNKNOWN_OUTCOME'):intent;
-    const received=replay.phase==='RECEIVED'?replay:await dispatchOfflineIntent(replay,identity);crewReadGuard(identity);
+    const received=replay.phase==='RECEIVED'?replay:await dispatchOfflineIntent(replay,identity,checkAssignment);crewReadGuard(identity);
     const upload=received.receipt as CrewUploadSessionDto;
     if(!upload||!guid(upload.id)||!guid(upload.fileId))return fail();
     const after=await readOfflineResource<OfflineItemReceipt>(identity,batch.projectId,'origins',mapping.originId);crewReadGuard(identity);
@@ -138,6 +147,10 @@ export async function resumeSignedEvidence(record:OfflineJournalRecord,authority
       }
       continue;
     }
+    const current=await crew.getFieldInspectionTaskDetailReal(context.projectId,context.taskId);
+    crewReadGuard(authority);
+    crew.validateCrewTaskDetail(current.data,current.etag,context.projectId,context.taskId,authority.actor);
+    if(current.data.assignmentId!==operation.assignmentId)throw Error('field_assignment_changed');
     const runtime=await openFieldRuntime(context,authority),draft=await runtime.read();crewReadGuard(authority);
     if(!draft)return fail();assertFieldContext(draft,runtime);
     for(const e of evidence){

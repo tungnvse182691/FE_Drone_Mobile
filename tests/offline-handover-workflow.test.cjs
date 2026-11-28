@@ -484,6 +484,7 @@ test('Handover 42A discovery, canonical claim, public recipient card, export, op
   };
   deps['../offline/crewSignedSync'] = loadTs('src/offline/crewSignedSync.ts', {
     './upload-queue': {},
+    '../api/crewApi': deps['./crewApi'],
     '../api/crewSafetyWorkflow': deps['./crewSafetyWorkflow'],
     '../api/crewOfflineJournal': deps['./crewOfflineJournal'],
     '../api/crewOfflineProtocol': deps['./crewOfflineProtocol'],

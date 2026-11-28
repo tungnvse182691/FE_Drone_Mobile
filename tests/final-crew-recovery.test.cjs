@@ -9,7 +9,7 @@ function fixture(kind='FIELD_START'){const actor=id(),project=id(),origin=id(),e
  const phases=[],checkpoints=[],reads=[];let result=receipt,originResult=item;
  const journal={checkpoint:async(r,items)=>{checkpoints.push(items);return {...r,verifiedItems:[...(r.verifiedItems??[]),...items]};},checkpointTerminal:async(r,item)=>({...r,terminalItems:[...(r.terminalItems??[]),item]}),transition:async(r,phase,v)=>{phases.push(phase);return {...r,phase,receipt:v??r.receipt};}};
  const w=load('src/api/crewOfflineWorkflow.ts',{'./crewApi':{isCrewResourceId:guid,isRepairItemVersion:()=>true}});
- const deps={'../api/crewOfflineWorkflow':{...w,requireOfflineNativeAcceptance:()=>{},readOfflineResource:async(_i,_p,kind,resource)=>{reads.push({kind,resource});return kind==='batches'?result:originResult;}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineJournal':{openOfflineJournal:async()=>journal},'../utils/uuid':{uuidv4:id}};
+ const deps={'../api/crewOfflineWorkflow':{...w,requireOfflineNativeAcceptance:()=>{},readOfflineResource:async(_i,_p,kind,resource)=>{reads.push({kind,resource});return kind==='batches'?result:originResult;}},'../api/crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:{assignmentId:assignment},etag:'fresh'}),validateCrewTaskDetail:()=>{}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineJournal':{openOfflineJournal:async()=>journal},'../utils/uuid':{uuidv4:id}};
  const s=load('src/offline/crewSignedSync.ts',deps);
  return {s,w,record,item,receipt,d,phases,checkpoints,reads,setBatch:v=>result=v,setOrigin:v=>originResult=v,deps};}
 
@@ -31,8 +31,16 @@ test('FIELD uncertain sender retains partial checkpoints before exact replay',as
  let durable=h.record,sent=0;
  h.deps['../api/crewOfflineJournal'].openOfflineJournal=async()=>({list:async()=>[durable],checkpoint:async(r,items)=>durable={...r,verifiedItems:items},transition:async(r,phase)=>{assert.equal(r,durable);return durable={...r,phase};}});
  h.deps['../api/crewOfflineWorkflow'].readOfflineResource=async(_i,_p,_k,origin)=>{if(origin===second.originId)throw {response:{status:404,data:{code:'not_found'}}};return h.item;};
- h.deps['../api/crewOfflineWorkflow'].dispatchOfflineIntent=async r=>{sent++;assert.equal(r.body,h.record.body);assert.equal(r.key,h.record.key);assert.equal(r.verifiedItems[0].originId,h.d.originId);throw Error('replay reached');};
+ h.deps['../api/crewOfflineWorkflow'].dispatchOfflineIntent=async (r,_identity,preflight)=>{await preflight();sent++;assert.equal(r.body,h.record.body);assert.equal(r.key,h.record.key);assert.equal(r.verifiedItems[0].originId,h.d.originId);throw Error('replay reached');};
  await assert.rejects(h.s.sendSignedFieldIntent(h.record),/replay reached/);assert.equal(sent,1);
+});
+test('old signed FIELD assignment cannot dispatch even when the actor has a new assignment',async()=>{
+ const h=fixture();h.record.phase='PREPARED';let sent=0;
+ h.deps['../api/crewOfflineJournal'].openOfflineJournal=async()=>({list:async()=>[h.record]});
+ h.deps['../api/crewApi'].getFieldInspectionTaskDetailReal=async()=>({data:{assignmentId:id()},etag:'new'});
+ h.deps['../api/crewOfflineWorkflow'].dispatchOfflineIntent=async (_record,_identity,preflight)=>{await preflight();sent++;};
+ await assert.rejects(h.s.sendSignedFieldIntent(h.record),/field_assignment_changed/);
+ assert.equal(sent,0);assert.equal(h.record.phase,'PREPARED');
 });
 test('FINAL canonical origin is server record ID, not input origin; mismatched server record rejected',()=>{const h=fixture();assert.notEqual(h.item.canonicalOriginId,h.item.originId);assert.equal(h.s.matchBatchReadback(h.record,h.receipt),true);assert.equal(h.s.matchBatchReadback(h.record,{...h.receipt,items:[{...h.item,canonicalOriginId:id()}]}),false);});
 test('FINAL mixed batch persists only individually verified origin outcomes; no blanket ACK',async()=>{const h=fixture(),second={...h.d,originId:id(),effectId:id()};h.record.proof.descriptors.push(second);const body=JSON.parse(h.record.body);body.operations.push({...body.operations[0],...second});h.record.body=JSON.stringify(body);
