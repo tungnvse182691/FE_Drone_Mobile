@@ -15,7 +15,7 @@ test('Crew tabs grow with font size; filter and refresh controls retain 48dp tar
 
 test('Tasks retain gold segmented selection without duplicate KPI surfaces',()=>{
  const task=styles('tasks','v2');
- assert.equal(task.tabActive.backgroundColor,'#C9A227');assert.equal(task.tabTextActive.color,'#192D40');
+ assert.equal(task.tabActive.backgroundColor,'#C9A22718');assert.equal(task.tabActive.borderColor,'#8C6D1F');assert.equal(task.tabTextActive.color,'#192D40');
  assert.ok(task.tab.minHeight>=76);assert.ok(task.tabs.gap>=8);
  assert.equal(task.tabs.backgroundColor,undefined);assert.equal(task.tabBadge,undefined);
  assert.equal(task.tab.borderBottomWidth,undefined);assert.equal(task.tab.borderRightWidth,undefined);

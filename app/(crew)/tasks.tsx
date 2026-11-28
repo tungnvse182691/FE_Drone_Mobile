@@ -381,7 +381,10 @@ export default function CrewTasksScreen() {
               accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
               android_ripple={ripple} style={[v2.tab, selected && v2.tabActive]}
               onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
-              <Text style={[typography.titleLg, v2.tabCount]}>{count}</Text>
+              <View style={v2.tabCountRow}>
+                <Text style={[typography.titleLg, v2.tabCount, selected && v2.tabCountActive]}>{count}</Text>
+                {selected ? <MaterialIcons name="check-circle" size={18} color={colors.brandGold} importantForAccessibility="no" /> : null}
+              </View>
               <Text style={[typography.labelLg, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
             </Pressable>;
           })}
@@ -498,14 +501,17 @@ const v2 = StyleSheet.create({
   controls: { paddingBottom: spacing.xs },
   tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
   tab: {
-    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 80, alignItems: 'center',
-    gap: spacing.xs, paddingVertical: 14, paddingHorizontal: spacing.xs,
-    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface, overflow: 'hidden',
+    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 104,
+    gap: spacing.sm, padding: spacing.sm + spacing.xs,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg + spacing.xs,
+    backgroundColor: colors.surface, overflow: 'hidden',
   },
-  tabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  tabText: { color: v2Palette.muted, textAlign: 'center', lineHeight: 20 },
+  tabActive: { backgroundColor: `${colors.primary}18`, borderColor: colors.brandGold },
+  tabCountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
+  tabText: { color: v2Palette.muted, lineHeight: 20 },
   tabTextActive: { color: v2Palette.navy },
-  tabCount: { fontVariant: ['tabular-nums'], color: v2Palette.navy, textAlign: 'center' },
+  tabCount: { fontVariant: ['tabular-nums'], fontSize: 28, lineHeight: 34, color: v2Palette.navy, flexShrink: 1 },
+  tabCountActive: { color: colors.primaryDark },
   searchRow: { flexDirection: 'row', gap: 8, paddingTop: 12 },
   searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 10 },
