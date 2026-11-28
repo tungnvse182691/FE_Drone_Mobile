@@ -10,7 +10,8 @@ Read [the screen/API matrix](01_Crew-Screen-API-Matrix.md), [FIELD measurement](
 
 - **FIELD:** accept/start, capture Crew physical measurements and evidence, submit via API-095, read/reconcile via API-096 and PM review via API-092. A FIELD supplement is not API-159.
 - **Repair:** execute the assigned NORMAL/Fast Track item with API-146/157/160/161 and request review through API-150. PM review is API-158. `API-159` is only the repair-attempt supplement route and requires the repair package/item/task binding, current versions and assigned Crew.
-- **Offline:** API-116/118/127/129/130 and handover APIs are available only where Backend admits the current Crew/device/scope. Operator and Reporter are not granted this signed workflow by sharing the Expo platform.
+- **Offline:** API-116/118/127/129/130 use the current Backend Crew, device and assignment scope. Mobile stopped creating and importing 42A packages on 28 November 2026. Existing signed evidence and local history are retained. Operator and Reporter have their own offline workflows.
+- **Crew reassignment:** The new Crew uses its current assignment from the server. The old Crew loses access to the task. Receiving H01 remains a separate workflow.
 
 ## Status and gaps
 

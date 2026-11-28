@@ -4,7 +4,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
-import { CREW_HANDOVER, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { colors } from '../../src/design-tokens';
 
 const CREW_TABS = [
@@ -29,7 +29,7 @@ const CREW_TABS = [
       '/(crew)/receiving',
     ],
   },
-  { icon: 'sync', iconFamily: 'material' as const, label: 'Đồng bộ', route: CREW_SYNC, activePrefixes: [CREW_SYNC, CREW_SYNC_DETAILS, CREW_HANDOVER] },
+  { icon: 'sync', iconFamily: 'material' as const, label: 'Đồng bộ', route: CREW_SYNC, activePrefixes: [CREW_SYNC, CREW_SYNC_DETAILS] },
   { icon: 'person', iconFamily: 'material' as const, label: 'Hồ sơ', route: '/(crew)/profile' },
 ];
 
@@ -45,7 +45,6 @@ export default function CrewLayout() {
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
           <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="handover" dangerouslySingular />
             <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id ? `${params.projectId}:${params.id}:${params.supplement === '1' ? 'supplement' : 'normal'}` : undefined} />
           </Stack>
         </View>

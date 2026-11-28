@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const same=(a,b)=>!b||['actor','scope','environment','role'].every(key=>a[key]===b[key]);
-async function mount(rows,read=async()=>rows,subscribe,section='overview'){
+async function mount(rows,read=async()=>rows,section='overview'){
  const identity={actor:'crew',scope:'session',environment:'test',role:'REPAIR_CREW'};
  const s=screen('app/(crew)/sync.tsx',{expose:'CrewSyncContent',exportName:'CrewSyncContent',props:{identity,section},modules:{
   'expo-sqlite':{},
@@ -11,7 +11,6 @@ async function mount(rows,read=async()=>rows,subscribe,section='overview'){
   '../../src/api/crewApi':{},'../../src/store/auth':{},
   '../../src/components/crew/CrewLocalDraftPanel':{CrewLocalDraftPanel:'CrewLocalDraftPanel'},
   '../../src/components/crew/CrewOfflinePanel':{CrewOfflinePanel:'CrewOfflinePanel'},
-  '../../src/store/crewHandoverRefresh':{subscribeToCrewHandoverChange:subscribe??(()=>()=>{})},
   '../../src/components/Toast':{Toast:'Toast'},
  }});s.render();await s.flush();return Object.assign(s,{identity});
 }
@@ -20,6 +19,7 @@ test('empty legacy queue does not display unrelated zero totals above current FI
  assert.equal(s.nodes().filter(n=>n.props.accessibilityRole==='tab').length,0);
  assert.ok(s.nodes().some(n=>n.type==='CrewLocalDraftPanel'));
  assert.ok(s.nodes().some(n=>n.type==='CrewOfflinePanel'));
+ assert.doesNotMatch(JSON.stringify(s.nodes()),/Hỗ trợ và khôi phục|Bàn giao hồ sơ/);
  s.unmount();
 });
 test('retained legacy commands remain visible without granting send or ACK authority',async()=>{
@@ -28,12 +28,11 @@ test('retained legacy commands remain visible without granting send or ACK autho
  assert.ok(toggle);assert.equal(toggle.props.accessibilityState,undefined);
  toggle.props.onPress();s.render();
  assert.equal(s.nav[0].params.section,'legacy');
- const detail=await mount([{id:'old',kind:'FIELD_SUBMISSION',status:'ACKED',attempt:1,max_attempts:3}],undefined,undefined,'legacy');
+ const detail=await mount([{id:'old',kind:'FIELD_SUBMISSION',status:'ACKED',attempt:1,max_attempts:3}],undefined,'legacy');
  const text=JSON.stringify(detail.nodes());
  assert.match(text,/Phản hồi cũ chưa được đối soát/);
  assert.doesNotMatch(text,/Đã xác nhận|Đồng bộ ngay|Lần thử/);
- assert.ok(!s.nodes().some(n=>n.type==='CrewHandoverPanel'));
- assert.equal(s.nodes().filter(n=>n.props.accessibilityLabel==='Bàn giao hồ sơ').length,1);
+ assert.doesNotMatch(JSON.stringify(s.nodes()),/Bàn giao hồ sơ/);
  detail.unmount();s.unmount();
 });
 
@@ -50,21 +49,5 @@ test('refresh labels follow the real pending read, retain content and prevent du
  await button().props.onPress();assert.equal(reads,2);
  release([]);await pending;await s.flush();
  assert.equal(button().props.disabled,false);assert.match(text(),/Tải lại/);
- s.unmount();
-});
-
-test('handover journal completion refreshes the focused Sync screen only for the active session', async()=>{
- let reads=0,listener;
- const s=await mount([],async()=>{reads++;return [];},notify=>{listener=notify;return()=>{listener=undefined;};});
- const panel=type=>s.nodes().find(n=>n.type===type).props;
- const start=panel('CrewOfflinePanel').refreshSignal;
- listener({...s.identity,scope:'old'});
- await s.flush();assert.equal(reads,1);
- listener(s.identity);
- await s.flush();
- assert.equal(reads,2);
- assert.equal(panel('CrewOfflinePanel').refreshSignal,start+1);
- assert.equal(panel('CrewLocalDraftPanel').refreshSignal,start+1);
- s.blur();assert.equal(listener,undefined);
  s.unmount();
 });

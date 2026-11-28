@@ -269,22 +269,6 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       if(record.id!==id||rowKind(record)!==ARTIFACT_KIND||!sameOfflinePartition(record.identity,owner))throw Error('offline_owner_invalid');
       return record;
     },
-    async prepareArtifacts(source:OfflineJournalRecord,intents:OfflineIntent[]){
-      guard();if(!intents.length||intents.length>32)throw Error('offline_intent_invalid');
-      await db.withExclusiveTransactionAsync(async tx=>{
-        const row=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',prefix+source.id,KIND);guard();
-        if(row?.payload!==JSON.stringify(source)||source.proof.kind!=='handover-export'||source.phase!=='RECONCILED'||!await canActOnRecord(tx,source))throw Error('handover_export_source_changed');
-        const now=new Date().toISOString();
-        for(const intent of intents){
-          const copy=immutable(intent);
-          if(!sameQueueIdentity(copy.identity,owner)||copy.projectId!==source.projectId||rowKind(copy)!==ARTIFACT_KIND||
-            copy.proof.exportIntentId!==source.id||copy.proof.registrationId!==source.proof.registrationId||
-            copy.path!==`/projects/${source.projectId}/offline/artifacts`)throw Error('offline_intent_invalid');
-          const record:OfflineJournalRecord={...copy,schema:1,phase:'PREPARED'};
-          await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',prefix+record.id,ARTIFACT_KIND,JSON.stringify(record),now,now);guard();
-        }
-      });guard();
-    },
     /** Only the signed-batch reconciler supplies authenticated batch + origin GET facts. */
     async checkpointTerminal(old:OfflineJournalRecord,item:TerminalOfflineItem):Promise<OfflineJournalRecord>{
       guard();if(old.phase!=='RECEIVED'||!['signed-field-batch','handover-import'].includes(String(old.proof.kind))||!sameOfflinePartition(old.identity,owner))throw Error('offline_checkpoint_phase');
@@ -318,6 +302,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     },
     async prepare(intent:OfflineIntent):Promise<OfflineJournalRecord> {
       guard();const copy=immutable(intent);
+      if(['handover-export','handover-import','handover-artifact'].includes(String(copy.proof.kind)))throw Error('offline_write_not_admitted');
       if(!sameQueueIdentity(copy.identity,owner))throw Error('offline_session_changed');
       let result:OfflineJournalRecord={...copy,schema:1,phase:'PREPARED'};
       await db.withExclusiveTransactionAsync(async tx=>{
@@ -327,18 +312,6 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
             immutableBytes({...old,identity:copy.identity})===immutableBytes(copy)&&await canActOnRecord(tx,old);
           if(!crossAdmission&&immutableBytes(old)!==immutableBytes(copy))throw Error('offline_immutable_conflict');
           result=old;return;
-        }
-        if(copy.proof.kind==='handover-import'||copy.proof.kind==='handover-export'){
-          const previous=records.find(r=>r.projectId===copy.projectId&&r.proof.kind===copy.proof.kind&&
-            (copy.proof.kind==='handover-import'?r.proof.sourceBatchId===copy.proof.sourceBatchId&&
-              r.proof.sourceDeviceRegistrationId===copy.proof.sourceDeviceRegistrationId:
-              r.proof.sourceBatchIntentId===copy.proof.sourceBatchIntentId&&JSON.stringify(r.proof.recipientFingerprints)===JSON.stringify(copy.proof.recipientFingerprints)));
-          if(previous){
-            if(!await canActOnRecord(tx,previous)||previous.proof.registrationId!==copy.proof.registrationId||
-              (copy.proof.kind==='handover-import'&&(previous.proof.packageId!==copy.proof.packageId||previous.proof.grantId!==copy.proof.grantId||
-                previous.proof.payloadHash!==copy.proof.payloadHash)))throw Error('handover_previous_intent_requires_reconciliation');
-            result=previous;return;
-          }
         }
         // Resource uniqueness is checked inside the SQLite transaction, across sessions.
         if(copy.proof.kind==='enrollment'&&records.some(r=>r.projectId===copy.projectId&&r.proof.kind==='enrollment'))throw Error('offline_existing_intent_reconciliation_required');

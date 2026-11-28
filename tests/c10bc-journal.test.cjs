@@ -57,6 +57,22 @@ test('C10BC immutable journal uses SQLite INSERT/CAS, rejects key reuse and alte
 test('C10BC journal preserves pending old session and denies old-session writes',async()=>{const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),a=await j.prepare(h.intent());h.switch();await assert.rejects(j.transition(a,'IN_FLIGHT'),/session/);assert.equal(h.raw.prepare('SELECT count(*) n FROM local_draft').get().n,1);});
 test('C10BC journal rejects credentials and never acknowledges without reconciliation',async()=>{const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db);await assert.rejects(j.prepare({...h.intent(),body:'{"password":"synthetic"}'}),/secret/);const a=await j.prepare(h.intent());await assert.rejects(j.transition(a,'COMMITTED_VERIFIED'),/transition/);});
 
+test('retired 42A intent creation is refused while existing journal rows stay readable', async () => {
+ const h = fixture(), journal = await h.m.openOfflineJournal(h.i, h.db);
+ const prefix = 'c10bc:' + JSON.stringify([h.i.environment, h.i.actor, h.i.role]) + ':';
+ const insert = h.raw.prepare('INSERT INTO local_draft (id, kind, payload) VALUES (?, ?, ?)');
+ for (const kind of ['handover-import', 'handover-export', 'handover-artifact']) {
+  const intent = { ...h.intent(), proof: { kind } };
+  const record = { ...intent, schema: 1, phase: 'UNKNOWN_OUTCOME' };
+  await assert.rejects(journal.prepare(intent), /offline_write_not_admitted/);
+  insert.run(prefix + record.id, kind === 'handover-artifact' ? 'C10BC_HANDOVER_ARTIFACT_V1' : 'C10BC_IMMUTABLE_COMMAND_V1', JSON.stringify(record));
+  const stored = kind === 'handover-artifact' ? await journal.readArtifact(record.id) : (await journal.list()).find(row => row.id === record.id);
+  assert.equal(JSON.stringify(stored), JSON.stringify(record));
+ }
+ assert.equal(h.raw.prepare('SELECT count(*) n FROM local_draft').get().n, 3);
+ h.raw.close();
+});
+
 test('C10BC SQLite close/reopen preserves IN_FLIGHT bytes/key and isolates actor/environment',async()=>{
  const path=require('node:path'),os=require('node:os'),filename=path.join(os.tmpdir(),'roadfe-c10bc-'+randomUUID()+'.sqlite');
  const h=fixture(filename),j=await h.m.openOfflineJournal(h.i,h.db),intent=h.intent();

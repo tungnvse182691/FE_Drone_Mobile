@@ -1,0 +1,7 @@
+# RoadGuard Mobile changelog
+
+## 2026-11-28
+
+- Gỡ màn Bàn giao hồ sơ 42A và các thao tác tạo, gửi, nhập gói khỏi Mobile. Màn Đồng bộ tiếp tục hiển thị lịch sử cần đối soát. Các hồ sơ đã nhận vẫn có bộ đọc ảnh tương thích theo quyền cấp và thiết bị gốc.
+- Luân chuyển Crew theo mục 3 của tài liệu BE ngày 28/11/2026. Crew mới thao tác trên lượt giao hiện hành. Quyền với lượt giao cũ do máy chủ xác nhận.
+- Giữ Receiving H01, hồ sơ bàn giao tuyến Fast Track và luồng Offline FIELD/REPAIR. [Phạm vi Crew Offline](docs/specs/06_Mobile-Expo/Crew/04_Offline-Signed-Sync-and-Handover.md)

@@ -15,8 +15,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { CrewOfflinePanel } from '../../src/components/crew/CrewOfflinePanel';
 import { CrewLocalDraftPanel } from '../../src/components/crew/CrewLocalDraftPanel';
-import { CREW_HANDOVER, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
-import { subscribeToCrewHandoverChange } from '../../src/store/crewHandoverRefresh';
+import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 
 const OUTBOX_KIND_LABELS: Record<string, string> = {
   // Canonical — Phần 5.3 (bộ 6 OfflineOperationKind)
@@ -103,11 +102,6 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
   }, [db, reader, active]);
 
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
-  useFocusEffect(useCallback(() => subscribeToCrewHandoverChange(changedIdentity => {
-    if (!active() || !sameQueueIdentity(changedIdentity, identity)) return;
-    setPanelRefreshSignal(value => value + 1);
-    void reload();
-  }), [active, identity, reload]));
 
   const refresh = async () => {
     if (refreshInFlight.current || !active()) return;
@@ -138,18 +132,8 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
 
         {['overview', 'queue', 'downloads', 'device'].includes(section) ? <CrewOfflinePanel identity={identity} refreshSignal={panelRefreshSignal} section={section as 'overview' | 'queue' | 'downloads' | 'device'} /> : null}
         {section === 'overview' || section === 'drafts' ? <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} overview={section === 'overview'} /> : null}
-        {section === 'overview' || section === 'legacy' ? <Card style={styles.support}>
+        {section === 'legacy' || (section === 'overview' && outboxRows.length > 0) ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Hỗ trợ và khôi phục</Text>
-          {section === 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Bàn giao hồ sơ" style={styles.supportRow} onPress={() => {
-            if (active()) router.navigate(CREW_HANDOVER);
-          }}>
-            <MaterialIcons name="lock-outline" size={22} color={colors.brandGold} />
-            <View style={styles.rowBody}>
-              <Text style={styles.label}>Bàn giao hồ sơ</Text>
-              <Text style={styles.caption}>Gửi hoặc nhận hồ sơ đã ký</Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
-          </Pressable> : null}
           {outboxRows.length > 0 ? <>
             {section === 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ cũ cần đối soát"
               style={styles.supportRow} onPress={() => { if (active()) router.push({pathname: CREW_SYNC_DETAILS, params: {section: 'legacy'}}); }}>
@@ -182,7 +166,7 @@ const styles = StyleSheet.create({
   support: { gap: spacing.sm, borderRadius: radius.xl, marginBottom: spacing.md },
   sectionTitle: { ...typography.titleMd, color: colors.neutral },
   supportRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
-  rowBody: { flex: 1, gap: spacing.xs },
+  rowBody: { flex: 1 },
   label: { ...typography.labelLg, color: colors.neutral },
   caption: { ...typography.caption, color: colors.secondary },
   legacyList: { gap: spacing.sm, padding: spacing.sm },
