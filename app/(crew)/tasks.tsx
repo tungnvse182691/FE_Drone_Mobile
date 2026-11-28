@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -76,7 +76,7 @@ export function crewReadError(error: unknown): string {
   if (status === 404) return 'Không tìm thấy nhiệm vụ trong phạm vi của bạn.';
   return 'Không tải được dữ liệu nhiệm vụ. Vui lòng thử lại.';
 }
-export function useCrewInbox(filters: CrewListQuery = {}) {
+export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false) {
   const client = useQueryClient();
   const identity = useCrewIdentity();
   const environment = apiClient.defaults?.baseURL ?? '';
@@ -90,9 +90,26 @@ export function useCrewInbox(filters: CrewListQuery = {}) {
           (apiClient.defaults?.baseURL ?? '') !== environment) throw Error('crew_inbox_session_changed');
     },
   }, filters);
-  const query = useInfiniteQuery({ ...options, queryKey: [...options.queryKey, environment], enabled: identity.enabled });
+  const queryKey = [...options.queryKey, environment];
+  const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled });
   const { refetch } = query;
-  useFocusEffect(useCallback(() => { if (identity.enabled) void refetch(); }, [identity.enabled, refetch]));
+  useFocusEffect(useCallback(() => {
+    if (!identity.enabled) return;
+    void refetch({ cancelRefetch: false });
+    if (!recoverConnection) return;
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') void refetch({ cancelRefetch: false });
+    });
+    return () => listener.remove();
+  }, [identity.enabled, recoverConnection, refetch]));
+  const awaitingNetwork = crewLocalReadUnavailable(query.error);
+  useFocusEffect(useCallback(() => {
+    if (!identity.enabled || !recoverConnection || !awaitingNetwork) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void refetch({ cancelRefetch: false });
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [identity.enabled, recoverConnection, awaitingNetwork, refetch]));
   const items = new Map<string, CrewTask>();
   let foreign = false;
   const status = (query.error as { response?: { status?: number } })?.response?.status;
@@ -326,7 +343,7 @@ export default function CrewTasksScreen() {
     status: statusFilter === 'ALL' ? undefined : statusFilter,
     mode: modeFilter === 'ALL' ? undefined : modeFilter,
     acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
-  });
+  }, true);
   // Reuse an already loaded, actor/environment-scoped inbox for summary only.
   // No extra request, no global totals inferred from a server-filtered page.
   const cached = inbox.enabled ? client.getQueryData?.<NonNullable<typeof inbox.query.data>>([
