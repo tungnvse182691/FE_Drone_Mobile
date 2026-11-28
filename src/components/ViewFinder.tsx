@@ -33,6 +33,8 @@ export interface Coords {
   longitude: number;
   /** Bán kính sai số GPS (mét, 68%); `null` khi thiết bị không cung cấp. */
   accuracyMeters: number | null;
+  source?: string | null;
+  acquiredAt?: string | null;
 }
 
 export interface CaptureMetadata {
@@ -42,8 +44,9 @@ export interface CaptureMetadata {
 
 /** One bounded acquisition. Cleanup suppresses callbacks and further native requests. */
 export function watchCaptureLocation(onCoords: (value: Coords | null) => void,
-  location: Pick<typeof Location, 'getForegroundPermissionsAsync' | 'requestForegroundPermissionsAsync' | 'getCurrentPositionAsync'> & Partial<Pick<typeof Location, 'watchPositionAsync'>> = Location,
-  timeoutMs = 12000, minimumTimestamp = -Infinity, isCurrent = () => true): () => void {
+  location: Pick<typeof Location, 'getForegroundPermissionsAsync' | 'requestForegroundPermissionsAsync' | 'getCurrentPositionAsync'> & Partial<Pick<typeof Location, 'watchPositionAsync' | 'hasServicesEnabledAsync'>> = Location,
+  timeoutMs = 12000, minimumTimestamp = -Infinity, isCurrent = () => true,
+  mayShowUserSettingsDialog = minimumTimestamp === -Infinity): () => void {
   let active = true;
   let subscription: Location.LocationSubscription | undefined;
   const finish = (value: Coords | null) => {
@@ -59,7 +62,15 @@ export function watchCaptureLocation(onCoords: (value: Coords | null) => void,
     if (minimumTimestamp !== -Infinity && (!Number.isFinite(result.timestamp) || result.timestamp < minimumTimestamp)) return;
     const { latitude, longitude, accuracy } = result.coords;
     const valid = Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-    finish(valid ? { latitude, longitude, accuracyMeters: typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null } : null);
+    const acquiredAt = new Date(result.timestamp);
+    finish(valid ? {
+      latitude, longitude,
+      accuracyMeters: typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null,
+      ...(minimumTimestamp !== -Infinity ? {
+        source: 'CAPTURE',
+        acquiredAt: Number.isFinite(acquiredAt.getTime()) ? acquiredAt.toISOString() : null,
+      } : {}),
+    } : null);
   };
   void (async () => {
     try {
@@ -70,11 +81,17 @@ export function watchCaptureLocation(onCoords: (value: Coords | null) => void,
       if (!active) return;
       if (!isCurrent()) { finish(null); return; }
       if (permission.status !== 'granted') { finish(null); return; }
+      if (!mayShowUserSettingsDialog && location.hasServicesEnabledAsync) {
+        const enabled = await location.hasServicesEnabledAsync();
+        if (!active) return;
+        if (!enabled || !isCurrent()) { finish(null); return; }
+      }
+      const options = { accuracy: Location.Accuracy.High, mayShowUserSettingsDialog };
       if (minimumTimestamp !== -Infinity && location.watchPositionAsync) {
-        const created = await location.watchPositionAsync({ accuracy: Location.Accuracy.High, distanceInterval: 0, timeInterval: 0 }, receive, () => finish(null));
+        const created = await location.watchPositionAsync({ ...options, distanceInterval: 0, timeInterval: 0 }, receive, () => finish(null));
         if (!active) created.remove(); else subscription = created;
       } else {
-        const result = await location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        const result = await location.getCurrentPositionAsync(options);
         // Single-read ports cannot supply a later fix; retain their bounded failure.
         if (minimumTimestamp !== -Infinity && (!Number.isFinite(result.timestamp) || result.timestamp < minimumTimestamp)) finish(null);
         else receive(result);
@@ -156,7 +173,7 @@ export function ViewFinder({
       if (!isCurrent()) return;
       setCoords(next); onCoordsChange?.(next);
       onLocationStatusChange?.(next ? 'ready' : 'unavailable');
-    }, Location, 12000, -Infinity, isCurrent);
+    }, Location, 12000, -Infinity, isCurrent, false);
   }, [active, cameraSession, onCoordsChange, onLocationStatusChange, freshLocationOnCapture, locationRetry]);
 
   useEffect(() => {

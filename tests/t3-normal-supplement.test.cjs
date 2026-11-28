@@ -15,7 +15,10 @@ function fixture(){
  const claim={finishId:ids.finish,executionStartId:ids.start,firstStartId:ids.first,finishAt:'2026-11-20T01:00:00Z',packageId:ids.package,itemId:ids.item,bindingId:ids.binding,assignmentId:ids.assignment,itemVersion:version};
  const l1={...context,captures:[],measurements:[measurement],locationProof:null,repairClaim:claim,result:root,command:{key:randomUUID(),body:{originId:randomUUID(),startOriginId:ids.first,parentSubmissionId:null,captureType:'REPAIR_CLAIM',repaired:true,unrepairedReason:null,measurements:[measurement],evidence:[evidence]},ifMatch:`"${version}"`,assignmentId:ids.assignment,phase:'confirmed',responseId:ids.root}};
  let stored=structuredClone(l1),current=context,posted=null;const rows=[structuredClone(l1)],calls=[],submissions=new Map([[ids.root,root]]);
- const m=load('src/api/crewFieldDraft.ts',{'./crewApi':api});
+ const m=load('src/api/crewFieldDraft.ts',{
+   './crewApi':api,
+   './crewEvidenceCoordinates':load('src/api/crewEvidenceCoordinates.ts'),
+ });
  const identity={...context,packageId:ids.package,itemId:ids.item,bindingId:ids.binding,assignmentId:ids.assignment};
  const history=[{identity,operation:'finish',phase:'CONFIRMED',payload:{executionStartId:ids.start},receipt:{data:{id:ids.finish,verifiedOriginalAt:claim.finishAt}}},{identity,operation:'attempt',phase:'CONFIRMED',payload:{fieldSubmissionId:ids.root},receipt:{data:{attemptId:ids.attempt}}}];
  const runtime={current:()=>current,uuid:randomUUID,read:async()=>structuredClone(stored),write:async d=>{stored=structuredClone(d);rows.push(structuredClone(d));},repairHistory:async()=>history,api:{...api,

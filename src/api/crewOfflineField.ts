@@ -1,4 +1,5 @@
 import type { QueueIdentity } from '../offline/upload-queue';
+import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import { readValidatedCrewEditorTask } from './crewOfflineEditorStorage';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { inspectOfflineDevice, readLocalOfflineSources } from './crewOfflineDevice';
@@ -162,7 +163,8 @@ export async function prepareOfflineFieldSubmission(identity:QueueIdentity,proje
     fieldSubmission:{originId,startOriginId:starts[0],parentSubmissionId:null,
       measurements:draft.measurements.map(m=>({...m,value:m.value===null?null:{decimal:String(m.value)}})),
       evidence:draft.captures.map(c=>({captureOriginId:c.id,fileId:c.upload?.fileId??null,purpose:c.purpose,...(c.size!=null?{sizeBytes:c.size}:{}),
-        checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt,attemptChecklist:null})),
+        checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt,attemptChecklist:null,
+        ...crewEvidenceGpsFields(c.coordinates)})),
       locationProof:draft.locationProof,captureType:'MEASUREMENT',repaired:null,unrepairedReason:null,deviceId:source.deviceId}};
   op.corePayloadHash=await fieldCoreHash(op,generateChecksum);crewReadGuard(identity);
   return prepareSignedFieldBatch(identity,projectId,source.registrationId,[...localOps,op],generateChecksum);

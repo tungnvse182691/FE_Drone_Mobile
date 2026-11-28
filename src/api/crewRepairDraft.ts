@@ -6,6 +6,7 @@ import { apiClient } from './client';
 import { isCrewResourceId, isRepairItemVersion } from './crewApi';
 import { signedRepairSnapshotMatches, type OfflineRecord } from './crewOfflineProtocol';
 import type { FieldDraft } from './crewFieldDraft';
+import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 
 export interface RepairIdentity {
   actor: string; scope: string; environment: string; projectId: string; taskId: string;
@@ -107,6 +108,14 @@ function normalizeAssessmentEvidence(items: unknown): unknown {
     if (!normalized || typeof normalized !== 'object' || Array.isArray(normalized)) throw Error('repair_payload_invalid');
     const e = normalized as Record<string, unknown>;
     e.capturedAt = normalizeAssessmentTimestamp(e.capturedAt);
+    if (e.coordinates == null) delete e.coordinates;
+    else {
+      const coordinates = normalizeOptionalFields(e.coordinates, ['accuracyMeters', 'source', 'acquiredAt']);
+      if (!coordinates || typeof coordinates !== 'object' || Array.isArray(coordinates)) throw Error('repair_payload_invalid');
+      const gps = coordinates as Record<string, unknown>;
+      gps.acquiredAt = normalizeAssessmentTimestamp(gps.acquiredAt);
+      e.coordinates = gps;
+    }
     return e;
   });
 }
@@ -126,10 +135,14 @@ export function sameRepairAssessmentSource(a: Record<string,unknown>,b: Record<s
 export function repairAssessmentMatchesDraft(payload: Record<string,unknown>,draft: FieldDraft): boolean {
   const captures=draft.captures.filter(c=>c.purpose!=='AFTER');
   if(captures.some(c=>!c.verified||!c.upload?.fileId||c.cancelState==='REQUESTED'||c.cancelState==='UNKNOWN'||c.cancelState==='BLOCKED'))return false;
+  // An older assessment may have been signed before locally saved GPS was sent.
+  const declared = Array.isArray(payload.evidence) ? payload.evidence : [];
+  const gpsOrigins = new Set(declared.filter(e => e?.coordinates != null).map(e => e.captureOriginId));
   return sameRepairAssessmentSource(payload,{
     fieldFirstStartId:payload.fieldFirstStartId,measurements:draft.measurements,locationProof:draft.locationProof,
     evidence:captures.map(c=>({captureOriginId:c.id,fileId:c.upload!.fileId,purpose:c.purpose,
-      checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt})),
+      checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt,
+      ...(gpsOrigins.has(c.id) ? crewEvidenceGpsFields(c.coordinates) : {})})),
   });
 }
 function snapshot(intent: RepairIntent): RepairJournalRecord {

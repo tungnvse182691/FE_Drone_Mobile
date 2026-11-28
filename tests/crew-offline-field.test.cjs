@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto');
-function load(file,deps={}){if(!fs.existsSync(file))return {};const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
+function load(file,deps={}){if(!fs.existsSync(file))return {};const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(n==='./crewEvidenceCoordinates')return load('src/api/crewEvidenceCoordinates.ts');if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
 const sha=async s=>crypto.createHash('sha256').update(s).digest('hex'),id=crypto.randomUUID;
 
 test('offline task separates a pending snapshot read from a failed read without enabling signed actions',async()=>{
@@ -28,8 +28,12 @@ function repairFixture(){
 }
 test('signed REPAIR assessment freezes VERIFIED draft and preserves item identity',async()=>{
  const f=repairFixture();assert.equal(typeof f.m.prepareOfflineRepairAssessment,'function');
+ const coords={longitude:106.25,latitude:10.5,accuracyMeters:null,source:'EXIF',acquiredAt:null};
+ f.draft.captures[0].coordinates=coords;
  const pending=f.m.prepareOfflineRepairAssessment(f.h.identity,f.h.project,f.h.task,f.draft);f.draft.measurements[0].value=99;
  await pending;const op=f.saved[0];assert.equal(op.kind,'REPAIR_ASSESSMENT');assert.equal(op.repair.resourceId,f.ctx.itemId);assert.equal(op.repair.assessment.measurements[0].value.decimal,'1.25');assert.equal(op.repair.assessment.fieldFirstStartId,f.origin);assert.equal(op.taskVersion,f.h.snapshot.taskVersion);
+ assert.deepEqual(JSON.parse(JSON.stringify(op.repair.assessment.evidence[0].coordinates)),coords);
+ assert.equal(op.corePayloadHash,await load('src/api/crewOfflineProtocol.ts').repairCoreHash(op,sha));
 });
 for(const fault of ['unverified','foreign','finish-exists'])test('signed REPAIR assessment rejects '+fault,async()=>{
  const f=repairFixture();assert.equal(typeof f.m.prepareOfflineRepairAssessment,'function');
@@ -160,9 +164,16 @@ function submissionFixture(){
 }
 test('signed FIELD submission freezes real draft evidence, decimals and verified start lineage',async()=>{
  const {h,draft,origin}=submissionFixture();assert.equal(typeof h.module.prepareOfflineFieldSubmission,'function');
+ const coords={longitude:0,latitude:0,accuracyMeters:0,source:'CAPTURE',acquiredAt:'2026-11-25T00:00:00Z'};
+ const missing={...draft.captures[0],id:id(),upload:{id:id(),fileId:id(),status:'VERIFIED'}};
+ draft.captures[0].coordinates=coords;
+ draft.captures.push(missing);
  const pending=h.module.prepareOfflineFieldSubmission(h.identity,h.project,h.task,draft);draft.measurements[0].value=99;draft.captures[0].checksum='b'.repeat(64);
+ draft.captures[0].coordinates={...coords,longitude:1};
  const saved=await pending,op=h.saved[3][0],body=JSON.parse(saved.body).operations[0];
  assert.equal(op.kind,'FIELD_SUBMISSION');assert.equal(op.fieldSubmission.startOriginId,origin);assert.equal(body.fieldSubmission.measurements[0].value,1.25);assert.equal(body.fieldSubmission.evidence[0].checksumSha256,'a'.repeat(64));assert.equal(body.fieldSubmission.evidence[0].fileId,draft.captures[0].upload.fileId);assert.equal(body.snapshotId,h.snapshot.id);assert.equal(body.fieldSubmission.captureType,'MEASUREMENT');
+ assert.deepEqual(body.fieldSubmission.evidence[0].coordinates,{...coords,acquiredAt:'2026-11-25T00:00:00+00:00'});
+ assert.equal(Object.hasOwn(body.fieldSubmission.evidence[1],'coordinates'),false);
 });
 for(const change of ['unverified','foreign-draft','online-command','missing-receipt','foreign-start','repair','supplement','nonfinite','session-switch'])test('signed FIELD submission refuses '+change,async()=>{
  const {h,draft}=submissionFixture();

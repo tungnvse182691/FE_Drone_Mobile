@@ -3,7 +3,7 @@ export interface PhotoGps { latitude: number; longitude: number; accuracyMeters:
 /** Reads only original TIFF GPS tags in JPEG APP1 / PNG eXIf. Never uses device GPS.
  * Bounded offsets/counts: corrupt or stripped metadata is simply unavailable.
  * EXIF time without timezone is deliberately not turned into a capture timestamp. */
-export function readPhotoGps(bytes: Uint8Array): PhotoGps | null {
+export function readPhotoGps(bytes: Uint8Array, allowZeroPair = false): PhotoGps | null {
   const tiff = (start: number, end: number): PhotoGps | null => {
     try {
       const v = new DataView(bytes.buffer, bytes.byteOffset + start, end - start);
@@ -35,7 +35,7 @@ export function readPhotoGps(bytes: Uint8Array): PhotoGps | null {
         return value <= limit ? value : null;
       };
       const a = ref(1), b = ref(3), latitude = dms(2, 90), longitude = dms(4, 180);
-      if (!['N', 'S'].includes(a) || !['E', 'W'].includes(b) || latitude === null || longitude === null || (latitude === 0 && longitude === 0)) return null;
+      if (!['N', 'S'].includes(a) || !['E', 'W'].includes(b) || latitude === null || longitude === null || (!allowZeroPair && latitude === 0 && longitude === 0)) return null;
       return { latitude: latitude * (a === 'S' ? -1 : 1), longitude: longitude * (b === 'W' ? -1 : 1), accuracyMeters: null };
     } catch { return null; }
   };

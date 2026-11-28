@@ -36,6 +36,30 @@ test('fresh photo GPS timeout removes its native subscription and ignores late f
   assert.equal(result,null);assert.equal(removed,1);
   update({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});assert.equal(removed,1);
 });
+test('fresh photo GPS leaves Android location settings closed and skips a disabled provider',async()=>{
+  const m=camera();
+  let reads=0;
+  const location={
+    ...gps(async()=>{reads++;}),
+    watchPositionAsync:async()=>{reads++;return {remove(){}};},
+    hasServicesEnabledAsync:async()=>false,
+  };
+  assert.equal(await m.acquirePhotoLocation(location,30),null);
+  assert.equal(reads,0);
+
+  let mayShowDialog;
+  const enabled={
+    ...location,
+    hasServicesEnabledAsync:async()=>true,
+    watchPositionAsync:async(options,onFix)=>{
+      mayShowDialog=options.mayShowUserSettingsDialog;
+      onFix({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});
+      return {remove(){}};
+    },
+  };
+  assert.equal((await m.acquirePhotoLocation(enabled)).source,'CAPTURE');
+  assert.equal(mayShowDialog,false);
+});
 test('photo GPS rejects a stale native timestamp, denial, errors and invalid coordinates',async()=>{
   const m=camera();
   assert.equal(await m.acquirePhotoLocation(gps(async()=>({timestamp:Date.now()-60000,coords:{latitude:10,longitude:106,accuracy:5}}))),null);
@@ -115,7 +139,7 @@ test('capture persistence keeps the shutter timestamp and per-photo fix; gallery
   assert.equal(saved[1].captures[0].coordinates,null);assert.equal(saved[1].captures[0].capturedAt,null);
   runtime.bytes=async()=>require('./helpers/photo-exif.cjs').photo();
   await module.exports.captureFieldPhoto({},'file://original','BEFORE','image/jpeg',coords,false,false,shutter);
-  assert.deepEqual(saved[2].captures[0].coordinates,{latitude:10.5,longitude:106.25,accuracyMeters:null});
+  assert.deepEqual(saved[2].captures[0].coordinates,{latitude:10.5,longitude:106.25,accuracyMeters:null,source:'EXIF'});
   assert.equal(saved[2].captures[0].capturedAt,null);
   const context={actor:'crew',scope:'sid',environment:'docker',projectId:'project',taskId:'task'};
   const snapshot={...context,data:{},etag:'real'},before=reads;

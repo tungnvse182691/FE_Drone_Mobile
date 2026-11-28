@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 const {randomUUID}=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-function load(file,deps={}) {const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,console,require:n=>deps[n]??(n==='./crewFastTrackFeedback'?load('src/api/crewFastTrackFeedback.ts',deps):n==='./crewRepairHistory'?load('src/api/crewRepairHistory.ts',deps):n==='axios'?require('axios'):new Proxy({},{get:()=>()=>{}}))});return module.exports;}
+function load(file,deps={}) {const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,console,require:n=>deps[n]??(n==='./crewFastTrackFeedback'?load('src/api/crewFastTrackFeedback.ts',deps):n==='./crewRepairHistory'?load('src/api/crewRepairHistory.ts',deps):n==='./crewEvidenceCoordinates'?load('src/api/crewEvidenceCoordinates.ts'):n==='./crewFieldReadback'?load('src/api/crewFieldReadback.ts'):n==='axios'?require('axios'):new Proxy({},{get:()=>()=>{}}))});return module.exports;}
 const ids=Object.fromEntries(['actor','projectId','taskId','packageId','itemId','bindingId','assignmentId','first','assessment','start','sample','capture','file','upload'].map(k=>[k,randomUUID()]));
 const version='AAAAAAAAB9E=',next='AAAAAAAAB9I=';
 const measurement=()=>({sampleId:ids.sample,type:'Area',value:2,state:'KNOWN',dimension:'AREA',unit:'m²',instrument:'Measuring tape',method:'Field measurement',locationReason:'GPS denied'});
@@ -47,6 +47,26 @@ test('T06B prepares real FIELD inputs durably, nullable device and item If-Match
  const h=harness(),d=h.draft(),c=await h.workflow.prepareRepairAssessment(h.identity,d,h.runtime);
  assert.equal(h.posts(),0);assert.equal(c.phase,'PREPARED');assert.equal(c.payload.deviceId,null);assert.equal(c.ifMatch,`"${version}"`);
  d.measurements[0].value=999;assert.equal((await (await h.runtime.journal()).read(c.key)).payload.measurements[0].value,2);
+});
+test('T06B matches legacy and current assessment sources without rewriting the declared GPS', async () => {
+  const h = harness();
+  const draft = h.draft();
+  const coords = { longitude: 0, latitude: 0, accuracyMeters: 0, source: 'CAPTURE', acquiredAt: '2026-11-28T01:02:03.120Z' };
+  draft.captures[0].coordinates = coords;
+  const legacy = h.command().payload;
+  assert.equal(h.assessmentMatchesDraft(legacy, draft), true);
+  assert.equal(Object.hasOwn(legacy.evidence[0], 'coordinates'), false);
+
+  const prepared = await h.workflow.prepareRepairAssessment(h.identity, draft, h.runtime);
+  assert.equal(h.posts(), 0);
+  assert.deepEqual({ ...prepared.payload.evidence[0].coordinates }, coords);
+  assert.equal(h.assessmentMatchesDraft(prepared.payload, draft), true);
+  draft.captures[0].coordinates = { ...coords, acquiredAt: '2026-11-28T01:02:03.12+00:00' };
+  assert.equal(h.assessmentMatchesDraft(prepared.payload, draft), true);
+  draft.captures[0].coordinates.longitude = 1;
+  assert.equal(h.assessmentMatchesDraft(prepared.payload, draft), false);
+  assert.equal(h.assessmentMatchesDraft(legacy, draft), true);
+  assert.deepEqual({ ...(await (await h.runtime.journal()).read(prepared.key)).payload.evidence[0].coordinates }, coords);
 });
 for(const [name,change] of [
  ['null context',h=>h.task.repairContext=null],['FT',h=>h.task.mode='CONDITIONAL_FT'],

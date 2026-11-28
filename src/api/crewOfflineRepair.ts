@@ -1,4 +1,5 @@
 import type { QueueIdentity } from '../offline/upload-queue';
+import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import { signedCaptureReady, currentFieldContext, readHistoricalFieldDraft, type FieldDraft } from './crewFieldDraft';
 import { readOfflineCrewTask } from './crewOfflineField';
 import { validateRepairSnapshot } from './crewOfflineWorkflow';
@@ -54,7 +55,8 @@ export async function prepareOfflineRepairAssessment(identity:QueueIdentity,proj
   const captures=draft.captures.filter(c=>c.purpose!=='AFTER');
   if(captures.some(c=>!signedCaptureReady(c)))throw Error('repair_verified_evidence_required');
   const payload:OfflineRecord={originId:uuidv4(),fieldFirstStartId:s.repair.originalCrewFirstStartId,measurements:draft.measurements,
-    evidence:captures.map(c=>({captureOriginId:c.id,fileId:c.upload?.fileId??null,purpose:c.purpose,...(c.size!=null?{sizeBytes:c.size}:{}),checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt})),
+    evidence:captures.map(c=>({captureOriginId:c.id,fileId:c.upload?.fileId??null,purpose:c.purpose,...(c.size!=null?{sizeBytes:c.size}:{}),
+      checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt,...crewEvidenceGpsFields(c.coordinates)})),
     locationProof:draft.locationProof,deviceId:s.deviceId};
   validateSignedRepairAssessment(payload);
   payload.measurements=draft.measurements.map(m=>({...m,value:m.value===null?null:{decimal:String(m.value)}}));

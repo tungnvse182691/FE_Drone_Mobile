@@ -13,19 +13,26 @@ interface Props {
   coordinates?: Coords | null;
   capturedAt?: string | null;
   localMetadata: boolean;
+  serverMetadata?: boolean;
 }
 
 /** Only the metadata belonging to this photo. Never substitute task/device coordinates. */
-export function photoInfoRows({ coordinates, capturedAt, localMetadata }: Omit<Props, 'label'>) {
+export function photoInfoRows({ coordinates, capturedAt, localMetadata, serverMetadata }: Omit<Props, 'label'>) {
   const valid = coordinates && Number.isFinite(coordinates.latitude) && Math.abs(coordinates.latitude) <= 90 &&
     Number.isFinite(coordinates.longitude) && Math.abs(coordinates.longitude) <= 180;
   const accuracy = coordinates?.accuracyMeters;
+  const gpsSource = coordinates?.source === 'CAPTURE' ? 'Thiết bị ghi khi chụp'
+    : coordinates?.source === 'EXIF' ? 'Thông tin trong ảnh gốc'
+      : coordinates?.source || 'Chưa xác định nguồn GPS';
+  const source = valid ? gpsSource : localMetadata ? 'Ảnh lưu trên thiết bị chưa có GPS.'
+    : serverMetadata ? 'Hồ sơ đã gửi không có GPS cho ảnh này.'
+      : 'Máy chủ chưa trả tọa độ riêng của ảnh.';
   return [
     { label: 'Vĩ độ', value: valid ? coordinates.latitude.toFixed(6) : 'Chưa có GPS của ảnh' },
     { label: 'Kinh độ', value: valid ? coordinates.longitude.toFixed(6) : 'Chưa có GPS của ảnh' },
     { label: 'Độ chính xác thiết bị báo', value: formatGpsAccuracy(valid ? accuracy : null) },
     { label: 'Thời gian chụp', value: capturedAt && Number.isFinite(Date.parse(capturedAt)) ? new Date(capturedAt).toLocaleString('vi-VN') : 'Chưa có thông tin' },
-    { label: 'Nguồn thông tin', value: localMetadata ? 'Thông tin lưu cùng ảnh trên điện thoại này.' : 'Máy chủ chưa trả tọa độ riêng của ảnh; điện thoại không có nháp tương ứng.' },
+    { label: 'Nguồn GPS', value: source },
   ];
 }
 
@@ -72,7 +79,7 @@ export function CrewPhotoInfo(props: Props) {
             <Text selectable style={styles.value}>{rows[3].value}</Text>
           </View>
           <View style={styles.source}>
-            <Text style={styles.sourceTitle}>Nguồn thông tin</Text>
+            <Text style={styles.sourceTitle}>{rows[4].label}</Text>
             <Text selectable style={styles.note}>{rows[4].value}</Text>
             <Text style={styles.note}>GPS có thể có sai số. Thông tin không được in lên ảnh gốc.</Text>
           </View>

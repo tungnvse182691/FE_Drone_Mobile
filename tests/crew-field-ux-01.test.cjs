@@ -84,7 +84,8 @@ function loadCommonJs(file, deps = {}, globals = {}) {
   vm.runInNewContext(output, {
     module,
     exports: module.exports,
-    require: name => deps[name] ?? (name === './crewMediaVault' ? {sealCrewPhoto:async()=>undefined} : require(name)),
+    require: name => deps[name] ?? (name === './crewMediaVault' ? {sealCrewPhoto:async()=>undefined} :
+      name === './crewEvidenceCoordinates' ? loadCommonJs('src/api/crewEvidenceCoordinates.ts') : require(name)),
     setTimeout,
     clearTimeout,
     Uint8Array,

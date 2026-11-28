@@ -1,8 +1,8 @@
 /** Direct-sync v1 only. Source/provenance: tests/c10-reference/provenance.json.
  * No transport, native key generation or enrollment capability is granted here.
  * Decimal values use an explicit lexical wrapper to retain .NET decimal scale.
- * Doubles are deliberately bounded to ordinary fixed-point numbers; unsupported
- * scientific values fail closed until a separately verified number codec exists. */
+ * Legacy doubles are bounded to ordinary fixed-point numbers. Photo GPS uses
+ * the Web serializer's shortest round-trip double format. */
 export type DecimalToken = { decimal: string };
 export type OfflineRecord = Record<string, unknown>;
 export type Sha256 = (utf8: string) => Promise<string>;
@@ -17,7 +17,8 @@ const schemas:Record<string,Field[]> = {
  start: fields('originId:guid claimedAt:date deviceId:guid? monotonicMilliseconds:int? bootId:string? offlineProof:string?'),
  submission: fields('originId:guid startOriginId:guid parentSubmissionId:guid? measurements:measurement[]? evidence:evidence[]? locationProof:position? captureType:string repaired:bool? unrepairedReason:string? deviceId:guid?'),
  measurement: fields('sampleId:string type:string value:decimal? state:string unknownReason:string? dimension:string unit:string longitude:double? latitude:double? locationReason:string? instrument:string method:string notes:string?'),
- evidence: fields('captureOriginId:guid fileId:guid? purpose:string checksumSha256:string mediaType:string capturedAt:date? attemptChecklist:string? sizeBytes:int?'),
+ evidence: fields('captureOriginId:guid fileId:guid? purpose:string checksumSha256:string mediaType:string capturedAt:date? attemptChecklist:string? sizeBytes:int? coordinates:captureCoordinates?'),
+ captureCoordinates: fields('longitude:gpsDouble? latitude:gpsDouble? accuracyMeters:gpsDouble? source:string? acquiredAt:date?'),
  position: fields('kind:string checklist:string? longitude:double? latitude:double? observedSlabId:string? observedSegmentId:guid? observedRouteVersionId:guid? observedChainageMeters:double?'),
  repair: fields('resourceId:guid action:string start:repairStart? finish:repairFinish? assessment:assessment?'),
  repairStart: fields('originId:guid fieldFirstStartId:guid claimedAt:date assessmentId:guid deviceId:guid? monotonicMilliseconds:int? bootId:string?'),
@@ -67,6 +68,15 @@ function value(type:string,v:unknown):string {
   if(typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>=1e15||(v!==0&&Math.abs(v)<0.0001))return fail();
   return Object.is(v,-0)?'-0':String(v);
  }
+ if(type==='gpsDouble') {
+  if(typeof v!=='number'||!Number.isFinite(v))return fail();
+  if(Object.is(v,-0))return '-0';
+  const magnitude=Math.abs(v);
+  if(v===0||(magnitude>=0.0001&&magnitude<1e17))return String(v);
+  const [significand,exponent]=v.toExponential().split('e');
+  const power=Number(exponent);
+  return significand+'E'+(power<0?'-':'+')+String(Math.abs(power)).padStart(2,'0');
+ }
  if(type==='decimal') {
   const token=typeof v==='number'&&Number.isSafeInteger(v)?String(v):record(v).decimal;
   if(typeof token!=='string'||! /^-?(?:0|[1-9]\d*)(?:\.\d{1,28})?$/.test(token)||token.replace(/[-.]/g,'').length>28)return fail();
@@ -75,7 +85,8 @@ function value(type:string,v:unknown):string {
  if(type==='conditions') { const r=record(v);return '{'+Object.keys(r).map(k=>offlineWebString(k)+':'+value('bool?',r[k])).join(',')+'}'; }
  const fs=schemas[type];if(!fs)return fail();const r=record(v);
  if(Object.keys(r).some(k=>!fs.some(([name])=>name===k)))return fail();
- return '{'+fs.filter(([name])=>!(((type==='assessment'&&name==='stopConditions')||(type==='evidence'&&name==='sizeBytes'))&&r[name]==null))
+ return '{'+fs.filter(([name])=>!(((type==='assessment'&&name==='stopConditions')||
+   (type==='evidence'&&(name==='sizeBytes'||name==='coordinates')))&&r[name]==null))
   .map(([name,t])=>offlineWebString(name)+':'+value(t,r[name])).join(',')+'}';
 }
 /** Preserve numeric identity and reject cyclic/non-data inputs before any await. */

@@ -609,6 +609,8 @@ export interface FieldEvidenceDeclaration {
   mediaType: string;
   capturedAt?: string | null;
   attemptChecklist?: string | null;
+  sizeBytes?: number | null;
+  coordinates?: import('./crewEvidenceCoordinates').CrewEvidenceCoordinates | null;
 }
 
 /** Minh chứng vị trí kiểm tra (API-095). */

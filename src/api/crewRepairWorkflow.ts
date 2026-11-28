@@ -1,4 +1,5 @@
 import { measurementDraftIssues, fastTrackReason } from './crewFastTrackFeedback';
+import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import * as api from './crewApi';
 import { sameRepairIdentity, repairAssessmentMatchesDraft,
   type RepairIdentity, type RepairCommandIdentity, type RepairJournalRecord } from './crewRepairDraft';
@@ -96,7 +97,8 @@ export async function prepareRepairAssessment(i: RepairIdentity,draft: FieldDraf
     const file=await guarded(i,r,()=>r.api.getCrewFileMetadata(c.upload!.fileId));
     if(upload.id!==c.upload.id||upload.fileId!==c.upload.fileId||upload.status!=='VERIFIED'||
       file.id!==c.upload.fileId||file.status!=='VERIFIED'||file.checksumSha256!==c.checksum||file.mediaType!==c.mediaType||file.sizeBytes!==c.size)throw Error('repair_verified_evidence_required');
-    evidence.push({captureOriginId:c.id,fileId:file.id,purpose:c.purpose,checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt});
+    evidence.push({captureOriginId:c.id,fileId:file.id,purpose:c.purpose,checksumSha256:c.checksum,mediaType:c.mediaType,
+      capturedAt:c.capturedAt,...crewEvidenceGpsFields(c.coordinates)});
   }
   const payload={originId:r.uuid(),fieldFirstStartId:first,measurements:draft.measurements,evidence,locationProof:draft.locationProof,deviceId:null};
   validateRepairInput('assessment',payload);

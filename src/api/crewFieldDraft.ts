@@ -8,6 +8,7 @@ import { sha256HexOfBytes } from './uploads';
 import * as crew from './crewApi';
 import type { Coords } from '../components/ViewFinder';
 import { readPhotoGps } from '../utils/photoGps';
+import { crewEvidenceGpsFields, sameCrewEvidenceCoordinates } from './crewEvidenceCoordinates';
 import { type RepairJournalRecord } from './crewRepairDraft';
 import { readRepairHistory } from './crewRepairHistory';
 import { sealCrewPhoto, readCrewPhotoBytes } from './crewMediaVault';
@@ -359,9 +360,10 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     await guarded(context,runtime,async () => { await temp.move(file); });
     captureStage='seal_photo';
     const vault = await guarded(context,runtime,async () => runtime.sealPhoto?.({uri:file.uri,size:bytes.length,checksum}));
+    const importedGps = camera ? null : readPhotoGps(bytes, true);
     draft.captures.push({ id,uri:file.uri,purpose,mediaType:actualType,checksum,size:bytes.length,
       ...(vault !== undefined ? {vault} : {}),
-      capturedAt:captureTime, coordinates:camera ? coordinates : readPhotoGps(bytes),
+      capturedAt:captureTime, coordinates:camera ? coordinates : importedGps && {...importedGps,source:'EXIF'},
       createKey:runtime.uuid(),completeKey:runtime.uuid(),parts:[],localOnly:true,
       postRepairCapture:purpose==='AFTER'&&camera&&postRepairCapture });
     captureStage='save_draft';
@@ -820,7 +822,8 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
         originId:runtime.uuid(),startOriginId:fresh.data.firstStartOriginId!,parentSubmissionId:fresh.data.latestSubmissionId??null,
         measurements:JSON.parse(JSON.stringify(draft.measurements)),locationProof:draft.locationProof,
         evidence:[...retained,...draft.captures.map(c=>({captureOriginId:c.id,fileId:c.upload!.fileId,purpose:c.purpose,checksumSha256:c.checksum,
-          mediaType:c.mediaType,capturedAt:c.capturedAt,attemptChecklist:draft.repairClaim&&c.purpose==='AFTER'&&c.postRepairCapture?'POST_REPAIR_CAPTURE':null}))],
+          mediaType:c.mediaType,capturedAt:c.capturedAt,attemptChecklist:draft.repairClaim&&c.purpose==='AFTER'&&c.postRepairCapture?'POST_REPAIR_CAPTURE':null,
+          ...crewEvidenceGpsFields(c.coordinates)}))],
         captureType:draft.repairClaim?'REPAIR_CLAIM':'MEASUREMENT',repaired:draft.repairClaim?true:null,unrepairedReason:null,
       };
       cmd = {key:runtime.uuid(),body:JSON.parse(JSON.stringify(body)),ifMatch:fresh.etag,assignmentId:fresh.data.assignmentId!,phase:'pending'};
@@ -852,7 +855,8 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
       if(draft.supplement)validateRepairSupplementReadback(read.data,cmd.body,draft.supplement);
       else validateRepairClaimReadback(read.data,cmd.body);
     }
-    for (const evidence of cmd.body.evidence??[]) if (!(read.data.evidence??[]).some(e=>e.captureOriginId===evidence.captureOriginId && e.fileId===evidence.fileId && e.checksumSha256===evidence.checksumSha256 && e.purpose===evidence.purpose)) throw new Error('field_readback_mismatch');
+    for (const evidence of cmd.body.evidence??[]) if (!(read.data.evidence??[]).some(e=>e.captureOriginId===evidence.captureOriginId && e.fileId===evidence.fileId && e.checksumSha256===evidence.checksumSha256 && e.purpose===evidence.purpose &&
+      sameCrewEvidenceCoordinates(evidence.coordinates,e.coordinates))) throw new Error('field_readback_mismatch');
     for (const measurement of cmd.body.measurements??[]) if (!(read.data.measurements??[]).some(m=>Object.entries(measurement).every(([key,value])=>(m[key as keyof crew.FieldMeasurementInput]??null)===(value??null)))) throw new Error('field_readback_mismatch');
     for (const c of draft.captures) {
       const e = await guarded(draft,runtime,()=>runtime.api.getFieldEvidenceReal(draft.projectId,draft.taskId,c.upload!.fileId));
@@ -885,7 +889,8 @@ export function validateRepairClaimReadback(read: crew.FieldSubmissionViewFact,b
     (body.evidence??[]).some(e=>!(read.evidence??[]).some(actual=>
       ['captureOriginId','fileId','purpose','checksumSha256','mediaType','attemptChecklist'].every(k=>
         norm(actual[k as keyof typeof e])===norm(e[k as keyof typeof e]))&&
-      (actual.capturedAt==null?e.capturedAt==null:!!e.capturedAt&&Date.parse(actual.capturedAt)===Date.parse(e.capturedAt))))||
+      (actual.capturedAt==null?e.capturedAt==null:!!e.capturedAt&&Date.parse(actual.capturedAt)===Date.parse(e.capturedAt))&&
+      sameCrewEvidenceCoordinates(e.coordinates,actual.coordinates)))||
     (read.measurements??[]).length!==(body.measurements??[]).length||
     (body.measurements??[]).some(m=>!(read.measurements??[]).some(actual=>Object.entries(m).every(([k,v])=>norm(actual[k as keyof typeof m])===norm(v)))))throw Error('repair_claim_readback_invalid');
 }
