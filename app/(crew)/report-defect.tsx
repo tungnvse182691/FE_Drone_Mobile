@@ -53,7 +53,6 @@ function CrewReportDefectScreenContent({ task }: { task: CrewTask }) {
         {task.detail?.latestSubmissionId || task.detail?.firstStartOriginId ? <Button style={styles.compactAction} pressedStyle={styles.actionPressed} icon={<MaterialIcons name="folder-open" size={20} color={colors.brandGold}/>} variant="secondary" title={task.detail?.latestSubmissionId ? 'Xem hồ sơ đã nộp' : 'Mở hồ sơ hiện trường'} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/> : null}
       </Card>
     </View>
-    <View style={styles.ctaWrap}><Button variant="text" pressedStyle={styles.actionPressed} icon={<MaterialIcons name="arrow-back" size={20} color={colors.secondary}/>} title="Về chi tiết nhiệm vụ" onPress={()=>router.replace({pathname:'/(crew)/wo-detail',params:{id:task.id,projectId:task.projectId}})}/></View>
     </CrewContentTransition>
   </SafeAreaScreen>;
 }
@@ -77,5 +76,4 @@ const styles = StyleSheet.create({
   bannerText: { flex: 1, color: colors.secondary },
   fieldGroup: { marginBottom: spacing.md },
   fieldLabel: { ...typography.titleMd, color: colors.secondary, flexShrink: 1 },
-  ctaWrap: { paddingBottom: spacing.lg },
 });
