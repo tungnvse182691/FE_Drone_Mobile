@@ -63,7 +63,7 @@ function fieldTaskActionMessage(error: unknown, phase: 'journal' | 'read' | 'rec
   if (errorResponse?.status === 404) {
     return context + ' Nhiệm vụ không còn tồn tại hoặc đã được điều phối lại.';
   }
-  return context + ' Dữ liệu đã lưu được giữ nguyên. Vui lòng kiểm tra lại trước khi tiếp tục.';
+  return context + ' Dữ liệu đã lưu vẫn còn trên thiết bị.';
 }
 
 /** Localize this known sandbox fixture only; preserve authored repair instructions. */
@@ -110,7 +110,7 @@ function currentCrewActor(): string | null {
 /** Presentation only: existing command/capability guards remain the authority. */
 export function crewDetailPresentation(status: string | null | undefined, commandBlock: (action: FieldCommandAction) => string | null, reviewBlock: string | null) {
   const states: Record<string, { summary: string; commands: FieldCommandAction[]; fieldLabel?: string }> = {
-    NewAssigned: { summary: 'Nhiệm vụ mới được giao. Kiểm tra hướng dẫn trước khi nhận hoặc từ chối.', commands: ['accept', 'reject'] },
+    NewAssigned: { summary: 'Xem hướng dẫn trước khi nhận việc.', commands: ['accept', 'reject'] },
     Accepted: { summary: 'Bạn đã nhận nhiệm vụ. Bắt đầu khi sẵn sàng đo kiểm tại hiện trường.', commands: ['start'] },
     InProgress: { summary: 'Đang đo kiểm. Tiếp tục ghi nhận số đo và bằng chứng hiện trường.', commands: [], fieldLabel: 'Tác nghiệp hiện trường' },
     Submitted: { summary: 'Đã gửi hồ sơ đo kiểm, chưa phải xác nhận hoàn tất sửa chữa. Xem hồ sơ và theo dõi phản hồi.', commands: [], fieldLabel: 'Xem hồ sơ đã gửi' },
@@ -141,10 +141,10 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
     if (currentCrewScope() !== scope) return;
     setRecord(result);
     if (result.task && result.etag) setFresh(previous => ({ ...previous, detail: result.task, status: result.task!.status ?? '', version: result.task!.version!, etag: result.etag }));
-    setNotice(result.phase === 'rejected' ? 'Máy chủ từ chối lệnh. Tải lại dữ liệu trước khi thử một lệnh mới.' :
+    setNotice(result.phase === 'rejected' ? 'Máy chủ từ chối thao tác. Hãy tải lại nhiệm vụ.' :
       result.phase === 'confirmed' && result.readbackStatus === 200 ? '' :
-      result.phase === 'acknowledged' ? 'Máy chủ đã ghi nhận lệnh; chưa đối chiếu được dữ liệu đọc lại. Giữ biên nhận để đối soát.' :
-      'Chưa xác định được kết quả lệnh. Giữ nguyên lệnh cũ; tải lại để đối soát.');
+      result.phase === 'acknowledged' ? 'Máy chủ đã nhận lệnh. Cần kiểm tra kết quả.' :
+      'Lệnh đã lưu trên máy. Cần kiểm tra kết quả trước khi tiếp tục.');
   }, [scope]);
   useEffect(() => {
     let live = true;
@@ -201,7 +201,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       if (currentCrewScope() === scope) {
         // Reload the persisted immutable intent even when POST has an unknown outcome.
         try { const saved = await (await fieldJournal(actor, task.projectId, task.id)).read(); if (currentCrewScope() === scope) setRecord(saved); } catch { setReady(false); }
-        setNotice(fieldTaskActionMessage(error, phase) + ' Không tạo lệnh mới khi kết quả cũ chưa rõ; dùng đối soát hoặc gửi lại đúng lệnh cũ.');
+        setNotice(fieldTaskActionMessage(error, phase));
       }
     } finally { if (currentCrewScope() === scope) setBusy(false); }
   };
@@ -238,7 +238,22 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           <Chip variant="measure-only" label={crewModeLabel(fresh.rawMode)} uppercase={false} />
         </View>
       </Card>
-      <Card style={[styles.card, styles.detailCard, styles.detailState]}>
+      {pending ? (
+        <Card style={[styles.card, styles.detailCard, styles.detailRecovery]}>
+          <View style={styles.detailRecoveryHeading}>
+            <MaterialIcons name="schedule" size={20} color={colors.primaryDark} />
+            <Text accessibilityRole="header" style={[styles.detailTasteHeading, styles.flex]}>{record?.phase === 'rejected' ? 'Cần kiểm tra lại nhiệm vụ' : 'Chờ xác nhận thao tác'}</Text>
+          </View>
+          <Text accessibilityLiveRegion="polite" style={styles.detailRecoveryBody}>{notice || 'Lệnh đã lưu trên máy. Kiểm tra kết quả để tiếp tục.'}</Text>
+          <View style={styles.detailRecoveryActions}>
+            <CrewPressable accessibilityRole="button" accessibilityLabel="Kiểm tra kết quả" accessibilityState={{ disabled: busy, busy }} testID="crew-detail-refresh" disabled={busy} style={({ pressed }) => [styles.detailCheck, pressed && styles.detailCheckPressed]} onPress={() => void run()}>
+              {busy ? <ActivityIndicator size="small" color={colors.primaryDark} /> : null}
+              <Text style={styles.detailCheckLabel}>{busy ? 'Đang xử lý…' : 'Kiểm tra kết quả'}</Text>
+            </CrewPressable>
+            {record?.phase === 'pending' ? <Button variant="text" title="Gửi lại đúng lệnh cũ" disabled={busy || record.scope !== scope} pressedStyle={styles.detailRecoveryPressed} onPress={() => void run(undefined, true)} /> : null}
+          </View>
+        </Card>
+      ) : <Card style={[styles.card, styles.detailCard, styles.detailState]}>
         <View style={styles.sectionHeading}>
           <Text style={[styles.detailTasteHeading,styles.detailStateHeading,styles.flex]}>Tình trạng hiện tại</Text>
           <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại / đối soát" accessibilityState={{disabled:busy,busy}} testID="crew-detail-refresh" disabled={busy} style={[styles.refreshButton,styles.detailRefresh]} onPress={()=>void run()}>
@@ -246,8 +261,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           </CrewPressable>
         </View>
         <Text style={styles.detailStateBody}>{presentation.summary}</Text>
-        {!ready ? <Text style={styles.detailStateHint}>Đang kiểm tra nhật ký thao tác. Nếu chưa hoàn tất, chọn tải lại / đối soát.</Text> : null}
-        {pending ? <Text accessibilityRole="alert" style={styles.detailStateBody}>Còn thao tác chưa đối soát xong. Giữ nguyên lệnh và kiểm tra kết quả trước khi thao tác tiếp.</Text> : null}
+        {!ready && !notice ? <Text style={styles.detailStateHint}>Đang kiểm tra thao tác đã lưu…</Text> : null}
         {presentation.commands.includes('accept') ? <Button variant="secondary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Nhận nhiệm vụ" disabled={blocked('accept')} loading={busy} onPress={() => void run('accept')} /> : null}
         {presentation.commands.includes('reject') ? <>
           {!blocked('reject') && <View style={styles.detailSecondarySurface}><InputField label="Lý do từ chối (1–2000 ký tự)" value={reason} onChangeText={setReason} multiline /></View>}
@@ -257,8 +271,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         {presentation.fieldLabel ? <Button variant="secondary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title={presentation.fieldLabel} disabled={!ready||busy||pending||!!fieldBlock} onPress={() => void openField()} /> : null}
         {!presentation.commands.length && !presentation.fieldLabel && fieldBlock ? <Text style={styles.detailStateHint}>Thao tác hiện trường chưa khả dụng với trạng thái hoặc điều kiện hiện tại.</Text> : null}
         {notice ? <Text accessibilityLiveRegion="polite" style={styles.detailStateBody}>{notice}</Text> : null}
-        {record?.phase === 'pending' ? <Button variant="secondary" style={styles.detailSecondary} title="Gửi lại đúng lệnh cũ" disabled={busy || record.scope !== scope} onPress={() => void run(undefined, true)} /> : null}
-      </Card>
+      </Card>}
       <Card style={[styles.card, styles.detailCard]}>
         <View style={styles.detailSectionTitle}><View style={styles.detailAccent}/><Text style={[styles.detailTasteHeading,styles.flex]}>Thông tin nhiệm vụ</Text></View>
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{fresh.detail?.instructions || fresh.description || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
@@ -617,6 +630,14 @@ const styles = StyleSheet.create({
   detailStateHeading: { color: '#FFFFFF' },
   detailStateBody: { ...typography.bodyMd, lineHeight: 23, color: '#E0E7EC' },
   detailStateHint: { ...typography.caption, lineHeight: 19, color: '#CDD7DF' },
+  detailRecovery: { backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.primary, gap: spacing.sm },
+  detailRecoveryHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  detailRecoveryBody: { ...typography.bodyMd, color: colors.secondary },
+  detailRecoveryActions: { gap: spacing.xs, marginTop: spacing.xs },
+  detailCheck: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.primary, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  detailCheckPressed: { opacity: 0.85 },
+  detailCheckLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1, textAlign: 'center' },
+  detailRecoveryPressed: { backgroundColor: colors.surfaceAlt },
   detailPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
   detailPrimaryDisabled: { backgroundColor: '#486072', borderColor: '#6B8294', opacity: 1 },
   detailPrimaryDisabledText: { color: '#FFFFFF' },
