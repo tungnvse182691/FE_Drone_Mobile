@@ -16,6 +16,20 @@ test('Reporter request double tap is locked, cooldown blocks resend, no network 
  ui.press('Gửi mã OTP');ui.press('Gửi mã OTP');assert.equal(calls,1);
  pending.reject(Error('network'));await ui.flush();ui.press('Gửi lại sau 60s');assert.equal(calls,1);ui.unmount();
 });
+test('Reporter password reset stays on email before 202 and after a request rejection', async () => {
+  const request = deferred();
+  const ui = resetFixture({requestReporterReset: () => request.promise});
+  ui.press('Gửi mã OTP');
+  await ui.flush();
+  assert.ok(!ui.nodes().some(n => n.props?.label === 'Mã đặt lại mật khẩu'));
+  request.reject({response: {status: 400}});
+  await ui.flush();
+  assert.ok(!ui.nodes().some(n => n.props?.label === 'Mã đặt lại mật khẩu'));
+  assert.match(JSON.stringify(ui.nodes()), /SAFE ERROR/);
+  ui.input('Email người phản ánh', 'corrected@example.test');
+  assert.ok(ui.nodes().some(n => n.props?.label === 'Email người phản ánh' && n.props.value === 'corrected@example.test'));
+  ui.unmount();
+});
 test('Reporter 422 retains OTP, explicit confirm succeeds and clears secrets',async()=>{
  let calls=0,cleanup=0;
  const ui=resetFixture({confirmReporterReset:async(email,otp)=>{assert.equal(otp,'012345');if(++calls===1)throw {response:{status:422}};},clearResetReporterSession:()=>cleanup++});
