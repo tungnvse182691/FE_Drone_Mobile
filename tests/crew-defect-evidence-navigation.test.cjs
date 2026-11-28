@@ -22,3 +22,17 @@ test('Crew defect summary does not claim a submitted record when none exists',()
  });
  s.render();assert.ok(!s.nodes().some(n=>n.props.title==='Xem hồ sơ đã nộp'));s.unmount();
 });
+
+test('defect summary suppresses only exact repeated notes and preserves distinct instructions',()=>{
+ for(const instructions of ['  Nhiệm vụ QA  ','Kiểm tra khe nối trước khi đo']){
+  const s=screen('app/(crew)/report-defect.tsx',{expose:'CrewReportDefectScreenContent',exportName:'CrewReportDefectScreenContent',props:{task:{id:'task-a',projectId:'project-a',title:'Nhiệm vụ QA',detail:{instructions}}},modules:{...components,'./tasks':{}}});
+  s.render();const text=s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' ');
+  assert.equal(text.includes('Ghi chú nhiệm vụ'),instructions.trim()!=='Nhiệm vụ QA');
+  if(instructions.trim()!=='Nhiệm vụ QA')assert.ok(text.includes(instructions));s.unmount();
+ }
+});
+test('defect summary returns to the same task detail and preserves zero coordinates',async()=>{
+ let navigation;const s=screen('app/(crew)/report-defect.tsx',{expose:'CrewReportDefectScreenContent',exportName:'CrewReportDefectScreenContent',props:{task:{id:'task-a',projectId:'project-a',coordinates:{latitude:0,longitude:0},detail:{firstStartOriginId:'start'}}},modules:{...components,'./tasks':{},'expo-router':{useRouter:()=>({replace:value=>navigation=value})}}});
+ s.render();assert.match(JSON.stringify(s.nodes().map(n=>n.props.children)),/0.000000, 0.000000/);
+ await s.press('Về chi tiết nhiệm vụ');assert.deepEqual(JSON.parse(JSON.stringify(navigation)),{pathname:'/(crew)/wo-detail',params:{id:'task-a',projectId:'project-a'}});s.unmount();
+});
