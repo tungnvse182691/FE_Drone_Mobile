@@ -373,12 +373,18 @@ export default function CrewTasksScreen() {
     <SafeAreaScreen scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
       <View style={v2.controls}>
         <View style={v2.tabs} accessibilityRole="tablist">
-          {segments.map(item => <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
-            accessibilityState={{ selected: segment === item.key }} android_ripple={ripple}
-            style={[v2.tab, segment === item.key && v2.tabActive]} onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
-            <Text style={[typography.labelLg, v2.tabText, segment === item.key && v2.tabTextActive]}>{item.label}</Text>
-            <View style={[v2.tabBadge, segment === item.key && v2.tabBadgeActive]}><Text style={[typography.caption, v2.tabCount, segment === item.key && v2.tabTextActive]}>{tabCount(item.key)}</Text></View>
-          </Pressable>)}
+          {segments.map(item => {
+            const selected = segment === item.key;
+            const count = tabCount(item.key);
+
+            return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
+              accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
+              android_ripple={ripple} style={[v2.tab, selected && v2.tabActive]}
+              onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
+              <Text style={[typography.titleLg, v2.tabCount]}>{count}</Text>
+              <Text style={[typography.labelLg, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
+            </Pressable>;
+          })}
         </View>
         <Text style={[typography.caption, v2.summaryCaption]}>Trong các nhiệm vụ đã tải · {loadedTime === '—' ? 'Chưa có thời gian tải' : `Tải lúc ${loadedTime}`}</Text>
         <View style={v2.searchRow}>
@@ -490,14 +496,16 @@ const v2Palette = { navy: '#192D40', muted: '#5A6470', quiet: '#6E7A85' };
 const v2 = StyleSheet.create({
   summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
   controls: { paddingBottom: spacing.xs },
-  tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.xs, padding: spacing.xs, backgroundColor: colors.border, borderRadius: radius.lg + spacing.xs },
-  tab: { flex: 1, flexShrink: 1, minWidth: 0, minHeight: 48, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: spacing.sm, paddingHorizontal: spacing.xs, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
-  tabActive: { backgroundColor: colors.primary },
-  tabText: { color: v2Palette.muted, textAlign: 'center', lineHeight: 20, fontSize: 13 },
+  tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
+  tab: {
+    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 80, alignItems: 'center',
+    gap: spacing.xs, paddingVertical: 14, paddingHorizontal: spacing.xs,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surface, overflow: 'hidden',
+  },
+  tabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  tabText: { color: v2Palette.muted, textAlign: 'center', lineHeight: 20 },
   tabTextActive: { color: v2Palette.navy },
-  tabBadge: { minWidth: 22, paddingHorizontal: 5, paddingVertical: 2, borderRadius: radius.sm, backgroundColor: colors.surfaceAlt },
-  tabBadgeActive: { backgroundColor: colors.primary },
-  tabCount: { fontVariant: ['tabular-nums'], fontSize: 12, color: v2Palette.muted, textAlign: 'center' },
+  tabCount: { fontVariant: ['tabular-nums'], color: v2Palette.navy, textAlign: 'center' },
   searchRow: { flexDirection: 'row', gap: 8, paddingTop: 12 },
   searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 10 },
