@@ -271,19 +271,21 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
       <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}/>
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
-      <Card style={[styles.taskActionCard, styles.detailCard]}>
-        <Text style={styles.detailTasteHeading}>Hồ sơ liên quan</Text>
-        <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.linkRow,styles.detailLink,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
-          <Text style={[styles.body,styles.flex]}>Khuyết tật thuộc nhiệm vụ</Text><MaterialIcons name="chevron-right" size={22} color={colors.secondary}/>
+      <Card style={styles.detailUtilityCard}>
+        <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
+          <View style={styles.detailUtilityIcon}><MaterialIcons name="folder-open" size={22} color={colors.brandGold}/></View>
+          <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Khuyết tật thuộc nhiệm vụ</Text><Text style={styles.detailUtilityHint}>Hồ sơ liên quan · Thông tin hiện trường</Text></View>
+          <MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>
         </CrewPressable>
       </Card>
       {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
       {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
-      <Card style={[styles.taskActionCard,styles.detailCard]}>
-        <CrewPressable accessibilityRole="button" accessibilityState={{ expanded: showTechnical }} onPress={() => setShowTechnical(v => !v)} style={styles.sectionHeading}>
-          <Text style={[typography.labelLg, styles.flex]}>Chi tiết kỹ thuật</Text><MaterialIcons name={showTechnical ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
+      <Card style={styles.detailUtilityCard}>
+        <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{ expanded: showTechnical }} onPress={() => setShowTechnical(v => !v)} style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}>
+          <View style={styles.detailUtilityIcon}><MaterialIcons name="info-outline" size={22} color={colors.secondary}/></View>
+          <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Chi tiết kỹ thuật</Text><Text style={styles.detailUtilityHint}>Mã nhiệm vụ, dự án và phiên bản</Text></View><MaterialIcons name={showTechnical ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
         </CrewPressable>
-        {showTechnical ? <View style={styles.technicalPanel}><Text style={styles.hint}>Mã nhiệm vụ</Text><Text selectable style={styles.body}>{fresh.id}</Text><Text style={styles.hint}>Dự án</Text><Text selectable style={styles.body}>{fresh.projectId}</Text><Text style={styles.hint}>Phiên bản</Text><Text selectable style={styles.body}>{fresh.version}</Text><Text style={styles.hint}>Trạng thái nguồn</Text><Text style={styles.body}>{fresh.status} · {fresh.rawMode}</Text>{record?.rejectionStatus ? <Text style={styles.hint}>Mã phản hồi máy chủ: {record.rejectionStatus}</Text> : null}{record?.origin ? <Text selectable style={styles.hint}>Mã bắt đầu: {record.origin.id}</Text> : null}</View> : null}
+        {showTechnical ? <View style={[styles.technicalPanel,styles.detailTechnicalPanel]}><Text style={styles.hint}>Mã nhiệm vụ</Text><Text selectable style={styles.body}>{fresh.id}</Text><Text style={styles.hint}>Dự án</Text><Text selectable style={styles.body}>{fresh.projectId}</Text><Text style={styles.hint}>Phiên bản</Text><Text selectable style={styles.body}>{fresh.version}</Text><Text style={styles.hint}>Trạng thái nguồn</Text><Text style={styles.body}>{fresh.status} · {fresh.rawMode}</Text>{record?.rejectionStatus ? <Text style={styles.hint}>Mã phản hồi máy chủ: {record.rejectionStatus}</Text> : null}{record?.origin ? <Text selectable style={styles.hint}>Mã bắt đầu: {record.origin.id}</Text> : null}</View> : null}
       </Card>
       </CrewContentTransition>
     </SafeAreaScreen>
@@ -626,7 +628,12 @@ const styles = StyleSheet.create({
   detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: '#DCE2E7', paddingTop: 16 },
   detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: '#192D40' },
   detailLinkPressed: { backgroundColor: '#E4E9ED' },
-  detailLink: { backgroundColor: '#F3F5F6', borderRadius: radius.md, minHeight: 48, padding: 12 },
+  detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
+  detailUtilityRow: { minHeight: 80, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  detailUtilityIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  detailUtilityTitle: { ...typography.titleMd, color: colors.secondary },
+  detailUtilityHint: { ...typography.caption, color: colors.secondary, marginTop: spacing.xs },
+  detailTechnicalPanel: { borderWidth: 0, borderTopWidth: 1, borderTopColor: colors.border, borderRadius: 0, backgroundColor: colors.surfaceAlt },
   overviewLinks: { gap: spacing.sm },
   overviewLink: { minHeight: 48, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: '#FBF8EE', borderRadius: radius.md, borderWidth: 1, borderColor: '#E8D9A8', overflow: 'hidden' },
   overviewPlan: { gap: spacing.xs, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },

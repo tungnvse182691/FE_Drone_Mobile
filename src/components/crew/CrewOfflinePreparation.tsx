@@ -161,7 +161,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
 
   const badgeStyle = meta.tone === 'ready' ? styles.badgeReady : meta.tone === 'warn' ? styles.badgeWarn : styles.badgeNeutral;
   const badgeTextStyle = meta.tone === 'ready' ? styles.badgeTextReady : meta.tone === 'warn' ? styles.badgeTextWarn : styles.badgeTextNeutral;
-  const iconColor = meta.tone === 'ready' ? colors.success : meta.tone === 'warn' ? '#8A6D14' : '#192D40';
+  const iconColor = meta.tone === 'ready' ? colors.success : colors.brandGold;
 
   return (
     <Card style={styles.card}>
@@ -170,26 +170,29 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
           <MaterialIcons name={meta.icon} size={20} color={iconColor} />
         </View>
         <View style={styles.titleWrap}>
-          <Text style={styles.title}>Chuẩn bị làm việc offline</Text>
+          <Text style={styles.title}>Dữ liệu offline</Text>
           <View style={[styles.badge, badgeStyle]}>
             <Text style={[styles.badgeText, badgeTextStyle]}>{meta.label}</Text>
           </View>
         </View>
       </View>
       {errorState?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{errorState.message}</Text> : null}
-      <Button title={meta.cta} variant="secondary" disabled={disabled} loading={busy} onPress={() => void onPressCta()} />
+      <View style={styles.footer}>
+        <Text style={styles.helper}>Lưu dữ liệu nhiệm vụ để dùng khi mất mạng.</Text>
+        <Button style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy} onPress={() => void onPressCta()} />
+      </View>
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderColor: '#DCE2E7', borderRadius: 16, gap: spacing.sm, marginBottom: spacing.md, padding: spacing.md },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  iconBox: { width: 36, height: 36, borderRadius: radius.md, backgroundColor: '#F3F5F6', alignItems: 'center', justifyContent: 'center' },
-  iconBoxWarn: { backgroundColor: '#FBF8EE', borderWidth: 1, borderColor: '#E8D9A8' },
-  titleWrap: { flex: 1, gap: 4 },
-  title: { ...typography.titleMd, fontSize: 16, lineHeight: 22, color: '#192D40' },
-  badge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
+  card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
+  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  iconBox: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+  iconBoxWarn: { backgroundColor: '#FBF8EE' },
+  titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
+  title: { ...typography.titleMd, color: colors.secondary },
+  badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.full },
   badgeReady: { backgroundColor: '#E8F5E9' },
   badgeWarn: { backgroundColor: '#FBF8EE', borderWidth: 1, borderColor: '#E8D9A8' },
   badgeNeutral: { backgroundColor: '#F3F5F6' },
@@ -198,4 +201,8 @@ const styles = StyleSheet.create({
   badgeTextWarn: { color: '#8A6D14' },
   badgeTextNeutral: { color: colors.secondary },
   note: { ...typography.bodyMd, color: colors.secondary },
+  footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+  helper: { ...typography.caption, color: colors.secondary, flexGrow: 1, flexShrink: 1, flexBasis: 140 },
+  action: { maxWidth: '100%', marginLeft: 'auto', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
+  actionPressed: { backgroundColor: colors.border },
 });

@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, spacing, typography } from '../../design-tokens';
+import { colors, radius, spacing, typography } from '../../design-tokens';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { readAssignedFieldFacts, currentQueueIdentity, crewReadGuard } from '../../api/crewSafetyWorkflow';
@@ -46,12 +46,15 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
   const events=facts?.history.events??[];
   const visibleEvents=showAllHistory?events:events.slice(0,3);
   return <Card style={styles.card}>
-    <View style={styles.heading}><View style={styles.accent}/><Text style={[styles.title,styles.flex]}>Vị trí và lịch sử</Text>
+    {!facts ? <Pressable testID="crew-task-facts-open" accessibilityRole="button" accessibilityLabel="Xem vị trí / lịch sử" accessibilityState={{disabled:busy,busy}} disabled={busy} style={({pressed})=>[styles.entryRow,pressed&&styles.pressed]} onPress={()=>void read()}>
+      <View style={styles.entryIcon}><MaterialIcons name="map" size={22} color={colors.brandGold}/></View>
+      <View style={styles.flex}><Text style={styles.title}>Vị trí và lịch sử</Text><Text style={styles.entryHint}>Xem vị trí và các mốc xử lý</Text></View>
+      {busy?<ActivityIndicator size="small" color={colors.brandGold}/>:<MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>}
+    </Pressable> : <View style={styles.heading}><View style={styles.accent}/><Text style={[styles.title,styles.flex]}>Vị trí và lịch sử</Text>
       {facts?<Pressable accessibilityRole="button" accessibilityLabel="Tải lại vị trí và lịch sử" accessibilityState={{disabled:busy,busy}} disabled={busy} style={styles.refresh} onPress={()=>void read()}>
         <MaterialIcons name="refresh" size={24} color={colors.brandGold}/>
       </Pressable>:busy?<ActivityIndicator size="small" color={colors.brandGold}/>:null}
-    </View>
-    {!facts?<Button style={styles.action} variant="secondary" title="Xem vị trí / lịch sử" disabled={busy} loading={busy} onPress={()=>void read()} />:null}
+    </View>}
     {error?<Text style={styles.message} accessibilityLiveRegion="polite">{error}</Text>:null}
     {facts ? <Pressable accessibilityRole="button" accessibilityLabel={showFacts?'Thu gọn hồ sơ':'Xem hồ sơ đã tải'} accessibilityState={{expanded:showFacts}} style={({pressed})=>[styles.disclosure,pressed&&styles.pressed]} onPress={()=>setShowFacts(v=>!v)}>
       <Text style={[typography.labelLg,styles.flex]}>{showFacts?'Thu gọn hồ sơ':'Xem hồ sơ đã tải'}</Text><MaterialIcons name={showFacts?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
@@ -79,10 +82,12 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
   </Card>;
 }
 const styles=StyleSheet.create({
-  card:{gap:16,padding:16,marginBottom:16,borderWidth:1,borderColor:'#DCE2E7',borderRadius:16},
-  title:{...typography.titleMd,lineHeight:24,color:'#192D40'},
+  card:{gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,overflow:'hidden'},
+  title:{...typography.titleMd,color:colors.secondary},
+  entryRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.md,borderRadius:radius.md},
+  entryIcon:{width:40,height:40,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,alignItems:'center',justifyContent:'center'},
+  entryHint:{...typography.caption,color:colors.secondary,marginTop:spacing.xs},
   accent:{width:3,height:18,borderRadius:2,backgroundColor:colors.primary},
-  action:{alignSelf:'flex-start',maxWidth:'100%',backgroundColor:'#F3F5F6',borderColor:'#DCE2E7'},
   mapAction:{alignSelf:'center',marginLeft:'auto',maxWidth:'100%',backgroundColor:'#FFFFFF',borderColor:'#C9B56D'},
   heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
   flex:{flex:1,minWidth:0},
