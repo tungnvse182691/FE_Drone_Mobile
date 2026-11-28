@@ -653,9 +653,24 @@ export interface FieldSubmissionViewFact {
   contentHash: string | null;
   measurements: FieldMeasurementInput[] | null;
   evidence: FieldEvidenceDeclaration[] | null;
+  locationProof?: FieldPositionProofInput | null;
+  evidenceReferences?: FieldEvidenceReference[] | null;
   captureType: string | null;
   repaired: boolean | null;
   unrepairedReason: string | null;
+}
+
+export interface FieldEvidenceReference {
+  evidenceLinkId: string;
+  captureOriginId: string;
+  fileId: string | null;
+  fileVersion: string | null;
+  checksumSha256: string;
+  originalActorId: string;
+  sourceDeviceId: string | null;
+  actualUploaderId: string | null;
+  offlineAdmissionId: string | null;
+  grantId: string | null;
 }
 
 /** Kết quả đánh giá điều kiện Sửa Nhanh từ API-146. */

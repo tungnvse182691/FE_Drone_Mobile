@@ -45,7 +45,8 @@ export default function CrewLayout() {
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
           <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id ? `${params.projectId}:${params.id}:${params.supplement === '1' ? 'supplement' : 'normal'}` : undefined} />
+            <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id
+              ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
           </Stack>
         </View>
         <SafeAreaView edges={['bottom']}>

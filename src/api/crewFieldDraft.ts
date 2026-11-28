@@ -901,6 +901,8 @@ export function fieldErrorMessage(error: unknown): string {
   const code = (error as {code?:unknown})?.code;
   const uploadStage = (error as {uploadStage?:unknown})?.uploadStage;
   const message=(error as Error)?.message;
+  if (status === 409 && response?.data?.code === 'field_submission_snapshot_inconsistent')
+    return 'Dữ liệu hồ sơ trên máy chủ cần đối soát. Báo quản trị viên kiểm tra và giữ nguyên hồ sơ, ảnh và lệnh đã lưu.';
   if (status === 403 && response?.data?.code === 'field_assignment_reassigned' ||
       message === 'field_assignment_reassigned' || message === 'field_assignment_changed') {
     return 'Công việc đã được luân chuyển. Nháp và dữ liệu chưa đồng bộ vẫn được lưu trên thiết bị.';
@@ -934,10 +936,11 @@ export function fieldErrorMessage(error: unknown): string {
   if(captureStage&&captureErrors[captureStage])return captureErrors[captureStage]+' Ảnh và nháp cũ vẫn được giữ.';
   return 'Chưa xác nhận được thao tác. Nháp và lệnh đã lưu được giữ nguyên; tải lại hoặc đối soát trước khi gửi mới.';
 }
-export async function downloadFieldPhoto(context: FieldContext,fileId: string): Promise<string> {
+export async function downloadFieldPhoto(context: FieldContext,fileId: string,expectedChecksum?:string): Promise<string> {
   const runtime=await openFieldRuntime(context);
   const metadata=await guarded(context,runtime,()=>crew.getFieldEvidenceReal(context.projectId,context.taskId,fileId));
   if(metadata.fileId!==fileId || metadata.state!=='VERIFIED' || !['image/jpeg','image/png'].includes(metadata.mediaType))throw new Error('field_file_not_verified');
+  if(expectedChecksum && metadata.checksum.toLowerCase()!==expectedChecksum.toLowerCase())throw new Error('field_checksum_mismatch');
   const bytes=await guarded(context,runtime,()=>crew.downloadFieldEvidenceReal(context.projectId,context.taskId,fileId));
   if(bytes.length!==metadata.sizeBytes || await guarded(context,runtime,()=>runtime.hash(bytes))!==metadata.checksum)throw new Error('field_checksum_mismatch');
   const file=new File(Paths.cache,`field-private-${randomUUID()}.${metadata.mediaType==='image/png'?'png':'jpg'}`);
