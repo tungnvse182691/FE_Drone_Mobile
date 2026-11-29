@@ -5,7 +5,7 @@ import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-nati
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
+import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { OperatorTaskRow, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
@@ -56,6 +56,7 @@ export default function DroneRequestsScreen() {
   const options = [{ key: 'all' as const, label: 'Tất cả trạng thái' }, ...filters];
 
   return (
+    <ProviderInsetScreens>
     <SafeAreaScreen scroll header={<AppHeader subtitle="Nhiệm vụ khảo sát" variant="operatorCompact" />}>
       <View style={styles.controls}>
       <View style={styles.toolbar}>
@@ -130,6 +131,7 @@ export default function DroneRequestsScreen() {
       )}
       {search.trim() === debouncedSearch && pages.nextCursor ? <Button style={styles.loadMore} icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />} title={error ? 'Thử lại tải thêm' : 'Tải thêm nhiệm vụ'} variant="secondary" disabled={loading} loading={loading} onPress={() => void pages.loadMore()} /> : !loading && !error ? <Text style={[typography.caption, styles.endOfList]}>Đã tải hết danh sách nhiệm vụ.</Text> : null}
     </SafeAreaScreen>
+    </ProviderInsetScreens>
   );
 }
 

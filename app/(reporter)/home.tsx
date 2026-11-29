@@ -8,7 +8,7 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../../src/components/Card';
-import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
+import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
@@ -64,6 +64,7 @@ export default function ReporterHomeScreen() {
   };
 
   return (
+    <ProviderInsetScreens>
     <SafeAreaScreen
       scroll
       header={
@@ -214,6 +215,7 @@ export default function ReporterHomeScreen() {
       )}
       {enabled && query.hasNextPage ? <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
     </SafeAreaScreen>
+    </ProviderInsetScreens>
   );
 }
 

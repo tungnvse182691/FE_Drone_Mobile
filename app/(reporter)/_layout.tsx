@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Stack, usePathname, useRouter } from 'expo-router';
-import { Alert, Keyboard, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Alert, Keyboard, Platform, StyleSheet, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisibility';
 import { BottomNav, NavTab } from '../../src/components/BottomNav';
 import { useAuthStore } from '../../src/store/auth';
 import { isReporterSession } from '../../src/api/uploads';
 import { startNewReporterForm } from '../../src/store/uploads';
+import { colors } from '../../src/design-tokens';
 import {
   PUBLIC_ROUTE_GROUP,
   REPORTER_ACCOUNT,
@@ -49,6 +50,9 @@ const TABS: NavTab[] = [
 export default function ReporterLayout() {
   const pathname = usePathname();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const android = Platform.OS === 'android';
+  const Dock = android ? View : SafeAreaView;
   const keyboardOpening = useReporterKeyboard(state => state.opening);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -100,9 +104,12 @@ export default function ReporterLayout() {
           when the IME resizes the window, even before JS receives focus/show. */}
       {!keyboardVisible && !keyboardOpening ? <View testID="reporter-navigation-dock" pointerEvents="box-none"
         style={[styles.navigationDock, { height: viewport.height || '100%' }]}>
-        <SafeAreaView edges={['bottom']} onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}>
+        <Dock
+          {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.surface } } : { edges: ['bottom'] as const })}
+          onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}
+        >
         <BottomNav tabs={TABS} activeRoute={activeRoute} onNavigate={navigate} appearance="reporter" />
-        </SafeAreaView>
+        </Dock>
       </View> : null}
     </View>
   );
