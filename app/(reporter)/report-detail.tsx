@@ -15,6 +15,7 @@ import { isReporterSession } from '../../src/api/uploads';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT_SUPPLEMENT, REPORTER_TRACK } from '../../src/constants/routes';
 import { publishedRepairProgress } from '../../src/api/reporterProgress';
+import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
 
 const LOCATION_SOURCE_LABELS: Record<string, string> = {
   CAPTURE: 'Vị trí lúc chụp ảnh',
@@ -37,7 +38,10 @@ export default function ReporterReportDetailScreen() {
   const enabled = isReporterSession({ user, token, status }) && !!scope && !!reportId;
   const query = useQuery({
     queryKey: ['reporter-detail', scope, reportId], enabled, retry: false, gcTime: 0,
-    queryFn: ({ signal }) => getOwnReportReal(reportId, signal),
+    queryFn: async ({ signal }) => {
+      const result = await getOwnReportReal(reportId, signal);
+      return { ...result, report: { ...result.report, evidence: await resolveReporterEvidence(result.report) } };
+    },
   });
   const { refetch } = query;
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
@@ -104,7 +108,7 @@ export default function ReporterReportDetailScreen() {
               ) : (
                 <View style={styles.evidenceGrid}>{report.evidence.map((item, index) => (
                   <View key={item.id} testID="evidence-cell" style={styles.evidenceCell}>
-                      <Text style={[typography.bodyMd, styles.metaText]}>Ảnh {index + 1}{item.supplementId ? ' · Bổ sung' : ''}</Text>
+                      <Text style={[typography.bodyMd, styles.metaText]}>{reporterEvidenceLabel(item, index)}{item.supplementId ? ' · Bổ sung' : ''}</Text>
                       <EvidencePreview key={`${scope}:${report.id}:${item.id}`} scope={scope!} reportId={report.id} evidenceId={item.id} />
                   </View>
                 ))}</View>
@@ -194,13 +198,13 @@ function ExpandableDescription({ value }: { value: string | null | undefined }) 
   </View>;
 }
 
-function EvidenceMetadata({ item, index }: { item: OwnReportDto['evidence'][number]; index: number }) {
+function EvidenceMetadata({ item, index }: { item: ReporterEvidence; index: number }) {
   const [expanded, setExpanded] = useState(false);
   return <View>
     <Pressable testID={`metadata-${index}`} accessibilityRole="button" accessibilityState={{ expanded }}
-      accessibilityLabel={`Thông tin ảnh ${index + 1}`} onPress={() => setExpanded(v => !v)} style={styles.metadataButton}>
+      accessibilityLabel={`Thông tin ${reporterEvidenceLabel(item, index)}`} onPress={() => setExpanded(v => !v)} style={styles.metadataButton}>
       <MaterialIcons name="location-on" size={18} color={colors.secondary} />
-      <Text style={[typography.caption, styles.metaText]}>Ảnh {index + 1} · {LOCATION_SOURCE_LABELS[item.locationSource ?? 'UNKNOWN'] ?? 'Chưa có vị trí'}</Text>
+      <Text style={[typography.caption, styles.metaText]}>{reporterEvidenceLabel(item, index)} · {LOCATION_SOURCE_LABELS[item.locationSource ?? 'UNKNOWN'] ?? 'Chưa có vị trí'}</Text>
       <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
     </Pressable>
     {expanded ? <View style={styles.metadataContent}>
