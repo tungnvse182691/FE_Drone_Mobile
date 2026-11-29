@@ -51,7 +51,7 @@ for(const change of ['actor','logout','session','environment','aba','unmount'])t
   assert.equal(s.h.getAuth(),current);assert.equal(s.nav.length,0);
 });
 
-for(const file of ['report','report-supplement'])for(const change of ['actor','logout','session','environment','aba','unmount'])test(file+' queued autosave cannot cross '+change,async()=>{
+for(const file of ['report','report-supplement'])for(const change of ['actor','logout','session','environment','aba','unmount'])test(file+' queued autosave '+(change==='unmount'?'survives unmount in the same draft':'cannot cross '+change),async()=>{
   const s=screen(`app/(reporter)/${file}.tsx`);
   s.h.login();
   await s.reporter.useReporterStore.getState().savePendingDraft(cameraDraftFixture({...input,...(file==='report-supplement'?{targetReportId:'fixture-report',ifMatch:'v1'}:{})}));
@@ -66,7 +66,13 @@ for(const file of ['report','report-supplement'])for(const change of ['actor','l
   else s.h.login('REPORTER','other');
   // Drain the old continuation before a new render can reset its local state.
   await new Promise(r=>setImmediate(r));
-  assert.equal(JSON.stringify([...s.h.rows]),before);
+  if(change==='unmount'){
+    const oldRows=new Map(JSON.parse(before));assert.deepEqual([...s.h.rows.keys()],[...oldRows.keys()]);
+    const changed=[...s.h.rows].filter(([key,row])=>JSON.stringify(row)!==JSON.stringify(oldRows.get(key)));assert.equal(changed.length,1);
+    const saved=JSON.parse(changed[0][1].payload),previous=JSON.parse(oldRows.get(changed[0][0]).payload);
+    assert.equal(saved.description,'late private edit');assert.equal(saved.id,previous.id);assert.equal(saved.commandKey,previous.commandKey);
+    assert.deepEqual(saved.provenance,previous.provenance);assert.deepEqual(saved.photos,previous.photos);assert.equal(saved.targetReportId,previous.targetReportId);
+  }else assert.equal(JSON.stringify([...s.h.rows]),before);
   assert.equal(s.h.calls.some(c=>c[0]==='report'||c[0]==='supplement'),false);
   if(change!=='unmount'){s.render();assert.doesNotMatch(JSON.stringify(s.nodes()),/late private edit|Private fixture from guest A/);s.unmount();}
 });

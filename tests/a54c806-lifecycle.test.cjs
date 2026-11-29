@@ -134,7 +134,7 @@ test('Reporter Account keeps authenticated change password without redundant rec
  const ui=screen('app/(reporter)/account.tsx');ui.h.login();ui.render();
  assert.equal(ui.nodes().some(n=>n.props.title==='Gửi yêu cầu khôi phục'),false);
  assert.equal(ui.nodes().some(n=>n.props.testID==='account-recovery-email'),false);
- await ui.press('Đổi mật khẩu');assert.equal(ui.nav.at(-1),'/(auth)/force-change-password');ui.unmount();
+ ui.nodes().find(n=>n.type==='AnimatedPressable'&&JSON.stringify(n.props.children).includes('Đổi mật khẩu')).props.onPress();assert.equal(ui.nav.at(-1),'/(auth)/force-change-password');ui.unmount();
 });
 
 test('Reporter recovery invalid email stays local with autocorrect disabled',async()=>{

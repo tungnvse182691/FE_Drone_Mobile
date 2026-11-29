@@ -117,6 +117,7 @@ function screenHarness(file,overrides={}){
       if(name in stubs)return stubs[name];
       if(name.endsWith('/api/reporterProgress'))return load('src/api/reporterProgress.ts');
       if(name.endsWith('/store/reporterRecovery'))return {listHistoricalReporterCommands:async()=>[],checkHistoricalReporterCommand:async()=>({status:'BE_RECEIPT_REQUIRED'})};
+      if(name.endsWith('/reporter/logoutTransition'))return {useReporterLogout:select=>select({leaving:false})};
       if(name.endsWith('/store/auth'))return {useAuthStore:auth};
       if(name.endsWith('/store/reporter'))return {useReporterStore:selector=>selector({clearSession(){}}),useReporterDraftScope:()=>({key:'scope',capture:()=>()=>true})};
       if(name.endsWith('/api/authApi'))return {passwordSessionIdentity:token=>token?JSON.stringify(JSON.parse(Buffer.from(token.split('.')[1],'base64url'))):null,fetchProfile:async()=>overrides.wireProfile??profile};

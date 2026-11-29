@@ -14,9 +14,10 @@ for(const state of ['guest','restored','expired','crew','forced'])test('C2 accou
 });
 test('C2 Reporter keeps change password; obsolete recovery never writes before or after logout',async()=>{
  const f=account(),s=f.s;s.h.login();s.render();
- assert.ok(s.nodes().some(n=>n.props.title==='Đăng xuất'));assert.ok(s.nodes().some(n=>n.props.title==='Đổi mật khẩu'));
+ const action=label=>s.nodes().some(n=>n.type==='AnimatedPressable'&&JSON.stringify(n.props.children).includes(label));
+ assert.ok(action('Đăng xuất'));assert.ok(action('Đổi mật khẩu'));
  assert.ok(!s.nodes().some(n=>n.props.title==='Gửi yêu cầu khôi phục'));
- s.h.logout();s.render();assert.equal(f.requests,0);assert.ok(!s.nodes().some(n=>n.props.title==='Đổi mật khẩu'));s.unmount();
+ s.h.logout();s.render();assert.equal(f.requests,0);assert.ok(!action('Đổi mật khẩu'));s.unmount();
 });
 // No safe guest-only boolean metadata reader exists. C3 uses the explicitly
 // permitted fallback: omit the notice, never restore/read draft payload on OTP.

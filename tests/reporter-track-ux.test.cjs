@@ -9,7 +9,7 @@ const id='89e9b452-1111-4111-8111-123456789abc';
 const report=(patch={})=>({id,description:'Nứt tấm bê tông gần cầu',createdAt:'2026-11-12T03:00:00Z',
  version:'v1',routingStatus:'ASSIGNED',evidence:[{id:'e1'}],supplements:[],publicUpdates:[],...patch});
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join(' ');
-const cards=s=>s.nodes().filter(n=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Xem chi tiết phản ánh'));
+const cards=s=>s.nodes().filter(n=>n.type==='AnimatedPressable'&&n.props.accessibilityLabel?.startsWith('Xem chi tiết phản ánh'));
 function fixture(file='track',patch={}){
  let s,configs=[],refreshes=0,more=0;
  const result={data:file==='track'?{pages:[{items:[report()],nextCursor:null}]}:{report:report()},

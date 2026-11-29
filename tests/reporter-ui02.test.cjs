@@ -27,6 +27,6 @@ test('UI02 a separate upload does not lock a fresh description and VERIFYING is 
  const uri=s.nodes().find(n=>n.type==='Image'&&n.props.accessibilityLabel==='Ảnh hiện trường 1').props.source.uri;
  s.uploads.useUploadsStore.setState({items:[{id:'external',partitionId:s.uploads.reporterContext().partition,uriLocal:uri,mediaState:'VERIFYING'}]});s.render();
  assert.equal(s.nodes().find(n=>n.props.testID==='description-section').props.pointerEvents,'auto');
- s.input('Mô tả hiện trạng','Nứt tấm bê tông');assert.equal(s.nodes().find(n=>n.type==='PhotoUploadStatus').props.item.mediaState,'VERIFYING');assert.doesNotMatch(text(s),/Đã xác minh/);
+ s.input('Mô tả hiện trạng','Nứt tấm bê tông');assert.equal(s.nodes().find(n=>n.type==='PhotoUploadStatus').props.item,undefined,'matching URI must not attach another upload identity');assert.doesNotMatch(text(s),/Đã xác minh/);
  assert.equal(s.nodes().find(n=>n.type==='InputField').props.value,'Nứt tấm bê tông');s.unmount();
 });

@@ -101,9 +101,10 @@ test('password completion from A never logs out newly signed in B',async()=>{
   const request=h.press('Đổi mật khẩu');h.auth.token='b-token';h.auth.user={id:'b'};resolve();await request;assert.ok(!h.calls.includes('logout'));assert.equal(h.navigations.length,0);
 });
 test('authenticated account exposes change password without obsolete recovery request',async()=>{
- const h=screenHarness('app/(reporter)/account.tsx');
- assert.ok(h.nodes().some(n=>n.props.title==='Đổi mật khẩu'));
- assert.ok(!h.nodes().some(n=>n.props.title==='Gửi yêu cầu khôi phục'));assert.equal(h.calls.length,0);
+ const h=require('./helpers/roadfe-screen.cjs').screen('app/(reporter)/account.tsx');h.h.login();h.render();
+ const action=h.nodes().find(n=>n.type==='AnimatedPressable'&&JSON.stringify(n.props.children).includes('Đổi mật khẩu'));
+ assert.ok(action);action.props.onPress();assert.equal(h.nav.at(-1),'/(auth)/force-change-password');
+ assert.ok(!h.nodes().some(n=>n.props.title==='Gửi yêu cầu khôi phục'));assert.equal(h.h.calls.length,0);h.unmount();
 });
 
 test('login recovery uses only Reporter reset component without employee request controls',async()=>{

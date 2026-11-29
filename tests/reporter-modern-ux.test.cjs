@@ -47,8 +47,11 @@ test('UX03 four navigation labels retain readable case and grow beyond the minim
  s.unmount();
 });
 test('UX03 Reporter owns the bottom safe area without changing guarded navigation',()=>{
- const s=screen('app/(reporter)/_layout.tsx',{modules:{'expo-router':{Stack:'Stack',usePathname:()=>'/home',useRouter:()=>({push(){}})},'../../src/components/BottomNav':{BottomNav:'BottomNav'}}});s.render();
- assert.ok(s.nodes().some(n=>n.type==='SafeAreaView'&&n.props.edges?.includes('bottom')));s.unmount();
+ const s=screen('app/(reporter)/_layout.tsx',{modules:{'expo-router':{Stack:'Stack',usePathname:()=>'/home',useRouter:()=>({push(){}})},'../../src/components/BottomNav':{BottomNav:'BottomNav'},'react-native-safe-area-context':{SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:24,bottom:27,left:0,right:0})}}});s.render();
+ const dock=s.nodes().find(n=>n.props.testID==='reporter-navigation-dock');assert.ok(dock);
+ const insetView=dock.props.children.flat(Infinity).find(n=>n.type==='View');assert.ok(insetView);
+ assert.equal(flatten(insetView.props.style).paddingBottom,27);
+ assert.equal(s.nodes().some(n=>n.type==='SafeAreaView'&&n.props.edges?.includes('bottom')),false,'Android consumes bottom inset once');s.unmount();
 });
 test('UX01/02 description scrolls into the resized viewport on focus and resize; text survives',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.render();await s.flush();

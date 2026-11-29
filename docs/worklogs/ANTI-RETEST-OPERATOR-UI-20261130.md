@@ -64,7 +64,7 @@ Verification:
 ## Operator walkthrough bổ sung
 
 - Đã mở Home, Requests (filter 7 lựa chọn/search đúng task), detail 7792 accepted, work-package, survey-map cả hai phân đoạn, upload, sync, log, profile, thông tin cá nhân, change-password. Keyboard search/log ẩn dock và khôi phục sau Back.
-- Upload task 7792f472-be14-44ab-8613-069b47bbe069: chọn drone RG-DRONE-0001, MP4 28.9 MB, native picker mở/cancel giữ file; date 30/11/2026 và time 03:32 mở/cancel giữ giá trị. Lưu nháp rồi force-stop/restart giữ đúng task/video/drone/date/time. Không dataset POST. Evidence operator-upload-cta-after.png và operator-upload-restart-restored.png.
+- Upload task 7792f472-be14-44ab-8613-069b47bbe069: chọn drone RG-DRONE-0001, MP4 28.9 MB, native picker mở/cancel giữ file; date 30/11/2026 và time 03:32 mở/cancel giữ giá trị. Lưu nháp rồi force-stop/restart giữ đúng task/video/drone/date/time. Sau đó đã nộp thành công; chi tiết receipt/readback ở checkpoint cuối. Evidence operator-upload-cta-after.png và operator-upload-restart-restored.png.
 - Không khôi phục SRT picker: owner decision b2569b2, worklog 2026-11-19-operator-uiux-consistency checkpoint 11 đã yêu cầu bỏ picker tùy chọn; giữ wire/legacy telemetry recovery.
 - Submitted detail 4714ad72-0a5b-4d94-abc8-d0a455fbe2a8: đọc lần nộp 1 và video 5.8 MB, phát video thật, mở immersive và quay lại. Lần đầu dùng sai query id thay taskId chỉ là test navigation sai, không phải lỗi FE.
 - Đã thấy system status icons trắng trên nền viewer sáng; modal thiếu StatusBar riêng. Thêm expo-status-bar riêng theo light/dark viewer, Android xác nhận icon tối trên nền sáng và icon sáng trên immersive đen; Back về detail. Evidence operator-submitted-video-viewer.png / operator-video-statusbar-after.png. Không thay shared provider/native config.
@@ -72,11 +72,14 @@ Verification:
 - Targeted CTA + viewer/playback/draft: 76/76 PASS; viewer thêm assertion RED trước fix. TypeScript exit 0. Full regression cuối task.
 - Password screenshot cũ là Google autofill dialog, không phải proof keyboard; chưa dùng kết luận PASS. Screenshot restart đã ổn định không thay proof lần render đầu.
 
-## Signed authority revocation — đang kiểm
+## Signed authority revocation — preflight PASS, server transport NOT_RUN
 
 - Tạo task riêng fd5c475d-1042-4bd9-83dc-3f8dc2741022 qua POST field-inspection-tasks 201, MEASURE_ONLY/NewAssigned, Crew A, assignment cc876f3f-7262-43bd-b7ee-f80da5df565f, version AAAAAAAIJBA=.
 - Defect QA OPEN d74d3a7d-9b1a-48eb-a67f-5dc98bfcffdb, route 80ac4ed4-416b-4560-864d-8ebb61fbbb0f. Không sửa defect cũ. Attempt nguồn VERIFIED trước đó trả 409 source_not_ready, không bypass guard.
-- Chưa reassign hoặc kết luận signed revocation PASS.
+- Task fd5 không dùng tiếp vì snapshot 409 offline_location_source_unavailable; không bypass và giữ dữ liệu.
+- Fixture riêng thay thế 8bd6345b-dbec-4ce9-a1ca-ded35078da0e: MEASURE_ONLY/NewAssigned của Crew A. Tải snapshot, offline lưu signed FIELD; PM reassign qua API chính thức 201 sang Crew B 72f84201-a001-4000-8000-000000000009.
+- Reconnect và chủ động gửi đúng command QA: Mobile báo đã luân chuyển, giữ nháp. GET readback vẫn Crew B/NewAssigned, chưa firstStart/latestSubmission. Evidence signed-revoke-prepared-offline.png, signed-revocation-reassignment.json, signed-revoke-replay-denied.png, signed-revoke-after-replay-readback.json.
+- ANDROID_E2E_VERIFIED cho chặn sau ký trước transport. Source src/offline/crewSignedSync.ts assertSignedAssignments chặn bằng authorized task read 403; Metro không có POST /offline/sync của ca này. Phản hồi từ chối trên server transport signed sync NOT_RUN; không bỏ preflight để ép request đi qua.
 
 ## Operator decline keyboard — source fix
 
@@ -85,3 +88,69 @@ Verification:
 - RED test thiếu callback trước fix; GREEN targeted decline/UI02A/UI03/UI06 88/88, exit 0. Evidence operator-decline-keyboard.png trước, operator-decline-keyboard-final.png sau: đã nhập lý do, input/CTA trên keyboard, chưa lưu/gửi từ chối.
 - Google Maps: nút detail task 2b0dc125 mở Maps đúng điểm tiếp cận 11.146111/106.459444; không bắt đầu navigation. Evidence operator-google-maps-external.png.
 - Đổi mật khẩu: đã focus input với keyboard thật, cuộn tới xác nhận/CTA và Back; không nhập/đổi mật khẩu. operator-password-keyboard-new.png / operator-password-keyboard-scroll.png. Dialog autofill cũ không dùng thay bằng chứng keyboard.
+
+## Safe Area — lần render đầu và bàn phím
+
+- Reporter: reporter-login-frame-1.png là Home loading đầu sau login; reporter-cold-long-07.png là Home loading đầu sau cold restart, trước đó frame 06 vẫn AppFontGate. Header/dock nằm trong insets. Các frame trắng cũ không dùng làm bằng chứng PASS.
+- Reporter report form: focus mô tả, input tự cuộn trên bàn phím, dock ẩn; Back đóng bàn phím, Back tiếp về Home. reporter-keyboard-safearea.png đã xem trực tiếp. Không tạo thêm report hoặc mở nháp owner cho ca này.
+- Operator: operator-cold-frame-10.png là Home đầu sau cold restart, header/dock đúng inset; Requests/search, Log, decline, password đã kiểm keyboard/scroll/Back. Không cần sửa thêm ProviderInsetScreens hoặc layout Crew.
+
+## Operator — coverage route thực
+
+Tất cả 10 route màn hình dưới đây đã trực tiếp mở; _layout.tsx được kiểm qua navigation/dock/session. Không có route chi tiết drone, thông báo hoặc start task riêng trong cây Operator hiện tại.
+
+| Route trong app/(drone) | Android đã kiểm | Evidence chính |
+| --- | --- | --- |
+| home.tsx | loading đầu, dữ liệu, card, navigation, press | operator-home-before.png / operator-home-after.png; operator-cold-frame-10.png |
+| requests.tsx | 7 filter, search task, keyboard, scroll, Back | operator-filter-options.png; operator-search-keyboard.png; operator-requests-after.png |
+| request-detail.tsx | accepted/submitted, nhận QA task, pending/replay, Maps | operator-detail-before.png / operator-detail-after.png; operator-accept-replay-result.png |
+| request-decline.tsx | nhập lý do, keyboard, scroll, Back; không gửi từ chối | operator-decline-keyboard.png / operator-decline-keyboard-final.png |
+| work-package.tsx | mở đúng task, đọc phạm vi và Back | operator-map-before.png và walkthrough hierarchy của task 7792 |
+| survey-map.tsx | cả hai phân đoạn, Maps, Back | operator-map-segment1.png; operator-google-maps-external.png |
+| upload.tsx | chọn drone, picker cancel, date/time, lưu/restart, gửi và readback | operator-upload-cta-after.png; operator-upload-restart-restored.png; operator-upload-current.png |
+| sync.tsx | empty/refresh, pending command, restart, receipted history | operator-sync-read-only.png; operator-sync-pending-command.png; operator-sync-receipted-history.png |
+| log.tsx | empty, advanced GET theo task, keyboard/Back | operator-log-readback.png; operator-log-keyboard.png |
+| profile.tsx | thông tin cá nhân, mở đổi mật khẩu, logout/relogin | operator-profile-info.png; operator-password-keyboard-scroll.png; operator-logout-transition.png |
+
+- Auth dùng chung: mở change-password, keyboard/scroll/Back, không đổi mật khẩu. Video đã gửi task 4714: mở file thật, playback/immersive/Back; operator-submitted-video-viewer.png / operator-video-statusbar-after.png.
+- _layout không phải màn độc lập. Không tạo route mới. Walkthrough không đồng nghĩa mọi error/state nghiệp vụ đã PASS; chưa dispatch từ chối, chưa đổi mật khẩu, không thử AI inference. Motion hiện có được giữ, không thêm thư viện/animation. Reduce Motion chưa kiểm riêng bằng Android system setting; không tuyên bố gate này PASS.
+
+## Operator — phục hồi command UNKNOWN sau restart
+
+- PM tạo hai task QA riêng qua POST survey-tasks 201: 8661f849-1f6d-4298-9c10-0567d1e93f87 và cec3eb71-f337-48aa-912d-ff314a247783. Dùng project/scope có thật, BASELINE, manual access point, hạn +24h; không sửa BE hoặc owner task.
+- Task 8661 nhận thành công nhưng reverse tới port đóng không ngắt socket pooled. File operator-accept-offline-unknown.png không chứng minh UNKNOWN; GET operator-accept-before-replay.json là ACCEPTED. Không tính là ca offline PASS.
+- Task cec3: relay tái dùng được scope đúng POST /survey-tasks/cec3eb71-f337-48aa-912d-ff314a247783/accept. Force-stop để đóng socket cũ; relay chặn trước forwarding. Android hiển thị “Cần kiểm tra kết quả”, Sync có một command chưa rõ kết quả; GET task NEW_ASSIGNED.
+- Force-stop/restart: command còn trong Sync; mở đúng detail, xác nhận gửi lại. Relay PASS ghi POST 200, GET ACCEPTED. Body SHA256 44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a; key SHA256 bb7a469b68d671b349f49a0f1615e66927212c954a56588657b8ebe851d4e276 không đổi.
+- Evidence operator-accept-confirmation-unknown.png, operator-unknown-restored-after-restart.png, operator-accept-replay-result.png, operator-unknown-before-replay.json, operator-unknown-after-replay.json, operator-fault-attempts.jsonl. Đây là blocked-before-forward/recovery, không phải mất response sau BE commit; ca Reporter D ở trên mới chứng minh lost response.
+- Relay đã dừng; ADB reverse 18181→18181 và 8081→8081 được phục hồi.
+
+## Operator — nháp 7792 đã nộp và readback
+
+- Android bấm nộp đúng nháp task 7792; hierarchy thực có “Đang gửi khảo sát”, “Đang tải video…”, progress 0% và “Dừng tải lên”. Bộ ảnh operator-upload-progress-00…11.png bắt trước click, không dùng để chứng minh progress. Không lặp upload chỉ để lấy lại ảnh.
+- Android kết thúc “Đã gửi dữ liệu”; bấm “Đọc lại kết quả nộp” thành công. Screenshot operator-upload-current.png đã xem trực tiếp.
+- HTTP GET /survey-tasks/7792f472-be14-44ab-8613-069b47bbe069 200 SUBMITTED.
+- GET /datasets/0198405d-f3dd-4e44-9bca-14568fd810d5 200: task/actor/device/scope đúng, integrityStatus PASSED, telemetryStatus MISSING (video-only hợp lệ), recordedAt 2026-11-29T20:32:00Z tương ứng 30/11 03:32 +07:00.
+- File bd1882dd-22c3-4fe5-9a12-d2ecf1207182, 30,294,542 bytes, video/mp4, SHA256 87beacff5cd598ae1828ed05b09b55d24fca1d40683f4e81971f2b8c671deb7c. GET coverage 200: position/quality/overall UNKNOWN, method coverage-not-evaluated.v1. Nộp/integrity PASS không phải coverage PASS hoặc AI inference PASS.
+- Evidence operator-upload-task-final-readback.json và operator-upload-dataset-final-readback.json ngoài Git. Script GET cũ giữ closure token hết hạn nên trả 401; direct GET dùng phiên QA mới đã xác nhận /me 200 trả 200. Đây không phải lỗi app.
+
+## Gate cuối, Git và giới hạn
+
+| Ca | Kết quả và phạm vi |
+| --- | --- |
+| REPORTER-01 A/B/C/D | PASS Android recovery, đúng draft/media/GPS/command; D không tạo report trùng |
+| Reporter logout/GPS | PASS chuyển màn logout và metadata theo file; không áp chính sách Crew |
+| Safe Area Reporter/Operator | PASS các thời điểm render/keyboard/tab/Back đã nêu; không suy rộng mọi thiết bị |
+| Offline NORMAL REPAIR | PASS ba signed origin COMMITTED; AFTER/final closeout chưa nghiệm thu |
+| Signed authority revoked | PASS client preflight; server transport NOT_RUN |
+| Operator recovery 7792 | PASS nháp/restart/video submit/readback; coverage UNKNOWN |
+| Operator command UNKNOWN | PASS blocked-before-forward, restart và exact replay |
+
+- Mode tự triển khai/tự review, không gán là independent review. Skills Product Design/Expo và local UI được áp dụng theo phạm vi task; giữ palette/font/tokens, không redesign.
+- Commits source: 9a87961 (Reporter logout); 7bf18f0 (Operator Home/list); 2248646 (CTA contrast/video StatusBar/decline keyboard). Các nhóm chỉ retest không tạo source commit rỗng.
+- Full lần đầu: 2532 ca, 2506 PASS/26 FAIL do harness/expectation cũ. Sửa 11 file test: stub StatusBar/Platform/logout hook, AnimatedPressable, bottom inset Android 27 chỉ một lần, upload identity không map bằng URI, autosave cùng draft qua unmount, explicit new form giữ draft cũ. Không bỏ guard hoặc sửa production để làm test xanh.
+- Targeted `node --test` cho 11 test files: 212/212 PASS; reporter-modern-ux sau assertion inset 27: 17/17 PASS. Logs targeted-harness-recheck.log và full-regression recheck ngoài Git.
+- `npm.cmd run typecheck`: exit 0. `git diff --check`: exit 0.
+- Full cuối: `node --test --test-concurrency=4 tests/*.test.cjs` → 2532/2532 PASS, fail 0, skip 0, exit 0, 212822.8044 ms. Evidence final-full-regression-recheck.log. Không chạy lại full sau cập nhật Markdown.
+- Privacy/icon/UD-06 review không phát hiện vi phạm trong thay đổi. Diff cuối chỉ tests/docs; không credentials/token/OTP/signed URL. Không build APK/Docker/dependency, không đổi native gate.
+- Dung lượng cuối: C 8.55 GiB, D 3.71 GiB. Untracked lịch sử giữ nguyên; không stage .cache, logs, native output hoặc mydatabase.db. Working tree tracked sẽ sạch sau commit test/docs; không push.
+- Gate còn thiếu: signed server transport revocation NOT_RUN vì client preflight chặn; Reporter cross-account Android recovery chưa chạy riêng (logic isolation có tests); AFTER QA Crew còn pending, chưa final closeout/PM acceptance; hardware signer/TEE/StrongBox NOT_RUN, NATIVE_ACCEPTANCE_VERIFIED=false. Không báo FULL UI PASS hoặc native acceptance PASS.

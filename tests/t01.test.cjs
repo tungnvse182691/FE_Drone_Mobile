@@ -219,12 +219,15 @@ test('concurrent autosaves retain one draft identity and command key',async()=>{
   assert.equal(first.id,second.id);assert.equal(first.commandKey,second.commandKey);
 });
 
-test('empty create draft does not block supplement while meaningful draft stays protected',async()=>{
+test('explicit new supplement preserves an empty create draft and protects its own identity',async()=>{
   const h=harness();h.login();const store=h.load('src/store/reporter.ts').useReporterStore;
-  await store.getState().savePendingDraft(cameraDraftFixture({description:'',photos:[],coords:{latitude:10,longitude:106,accuracyMeters:null}}));
+  const empty=await store.getState().savePendingDraft(cameraDraftFixture({description:'',photos:[],coords:{latitude:10,longitude:106,accuracyMeters:null}}));
   store.setState({pendingDraft:null});
+  assert.equal((await store.getState().restorePendingDraft()).id,empty.id);
+  const before=new Map(h.rows);h.load('src/store/uploads.ts').startNewReporterForm();
   assert.equal(await store.getState().restorePendingDraft(),null);
   const supplement=await store.getState().savePendingDraft(cameraDraftFixture({description:'Additional evidence',photos:[],coords:null,targetReportId:'existing',ifMatch:'v1'}));
   await assert.rejects(store.getState().savePendingDraft(cameraDraftFixture({...supplement,targetReportId:'other'})));
   assert.equal(store.getState().pendingDraft.targetReportId,'existing');
+  for(const [key,row] of before)assert.deepEqual(h.rows.get(key),row,'new supplement does not consume the empty draft');
 });
