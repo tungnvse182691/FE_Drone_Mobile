@@ -10,6 +10,7 @@ import { sameQueueIdentity } from '../../offline/upload-queue';
 import { useRouter } from 'expo-router';
 import { CREW_TASK_MAP } from '../../constants/routes';
 import { crewDefectCoordinates } from '../../utils/crew-map-geometry';
+import { CrewTechnicalDetails } from './CrewTechnicalDetails';
 
 /** Kind values verified against Candidate3 FieldInspectionWorkflowRepository emit calls. */
 export function crewEventLabel(kind: string): string {
@@ -48,7 +49,7 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
   return <Card style={styles.card}>
     {!facts ? <Pressable testID="crew-task-facts-open" accessibilityRole="button" accessibilityLabel="Xem vị trí / lịch sử" accessibilityState={{disabled:busy,busy}} disabled={busy} style={({pressed})=>[styles.entryRow,pressed&&styles.pressed]} onPress={()=>void read()}>
       <View style={styles.entryIcon}><MaterialIcons name="map" size={22} color={colors.brandGold}/></View>
-      <View style={styles.flex}><Text style={styles.title}>Vị trí và lịch sử</Text><Text style={styles.entryHint}>Xem vị trí và các mốc xử lý</Text></View>
+      <View style={styles.flex}><Text style={styles.title}>Vị trí và lịch sử</Text></View>
       {busy?<ActivityIndicator size="small" color={colors.brandGold}/>:<MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>}
     </Pressable> : <View style={styles.heading}><View style={styles.accent}/><Text style={[styles.title,styles.flex]}>Vị trí và lịch sử</Text>
       {facts?<Pressable accessibilityRole="button" accessibilityLabel="Tải lại vị trí và lịch sử" accessibilityState={{disabled:busy,busy}} disabled={busy} style={styles.refresh} onPress={()=>void read()}>
@@ -71,10 +72,14 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
       {events.length>3?<Pressable accessibilityRole="button" accessibilityState={{expanded:showAllHistory}} style={styles.disclosure} onPress={()=>setShowAllHistory(v=>!v)}><Text style={[typography.labelLg,styles.flex]}>{showAllHistory?'Thu gọn sự kiện':`Xem thêm ${events.length-3} sự kiện`}</Text><MaterialIcons name={showAllHistory?'expand-less':'expand-more'} size={22} color={colors.brandGold}/></Pressable>:null}
       {facts.geometry?<>
         <Pressable accessibilityRole="button" accessibilityState={{expanded:showGeometry}} style={styles.technicalToggle} onPress={()=>setShowGeometry(v=>!v)}><Text style={[styles.hint,styles.flex]}>Thông tin kỹ thuật vị trí</Text><MaterialIcons name={showGeometry?'expand-less':'expand-more'} size={22} color={colors.secondary}/></Pressable>
-        {showGeometry && <View style={styles.technical}>
-          <Text style={styles.hint}>Phiên bản tuyến</Text><Text selectable style={styles.technicalValue}>{facts.geometry.routeVersionId}</Text>
-          <Text style={styles.hint}>Hệ tọa độ nguồn</Text><Text selectable style={styles.technicalValue}>{facts.geometry.route.spatialSrid} · {facts.geometry.route.profileStatus}</Text>
-          <Text style={styles.hint}>Hình học tuyến (WKT)</Text><Text selectable style={styles.technicalValue}>{facts.geometry.route.wkt.slice(0,12000)}{facts.geometry.route.wkt.length>12000?'…':''}</Text>
+        {showGeometry && <View style={styles.group}>
+          <Text style={styles.locationTitle}>{facts.geometry.segments.length} phân đoạn tuyến đã tải</Text>
+          <CrewTechnicalDetails rows={[
+            ['Phiên bản tuyến', facts.geometry.routeVersionId],
+            ['Hệ tọa độ nguồn', `SRID ${facts.geometry.route.spatialSrid}`],
+            ['Dữ liệu WGS84', facts.geometry.route.wgs84Geometry ? 'Có lớp tọa độ WGS84' : 'Chưa có lớp tọa độ WGS84'],
+            ...(facts.geometry.route.profileStatus === 'LEGACY_UNKNOWN' ? [['Hồ sơ hệ tọa độ', 'Chưa được xác nhận'] as const] : []),
+          ]}/>
         </View>}
       </>:null}
     </View>:null}
@@ -86,7 +91,6 @@ const styles=StyleSheet.create({
   title:{...typography.titleMd,color:colors.secondary},
   entryRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.md,borderRadius:radius.md},
   entryIcon:{width:40,height:40,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,alignItems:'center',justifyContent:'center'},
-  entryHint:{...typography.caption,color:colors.secondary,marginTop:spacing.xs},
   accent:{width:3,height:18,borderRadius:2,backgroundColor:colors.primary},
   mapAction:{alignSelf:'center',marginLeft:'auto',maxWidth:'100%',backgroundColor:'#FFFFFF',borderColor:'#C9B56D'},
   heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
@@ -107,7 +111,5 @@ const styles=StyleSheet.create({
   eventContent:{flex:1,minWidth:0,gap:4,paddingBottom:8},
   eventTitle:{...typography.labelLg,lineHeight:22,color:'#192D40'},
   technicalToggle:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderColor:colors.border,marginTop:spacing.sm},
-  technical:{padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:8},
-  technicalValue:{...typography.bodyMd,color:colors.secondary,flexShrink:1,marginBottom:spacing.sm},
   unavailable:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.md},
 });

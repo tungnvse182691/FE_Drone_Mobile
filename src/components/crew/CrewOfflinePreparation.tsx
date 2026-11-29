@@ -178,7 +178,6 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
       </View>
       {errorState?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{errorState.message}</Text> : null}
       <View style={styles.footer}>
-        <Text style={styles.helper}>Lưu dữ liệu nhiệm vụ để dùng khi mất mạng.</Text>
         <Button style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy} onPress={() => void onPressCta()} />
       </View>
     </Card>
@@ -202,7 +201,6 @@ const styles = StyleSheet.create({
   badgeTextNeutral: { color: colors.secondary },
   note: { ...typography.bodyMd, color: colors.secondary },
   footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  helper: { ...typography.caption, color: colors.secondary, flexGrow: 1, flexShrink: 1, flexBasis: 140 },
-  action: { maxWidth: '100%', marginLeft: 'auto', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
+  action: { width: '100%', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
   actionPressed: { backgroundColor: colors.border },
 });

@@ -13,6 +13,7 @@ import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime, crewTaskCodePreview } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
+import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CREW_RECEIVING } from '../../src/constants/routes';
 
 interface CrewMetric {
@@ -208,7 +209,7 @@ export default function CrewHomeScreen() {
                   {/* Hàng 3: Dòng tuyến • trạm • lý trình kèm icon near-me */}
                   <View style={styles.locationRow}>
                     <Text style={[typography.bodyMd, styles.locationText]}>
-                      {[task.route_code, task.section_name, task.chainage].filter(Boolean).join(' • ') || 'Chưa có tuyến / vị trí'}
+                      {crewTaskLocationLabel(task)}
                     </Text>
                   </View>
 

@@ -129,6 +129,8 @@ function uiHarness(options={}){
  const module={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/(crew)/wo-detail.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>{
   if(n==='react')return react;
+  if(n.endsWith('/utils/crew-task-location'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-task-location.ts');
+  if(n.endsWith('/utils/crew-map-geometry'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-map-geometry.ts');
   if(n==='expo-router')return {useLocalSearchParams:()=>({}),useRouter:()=>({push(){throw Error('unexpected navigation');},replace(){throw Error('unexpected navigation');},back(){throw Error('unexpected navigation');}})};
   if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',scope:scope()})};
   if(n.endsWith('/api/crewOfflineJournal'))return {openOfflineJournal:async()=>({list:async()=>[]}),writeOnlineFieldJournal:async(_db,r)=>{if(options.writeFailure)throw Error(options.writeFailure);journal.set(`t05a-field:${r.actorId}:${r.projectId}:${r.taskId}`,JSON.stringify(r));}};

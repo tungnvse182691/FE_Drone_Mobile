@@ -28,6 +28,7 @@ import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
+import { crewTaskLocationLabel, crewTaskWithCachedLocation } from '../../src/utils/crew-task-location';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CREW_NOTIFICATIONS, CREW_SYNC_DETAILS } from '../../src/constants/routes';
@@ -118,7 +119,16 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
     if (!item.crewId || item.crewId.toLowerCase() !== identity.user!.id.toLowerCase()) { foreign = true; continue; }
     if (!isCrewResourceId(item.assignmentId)) { foreign = true; continue; }
     const key = item.assignmentId.toLowerCase();
-    if (isCrewResourceId(item.id) && !items.has(key)) items.set(key, crewTaskFromWire(item));
+    if (isCrewResourceId(item.id) && !items.has(key)) {
+      let task = crewTaskFromWire(item);
+      // Reuse verified detail only for location presentation within this session/environment.
+      // Keep API-037 paging and command authority unchanged; no detail fan-out.
+      for (const localDraft of [false, true]) {
+        const cached = client.getQueryData<CrewTask | null>(['crew-task', identity.scope, environment, task.projectId, task.id, localDraft]);
+        task = crewTaskWithCachedLocation(task, cached, identity.user!.id);
+      }
+      items.set(key, task);
+    }
   }
   const error = !identity.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : foreign ? 'Dữ liệu phân công không khớp tài khoản hiện tại.' : query.isError ? crewReadError(query.error) : null;
   const stale = !!(transient && !foreign && items.size && identity.enabled);
@@ -441,7 +451,7 @@ export default function CrewTasksScreen() {
                 </View> : null}
               </View>
               <Text style={[typography.titleMd, v2.taskTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
-              <View style={v2.locationRow}><Text style={[typography.bodyMd, v2.locationText]}>{[task.route_code ? `Tuyến ${task.route_code}` : null, task.section_name, task.chainage].filter(Boolean).join(' • ') || 'Chưa có tuyến / vị trí'}</Text></View>
+              <View style={v2.locationRow}><Text style={[typography.bodyMd, v2.locationText]}>{crewTaskLocationLabel(task)}</Text></View>
               <View style={v2.taskMetadata}>
               {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối · {crewDateTime(task.rejectedAt)}. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
               {task.defect_type_code || task.batch_size > 1 || ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, task.batch_size > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}

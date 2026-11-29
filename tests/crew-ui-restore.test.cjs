@@ -33,7 +33,7 @@ const textNodes=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.
 test('Crew Submitted detail renders instructions with null GPS, hidden technical IDs and no commands',async()=>{
  const {s}=detailScreen(task());s.render();await s.flush();assert.match(textNodes(s),/Thông tin nhiệm vụ|Đo kiểm vị trí được giao/);assert.doesNotMatch(textNodes(s),new RegExp(taskId));
  const buttons=s.nodes().filter(n=>n.type==='Button');for(const title of ['Dẫn đường','Nhận nhiệm vụ','Từ chối nhiệm vụ','Bắt đầu nhiệm vụ'])assert.equal(buttons.some(n=>n.props.title===title),false);
- assert.equal(s.h.calls.length,0);const toggle=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityState?.expanded===false);toggle.props.onPress();s.render();assert.match(textNodes(s),new RegExp(taskId));s.unmount();
+ assert.equal(s.h.calls.length,0);const toggle=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityState?.expanded===false);toggle.props.onPress();s.render();assert.ok(s.nodes().find(n=>n.type==='CrewTechnicalDetails').props.rows.some(([label,value])=>label==='Mã nhiệm vụ'&&value===taskId));s.unmount();
 });
 
 test('Crew return-to-list control retains the original Crew route and does not issue commands',async()=>{

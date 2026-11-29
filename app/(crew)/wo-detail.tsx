@@ -36,6 +36,9 @@ import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { openOfflineJournal, writeOnlineFieldJournal } from '../../src/api/crewOfflineJournal';
 import { CrewFastTrackEligibility } from '../../src/components/crew/CrewFastTrackEligibility';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
+import { CrewTechnicalDetails } from '../../src/components/crew/CrewTechnicalDetails';
+import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
+import { crewDefectCoordinates } from '../../src/utils/crew-map-geometry';
 
 /** Câu tiếng Việt cho lỗi API-081/091/093 — không lộ mã kỹ thuật lên màn hình. */
 function fieldTaskActionMessage(error: unknown, phase: 'journal' | 'read' | 'reconcile' | 'send' | 'replay' = 'send'): string {
@@ -142,7 +145,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
   const apply = useCallback((result: FieldCommandRecord) => {
     if (currentCrewScope() !== scope) return;
     setRecord(result);
-    if (result.task && result.etag) setFresh(previous => ({ ...previous, detail: result.task, status: result.task!.status ?? '', version: result.task!.version!, etag: result.etag }));
+    if (result.task && result.etag) setFresh(previous => ({ ...previous, detail: result.task, coordinates: crewDefectCoordinates(result.task!.defectTarget), status: result.task!.status ?? '', version: result.task!.version!, etag: result.etag }));
     setNotice(result.phase === 'rejected' ? 'Máy chủ từ chối thao tác. Hãy tải lại nhiệm vụ.' :
       result.phase === 'confirmed' && result.readbackStatus === 200 ? '' :
       result.phase === 'acknowledged' ? 'Máy chủ đã nhận lệnh. Cần kiểm tra kết quả.' :
@@ -190,7 +193,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         const response = await getFieldInspectionTaskDetailReal(task.projectId, task.id);
         if (currentCrewScope() !== scope) return;
         validateCrewTaskDetail(response.data, response.etag, task.projectId, task.id, actor);
-        setFresh(previous => ({ ...previous, detail: response.data, status: response.data.status ?? '', version: response.data.version!, etag: response.etag }));
+        setFresh(previous => ({ ...previous, detail: response.data, coordinates: crewDefectCoordinates(response.data.defectTarget), status: response.data.status ?? '', version: response.data.version!, etag: response.etag }));
         setNotice('');
         setReady(true);
         return;
@@ -278,10 +281,10 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         <View style={styles.detailSectionTitle}><View style={styles.detailAccent}/><Text style={[styles.detailTasteHeading,styles.flex]}>Thông tin nhiệm vụ</Text></View>
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{fresh.detail?.instructions || fresh.description || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
         <View style={styles.detailDeadline}><Text style={styles.hint}>Thời hạn hoàn thành (giờ Việt Nam)</Text><Text style={styles.detailDeadlineValue}>{fresh.due_label ? crewDateTime(fresh.due_label) : 'Chưa có thời hạn'}</Text></View>
-        {fresh.wo_code ? <Text style={styles.body}>Lệnh công tác: {fresh.wo_code}</Text> : null}
-        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{[fresh.route_code, fresh.section_name, fresh.chainage].filter(Boolean).join(' • ') || 'Chưa có thông tin tuyến đường'}</Text>
-          <Text style={styles.hint}>{fresh.coordinates ? `${fresh.coordinates.latitude}, ${fresh.coordinates.longitude}` : 'Chưa có tọa độ dẫn đường'}</Text></View></View>
-        {fresh.coordinates ? <Button variant="secondary" title="Dẫn đường" onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
+        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{crewTaskLocationLabel(fresh)}</Text></View></View>
+        {fresh.coordinates ? <Button variant="secondary" title="Dẫn đường" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
+          icon={<MaterialIcons name="near-me" size={22} color={colors.brandGold} />}
+          onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>
       <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
       <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}/>
@@ -289,7 +292,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="folder-open" size={22} color={colors.brandGold}/></View>
-          <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Khuyết tật thuộc nhiệm vụ</Text><Text style={styles.detailUtilityHint}>Hồ sơ liên quan · Thông tin hiện trường</Text></View>
+          <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Khuyết tật thuộc nhiệm vụ</Text></View>
           <MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>
         </CrewPressable>
       </Card>
@@ -298,9 +301,15 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{ expanded: showTechnical }} onPress={() => setShowTechnical(v => !v)} style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="info-outline" size={22} color={colors.secondary}/></View>
-          <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Chi tiết kỹ thuật</Text><Text style={styles.detailUtilityHint}>Mã nhiệm vụ, dự án và phiên bản</Text></View><MaterialIcons name={showTechnical ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
+          <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Chi tiết kỹ thuật</Text></View><MaterialIcons name={showTechnical ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
         </CrewPressable>
-        {showTechnical ? <View style={[styles.technicalPanel,styles.detailTechnicalPanel]}><Text style={styles.hint}>Mã nhiệm vụ</Text><Text selectable style={styles.body}>{fresh.id}</Text><Text style={styles.hint}>Dự án</Text><Text selectable style={styles.body}>{fresh.projectId}</Text><Text style={styles.hint}>Phiên bản</Text><Text selectable style={styles.body}>{fresh.version}</Text><Text style={styles.hint}>Trạng thái nguồn</Text><Text style={styles.body}>{fresh.status} · {fresh.rawMode}</Text>{record?.rejectionStatus ? <Text style={styles.hint}>Mã phản hồi máy chủ: {record.rejectionStatus}</Text> : null}{record?.origin ? <Text selectable style={styles.hint}>Mã bắt đầu: {record.origin.id}</Text> : null}</View> : null}
+        {showTechnical ? <View style={styles.detailTechnicalPanel}><CrewTechnicalDetails rows={[
+          ['Mã nhiệm vụ',fresh.id], ['Dự án',fresh.projectId], ['Phiên bản',fresh.version],
+          ['Trạng thái',crewStatusLabel(fresh.status)], ['Chế độ',crewModeLabel(fresh.rawMode)],
+          ...(fresh.wo_code ? [['Lệnh công tác',fresh.wo_code] as const] : []),
+          ...(record?.rejectionStatus ? [['Mã phản hồi máy chủ',String(record.rejectionStatus)] as const] : []),
+          ...(record?.origin ? [['Mã bắt đầu',record.origin.id] as const] : []),
+        ]}/></View> : null}
       </Card>
       </CrewContentTransition>
     </SafeAreaScreen>
@@ -343,7 +352,6 @@ export function FastTrackRepairSummary({ task }: { task: CrewTask }) {
   </>;
   return <>
     <Text style={typography.titleMd}>Sửa chữa nhanh, có điều kiện</Text>
-    <Text style={styles.hint}>Kiểm tra điều kiện trước sửa, ghi nhận thi công và gửi hồ sơ để quản lý đánh giá.</Text>
     <NormalRepairBootstrap task={task} stage="overview" />
   </>;
 }
@@ -637,12 +645,12 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         {notice==='Đã lưu biên nhận máy chủ và đối chiếu hạng mục.'?<Text style={styles.hint} accessibilityLiveRegion="polite">{notice}</Text>:null}
         <View style={styles.technicalHeading}><MaterialIcons name="link" size={20} color="#1D4ED8"/><Text style={typography.labelLg}>Thông tin liên kết</Text></View>
         <View style={styles.technicalStatus}><MaterialIcons name="info-outline" size={18} color="#1D4ED8"/><Text style={styles.technicalStatusText}>{({Assigned:'Đã phân công',InProgress:'Đang thi công',Confirmed:'Đã xác nhận'} as Record<string,string>)[result.repairContext.status]??'Đã đọc trạng thái từ máy chủ'}</Text></View>
-        {[
+        <CrewTechnicalDetails rows={[
           ['Hạng mục',result.repairContext.itemId],
           ['Liên kết phân công',result.repairContext.bindingId],
-          ['Phiên bản hạng mục',result.itemVersion],
-          ['Phiên bản bộ kiểm tra',result.repairContext.checklistVersion],
-        ].map(([label,value])=><View key={label} style={styles.technicalFact}><Text style={styles.hint}>{label}</Text><Text selectable style={styles.technicalValue}>{value}</Text></View>)}
+          ['Phiên bản hạng mục',result.itemVersion ?? 'Chưa có phiên bản'],
+          ['Phiên bản bộ kiểm tra',result.repairContext.checklistVersion ?? 'Chưa có phiên bản'],
+        ]}/>
       </View> : null}
     </> : null}
 
@@ -701,12 +709,13 @@ const styles = StyleSheet.create({
   detailAccent: { width: 3, height: 18, borderRadius: 2, backgroundColor: colors.primary },
   detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: '#DCE2E7', paddingTop: 16 },
   detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: '#192D40' },
+  detailNavigate: { minHeight: 52, backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold, borderRadius: radius.lg },
+  detailNavigatePressed: { backgroundColor: colors.border },
   detailLinkPressed: { backgroundColor: '#E4E9ED' },
   detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
   detailUtilityRow: { minHeight: 80, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   detailUtilityIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   detailUtilityTitle: { ...typography.titleMd, color: colors.secondary },
-  detailUtilityHint: { ...typography.caption, color: colors.secondary, marginTop: spacing.xs },
   detailTechnicalPanel: { borderWidth: 0, borderTopWidth: 1, borderTopColor: colors.border, borderRadius: 0, backgroundColor: colors.surfaceAlt },
   overviewLinks: { gap: spacing.sm },
   overviewLink: { minHeight: 48, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: '#FBF8EE', borderRadius: radius.md, borderWidth: 1, borderColor: '#E8D9A8', overflow: 'hidden' },
@@ -758,6 +767,4 @@ const styles = StyleSheet.create({
   technicalHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingBottom:spacing.xs},
   technicalStatus:{flexDirection:'row',alignItems:'center',gap:spacing.xs,padding:spacing.sm,backgroundColor:'#EAF2FF',borderRadius:radius.md},
   technicalStatusText:{...typography.labelSm,color:'#1D4ED8',flexShrink:1},
-  technicalFact:{gap:spacing.xs,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
-  technicalValue:{...typography.caption,color:colors.neutral},
 });
