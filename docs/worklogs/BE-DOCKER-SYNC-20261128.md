@@ -62,3 +62,39 @@ Các đường dẫn source BE bên dưới nằm trong `D:/Do_AN_Drone/RoadGuar
 | Upload replay và URL hết hạn | Live Swagger có `POST /api/v1/uploads/{uploadId}/part-urls` và route Reporter tương ứng `/api/v1/reporter-evidence/uploads/{uploadId}/part-urls`. `UploadPersistenceService.cs:378–419` kiểm actor/scope, fingerprint, TTL session và TTL receipt. `UploadsController.cs:251–279` và `ReporterEvidenceController.cs:194–216` phân biệt 409 `upload_part_urls_expired` với session không còn upload được, reuse key khác fingerprint và multipart conflict. Receipt hết hạn và session còn hợp lệ trả `renewalAllowed: true`, `reason: receipt_expired`. Reissue có chủ đích dùng key mới cho cùng upload và tập part, retry chưa rõ kết quả giữ key gốc. Mobile có guard tại `src/api/uploadPartUrlRenewal.ts:50`. Commit `6579f24` đã có từ image trước. Chưa POST upload/replay trong rollout |
 
 Không chạy full regression. Không fetch hay push thay đổi của FE/Web, không cập nhật FE/Web source, không reseed, không chạy thao tác kiểm thử 42A, không bật AI. Worklog và evidence phục vụ bàn giao local.
+
+## Tiếp tục đồng bộ · 30/11/2026
+
+Owner yêu cầu đồng bộ BE mới và Docker nếu cần. Scope lần này: merge bảo toàn lịch sử và thay riêng API sandbox; không triển khai nghiệp vụ FE/BE mới. Hai vòng tự review gồm compatibility/source và runtime/config/data/rollback; không phải review độc lập.
+
+### Git và compatibility
+
+- BE giữ branch `develop`: trước `a0494d9f73cff9c26d9848fb7eb9f345f9f63c84`, sau merge `94f3395791b89550884f9eb296dd8500d15a043a`. Parent thứ hai là upstream `976c6451364c45a8c8bb48d9b8040c64dab7ba96`, xác minh qua remote và fetch. `origin/deploy` được fetch riêng tới `60986565a54f0faacc7897adb5f77473bdcc4fd4`.
+- Merge `--no-ff` sạch, giữ 18 commit local-only trước merge. Tree so với upstream chỉ khác `deploy/fe-handoff/crew_sandbox_seed.py`. Ba artifact Operator untracked phía trên giữ nguyên hash. Không push, đổi branch, reset, stash hoặc clean.
+- Sáu commit upstream mới: `6a7c1c4`, `7dfa26d`, `dd38465`, `4c1f72c`, `6098656`, `976c645`. Thay đổi runtime liên quan: gợi ý report gần nhau cho PM, FIELD list/detail trả `taskCode` đã lưu và list hỗ trợ status/search, coverage trả tên actor/no-store, guard liên kết REPORT với defect đã nghiệm thu sửa xong. Thay đổi multipart là tài liệu/cấu hình mẫu; không chứng minh lỗi multipart runtime đã được sửa.
+- Không có delta migration, dependency/csproj, Dockerfile, appsettings hoặc entrypoint so với BE trước merge. AI gitlink vẫn `308f0dcb4e7e77aa17b1b09f911c72c48350f6e3`, không initialize/build hoặc bật worker.
+
+### Backup, build và rollout
+
+- Trước build: C khoảng 4,95 GiB, D khoảng 4,64 GiB. Docker VHDX tại `D:/Docker/DockerDesktopWSL/disk/docker_data.vhdx`, trước build 50.133.467.136 byte. Dự trù 4,2 GiB theo publish layer lịch sử, image, backup/context/tạm và dự phòng host. Sau rollout C 5.312.266.240 byte, D 4.037.718.016 byte. Không xóa cache/image/APK/volume.
+- Backup `COPY_ONLY, CHECKSUM`: `/var/opt/mssql/backup/crew-before-94f3395-20261129T185920Z.bak`, 124.911.616 byte. `RESTORE VERIFYONLY WITH CHECKSUM` đạt. Backup cùng storage Docker, chưa diễn tập restore; không coi là backup ngoài máy.
+- Build API đúng một lần với `deploy/fe-handoff/Dockerfile.Handoff --target api --pull=false`, SDK/runtime cache hiện có; exit 0, có cảnh báo analyzer. Tag mới `roadguard-crew-sandbox-api:develop-94f3395`, 976.004.341 byte. Image ID/manifest digest `sha256:749b78fcab7311c1497cb453a692466ee5f70ec7566c23228bbef6981988718f`; platform manifest `sha256:c19c916438ca91923c5ea21598bec856071ef14307a74175958c9cb5df702f97`. OCI label source/upstream khớp SHA trên.
+- Lấy đúng 15 compose file từ labels API đang chạy, giữ thứ tự, project `roadguard-crew-sandbox`, working directory `D:/rg-be-d559/deploy/fe-handoff`. Thêm file thứ 16 `.cache/be-sync-20261130/compose.api.yaml`; danh sách tuyệt đối đầy đủ nằm trong `after.json`. Lệnh API-only: `up -d --no-deps --no-build --pull never --force-recreate api`.
+- Lượt rollout đầu tự rollback do script kiểm tra tìm schema Swagger `FieldTaskView`, trong khi tên published là `FieldTaskViewFact`. API mới đã healthy; đây là lỗi oracle kiểm chứng. Xác minh image cũ phục vụ healthy, sửa riêng lookup của script rồi rollout lại cùng image mới, không build lần hai. Lượt sau đạt các check.
+- So sánh env, mount, ports, networks, healthcheck, entrypoint/cmd đạt; chỉ đổi image/revision labels. SQL/MinIO/Mailpit giữ container ID, StartedAt và mount. Handoff/init/seed vẫn false, AI vẫn tắt. Port API 18181 và Metro 8081 giữ nguyên.
+- Image rollback còn giữ: `roadguard-crew-sandbox-api:develop-2c17e79`, ID `sha256:38212ac8e5920a8a30afcdfaf69b5d4ec5b9ddfae9b1572a46ab3fef3da75091`. Rollback bằng 15 compose file trước rollout, recreate riêng API, giữ volumes; đã thực thi thành công trong lượt rollback trên. Không có migration mới phải rollback. Restore SQL là thao tác riêng cần cân nhắc các ghi sau backup.
+
+### Evidence sau rollout
+
+| Kiểm tra | Kết quả và giới hạn |
+| --- | --- |
+| API/phụ thuộc | API healthy; `/health` 200, SQL `SELECT 1` đạt, MinIO live/ready 200 tại 19101, Mailpit readyz 200 tại 18126 |
+| Readiness | `/ready` 404 do Handoff tắt; không báo route này PASS/200. Probe phụ thuộc và GET có auth đạt |
+| Live OpenAPI | 200, paths 278 → 279, có GET possible-matches cho PM và `FieldTaskViewFact.taskCode`; evidence.coordinates, submission.locationProof/evidenceReferences vẫn có |
+| Auth/contract | Crew A, Operator B, Reporter B login và GET `/api/v1/me` đều 200. FIELD detail taskCode khớp đúng SQL stored value, list 200. Reporter gọi route PM possible-matches bị 403 |
+| Fixture Crew | GET task `4755fa5d-72d6-488e-8896-2c40e4ca1c59` giữ InProgress; `89e9b452-dc90-49ea-b29b-4aa1efd2bb21` giữ Submitted, submission 200/2 evidence/locationProof |
+| Fixture Operator/Reporter | Operator task `0cc54aca-01b4-44ab-8525-f99b30e35c71` giữ SUBMITTED, 1 dataset, 7 assigned. Reporter B list 5 item ở trang đầu, detail 200 đúng ID |
+| SQL preservation | 20 migration giữ nguyên, mới nhất `20261128023637_SurveyWarrantySchedule`. Count + SHA-256 dữ liệu 8 bảng trước/sau khớp: FieldInspectionTasks 101, Assignments 104, Submissions 63, SurveyPlans 3, SurveyRequests 62, SurveyAssignments 68, SurveyDataVersions 37, Reports 52 |
+| Mobile kết nối | Metro status 200; ADB reverse read-only 8081→8081 và 18181→18181. Không điều khiển emulator hoặc thay dữ liệu Mobile |
+
+Evidence đã lọc ở `D:/Do_AN_Drone/FE_AppMobile/.cache/be-sync-20261130/`: `before.json`, `backup.json`, `api-build.log`, `after.json`, `contracts.json`; script `operate.py`, overlay `compose.api.yaml`. Không commit cache/artifact/credential. Không mutation nghiệp vụ, không sửa FE runtime/Web, không chạy FE regression, không nghiệm thu Android/native/AI hoặc 42A. `NATIVE_ACCEPTANCE_VERIFIED` không đổi.
