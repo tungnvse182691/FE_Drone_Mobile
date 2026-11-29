@@ -20,6 +20,7 @@ import { CameraCapturedPicture, CameraView, useCameraPermissions } from 'expo-ca
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
 import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisibility';
+import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { useUploadsStore, reporterContext } from '../../src/store/uploads';
 import { InputField } from '../../src/components/InputField';
@@ -412,9 +413,10 @@ export default function ReporterReportSupplementScreen() {
           <Text style={[typography.labelLg, styles.sectionLabel]}>
             Ảnh hiện trường bổ sung ({photos.length}/{MAX_PHOTOS})
           </Text>
-          <View style={styles.photoGrid} pointerEvents={busy || draftLocked ? "none" : "auto"}>
+          <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={busy || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
               <View key={`${uri}-${index}`} style={styles.photoWrapper}>
+                <View style={styles.photoFrame}>
                 <Image source={{ uri }} style={styles.photo} accessibilityLabel={`Ảnh bổ sung ${index + 1}`} />
                 <PhotoUploadStatus progressPercent={phase === 'submitting' && submitProgress?.phase === 'uploading' ? submitProgress.photoPercentages?.[metadata.current.get(uri)?.itemId ?? ''] : undefined} index={index} item={queueItems.find(item => item.partitionId === reporterContext().partition && item.id === (metadata.current.get(uri)?.itemId ?? metadata.current.get(uri)?.uploadReservationId))}
                   active={queueItems.some(item => item.partitionId === reporterContext().partition && item.id === (metadata.current.get(uri)?.itemId ?? metadata.current.get(uri)?.uploadReservationId) && busyPhotoIds.includes(item.id))} />
@@ -429,6 +431,8 @@ export default function ReporterReportSupplementScreen() {
                     <MaterialIcons name="close" size={16} color={colors.secondary} />
                   </View>
                 </Pressable> : null}
+                </View>
+                <PhotoDetails photo={metadata.current.get(uri)} index={index} />
               </View>
             ))}
           </View>
@@ -442,7 +446,7 @@ export default function ReporterReportSupplementScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.brandGold} />
-                <Text style={[typography.caption, styles.photoAddText]}>Chụp ảnh</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
               </Pressable>
             ) : null}
           </View> : null}
@@ -579,9 +583,11 @@ const styles = StyleSheet.create({
   detailsButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   sectionLabel: { color: colors.secondary, marginBottom: spacing.sm, marginTop: spacing.sm },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  photoWrapper: { position: 'relative', width: 88, height: 88 },
+  emptyPhotoGrid: { marginBottom: 0 },
+  photoWrapper: { width: '48%', minWidth: 120 },
+  photoFrame: { position: 'relative', aspectRatio: 1.15, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
   photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  photo: { width: 88, height: 88, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+  photo: { width: '100%', height: '100%', borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
   photoRemove: {
     position: 'absolute',
     top: 0,
@@ -601,14 +607,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.md,
     borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.brandGold,
+    backgroundColor: colors.surfaceAlt,
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.brandGold },
+  photoAddText: { color: colors.secondary },
   doneWrapper: { marginTop: spacing.md },
   noticeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
   noticeText: { color: colors.info, flex: 1 },

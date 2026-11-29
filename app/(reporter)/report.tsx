@@ -20,6 +20,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisibility';
+import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
@@ -357,9 +358,10 @@ export default function ReporterReportScreen() {
             <Text style={[typography.titleMd, styles.label]}>Ảnh hiện trường</Text>
             <Text style={[typography.caption, styles.muted]}>Tối đa {MAX_PHOTOS} ảnh · {photos.length}/{MAX_PHOTOS}</Text>
           </View>
-          <View style={styles.photoGrid} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
+          <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
               <View key={`${uri}-${index}`} style={styles.photoWrapper}>
+                <View style={styles.photoFrame}>
                 <Image source={{ uri }} style={styles.photo} accessibilityLabel={`Ảnh hiện trường ${index + 1}`} />
                 <PhotoUploadStatus progressPercent={submitting && submitProgress?.phase === 'uploading' ? submitProgress.photoPercentages?.[photoItem(uri)?.id ?? ''] : undefined} item={photoItem(uri)} index={index} active={busyPhotoIds.includes(photoItem(uri)?.id ?? '')} />
                 <Pressable
@@ -373,6 +375,8 @@ export default function ReporterReportScreen() {
                     <MaterialIcons name="close" size={16} color={colors.secondary} />
                   </View>
                 </Pressable>
+                </View>
+                <PhotoDetails photo={pendingDraft?.photos.find(photo => photo.uri === uri) ?? photoMeta.current.get(uri)} index={index} />
               </View>
             ))}
           </View>
@@ -390,7 +394,7 @@ export default function ReporterReportScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.secondary} />
-                <Text style={[typography.caption, styles.photoAddText]}>Chụp ảnh</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
               </Pressable>
             ) : null}
           </View>
@@ -428,7 +432,7 @@ export default function ReporterReportScreen() {
             multiline
             testID="reporter-description"
           />
-          <Text style={[typography.caption, styles.fieldHint]}>1–1.000 ký tự · {description.trim().length}/1.000</Text>
+          <Text style={[typography.caption, styles.counter]}>1–1.000 ký tự · {description.trim().length}/1.000</Text>
           {descriptionSaveFailed ? <Pressable accessibilityRole="button" onPress={() => saveDescription(description)}>
             <Text style={[typography.caption, styles.error]}>Chưa lưu được mô tả. Chạm để thử lại.</Text>
           </Pressable> : null}
@@ -440,7 +444,6 @@ export default function ReporterReportScreen() {
               <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
             </View>
             {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
-            {!coords && !gpsLoading ? <Text style={typography.caption}>Bạn vẫn có thể gửi khi chưa có vị trí.</Text> : null}
             {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
           </View>
           {draftLocked && !submitting && !submitError ? <Text style={typography.caption}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
@@ -599,9 +602,11 @@ const styles = StyleSheet.create({
   gpsRetry: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: spacing.sm },
   gpsRetryText: { color: colors.brandGold },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  photoWrapper: { position: 'relative', width: 88, height: 88 },
+  emptyPhotoGrid: { marginBottom: 0 },
+  photoWrapper: { width: '48%', minWidth: 120 },
+  photoFrame: { position: 'relative', aspectRatio: 1.15, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
   photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  photo: { width: 88, height: 88, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
+  photo: { width: '100%', height: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
   photoRemove: {
     position: 'absolute',
     top: 0,
@@ -634,7 +639,8 @@ const styles = StyleSheet.create({
   error: { color: colors.error, flex: 1 },
   submitWrapper: { gap: spacing.sm, marginTop: spacing.sm },
   submitHint: { color: colors.secondary, textAlign: 'center' },
-  fieldHint: { color: colors.secondary, marginBottom: spacing.md },
+  fieldHint: { color: colors.secondary },
+  counter: { color: colors.secondary, textAlign: 'right', marginTop: spacing.sm },
   cameraModal: { flex: 1, backgroundColor: colors.neutral },
   cameraControls: { flex: 1 },
   cameraTopBar: {
