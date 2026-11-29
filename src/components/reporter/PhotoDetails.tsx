@@ -10,6 +10,7 @@ export function PhotoDetails({ photo, index }: { photo?: DraftPhoto; index: numb
   return <View style={styles.details}>
     <Text style={[typography.labelLg, styles.label]}>{label}</Text>
     <CrewPhotoInfo label={label} localMetadata
+      reporterPhoto={{ captureRole: photo?.captureRole }}
       coordinates={photo?.photoLocation ? { ...photo.photoLocation, source: photo.locationSource } : null}
       capturedAt={photo?.capturedAt} triggerVariant="inline" />
   </View>;

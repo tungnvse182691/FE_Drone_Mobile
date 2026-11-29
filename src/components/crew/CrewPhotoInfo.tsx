@@ -15,6 +15,8 @@ interface Props {
   localMetadata: boolean;
   serverMetadata?: boolean;
   triggerVariant?: 'default' | 'inline';
+  /** Reporter-only presentation. Historical coordinates always remain visible. */
+  reporterPhoto?: { captureRole?: 'PRIMARY' | 'SECONDARY' };
 }
 
 /** Only the metadata belonging to this photo. Never substitute task/device coordinates. */
@@ -45,6 +47,12 @@ export function CrewPhotoInfo(props: Props) {
   const close = () => setOpen(false);
   const stacked = width < 350 || fontScale >= 1.4;
   const rows = photoInfoRows(props);
+  const hasGps = props.coordinates && Number.isFinite(props.coordinates.latitude) && Math.abs(props.coordinates.latitude) <= 90 &&
+    Number.isFinite(props.coordinates.longitude) && Math.abs(props.coordinates.longitude) <= 180;
+  const compact = !!props.reporterPhoto && !hasGps;
+  const missingGps = props.reporterPhoto?.captureRole === 'SECONDARY' ? 'GPS chỉ được ghi nhận ở ảnh chính.'
+    : props.reporterPhoto?.captureRole === 'PRIMARY' ? 'Chưa lấy được vị trí lúc chụp ảnh.'
+      : 'Ảnh này chưa có thông tin GPS.';
   const coordinateRow = (row: typeof rows[number]) => <View key={row.label} style={[styles.coordinateRow, stacked && styles.stackedRow]}>
     <Text style={styles.rowLabel}>{row.label}</Text>
     <Text selectable style={[styles.coordinateValue, stacked && styles.stackedValue]}>{row.value}</Text>
@@ -58,16 +66,39 @@ export function CrewPhotoInfo(props: Props) {
       <View style={[styles.backdrop, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg, paddingLeft: insets.left + spacing.md, paddingRight: insets.right + spacing.md }]}>
         <Pressable testID="crew-photo-info-backdrop" accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={close} />
         <View accessibilityViewIsModal style={[styles.dialog, { maxHeight: Math.max(1, height - insets.top - insets.bottom - spacing.lg * 2) }]}>
-        <View style={styles.header}>
+        <View style={[styles.header, props.reporterPhoto && styles.reporterHeader]}>
           <View style={styles.heading}>
             <Text accessibilityRole="header" style={styles.title}>Thông tin ảnh</Text>
-            <Text style={styles.subtitle}>{props.label}</Text>
+            <Text style={props.reporterPhoto ? styles.reporterLabel : styles.subtitle}>{props.label}</Text>
           </View>
           <CrewPressable accessibilityRole="button" accessibilityLabel="Đóng thông tin ảnh" onPress={close} style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
             <MaterialIcons name="close" size={24} color={colors.secondary} />
           </CrewPressable>
         </View>
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+        <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, props.reporterPhoto && styles.reporterContent]}>
+          {props.reporterPhoto ? <>
+            {compact ? <View style={styles.reporterLocation}><Text style={styles.reporterMessage}>{missingGps}</Text></View> :
+              <View style={styles.reporterLocation}>
+                <Text style={styles.reporterSection}>Vị trí lúc chụp</Text>
+                <View style={[styles.reporterCoordinates, stacked && styles.stackedRow]}>
+                  {rows.slice(0, 2).map(row => <View key={row.label} style={[styles.reporterCoordinate, stacked && styles.reporterCoordinateStacked]}>
+                    <Text style={styles.reporterCaption}>{row.label}</Text>
+                    <Text selectable style={styles.reporterCoordinateValue}>{row.value}</Text>
+                  </View>)}
+                </View>
+                {typeof props.coordinates?.accuracyMeters === 'number' && Number.isFinite(props.coordinates.accuracyMeters) && props.coordinates.accuracyMeters >= 0 ?
+                  <Text style={styles.reporterCaption}>Sai số thiết bị báo · {rows[2].value}</Text> : null}
+              </View>}
+            <View style={[styles.reporterMetaRow, stacked && styles.stackedRow]}>
+              <Text style={styles.reporterCaption}>Thời gian chụp</Text>
+              <Text selectable style={[styles.reporterMetaValue, stacked && styles.stackedValue]}>{rows[3].value}</Text>
+            </View>
+            {!compact && props.coordinates?.source && props.coordinates.source !== 'UNKNOWN' ?
+              <View style={[styles.reporterMetaRow, stacked && styles.stackedRow]}>
+                <Text style={styles.reporterCaption}>Nguồn GPS</Text>
+                <Text selectable style={[styles.reporterMetaValue, stacked && styles.stackedValue]}>{rows[4].value}</Text>
+              </View> : null}
+          </> : <>
           <View style={styles.location}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>Vị trí của ảnh</Text>
             {rows.slice(0, 2).map(coordinateRow)}
@@ -85,10 +116,11 @@ export function CrewPhotoInfo(props: Props) {
             <Text selectable style={styles.note}>{rows[4].value}</Text>
             <Text style={styles.note}>GPS có thể có sai số. Thông tin không được in lên ảnh gốc.</Text>
           </View>
+          </>}
         </ScrollView>
-        <View style={styles.footer}>
+        {!props.reporterPhoto ? <View style={styles.footer}>
           <Button variant="secondary" title="Đóng" onPress={close} />
-        </View>
+        </View> : null}
         </View>
       </View>
     </Modal>
@@ -125,4 +157,17 @@ const styles = StyleSheet.create({
   footer: { padding: spacing.md, borderTopWidth: 1, borderColor: colors.border },
   rowLabel: { ...typography.bodyMd, color: colors.secondary },
   value: { ...typography.bodyLg, color: colors.neutral },
+  reporterHeader: { borderBottomWidth: 0, padding: spacing.lg },
+  reporterLabel: { ...typography.labelLg, color: colors.primaryDark, paddingTop: spacing.xs },
+  reporterContent: { padding: spacing.lg, paddingTop: 0, gap: spacing.md },
+  reporterLocation: { backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, padding: spacing.md, gap: spacing.md },
+  reporterSection: { ...typography.labelLg, color: colors.secondary },
+  reporterCoordinates: { flexDirection: 'row', gap: spacing.md },
+  reporterCoordinate: { flex: 1, gap: spacing.xs },
+  reporterCoordinateStacked: { flex: 0, width: '100%' },
+  reporterCoordinateValue: { ...typography.titleMd, color: colors.neutral, fontVariant: ['tabular-nums'] },
+  reporterMessage: { ...typography.bodyMd, color: colors.secondary },
+  reporterCaption: { ...typography.caption, color: colors.secondary },
+  reporterMetaRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md },
+  reporterMetaValue: { ...typography.bodyMd, color: colors.neutral, flexShrink: 1, textAlign: 'right' },
 });

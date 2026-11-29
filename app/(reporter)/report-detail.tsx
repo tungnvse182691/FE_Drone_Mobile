@@ -1,4 +1,4 @@
-import { formatGpsAccuracy } from '../../src/utils/gpsAccuracy';
+import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -16,13 +16,6 @@ import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT_SUPPLEMENT, REPORTER_TRACK } from '../../src/constants/routes';
 import { publishedRepairProgress } from '../../src/api/reporterProgress';
 import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
-
-const LOCATION_SOURCE_LABELS: Record<string, string> = {
-  CAPTURE: 'Vị trí lúc chụp ảnh',
-  EXIF: 'Vị trí từ dữ liệu ảnh',
-  MANUAL: 'Vị trí nhập tay',
-  UNKNOWN: 'Chưa có vị trí',
-};
 
 const LOAD_ERROR = 'Không tải được chi tiết phản ánh. Vui lòng thử lại.';
 
@@ -47,6 +40,8 @@ export default function ReporterReportDetailScreen() {
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
   // A failed ownership check must hide previously loaded detail and its controls.
   const report = enabled && !query.isError ? query.data?.report : undefined;
+  // Keep evidence with a missing supplement record accessible as well.
+  const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
   const loading = enabled && query.isFetching;
   const progress = publishedRepairProgress(report?.repairProgress);
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
@@ -101,17 +96,12 @@ export default function ReporterReportDetailScreen() {
 
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>
-                Ảnh hiện trường ({report.evidence.length})
+                Ảnh hiện trường ({originalEvidence.length})
               </Text>
-              {report.evidence.length === 0 ? (
+              {originalEvidence.length === 0 ? (
                 <Text style={[typography.caption, styles.metaText]}>Chưa có ảnh đính kèm.</Text>
               ) : (
-                <View style={styles.evidenceGrid}>{report.evidence.map((item, index) => (
-                  <View key={item.id} testID="evidence-cell" style={styles.evidenceCell}>
-                      <Text style={[typography.bodyMd, styles.metaText]}>{reporterEvidenceLabel(item, index)}{item.supplementId ? ' · Bổ sung' : ''}</Text>
-                      <EvidencePreview key={`${scope}:${report.id}:${item.id}`} scope={scope!} reportId={report.id} evidenceId={item.id} />
-                  </View>
-                ))}</View>
+                <EvidenceGallery scope={scope!} reportId={report.id} items={originalEvidence} />
               )}
             </Card>
 
@@ -128,6 +118,7 @@ export default function ReporterReportDetailScreen() {
                       <Text style={[typography.caption, styles.metaText]}>
                         {formatDate(item.createdAt)}
                       </Text>
+                      <EvidenceGallery scope={scope!} reportId={report.id} items={report.evidence.filter(e => e.supplementId === item.id)} />
                     </View>
                   </View>
                 ))}
@@ -157,13 +148,6 @@ export default function ReporterReportDetailScreen() {
                 ))}
               </Card>
             ) : null}
-
-            <Card style={styles.card}>
-              <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Vị trí & thông tin ảnh</Text>
-              {report.evidence.length ? report.evidence.map((item, index) =>
-                <EvidenceMetadata key={`${scope}:${report.id}:${item.id}`} item={item} index={index} />)
-                : <Text style={[typography.caption, styles.metaText]}>Chưa có thông tin vị trí.</Text>}
-            </Card>
 
             <Button
               variant="primary"
@@ -199,22 +183,24 @@ function ExpandableDescription({ value }: { value: string | null | undefined }) 
 }
 
 function EvidenceMetadata({ item, index }: { item: ReporterEvidence; index: number }) {
-  const [expanded, setExpanded] = useState(false);
-  return <View>
-    <Pressable testID={`metadata-${index}`} accessibilityRole="button" accessibilityState={{ expanded }}
-      accessibilityLabel={`Thông tin ${reporterEvidenceLabel(item, index)}`} onPress={() => setExpanded(v => !v)} style={styles.metadataButton}>
-      <MaterialIcons name="location-on" size={18} color={colors.secondary} />
-      <Text style={[typography.caption, styles.metaText]}>{reporterEvidenceLabel(item, index)} · {LOCATION_SOURCE_LABELS[item.locationSource ?? 'UNKNOWN'] ?? 'Chưa có vị trí'}</Text>
-      <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
-    </Pressable>
-    {expanded ? <View style={styles.metadataContent}>
-      <Text style={[typography.caption, styles.metaText]}>{item.capturedAt ? formatDate(item.capturedAt) : 'Chưa có thời gian chụp'}</Text>
-      {item.location ? <Text selectable style={[typography.caption, styles.metaText]}>
-        {item.location.latitude}, {item.location.longitude}
-        {item.location.accuracyMeters != null ? ` · Sai số vị trí ước tính: ${formatGpsAccuracy(item.location.accuracyMeters)}` : ''}
-      </Text> : null}
-    </View> : null}
-  </View>;
+  const location = item.location;
+  const coordinates = typeof location?.latitude === 'number' && typeof location.longitude === 'number'
+    ? { latitude: location.latitude, longitude: location.longitude, accuracyMeters: location.accuracyMeters ?? null, source: item.locationSource }
+    : null;
+  return <CrewPhotoInfo label={reporterEvidenceLabel(item, index)} localMetadata={false} serverMetadata
+    coordinates={coordinates}
+    capturedAt={item.capturedAt} reporterPhoto={{ captureRole: item.captureRole }} triggerVariant="inline" />;
+}
+
+function EvidenceGallery({ items, scope, reportId }: { items: ReporterEvidence[]; scope: string; reportId: string }) {
+  if (!items.length) return null;
+  return <View style={styles.evidenceGrid}>{items.map((item, index) => (
+    <View key={item.id} testID="evidence-cell" style={styles.evidenceCell}>
+      <Text style={[typography.labelLg, styles.photoLabel]}>{reporterEvidenceLabel(item, index)}{item.supplementId ? ' · Bổ sung' : ''}</Text>
+      <EvidencePreview key={`${scope}:${reportId}:${item.id}`} scope={scope} reportId={reportId} evidenceId={item.id} />
+      <EvidenceMetadata item={item} index={index} />
+    </View>
+  ))}</View>;
 }
 
 function EvidencePreview({ scope, reportId, evidenceId, publication }: {
@@ -304,8 +290,7 @@ const styles = StyleSheet.create({
   link: { color: colors.secondary },
   evidenceGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
   evidenceCell: { width: '48%', minWidth: 0, gap: spacing.xs },
-  metadataButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  metadataContent: { paddingBottom: spacing.sm, gap: spacing.xs },
+  photoLabel: { color: colors.neutral },
   sectionTitle: { color: colors.onSurface, fontSize: 18, lineHeight: 25, paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   evidenceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   evidenceText: { flex: 1, gap: 2 },
