@@ -142,14 +142,12 @@ export function OperatorTaskRow({ task, onPress }: { task: SurveyTaskV2ResponseD
   const label = operatorTaskStatusLabel(task.status);
   const visual = operatorTaskVisual(task.status);
   const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
-  const ongoing = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS'].includes(task.status?.toUpperCase());
   return <AnimatedPressable onPress={onPress} style={styles.taskCard} pressedScale={0.985}
     android_ripple={{ color: '#EADDAF' }} accessibilityRole="button"
     accessibilityLabel={`Xem nhiệm vụ ${code}, ${label}`}>
     <View style={styles.taskBody}>
       <View style={styles.taskMetadata}>
         <Text style={styles.taskCode}>Mã {code}</Text>
-        {ongoing ? <Text testID="operator-current-task" style={styles.currentTask}>NHIỆM VỤ HIỆN TẠI</Text> : null}
       </View>
       <View style={styles.taskHeading}>
         <Text style={styles.taskTitle}>Khảo sát {operatorTaskTargetBand(task)}</Text>
@@ -193,7 +191,6 @@ const styles = StyleSheet.create({
   taskBody: { padding: 16, gap: 12 },
   taskMetadata: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   taskCode: { ...typography.caption, fontFamily: 'Roboto-Medium', color: premium.navy, backgroundColor: premium.soft, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, lineHeight: 18 },
-  currentTask: { ...typography.labelSm, color: colors.primaryDark, flexShrink: 1, lineHeight: 18 },
   taskHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   taskTitle: { ...typography.titleMd, fontWeight: '500', color: premium.navy, lineHeight: 24, flex: 1, minWidth: 0 },
   taskFooter: { paddingHorizontal: 16, paddingVertical: 12, backgroundColor: premium.soft, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

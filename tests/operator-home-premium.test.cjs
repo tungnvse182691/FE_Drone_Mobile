@@ -31,6 +31,7 @@ test('Home-only card reads existing status/target helpers and invokes callback o
   let taps=0;let s;
   s=drone('home',{}, {exportName:'OperatorTaskRow',props:{task:{...task,status,scope:[{targetBand:'SURFACE',segmentIds:[id(6),id(7)]}]},onPress:()=>taps++},modules:{'../../src/components/drone/OperatorTaskRow':{operatorTaskVisual:()=>({background:'#F8F9FA',ink:'#2D3748',rail:'#2D3748'})}}});
   s.render();assert.match(texts(s),/Mặt đường/);assert.match(texts(s),/2 phân đoạn/);
+  assert.doesNotMatch(texts(s),/NHIỆM VỤ HIỆN TẠI/);
   if(status==='SUBMITTED'){assert.match(texts(s),/Đã nộp/);assert.doesNotMatch(texts(s),/Hoàn tất/);}
   if(status==='FUTURE')assert.match(texts(s),/Đang cập nhật/);
   const p=s.nodes().find(n=>n.type==='AnimatedPressable');assert.equal(p.props.accessibilityRole,'button');p.props.onPress();assert.equal(taps,1);s.unmount();

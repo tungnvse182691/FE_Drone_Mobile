@@ -31,7 +31,6 @@ export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
   const deadline = formatOperatorTaskDeadline(task.dueAt);
   const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
   const status = task.status?.toUpperCase();
-  const ongoing = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS'].includes(status);
   const visual = operatorTaskVisual(task.status);
   const icon = status === 'COMPLETED' ? 'check-circle-outline'
     : status === 'SUBMITTED' ? 'task-alt'
@@ -45,7 +44,6 @@ export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
       <View style={styles.body}>
       <View style={styles.metadata}>
         <Text style={styles.code}>Mã {code}</Text>
-        {ongoing ? <Text testID="operator-current-task" style={styles.currentTask}>NHIỆM VỤ HIỆN TẠI</Text> : null}
       </View>
       <View style={styles.heading}>
         <Text style={styles.title}>Khảo sát {operatorTaskTargetBand(task)}</Text>
@@ -78,7 +76,6 @@ export function OperatorTaskSkeleton() {
 
 const styles = StyleSheet.create({
   touch: { minHeight: 48, borderRadius: 16, overflow: 'hidden' },
-  currentTask: { ...typography.labelSm, color: colors.primaryDark, lineHeight: 18, flexShrink: 1 },
   card: { ...operatorAppearance.card, borderRadius: 16, borderColor: '#DCE2E7', padding: 0, overflow: 'hidden' },
   body: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
   footer: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#F3F5F6', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

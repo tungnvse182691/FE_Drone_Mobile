@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { screen } = require('./helpers/roadfe-screen.cjs');
 
-test('integrated row marks only accepted/in-progress tasks and preserves the navigation callback', () => {
+test('integrated row never invents a current-task designation and preserves navigation', () => {
   for (const status of ['Accepted', 'ACCEPTED', 'InProgress', 'IN_PROGRESS', 'Submitted', 'Completed', 'NEW_ASSIGNED', 'SUPPLEMENT_REQUIRED', 'UNKNOWN']) {
     let presses = 0;
     const s = screen('src/components/drone/OperatorTaskRow.tsx', {
@@ -12,8 +12,7 @@ test('integrated row marks only accepted/in-progress tasks and preserves the nav
     });
     s.render();
     const markers = s.nodes().filter(n => n.props.testID === 'operator-current-task');
-    assert.equal(markers.length, ['Accepted', 'ACCEPTED', 'InProgress', 'IN_PROGRESS'].includes(status) ? 1 : 0, status);
-    if (markers.length) assert.deepEqual(markers[0].props.children, ['NHIỆM VỤ HIỆN TẠI']);
+    assert.equal(markers.length, 0, status);
     s.nodes().find(n => n.type === 'AnimatedPressable').props.onPress();
     assert.equal(presses, 1, status);
     s.unmount();

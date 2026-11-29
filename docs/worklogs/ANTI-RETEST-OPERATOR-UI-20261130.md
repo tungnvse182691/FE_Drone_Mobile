@@ -39,6 +39,14 @@ Verification:
 
 ## Các gate còn lại
 
+### Checkpoint Operator Home/list
+
+- Android mở Home, Requests, bộ lọc và danh sách Đang thực hiện. Nhiều task ACCEPTED cùng bị gắn “NHIỆM VỤ HIỆN TẠI” dù DTO không cấp khái niệm này; trái DESIGN OP-UI-06.
+- Bỏ nhãn suy diễn tại Home-only row và shared OperatorTaskRow; giữ status badge, KPI, ordering, filter, callback/identity/deadline.
+- RED 2 assertion trước sửa; GREEN `node --test tests/operator-ui-integration.test.cjs tests/operator-home-premium.test.cjs`: 16/16. `npm.cmd run typecheck` exit 0, `git diff --check` exit 0. Full regression cuối task.
+- Evidence trước/sau: `operator-home-before.png` / `operator-home-after.png`; `operator-ongoing-before.png` / `operator-requests-after.png`. Android Dev Client nhận Fast Refresh, đã xem ảnh sau sửa.
+- Không đổi quyền, API, offline hoặc tokens. Self-review diff chỉ bỏ nhãn/styles thừa và đồng bộ assertions; không secrets.
+
 - Recovery B/C/D; GPS mapping sau gửi, isolation.
 - Safe Area Reporter/Operator ở các trạng thái owner yêu cầu.
 - Signed Offline REPAIR NORMAL và transport thu hồi quyền còn thiếu.
