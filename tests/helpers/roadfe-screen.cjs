@@ -74,7 +74,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/components/CrewTaskStatus'))return{CrewTaskStatus:'CrewTaskStatus',crewTaskStatusStyle:()=>({foreground:'#1D4ED8'})};
     if(name.endsWith('/drone/DroneUploadRecoveryList'))return{DroneUploadRecoveryList:'DroneUploadRecoveryList'};
     if(name.endsWith('/drone/OperatorLocalFiles'))return{OperatorLocalFiles:'OperatorLocalFiles'};
-    if(name.endsWith('/crew/CrewFastTrackEligibility'))return{CrewFastTrackEligibility:'CrewFastTrackEligibility',FastTrackDraftChecklist:'FastTrackDraftChecklist'};
+    if(name.endsWith('/crew/CrewFastTrackEligibility'))return{CrewFastTrackEligibility:'CrewFastTrackEligibility'};
     if(name.endsWith('/crew/CrewFastTrackMeasurementGuide'))return{CrewFastTrackMeasurementGuide:'CrewFastTrackMeasurementGuide'};
     // Screen handler tests keep motion as a transparent native-control boundary.
     // CrewMotion itself is exercised with a Reanimated mock in crew-home-motion.

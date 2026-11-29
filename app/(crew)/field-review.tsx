@@ -11,11 +11,9 @@ import { Button } from '../../src/components/Button';
 import { Chip } from '../../src/components/Chip';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { CrewPressable, CrewContentTransition, useCrewReducedMotion } from '../../src/components/crew/CrewMotion';
-import { FastTrackDraftChecklist } from '../../src/components/crew/CrewFastTrackEligibility';
-import { fastTrackDraftIssues, measurementDraftIssues } from '../../src/api/crewFastTrackFeedback';
+import { measurementDraftIssues, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
+import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
 import { CrewFastTrackMeasurementGuide } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
-import { readAssignedFastTrackEligibility } from '../../src/api/crewFastTrackEligibility';
-import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
@@ -23,7 +21,7 @@ import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
 import { CrewTaskBoundary, useCrewIdentity, TASK_MODE_CHIP } from './tasks';
 import { repairSupplementBlock, crewLocalReadUnavailable, fieldCapabilityBlock, validateCrewTaskDetail, getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, getFieldTaskGeometryReal, getFieldTaskHistoryReal, isCrewResourceId,
-  type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact, type RepairEligibilityReadView } from '../../src/api/crewApi';
+  type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact } from '../../src/api/crewApi';
 import { chooseCrewPosition, crewPositionSources, crewPositionInputError } from '../../src/utils/crew-position-proof';
 import { currentFieldSupplementReason } from '../../src/utils/crew-field-supplement';
 import { prepareFieldRepairSupplement, reconcileFieldDraft, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, measurementTemplate, saveFieldMeasurements,
@@ -315,7 +313,7 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
 }
 function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
-  const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;section?:string;sampleId?:string}>():{};
+  const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;section?:string;sampleId?:string;validation?:string}>():{};
   const supplementMode=params.supplement==='1';
   const signedMode=params.signed==='1';
   const identity=useCrewIdentity();
@@ -351,8 +349,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [localRecoveryError,setLocalRecoveryError]=useState('');
   const [recoveryDecision,setRecoveryDecision]=useState<'new'|'replay'|null>(null);
   const [serverLoaded,setServerLoaded]=useState(false);
-  const [checklistPolicy,setChecklistPolicy]=useState<RepairEligibilityReadView|null>(null);
-  const [checklistPolicyError,setChecklistPolicyError]=useState('');
+  const [submitAttempted,setSubmitAttempted]=useState(false);
   const [localOnly,setLocalOnly]=useState(false);
   // The boundary scopes this snapshot to the current actor, session, environment and task.
   // Definitive read failures revoke it until a successful read replaces it.
@@ -382,7 +379,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     const sequence=++loadSequence.current;
     setFieldSupplementReason(null);
     const isLatest=()=>current(c)&&fieldRequestIsCurrent(sequence,loadSequence.current);
-    setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setChecklistPolicy(null);setChecklistPolicyError('');
+    setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);
     if(!refresh){setDraft(null);setLatest(null);setPreview(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
     let saved:FieldDraft|null=null, localError='', historical:FieldDraft|null=null;
     let revokedDraft=false;
@@ -434,17 +431,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             setFieldSupplementReason(currentFieldSupplementReason(currentTask.data,previous,history));
         }catch{/* Keep an explicit unavailable message; never substitute a previous review. */}
       }
-      if(fresh.data.mode==='CONDITIONAL_FT'){
-        try {
-          const reader=currentQueueIdentity();
-          if(!reader||reader.actor!==c.actor||reader.scope!==c.scope||reader.environment!==c.environment)throw Error('field_session_changed');
-          const result=await readAssignedFastTrackEligibility(reader,task.projectId,task.id);
-          if(!isLatest())return;
-          if(result.task.version!==fresh.data.version||result.task.assignmentId!==fresh.data.assignmentId||
-            (['packageId','itemId','bindingId','itemVersion'] as const).some(key=>result.task.repairContext?.[key]!==fresh.data.repairContext?.[key]))throw Error('crew_task_changed');
-          setChecklistPolicy(result.eligibility);
-        }catch{if(isLatest())setChecklistPolicyError('Chưa đối chiếu được chính sách sửa nhanh hiện tại. Tải lại hồ sơ để kiểm tra; giữ nguyên số đo thực tế.');}
-      }
     } catch(e){if(isLatest()){
       setServerLoaded(false);setVerifiedTask(null);setVerifiedEtag('');
       const unavailable=crewLocalReadUnavailable(e);
@@ -487,6 +473,26 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const positionSources=crewPositionSources(verifiedTask,positionGeometry);
   const positionInputError=crewPositionInputError(locationProof,chainage,positionSources.segments);
   const normalMeasurement=(verifiedTask?.mode==='NORMAL'||verifiedTask?.mode==='CONDITIONAL_FT')&&!draft?.repairClaim&&!supplementMode;
+  const fastTrack=verifiedTask?.mode==='CONDITIONAL_FT';
+  const submitDisabled=busy||cancelling||frozen||normalMeasurement||!!block;
+  const showMeasurementFeedback=fastTrack&&!signedMode&&!taskReadOnly&&!frozen&&
+    (submitAttempted||(normalMeasurement&&params.validation==='assessment'&&params.section==='measurements'));
+  const measurementFeedback=showMeasurementFeedback?measurementSubmitFeedback(measurements):[];
+  const feedbackBySample=new Map(measurementFeedback.map(issue=>[issue.sampleId,issue.message]));
+  const invalidChainage=!!measurementValidationMessage(chainage);
+  const fieldSubmitIssue=(source:FieldDraft, firstMeasurementIssue?:DraftIssue):DraftIssue|undefined=>{
+    if(firstMeasurementIssue)return firstMeasurementIssue;
+    if(invalidChainage)return {section:'position',message:'Nhập lý trình quan sát hợp lệ.'};
+    if(!source.captures.length&&!latest?.evidence?.length)return {section:'evidence',message:'Thêm ảnh bằng chứng.'};
+  };
+  const submitIssue=submitAttempted&&!submitDisabled&&fastTrack&&draft?fieldSubmitIssue(draft,measurementFeedback[0]):undefined;
+  const submitIssueSample=submitIssue?.sampleId?measurements.find(m=>m.sampleId===submitIssue.sampleId):undefined;
+  const openSubmitIssue=(issue:DraftIssue)=>{
+    if(busy||cancelling||frozen||taskReadOnly)return;
+    if(issue.section==='measurements'){setEditingSampleId(issue.sampleId??null);setShowMeasurements(true);}
+    else if(issue.section==='position')setShowPosition(true);
+    else setShowEvidenceSection(true);
+  };
   const historicalCancelPending=historicalDraft?.captures.some(c=>c.cancelState==='REQUESTED'||c.cancelState==='UNKNOWN'||(c.cancelState==='BLOCKED'&&!(c.verified&&c.upload?.status==='VERIFIED')));
   const canStartFreshSession=!!historicalDraft&&!fieldDraftPending(historicalDraft)&&!historicalCancelPending;
   const recoverHistorical=async(action:'new'|'read'|'replay')=>{
@@ -505,6 +511,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const run=async(action:'prepare-supplement'|'bind-supplement'|'save'|'camera'|'upload'|'submit'|'replay'|'reconcile'|'recover'|'new'|'download',fileId?:string,checksum?:string)=>{
     if(busyRef.current||cancelRef.current)return;
     if(signedMode&&['submit','replay','bind-supplement','prepare-supplement'].includes(action))return;
+    if(action==='submit'&&fastTrack&&(submitDisabled||taskReadOnly||!draft))return;
     const c=context();if(!c)return;
     if(action==='replay'&&(!replayConfirmed||replayConfirmed.key!==draft?.command?.key||replayConfirmed.context!==JSON.stringify(c)))return;
     if(action==='recover'&&(!repairRecovery||repairRecovery.phase==='CONFIRMED'||
@@ -536,8 +543,19 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       else if(action==='new')saved=await acknowledgeFieldResult(c);
       else saved=await loadFieldDraft(c,runtime);
       if(action==='submit'){
-        const invalid=measurementDraftIssues(measurements).filter(issue=>issue.invalid);
-        if(invalid.length){setShowMeasurements(true);setEditingSampleId(invalid[0].sampleId??null);setNotice(invalid.map(issue=>issue.message).join('\n'));setNoticeDetail('Bổ sung các mục đã liệt kê trong Số đo hiện trường.');return;}
+        if(fastTrack){
+          if(!current(c))return;
+          if(saved.command)throw Error('field_command_pending');
+          if(fieldSubmitIssue(saved,measurementSubmitFeedback(measurements)[0])){
+            setDraft(saved);
+            setSubmitAttempted(true);
+            return;
+          }
+          setSubmitAttempted(false);
+        }else{
+          const invalid=measurementDraftIssues(measurements).filter(issue=>issue.invalid);
+          if(invalid.length){setShowMeasurements(true);setEditingSampleId(invalid[0].sampleId??null);setNotice(invalid.map(issue=>issue.message).join('\n'));setNoticeDetail('Bổ sung các mục đã liệt kê trong Số đo hiện trường.');return;}
+        }
       }
       if(action==='save'||action==='submit'||action==='camera') {
         if(saved.command)throw Error('field_command_pending');
@@ -738,7 +756,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       {localOnly?<Card style={styles.card}><Text style={styles.sectionTitle}>Đang làm việc với dữ liệu đã tải</Text><Text style={styles.muted}>Chỉ lưu nháp trên máy. Kết nối mạng để xác minh trạng thái và gửi hồ sơ.</Text></Card>:null}
       {draft&&(serverLoaded||localOnly)&&!localRecoveryBlocked?<>
         {!taskReadOnly&&!frozen?<>
-        {verifiedTask?.mode==='CONDITIONAL_FT'?<Card style={styles.card}>{checklistPolicyError?<Text style={styles.muted} accessibilityLiveRegion="polite">{checklistPolicyError}</Text>:null}<FastTrackDraftChecklist issues={fastTrackDraftIssues({...draft,measurements,locationProof:locationProof?{...locationProof,observedChainageMeters:chainage.trim()?Number(chainage.replace(',','.')):null}:null},verifiedTask,checklistPolicy)} onOpen={issue=>{if(busy||cancelling)return;if(issue.section==='measurements'){setShowMeasurements(true);setEditingSampleId(issue.sampleId??null);}else if(issue.section==='position')setShowPosition(true);else setShowEvidenceSection(true);}}/></Card>:null}
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><MaterialIcons name="straighten" size={24} color={colors.primaryDark}/></View>
           {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{m.value===null?'Chưa đo':`${m.value} ${m.unit}`}</Text></View>)}
@@ -767,8 +784,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               update(i,{value,state:value===null?'UNKNOWN':'KNOWN',unknownReason:value===null?m.unknownReason||'Chưa đo tại hiện trường':null});}}/>:null}
             {m.dimension==='LENGTH'?<View style={styles.unitRow}>{['mm','cm','m'].map(unit=><Button style={[styles.unitButton,m.unit===unit&&styles.measurementUnitSelected]} key={unit} variant={m.unit===unit?'secondary':'text'} title={unit} icon={m.unit===unit?<MaterialIcons name="check" size={18} color={colors.primaryDark}/>:undefined} disabled={busy||frozen} onPress={()=>update(i,{unit})}/>)}</View>:null}
             {showMeasurements&&normalMeasurement&&verifiedTask?.mode==='CONDITIONAL_FT'&&!taskReadOnly?<CrewFastTrackMeasurementGuide projectId={task.projectId} taskId={task.id} measurement={m}/>:null}
-            {!taskReadOnly&&measurementValidationMessage(rawValues[m.sampleId]??'')?<Text style={styles.errorText}>{measurementValidationMessage(rawValues[m.sampleId]??'')}</Text>:null}
+            {!taskReadOnly&&!showMeasurementFeedback&&measurementValidationMessage(rawValues[m.sampleId]??'')?<Text style={styles.errorText}>{measurementValidationMessage(rawValues[m.sampleId]??'')}</Text>:null}
             {!taskReadOnly?<><InputField label="Dụng cụ đo thực tế" value={m.instrument} onChangeText={instrument=>update(i,{instrument})}/><InputField label="Phương pháp đo thực tế" value={m.method} onChangeText={method=>update(i,{method})}/></>:<Text style={styles.muted}>Giá trị máy chủ: {m.value == null ? 'Chưa có' : `${m.value} ${m.unit}`}</Text>}
+            {feedbackBySample.has(m.sampleId)?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{feedbackBySample.get(m.sampleId)}</Text>:null}
             {!taskReadOnly&&m.value===null?<InputField label="Lý do chưa đo" value={m.unknownReason??''} onChangeText={unknownReason=>update(i,{unknownReason})}/>:null}
             {m.latitude==null||m.longitude==null?(taskReadOnly?<Text style={styles.muted}>Chưa có GPS quan sát{m.locationReason?` · ${m.locationReason}`:''}</Text>:<InputField label="Lý do chưa có tọa độ quan sát" value={m.locationReason??''} onChangeText={locationReason=>update(i,{locationReason})}/>):<Text>GPS quan sát trong hồ sơ máy chủ: {m.latitude}, {m.longitude}</Text>}
             <Button variant="secondary" style={styles.measurementSecondary} title="Xong số đo này" onPress={()=>{Keyboard.dismiss();setEditingSampleId(null);}}/>
@@ -828,7 +846,13 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           {showAssessmentHelp?<Text style={styles.muted}>Sau khi lưu số đo và tải ảnh, mở theo dõi thi công để gửi đánh giá trước sửa.</Text>:null}
           <Button variant="primary" title="Mở theo dõi thi công" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>
         </Card>:null}
-        {!signedMode&&!taskReadOnly&&!frozen&&!normalMeasurement?<View style={styles.submitActions}><Button variant="primary" title={supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={busy||cancelling||frozen||normalMeasurement||!!block||!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)} onPress={()=>void run('submit')}/></View>:null}
+        {!signedMode&&!taskReadOnly&&!frozen&&!normalMeasurement?<View style={styles.submitActions}>
+          <Button variant="primary" title={supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>void run('submit')}/>
+          {submitIssue?<View>
+            <Text style={styles.errorText} accessibilityLiveRegion="polite">{submitIssueSample?`${fieldMeasurementTitle(submitIssueSample.type)} · `:''}{submitIssue.message}</Text>
+            <Button variant="text" title={submitIssue.section==='measurements'?'Mở số đo':submitIssue.section==='position'?'Mở vị trí':'Mở ảnh bằng chứng'} onPress={()=>openSubmitIssue(submitIssue)}/>
+          </View>:null}
+        </View>:null}
         </>:null}
         {fieldDraftPending(draft)?<Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={typography.labelLg}>{replayConfirmed?'Xác nhận gửi lại':'Kiểm tra lần gửi'}</Text><MaterialIcons name="sync" size={20} color={colors.secondary}/></View>

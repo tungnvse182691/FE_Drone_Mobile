@@ -152,12 +152,13 @@ test('Crew timeout then late HTTP rejection never creates definitive proof or re
  assert.equal(JSON.parse(h.raw.prepare('SELECT payload FROM local_draft WHERE kind=?').get('T06A_REPAIR_COMMAND').payload).phase,'PENDING');
 });
 const {screen:mount,deferred}=require('./helpers/roadfe-screen.cjs');
-function normalScreen(stage,rows=[],extra={}){
+function normalScreen(stage,rows=[],extra={},mode){
  const h=harness();let current=h.identity,history=rows.map(row=>({...row,...(row.operation==='assessment'&&!row.payload?{payload:h.command().payload}:{})})),posts=0,resolutions=0;
  const journal={repairAssessmentMatchesDraft:h.assessmentMatchesDraft,currentRepairIdentity:()=>current,sameRepairIdentity:(a,b)=>!!a&&!!b&&['actor','scope','environment','taskId','projectId'].every(k=>a[k]===b[k])};
- const s=mount('app/(crew)/wo-detail.tsx',{exportName:'NormalRepairBootstrap',props:{stage,task:{id:h.identity.taskId,projectId:h.identity.projectId,detail:h.task,etag:'"'+h.task.version+'"'}},modules:{
+ const detail=mode==='CONDITIONAL_FT'?{...h.task,mode,repairContext:{...h.task.repairContext,mode:'FAST_TRACK'}}:h.task;
+ const s=mount('app/(crew)/wo-detail.tsx',{exportName:'NormalRepairBootstrap',props:{stage,task:{id:h.identity.taskId,projectId:h.identity.projectId,detail,etag:'"'+h.task.version+'"'}},modules:{
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'../../src/offline/database':{},'./tasks':{useCrewIdentity:()=>({scope:current?.scope,user:current?{id:current.actor}:null})},
-  '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:h.task.repairContext,reload:async()=>{}})},
+  '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:detail.repairContext,reload:async()=>{}})},
   '../../src/api/crewApi':h.api,'../../src/api/crewRepairDraft':journal,
   '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>history,readRepairFieldDraft:async()=>h.draft(),repairErrorMessage:e=>e.message,
    resolveRepairRejection:async()=>{resolutions++;history=history.map(c=>({...c,rejectionResolved:true}));},dispatchRepair:async()=>{posts++;return {phase:'CONFIRMED'};},...extra},
@@ -200,12 +201,25 @@ test('Crew step guidance exposes only the next repair milestone without dispatch
   assert.equal(f.posts(),0);f.s.unmount();
  }
 });
-test('Crew assessment waits for every BEFORE photo, not just one verified photo',async()=>{
+test('Crew assessment waits for every BEFORE photo; Fast Track offers targeted feedback without preparing a command',async()=>{
  const f=normalScreen('progress',[],{readRepairFieldDraft:async()=>({measurements:[{sampleId:'measure'}],captures:[{purpose:'BEFORE',verified:true,upload:{fileId:'file'}},{purpose:'BEFORE',verified:false}]})});
  f.s.render();await f.s.flush();
  assert.ok(!f.s.nodes().some(n=>n.props.title==='Gửi đánh giá trước sửa'));
  assert.ok(JSON.stringify(f.s.nodes()).includes('Lưu số đo và tải ảnh trước sửa để tiếp tục.'));
  assert.equal(f.posts(),0);f.s.unmount();
+ let prepares=0;
+ const g=normalScreen('progress',[],{
+  readRepairFieldDraft:async()=>({measurements:[{sampleId:'measure',type:'DepressionDepth',dimension:'LENGTH',unit:'mm',value:23,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa có GPS'}],captures:[{purpose:'BEFORE',verified:true,upload:{fileId:'file'}},{purpose:'BEFORE',verified:false}]}),
+  prepareRepairAssessment:async()=>{prepares++;},
+ },'CONDITIONAL_FT');
+ g.s.render();await g.s.flush();
+ assert.ok(!g.s.nodes().some(n=>n.props.title==='Mở ảnh bằng chứng'));
+ g.s.press('Gửi đánh giá trước sửa');await g.s.flush();
+ assert.ok(JSON.stringify(g.s.nodes()).includes('Tải ảnh trước sửa lên và chờ xác minh.'));
+ g.s.press('Mở ảnh bằng chứng');
+ assert.equal(g.s.nav.at(-1).pathname,'/(crew)/field-review');
+ assert.equal(g.s.nav.at(-1).params.section,'evidence');
+ assert.equal(prepares,0);assert.equal(g.posts(),0);g.s.unmount();
 });
 test('Crew incomplete assessment shows server reasons without technical disclosure or automatic commands',async()=>{
  const f=normalScreen('progress',[{key:'assessment',operation:'assessment',phase:'CONFIRMED',receipt:{data:{readiness:'INCOMPLETE',missingReasons:['LOCATION_UNKNOWN','REQUIRED_MEASUREMENT_MISSING','NEW_SERVER_REASON']}}}]);

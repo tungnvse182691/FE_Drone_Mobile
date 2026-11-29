@@ -133,8 +133,14 @@ test('owner FT maps every current policy/execution enum reason and leaves unknow
  for(const code of ['ASSESSMENT_REQUIRED','POLICY_UNAVAILABLE','COVERAGE_PARTIAL_OR_MISMATCH','COVERAGE_AMBIGUOUS','SOURCE_STALE'])assert.ok(!api.fastTrackReason(code).message.includes('chưa có diễn giải'));
  const unknown=api.fastTrackReason('FUTURE_<code>\n');assert.equal(unknown.code,'FUTURE_code');assert.match(unknown.message,/FUTURE_code/);assert.equal(unknown.owner,'server');assert.equal(api.fastTrackReason('ASSESSMENT_REQUIRED').owner,'crew');assert.equal(api.fastTrackReason('POLICY_UNAVAILABLE').owner,'server');
 });
-test('owner FT checklist CTA invokes the selected issue without providing execution authority',async()=>{
- let selected;const issue={section:'measurements',sampleId:'sample',message:'Độ sâu chỗ lõm: nhập dụng cụ đo thực tế.'};
- const s=screen('src/components/crew/CrewFastTrackEligibility.tsx',{exportName:'FastTrackDraftChecklist',props:{issues:[issue],onOpen:i=>selected=i},modules:{'../Button':{Button:'Button'},'../../offline/upload-queue':{},'../../api/crewFieldDraft':{},'../../api/crewFastTrackEligibility':{},'../../api/crewFastTrackFeedback':feedbackFixture().api}});s.render();
- const c=s.nodes().find(n=>n.type==='Pressable');assert.ok(c);c.props.onPress();assert.equal(selected,issue);assert.ok(!s.nodes().some(n=>n.props.title==='Bắt đầu thi công'));s.unmount();
+test('owner FT submit feedback groups each sample and excludes advisory UNKNOWN guidance',()=>{
+ const {measurementSubmitFeedback}=harness().load('src/utils/crew-draft-feedback.ts');
+ const {measurement}=feedbackFixture();
+ const unknown={...measurement,sampleId:'unknown',value:null,state:'UNKNOWN',unknownReason:'Chưa đo được'};
+ const issues=measurementSubmitFeedback([{...measurement,instrument:'',method:''},{...measurement,sampleId:'second',method:''},unknown]);
+ assert.equal(issues.length,2);
+ assert.equal(issues[0].sampleId,measurement.sampleId);
+ assert.equal(issues[0].message,'Bổ sung dụng cụ và phương pháp đo.');
+ assert.equal(issues[1].sampleId,'second');
+ assert.equal(issues[1].message,'Nhập phương pháp đo thực tế.');
 });

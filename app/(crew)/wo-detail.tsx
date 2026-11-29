@@ -1,5 +1,7 @@
 import { readCurrentSignedRepairClaim } from '../../src/api/crewSignedRepairClaim';
-import { fastTrackReason } from '../../src/api/crewFastTrackFeedback';
+import { fastTrackReason, measurementNames, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
+import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
+import { CREW_FIELD_REVIEW } from '../../src/constants/routes';
 import { useRepairBootstrap } from '../../src/hooks/useRepairBootstrap';
 import { CrewRepairFacts } from '../../src/components/crew/CrewRepairFacts';
 import { currentRepairIdentity, sameRepairIdentity, repairAssessmentMatchesDraft, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
@@ -352,6 +354,22 @@ function repairAssessmentReasonLabel(reason: string): string {
   return fastTrackReason(reason).message;
 }
 
+function beforeEvidenceReady(draft: FieldDraft) {
+  const captures=draft.captures.filter(c=>c.purpose!=='AFTER');
+  return captures.length>0&&captures.every(c=>c.verified&&c.upload?.fileId);
+}
+
+function assessmentDraftIssue(draft: FieldDraft): DraftIssue|undefined {
+  const [issue]=measurementSubmitFeedback(draft.measurements);
+  if(issue)return issue;
+  if(!beforeEvidenceReady(draft))return {
+    section:'evidence',
+    message:draft.captures.some(c=>c.purpose!=='AFTER')
+      ?'Tải ảnh trước sửa lên và chờ xác minh.'
+      :'Thêm ảnh hiện trạng hoặc ảnh đo kiểm trước sửa.',
+  };
+}
+
 /** Explicit online repair commands. Legacy repair content remains unmounted. */
 export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; stage?:'all'|'progress'|'closeout'|'overview' }) {
   const router = useRouter();
@@ -364,6 +382,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false);
   const [showRepairTechnical,setShowRepairTechnical]=useState(false);
   const [historyIdentity,setHistoryIdentity]=useState<ReturnType<typeof currentRepairIdentity>>(null);
+  const [assessmentAttempted,setAssessmentAttempted]=useState<ReturnType<typeof currentRepairIdentity>>(null);
   const [confirmation,setConfirmation]=useState<{identity:NonNullable<ReturnType<typeof currentRepairIdentity>>;key:string;kind?:'resolve'}|null>(null);
   const [showRepairSteps,setShowRepairSteps]=useState(false);
   const [showCloseoutEvidence,setShowCloseoutEvidence]=useState(false);
@@ -420,10 +439,21 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const incomplete=assessment?.receipt?.data.readiness==='INCOMPLETE';
   const assessmentReasons=Array.isArray(assessment?.receipt?.data.missingReasons)
     ? [...new Set(assessment.receipt.data.missingReasons.filter((r):r is string=>typeof r==='string').map(repairAssessmentReasonLabel))] : [];
-  const beforeCaptures=draft?.captures.filter(c=>c.purpose!=='AFTER')??[];
-  const sourceReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&!!draft?.measurements.length&&beforeCaptures.length>0&&beforeCaptures.every(c=>c.verified&&c.upload?.fileId);
+  const sourceReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&!!draft?.measurements.length&&beforeEvidenceReady(draft);
+  const assessmentDisabled=busy||!loaded||!!assessmentBlock||!!pending||rejected||activeHistory.some(c=>c.operation!=='assessment')||
+    result.status!=='ready'||result.repairContext?.status!=='Assigned';
+  const showAssessmentSubmit=(sourceReady||(fastTrack&&!!draft&&!!historyIdentity&&sameRepairIdentity(historyIdentity,live)))&&(!ready||assessmentChanged)&&!started&&!finished;
+  const assessmentIssue=fastTrack&&draft&&showAssessmentSubmit&&!assessmentDisabled&&assessmentAttempted&&sameRepairIdentity(assessmentAttempted,live)
+    ?assessmentDraftIssue(draft):undefined;
+  const issueSample=assessmentIssue?.sampleId?draft?.measurements.find(m=>m.sampleId===assessmentIssue.sampleId):undefined;
+  const openAssessmentIssue=(issue:DraftIssue)=>{
+    if(assessmentDisabled||!historyIdentity||!sameRepairIdentity(historyIdentity,currentRepairIdentity(task.projectId,task.id)))return;
+    router.push({pathname:CREW_FIELD_REVIEW,params:{id:task.id,projectId:task.projectId,section:issue.section,validation:'assessment',
+      ...(issue.sampleId?{sampleId:issue.sampleId}:{})}});
+  };
   const run=async(action:'assessment'|'start'|'finish'|'claim'|'attempt'|'replay'|'resolve')=>{
     if(lock.current)return;const i=currentRepairIdentity(task.projectId,task.id);if(!i)return;
+    if(action==='assessment'&&fastTrack&&(!showAssessmentSubmit||assessmentDisabled||!historyIdentity||!sameRepairIdentity(historyIdentity,i)))return;
     if(action==='replay'&&(!confirmation||confirmation.key!==pending?.key||!sameRepairIdentity(confirmation.identity,i)))return;
     if(action==='resolve'&&(!confirmation||confirmation.kind!=='resolve'||confirmation.key!==rejectedCommand?.key||!sameRepairIdentity(confirmation.identity,i)))return;
     setConfirmation(null);
@@ -435,7 +465,21 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id))){setDraft(field);router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:'AFTER'}});}
         return;
       }
-      const command=action==='replay'?pending:action==='start'?await prepareRepairStart(i):action==='finish'?await prepareRepairFinish(i):action==='attempt'?await prepareRepairAttempt(i):await prepareRepairAssessment(i,await readRepairFieldDraft(i));
+      let command:RepairJournalRecord|undefined;
+      if(action==='assessment') {
+        const field=await readRepairFieldDraft(i);
+        if(fastTrack){
+          if(!active.current||!sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))return;
+          if(assessmentDraftIssue(field)){
+            setDraft(field);setAssessmentAttempted(i);
+            return;
+          }
+          setAssessmentAttempted(null);
+        }
+        command=await prepareRepairAssessment(i,field);
+      }else{
+        command=action==='replay'?pending:action==='start'?await prepareRepairStart(i):action==='finish'?await prepareRepairFinish(i):await prepareRepairAttempt(i);
+      }
       if(!command)throw Error('repair_command_missing');
       const receipt=await dispatchRepair(i,command.key);
       if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id))&&receipt.phase==='CONFIRMED'&&action==='start'){
@@ -474,7 +518,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         <View style={styles.flex}><Text style={styles.hint}>Bước hiện tại</Text><Text style={styles.progressTitle}>{!loaded?'Đang đọc tiến trình…':finished?'Hồ sơ sau thi công':started?'Đang thi công':assessmentChanged?'Cần gửi lại đánh giá':ready?(task.detail?.mode==='CONDITIONAL_FT'?'Kiểm tra điều kiện sửa nhanh':'Sẵn sàng thi công'):incomplete?'Cần bổ sung đánh giá':sourceReady?'Đánh giá trước sửa':'Chuẩn bị số đo và ảnh'}</Text></View>
         <MaterialIcons name={finished?'task-alt':started?'construction':'assignment'} size={22} color={started&&!finished?'#1D4ED8':colors.secondary}/>
       </View>
-      <Text style={styles.hint}>{!loaded?'Chờ đối chiếu dữ liệu đã lưu.':finished?closeoutMessage:started?'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.':assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':ready?(task.detail?.mode==='CONDITIONAL_FT'?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
+      <Text style={styles.hint}>{!loaded?'Chờ đối chiếu dữ liệu đã lưu.':finished?closeoutMessage:started?'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.':assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':ready?(fastTrack?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':fastTrack?'Gửi đánh giá để máy chủ kiểm tra hồ sơ hiện trường.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
       <CrewPressable accessibilityRole="button" accessibilityLabel={showRepairSteps?'Thu gọn các bước':'Xem các bước'} accessibilityState={{expanded:showRepairSteps}} onPress={()=>setShowRepairSteps(v=>!v)} style={[styles.repairDisclosure,styles.progressDisclosure]}>
         <Text style={typography.labelLg}>{showRepairSteps?'Thu gọn các bước':'Xem các bước'}</Text><MaterialIcons name={showRepairSteps?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
       </CrewPressable>
@@ -525,7 +569,16 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </>:null}
     {assessmentBlock&&!started?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={[styles.hint,styles.flex]}>{assessmentBlock}</Text></View>:null}
     {assessmentChanged&&!started&&!finished?<Text accessibilityRole="alert" style={styles.hint}>Số đo, ảnh hoặc vị trí đã thay đổi trong nháp. Đánh giá cũ chưa bao gồm thay đổi này; cần gửi lại để máy chủ kiểm tra trước khi thi công.</Text>:null}
-    {sourceReady&&(!ready||assessmentChanged)&&!started&&!finished?<Button variant="primary" title={assessment?'Gửi lại đánh giá trước sửa':'Gửi đánh giá trước sửa'} disabled={busy||!loaded||!sourceReady||!!assessmentBlock||!!pending||rejected||activeHistory.some(c=>c.operation!=='assessment')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('assessment')}/>:null}
+    {showAssessmentSubmit?<Button variant="primary" title={assessment?'Gửi lại đánh giá trước sửa':'Gửi đánh giá trước sửa'} disabled={assessmentDisabled} onPress={()=>void run('assessment')}/>:null}
+    {assessmentIssue?<View style={styles.repairNotice}>
+      <MaterialIcons name="error-outline" size={20} color={colors.error}/>
+      <View style={styles.flex}>
+        <Text style={styles.body} accessibilityLiveRegion="polite">
+          {issueSample?`${measurementNames[issueSample.type]??'Số đo thực tế'} · `:''}{assessmentIssue.message}
+        </Text>
+        <Button variant="text" title={assessmentIssue.section==='evidence'?'Mở ảnh bằng chứng':'Mở số đo'} onPress={()=>openAssessmentIssue(assessmentIssue)}/>
+      </View>
+    </View>:null}
     </>:null}
     {renderHistory(history.filter(c=>c.phase!=='CONFIRMED'),false)}
     {stage!=='closeout'&&stage!=='overview'?<>
