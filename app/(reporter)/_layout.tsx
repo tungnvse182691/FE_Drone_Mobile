@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Stack, usePathname, useRouter } from 'expo-router';
-import { Alert, Keyboard, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisibility';
+import { useReporterLogout } from '../../src/components/reporter/logoutTransition';
 import { BottomNav, NavTab } from '../../src/components/BottomNav';
 import { useAuthStore } from '../../src/store/auth';
 import { isReporterSession } from '../../src/api/uploads';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { colors } from '../../src/design-tokens';
+import { colors, spacing, typography } from '../../src/design-tokens';
 import {
   PUBLIC_ROUTE_GROUP,
   REPORTER_ACCOUNT,
@@ -54,6 +55,8 @@ export default function ReporterLayout() {
   const android = Platform.OS === 'android';
   const Dock = android ? View : SafeAreaView;
   const keyboardOpening = useReporterKeyboard(state => state.opening);
+  const leaving = useReporterLogout(state => state.leaving);
+  useEffect(() => () => useReporterLogout.getState().setLeaving(false), []);
   const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [navigationHeight, setNavigationHeight] = useState(0);
@@ -102,7 +105,7 @@ export default function ReporterLayout() {
       </View>
       {/* Keep the dock at the unresized bottom. Android clips it immediately
           when the IME resizes the window, even before JS receives focus/show. */}
-      {!keyboardVisible && !keyboardOpening ? <View testID="reporter-navigation-dock" pointerEvents="box-none"
+      {!leaving && !keyboardVisible && !keyboardOpening ? <View testID="reporter-navigation-dock" pointerEvents="box-none"
         style={[styles.navigationDock, { height: viewport.height || '100%' }]}>
         <Dock
           {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.surface } } : { edges: ['bottom'] as const })}
@@ -110,6 +113,10 @@ export default function ReporterLayout() {
         >
         <BottomNav tabs={TABS} activeRoute={activeRoute} onNavigate={navigate} appearance="reporter" activeColor={colors.brandGold} />
         </Dock>
+      </View> : null}
+      {leaving ? <View testID="reporter-logout-transition" style={styles.logoutTransition} accessibilityLiveRegion="polite">
+        <ActivityIndicator color={colors.brandGold} />
+        <Text style={typography.bodyMd}>Đang đăng xuất…</Text>
       </View> : null}
     </View>
   );
@@ -129,5 +136,12 @@ const styles = StyleSheet.create({
   },
   stackArea: {
     flex: 1,
+  },
+  logoutTransition: {
+    position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
+    backgroundColor: colors.surfaceAlt,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
   },
 });

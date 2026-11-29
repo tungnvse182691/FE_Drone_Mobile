@@ -17,6 +17,7 @@ import { startNewReporterForm } from '../../src/store/uploads';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
 import { fetchProfile, passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
+import { useReporterLogout } from '../../src/components/reporter/logoutTransition';
 import { REPORTER_ACCOUNT, REPORTER_REPORT, REPORTER_TRACK } from '../../src/constants/routes';
 
 
@@ -30,6 +31,7 @@ export default function ReporterProfileScreen() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const clearSession = useReporterStore((state) => state.clearSession);
+  const leaving = useReporterLogout(state => state.leaving);
 
   const token = useAuthStore(state => state.token);
   const status = useAuthStore(state => state.status);
@@ -70,6 +72,8 @@ export default function ReporterProfileScreen() {
           text: 'Đăng xuất',
           style: 'destructive',
           onPress: () => {
+            if (useReporterLogout.getState().leaving) return;
+            useReporterLogout.getState().setLeaving(true);
             logout();
             clearSession();
             router.replace('/(auth)');
@@ -81,6 +85,8 @@ export default function ReporterProfileScreen() {
 
   const displayName = profile ? normalizeName(profile.displayName) : 'Chưa tải hồ sơ';
   const refreshing = enabled && (profileQuery.isFetching || (reportQuery.isFetching && !reportQuery.isFetchingNextPage));
+
+  if (leaving) return null;
 
   return (
     <SafeAreaScreen scroll header={<ReporterHeader title="Hồ sơ cá nhân" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}

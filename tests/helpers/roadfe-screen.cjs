@@ -26,6 +26,7 @@ function screen(file, options = {}) {
   const h = harness({rows:options.rows, modules:{react, 'expo-location':options.gps??{getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'})}, 'expo-file-system':{File:class{constructor(uri){this.uri=uri;}async arrayBuffer(){return (mediaRuntime?.files.get(this.uri)??Uint8Array.from([1,2,3])).buffer;}}}}});
   h.transport.getFileMetadata=async()=>{h.calls.push(['metadata']);const row=[...h.rows.values()].find(r=>r.uri_local&&mediaRuntime?.files.has(r.uri_local));const bytes=row?mediaRuntime.files.get(row.uri_local):Uint8Array.from([1,2,3]);return {id:'file',status:'VERIFIED',version:'fv',checksumSha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex'),sizeBytes:bytes.length};};
   const authMethods = {
+    logout: () => h.logout(),
     login: (user,pair) => h.changeAuth({status:'AUTHENTICATED',user,token:pair.accessToken}),
     beginOtp: () => h.changeAuth({...h.getAuth(),status:'OTP_PENDING'}),
     markOtpVerified: () => h.changeAuth({...h.getAuth(),status:'VERIFIED_NEEDS_LOGIN'}),
@@ -68,6 +69,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
+    if(name.endsWith('/components/AnimatedPressable'))return{AnimatedPressable:'AnimatedPressable'};
     if(name.endsWith('/components/OperatorLocalTasks'))return{OperatorLocalTasks:'OperatorLocalTasks'};
     if(name.endsWith('/components/LocalSavedDrafts'))return{LocalSavedDrafts:'LocalSavedDrafts'};
     if(name.endsWith('/components/ReporterPasswordReset'))return{ReporterPasswordReset:'ReporterPasswordReset'};

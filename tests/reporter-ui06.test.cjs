@@ -5,11 +5,12 @@ test('UI06 account keeps security actions and profile route without employee-onl
  const s=screen('app/(reporter)/account.tsx');s.h.login();s.render();await s.flush();
  assert.doesNotMatch(text(s),/Mã nhân sự|Không áp dụng|Tài khoản người dân phản ánh/);
  assert.match(text(s),/Người dân phản ánh/);
- assert.ok(s.nodes().some(n=>n.props.title==='Đổi mật khẩu'));
+ const action=label=>s.nodes().find(n=>n.type==='AnimatedPressable'&&JSON.stringify(n.props.children).includes(label));
+ assert.ok(action('Đổi mật khẩu'));
  assert.ok(!s.nodes().some(n=>n.props.title==='Gửi yêu cầu khôi phục'));
  assert.ok(!s.nodes().some(n=>n.props.testID==='account-recovery-email'));
- s.press('Đổi mật khẩu');assert.equal(s.nav.at(-1),'/(auth)/force-change-password');
- s.press('Xem hồ sơ phản ánh');assert.equal(s.nav.at(-1),'/(reporter)/profile');
+ action('Đổi mật khẩu').props.onPress();assert.equal(s.nav.at(-1),'/(auth)/force-change-password');
+ action('Xem hồ sơ phản ánh').props.onPress();assert.equal(s.nav.at(-1),'/(reporter)/profile');
  assert.equal(s.h.calls.length,0);s.unmount();
 });
 test('UI06 profile reports loaded-page statistics and offers no fabricated progress or support',async()=>{

@@ -11,6 +11,7 @@ import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { RoleCode } from '../../src/types/enums';
 import { isReporterSession } from '../../src/api/uploads';
+import { useReporterLogout } from '../../src/components/reporter/logoutTransition';
 import {
   AUTH_REGISTER,
   AUTH_FORCE_CHANGE_PASSWORD,
@@ -32,13 +33,18 @@ export default function ReporterAccountScreen() {
   const status = useAuthStore((state) => state.status);
   const logout = useAuthStore((state) => state.logout);
   const reporterSession = isReporterSession({ user, token, status });
+  const leaving = useReporterLogout(state => state.leaving);
 
   const roleLabel = user ? ROLE_LABELS[user.role_code] ?? 'Người dùng' : 'Khách';
 
   const signOut = () => {
+    if (useReporterLogout.getState().leaving) return;
+    useReporterLogout.getState().setLeaving(true);
     logout();
     router.replace('/(auth)');
   };
+
+  if (leaving) return null;
 
   if (!reporterSession) return (
     <SafeAreaScreen scroll header={<ReporterHeader title="Tài khoản" />}>

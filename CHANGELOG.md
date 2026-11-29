@@ -1,5 +1,9 @@
 # RoadGuard Mobile changelog
 
+## 2026-11-30
+
+- Reporter hiển thị trạng thái đang đăng xuất khi chuyển về đăng nhập, tránh lóe màn Khách hoặc hồ sơ cũ. Phiên vẫn được xóa ngay; bản nháp và dữ liệu chờ gửi được giữ nguyên.
+
 ## 2026-11-28
 
 - Hồ sơ Crew khai GPS theo từng ảnh khi dữ liệu có sẵn. Các lệnh đã lưu giữ nguyên nội dung và chữ ký khi gửi lại.
