@@ -37,6 +37,7 @@ export default function ReporterHomeScreen() {
   const [expandedHistoryScope, setExpandedHistoryScope] = useState<string | null>(null);
   const historyExpanded = expandedHistoryScope === recoveryScope.key;
   const [checking, setChecking] = useState(false);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
   useFocusEffect(useCallback(() => {
     let active = true;
     const current = recoveryScope.capture();
@@ -46,8 +47,8 @@ export default function ReporterHomeScreen() {
     }).catch(() => {
       if (active && current()) setHistoryMessage({ scope: recoveryScope.key, text: 'Chưa tải được nội dung gửi trước. Ảnh và nội dung vẫn được giữ trên máy.' });
     });
-    return () => { active = false; };
-  }, [enabled, recoveryScope.key]));
+    return () => { active = false; recoveryScope.invalidate(); };
+  }, [enabled, recoveryScope.key, recoveryAttempt]));
   const inspect = async (id: string) => {
     if (checking || history?.scope !== recoveryScope.key) return;
     const current = recoveryScope.capture();
@@ -106,29 +107,38 @@ export default function ReporterHomeScreen() {
       </View>
 
       {enabled && history?.scope === recoveryScope.key && history.rows.length ? <Card style={styles.recoveryCard}>
-        <Pressable testID="reporter-recovery-toggle" accessibilityRole="button"
-          accessibilityLabel="Nội dung cần kiểm tra" accessibilityState={{ expanded: historyExpanded }}
+        {history.rows.length > 1 ? <Pressable testID="reporter-recovery-toggle" accessibilityRole="button"
+          accessibilityLabel="Nội dung đã lưu" accessibilityState={{ expanded: historyExpanded }}
           onPress={() => setExpandedHistoryScope(historyExpanded ? null : recoveryScope.key)}
           style={({ pressed }) => [styles.recoveryHeader, pressed && styles.pressed]}>
           <MaterialIcons name="history" size={22} color={colors.secondary} />
           <View style={styles.recoveryText}>
-            <Text style={[typography.bodyMd, styles.recoveryTitle]}>Nội dung cần kiểm tra</Text>
-            <Text style={[typography.caption, styles.hintText]}>{history.rows.length} lần gửi cần kiểm tra</Text>
+            <Text style={[typography.bodyMd, styles.recoveryTitle]}>Nội dung đã lưu</Text>
+            <Text style={[typography.caption, styles.hintText]}>{history.rows.length} mục có thể tiếp tục</Text>
           </View>
           <MaterialIcons name={historyExpanded ? 'expand-less' : 'expand-more'} size={24} color={colors.secondary} />
-        </Pressable>
-        {historyExpanded ? <View style={styles.recoveryDetails}>
-          <Text style={[typography.caption, styles.recoveryCopy]}>Nội dung và ảnh vẫn được giữ. Kiểm tra trạng thái để tránh gửi trùng.</Text>
-          {history.rows.map((command, index) => <Pressable key={command.id}
+        </Pressable> : null}
+        {historyExpanded || history.rows.length === 1 ? <View style={historyExpanded ? styles.recoveryDetails : undefined}>
+          {history.rows.map((command, index) => {
+            const label = command.started === false ? 'Tiếp tục bản nháp' : 'Tiếp tục bản đang gửi';
+            const saved = new Date(command.updatedAt);
+            const type = command.kind === 'supplement' ? 'Bổ sung ảnh' : 'Phản ánh';
+            const detail = Number.isNaN(saved.getTime()) ? type
+              : `${type} · ${saved.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
+            return <Pressable key={command.id}
             testID={`reporter-recovery-${command.id}`} accessibilityRole="button"
-            accessibilityLabel={`Kiểm tra ${command.kind === 'supplement' ? 'bổ sung ảnh' : 'phản ánh'} ${index + 1}`}
+            accessibilityLabel={`${label}, ${detail}${history.rows.length > 1 ? `, mục ${index + 1}` : ''}`}
             accessibilityState={{ disabled: checking, busy: checking }} disabled={checking}
-            style={({ pressed }) => [styles.recoveryItem, pressed && styles.pressed]}
+            style={({ pressed }) => [historyExpanded ? styles.recoveryItem : styles.recoveryHeader, pressed && styles.pressed]}
             onPress={() => void inspect(command.id)}>
             <MaterialIcons name={command.kind === 'supplement' ? 'add-photo-alternate' : 'description'} size={20} color={colors.secondary} />
-            <Text style={[typography.bodyMd, styles.recoveryText, styles.recoveryCopy]}>{command.kind === 'supplement' ? 'Bổ sung ảnh' : 'Phản ánh'} {index + 1}</Text>
-            <Text style={[typography.caption, styles.recoveryCopy]}>{checking ? 'Đang kiểm tra…' : 'Kiểm tra'}</Text>
-          </Pressable>)}
+            <View style={styles.recoveryText}>
+              <Text style={[typography.bodyMd, styles.recoveryTitle]}>{checking ? 'Đang kiểm tra…' : label}</Text>
+              <Text style={[typography.caption, styles.recoveryCopy]}>{detail}</Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+          </Pressable>;
+          })}
           {historyMessage?.scope === recoveryScope.key ? <View style={styles.recoveryResult} testID="reporter-recovery-result" accessibilityLiveRegion="polite">
             <Text style={[typography.caption, styles.recoveryCopy]}>{historyMessage.text}</Text>
           </View> : null}
@@ -136,6 +146,7 @@ export default function ReporterHomeScreen() {
       </Card> : null}
       {enabled && historyMessage?.scope === recoveryScope.key && history?.scope !== recoveryScope.key ? <Card style={styles.recoveryCard}>
         <Text style={[typography.caption, styles.recoveryCopy]}>{historyMessage.text}</Text>
+        <Button variant="text" title="Thử tải lại bản nháp" onPress={() => setRecoveryAttempt(attempt => attempt + 1)} />
       </Card> : null}
       <View style={styles.sectionRow}>
         <Text style={[typography.titleMd, styles.sectionTitle]}>Phản ánh gần đây</Text>

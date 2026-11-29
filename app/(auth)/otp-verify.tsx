@@ -147,14 +147,7 @@ export default function OtpVerifyScreen() {
       }
       if (!isReporterSession(useAuthStore.getState())) return;
       markVerified(sessionEmail);
-      const isLoggedInAttemptCurrent = captureAttempt();
-      const draft = await useReporterStore.getState().restorePendingDraft();
-      if (!isLoggedInAttemptCurrent()) return;
-      router.replace(draft
-        ? draft.targetReportId
-          ? { pathname: '/(reporter)/report-supplement', params: { reportId: draft.targetReportId } }
-          : '/(reporter)/report'
-        : REPORTER_HOME);
+      router.replace(REPORTER_HOME);
     } catch (err) {
       if (!isCurrent()) return;
       const status = (err as { response?: { status?: number } }).response?.status;

@@ -200,7 +200,7 @@ export default function ReporterReportSupplementScreen() {
       if (!isCurrent()) return;
       const next = captureRole === 'PRIMARY' ? [saved, ...photoInputs()] : [...photoInputs(), saved];
       const nextCoords = captureRole === 'PRIMARY' ? saved.photoLocation ?? null : coords;
-      await useReporterStore.getState().savePendingDraft({description, photos: next, coords: nextCoords, targetReportId: reportId, ifMatch: expectedVersion ?? undefined, capturePolicy: REPORTER_CAPTURE_POLICY});
+      await useReporterStore.getState().savePendingDraft({photos: next, coords: nextCoords, targetReportId: reportId, ifMatch: expectedVersion ?? undefined, capturePolicy: REPORTER_CAPTURE_POLICY});
       if (!isCurrent()) return;
       metadata.current.set(saved.uri, saved);
       setPhotos(next.map(p => p.uri)); setCoords(nextCoords);
@@ -222,7 +222,7 @@ export default function ReporterReportSupplementScreen() {
       const removed = metadata.current.get(photos[index]);
       const next = photoInputs().filter((_, i) => i !== index);
       const nextCoords = removed?.captureRole === 'PRIMARY' ? null : coords;
-      await useReporterStore.getState().savePendingDraft({description, photos: next, coords: nextCoords, targetReportId: reportId, ifMatch: expectedVersion ?? undefined, capturePolicy: REPORTER_CAPTURE_POLICY});
+      await useReporterStore.getState().savePendingDraft({photos: next, coords: nextCoords, targetReportId: reportId, ifMatch: expectedVersion ?? undefined, capturePolicy: REPORTER_CAPTURE_POLICY});
       if (!isCurrent()) return;
       setPhotos(next.map(p => p.uri)); setCoords(nextCoords);
       if (removed?.captureRole === 'PRIMARY') setNotice('Chụp lại ảnh chính để lấy GPS mới; ảnh phụ không nhận GPS cũ.');
@@ -394,10 +394,12 @@ export default function ReporterReportSupplementScreen() {
             label="Nội dung bổ sung"
             value={description}
             onChangeText={(text) => {
+              const isCurrent = scope.capture();
+              if (!isCurrent() || !restored || !expectedVersion || draftLocked || submittingRef.current) return;
               setDescription(text);
-              if (error) {
-                setError(null);
-              }
+              setError(null);
+              void useReporterStore.getState().savePendingDraft({ descriptionOnly: text, targetReportId: reportId, ifMatch: expectedVersion })
+                .catch(() => { if (isCurrent()) setError('Chưa lưu được nội dung. Chỉnh lại mô tả để thử lưu.'); });
             }}
             placeholder="Mô tả thêm hiện trạng hoặc vị trí cần làm rõ…"
             multiline
@@ -414,8 +416,8 @@ export default function ReporterReportSupplementScreen() {
             {photos.map((uri, index) => (
               <View key={`${uri}-${index}`} style={styles.photoWrapper}>
                 <Image source={{ uri }} style={styles.photo} accessibilityLabel={`Ảnh bổ sung ${index + 1}`} />
-                <PhotoUploadStatus progressPercent={phase === 'submitting' && submitProgress?.phase === 'uploading' ? submitProgress.photoPercentages?.[metadata.current.get(uri)?.itemId ?? ''] : undefined} index={index} item={queueItems.find(item => item.partitionId === reporterContext().partition && (item.id === metadata.current.get(uri)?.itemId || item.uriLocal === uri))}
-                  active={queueItems.some(item => item.partitionId === reporterContext().partition && (item.id === metadata.current.get(uri)?.itemId || item.uriLocal === uri) && busyPhotoIds.includes(item.id))} />
+                <PhotoUploadStatus progressPercent={phase === 'submitting' && submitProgress?.phase === 'uploading' ? submitProgress.photoPercentages?.[metadata.current.get(uri)?.itemId ?? ''] : undefined} index={index} item={queueItems.find(item => item.partitionId === reporterContext().partition && item.id === (metadata.current.get(uri)?.itemId ?? metadata.current.get(uri)?.uploadReservationId))}
+                  active={queueItems.some(item => item.partitionId === reporterContext().partition && item.id === (metadata.current.get(uri)?.itemId ?? metadata.current.get(uri)?.uploadReservationId) && busyPhotoIds.includes(item.id))} />
                 {!busy && !draftLocked ? <Pressable
                   onPress={() => handleRemovePhoto(index)}
                   style={styles.photoRemove}

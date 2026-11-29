@@ -88,7 +88,8 @@ export function startNewReporterForm() {
 }
 export function assertReporterContext(context: ReturnType<typeof reporterContext>) {
   const live = reporterContext();
-  if (live.partition !== context.partition || live.epoch !== context.epoch || live.draftStorageKey !== context.draftStorageKey)
+  if (live.session !== context.session || live.partition !== context.partition ||
+      live.epoch !== context.epoch || live.draftStorageKey !== context.draftStorageKey)
     throw { code: 'auth_unauthorized', status: 401 };
 }
 function requestedPartition(requested?: string) {
@@ -173,6 +174,7 @@ export interface UploadQueueItem {
 }
 
 export interface EnqueuePhotoInput {
+  id?: string;
   vault?: MediaVaultReference;
   uriLocal: string;
   fileName: string;
@@ -692,7 +694,7 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
         ? input.accuracyMeters
         : null;
     const item: UploadQueueItem = {
-      id: uuidv4(),
+      id: input.id ?? uuidv4(),
       partitionId: context.partition,
       uriLocal: input.uriLocal,
       ...(input.vault===undefined?{}:{vault:{...input.vault}}),

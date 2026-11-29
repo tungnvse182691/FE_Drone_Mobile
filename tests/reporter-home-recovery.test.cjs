@@ -12,7 +12,7 @@ function fixture(check = async () => ({kind:'create',isCurrent:()=>true})) {
     '../../src/api/reporterApi':{reporterReportsOptions:()=>({}),canShowReportPages:()=>true,reportItemsFromPages:()=>[]},
     '../../src/components/AnimatedPressable':{AnimatedPressable:'AnimatedPressable'},
     '../../src/components/Card':{Card:'Card'},
-    '../../src/store/reporter':{useReporterDraftScope:()=>({key:scope,capture:()=>{const captured=scope;return ()=>captured===scope;}})},
+    '../../src/store/reporter':{useReporterDraftScope:()=>({key:scope,invalidate:()=>{},capture:()=>{const captured=scope;return ()=>captured===scope;}})},
     '../../src/store/reporterRecovery':{
       listHistoricalReporterCommands:async()=>scope==='session-a'?[{id:'old-create',kind:'create'},{id:'old-supplement',kind:'supplement'}]:[],
       openHistoricalReporterCommand:async (id,isCurrent)=>{calls.push(id);const result=await check();return {...result,isCurrent:()=>isCurrent() && (result.isCurrent?.() ?? true)};},

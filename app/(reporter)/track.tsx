@@ -15,6 +15,7 @@ import { isReporterSession } from '../../src/api/uploads';
 import { Button } from '../../src/components/reporter/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
+import { startNewReporterForm } from '../../src/store/uploads';
 import { publishedRepairProgress } from '../../src/api/reporterProgress';
 
 const LOAD_ERROR = 'Không tải được danh sách phản ánh. Vui lòng thử lại.';
@@ -62,7 +63,7 @@ export default function ReporterTrackScreen() {
             title="Chưa có phản ánh nào"
             message="Bạn chưa gửi phản ánh nào bằng email này."
             actionLabel="Gửi phản ánh mới"
-            onAction={() => router.push(REPORTER_REPORT)}
+            onAction={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
           />
         ) : null}
 

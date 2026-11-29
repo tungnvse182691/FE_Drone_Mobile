@@ -27,6 +27,8 @@ export interface DraftPhoto {
   photoLocation?: { latitude: number; longitude: number; accuracyMeters: number | null } | null;
   locationSource?: import('../types/position').ReportLocationSource;
   itemId?: string;
+  /** Durable reservation written before the upload ledger row. */
+  uploadReservationId?: string;
   /** Admission proof for NEW durable selections; never backfilled onto historical media. */
   sizeBytes?: number;
   checksumSha256?: string;
@@ -51,8 +53,9 @@ export interface ReporterDraft {
   submitRequested: boolean;
 }
 
-type DraftInput = Pick<ReporterDraft, 'description' | 'photos' | 'coords'> & { capturePolicy: typeof REPORTER_CAPTURE_POLICY } &
-  Pick<Partial<ReporterDraft>, 'targetReportId' | 'ifMatch' | 'submitRequested'>;
+type DraftInput = Pick<ReporterDraft, 'photos' | 'coords'> & { capturePolicy: typeof REPORTER_CAPTURE_POLICY } &
+  Pick<Partial<ReporterDraft>, 'description' | 'targetReportId' | 'ifMatch' | 'submitRequested'>;
+type DraftDescriptionEdit = { descriptionOnly: string } & Pick<ReporterDraft, 'targetReportId' | 'ifMatch'>;
 
 type ReporterContext = ReturnType<typeof reporterContext>;
 const draftKey = (context: ReporterContext) => context.draftStorageKey ?? `reporter-pending-v3:${context.partition}`;
@@ -88,9 +91,6 @@ function serializeDraft<T>(action: () => Promise<T>): Promise<T> {
   draftMutation = next;
   return next;
 }
-function hasDraftContent(draft: ReporterDraft | null): draft is ReporterDraft {
-  return Boolean(draft && !draft.retired && (draft.description.trim() || draft.photos.length || draft.request || draft.resultReportId || draft.submitRequested));
-}
 async function readPending(context: ReporterContext): Promise<ReporterDraft | null> {
   let phase = 'storage_open';
   try {
@@ -100,7 +100,7 @@ async function readPending(context: ReporterContext): Promise<ReporterDraft | nu
   const draft = await getDraft<ReporterDraft>(db, draftKey(context)) ?? (context.draftStorageKey ? null
     : await getDraft<ReporterDraft>(db, `reporter-pending-v2:${context.partition}`));
   assertReporterContext(context);
-  if (hasDraftContent(draft)) return provenanceMatches(draft, context) ? draft : null;
+  if (draft && !draft.retired && provenanceMatches(draft, context)) return draft;
   // Same device/environment is not ownership proof. No guest claim contract exists;
   // never read or rewrite guest/legacy rows on behalf of an authenticated account.
   return null;
@@ -122,7 +122,7 @@ export const GUEST_DRAFT_NOTICE = 'Nháp khách được giữ riêng trên thi�
  * Token refresh may invalidate UI work conservatively; it never moves pending data. */
 export function useReporterDraftScope() {
   useAuthStore(state => state);
-  useUploadsStore(state => state.partitionId);
+  useUploadsStore(() => JSON.stringify(reporterContext()));
   const context = reporterContext();
   const mounted = useRef(true);
   const generation = useRef(0);
@@ -162,6 +162,7 @@ export function reporterFailureMessage(error: unknown): string {
     return 'Chưa xác nhận kết quả gửi. Nháp và khóa lệnh được giữ nguyên để đối soát.';
   if (code === 'source_not_ready') return 'Ảnh đang chờ xác minh. Chưa gửi phản ánh; ảnh và lệnh vẫn được giữ.';
   if (code === 'local_photo_missing') return 'Không đọc được ảnh cục bộ. Nháp vẫn còn; vui lòng chọn lại ảnh.';
+  if (code === 'reporter_upload_binding_unknown') return 'Chưa xác định được ảnh thuộc lần gửi nào. Nháp và ảnh vẫn được giữ trên máy.';
   if (code === 'draft_locked') return 'Lần gửi trước chưa được xác nhận. Giữ nguyên nội dung và bấm gửi lại để kiểm tra.';
   if (status === 400 || status === 422) return 'Thông tin hoặc điều kiện gửi chưa hợp lệ. Nháp được giữ nguyên.';
   if (status === 409) return 'Yêu cầu xung đột với dữ liệu máy chủ. Nháp và khóa lệnh được giữ nguyên.';
@@ -202,7 +203,7 @@ interface ReporterSessionState {
   pendingDraft: ReporterDraft | null;
   restorePendingDraft: () => Promise<ReporterDraft | null>;
   restoreStartedCommand: () => Promise<ReporterDraft | null>;
-  savePendingDraft: (input: DraftInput) => Promise<ReporterDraft>;
+  savePendingDraft: (input: DraftInput | DraftDescriptionEdit) => Promise<ReporterDraft>;
   bindPendingDraft: () => Promise<ReporterDraft | null>;
   submitPendingDraft: (options?: SubmissionOptions) => Promise<string>;
   renewSupplementDraft: () => Promise<ReporterDraft>;
@@ -238,28 +239,32 @@ export const useReporterStore = create<ReporterSessionState>()(
         }
         return draft;
       },
-      savePendingDraft: (input) => {
+      savePendingDraft: (change) => {
         const context = reporterContext();
         return serializeDraft(async () => {
         assertReporterContext(context);
         const ownerId = context.ownerId;
-        const current = get().pendingDraft;
-        let previous = hasDraftContent(current) && provenanceMatches(current, context) ? current : await readPending(context);
+        let previous = await readPending(context);
         assertReporterContext(context);
         if (submission) throw { code: 'draft_locked' };
         if (previous?.ownerId && previous.ownerId !== ownerId) throw { code: 'access_forbidden', status: 403 };
-        if (input.submitRequested && reportDescriptionError(input.description)) throw { code: 'validation_error', status: 400 };
         // Preserve legacy unsent rows byte-for-byte before using the active pointer.
-        if (input.submitRequested && previous && !isStartedReporterCommand(previous)) {
+        if (previous && !isStartedReporterCommand(previous) && previous.capturePolicy !== REPORTER_CAPTURE_POLICY) {
           const db = await draftDb();
           assertReporterContext(context);
           await saveDraft(db, `reporter-unstarted-history-v1:${context.partition}:${previous.id}`, 'reporter_pending_v1', previous as unknown as Record<string, unknown>);
           assertReporterContext(context);
           previous = null;
         }
+        const input: DraftInput = 'descriptionOnly' in change
+          ? { description: change.descriptionOnly, targetReportId: change.targetReportId, ifMatch: change.ifMatch,
+            photos: previous?.photos ?? [], coords: previous?.coords ?? null, capturePolicy: REPORTER_CAPTURE_POLICY }
+          : change;
+        const description = input.description ?? previous?.description ?? '';
+        if (input.submitRequested && reportDescriptionError(description)) throw { code: 'validation_error', status: 400 };
         if (previous?.request || (previous && isStartedReporterCommand(previous))) {
           const same = previous.targetReportId === input.targetReportId &&
-            JSON.stringify(previous.coords) === JSON.stringify(input.coords) && previous.description === input.description &&
+            JSON.stringify(previous.coords) === JSON.stringify(input.coords) && previous.description === description &&
             previous.photos.map(p => p.uri).join('\n') === input.photos.map(p => p.uri).join('\n');
           if (!same) throw { code: 'draft_locked' };
           return previous;
@@ -281,8 +286,9 @@ export const useReporterStore = create<ReporterSessionState>()(
           ...(capturePolicy ? {capturePolicy} : {}),
           id: previous?.id ?? uuidv4(), commandKey: previous?.commandKey ?? uuidv4(), ownerId: previous?.ownerId ?? ownerId,
           provenance: { environment: context.environment, session: context.storageSession },
-          description: input.description, photos: input.photos.map(photo => ({ ...photo,
-            itemId: previous?.photos.find(p => p.uri === photo.uri)?.itemId ?? photo.itemId })),
+          description, photos: input.photos.map(photo => {
+            return input.submitRequested ? { ...photo, uploadReservationId: uuidv4() } : photo;
+          }),
           coords: input.coords, targetReportId: input.targetReportId, ifMatch: input.ifMatch ?? previous?.ifMatch,
           submitRequested: input.submitRequested ?? previous?.submitRequested ?? false,
         };
@@ -382,32 +388,48 @@ export const useReporterStore = create<ReporterSessionState>()(
             const photo = draft.photos[index];
             let id = photo.itemId;
             if (!id) {
-              let bytes: Uint8Array;
-              try {
-                bytes = await readReporterPhotoBytes(photo,()=>{try{assertOwner();return true;}catch{return false;}});
-              } catch (error) {
+              const existing = useUploadsStore.getState().items.find(item => item.id === photo.uploadReservationId);
+              // A previous version did not reserve an ID. Never guess the origin
+              // of a ledger row based only on a path that can be reused.
+              if (!photo.uploadReservationId && useUploadsStore.getState().items.some(item =>
+                item.partitionId === context.partition && item.uriLocal === photo.uri))
+                throw { code: 'reporter_upload_binding_unknown' };
+              id = existing?.id;
+              if (!id) {
+                let bytes: Uint8Array;
+                try {
+                  bytes = await readReporterPhotoBytes(photo,()=>{try{assertOwner();return true;}catch{return false;}});
+                } catch (error) {
+                  assertOwner();
+                  if ((error as { stage?: string })?.stage === 'local_read') throw error;
+                  throw { code: 'local_photo_read_failed', stage: 'local_read' };
+                }
                 assertOwner();
-                if ((error as { stage?: string })?.stage === 'local_read') throw error;
-                throw { code: 'local_photo_read_failed', stage: 'local_read' };
+                if (!bytes.length || bytes.length > MAX_PHOTO_BYTES) throw { code: 'validation_error', status: 400 };
+                const checksumSha256 = await sha256HexOfBytes(bytes);
+                assertOwner();
+                if ((photo.checksumSha256 && photo.checksumSha256 !== checksumSha256) ||
+                    (photo.sizeBytes !== undefined && photo.sizeBytes !== bytes.length)) throw { code: 'upload_bytes_changed', stage: 'local_read' };
+                // Explicit null on new photos must never inherit another photo's fix.
+                const fix = photo.photoLocation === undefined ? draft.coords : photo.photoLocation;
+                const location = buildReportEvidenceLocation(fix?.latitude, fix?.longitude, fix?.accuracyMeters);
+                const reservedId = photo.uploadReservationId ?? uuidv4();
+                if (!photo.uploadReservationId) {
+                  await putDraft({ ...draft, photos: draft.photos.map((p, i) => i === index ? { ...p, uploadReservationId: reservedId } : p) });
+                }
+                assertActive();
+                id = await queue.enqueuePhoto({ id: reservedId, partitionId: context.partition, uriLocal: photo.uri, fileName: photo.fileName, mediaType: photo.mediaType,
+                  sizeBytes: bytes.length, checksumSha256, capturedAt: photo.capturedAt, ...(photo.vault===undefined?{}:{vault:photo.vault}),
+                  locationSource: location ? photo.locationSource ?? sourceFor(true) : 'UNKNOWN', ...location });
               }
-              assertOwner();
-              if (!bytes.length || bytes.length > MAX_PHOTO_BYTES) throw { code: 'validation_error', status: 400 };
-              const checksumSha256 = await sha256HexOfBytes(bytes);
-              assertOwner();
-              if ((photo.checksumSha256 && photo.checksumSha256 !== checksumSha256) ||
-                  (photo.sizeBytes !== undefined && photo.sizeBytes !== bytes.length)) throw { code: 'upload_bytes_changed', stage: 'local_read' };
-              // Explicit null on new photos must not inherit a screen/another photo's fix.
-              // Undefined preserves historical unstarted drafts; bound uploads/requests stay immutable.
-              const fix = photo.photoLocation === undefined ? draft.coords : photo.photoLocation;
-              const location = buildReportEvidenceLocation(fix?.latitude, fix?.longitude, fix?.accuracyMeters);
-              id = await queue.enqueuePhoto({ partitionId: context.partition, uriLocal: photo.uri, fileName: photo.fileName, mediaType: photo.mediaType,
-                sizeBytes: bytes.length, checksumSha256, capturedAt: photo.capturedAt, ...(photo.vault===undefined?{}:{vault:photo.vault}),
-                locationSource: location ? photo.locationSource ?? sourceFor(true) : 'UNKNOWN', ...location });
-              await putDraft({ ...draft, photos: draft.photos.map((p, i) => i === index ? { ...p, itemId: id } : p) });
             }
             const linked = useUploadsStore.getState().items.find(p => p.id === id);
             if (!linked || linked.partitionId !== context.partition || linked.uriLocal !== photo.uri ||
-                linked.fileName !== photo.fileName || linked.mediaType !== photo.mediaType) throw { code: 'access_forbidden', status: 403 };
+                linked.fileName !== photo.fileName || linked.mediaType !== photo.mediaType ||
+                (photo.sizeBytes !== undefined && linked.sizeBytes !== photo.sizeBytes) ||
+                (photo.checksumSha256 !== undefined && linked.checksumSha256 !== photo.checksumSha256) ||
+                (linked.vault?.assetId !== photo.vault?.assetId)) throw { code: 'access_forbidden', status: 403 };
+            if (!photo.itemId) await putDraft({ ...draft, photos: draft.photos.map((p, i) => i === index ? { ...p, itemId: id } : p) });
           }
           // Persist every photo binding serially before starting independent transfers.
           // Settle both workers before rejecting; no orphan worker may keep dispatching.
@@ -477,12 +499,12 @@ export const useReporterStore = create<ReporterSessionState>()(
                 locationSource: location ? item.locationSource : 'UNKNOWN' as const, ...(location ? { location } : {}) };
             });
             await putDraft({ ...draft, request: { description: draft.description, evidence },
-              ...(draft.targetReportId ? { commandOutcome: 'PREPARED' as const } : {}) });
+              commandOutcome: 'PREPARED' });
           }
           assertOwner();
           if (!draft.resultReportId) {
             const firstDispatch = draft.commandOutcome === 'PREPARED';
-            if (draft.targetReportId) await putDraft({ ...draft, commandOutcome: 'UNKNOWN_OUTCOME' });
+            if (draft.commandOutcome !== 'UNKNOWN_OUTCOME') await putDraft({ ...draft, commandOutcome: 'UNKNOWN_OUTCOME' });
             let result;
             assertActive();
             progress('submitting', draft.photos.length, draft.photos.length);

@@ -1,6 +1,6 @@
 import 'react-native-gesture-handler';
 import { ReactNode, useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { Stack, useRouter, useSegments } from 'expo-router';
@@ -16,8 +16,6 @@ import {
   ROLE_HOMES,
   WEB_ONLY_ROLE_MESSAGE,
 } from '../src/constants/routes';
-import { useReporterStore } from '../src/store/reporter';
-import { reporterContext, assertReporterContext } from '../src/store/uploads';
 import { Toast } from '../src/components/Toast';
 import { hasAuthenticatedSession, type MobileSession } from '../src/api/uploads';
 
@@ -78,7 +76,6 @@ function AuthGuard({ children }: { children: ReactNode }) {
   const segments: string[] = useSegments();
   const router = useRouter();
   const [showWebOnlyToast, setShowWebOnlyToast] = useState(false);
-  const [restoreError,setRestoreError]=useState(false),[restoreRetry,setRestoreRetry]=useState(0);
   const [showLocalTasks, setShowLocalTasks] = useState(false);
   const closeLocalTasks = useCallback(() => setShowLocalTasks(false), []);
 
@@ -94,32 +91,8 @@ function AuthGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (authReady === false) return;
     const destination = authGuardDestination({ user, token, status }, segments, !!forcedChangeUsername);
-    let cancelled=false;
-    setRestoreError(false);
-    if (destination && segments[0] === '(auth)' && user?.role_code === 'REPORTER' &&
-        hasAuthenticatedSession({ user, token, status }) && !user.must_change_password) {
-      // One navigation owner: login commits the session, this guard waits for exact-owned restore.
-      void (async()=>{
-        try {
-          const context=reporterContext();
-          assertReporterContext(context);
-          const draft=await useReporterStore.getState().restoreStartedCommand();
-          if(cancelled)return;
-          assertReporterContext(context);
-          const owned=draft?.ownerId===user.id&&draft.provenance?.environment===context.environment&&
-            draft.provenance?.session===context.session&&!draft.retired;
-          router.replace(owned ? (draft.targetReportId
-            ? {pathname:'/(reporter)/report-supplement',params:{reportId:draft.targetReportId}}
-            : '/(reporter)/report') : destination as any);
-        }catch{
-          // Failed restore is not evidence of empty data. Preserve the draft and offer explicit retry.
-          const current=useAuthStore.getState();
-          if(!cancelled&&current.user?.id===user.id&&current.token===token&&current.status===status)setRestoreError(true);
-        }
-      })();
-    } else if (destination) router.replace(destination as any);
-    return ()=>{cancelled=true;};
-  }, [authReady, user, token, status, forcedChangeUsername, segments, router, restoreRetry]);
+    if (destination) router.replace(destination as any);
+  }, [authReady, user, token, status, forcedChangeUsername, segments, router]);
 
   return (
     <View style={styles.guardRoot}>
@@ -148,10 +121,6 @@ function AuthGuard({ children }: { children: ReactNode }) {
           </>}
         </View>
       ) : null}
-      {restoreError ? <View accessibilityLiveRegion="polite">
-        <Text>Chưa khôi phục được lệnh đang gửi. Dữ liệu được giữ nguyên; vui lòng thử lại.</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Thử khôi phục lệnh đang gửi" onPress={()=>setRestoreRetry(n=>n+1)}><Text>Thử khôi phục lệnh đang gửi</Text></Pressable>
-      </View> : null}
       {showWebOnlyToast ? <Toast type="warning" message={WEB_ONLY_ROLE_MESSAGE} duration={WEB_ONLY_TOAST_MS} /> : null}
     </View>
   );

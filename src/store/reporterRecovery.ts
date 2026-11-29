@@ -2,9 +2,22 @@ import { reporterContext, assertReporterContext, openReporterRecoveryPartition }
 import { fetchMe } from '../api/authApi';
 import { getOwnReportReal } from '../api/reporterApi';
 import { openDatabase, initDatabase, getDraftsByKind } from '../offline/database';
-import type { ReporterDraft } from './reporter';
+import { isStartedReporterCommand, type ReporterDraft } from './reporter';
+import { REPORTER_CAPTURE_POLICY } from '../api/reporterValidation';
 
-export interface HistoricalReporterCommand { id: string; kind: 'create' | 'supplement' }
+export interface HistoricalReporterCommand {
+  id: string;
+  kind: 'create' | 'supplement';
+  started: boolean;
+  updatedAt: string;
+}
+const partitionFor = (draft: ReporterDraft) =>
+  `reporter-v2:${JSON.stringify([draft.provenance.environment, draft.ownerId, draft.provenance.session])}`;
+function isActiveSlot(key: string, draft: ReporterDraft) {
+  const partition = partitionFor(draft);
+  return key === `reporter-pending-v3:${partition}` || key === `reporter-pending-v2:${partition}` ||
+    key.startsWith(`reporter-command-v1:${partition}:`);
+}
 let database: ReturnType<typeof openDatabase> | undefined;
 let initialized: Promise<void> | undefined;
 async function candidates() {
@@ -18,15 +31,24 @@ async function candidates() {
   assertReporterContext(context);
   const rows = await getDraftsByKind<ReporterDraft>(db, 'reporter_pending_v1');
   assertReporterContext(context);
-  return { context, rows: rows.filter(({ payload: p }) => p && !p.retired && p.ownerId === context.ownerId &&
-    p.provenance?.environment === context.environment && p.provenance.session &&
-    (p.submitRequested || p.request || p.resultReportId || p.commandOutcome || p.photos?.some(photo => photo.itemId))) };
+  const owned = rows.filter(({ payload: p }) => p && p.ownerId === context.ownerId &&
+    p.provenance?.environment === context.environment && p.provenance.session);
+  const retired = new Set(owned.filter(({ payload }) => payload.retired).map(({ payload }) => payload.id));
+  return { context, rows: owned.filter(({ id, payload: p }) => !retired.has(p.id) && isActiveSlot(id, p) &&
+    (isStartedReporterCommand(p) || (p.capturePolicy === REPORTER_CAPTURE_POLICY && (p.description.trim() || p.photos.length)))) };
 }
 
 /** No payload, media URI, key or signed URL leaves this read-only module. */
 export async function listHistoricalReporterCommands(): Promise<HistoricalReporterCommand[]> {
   const { rows } = await candidates();
-  return rows.map(row => ({ id: row.payload.id, kind: row.payload.targetReportId ? 'supplement' : 'create' }));
+  const seen = new Set<string>();
+  return rows.flatMap(row => {
+    const draft = row.payload;
+    if (seen.has(draft.id)) return [];
+    seen.add(draft.id);
+    return [{ id: draft.id, kind: draft.targetReportId ? 'supplement' : 'create',
+      started: isStartedReporterCommand(draft), updatedAt: row.updated_at }];
+  });
 }
 
 /** Explicit user choice; read and authenticate only. Sending requires a second
@@ -36,10 +58,6 @@ export async function openHistoricalReporterCommand(id: string, isCurrent: () =>
   const row = rows.find(row => row.payload.id === id);
   if (!row) throw { code: 'access_forbidden', status: 403 };
   const draft = row.payload;
-  const partition = `reporter-v2:${JSON.stringify([context.environment, context.ownerId, draft.provenance.session])}`;
-  if (row.id !== `reporter-pending-v3:${partition}` && row.id !== `reporter-pending-v2:${partition}` &&
-      !row.id.startsWith(`reporter-command-v1:${partition}:`))
-    throw { code: 'source_not_ready' };
   if (draft.targetReportId) {
     const found = await getOwnReportReal(draft.targetReportId);
     assertReporterContext(context);

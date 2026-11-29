@@ -76,6 +76,8 @@ export default function ReporterReportScreen() {
   };
 
   const [description, setDescription] = useState('');
+  const [descriptionSaveFailed, setDescriptionSaveFailed] = useState(false);
+  const descriptionRevision = useRef(0);
   const [coords, setCoords] = useState<Coords | null>(null);
   const [gpsStatus, setGpsStatus] = useState('GPS sẽ được lấy khi chụp ảnh chính.');
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -93,7 +95,8 @@ export default function ReporterReportScreen() {
   const photoMeta = useRef<Map<string, DraftPhoto>>(new Map());
   const queueItems = useUploadsStore(state => state.items);
   const busyPhotoIds = useUploadsStore(state => state.busyItemIds);
-  const draftLocked = useReporterStore(state => Boolean(state.pendingDraft?.submitRequested || state.pendingDraft?.request || state.pendingDraft?.photos.some(photo => photo.itemId)));
+  const pendingDraft = useReporterStore(state => state.pendingDraft);
+  const draftLocked = Boolean(pendingDraft?.submitRequested || pendingDraft?.request || pendingDraft?.photos.some(photo => photo.itemId));
   const scope = useReporterDraftScope();
   const [dataScope, setDataScope] = useState('');
   const photoInputs = () => photos.map(uri => {
@@ -120,7 +123,7 @@ export default function ReporterReportScreen() {
     const isCurrent = scope.capture();
     setRestored(false);
     setRestoreFailed(false); setDataScope('');
-    setDescription(''); updatePhotos(() => []); setCoords(null); setCameraOpen(false); setShowVerifiedPhotos(false);
+    setDescription(''); setDescriptionSaveFailed(false); updatePhotos(() => []); setCoords(null); setCameraOpen(false); setShowVerifiedPhotos(false);
     setErrors({}); setSubmitError(null); setSubmitting(false); setSubmitProgress(null);
     photoMeta.current = new Map(); completed.current = false; submitted.current = false;
     void useReporterStore.getState().restoreStartedCommand().then(draft => {
@@ -153,7 +156,19 @@ export default function ReporterReportScreen() {
     };
   }, [scope.key, restoreAttempt]));
 
-
+  const saveDescription = (text: string) => {
+    const isCurrent = scope.capture();
+    if (!isCurrent() || !restored || dataScope !== scope.key || draftLocked || submitted.current) return;
+    const revision = ++descriptionRevision.current;
+    setDescription(text);
+    setErrors(current => ({ ...current, description: '' }));
+    if (!isReporterSession(useAuthStore.getState())) return;
+    void useReporterStore.getState().savePendingDraft({ descriptionOnly: text }).then(() => {
+      if (isCurrent() && revision === descriptionRevision.current) setDescriptionSaveFailed(false);
+    }, () => {
+      if (isCurrent() && revision === descriptionRevision.current) setDescriptionSaveFailed(true);
+    });
+  };
 
   const handleCameraPermission = async () => {
     const isCurrent = scope.capture();
@@ -189,7 +204,7 @@ export default function ReporterReportScreen() {
       if (!isCurrent()) return;
       const next = captureRole === 'PRIMARY' ? [saved, ...photoInputs()] : [...photoInputs(), saved];
       const nextCoords = captureRole === 'PRIMARY' ? saved.photoLocation ?? null : coords;
-      await useReporterStore.getState().savePendingDraft({description, photos: next, coords: nextCoords, capturePolicy: REPORTER_CAPTURE_POLICY});
+      await useReporterStore.getState().savePendingDraft({photos: next, coords: nextCoords, capturePolicy: REPORTER_CAPTURE_POLICY});
       if (!isCurrent()) return;
       photoMeta.current.set(saved.uri, saved);
       updatePhotos(() => next.map(p => p.uri));
@@ -212,7 +227,7 @@ export default function ReporterReportScreen() {
       const removed = photoMeta.current.get(photos[index]);
       const next = photoInputs().filter((_, i) => i !== index);
       const nextCoords = removed?.captureRole === 'PRIMARY' ? null : coords;
-      await useReporterStore.getState().savePendingDraft({description, photos: next, coords: nextCoords, capturePolicy: REPORTER_CAPTURE_POLICY});
+      await useReporterStore.getState().savePendingDraft({photos: next, coords: nextCoords, capturePolicy: REPORTER_CAPTURE_POLICY});
       if (!isCurrent()) return;
       updatePhotos(() => next.map(p => p.uri)); setCoords(nextCoords);
       if (removed?.captureRole === 'PRIMARY') setGpsStatus('Chụp lại ảnh chính để lấy GPS mới; ảnh phụ không nhận GPS cũ.');
@@ -244,7 +259,9 @@ export default function ReporterReportScreen() {
     setSubmitting(true); setSubmitError(null); setSubmitProgress(null);
     try {
       if (!isCurrent()) return;
-      await useReporterStore.getState().savePendingDraft({ description: description.trim(), photos: photoInputs(), coords, capturePolicy: REPORTER_CAPTURE_POLICY, submitRequested: true });
+      if (!draftLocked) {
+        await useReporterStore.getState().savePendingDraft({ description: description.trim(), photos: photoInputs(), coords, capturePolicy: REPORTER_CAPTURE_POLICY, submitRequested: true });
+      }
       if (!isCurrent()) return;
       const reportId = await useReporterStore.getState().submitPendingDraft({ isCurrent,
         onProgress: progress => { if (isCurrent()) setSubmitProgress(progress); } });
@@ -315,8 +332,9 @@ export default function ReporterReportScreen() {
   }
 
   const photoItem = (uri: string) => {
+    const photo = pendingDraft?.photos.find(p => p.uri === uri) ?? photoMeta.current.get(uri);
     const item = queueItems.find(row => row.partitionId === reporterContext().partition &&
-      (row.id === photoMeta.current.get(uri)?.itemId || row.uriLocal === uri));
+      row.uriLocal === uri && row.id === (photo?.itemId ?? photo?.uploadReservationId));
     return item;
   };
 
@@ -402,10 +420,7 @@ export default function ReporterReportScreen() {
             onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
             label="Mô tả hiện trạng"
             value={description}
-            onChangeText={(text) => {
-              setDescription(text);
-              setErrors((current) => ({ ...current, description: '' }));
-            }}
+            onChangeText={saveDescription}
             placeholder="Đường hư hại như thế nào?"
             onFocus={() => { useReporterKeyboard.getState().setOpening(true); descriptionFocused.current = true; revealDescription(); }}
             onBlur={() => { descriptionFocused.current = false; useReporterKeyboard.getState().setOpening(false); }}
@@ -414,6 +429,9 @@ export default function ReporterReportScreen() {
             testID="reporter-description"
           />
           <Text style={[typography.caption, styles.fieldHint]}>1–1.000 ký tự · {description.trim().length}/1.000</Text>
+          {descriptionSaveFailed ? <Pressable accessibilityRole="button" onPress={() => saveDescription(description)}>
+            <Text style={[typography.caption, styles.error]}>Chưa lưu được mô tả. Chạm để thử lại.</Text>
+          </Pressable> : null}
           </View>
           <View style={styles.gpsCard}>
             <Text style={typography.labelLg}>Vị trí (không bắt buộc)</Text>

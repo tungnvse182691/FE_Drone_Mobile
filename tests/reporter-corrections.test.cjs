@@ -2,7 +2,7 @@ const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
 const {capturePhoto}=require('./helpers/roadfe-screen.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 const {screen,harness,deferred,seedLegacyDraft}=require('./helpers/roadfe-screen.cjs');
-test('A entering and leaving create form never writes a form draft',async()=>{
+test('A guest form never writes an owned Reporter draft',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.render();await s.flush();
  s.input('Mô tả hiện trạng','unsent form');await s.flush();
  assert.equal(s.reporter.useReporterStore.getState().pendingDraft,null);assert.equal(s.h.rows.size,0);s.unmount();
@@ -21,7 +21,9 @@ test('B shared description validation matches BE UTF16 trimmed 1..1000',()=>{
 test('B create invalid long text never persists intent or calls upload',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
  s.input('Mô tả hiện trạng','a'.repeat(1001));await s.press('Gửi phản ánh');await s.flush();
- assert.equal(s.h.calls.length,0);assert.equal(s.h.rows.size,0);assert.match(JSON.stringify(s.nodes()),/1.000/);s.unmount();
+ assert.equal(s.h.calls.length,0);assert.equal(s.h.rows.size,1);
+ assert.equal(s.reporter.useReporterStore.getState().pendingDraft.submitRequested,false);
+ assert.match(JSON.stringify(s.nodes()),/1.000/);s.unmount();
 });
 function resetScreen(request){
  const s=screen('src/components/ReporterPasswordReset.tsx',{exportName:'ReporterPasswordReset',props:{onComplete:()=>{}},modules:{'./Button':{Button:'Button'},'./InputField':{InputField:'InputField'},'../api/reporterPasswordReset':{requestReporterReset:request,REPORTER_RESET_ACK:'Nếu tài khoản đủ điều kiện, mã sẽ được gửi về email đã đăng ký.',reporterResetError:()=> 'Chưa xác nhận được kết quả.'}}});
@@ -45,12 +47,14 @@ function recoveryFixture(){
  if(n==='./uploads')return{reporterContext:()=>({...context}),assertReporterContext:c=>{assert.deepEqual(c,context);}};
  if(n==='../api/authApi')return{fetchMe:async()=>{calls.push('me');return me;}};
  if(n==='../api/reporterApi')return{getOwnReportReal:async id=>{calls.push(['GET',id]);return{report:{id,evidence:[]}};}};
+ if(n==='./reporter')return{isStartedReporterCommand:p=>Boolean(p.submitRequested || p.request || p.photos?.some(photo=>photo.itemId))};
+ if(n==='../api/reporterValidation')return{REPORTER_CAPTURE_POLICY:'CAMERA_FIRST_GPS_V1'};
  if(n==='../offline/database')return{openDatabase:()=>({}),initDatabase:async()=>{},getDraftsByKind:async()=>rows};throw Error(n);
  }});
  return{api:m.exports,calls,setRows:r=>rows=r,setContext:c=>context={...context,...c},setMe:m=>me=m};
 }
 test('D history metadata requires live same owner/environment and never dispatches POST',async()=>{
- const h=recoveryFixture();h.setRows([{id:'old',payload:{id:'cmd',ownerId:'actor',provenance:{environment:'env',session:'old'},submitRequested:true,commandKey:'secret-key',description:'PII',photos:[{uri:'private'}],targetReportId:'report'}}]);
+ const h=recoveryFixture();h.setRows([{id:'reporter-pending-v3:reporter-v2:["env","actor","old"]',payload:{id:'cmd',ownerId:'actor',provenance:{environment:'env',session:'old'},submitRequested:true,commandKey:'secret-key',description:'PII',photos:[{uri:'private'}],targetReportId:'report'}}]);
  const rows=await h.api.listHistoricalReporterCommands();assert.equal(rows.length,1);assert.ok(!JSON.stringify(rows).includes('PII'));assert.ok(!JSON.stringify(rows).includes('secret-key'));
  const result=await h.api.checkHistoricalReporterCommand(rows[0].id);assert.equal(result.status,'BE_RECEIPT_REQUIRED');assert.deepEqual(h.calls.filter(Array.isArray),[['GET','report']]);
  h.setMe({id:'other',role:'REPORTER'});await assert.rejects(h.api.listHistoricalReporterCommands());
