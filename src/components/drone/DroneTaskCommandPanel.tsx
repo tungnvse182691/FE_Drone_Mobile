@@ -15,9 +15,10 @@ const premiumPanelStyle = { borderRadius: 16, borderColor: '#DCE2E7', marginTop:
 type Runtime = Awaited<ReturnType<typeof openDroneTaskJournal>>;
 type Saved = Awaited<ReturnType<Runtime['read']>>;
 /** One dispatcher for detail/decline/recovery. Opening the panel never posts. */
-export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onExpand, onResolved, children, presentation}: {
+export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onExpand, onResolved, onReasonFocusChange, children, presentation}: {
   taskId: string; operation: 'accept' | 'decline'; collapsed?: boolean; onExpand?: () => void;
   onResolved?: (status: string) => void;
+  onReasonFocusChange?: (focused: boolean) => void;
   children?: React.ReactNode;
   presentation?: 'premium';
 }) {
@@ -114,7 +115,7 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
         <Button variant="secondary" style={primaryStyle} disabledTextStyle={{color:colors.neutral}} icon={<MaterialIcons name="send" size={18} color={colors.neutral} />} title="Xác nhận gửi" disabled={busy||!ready} onPress={()=>void run('dispatch')} />
       </>:null}
     </>:<>
-      {operation==='decline'?<TextInput accessibilityLabel="Lý do từ chối" value={reason} editable={!busy&&ready} onChangeText={setReason} multiline placeholder="Nhập lý do thực tế" style={{...typography.bodyMd,minHeight:96,borderWidth:1,borderColor:colors.border,borderRadius:12,padding:16,color:colors.neutral,textAlignVertical:'top'}}/>:null}
+      {operation==='decline'?<TextInput accessibilityLabel="Lý do từ chối" value={reason} editable={!busy&&ready} onChangeText={setReason} onFocus={()=>onReasonFocusChange?.(true)} onBlur={()=>onReasonFocusChange?.(false)} multiline placeholder="Nhập lý do thực tế" style={{...typography.bodyMd,minHeight:96,borderWidth:1,borderColor:colors.border,borderRadius:12,padding:16,color:colors.neutral,textAlignVertical:'top'}}/>:null}
       <View style={{alignItems:'stretch',gap:spacing.sm}}>
       {children ? <Pressable accessibilityRole="button" accessibilityLabel="Chuẩn bị tiếp nhận nhiệm vụ" accessibilityState={{disabled:busy||!ready||!canPrepare}} disabled={busy||!ready||!canPrepare} onPress={()=>void run('prepare')} style={{...primaryStyle,flexDirection:'row',gap:spacing.xs,alignItems:'center',justifyContent:'center',padding:12,opacity:busy||!ready||!canPrepare?0.5:1}}>
         <MaterialIcons name="assignment-turned-in" size={18} color={colors.neutral} />

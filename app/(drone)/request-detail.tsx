@@ -301,7 +301,7 @@ export default function DroneRequestDetailScreen() {
         </Card>
 
         <View style={styles.actionContainer}>
-          {active ? <Button variant="primary" title="Gửi dữ liệu khảo sát" onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
+          {active ? <Button variant="primary" title="Gửi dữ liệu khảo sát" textStyle={{color:colors.neutral}} pressedStyle={{backgroundColor:colors.primary,opacity:0.85}} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
           <Button
             variant="secondary"
             title="Bản đồ và gói công việc"

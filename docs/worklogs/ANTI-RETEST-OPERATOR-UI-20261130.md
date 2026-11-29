@@ -28,16 +28,18 @@ Verification:
 - Immediate account screenshots cũ chỉ bắt được frame trước logout, không dùng chúng để khẳng định không có flash.
 - Full regression được dồn một lần ở checkpoint cuối theo owner; chưa chạy tại checkpoint này.
 
-## Reporter recovery đang kiểm
+## Reporter recovery — Android A/B/C/D
 
 - Nháp QA riêng `1c90a690-4cbe-4160-a87a-14357cdf77ba`, marker `QA-ANTI-RETEST-20261130-A durable draft before send`.
 - A: force-stop sau mô tả + hai ảnh camera, mở lại đúng “Tiếp tục bản nháp”; mô tả/2 ảnh/role/GPS còn nguyên. Evidence `reporter-recovery-a-{choice,restored,primary-info,secondary-info}.png`.
 - Ảnh chính: GPS thiết bị lúc chụp; ảnh phụ: thời gian chụp + “GPS chỉ được ghi nhận ở ảnh chính.” Không gán GPS chéo.
 - Nháp owner `c2c165f9-18f0-47f6-bb3c-fc30208a044e` giữ nguyên, không mở/replay.
 - Relay fault injection tái dùng `android-loss-20261129-relay.py`, bản điều chỉnh nằm ngoài Git trong evidence folder. Chỉ POST report có marker QA mới được fault; upload-init được chặn trong cửa sổ thao tác QA có kiểm soát. Không ghi header auth, mật khẩu hoặc signed URL.
-- B: đã chặn upload-init trước khi forward tới BE, force-stop. B/C/D và file identity/readback đang tiếp tục; chưa ghi PASS toàn nhóm.
-
-## Các gate còn lại
+- B PASS: chặn upload-init trước forwarding, force-stop rồi mở lại; mô tả/ảnh/GPS và liên kết nháp còn nguyên. Một số socket pooled tồn tại qua ADB reverse nên không tuyên bố mọi init attempt đều bị chặn. Evidence reporter-recovery-b-init-blocked.png, reporter-recovery-b-restored.png.
+- C PASS: hai file VERIFIED, relay chặn ba POST report trước forwarding với cùng body/key; restart mở đúng bản đang gửi. Evidence reporter-recovery-c-verified-before-post.png và reporter-recovery-c-restored.png.
+- D PASS: relay forward POST, BE trả 201 nhưng relay drop response; force-stop trước retry, mở lại và chủ động tiếp tục đúng QA command. Exact replay 201 cùng report ID 2e19570c-8a90-44e1-ad27-fb44aa1094e5; GET danh sách chỉ một report mang marker QA. Body SHA256 fa5e4fa7a62f586b430c238f4e8f28e711e9b734fa0b3ed483ff9dc2f87ce17e; key SHA256 e7089788fbce49dddde070dab229c97052208f61e614ed21c731b5bc2720ada2. Evidence reporter-recovery-d-{restored,replay-result}.png; relay JSONL ngoài Git, relay đã dừng.
+- GPS mapping PASS: BE trả evidence đảo thứ tự request nhưng UI vẫn đúng file identity: primary c4000f65-b4ed-4fc4-b0b4-0ae0aef478d6 có CAPTURE GPS 10.7626217/106.6601717, accuracy 5; secondary 02b3b6e6-935d-4806-adcf-b23e700a7eb9 UNKNOWN/null. Hai ảnh camera emulator đen nên không dùng nội dung ảnh để khẳng định khác nhau. Evidence reporter-submitted-{primary,secondary}-info.png.
+- Isolation Android khác account chưa chạy gửi riêng; targeted session/isolation tests đã có. Không mở hoặc tiêu thụ draft owner.
 
 ### Checkpoint Operator Home/list
 
@@ -47,10 +49,39 @@ Verification:
 - Evidence trước/sau: `operator-home-before.png` / `operator-home-after.png`; `operator-ongoing-before.png` / `operator-requests-after.png`. Android Dev Client nhận Fast Refresh, đã xem ảnh sau sửa.
 - Không đổi quyền, API, offline hoặc tokens. Self-review diff chỉ bỏ nhãn/styles thừa và đồng bộ assertions; không secrets.
 
-- Recovery B/C/D; GPS mapping sau gửi, isolation.
-- Safe Area Reporter/Operator ở các trạng thái owner yêu cầu.
-- Signed Offline REPAIR NORMAL và transport thu hồi quyền còn thiếu.
-- Full Operator route walkthrough, sửa UI có evidence trước/sau.
-- TypeScript/targeted checks theo diff, full regression cuối, Knowledge Space và handoff cuối.
+## Signed Offline REPAIR NORMAL — Android + Docker
 
-Chưa hoàn tất task. Không dùng checkpoint logout để kết luận Android/native/offline toàn bộ PASS.
+- Task riêng 38547d1f-178d-488f-b475-aea80cd24365, Crew A, project 72f84201-c001-4000-8000-000000000001; assignment e25fbd97-6f84-4559-a803-b3efed5341c3; package 6405eea9-da5b-42ec-b041-94fc71c48e70, item 1043ee12-a4d6-4138-a6db-47bf8c63c28b, binding d7aa3c9d-d0f8-4981-8165-71bb06d985f0.
+- Mỗi bước tải snapshot mới trên chính thiết bị ký, chặn kết nối bằng ADB reverse tới port đóng 18184, ký bằng QA software provider rồi reconnect 18181. Không thay native gate.
+- REPAIR_ASSESSMENT: camera BEFORE + depth 5 cm + QA-ruler/QA-depth-measurement; origin 9bacbc59-fecf-4200-91e3-930ef775a7f9, snapshot 4f7a6c78-843b-4c1a-98ec-3213c6a9f062, batch e90b3ab9-a194-4309-abce-c88fa3539290.
+- REPAIR_EXECUTION_START: origin 752fba28-9d7a-4566-8c07-df4c97f5270c, snapshot 38c4e245-82bd-4419-9ff7-b598b9c126ca, batch daafffdb-ce5d-451a-bb39-7b2c9354f69a. PM readback item InProgress.
+- REPAIR_EXECUTION_FINISH: origin d491eb9a-c84b-4d2d-8f04-3f02bb89361a, snapshot 98b3c029-8efc-4e3e-adbe-2d9297e40e7c, batch 11096010-1a12-4d1f-aa9b-19538e435fbd.
+- Cả ba GET origin 200 COMMITTED + durableAcknowledgment=true đúng actor/task/item. Evidence crew-normal-durable-receipts.json ngoài Git và crew-normal-*.png. Không lấy batch HTTP 200 làm chứng minh duy nhất.
+- BEFORE file 17924afa-5031-4ce7-9505-cda4d3d508f3, upload 8b859670-3622-4cdf-b8f5-8e190f77b465 VERIFIED. Approved plan hash khớp proposal hash 1bce9ba35ab931c243df340a96b0902578db5f75ac9b9c072ff36e7928be5875.
+- Giới hạn trình tự: contract FINISH không chứa AFTER; UI yêu cầu repairClaim trước chụp AFTER. Đã ký FINISH và lấy durable receipt trước, sau đó offline chụp AFTER, restart xác nhận draft/ảnh/GPS 10.762622/106.660172 accuracy 5 còn nguyên; AFTER vẫn chờ tải. Không POST hoàn tất/PM closeout. Không tuyên bố AFTER đã gửi. Snapshot sau FINISH 4c1d3cbb-a3a2-4948-afd2-bbe7c556e626.
+- Time provenance UNCERTAIN/UNKNOWN, verifiedOriginalAt=null. Signer SOFTWARE, NATIVE_ACCEPTANCE_VERIFIED=false; không chứng minh TEE/StrongBox/thời gian tin cậy. Fixture snapshot scope 140–142 m và QA simulated chainage 90 m không chứng minh địa lý thực địa.
+
+## Operator walkthrough bổ sung
+
+- Đã mở Home, Requests (filter 7 lựa chọn/search đúng task), detail 7792 accepted, work-package, survey-map cả hai phân đoạn, upload, sync, log, profile, thông tin cá nhân, change-password. Keyboard search/log ẩn dock và khôi phục sau Back.
+- Upload task 7792f472-be14-44ab-8613-069b47bbe069: chọn drone RG-DRONE-0001, MP4 28.9 MB, native picker mở/cancel giữ file; date 30/11/2026 và time 03:32 mở/cancel giữ giá trị. Lưu nháp rồi force-stop/restart giữ đúng task/video/drone/date/time. Không dataset POST. Evidence operator-upload-cta-after.png và operator-upload-restart-restored.png.
+- Không khôi phục SRT picker: owner decision b2569b2, worklog 2026-11-19-operator-uiux-consistency checkpoint 11 đã yêu cầu bỏ picker tùy chọn; giữ wire/legacy telemetry recovery.
+- Submitted detail 4714ad72-0a5b-4d94-abc8-d0a455fbe2a8: đọc lần nộp 1 và video 5.8 MB, phát video thật, mở immersive và quay lại. Lần đầu dùng sai query id thay taskId chỉ là test navigation sai, không phải lỗi FE.
+- Đã thấy system status icons trắng trên nền viewer sáng; modal thiếu StatusBar riêng. Thêm expo-status-bar riêng theo light/dark viewer, Android xác nhận icon tối trên nền sáng và icon sáng trên immersive đen; Back về detail. Evidence operator-submitted-video-viewer.png / operator-video-statusbar-after.png. Không thay shared provider/native config.
+- CTA detail/upload đổi chữ neutral trên gold theo DESIGN; optional Button.textStyle không đổi default role khác, disabled style vẫn ưu tiên. Press feedback opacity 0.85 trên gold giữ tương phản.
+- Targeted CTA + viewer/playback/draft: 76/76 PASS; viewer thêm assertion RED trước fix. TypeScript exit 0. Full regression cuối task.
+- Password screenshot cũ là Google autofill dialog, không phải proof keyboard; chưa dùng kết luận PASS. Screenshot restart đã ổn định không thay proof lần render đầu.
+
+## Signed authority revocation — đang kiểm
+
+- Tạo task riêng fd5c475d-1042-4bd9-83dc-3f8dc2741022 qua POST field-inspection-tasks 201, MEASURE_ONLY/NewAssigned, Crew A, assignment cc876f3f-7262-43bd-b7ee-f80da5df565f, version AAAAAAAIJBA=.
+- Defect QA OPEN d74d3a7d-9b1a-48eb-a67f-5dc98bfcffdb, route 80ac4ed4-416b-4560-864d-8ebb61fbbb0f. Không sửa defect cũ. Attempt nguồn VERIFIED trước đó trả 409 source_not_ready, không bypass guard.
+- Chưa reassign hoặc kết luận signed revocation PASS.
+
+## Operator decline keyboard — source fix
+
+- Android tái hiện: focus lý do ở cuối màn nhưng keyboard che toàn bộ input/CTA. ScrollView có keyboardDismissMode on-drag nên phải kéo tay và đóng keyboard mới tiếp tục được. Source màn không có KeyboardAvoidingView hoặc phối hợp focus/resize.
+- Thêm KeyboardAvoidingView đúng màn, scrollRef + listener keyboardDidShow/onScrollLayout chỉ cuộn khi input lý do đang focus. Panel cung cấp callback focus/blur, không thay prepare/dispatch, payload, journal, authority hoặc hai bước xác nhận.
+- RED test thiếu callback trước fix; GREEN targeted decline/UI02A/UI03/UI06 88/88, exit 0. Evidence operator-decline-keyboard.png trước, operator-decline-keyboard-final.png sau: đã nhập lý do, input/CTA trên keyboard, chưa lưu/gửi từ chối.
+- Google Maps: nút detail task 2b0dc125 mở Maps đúng điểm tiếp cận 11.146111/106.459444; không bắt đầu navigation. Evidence operator-google-maps-external.png.
+- Đổi mật khẩu: đã focus input với keyboard thật, cuộn tới xác nhận/CTA và Back; không nhập/đổi mật khẩu. operator-password-keyboard-new.png / operator-password-keyboard-scroll.png. Dialog autofill cũ không dùng thay bằng chứng keyboard.

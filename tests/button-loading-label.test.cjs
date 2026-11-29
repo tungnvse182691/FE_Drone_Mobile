@@ -13,7 +13,7 @@ function renderButton(props) {
   vm.runInNewContext(code, { module, exports: module.exports, require: name => {
     if (name === 'react') return react;
     if (name === 'react-native') return { Pressable: 'Pressable', Text: 'Text', View: 'View', ActivityIndicator: 'Spinner', StyleSheet: { create: value => value } };
-    if (name === '../design-tokens') return { colors: {}, radius: {}, spacing: {}, typography: {} };
+    if (name === '../design-tokens') return { colors: { secondary: '#2D3748', onPrimary: '#FFFFFF' }, radius: {}, spacing: {}, typography: {} };
     throw Error(name);
   } });
   return module.exports.Button({ variant: 'primary', onPress() {}, ...props });
@@ -25,6 +25,17 @@ test('native button keeps its Vietnamese action label in idle, busy and disabled
     assert.equal(button.props.accessibilityLabel, 'Gửi kiểm tra');
     assert.equal(button.props.accessibilityState.busy, !!state.loading);
     assert.equal(button.props.disabled, !!state.loading || !!state.disabled);
+  }
+});
+
+test('Button supports scoped label contrast while disabled styling keeps precedence', () => {
+  const custom = { color: '#1A1D20' };
+  for (const disabled of [false, true]) {
+    const button = renderButton({ title: 'Gửi dữ liệu', textStyle: custom, disabled });
+    const label = button.children[0].children.find(node => node?.type === 'Text');
+    const styles = label.props.style.filter(Boolean);
+    assert.ok(styles.includes(custom));
+    assert.equal(styles.at(-1).color, disabled ? '#2D3748' : custom.color);
   }
 });
 

@@ -95,9 +95,9 @@ test('UI02A direct Decline route for Submitted explains blocked preparation whil
 });
 
 test('UI02A independent decline panel blocks Submitted even if its disabled handler is called', async () => {
-  let prepared = 0;
+  let prepared = 0; const focusChanges = [];
   const s = screen('src/components/drone/DroneTaskCommandPanel.tsx', {
-    exportName: 'DroneTaskCommandPanel', props: { taskId: id(2), operation: 'decline' },
+    exportName: 'DroneTaskCommandPanel', props: { taskId: id(2), operation: 'decline', onReasonFocusChange: focused => focusChanges.push(focused) },
     modules: {
       '../../api/droneTaskJournal': { openDroneTaskJournal: async () => ({ close() {}, read: async () => null,
         readCurrent: async () => fixture('SUBMITTED'), prepare: async () => { prepared++; } }) },
@@ -106,6 +106,9 @@ test('UI02A independent decline panel blocks Submitted even if its disabled hand
     },
   });
   s.render(); await s.flush();
+  const input = s.nodes().find(n => n.type === 'TextInput');
+  input.props.onFocus(); input.props.onBlur();
+  assert.deepEqual(focusChanges,[true,false]); assert.equal(prepared,0);
   s.nodes().find(n => n.type === 'TextInput').props.onChangeText('Lý do QA'); await s.flush();
   const button = s.nodes().find(n => n.type === 'Button' && n.props.title === 'Lưu yêu cầu từ chối để xác nhận');
   assert.equal(button.props.disabled, true); await button.props.onPress(); await s.flush();

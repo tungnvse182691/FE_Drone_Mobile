@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { VideoPreview } from './VideoPreview';
@@ -139,6 +140,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     </View> : null}
     {busy && abort.current ? <View style={{ gap: spacing.sm }}><Text>Đang tải bản xem tạm: {progress}%</Text><Button title="Hủy tải bản xem" variant="secondary" onPress={() => abort.current?.abort()} /></View> : null}
     {preview ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => void stopPreview()}>
+      <StatusBar style={immersive ? 'light' : 'dark'} />
       <SafeAreaProvider>
       <SafeAreaView style={[styles.viewer, immersive && { backgroundColor: '#000000' }]}>
         <View style={[styles.viewerHeader, immersive && styles.viewerDarkHeader]}>

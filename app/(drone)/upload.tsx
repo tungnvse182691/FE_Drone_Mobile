@@ -633,7 +633,7 @@ export default function DroneUploadScreen() {
     {!submitting?<>
     {!datasetLocksDraft?<>
       {submitRequirement?<View testID="dataset-submit-requirement" accessibilityLiveRegion="polite" style={styles.notice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={styles.noticeText}>{submitRequirement}</Text></View>:null}
-      <Button title="Nộp bộ dữ liệu 4K RGB" variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
+      <Button title="Nộp bộ dữ liệu 4K RGB" variant="primary" style={styles.primaryAction} textStyle={{color:colors.neutral}} pressedStyle={{backgroundColor:colors.primary,opacity:0.85}} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
     </>:null}
     {submitError?<Text accessibilityRole="alert" style={styles.error}>{submitError}</Text>:null}
     </>:null}

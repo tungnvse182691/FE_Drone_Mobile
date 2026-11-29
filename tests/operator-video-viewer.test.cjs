@@ -9,6 +9,7 @@ function fixture(){
   'react-native':{Text:'Text',View:'View',Modal:'Modal',Pressable:'Pressable',StyleSheet:{create:s=>s},Platform:{OS:'android'},AppState:{addEventListener:(_,fn)=>{background=fn;return{remove(){}};}}},
   './VideoPreview':{VideoPreview:'VideoPreview'},'./videoOrientation':{requestVideoOrientation:async expanded=>{orientations.push(expanded);}},'../Button':{Button:'Button'},'../Card':{Card:'Card'},
   'react-native-safe-area-context':{SafeAreaProvider:'SafeAreaProvider',SafeAreaView:'SafeAreaView'},
+  'expo-status-bar':{StatusBar:'StatusBar'},
   '../../store/auth':{useAuthStore:auth},'../../api/droneDatasetWorkflow':{operatorDatasetScope:()=>scope},
   '../../api/operatorVideoCache':{downloadOperatorVideo:async(...args)=>{downloads++;assert.deepEqual(args.slice(0,5),['owner','task','project','dataset','video']);return lease;}},
   '../../api/operatorVideoReadback':{operatorVideoError:()=> 'SAFE ERROR',listOperatorVideos:async()=>({items:[{id:'dataset',versionNo:1}],nextCursor:null}),readOperatorVideos:async()=>({videos:[{fileId:'video',sizeBytes:1048576}],dataset:{telemetryStatus:'MISSING'}})},
@@ -22,6 +23,7 @@ test('authorized preview opens a dedicated full-screen viewer; Android Back clos
   await open(ui);assert.equal(ui.downloads(),1);
   const modal=ui.nodes().find(n=>n.type==='Modal');assert.ok(modal);assert.equal(modal.props.visible,true);assert.equal(modal.props.presentationStyle,'fullScreen');
   const safeRoot=ui.nodes().find(n=>n.type==='SafeAreaProvider');assert.ok(safeRoot,'native Modal needs its own safe-area measurement root');
+  assert.equal(ui.nodes().find(n=>n.type==='StatusBar')?.props.style,'dark','light viewer surface needs dark system icons');
   assert.match(JSON.stringify(safeRoot.props.children),/SafeAreaView/);
   assert.deepEqual(Array.from(modal.props.supportedOrientations),['portrait','landscape-left','landscape-right']);
   const frame=ui.nodes().find(n=>n.props.testID==='operator-video-frame');assert.ok(frame,'expand must live inside video frame');
@@ -31,6 +33,7 @@ test('authorized preview opens a dedicated full-screen viewer; Android Back clos
   assert.match(JSON.stringify(ui.nodes()),/Video 1 · 1.0 MB/);
   ui.nodes().find(n=>n.props.accessibilityLabel==='Xem toàn màn hình').props.onPress();await ui.flush();
   assert.equal(ui.nodes().find(n=>n.type==='VideoPreview').props.immersive,true);assert.equal(ui.downloads(),1);assert.equal(ui.disposed(),0);assert.equal(ui.orientations.at(-1),true);
+  assert.equal(ui.nodes().find(n=>n.type==='StatusBar')?.props.style,'light','immersive black viewer needs light system icons');
   ui.nodes().find(n=>n.props.accessibilityLabel==='Thoát toàn màn hình').props.onPress();await ui.flush();
   assert.equal(ui.nodes().find(n=>n.type==='VideoPreview').props.immersive,false);assert.equal(ui.orientations.at(-1),false);
   modal.props.onRequestClose();await ui.flush();assert.equal(ui.disposed(),1);assert.ok(!ui.nodes().some(n=>n.type==='Modal'));assert.equal(ui.orientations.at(-1),false);

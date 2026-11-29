@@ -2,6 +2,7 @@
 
 ## 2026-11-30
 
+- Operator: tăng tương phản chữ trên nút gửi dữ liệu, giữ biểu tượng hệ thống dễ đọc trong trình xem video và đưa ô lý do từ chối cùng nút xác nhận lên trên bàn phím.
 - Operator giữ nhãn trạng thái từ máy chủ, bỏ nhãn “Nhiệm vụ hiện tại” suy diễn từ trạng thái đã nhận/đang làm trên Trang chủ và danh sách.
 - Reporter hiển thị trạng thái đang đăng xuất khi chuyển về đăng nhập, tránh lóe màn Khách hoặc hồ sơ cũ. Phiên vẫn được xóa ngay; bản nháp và dữ liệu chờ gửi được giữ nguyên.
 

@@ -1,6 +1,6 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -70,6 +70,15 @@ export default function DroneRequestDeclineScreen() {
   const target = params.taskId || params.code || '';
   const scope = useOperatorReadScope(target);
   const [dataScope, setDataScope] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const reasonFocused = useRef(false);
+  const revealReason = useCallback(() => {
+    if (reasonFocused.current) scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
+  useEffect(() => {
+    const subscription = Keyboard.addListener('keyboardDidShow', revealReason);
+    return () => subscription.remove();
+  }, [revealReason]);
 
   const [detail, setDetail] = useState<SurveyTaskV2ResponseDto | null>(null);
   const [workPackage, setWorkPackage] = useState<SurveyTaskWorkPackageDto | null>(null);
@@ -209,9 +218,11 @@ export default function DroneRequestDeclineScreen() {
   };
 
   return (
-    <View style={styles.screen}>
+    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <SafeAreaScreen
         scroll
+        scrollRef={scrollRef}
+        onScrollLayout={revealReason}
         header={
           <View style={styles.topBar}>
             <Pressable
@@ -228,11 +239,14 @@ export default function DroneRequestDeclineScreen() {
         }
       >
         {renderBody()}
-        {scope.key && target ? <DroneTaskCommandPanel key={scope.key} taskId={target} presentation="premium" operation="decline" onResolved={status => {
+        {scope.key && target ? <DroneTaskCommandPanel key={scope.key} taskId={target} presentation="premium" operation="decline" onReasonFocusChange={focused => {
+          reasonFocused.current = focused;
+          if (focused) revealReason();
+        }} onResolved={status => {
           if (scope.capture()()) setResolved({ scope: scope.key, status });
         }} /> : null}
       </SafeAreaScreen>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
