@@ -1,4 +1,4 @@
-import { reporterAppearance } from '../../src/components/reporter/appearance';
+import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -114,6 +114,7 @@ export default function ReporterProfileScreen() {
       {!enabled ? <Text>Vui lòng đăng nhập để xem hồ sơ.</Text> : null}
       {enabled && (profileQuery.isError || reportQuery.isError) ? <Text style={{ color: colors.error }}>{reportQuery.isFetchNextPageError && canShowReportPages(reportQuery) && !profileQuery.isError ? 'Không tải thêm được. Thống kê hiện chỉ gồm các phản ánh đã tải.' : 'Không tải được dữ liệu. Vui lòng làm mới để thử lại.'}</Text> : null}
       {enabled && (profileQuery.isPending || reportQuery.isPending) ? <Text>Đang tải hồ sơ…</Text> : null}
+      <Text style={[typography.caption, styles.statsCaption]}>Trong các phản ánh đã tải</Text>
       <Card style={styles.statsRow}>
         <View style={styles.statCard}>
           <Text style={[typography.headlineLg, styles.statValue]}>{countAvailable ? totalReports : '—'}</Text>
@@ -176,7 +177,7 @@ export default function ReporterProfileScreen() {
           onPress={() =>
             Alert.alert(
               'Chính sách quyền riêng tư',
-              'Form chưa bấm Gửi không được tự lưu hoặc khôi phục. Lệnh đã bắt đầu gửi và ảnh liên quan được giữ để đối soát theo tài khoản và phiên. Chỉ gửi nội dung bạn có quyền chia sẻ; không đưa thông tin riêng tư không cần thiết vào ảnh hoặc mô tả.',
+              'Bản nháp, lệnh đang gửi và ảnh liên quan được lưu trên thiết bị để bạn tiếp tục theo đúng tài khoản và môi trường. Chỉ gửi nội dung bạn có quyền chia sẻ; không đưa thông tin riêng tư không cần thiết vào ảnh hoặc mô tả.',
             )
           }
           accessibilityRole="button"
@@ -196,6 +197,7 @@ export default function ReporterProfileScreen() {
         <Button
           variant="secondary"
           title="Đăng xuất tài khoản"
+          style={styles.logoutButton}
           onPress={handleLogout}
           icon={<MaterialIcons name="logout" size={18} color={colors.error} />}
         />
@@ -208,26 +210,26 @@ export default function ReporterProfileScreen() {
 
 const styles = StyleSheet.create({
   profileHeader: {
-    padding: spacing.md,
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-    ...reporterAppearance.card,
+    ...reporterCard,
+    padding: spacing.lg,
+    gap: spacing.md,
+    marginBottom: spacing.md,
+    backgroundColor: `${colors.primary}1A`,
+    borderWidth: 0,
   },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   identityText: { flex: 1 },
   avatar: {
-    width: 56,
-    height: 56,
+    width: 64,
+    height: 64,
     borderRadius: radius.full,
-    backgroundColor: reporterAppearance.pressed,
-    borderWidth: 1,
-    borderColor: reporterAppearance.border,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   name: {
     color: colors.neutral,
-    fontFamily: 'Roboto-Bold',
+    fontFamily: 'Roboto-Medium',
     marginBottom: 2,
   },
   email: {
@@ -269,8 +271,9 @@ const styles = StyleSheet.create({
     fontFamily: 'Roboto-Medium',
   },
   statsRow: {
-    ...reporterAppearance.card,
-    padding: 0,
+    ...reporterCard,
+    padding: spacing.sm,
+    gap: spacing.sm,
     overflow: 'hidden',
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -279,22 +282,25 @@ const styles = StyleSheet.create({
   statCard: {
     flex: 1,
     minWidth: 80,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceAlt,
     paddingHorizontal: spacing.xs,
     alignItems: 'center',
     paddingVertical: spacing.md,
   },
-  statDivider: { borderLeftWidth: 1, borderLeftColor: reporterAppearance.border },
+  statsCaption: { color: colors.secondary, marginBottom: spacing.sm },
+  statDivider: { backgroundColor: colors.surfaceAlt },
   statValue: {
     color: colors.neutral,
-    fontFamily: 'Roboto-Bold',
+    fontFamily: 'Roboto-Medium',
   },
   statValuePrimary: {
-    color: colors.primary,
-    fontFamily: 'Roboto-Bold',
+    color: colors.brandGold,
+    fontFamily: 'Roboto-Medium',
   },
   statValueSuccess: {
     color: colors.neutral,
-    fontFamily: 'Roboto-Bold',
+    fontFamily: 'Roboto-Medium',
   },
   statLabel: {
     textAlign: 'center',
@@ -309,22 +315,21 @@ const styles = StyleSheet.create({
     padding: 0,
     marginBottom: spacing.md,
     overflow: 'hidden',
-    ...reporterAppearance.card,
+    ...reporterCard,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
+    minHeight: 72,
     gap: spacing.sm,
   },
   menuIconWrap: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: radius.md,
-    backgroundColor: reporterAppearance.pressed,
-    borderWidth: 1,
-    borderColor: reporterAppearance.border,
+    backgroundColor: `${colors.primary}12`,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -344,6 +349,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
     marginLeft: 56,
   },
+  logoutButton: { backgroundColor: `${colors.error}0D`, borderWidth: 0 },
   logoutWrapper: {
     marginTop: spacing.sm,
     marginBottom: spacing.xl,

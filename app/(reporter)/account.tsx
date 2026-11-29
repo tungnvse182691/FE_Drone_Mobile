@@ -1,9 +1,10 @@
-import { reporterAppearance } from '../../src/components/reporter/appearance';
+import { reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
+import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
@@ -54,7 +55,7 @@ export default function ReporterAccountScreen() {
 
   return (
     <SafeAreaScreen scroll header={<ReporterHeader title="Tài khoản" />}>
-      <View style={styles.card}>
+      <View style={[styles.card, styles.identityCard]}>
         <View style={styles.identityRow}>
           <View style={styles.avatar}>
             <MaterialIcons name="person" size={22} color={colors.neutral} />
@@ -76,24 +77,26 @@ export default function ReporterAccountScreen() {
 
       </View>
 
-      <Text style={[typography.labelLg, styles.sectionTitle]}>Bảo mật</Text>
-      <View style={styles.card}>
-        <Button
-          variant="primary"
-          title="Đổi mật khẩu"
-          onPress={() => router.push(AUTH_FORCE_CHANGE_PASSWORD)}
-        />
+      <Text style={[typography.titleMd, styles.sectionTitle]}>Tài khoản và bảo mật</Text>
+      <View style={styles.actionGroup}>
+        <AnimatedPressable style={styles.actionRow} android_ripple={{ color: colors.surfaceAlt }}
+          accessibilityRole="button" onPress={() => router.push(AUTH_FORCE_CHANGE_PASSWORD)}>
+          <View style={styles.actionIcon}><MaterialIcons name="lock-outline" size={22} color={colors.brandGold} /></View>
+          <Text style={[typography.bodyMd, styles.actionLabel]}>Đổi mật khẩu</Text>
+          <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+        </AnimatedPressable>
+        <View style={styles.actionDivider} />
+        <AnimatedPressable style={styles.actionRow} android_ripple={{ color: colors.surfaceAlt }}
+          accessibilityRole="button" onPress={() => router.push(REPORTER_PROFILE)}>
+          <View style={styles.actionIcon}><MaterialIcons name="person-outline" size={22} color={colors.brandGold} /></View>
+          <Text style={[typography.bodyMd, styles.actionLabel]}>Xem hồ sơ phản ánh</Text>
+          <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+        </AnimatedPressable>
       </View>
-
-      <Text style={[typography.labelLg, styles.sectionTitle]}>Khác</Text>
-      <View style={styles.footer}>
-        <Button
-          variant="secondary"
-          title="Xem hồ sơ phản ánh"
-          onPress={() => router.push(REPORTER_PROFILE)}
-        />
-        <Button variant="text" title="Đăng xuất" onPress={signOut} />
-      </View>
+      <AnimatedPressable style={styles.logout} accessibilityRole="button" onPress={signOut}>
+        <MaterialIcons name="logout" size={22} color={colors.error} />
+        <Text style={[typography.labelLg, styles.logoutLabel]}>Đăng xuất</Text>
+      </AnimatedPressable>
     </SafeAreaScreen>
   );
 }
@@ -103,21 +106,20 @@ const styles = StyleSheet.create({
     padding: spacing.cardPadding,
     gap: spacing.sm,
     marginBottom: spacing.lg,
-    ...reporterAppearance.card,
+    ...reporterCard,
   },
+  identityCard: { backgroundColor: `${colors.primary}1A`, borderWidth: 0, padding: spacing.lg },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   avatar: {
-    width: 44,
-    height: 44,
+    width: 56,
+    height: 56,
     borderRadius: radius.full,
-    backgroundColor: reporterAppearance.pressed,
-    borderWidth: 1,
-    borderColor: reporterAppearance.border,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
   identityText: { flex: 1, gap: 2 },
-  name: { color: colors.neutral },
+  name: { ...typography.titleMd, color: colors.neutral },
   meta: { color: colors.secondary },
   divider: { height: 1, backgroundColor: colors.border },
   infoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
@@ -125,5 +127,11 @@ const styles = StyleSheet.create({
   infoValue: { color: colors.neutral },
   sectionTitle: { color: colors.neutral, marginBottom: spacing.sm },
   sectionText: { color: colors.secondary },
-  footer: { gap: spacing.sm },
+  actionGroup: { ...reporterCard, overflow: 'hidden', marginBottom: spacing.lg },
+  actionRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  actionIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: `${colors.primary}12`, alignItems: 'center', justifyContent: 'center' },
+  actionLabel: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
+  actionDivider: { height: 1, backgroundColor: colors.border, marginLeft: 64 },
+  logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: `${colors.error}0D`, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
+  logoutLabel: { color: colors.error },
 });

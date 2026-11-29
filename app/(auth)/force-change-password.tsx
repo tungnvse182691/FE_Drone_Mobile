@@ -13,8 +13,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
+import { Button as ReporterButton } from '../../src/components/reporter/Button';
+import { RoleCode } from '../../src/types/enums';
 import { InputField } from '../../src/components/InputField';
-import { colors, spacing, typography } from '../../src/design-tokens';
+import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import {
   changePasswordReal, forcedChangePasswordReal, passwordValidationMessage,
   passwordFailureMessage, passwordSessionIdentity, preparePasswordAttempt, type PasswordAttempt,
@@ -40,6 +42,8 @@ export default function ForceChangePasswordScreen() {
 
   const hasSession = !!user && !!token && (status === 'AUTHENTICATED' || status === 'REFRESHING');
   const isForced = user?.must_change_password === true || !!forcedUsername;
+  const reporterPresentation = user?.role_code === RoleCode.REPORTER;
+  const ActionButton = reporterPresentation ? ReporterButton : Button;
 
   const handleChangePassword = async () => {
     if (busy.current) return;
@@ -108,21 +112,21 @@ export default function ForceChangePasswordScreen() {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[styles.container, reporterPresentation && reporterStyles.container]} keyboardShouldPersistTaps="handled">
           <Image
-            source={require('../../assets/logo_hoanghai.png')}
-            style={styles.logoImage}
+            source={reporterPresentation ? require('../../assets/logo_hoanghai_icon.png') : require('../../assets/logo_hoanghai.png')}
+            style={[styles.logoImage, reporterPresentation && reporterStyles.logoImage]}
             resizeMode="contain"
           />
-          <Text style={[typography.headlineLg, styles.brand]}>{'HOÀNG HẢI'}</Text>
-          <Text style={[typography.titleLg, styles.title]}>Đổi mật khẩu</Text>
+          <Text style={[typography.headlineLg, styles.brand, reporterPresentation && reporterStyles.brand]}>{'HOÀNG HẢI'}</Text>
+          <Text style={[typography.titleLg, styles.title, reporterPresentation && reporterStyles.title]}>Đổi mật khẩu</Text>
           <Text style={[typography.caption, styles.subtitle]}>
             {isForced
               ? 'Bạn phải đổi mật khẩu trước khi sử dụng ứng dụng'
               : 'Nhập mật khẩu hiện tại và mật khẩu mới để cập nhật'}
           </Text>
 
-          <View style={styles.form}>
+          <View style={[styles.form, reporterPresentation && reporterStyles.form]}>
             <InputField
               label="Mật khẩu cũ"
               value={oldPassword}
@@ -147,7 +151,7 @@ export default function ForceChangePasswordScreen() {
             />
 
             <Pressable
-              style={styles.showPasswordRow}
+              style={[styles.showPasswordRow, reporterPresentation && reporterStyles.showPasswordRow]}
               onPress={() => setShowPassword((prev) => !prev)}
               accessibilityRole="button"
             >
@@ -162,14 +166,14 @@ export default function ForceChangePasswordScreen() {
             </Pressable>
 
             {error ? <Text style={[typography.caption, styles.error]}>{error}</Text> : null}
-            <Button
+            <ActionButton
               variant="primary"
               title="Đổi mật khẩu"
               onPress={handleChangePassword}
               loading={loading}
               disabled={!oldPassword || !newPassword || !confirmPassword}
             />
-            <Button
+            <ActionButton
               variant="secondary"
               title={isForced ? 'Hủy & Quay lại Đăng nhập' : 'Quay lại'}
               onPress={() => {
@@ -255,4 +259,14 @@ const styles = StyleSheet.create({
   error: {
     color: colors.error,
   },
+});
+
+// Presentation opt-in only. Crew/Operator retain the existing screen and guards.
+const reporterStyles = StyleSheet.create({
+  container: { justifyContent: 'flex-start', paddingTop: spacing.sm, paddingBottom: spacing.xl },
+  logoImage: { width: 56, height: 56 },
+  brand: { ...typography.titleMd, fontFamily: 'Sansation' },
+  title: { marginTop: spacing.md },
+  form: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.md, gap: spacing.sm },
+  showPasswordRow: { minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md },
 });
