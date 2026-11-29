@@ -108,7 +108,7 @@ export default function ReporterLayout() {
           {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.surface } } : { edges: ['bottom'] as const })}
           onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}
         >
-        <BottomNav tabs={TABS} activeRoute={activeRoute} onNavigate={navigate} appearance="reporter" />
+        <BottomNav tabs={TABS} activeRoute={activeRoute} onNavigate={navigate} appearance="reporter" activeColor={colors.brandGold} />
         </Dock>
       </View> : null}
     </View>

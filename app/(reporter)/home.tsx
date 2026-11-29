@@ -1,12 +1,13 @@
-import { reporterAppearance } from '../../src/components/reporter/appearance';
+import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
 import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
+import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { Card } from '../../src/components/Card';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
@@ -68,25 +69,16 @@ export default function ReporterHomeScreen() {
     <SafeAreaScreen
       scroll
       header={
-        <View style={styles.header}>
-          <Image
-            source={require('../../assets/logo_hoanghai_icon.png')}
-            style={styles.headerLogo}
-            resizeMode="contain"
-          />
-          <View style={styles.headerTextBlock}>
-            <Text style={[typography.titleMd, styles.headerTitle]}>BÊ TÔNG HOÀNG HẢI</Text>
-            <Text style={[typography.caption, styles.headerSubtitle]}>Cổng phản ánh dân sinh</Text>
-          </View>
+        <ReporterHeader title="Cổng phản ánh dân sinh" rightAction={
           <Pressable
             onPress={() => router.push(REPORTER_PROFILE)}
             style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
             accessibilityRole="button"
             accessibilityLabel="Hồ sơ tài khoản"
           >
-            <MaterialIcons name="account-circle" size={28} color={colors.primaryDark} />
+            <MaterialIcons name="account-circle" size={28} color={colors.brandGold} />
           </Pressable>
-        </View>
+        } />
       }
     >
       <View style={styles.actions}>
@@ -158,13 +150,16 @@ export default function ReporterHomeScreen() {
         </Pressable> : null}
       </View>
       {enabled && query.isError ? <Text style={{ color: colors.error }}>{query.isFetchNextPageError && canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : 'Không tải được phản ánh. Vui lòng làm mới để thử lại.'}</Text> : null}
-      {enabled && query.isPending ? <Text>Đang tải phản ánh…</Text> : null}
+      {enabled && query.isPending ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.brandGold} />
+        <Text style={[typography.bodyMd, styles.reportDate]}>Đang tải phản ánh…</Text>
+      </View> : null}
       {!activeEmail ? (
         <Card style={styles.hintCard}>
           <View style={styles.hintRow}>
             <MaterialIcons name="mail-outline" size={20} color={colors.secondary} />
             <Text style={[typography.bodyMd, styles.hintText]}>
-              Nội dung chưa gửi không được lưu. Vui lòng đăng nhập để gửi và xem các phản ánh của bạn.
+              Đăng nhập để gửi và xem phản ánh của bạn.
             </Text>
           </View>
         </Card>
@@ -266,23 +261,6 @@ function formatDate(iso: string) {
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.md,
-  },
-  headerLogo: {
-    width: 40,
-    height: 40,
-  },
-  headerTextBlock: {
-    flex: 1,
-  },
   profileBtn: {
     minWidth: 48,
     minHeight: 48,
@@ -294,20 +272,14 @@ const styles = StyleSheet.create({
     opacity: 0.7,
     backgroundColor: colors.surfaceAlt,
   },
-  headerTitle: {
-    fontFamily: 'Sansation',
-    color: colors.brandGold,
-  },
-  headerSubtitle: {
-    color: colors.secondary,
-  },
   actions: {
     gap: spacing.md,
     marginBottom: spacing.lg,
   },
   primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
   actionWrapper: {
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
+    overflow: 'hidden',
   },
   actionPressed: {
     opacity: 0.85,
@@ -316,7 +288,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    ...reporterAppearance.card,
+    ...reporterCard,
   },
   actionIcon: {
     width: 48,
@@ -341,18 +313,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   pressed: { backgroundColor: reporterAppearance.pressed },
-  recoveryCard: { ...reporterAppearance.card, padding: spacing.sm, marginBottom: spacing.md },
+  recoveryCard: { ...reporterCard, padding: spacing.sm, marginBottom: spacing.md },
   recoveryHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, minHeight: 56, borderRadius: radius.md },
   recoveryText: { flex: 1, minWidth: 0 },
   recoveryTitle: { color: colors.onSurface, fontFamily: 'Roboto-Medium' },
   recoveryCopy: { color: colors.secondary },
   recoveryDetails: { paddingHorizontal: spacing.sm, gap: spacing.sm, paddingBottom: spacing.sm },
-  recoveryItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: reporterAppearance.border },
+  recoveryItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   recoveryResult: { backgroundColor: reporterAppearance.pressed, borderRadius: radius.md, padding: spacing.sm },
   refreshButton: { width: 48, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
   sectionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   hintCard: {
-    ...reporterAppearance.card,
+    ...reporterCard,
     backgroundColor: colors.surfaceAlt,
   },
   hintRow: {
@@ -368,8 +340,8 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   reportCard: {
-    gap: spacing.xs,
-    ...reporterAppearance.card,
+    gap: spacing.sm,
+    ...reporterCard,
   },
   reportHeader: {
     flexDirection: 'row',
@@ -379,7 +351,11 @@ const styles = StyleSheet.create({
   },
   reportDescription: { flex: 1, color: colors.neutral },
   routingChip: { alignSelf: 'flex-start', backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   reportFooter: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: spacing.sm,
     columnGap: spacing.sm,
     flexWrap: 'wrap',
     flexDirection: 'row',

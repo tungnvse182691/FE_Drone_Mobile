@@ -13,3 +13,10 @@ export const reporterAppearance = {
     shadowOpacity: 0,
   },
 };
+
+// Opt-in for the polished Reporter screens; legacy callers keep their appearance.
+export const reporterCard = {
+  ...reporterAppearance.card,
+  borderColor: colors.border,
+  borderRadius: radius.xl,
+};

@@ -1,4 +1,4 @@
-import { reporterAppearance } from '../../src/components/reporter/appearance';
+import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Card } from '../../src/components/Card';
 import { EmptyState } from '../../src/components/EmptyState';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
@@ -56,6 +57,10 @@ export default function ReporterTrackScreen() {
           </View>
         ) : null}
 
+        {enabled && query.isPending ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
+          <ActivityIndicator size="small" color={colors.brandGold} />
+          <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text>
+        </View> : null}
         {!enabled ? <Text>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
         {enabled && !query.isPending && !error && reports.length === 0 ? (
           <EmptyState
@@ -71,7 +76,7 @@ export default function ReporterTrackScreen() {
           {reports.map((report) => {
             const progress = publishedRepairProgress(report.repairProgress);
             return (
-            <Pressable
+            <AnimatedPressable
               key={report.id}
               style={styles.reportTouch}
               android_ripple={{ color: reporterAppearance.pressed, foreground: true }}
@@ -83,7 +88,7 @@ export default function ReporterTrackScreen() {
             >
               <Card style={styles.reportCard}>
                 <View style={styles.reportHeader}>
-                  <Text style={[typography.bodyMd, styles.description]} numberOfLines={2}>
+                  <Text style={[typography.titleMd, styles.description]} numberOfLines={2}>
                     {report.description || 'Chưa có mô tả'}
                   </Text>
                   <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
@@ -110,7 +115,7 @@ export default function ReporterTrackScreen() {
                   ) : null}
                 </View>
               </Card>
-            </Pressable>
+            </AnimatedPressable>
           );})}
         </View>
         {enabled && query.hasNextPage ? <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
@@ -142,10 +147,10 @@ const styles = StyleSheet.create({
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
   error: { color: colors.error, flex: 1 },
   list: { gap: spacing.md, marginTop: spacing.sm },
-  reportTouch: { borderRadius: radius.lg, overflow: 'hidden' },
+  reportTouch: { borderRadius: radius.xl, overflow: 'hidden' },
   reportCard: {
     gap: spacing.sm,
-    ...reporterAppearance.card,
+    ...reporterCard,
   },
   reportHeader: {
     flexDirection: 'row',
@@ -154,6 +159,7 @@ const styles = StyleSheet.create({
   },
   reportDate: { color: colors.secondary, marginRight: spacing.xs },
   description: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
+  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+  metaRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
   metaText: { color: colors.secondary },
 });

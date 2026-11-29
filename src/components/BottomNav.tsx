@@ -33,7 +33,7 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
     (tab.activeRoutes ?? tab.activePrefixes ?? [tab.route]).includes(activeRoute));
 
   return (
-    <View style={isWarm ? [styles.container, styles.reporterContainer] : styles.container}>
+    <View style={[styles.container, isWarm && styles.reporterContainer, appearance === 'reporter' && styles.neutralContainer]}>
       {tabs.map((tab, index) => {
         const isActive = index === activeIndex;
         const iconColor = isActive ? activeColor : colors.secondary;
@@ -47,7 +47,8 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
             onPress={() => onNavigate ? onNavigate(tab.route) : router.push(tab.route)}
           >
             <View style={[styles.iconContainer, isActive && styles.activeIcon,
-              isWarm && styles.reporterIcon, isWarm && isActive && styles.reporterActiveIcon]}>
+              isWarm && styles.reporterIcon, isWarm && isActive && styles.reporterActiveIcon,
+              appearance === 'reporter' && styles.neutralIcon]}>
               <MaterialIcons name={tab.icon as any} size={22} color={iconColor} />
             </View>
             <Text style={[typography.labelSm, styles.label, { color: iconColor }]}>
@@ -85,4 +86,6 @@ const styles = StyleSheet.create({
   reporterTab: { borderRadius: 12, overflow: 'hidden' },
   reporterIcon: { width: 56, borderRadius: 999, borderWidth: 1, borderColor: 'transparent' },
   reporterActiveIcon: { backgroundColor: reporterAppearance.pressed, borderColor: reporterAppearance.border },
+  neutralContainer: { borderTopColor: colors.border },
+  neutralIcon: { borderWidth: 0 },
 });
