@@ -37,6 +37,16 @@ test('FIELD camera navigation clears busy when returning to the editor',async()=
  assert.equal(h.submit().props.loading,false);assert.equal(h.submit().props.disabled,false);h.s.unmount();
 });
 
+test('FIELD photo removal still requires confirmation and cancel preserves the draft',async()=>{
+ const h=await mounted({normal:true});
+ const remove=()=>h.s.nodes().find(n=>n.props.accessibilityLabel==='Xóa ảnh cục bộ 1');
+ assert.ok(remove());remove().props.onPress();h.s.render();
+ assert.ok(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible));
+ h.s.press('Hủy');h.s.render();
+ assert.equal(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible),false);
+ assert.ok(remove());assert.equal(h.uploads(),0);h.s.unmount();
+});
+
 test('FIELD measurement rows keep value beside the edit action and opt into keyboard insets',async()=>{
  const h=await mounted();h.s.press('Chỉnh số đo');h.s.render();
  assert.ok(h.s.nodes().some(n=>n.type==='SafeAreaScreen'&&n.props.keyboardAware===true));

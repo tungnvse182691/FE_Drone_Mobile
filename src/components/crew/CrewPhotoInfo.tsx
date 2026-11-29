@@ -14,6 +14,7 @@ interface Props {
   capturedAt?: string | null;
   localMetadata: boolean;
   serverMetadata?: boolean;
+  triggerVariant?: 'default' | 'inline';
 }
 
 /** Only the metadata belonging to this photo. Never substitute task/device coordinates. */
@@ -49,8 +50,9 @@ export function CrewPhotoInfo(props: Props) {
     <Text selectable style={[styles.coordinateValue, stacked && styles.stackedValue]}>{row.value}</Text>
   </View>;
   return <>
-    <CrewPressable accessibilityRole="button" accessibilityLabel={`Thông tin ảnh: ${props.label}`} onPress={() => setOpen(true)} style={({ pressed }) => [styles.trigger, pressed && styles.pressed]}>
-      <Text style={styles.triggerText}>Thông tin ảnh</Text>
+    <CrewPressable accessibilityRole="button" accessibilityLabel={`Thông tin ảnh: ${props.label}`} onPress={() => setOpen(true)} style={({ pressed }) => [styles.trigger, props.triggerVariant === 'inline' && styles.inlineTrigger, pressed && styles.pressed]}>
+      {props.triggerVariant === 'inline' ? <MaterialIcons name="info-outline" size={18} color={colors.primaryDark} /> : null}
+      <Text style={[styles.triggerText, props.triggerVariant === 'inline' && styles.inlineText]}>Thông tin ảnh</Text>
     </CrewPressable>
     <Modal visible={open} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={close}>
       <View style={[styles.backdrop, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg, paddingLeft: insets.left + spacing.md, paddingRight: insets.right + spacing.md }]}>
@@ -96,6 +98,8 @@ export function CrewPhotoInfo(props: Props) {
 const styles = StyleSheet.create({
   trigger: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   triggerText: { ...typography.bodyMd, color: colors.primaryDark, textAlign: 'center' },
+  inlineTrigger: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.xs, borderWidth: 0, backgroundColor: 'transparent' },
+  inlineText: { flexShrink: 1, textAlign: 'left' },
   pressed: { backgroundColor: colors.border },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.42)', justifyContent: 'center', alignItems: 'center' },
   dialog: { width: '100%', maxWidth: 440, flexShrink: 1, backgroundColor: colors.surface, borderRadius: radius.xl, overflow: 'hidden' },

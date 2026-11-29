@@ -89,7 +89,7 @@ test('photo info handles old drafts, imported photos and server-only evidence wi
   }
 });
 
-for (const reduced of [false,true]) test(`photo information stays in a dismissible dialog with reduced motion ${reduced}`,()=>{
+for (const triggerVariant of ['default','inline']) for (const reduced of [false,true]) test(`photo information ${triggerVariant} stays in a dismissible dialog with reduced motion ${reduced}`,()=>{
   let opened=false;
   const react={createElement:(type,props,...children)=>({type,props:{...props,children}}),useState:()=>[opened,value=>{opened=value;}]};
   const m=load('src/components/crew/CrewPhotoInfo.tsx',{
@@ -99,7 +99,7 @@ for (const reduced of [false,true]) test(`photo information stays in a dismissib
     '../Button':{Button:'Button'},'../../design-tokens':tokens,
   });
   function nodes(node){return !node?[]:Array.isArray(node)?node.flatMap(nodes):[node,...nodes(node.props?.children)];}
-  const render=()=>nodes(m.CrewPhotoInfo({label:'Ảnh 1',localMetadata:true,coordinates:null}));
+  const render=()=>nodes(m.CrewPhotoInfo({label:'Ảnh 1',localMetadata:true,coordinates:null,triggerVariant}));
   let tree=render();assert.equal(tree.find(n=>n.type==='Modal').props.visible,false);
   const trigger=tree.find(n=>n.type==='Pressable');assert.equal(trigger.props.accessibilityRole,'button');
   const modal=()=>render().find(n=>n.type==='Modal');
