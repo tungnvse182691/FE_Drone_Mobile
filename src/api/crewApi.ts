@@ -436,6 +436,40 @@ export interface CrewRepairContext {
   attempt?: CrewRepairAttempt | null;
   finalDecision?: { decisionId: string; result: string; at: string } | null;
   reviewRequests?: { requestId: string; decisionId: string; reason: string; at: string }[] | null;
+  executionTime?: CrewRepairExecutionTime | null;
+}
+
+export interface CrewRepairTimeAssessment {
+  status: string;
+  estimatedAt?: string | null;
+}
+
+export interface CrewRepairEventTime {
+  claimedAt?: string | null;
+  serverReceivedAt?: string | null;
+  verifiedOriginalAt?: string | null;
+  timeProvenance?: string | null;
+  timeAssessment?: CrewRepairTimeAssessment | null;
+}
+
+export interface CrewRepairExecutionTime {
+  bindingId: string;
+  taskId: string;
+  assignmentId: string;
+  start?: CrewRepairEventTime | null;
+  finish?: CrewRepairEventTime | null;
+  normalOfflineReview?: {
+    eligible: boolean;
+    missingReasons: string[];
+    currentDecision?: {
+      reviewId: string;
+      basis: string;
+      attemptId: string;
+      submissionId: string;
+      reviewedAt: string;
+      originalTimeVerified: boolean;
+    } | null;
+  } | null;
 }
 
 export interface CrewRepairAttempt {

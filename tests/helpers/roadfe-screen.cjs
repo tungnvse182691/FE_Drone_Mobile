@@ -83,6 +83,7 @@ function screen(file, options = {}) {
     // CrewMotion itself is exercised with a Reanimated mock in crew-home-motion.
     if(name.endsWith('/crew/CrewMotion')||name==='./CrewMotion')return{CrewPressable:'Pressable',CrewContentTransition:'CrewContentTransition',useCrewReducedMotion:()=>true};
     if(name.endsWith('/crew/CrewRepairFacts'))return{CrewRepairFacts:'CrewRepairFacts'};
+    if(name.endsWith('/crew/CrewRepairExecutionReadback'))return{CrewRepairExecutionReadback:'CrewRepairExecutionReadback'};
     if(name.endsWith('/crew/CrewOfflinePreparation'))return{CrewOfflinePreparation:'CrewOfflinePreparation'};
     if(name.endsWith('/crew/CrewTechnicalDetails')||name==='./CrewTechnicalDetails')return{CrewTechnicalDetails:'CrewTechnicalDetails'};
     if(name.endsWith('/crew/CrewOfflineFieldTask'))return{CrewOfflineFieldTask:'CrewOfflineFieldTask'};
