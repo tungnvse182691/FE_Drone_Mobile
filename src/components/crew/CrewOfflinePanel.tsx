@@ -241,7 +241,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   </>;
   const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED ? <View style={styles.warning}>
     <MaterialIcons name="info-outline" size={20} color={colors.primaryDark}/>
-    <Text style={styles.warningText}>Chưa có bằng chứng native đủ để mở gửi offline.</Text>
+    <Text style={styles.warningText}>Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.</Text>
   </View> : null;
   if (section === 'overview') return <>
     <View style={styles.overview}>
@@ -270,7 +270,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
     {notices}{securityNotice}
     <Text style={styles.description}>Thiết bị: {probe?.capability?.apiLevel || 'Chưa đọc'}</Text>
-    {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã có bằng chứng native trong phạm vi đã kiểm.</Text> : null}
+    {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã xác minh thiết bị trong phạm vi đã kiểm tra.</Text> : null}
     <Button title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
     <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
     {loaded && !error && !preparation.some(r => r.proof.kind !== 'snapshot') ? <Text style={styles.description}>Chưa có bản ghi đăng ký hoặc thu hồi trên thiết bị.</Text> : null}
@@ -327,7 +327,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
         ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
-      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Thiết bị: {probe?.capability.apiLevel || 'Chưa đọc'}</Text><Text style={styles.description}>{NATIVE_ACCEPTANCE_VERIFIED?'Đã có bằng chứng native trong phạm vi đã kiểm.':'Chưa có bằng chứng native đủ để mở gửi offline.'}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
+      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Thiết bị: {probe?.capability.apiLevel || 'Chưa đọc'}</Text><Text style={styles.description}>{NATIVE_ACCEPTANCE_VERIFIED?'Đã xác minh thiết bị trong phạm vi đã kiểm tra.':'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.'}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
     </Card> : securityNotice}
   </>;
 }

@@ -118,20 +118,26 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
             select(selectedNotice.current?.id ?? null);
           }}>
           <View style={[styles.eventIcon, { backgroundColor: visual.accent + '14' }]}>
-            <MaterialIcons name={visual.icon} size={24} color={visual.ink} accessible={false} />
+            <MaterialIcons name={visual.icon} size={20} color={visual.ink} accessible={false} />
           </View>
           <View style={styles.rowContent}>
             <Text style={styles.title}>{presentation.title}</Text>
-            {taskCode ? <Text style={styles.taskCode} numberOfLines={selected === item.id ? undefined : 1}>{taskCode}</Text> : null}
-            <Text style={styles.metadata}>{crewDateTime(item.occurredAt)}</Text>
-            <View style={styles.readState}>
-              {!item.read ? <View style={styles.unreadDot} /> : null}
-              <Text style={[styles.metadata, !item.read && styles.unreadLabel]}>{item.read ? 'Đã đọc' : 'Chưa đọc'}</Text>
+            {taskCode && selected !== item.id ? <Text style={styles.taskCode} numberOfLines={1} ellipsizeMode="middle">{taskCode}</Text> : null}
+            <View style={styles.metaRow}>
+              <Text style={styles.metadata}>{crewDateTime(item.occurredAt)}</Text>
+              <View style={styles.readState}>
+                {!item.read ? <View style={styles.unreadDot} /> : null}
+                <Text style={[styles.metadata, !item.read && styles.unreadLabel]}>{item.read ? 'Đã đọc' : 'Chưa đọc'}</Text>
+              </View>
             </View>
           </View>
           <MaterialIcons name={selected === item.id ? 'expand-less' : 'expand-more'} size={24} color={colors.secondary} accessible={false} />
         </Pressable>
         {active?.id !== item.id ? null : <View style={styles.detail}>
+          {taskCode ? <View style={styles.taskReference}>
+            <Text style={styles.metadata}>Mã nhiệm vụ</Text>
+            <Text selectable style={styles.taskCode}>{taskCode}</Text>
+          </View> : null}
           <Text style={styles.body}>{presentation.body}</Text>
           {detail.isPending || detail.isError ? <View style={styles.feedback}>
             {detail.isPending ? <ActivityIndicator size="small" color={colors.brandGold} /> : null}
@@ -144,7 +150,9 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
             <Text style={styles.body} accessibilityLiveRegion="polite">
               {detail.data?.ended ? `${CREW_ASSIGNMENT_ENDED}. Nháp và dữ liệu chưa đồng bộ vẫn được giữ.` : 'Thông báo thuộc lượt giao trước. Bạn hiện có quyền xem nhiệm vụ.'}
             </Text>
-            {!item.read && !acknowledgment.isSuccess ? <Button variant="secondary" title="Đánh dấu đã đọc" loading={acknowledgment.isPending}
+            {!item.read && !acknowledgment.isSuccess ? <Button variant="text" style={styles.readAction}
+              icon={<MaterialIcons name="done" size={18} color={colors.secondary} accessible={false} />}
+              title="Đánh dấu đã đọc" loading={acknowledgment.isPending}
               onPress={() => acknowledgment.mutate(item.id)} /> : null}
           </> : null}
           {canOpenTask ? <Button variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed}
@@ -168,20 +176,23 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
 const styles = StyleSheet.create({
   list: { gap: spacing.sm },
   notification: { padding: 0, overflow: 'hidden', borderLeftWidth: 3 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, minHeight: 80 },
-  eventIcon: { width: 40, height: 40, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
-  rowContent: { flex: 1, gap: spacing.xs },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm + spacing.xs, minHeight: 48 },
+  eventIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  rowContent: { flex: 1, minWidth: 0, gap: spacing.xs },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
   readState: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: colors.brandGold },
   unreadLabel: { color: colors.brandGold },
   title: { ...typography.titleMd, color: colors.neutral },
-  taskCode: { ...typography.bodyMd, color: colors.secondary },
+  taskCode: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
+  taskReference: { padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
   metadata: { ...typography.caption, color: colors.secondary },
   pressed: { backgroundColor: colors.surfaceAlt },
-  detail: { marginHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.md },
+  detail: { marginHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm },
   body: { ...typography.bodyMd, color: colors.secondary },
   feedback: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
   feedbackText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
   primaryAction: { backgroundColor: colors.brandGold },
+  readAction: { alignSelf: 'flex-end' },
   primaryPressed: { backgroundColor: colors.primaryDark },
 });
