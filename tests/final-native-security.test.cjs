@@ -11,7 +11,12 @@ test('production native bridge exposes no ECDH secret or derived-secret diagnost
  assert.doesNotMatch(bridge,/agreementProof/);
  assert.match(bridge,/NATIVE_ACCEPTANCE_VERIFIED = false/);
  const exports=[...kotlin.matchAll(/AsyncFunction\("([^"]+)"\)/g)].map(m=>m[1]);
- assert.deepEqual(exports,['qaCapability','qaCreateKeys','qaPublicKeys','qaSignManifest','qaSealPackage','qaOpenPackage','prepareMediaKey','sealMedia','readMediaRange','capability','installationId','createKeys','publicKeys','signManifest','verifyManifest','sealPackage','openPackage']);
+ assert.deepEqual(exports,['monotonicClockSample','qaCapability','qaCreateKeys','qaPublicKeys','qaSignManifest','qaSealPackage','qaOpenPackage','prepareMediaKey','sealMedia','readMediaRange','capability','installationId','createKeys','publicKeys','signManifest','verifyManifest','sealPackage','openPackage']);
+ const clockStart=kotlin.indexOf('AsyncFunction("monotonicClockSample")');
+ const clock=kotlin.slice(clockStart,kotlin.indexOf('\n    }',clockStart));
+ assert.match(clock,/SystemClock\.elapsedRealtime\(\)/);
+ assert.match(clock,/Settings\.Global\.BOOT_COUNT/);
+ assert.doesNotMatch(clock,/KeyStore|sign|secret|currentTimeMillis|uptimeMillis/i);
  assert.match(kotlin,/ApplicationInfo.FLAG_DEBUGGABLE/);
  assert.match(kotlin,/QA_SANDBOX_REQUIRED/);
  assert.match(kotlin,/roadguard\.offline\.qa\.v1\./);

@@ -17,13 +17,13 @@ test('offline task separates a pending snapshot read from a failed read without 
  assert.equal(ui.nodes().some(n=>n.type==='Button'&&/^Ký |^Nhận |^Bắt đầu/.test(n.props.title)),false);ui.unmount();
 });
 
-function repairFixture(){
+function repairFixture(readCrewTimeObservation = async () => null){
  const h=submissionFixture(),ctx={schemaVersion:1,packageId:id(),itemId:id(),bindingId:id(),itemVersion:'AAAAAAAAB9E=',taskId:h.h.task,assignmentId:h.h.snapshot.assignmentId,crewId:h.h.identity.actor,mode:'Normal',state:'Assigned',approvedBy:id(),approvedPlanHash:'a'.repeat(64),proposalPlanHash:'a'.repeat(64),originalCrewFirstStartId:h.origin,currentAssessmentId:null,currentExecutionStartId:null,currentExecutionFinishId:null,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION'};
  h.h.snapshot.snapshot.repair=ctx;
  h.draft.measurements[0].sampleId=id();let saved,active=true,onList,onHistory;
  const validator=load('src/api/crewRepairWorkflow.ts',new Proxy({'./crewFastTrackFeedback':load('src/api/crewFastTrackFeedback.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewApi':{isCrewResourceId:v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v)},'./crewRepairHistory':{timestamp:v=>typeof v==='string'&&Number.isFinite(Date.parse(v))}},{has:()=>true,get:(o,k)=>o[k]??{}}));
  const deps={'./crewFieldDraft':{...load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})),currentFieldContext:()=>({...h.h.identity,projectId:h.h.project,taskId:h.h.task}),readHistoricalFieldDraft:async(_context,scope)=>{onHistory?.();if(h.draft.scope!==scope)throw Error('field_draft_invalid');return h.draft;}},'./crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:h.h.snapshot,facts:{status:'InProgress',repair:ctx},registrationId:h.h.registration,deviceId:h.h.device})},'./crewOfflineWorkflow':{validateRepairSnapshot:()=>ctx,readOfflineResource:async(_i,_p,_k,origin)=>{const r=h.h.rows.find(r=>r.receipt?.items?.some(i=>i.originId===origin));return structuredClone(r?.receipt.items.find(i=>i.originId===origin));}},'./crewSafetyWorkflow':{crewReadGuard:()=>{if(!active)throw Error('session_changed');}},'./crewApi':{isCrewResourceId:v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v)},'./crewRepairWorkflow':validator,'./crewRepairDraft':load('src/api/crewRepairDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewOfflineJournal':{sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition,openOfflineJournal:async()=>({list:async()=>{onList?.();return h.h.rows;}})},'./crewOfflineProtocol':load('src/api/crewOfflineProtocol.ts'),'../offline/crewSignedSync':{prepareSignedRepairBatch:async(...args)=>{saved=args[3];return {phase:'PREPARED'};}},'../offline/checksum':{generateChecksum:sha},'../utils/uuid':{uuidv4:id}};
- const claims=load('src/api/crewSignedRepairClaim.ts',deps);const m={...load('src/api/crewOfflineRepair.ts',{...deps,'./crewSignedRepairClaim':claims}),...claims};
+ const claims=load('src/api/crewSignedRepairClaim.ts',deps);const m={...load('src/api/crewOfflineRepair.ts',{...deps,'./crewSignedRepairClaim':claims,'./crewOfflineTimeAnchor':{readCrewTimeObservation}}),...claims};
  return {...h,ctx,m,switch:()=>active=false,onList:f=>onList=f,onHistory:f=>onHistory=f,get saved(){return saved;}};
 }
 test('signed REPAIR assessment freezes VERIFIED draft and preserves item identity',async()=>{
@@ -98,6 +98,21 @@ test('signed REPAIR finish uses reconciled execution start',async()=>{
  addReconciledRepair(f,'REPAIR_EXECUTION_START',startId,{start:{originId:id(),fieldFirstStartId:f.origin,assessmentId:id(),claimedAt:'2026-11-25T00:00:00Z',deviceId:f.h.device}},{firstStartId:f.origin});
  await f.m.prepareOfflineRepairFinish(f.h.identity,f.h.project,f.h.task);
  assert.equal(f.saved[0].kind,'REPAIR_EXECUTION_FINISH');assert.equal(f.saved[0].repair.finish.executionStartId,startId);
+ assert.equal(f.saved[0].schemaVersion,1);assert.equal(f.saved[0].timeObservation,undefined);
+});
+
+test('new NORMAL execution signs time metadata against its project and registration',async()=>{
+ const observation={anchorId:id(),anchorVersion:'a'.repeat(64),unit:'MILLISECONDS',
+  anchorReceivedMonotonicMilliseconds:100,eventMonotonicMilliseconds:200,
+  continuityKind:'ANDROID_BOOT_COUNT',continuityValue:'7',originalExchangeObserved:true};
+ let source;
+ const f=repairFixture(async (...args)=>{source=args;return observation;});
+ const startId=id();f.ctx.state='InProgress';f.ctx.currentExecutionStartId=startId;
+ addReconciledRepair(f,'REPAIR_EXECUTION_START',startId,{start:{fieldFirstStartId:f.origin}},{firstStartId:f.origin});
+ await f.m.prepareOfflineRepairFinish(f.h.identity,f.h.project,f.h.task);
+ assert.deepEqual(source,[f.h.identity,f.h.project,f.h.registration,f.h.device]);
+ assert.equal(f.saved[0].schemaVersion,2);
+ assert.deepEqual(f.saved[0].timeObservation,observation);
 });
 
 function previousSessionStart(f){
