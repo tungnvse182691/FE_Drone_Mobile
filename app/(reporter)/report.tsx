@@ -65,7 +65,7 @@ export default function ReporterReportScreen() {
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const cameraGeneration = useRef(0);
-  const [gpsBusy, setGpsBusy] = useState(false);
+  const [preparingPhoto, setPreparingPhoto] = useState<'PRIMARY' | 'SECONDARY' | null>(null);
   const closeCamera = () => { cameraGeneration.current++; setCameraReady(false); setCameraOpen(false); };
   const [cameraReady, setCameraReady] = useState(false);
   const [photos, setPhotos] = useState<string[]>([]);
@@ -191,9 +191,9 @@ export default function ReporterReportScreen() {
       return;
     }
     captureInFlight.current = true;
-    setGpsBusy(true);
     try {
     const captureRole = [...photoMeta.current.values()].some(p => selectedPhotos.current.includes(p.uri) && p.captureRole === 'PRIMARY') ? 'SECONDARY' as const : 'PRIMARY' as const;
+    setPreparingPhoto(captureRole);
     const photoLocation = captureRole === 'PRIMARY' ? await acquireReporterPhotoGps(isCurrent) : null;
     if (!isCurrent()) return;
     const capturedAt = new Date().toISOString();
@@ -216,7 +216,7 @@ export default function ReporterReportScreen() {
       if (isCurrent()) setSubmitError(reporterPhotoFailureMessage(error) ?? 'Không chụp được ảnh. Ảnh đã lưu vẫn được giữ; vui lòng thử lại.');
     } finally {
       captureInFlight.current = false;
-      setGpsBusy(false);
+      setPreparingPhoto(null);
     }
   };
 
@@ -489,10 +489,10 @@ export default function ReporterReportScreen() {
             <View style={styles.cameraClose} />
           </View>
           <View testID="camera-footer" style={styles.cameraFooter}>
-            {gpsBusy ? <Text accessibilityLiveRegion="polite" style={{ color: colors.onPrimary }}>Đang lấy GPS và chuẩn bị ảnh…</Text> : null}
+            {preparingPhoto ? <Text accessibilityLiveRegion="polite" style={{ color: colors.onPrimary }}>{preparingPhoto === 'PRIMARY' ? 'Đang lấy GPS và chuẩn bị ảnh' : 'Đang chuẩn bị ảnh'}</Text> : null}
             <Pressable
               onPress={handleCapture}
-              disabled={!cameraReady || gpsBusy}
+              disabled={!cameraReady || preparingPhoto !== null}
               style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed]}
               accessibilityRole="button"
               accessibilityLabel="Chụp ảnh"
