@@ -40,6 +40,11 @@ test('Group 5 regenerates native Android security settings from the Expo templat
   const {parseXMLAsync}=require('@expo/config-plugins/build/utils/XML');
   const generated=security.configureManifest(await parseXMLAsync(template('src/main/AndroidManifest.xml')));
   const app=AndroidConfig.Manifest.getMainApplicationOrThrow(generated).$;
+  const main=AndroidConfig.Manifest.getMainActivityOrThrow(generated).$;
+  const existingFlags=AndroidConfig.Manifest.getMainActivityOrThrow(await parseXMLAsync(template('src/main/AndroidManifest.xml'))).$['android:configChanges'].split('|');
+  const flags=main['android:configChanges'].split('|');
+  assert.equal(flags.filter(flag=>flag==='fontScale').length,1);
+  for(const flag of existingFlags) assert.ok(flags.includes(flag),`preserve ${flag}`);
   assert.equal(app['android:allowBackup'],'false');
   assert.equal(app['android:fullBackupContent'],'false');
   assert.equal(app['android:dataExtractionRules'],'@xml/roadguard_data_extraction_rules');

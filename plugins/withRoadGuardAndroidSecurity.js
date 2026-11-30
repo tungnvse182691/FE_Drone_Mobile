@@ -51,6 +51,13 @@ function configureSigning(contents) {
 }
 
 function configureManifest(manifest) {
+  // React Native propagates font scale changes through DeviceInfo/Dimensions.
+  // Keep the current React surface instead of overlapping Expo Router roots
+  // while Android destroys and recreates MainActivity.
+  const activity = AndroidConfig.Manifest.getMainActivityOrThrow(manifest).$;
+  const configChanges = new Set((activity['android:configChanges'] ?? '').split('|').filter(Boolean));
+  configChanges.add('fontScale');
+  activity['android:configChanges'] = [...configChanges].join('|');
   manifest.manifest.$['xmlns:tools'] = 'http://schemas.android.com/tools';
   const app = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest).$;
   const replaced = new Set((app['tools:replace'] ?? '').split(',').map(value => value.trim()).filter(Boolean));
