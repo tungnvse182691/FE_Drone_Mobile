@@ -154,3 +154,9 @@ Tất cả 10 route màn hình dưới đây đã trực tiếp mở; _layout.ts
 - Privacy/icon/UD-06 review không phát hiện vi phạm trong thay đổi. Diff cuối chỉ tests/docs; không credentials/token/OTP/signed URL. Không build APK/Docker/dependency, không đổi native gate.
 - Dung lượng cuối: C 8.55 GiB, D 3.71 GiB. Untracked lịch sử giữ nguyên; không stage .cache, logs, native output hoặc mydatabase.db. Working tree tracked sẽ sạch sau commit test/docs; không push.
 - Gate còn thiếu: signed server transport revocation NOT_RUN vì client preflight chặn; Reporter cross-account Android recovery chưa chạy riêng (logic isolation có tests); AFTER QA Crew còn pending, chưa final closeout/PM acceptance; hardware signer/TEE/StrongBox NOT_RUN, NATIVE_ACCEPTANCE_VERIFIED=false. Không báo FULL UI PASS hoặc native acceptance PASS.
+
+## ROADGUARD-CLOSE-REMAINING-ACCEPTANCE — Operator Reduce Motion
+
+- Baseline FE `c6184c6`, BE `94f3395`, Docker `develop-94f3395` healthy. Android 14 `emulator-5554`, Dev Client hiện có qua Metro 8081 và API 18181. Evidence ngoài Git `C:/Users/ACER/AppData/Local/Temp/roadguard-close-20261130`.
+- `ANDROID_E2E_VERIFIED` cho thao tác được thử. Đặt `window_animation_scale`, `transition_animation_scale` và `animator_duration_scale` về `0`, mở lại Dev Client. Home → danh sách, mở bộ lọc, mở thẻ nhiệm vụ đã nộp `25324063` và Back về Home vẫn hoạt động. Ảnh `motion-off-home.png`, `motion-off-requests.png`, `motion-off-back.png` (bộ lọc mở), `motion-off-detail-confirmed.png`, `motion-off-home-return.png`. Ảnh tĩnh xác nhận trạng thái và điều hướng, không đo tốc độ animation từng frame.
+- Khôi phục và đọc lại ba giá trị gốc theo thứ tự `1.0`, `1.0`, `null` (khóa chưa đặt). Evidence `motion-original.json`, `motion-restored.json`. Không thấy lỗi ở các thao tác đã thử, không sửa source. Dataset cũ, coverage, AI và native gate giữ nguyên.
