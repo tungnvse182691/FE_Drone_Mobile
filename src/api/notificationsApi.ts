@@ -5,8 +5,20 @@ import { useAuthStore } from '../store/auth';
 const isResourceId = (v: unknown): v is string => typeof v === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) && v !== '00000000-0000-0000-0000-000000000000';
 
+export interface MobileNotificationMetadata {
+  eventCode?: string | null;
+  senderKind?: string | null;
+  projectId?: string | null;
+  taskId?: string | null;
+  taskProjectId?: string | null;
+  taskCode?: string | null;
+  datasetId?: string | null;
+  assessmentId?: string | null;
+}
+
 export interface MobileNotification {
   id: string; message: string; resourceId: string | null; read: boolean; occurredAt: string; version: string;
+  metadata?: MobileNotificationMetadata | null;
   priority?: string | null; priorityPolicy?: string | null; priorityReasonCode?: string | null; priorityEvaluatedAt?: string | null;
 }
 export interface MobileNotificationPage { items: MobileNotification[]; nextCursor: string | null; asOf: string }

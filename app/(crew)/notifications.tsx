@@ -13,7 +13,7 @@ import { apiClient } from '../../src/api/client';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../../src/api/crewApi';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice';
-import { listNotifications, readNotificationTarget } from '../../src/api/notificationsApi';
+import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
 import { crewDateTime, useCrewIdentity } from './tasks';
@@ -39,6 +39,8 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const router = useRouter();
   const client = useQueryClient();
   const [selected, select] = React.useState<string | null>(null);
+  const selectedNotice = React.useRef<{ id: string } | null>(null);
+  React.useEffect(() => () => { selectedNotice.current = null; }, []);
   const queryKey = ['crew-notifications', ...cacheScope];
   const feed = useInfiniteQuery({
     queryKey, enabled, retry: false, gcTime: 0, initialPageParam: null as string | null,
@@ -73,9 +75,26 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     mutationFn: markCrewAssignmentNoticeRead,
     onSuccess: () => { void client.invalidateQueries({ queryKey, exact: true }); },
   });
+  const opening = useMutation({
+    mutationFn: async ({ target }: { selection: { id: string }; target: MobileNotificationTarget }) => {
+      const owner = currentQueueIdentity();
+      if (!owner || owner.role !== 'REPAIR_CREW') throw Error('crew_notice_session_invalid');
+      const task = await getFieldInspectionTaskDetailReal(target.projectId, target.taskId);
+      if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
+      validateCrewTaskDetail(task.data, task.etag, target.projectId, target.taskId, owner.actor);
+      return owner;
+    },
+    onSuccess: (owner, { selection, target }) => {
+      if (selectedNotice.current !== selection || !sameQueueIdentity(owner)) return;
+      router.push({ pathname: CREW_WO_DETAIL, params: { id: target.taskId, projectId: target.projectId } });
+    },
+  });
   const items = enabled && !feed.isError ? feed.data?.pages.flatMap(page => page.items) ?? [] : [];
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
+  const openingDenied = isCrewAssignmentEnded(opening.error);
+  const canOpenTask = target && !openingDenied &&
+    (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
   return <SafeAreaScreen scroll header={<AppHeader subtitle="Thông báo" showBack fallbackRoute={CREW_TASKS} />}>
     <View style={styles.list}>
       {feed.isPending || feed.isError || !items.length ? <Card style={{ gap: spacing.sm }}>
@@ -85,18 +104,25 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
         {feed.isError ? <Button title="Tải lại" variant="secondary" onPress={() => { void feed.refetch(); }} /> : null}
       </Card> : null}
       {items.map(item => {
-        const presentation = crewNotificationPresentation(item.message);
+        const presentation = crewNotificationPresentation(item.message, item.metadata);
+        const taskCode = typeof item.metadata?.taskCode === 'string' ? item.metadata.taskCode.trim() : '';
         const visual = noticeVisuals[presentation.appearance];
         return <Card key={item.id} style={[styles.notification, { borderLeftColor: visual.accent }]}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected === item.id }}
           accessibilityHint={selected === item.id ? 'Thu gọn nội dung thông báo' : 'Mở nội dung và kiểm tra quyền xem nhiệm vụ'}
           android_ripple={{ color: colors.border }} style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-          onPress={() => { acknowledgment.reset(); select(selected === item.id ? null : item.id); }}>
+          onPress={() => {
+            acknowledgment.reset();
+            opening.reset();
+            selectedNotice.current = selected === item.id ? null : { id: item.id };
+            select(selectedNotice.current?.id ?? null);
+          }}>
           <View style={[styles.eventIcon, { backgroundColor: visual.accent + '14' }]}>
             <MaterialIcons name={visual.icon} size={24} color={visual.ink} accessible={false} />
           </View>
           <View style={styles.rowContent}>
             <Text style={styles.title}>{presentation.title}</Text>
+            {taskCode ? <Text style={styles.taskCode} numberOfLines={selected === item.id ? undefined : 1}>{taskCode}</Text> : null}
             <Text style={styles.metadata}>{crewDateTime(item.occurredAt)}</Text>
             <View style={styles.readState}>
               {!item.read ? <View style={styles.unreadDot} /> : null}
@@ -121,9 +147,14 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
             {!item.read && !acknowledgment.isSuccess ? <Button variant="secondary" title="Đánh dấu đã đọc" loading={acknowledgment.isPending}
               onPress={() => acknowledgment.mutate(item.id)} /> : null}
           </> : null}
-          {target?.kind === 'crew-task' || target?.kind === 'crew-assignment-ended' && !detail.data?.ended ?
-            <Button variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} title="Xem nhiệm vụ" onPress={() => router.push({ pathname: CREW_WO_DETAIL,
-              params: { id: target.taskId, projectId: target.projectId } })} /> : null}
+          {canOpenTask ? <Button variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed}
+            title="Xem nhiệm vụ" loading={opening.isPending} onPress={() => {
+              const selection = selectedNotice.current;
+              if (selection?.id === item.id) opening.mutate({ selection, target });
+            }} /> : null}
+          {opening.isError ? <Text style={styles.body} accessibilityLiveRegion="polite">
+            {openingDenied ? CREW_ASSIGNMENT_ENDED : 'Chưa mở được nhiệm vụ. Vui lòng thử lại.'}
+          </Text> : null}
           {acknowledgment.isError ? <Text style={typography.bodyMd} accessibilityLiveRegion="polite">Chưa xác nhận đã đọc. Thử lại để đối soát.</Text> : null}
         </View>}
       </Card>;
@@ -144,6 +175,7 @@ const styles = StyleSheet.create({
   unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: colors.brandGold },
   unreadLabel: { color: colors.brandGold },
   title: { ...typography.titleMd, color: colors.neutral },
+  taskCode: { ...typography.bodyMd, color: colors.secondary },
   metadata: { ...typography.caption, color: colors.secondary },
   pressed: { backgroundColor: colors.surfaceAlt },
   detail: { marginHorizontal: spacing.md, paddingTop: spacing.md, paddingBottom: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.md },
