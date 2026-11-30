@@ -6,6 +6,7 @@ export interface LocalOperatorTask {
   status: string;
   cachedAt: string;
   segmentCount: number;
+  surveyType: string | null;
 }
 
 export interface LocalOperatorWork {
@@ -15,6 +16,7 @@ export interface LocalOperatorWork {
   access: [number, number] | null;
   segmentCount: number;
   bands: string[];
+  surveyType: string | null;
 }
 
 /** Local projection of API-225 only; no ETag, server version or write capability. */
@@ -34,6 +36,7 @@ export async function loadLocalOperatorWork(scope: string, taskId: string, curre
     const point = work.accessPoint?.point;
     const access: [number, number] | null = point && Number.isFinite(point.longitude) && Math.abs(point.longitude)<=180 && Number.isFinite(point.latitude) && Math.abs(point.latitude)<=90 ? [point.longitude,point.latitude] : null;
     return {taskId,cachedAt:row.cached_at,dueAt:work.dueAt && Number.isFinite(Date.parse(work.dueAt)) ? work.dueAt : null,access,
+      surveyType:typeof work.task.surveyType==='string'?work.task.surveyType:null,
       segmentCount:work.geometryRefs.reduce((sum,ref)=>sum+(Array.isArray(ref.segmentIds)?ref.segmentIds.length:0),0),
       bands:[...new Set(work.task.scope.map(b=>b.targetBand).filter(b=>typeof b==='string'))]};
   } catch { return null; }
@@ -68,6 +71,7 @@ export async function loadLocalOperatorTasks(scope: string, current: () => boole
         const previous = tasks.get(task.id);
         if (previous && Date.parse(previous.cachedAt) >= Date.parse(row.cached_at)) continue;
         tasks.set(task.id, {id: task.id, status: task.status, cachedAt: row.cached_at,
+          surveyType: typeof task.surveyType === 'string' ? task.surveyType : null,
           segmentCount: task.scope.reduce((sum: number, band: {segmentIds?: unknown[]}) =>
             sum + (Array.isArray(band.segmentIds) ? band.segmentIds.length : 0), 0)});
       }

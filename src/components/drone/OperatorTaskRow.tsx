@@ -6,7 +6,7 @@ import { Card } from '../Card';
 import { operatorAppearance } from './appearance';
 import { colors, typography } from '../../design-tokens';
 import type { SurveyTaskV2ResponseDto } from '../../api/droneApi';
-import { formatOperatorTaskDeadline, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../api/operator-task-view';
+import { formatOperatorTaskDeadline, operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../api/operator-task-view';
 
 interface OperatorTaskRowProps {
   task: SurveyTaskV2ResponseDto;
@@ -39,16 +39,18 @@ export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
 
   return <AnimatedPressable onPress={onPress} style={styles.touch} pressedScale={0.985}
     android_ripple={{ color: operatorAppearance.pressed }}
-    accessibilityRole="button" accessibilityLabel={`Xem nhiệm vụ ${code}, ${label}${deadline ? `, hạn nộp ${deadline}` : ''}`}>
+    accessibilityRole="button" accessibilityLabel={`Xem nhiệm vụ ${code}, ${operatorSurveyTypeLabel(task.surveyType)}, ${label}${deadline ? `, hạn nộp ${deadline}` : ''}`}>
     <Card style={styles.card}>
       <View style={styles.body}>
       <View style={styles.metadata}>
         <Text style={styles.code}>Mã {code}</Text>
       </View>
       <View style={styles.heading}>
-        <Text style={styles.title}>Khảo sát {operatorTaskTargetBand(task)}</Text>
+        <Text style={styles.title}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
         <MaterialIcons name="chevron-right" size={22} color="#192D40" accessible={false} />
       </View>
+      {task.projectName?.trim() ? <Text style={styles.metaText} numberOfLines={2}>Dự án: {task.projectName}</Text> : null}
+      <Text style={styles.metaText}>Phạm vi: {operatorTaskTargetBand(task)}</Text>
       {deadline ? <Text testID="operator-task-deadline" style={styles.metaText}>Hạn nộp {deadline}</Text> : null}
       </View>
       <View style={styles.footer}>

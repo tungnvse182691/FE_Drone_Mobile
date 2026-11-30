@@ -1,7 +1,7 @@
 import { useOperatorWorkPackage } from '../../src/hooks/useOperatorWorkPackage';
 import { DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
-import { operatorTaskDisplayCode, operatorTaskTargetBand } from '../../src/api/operator-task-view';
+import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -125,7 +125,9 @@ export default function DroneWorkPackageScreen() {
             <Text style={[typography.labelSm, styles.scopeOverline]}>Nhiệm vụ khảo sát</Text>
             <Text style={styles.taskCode}>Mã {operatorTaskDisplayCode(workPackage.task.id)}</Text>
           </View>
-          <Text style={[typography.titleMd, styles.scopeTitle]}>Phạm vi đã ghim</Text>
+          <Text style={[typography.titleMd, styles.scopeTitle]}>{operatorSurveyTypeLabel(workPackage.task.surveyType)}</Text>
+          {workPackage.task.projectName?.trim() ? <Text style={[typography.bodyMd, styles.infoValue]}>Dự án: {workPackage.task.projectName}</Text> : null}
+          <Text style={styles.groupLabel}>Phạm vi đã ghim</Text>
           <View style={styles.infoRow}>
             <Text style={[typography.bodyMd, styles.infoLabel]}>Dải mục tiêu</Text>
             <Text style={[typography.bodyMd, styles.infoValue]}>{operatorTaskTargetBand(workPackage.task)}</Text>

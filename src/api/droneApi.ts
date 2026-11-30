@@ -60,6 +60,8 @@ export interface SurveyTaskV2ResponseDto {
   projectName?: string | null;
   dueAt?: string | null;
   parentTaskId?: string | null;
+  /** Raw BE value; optional for snapshots saved before survey types were exposed. */
+  surveyType?: string | null;
 }
 
 export interface SurveyTaskPageV2ResponseDto {

@@ -16,6 +16,18 @@ function harness(){
  return{disk,put,load:module.exports.loadLocalOperatorTasks,work:module.exports.loadLocalOperatorWork,during:fn=>during=fn};
 }
 const task={id:'task-A',operatorId:'A',status:'ACCEPTED',version:'not-mutation-authority',scope:[{segmentIds:['1','2']}]};
+test('local list and work projections retain raw survey type without inferring old missing fields',async()=>{
+ const h=harness();
+ try {
+  for(const surveyType of ['PERIODIC','AD_HOC','BASELINE','UNKNOWN','FUTURE_TYPE',null,undefined]){
+   const source={...task,surveyType};h.put('tasks:',[source]);
+   h.put('work:task-A',[{task:source,geometryRefs:[]}]);
+   const rows=await h.load(scope,()=>true),work=await h.work(scope,'task-A',()=>true);
+   assert.equal(rows[0].surveyType,surveyType??null);
+   assert.equal(work.surveyType,surveyType??null);
+  }
+ } finally {h.disk.close();}
+});
 test('cold local view deduplicates exact-session GET snapshots without exposing versions',async()=>{
  const h=harness();h.put('tasks:',[task]);h.put('task:task-A',[{...task,status:'SUBMITTED'}],scope,'2026-11-15T01:00:00Z');
  const rows=await h.load(scope,()=>true);assert.equal(rows.length,1);assert.equal(rows[0].status,'SUBMITTED');assert.equal(rows[0].segmentCount,2);

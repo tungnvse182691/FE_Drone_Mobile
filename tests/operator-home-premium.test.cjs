@@ -4,6 +4,25 @@ const {drone,id,task}=require('./package45-drone.test.cjs');
 const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 const row=n=>n.type?.name==='OperatorTaskRow';
 
+test('Home, detail, decline and work package share the server survey type without trusting route labels',async()=>{
+ for(const [surveyType,label] of [['PERIODIC','Khảo sát định kỳ'],['AD_HOC','Khảo sát đột xuất / Sự cố'],['BASELINE','Khảo sát cơ sở'],['UNKNOWN','Chưa xác định loại khảo sát'],[null,'Chưa xác định loại khảo sát'],[undefined,'Chưa xác định loại khảo sát'],['FUTURE','Chưa xác định loại khảo sát']]){
+  const source={...task,surveyType,projectName:'Dự án thật',scope:[{targetBand:'SURFACE',segmentIds:[id(6)]}]};
+  const original=JSON.stringify(source);
+  for(const file of ['home','request-detail','request-decline','work-package']){
+   const s=drone(file,{
+    getOperatorSurveyTaskDetailReal:async()=>({data:source,etag:'"version"'}),
+    getOperatorWorkPackageReal:async()=>({data:{task:source,geometryRefs:[]},etag:'"version"'}),
+   },file==='home'?{exportName:'OperatorTaskRow',props:{task:source,onPress(){}},modules:{'../../src/components/drone/OperatorTaskRow':{operatorTaskVisual:()=>({background:'#F8F9FA',ink:'#2D3748',rail:'#2D3748'})}}}
+    :{params:{taskId:source.id,surveyType:'PERIODIC',code:'invented-route-title'}});
+   s.render();await s.flush();
+   assert.ok(texts(s).includes(label),`${file}/${surveyType}: ${texts(s)}`);
+   assert.match(texts(s),/Mặt đường/);
+   assert.doesNotMatch(texts(s),/invented-route-title/);
+   assert.equal(JSON.stringify(source),original);s.unmount();
+  }
+ }
+});
+
 test('Premium Home preserves real first-five ordering, case-insensitive dedupe, KPI and exact route identity',async()=>{
  const routes=[];const items=Array.from({length:7},(_,i)=>({...task,id:id(i+2),status:i===0?'SUBMITTED':'ACCEPTED'}));
  const s=drone('home',{listOperatorSurveyTasksReal:async(cursor,size)=>{assert.equal(cursor,null);assert.equal(size,50);return {items:[...items,items[0]],nextCursor:'more'};}},

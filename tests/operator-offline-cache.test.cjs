@@ -9,6 +9,24 @@ function fixture(){
  const load=()=>{const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/operatorOfflineCache.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:mod,exports:mod.exports,require:n=>deps[n],Date});return mod.exports;};
  return{load,change:v=>{scope=v;listeners.forEach(fn=>fn());},fail:()=>fail=true,disk};
 }
+
+test('list, detail and work cache preserve each raw survey type across runtime recreation',async()=>{
+ const f=fixture();
+ try {
+  for(const surveyType of ['PERIODIC','AD_HOC','BASELINE','UNKNOWN','FUTURE_TYPE',null,undefined]){
+   const task={id:'1',surveyType};
+   for(const [resource,value,extract] of [
+    ['tasks:',{items:[task]},r=>r.items[0]],
+    ['task:1',{data:task,etag:'"version"'},r=>r.data],
+    ['work:1',{data:{task},etag:'"version"'},r=>r.data.task],
+   ]){
+    await f.load().readOperatorSnapshot(resource,async()=>value);
+    const cached=await f.load().readOperatorSnapshot(resource,async()=>{throw {request:{}};});
+    assert.equal(extract(cached).surveyType,surveyType);
+   }
+  }
+ } finally {f.disk.close();}
+});
 test('Operator read snapshot survives runtime recreation, retains timestamp, and removes cached mutation headers',async()=>{
  const f=fixture();await f.load().readOperatorSnapshot('task:1',async()=>({data:{id:'1'},etag:'"version"'}));
  const r=await f.load().readOperatorSnapshot('task:1',async()=>{throw {request:{}};});

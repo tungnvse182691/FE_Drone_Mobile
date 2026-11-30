@@ -7,7 +7,7 @@ import { colors, spacing, typography } from '../design-tokens';
 import { useAuthStore } from '../store/auth';
 import { loadLocalOperatorTasks, loadLocalOperatorWork, type LocalOperatorTask, type LocalOperatorWork } from '../offline/operatorLocalTasks';
 import { openLocalOperatorUploadDraft, type OperatorUploadDraft } from '../api/operatorUploadDraft';
-import { operatorTaskDisplayCode, operatorTaskStatusLabel } from '../api/operator-task-view';
+import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel } from '../api/operator-task-view';
 import { OperatorLocalFiles } from './drone/OperatorLocalFiles';
 
 /** Local reading/editing only: no role routes, API calls or command dispatch. */
@@ -59,7 +59,8 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
         onPress={()=>setSelected(task)} style={({pressed})=>[styles.taskRow,pressed&&styles.taskPressed]}>
         <View style={styles.taskIcon}><MaterialIcons name="assignment" size={24} color={colors.secondary}/></View>
         <View style={styles.taskText}>
-          <Text style={styles.taskTitle}>Nhiệm vụ {operatorTaskDisplayCode(task.id)}</Text>
+          <Text style={styles.taskTitle}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
+          <Text style={styles.caption}>Mã {operatorTaskDisplayCode(task.id)}</Text>
           <Text style={styles.description}>{operatorTaskStatusLabel(task.status)} · {task.segmentCount} đoạn</Text>
           <Text style={styles.caption}>Đã tải {new Date(task.cachedAt).toLocaleString('vi-VN')}</Text>
         </View>
@@ -131,6 +132,7 @@ function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()
         <View style={styles.detailCard}>
           <Text style={styles.sectionTitle}>Gói công việc</Text>
           {loading?<ActivityIndicator/>:work?<>
+            <Text style={styles.summaryValue}>{operatorSurveyTypeLabel(work.surveyType)}</Text>
             <View style={styles.summaryRow}><Text style={styles.caption}>Phạm vi</Text><Text style={styles.summaryValue}>{work.segmentCount} đoạn khảo sát</Text></View>
             <View style={styles.summaryRow}><Text style={styles.caption}>Hạn bay</Text><Text style={styles.summaryValue}>{work.dueAt?new Date(work.dueAt).toLocaleString('vi-VN'):'Chưa có thời hạn'}</Text></View>
             <View style={styles.summaryRow}><Text style={styles.caption}>Điểm tiếp cận</Text><Text style={styles.summaryValue}>{work.access?`${work.access[1].toFixed(6)}, ${work.access[0].toFixed(6)}`:'Chưa có trong bản lưu'}</Text></View>

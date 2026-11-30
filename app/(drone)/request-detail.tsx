@@ -25,6 +25,7 @@ import {
   operatorTaskSegmentCount,
   operatorTaskStatusLabel,
   operatorTaskTargetBand,
+  operatorSurveyTypeLabel,
   operatorTaskCanRespond,
 } from '../../src/api/operator-task-view';
 import { messageFor } from '../../src/api/errorCatalog';
@@ -209,7 +210,8 @@ export default function DroneRequestDetailScreen() {
             <Text style={[typography.caption, { color: warning || active ? colors.primaryDark : colors.secondary }]}>{operatorTaskStatusLabel(task.status)}</Text>
           </View>
           </View>
-          <Text style={[typography.titleLg, styles.heroTitle]}>Khảo sát {operatorTaskTargetBand(task)}</Text>
+          <Text style={[typography.titleLg, styles.heroTitle]}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
+          {task.projectName?.trim() ? <Text style={styles.infoText}>Dự án: {task.projectName}</Text> : null}
           <View style={styles.overviewScope}>
             <Text style={styles.groupLabel}>Phạm vi khảo sát</Text>
             <View style={styles.scopeGrid}>

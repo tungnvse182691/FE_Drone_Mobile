@@ -20,6 +20,7 @@ import {
 } from '../../src/api/droneApi';
 import {
   operatorTaskDisplayCode,
+  operatorSurveyTypeLabel,
   operatorTaskSegmentCount,
   operatorTaskStatusLabel,
   operatorTaskTargetBand,
@@ -171,7 +172,7 @@ export default function DroneRequestDeclineScreen() {
               uppercase={false}
             />
           </View>
-          <Text style={[typography.bodyMd, styles.cardTitle]}>Nhiệm vụ khảo sát</Text>
+          <Text style={[typography.bodyMd, styles.cardTitle]}>{operatorSurveyTypeLabel(detail.surveyType)}</Text>
 
           <View style={styles.infoRow}>
             <Text style={[typography.caption, styles.infoLabel]}>Dải mục tiêu</Text>

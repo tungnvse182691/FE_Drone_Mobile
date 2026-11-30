@@ -12,7 +12,7 @@ import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { colors, typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { listOperatorSurveyTasksReal, type SurveyTaskV2ResponseDto } from '../../src/api/droneApi';
-import { operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../src/api/operator-task-view';
+import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 
 export default function DroneHomeScreen() {
@@ -144,15 +144,17 @@ export function OperatorTaskRow({ task, onPress }: { task: SurveyTaskV2ResponseD
   const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
   return <AnimatedPressable onPress={onPress} style={styles.taskCard} pressedScale={0.985}
     android_ripple={{ color: '#EADDAF' }} accessibilityRole="button"
-    accessibilityLabel={`Xem nhiệm vụ ${code}, ${label}`}>
+    accessibilityLabel={`Xem nhiệm vụ ${code}, ${operatorSurveyTypeLabel(task.surveyType)}, ${label}`}>
     <View style={styles.taskBody}>
       <View style={styles.taskMetadata}>
         <Text style={styles.taskCode}>Mã {code}</Text>
       </View>
       <View style={styles.taskHeading}>
-        <Text style={styles.taskTitle}>Khảo sát {operatorTaskTargetBand(task)}</Text>
+        <Text style={styles.taskTitle}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
         <MaterialIcons name="chevron-right" size={22} color={premium.navy} accessible={false} />
       </View>
+      {task.projectName?.trim() ? <Text style={styles.segmentText} numberOfLines={2}>Dự án: {task.projectName}</Text> : null}
+      <Text style={styles.segmentText}>Phạm vi: {operatorTaskTargetBand(task)}</Text>
     </View>
     <View style={styles.taskFooter}>
       <View style={[styles.statusChip, { backgroundColor: visual.background }]}>

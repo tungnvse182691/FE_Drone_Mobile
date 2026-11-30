@@ -35,6 +35,16 @@ export function operatorTaskStatusLabel(status: string): string {
   return STATUS_LABEL[status] ?? STATUS_LABEL[status?.toUpperCase()] ?? 'Đang cập nhật';
 }
 
+/** Display only. Unknown/legacy values never imply a survey type or permission. */
+export function operatorSurveyTypeLabel(surveyType: unknown): string {
+  switch (surveyType) {
+    case 'PERIODIC': return 'Khảo sát định kỳ';
+    case 'AD_HOC': return 'Khảo sát đột xuất / Sự cố';
+    case 'BASELINE': return 'Khảo sát cơ sở';
+    default: return 'Chưa xác định loại khảo sát';
+  }
+}
+
 export function formatOperatorTaskDeadline(dueAt?: string | null): string | null {
   if (!dueAt) return null;
   const date = new Date(dueAt);
