@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from './Button';
-import { colors, spacing, typography } from '../design-tokens';
+import { colors, radius, spacing, typography } from '../design-tokens';
 import { useAuthStore } from '../store/auth';
 import { loadLocalOperatorTasks, loadLocalOperatorWork, type LocalOperatorTask, type LocalOperatorWork } from '../offline/operatorLocalTasks';
 import { openLocalOperatorUploadDraft, type OperatorUploadDraft } from '../api/operatorUploadDraft';
-import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel } from '../api/operator-task-view';
+import { formatOperatorTaskDeadline, operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel } from '../api/operator-task-view';
 import { OperatorLocalFiles } from './drone/OperatorLocalFiles';
+import { RecordingDateTimeField } from './drone/RecordingDateTimeField';
 
 /** Local reading/editing only: no role routes, API calls or command dispatch. */
 export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
@@ -47,27 +48,33 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
         <MaterialIcons name="arrow-back" size={24} color={colors.secondary}/>
       </Pressable>
       <View style={styles.toolbarTitle}><Text style={styles.title}>Nhiệm vụ đã tải</Text><Text style={styles.caption}>Bản lưu trên thiết bị</Text></View>
-      {!loading&&!error?<Text style={styles.count}>{tasks.length}</Text>:null}
+      {!loading&&!error?<View style={styles.countBadge} accessibilityLabel={`${tasks.length} nhiệm vụ đã tải`}><Text style={styles.count}>{tasks.length}</Text></View>:null}
     </View>
     <ScrollView contentContainerStyle={styles.detailContent}>
-      <View style={styles.notice}><MaterialIcons name="cloud-off" size={18} color={colors.secondary}/><Text style={styles.noticeText}>Xem và lưu nháp trên máy. Kết nối lại để cập nhật phân công và gửi dữ liệu.</Text></View>
+      <View style={styles.notice}><MaterialIcons name="cloud-off" size={18} color={colors.secondary} accessible={false}/><Text style={styles.noticeText}>Có thể xem và lưu nháp. Kết nối lại để cập nhật phân công và gửi dữ liệu.</Text></View>
       {loading ? <ActivityIndicator color={colors.primary} /> : null}
       {error ? <Text style={styles.description}>Chưa đọc được bản lưu của tài khoản này. Dữ liệu vẫn được giữ trên máy.</Text> : null}
       {!loading && !error && !tasks.length ? <Text style={styles.description}>Chưa có nhiệm vụ đã tải cho phiên đăng nhập này.</Text> : null}
       {tasks.map(task => <Pressable key={task.id} accessibilityRole="button"
-        accessibilityLabel={`Mở nhiệm vụ ${operatorTaskDisplayCode(task.id)}, ${operatorTaskStatusLabel(task.status)}`}
+        accessibilityLabel={`Mở nhiệm vụ ${operatorTaskDisplayCode(task.id)}, ${operatorSurveyTypeLabel(task.surveyType)}, ${operatorTaskStatusLabel(task.status)}`}
         onPress={()=>setSelected(task)} style={({pressed})=>[styles.taskRow,pressed&&styles.taskPressed]}>
-        <View style={styles.taskIcon}><MaterialIcons name="assignment" size={24} color={colors.secondary}/></View>
-        <View style={styles.taskText}>
+        <View style={styles.taskHeading}>
           <Text style={styles.taskTitle}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
-          <Text style={styles.caption}>Mã {operatorTaskDisplayCode(task.id)}</Text>
-          <Text style={styles.description}>{operatorTaskStatusLabel(task.status)} · {task.segmentCount} đoạn</Text>
-          <Text style={styles.caption}>Đã tải {new Date(task.cachedAt).toLocaleString('vi-VN')}</Text>
+          <MaterialIcons name="chevron-right" size={22} color={colors.secondary} accessible={false}/>
         </View>
-        <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
+        <View style={styles.taskMetadata}>
+          <Text style={styles.taskCode}>Mã {operatorTaskDisplayCode(task.id)}</Text>
+          <Text style={styles.caption}>{task.segmentCount} đoạn khảo sát</Text>
+        </View>
+        <View style={styles.taskFooter}>
+          <View style={styles.statusBadge}><Text style={styles.statusText}>{operatorTaskStatusLabel(task.status)}</Text></View>
+          <Text style={styles.cachedAt}>Đã tải {formatOperatorTaskDeadline(task.cachedAt)??'Chưa rõ thời gian'}</Text>
+        </View>
       </Pressable>)}
     </ScrollView>
-    <View style={styles.saveBar}><Button variant="secondary" title="Quay lại kết nối" onPress={onClose} /></View>
+    <View style={styles.saveBar}><Button variant="secondary" title="Quay lại kết nối" onPress={onClose}
+      icon={<MaterialIcons name="wifi" size={20} color={colors.surface} accessible={false}/>}
+      style={styles.connectionButton} textStyle={styles.connectionButtonText} pressedStyle={styles.connectionButtonPressed}/></View>
   </SafeAreaView>;
 }
 
@@ -123,66 +130,85 @@ function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại nhiệm vụ đã tải" disabled={saving} onPress={back} style={styles.backButton}>
         <MaterialIcons name="arrow-back" size={24} color={colors.secondary}/>
       </Pressable>
-      <View style={styles.toolbarTitle}><Text style={styles.title}>Nháp khảo sát</Text><Text style={styles.caption}>Nhiệm vụ {operatorTaskDisplayCode(task.id)}</Text></View>
-      <View style={styles.offlineBadge}><MaterialIcons name="cloud-off" size={14} color={colors.secondary}/><Text style={styles.caption}>Ngoại tuyến</Text></View>
+      <View style={styles.toolbarTitle}>
+        <Text style={styles.title}>Nháp khảo sát</Text>
+        <View style={styles.taskMetadata}><Text style={styles.caption}>Mã {operatorTaskDisplayCode(task.id)}</Text><View style={styles.offlineBadge}><MaterialIcons name="cloud-off" size={14} color={colors.secondary} accessible={false}/><Text style={styles.caption}>Ngoại tuyến</Text></View></View>
+      </View>
     </View>
-    <KeyboardAvoidingView style={styles.body} behavior={Platform.OS==='ios'?'padding':undefined}>
+    <KeyboardAvoidingView style={styles.body} behavior={Platform.OS==='ios'?'padding':'height'}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.detailContent}>
-        <View style={styles.notice}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={styles.noticeText}>Lưu trên máy. Kết nối lại để cập nhật phân công và gửi dữ liệu.</Text></View>
+        <View style={styles.notice}><MaterialIcons name="info-outline" size={18} color={colors.secondary} accessible={false}/><Text style={styles.noticeText}>Lưu nháp trên máy. Kết nối lại để cập nhật và gửi.</Text></View>
         <View style={styles.detailCard}>
-          <Text style={styles.sectionTitle}>Gói công việc</Text>
+          <View style={styles.sectionHeading}><MaterialIcons name="assignment" size={18} color={colors.brandGold} accessible={false}/><Text style={styles.sectionLabel}>Gói công việc</Text></View>
           {loading?<ActivityIndicator/>:work?<>
-            <Text style={styles.summaryValue}>{operatorSurveyTypeLabel(work.surveyType)}</Text>
-            <View style={styles.summaryRow}><Text style={styles.caption}>Phạm vi</Text><Text style={styles.summaryValue}>{work.segmentCount} đoạn khảo sát</Text></View>
-            <View style={styles.summaryRow}><Text style={styles.caption}>Hạn bay</Text><Text style={styles.summaryValue}>{work.dueAt?new Date(work.dueAt).toLocaleString('vi-VN'):'Chưa có thời hạn'}</Text></View>
-            <View style={styles.summaryRow}><Text style={styles.caption}>Điểm tiếp cận</Text><Text style={styles.summaryValue}>{work.access?`${work.access[1].toFixed(6)}, ${work.access[0].toFixed(6)}`:'Chưa có trong bản lưu'}</Text></View>
+            <Text style={styles.surveyTitle}>{operatorSurveyTypeLabel(work.surveyType)}</Text>
+            <View style={styles.summaryGrid}>
+              <View style={styles.summaryField}><Text style={styles.caption}>Phạm vi</Text><Text style={styles.summaryValue}>{work.segmentCount} đoạn khảo sát</Text></View>
+              <View style={styles.summaryField}><Text style={styles.caption}>Hạn bay</Text><Text style={styles.summaryValue}>{formatOperatorTaskDeadline(work.dueAt)??'Chưa có thời hạn'}</Text></View>
+            </View>
+            <View style={styles.accessRow}><MaterialIcons name="place" size={20} color={colors.brandGold} accessible={false}/><View style={styles.accessText}><Text style={styles.caption}>Điểm tiếp cận</Text><Text selectable style={styles.summaryValue}>{work.access?`${work.access[1].toFixed(6)}, ${work.access[0].toFixed(6)}`:'Chưa có trong bản lưu'}</Text></View></View>
           </>:<Text style={styles.description}>Chưa có gói công việc trong bản lưu.</Text>}
         </View>
         <View style={styles.detailCard}>
-          <Text style={styles.sectionTitle}>Tệp khảo sát</Text>
-          {runtime?<OperatorLocalFiles taskId={task.id} selectedVideoKey={draft.videoKey} selectedTelemetryKey={draft.telemetryKey} onSelect={file=>{if(!activeRef.current||saveLock.current)return;setDraft(d=>({...d,[file.kind==='VIDEO'?'videoKey':'telemetryKey']:file.key}));setDirty(true);setMessage(null);}}/>:<Text style={styles.caption}>Đang mở tệp đã lưu…</Text>}
+          <View style={styles.sectionHeading}><MaterialIcons name="video-library" size={18} color={colors.brandGold} accessible={false}/><Text style={styles.sectionTitle}>Tệp khảo sát</Text></View>
+          {runtime?<OperatorLocalFiles taskId={task.id} selectedVideoKey={draft.videoKey} onSelect={file=>{if(!activeRef.current||saveLock.current||file.kind!=='VIDEO')return;setDraft(d=>({...d,videoKey:file.key}));setDirty(true);setMessage(null);}}/>:<Text style={styles.caption}>Đang mở tệp đã lưu…</Text>}
         </View>
         <View style={styles.detailCard}>
-          <Text style={styles.sectionTitle}>Thông tin ghi hình</Text>
+          <View style={styles.sectionHeading}><MaterialIcons name="schedule" size={18} color={colors.brandGold} accessible={false}/><Text style={styles.sectionTitle}>Thông tin ghi hình</Text></View>
           <View style={styles.field}>
             <Text style={styles.description}>Thời gian ghi hình</Text>
-            <TextInput accessibilityLabel="Thời gian ghi hình ngoại tuyến" value={draft.recordedAt} editable={!!runtime&&!saving} maxLength={32} placeholder="2026-11-15 08:30" onChangeText={recordedAt=>{setDraft(d=>({...d,recordedAt}));setDirty(true);setMessage(null);}} style={styles.input}/>
+            <RecordingDateTimeField value={draft.recordedAt} disabled={!runtime||loading||saving} onChangeText={recordedAt=>{if(!activeRef.current||saveLock.current)return;setDraft(d=>({...d,recordedAt}));setDirty(true);setMessage(null);}}/>
           </View>
-          {draft.telemetryKey?<View style={styles.field}><Text style={styles.description}>Độ lệch SRT so với video (ms)</Text><TextInput accessibilityLabel="Độ lệch SRT ngoại tuyến" value={draft.timeOffset} editable={!!runtime&&!saving} maxLength={32} keyboardType="numbers-and-punctuation" onChangeText={timeOffset=>{setDraft(d=>({...d,timeOffset}));setDirty(true);setMessage(null);}} style={styles.input}/></View>:null}
         </View>
       </ScrollView>
       <View style={styles.saveBar}>
         <Text accessibilityLiveRegion="polite" style={styles.caption}>{message??(dirty?'Có thay đổi chưa lưu':'Bản nháp trên thiết bị · Chưa gửi')}</Text>
-        <Button variant="primary" title="Lưu nháp trên máy" loading={saving} disabled={!runtime||loading||saving} onPress={()=>void save()}/>
+        <Button variant="primary" title="Lưu nháp trên máy" style={styles.saveButton} textStyle={styles.saveButtonText} loading={saving} disabled={!runtime||loading||saving} onPress={()=>void save()}/>
       </View>
     </KeyboardAvoidingView>
   </SafeAreaView>;
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, width: '100%', backgroundColor: colors.surface },
+  root: { flex: 1, width: '100%', backgroundColor: colors.surfaceAlt },
   description: { ...typography.bodyMd, color: colors.secondary },
   caption: { ...typography.caption, color: colors.secondary },
-  input: {...typography.bodyMd,color:colors.neutral,borderWidth:1,borderColor:colors.border,borderRadius:8,minHeight:52,padding:12,backgroundColor:colors.surface},
-  count:{...typography.labelLg,color:colors.secondary,padding:spacing.md},
-  taskRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,minHeight:100,borderWidth:1,borderColor:colors.border,borderRadius:12},
+  countBadge:{minWidth:40,minHeight:40,padding:spacing.sm,alignItems:'center',justifyContent:'center',borderRadius:radius.lg,backgroundColor:colors.surfaceAlt,marginRight:spacing.sm},
+  count:{...typography.titleMd,color:colors.secondary,fontVariant:['tabular-nums']},
+  taskRow:{gap:spacing.xs,paddingHorizontal:spacing.md,paddingVertical:spacing.sm+spacing.xs,minHeight:100,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface},
   taskPressed:{backgroundColor:colors.surfaceAlt},
-  taskIcon:{width:40,height:40,alignItems:'center',justifyContent:'center',borderRadius:8,backgroundColor:colors.surfaceAlt},
-  taskText:{flex:1,minWidth:0,gap:spacing.xs},
-  taskTitle:{...typography.labelLg,color:colors.neutral},
+  taskHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  taskTitle:{...typography.titleMd,color:colors.neutral,flex:1,minWidth:0},
+  taskMetadata:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm},
+  taskCode:{...typography.caption,color:colors.secondary,fontVariant:['tabular-nums']},
+  taskFooter:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+  statusBadge:{paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,maxWidth:'100%'},
+  statusText:{...typography.caption,fontFamily:typography.labelLg.fontFamily,color:colors.secondary},
+  cachedAt:{...typography.caption,color:colors.secondary,flexShrink:1},
   body:{flex:1},
-  toolbar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
+  toolbar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border,backgroundColor:colors.surface},
   backButton:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},
   toolbarTitle:{flex:1,minWidth:0,gap:spacing.xs},
-  title:{...typography.titleMd,color:colors.neutral},
-  offlineBadge:{flexDirection:'row',alignItems:'center',gap:spacing.xs,padding:spacing.sm,flexShrink:1},
+  title:{...typography.titleLg,color:colors.neutral},
+  offlineBadge:{flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.surfaceAlt,borderRadius:radius.full},
   detailContent:{padding:spacing.md,gap:spacing.md},
-  notice:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:8},
+  notice:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.md},
   noticeText:{...typography.caption,color:colors.secondary,flex:1},
-  detailCard:{padding:spacing.md,gap:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surface},
+  detailCard:{padding:spacing.md,gap:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.xl,backgroundColor:colors.surface},
+  sectionHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  sectionLabel:{...typography.labelLg,color:colors.secondary},
   sectionTitle:{...typography.titleMd,color:colors.neutral},
-  summaryRow:{flexDirection:'row',alignItems:'flex-start',gap:spacing.md,justifyContent:'space-between'},
-  summaryValue:{...typography.bodyMd,color:colors.secondary,flex:1,textAlign:'right'},
+  surveyTitle:{...typography.titleLg,color:colors.neutral},
+  summaryGrid:{flexDirection:'row',flexWrap:'wrap',gap:spacing.md},
+  summaryField:{flexGrow:1,flexBasis:120,gap:spacing.xs},
+  summaryValue:{...typography.bodyMd,fontFamily:typography.labelLg.fontFamily,color:colors.neutral},
+  accessRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.md},
+  accessText:{flex:1,minWidth:0,gap:spacing.xs},
   field:{gap:spacing.sm},
   saveBar:{padding:spacing.md,gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},
+  saveButton:{minHeight:52,borderRadius:radius.lg},
+  saveButtonText:{color:colors.neutral},
+  connectionButton:{minHeight:52,borderRadius:radius.lg,borderWidth:0,backgroundColor:colors.secondary},
+  connectionButtonText:{color:colors.surface},
+  connectionButtonPressed:{backgroundColor:colors.neutral},
 });

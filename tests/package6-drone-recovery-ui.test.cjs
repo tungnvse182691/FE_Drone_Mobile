@@ -247,7 +247,7 @@ test('Operator one press transfers verified video then submits and reads the dat
  assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator').length,0);s.unmount();
 });
 
-test('Operator can correct a reconciled warranty rejection from the retained draft', async () => {
+test('Operator corrects a retained warranty rejection with video only and preserves legacy file references', async () => {
  const file={...saved,taskId:id(2),projectId:id(3)};
  const telemetry={...file,key:id(6),kind:'TELEMETRY',name:'retained.srt'};
  const initialDate = '2026-11-06 08:30';
@@ -256,13 +256,13 @@ test('Operator can correct a reconciled warranty rejection from the retained dra
   error:{status:422,code:'survey_outside_warranty',field:'recordedAt',warrantyStartDate:'2026-11-07',warrantyEndDate:'2026-11-27',reconciled:true} };
  const verifiedUpload = { localFileId:file.key, status:'VERIFIED', fileId:id(8) };
  const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',scope:[{routeVersionId:id(5)}],version:'version'};
- let sent, savedDraft;
+ let sent, savedDraft;const transfers=[];
  const s=drone('upload',{
   getOperatorSurveyTaskDetailReal:async()=>({data:task,etag:'"version"'}),
   listEligibleOperatorDronesReal:async()=>({items:[{id:id(7),serialNo:'QA'}],nextCursor:null}),
  },{params:{taskId:id(2),projectId:id(3)},modules:{
   '../../src/api/operatorUploadDraft':{openOperatorUploadDraft:async()=>({
-   read:async()=>({videoKey:file.key,telemetryKey:telemetry.key,recordedAt:initialDate,timeOffset:'0'}),
+   read:async()=>({videoKey:file.key,telemetryKey:telemetry.key,recordedAt:initialDate,timeOffset:'legacy-offset'}),
    save:async draft=>{savedDraft=draft;},close(){},
   })},
   '../../src/api/droneSelectionJournal':{openDroneSelectionJournal:async()=>({read:async()=>({droneId:id(7)}),close(){}})},
@@ -272,7 +272,7 @@ test('Operator can correct a reconciled warranty rejection from the retained dra
   '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file,telemetry],close(){}})},
   '../../src/api/droneDatasetWorkflow':{
    operatorDatasetScope:()=> 'owner',
-   orchestrateDroneUpload:async ()=>verifiedUpload,
+   orchestrateDroneUpload:async plan=>{transfers.push(plan);return verifiedUpload;},
    submitDroneDataset:async plan=>{sent=plan;return {status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};},
    readOperatorDatasetReadback:async()=>({dataset:{surveyTaskId:id(2)}}),
   },
@@ -285,15 +285,20 @@ test('Operator can correct a reconciled warranty rejection from the retained dra
  assert.match(date().props.error,/07\/11\/2026.*27\/11\/2026/);
  assert.equal(send().props.disabled,true);
  assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
- assert.match(JSON.stringify(s.nodes()),/SRT đã chọn/);
- s.nodes().find(n=>n.props.title==='Bỏ SRT khỏi bản nháp').props.onPress();await s.flush();
+ await showFiles(s);
+ assert.doesNotMatch(JSON.stringify(s.nodes()),/SRT|retained.srt/);
  date().props.onChangeText('2026-11-10 08:30');await s.flush();
  assert.equal(send().props.disabled,false);
  send().props.onPress();await s.flush();
  assert.deepEqual(Array.from(sent.payload.telemetryFileIds),[]);
  assert.deepEqual(Array.from(sent.payload.videoFileIds),[id(8)]);
+ assert.equal(sent.payload.pairs[0].telemetryFileId,null);
+ assert.equal(sent.payload.pairs[0].timeOffsetMilliseconds,0);
+ assert.equal(transfers.length,1);
+ assert.equal(transfers[0].file.purpose,'SURVEY_VIDEO');
  assert.equal(savedDraft.videoKey,file.key);
- assert.equal(savedDraft.telemetryKey,null);
+ assert.equal(savedDraft.telemetryKey,telemetry.key);
+ assert.equal(savedDraft.timeOffset,'legacy-offset');
  assert.equal(savedDraft.recordedAt,'2026-11-10 08:30');
  s.unmount();
 });
@@ -316,5 +321,26 @@ test('Operator preserves a confirmed dataset receipt when the readback is unavai
  assert.match(JSON.stringify(s.nodes()),/Máy chủ đã nhận bộ dữ liệu\. Chưa đọc lại được kết quả/);
  assert.ok(read());
  assert.equal(s.nodes().some(n=>n.props.title==='Nộp bộ dữ liệu 4K RGB'),false);
+ s.unmount();
+});
+
+for(const status of ['PREPARED','DATASET_UNKNOWN'])test(`video-only form preserves the exact retained ${status} dataset body`,async()=>{
+ const body={videoFileIds:[id(8)],telemetryFileIds:[id(6)],recordedAt:'2026-11-10T01:30:00.000Z',deviceId:id(7),scope:[{routeVersionId:id(5)}],pairs:[{videoFileId:id(8),telemetryFileId:id(6),timeOffsetMilliseconds:250}]};
+ const original=JSON.stringify(body);
+ const intent={taskId:id(2),projectId:id(3),status,ifMatch:'"retained-version"',body};
+ const calls=[];
+ const send=async plan=>{calls.push(plan);return {...intent,status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};};
+ const s=drone('upload',{}, {params:{taskId:id(2)},modules:{
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async kind=>kind==='dataset'?[intent]:[],close(){}})},
+  '../../src/api/droneDatasetWorkflow':{
+   operatorDatasetScope:()=> 'owner',submitDroneDataset:send,replayDroneDataset:send,
+   orchestrateDroneUpload:async()=>{assert.fail('retained dataset must not upload files again');},
+   readOperatorDatasetReadback:async()=>({dataset:{surveyTaskId:id(2)}}),
+  },
+ }});
+ s.render();await s.flush();
+ await s.press(status==='PREPARED'?'Tiếp tục nộp yêu cầu đã lưu':'Gửi lại đúng yêu cầu đã lưu');await s.flush();
+ assert.equal(calls.length,1);assert.equal(JSON.stringify(calls[0].payload),original);
+ assert.equal(calls[0].ifMatch,'"retained-version"');assert.equal(JSON.stringify(intent.body),original);
  s.unmount();
 });

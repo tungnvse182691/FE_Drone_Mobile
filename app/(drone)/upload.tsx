@@ -1,7 +1,7 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useEffect, useRef, useState } from 'react';
 
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
@@ -47,10 +47,11 @@ export default function DroneUploadScreen() {
   const [pausePending, setPausePending] = useState(false);
   const [uploadIntents, setUploadIntents] = useState<DroneUploadIntent[]>([]);
   const [videoFile, setVideoFile] = useState<DroneLocalFile | null>(null);
-  const [telemetryFile, setTelemetryFile] = useState<DroneLocalFile | null>(null);
   const videoName = videoFile?.name ?? 'Chưa chọn tệp';
   const [recordedAt, setRecordedAt] = useState('');
-  const [timeOffset, setTimeOffset] = useState('');
+  // Retain legacy draft references without selecting or uploading them again.
+  // Prepared dataset commands keep their original body through exact replay.
+  const legacyDraft = useRef<{telemetryKey:string|null;timeOffset:string}>({telemetryKey:null,timeOffset:''});
   const [draftMessage, setDraftMessage] = useState<string | null>(null);
   const [draftLoading, setDraftLoading] = useState(false);
   const savingDraft = useRef(false);
@@ -157,7 +158,7 @@ export default function DroneUploadScreen() {
       runtime = await openDroneLocalFiles(params.taskId);
       if (!isCurrent()) return;
       const files = await runtime.list();
-      if (isCurrent()) { setSavedFiles(files); setFileError(null); }
+      if (isCurrent()) { setSavedFiles(files.filter(file=>file.kind==='VIDEO')); setFileError(null); }
     } catch { if (isCurrent()) setFileError('Không đọc được tệp đã lưu. Dữ liệu cũ vẫn được giữ.'); }
     finally { runtime?.close(); }
   };
@@ -232,8 +233,6 @@ export default function DroneUploadScreen() {
     setDraftMessage(null);
     if (file.kind === 'VIDEO') {
       setVideoFile(file);
-    } else {
-      setTelemetryFile(file);
     }
   };
   const restoreFile = async (key: string) => {
@@ -247,7 +246,7 @@ export default function DroneUploadScreen() {
       const files = await runtime.list();
       if (!isCurrent()) return;
       const file = files.find(f => f.key === key);
-      if (!file || !['LOCAL_READY','LOCAL_UNHASHED'].includes(file.availability)) throw Error('file_unavailable');
+      if (!file || file.kind!=='VIDEO' || !['LOCAL_READY','LOCAL_UNHASHED'].includes(file.availability)) throw Error('file_unavailable');
       const ready = file.availability === 'LOCAL_UNHASHED' ? await runtime.rehash(key) : file;
       if (!isCurrent()) return;
       selectFile(ready); setSubmitError(null);
@@ -280,30 +279,31 @@ export default function DroneUploadScreen() {
         const candidates = uploads.filter(item => item.taskId === params.taskId &&
           ['PREPARED','SESSION_CREATED','PARTS_IN_PROGRESS','COMPLETE_UNKNOWN','VERIFY_PENDING','VERIFIED'].includes(item.status) &&
           !item.cancelRequest);
-        const recover = (purpose: 'SURVEY_VIDEO' | 'TELEMETRY') => {
-          const matching = candidates.filter(item => item.purpose === purpose);
+        const recover = () => {
+          const matching = candidates.filter(item => item.purpose === 'SURVEY_VIDEO');
           if (matching.length !== 1) return null;
           const item = matching[0];
           return local.find(file => file.key === item.localFileId && file.taskId === item.taskId &&
             file.projectId === item.projectId && file.size === item.sizeBytes &&
             file.checksumSha256 === item.checksumSha256 && file.availability === 'LOCAL_READY' &&
-            file.kind === (purpose === 'SURVEY_VIDEO' ? 'VIDEO' : 'TELEMETRY'))?.key ?? null;
+            file.kind === 'VIDEO')?.key ?? null;
         };
-        const videoKey = recover('SURVEY_VIDEO');
+        const videoKey = recover();
         if (videoKey) saved = {recordedAt:saved?.recordedAt ?? '',timeOffset:saved?.timeOffset ?? '',
-          videoKey,telemetryKey:saved?.telemetryKey ?? recover('TELEMETRY'),savedAt:saved?.savedAt ?? ''};
+          videoKey,telemetryKey:saved?.telemetryKey ?? null,savedAt:saved?.savedAt ?? ''};
       }
       if (!saved) return;
-      for (const [key, kind] of [[saved.videoKey,'VIDEO'],[saved.telemetryKey,'TELEMETRY']] as const) {
-        const file = local.find(f => f.key === key && f.kind === kind && ['LOCAL_READY','LOCAL_UNHASHED'].includes(f.availability));
+      {
+        const file = local.find(f => f.key === saved.videoKey && f.kind === 'VIDEO' && ['LOCAL_READY','LOCAL_UNHASHED'].includes(f.availability));
         if (file) {
           const ready = file.availability === 'LOCAL_UNHASHED' ? await files.rehash(file.key) : file;
           if (!isCurrent()) return;
           selectFile(ready);
         }
       }
-      setRecordedAt(saved.recordedAt); setTimeOffset(saved.timeOffset);
-      const missing = [saved.videoKey,saved.telemetryKey].some(key => key && !local.some(f => f.key === key && ['LOCAL_READY','LOCAL_UNHASHED'].includes(f.availability)));
+      setRecordedAt(saved.recordedAt);
+      legacyDraft.current={telemetryKey:saved.telemetryKey,timeOffset:saved.timeOffset};
+      const missing = saved.videoKey && !local.some(f => f.key === saved.videoKey && f.kind==='VIDEO' && ['LOCAL_READY','LOCAL_UNHASHED'].includes(f.availability));
       setDraftMessage(missing ? 'Đã mở nháp. Có tệp chưa đầy đủ; chọn lại tệp nguồn.' :
         !saved.recordedAt && saved.videoKey ? 'Đã khôi phục tệp. Chọn thời gian ghi hình để tiếp tục gửi.' :
         'Đã khôi phục thông tin trên thiết bị. Bấm nộp để tiếp tục hoặc kiểm tra kết quả.');
@@ -317,14 +317,14 @@ export default function DroneUploadScreen() {
     let draft: Awaited<ReturnType<typeof openOperatorUploadDraft>> | undefined;
     try {
       draft = await openOperatorUploadDraft(params.taskId); if (!isCurrent()) return;
-      await draft.save({recordedAt,timeOffset,videoKey:videoFile?.key ?? null,telemetryKey:telemetryFile?.key ?? null});
+      await draft.save({recordedAt,videoKey:videoFile?.key ?? null,...legacyDraft.current});
       if (isCurrent()) setDraftMessage('Đã lưu nháp trên máy. Chưa gửi lên máy chủ.');
     } catch { if (isCurrent()) setDraftMessage('Chưa lưu được nháp. Giữ màn này và thử lại.'); }
     finally { draft?.close(); savingDraft.current = false; }
   };
   useEffect(() => {
     setPreviewScope(scope.key);
-    setVideoFile(null); setTelemetryFile(null); setRecordedAt(''); setTimeOffset(''); setJournalReady(false); setPendingDataset(null); setReceived(false); setVerifiedFiles([]); setTransferMessage(null); setTransferPhase(null);
+    setVideoFile(null); setRecordedAt(''); legacyDraft.current={telemetryKey:null,timeOffset:''}; setJournalReady(false); setPendingDataset(null); setReceived(false); setVerifiedFiles([]); setTransferMessage(null); setTransferPhase(null);
     void readDatasetIntent();
     setUploadProgress(0); setSubmitError(null);
     setSavedFiles([]); setFileError(null);
@@ -357,7 +357,7 @@ export default function DroneUploadScreen() {
         if (!isCurrent()) return;
         selectFile(file); setSubmitError(null);
       }
-    } catch { if (isCurrent()) setSubmitError('Không lưu được tệp đầy đủ. Lựa chọn trước và lịch sử vẫn được giữ; kiểm tra dung lượng rồi chọn lại MP4/SRT.'); }
+    } catch { if (isCurrent()) setSubmitError('Không lưu được tệp đầy đủ. Lựa chọn trước và lịch sử vẫn được giữ; kiểm tra dung lượng rồi chọn lại video MP4.'); }
     finally {
       runtime?.close(); picking.current = false;
       if (mounted.current) setCopying(false);
@@ -407,8 +407,7 @@ export default function DroneUploadScreen() {
       code==='drone_upload_cancel_pending'?'Yêu cầu hủy chưa có kết quả. Đối soát hủy trước khi tiếp tục.':
       code==='drone_upload_verify_pending'?'Máy chủ đang xác minh tệp. Bấm tiếp tục để đọc lại, không tải lại tệp.':
       code==='drone_upload_assignment_changed'?'Trạng thái hoặc người thực hiện nhiệm vụ đã thay đổi. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':
-      code==='telemetry_offset_invalid'?'Nhập độ lệch thời gian SRT; dùng 0 nếu video và SRT cùng mốc.':
-      code==='recorded_at_invalid'?'Nhập thời gian ghi hình theo dạng năm-tháng-ngày giờ:phút.':
+      code==='recorded_at_invalid'?'Chọn ngày và giờ ghi hình để tiếp tục.':
       code==='drone_dataset_intent_not_dispatchable'?'Đã có yêu cầu nộp. Đọc lại trạng thái hoặc gửi lại yêu cầu đã lưu.':
       code==='operator_session_changed'?'Phiên đã thay đổi. Mở lại nhiệm vụ để tiếp tục.':
       'Chưa hoàn tất gửi dữ liệu. Tệp và yêu cầu đã lưu vẫn được giữ để tiếp tục an toàn.';
@@ -421,25 +420,25 @@ export default function DroneUploadScreen() {
     const guard=()=>{if(!isCurrent()||!mounted.current)throw Error('operator_session_changed');};
     try {
       if(!recordedDate)throw Error('recorded_at_invalid');
-      if(telemetryFile && (!/^-?\d+$/.test(timeOffset)||!Number.isSafeInteger(Number(timeOffset))))throw Error('telemetry_offset_invalid');
       // Persist the form before the first upload HTTP request. Logout must not
       // leave a durable transfer with only volatile file/date selections.
       const draft = await openOperatorUploadDraft(params.taskId);
       try {
         guard();
-        await draft.save({recordedAt,timeOffset,videoKey:videoFile.key,telemetryKey:telemetryFile?.key ?? null});
+        await draft.save({recordedAt,videoKey:videoFile.key,...legacyDraft.current});
         guard();
       } finally { draft.close(); }
       const transfer = async (file: DroneLocalFile) => {
         const current=await getOperatorSurveyTaskDetailReal(params.taskId!);guard();
         if(current.data.projectId!==file.projectId||file.taskId!==params.taskId||!file.checksumSha256)throw Error('drone_file_task_invalid');
         let attempts=0;
-        const fileLabel=file.kind==='VIDEO'?'video':'SRT';
+        if(file.kind!=='VIDEO')throw Error('drone_file_invalid');
+        const fileLabel='video';
         setTransferPhase('UPLOAD');setTransferMessage(`Đang tải ${fileLabel}…`);setUploadProgress(0);
         while(true) {
           try {
             const intent=await orchestrateDroneUpload({taskId:params.taskId!,projectId:current.data.projectId,targetId:params.taskId!,taskVersion:current.data.version,
-              file:{id:file.key,uri:file.uri,name:file.name,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:file.kind==='VIDEO'?'SURVEY_VIDEO':'TELEMETRY',mediaType:file.kind==='VIDEO'?'video/mp4':'application/x-subrip'},
+              file:{id:file.key,uri:file.uri,name:file.name,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},
               readRange:(offset,length)=>readDroneFileRange(file,offset,length),shouldPause:()=>pauseRequested.current,onProgress:(sent,total)=>{if(isCurrent())setUploadProgress(Math.floor(sent*100/total));}});
             guard();setVerifiedFiles(previous=>[...new Set([...previous,file.key])]);setUploadProgress(100);setTransferPhase(null);setTransferMessage(`Máy chủ đã xác minh ${fileLabel}`);return intent.fileId!;
           } catch(error) {
@@ -449,14 +448,13 @@ export default function DroneUploadScreen() {
         }
       };
       const videoId=await transfer(videoFile);guard();if(pauseRequested.current)throw Error('drone_upload_paused');
-      const telemetryId=telemetryFile?await transfer(telemetryFile):null;guard();
       const current=await getOperatorSurveyTaskDetailReal(params.taskId);guard();
       if(current.data.operatorId!==useAuthStore.getState().user?.id||!['ACCEPTED','IN_PROGRESS'].includes(current.data.status)||current.data.projectId!==videoFile.projectId)throw Error('drone_upload_assignment_changed');
       // Selection remains server rooted; refresh every page before submission.
       let cursor: string|null=null,eligible=false,pages=0;
       do {const page=await listEligibleOperatorDronesReal(params.taskId,cursor,100);guard();eligible=page.items.some(item=>item.id===selectedDroneId);cursor=page.nextCursor;pages++;}while(!eligible&&cursor&&pages<20);
       if(!eligible)throw Error('drone_device_unavailable');
-      const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:telemetryId?[telemetryId]:[],deviceId:selectedDroneId,recordedAt:recordedDate.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:telemetryId,timeOffsetMilliseconds:telemetryId?Number(timeOffset):0}]}};
+      const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:[],deviceId:selectedDroneId,recordedAt:recordedDate.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:null,timeOffsetMilliseconds:0}]}};
       setTransferPhase(null);setTransferMessage('Đang nộp bộ dữ liệu…');
       const result=await submitDroneDataset(plan);guard();setPendingDataset(result);await confirmDataset(result,isCurrent);
     } catch(error) {if(isCurrent()&&mounted.current){setSubmitError(submitFailure(error));setTransferMessage('Tệp và tiến trình đã lưu trên thiết bị.');}}
@@ -599,12 +597,6 @@ export default function DroneUploadScreen() {
     {!submitting&&!received&&(!datasetLocksDraft||warrantyError)?<Card style={styles.card}><Text style={styles.heading}>Thời gian ghi hình</Text>
       <RecordingDateTimeField key={`${scope.key}:${params.taskId}`} value={recordedAt} error={recordedAtError} disabled={submitting||datasetLocksDraft||draftLoading} onChangeText={v=>{setRecordedAt(v);setDraftMessage(null);setSubmitError(null);}}/>
       <Text style={styles.caption}>Chọn theo thời điểm quay video · giờ địa phương.</Text>
-      {telemetryFile&&!datasetLocksDraft?<>
-        <Text style={typography.bodyMd}>SRT đã chọn · {telemetryFile.name}</Text>
-        <Button style={styles.secondaryAction} title="Bỏ SRT khỏi bản nháp" variant="secondary" disabled={copying||draftLoading} onPress={()=>{setTelemetryFile(null);setTimeOffset('');setDraftMessage(null);}}/>
-        <Text style={typography.bodyMd}>Độ lệch SRT so với video (ms)</Text>
-        <TextInput accessibilityLabel="Độ lệch thời gian SRT" placeholder="0 nếu video và SRT cùng mốc" value={timeOffset} editable={!draftLoading} onChangeText={v=>{setTimeOffset(v);setDraftMessage(null);}} keyboardType="numbers-and-punctuation" style={styles.input}/>
-      </>:null}
       {!datasetLocksDraft?<Button style={styles.secondaryAction} title="Lưu nháp trên máy" variant="secondary" disabled={submitting||copying||draftLoading||!params.taskId} onPress={()=>void saveDraft()}/>:null}
       {draftMessage?<Text accessibilityLiveRegion="polite" style={styles.caption}>{draftMessage}</Text>:null}
     </Card>:null}
