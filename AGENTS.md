@@ -44,8 +44,18 @@ Chi tiết theo [permission matrix](docs/specs/01_Product-and-Roles/02_Actor-Cli
 - Trước edit và push: kiểm HEAD/branch, fetch `origin/main`, tracked/untracked và WIP. Gặp tracked WIP agent khác thì dừng báo, không overwrite. Giữ branch hiện tại (`main` cho task Offline này); không tự switch/reset/clean/stash, tạo clone/worktree/backup/source copy.
 - Stage đường dẫn cụ thể. Commit local từng checkpoint đạt gate; push chỉ khi owner cho phép, kiểm remote không tiến lên, không force-push. Không commit APK, `.cache`, build output, `.cxx`, log QA tạm.
 - BE Candidate3 chỉ đọc; đối chiếu remote develop, pin SHA, dùng `git show`/`git grep` ở repo có sẵn, không chép source BE hàng loạt. HTTP mutation chỉ trên fixture riêng được ủy quyền; không dùng assignment/demo chung, SQL hay Docker mutation nếu chưa có owner cho phép cụ thể.
-- Không xóa file/artifact/DB/journal/media/pending upload/dữ liệu người dùng nếu chưa được duyệt đường dẫn cụ thể. Bảo toàn untracked và WIP. Chỉ liệt kê artifact hết tác dụng để owner xét duyệt.
-- Trước native build: kiểm dung lượng, API host, thiết bị, native config, đường dẫn build; gom thay đổi liên quan, tái dùng cache/output. Ưu tiên giữ APK nghiệm thu mới nhất + một rollback đã xác minh; không nhân APK theo sửa nhỏ hay tạo evidence trùng.
+
+### 4.1. STORAGE HYGIENE — MANDATORY
+
+Áp dụng cho mọi task sau này.
+
+- Đo dung lượng trống của cả ổ C và D trước khi chạy build, test hoặc tạo artifact lớn. Trước native build, kiểm thêm API host, thiết bị, native config và đường dẫn build. Nếu dung lượng không đủ, xác định phương án an toàn trước khi chạy. Không tự xóa dữ liệu để tiếp tục.
+- Tái dùng fixture, cache, dependency, APK, công cụ kiểm thử và build output hiện có khi phù hợp. Gom các thay đổi liên quan vào cùng lượt build. Chỉ chạy lại build hoặc full regression khi có lý do kỹ thuật cụ thể.
+- Không tạo bản sao source, ZIP, TAR, APK hoặc video khi không cần. Tránh tích tụ database, video, screenshot, log và build artifact trùng lặp. Chỉ giữ evidence cần cho nghiệm thu và truy vết. Ưu tiên giữ APK nghiệm thu mới nhất và một bản rollback đã xác minh. Không nhân bản APK cho từng thay đổi nhỏ.
+- Test harness phải cô lập file tạm theo từng lượt chạy và có cơ chế cleanup khi hoàn thành, khi test FAIL hoặc khi bị gián đoạn. Khi bị dừng đột ngột, harness phải nhận diện được phần tạm còn sót của đúng lượt chạy để cleanup an toàn sau đó. Chỉ cleanup file tạm do lượt chạy tương ứng tạo ra, trong đường dẫn tạm đã xác định và được phép, sau khi xác minh không còn sử dụng.
+- Ngoài file tạm đủ điều kiện ở trên, không xóa file hoặc artifact nếu chưa được owner duyệt đường dẫn cụ thể. Bảo toàn untracked và WIP, dữ liệu lịch sử, database, signed journal, media vault, pending upload, dữ liệu người dùng, backup, APK cần thiết và evidence của owner. Chỉ liệt kê artifact hết tác dụng để owner xét duyệt.
+- Không tự ý tạo ổ R, mount ổ ảo hoặc chuyển dữ liệu sang ổ đĩa khác.
+- Cuối mỗi task phát sinh artifact lớn, báo dung lượng trống của ổ C và D trước và sau, đường dẫn artifact mới, lý do cần giữ, dữ liệu tạm đã cleanup và các mục cần owner duyệt xóa.
 
 ## 5. Hoàn thành checkpoint
 
