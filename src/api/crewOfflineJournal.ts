@@ -3,11 +3,55 @@ import { openDatabase, initDatabase } from '../offline/database';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import type { FieldCommandRecord } from './crewApi';
 import { saveDraft } from '../offline/database';
-import type { FieldDraft } from './crewFieldDraft';
+import type { FieldContext, FieldDraft } from './crewFieldDraft';
 
 function containsSubmission(record:OfflineJournalRecord,projectId:string,taskId:string):boolean {
   return record.projectId===projectId&&record.proof.kind==='signed-field-batch'&&
     (JSON.parse(record.body).operations??[]).some((o:{kind?:string;taskId?:string})=>o.kind==='FIELD_SUBMISSION'&&o.taskId===taskId);
+}
+
+export async function assertUnsentFieldRecoveryAvailable(db: SQLiteDatabase, current: FieldContext, source: FieldDraft) {
+  const owner = currentQueueIdentity();
+  const guard = () => {
+    if (!owner || owner.role !== 'REPAIR_CREW' || owner.actor !== current.actor || owner.scope !== current.scope ||
+        owner.environment !== current.environment || source.actor !== current.actor || source.environment !== current.environment ||
+        source.projectId !== current.projectId || source.taskId !== current.taskId || source.scope === current.scope ||
+        !sameQueueIdentity(owner)) throw Error('offline_session_changed');
+    return owner;
+  };
+  const rows = await (await openOfflineJournal(guard(), db)).list();
+  guard();
+  const localCaptures = new Set(source.captures.filter(c => !c.verified).map(c => c.id));
+  for (const row of rows) {
+    if (row.projectId !== source.projectId || row.proof.kind !== 'signed-field-batch') continue;
+    if (containsSubmission(row, source.projectId, source.taskId)) throw Error('field_submission_pending');
+    for (const op of JSON.parse(row.body).operations ?? []) {
+      if (op.taskId === source.taskId && op.repair?.assessment?.evidence?.some(
+        (e: { captureOriginId: string }) => localCaptures.has(e.captureOriginId),
+      )) throw Error('field_signed_capture_locked');
+    }
+  }
+}
+
+/** Append an editing generation without mutating the historical row. The
+ * source revision and absence of a newer draft are checked in the same
+ * transaction that excludes competing signed submissions. */
+export async function appendRecoveredFieldDraft(db: SQLiteDatabase, resourceKey: string, destination: string,
+  expectedPayload: string, source: FieldDraft, next: FieldDraft) {
+  await db.withExclusiveTransactionAsync(async tx => {
+    const latest = await tx.getFirstAsync<{ payload: string }>(
+      'SELECT payload FROM local_draft WHERE kind=? AND (id=? OR substr(id, 1, ?)=?) ORDER BY rowid DESC LIMIT 1',
+      'T05B_FIELD', resourceKey, resourceKey.length + 1, resourceKey + ':');
+    if (latest?.payload !== expectedPayload) throw Error('offline_journal_cas_failed');
+    await assertUnsentFieldRecoveryAvailable(tx, next, source);
+    const existing = await tx.getFirstAsync<{ id: string }>('SELECT id FROM local_draft WHERE id=?', destination);
+    if (existing) throw Error('field_current_draft_exists');
+    const owner = currentQueueIdentity();
+    if (!owner || owner.actor !== next.actor || owner.environment !== next.environment || owner.scope !== next.scope)
+      throw Error('offline_session_changed');
+    await saveDraft(tx, destination, 'T05B_FIELD', { ...next });
+    if (!sameQueueIdentity(owner)) throw Error('offline_session_changed');
+  });
 }
 
 /** A signed local capture remains available until its immutable source is retained.

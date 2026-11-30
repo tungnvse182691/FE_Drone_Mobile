@@ -24,7 +24,7 @@ import { repairSupplementBlock, crewLocalReadUnavailable, fieldCapabilityBlock, 
   type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact } from '../../src/api/crewApi';
 import { chooseCrewPosition, crewPositionSources, crewPositionInputError } from '../../src/utils/crew-position-proof';
 import { currentFieldSupplementReason } from '../../src/utils/crew-field-supplement';
-import { prepareFieldRepairSupplement, reconcileFieldDraft, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, measurementTemplate, saveFieldMeasurements,
+import { prepareFieldRepairSupplement, reconcileFieldDraft, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, canResumeUnsentFieldDraft, resumeUnsentFieldDraft, measurementTemplate, saveFieldMeasurements,
   uploadFieldCapture, cancelFieldUpload, uploadAndSubmitFieldDraft, acknowledgeFieldResult, fieldDraftPending, fieldErrorMessage, downloadFieldPhoto, removeLocalFieldCapture,
   type FieldDraft } from '../../src/api/crewFieldDraft';
 import { prepareRepairSupplement, dispatchRepair, readRepairHistory, repairRuntime, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
@@ -344,6 +344,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [notice,setNotice]=useState(''),[noticeDetail,setNoticeDetail]=useState(''),[preview,setPreview]=useState<string|null>(null);
   const [fieldSupplementReason,setFieldSupplementReason]=useState<string|null>(null);
   const [localRecoveryBlocked,setLocalRecoveryBlocked]=useState(false);
+  const [resumableScope,setResumableScope]=useState<string|null>(null);
   const [assignmentEnded,setAssignmentEnded]=useState(false);
   const [historicalDraft,setHistoricalDraft]=useState<FieldDraft|null>(null);
   const [localRecoveryError,setLocalRecoveryError]=useState('');
@@ -379,7 +380,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     const sequence=++loadSequence.current;
     setFieldSupplementReason(null);
     const isLatest=()=>current(c)&&fieldRequestIsCurrent(sequence,loadSequence.current);
-    setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);
+    setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setResumableScope(null);
     if(!refresh){setDraft(null);setLatest(null);setPreview(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
     let saved:FieldDraft|null=null, localError='', historical:FieldDraft|null=null;
     let revokedDraft=false;
@@ -407,6 +408,11 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       setAssignmentEnded(false);
       localSnapshot.current=fresh;
       setLatest(previous);setVerifiedTask(fresh.data);setVerifiedEtag(fresh.etag);setServerLoaded(true);
+      if (!signedMode && historical?.repairClaim && !historical.command) {
+        const resumable = await canResumeUnsentFieldDraft(c, historical.scope);
+        if (!isLatest()) return;
+        if (resumable) setResumableScope(historical.scope);
+      }
       setPositionGeometry(null);
       if(fresh.data.segmentSetId&&!fresh.data.slabId){
         try{const geometry=await getFieldTaskGeometryReal(task.projectId,task.id);if(isLatest())setPositionGeometry(geometry.data);}
@@ -458,7 +464,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       }else{setError(fieldErrorMessage(e));setNoticeDetail('Không đọc được trạng thái nhiệm vụ từ máy chủ.');}
     }}
     finally{if(isLatest())setLoading(false);}
-  },[loadRepairRecovery,task.id,task.projectId,identity.scope]);
+  },[loadRepairRecovery,task.id,task.projectId,identity.scope,signedMode]);
   useFocusEffect(useCallback(()=>{active.current=true;setBusy(busyRef.current);setCancelling(cancelRef.current);if(!busyRef.current){setBusyAction('');setUploadingCaptureId(null);}void load();return()=>{active.current=false;};},[load]));
   const block=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi lưu hoặc gửi hồ sơ.':!identity.user||!identity.scope||!verifiedTask||loading||!serverLoaded?'Kết nối mạng để xác minh trạng thái và gửi hồ sơ.':fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'submit');
   const captureBlock=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi thêm ảnh.':!identity.user||!identity.scope||!verifiedTask||loading?'Chưa xác minh trạng thái nhiệm vụ mới nhất từ máy chủ.':signedMode&&draft?.offlineStart&&localFieldStartAllowsCapture(draft,verifiedTask,identity.user.id)?null:fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'capture');
@@ -495,14 +501,17 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   };
   const historicalCancelPending=historicalDraft?.captures.some(c=>c.cancelState==='REQUESTED'||c.cancelState==='UNKNOWN'||(c.cancelState==='BLOCKED'&&!(c.verified&&c.upload?.status==='VERIFIED')));
   const canStartFreshSession=!!historicalDraft&&!fieldDraftPending(historicalDraft)&&!historicalCancelPending;
-  const recoverHistorical=async(action:'new'|'read'|'replay')=>{
+  const canResumeHistorical=!!historicalDraft&&resumableScope===historicalDraft.scope&&canStartFreshSession;
+  const recoverHistorical=async(action:'new'|'read'|'replay'|'resume')=>{
     if(busyRef.current||cancelRef.current)return;
     const c=context();if(!c||!current(c)||!historicalDraft||!serverLoaded)return;
     if(action==='replay'&&recoveryDecision!=='replay')return;
     if(action==='new'&&recoveryDecision!=='new')return;
+    if(action==='resume'&&!canResumeHistorical)return;
     busyRef.current=true;setBusy(true);setRecoveryDecision(null);
     try {
       if(action==='new')await startNewFieldSessionDraft(c);
+      else if(action==='resume')await resumeUnsentFieldDraft(c,historicalDraft.scope);
       else await reconcileFieldDraft(c,action==='replay',historicalDraft.command?.key);
       if(current(c)){setNotice('');setNoticeDetail('');setShowErrorDetail(false);await load();}
     }catch(e){if(current(c)){setNotice(fieldErrorMessage(e));setNoticeDetail(safeFieldErrorDetail(e));}}
@@ -733,12 +742,13 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <Text style={styles.recoveryCopy} accessibilityRole="alert">{recoveryDecision==='new'?'Nháp và ảnh cũ vẫn được giữ. Hồ sơ mới bắt đầu trống.':'Lệnh có thể được gửi nếu máy chủ chưa nhận. Nội dung, khóa và phiên bản gốc được giữ nguyên.'}</Text>
           <View style={styles.recoveryActions}><Button variant="text" title="Hủy" disabled={busy} onPress={()=>setRecoveryDecision(null)}/><Button variant="primary" title={recoveryDecision==='new'?'Xác nhận tạo nháp trống':'Xác nhận gửi lại lệnh gốc'} loading={busy} disabled={!serverLoaded} onPress={()=>void recoverHistorical(recoveryDecision)}/></View>
         </>:<>
-        <Text style={styles.recoveryCopy}>{canStartFreshSession?'Nháp cũ được giữ trên máy. Tạo hồ sơ mới để tiếp tục.':'Kiểm tra kết quả hồ sơ cũ trước khi gửi tiếp.'}</Text>
+        <Text style={styles.recoveryCopy}>{canResumeHistorical?'Ảnh và số đo đã lưu có thể dùng tiếp.':canStartFreshSession?'Nháp cũ được giữ trên máy.':'Kiểm tra kết quả hồ sơ cũ trước khi gửi tiếp.'}</Text>
         {showRecoveryDetail?<View style={styles.recoveryDetail}><Text style={styles.recoveryCopy}>{localRecoveryError} Ảnh, số đo và lệnh cũ không bị xóa hoặc tự gửi lại.</Text></View>:null}
         {historicalDraft?.command?.phase==='acknowledged'?<><Button variant="secondary" title="Đọc lại kết quả đã lưu" disabled={busy||!serverLoaded} onPress={()=>void recoverHistorical('read')}/></>:null}
         {historicalDraft?.command?.phase==='pending'?<><Button variant="secondary" title="Đối soát lệnh gốc" disabled={busy||!serverLoaded} onPress={()=>setRecoveryDecision('replay')}/></>:null}
         {historicalDraft?.captures.some(c=>c.cancelState==='REQUESTED'||c.cancelState==='UNKNOWN'||(c.cancelState==='BLOCKED'&&!(c.verified&&c.upload?.status==='VERIFIED')))?<Text>Phiên cũ còn lệnh hủy ảnh chưa đối soát. Cần khôi phục đúng phiên và quyền trước khi tiếp tục; không tạo nháp mới hoặc gửi ảnh khác.</Text>:null}
-        {canStartFreshSession?<Button variant="secondary" title="Tạo nháp trống cho phiên này" disabled={busy||!serverLoaded} onPress={()=>setRecoveryDecision('new')}/>:null}
+        {canResumeHistorical?<Button variant="primary" title="Tiếp tục nháp đã lưu" loading={busy} disabled={!serverLoaded||loading} onPress={()=>void recoverHistorical('resume')}/>:null}
+        {canStartFreshSession?<Button variant={canResumeHistorical?'text':'secondary'} title="Tạo nháp trống cho phiên này" disabled={busy||!serverLoaded||loading} onPress={()=>setRecoveryDecision('new')}/>:null}
         {!historicalDraft?<Text>Chưa đọc được hồ sơ cũ. Thử tải lại hồ sơ.</Text>:null}
         </>}
       </Card>:null}

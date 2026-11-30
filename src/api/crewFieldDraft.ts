@@ -8,7 +8,7 @@ import { sha256HexOfBytes } from './uploads';
 import * as crew from './crewApi';
 import type { Coords } from '../components/ViewFinder';
 import { readPhotoGps } from '../utils/photoGps';
-import { crewEvidenceGpsFields, sameCrewEvidenceCoordinates } from './crewEvidenceCoordinates';
+import { crewEvidenceGpsFields, sameCrewEvidenceCoordinates, toCrewEvidenceCoordinates } from './crewEvidenceCoordinates';
 import { type RepairJournalRecord } from './crewRepairDraft';
 import { readRepairHistory } from './crewRepairHistory';
 import { sealCrewPhoto, readCrewPhotoBytes } from './crewMediaVault';
@@ -49,6 +49,7 @@ export function signedCaptureReady(c:FieldCapture):boolean {
     ['image/jpeg','image/png'].includes(c.mediaType)&&!c.parts?.length&&!c.partCommands;
 }
 export interface FieldDraft extends FieldContext {
+  recoveredFrom?: { scope: string; recoveredAt: string };
   /** Physical local start, awaiting a single combined signed FIELD packet. */
   offlineStart?: {snapshotId:string;registrationId:string;deviceId:string;operations:import('./crewOfflineProtocol').OfflineRecord[]};
   captures: FieldCapture[]; measurements: crew.FieldMeasurementInput[];
@@ -78,6 +79,10 @@ export interface FieldRuntime {
   signedRepairClaim?: (task:crew.FieldTaskViewFact) => Promise<NonNullable<FieldDraft['repairClaim']>>;
   recoveryRead?: () => Promise<FieldDraft|null>;
   historicalRead?: (scope:string) => Promise<FieldDraft|null>;
+  recoverUnsent?: (source: FieldDraft, next: FieldDraft) => Promise<void>;
+  checkUnsentRecovery?: (source: FieldDraft) => Promise<void>;
+  confirmSignedRepairSession?: () => Promise<void>;
+  readSealedPhoto?: (capture: FieldCapture) => Promise<Uint8Array>;
   sealPhoto?: (photo: Pick<FieldCapture,'uri'|'size'|'checksum'>) => Promise<MediaVaultReference | undefined>;
   authority?: import('../offline/upload-queue').QueueIdentity;
 }
@@ -180,6 +185,30 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
       const matches=drafts.filter(d=>d.scope===scope);
       return matches.at(-1)??null;
     },
+    checkUnsentRecovery: async source => {
+      const { assertUnsentFieldRecoveryAvailable } = await import('./crewOfflineJournal');
+      check();
+      await assertUnsentFieldRecoveryAvailable(db, context, source);
+      check();
+    },
+    recoverUnsent: async (source, next) => {
+      const expected = revisions.get(source);
+      if (!expected) throw Error('field_draft_invalid');
+      const { appendRecoveredFieldDraft } = await import('./crewOfflineJournal');
+      check();
+      await appendRecoveredFieldDraft(db, key, scoped(context.scope), expected, source, next);
+      check();
+    },
+    confirmSignedRepairSession: async () => {
+      const owner = currentQueueIdentity();
+      if (!owner || owner.actor !== context.actor || owner.environment !== context.environment || owner.scope !== context.scope)
+        throw Error('field_session_changed');
+      const { reconcileDeviceSessionForProject } = await import('./crewOfflinePreparation');
+      check();
+      await reconcileDeviceSessionForProject(owner, context.projectId, context.taskId);
+      check();
+    },
+    readSealedPhoto: capture => readCrewPhotoBytes(context, capture, () => sameContext(authContext,current())),
     write: async draft=>{
       check();if(!sameContext(draft,context))throw Error('field_session_changed');
       const {writeProtectedFieldDraft}=await import('./crewOfflineJournal');check();
@@ -297,17 +326,19 @@ export async function loadFieldDraft(context: FieldContext, runtime: FieldRuntim
  * Historical rows are retained. An unresolved command, corrupt store, or stale
  * server assignment prevents this transition. */
 export async function startNewFieldSessionDraft(context: FieldContext): Promise<FieldDraft> {
-  const runtime = await openFieldRuntime(context);
-  const previous = await guarded(context, runtime, () => runtime.read());
-  if (previous && sameContext(previous, context)) throw Error('field_current_draft_exists');
-  if (previous && (fieldDraftPending(previous) || fieldCancelPending(previous))) throw Error('field_command_pending');
-  const detail = await guarded(context, runtime, () => crew.getFieldInspectionTaskDetailReal(context.projectId, context.taskId));
-  crew.validateCrewTaskDetail(detail.data, detail.etag, context.projectId, context.taskId, context.actor);
-  const reason = crew.fieldCapabilityBlock(detail.data, detail.etag, context.actor, 'capture');
-  if (reason) throw Error(reason);
-  const next = newFieldDraft(context);
-  await guarded(context, runtime, () => runtime.write(next));
-  return next;
+  return exclusive(context, async () => {
+    const runtime = await openFieldRuntime(context);
+    const previous = await guarded(context, runtime, () => runtime.read());
+    if (previous && sameContext(previous, context)) throw Error('field_current_draft_exists');
+    if (previous && (fieldDraftPending(previous) || fieldCancelPending(previous))) throw Error('field_command_pending');
+    const detail = await guarded(context, runtime, () => crew.getFieldInspectionTaskDetailReal(context.projectId, context.taskId));
+    crew.validateCrewTaskDetail(detail.data, detail.etag, context.projectId, context.taskId, context.actor);
+    const reason = crew.fieldCapabilityBlock(detail.data, detail.etag, context.actor, 'capture');
+    if (reason) throw Error(reason);
+    const next = newFieldDraft(context);
+    await guarded(context, runtime, () => runtime.write(next));
+    return next;
+  });
 }
 /** Native bytes closed by arrayBuffer; hash durable temp, rename, then commit its URI in SQLite. */
 export async function captureFieldPhoto(context: FieldContext, uri: string, purpose: FieldCapture['purpose'],
@@ -483,13 +514,113 @@ export async function prepareFieldRepairClaim(context: FieldContext,runtime?: Fi
     await persist(draft,r);return draft;
   });
 }
-async function freshTask(draft: FieldDraft,runtime: FieldRuntime,capability: 'capture'|'review'|'submit') {
+async function freshTask(draft: FieldDraft,runtime: FieldRuntime,capability: 'capture'|'review'|'submit', assignmentId?:string) {
   const response = await guarded(draft,runtime,() => runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId));
   const reason = runtime.api.fieldCapabilityBlock(response.data,response.etag,draft.actor,capability);
   if (reason) throw new Error(reason);
   const origin = await guarded(draft,runtime,() => runtime.api.getFieldTaskStartOriginReal(draft.projectId,draft.taskId));
-  if (origin.id !== response.data.firstStartOriginId || origin.taskId !== draft.taskId || !runtime.api.isCrewResourceId(origin.id)) throw new Error('field_start_origin_invalid');
+  if (origin.id !== response.data.firstStartOriginId || origin.taskId !== draft.taskId ||
+      !runtime.api.isCrewResourceId(origin.id) || (assignmentId !== undefined && origin.assignmentId !== assignmentId))
+    throw new Error('field_start_origin_invalid');
   return response;
+}
+
+/** Only an unsigned repair-claim draft with provable assignment and finish
+ * lineage can move into a new authenticated editing session. */
+async function verifiedUnsentFieldSource(context: FieldContext, runtime: FieldRuntime, expectedScope: string) {
+  const source = await guarded(context, runtime, () => runtime.read());
+  if (!source || !sameResource(source, context) || source.scope === context.scope || source.scope !== expectedScope ||
+      !source.repairClaim || source.command || source.result || source.supplement || source.offlineStart ||
+      !source.captures.some(c => c.purpose === 'AFTER') || !runtime.checkUnsentRecovery)
+    throw Error('field_prior_draft_ineligible');
+
+  const authority = newFieldDraft(context);
+  const fresh = await freshTask(authority, runtime, 'capture', source.repairClaim.assignmentId);
+  runtime.api.validateCrewTaskDetail(fresh.data, fresh.etag, context.projectId, context.taskId, context.actor);
+  if (fresh.data.latestSubmissionId || fresh.data.assignmentId !== source.repairClaim.assignmentId ||
+      fresh.data.firstStartOriginId !== source.repairClaim.firstStartId ||
+      runtime.api.fieldCapabilityBlock(fresh.data, fresh.etag, context.actor, 'submit'))
+    throw Error('field_prior_draft_ineligible');
+  await guarded(context, runtime, () => runtime.checkUnsentRecovery!(source));
+  if (source.repairClaim.signedFinishOriginId) {
+    if (!runtime.confirmSignedRepairSession) throw Error('field_prior_draft_ineligible');
+    await guarded(context, runtime, runtime.confirmSignedRepairSession);
+  }
+  const claim = await verifyRepairClaim({ ...authority, repairClaim: source.repairClaim }, fresh.data, runtime);
+
+  const ids = new Set<string>();
+  const keys = new Set<string>();
+  const files = new Set<string>();
+  for (const capture of source.captures) {
+    if (!runtime.api.isCrewResourceId(capture.id) || ids.has(capture.id) ||
+        !['BEFORE','AFTER','MEASUREMENT'].includes(capture.purpose) ||
+        !['image/jpeg','image/png'].includes(capture.mediaType) || capture.cancelState ||
+        (capture.coordinates != null && !toCrewEvidenceCoordinates(capture.coordinates)))
+      throw Error('field_prior_draft_ineligible');
+    ids.add(capture.id);
+    if (capture.purpose === 'AFTER' && (!capture.postRepairCapture || !capture.capturedAt ||
+        !Number.isFinite(Date.parse(capture.capturedAt)) || Date.parse(capture.capturedAt) < Date.parse(claim.finishAt) ||
+        Date.parse(capture.capturedAt) > Date.now())) throw Error('repair_after_camera_required');
+    if (capture.verified) {
+      const upload = capture.upload;
+      if (!upload || upload.status !== 'VERIFIED' || !runtime.api.isCrewResourceId(upload.id) ||
+          !runtime.api.isCrewResourceId(upload.fileId) || files.has(upload.fileId))
+        throw Error('field_prior_draft_ineligible');
+      files.add(upload.fileId);
+      const session = await guarded(context, runtime, () => runtime.api.getCrewUploadSession(upload.id));
+      const file = await guarded(context, runtime, () => runtime.api.getCrewFileMetadata(upload.fileId));
+      if (session.id !== upload.id || session.fileId !== upload.fileId || session.status !== 'VERIFIED' ||
+          file.id !== upload.fileId || file.status !== 'VERIFIED' || file.checksumSha256 !== capture.checksum ||
+          file.mediaType !== capture.mediaType || file.sizeBytes !== capture.size) throw Error('field_file_not_verified');
+    } else {
+      if (!signedCaptureReady(capture) || capture.complete || capture.retiredPartCommands?.length ||
+          !capture.completeKey || capture.completeKey === capture.createKey || keys.has(capture.createKey) ||
+          keys.has(capture.completeKey) || !runtime.readSealedPhoto) throw Error('field_prior_draft_ineligible');
+      keys.add(capture.createKey);
+      keys.add(capture.completeKey);
+      const bytes = await guarded(context, runtime, () => runtime.readSealedPhoto!(capture));
+      if (bytes.length !== capture.size || await guarded(context, runtime, () => runtime.hash(bytes)) !== capture.checksum)
+        throw Error('field_checksum_mismatch');
+    }
+  }
+  // Keep incomplete samples editable. Their values, GPS and position proof
+  // come from this exact stored row and still pass the normal submit validator.
+  const latest = await guarded(context, runtime, () => runtime.api.getFieldInspectionTaskDetailReal(context.projectId, context.taskId));
+  runtime.api.validateCrewTaskDetail(latest.data, latest.etag, context.projectId, context.taskId, context.actor);
+  if (latest.etag !== fresh.etag || latest.data.assignmentId !== claim.assignmentId ||
+      latest.data.firstStartOriginId !== claim.firstStartId || latest.data.latestSubmissionId ||
+      latest.data.repairContext?.itemVersion !== claim.itemVersion ||
+      latest.data.repairContext?.bindingId !== claim.bindingId ||
+      runtime.api.fieldCapabilityBlock(latest.data, latest.etag, context.actor, 'submit'))
+    throw Error('field_prior_draft_ineligible');
+  return source;
+}
+
+export async function canResumeUnsentFieldDraft(context: FieldContext, scope: string): Promise<boolean> {
+  try {
+    await verifiedUnsentFieldSource(context, await openFieldRuntime(context), scope);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function resumeUnsentFieldDraft(context: FieldContext, scope: string, runtime?: FieldRuntime): Promise<FieldDraft> {
+  return exclusive(context, async () => {
+    const active = runtime ?? await openFieldRuntime(context);
+    const source = await verifiedUnsentFieldSource(context, active, scope);
+    if (!active.recoverUnsent) throw Error('field_prior_draft_ineligible');
+    const next: FieldDraft = {
+      ...newFieldDraft(context),
+      captures: source.captures,
+      measurements: source.measurements,
+      locationProof: source.locationProof,
+      repairClaim: source.repairClaim,
+      recoveredFrom: { scope: source.scope, recoveredAt: new Date().toISOString() },
+    };
+    await guarded(context, active, () => active.recoverUnsent!(source, next));
+    return next;
+  });
 }
 export type FieldUploadStage='upload_urls'|'upload_put'|'upload_complete'|'upload_verify';
 async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRuntime,controller: AbortController,onSession?: (draft: FieldDraft, transferPercent?: number) => void,onStage?: (stage:FieldUploadStage)=>void): Promise<FieldDraft> {

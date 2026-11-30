@@ -37,6 +37,69 @@ test('T05B unverified metadata never supplies a submission file',async()=>{const
 test('T05B actor/session changes stop upload before any write request',async()=>{const h=fieldHarness();h.switch();await assert.rejects(()=>h.m.uploadFieldCapture(h.draft(),0,h.runtime));assert.ok(!h.calls.includes('create'));});
 function measured(h){const d=h.draft();d.measurements=[{sampleId:'actual',type:'DepressionDepth',value:0,state:'KNOWN',dimension:'LENGTH',unit:'cm',instrument:'ruler',method:'manual',locationReason:'GPS unavailable'}];d.captures=[{id:randomUUID(),uri:'file://real',purpose:'BEFORE',checksum:'a'.repeat(64),mediaType:'image/jpeg',size:3,capturedAt:null,coordinates:null,upload:{fileId:randomUUID()},verified:true}];return d;}
 
+function priorSessionRepairDraft() {
+ const h=fieldHarness(), source=measured(h);
+ const detail=task();
+ const claim={signedFinishOriginId:randomUUID(),timeBasis:'SERVER_RECEIVED',finishId:randomUUID(),
+  executionStartId:randomUUID(),firstStartId:start,finishAt:'2026-11-20T01:00:00Z',packageId:randomUUID(),
+  itemId:randomUUID(),bindingId:randomUUID(),assignmentId:assignment,itemVersion:'AAAAAAAAC9E='};
+ Object.assign(detail,{mode:'NORMAL',purpose:'PostRepair',repairContext:{...claim,mode:'NORMAL',status:'InProgress'}});
+ Object.assign(source,{scope:JSON.stringify([actor,'old-login']),repairClaim:{...claim},
+  locationProof:{kind:'GPS_CAPTURE',latitude:10.7,longitude:106.6}});
+ source.captures=[{id:randomUUID(),uri:'file:///saved.jpg',purpose:'AFTER',size:3,mediaType:'image/jpeg',
+  checksum:'a'.repeat(64),capturedAt:'2026-11-20T01:05:00Z',coordinates:{latitude:10.7,longitude:106.6,source:'CAPTURE'},
+  vault:{id:randomUUID()},localOnly:true,postRepairCapture:true,createKey:randomUUID(),completeKey:randomUUID(),parts:[]}];
+ const calls=[];
+ h.runtime.read=async()=>structuredClone(source);
+ h.runtime.api.getFieldInspectionTaskDetailReal=async()=>({data:detail,etag:`"${detail.version}"`});
+ h.runtime.repairHistory=async()=>[];
+ h.runtime.confirmSignedRepairSession=async()=>{calls.push('session');};
+ h.runtime.signedRepairClaim=async()=>claim;
+ h.runtime.checkUnsentRecovery=async()=>{};
+ h.runtime.readSealedPhoto=async()=>new Uint8Array([1,2,3]);
+ h.runtime.recoverUnsent=async (historical,next)=>{
+  assert.deepEqual(structuredClone(historical),structuredClone(source));
+  calls.push('append');
+  h.runtime.read=async()=>next;
+ };
+ return {h,source,detail,calls,resume:()=>h.m.resumeUnsentFieldDraft(h.ctx,source.scope,h.runtime)};
+}
+
+test('T05B same Crew resumes an unsigned AFTER draft once, preserving its original custody',async()=>{
+ const f=priorSessionRepairDraft(), original=structuredClone(f.source);
+ const recovered=await f.resume();
+ assert.equal(recovered.scope,f.h.ctx.scope);
+ assert.equal(recovered.recoveredFrom.scope,original.scope);
+ assert.deepEqual(recovered.captures,original.captures);
+ assert.deepEqual(recovered.measurements,original.measurements);
+ assert.deepEqual(recovered.locationProof,original.locationProof);
+ assert.deepEqual(recovered.repairClaim,original.repairClaim);
+ assert.deepEqual(structuredClone(f.source),original);
+ assert.deepEqual(f.calls,['session','append']);
+ await assert.rejects(f.resume,/field_prior_draft_ineligible/);
+ assert.deepEqual(f.h.calls,[]);
+});
+
+for (const [label,change] of [
+ ['other Crew',f=>{f.source.actor=randomUUID();}],
+ ['other environment',f=>{f.source.environment='another-sandbox';}],
+ ['revoked server assignment',f=>{f.detail.assignedToUserId=randomUUID();}],
+ ['reassignment to the same Crew',f=>{f.detail.assignmentId=randomUUID();}],
+ ['changed binding',f=>{f.detail.repairContext.bindingId=randomUUID();}],
+ ['prepared command',f=>{f.source.command={phase:'pending'};}],
+ ['signed reservation',f=>{f.h.runtime.checkUnsentRecovery=async()=>{throw Error('field_signed_capture_locked');};}],
+ ['unknown upload',f=>{f.source.captures[0].uploadAttempt={stage:'CREATE_UNKNOWN'};}],
+ ['unknown cancel',f=>{f.source.captures[0].cancelState='UNKNOWN';}],
+ ['missing Vault bytes',f=>{f.h.runtime.readSealedPhoto=async()=>new Uint8Array();}],
+ ['login change while reading media',f=>{f.h.runtime.readSealedPhoto=async()=>{f.h.switch();return new Uint8Array([1,2,3]);};}],
+]) test(`T05B prior-session recovery blocks ${label}`, async()=>{
+ const f=priorSessionRepairDraft();
+ change(f);
+ await assert.rejects(f.resume);
+ assert.equal(f.calls.includes('append'),false);
+ assert.deepEqual(f.h.calls,[]);
+});
+
 test('IOS FIELD failed storage PUT preserves upload identity across reopen and never submits',async()=>{
  const h=fieldHarness(),d=measured(h);
  d.captures[0]={...d.captures[0],upload:undefined,verified:false,createKey:'original-create',completeKey:'original-complete',parts:[]};
