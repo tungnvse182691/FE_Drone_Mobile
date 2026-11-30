@@ -1,14 +1,11 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {DatabaseSync}=require('node:sqlite');
-const fs=require('node:fs');
 const path=require('node:path');
 const {harness,deferred,screen}=require('./helpers/roadfe-screen.cjs');
 
-fs.mkdirSync(path.resolve(__dirname,'../.cache'),{recursive:true});
-const folder=fs.mkdtempSync(path.resolve(__dirname,'../.cache/reporter-cancel-'));
-function runtime(file, beforeWrite){
-  const sqlite=new DatabaseSync(file);
+function runtime(temp, file, beforeWrite){
+  const sqlite=temp.openDatabase(file);
   const db={execAsync:async sql=>sqlite.exec(sql),runAsync:async(sql,...args)=>{await beforeWrite?.(sql,args);return sqlite.prepare(sql).run(...args);},
     getAllAsync:async(sql,...args)=>sqlite.prepare(sql).all(...args),
     getFirstAsync:async(sql,...args)=>sqlite.prepare(sql).get(...args)??null};
@@ -18,8 +15,8 @@ function runtime(file, beforeWrite){
 }
 const photo={uriLocal:'cache://cancel-fixture.jpg',fileName:'fixture.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'fixture-checksum'};
 
-test('Reporter cancel freezes active PUT, persists intent before POST, and keeps local photo',async()=>{
-  const s=runtime(path.join(folder,'active.db'));s.h.login();await s.queue.getState().hydrate();
+test('Reporter cancel freezes active PUT, persists intent before POST, and keeps local photo',withTestFixture('reporter-cancel', async temp => {
+  const s=runtime(temp, path.join(temp.root,'active.db'));s.h.login();await s.queue.getState().hydrate();
   assert.equal(typeof s.queue.getState().cancelItem,'function');
   const id=await s.queue.getState().enqueuePhoto(photo),started=deferred(),putDone=deferred();
   s.uploads.uploadTransport.putPart=async(_part,_bytes,_type,signal)=>{started.resolve(signal);return putDone.promise;};
@@ -42,11 +39,11 @@ test('Reporter cancel freezes active PUT, persists intent before POST, and keeps
   await s.queue.getState().advanceItem(id);
   assert.equal(s.h.calls.filter(c=>c[0]==='create').length,1);
   s.sqlite.close();
-});
+}));
 
-test('Reporter cancel intent survives an upload write already in flight',async()=>{
+test('Reporter cancel intent survives an upload write already in flight',withTestFixture('reporter-cancel', async temp => {
   const writing=deferred(),release=deferred();let pause=false;
-  const s=runtime(path.join(folder,'persist-race.db'),async(sql,args)=>{
+  const s=runtime(temp, path.join(temp.root,'persist-race.db'),async(sql,args)=>{
     if(pause && sql.includes('upload_ledger') && args[7]==='UPLOADING'){
       pause=false;writing.resolve();await release.promise;
     }
@@ -67,10 +64,10 @@ test('Reporter cancel intent survives an upload write already in flight',async()
   assert.equal(s.row(id).uri_local,photo.uriLocal);
   assert.equal(s.h.calls.some(c=>c[0]==='complete'),false);
   s.sqlite.close();
-});
+}));
 
-test('Reporter cancel timeout survives restart and explicit retry uses same uploadId',async()=>{
-  const file=path.join(folder,'timeout.db');let s=runtime(file);s.h.login();await s.queue.getState().hydrate();
+test('Reporter cancel timeout survives restart and explicit retry uses same uploadId',withTestFixture('reporter-cancel', async temp => {
+  const file=path.join(temp.root,'timeout.db');let s=runtime(temp, file);s.h.login();await s.queue.getState().hydrate();
   assert.equal(typeof s.queue.getState().cancelItem,'function');
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=? WHERE id=?').run('session-old','file-old','SESSION_CREATED',id);
@@ -78,7 +75,7 @@ test('Reporter cancel timeout survives restart and explicit retry uses same uplo
   s.uploads.uploadTransport.cancelUpload=async()=>{throw {code:'ERR_NETWORK'};};
   await s.queue.getState().cancelItem(id);
   assert.equal(s.row(id).cancel_state,'UNKNOWN');s.sqlite.close();
-  s=runtime(file);s.h.login();await s.queue.getState().hydrate();
+  s=runtime(temp, file);s.h.login();await s.queue.getState().hydrate();
   assert.equal(s.queue.getState().items[0].cancelState,'UNKNOWN');
   const calls=[];s.uploads.uploadTransport.cancelUpload=async uploadId=>{calls.push(uploadId);return {id:uploadId,status:'FAILED',failureCode:'upload_cancelled'};};
   await s.queue.getState().cancelItem(id);
@@ -86,10 +83,10 @@ test('Reporter cancel timeout survives restart and explicit retry uses same uplo
   assert.equal(s.row(id).cancel_state,'CONFIRMED');
   assert.equal(s.h.calls.some(c=>c[0]==='create'||c[0]==='urls'),false);
   s.sqlite.close();
-});
+}));
 
-test('Reporter 409 cancel race reads session and never reports cancelled',async()=>{
-  const s=runtime(path.join(folder,'race.db'));s.h.login();await s.queue.getState().hydrate();
+test('Reporter 409 cancel race reads session and never reports cancelled',withTestFixture('reporter-cancel', async temp => {
+  const s=runtime(temp, path.join(temp.root,'race.db'));s.h.login();await s.queue.getState().hydrate();
   assert.equal(typeof s.queue.getState().cancelItem,'function');
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=? WHERE id=?').run('session-race','file-race','UPLOADING',id);
@@ -101,10 +98,10 @@ test('Reporter 409 cancel race reads session and never reports cancelled',async(
   assert.equal(s.row(id).server_status,'VERIFYING');
   assert.notEqual(s.queue.getState().items[0].mediaState,'FAILED');
   s.sqlite.close();
-});
+}));
 
-test('Reporter 409 readback recognizes the same session already cancelled',async()=>{
-  const s=runtime(path.join(folder,'already-cancelled.db'));s.h.login();await s.queue.getState().hydrate();
+test('Reporter 409 readback recognizes the same session already cancelled',withTestFixture('reporter-cancel', async temp => {
+  const s=runtime(temp, path.join(temp.root,'already-cancelled.db'));s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=? WHERE id=?').run('session-old','file-old','UPLOADING',id);
   await s.queue.getState().hydrate();
@@ -113,10 +110,10 @@ test('Reporter 409 readback recognizes the same session already cancelled',async
   await s.queue.getState().cancelItem(id);
   assert.equal(s.row(id).cancel_state,'CONFIRMED');
   s.sqlite.close();
-});
+}));
 
-test('Reporter blocked cancel readback is GET-only and keeps server verification distinct',async()=>{
-  const s=runtime(path.join(folder,'blocked-readback.db'));s.h.login();await s.queue.getState().hydrate();
+test('Reporter blocked cancel readback is GET-only and keeps server verification distinct',withTestFixture('reporter-cancel', async temp => {
+  const s=runtime(temp, path.join(temp.root,'blocked-readback.db'));s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=?,cancel_state=? WHERE id=?')
     .run('session-old','file-old','UPLOADING','BLOCKED',id);
@@ -127,10 +124,10 @@ test('Reporter blocked cancel readback is GET-only and keeps server verification
   assert.equal(gets,1);assert.equal(s.row(id).cancel_state,'BLOCKED');
   assert.equal(s.row(id).server_status,'VERIFYING');
   s.sqlite.close();
-});
+}));
 
-test('Reporter readback cannot verify a different file from the same session response',async()=>{
-  const s=runtime(path.join(folder,'wrong-file.db'));s.h.login();await s.queue.getState().hydrate();
+test('Reporter readback cannot verify a different file from the same session response',withTestFixture('reporter-cancel', async temp => {
+  const s=runtime(temp, path.join(temp.root,'wrong-file.db'));s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=?,cancel_state=? WHERE id=?')
     .run('session-old','file-old','UPLOADING','BLOCKED',id);
@@ -140,7 +137,7 @@ test('Reporter readback cannot verify a different file from the same session res
   await s.queue.getState().cancelItem(id);
   assert.notEqual(s.row(id).media_state,'VERIFIED');
   s.sqlite.close();
-});
+}));
 
 test('Reporter cancel sends only session id to Reporter route without body or command headers',async()=>{
   const h=harness();let seen;
@@ -150,8 +147,8 @@ test('Reporter cancel sends only session id to Reporter route without body or co
   assert.deepEqual(seen,['/reporter-evidence/uploads/session-id/cancel']);
 });
 
-for(const status of [401,403,404])test(`Reporter cancel ${status} preserves session and photo without blind retry`,async()=>{
-  const s=runtime(path.join(folder,`status-${status}.db`));s.h.login();await s.queue.getState().hydrate();
+for(const status of [401,403,404])test(`Reporter cancel ${status} preserves session and photo without blind retry`,withTestFixture('reporter-cancel', async temp => {
+  const s=runtime(temp, path.join(temp.root,`status-${status}.db`));s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=? WHERE id=?').run('owned-session','owned-file','SESSION_CREATED',id);
   await s.queue.getState().hydrate();let calls=0;
@@ -163,7 +160,7 @@ for(const status of [401,403,404])test(`Reporter cancel ${status} preserves sess
   await s.queue.getState().advanceAll();
   assert.equal(calls,1);assert.equal(s.h.calls.some(c=>c[0]==='create'),false);
   s.sqlite.close();
-});
+}));
 
 test('Reporter cancel UI requires explicit confirmation and keeps original upload visible',async()=>{
   let prompt;const s=screen('app/(reporter)/uploads.tsx',{alert:(...args)=>{prompt=args;}});

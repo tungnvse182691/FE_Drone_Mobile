@@ -1,19 +1,19 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
 
 const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
 
-function fixture() {
-  const dir = fs.mkdtempSync('.cache/drone-selection-');
+function fixture(temp) {
+  const dir = temp.directory();
   const file = `${dir}/selection.db`;
   let disk;
   const open = () => {
-    disk = new DatabaseSync(file);
+    disk = temp.openDatabase(file);
     disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
   };
   open();
@@ -51,8 +51,8 @@ const selection = (overrides = {}) => ({
   droneId: id(20), serialNo: 'DRONE-020', ...overrides,
 });
 
-test('drone selection survives remount and is scoped to actor, session, environment, project and task', async () => {
-  const f = fixture();
+test('drone selection survives remount and is scoped to actor, session, environment, project and task', withTestFixture('drone-selection', async temp => {
+  const f = fixture(temp);
   const first = await f.api.openDroneSelectionJournal(id(2), id(3));
   await first.save(selection());
   assert.deepEqual(JSON.parse(JSON.stringify(await first.read())), selection());
@@ -69,10 +69,10 @@ test('drone selection survives remount and is scoped to actor, session, environm
   assert.equal(await otherEnvironment.read(), null);
   otherEnvironment.close();
   assert.equal(f.rows().length, 1);
-});
+}));
 
-test('drone selection rejects wrong task or project and clears stale eligible choice explicitly', async () => {
-  const f = fixture();
+test('drone selection rejects wrong task or project and clears stale eligible choice explicitly', withTestFixture('drone-selection', async temp => {
+  const f = fixture(temp);
   const runtime = await f.api.openDroneSelectionJournal(id(2), id(3));
   await runtime.save(selection());
   await assert.rejects(runtime.save(selection({ droneId: 'not-a-uuid' })), /drone_selection_invalid/);
@@ -82,4 +82,4 @@ test('drone selection rejects wrong task or project and clears stale eligible ch
   await runtime.clear();
   assert.equal(await runtime.read(), null);
   runtime.close();
-});
+}));

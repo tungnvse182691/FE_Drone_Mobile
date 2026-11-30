@@ -11,7 +11,8 @@ const evidence=()=>({captureOriginId:ids.capture,fileId:ids.file,purpose:'BEFORE
 function harness(options={}){
  const identity={actor:ids.actor,scope:JSON.stringify([ids.actor,'A']),environment:'http://fixture/api/v1',projectId:ids.projectId,taskId:ids.taskId};
  let current=identity,posts=0,fail=null,saveFail=false;
- let raw=new DatabaseSync(options.file??':memory:');raw.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
+ const openDatabase=options.openDatabase??(file=>new DatabaseSync(file));
+ let raw=openDatabase(options.file??':memory:');raw.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
  const port={getAllAsync:async(s,...a)=>raw.prepare(s).all(...a),runAsync:async(s,...a)=>{if(saveFail&&s.startsWith('UPDATE'))throw Error('disk');return raw.prepare(s).run(...a);},withExclusiveTransactionAsync:async f=>{raw.exec('BEGIN');try{await f(port);raw.exec('COMMIT');}catch(e){raw.exec('ROLLBACK');throw e;}}};
  const api=load('src/api/crewApi.ts');
  const journal=load('src/api/crewRepairDraft.ts',{'./crewApi':api,'./crewOfflineProtocol':load('src/api/crewOfflineProtocol.ts'),'../offline/database':{openDatabase:()=>port,initDatabase:async()=>{}},'./authApi':{},'./client':{}});
@@ -29,7 +30,7 @@ function harness(options={}){
  const command=()=>({identity:{...identity,packageId:ids.packageId,itemId:ids.itemId,bindingId:ids.bindingId,assignmentId:ids.assignmentId},key:randomUUID(),operation:'assessment',itemVersion:version,payload:{originId:randomUUID(),fieldFirstStartId:ids.first,measurements:[measurement()],evidence:[evidence()]}});
  const draft=()=>({...identity,measurements:[measurement()],locationProof:null,captures:[{id:ids.capture,uri:'file:///fixture.jpg',purpose:'BEFORE',verified:true,upload:{id:ids.upload,fileId:ids.file},checksum:'a'.repeat(64),mediaType:'image/jpeg',size:12,capturedAt:null}]});
  runtime.fieldDraft=async()=>draft();
- return {identity,assessmentMatchesDraft:journal.repairAssessmentMatchesDraft,get raw(){return raw;},reopen:()=>{raw.close();raw=new DatabaseSync(options.file);},port,api,runtime,workflow,task,command,draft,calls,posts:()=>posts,switch:()=>current={...identity,scope:JSON.stringify([ids.actor,'B'])},fail:e=>fail=e,saveFail:v=>saveFail=v};
+ return {identity,assessmentMatchesDraft:journal.repairAssessmentMatchesDraft,get raw(){return raw;},reopen:()=>{raw.close();raw=openDatabase(options.file);},port,api,runtime,workflow,task,command,draft,calls,posts:()=>posts,switch:()=>current={...identity,scope:JSON.stringify([ids.actor,'B'])},fail:e=>fail=e,saveFail:v=>saveFail=v};
 }
 test('T06B journal records history and allows start only after confirmed READY assessment',async()=>{
  const h=harness(),j=await h.runtime.journal(),c=h.command();await j.prepare(c);

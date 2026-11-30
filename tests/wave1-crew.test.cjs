@@ -1,3 +1,4 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const scope={require:n=>n==='node:test'?{test:()=>{}}:require(n),console,process,Buffer,__dirname:require('node:path').resolve('tests'),structuredClone,setTimeout,clearTimeout,URL,Uint8Array,AbortController};
 vm.runInNewContext(fs.readFileSync('tests/t06c.test.cjs','utf8')+';globalThis.f={harness,started,finishedForIntake,load};',scope);
@@ -70,12 +71,12 @@ test('W1-01 UNKNOWN remains pending across read with exact key/body/version',asy
  assert.equal(JSON.stringify(h.raw.prepare('SELECT * FROM local_draft').all()),before);assert.equal(h.posts(),1);h.raw.close();
 });
 
-test('W1-01 disk reopen after PM review restores immutable CONFIRMED receipt without POST',async()=>{
- const file=require('node:path').resolve('.cache','wave1-restart-'+require('node:crypto').randomUUID()+'.db');
- const h=harness({file}),j=await h.runtime.journal(),c=await j.prepare(h.command());
+test('W1-01 disk reopen after PM review restores immutable CONFIRMED receipt without POST',withTestFixture('wave1-restart', async temp => {
+ const file=require('node:path').join(temp.root,'journal.db');
+ const h=harness({file, openDatabase:temp.openDatabase}),j=await h.runtime.journal(),c=await j.prepare(h.command());
  await h.workflow.dispatchRepair(h.identity,c.key,h.runtime);
  const before=JSON.stringify(h.raw.prepare('SELECT * FROM local_draft').all());
  h.reopen();h.task.repairContext.status='Reviewed';h.task.repairContext.itemVersion='AAAAAAAAAAQ=';
  assert.equal((await h.workflow.readRepairHistory(h.identity,h.runtime))[0].phase,'CONFIRMED');
  assert.equal(JSON.stringify(h.raw.prepare('SELECT * FROM local_draft').all()),before);assert.equal(h.posts(),1);h.raw.close();
-});
+}));

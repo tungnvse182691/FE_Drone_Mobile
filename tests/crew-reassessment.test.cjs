@@ -1,3 +1,4 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
@@ -44,14 +45,14 @@ for(const kind of ['binding','version','session during draft read','already star
  assert.equal((JSON.parse(before)[0]).key,old.key);
  }finally{h.raw.close();}
 });
-test('corrected READY receipt and original assessment persist across SQLite close/reopen',async()=>{
- const path=require('node:path'),folder=fs.mkdtempSync(path.resolve('.cache/reassessment-journal-'));
- const h=fixture({file:path.join(folder,'journal.db')});try{const old=await assess(h);h.edit(2);const next=await assess(h);
+test('corrected READY receipt and original assessment persist across SQLite close/reopen',withTestFixture('reassessment-journal', async temp => {
+ const path=require('node:path');
+ const h=fixture({file:path.join(temp.root,'journal.db'), openDatabase:temp.openDatabase});try{const old=await assess(h);h.edit(2);const next=await assess(h);
  const before=JSON.stringify(await (await h.runtime.journal()).history());h.reopen();const rows=await (await h.runtime.journal()).history();
  assert.equal(JSON.stringify(rows),before);assert.notEqual(rows[0].key,rows[1].key);assert.equal(rows[0].key,old.key);assert.equal(rows[1].key,next.key);
  assert.equal((await h.workflow.prepareRepairStart(h.identity,h.runtime)).payload.assessmentId,next.receipt.data.id);
  }finally{h.raw.close();}
-});
+}));
 test('READY assessment cannot be duplicated just by generating another origin/key',async()=>{
  const h=fixture();try{await assess(h);await assert.rejects(h.workflow.prepareRepairAssessment(h.identity,h.current(),h.runtime));assert.equal(h.posts(),1);}finally{h.raw.close();}
 });

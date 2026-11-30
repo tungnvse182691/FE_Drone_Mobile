@@ -1,8 +1,8 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-const {DatabaseSync}=require('node:sqlite');
-const {mkdtempSync}=fs,os=require('node:os'),path=require('node:path');
+const path=require('node:path');
 function load(sqlite){
   const m={exports:{}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/offline/database.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,
@@ -29,11 +29,10 @@ test('A1 concurrent init shares DDL/migration; failed init remains retryable wit
   fail=false;await a.initDatabase(conn);await a.initDatabase(conn);
   assert.equal(ddl,2);assert.equal(reads,2);assert.equal(a.openDatabase(),conn);
 });
-test('A1 disk SQLite reopen preserves legacy rows and immutable commands through concurrent initialization',async()=>{
-  // Only a newly created OS temp fixture. Never opens the application database.
-  const file=path.join(mkdtempSync(path.join(os.tmpdir(),'roadfe-a1-')),'fixture.db');
+test('A1 disk SQLite reopen preserves legacy rows and immutable commands through concurrent initialization',withTestFixture('dot-a-sqlite', async temp => {
+  const file=path.join(temp.root,'fixture.db');
   const open=()=>{
-    const native=new DatabaseSync(file);
+    const native=temp.openDatabase(file);
     return {native,execAsync:async sql=>native.exec(sql),getAllAsync:async(sql,...args)=>native.prepare(sql).all(...args)};
   };
   let db=open();
@@ -45,4 +44,4 @@ test('A1 disk SQLite reopen preserves legacy rows and immutable commands through
   db=open();a=load({openDatabaseSync:()=>db});await a.initDatabase(a.openDatabase());
   assert.deepEqual({...db.native.prepare('SELECT * FROM local_draft').get()},{id:'old',kind:'fixture',payload,created_at:'before',updated_at:'before'});
   db.native.close();
-});
+}));

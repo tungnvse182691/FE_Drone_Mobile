@@ -1,15 +1,12 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {DatabaseSync}=require('node:sqlite');
-const fs=require('node:fs'),path=require('node:path');
+const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {harness,deferred}=require('./helpers/roadfe-screen.cjs');
-fs.mkdirSync(path.resolve(__dirname,'../.cache'),{recursive:true});
-const folder=fs.mkdtempSync(path.resolve(__dirname,'../.cache/fix01-sqlite-'));
-// Isolated files are retained for inspection; never open the app's database.
-function runtime(file){
-  const sqlite=new DatabaseSync(file);
+function runtime(temp, file){
+  const sqlite=temp.openDatabase(file);
   const db={execAsync:async sql=>sqlite.exec(sql),
     runAsync:async(sql,...args)=>sqlite.prepare(sql).run(...args),
     getAllAsync:async(sql,...args)=>sqlite.prepare(sql).all(...args),
@@ -27,8 +24,8 @@ const photo={uriLocal:'cache://private-fixture.jpg',fileName:'fixture.jpg',media
 const input={description:'Owned fixture',coords:null,photos:[{uri:photo.uriLocal,fileName:photo.fileName,mediaType:photo.mediaType,capturedAt:'2026-10-28T00:00:00Z'}]};
 const row=(s,id)=>s.sqlite.prepare('SELECT * FROM upload_ledger WHERE id=?').get(id);
 
-test('SQLite crash/reopen preserves linked draft and every unresolved upload receipt; exact replay after timeout',async()=>{
-  const file=path.join(folder,'timeout-restart.db');let s=runtime(file);s.h.login();
+test('SQLite crash/reopen preserves linked draft and every unresolved upload receipt; exact replay after timeout',withTestFixture('fix01-sqlite', async temp => {
+  const file=path.join(temp.root,'timeout-restart.db');let s=runtime(temp, file);s.h.login();
   await s.queue.getState().hydrate();const id=await s.queue.getState().enqueuePhoto(photo);
   const saved=await s.store.getState().savePendingDraft(cameraDraftFixture({...input,photos:[{...input.photos[0],itemId:id}]}));
   const originalComplete=s.transport.completeUpload;
@@ -40,7 +37,7 @@ test('SQLite crash/reopen preserves linked draft and every unresolved upload rec
   assert.equal(await s.queue.getState().removeItem(id),false);
   assert.deepEqual(row(s,id),pending);s.sqlite.close();
 
-  s=runtime(file);s.h.login('REPORTER','other');await s.queue.getState().hydrate();
+  s=runtime(temp, file);s.h.login('REPORTER','other');await s.queue.getState().hydrate();
   assert.equal(s.queue.getState().items.length,0);assert.equal(await s.store.getState().restorePendingDraft(),null);
   assert.equal(await s.queue.getState().removeItem(id),false);assert.deepEqual(row(s,id),pending);
   s.h.login();await s.queue.getState().hydrate();
@@ -54,22 +51,22 @@ test('SQLite crash/reopen preserves linked draft and every unresolved upload rec
   assert.equal(row(s,id).upload_id,pending.upload_id);
   assert.equal(row(s,id).part_etags,pending.part_etags);
   s.sqlite.close();
-});
+}));
 
-for(const state of ['VERIFYING','COMPLETE_REQUESTED','VERIFIED','FAILED','UNKNOWN_OUTCOME'])test('SQLite '+state+' survives missing memory row, deletion, and reopen with draft reference',async()=>{
-  const file=path.join(folder,state+'.db');let s=runtime(file);s.h.login();await s.queue.getState().hydrate();
+for(const state of ['VERIFYING','COMPLETE_REQUESTED','VERIFIED','FAILED','UNKNOWN_OUTCOME'])test('SQLite '+state+' survives missing memory row, deletion, and reopen with draft reference',withTestFixture('fix01-sqlite', async temp => {
+  const file=path.join(temp.root,state+'.db');let s=runtime(temp, file);s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo);
   await s.store.getState().savePendingDraft(cameraDraftFixture({...input,photos:[{...input.photos[0],itemId:id}]}));
   s.sqlite.prepare('UPDATE upload_ledger SET media_state=?,upload_id=?,file_id=?,session_version=?,part_etags=?,verified_version=? WHERE id=?')
     .run(state,'fixture-upload','fixture-file','fixture-version','{"1":"fixture-etag"}','fixture-file-version',id);
   const original=row(s,id);s.queue.setState({items:[]});
   assert.equal(await s.queue.getState().removeItem(id),false);assert.deepEqual(row(s,id),original);s.sqlite.close();
-  s=runtime(file);s.h.login();await s.queue.getState().hydrate();assert.equal(s.queue.getState().items[0].id,id);
+  s=runtime(temp, file);s.h.login();await s.queue.getState().hydrate();assert.equal(s.queue.getState().items[0].id,id);
   assert.deepEqual(row(s,id),original);assert.equal((await s.store.getState().restorePendingDraft()).photos[0].itemId,id);s.sqlite.close();
-});
+}));
 
-test('SQLite late upload-complete response after actor switch cannot update B or erase A recovery record',async()=>{
-  const s=runtime(path.join(folder,'late-complete.db'));s.h.login();await s.queue.getState().hydrate();
+test('SQLite late upload-complete response after actor switch cannot update B or erase A recovery record',withTestFixture('fix01-sqlite', async temp => {
+  const s=runtime(temp, path.join(temp.root,'late-complete.db'));s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo),pending=deferred(),started=deferred();
   s.transport.completeUpload=async()=>{started.resolve();return pending.promise;};
   const operation=s.queue.getState().advanceItem(id);await started.promise;
@@ -77,14 +74,14 @@ test('SQLite late upload-complete response after actor switch cannot update B or
   assert.equal(await s.queue.getState().removeItem(id),false);
   pending.resolve({version:'late-version',status:'VERIFYING'});await operation;
   assert.deepEqual(row(s,id),before);assert.deepEqual(s.queue.getState().items,[]);s.sqlite.close();
-});
+}));
 
-test('SQLite guest bytes and command survive reopen and unrelated login/OTP account restoration',async()=>{
-  const file=path.join(folder,'guest.db');let s=runtime(file);
+test('SQLite guest bytes and command survive reopen and unrelated login/OTP account restoration',withTestFixture('fix01-sqlite', async temp => {
+  const file=path.join(temp.root,'guest.db');let s=runtime(temp, file);
   await s.store.getState().savePendingDraft(cameraDraftFixture(input));
   const original=s.sqlite.prepare('SELECT * FROM local_draft').all();s.sqlite.close();
-  s=runtime(file);s.h.login('REPORTER','B');
+  s=runtime(temp, file);s.h.login('REPORTER','B');
   assert.equal(await s.store.getState().bindPendingDraft(),null);assert.equal(await s.store.getState().restorePendingDraft(),null);
   assert.deepEqual(s.sqlite.prepare('SELECT * FROM local_draft').all(),original);
   s.h.logout();assert.equal((await s.store.getState().restorePendingDraft()).commandKey,JSON.parse(original[0].payload).commandKey);s.sqlite.close();
-});
+}));

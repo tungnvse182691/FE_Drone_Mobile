@@ -1,3 +1,4 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const prefix=fs.readFileSync('tests/t06b.test.cjs','utf8').split("test('T06B journal")[0];
@@ -20,17 +21,16 @@ for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])
  if(phase==='CONFIRMED'){h.runtime.fieldDraft=async()=>({...h.draft(),...i});const start=await h.workflow.prepareRepairStart(i,h.runtime);assert.equal(start.payload.assessmentId,ids.assessment);assert.equal(start.identity.scope,i.scope);}
 });
 test('HARDEN 401 remains unresolved without terminal business rejection',async()=>{const h=fixture(),j=await h.runtime.journal(),c=await j.prepare(h.command());h.fail({response:{status:401}});await assert.rejects(h.workflow.dispatchRepair(h.identity,c.key,h.runtime));assert.equal((await j.read(c.key)).phase,'PENDING');});
-const path=require('node:path'),{DatabaseSync}=require('node:sqlite');
-fs.mkdirSync('.cache',{recursive:true});const diskFolder=fs.mkdtempSync(path.resolve('.cache/harden02-repair-'));
-function diskFixture(file){
- const h=fixture();let db=new DatabaseSync(file);db.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
+const path=require('node:path');
+function diskFixture(temp, file){
+ const h=fixture();let db=temp.openDatabase(file);db.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
  h.port.getAllAsync=async(s,...a)=>db.prepare(s).all(...a);h.port.runAsync=async(s,...a)=>db.prepare(s).run(...a);
  h.port.withExclusiveTransactionAsync=async f=>{db.exec('BEGIN');try{await f(h.port);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}};
  h.originals=()=>db.prepare('SELECT * FROM local_draft WHERE kind=?').all('T06A_REPAIR_COMMAND');
- h.reopen=()=>{db.close();db=new DatabaseSync(file);};h.close=()=>{db.close();h.raw.close();};return h;
+ h.reopen=()=>{db.close();db=temp.openDatabase(file);};h.close=()=>{db.close();h.raw.close();};return h;
 }
-for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])test('HARDEN disk close/reopen and new sid preserves original '+phase,async()=>{
- const h=diskFixture(path.join(diskFolder,phase+'.db')),j=await h.runtime.journal(),c=await j.prepare(h.command());
+for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])test('HARDEN disk close/reopen and new sid preserves original '+phase,withTestFixture('harden02-repair', async temp => {
+ const h=diskFixture(temp, path.join(temp.root,phase+'.db')),j=await h.runtime.journal(),c=await j.prepare(h.command());
  if(phase!=='PREPARED')await j.transition(c.key,'PENDING');
  if(['ACKNOWLEDGED','CONFIRMED'].includes(phase)){const r=await h.runtime.api.submitRepairAssessmentReal(c.identity.projectId,c.identity.packageId,c.identity.itemId,c.identity.taskId,c.payload,c.ifMatch,c.key);await j.transition(c.key,'ACKNOWLEDGED',{receipt:{data:r.data,itemVersion:next}});if(phase==='CONFIRMED')await j.transition(c.key,'CONFIRMED');}
  if(phase==='REJECTED')await j.transition(c.key,'REJECTED',{rejection:{status:401,code:'expired'}});
@@ -38,7 +38,7 @@ for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])
  const history=await h.workflow.readRepairHistory(i,h.runtime);assert.equal(history.length,1);assert.equal(h.posts(),['ACKNOWLEDGED','CONFIRMED'].includes(phase)?1:0);
  if(phase!=='CONFIRMED')await h.workflow.dispatchRepair(i,c.key,h.runtime);
  assert.equal(JSON.stringify(h.originals()),bytes);h.reopen();assert.equal((await h.workflow.readRepairHistory(i,h.runtime))[0].phase,'CONFIRMED');assert.equal(JSON.stringify(h.originals()),bytes);h.close();
-});
+}));
 for(const [name,change] of [
  ['actor',h=>h.runtime.current=()=>({...h.identity,actor:ids.first})],['environment',h=>h.runtime.current=()=>({...h.identity,environment:'http://other/api'})],
  ['project',h=>h.runtime.current=()=>({...h.identity,projectId:ids.first})],['task',h=>h.runtime.current=()=>({...h.identity,taskId:ids.first})],['logout/role',h=>h.runtime.current=()=>null],

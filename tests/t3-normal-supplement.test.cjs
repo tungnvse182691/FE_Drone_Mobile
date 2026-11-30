@@ -1,3 +1,4 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
@@ -93,10 +94,10 @@ test('T3 repeated SUPPLEMENT creates L3 with same root and physical finish',asyn
  assert.equal(l3.repairClaim.finishId,h.l1.repairClaim.finishId);assert.equal(JSON.stringify(l2),original);
  assert.notEqual(l3.command.key,l2.command.key);assert.notEqual(l3.command.body.originId,l2.command.body.originId);
 });
-test('T3 SQLite generation append survives reopen and preserves L1 bytes',async()=>{
+test('T3 SQLite generation append survives reopen and preserves L1 bytes',withTestFixture('harden02-field', async temp => {
  const scope={require:n=>n==='node:test'?{test:()=>{}}:require(n),console,process,Buffer,__dirname:require('node:path').resolve('tests'),structuredClone,setTimeout,clearTimeout,URL,Uint8Array,AbortController};
  vm.runInNewContext(fs.readFileSync('tests/hardening-field.test.cjs','utf8')+';globalThis.fieldFixtures={durableField};',scope);
- const h=fixture(),disk=scope.fieldFixtures.durableField(h.context,h.runtime.api);disk.seed(h.l1);
+ const h=fixture(),disk=scope.fieldFixtures.durableField(temp, h.context,h.runtime.api);disk.seed(h.l1);
  const before=disk.rows()[0].payload;
  const runtime=await disk.m.openFieldRuntime(h.context);runtime.repairHistory=h.runtime.repairHistory;
  const next=await h.m.prepareFieldRepairSupplement(h.context,runtime);
@@ -104,7 +105,7 @@ test('T3 SQLite generation append survives reopen and preserves L1 bytes',async(
  disk.reopen();const restored=await disk.m.loadFieldDraft(h.context,await disk.m.openFieldRuntime(h.context));
  assert.equal(restored.supplement.parentId,h.root.id);assert.equal(restored.command,undefined);
  assert.equal(disk.rows()[0].payload,before);assert.equal(next.repairClaim.finishId,restored.repairClaim.finishId);disk.close();
-});
+}));
 for(const change of ['actor','session','project','environment'])test('T3 '+change+' change stops supplemental send',async()=>{
  const h=fixture(),d=await h.m.prepareFieldRepairSupplement(h.context,h.runtime);h.runtime.current=()=>({...h.context,[change==='session'?'scope':change==='project'?'projectId':change]:randomUUID()});
  await assert.rejects(h.m.submitFieldDraft(d,h.runtime));assert.ok(!h.calls.includes('095'));

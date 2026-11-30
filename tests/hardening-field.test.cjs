@@ -1,3 +1,4 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const fs=require('node:fs'),assert=require('node:assert/strict'),{test}=require('node:test'),vm=require('node:vm');
 const sandbox={require:n=>n==='node:test'?{test:()=>{}}:require(n),console,process,Buffer,__dirname:require('node:path').resolve('tests'),structuredClone,setTimeout,clearTimeout,URL,Uint8Array,AbortController};
 vm.runInNewContext(fs.readFileSync('tests/t06c.test.cjs','utf8')+';globalThis.fixtures={claimHarness,finishedForIntake,started,ids,load};',sandbox);
@@ -10,10 +11,9 @@ test('HARDEN explicit claim from confirmed old-session repair uses new empty FIE
  const draft=await h.m.prepareFieldRepairClaim(h.ctx,h.runtime);
  assert.equal(draft.scope,current);assert.equal(draft.captures.length,0);assert.equal(draft.measurements.length,0);assert.ok(draft.repairClaim);assert.equal(saved.scope,old);
 });
-const path=require('node:path'),{DatabaseSync}=require('node:sqlite');
-const folder=fs.mkdtempSync(path.resolve('.cache/harden02-field-'));
-function durableField(context,api={}){
- const file=path.join(folder,require('node:crypto').randomUUID()+'.db');let current={...context},db=new DatabaseSync(file);
+const path=require('node:path');
+function durableField(temp, context,api={}){
+ const file=path.join(temp.directory(),'field.db');let current={...context},db=temp.openDatabase(file);
  db.exec('CREATE TABLE local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
  const port={getAllAsync:async(s,...a)=>db.prepare(s).all(...a),getFirstAsync:async(s,...a)=>db.prepare(s).get(...a)};
  const fieldStorage={openDatabase:()=>port,initDatabase:async()=>{},saveDraft:async(_,id,kind,d)=>db.prepare('INSERT INTO local_draft(id,kind,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').run(id,kind,JSON.stringify(d))};
@@ -21,26 +21,26 @@ function durableField(context,api={}){
  const identity=()=>({actor:current.actor,scope:current.scope,environment:current.environment,role:'REPAIR_CREW'});
  const offline=sandbox.fixtures.load('src/api/crewOfflineJournal.ts',{'../offline/database':fieldStorage,'../offline/upload-queue':{currentQueueIdentity:identity,sameQueueIdentity:(a,b=identity())=>JSON.stringify(a)===JSON.stringify(b)}});
  const m=sandbox.fixtures.load('src/api/crewFieldDraft.ts',{'./crewOfflineJournal':offline,'../store/auth':{useAuthStore:{getState:()=>({token:current.scope,user:{id:current.actor,role_code:'REPAIR_CREW'},status:'AUTHENTICATED'})}},'./authApi':{passwordSessionIdentity:t=>t},'./client':{apiClient:{defaults:{baseURL:context.environment}}},'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&x.length===36,...api},'../offline/database':{openDatabase:()=>port,initDatabase:async()=>{},saveDraft:async(_,id,kind,d)=>db.prepare('INSERT INTO local_draft(id,kind,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').run(id,kind,JSON.stringify(d))}});
- return {m,set:c=>current=c,rows:()=>db.prepare('SELECT * FROM local_draft ORDER BY rowid').all(),seed:d=>db.prepare('INSERT INTO local_draft(id,kind,payload) VALUES(?,?,?)').run('t05b:'+JSON.stringify([d.environment,d.actor,d.projectId,d.taskId]),'T05B_FIELD',JSON.stringify(d)),reopen:()=>{db.close();db=new DatabaseSync(file);},close:()=>db.close()};
+ return {m,set:c=>current=c,rows:()=>db.prepare('SELECT * FROM local_draft ORDER BY rowid').all(),seed:d=>db.prepare('INSERT INTO local_draft(id,kind,payload) VALUES(?,?,?)').run('t05b:'+JSON.stringify([d.environment,d.actor,d.projectId,d.taskId]),'T05B_FIELD',JSON.stringify(d)),reopen:()=>{db.close();db=temp.openDatabase(file);},close:()=>db.close()};
 }
-test('HARDEN disk FIELD preserves legacy bytes; historical read never adopts old photo into current draft',async()=>{
- const h=claimHarness(),old={...h.ctx,scope:JSON.stringify([h.ctx.actor,'old'])},now={...old,scope:JSON.stringify([h.ctx.actor,'new'])},d=durableField(old);
+test('HARDEN disk FIELD preserves legacy bytes; historical read never adopts old photo into current draft',withTestFixture('harden02-field', async temp => {
+ const h=claimHarness(),old={...h.ctx,scope:JSON.stringify([h.ctx.actor,'old'])},now={...old,scope:JSON.stringify([h.ctx.actor,'new'])},d=durableField(temp, old);
  const saved={...h.d,...old};d.seed(saved);const original=JSON.stringify(d.rows());
  let r=await d.m.openFieldRuntime(old);saved.measurements=[];await r.write(saved);assert.equal(d.rows().length,1,'same sid updates legacy row rather than making an ambiguous duplicate');
  const bytes=d.rows()[0].payload;d.reopen();d.set(now);r=await d.m.openFieldRuntime(now);await assert.rejects(d.m.loadFieldDraft(now,r),/previous_session/);
  const past=await d.m.readHistoricalFieldDraft(now,old.scope);assert.equal(past.captures.length,saved.captures.length);
  await r.write(d.m.newFieldDraft(now));assert.equal(d.rows().length,2);assert.equal(d.rows()[0].payload,bytes);assert.equal((await d.m.loadFieldDraft(now,r)).captures.length,0);assert.ok(original);d.close();
-});
-test('HARDEN historical attempt replay uses exact old FIELD, not new-session draft',async()=>{
+}));
+test('HARDEN historical attempt replay uses exact old FIELD, not new-session draft',withTestFixture('harden02-field', async temp => {
  const h=await sandbox.fixtures.finishedForIntake(),c=await h.workflow.prepareRepairAttempt(h.identity,h.runtime);
- const d=durableField(h.identity);d.seed(h.claim);const old=d.rows()[0].payload;
+ const d=durableField(temp, h.identity);d.seed(h.claim);const old=d.rows()[0].payload;
  h.switch();const i=h.runtime.current();d.set(i);await (await d.m.openFieldRuntime(i)).write(d.m.newFieldDraft(i));
  const journal=sandbox.fixtures.load('src/api/crewRepairDraft.ts',{'./crewApi':h.api,'../offline/database':{openDatabase:()=>h.port,initDatabase:async()=>{}}});
  h.runtime.journal=x=>journal.openRepairJournal(x,h.runtime.current);delete h.runtime.fieldDraft;
  h.workflow=sandbox.fixtures.load('src/api/crewRepairWorkflow.ts',{'./crewApi':h.runtime.api,'./crewRepairDraft':journal,'./crewFieldDraft':d.m});
  assert.equal((await h.workflow.dispatchRepair(i,c.key,h.runtime)).phase,'CONFIRMED');
  assert.equal(h.attemptCalls.length,1);assert.equal(JSON.stringify(h.attemptCalls[0][4]),JSON.stringify(c.payload));assert.equal(h.attemptCalls[0][5],c.ifMatch);assert.equal(h.attemptCalls[0][6],c.key);assert.equal(d.rows()[0].payload,old);d.close();
-});
+}));
 
 for(const operation of ['start','finish'])test('HARDEN '+operation+' exact replay through new sid preserves original route/body/key/version',async()=>{
  const h=await sandbox.fixtures.started();

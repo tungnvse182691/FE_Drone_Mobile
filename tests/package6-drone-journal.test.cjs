@@ -1,10 +1,11 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-const {DatabaseSync}=require('node:sqlite');const {randomUUID}=require('node:crypto');
+const {randomUUID}=require('node:crypto');
 const id=n=>`${String(n).padStart(8,'0')}-1111-4111-8111-111111111111`;
-function fixture(){
- const dir=fs.mkdtempSync('.cache/drone-journal-'),file=dir+'/journal.db';let disk;
- const open=()=>{disk=new DatabaseSync(file);disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');};open();
+function fixture(temp){
+ const dir=temp.directory(),file=dir+'/journal.db';let disk;
+ const open=()=>{disk=temp.openDatabase(file);disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');};open();
  const db={getAllAsync:async(sql,...args)=>disk.prepare(sql).all(...args),runAsync:async(sql,...args)=>disk.prepare(sql).run(...args),withExclusiveTransactionAsync:async fn=>{disk.exec('BEGIN');try{await fn(db);disk.exec('COMMIT');}catch(e){disk.exec('ROLLBACK');throw e;}}};
  let state={user:{id:id(1),role_code:'DRONE_OPERATOR'},status:'AUTHENTICATED',token:'sid-A'},env='https://fixture.test';const listeners=[];
  let task={id:id(2),projectId:id(3),operatorId:id(1),scope:[{routeVersionId:id(4),segmentSetId:id(5),segmentIds:[id(6)],targetBand:'SURFACE'}],status:'NEW_ASSIGNED',version:'AAAAAAAAAAE='};
@@ -14,31 +15,31 @@ function fixture(){
  const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneTaskJournal.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date});
  return {api:mod.exports,posts,db,file,task,send:f=>send=f,change:patch=>{state={...state,...patch};listeners.slice().forEach(f=>f());},env:v=>env=v,reopen:()=>{disk.close();open();},rows:()=>disk.prepare('SELECT * FROM local_draft ORDER BY id').all()};
 }
-test('Drone task command is durable before POST, exact on explicit replay after reopen/relogin',async()=>{
- const f=fixture(),r=await f.api.openDroneTaskJournal(id(2));const c=await r.prepare('accept');
+test('Drone task command is durable before POST, exact on explicit replay after reopen/relogin',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2));const c=await r.prepare('accept');
  f.send(async()=>{throw Error('timeout');});await assert.rejects(r.dispatch(c.key,true));const original=f.rows().find(x=>x.kind==='DRONE_TASK_COMMAND').payload;r.close();f.reopen();f.change({token:'sid-B'});
  const next=await f.api.openDroneTaskJournal(id(2));assert.equal((await next.read()).phase,'UNKNOWN_OUTCOME');
  f.send(async()=>({data:{...f.task,status:'ACCEPTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}}));
  await next.dispatch(c.key,true);assert.deepEqual(f.posts[0],f.posts[1]);assert.equal(f.rows().find(x=>x.kind==='DRONE_TASK_COMMAND').payload,original);assert.equal((await next.read()).phase,'RECEIPT');next.close();
-});
-test('Drone requires explicit confirmation and blocks new key or changed intent while pending',async()=>{
- const f=fixture(),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('decline','Cannot access');await assert.rejects(r.dispatch(c.key,false));assert.equal(f.posts.length,0);await assert.rejects(r.prepare('accept'));await assert.rejects(r.prepare('decline','Different'));r.close();
-});
-test('Drone account/environment change and late response cannot acknowledge a command',async()=>{
+}));
+test('Drone requires explicit confirmation and blocks new key or changed intent while pending',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('decline','Cannot access');await assert.rejects(r.dispatch(c.key,false));assert.equal(f.posts.length,0);await assert.rejects(r.prepare('accept'));await assert.rejects(r.prepare('decline','Different'));r.close();
+}));
+test('Drone account/environment change and late response cannot acknowledge a command',withTestFixture('drone-journal', async temp => {
  for(const change of [f=>f.change({token:'sid-B'}),f=>f.env('https://other.test'),f=>f.change({user:{id:id(8),role_code:'DRONE_OPERATOR'}})]){
-  const f=fixture(),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('accept');f.send(async()=>{change(f);return {data:{...f.task,status:'ACCEPTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}};});await assert.rejects(r.dispatch(c.key,true));assert.ok(!f.rows().some(x=>x.payload.includes('RECEIPT')));r.close();
+  const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('accept');f.send(async()=>{change(f);return {data:{...f.task,status:'ACCEPTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}};});await assert.rejects(r.dispatch(c.key,true));assert.ok(!f.rows().some(x=>x.payload.includes('RECEIPT')));r.close();
  }
-});
-test('Drone wrong owner, stale/malformed version, invalid scope and non-new task cannot prepare',async()=>{
- for(const patch of [{operatorId:id(7)},{version:'fake'}, {scope:[]},{status:'SUBMITTED'}]){const f=fixture();Object.assign(f.task,patch);const r=await f.api.openDroneTaskJournal(id(2));await assert.rejects(r.prepare('accept'));assert.equal(f.posts.length,0);r.close();}
-});
-test('Drone mismatched receipt and HTTP conflict stay unresolved and retain command',async()=>{
- for(const result of [async()=>({data:{id:id(8)},headers:{etag:'"AAAAAAAAAAI="'}}),async()=>{throw {response:{status:412}};}]){const f=fixture(),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('accept');f.send(result);await assert.rejects(r.dispatch(c.key,true));assert.equal((await r.read()).phase,'UNKNOWN_OUTCOME');await assert.rejects(r.prepare('accept'));r.close();}
-});
+}));
+test('Drone wrong owner, stale/malformed version, invalid scope and non-new task cannot prepare',withTestFixture('drone-journal', async temp => {
+ for(const patch of [{operatorId:id(7)},{version:'fake'}, {scope:[]},{status:'SUBMITTED'}]){const f=fixture(temp);Object.assign(f.task,patch);const r=await f.api.openDroneTaskJournal(id(2));await assert.rejects(r.prepare('accept'));assert.equal(f.posts.length,0);r.close();}
+}));
+test('Drone mismatched receipt and HTTP conflict stay unresolved and retain command',withTestFixture('drone-journal', async temp => {
+ for(const result of [async()=>({data:{id:id(8)},headers:{etag:'"AAAAAAAAAAI="'}}),async()=>{throw {response:{status:412}};}]){const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('accept');f.send(result);await assert.rejects(r.dispatch(c.key,true));assert.equal((await r.read()).phase,'UNKNOWN_OUTCOME');await assert.rejects(r.prepare('accept'));r.close();}
+}));
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const capture=()=>()=>true;
-test('Upload recovery inventory is scoped, durable and read only, with no local paths exposed',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+test('Upload recovery inventory is scoped, durable and read only, with no local paths exposed',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const item=await r.prepare({kind:'dataset',projectId:id(3),body:{videoFileId:id(9)}});
  await r.update(item.key,{status:'DATASET_UNKNOWN'});r.close();f.reopen();
  const before=JSON.stringify(f.rows());
@@ -52,10 +53,10 @@ test('Upload recovery inventory is scoped, durable and read only, with no local 
  assert.equal((await f.api.listDroneUploadRecovery()).length,1);
  await f.db.runAsync('UPDATE local_draft SET payload = ?',JSON.stringify({...item,status:'invented'}));
  await assert.rejects(f.api.listDroneUploadRecovery());assert.equal(f.rows().length,1);
-});
+}));
 
-test('Warranty correction keeps the original dataset body, key and version across reopen', async () => {
- const f=fixture();
+test('Warranty correction keeps the original dataset body, key and version across reopen', withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp);
  const plan={kind:'dataset',projectId:id(3),ifMatch:'"AAAAAAAAAAE="',body:{videoFileIds:[id(9)],recordedAt:'2026-11-06T00:00:00.000Z'}};
  let journal=await f.api.openDroneUploadJournal(id(2));
  const rejected=await journal.prepare(plan);
@@ -77,17 +78,17 @@ test('Warranty correction keeps the original dataset body, key and version acros
  await assert.rejects(journal.update(prior.key,{ifMatch:'"AAAAAAAAAAI="'}), /drone_dataset_intent_immutable/);
  await assert.rejects(journal.prepare({...corrected,body:{...corrected.body,recordedAt:'2026-11-08T00:00:00.000Z'}}), /drone_upload_intent_pending/);
  journal.close();
-});
+}));
 function panel(runtime){return screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskCommandPanel',props:{taskId:id(2),operation:'accept'},modules:{'../../api/droneTaskJournal':{openDroneTaskJournal:async()=>runtime},'../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'},'../../design-tokens':{typography:{},spacing:{},colors:{}}}});}
-test('Recovery distinguishes interrupted part transport from a frozen completion command',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+test('Recovery distinguishes interrupted part transport from a frozen completion command',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const item=await r.prepare({kind:'upload',projectId:id(3),localFileId:id(8),localUri:'file:///private.mp4',sizeBytes:4,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mimeType:'video/mp4',body:{fileName:'private.mp4'}});
  await r.update(item.key,{status:'COMPLETE_UNKNOWN',error:{code:'part_transport_unknown'}});
  assert.equal((await f.api.listDroneUploadRecovery())[0].transportInterrupted,true);
  await r.update(item.key,{parts:[{partNumber:1,sizeBytes:4,etag:'"part"'}],completeRequest:{version:'AAAAAAAAAAE=',parts:[{partNumber:1,etag:'"part"'}],checksumSha256:'a'.repeat(64)}});
  assert.equal((await f.api.listDroneUploadRecovery())[0].transportInterrupted,false);
  r.close();assert.equal(f.posts.length,0);
-});
+}));
 test('Upload recovery opens UNKNOWN for review without dispatch and collapses confirmed history',async()=>{
  let reads=0;
  const s=screen('src/components/drone/DroneUploadRecoveryList.tsx',{exportName:'DroneUploadRecoveryList',modules:{
@@ -104,8 +105,8 @@ test('Upload recovery opens UNKNOWN for review without dispatch and collapses co
  await s.tap('upload-history-toggle');await s.flush();assert.ok(s.nodes().some(n=>n.props.testID===`upload-recovery-${id(8)}`));
  s.unmount();
 });
-test('Recovery moves only verified files explicitly linked to a confirmed dataset into history',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+test('Recovery moves only verified files explicitly linked to a confirmed dataset into history',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const upload=await r.prepare({kind:'upload',projectId:id(3),localFileId:id(8),localUri:'file:///private.mp4',sizeBytes:4,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mimeType:'video/mp4',body:{fileName:'private.mp4'}});
  await r.update(upload.key,{status:'VERIFIED',fileId:id(9)});
  const dataset=await r.prepare({kind:'dataset',projectId:id(3),body:{videoFileIds:[id(10)]}});
@@ -116,39 +117,39 @@ test('Recovery moves only verified files explicitly linked to a confirmed datase
  await f.db.runAsync('UPDATE local_draft SET payload = ? WHERE id = ?',JSON.stringify(value),row.id);
  assert.equal((await f.api.listDroneUploadRecovery()).find(row=>row.key===upload.key).includedInDataset,true);
  r.close();assert.equal(f.posts.length,0);
-});
+}));
 test('Drone command panel saves intent first, sends only after explicit confirmation',async()=>{
  let sends=0,saved=null;const runtime={close(){},read:async()=>saved,prepare:async()=>{saved={command:{key:id(9),operation:'accept',payload:{}},phase:'PREPARED'};return saved.command;},dispatch:async(key,confirmed)=>{assert.equal(key,id(9));assert.equal(confirmed,true);sends++;saved={...saved,phase:'UNKNOWN_OUTCOME'};},readCurrent:async()=>({status:'NEW_ASSIGNED'})};
  const s=panel(runtime);s.render();await s.flush();await s.press('Chuẩn bị tiếp nhận nhiệm vụ');await s.flush();assert.equal(sends,0);
  await s.press('Xác nhận gửi');await s.flush();assert.equal(sends,1);s.unmount();
 });
 
-test('Drone PREPARED survives crash/reopen without automatic dispatch; read is not receipt',async()=>{
- const f=fixture(),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('decline','Weather');r.close();f.reopen();
+test('Drone PREPARED survives crash/reopen without automatic dispatch; read is not receipt',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('decline','Weather');r.close();f.reopen();
  const next=await f.api.openDroneTaskJournal(id(2));assert.equal((await next.read()).phase,'PREPARED');
  await next.readCurrent();assert.equal((await next.read()).phase,'PREPARED');assert.equal(f.posts.length,0);
  f.send(async()=>({data:{...f.task,status:'REJECTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}}));
  await next.dispatch(c.key,true);const original=f.rows().find(x=>x.kind==='DRONE_TASK_COMMAND').payload;
  await assert.rejects(next.dispatch(c.key,true));assert.equal(f.posts.length,1);next.close();f.reopen();
  const last=await f.api.openDroneTaskJournal(id(2));assert.equal((await last.read()).phase,'RECEIPT');assert.equal(f.rows().find(x=>x.kind==='DRONE_TASK_COMMAND').payload,original);last.close();
-});
+}));
 
-test('Drone recovery discovery isolates actor/environment and validates retained outcomes',async()=>{
- const f=fixture(),r=await f.api.openDroneTaskJournal(id(2));await r.prepare('accept');r.close();
+test('Drone recovery discovery isolates actor/environment and validates retained outcomes',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2));await r.prepare('accept');r.close();
  let rows=await f.api.listDroneTaskCommands();assert.equal(rows.length,1);assert.equal(rows[0].taskId,id(2));
  f.env('https://other.test');assert.equal((await f.api.listDroneTaskCommands()).length,0);f.env('https://fixture.test');
  f.change({user:{id:id(8),role_code:'DRONE_OPERATOR'}});assert.equal((await f.api.listDroneTaskCommands()).length,0);
  f.change({user:{id:id(1),role_code:'DRONE_OPERATOR'},token:'sid-B'});assert.equal((await f.api.listDroneTaskCommands()).length,1);
  await f.db.runAsync("UPDATE local_draft SET payload = ? WHERE kind='DRONE_TASK_OUTCOME'",JSON.stringify({phase:'RECEIPT'}));
  await assert.rejects(f.api.listDroneTaskCommands());assert.equal(f.rows().length,2,'corrupt state is retained, not deleted');
-});
+}));
 
-test('Drone runtime rejects closed/actor-bounced instances and simultaneous changed intents',async()=>{
- const f=fixture(),r=await f.api.openDroneTaskJournal(id(2));
+test('Drone runtime rejects closed/actor-bounced instances and simultaneous changed intents',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2));
  const pending=r.prepare('accept');await assert.rejects(r.prepare('decline','Reason'));await pending;
  f.change({user:{id:id(8),role_code:'DRONE_OPERATOR'}});f.change({user:{id:id(1),role_code:'DRONE_OPERATOR'}});
  await assert.rejects(r.read());r.close();await assert.rejects(r.read());assert.equal(f.posts.length,0);
-});
+}));
 
 test('Drone panel drops a late journal read on unmount and never sends on mount',async()=>{
  const d=deferred();let closed=0,sends=0;
@@ -183,15 +184,15 @@ test('Drone command panel can reopen failed storage without dispatch or losing s
  s.render();await s.flush();await s.press('Thử mở lại lịch sử yêu cầu');await s.flush();assert.equal(opens,2);assert.equal(sends,0);assert.ok(s.nodes().some(n=>n.type==='Button'&&n.props.title==='Xác nhận gửi'));s.unmount();
 });
 
-test('Drone HTTP failures never issue a new key or infer success from a task GET',async()=>{
+test('Drone HTTP failures never issue a new key or infer success from a task GET',withTestFixture('drone-journal', async temp => {
  for(const status of [400,401,403,404,409,412,422,428,429,500,503]) {
-  const f=fixture(),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('accept');
+  const f=fixture(temp),r=await f.api.openDroneTaskJournal(id(2)),c=await r.prepare('accept');
   const before=f.rows().find(row=>row.kind==='DRONE_TASK_COMMAND').payload;
   f.send(async()=>{throw {response:{status}};});await assert.rejects(r.dispatch(c.key,true));
   await r.readCurrent();assert.equal((await r.read()).phase,'UNKNOWN_OUTCOME');await assert.rejects(r.prepare('accept'));
   assert.equal(f.rows().find(row=>row.kind==='DRONE_TASK_COMMAND').payload,before);assert.equal(f.posts.length,1);r.close();
  }
-});
+}));
 
 test('Drone recovery list links owned stored tasks without UUID input or dispatch',async()=>{
  let calls=0;
@@ -230,8 +231,8 @@ test('Drone panel locks double confirmation while original POST is unresolved',a
  d.resolve();await first;await s.flush();s.unmount();
 });
 
-test('Drone separate runtimes cannot replay while the original transport is still running',async()=>{
- const f=fixture(),first=await f.api.openDroneTaskJournal(id(2)),c=await first.prepare('accept');
+test('Drone separate runtimes cannot replay while the original transport is still running',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),first=await f.api.openDroneTaskJournal(id(2)),c=await first.prepare('accept');
  const second=await f.api.openDroneTaskJournal(id(2)),d=deferred();let started;
  const sending=new Promise(resolve=>{started=resolve;});
  f.send(async()=>{if(f.posts.length > 1) throw Error('duplicate_transport');started();return d.promise;});
@@ -245,11 +246,11 @@ test('Drone separate runtimes cannot replay while the original transport is stil
  assert.equal((await second.read()).phase,'UNKNOWN_OUTCOME');
  f.send(async()=>({data:{...f.task,status:'ACCEPTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}}));
  await second.dispatch(c.key,true);assert.equal(f.posts.length,2);assert.deepEqual(f.posts[0],f.posts[1]);second.close();
-});
+}));
 
-test('Reassigned task readback cannot supersede PREPARED, UNKNOWN or RECEIPT after disk reopen and relogin',async()=>{
+test('Reassigned task readback cannot supersede PREPARED, UNKNOWN or RECEIPT after disk reopen and relogin',withTestFixture('drone-journal', async temp => {
  for(const phase of ['PREPARED','UNKNOWN_OUTCOME','RECEIPT']){
-  const f=fixture(),first=await f.api.openDroneTaskJournal(id(2)),command=await first.prepare('accept');
+  const f=fixture(temp),first=await f.api.openDroneTaskJournal(id(2)),command=await first.prepare('accept');
   if(phase==='UNKNOWN_OUTCOME'){
    f.send(async()=>{throw Error('timeout after possible commit');});
    await assert.rejects(first.dispatch(command.key,true));
@@ -265,10 +266,10 @@ test('Reassigned task readback cannot supersede PREPARED, UNKNOWN or RECEIPT aft
   assert.deepEqual(f.rows(),retained,'original command, session, version and receipt remain intact');
   assert.equal(f.posts.length,postCount,'read/reopen/prepare never dispatches');next.close();
  }
-});
+}));
 
-test('Assignment to another operator cannot transfer or acknowledge the original command',async()=>{
- const f=fixture(),first=await f.api.openDroneTaskJournal(id(2)),command=await first.prepare('accept');
+test('Assignment to another operator cannot transfer or acknowledge the original command',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),first=await f.api.openDroneTaskJournal(id(2)),command=await first.prepare('accept');
  f.send(async()=>{throw Error('timeout');});await assert.rejects(first.dispatch(command.key,true));
  const retained=f.rows();Object.assign(f.task,{operatorId:id(8),status:'REASSIGNED',version:'AAAAAAAAAAM='});
  await assert.rejects(first.readCurrent(),/drone_task_source_invalid/);
@@ -281,11 +282,11 @@ test('Assignment to another operator cannot transfer or acknowledge the original
  f.change({user:{id:id(1),role_code:'DRONE_OPERATOR'},token:'sid-operator-A-new'});
  const original=await f.api.openDroneTaskJournal(id(2));assert.equal((await original.read()).command.key,command.key);
  assert.equal((await original.read()).phase,'UNKNOWN_OUTCOME');assert.deepEqual(f.rows(),retained);original.close();
-});
+}));
 
-test('Fresh task journal accepts only actionable assigned states with valid source',async()=>{
+test('Fresh task journal accepts only actionable assigned states with valid source',withTestFixture('drone-journal', async temp => {
  for(const status of ['NEW_ASSIGNED','REASSIGNED','ACCEPTED','REJECTED','CANCELLED']){
-  const f=fixture();f.task.status=status;const runtime=await f.api.openDroneTaskJournal(id(2));
+  const f=fixture(temp);f.task.status=status;const runtime=await f.api.openDroneTaskJournal(id(2));
   if(['NEW_ASSIGNED','REASSIGNED'].includes(status)){
    const command=await runtime.prepare('accept');assert.equal(command.source.status,status);
    assert.equal((await runtime.read()).phase,'PREPARED');
@@ -294,23 +295,23 @@ test('Fresh task journal accepts only actionable assigned states with valid sour
   }
   assert.equal(f.posts.length,0);runtime.close();
  }
-});
-test('Drone upload journal persists immutable upload intent before any dispatcher exists and reuses same body',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+}));
+test('Drone upload journal persists immutable upload intent before any dispatcher exists and reuses same body',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const input={kind:'upload',projectId:id(3),localFileId:id(7),localUri:'file:///private/video.mp4',sizeBytes:4,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mimeType:'video/mp4',body:{projectId:id(3),targetId:id(2),fileName:'video.mp4',mediaType:'video/mp4',sizeBytes:4,checksumSha256:'a'.repeat(64)}};
  const first=await r.prepare(input);assert.equal(first.status,'PREPARED');assert.equal(f.rows().length,1);assert.equal(f.rows()[0].kind,'DRONE_UPLOAD_INTENT');
  const same=await r.prepare(input);assert.equal(same.key,first.key);assert.equal(f.rows().length,1);
  await assert.rejects(r.prepare({...input,body:{...input.body,fileName:'changed.mp4'}}),/drone_upload_intent_pending/);
  await r.update(first.key,{status:'SESSION_CREATED',uploadId:id(8),fileId:id(9),version:'AAAAAAAAAAE='});r.close();f.reopen();f.change({token:'sid-B'});
  const next=await f.api.openDroneUploadJournal(id(2));const restored=(await next.read())[0];assert.equal(restored.key,first.key);assert.equal(restored.uploadId,id(8));assert.equal(restored.body.fileName,'video.mp4');assert.doesNotMatch(JSON.stringify(f.rows()),/presigned|bearer|token/i);next.close();
-});
-test('Drone upload and dataset journals are isolated and reject credential or URL fields',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+}));
+test('Drone upload and dataset journals are isolated and reject credential or URL fields',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  await assert.rejects(r.prepare({kind:'dataset',projectId:id(3),body:{authorization:'Bearer secret'}}),/sensitive/);
  await assert.rejects(r.prepare({kind:'dataset',projectId:id(3),body:{url:'https://signed.example'}}),/sensitive/);
  const d=await r.prepare({kind:'dataset',projectId:id(3),version:'AAAAAAAAAAE=',ifMatch:'"AAAAAAAAAAE="',body:{videoFileId:id(9),telemetryFileId:id(10)}});assert.equal(d.kind,'DRONE_DATASET_INTENT');
  r.close();f.env('https://other.test');const other=await f.api.openDroneUploadJournal(id(2));assert.equal((await other.read()).length,0);other.close();
-});
+}));
 // Keep URL/session expiry scenarios deterministic as the real calendar advances.
 // Scope the clock to this VM; other tests and production keep their real Date.
 class UploadFixtureDate extends Date {
@@ -459,17 +460,17 @@ test('Operator lost completion already verified is read back without another wri
  assert.equal((await f.workflow.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
  assert.equal(f.calls.filter(c=>['create','urls','put'].includes(c[0])).length,before);
 });
-test('Operator verified video does not block preparing a separate telemetry upload',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+test('Operator verified video does not block preparing a separate telemetry upload',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const input={kind:'upload',projectId:id(3),localFileId:id(7),localUri:'file:///private/video.mp4',sizeBytes:4,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mimeType:'video/mp4',body:{targetId:id(2),fileName:'video.mp4'}};
  const video=await r.prepare(input);await assert.rejects(r.prepare({...input,localFileId:id(8),body:{fileName:'gps.srt'}}),/pending/);
  await r.update(video.key,{status:'VERIFIED'});
  const telemetry=await r.prepare({...input,localFileId:id(8),purpose:'TELEMETRY',mimeType:'application/x-subrip',body:{fileName:'gps.srt'}});
  assert.notEqual(video.key,telemetry.key);assert.equal((await r.read('upload')).length,2);r.close();
-});
+}));
 
-test('Operator keeps cancelled history and creates a new session only after confirmed cancellation',async()=>{
- const f=fixture(),r=await f.api.openDroneUploadJournal(id(2));
+test('Operator keeps cancelled history and creates a new session only after confirmed cancellation',withTestFixture('drone-journal', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const input={kind:'upload',projectId:id(3),localFileId:id(7),localUri:'file:///private/video.mp4',sizeBytes:4,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mimeType:'video/mp4',body:{targetId:id(2),fileName:'video.mp4'}};
  const first=await r.prepare(input);
  await r.update(first.key,{cancelRequest:{requestedAt:new Date().toISOString(),phase:'UNKNOWN'}});
@@ -477,7 +478,7 @@ test('Operator keeps cancelled history and creates a new session only after conf
  await r.update(first.key,{status:'FAILED',cancelRequest:{requestedAt:new Date().toISOString(),phase:'CONFIRMED'},error:{status:200,code:'upload_cancelled'}});
  const second=await r.prepare(input);
  assert.notEqual(second.key,first.key);assert.equal((await r.read('upload')).length,2);r.close();
-});
+}));
 
 test('Operator pause retains uploaded part receipts and does not complete or create another session',async()=>{
  const f=uploadScenario();let pause=false;

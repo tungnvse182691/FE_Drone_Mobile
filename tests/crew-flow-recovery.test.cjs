@@ -1,3 +1,4 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const {harness}=new Function('require',fs.readFileSync('tests/t06b.test.cjs','utf8').split("test('T06B journal")[0]+';return {harness}')(require);
 for(const status of [409,412])test('Crew recovery keeps HTTP '+status+' unresolved and replays exact intent',async()=>{
@@ -32,10 +33,10 @@ test('Crew specialized routes and recovery modules have no runtime import cycle'
 const scope={require:n=>n==='node:test'?{test:()=>{}}:require(n),console,process,Buffer,__dirname:path.resolve('tests'),structuredClone,setTimeout,clearTimeout,URL,Uint8Array,AbortController};
 vm.runInNewContext(fs.readFileSync('tests/hardening-field.test.cjs','utf8')+';globalThis.fieldFixtures={durableField,claimHarness};',scope);
 const {durableField,claimHarness}=scope.fieldFixtures;
-test('Crew FIELD starts a fresh session draft only after old resolved data and fresh task authorization',async()=>{
+test('Crew FIELD starts a fresh session draft only after old resolved data and fresh task authorization',withTestFixture('crew-recovery', async temp => {
  const h=claimHarness(),old={...h.ctx,scope:JSON.stringify([h.ctx.actor,'old'])},now={...old,scope:JSON.stringify([h.ctx.actor,'new'])};
  let authorized=true,gets=0;
- const d=durableField(old,{validateCrewTaskDetail:()=>{},fieldCapabilityBlock:()=>authorized?null:'field_not_in_progress',
+ const d=durableField(temp, old,{validateCrewTaskDetail:()=>{},fieldCapabilityBlock:()=>authorized?null:'field_not_in_progress',
   getFieldInspectionTaskDetailReal:async()=>{gets++;return {data:{id:now.taskId,projectId:now.projectId},etag:'"fresh"'};}});
  const source={...old,captures:[{id:'old-photo'}],measurements:[],locationProof:null};d.seed(source);
  const bytes=d.rows()[0].payload;d.reopen();d.set(now);
@@ -45,23 +46,23 @@ test('Crew FIELD starts a fresh session draft only after old resolved data and f
  assert.equal(fresh.scope,now.scope);assert.equal(fresh.captures.length,0);assert.equal(d.rows()[0].payload,bytes);assert.equal(gets,2);
  await assert.rejects(d.m.startNewFieldSessionDraft(now),/field_current_draft_exists/);
  d.reopen();assert.equal((await d.m.loadFieldDraft(now,await d.m.openFieldRuntime(now))).captures.length,0);d.close();
-});
-test('Crew FIELD cannot start a new draft while an old command is unresolved',async()=>{
+}));
+test('Crew FIELD cannot start a new draft while an old command is unresolved',withTestFixture('crew-recovery', async temp => {
  const h=claimHarness(),old={...h.ctx,scope:JSON.stringify([h.ctx.actor,'old'])},now={...old,scope:JSON.stringify([h.ctx.actor,'new'])};
  const source={...old,captures:[],measurements:[],locationProof:null,command:{key:'original',phase:'pending'}};
- const d=durableField(old);d.seed(source);const bytes=d.rows()[0].payload;d.set(now);
+ const d=durableField(temp, old);d.seed(source);const bytes=d.rows()[0].payload;d.set(now);
  await assert.rejects(d.m.startNewFieldSessionDraft(now),/previous_session/);
  assert.equal(d.rows().length,1);assert.equal(d.rows()[0].payload,bytes);d.close();
-});
-test('Crew FIELD old-session uncertain upload cancel survives SQLite reopen and blocks a new draft',async()=>{
+}));
+test('Crew FIELD old-session uncertain upload cancel survives SQLite reopen and blocks a new draft',withTestFixture('crew-recovery', async temp => {
  const h=claimHarness(),old={...h.ctx,scope:JSON.stringify([h.ctx.actor,'old-cancel'])},now={...old,scope:JSON.stringify([h.ctx.actor,'new-cancel'])};
  const source={...old,captures:[{id:'photo',uri:'file://kept',parts:[],upload:{id:'old-upload',status:'UPLOADING'},cancelState:'UNKNOWN'}],measurements:[],locationProof:null};
- const d=durableField(old);d.seed(source);const bytes=d.rows()[0].payload;d.reopen();d.set(now);
+ const d=durableField(temp, old);d.seed(source);const bytes=d.rows()[0].payload;d.reopen();d.set(now);
  await assert.rejects(d.m.loadFieldDraft(now,await d.m.openFieldRuntime(now)),/previous_session/);
  await assert.rejects(d.m.startNewFieldSessionDraft(now),/previous_session/);
  assert.equal(d.rows()[0].payload,bytes);assert.equal(d.rows()[0].payload.includes('file://kept'),true);d.close();
-});
-for(const status of [401,409,412])test('Crew FIELD old sid '+status+' exact replay is additive and survives reopen',async()=>{
+}));
+for(const status of [401,409,412])test('Crew FIELD old sid '+status+' exact replay is additive and survives reopen',withTestFixture('crew-recovery', async temp => {
  const h=claimHarness(),old={...h.ctx,scope:JSON.stringify([h.ctx.actor,'old'])},now={...old,scope:JSON.stringify([h.ctx.actor,'new'])};
  const submission=require('node:crypto').randomUUID(),body={originId:require('node:crypto').randomUUID(),startOriginId:require('node:crypto').randomUUID(),parentSubmissionId:null,evidence:[],measurements:[]};
  const source={...old,captures:[],measurements:[],locationProof:null,command:{key:'exact-key',body,assignmentId:require('node:crypto').randomUUID(),ifMatch:'"AAAAAAAAB9E="',phase:'rejected',rejectionStatus:status}};
@@ -69,30 +70,30 @@ for(const status of [401,409,412])test('Crew FIELD old sid '+status+' exact repl
  const api={validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:task,etag:source.command.ifMatch}),
  submitFieldTaskReal:async(...args)=>{posts++;assert.equal(JSON.stringify(args),JSON.stringify([old.projectId,old.taskId,body,source.command.ifMatch,'exact-key']));return {data:{id:submission,taskId:old.taskId}};},
  getFieldSubmissionDetailReal:async()=>({data:{id:submission,taskId:old.taskId,contentHash:'real-readback',parentId:null}})};
- const d=durableField(old,api);d.seed(source);const original=d.rows()[0].payload;d.reopen();d.set(now);
+ const d=durableField(temp, old,api);d.seed(source);const original=d.rows()[0].payload;d.reopen();d.set(now);
  await assert.rejects(d.m.reconcileFieldDraft(now),/unknown_outcome/);assert.equal(posts,0);
  const done=await d.m.reconcileFieldDraft(now,true);assert.equal(done.command.phase,'confirmed');assert.equal(d.rows()[0].payload,original);assert.equal(posts,1);
  d.reopen();assert.equal((await d.m.readFieldRecovery(now)).draft.command.phase,'confirmed');
  const next=await d.m.acknowledgeFieldResult(now);assert.equal(next.scope,now.scope);assert.equal(next.captures.length,0);assert.equal(d.rows()[0].payload,original);d.reopen();assert.equal((await d.m.loadFieldDraft(now,await d.m.openFieldRuntime(now))).command,undefined);d.close();
-});
-test('Crew FIELD same-session confirmed intent is never overwritten by next revision',async()=>{
+}));
+test('Crew FIELD same-session confirmed intent is never overwritten by next revision',withTestFixture('crew-recovery', async temp => {
  const h=claimHarness(),c={...h.ctx,scope:JSON.stringify([h.ctx.actor,'same'])},source={...h.d,...c};
  source.command={key:'saved-key',body:{startOriginId:'first'},assignmentId:'assigned',ifMatch:'"AAAAAAAAB9E="',phase:'confirmed',responseId:require('node:crypto').randomUUID()};
- const d=durableField(c,{validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:{assignmentId:'assigned',firstStartOriginId:'first'},etag:'"AAAAAAAAB9E="'})});
+ const d=durableField(temp, c,{validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:{assignmentId:'assigned',firstStartOriginId:'first'},etag:'"AAAAAAAAB9E="'})});
  delete source.repairClaim;d.seed(source);const bytes=d.rows()[0].payload;
  await d.m.acknowledgeFieldResult(c);assert.equal(d.rows()[0].payload,bytes);assert.equal(d.rows().filter(r=>r.kind==='T05B_FIELD').length,2);d.reopen();assert.equal((await d.m.loadFieldDraft(c,await d.m.openFieldRuntime(c))).command,undefined);d.close();
-});
-test('Crew FIELD durable overlay preserves pending source and rejects rollback or changed command',async()=>{
+}));
+test('Crew FIELD durable overlay preserves pending source and rejects rollback or changed command',withTestFixture('crew-recovery', async temp => {
  const h=claimHarness(),c={...h.ctx,scope:JSON.stringify([h.ctx.actor,'same'])};
  const source={...c,captures:[],measurements:[],locationProof:null,command:{key:'durable',body:{originId:require('node:crypto').randomUUID()},assignmentId:'assignment',ifMatch:'"AAAAAAAAB9E="',phase:'pending'}};
- const d=durableField(c);d.seed(source);const original=d.rows()[0].payload;
+ const d=durableField(temp, c);d.seed(source);const original=d.rows()[0].payload;
  let r=await d.m.openFieldRuntime(c);const ack=structuredClone(source);ack.command.phase='acknowledged';ack.command.responseId=require('node:crypto').randomUUID();await r.write(ack);
  assert.equal(d.rows()[0].payload,original);d.reopen();r=await d.m.openFieldRuntime(c);assert.equal((await r.read()).command.phase,'acknowledged');
  await assert.rejects(r.write(source),/field_draft_invalid/);
  const changed=structuredClone(ack);changed.command.ifMatch='"AAAAAAAAB9I="';await assert.rejects(r.write(changed),/field_draft_invalid/);
  const confirmed=structuredClone(ack);confirmed.command.phase='confirmed';await r.write(confirmed);d.reopen();assert.equal((await (await d.m.openFieldRuntime(c)).read()).command.phase,'confirmed');assert.equal(d.rows()[0].payload,original);
  d.set({...c,actor:require('node:crypto').randomUUID()});await assert.rejects(r.read(),/field_session_changed/);d.close();
-});
+}));
 
 test('Crew definitive rejection requires explicit verified resolution before a new assessment',async()=>{
  const h=harness(),j=await h.runtime.journal(),c=await j.prepare(h.command());h.fail({response:{status:422,data:{code:'repair_input_invalid'}}});
@@ -128,9 +129,9 @@ for(const op of ['start','finish','attempt'])test('Crew explicit definitive '+op
  const after=await j.historicalRead(command.key);delete after.rejectionResolved;assert.equal(JSON.stringify(after),bytes);
  assert.equal((await h.workflow.readRepairHistory(h.identity,h.runtime)).filter(c=>c.operation===op).length,1);
 });
-test('Crew rejection proof/resolution survive SQLite close/reopen and require new session confirmation until consumed',async()=>{
- const folder=fs.mkdtempSync(path.resolve('.cache/crew-rejection-')),file=path.join(folder,'journal.db');
- const h=harness({file}),j=await h.runtime.journal(),c=await j.prepare(h.command());h.fail({response:{status:422}});
+test('Crew rejection proof/resolution survive SQLite close/reopen and require new session confirmation until consumed',withTestFixture('crew-recovery', async temp => {
+ const file=path.join(temp.root,'journal.db');
+ const h=harness({file, openDatabase:temp.openDatabase}),j=await h.runtime.journal(),c=await j.prepare(h.command());h.fail({response:{status:422}});
  await assert.rejects(h.workflow.dispatchRepair(h.identity,c.key,h.runtime));const original=h.raw.prepare('SELECT payload FROM local_draft WHERE kind=?').get('T06A_REPAIR_COMMAND').payload;
  h.reopen();await h.workflow.resolveRepairRejection(h.identity,c.key,h.runtime);h.reopen();assert.equal((await (await h.runtime.journal()).history())[0].rejectionResolved,true);
  const i=h.switch();h.runtime.journal=identity=>h.runtime.current()&&jFactory(identity);
@@ -143,7 +144,7 @@ test('Crew rejection proof/resolution survive SQLite close/reopen and require ne
  assert.equal(h.raw.prepare('SELECT payload FROM local_draft WHERE kind=? ORDER BY rowid').all('T06A_REPAIR_COMMAND')[0].payload,original);
  const third={...i,scope:JSON.stringify([i.actor,'C'])};h.runtime.current=()=>third;h.runtime.fieldDraft=async()=>({...h.draft(),...third});
  const next=await h.workflow.prepareRepairStart(third,h.runtime);assert.equal(next.operation,'start');h.raw.close();
-});
+}));
 test('Crew timeout then late HTTP rejection never creates definitive proof or replacement key',async()=>{
  const h=harness(),j=await h.runtime.journal(),c=await j.prepare(h.command());let reject;
  const late=new Promise((_,r)=>reject=r);h.runtime.api.submitRepairAssessmentReal=()=>late;

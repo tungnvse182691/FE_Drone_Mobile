@@ -1,9 +1,9 @@
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const fs = require('node:fs'), path = require('node:path');
 const vm = require('node:vm'), ts = require('typescript');
-const { DatabaseSync } = require('node:sqlite');
 const { harness, screen, capturePhoto } = require('./helpers/roadfe-screen.cjs');
 const input = { description: 'Supplement fixture', photos: [{ uri: 'a.jpg', fileName: 'a.jpg', mediaType: 'image/jpeg', capturedAt: '2026-10-30' }], coords: null, targetReportId: 'report', ifMatch: '"v1"' };
 async function fixture(h = harness()) {
@@ -79,8 +79,8 @@ test('A3 previously saved result for another report cannot retire the original s
   assert.equal(row.payload, JSON.stringify(saved));
 });
 
-function diskHarness(file) {
-  const native = new DatabaseSync(file);
+function diskHarness(temp, file) {
+  const native = temp.openDatabase(file);
   const db = { execAsync: async sql => native.exec(sql), getAllAsync: async (sql, ...args) => native.prepare(sql).all(...args),
     getFirstAsync: async (sql, ...args) => native.prepare(sql).get(...args) ?? null,
     runAsync: async (sql, ...args) => native.prepare(sql).run(...args) };
@@ -89,14 +89,14 @@ function diskHarness(file) {
     { module: m, exports: m.exports, require: name => name === 'expo-constants' ? { default: {}, ExecutionEnvironment: {StoreClient:'storeClient'} } : name === './encryptedDatabase' ? { openProtectedDatabase: p => p.open('roadguard.db') } : ({ openDatabaseSync: () => db }), Date });
   return { h: harness({ db, modules: { '../offline/database': m.exports } }), native };
 }
-test('A3 disk reopen preserves unknown command; GET matching evidence and new actor/session do not retire it', async () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'roadfe-a3-')), 'fixture.db');
-  let f = diskHarness(file), { h, st } = await fixture(f.h);
+test('A3 disk reopen preserves unknown command; GET matching evidence and new actor/session do not retire it', withTestFixture('dot-a-supplement', async temp => {
+  const file = path.join(temp.root, 'fixture.db');
+  let f = diskHarness(temp, file), { h, st } = await fixture(f.h);
   h.api.submitReportSupplementReal = async () => { throw { code: 'ERR_NETWORK' }; };
   await assert.rejects(st.getState().submitPendingDraft());
   const old = structuredClone(st.getState().pendingDraft);
   const rows = f.native.prepare('SELECT * FROM local_draft ORDER BY id').all(); f.native.close();
-  f = diskHarness(file); h = f.h; h.login('REPORTER', 'other'); st = h.load('src/store/reporter.ts').useReporterStore;
+  f = diskHarness(temp, file); h = f.h; h.login('REPORTER', 'other'); st = h.load('src/store/reporter.ts').useReporterStore;
   assert.equal(await st.getState().restorePendingDraft(), null);
   h.changeAuth({ status: 'AUTHENTICATED', user: { id: 'actor', role_code: 'REPORTER' }, token: h.jwt('actor', 'new-session') });
   assert.equal(await st.getState().restorePendingDraft(), null);
@@ -111,4 +111,4 @@ test('A3 disk reopen preserves unknown command; GET matching evidence and new ac
   const immutable = values => values.map(({ id, kind, payload }) => ({ id, kind, payload }));
   assert.deepEqual(immutable(f.native.prepare('SELECT * FROM local_draft ORDER BY id').all()), immutable(rows));
   f.native.close();
-});
+}));
