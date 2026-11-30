@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
 const id=n=>`${String(n).padStart(8,'0')}-1111-4111-8111-111111111111`;
-function presentation(message){
+function presentation(message,metadata){
  const m={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/crew/notificationPresentation.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:m,exports:m.exports});
- return m.exports.crewNotificationPresentation(message);
+ return m.exports.crewNotificationPresentation(message,metadata);
 }
 test('Crew notice display translates only exact known generic messages, never guesses permission from text',()=>{
  const shown=presentation('A task has been assigned. Open the protected task to review its current scope.');
@@ -26,6 +26,15 @@ test('Crew notice display preserves unknown, custom and near-match messages in f
   const shown=presentation(message);assert.equal(shown.body,message);assert.equal(shown.title,'Thông báo nhiệm vụ');assert.equal(shown.appearance,'general');
  }
 });
+test('Crew notice uses verified event presentation and keeps custom copy and legacy fallbacks',()=>{
+ const message='A task has been assigned. Open the protected task to review its current scope.';
+ assert.equal(presentation(message,null).appearance,'assigned');
+ assert.equal(presentation(message,{eventCode:null,senderKind:null}).appearance,'assigned');
+ const verified=presentation('Nội dung riêng',{eventCode:'field.task.supplement_requested.v1',senderKind:'SYSTEM'});
+ assert.equal(verified.appearance,'revision');
+ assert.equal(verified.body,'Nội dung riêng');
+ assert.equal(presentation(message,{eventCode:'future.event.v1'}).appearance,'general');
+});
 function fixture(role='REPAIR_CREW'){
  let actor=id(1),session='session',environment='fixture',respond;const listeners=new Set(),calls=[];
  const detail={id:id(2),message:'Misleading task '+id(99),resourceId:id(99),read:false,occurredAt:'2026-11-22T00:00:00Z',version:'v1'};
@@ -40,6 +49,20 @@ test('FE4 reads notifications and fresh verified RepairWork target uses task IDs
  const h=fixture();const page=await h.listNotifications(null,25);assert.equal(page.items.length,1);
  const target=await h.readNotificationTarget(id(2));assert.equal(target.kind,'crew-task');assert.equal(target.taskId,id(6));assert.equal(target.projectId,id(3));
  assert.ok(h.calls.includes(`/notifications/${id(2)}/scope`));assert.equal(h.listeners.size,0);
+});
+test('Notification list and detail preserve optional metadata and never use it as routing authority',async()=>{
+ const h=fixture();
+ assert.equal((await h.listNotifications()).items[0].metadata,undefined);
+ h.detail.metadata=null;
+ assert.equal((await h.readNotification(id(2))).data.metadata,null);
+ h.detail.metadata={eventCode:'field.task.assigned.v1',senderKind:'SYSTEM',taskId:id(91),taskProjectId:id(92),taskCode:'FIELD-QA-001'};
+ const page=await h.listNotifications('old+cursor');
+ assert.equal(page.items[0].metadata.taskCode,'FIELD-QA-001');
+ assert.equal(h.calls.at(-1),'/notifications?limit=25&cursor=old%2Bcursor');
+ assert.equal((await h.readNotification(id(2))).data.metadata,h.detail.metadata);
+ assert.equal((await h.readNotificationTarget(id(2))).taskId,id(6));
+ h.scope.eventCode=null;
+ assert.equal(await h.readNotificationTarget(id(2)),null);
 });
 test('Crew assignment-ended scope points to a historical notice, never an active task grant',async()=>{
  const h=fixture();Object.assign(h.scope,{sourceKind:'FieldTask',sourceId:id(6),eventCode:'field.task.assignment_ended.v1'});
