@@ -1,6 +1,6 @@
 import { apiClient } from './client';
 import { crewReadGuard } from './crewSafetyWorkflow';
-import { isCrewResourceId, isRepairItemVersion } from './crewApi';
+import { isCrewResourceId, isRepairItemVersion, type CrewRepairTimeAssessment } from './crewApi';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
 import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor } from '../../modules/roadguard-offline-crypto';
@@ -25,6 +25,7 @@ export interface OfflineAdmissionReadback {
   id:string;projectId:string;batchId:string;sourceBatchId:string;sourceDeviceRegistrationId:string;
   originId:string;taskId:string;assignmentId:string;snapshotId:string;originalActorId:string;currentImporterId:string;
   grantId:string|null;status:string;captures:OfflineCaptureReadback[];
+  timeAssessment?: CrewRepairTimeAssessment | null;
 }
 export interface OfflineBatchReceipt {batchId:string;items:OfflineItemReceipt[];localQueueInstruction:string}
 export interface OfflinePackageDetail {

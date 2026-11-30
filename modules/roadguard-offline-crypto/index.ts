@@ -4,7 +4,13 @@ export interface NativeCapability {
   available: boolean; apiLevel: number; signingUsable: boolean; agreementUsable: boolean;
   securityLevel: { signing: string; agreement: string }; reason: string;
 }
+export interface OfflineClockSample {
+  milliseconds: number;
+  continuityKind: 'ANDROID_BOOT_COUNT' | 'UNAVAILABLE';
+  continuityValue: string | null;
+}
 interface NativeCrypto {
+  monotonicClockSample?(): Promise<OfflineClockSample>;
   readonly qaSoftwareEnabled?: boolean;
   qaCapability?(binding:string):Promise<NativeCapability>;
   qaCreateKeys?(binding:string):Promise<NativeCapability>;

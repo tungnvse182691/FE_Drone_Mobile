@@ -13,6 +13,7 @@ import { repairCoreHash, type OfflineRecord } from './crewOfflineProtocol';
 import { prepareSignedRepairBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
+import { readCrewTimeObservation } from './crewOfflineTimeAnchor';
 
 /** Physical events are explicit, independent actions. Never convert online history
  * or infer canonical effects from locally ACKed transport. Snapshot refresh is
@@ -41,10 +42,16 @@ async function prepare(identity:QueueIdentity,projectId:string,s:Source,kind:str
     (JSON.parse(row.body).operations as OfflineRecord[]).some(op=>String(op.kind).startsWith('REPAIR_')&&
       op.taskId===s.snapshot.taskId&&op.assignmentId===s.snapshot.assignmentId&&
       (op.repair as OfflineRecord|null)?.resourceId===s.repair.itemId)))throw Error('offline_repair_pending_reconciliation');
-  const op:OfflineRecord={schemaVersion:1,originId:input.originId,effectId:input.originId,kind,originalActorId:identity.actor,sourceDeviceId:s.deviceId,
+  const timeObservation = s.repair.mode === 'Normal' &&
+    (kind === 'REPAIR_EXECUTION_START' || kind === 'REPAIR_EXECUTION_FINISH')
+    ? await readCrewTimeObservation(identity, projectId, s.registrationId, s.deviceId).catch(() => null)
+    : null;
+  crewReadGuard(identity);
+  const op:OfflineRecord={schemaVersion:timeObservation ? 2 : 1,originId:input.originId,effectId:input.originId,kind,originalActorId:identity.actor,sourceDeviceId:s.deviceId,
     snapshotId:s.snapshot.id,taskId:s.snapshot.taskId,assignmentId:s.snapshot.assignmentId,taskVersion:s.snapshot.taskVersion,
     dependencies:[],claimedFinishedAt:null,fieldAction:null,fieldStart:null,fieldSubmission:null,
-    repair:{resourceId:s.repair.itemId,action,start:null,finish:null,assessment:null,[key]:input}};
+    repair:{resourceId:s.repair.itemId,action,start:null,finish:null,assessment:null,[key]:input},
+    ...(timeObservation ? {timeObservation} : {})};
   op.corePayloadHash=await repairCoreHash(op,generateChecksum);crewReadGuard(identity);
   return prepareSignedRepairBatch(identity,projectId,s.registrationId,[op],generateChecksum);
 }

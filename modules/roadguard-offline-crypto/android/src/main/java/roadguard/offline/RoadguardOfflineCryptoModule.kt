@@ -1,6 +1,8 @@
 package roadguard.offline
 
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.content.pm.ApplicationInfo
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
@@ -99,6 +101,20 @@ class RoadguardOfflineCryptoModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("RoadguardOfflineCrypto")
     Constant("qaSoftwareEnabled") { qaEnabled() }
+    AsyncFunction("monotonicClockSample") {
+      val elapsed = SystemClock.elapsedRealtime()
+      val resolver = appContext.reactContext?.contentResolver
+      val bootCount = try {
+        resolver?.let { Settings.Global.getInt(it, Settings.Global.BOOT_COUNT, -1) }?.takeIf { it >= 0 }
+      } catch (_: SecurityException) {
+        null
+      }
+      mapOf(
+        "milliseconds" to elapsed,
+        "continuityKind" to if (bootCount == null) "UNAVAILABLE" else "ANDROID_BOOT_COUNT",
+        "continuityValue" to bootCount?.toString()
+      )
+    }
     AsyncFunction("qaCapability") { binding: String -> capability(binding, true) }
     AsyncFunction("qaCreateKeys") { binding: String -> createKeys(binding, true) }
     AsyncFunction("qaPublicKeys") { binding: String ->

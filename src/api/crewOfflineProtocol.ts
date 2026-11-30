@@ -1,4 +1,4 @@
-/** Direct-sync v1 only. Source/provenance: tests/c10-reference/provenance.json.
+/** Direct-sync canonical bytes. Legacy provenance: tests/c10-reference/provenance.json.
  * No transport, native key generation or enrollment capability is granted here.
  * Decimal values use an explicit lexical wrapper to retain .NET decimal scale.
  * Legacy doubles are bounded to ordinary fixed-point numbers. Photo GPS uses
@@ -10,7 +10,8 @@ type Field = readonly [string, string];
 const fields = (text:string):Field[] => text.split(' ').map(x=>x.split(':') as unknown as Field);
 const schemas:Record<string,Field[]> = {
  attached: fields('batchId:guid sourceDeviceRegistrationId:guid operations:operation[] signature:string'),
- operation: fields('schemaVersion:int originId:guid effectId:guid kind:string originalActorId:guid sourceDeviceId:guid snapshotId:guid taskId:guid assignmentId:guid taskVersion:string corePayloadHash:string dependencies:guid[] claimedFinishedAt:date? fieldStart:start? fieldSubmission:submission? repair:repair? fieldAction:action?'),
+ operation: fields('schemaVersion:int originId:guid effectId:guid kind:string originalActorId:guid sourceDeviceId:guid snapshotId:guid taskId:guid assignmentId:guid taskVersion:string corePayloadHash:string dependencies:guid[] claimedFinishedAt:date? fieldStart:start? fieldSubmission:submission? repair:repair? fieldAction:action? timeObservation:timeObservation?'),
+ timeObservation: fields('anchorId:guid anchorVersion:string unit:string anchorReceivedMonotonicMilliseconds:int? eventMonotonicMilliseconds:int? continuityKind:string continuityValue:string? originalExchangeObserved:bool'),
  descriptor: fields('originId:guid effectId:guid kind:string envelopeHash:string corePayloadHash:string taskId:guid assignmentId:guid snapshotId:guid repairResourceId:guid?'),
  action: fields('reason:string assignedToUserId:guid? handover:handover?'),
  handover: fields('performedPortionState:string summary:string startOriginId:guid submissionIds:guid[] recipientUserId:guid?'),
@@ -86,7 +87,8 @@ function value(type:string,v:unknown):string {
  const fs=schemas[type];if(!fs)return fail();const r=record(v);
  if(Object.keys(r).some(k=>!fs.some(([name])=>name===k)))return fail();
  return '{'+fs.filter(([name])=>!(((type==='assessment'&&name==='stopConditions')||
-   (type==='evidence'&&(name==='sizeBytes'||name==='coordinates')))&&r[name]==null))
+   (type==='evidence'&&(name==='sizeBytes'||name==='coordinates'))||
+   (type==='operation'&&name==='timeObservation'))&&r[name]==null))
   .map(([name,t])=>offlineWebString(name)+':'+value(t,r[name])).join(',')+'}';
 }
 /** Preserve numeric identity and reject cyclic/non-data inputs before any await. */
@@ -164,7 +166,18 @@ export async function describeOfflineOperation(input:OfflineRecord,sha:Sha256):P
  // Snapshot first, so asynchronous hashing cannot observe caller mutations.
  const snapshot=snapshotRecord(input);
  const serialized=serializeOfflineOperation(snapshot),o=JSON.parse(serialized) as OfflineRecord;
- const origin=offlineGuid(o.originId);if(o.schemaVersion!==1||offlineGuid(o.effectId)!==origin||typeof o.corePayloadHash!=='string'||! /^[a-f0-9]{64}$/.test(o.corePayloadHash))return fail();
+ const origin=offlineGuid(o.originId);if(offlineGuid(o.effectId)!==origin||typeof o.corePayloadHash!=='string'||! /^[a-f0-9]{64}$/.test(o.corePayloadHash))return fail();
+ if (o.schemaVersion === 2) {
+  if (o.kind !== 'REPAIR_EXECUTION_START' && o.kind !== 'REPAIR_EXECUTION_FINISH') return fail();
+  if (o.timeObservation != null) {
+   const observation = record(o.timeObservation);
+   if (!/^[a-f0-9]{64}$/.test(String(observation.anchorVersion)) || observation.unit !== 'MILLISECONDS' ||
+       (observation.continuityKind === 'ANDROID_BOOT_COUNT'
+         ? typeof observation.continuityValue !== 'string' || !/^[0-9]{1,10}$/.test(observation.continuityValue) ||
+           Number(observation.continuityValue) > 2147483647
+         : observation.continuityKind !== 'UNAVAILABLE' || observation.continuityValue !== null)) return fail();
+  }
+ } else if (o.schemaVersion !== 1 || o.timeObservation != null) return fail();
  if(typeof o.taskVersion!=='string'||! /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(o.taskVersion))return fail();
  const dependencies=o.dependencies as string[];
  if(dependencies.length>1000||new Set(dependencies).size!==dependencies.length||dependencies.includes(origin))return fail();

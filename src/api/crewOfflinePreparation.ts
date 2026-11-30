@@ -6,6 +6,7 @@ import { dispatchOfflineIntent, offlineProjectPath, readOfflineResource, require
 import { getFieldInspectionTaskDetailReal, crewTaskFromWire, validateCrewTaskDetail } from './crewApi';
 import { retainCrewEditorSource, readCrewEditorSource } from './crewOfflineEditorSource';
 import { uuidv4 } from '../utils/uuid';
+import { prepareCrewTimeAnchor } from './crewOfflineTimeAnchor';
 
 export type CrewOfflinePreparationStatus =
   | 'UNAVAILABLE'
@@ -85,6 +86,13 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
     }
   } catch { /* Snapshot remains usable for signed commands; editor source stays unavailable. */ }
   crewReadGuard(identity);
+  if ((snapshot.snapshot as { repair?: { mode?: string } })?.repair?.mode === 'Normal') {
+    try {
+      validateDevice(device, identity, snapshot.deviceRegistrationId);
+      await prepareCrewTimeAnchor(identity, projectId, device);
+    } catch { /* Timing diagnostics are optional for the signed NORMAL workflow. */ }
+    crewReadGuard(identity);
+  }
   return {snapshot,editorReady};
 }
 
