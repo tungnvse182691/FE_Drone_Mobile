@@ -45,6 +45,9 @@ yarn-error.*
 /modules/roadguard-offline-crypto/android/.cxx/
 /modules/roadguard-offline-crypto/android/build/
 
+# Historical RoadGuard test logs
+/.cache/historical-logs/
+
 # python cache
 __pycache__/
 *.pyc
