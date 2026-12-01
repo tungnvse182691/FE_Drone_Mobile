@@ -58,6 +58,8 @@ export default function CrewHomeScreen() {
   const { width, fontScale } = useWindowDimensions();
   // Keep two actions only when each has enough reading space at the user's text size.
   const stackedActions = (width - spacing.screenMargin * 2 - spacing.sm) / (2 * fontScale) < 180;
+  const stackedHeading = (width - spacing.screenMargin * 2 - spacing.md * 2) / fontScale < 240;
+  const stackedMetrics = (width - spacing.screenMargin * 2 - spacing.md * 2 - spacing.sm) / (2 * fontScale) < 120;
   const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
   const employeeCode = inbox.enabled ? user?.employee_code?.trim() || 'Chưa có mã nhân viên' : 'Chưa đăng nhập';
@@ -78,7 +80,7 @@ export default function CrewHomeScreen() {
 
         <View style={styles.metricRow}>
           {CREW_METRICS.map((metric, index) => (
-            <View key={metric.label} style={[styles.metricCard, { minWidth: 120 * fontScale }, index === 0 ? styles.metricPending : styles.metricDone]}>
+            <View key={metric.label} style={[styles.metricCard, stackedMetrics && styles.stackedMetric, index === 0 ? styles.metricPending : styles.metricDone]}>
               <Text style={[typography.headlineLg, styles.metricValue, index === 0 ? styles.metricPendingValue : styles.metricDoneValue]}>
                 {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
               </Text>
@@ -120,13 +122,14 @@ export default function CrewHomeScreen() {
 
         {/* SECTION HEADER: Danh sách việc */}
         <View style={styles.taskSectionSummary}>
-        <View style={styles.sectionHeader}>
-          <Text style={[typography.titleMd, styles.sectionTitle]}>Nhiệm vụ chưa hoàn thành</Text>
+        <View style={[styles.sectionHeader, stackedHeading && styles.stackedSectionHeader]}>
+          <Text style={[typography.titleMd, styles.sectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ chưa hoàn thành</Text>
           <CrewPressable
             onPress={() => router.push('/(crew)/tasks')}
             accessibilityRole="button"
+            accessibilityLabel="Xem tất cả nhiệm vụ"
             hitSlop={8}
-            style={({ pressed }) => pressed && styles.pressedText}
+            style={({ pressed }) => [styles.seeAllButton, stackedHeading && styles.stackedSeeAll, pressed && styles.pressedText]}
           >
             <View style={styles.seeAllWrap}>
               <Text style={[typography.labelLg, styles.seeAll]}>Xem tất cả</Text>
@@ -265,7 +268,8 @@ const styles = StyleSheet.create({
   },
   heroTextCol: {
     flex: 1,
-    minWidth: 180,
+    flexBasis: 180,
+    minWidth: 0,
   },
   heroSub: {
     color: '#C8D3DD',
@@ -299,13 +303,14 @@ const styles = StyleSheet.create({
   },
   metricCard: {
     flex: 1,
-    minWidth: 120,
+    minWidth: 0,
     gap: 4,
     padding: 12,
     borderLeftWidth: 3,
     backgroundColor: '#243D52',
     borderRadius: 12,
   },
+  stackedMetric: { flexBasis: '100%' },
   metricPending: { borderLeftColor: '#C9A227' },
   metricDone: { borderLeftColor: '#A8D5BA' },
   metricPendingValue: { color: '#C9A227' },
@@ -353,7 +358,6 @@ const styles = StyleSheet.create({
   },
   sectionHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: spacing.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -361,11 +365,17 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: colors.neutral,
+    flex: 1,
     flexShrink: 1,
+    minWidth: 0,
     fontSize: 16,
     lineHeight: 22,
     fontFamily: 'Roboto-Medium',
   },
+  stackedSectionHeader: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },
+  stackedSectionTitle: { flex: 0 },
+  seeAllButton: { flexShrink: 0, minHeight: 48, justifyContent: 'center' },
+  stackedSeeAll: { alignSelf: 'flex-end' },
   seeAllWrap: {
     minHeight: 48,
     flexDirection: 'row',

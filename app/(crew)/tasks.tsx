@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -326,6 +326,10 @@ const ACCEPTANCE_FILTERS = [
 
 export default function CrewTasksScreen() {
   const router = useRouter();
+  const { width, fontScale } = useWindowDimensions();
+  const textWidth = width / Math.max(1, fontScale);
+  const wrapTabs = textWidth < 380;
+  const stackTabs = textWidth < 290;
   const [segment, setSegment] = useState<TaskSegment>('active');
   const [modeFilter, setModeFilter] = useState<TaskModeFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUPPLEMENTREQUIRED'>('ALL');
@@ -382,14 +386,15 @@ export default function CrewTasksScreen() {
   return <View style={styles.screen}>
     <SafeAreaScreen scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
       <View style={v2.controls}>
-        <View style={v2.tabs} accessibilityRole="tablist">
+        <View style={[v2.tabs, wrapTabs && v2.tabsWrap]} accessibilityRole="tablist">
           {segments.map(item => {
             const selected = segment === item.key;
             const count = tabCount(item.key);
+            const wide = stackTabs || (wrapTabs && item.key === 'active');
 
             return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
               accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
-              android_ripple={ripple} style={[v2.tab, selected && v2.tabActive]}
+              android_ripple={ripple} style={[v2.tab, wide && v2.tabWide, selected && v2.tabActive]}
               onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
               <View style={v2.tabCountRow}>
                 <Text style={[typography.titleLg, v2.tabCount, selected && v2.tabCountActive]}>{count}</Text>
@@ -510,12 +515,14 @@ const v2 = StyleSheet.create({
   summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
   controls: { paddingBottom: spacing.xs },
   tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
+  tabsWrap: { flexWrap: 'wrap' },
   tab: {
     flex: 1, flexShrink: 1, minWidth: 0, minHeight: 104,
     gap: spacing.sm, padding: spacing.sm + spacing.xs,
     borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg + spacing.xs,
     backgroundColor: colors.surface, overflow: 'hidden',
   },
+  tabWide: { flexBasis: '100%', minHeight: 0 },
   tabActive: { backgroundColor: `${colors.primary}18`, borderColor: colors.brandGold },
   tabCountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   tabText: { color: v2Palette.muted, lineHeight: 20 },

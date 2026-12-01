@@ -1,13 +1,13 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {screen,harness}=require('./helpers/roadfe-screen.cjs');
 const actor='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000-8000-000000000002';
-function fixture(modes,cache,motion=true){
+function fixture(modes,cache,motion=true,dimensions){
  const copied=[], queries=[];
  const api=harness({modules:{axios:require('axios')}}).load('src/api/crewApi.ts');
  const rows=(modes??[['Completed','MEASURE_ONLY'],['Completed','INSPECT_AND_REPAIR'],['Completed','FUTURE'],['Submitted','MEASURE_ONLY'],['Assigned','INSPECT_AND_REPAIR']]).map(([status,mode],i)=>({id:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000001'+i,assignmentStatus:'ACTIVE',projectId,crewId:actor,mode,status,version:'v1',defectIds:[]}));
  const query={data:{pages:[{items:rows.slice(0,2)},{items:rows.slice(2)}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
  const listeners=new Map();
- const s=screen('app/(crew)/tasks.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
+ const s=screen('app/(crew)/tasks.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],...(dimensions?{useWindowDimensions:()=>dimensions}:{}),Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
   '../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
   '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){if(!cache||key[0]==='crew-task')return undefined;assert.equal(key[0],'crew-inbox');assert.equal(key[1],'["'+actor+'","s1"]');assert.equal(key[3],'fixture-env');assert.equal(key[2].statusGroup,undefined);assert.equal(key[2].mode,undefined);return {pages:[{items:cache(rows),asOf:'2026-11-23T02:30:00Z'}]};}}),useInfiniteQuery:options=>{
     queries.push(options); const f=options.queryKey[2],selected=query.data.pages.flatMap(p=>p.items).filter(r=>(!f.status||r.status.toUpperCase()===f.status)&&(!f.mode||r.mode===f.mode)&&(!f.statusGroup|| (f.statusGroup==='COMPLETED'?r.status.toUpperCase()==='COMPLETED':f.statusGroup==='INCOMPLETE'?r.status.toUpperCase()!=='COMPLETED':false)));
@@ -53,6 +53,28 @@ test('Cached summary uses exact session/environment key, deduplicates and exclud
  assert.ok(children[2].props.children.some(child=>child?.props?.accessibilityLabel==='Bộ lọc'));
  f.tap('Chỉ đo kiểm');assert.equal(summary(),undefined);
  f.s.unmount();
+});
+
+test('Task summary wraps at narrow effective widths and preserves counts and selection',()=>{
+ const cases=[
+  {width:411,fontScale:1,wideTabs:[]},
+  {width:360,fontScale:1.15,wideTabs:['Chưa hoàn thành']},
+  {width:320,fontScale:1.3,wideTabs:['Chưa hoàn thành','Hoàn thành','Khác']},
+ ];
+ const style=node=>Object.assign({},...node.props.style.filter(Boolean));
+ for(const {width,fontScale,wideTabs} of cases){
+  const f=fixture(undefined,rows=>rows,true,{width,fontScale});
+  const tabs=()=>f.s.nodes().filter(n=>n.props.accessibilityRole==='tab');
+  try {
+   const list=f.s.nodes().find(n=>n.props.accessibilityRole==='tablist');
+   assert.equal(style(list).flexWrap,wideTabs.length?'wrap':undefined);
+   assert.deepEqual(tabs().filter(n=>style(n).flexBasis==='100%').map(n=>n.props.accessibilityLabel),wideTabs);
+   const counts=tabs().map(n=>n.props.accessibilityValue.text);
+   f.tap('Hoàn thành');
+   assert.equal(tabs().find(n=>n.props.accessibilityState.selected).props.accessibilityLabel,'Hoàn thành');
+   assert.deepEqual(tabs().map(n=>n.props.accessibilityValue.text),counts);
+  } finally {f.s.unmount();}
+ }
 });
 
 test('Current repair modes filter independently in open and completed tabs',()=>{

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, radius, spacing, typography } from '../design-tokens';
@@ -22,6 +22,13 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
   const crew = role === RoleCode.REPAIR_CREW;
   const operatorCompact = variant === 'operatorCompact' && role === RoleCode.DRONE_OPERATOR;
   const compact = crew || operatorCompact;
+  const { width, fontScale } = useWindowDimensions();
+  const actionWidth = (!compact || onNotifications) ? 104 : 48;
+  const logoWidth = operatorCompact ? 40 : compact ? 32 : 36;
+  const textWidth = width - spacing.md * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
+  // Reserve readable brand space without reducing the user's text size.
+  const stackedHeader = textWidth / fontScale < 112;
+  const balancedBrand = crew && !stackedHeader && textWidth / fontScale < 190;
 
   const handleBack = () => {
     if (onBack) {
@@ -52,8 +59,8 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
   };
 
   return (
-    <View style={[styles.container, operatorCompact && styles.operatorContainer]}>
-      <View style={[styles.brandGroup, compact && styles.compactBrandGroup]}>
+    <View style={[styles.container, operatorCompact && styles.operatorContainer, stackedHeader && styles.stackedContainer]}>
+      <View style={[styles.brandGroup, compact && styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
         {showBack ? (
           <Pressable
             onPress={handleBack}
@@ -67,12 +74,12 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
         ) : null}
         <Image source={require('../../assets/logo_hoanghai_icon.png')} style={[styles.logo, compact && styles.compactLogo, operatorCompact && styles.operatorLogo]} resizeMode="contain" />
         <View style={styles.compactBrandText}>
-          <Text style={[typography.titleMd, styles.brand, operatorCompact && styles.operatorBrand]}>{crew ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'}</Text>
+          <Text accessibilityLabel={crew ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'} style={[typography.titleMd, styles.brand, operatorCompact && styles.operatorBrand]}>{crew ? (balancedBrand ? 'BÊ TÔNG\nHOÀNG HẢI' : 'BÊ TÔNG HOÀNG HẢI') : 'HOÀNG HẢI'}</Text>
           <Text style={[typography.caption, styles.subtitle, operatorCompact && styles.operatorSubtitle]}>{subtitle}</Text>
         </View>
       </View>
 
-      <View style={[styles.actionGroup, operatorCompact && styles.operatorActions]}>
+      <View style={[styles.actionGroup, operatorCompact && styles.operatorActions, stackedHeader && styles.stackedActions]}>
         {!compact || onNotifications ? <Pressable
           style={({ pressed }) => [styles.iconButton, pressed && styles.actionPressed]}
           onPress={onNotifications ?? handleNotificationPress}
@@ -96,6 +103,9 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
 }
 
 const styles = StyleSheet.create({
+  stackedContainer: { flexWrap: 'wrap', rowGap: spacing.xs },
+  stackedBrand: { flexBasis: '100%' },
+  stackedActions: { width: '100%', justifyContent: 'flex-end' },
   operatorContainer: { columnGap: 8 },
   operatorLogo: { width: 40, height: 40, flexShrink: 0 },
   operatorBrand: { fontSize: 18, lineHeight: 24 },

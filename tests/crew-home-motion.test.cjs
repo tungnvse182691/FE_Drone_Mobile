@@ -121,6 +121,21 @@ test('Home responds to narrow width and large text without changing quick action
  for(let i=0;i<nav.length;i+=2){assert.equal(nav[i],'/(crew)/tasks');assert.equal(nav[i+1],'/(crew)/receiving');}
  assert.equal(s.h.calls.length,0);s.unmount();
 });
+test('Home reserves reading space for its list heading at large text and keeps see-all reachable',()=>{
+ const dimensions={width:360,height:800,scale:2,fontScale:1.15};
+ const {s,nav}=home({enabled:true,tasks:[],query:{}},dimensions);
+ const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
+ for(const [width,fontScale,stacked] of [[360,1.15,false],[320,1.3,true],[430,1,false]]){
+  Object.assign(dimensions,{width,fontScale});s.render();
+  const title=s.nodes().find(n=>n.type==='Text'&&String(n.props.children)==='Nhiệm vụ chưa hoàn thành');
+  assert.equal(flatten(title.props.style).flex,stacked ? 0 : 1);assert.equal(title.props.numberOfLines,undefined);
+  const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem tất cả nhiệm vụ');
+  assert.equal(flatten(action.props.style({pressed:false})).alignSelf==='flex-end',stacked);
+  action.props.onPress();
+ }
+ assert.deepEqual(nav,['/(crew)/tasks','/(crew)/tasks','/(crew)/tasks']);assert.equal(s.h.calls.length,0);s.unmount();
+});
+
 test('Crew home motion does not change task identity, disabled navigation or API calls',()=>{
  const task={id:'actual-task',projectId:'actual-project',version:'actual-version',title:'Nhiệm vụ thật',status:'InProgress',task_mode:'MEASURE_ONLY'};
  const {s,nav}=home({enabled:true,tasks:[task,{...task,id:'incomplete',version:null}],query:{}});s.render();

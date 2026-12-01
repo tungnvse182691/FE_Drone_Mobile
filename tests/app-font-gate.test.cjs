@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
-const { copyMaterialIconsAsset } = require('../plugins/withRoadGuardAndroidSecurity');
+const { copyMaterialIconsAsset, copyAppFontAssets } = require('../plugins/withRoadGuardAndroidSecurity');
 const { withTestFixture } = require('./helpers/test-fixture.cjs');
 
 test('Android prebuild embeds the original MaterialIcons face under its React Native asset alias', withTestFixture(
@@ -20,6 +20,36 @@ test('Android prebuild embeds the original MaterialIcons face under its React Na
     const assets = path.join(temp.root, 'app', 'src', 'main', 'assets', 'fonts');
     assert.deepEqual(fs.readdirSync(assets), ['material.ttf']);
     assert.deepEqual(fs.readFileSync(path.join(assets, 'material.ttf')), fs.readFileSync(source));
+  },
+));
+
+test('Android bundles unchanged text faces under existing aliases, including RN bold selection', withTestFixture(
+  'android-text-fonts',
+  async temp => {
+    const projectRoot = path.resolve(__dirname, '..');
+    const assets = path.join(temp.root, 'app', 'src', 'main', 'assets', 'fonts');
+    const bold = require.resolve('@expo-google-fonts/roboto/700Bold/Roboto_700Bold.ttf');
+    const expected = {
+      'Roboto.ttf': require.resolve('@expo-google-fonts/roboto/400Regular/Roboto_400Regular.ttf'),
+      'Roboto-Medium.ttf': require.resolve('@expo-google-fonts/roboto/500Medium/Roboto_500Medium.ttf'),
+      'Roboto-Bold.ttf': bold,
+      'Roboto_bold.ttf': bold,
+      'Roboto-Medium_bold.ttf': bold,
+      'Roboto-Bold_bold.ttf': bold,
+    };
+    const sansation = path.join(projectRoot, 'assets/fonts/Sansation.ttf');
+    if (fs.existsSync(sansation)) expected['Sansation.ttf'] = sansation;
+    await copyMaterialIconsAsset(projectRoot, temp.root);
+    const material = fs.readFileSync(path.join(assets, 'material.ttf'));
+    // Re-running the mod preserves the face bytes and the existing icon fix.
+    for (let run = 0; run < 2; run++) {
+      await copyAppFontAssets(projectRoot, temp.root);
+      assert.deepEqual(fs.readdirSync(assets).sort(), [...Object.keys(expected), 'material.ttf'].sort());
+      for (const [name, source] of Object.entries(expected)) {
+        assert.deepEqual(fs.readFileSync(path.join(assets, name)), fs.readFileSync(source), name);
+      }
+      assert.deepEqual(fs.readFileSync(path.join(assets, 'material.ttf')), material);
+    }
   },
 ));
 

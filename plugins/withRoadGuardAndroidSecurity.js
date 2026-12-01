@@ -95,6 +95,39 @@ async function copyMaterialIconsAsset(projectRoot, platformProjectRoot) {
   await fs.copyFile(source, path.join(fonts, 'material.ttf'));
 }
 
+async function copyAppFontAssets(projectRoot, platformProjectRoot) {
+  const fonts = path.join(platformProjectRoot, 'app', 'src', 'main', 'assets', 'fonts');
+  const resolveFont = entry => require.resolve(`@expo-google-fonts/roboto/${entry}`, { paths: [projectRoot] });
+  const regular = resolveFont('400Regular/Roboto_400Regular.ttf');
+  const medium = resolveFont('500Medium/Roboto_500Medium.ttf');
+  const bold = resolveFont('700Bold/Roboto_700Bold.ttf');
+  // Keep AppFontGate's existing aliases. Expo discovers asset fonts before
+  // useFonts, and RN reads their original faces without numeric Typeface.create.
+  // On API 28 ColorOS that restyling can discard the loaded static face.
+  // RN selects _bold for weights >= 700, independently of the family alias.
+  const assets = {
+    'Roboto.ttf': regular,
+    'Roboto-Medium.ttf': medium,
+    'Roboto-Bold.ttf': bold,
+    'Roboto_bold.ttf': bold,
+    'Roboto-Medium_bold.ttf': bold,
+    'Roboto-Bold_bold.ttf': bold,
+  };
+  // AppFontGate already treats the brand face as optional. Do not invent or
+  // substitute a different font when that historical asset is absent.
+  const sansation = path.join(projectRoot, 'assets', 'fonts', 'Sansation.ttf');
+  try {
+    await fs.access(sansation);
+    assets['Sansation.ttf'] = sansation;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  await fs.mkdir(fonts, { recursive: true });
+  for (const [name, source] of Object.entries(assets)) {
+    await fs.copyFile(source, path.join(fonts, name));
+  }
+}
+
 module.exports = config => {
   config = withAndroidManifest(config, mod => {
     mod.modResults = configureManifest(mod.modResults);
@@ -111,6 +144,7 @@ module.exports = config => {
     await fs.mkdir(directory, { recursive: true });
     await fs.writeFile(path.join(directory, 'roadguard_data_extraction_rules.xml'), extractionRules);
     await copyMaterialIconsAsset(projectRoot, platformProjectRoot);
+    await copyAppFontAssets(projectRoot, platformProjectRoot);
     return mod;
   }]);
 };
@@ -119,3 +153,4 @@ module.exports.configureSigning = configureSigning;
 module.exports.configureManifest = configureManifest;
 module.exports.extractionRules = extractionRules;
 module.exports.copyMaterialIconsAsset = copyMaterialIconsAsset;
+module.exports.copyAppFontAssets = copyAppFontAssets;
