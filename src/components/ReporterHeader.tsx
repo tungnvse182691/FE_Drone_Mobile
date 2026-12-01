@@ -13,7 +13,7 @@ export function ReporterHeader({ title, onBack, rightAction }: { title: string; 
       <Image source={require('../../assets/logo_hoanghai_icon.png')} style={styles.logo}
         resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" />
       <View style={styles.textBlock}>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[typography.titleMd, styles.brand]}>BÊ TÔNG HOÀNG HẢI</Text>
+        <Text style={[typography.titleMd, styles.brand]}>BÊ TÔNG HOÀNG HẢI</Text>
         <Text accessibilityRole="header" style={[typography.caption, styles.title]}>{title}</Text>
       </View>
       {rightAction}
@@ -27,8 +27,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border,
     paddingHorizontal: spacing.screenMargin, paddingVertical: spacing.sm + spacing.xs,
   },
-  backButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  logo: { width: 40, height: 40 },
+  backButton: { width: 48, minHeight: 48, flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 40, height: 40, flexShrink: 0 },
   textBlock: { flex: 1, minWidth: 0, gap: spacing.xs },
   brand: { fontFamily: 'Sansation', color: colors.brandGold, letterSpacing: 0.6 },
   title: { color: colors.secondary },

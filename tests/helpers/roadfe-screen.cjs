@@ -40,7 +40,7 @@ function screen(file, options = {}) {
   for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
   const modules = {
-    react, 'react-native':native, 'expo-status-bar':{StatusBar:'StatusBar'},
+    react, 'react-native':{...native,useWindowDimensions:()=>({width:411,height:891,scale:1,fontScale:1})}, 'expo-status-bar':{StatusBar:'StatusBar'},
     'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p)}),useLocalSearchParams:()=>params,
       useFocusEffect:fn=>react.useEffect(()=>{const cleanup=fn();focus.push(cleanup);return cleanup;},[fn])},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}, '@expo/vector-icons':{MaterialIcons:'MaterialIcons'},

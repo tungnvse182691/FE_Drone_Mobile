@@ -54,6 +54,7 @@ export function Button({ variant, onPress, disabled, loading = false, title, ico
         <Text
           style={[
             typography.labelLg,
+            styles.label,
             variant === 'primary' && styles.primaryText,
             variant === 'secondary' && styles.secondaryText,
             variant === 'text' && styles.textLabel,
@@ -73,15 +74,19 @@ export function Button({ variant, onPress, disabled, loading = false, title, ico
 const styles = StyleSheet.create({
   base: baseButtonStyle,
   content: {
+    maxWidth: '100%',
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.xs,
   },
   icon: {
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  label: { flexShrink: 1, textAlign: 'center' },
   primary: { backgroundColor: colors.primary },
   primaryPressed: { backgroundColor: colors.primaryDark },
   primaryText: { color: colors.onPrimary },

@@ -43,6 +43,7 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
             style={isWarm ? [styles.tab, styles.reporterTab] : styles.tab}
             android_ripple={isWarm ? { color: reporterAppearance.pressed, foreground: true } : undefined}
             accessibilityRole="tab"
+            accessibilityLabel={tab.label}
             accessibilityState={{ selected: isActive }}
             onPress={() => onNavigate ? onNavigate(tab.route) : router.push(tab.route)}
           >
@@ -73,13 +74,14 @@ const styles = StyleSheet.create({
   },
   tab: {
     flex: 1,
+    minWidth: 0,
     minHeight: 48,
     paddingHorizontal: 2,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
-  label: { textAlign: 'center', flexShrink: 1 },
+  label: { textAlign: 'center', flexShrink: 1, maxWidth: '100%' },
   iconContainer: { width: 44, minHeight: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
   activeIcon: { backgroundColor: `${colors.primary}18` },
   reporterContainer: { borderTopColor: reporterAppearance.border },
