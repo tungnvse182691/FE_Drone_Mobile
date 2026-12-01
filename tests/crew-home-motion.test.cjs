@@ -92,9 +92,9 @@ test('Mode colors differ by work type, meet readable contrast and never supply a
  for(const t of tones){const [a,b]=[lum(t.background),lum(t.foreground)].sort((a,b)=>b-a);assert.ok((a+.05)/(b+.05)>=4.5);assert.deepEqual(Object.keys(t).sort(),['background','border','foreground','icon']);}
 });
 
-function home(inbox) {
+function home(inbox, dimensions={width:411,height:891,scale:1,fontScale:1}) {
  const nav=[];
- const s=screen('app/(crew)/home.tsx',{modules:{
+ const s=screen('app/(crew)/home.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],useWindowDimensions:()=>dimensions})},modules:{
   './tasks':{useCrewInbox:()=>inbox,CrewInboxState:'CrewInboxState',TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}},crewStatusLabel:s=>'Trạng thái: '+s,crewDateTime:s=>s,crewTaskCodePreview:s=>s.length>16?s.slice(0,14)+'…':s},
   '../../src/api/crewApi':{crewTaskIsComplete:t=>t.status==='Completed'},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
@@ -104,6 +104,23 @@ function home(inbox) {
   'expo-router':{useRouter:()=>({push:r=>nav.push(r)})},
  }});return {s,nav};
 }
+
+test('Home responds to narrow width and large text without changing quick action routes',()=>{
+ const dimensions={width:430,height:891,scale:1,fontScale:1};
+ const {s,nav}=home({enabled:true,tasks:[],query:{}},dimensions);
+ const flatten=value=>Object.assign({},...value.flat(Infinity).filter(Boolean));
+ for(const [width,fontScale,stacked] of [[430,1,false],[320,1,true],[360,1.15,true],[430,1.3,true],[430,1,false]]){
+  Object.assign(dimensions,{width,fontScale});s.render();
+  for(const label of ['Chọn nhiệm vụ để chụp ảnh','Nhận việc cần xác nhận']){
+   const action=s.nodes().find(n=>n.props.accessibilityLabel===label);
+   assert.equal(flatten(action.props.style({pressed:false})).flexBasis==='100%',stacked,`${width}dp/${fontScale}`);
+   action.props.onPress();
+  }
+ }
+ assert.equal(nav.length,10);
+ for(let i=0;i<nav.length;i+=2){assert.equal(nav[i],'/(crew)/tasks');assert.equal(nav[i+1],'/(crew)/receiving');}
+ assert.equal(s.h.calls.length,0);s.unmount();
+});
 test('Crew home motion does not change task identity, disabled navigation or API calls',()=>{
  const task={id:'actual-task',projectId:'actual-project',version:'actual-version',title:'Nhiệm vụ thật',status:'InProgress',task_mode:'MEASURE_ONLY'};
  const {s,nav}=home({enabled:true,tasks:[task,{...task,id:'incomplete',version:null}],query:{}});s.render();

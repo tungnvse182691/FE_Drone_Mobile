@@ -34,7 +34,7 @@
 import axios, { type AxiosError } from 'axios';
 import { apiClient } from './client';
 import { parseProblemDetails, type ParsedProblemDetails } from './problemDetails';
-import type { CrewFieldTaskCard } from './mock/field-tasks';
+import type { CrewFieldTaskCard } from '../types/domain';
 import type { TaskMode } from '../types/enums';
 import type { CrewWgs84Line } from '../utils/crew-map-geometry';
 import { currentQueueIdentity, sameQueueIdentity } from '../offline/upload-queue';

@@ -94,6 +94,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   inputRow: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: colors.surfaceAlt,
@@ -106,6 +107,7 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
+    minWidth: 0,
     paddingVertical: 12,
     paddingHorizontal: spacing.md,
     ...typography.bodyLg,

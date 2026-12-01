@@ -82,6 +82,19 @@ ${exclusions}
 </data-extraction-rules>
 `;
 
+async function copyMaterialIconsAsset(projectRoot, platformProjectRoot) {
+  const iconPackage = path.dirname(require.resolve('@expo/vector-icons/package.json', {
+    paths: [projectRoot],
+  }));
+  const source = path.join(iconPackage, 'build/vendor/react-native-vector-icons/Fonts/MaterialIcons.ttf');
+  const fonts = path.join(platformProjectRoot, 'app', 'src', 'main', 'assets', 'fonts');
+  await fs.mkdir(fonts, { recursive: true });
+  // Match the alias in @expo/vector-icons. Expo Font detects this bundled asset,
+  // so RN loads it directly instead of restyling a registered Typeface. The
+  // numeric Typeface.create overload loses its private-use glyphs on API 28 ColorOS.
+  await fs.copyFile(source, path.join(fonts, 'material.ttf'));
+}
+
 module.exports = config => {
   config = withAndroidManifest(config, mod => {
     mod.modResults = configureManifest(mod.modResults);
@@ -93,9 +106,11 @@ module.exports = config => {
     return mod;
   });
   return withDangerousMod(config, ['android', async mod => {
-    const directory = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'xml');
+    const { projectRoot, platformProjectRoot } = mod.modRequest;
+    const directory = path.join(platformProjectRoot, 'app', 'src', 'main', 'res', 'xml');
     await fs.mkdir(directory, { recursive: true });
     await fs.writeFile(path.join(directory, 'roadguard_data_extraction_rules.xml'), extractionRules);
+    await copyMaterialIconsAsset(projectRoot, platformProjectRoot);
     return mod;
   }]);
 };
@@ -103,3 +118,4 @@ module.exports = config => {
 module.exports.configureSigning = configureSigning;
 module.exports.configureManifest = configureManifest;
 module.exports.extractionRules = extractionRules;
+module.exports.copyMaterialIconsAsset = copyMaterialIconsAsset;

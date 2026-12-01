@@ -4,6 +4,8 @@ const test = require('node:test');
 const ts = require('typescript');
 const vm = require('node:vm');
 
+const fieldPresentation = 'src/utils/crew-field-presentation.ts';
+
 function pure(file, names) {
   const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const declarations = names.map(name => {
@@ -24,7 +26,7 @@ test('FIELD measurement validation reports errors without changing the entered v
 });
 
 test('FIELD evidence and submission statuses distinguish local, pending and server verified states', () => {
-  const { fieldEvidenceStatus, fieldSubmissionReadinessLabel } = pure('app/(crew)/field-review.tsx', ['fieldEvidenceStatus', 'fieldAwaitingRepairLink', 'fieldSubmissionReadinessLabel']);
+  const { fieldEvidenceStatus, fieldSubmissionReadinessLabel } = pure(fieldPresentation, ['fieldEvidenceStatus', 'fieldAwaitingRepairLink', 'fieldSubmissionReadinessLabel']);
   assert.equal(fieldEvidenceStatus({}).label, 'Đã lưu trên thiết bị');
   assert.equal(fieldEvidenceStatus({}).variant, 'status-pending');
   assert.equal(fieldEvidenceStatus({ completed: true }).label, 'Đã lưu trên thiết bị');
@@ -38,7 +40,7 @@ test('FIELD evidence and submission statuses distinguish local, pending and serv
 });
 
 test('FIELD evidence chip maps every upload session status from Backend', () => {
-  const { fieldEvidenceStatus } = pure('app/(crew)/field-review.tsx', ['fieldEvidenceStatus']);
+  const { fieldEvidenceStatus } = pure(fieldPresentation, ['fieldEvidenceStatus']);
   const cases = [
     [{}, 'Đã lưu trên thiết bị', 'status-pending'],
     [{ upload: { status: 'PENDING' } }, 'Đang chờ tải lên', 'status-pending'],
@@ -230,7 +232,5 @@ test('FIELD evidence capture persists camera and gallery provenance only for an 
   await assert.rejects(() => blockedField.captureFieldPhoto(context, 'file://camera.jpg', 'BEFORE', 'image/jpeg', null, true), /Trạng thái nhiệm vụ/);
 });
 
-const ux02assert=require('node:assert/strict'); const ux02test=require('node:test'); const ux02fs=require('node:fs'); const ux02ts=require('typescript'); const ux02vm=require('node:vm');
-function ux02pure(names){const file='app/(crew)/field-review.tsx';const source=ux02ts.createSourceFile(file,ux02fs.readFileSync(file,'utf8'),ux02ts.ScriptTarget.Latest,true,ux02ts.ScriptKind.TSX);const declarations=names.map(name=>{const n=source.statements.find(s=>ux02ts.isFunctionDeclaration(s)&&s.name?.text===name);ux02assert.ok(n,name+' must remain exported');return n.getText().replace(/^export /,'')}).join('\n');const out=ux02ts.transpileModule(declarations,{compilerOptions:{target:ux02ts.ScriptTarget.ES2022}}).outputText;return ux02vm.runInNewContext(out+';({'+names.join(',')+'})');}
-ux02test('CREW-FIELD-UX-02 maps every ReadinessAsync code and keeps submitted read-only',()=>{const {crewInstrumentLabel,fieldTaskStatusLabel,fieldMissingReasonLabels,fieldEvidenceActionModel,fieldTaskReadOnly,fieldSubmissionSummary}=ux02pure(['crewInstrumentLabel','fieldTaskStatusLabel','fieldMissingReasonLabel','fieldMissingReasonLabels','fieldEvidenceActionModel','fieldTaskReadOnly','fieldSubmissionSummary']);const codes=['MEASUREMENT_MISSING','REQUIRED_MEASUREMENT_MISSING','MEASUREMENT_VALUE_UNKNOWN','LOCATION_UNKNOWN','GPS_SOURCE_BINDING_UNAVAILABLE','LOCATION_PROOF_CONTRADICTORY','POSITION_CHECKLIST_INSUFFICIENT','EVIDENCE_MISSING','EVIDENCE_UPLOAD_NOT_CREATED','EVIDENCE_PENDING','AFTER_CAPTURE_PROVENANCE_INSUFFICIENT','AFTER_EVIDENCE_MISSING','AFTER_ATTEMPT_BINDING_UNAVAILABLE'];const labels=fieldMissingReasonLabels(codes);ux02assert.equal(labels.length,codes.length);for(const label of labels)ux02assert.doesNotMatch(label,/^[A-Z_]+$/);ux02assert.equal(crewInstrumentLabel('MANUAL'),'Thủ công');ux02assert.equal(fieldTaskStatusLabel('SupplementRequired'),'Cần bổ sung');ux02assert.equal(fieldTaskReadOnly('Submitted'),true);ux02assert.equal(fieldTaskReadOnly('Completed'),true);ux02assert.equal(fieldEvidenceActionModel('Submitted',null,2).canCapture,false);ux02assert.equal(fieldEvidenceActionModel('Completed',null,2).canUpload,false);ux02assert.equal(fieldEvidenceActionModel('InProgress',null,1).canUpload,true);ux02assert.match(fieldSubmissionSummary('Submitted','INCOMPLETE'),/Đã nộp/);});
-ux02test('CREW-FIELD-UX-02 deferred API-080 requests accept only the newest sequence',async()=>{const {fieldRequestIsCurrent}=ux02pure(['fieldRequestIsCurrent']);let resolveA;let resolveB;const a=new Promise(resolve=>{resolveA=resolve;});const b=new Promise(resolve=>{resolveB=resolve;});let latest=0;let snapshot=null;const requestA=++latest;const requestB=++latest;resolveB({status:'InProgress',etag:'B'});const freshB=await b;if(fieldRequestIsCurrent(requestB,latest))snapshot=freshB;resolveA({status:'Submitted',etag:'A'});const freshA=await a;if(fieldRequestIsCurrent(requestA,latest))snapshot=freshA;ux02assert.deepEqual(snapshot,{status:'InProgress',etag:'B'});});
+test('CREW-FIELD-UX-02 maps every ReadinessAsync code and keeps submitted read-only',()=>{const {crewInstrumentLabel,fieldTaskStatusLabel,fieldMissingReasonLabels,fieldEvidenceActionModel,fieldTaskReadOnly,fieldSubmissionSummary}=pure(fieldPresentation,['crewInstrumentLabel','fieldTaskStatusLabel','fieldMissingReasonLabel','fieldMissingReasonLabels','fieldEvidenceActionModel','fieldTaskReadOnly','fieldSubmissionSummary']);const codes=['MEASUREMENT_MISSING','REQUIRED_MEASUREMENT_MISSING','MEASUREMENT_VALUE_UNKNOWN','LOCATION_UNKNOWN','GPS_SOURCE_BINDING_UNAVAILABLE','LOCATION_PROOF_CONTRADICTORY','POSITION_CHECKLIST_INSUFFICIENT','EVIDENCE_MISSING','EVIDENCE_UPLOAD_NOT_CREATED','EVIDENCE_PENDING','AFTER_CAPTURE_PROVENANCE_INSUFFICIENT','AFTER_EVIDENCE_MISSING','AFTER_ATTEMPT_BINDING_UNAVAILABLE'];const labels=fieldMissingReasonLabels(codes);assert.equal(labels.length,codes.length);for(const label of labels)assert.doesNotMatch(label,/^[A-Z_]+$/);assert.equal(crewInstrumentLabel('MANUAL'),'Thủ công');assert.equal(fieldTaskStatusLabel('SupplementRequired'),'Cần bổ sung');assert.equal(fieldTaskReadOnly('Submitted'),true);assert.equal(fieldTaskReadOnly('Completed'),true);assert.equal(fieldEvidenceActionModel('Submitted',null,2).canCapture,false);assert.equal(fieldEvidenceActionModel('Completed',null,2).canUpload,false);assert.equal(fieldEvidenceActionModel('InProgress',null,1).canUpload,true);assert.match(fieldSubmissionSummary('Submitted','INCOMPLETE'),/Đã nộp/);});
+test('CREW-FIELD-UX-02 deferred API-080 requests accept only the newest sequence',async()=>{const {fieldRequestIsCurrent}=pure('app/(crew)/field-review.tsx',['fieldRequestIsCurrent']);let resolveA;let resolveB;const a=new Promise(resolve=>{resolveA=resolve;});const b=new Promise(resolve=>{resolveB=resolve;});let latest=0;let snapshot=null;const requestA=++latest;const requestB=++latest;resolveB({status:'InProgress',etag:'B'});const freshB=await b;if(fieldRequestIsCurrent(requestB,latest))snapshot=freshB;resolveA({status:'Submitted',etag:'A'});const freshA=await a;if(fieldRequestIsCurrent(requestA,latest))snapshot=freshA;assert.deepEqual(snapshot,{status:'InProgress',etag:'B'});});

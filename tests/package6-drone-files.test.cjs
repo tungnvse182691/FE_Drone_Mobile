@@ -110,6 +110,29 @@ test('Operator stops checksum reads on session change and keeps the unhashed fil
  assert.equal(reads,1);assert.equal(closed,1);assert.equal(JSON.parse(f.rows()[0].payload).checksumSha256,null);r.close();
 }));
 
+test('Operator uses native SHA-256 when available and ignores a digest returned after session change', withTestFixture('drone-files', async temp => {
+ const checksum = '9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a';
+ let answer = () => checksum.toUpperCase();
+ const f = fixture(temp, {configureFile(File) {
+  File.prototype.open = () => { throw Error('must not read video into JS to hash it'); };
+  File.prototype.digest = async algorithm => {
+   assert.equal(algorithm, 'SHA-256');
+   return answer();
+  };
+ }});
+ const r = await f.api.openDroneLocalFiles(id(2));
+ try {
+  assert.equal((await r.preserve('VIDEO', f.asset)).checksumSha256, checksum);
+  answer = () => 'invalid';
+  await assert.rejects(r.preserve('VIDEO', f.asset), /checksum_invalid/);
+  answer = () => { f.change(id(8), 'other'); return checksum; };
+  await assert.rejects(r.preserve('VIDEO', f.asset), /session_changed/);
+  assert.equal(f.rows().filter(row => JSON.parse(row.payload).checksumSha256 === null).length, 2);
+ } finally {
+  r.close();
+ }
+}));
+
 test('Operator native range reader handles short reads and rejects invalid bounds',withTestFixture('drone-files', async temp => {
  const f=fixture(temp),r=await f.api.openDroneLocalFiles(id(2)),saved=await r.preserve('VIDEO',f.asset);
  assert.deepEqual(Array.from(await f.api.readDroneFileRange(saved,1,3)),[2,3,4]);

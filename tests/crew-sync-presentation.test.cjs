@@ -25,7 +25,7 @@ test('download grouping retains every timestamp and distinct recovery instructio
  assert.equal((text.match(/^Cần xác nhận lại$/gm)||[]).length,3);assert.ok(!s.nodes().some(n=>n.props.title==='Mở dữ liệu nhiệm vụ'));s.unmount();
 });
 test('device details read real diagnostics and retain the disabled native gate',async()=>{
- const s=panel('device');s.render();await s.flush();assert.match(texts(s),/34/);assert.match(texts(s),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);
+ const s=panel('device');s.render();await s.flush();assert.match(texts(s),/Phiên bản Android: API 34/);assert.match(texts(s),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);
  assert.ok(s.nodes().some(n=>n.props.title==='Đọc lại nhật ký'));s.press('Đọc lại nhật ký');await s.flush();assert.match(texts(s),/Chưa có bản ghi/);s.unmount();
 });
 test('child route accepts only Crew presentation sections',()=>{

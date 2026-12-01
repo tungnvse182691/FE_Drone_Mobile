@@ -45,7 +45,7 @@ test('Receiving project refresh reconciles paginated selection without stale fal
  assert.ok(source.indexOf('<View style={styles.projectHeader}>') < source.indexOf('{projects.map'));
 });
 test('Wire instrument gets a display label; arbitrary backend text stays unchanged',()=>{
- const label=fn('app/(crew)/field-review.tsx','crewInstrumentLabel');
+ const label=fn('src/utils/crew-field-presentation.ts','crewInstrumentLabel');
  const raw={instrument:'RULER',method:'Backend FIELD method'};
  assert.equal(label(raw.instrument),'Thước đo');assert.equal(raw.instrument,'RULER');assert.equal(label(raw.method),raw.method);
  assert.equal(label(''),'Chưa có thông tin');

@@ -247,7 +247,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     <View style={styles.overview}>
       <Text style={styles.overline}>HÀNG ĐỢI HỒ SƠ</Text>
       <View style={styles.summaryTop}>
-        <View style={styles.linkBody}><Text style={styles.largeValue}>{loaded ? waiting : '–'}</Text><Text style={styles.recordName}>Đang chờ xử lý</Text></View>
+        <View style={styles.summaryCount}><Text style={styles.largeValue}>{loaded ? waiting : '–'}</Text><Text style={styles.summaryLabel}>Đang chờ xử lý</Text></View>
         <Pressable accessibilityRole="button" accessibilityLabel="Xem hàng đợi" style={styles.primaryLink} onPress={() => openSection('queue')}>
           <Text style={styles.primaryLinkText}>Xem hàng đợi</Text><MaterialIcons name="arrow-forward" size={20} color={colors.surface}/>
         </Pressable>
@@ -269,7 +269,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   if (section === 'device') return <View style={styles.panel}>
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
     {notices}{securityNotice}
-    <Text style={styles.description}>Thiết bị: {probe?.capability?.apiLevel || 'Chưa đọc'}</Text>
+    <Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text>
     {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã xác minh thiết bị trong phạm vi đã kiểm tra.</Text> : null}
     <Button title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
     <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
@@ -327,7 +327,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
         ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
-      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Thiết bị: {probe?.capability.apiLevel || 'Chưa đọc'}</Text><Text style={styles.description}>{NATIVE_ACCEPTANCE_VERIFIED?'Đã xác minh thiết bị trong phạm vi đã kiểm tra.':'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.'}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
+      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text><Text style={styles.description}>{NATIVE_ACCEPTANCE_VERIFIED?'Đã xác minh thiết bị trong phạm vi đã kiểm tra.':'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.'}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
     </Card> : securityNotice}
   </>;
 }
@@ -336,9 +336,11 @@ const styles = StyleSheet.create({
   overview: { backgroundColor: `${colors.primary}1A`, padding: spacing.lg, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.lg },
   overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
   summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
+  summaryCount: { flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, gap: spacing.xs },
+  summaryLabel: { ...typography.labelLg, color: colors.neutral },
   largeValue: { ...typography.headlineLg, fontFamily: typography.titleLg.fontFamily, fontSize: 48, lineHeight: 56, color: colors.primaryDark, fontVariant: ['tabular-nums'] },
-  primaryLink: { minHeight: 48, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  primaryLinkText: { ...typography.labelLg, color: colors.surface },
+  primaryLink: { minHeight: 48, maxWidth: '100%', flexShrink: 1, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  primaryLinkText: { ...typography.labelLg, color: colors.surface, flexShrink: 1 },
   summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: `${colors.brandGold}26`, paddingTop: spacing.md },
   metric: { flex: 1, minWidth: 80, gap: spacing.xs },
   metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },

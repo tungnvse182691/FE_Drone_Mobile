@@ -1,8 +1,27 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { copyMaterialIconsAsset } = require('../plugins/withRoadGuardAndroidSecurity');
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
+
+test('Android prebuild embeds the original MaterialIcons face under its React Native asset alias', withTestFixture(
+  'android-material-icons',
+  async temp => {
+    const projectRoot = path.resolve(__dirname, '..');
+    const iconPackage = path.dirname(require.resolve('@expo/vector-icons/package.json'));
+    const source = path.join(iconPackage, 'build/vendor/react-native-vector-icons/Fonts/MaterialIcons.ttf');
+    const iconModule = fs.readFileSync(path.join(iconPackage, 'build/MaterialIcons.js'), 'utf8');
+    assert.match(iconModule, /createIconSet\(glyphMap,\s*['"]material['"]/);
+
+    await copyMaterialIconsAsset(projectRoot, temp.root);
+    const assets = path.join(temp.root, 'app', 'src', 'main', 'assets', 'fonts');
+    assert.deepEqual(fs.readdirSync(assets), ['material.ttf']);
+    assert.deepEqual(fs.readFileSync(path.join(assets, 'material.ttf')), fs.readFileSync(source));
+  },
+));
 
 // Hook harness only. Does not claim native glyph rendering or device acceptance.
 function runtime(initial = [false, null], iconLoaded = false) {

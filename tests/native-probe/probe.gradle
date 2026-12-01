@@ -1,7 +1,13 @@
 // Test-only instrumentation, injected with -I. Never packaged in the application APK.
 gradle.beforeProject { app ->
   app.plugins.withId('com.android.application') {
-    app.android.defaultConfig.testInstrumentationRunner = System.getProperty('roadguard.probe.storage') == 'true' ? 'roadguard.probe.StorageInspection' : 'roadguard.probe.NativeProbe'
+    def storageProbe = System.getProperty('roadguard.probe.storage') == 'true'
+    def oppoProbe = System.getProperty('roadguard.probe.oppoAndroid9') == 'true'
+    if (storageProbe && oppoProbe) {
+      throw new GradleException('Choose one RoadGuard instrumentation probe')
+    }
+    app.android.defaultConfig.testInstrumentationRunner = oppoProbe ? 'roadguard.probe.OppoAndroid9CryptoProbe' :
+      storageProbe ? 'roadguard.probe.StorageInspection' : 'roadguard.probe.NativeProbe'
     app.android.sourceSets.androidTest.java.srcDir(new File(app.rootProject.projectDir.parentFile, 'tests/native-probe/java'))
   }
 }

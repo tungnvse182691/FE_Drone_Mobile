@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -55,6 +55,9 @@ export default function CrewHomeScreen() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
+  const { width, fontScale } = useWindowDimensions();
+  // Keep two actions only when each has enough reading space at the user's text size.
+  const stackedActions = (width - spacing.screenMargin * 2 - spacing.sm) / (2 * fontScale) < 180;
   const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
   const employeeCode = inbox.enabled ? user?.employee_code?.trim() || 'Chưa có mã nhân viên' : 'Chưa đăng nhập';
@@ -75,7 +78,7 @@ export default function CrewHomeScreen() {
 
         <View style={styles.metricRow}>
           {CREW_METRICS.map((metric, index) => (
-            <View key={metric.label} style={[styles.metricCard, index === 0 ? styles.metricPending : styles.metricDone]}>
+            <View key={metric.label} style={[styles.metricCard, { minWidth: 120 * fontScale }, index === 0 ? styles.metricPending : styles.metricDone]}>
               <Text style={[typography.headlineLg, styles.metricValue, index === 0 ? styles.metricPendingValue : styles.metricDoneValue]}>
                 {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
               </Text>
@@ -89,7 +92,7 @@ export default function CrewHomeScreen() {
         <View style={styles.quickActions}>
         {/* Nút inline Chọn nhiệm vụ để chụp ảnh */}
         <CrewPressable
-          style={({ pressed }) => [styles.captureBtn, pressed && styles.captureBtnPressed]}
+          style={({ pressed }) => [styles.captureBtn, stackedActions && styles.stackedAction, pressed && styles.captureBtnPressed]}
           onPress={() => router.push('/(crew)/tasks')}
           accessibilityRole="button"
           accessibilityLabel="Chọn nhiệm vụ để chụp ảnh"
@@ -100,7 +103,7 @@ export default function CrewHomeScreen() {
 
         {/* Nút inline Nhận việc (ACK) — C-11 */}
         <CrewPressable
-          style={({ pressed }) => [styles.receivingBtn, pressed && styles.receivingBtnPressed]}
+          style={({ pressed }) => [styles.receivingBtn, stackedActions && styles.stackedAction, pressed && styles.receivingBtnPressed]}
           onPress={() => router.push(CREW_RECEIVING)}
           accessibilityRole="button"
           accessibilityLabel="Nhận việc cần xác nhận"
@@ -244,6 +247,7 @@ const styles = StyleSheet.create({
   overview: { backgroundColor: '#192D40', borderRadius: 20, padding: 16, marginBottom: 12, gap: 12 },
   overviewNote: { ...typography.caption, color: '#C8D3DD', fontSize: 12, lineHeight: 18 },
   quickActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  stackedAction: { flexBasis: '100%' },
   taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
   screen: {
     flex: 1,
@@ -313,7 +317,7 @@ const styles = StyleSheet.create({
   },
   metricLabel: {
     color: '#E0E7ED',
-    fontFamily: 'Roboto-Regular',
+    fontFamily: 'Roboto',
     fontSize: 13,
     lineHeight: 18,
   },

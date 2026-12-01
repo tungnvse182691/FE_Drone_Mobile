@@ -66,7 +66,7 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
           </Pressable>
         ) : null}
         <Image source={require('../../assets/logo_hoanghai_icon.png')} style={[styles.logo, compact && styles.compactLogo, operatorCompact && styles.operatorLogo]} resizeMode="contain" />
-        <View style={compact ? styles.compactBrandText : undefined}>
+        <View style={styles.compactBrandText}>
           <Text style={[typography.titleMd, styles.brand, operatorCompact && styles.operatorBrand]}>{crew ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'}</Text>
           <Text style={[typography.caption, styles.subtitle, operatorCompact && styles.operatorSubtitle]}>{subtitle}</Text>
         </View>
@@ -110,6 +110,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    columnGap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     backgroundColor: colors.surface,
@@ -117,13 +118,16 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   brandGroup: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
   backButton: {
-    width: 36,
-    height: 36,
+    width: 48,
+    height: 48,
+    flexShrink: 0,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -138,6 +142,7 @@ const styles = StyleSheet.create({
   logo: {
     width: 36,
     height: 36,
+    flexShrink: 0,
   },
   brand: {
     fontFamily: 'Sansation',
@@ -147,13 +152,14 @@ const styles = StyleSheet.create({
     color: colors.secondary,
   },
   actionGroup: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
   iconButton: {
-    width: 36,
-    height: 36,
+    width: 48,
+    height: 48,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -171,8 +177,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.error,
   },
   avatar: {
-    width: 36,
-    height: 36,
+    width: 48,
+    height: 48,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',

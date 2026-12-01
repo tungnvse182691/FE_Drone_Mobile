@@ -6,7 +6,7 @@ async function mounted(options={}){
  let focus,cleanup,failSave=false,waitSave=null,submitted=false,detailReads=0,readError=null,uploads=0;
  let draft={measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}],command:null};
  const s=screen('app/(crew)/field-review.tsx',{
- expose:'CrewFieldReviewScreenContent,fieldNoticeModel,safeFieldErrorDetail',exportName:'CrewFieldReviewScreenContent',
+ expose:'CrewFieldReviewScreenContent,safeFieldErrorDetail',exportName:'CrewFieldReviewScreenContent',
  props:{task:{id:'task',projectId:'project',task_mode:'MEASURE_ONLY',detail:{status:'InProgress',mode:'MEASURE_ONLY',requiredMeasurementType:1},etag:'version'}},
  moduleFactories:{'expo-router':({react})=>({useLocalSearchParams:()=>options.signed?{signed:'1'}:options.section?{section:options.section}:{},useRouter:()=>({push:p=>{navigation.push(p);cleanup?.();}}),useFocusEffect:fn=>{focus=fn;react.useEffect(()=>{cleanup=fn();return()=>cleanup?.();},[fn]);}})},
  modules:{
@@ -136,7 +136,7 @@ test('FIELD unrelated attempt cannot clear current submission binding warning',a
 
 test('FIELD progress stays 100 during verification without claiming VERIFIED',()=>{
  const fs=require('node:fs'),vm=require('node:vm');const scope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
- vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.e=load('app/(crew)/field-review.tsx',{'react-native':{StyleSheet:{create:x=>x}}});",scope);const e=scope.e;
+ vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.e=load('src/utils/crew-field-presentation.ts');",scope);const e=scope.e;
  const c={parts:[{partNumber:1}],size:3,completed:true,upload:{status:'VERIFYING',partSizeBytes:3}};
  const feedback=e.fieldPhotoFeedback(c,true);
  assert.equal(feedback.percent,100);assert.equal(feedback.verified,false);
