@@ -27,13 +27,13 @@ import type {
   ReporterReportResponseDto,
   CreateReporterReportRequestDto,
   OwnReportResult,
-} from './mock/reporter';
+} from '../types/reporterReport';
 import type { TokenPair } from './client';
 import { parseProblemDetails } from './problemDetails';
 import type { AxiosError } from 'axios';
 
 // ---------------------------------------------------------------------------
-// Re-export shapes từ mock để màn hình không cần thay đổi import type
+// Giữ các type export cho màn hình đang dùng reporterApi
 // ---------------------------------------------------------------------------
 export type {
   OwnReportDto,
@@ -42,7 +42,7 @@ export type {
   CreateReporterReportRequestDto,
   OwnReportResult,
   ReportEvidenceInputDto,
-} from './mock/reporter';
+} from '../types/reporterReport';
 
 // ---------------------------------------------------------------------------
 // Registration DTOs (wire)

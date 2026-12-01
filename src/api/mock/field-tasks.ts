@@ -1,9 +1,11 @@
 import { TaskMode } from '../../types/enums';
-import type { DefectTypeCode } from '../../constants/defect-types';
+import type { CrewFieldTaskCard } from '../../types/domain';
 import { throwMockApiError } from './errors';
 import { fakeRowVersion, fakeSha256 } from './wire-ids';
 import type { MockFieldTaskSeed } from './field-task-seed';
 import { MOCK_FIELD_SUBMISSION_SEEDS, MOCK_FIELD_TASK_SEEDS } from './field-task-seed';
+
+export type { CrewFieldTaskCard } from '../../types/domain';
 
 /**
  * FIELD inspection tasks (Workflow 04) — mock bám hợp đồng 17_10:
@@ -136,29 +138,6 @@ export interface FieldSubmissionViewFact {
   captureType: string | null;
   repaired: boolean | null;
   unrepairedReason: string | null;
-}
-
-/** Thẻ nhiệm vụ hiển thị ở C-02 (nội dung đọc được + id wire để điều hướng). */
-export interface CrewFieldTaskCard {
-  id: string;
-  wo_code: string;
-  title: string;
-  task_mode: TaskMode;
-  defect_type_code: DefectTypeCode;
-  route_code: string;
-  section_name: string;
-  chainage: string;
-  locality: string;
-  due_label: string;
-  due_urgency: 'normal' | 'urgent';
-  distance_label: string;
-  defect_location: string;
-  description: string;
-  repair_method: string;
-  safety_note: string;
-  batch_size: number;
-  coordinates: { latitude: number; longitude: number };
-  completedAt?: string;
 }
 
 interface MockFieldTaskState {

@@ -2,7 +2,7 @@ import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY }
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { appStorage } from './storage';
-import type { CreateReporterReportRequestDto } from '../api/mock/reporter';
+import type { CreateReporterReportRequestDto } from '../types/reporterReport';
 import { openDatabase, initDatabase, saveDraft, getDraft } from '../offline/database';
 import { readReporterPhotoBytes } from '../api/reporterMediaVault';
 import type { MediaVaultReference } from '../offline/mediaVaultAccess';

@@ -143,6 +143,29 @@ export interface FieldInspectionTask {
   instructions?: string;
 }
 
+/** Thẻ nhiệm vụ hiển thị ở C-02 (nội dung đọc được + id wire để điều hướng). */
+export interface CrewFieldTaskCard {
+  id: string;
+  wo_code: string;
+  title: string;
+  task_mode: TaskMode;
+  defect_type_code: DefectTypeCode;
+  route_code: string;
+  section_name: string;
+  chainage: string;
+  locality: string;
+  due_label: string;
+  due_urgency: 'normal' | 'urgent';
+  distance_label: string;
+  defect_location: string;
+  description: string;
+  repair_method: string;
+  safety_note: string;
+  batch_size: number;
+  coordinates: { latitude: number; longitude: number };
+  completedAt?: string;
+}
+
 export interface GroundTruthMeasurement {
   id: string;
   session_id: string;
