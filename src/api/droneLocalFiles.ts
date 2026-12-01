@@ -55,6 +55,14 @@ class Sha256 {
 async function hashFile(file: File, expectedSize: number, guard: () => void): Promise<string> {
   guard();
   if (!file.exists || file.size !== expectedSize) throw Error('drone_file_size_changed');
+  // Supported by current binaries. Keep bounded JS reads for older binaries.
+  if (typeof file.digest === 'function') {
+    const checksum = await file.digest('SHA-256');
+    guard();
+    if (!file.exists || file.size !== expectedSize) throw Error('drone_file_size_changed');
+    if (typeof checksum !== 'string' || !/^[a-f0-9]{64}$/i.test(checksum)) throw Error('drone_file_checksum_invalid');
+    return checksum.toLowerCase();
+  }
   // Expo's default stream reads 1 KB per native call. Read larger bounded
   // blocks without materializing a video in memory or starving account guards.
   const hash = new Sha256(); const handle = file.open(); let read = 0;
