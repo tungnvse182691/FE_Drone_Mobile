@@ -881,11 +881,14 @@ export async function acknowledgeFieldResult(context: FieldContext): Promise<Fie
     await persist(next,runtime);return next;
   });
 }
-export function measurementTemplate(type: number, sampleId: string): crew.FieldMeasurementInput | null {
+export function measurementTemplate(type: number, sampleId: string, policyUnit?: string): crew.FieldMeasurementInput | null {
   const names = ['','DepressionDepth','SlabFaultingHeight','ShoulderErosionExtent','Area','DepressionLength','DepressionWidth'];
   if (!names[type]) return null;
+  const isArea = type === 4;
+  // FIELD intake accepts m² for area and mm/cm/m for length. Eligibility compares units exactly.
+  const unit = isArea ? 'm²' : policyUnit && ['mm', 'cm', 'm'].includes(policyUnit) ? policyUnit : type >= 5 ? 'm' : 'cm';
   return {sampleId,type:names[type],value:null,state:'UNKNOWN',unknownReason:'Chưa đo tại hiện trường',
-    dimension:type===4?'AREA':'LENGTH',unit:type===4?'m²':type>=5?'m':'cm',instrument:'',method:'',locationReason:'Chưa có tọa độ quan sát'};
+    dimension:isArea?'AREA':'LENGTH',unit,instrument:'',method:'',locationReason:'Chưa có tọa độ quan sát'};
 }
 export function validateFieldMeasurements(draft: FieldDraft): void {
   if (!draft.measurements.length || draft.measurements.some(m=>!m.instrument.trim() || !m.method.trim() ||

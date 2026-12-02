@@ -1,5 +1,10 @@
 import type { FieldDraft } from '../api/crewFieldDraft';
 
+export function formatMeasurementPolicyRange(rule: { minimum: number; maximum: number; unit: string }): string {
+  const format = (value: number) => String(value).replace('.', ',');
+  return `${format(rule.minimum)}–${format(rule.maximum)} ${rule.unit}`;
+}
+
 export function fieldNoticeModel(notice: string, result?: FieldDraft['result'], detail='') {
   if(result&&(!notice||notice.startsWith('Đã đọc'))) {
     const missing=fieldMissingReasonLabels(result.missingReasons);

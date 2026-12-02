@@ -87,15 +87,20 @@ test('guide starts with only the range, expands details accessibly, and toggling
  assert.equal(h.reads(),1);assert.equal(h.props.measurement.value,23);h.s.unmount();
 });
 
-test('reference range follows selected length unit without rounding or changing server unit validation',async()=>{
- const h=mount();h.s.render();await h.s.flush();
- for(const [unit,range] of [['mm','0–100 mm'],['cm','0–10 cm'],['m','0–0,1 m']]){
-  h.props.measurement.unit=unit;h.s.render();assert.ok(h.text().includes(range));
- }
- assert.equal(h.reads(),1);assert.equal(h.props.measurement.value,2);
- h.s.nodes().find(n=>n.props.accessibilityLabel==='Chi tiết ngưỡng sửa nhanh').props.onPress();h.s.render();
- assert.match(h.text(),/Chính sách dùng cm/);assert.match(h.text(),/chính sách gốc: 0–10 cm/);h.s.unmount();
- const v=policy();v.rules[0].maximum=0.10000000000000002;
- const precise=mount(v);precise.props.measurement.unit='mm';precise.s.render();await precise.s.flush();
- assert.match(precise.text(),/0–1,0000000000000002 mm/);precise.s.unmount();
-});
+for (const unit of ['mm', 'cm', 'm']) {
+  test(`guide always shows original policy bounds in ${unit}`, async () => {
+    const v = policy();
+    v.rules[0] = {code:'DepressionDepth', unit, minimum:0.125, maximum:3.05};
+    const h = mount(v);
+    const savedUnit = unit === 'cm' ? 'mm' : 'cm';
+    h.props.measurement.unit = savedUnit;
+    h.s.render();
+    await h.s.flush();
+    assert.ok(h.text().includes(`0,125–3,05 ${unit}`));
+    assert.ok(h.text().includes(`số đo đang dùng ${savedUnit}`));
+    assert.doesNotMatch(h.text(), /Trong khoảng số đo/);
+    assert.equal(h.props.measurement.value, 2);
+    assert.equal(h.props.measurement.unit, savedUnit);
+    h.s.unmount();
+  });
+}

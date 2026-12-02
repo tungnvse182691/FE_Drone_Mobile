@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, spacing, typography } from '../../design-tokens';
 import type { FieldMeasurementInput, RepairEligibilityReadView } from '../../api/crewApi';
+import { formatMeasurementPolicyRange } from '../../utils/crew-field-presentation';
 import { readAssignedFastTrackEligibility } from '../../api/crewFastTrackEligibility';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { CrewContentTransition, CrewPressable } from './CrewMotion';
@@ -12,26 +13,6 @@ type Props = { projectId: string; taskId: string; measurement: Measurement; poli
 type MeasurementPolicyRead = { view: RepairEligibilityReadView | null; state: 'loading' | 'ready' | 'error'; read: () => Promise<void> };
 const keepActual = 'Giữ số đo thực tế. Máy chủ xác nhận điều kiện sửa nhanh khi đánh giá và bắt đầu thi công.';
 const unknown = { range: null, message: 'Chưa xác định ngưỡng sửa nhanh từ chính sách hiện tại.' };
-
-// Shift decimal digits for display only; avoid floating-point boundary rounding.
-function shiftedDecimal(value: number, shift: number) {
-  const [coefficient, exponent = '0'] = String(value).split('e');
-  const [whole, fraction = ''] = coefficient.split('.');
-  const digits = whole + fraction;
-  const point = whole.length + Number(exponent) + shift;
-  const decimal = point <= 0 ? `0.${'0'.repeat(-point)}${digits}` : point >= digits.length ? digits + '0'.repeat(point - digits.length) : `${digits.slice(0, point)}.${digits.slice(point)}`;
-  return decimal.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '').replace('.', ',');
-}
-
-export function measurementPolicyDisplayRange(view: RepairEligibilityReadView, measurement: Measurement) {
-  const original = measurementPolicyGuide(view, measurement).range;
-  if (!original) return null;
-  const rule = view.rules!.find(candidate => candidate.code === measurement.type)!;
-  const powers: Record<string, number> = {mm: 0, cm: 1, m: 3};
-  if (!Object.prototype.hasOwnProperty.call(powers, rule.unit) || !Object.prototype.hasOwnProperty.call(powers, measurement.unit)) return original;
-  const shift = powers[rule.unit] - powers[measurement.unit];
-  return `${shiftedDecimal(rule.minimum, shift)}–${shiftedDecimal(rule.maximum, shift)} ${measurement.unit}`;
-}
 
 export function verifiedMeasurementPolicyRules(view: RepairEligibilityReadView | null) {
   if (!view) return null;
@@ -50,16 +31,17 @@ export function verifiedMeasurementPolicyRules(view: RepairEligibilityReadView |
 }
 
 /** Presentation only: never grants execution authority or modifies measurements. */
-export function measurementPolicyGuide(view: RepairEligibilityReadView, measurement: Measurement): {range: string | null; message: string; notApplicable?: boolean} {
+export function measurementPolicyGuide(view: RepairEligibilityReadView, measurement: Measurement): {range: string | null; message: string; notApplicable?: boolean; unitMismatch?: boolean} {
   const rules = verifiedMeasurementPolicyRules(view);
   if (!rules) return unknown;
   const rule = rules.find(candidate => candidate.code === measurement.type);
   // Absence in a validated policy is not a read failure or a measurement error.
   if (!rule) return {range:null, message:'', notApplicable:true};
-  // Preserve all server decimal digits; do not round a threshold into a different boundary.
-  const number = (value: number) => String(value).replace('.', ',');
-  const range = `${number(rule.minimum)}–${number(rule.maximum)} ${rule.unit}`;
-  if (measurement.unit !== rule.unit) return {range, message:`Chính sách dùng ${rule.unit}; số đo đang dùng ${measurement.unit}. Cần đối chiếu đúng đơn vị, không tự quy đổi.`};
+  const range = formatMeasurementPolicyRange(rule);
+  if (measurement.unit !== rule.unit) return {
+    range, unitMismatch:true,
+    message:`Chính sách dùng ${rule.unit}; số đo đang dùng ${measurement.unit}. Giữ số đo đã lưu nếu đúng với thực tế. Nếu đo lại, xóa giá trị cũ, chọn đúng đơn vị đo rồi nhập giá trị mới.`,
+  };
   if (measurement.value === null || !Number.isFinite(measurement.value)) return {range, message:'Nhập số đo thực tế để đối chiếu khoảng này.'};
   if (measurement.value < rule.minimum || measurement.value > rule.maximum) return {range, message:'Số đo đang ngoài khoảng sửa nhanh. Vẫn lưu số đo thực tế để đánh giá.'};
   return {range, message:'Trong khoảng số đo; chưa xác nhận đủ điều kiện thi công.'};
@@ -116,18 +98,18 @@ function MeasurementPolicyRead({identity, projectId, taskId, measurement, policy
   const {view, state, read} = policy ?? ownPolicy;
   const [expanded, setExpanded] = useState(false);
   const guide = view ? measurementPolicyGuide(view, measurement) : null;
-  const displayRange = view && guide?.range ? measurementPolicyDisplayRange(view, measurement) : null;
+  const showMessage = !guide?.range || guide.unitMismatch || expanded;
   if (state === 'ready' && guide?.notApplicable) return null;
   return <View style={styles.panel}>
     <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết ngưỡng sửa nhanh" accessibilityState={{expanded}} onPress={()=>setExpanded(value=>!value)} style={styles.heading}>
-      <MaterialIcons name="info-outline" size={18} color={colors.primaryDark}/><Text style={styles.title}>Ngưỡng sửa nhanh</Text>{displayRange?<Text style={styles.range}>{displayRange}</Text>:null}<MaterialIcons name={expanded?'expand-less':'expand-more'} size={20} color={colors.primaryDark}/>
+      <MaterialIcons name="info-outline" size={18} color={colors.primaryDark}/><Text style={styles.title}>Ngưỡng sửa nhanh</Text>{guide?.range?<Text style={styles.range}>{guide.range}</Text>:null}<MaterialIcons name={expanded?'expand-less':'expand-more'} size={20} color={colors.primaryDark}/>
     </CrewPressable>
-    {!guide?.range||expanded?<CrewContentTransition ready={state !== 'loading'}>
+    {showMessage?<CrewContentTransition ready={state !== 'loading'}>
       <View style={styles.content} accessibilityLiveRegion="polite">
-        {!guide?.range||expanded?<Text style={styles.message}>{state === 'loading' ? 'Đang đọc ngưỡng theo nhiệm vụ…' : state === 'error' ? 'Chưa đọc được chính sách. Chưa xác định ngưỡng sửa nhanh.' : guide?.message ?? unknown.message}</Text>:null}
+        <Text style={styles.message}>{state === 'loading' ? 'Đang đọc ngưỡng theo nhiệm vụ…' : state === 'error' ? 'Chưa đọc được chính sách. Chưa xác định ngưỡng sửa nhanh.' : guide?.message ?? unknown.message}</Text>
       </View>
     </CrewContentTransition>:null}
-    {expanded?<CrewContentTransition ready><View style={styles.details}>{guide?.range?<Text style={styles.caption}>{displayRange!==guide.range?`Quy đổi để đối chiếu · chính sách gốc: ${guide.range}. `:''}Khoảng cho phép theo chính sách nhiệm vụ · gồm cả hai mốc</Text>:null}<Text style={styles.caption}>{keepActual}</Text></View></CrewContentTransition>:null}
+    {expanded?<CrewContentTransition ready><View style={styles.details}>{guide?.range?<Text style={styles.caption}>Khoảng cho phép theo chính sách nhiệm vụ · gồm cả hai mốc</Text>:null}<Text style={styles.caption}>{keepActual}</Text></View></CrewContentTransition>:null}
     {state === 'error' || (state === 'ready' && !guide?.range)?<CrewPressable accessibilityRole="button" accessibilityLabel="Đọc lại ngưỡng sửa nhanh" onPress={()=>void read()} style={({pressed})=>[styles.retry,pressed&&styles.pressed]}><MaterialIcons name="refresh" size={18} color={colors.primaryDark}/><Text style={styles.retryText}>Đọc lại chính sách</Text></CrewPressable>:null}
   </View>;
 }

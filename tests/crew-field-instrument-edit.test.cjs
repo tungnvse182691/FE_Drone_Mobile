@@ -8,7 +8,7 @@ vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T0
 function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(row,label);row.props.onPress();s.render();}
 
 // Executes the shipped screen hooks and handlers; native rendering is checked separately.
-async function mounted(instrument, command = null, initial = {}, status, submission, mode = 'MEASURE_ONLY', policyRules = [], restoredMeasurements) {
+async function mounted(instrument, command = null, initial = {}, status, submission, mode = 'MEASURE_ONLY', policyRules = [], restoredMeasurements, requiredMeasurementType = 4) {
   const context = {actor:'crew', scope:'session', environment:'test', projectId:'project', taskId:'task'};
   const measurement = {sampleId:'sample', type:'Area', dimension:'AREA', unit:'m²', value:1,
     state:'KNOWN', instrument, method:'Quan sát', locationReason:'Chưa có GPS', ...initial};
@@ -31,7 +31,7 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
       },
       './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:'session'}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
       '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},
-        getFieldInspectionTaskDetailReal:async()=>({data:{mode,status,requiredMeasurementType:4,latestSubmissionId:submission?.id},etag:'version'}),
+        getFieldInspectionTaskDetailReal:async()=>({data:{mode,status,requiredMeasurementType,latestSubmissionId:submission?.id},etag:'version'}),
         getFieldSubmissionDetailReal:async()=>({data:submission})},
       '../../src/api/crewFieldDraft':{
         currentFieldContext:()=>context, openFieldRuntime:async()=>({}),
@@ -45,7 +45,7 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
     },
   });
   s.render(); await s.flush();
-  if(status!=='Submitted'&&!command) {s.press('Chỉnh số đo');s.render();expand(s,`Sửa ${{DepressionDepth:'Độ sâu chỗ lõm'}[initial.type]??'Diện tích hư hại'}`);s.render();}
+  if(status!=='Submitted'&&!command) {s.press('Chỉnh số đo');s.render();expand(s,`Sửa ${{DepressionDepth:'Độ sâu chỗ lõm'}[initial.type ?? (requiredMeasurementType === 1 ? 'DepressionDepth' : 'Area')]??'Diện tích hư hại'}`);s.render();}
   return {s,calls,saved:()=>saved,input:()=>s.nodes().find(n=>n.type==='InputField'&&n.props.label==='Dụng cụ đo thực tế')};
 }
 
@@ -195,4 +195,57 @@ for(const editor of ['measurements','position'])test('FIELD '+editor+' modal own
  const before=JSON.stringify(h.saved());const count=h.calls.length;
  await safe.props.header.props.onBack();await h.s.flush();
  assert.equal(h.calls.length,count+1);assert.equal(JSON.stringify(h.saved()),before,'layout must preserve stored measurements, proof and command');h.s.unmount();
+});
+
+for (const unit of ['mm', 'cm', 'm']) {
+  test(`FIELD Fast Track initializes the main API-080 sample in the API-146 unit ${unit}`, async () => {
+    const rules = [{code:'DepressionDepth', unit, minimum:0, maximum:3}];
+    const h = await mounted('', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules, [], 1);
+    const text = h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' ');
+    assert.ok(text.includes(`0–3 ${unit}`));
+    assert.doesNotMatch(text, /Diện tích hư hại|Độ chênh tấm/);
+    h.s.input('Giá trị đo thực', '1.2');
+    h.s.press('Lưu nháp số đo');
+    await h.s.flush();
+    assert.deepEqual(h.saved().measurements.map(({type,value,unit})=>[type,value,unit]), [['DepressionDepth',1.2,unit]]);
+    h.s.unmount();
+  });
+}
+
+test('FIELD Area-only policy keeps the API-080 depth requirement without assigning it a policy range', async () => {
+  const rules = [{code:'Area', unit:'m²', minimum:0, maximum:3}];
+  const h = await mounted('', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules, [], 1);
+  const text = h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' ').replace(/\s+/g, ' ');
+  assert.match(text, /Độ sâu chỗ lõm Loại đo chính · Còn thiếu số đo/);
+  assert.match(text, /Diện tích hư hại Tiêu chí sửa nhanh · Còn thiếu số đo Ngưỡng sửa nhanh: 0–3 m²/);
+  assert.doesNotMatch(text, /Độ chênh tấm|0–3 cm/);
+  h.s.press('Nhập diện tích hư hại');
+  h.s.render();
+  h.s.input('Giá trị đo thực', '1');
+  h.s.press('Lưu nháp số đo');
+  await h.s.flush();
+  assert.deepEqual(h.saved().measurements.map(({type,value,unit})=>[type,value,unit]), [['DepressionDepth',null,'cm'],['Area',1,'m²']]);
+  h.s.unmount();
+});
+
+test('FIELD Fast Track preserves a restored value in its original unit and guards manual relabeling', async () => {
+  const rules = [{code:'DepressionDepth', unit:'m', minimum:0, maximum:3}];
+  const h = await mounted('Thước', null, {type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:23}, undefined, undefined, 'CONDITIONAL_FT', rules, undefined, 1);
+  const button = () => h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='m');
+  assert.equal(button().props.disabled,true);
+  h.s.press('Lưu nháp số đo');
+  await h.s.flush();
+  assert.equal(h.saved().measurements[0].unit,'cm');
+  assert.equal(h.saved().measurements[0].value,23);
+  h.s.press('Chỉnh số đo');
+  expand(h.s,'Sửa Độ sâu chỗ lõm');
+  h.s.input('Giá trị đo thực','');
+  assert.equal(button().props.disabled,false);
+  h.s.press('m');
+  h.s.input('Giá trị đo thực','0.23');
+  h.s.press('Lưu nháp số đo');
+  await h.s.flush();
+  assert.equal(h.saved().measurements[0].unit,'m');
+  assert.equal(h.saved().measurements[0].value,0.23);
+  h.s.unmount();
 });
