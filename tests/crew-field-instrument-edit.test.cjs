@@ -8,20 +8,27 @@ vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T0
 function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(row,label);row.props.onPress();s.render();}
 
 // Executes the shipped screen hooks and handlers; native rendering is checked separately.
-async function mounted(instrument, command = null, initial = {}, status, submission, mode = 'MEASURE_ONLY') {
+async function mounted(instrument, command = null, initial = {}, status, submission, mode = 'MEASURE_ONLY', policyRules = [], restoredMeasurements) {
   const context = {actor:'crew', scope:'session', environment:'test', projectId:'project', taskId:'task'};
   const measurement = {sampleId:'sample', type:'Area', dimension:'AREA', unit:'m²', value:1,
     state:'KNOWN', instrument, method:'Quan sát', locationReason:'Chưa có GPS', ...initial};
-  let saved = {measurements:[measurement], captures:[], locationProof:null, command};
+  let saved = {measurements:restoredMeasurements ?? [measurement], captures:[], locationProof:null, command};
   const calls = [];let nextId=0;
   const s = screen('app/(crew)/field-review.tsx', {
     expose:'CrewFieldReviewScreenContent', exportName:'CrewFieldReviewScreenContent',
-    props:{task:{id:'task',projectId:'project',task_mode:'MEASURE_ONLY',detail:{mode:'FIELD'}}},
+    props:{task:{id:'task',projectId:'project',task_mode:mode,detail:{mode:'FIELD'}}},
     modules:{
       'react-native-safe-area-context':{SafeAreaProvider:'SafeAreaProvider'},
       '../../src/components/AppHeader':{AppHeader:'AppHeader'},
       '../../src/components/Card':{Card:'Card'}, '../../src/components/Chip':{Chip:'Chip'},
       '../../src/components/Toast':{Toast:'Toast'}, 'expo-crypto':{randomUUID:()=> `new-sample-${++nextId}`},
+      '../../src/components/crew/CrewFastTrackMeasurementGuide':{
+        CrewFastTrackMeasurementGuide:'CrewFastTrackMeasurementGuide',
+        useFastTrackMeasurementPolicy:(_projectId, _taskId, enabled)=>({
+          view:enabled && policyRules.length ? {rules:policyRules} : null, state:'ready', read:async()=>{},
+        }),
+        verifiedMeasurementPolicyRules:view=>view?.rules??null,
+      },
       './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:'session'}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
       '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},
         getFieldInspectionTaskDetailReal:async()=>({data:{mode,status,requiredMeasurementType:4,latestSubmissionId:submission?.id},etag:'version'}),
@@ -42,11 +49,42 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
   return {s,calls,saved:()=>saved,input:()=>s.nodes().find(n=>n.type==='InputField'&&n.props.label==='Dụng cụ đo thực tế')};
 }
 
+test('FIELD Fast Track lists assigned rules and restores saved measurements', async () => {
+  const rules = [
+    {code:'Area',unit:'m²',minimum:0,maximum:3},
+    {code:'DepressionDepth',unit:'mm',minimum:0,maximum:30},
+  ];
+  const h = await mounted('Thước', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules);
+  const statuses = screen => screen.nodes().filter(node => node.type === 'Text')
+    .flatMap(node => node.props.children).join(' ').replace(/\s+/g, ' ');
+  assert.match(statuses(h.s), /Loại đo chính · Tiêu chí sửa nhanh · Đã nhập số đo/);
+  assert.match(statuses(h.s), /Tiêu chí sửa nhanh · Còn thiếu số đo/);
+  assert.equal(h.saved().measurements.length, 1);
+  h.s.press('Nhập độ sâu chỗ lõm');
+  h.s.render();
+  assert.equal(h.s.nodes().some(node => node.props.accessibilityLabel === 'Bỏ Độ sâu chỗ lõm'), false);
+  h.s.input('Giá trị đo thực', '4');
+  assert.doesNotMatch(statuses(h.s), /Còn thiếu số đo/);
+  h.s.press('Lưu nháp số đo');
+  await h.s.flush();
+  const measurements = h.saved().measurements;
+  assert.deepEqual(measurements.map(({type, value, unit}) => [type, value, unit]), [
+    ['Area', 1, 'm²'], ['DepressionDepth', 4, 'mm'],
+  ]);
+  assert.equal(measurements[0].sampleId, 'sample');
+  h.s.unmount();
+  const restored = await mounted('Thước', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules, measurements);
+  assert.doesNotMatch(statuses(restored.s), /Còn thiếu số đo/);
+  assert.equal(restored.saved().measurements[1].sampleId, measurements[1].sampleId);
+  restored.s.unmount();
+});
+
 test('FIELD policy guidance appears only inside an open conditional Fast Track measurement editor',async()=>{
  for(const mode of ['MEASURE_ONLY','NORMAL','CONDITIONAL_FT']) {
   const h=await mounted('Thước',null,{type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:23},undefined,undefined,mode);
   const guide=()=>h.s.nodes().filter(n=>n.type==='CrewFastTrackMeasurementGuide');
   assert.equal(guide().length,mode==='CONDITIONAL_FT'?1:0);
+  assert.equal(h.s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Số đo cần thực hiện')),mode==='CONDITIONAL_FT');
   if(mode==='CONDITIONAL_FT') {
    assert.equal(guide()[0].props.taskId,'task');assert.equal(guide()[0].props.projectId,'project');
    assert.equal(guide()[0].props.measurement.value,23);

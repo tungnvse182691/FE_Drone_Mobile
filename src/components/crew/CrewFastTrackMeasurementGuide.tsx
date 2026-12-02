@@ -8,7 +8,8 @@ import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../
 import { CrewContentTransition, CrewPressable } from './CrewMotion';
 
 type Measurement = Pick<FieldMeasurementInput, 'type' | 'value' | 'unit'>;
-type Props = { projectId: string; taskId: string; measurement: Measurement };
+type Props = { projectId: string; taskId: string; measurement: Measurement; policy?: MeasurementPolicyRead };
+type MeasurementPolicyRead = { view: RepairEligibilityReadView | null; state: 'loading' | 'ready' | 'error'; read: () => Promise<void> };
 const keepActual = 'Giữ số đo thực tế. Máy chủ xác nhận điều kiện sửa nhanh khi đánh giá và bắt đầu thi công.';
 const unknown = { range: null, message: 'Chưa xác định ngưỡng sửa nhanh từ chính sách hiện tại.' };
 
@@ -32,20 +33,27 @@ export function measurementPolicyDisplayRange(view: RepairEligibilityReadView, m
   return `${shiftedDecimal(rule.minimum, shift)}–${shiftedDecimal(rule.maximum, shift)} ${measurement.unit}`;
 }
 
-/** Presentation only: never grants execution authority or modifies measurements. */
-export function measurementPolicyGuide(view: RepairEligibilityReadView, measurement: Measurement): {range: string | null; message: string; notApplicable?: boolean} {
+export function verifiedMeasurementPolicyRules(view: RepairEligibilityReadView | null) {
+  if (!view) return null;
   if (view.policyState !== 'CONFIGURED' || !view.policyRevisionId || !view.policyContentHash ||
       view.missingReasons.some(reason => reason === 'PINNED_POLICY_SOURCE_MISMATCH' || reason === 'POLICY_UNAVAILABLE') ||
-      !Array.isArray(view.rules) || !view.rules.length) return unknown;
+      !Array.isArray(view.rules) || !view.rules.length) return null;
   const codes = new Set<string>();
   for (const rule of view.rules) {
     if (!rule || typeof rule.code !== 'string' || !rule.code.trim() || codes.has(rule.code) ||
         typeof rule.unit !== 'string' || !rule.unit.trim() || rule.unit.length > 16 ||
         !Number.isFinite(rule.minimum) || !Number.isFinite(rule.maximum) ||
-        rule.minimum < 0 || rule.maximum < rule.minimum) return unknown;
+        rule.minimum < 0 || rule.maximum < rule.minimum) return null;
     codes.add(rule.code);
   }
-  const rule = view.rules.find(candidate => candidate.code === measurement.type);
+  return view.rules;
+}
+
+/** Presentation only: never grants execution authority or modifies measurements. */
+export function measurementPolicyGuide(view: RepairEligibilityReadView, measurement: Measurement): {range: string | null; message: string; notApplicable?: boolean} {
+  const rules = verifiedMeasurementPolicyRules(view);
+  if (!rules) return unknown;
+  const rule = rules.find(candidate => candidate.code === measurement.type);
   // Absence in a validated policy is not a read failure or a measurement error.
   if (!rule) return {range:null, message:'', notApplicable:true};
   // Preserve all server decimal digits; do not round a threshold into a different boundary.
@@ -57,37 +65,57 @@ export function measurementPolicyGuide(view: RepairEligibilityReadView, measurem
   return {range, message:'Trong khoảng số đo; chưa xác nhận đủ điều kiện thi công.'};
 }
 
-export function CrewFastTrackMeasurementGuide(props: Props) {
-  const identity = currentQueueIdentity();
-  if (!identity || identity.role !== 'REPAIR_CREW') return null;
-  return <MeasurementPolicyRead key={JSON.stringify([identity, props.projectId, props.taskId])} {...props} identity={identity}/>;
-}
-
-function MeasurementPolicyRead({identity, projectId, taskId, measurement}: Props & {identity: QueueIdentity}) {
-  const [expanded, setExpanded] = useState(false);
-  const [view, setView] = useState<RepairEligibilityReadView | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+export function useFastTrackMeasurementPolicy(
+  projectId: string,
+  taskId: string,
+  enabled: boolean,
+  taskVersion?: string,
+  bindingId?: string,
+  itemVersion?: string,
+): MeasurementPolicyRead {
+  const currentIdentity = currentQueueIdentity();
+  const identity = currentIdentity?.role === 'REPAIR_CREW' ? currentIdentity : null;
+  const scope = enabled && identity ? JSON.stringify([identity, projectId, taskId, taskVersion, bindingId, itemVersion]) : null;
+  const [result, setResult] = useState<{ scope: string; view: RepairEligibilityReadView | null; state: MeasurementPolicyRead['state'] } | null>(null);
   const sequence = useRef(0), inFlight = useRef(false);
   const read = async () => {
-    if (inFlight.current || !sameQueueIdentity(identity)) return;
+    if (!scope || !identity || inFlight.current || !sameQueueIdentity(identity)) return;
     const request = ++sequence.current;
-    inFlight.current = true; setView(null); setState('loading');
+    inFlight.current = true;
+    if (result?.scope === scope) setResult({ scope, view: null, state: 'loading' });
     try {
       const result = await readAssignedFastTrackEligibility(identity, projectId, taskId);
-      if (sequence.current === request && sameQueueIdentity(identity)) {setView(result.eligibility); setState('ready');}
+      if (taskVersion !== undefined && (result.task.version !== taskVersion ||
+          result.eligibility.bindingId !== bindingId || result.itemVersion !== itemVersion)) throw Error('crew_task_changed');
+      if (sequence.current === request && sameQueueIdentity(identity)) setResult({ scope, view: result.eligibility, state: 'ready' });
     } catch {
-      if (sequence.current === request && sameQueueIdentity(identity)) setState('error');
+      if (sequence.current === request && sameQueueIdentity(identity)) setResult({ scope, view: null, state: 'error' });
     } finally {
       if (sequence.current === request) inFlight.current = false;
     }
   };
   useEffect(() => {
     void read();
-    return () => {sequence.current++; inFlight.current = false;};
-    // The keyed parent remounts for a new task/identity. Typing must not refetch.
+    return () => { sequence.current++; inFlight.current = false; };
+    // Typing must not read again. Scope contains the actor, environment and task versions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identity.actor, identity.role, identity.environment, identity.scope, identity.partition, projectId, taskId]);
-  const guide = view && sameQueueIdentity(identity) ? measurementPolicyGuide(view, measurement) : null;
+  }, [scope]);
+  if (!scope) return { view: null, state: 'error', read };
+  if (result?.scope !== scope || !identity || !sameQueueIdentity(identity)) return { view: null, state: 'loading', read };
+  return { view: result.view, state: result.state, read };
+}
+
+export function CrewFastTrackMeasurementGuide(props: Props) {
+  const identity = currentQueueIdentity();
+  if (!identity || identity.role !== 'REPAIR_CREW') return null;
+  return <MeasurementPolicyRead key={JSON.stringify([identity, props.projectId, props.taskId])} {...props} identity={identity}/>;
+}
+
+function MeasurementPolicyRead({identity, projectId, taskId, measurement, policy}: Props & {identity: QueueIdentity}) {
+  const ownPolicy = useFastTrackMeasurementPolicy(projectId, taskId, !policy && sameQueueIdentity(identity));
+  const {view, state, read} = policy ?? ownPolicy;
+  const [expanded, setExpanded] = useState(false);
+  const guide = view ? measurementPolicyGuide(view, measurement) : null;
   const displayRange = view && guide?.range ? measurementPolicyDisplayRange(view, measurement) : null;
   if (state === 'ready' && guide?.notApplicable) return null;
   return <View style={styles.panel}>
