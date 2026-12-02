@@ -9,7 +9,9 @@ function harness(){
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/reporterApi.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,require:name=>{
     if(name==='./client')return {apiClient:{get:async(...args)=>{calls.push(args);return respond(...args);}},bareClient:{get(){throw Error('anonymous_forbidden');}}};
-    if(name==='./problemDetails')return {parseProblemDetails:()=>({})};throw Error(name);
+    if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
+    if(name==='./reporterOtp')return {};
+    throw Error(name);
   }});
   return {api:module.exports,calls,respond:fn=>respond=fn};
 }

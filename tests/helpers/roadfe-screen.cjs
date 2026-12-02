@@ -34,9 +34,14 @@ function screen(file, options = {}) {
     useMemo: (fn,deps) => { const i=cursor++; if(!slots[i]||changed(slots[i].deps,deps))slots[i]={deps,value:fn()};return slots[i].value; },
     useEffect: (fn,deps) => { const i=cursor++; if(!slots[i]||changed(slots[i].deps,deps)){
       const old=slots[i]; slots[i]={deps,cleanup:old?.cleanup}; effects.push(()=>{old?.cleanup?.(); slots[i].cleanup=fn();}); } },
+    useSyncExternalStore: (subscribe, getSnapshot) => {
+      const snapshot = getSnapshot();
+      react.useEffect(() => subscribe(() => { dirty = true; }), [subscribe]);
+      return snapshot;
+    },
   };
   let mediaRuntime;
-  const h = harness({rows:options.rows, modules:{react, 'expo-location':options.gps??{getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'})}, 'expo-file-system':{File:class{constructor(uri){this.uri=uri;}async arrayBuffer(){return (mediaRuntime?.files.get(this.uri)??Uint8Array.from([1,2,3])).buffer;}}}}});
+  const h = options.harness ?? harness({rows:options.rows, modules:{react, 'expo-location':options.gps??{getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'})}, 'expo-file-system':{File:class{constructor(uri){this.uri=uri;}async arrayBuffer(){return (mediaRuntime?.files.get(this.uri)??Uint8Array.from([1,2,3])).buffer;}}}}});
   h.transport.getFileMetadata=async()=>{h.calls.push(['metadata']);const row=[...h.rows.values()].find(r=>r.uri_local&&mediaRuntime?.files.has(r.uri_local));const bytes=row?mediaRuntime.files.get(row.uri_local):Uint8Array.from([1,2,3]);return {id:'file',status:'VERIFIED',version:'fv',checksumSha256:require('node:crypto').createHash('sha256').update(bytes).digest('hex'),sizeBytes:bytes.length};};
   const authMethods = {
     logout: () => h.logout(),
@@ -47,6 +52,14 @@ function screen(file, options = {}) {
   };
   const auth = Object.assign(selector=>selector({...h.getAuth(),...authMethods}), {getState:()=>({...h.getAuth(),...authMethods}),subscribe:h.subscribe});
   const params = options.params ?? { ...otpParams(), reportId: 'fixture-report' };
+  const seedOtp = async fixture => {
+    const { submitRegistration, getRegistrationRecovery, endRegistrationOtp } = h.load('src/api/reporterRegistrationRecovery.ts');
+    const old = getRegistrationRecovery();
+    if (old.kind === 'confirmed') endRegistrationOtp(old);
+    const { intentId, email, expiresAt, expiresAtMs, resendAtMs } = fixture;
+    await submitRegistration(async () => ({ intentId, expiresAt, expiresAtMs: Number(expiresAtMs), resendAtMs: Number(resendAtMs) }),
+      { email, password: 'fixture-only', displayName: 'Fixture', reporterType: 'CITIZEN' });
+  };
   const reporter = h.load('src/store/reporter.ts');
   const uploads = h.load('src/store/uploads.ts');
   const native = {Keyboard:{isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
@@ -78,9 +91,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/api/client'))return{bareClient:h.client};
     if(name.endsWith('/api/authApi'))return{loginReal:options.login??(async()=>{throw Error('fixture not configured');}),extractProblemCode:e=>e?.code??'unknown'};
     if(name.endsWith('/api/reporterApi'))return{...h.api,...options.api,extractProblemCode:e=>e?.code??'unknown'};
-    if(name.endsWith('/api/idempotency'))return file.endsWith('/otp-verify.tsx')
-      ? h.load('src/api/idempotency.ts')
-      : {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
+    if(name.endsWith('/api/idempotency'))return {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
@@ -113,13 +124,14 @@ function screen(file, options = {}) {
   const render = () => { if(!alive)throw Error('unmounted');cursor=0;dirty=false;tree=module.exports[options.exportName??'default'](options.props??{});while(effects.length)effects.shift()(); };
   const walk = n => !n?[]:Array.isArray(n)?n.flatMap(walk):typeof n==='object'?[n,...walk(n.props?.children)]:[];
   const nodes = () => walk(tree);
-  const flush = async () => { for(let i=0;i<12;i++){await new Promise(r=>setImmediate(r));if(dirty)render();} };
+  const initialOtp = file.endsWith('/otp-verify.tsx') && !options.harness && !options.unconfirmedOtp && params.expiresAt ? seedOtp(params) : null;
+  const flush = async () => { await initialOtp; for(let i=0;i<12;i++){await new Promise(r=>setImmediate(r));if(dirty)render();} };
   const find = predicate => { const found=nodes().find(predicate);if(!found)throw Error('UI node not found: '+file);return found; };
   const input = (label,value) => {find(n=>n.type==='InputField'&&n.props.label===label).props.onChangeText(value);render();};
   const press = title => find(n=>n.type==='Button'&&n.props.title===title).props.onPress();
   const tap = id => find(n=>n.props?.testID===id).props.onPress();
   const unmount = () => {alive=false;for(const slot of slots)slot?.cleanup?.();};
-  return {h,reporter,uploads,render,flush,nodes,input,press,tap,nav,blur:()=>focus.forEach(fn=>fn?.()),unmount,slots};
+  return {h,reporter,uploads,render,flush,nodes,input,press,tap,nav,seedOtp,blur:()=>focus.forEach(fn=>fn?.()),unmount,slots};
 }
 module.exports={screen,harness,deferred,otpIntent,otpParams};
 

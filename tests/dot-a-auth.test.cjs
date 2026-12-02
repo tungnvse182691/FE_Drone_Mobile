@@ -2,6 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {screen, harness, deferred, otpIntent} = require('./helpers/roadfe-screen.cjs');
 const title = 'Đăng ký và nhận mã xác thực';
+const recoveryTitle = 'Kiểm tra lần đăng ký trước';
 function registration(api) {
   let nextKey = 0;
   const s = screen('app/(auth)/register.tsx', {api, modules: {
@@ -23,9 +24,9 @@ for (const [status, code] of [[400,'validation_error'],[409,'duplicate_request']
       return otpIntent({ intentId: 'synthetic-intent', cooldownSeconds: 10 });
     }});
     await s.flush(); await s.press(title); await s.flush();
-    await s.press(title); await s.flush();
+    await s.press(recoveryTitle); await s.flush();
     const message = s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).filter(x=>typeof x==='string').join(' ');
-    await s.press(title); await s.flush();
+    await s.press(recoveryTitle); await s.flush();
     assert.equal(calls.length,3);
     assert.equal(calls[2].key,calls[0].key);
     assert.equal(calls[2].input,calls[0].input);
@@ -45,7 +46,9 @@ for (const [status,code] of [[400,'validation_error'],[409,'identity_email_confl
       return otpIntent({ intentId: 'corrected' });
     }});
     await s.flush(); await s.press(title); await s.flush();
-    s.input('Email','corrected@example.test'); await s.press(title); await s.flush();
+    s.input('Email','corrected@example.test');
+    s.input('Mật khẩu','synthetic-value');
+    await s.press(title); await s.flush();
     assert.equal(calls.length,2); assert.notEqual(calls[1].key,calls[0].key);
     s.unmount();
   });
@@ -70,13 +73,16 @@ test('registration leaves password policy validation to BE and checks the 254-ch
   const calls = [];
   const s = registration({registerReporterReal: async input => {
     calls.push(input);
-    throw {code: 'validation_error', response: {status: 400}};
+    throw {response: {status: 400, data: {code: 'validation_error'}}};
   }});
   s.input('Họ và tên', 'A');
   s.input('Mật khẩu', 'short');
   assert.equal(s.nodes().find(n => n.props?.title === title).props.disabled, false);
   await s.press(title);
   assert.equal(calls.length, 1);
+  await s.flush();
+  s.input('Mật khẩu', 'short');
+  assert.equal(s.nodes().find(n => n.props?.title === title).props.disabled, false);
   s.input('Email', `${'x'.repeat(251)}@a.vn`);
   assert.equal(s.nodes().find(n => n.props?.title === title).props.disabled, true);
   s.unmount();
@@ -114,17 +120,29 @@ test('Reporter registration and resend require a valid 202 intent and verify req
     {headers: {'Idempotency-Key': 'verify-key'}},
   ]);
 });
-test('A2 double tap, changed input/environment, and stale 202 cannot replace an uncertain attempt', async()=>{
-  const d=deferred(), calls=[];
-  const s=registration({registerReporterReal:(input,key)=>{calls.push({input,key});return d.promise;}});
+test('A2 double tap submits once and stale 202 cannot leak into a new anonymous scope', async()=>{
+  const firstResponse=deferred(), secondResponse=deferred(), calls=[];
+  const s=registration({registerReporterReal:(input,key)=>{
+    calls.push({input,key});
+    return calls.length === 1 ? firstResponse.promise : secondResponse.promise;
+  }});
   await s.flush();
   const first=s.press(title); const second=s.press(title);
   assert.equal(calls.length,1);
-  s.h.login(); d.resolve({intentId:'old-session',resendAfterSeconds:0});
+  s.h.login(); firstResponse.resolve(otpIntent({intentId:'old-session'}));
   await Promise.all([first,second]); await s.flush(); assert.equal(s.nav.length,0);
-  s.input('Email','other@example.test'); await s.press(title); await s.flush();
-  assert.equal(calls.length,1);
-  s.input('Email','fixture@example.test'); s.h.client.defaults.baseURL='https://other.example.test/api/v1';
-  await s.press(title); await s.flush(); assert.equal(calls.length,1);
-  assert.match(JSON.stringify(s.nodes()),/chưa được xác nhận/); s.unmount();
+  assert.ok(!s.nodes().some(n => n.props?.title === recoveryTitle));
+  s.h.logout();
+  s.h.client.defaults.baseURL='https://other.example.test/api/v1';
+  s.input('Email','other@example.test');
+  s.input('Mật khẩu','synthetic-value');
+  const next = s.press(title);
+  assert.equal(calls.length,2);
+  assert.notEqual(calls[1].key,calls[0].key);
+  assert.equal(calls[1].input.email,'other@example.test');
+  secondResponse.resolve(otpIntent({intentId:'new-session'}));
+  await next; await s.flush();
+  assert.equal(s.nav.length,1);
+  assert.equal(s.nav[0].params.intentId,'new-session');
+  s.unmount();
 });

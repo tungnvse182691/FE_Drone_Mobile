@@ -22,12 +22,6 @@ export function otpDeadlines(expiresAt: number, resendAfterSeconds: number, sent
   };
 }
 
-export function routeOtpDeadline(value: unknown): number | null {
-  if (typeof value !== 'string' || !/^-?\d+$/.test(value)) return null;
-  const time = Number(value);
-  return Number.isSafeInteger(time) ? time : null;
-}
-
 const OTP_PROBLEMS = {
   '400/registration_otp_invalid': ['invalid', 'Mã xác thực không đúng. Hãy kiểm tra mã mới nhất trong email.'],
   '400/validation_error': ['validation', 'Thông tin hoặc định dạng chưa hợp lệ. Vui lòng kiểm tra lại.'],

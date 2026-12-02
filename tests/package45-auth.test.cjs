@@ -23,7 +23,7 @@ test('OTP new intent resets old code and uses the new server cooldown', async ()
   const params=otpParams({intentId:'first'});
   const s=screen('app/(auth)/otp-verify.tsx',{params}); s.render(); await s.flush();
   s.nodes().find(n=>n.props?.testID==='otp-input').props.onChangeText('123456'); s.render();
-  Object.assign(params, otpParams({intentId:'second', cooldownSeconds:123})); s.render(); await s.flush();
+  Object.assign(params, otpParams({intentId:'second', cooldownSeconds:123})); await s.seedOtp(params); s.render(); await s.flush();
   assert.equal(s.nodes().find(n=>n.props?.testID==='otp-input').props.value,'');
   assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại mã sau 123s'));
   s.unmount();
@@ -92,6 +92,7 @@ for (const action of ['verify', 'resend']) {
     await s.press('Về màn đăng nhập');
     assert.equal(s.nav.at(-1), '/(auth)');
     params.intentId = 'fresh-intent';
+    await s.seedOtp(params);
     s.render();
     await s.flush();
     assert.equal(s.nodes().find(n => n.props?.testID === 'otp-input').props.value, '');

@@ -169,7 +169,7 @@ export async function verifyReporterOtpReal(
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
   if (response.status !== 200) throw new Error('reporter_verification_unexpected_status');
-  // email không có trong response — caller truyền lại từ params
+  // Response không có email. Caller lấy email từ ngữ cảnh đăng ký.
   return { tokens: response.data, email: '' };
 }
 

@@ -44,7 +44,7 @@ export default function LoginScreen() {
     active.current = true;
     generation.current++;
     const unsubscribe = useAuthStore.subscribe?.(() => { generation.current++; });
-    return () => { active.current = false; generation.current++; unsubscribe?.(); setShowPassword(false); setRecoveryOpen(false); };
+    return () => { active.current = false; generation.current++; unsubscribe?.(); setShowPassword(false); setRecoveryFlow(null); };
   }, []));
   const captureAttempt = () => {
     const attempt = generation.current;
@@ -57,7 +57,7 @@ export default function LoginScreen() {
     };
   };
 
-  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [recoveryFlow, setRecoveryFlow] = useState<'choice' | 'reporter' | 'employee' | null>(null);
   const isSubmitDisabled = !phoneOrEmail.trim() || !password.trim();
 
   const handleLogin = async () => {
@@ -212,7 +212,7 @@ export default function LoginScreen() {
               style={styles.submitButton}
             />
 
-            <Button variant="text" title="Quên mật khẩu?" style={{ marginTop: spacing.sm }} disabled={loading} onPress={() => setRecoveryOpen(true)} />
+            <Button variant="text" title="Quên mật khẩu?" style={{ marginTop: spacing.sm }} disabled={loading} onPress={() => setRecoveryFlow('choice')} />
             {isSubmitDisabled ? (
               <Text style={[typography.caption, styles.disabledReason]}>
                 Vui lòng nhập tài khoản và mật khẩu để tiếp tục
@@ -258,17 +258,27 @@ export default function LoginScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
-      <Modal visible={recoveryOpen} statusBarTranslucent animationType="fade" onRequestClose={() => setRecoveryOpen(false)}>
+      <Modal visible={recoveryFlow !== null} statusBarTranslucent animationType="fade" onRequestClose={() => setRecoveryFlow(null)}>
         <SafeAreaView style={styles.safe}>
           <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.recoveryContent} keyboardShouldPersistTaps="handled">
           <View style={[styles.loginCard, styles.recoveryCard]}>
             <Text style={typography.titleMd}>Quên mật khẩu</Text>
-            {recoveryOpen ? <ReporterPasswordReset onComplete={() => {
-              setPassword(''); setRecoveryOpen(false); setError(null);
+            {recoveryFlow === 'choice' && <>
+              <Text style={typography.bodyMd}>Bạn đang dùng loại tài khoản nào?</Text>
+              <Button variant="secondary" title="Người phản ánh" onPress={() => setRecoveryFlow('reporter')} />
+              <Button variant="secondary" title="Nhân viên" onPress={() => setRecoveryFlow('employee')} />
+            </>}
+            {recoveryFlow === 'employee' && <Text style={typography.bodyMd}>
+              Nhân viên hãy liên hệ quản trị viên hoặc giám sát viên phụ trách để được đặt lại mật khẩu.
+            </Text>}
+            {recoveryFlow === 'reporter' && <ReporterPasswordReset onComplete={() => {
+              setPassword(''); setRecoveryFlow(null); setError(null);
               router.replace({ pathname: '/(auth)', params: { passwordChanged: '1' } });
-            }} /> : null}
-            <Button variant="secondary" title="Đóng" onPress={() => setRecoveryOpen(false)} />
+            }} />}
+            {recoveryFlow !== null && recoveryFlow !== 'choice' &&
+              <Button variant="text" title="Đổi loại tài khoản" onPress={() => setRecoveryFlow('choice')} />}
+            <Button variant="secondary" title="Đóng" onPress={() => setRecoveryFlow(null)} />
           </View>
           </ScrollView>
           </KeyboardAvoidingView>

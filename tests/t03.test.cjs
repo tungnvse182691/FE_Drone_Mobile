@@ -10,6 +10,7 @@ function harness(){
   vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,require:name=>{
     if(name==='./client')return {apiClient,bareClient:{}};
     if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
+    if(name==='./reporterOtp')return {};
     throw Error(name);
   }});
   return {api:module.exports,calls,respond:fn=>{respond=fn;}};

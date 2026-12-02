@@ -107,8 +107,10 @@ test('authenticated account exposes change password without obsolete recovery re
  assert.ok(!h.nodes().some(n=>n.props.title==='Gửi yêu cầu khôi phục'));assert.equal(h.h.calls.length,0);h.unmount();
 });
 
-test('login recovery uses only Reporter reset component without employee request controls',async()=>{
+test('login recovery mounts Reporter reset only after choosing Reporter',async()=>{
  const h=screenHarness('app/(auth)/index.tsx',{user:null,token:null,status:'SIGNED_OUT'});await h.press('Quên mật khẩu?');h.render();
+ assert.ok(!h.nodes().some(n=>n.type==='ReporterPasswordReset'));
+ await h.press('Người phản ánh');h.render();
  assert.ok(h.nodes().some(n=>n.type==='ReporterPasswordReset'));
  assert.ok(!h.nodes().some(n=>['Nhân viên','Người phản ánh','Gửi yêu cầu khôi phục'].includes(n.props.title)));
  assert.equal(h.calls.length,0);

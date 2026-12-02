@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -15,10 +16,14 @@ import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
 import { registerReporterReal } from '../../src/api/reporterApi';
-import { reporterOtpProblem } from '../../src/api/reporterOtp';
-import { uuidv4 } from '../../src/utils/uuid';
-import { useAuthStore } from '../../src/store/auth';
-import { bareClient } from '../../src/api/client';
+import {
+  endRegistrationOtp,
+  getRegistrationRecovery,
+  registrationIsLive,
+  submitRegistration,
+  subscribeRegistrationRecovery,
+  type ConfirmedRegistration,
+} from '../../src/api/reporterRegistrationRecovery';
 import { AUTH_OTP_VERIFY } from '../../src/constants/routes';
 
 type ReporterTypeValue = 'CITIZEN' | 'INVESTOR_REPRESENTATIVE';
@@ -32,106 +37,69 @@ const REPORTER_TYPES: { value: ReporterTypeValue; label: string; hint: string }[
   },
 ];
 
-const UNKNOWN_REGISTRATION = 'Kết quả đăng ký chưa được xác nhận. Giữ nguyên thông tin khi thử lại trong phiên ứng dụng này.';
-
-// Memory only: uncertain attempts survive screen remount, never disk/routes/logs.
-let pendingRegistration: { environment: string; key: string; input: Parameters<typeof registerReporterReal>[0] } | null = null;
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ReporterRegisterScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ recoveryEmail?: string; otpRecovery?: string }>();
-  const recovery = params.otpRecovery === '1';
-  const suggestedEmail = params.recoveryEmail;
+  const { otpRecovery } = useLocalSearchParams<{ otpRecovery?: string }>();
+  const recovery = useSyncExternalStore(subscribeRegistrationRecovery, getRegistrationRecovery, getRegistrationRecovery);
   const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState(() => recovery && typeof suggestedEmail === 'string' &&
-    suggestedEmail.length <= 254 && EMAIL_PATTERN.test(suggestedEmail) ? suggestedEmail : '');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [reporterType, setReporterType] = useState<ReporterTypeValue>('CITIZEN');
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const busy = useRef(false);
-  const retryAt = useRef<number | null>(null);
+  const [, setTime] = useState(Date.now);
   const active = useRef(true);
   const generation = useRef(0);
+  const refreshTime = useCallback(() => setTime(Date.now()), []);
   useFocusEffect(useCallback(() => {
     active.current = true;
     generation.current++;
-    const unsubscribe = useAuthStore.subscribe?.(() => { generation.current++; });
-    return () => { active.current = false; generation.current++; unsubscribe?.(); };
-  }, []));
+    refreshTime();
+    return () => { active.current = false; generation.current++; };
+  }, [refreshTime]));
+
+  const live = recovery.kind === 'confirmed' && registrationIsLive(recovery);
+  const waitingToRetry = recovery.kind === 'unknown' && (recovery.retryAt ?? 0) > Date.now();
+  useEffect(() => {
+    if (!live && !waitingToRetry) return;
+    const timer = setInterval(refreshTime, 1000);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') refreshTime();
+    });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, [live, waitingToRetry, refreshTime]);
+
+  const loading = recovery.kind === 'registering';
+  const consumed = recovery.kind === 'confirmed' && recovery.end === 'consumed';
+  const showForm = recovery.kind === 'idle' || (recovery.kind === 'confirmed' && !live && !consumed);
+  const originalEmail = recovery.kind === 'confirmed' ? recovery.email : null;
+  const normalizedEmail = originalEmail ?? email.trim().toLowerCase();
 
   const canSubmit =
     Boolean(displayName.trim()) &&
-    email.trim().length <= 254 &&
-    EMAIL_PATTERN.test(email.trim()) &&
+    normalizedEmail.length <= 254 &&
+    EMAIL_PATTERN.test(normalizedEmail) &&
     Boolean(password.trim());
 
-  const handleRegister = async () => {
-    if (busy.current) return;
-    if (retryAt.current !== null && retryAt.current > Date.now()) {
-      setError('Vui lòng chờ hết thời gian giới hạn trước khi thử đăng ký lại.');
+  const openOtp = (session: ConfirmedRegistration) => {
+    if (!active.current || getRegistrationRecovery() !== session || !registrationIsLive(session)) {
+      refreshTime();
       return;
     }
-    if (!canSubmit) {
-      setError('Vui lòng nhập họ tên, email hợp lệ và mật khẩu.');
-      return;
-    }
+    router.push({ pathname: AUTH_OTP_VERIFY, params: { intentId: session.intent.intentId } });
+  };
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const input = { email: normalizedEmail, password, displayName: displayName.trim(), reporterType };
-    const environment = bareClient.defaults.baseURL ?? '';
-    if (pendingRegistration && (pendingRegistration.environment !== environment ||
-        JSON.stringify(pendingRegistration.input) !== JSON.stringify(input))) {
-      setError('Lần đăng ký trước chưa được xác nhận. Giữ nguyên nội dung để thử lại.');
-      return;
-    }
-    const firstDispatch = pendingRegistration === null;
-    const attempt = pendingRegistration ?? { environment, input: Object.freeze(input), key: uuidv4() };
-    pendingRegistration = attempt;
+  const handleRegister = async (retry: boolean) => {
+    if (!active.current || (!retry && (!canSubmit || !showForm))) return;
     const capturedGeneration = generation.current;
-    const { token: capturedToken, status: capturedStatus, user } = useAuthStore.getState();
-    const capturedActor = user?.id;
-    const isCurrent = () => {
-      const live = useAuthStore.getState();
-      return active.current && generation.current === capturedGeneration && bareClient.defaults.baseURL === environment &&
-        live.token === capturedToken && live.status === capturedStatus && live.user?.id === capturedActor;
-    };
-    busy.current = true;
-    setLoading(true);
-    setError(null);
-    try {
-      const intent = await registerReporterReal(attempt.input, attempt.key);
-      if (!isCurrent()) return;
-      pendingRegistration = null;
-      setPassword('');
-      router.push({
-        pathname: AUTH_OTP_VERIFY,
-        params: {
-          intentId: intent.intentId,
-          email: normalizedEmail,
-          expiresAt: intent.expiresAt,
-          expiresAtMs: String(intent.expiresAtMs),
-          resendAtMs: String(intent.resendAtMs),
-        },
-      });
-    } catch (err) {
-      if (!isCurrent()) return;
-      const problem = reporterOtpProblem(err);
-      retryAt.current = problem.retryAt;
-      const definitivelyRejected = firstDispatch && (problem.kind === 'validation' || problem.kind === 'identity');
-      if (definitivelyRejected) {
-        pendingRegistration = null;
-        setError(problem.message);
-      } else {
-        setError(`${problem.message} ${UNKNOWN_REGISTRATION}`);
-      }
-    } finally {
-      busy.current = false;
-      setLoading(false);
-    }
+    const submitted = submitRegistration(registerReporterReal, retry ? undefined : {
+      email: normalizedEmail, password, displayName: displayName.trim(), reporterType,
+    });
+    setPassword('');
+    setShowPassword(false);
+    const session = await submitted;
+    if (session && generation.current === capturedGeneration) openOtp(session);
   };
 
   return (
@@ -159,38 +127,34 @@ export default function ReporterRegisterScreen() {
 
           <View style={styles.card}>
             <Text style={[typography.caption, styles.intro]}>
-              {recovery ? 'Dùng email và mật khẩu ban đầu để đăng ký lại. Vui lòng tự nhập lại mật khẩu.' :
-                'Tài khoản dùng email cá nhân. Mã xác thực sẽ được gửi tới email sau khi đăng ký.'}
+              {live ? 'Bạn có thể quay lại bước nhập mã xác thực trong phiên này.' :
+                consumed ? 'Nếu đã xác thực email, hãy đăng nhập để tiếp tục.' :
+                loading ? 'Đang kiểm tra yêu cầu đăng ký…' :
+                recovery.kind === 'unknown' ? 'Lần đăng ký trước chưa được xác nhận. Kiểm tra lại sẽ dùng thông tin đã gửi trong phiên này.' :
+                originalEmail || otpRecovery === '1' ? 'Dùng email và mật khẩu ban đầu để đăng ký lại sau khi mã hết hạn.' :
+                'Tài khoản dùng email cá nhân. Sau khi đăng ký, hãy kiểm tra email để lấy mã xác thực.'}
             </Text>
 
+            {showForm && <>
             <InputField
               label="Họ và tên"
               value={displayName}
-              onChangeText={(text) => {
-                setDisplayName(text);
-                if (error) setError(null);
-              }}
+              onChangeText={setDisplayName}
               placeholder="Nguyễn Văn Dân"
               autoCapitalize="words"
             />
-            <InputField
+            {originalEmail ? <Text style={typography.bodyMd}>Email đã nhập: {originalEmail}</Text> : <InputField
               label="Email"
               value={email}
-              onChangeText={(text) => {
-                setEmail(text);
-                if (error) setError(null);
-              }}
+              onChangeText={setEmail}
               placeholder="ten@gmail.com"
               keyboardType="email-address"
               autoCapitalize="none"
-            />
+            />}
             <InputField
               label="Mật khẩu"
               value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                if (error) setError(null);
-              }}
+              onChangeText={setPassword}
               placeholder="Nhập mật khẩu"
               secureTextEntry={!showPassword}
               autoCorrect={false}
@@ -233,16 +197,16 @@ export default function ReporterRegisterScreen() {
                 );
               })}
             </View>
+            </>}
 
-            {error ? <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{error}</Text> : null}
-
-            <Button
-              variant="primary"
-              title="Đăng ký và nhận mã xác thực"
-              loading={loading}
-              disabled={loading || !canSubmit}
-              onPress={handleRegister}
-            />
+            {'notice' in recovery && recovery.notice ?
+              <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{recovery.notice}</Text> : null}
+            {live && <Button variant="primary" title="Tiếp tục xác thực" onPress={() => openOtp(recovery)} />}
+            {recovery.kind === 'unknown' && <Button variant="primary" title="Kiểm tra lần đăng ký trước"
+              disabled={waitingToRetry} onPress={() => handleRegister(true)} />}
+            {showForm && <Button variant="primary" title={originalEmail ? 'Đăng ký lại' : 'Đăng ký và nhận mã xác thực'}
+              disabled={!canSubmit} onPress={() => handleRegister(false)} />}
+            {consumed && <Button variant="secondary" title="Đăng ký tài khoản khác" onPress={() => endRegistrationOtp(recovery)} />}
 
             <Pressable
               onPress={() => router.replace('/(auth)')}

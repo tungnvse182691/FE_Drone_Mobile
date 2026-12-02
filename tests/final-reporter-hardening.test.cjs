@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const { screen, deferred, harness, otpIntent, otpParams } = require('./helpers/roadfe-screen.cjs');
 
 const registerTitle = 'Đăng ký và nhận mã xác thực';
+const resumeTitle = 'Tiếp tục xác thực';
+const recoverTitle = 'Kiểm tra lần đăng ký trước';
 const verifyTitle = 'Xác nhận OTP';
 const resendTitle = 'Gửi lại mã xác thực';
 const replayTitle = 'Kiểm tra yêu cầu xác thực trước';
@@ -37,11 +39,30 @@ test('registration uncertain retry keeps exact payload/key and blocks edits', as
   fill(s);
   await s.press(registerTitle);
   await s.flush();
-  await s.press(registerTitle);
+  assert.equal(button(s, registerTitle), undefined);
+  assert.equal(s.nodes().find(node => node.props?.label === 'Mật khẩu'), undefined);
+  await s.press(recoverTitle);
   assert.deepEqual(calls[0], calls[1]);
-  s.input('Họ và tên', 'Other Fixture');
-  await s.press(registerTitle);
+  await s.flush();
+  assert.equal(button(s, registerTitle), undefined);
   assert.equal(calls.length, 2);
+});
+
+test('registration settles after back, prevents duplicate dispatch and resumes without a new write', async t => {
+  const pending = deferred();
+  let calls = 0;
+  const s = open(t, 'app/(auth)/register.tsx', { api: { registerReporterReal: () => { calls++; return pending.promise; } } });
+  fill(s);
+  const request = s.press(registerTitle);
+  await s.press(registerTitle);
+  s.blur();
+  pending.resolve(otpIntent());
+  await request;
+  assert.equal(s.nav.length, 0);
+  const next = open(t, 'app/(auth)/register.tsx', { harness: s.h });
+  await next.press(resumeTitle);
+  assert.equal(next.nav[0].params.intentId, 'fixture-intent');
+  assert.equal(calls, 1);
 });
 
 test('registration carries expiry and cooldown independently to OTP without password', async t => {
@@ -50,10 +71,77 @@ test('registration carries expiry and cooldown independently to OTP without pass
   fill(s);
   await s.press(registerTitle);
   const { params } = s.nav[0];
-  assert.equal(params.expiresAt, intent.expiresAt);
-  assert.equal(params.expiresAtMs, String(intent.expiresAtMs));
-  assert.equal(params.resendAtMs, String(intent.resendAtMs));
-  assert.doesNotMatch(JSON.stringify(params), /synthetic-value/);
+  assert.deepEqual(Object.keys(params), ['intentId']);
+  const recovery = s.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery();
+  assert.equal(recovery.intent.expiresAt, intent.expiresAt);
+  assert.equal(recovery.intent.resendAtMs, intent.resendAtMs);
+  assert.doesNotMatch(JSON.stringify(recovery), /synthetic-value/);
+});
+
+test('resend confirmed after back resumes the newest generation without calling either endpoint again', async t => {
+  const issued = otpIntent({ expirySeconds: 90 });
+  const newer = otpIntent({ expirySeconds: 400, cooldownSeconds: 123 });
+  const pending = deferred();
+  let registers = 0, resends = 0;
+  const form = open(t, 'app/(auth)/register.tsx', { api: { registerReporterReal: async () => { registers++; return issued; } } });
+  fill(form);
+  await form.press(registerTitle);
+  const otp = open(t, 'app/(auth)/otp-verify.tsx', { harness: form.h, params: form.nav[0].params,
+    api: { resendReporterOtpReal: () => { resends++; return pending.promise; } } });
+  await otp.flush();
+  const sending = otp.press(resendTitle);
+  otp.blur();
+  pending.resolve(newer);
+  await sending;
+  assert.equal(otp.nav.length, 0);
+  await form.flush();
+  await form.press(resumeTitle);
+  const reopened = open(t, 'app/(auth)/otp-verify.tsx', { harness: form.h, params: form.nav.at(-1).params });
+  await reopened.flush();
+  assert.ok(button(reopened, 'Gửi lại mã sau 123s'));
+  assert.equal(form.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery().intent.expiresAt, newer.expiresAt);
+  assert.deepEqual([registers, resends], [1, 1]);
+});
+
+test('replay returning an expired intent opens original-account recovery without dispatching a fresh command', async t => {
+  const calls = [];
+  const s = open(t, 'app/(auth)/register.tsx', { api: { registerReporterReal: async (...args) => {
+    calls.push(args);
+    if (calls.length === 1) throw Error('timeout');
+    return otpIntent({ expirySeconds: -10 });
+  } } });
+  fill(s);
+  await s.press(registerTitle);
+  await s.flush();
+  await s.press(recoverTitle);
+  await s.flush();
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(s.nav.length, 0);
+  assert.equal(button(s, resumeTitle), undefined);
+  assert.ok(button(s, 'Đăng ký lại'));
+  assert.match(ui(s), /Email đã nhập/);
+});
+
+test('definitive first rejection opens the form while a rejection on an uncertain replay keeps the original command', async t => {
+  const calls = [];
+  const s = open(t, 'app/(auth)/register.tsx', { api: { registerReporterReal: async (...args) => {
+    calls.push(args);
+    if (calls.length === 2) throw Error('timeout');
+    throw problem(409, 'identity_email_conflict', { detail: 'private diagnostic' });
+  } } });
+  fill(s);
+  await s.press(registerTitle);
+  await s.flush();
+  assert.ok(button(s, registerTitle));
+  assert.doesNotMatch(ui(s), /private diagnostic/);
+  fill(s);
+  await s.press(registerTitle);
+  await s.flush();
+  await s.press(recoverTitle);
+  await s.flush();
+  assert.ok(button(s, recoverTitle));
+  assert.notEqual(calls[0][1], calls[1][1]);
+  assert.deepEqual(calls[1], calls[2]);
 });
 
 test('OTP resend uncertain retry keeps the key, updates expiry and clears the previous code', async t => {
@@ -110,6 +198,7 @@ for (const action of ['verify', 'resend']) {
       if (changed === 'login') s.h.login('REPORTER', 'other');
       if (changed === 'generation') {
         Object.assign(params, otpParams({ expirySeconds: 800 }));
+        await s.seedOtp(params);
         s.render();
         await s.flush();
       }
@@ -118,27 +207,29 @@ for (const action of ['verify', 'resend']) {
       await request;
       await s.flush();
       assert.equal(s.nav.length, 0);
-      assert.equal(button(s, 'Gửi lại mã sau 123s'), undefined);
+      assert.equal(Boolean(button(s, 'Gửi lại mã sau 123s')), action === 'resend' && changed === 'blur');
       assert.equal(s.h.getAuth().user?.id, changed === 'login' ? 'other' : undefined);
     });
   }
 }
 
-for (const changed of ['blur', 'login']) {
+for (const changed of ['blur', 'login', 'environment']) {
   test('late registration cannot change navigation after ' + changed, async t => {
     const pending = deferred();
     const s = open(t, 'app/(auth)/register.tsx', { api: { registerReporterReal: () => pending.promise } });
     fill(s);
     const request = s.press(registerTitle);
     if (changed === 'blur') s.blur();
-    else s.h.login();
+    else if (changed === 'login') s.h.login();
+    else s.h.client.defaults.baseURL = 'alternate-fixture-env';
     pending.resolve(otpIntent({ cooldownSeconds: 123 }));
     await request;
     assert.equal(s.nav.length, 0);
+    if (changed !== 'blur') assert.equal(s.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery().kind, 'idle');
   });
 }
 
-test('foreground expires OTP, permits only exact pending verify replay, and recovery carries email only', async t => {
+test('foreground expires OTP, permits exact pending verify replay, and recovery reads email only from live memory', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 100_000 });
   let onAppState;
   const calls = [];
@@ -171,20 +262,21 @@ test('foreground expires OTP, permits only exact pending verify replay, and reco
   await s.press('Đăng ký lại');
   const recovery = s.nav[0];
   assert.equal(recovery.pathname, '/(auth)/register');
-  assert.deepEqual({ ...recovery.params }, { otpRecovery: '1', recoveryEmail: 'fixture@example.test' });
-  const form = open(t, 'app/(auth)/register.tsx', { params: recovery.params });
+  assert.deepEqual({ ...recovery.params }, { otpRecovery: '1' });
+  const form = open(t, 'app/(auth)/register.tsx', { harness: s.h, params: recovery.params });
   const field = label => form.nodes().find(node => node.props?.label === label);
-  assert.equal(field('Email').props.value, 'fixture@example.test');
+  assert.match(ui(form), /fixture@example\.test/);
   assert.equal(field('Mật khẩu').props.value, '');
   await s.press(replayTitle);
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(s.nav.at(-1), '/(reporter)/home');
+  assert.equal(s.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery().kind, 'idle');
 });
 
-test('missing expiry fails closed and does not fabricate a lifetime', async t => {
-  const s = open(t, 'app/(auth)/otp-verify.tsx', { params: { ...otpParams(), expiresAt: undefined } });
+test('a restored route after process restart cannot recreate a confirmed OTP window', async t => {
+  const s = open(t, 'app/(auth)/otp-verify.tsx', { params: otpParams(), unconfirmedOtp: true });
   await s.flush();
-  assert.match(ui(s), /Chưa xác nhận được thời hạn mã/);
+  assert.match(ui(s), /Nếu đã xác thực email, hãy đăng nhập/);
   assert.equal(button(s, verifyTitle), undefined);
   assert.equal(button(s, resendTitle), undefined);
   assert.ok(button(s, 'Đăng ký lại'));

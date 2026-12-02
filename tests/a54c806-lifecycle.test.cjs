@@ -119,10 +119,16 @@ test('FE3 panel opens exact assessment without playback and clears results on bl
 });
 
 
-test('Forgot password opens Reporter reset directly without employee choices or support request',async()=>{
+test('Forgot password separates employee instructions from Reporter reset',async()=>{
  let support=0;
  const ui=screen('app/(auth)/index.tsx',{modules:{'../../src/components/ReporterPasswordReset':{ReporterPasswordReset:'ReporterPasswordReset'},'../../src/api/authApi':{requestPasswordRecoveryReal:async()=>support++}}});
  ui.render();await ui.press('Quên mật khẩu?');ui.render();
+ assert.ok(!ui.nodes().some(n=>n.type==='ReporterPasswordReset'));
+ await ui.press('Nhân viên');ui.render();
+ assert.match(JSON.stringify(ui.nodes()),/liên hệ quản trị viên/i);
+ assert.ok(!ui.nodes().some(n=>n.type==='ReporterPasswordReset'));
+ await ui.press('Đóng');ui.render();await ui.press('Quên mật khẩu?');ui.render();
+ await ui.press('Người phản ánh');ui.render();
  assert.ok(ui.nodes().some(n=>n.type==='ReporterPasswordReset'));
  assert.equal(ui.nodes().some(n=>['Người phản ánh','Nhân viên','Gửi yêu cầu khôi phục'].includes(n.props.title)),false);
  const form=resetFixture();assert.match(JSON.stringify(form.nodes()),/nhân viên.*quản trị viên/i);form.unmount();

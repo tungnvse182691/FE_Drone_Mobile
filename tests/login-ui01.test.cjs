@@ -49,7 +49,7 @@ test('LOGIN-UI-01 retains the card and passive decoration with LOGIN-BRAND-02 pr
 
 test('LOGIN-UI-01 Reporter recovery opens and closes without an auth request',async()=>{
  let writes=0;const s=screen('app/(auth)/index.tsx',{modules:{'../../src/api/authApi':{requestPasswordRecoveryReal:async()=>writes++}}});s.render();
- await s.press('Quên mật khẩu?');s.render();assert.ok(s.nodes().some(n=>n.type==='ReporterPasswordReset'));
+ await s.press('Quên mật khẩu?');s.render();await s.press('Người phản ánh');s.render();assert.ok(s.nodes().some(n=>n.type==='ReporterPasswordReset'));
  assert.equal(writes,0);assert.ok(!s.nodes().some(n=>n.props.label==='Email khôi phục'));
  await s.press('Đóng');s.render();assert.equal(s.nodes().find(n=>n.type==='Modal').props.visible,false);
  assert.ok(!s.nodes().some(n=>n.type==='ReporterPasswordReset'));s.unmount();
