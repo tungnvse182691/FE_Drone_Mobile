@@ -57,6 +57,14 @@ Chi tiết theo [permission matrix](docs/specs/01_Product-and-Roles/02_Actor-Cli
 - Không tự ý tạo ổ R, mount ổ ảo hoặc chuyển dữ liệu sang ổ đĩa khác.
 - Cuối mỗi task phát sinh artifact lớn, báo dung lượng trống của ổ C và D trước và sau, đường dẫn artifact mới, lý do cần giữ, dữ liệu tạm đã cleanup và các mục cần owner duyệt xóa.
 
+### 4.2. Quy tắc commit theo đơn vị công việc
+
+- Gộp các thay đổi phục vụ cùng một lỗi, tính năng hoặc nhóm màn hình UI vào một commit có ý nghĩa. Đặt source, regression test và worklog liên quan trong cùng commit khi cùng phạm vi và worklog được phép cập nhật. Không chia commit theo từng file hoặc bước chỉnh sửa nhỏ.
+- Chỉ commit local khi đơn vị công việc đạt checkpoint ổn định, đã review diff và đạt các quality gate phù hợp ở mục 5. Tái dùng kết quả kiểm chứng còn hiệu lực theo `skills/code-review/SKILL.md`. Không chạy lại full regression chỉ để tạo commit.
+- Giữ checkpoint riêng cho thay đổi quan trọng về API, security, offline, storage hoặc recovery để có thể rollback đúng phạm vi. Với Warm Minimalism, ưu tiên commit theo từng nhóm MUI hoàn chỉnh.
+- Dùng Conventional Commits với loại phù hợp (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`). Stage theo đường dẫn cụ thể, kiểm staged diff và loại trừ WIP cùng các file ngoài phạm vi.
+- Áp dụng cho các công việc tiếp theo. Giữ nguyên lịch sử commit hiện có, không squash hoặc viết lại commit đã tồn tại. Không tự push, merge, đổi branch, reset, clean, stash hoặc rebase. Không force-push.
+
 ## 5. Hoàn thành checkpoint
 
 **Backend-first bắt buộc — owner 26/11/2026:** trước triển khai/sửa chức năng phải đọc source FE, source BE tại SHA đã pin, nghiệp vụ và API contract liên quan. Tận dụng API/workflow/permission, fixture/tài khoản QA hợp lệ, module/helper/component và Docker/emulator/tool được cấp; chi tiết thực thi tại `skills/roadguard/SKILL.md` mục 1. Không báo BE thiếu khi chưa chứng minh capability thực sự thiếu và không có phương án hợp lệ trong hệ thống hiện hành; báo cáo phải có source:line, API và chính xác phần cần bổ sung. Không tự sửa BE, bịa API, bypass bảo mật hoặc giả thành công.
