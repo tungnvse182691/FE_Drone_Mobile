@@ -30,7 +30,8 @@ import type {
 } from '../types/reporterReport';
 import type { TokenPair } from './client';
 import { parseProblemDetails } from './problemDetails';
-import type { AxiosError } from 'axios';
+import { otpDeadlines, parseOtpExpiry } from './reporterOtp';
+import type { AxiosError, AxiosResponse } from 'axios';
 
 // ---------------------------------------------------------------------------
 // Giữ các type export cho màn hình đang dùng reporterApi
@@ -53,7 +54,13 @@ export interface RegistrationIntentResponseDto {
   intentId: string;
   status: string;
   resendAfterSeconds: number;
+  expiresAt: string;
 }
+
+type TimedRegistrationIntent = RegistrationIntentResponseDto & {
+  expiresAtMs: number;
+  resendAtMs: number;
+};
 
 /** Shape dùng trong otp-verify.tsx khi verify trả token. */
 export interface VerifyOtpResult {
@@ -62,19 +69,23 @@ export interface VerifyOtpResult {
 }
 
 function readRegistrationIntent(
-  response: { status: number; data: RegistrationIntentResponseDto },
+  response: AxiosResponse<RegistrationIntentResponseDto>,
+  sentAt: number,
   expectedIntentId?: string,
-): RegistrationIntentResponseDto {
+): TimedRegistrationIntent {
   const intent = response.data;
+  const receivedAt = Date.now();
+  const expiresAt = parseOtpExpiry(intent?.expiresAt);
   if (response.status !== 202 || intent?.status !== 'PENDING_VERIFICATION' ||
       typeof intent.intentId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(intent.intentId) ||
       intent.intentId === '00000000-0000-0000-0000-000000000000' ||
       (expectedIntentId !== undefined && intent.intentId.toLowerCase() !== expectedIntentId.toLowerCase()) ||
-      !Number.isSafeInteger(intent.resendAfterSeconds) || intent.resendAfterSeconds < 0) {
+      expiresAt === null || !Number.isSafeInteger(intent.resendAfterSeconds) ||
+      intent.resendAfterSeconds < 0 || !Number.isSafeInteger(receivedAt + intent.resendAfterSeconds * 1000)) {
     throw new Error('reporter_registration_intent_unexpected');
   }
-  return intent;
+  return { ...intent, ...otpDeadlines(expiresAt, intent.resendAfterSeconds, sentAt, receivedAt, response.headers?.date) };
 }
 
 // ---------------------------------------------------------------------------
@@ -103,7 +114,8 @@ export async function registerReporterReal(
     reporterType: 'CITIZEN' | 'INVESTOR_REPRESENTATIVE';
   },
   idempotencyKey: string,
-): Promise<RegistrationIntentResponseDto> {
+): Promise<TimedRegistrationIntent> {
+  const sentAt = Date.now();
   const response = await bareClient.post<RegistrationIntentResponseDto>(
     '/auth/reporter-registrations',
     {
@@ -114,7 +126,7 @@ export async function registerReporterReal(
     },
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
-  return readRegistrationIntent(response);
+  return readRegistrationIntent(response, sentAt);
 }
 
 // ---------------------------------------------------------------------------
@@ -128,13 +140,14 @@ export async function registerReporterReal(
 export async function resendReporterOtpReal(
   intentId: string,
   idempotencyKey: string,
-): Promise<RegistrationIntentResponseDto> {
+): Promise<TimedRegistrationIntent> {
+  const sentAt = Date.now();
   const response = await bareClient.post<RegistrationIntentResponseDto>(
     '/auth/reporter-registrations/resend',
     { intentId },
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
-  return readRegistrationIntent(response, intentId);
+  return readRegistrationIntent(response, sentAt, intentId);
 }
 
 // ---------------------------------------------------------------------------

@@ -10,11 +10,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
 import { colors, radius, spacing, typography } from '../../src/design-tokens';
-import { registerReporterReal, extractProblemCode } from '../../src/api/reporterApi';
+import { registerReporterReal } from '../../src/api/reporterApi';
+import { reporterOtpProblem } from '../../src/api/reporterOtp';
 import { uuidv4 } from '../../src/utils/uuid';
 import { useAuthStore } from '../../src/store/auth';
 import { bareClient } from '../../src/api/client';
@@ -31,10 +32,6 @@ const REPORTER_TYPES: { value: ReporterTypeValue; label: string; hint: string }[
   },
 ];
 
-const REGISTER_ERRORS: Record<string, string> = {
-  validation_error: 'Thông tin đăng ký chưa hợp lệ. Vui lòng kiểm tra họ tên, email và mật khẩu.',
-  identity_email_conflict: 'Email này đã có tài khoản. Vui lòng đăng nhập.',
-};
 const UNKNOWN_REGISTRATION = 'Kết quả đăng ký chưa được xác nhận. Giữ nguyên thông tin khi thử lại trong phiên ứng dụng này.';
 
 // Memory only: uncertain attempts survive screen remount, never disk/routes/logs.
@@ -44,14 +41,19 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ReporterRegisterScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ recoveryEmail?: string; otpRecovery?: string }>();
+  const recovery = params.otpRecovery === '1';
+  const suggestedEmail = params.recoveryEmail;
   const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => recovery && typeof suggestedEmail === 'string' &&
+    suggestedEmail.length <= 254 && EMAIL_PATTERN.test(suggestedEmail) ? suggestedEmail : '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [reporterType, setReporterType] = useState<ReporterTypeValue>('CITIZEN');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
+  const retryAt = useRef<number | null>(null);
   const active = useRef(true);
   const generation = useRef(0);
   useFocusEffect(useCallback(() => {
@@ -69,6 +71,10 @@ export default function ReporterRegisterScreen() {
 
   const handleRegister = async () => {
     if (busy.current) return;
+    if (retryAt.current !== null && retryAt.current > Date.now()) {
+      setError('Vui lòng chờ hết thời gian giới hạn trước khi thử đăng ký lại.');
+      return;
+    }
     if (!canSubmit) {
       setError('Vui lòng nhập họ tên, email hợp lệ và mật khẩu.');
       return;
@@ -103,26 +109,24 @@ export default function ReporterRegisterScreen() {
       setPassword('');
       router.push({
         pathname: AUTH_OTP_VERIFY,
-        params: { intentId: intent.intentId, email: normalizedEmail, resendAfterSeconds: String(intent.resendAfterSeconds) },
+        params: {
+          intentId: intent.intentId,
+          email: normalizedEmail,
+          expiresAt: intent.expiresAt,
+          expiresAtMs: String(intent.expiresAtMs),
+          resendAtMs: String(intent.resendAtMs),
+        },
       });
     } catch (err) {
       if (!isCurrent()) return;
-      const status = (err as { response?: { status?: number } }).response?.status;
-      const code = extractProblemCode(err);
-      // A replay error cannot resolve an earlier timeout. In particular Candidate3
-      // can return validation_error after finding an already persisted intent.
-      const definitivelyRejected = firstDispatch &&
-        ((status === 400 && code === 'validation_error') ||
-         (status === 409 && code === 'identity_email_conflict'));
+      const problem = reporterOtpProblem(err);
+      retryAt.current = problem.retryAt;
+      const definitivelyRejected = firstDispatch && (problem.kind === 'validation' || problem.kind === 'identity');
       if (definitivelyRejected) {
         pendingRegistration = null;
-        setError(REGISTER_ERRORS[code]);
-      } else if (status === 429) {
-        setError(`Đã có quá nhiều yêu cầu đăng ký. Vui lòng chờ rồi thử lại. ${UNKNOWN_REGISTRATION}`);
-      } else if (status === 503) {
-        setError(`Dịch vụ gửi mã xác thực đang gián đoạn. ${UNKNOWN_REGISTRATION}`);
+        setError(problem.message);
       } else {
-        setError(`${UNKNOWN_REGISTRATION} Hãy đối soát kết quả trước khi đăng ký lại sau khi đóng ứng dụng.`);
+        setError(`${problem.message} ${UNKNOWN_REGISTRATION}`);
       }
     } finally {
       busy.current = false;
@@ -155,7 +159,8 @@ export default function ReporterRegisterScreen() {
 
           <View style={styles.card}>
             <Text style={[typography.caption, styles.intro]}>
-              Tài khoản dùng email cá nhân. Mã xác thực sẽ được gửi tới email sau khi đăng ký.
+              {recovery ? 'Dùng email và mật khẩu ban đầu để đăng ký lại. Vui lòng tự nhập lại mật khẩu.' :
+                'Tài khoản dùng email cá nhân. Mã xác thực sẽ được gửi tới email sau khi đăng ký.'}
             </Text>
 
             <InputField

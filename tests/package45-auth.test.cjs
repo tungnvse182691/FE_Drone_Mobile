@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {screen, deferred} = require('./helpers/roadfe-screen.cjs');
+const {screen, deferred, otpParams} = require('./helpers/roadfe-screen.cjs');
 test('default Login omits guest draft notice and uses the responsive mobile layout', async () => {
   const s=screen('app/(auth)/index.tsx'); s.render(); await s.flush();
   const nodes=s.nodes();
@@ -20,23 +20,23 @@ test('default Login omits guest draft notice and uses the responsive mobile layo
   s.unmount();
 });
 test('OTP new intent resets old code and uses the new server cooldown', async () => {
-  const params={intentId:'first',email:'fixture@example.test',resendAfterSeconds:'0'};
+  const params=otpParams({intentId:'first'});
   const s=screen('app/(auth)/otp-verify.tsx',{params}); s.render(); await s.flush();
   s.nodes().find(n=>n.props?.testID==='otp-input').props.onChangeText('123456'); s.render();
-  params.intentId='second'; params.resendAfterSeconds='123'; s.render(); await s.flush();
+  Object.assign(params, otpParams({intentId:'second', cooldownSeconds:123})); s.render(); await s.flush();
   assert.equal(s.nodes().find(n=>n.props?.testID==='otp-input').props.value,'');
   assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại mã sau 123s'));
   s.unmount();
 });
 test('OTP rate limit gives a cooldown and does not claim wrong OTP', async () => {
-  const s=screen('app/(auth)/otp-verify.tsx',{api:{resendReporterOtpReal:async()=>{throw{status:429,code:'validation_error',response:{status:429,headers:{'retry-after':'90'}}};}}});
+  const s=screen('app/(auth)/otp-verify.tsx',{api:{resendReporterOtpReal:async()=>{throw{response:{status:429,data:{code:'validation_error'},headers:{'retry-after':'90'}}};}}});
   s.render(); await s.flush(); await s.press('Gửi lại mã xác thực'); await s.flush();
   assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại mã sau 90s'));
   assert.match(JSON.stringify(s.nodes()),/quá nhiều yêu cầu/); s.unmount();
 });
-test('OTP verify maps 429/validation_error to the attempt limit', async () => {
+test('OTP verify maps the explicit attempt limit', async () => {
   const s = screen('app/(auth)/otp-verify.tsx', {api: {verifyReporterOtpReal: async () => {
-    throw {code: 'validation_error', response: {status: 429}};
+    throw {response: {status: 429, data: {code: 'registration_otp_attempts_exceeded'}}};
   }}});
   s.render();
   await s.flush();
@@ -51,7 +51,7 @@ test('OTP verify maps 429/validation_error to the attempt limit', async () => {
 });
 test('OTP resend maps 503 to a delivery problem and keeps the existing intent', async () => {
   const s = screen('app/(auth)/otp-verify.tsx', {api: {resendReporterOtpReal: async () => {
-    throw {code: 'internal_error', response: {status: 503}};
+    throw {response: {status: 503, data: {code: 'internal_error'}}};
   }}});
   s.render();
   await s.flush();
@@ -73,8 +73,8 @@ test('registration ignores late reply even if auth returns to its initial snapsh
 
 for (const action of ['verify', 'resend']) {
   test(`OTP ${action} handles an inactive intent and can open a fresh intent`, async () => {
-    const params = {intentId:'old-intent', resendAfterSeconds:'0'};
-    const reject = async () => { throw {code:'not_found', response:{status:404}}; };
+    const params = otpParams({intentId:'old-intent'});
+    const reject = async () => { throw {response:{status:404,data:{code:'not_found'}}}; };
     const s = screen('app/(auth)/otp-verify.tsx', {
       params, api:{verifyReporterOtpReal:reject, resendReporterOtpReal:reject},
     });
@@ -104,7 +104,7 @@ test('OTP resend cooldown recognizes elapsed time when Android resumes', async t
   let onAppState;
   let removed = false;
   const s = screen('app/(auth)/otp-verify.tsx', {
-    params:{intentId:'fixture-intent', resendAfterSeconds:'60'},
+    params:otpParams({cooldownSeconds:60}),
     moduleFactories:{'react-native':({modules})=>({
       ...modules['react-native'], AppState:{addEventListener:(event, callback) => {
         assert.equal(event, 'change');
@@ -121,6 +121,6 @@ test('OTP resend cooldown recognizes elapsed time when Android resumes', async t
   onAppState('active');
   await s.flush();
   assert.ok(s.nodes().some(n => n.props?.title === 'Gửi lại mã xác thực'));
-  assert.equal(removed, true);
   s.unmount();
+  assert.equal(removed, true);
 });

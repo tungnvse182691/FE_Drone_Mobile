@@ -1,6 +1,6 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {screen, harness, deferred} = require('./helpers/roadfe-screen.cjs');
+const {screen, harness, deferred, otpIntent} = require('./helpers/roadfe-screen.cjs');
 const title = 'Đăng ký và nhận mã xác thực';
 function registration(api) {
   let nextKey = 0;
@@ -19,8 +19,8 @@ for (const [status, code] of [[400,'validation_error'],[409,'duplicate_request']
     const s=registration({registerReporterReal:async(input,key)=>{
       calls.push({input:JSON.stringify(input),key});
       if(calls.length===1) throw Error('synthetic transport timeout');
-      if(calls.length===2) throw {code,response:{status}};
-      return {intentId:'synthetic-intent',resendAfterSeconds:10};
+      if(calls.length===2) throw {response:{status,data:{code}}};
+      return otpIntent({ intentId: 'synthetic-intent', cooldownSeconds: 10 });
     }});
     await s.flush(); await s.press(title); await s.flush();
     await s.press(title); await s.flush();
@@ -41,8 +41,8 @@ for (const [status,code] of [[400,'validation_error'],[409,'identity_email_confl
     const calls=[];
     const s=registration({registerReporterReal:async(input,key)=>{
       calls.push({input:{...input},key});
-      if(calls.length===1) throw {code,response:{status}};
-      return {intentId:'corrected',resendAfterSeconds:0};
+      if(calls.length===1) throw {response:{status,data:{code}}};
+      return otpIntent({ intentId: 'corrected' });
     }});
     await s.flush(); await s.press(title); await s.flush();
     s.input('Email','corrected@example.test'); await s.press(title); await s.flush();
@@ -51,13 +51,13 @@ for (const [status,code] of [[400,'validation_error'],[409,'identity_email_confl
   });
 }
 for (const [status, code, message] of [
-  [400, 'validation_error', /Thông tin đăng ký chưa hợp lệ/],
-  [409, 'identity_email_conflict', /Email này đã có tài khoản/],
-  [429, 'validation_error', /quá nhiều yêu cầu đăng ký/],
+  [400, 'validation_error', /định dạng chưa hợp lệ/],
+  [409, 'identity_email_conflict', /Chưa thể hoàn tất yêu cầu với thông tin này/],
+  [429, 'validation_error', /quá nhiều yêu cầu/],
   [503, 'internal_error', /Dịch vụ gửi mã xác thực/],
 ]) {
   test(`registration ${status} keeps its own error on the registration form`, async () => {
-    const s = registration({registerReporterReal: async () => { throw {code, response: {status}}; }});
+    const s = registration({registerReporterReal: async () => { throw {response: {status, data: {code}}}; }});
     await s.press(title);
     await s.flush();
     assert.equal(s.nav.length, 0);
@@ -84,7 +84,7 @@ test('registration leaves password policy validation to BE and checks the 254-ch
 
 test('Reporter registration and resend require a valid 202 intent and verify requires a 200 token response', async () => {
   const calls = [];
-  const intent = {intentId: '27f5ebcc-2cf4-4b77-8aea-724f1f950397', status: 'PENDING_VERIFICATION', resendAfterSeconds: 41};
+  const intent = {intentId: '27f5ebcc-2cf4-4b77-8aea-724f1f950397', status: 'PENDING_VERIFICATION', resendAfterSeconds: 41, expiresAt: '2026-12-02T10:10:00.1234567+00:00'};
   let response = {status: 202, data: intent};
   const h = harness({modules: {'./client': {bareClient: {post: async (...args) => { calls.push(args); return response; }}}}});
   const api = h.load('src/api/reporterApi.ts');
@@ -101,6 +101,11 @@ test('Reporter registration and resend require a valid 202 intent and verify req
   await assert.rejects(api.resendReporterOtpReal(intent.intentId, 'resend-key'));
   response = {status: 202, data: {...intent, resendAfterSeconds: -1}};
   await assert.rejects(api.registerReporterReal(input, 'registration-key'));
+  for (const expiresAt of [undefined, '2026-02-30T10:10:00Z', '2026-12-02T10:10:00', '2026-12-02T10:10:00+07:00']) {
+    response = {status: 202, data: {...intent, expiresAt}};
+    await assert.rejects(api.registerReporterReal(input, 'registration-key'));
+    await assert.rejects(api.resendReporterOtpReal(intent.intentId, 'resend-key'));
+  }
   await assert.rejects(api.verifyReporterOtpReal(intent.intentId, '012345', 'verify-key'));
   response = {status: 200, data: {accessToken: 'fixture-access'}};
   assert.equal((await api.verifyReporterOtpReal(intent.intentId, '012345', 'verify-key')).tokens.accessToken, 'fixture-access');

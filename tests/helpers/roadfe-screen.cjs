@@ -8,6 +8,19 @@ const prefix = fs.readFileSync(path.join(__dirname, '../t01.test.cjs'), 'utf8').
 const harness = new Function('require', '__dirname', prefix + '\nreturn harness;')(require, path.join(__dirname, '..'));
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return {promise,resolve,reject}; };
 
+function otpIntent({ intentId = 'fixture-intent', expirySeconds = 600, cooldownSeconds = 0, now = Date.now() } = {}) {
+  const expiresAtMs = now + expirySeconds * 1000;
+  return {
+    intentId, expiresAt: new Date(expiresAtMs).toISOString(), expiresAtMs,
+    resendAtMs: now + cooldownSeconds * 1000, resendAfterSeconds: cooldownSeconds,
+  };
+}
+
+function otpParams(options) {
+  const { intentId, expiresAt, expiresAtMs, resendAtMs } = otpIntent(options);
+  return { intentId, expiresAt, expiresAtMs: String(expiresAtMs), resendAtMs: String(resendAtMs), email: 'fixture@example.test' };
+}
+
 function screen(file, options = {}) {
   let cursor = 0, tree, dirty = false, alive = true;
   const slots = [], effects = [], nav = [], focus = [];
@@ -33,7 +46,7 @@ function screen(file, options = {}) {
     beginForcedPasswordChange() {},
   };
   const auth = Object.assign(selector=>selector({...h.getAuth(),...authMethods}), {getState:()=>({...h.getAuth(),...authMethods}),subscribe:h.subscribe});
-  const params = options.params ?? {intentId:'fixture-intent',email:'fixture@example.test',resendAfterSeconds:'0',reportId:'fixture-report'};
+  const params = options.params ?? { ...otpParams(), reportId: 'fixture-report' };
   const reporter = h.load('src/store/reporter.ts');
   const uploads = h.load('src/store/uploads.ts');
   const native = {Keyboard:{isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
@@ -41,7 +54,7 @@ function screen(file, options = {}) {
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
   const modules = {
     react, 'react-native':{...native,AppState:{addEventListener:()=>({remove(){}})},useWindowDimensions:()=>({width:411,height:891,scale:1,fontScale:1})}, 'expo-status-bar':{StatusBar:'StatusBar'},
-    'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p)}),useLocalSearchParams:()=>params,
+    'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p),setParams:p=>Object.assign(params,p)}),useLocalSearchParams:()=>params,
       useFocusEffect:fn=>react.useEffect(()=>{const cleanup=fn();focus.push(cleanup);return cleanup;},[fn])},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}, '@expo/vector-icons':{MaterialIcons:'MaterialIcons'},
     'expo-camera':{CameraView:'CameraView',useCameraPermissions:()=>[{granted:true},async()=>({granted:true})]},
@@ -65,7 +78,9 @@ function screen(file, options = {}) {
     if(name.endsWith('/api/client'))return{bareClient:h.client};
     if(name.endsWith('/api/authApi'))return{loginReal:options.login??(async()=>{throw Error('fixture not configured');}),extractProblemCode:e=>e?.code??'unknown'};
     if(name.endsWith('/api/reporterApi'))return{...h.api,...options.api,extractProblemCode:e=>e?.code??'unknown'};
-    if(name.endsWith('/api/idempotency'))return{getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
+    if(name.endsWith('/api/idempotency'))return file.endsWith('/otp-verify.tsx')
+      ? h.load('src/api/idempotency.ts')
+      : {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
@@ -106,7 +121,7 @@ function screen(file, options = {}) {
   const unmount = () => {alive=false;for(const slot of slots)slot?.cleanup?.();};
   return {h,reporter,uploads,render,flush,nodes,input,press,tap,nav,blur:()=>focus.forEach(fn=>fn?.()),unmount,slots};
 }
-module.exports={screen,harness,deferred};
+module.exports={screen,harness,deferred,otpIntent,otpParams};
 
 // New Reporter acquisition policy: exercise the shipped camera handler, not a picker.
 async function capturePhoto(s,uri='file://cache/a.jpg',takePicture){
