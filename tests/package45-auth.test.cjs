@@ -70,3 +70,57 @@ test('registration ignores late reply even if auth returns to its initial snapsh
   d.resolve({intentId:'late',resendAfterSeconds:0}); await pending; await s.flush();
   assert.equal(s.nav.length,0); s.unmount();
 });
+
+for (const action of ['verify', 'resend']) {
+  test(`OTP ${action} handles an inactive intent and can open a fresh intent`, async () => {
+    const params = {intentId:'old-intent', resendAfterSeconds:'0'};
+    const reject = async () => { throw {code:'not_found', response:{status:404}}; };
+    const s = screen('app/(auth)/otp-verify.tsx', {
+      params, api:{verifyReporterOtpReal:reject, resendReporterOtpReal:reject},
+    });
+    s.render();
+    await s.flush();
+    if (action === 'verify') {
+      s.nodes().find(n => n.props?.testID === 'otp-input').props.onChangeText('123456');
+      s.render();
+    }
+    await s.press(action === 'verify' ? 'Xác nhận OTP' : 'Gửi lại mã xác thực');
+    await s.flush();
+    assert.match(JSON.stringify(s.nodes()), /Phiên xác thực không còn hợp lệ/);
+    assert.equal(s.nodes().some(n => n.props?.testID === 'otp-input' || n.props?.title === 'Gửi lại mã xác thực'), false);
+    assert.equal(s.nav.length, 0);
+    await s.press('Về màn đăng nhập');
+    assert.equal(s.nav.at(-1), '/(auth)');
+    params.intentId = 'fresh-intent';
+    s.render();
+    await s.flush();
+    assert.equal(s.nodes().find(n => n.props?.testID === 'otp-input').props.value, '');
+    s.unmount();
+  });
+}
+
+test('OTP resend cooldown recognizes elapsed time when Android resumes', async t => {
+  t.mock.timers.enable({apis:['Date'], now:100_000});
+  let onAppState;
+  let removed = false;
+  const s = screen('app/(auth)/otp-verify.tsx', {
+    params:{intentId:'fixture-intent', resendAfterSeconds:'60'},
+    moduleFactories:{'react-native':({modules})=>({
+      ...modules['react-native'], AppState:{addEventListener:(event, callback) => {
+        assert.equal(event, 'change');
+        onAppState = callback;
+        return {remove(){removed = true;}};
+      }},
+    })},
+  });
+  s.render();
+  await s.flush();
+  assert.ok(s.nodes().some(n => n.props?.title === 'Gửi lại mã sau 60s'));
+  onAppState('background');
+  t.mock.timers.setTime(161_000);
+  onAppState('active');
+  await s.flush();
+  assert.ok(s.nodes().some(n => n.props?.title === 'Gửi lại mã xác thực'));
+  assert.equal(removed, true);
+  s.unmount();
+});

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { AppState, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -29,7 +29,6 @@ function serverCooldown(value: unknown): number {
 }
 
 const errorMessages: Record<string, string> = {
-  not_found: 'Phiên xác thực không còn hợp lệ. Vui lòng đăng ký lại.',
   validation_error: 'Mã hoặc điều kiện xác thực chưa hợp lệ. Vui lòng kiểm tra lại.',
   identity_email_conflict: 'Email này đã có tài khoản. Vui lòng đăng nhập.',
   duplicate_request: 'Yêu cầu xung đột. Giữ nguyên nội dung để kiểm tra lại.',
@@ -53,6 +52,8 @@ export default function OtpVerifyScreen() {
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(serverCooldown(params.resendAfterSeconds));
   const [activeIntentId, setActiveIntentId] = useState(intentId);
+  const [intentRejected, setIntentRejected] = useState(false);
+  const intentUnavailable = !activeIntentId || intentRejected;
   const busy = useRef(false);
   const active = useRef(true);
   const generation = useRef(0);
@@ -79,6 +80,7 @@ export default function OtpVerifyScreen() {
 
   useEffect(() => {
     setActiveIntentId(intentId);
+    setIntentRejected(false);
     setCode('');
     setError(null);
     const seconds = serverCooldown(params.resendAfterSeconds);
@@ -89,23 +91,28 @@ export default function OtpVerifyScreen() {
     }
   }, [intentId, params.resendAfterSeconds, beginOtp]);
 
+  const countingDown = cooldown > 0 && !intentUnavailable;
   useEffect(() => {
-    if (cooldown <= 0) {
-      return;
-    }
-    const timer = setTimeout(() => setCooldown(Math.max(0, Math.ceil((cooldownUntil.current - Date.now()) / 1000))), 1000);
-    return () => clearTimeout(timer);
-  }, [cooldown]);
+    if (!countingDown) return;
+    const updateCooldown = () => setCooldown(Math.max(0, Math.ceil((cooldownUntil.current - Date.now()) / 1000)));
+    const timer = setInterval(updateCooldown, 1000);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') updateCooldown();
+    });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, [countingDown]);
+
+  const rejectIntent = () => {
+    setIntentRejected(true);
+    inputRef.current?.blur();
+    setCode('');
+  };
 
   const handleVerify = async () => {
-    if (busy.current) return;
+    if (busy.current || intentUnavailable) return;
     const finalCode = code;
     if (!isValidReporterOtp(finalCode)) {
       setError(`Vui lòng nhập đủ ${OTP_LENGTH} số của mã xác thực.`);
-      return;
-    }
-    if (!activeIntentId) {
-      setError(errorMessages.not_found);
       return;
     }
 
@@ -152,9 +159,12 @@ export default function OtpVerifyScreen() {
       if (!isCurrent()) return;
       const status = (err as { response?: { status?: number } }).response?.status;
       const code = extractProblemCode(err);
+      if (status === 404 && code === 'not_found') { rejectIntent(); return; }
       setError(status === 429
         ? 'Đã quá giới hạn số lần xác thực. Hãy yêu cầu mã mới khi có thể gửi lại.'
-        : errorMessages[code] ?? 'Không thể xác thực. Vui lòng thử lại.');
+        : code === 'validation_error'
+          ? 'Mã xác thực không hợp lệ. Hãy kiểm tra mã mới nhất trong email.'
+          : errorMessages[code] ?? 'Không thể xác thực. Vui lòng thử lại.');
     } finally {
       busy.current = false;
       setLoading(false);
@@ -162,7 +172,7 @@ export default function OtpVerifyScreen() {
   };
 
   const handleResend = async () => {
-    if (busy.current || cooldown > 0 || !activeIntentId) return;
+    if (busy.current || intentUnavailable || cooldownUntil.current > Date.now()) return;
     busy.current = true;
     const isCurrent = captureAttempt();
     setResending(true);
@@ -195,9 +205,12 @@ export default function OtpVerifyScreen() {
         return;
       }
       const code = extractProblemCode(err);
+      if (status === 404 && code === 'not_found') { rejectIntent(); return; }
       setError(status === 503
         ? 'Dịch vụ gửi mã xác thực đang gián đoạn. Vui lòng thử lại với cùng yêu cầu.'
-        : errorMessages[code] ?? 'Không thể gửi lại mã.');
+        : code === 'validation_error'
+          ? 'Chưa thể gửi lại mã. Hãy kiểm tra phiên xác thực và thử lại.'
+          : errorMessages[code] ?? 'Không thể gửi lại mã.');
     } finally {
       busy.current = false;
       setResending(false);
@@ -215,68 +228,80 @@ export default function OtpVerifyScreen() {
           <View style={styles.titleBlock}>
             <Text style={[typography.titleLg, styles.title]}>Xác thực phản ánh dân sinh</Text>
             <Text style={[typography.caption, styles.subtitle]}>
-              Kiểm tra email {email || 'của bạn'} để lấy mã xác thực 6 số. Nếu mã hết hạn, hãy yêu cầu gửi lại khi hết thời gian chờ.
+              {intentUnavailable ? 'Phiên này không thể xác thực hoặc gửi lại mã.' :
+                `Kiểm tra email ${email || 'của bạn'} để lấy mã xác thực 6 số. Nếu mã hết hạn, hãy gửi lại khi có thể.`}
             </Text>
           </View>
 
-          <Pressable onPress={() => inputRef.current?.focus()} accessibilityRole="button" accessibilityLabel="Nhập mã xác thực 6 số">
-            <View style={styles.otpRow}>
-              {Array.from({ length: OTP_LENGTH }).map((_, index) => (
-                <View
-                  key={index}
-                  style={[
-                    styles.otpBox,
-                    index < code.length ? styles.otpBoxActive : null,
-                    index === code.length ? styles.otpBoxFocused : null,
-                  ]}
-                >
-                  <Text style={styles.otpDigit}>{code[index] ?? ''}</Text>
-                </View>
-              ))}
-            </View>
-          </Pressable>
-
-          <TextInput
-            ref={inputRef}
-            value={code}
-            onChangeText={(text) => {
-              setCode(text.replace(/\D/g, '').slice(0, OTP_LENGTH));
-              setError(null);
-            }}
-            keyboardType="number-pad"
-            maxLength={OTP_LENGTH}
-            autoFocus
-            style={styles.hiddenInput}
-            testID="otp-input"
-          />
-
-          {error ? (
+          {intentUnavailable ? <>
             <View style={styles.errorRow}>
               <MaterialIcons name="error-outline" size={16} color={colors.error} />
-              <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{error}</Text>
+              <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>
+                Phiên xác thực không còn hợp lệ. Mã có thể đã hết hạn hoặc đã được sử dụng.
+                Nếu đã xác thực email, hãy đăng nhập. Nếu chưa, hãy liên hệ hỗ trợ để tiếp tục với email này.
+              </Text>
             </View>
-          ) : null}
+            <Button variant="primary" title="Về màn đăng nhập" onPress={() => router.replace('/(auth)')} />
+          </> : <>
+            <Pressable onPress={() => inputRef.current?.focus()} accessibilityRole="button" accessibilityLabel="Nhập mã xác thực 6 số">
+              <View style={styles.otpRow}>
+                {Array.from({ length: OTP_LENGTH }).map((_, index) => (
+                  <View
+                    key={index}
+                    style={[
+                      styles.otpBox,
+                      index < code.length ? styles.otpBoxActive : null,
+                      index === code.length ? styles.otpBoxFocused : null,
+                    ]}
+                  >
+                    <Text style={styles.otpDigit}>{code[index] ?? ''}</Text>
+                  </View>
+                ))}
+              </View>
+            </Pressable>
 
-          <Button
-            variant="primary"
-            title="Xác nhận OTP"
-            onPress={handleVerify}
-            loading={loading}
-            disabled={!isValidReporterOtp(code) || loading}
-          />
+            <TextInput
+              ref={inputRef}
+              value={code}
+              onChangeText={(text) => {
+                setCode(text.replace(/\D/g, '').slice(0, OTP_LENGTH));
+                setError(null);
+              }}
+              keyboardType="number-pad"
+              maxLength={OTP_LENGTH}
+              autoFocus
+              style={styles.hiddenInput}
+              testID="otp-input"
+            />
 
-          <Button
-            variant="text"
-            title={cooldown > 0 ? `Gửi lại mã sau ${cooldown}s` : 'Gửi lại mã xác thực'}
-            onPress={handleResend}
-            disabled={cooldown > 0}
-            loading={resending}
-          />
+            {error ? (
+              <View style={styles.errorRow}>
+                <MaterialIcons name="error-outline" size={16} color={colors.error} />
+                <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{error}</Text>
+              </View>
+            ) : null}
+
+            <Button
+              variant="primary"
+              title="Xác nhận OTP"
+              onPress={handleVerify}
+              loading={loading}
+              disabled={!isValidReporterOtp(code) || loading}
+            />
+
+            <Button
+              variant="text"
+              title={cooldown > 0 ? `Gửi lại mã sau ${cooldown}s` : 'Gửi lại mã xác thực'}
+              onPress={handleResend}
+              disabled={cooldown > 0}
+              loading={resending}
+            />
+          </>}
 
           <Button
             variant="text"
             title="Quay lại màn phản ánh"
-            onPress={() => router.back()}
+            onPress={() => intentUnavailable ? router.replace(REPORTER_HOME) : router.back()}
           />
         </View>
       </KeyboardAvoidingView>
