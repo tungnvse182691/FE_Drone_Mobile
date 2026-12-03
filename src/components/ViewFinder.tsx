@@ -1,12 +1,13 @@
 import React, { ReactNode, useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { CameraCapturedPicture, CameraView, useCameraPermissions } from 'expo-camera';
 import * as Location from 'expo-location';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from './Button';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
 
 interface ViewFinderProps {
+  appearance?: 'default' | 'crew';
   active?: boolean;
   taskKey?: string;
   disabled?: boolean;
@@ -108,6 +109,7 @@ export function acquirePhotoLocation(location: Parameters<typeof watchCaptureLoc
 }
 
 export function ViewFinder({
+  appearance = 'default',
   active: screenActive = true,
   taskKey = '',
   disabled = false,
@@ -127,6 +129,8 @@ export function ViewFinder({
   onLocationStatusChange,
   facing = 'back',
 }: ViewFinderProps) {
+  const crew = appearance === 'crew';
+  const HudContainer = crew ? ScrollView : React.Fragment;
   const [permission, requestPermission] = useCameraPermissions();
   const [coords, setCoords] = useState<Coords | null>(null);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
@@ -192,12 +196,12 @@ export function ViewFinder({
 
   if (!permission.granted) {
     return (
-      <View style={styles.permissionContainer}>
-        <MaterialIcons name="photo-camera" size={48} color={colors.secondary} />
-        <Text style={[typography.bodyMd, styles.permissionText]}>
+      <View style={[styles.permissionContainer, crew && { backgroundColor: warmColors.background }]}>
+        <MaterialIcons name="photo-camera" size={48} color={crew ? warmColors.secondary : colors.secondary} />
+        <Text style={[typography.bodyMd, styles.permissionText, crew && [warmTypography.bodyMd, { color: warmColors.secondary }]]}>
           Cần quyền truy cập camera để chụp ảnh nghiệm thu
         </Text>
-        <Button variant="primary" title="Cấp quyền camera" onPress={requestPermission} />
+        <Button appearance={crew ? 'warm' : 'default'} variant="primary" title="Cấp quyền camera" onPress={requestPermission} />
       </View>
     );
   }
@@ -255,13 +259,14 @@ export function ViewFinder({
         )}
 
         {showReticle && (
-          <View style={styles.reticle} pointerEvents="none">
-            <MaterialIcons name="image" size={48} color="rgba(129, 140, 248, 0.8)" />
+          <View style={[styles.reticle, crew && { borderColor: warmColors.accentBorder, backgroundColor: 'rgba(196,77,10,0.12)' }]} pointerEvents="none">
+            <MaterialIcons name="image" size={48} color={crew ? warmColors.accentBorder : 'rgba(129, 140, 248, 0.8)'} />
           </View>
         )}
 
+        <HudContainer {...(crew ? { style: { flex: 1 }, contentContainerStyle: { gap: spacing.sm, paddingBottom: spacing.sm }, showsVerticalScrollIndicator: false } : {})}>
         <View style={styles.topBar}>
-          {defectType ? <Text style={[typography.labelSm, styles.defectLabel]}>{defectType.toUpperCase()}</Text> : null}
+          {defectType ? <Text style={[typography.labelSm, styles.defectLabel, crew && warmTypography.labelSm]}>{defectType.toUpperCase()}</Text> : null}
         </View>
 
         {watermarkContent ?? (
@@ -276,15 +281,16 @@ export function ViewFinder({
         )}
 
         {hudItems}
-        {freshLocationOnCapture && active && !shooting ? <Pressable accessibilityRole="button" accessibilityLabel="Lấy lại GPS" style={styles.locationRetry} onPress={() => setLocationRetry(value => value + 1)}>
-          <Text style={[typography.labelSm, styles.watermarkText]}>Lấy lại GPS</Text>
+        {freshLocationOnCapture && active && !shooting ? <Pressable accessibilityRole="button" accessibilityLabel="Lấy lại GPS" style={[styles.locationRetry, crew && { minHeight: 48, backgroundColor: 'rgba(36,29,25,0.88)', borderColor: warmColors.muted, borderWidth: 1, borderRadius: radius.lg }]} onPress={() => setLocationRetry(value => value + 1)}>
+          <Text style={[typography.labelSm, styles.watermarkText, crew && warmTypography.labelSm]}>Lấy lại GPS</Text>
         </Pressable> : null}
-        {captureError || disabledReason || !active || !cameraReady || (shooting && freshLocationOnCapture) ? <Text accessibilityLiveRegion="polite" style={styles.captureStatus}>{disabledReason || captureError || (!active ? 'Camera đang tạm dừng.' : !cameraReady ? 'Đang khởi động camera…' : 'Đang lấy vị trí và chụp ảnh…')}</Text> : null}
+        {captureError || disabledReason || !active || !cameraReady || (shooting && freshLocationOnCapture) ? <Text accessibilityLiveRegion="polite" style={[styles.captureStatus, crew && warmTypography.caption]}>{disabledReason || captureError || (!active ? 'Camera đang tạm dừng.' : !cameraReady ? 'Đang khởi động camera…' : 'Đang lấy vị trí và chụp ảnh…')}</Text> : null}
+        </HudContainer>
 
         <View style={styles.bottomBar}>
           <View style={styles.bottomSideLeft}>{leftControl ?? null}</View>
           <Pressable
-            style={({ pressed }) => [styles.shutter, (disabled || shooting || !cameraReady) && styles.shutterDisabled, pressed && cameraReady && !disabled && styles.shutterPressed]}
+            style={({ pressed }) => [styles.shutter, crew && { backgroundColor: warmColors.primary, width: 64, height: 64 }, (disabled || shooting || !cameraReady) && styles.shutterDisabled, pressed && cameraReady && !disabled && (crew ? { backgroundColor: warmColors.primaryDark } : styles.shutterPressed)]}
             onPress={handleCapture}
             disabled={disabled || shooting || !cameraReady}
             accessibilityRole="button"

@@ -4,7 +4,7 @@ function styles(name,binding='styles'){
  const file=`app/(crew)/${name}.tsx`,ast=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  let init;for(const n of ast.statements)if(ts.isVariableStatement(n))for(const d of n.declarationList.declarations)if(d.name.getText()===binding)init=d.initializer.getText();
  const t={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/design-tokens.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:t.exports,require:()=>({})});
- return vm.runInNewContext(`(${init})`,{StyleSheet:{create:x=>x},Platform:{select:x=>x.android??x.default},v2Palette:{navy:'#192D40',muted:'#5A6470',quiet:'#6E7A85'},...t.exports});
+ return vm.runInNewContext(`(${init})`,{StyleSheet:{create:x=>x},Platform:{select:x=>x.android??x.default},...t.exports,colors:t.exports.warmColors,typography:t.exports.warmTypography,terrain:t.exports.reporterTerrain,v2Palette:{navy:t.exports.warmColors.neutral,muted:t.exports.warmColors.secondary,quiet:t.exports.warmColors.muted}});
 }
 function flat(s){return Object.assign({},...[s].flat(Infinity).filter(Boolean));}
 test('Crew tabs grow with font size; filter and refresh controls retain 48dp targets',()=>{
@@ -13,9 +13,9 @@ test('Crew tabs grow with font size; filter and refresh controls retain 48dp tar
  assert.ok(s.refresh.minWidth>=48);assert.ok(s.refresh.minHeight>=48);assert.equal(s.refresh.height,undefined);assert.equal(s.titleRow.flexWrap,'wrap');assert.ok(styles('navigation').floatingBack.width>=48);
 });
 
-test('Tasks retain gold segmented selection without duplicate KPI surfaces',()=>{
+test('Tasks retain semantic summary surfaces and visible selection without duplicate KPIs',()=>{
  const task=styles('tasks','v2');
- assert.equal(task.tabActive.backgroundColor,'#C9A22718');assert.equal(task.tabActive.borderColor,'#8C6D1F');assert.equal(task.tabTextActive.color,'#192D40');
+ assert.equal(task.tabActive.backgroundColor,undefined);assert.equal(task.tabActive.borderColor,'#C44D0A');assert.equal(task.tabTextActive.color,'#241D19');assert.equal(task.tabCountRow.flexWrap,'wrap');
  assert.ok(task.tab.minHeight>=76);assert.ok(task.tabs.gap>=8);
  assert.equal(task.tabs.backgroundColor,undefined);assert.equal(task.tabBadge,undefined);
  assert.equal(task.tab.borderBottomWidth,undefined);assert.equal(task.tab.borderRightWidth,undefined);

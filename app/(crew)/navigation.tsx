@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Animated, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { CREW_WO_DETAIL } from '../../src/constants/routes';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -11,7 +11,7 @@ import { defectTypeLabel } from '../../src/constants/defect-types';
 import { TASK_MODE_CHIP } from './tasks';
 import { CrewTaskBoundary } from './tasks';
 import type { CrewTask } from '../../src/api/crewApi';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain as terrain } from '../../src/design-tokens';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 
@@ -22,6 +22,9 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
   const modeChip = TASK_MODE_CHIP[task.task_mode];
+  const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const [headerHeight, setHeaderHeight] = useState(48);
 
   const targetLng = task.coordinates?.longitude;
   const targetLat = task.coordinates?.latitude;
@@ -35,9 +38,10 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
   const sheetHeightRef = useRef(240);
   const translateY = useRef(new Animated.Value(0)).current;
   const isCollapsedRef = useRef(false);
+  const collapsedHeaderHeightRef = useRef(64);
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const getCollapsedOffset = () => Math.max(140, sheetHeightRef.current - 56);
+  const getCollapsedOffset = () => Math.max(0, sheetHeightRef.current - collapsedHeaderHeightRef.current - Math.max(spacing.md, insets.bottom));
 
   const collapseSheet = () => {
     isCollapsedRef.current = true;
@@ -103,10 +107,11 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={styles.map}>
         {task.coordinates ? <RoadGuardMapLibre
+          appearance="crew"
           style={StyleSheet.absoluteFill}
           center={[task.coordinates.longitude, task.coordinates.latitude]}
           zoom={16}
-          controlsTopOffset={56}
+          controlsTopOffset={headerHeight + spacing.md}
           markers={[
             {
               id: `defect-${task.id}`,
@@ -127,12 +132,12 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
         </View>}
 
         {/* Top Header Bar */}
-        <View style={styles.topHeader}>
+        <View style={styles.topHeader} onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}>
           <CrewPressable onPress={() => {
             if (router.canGoBack()) router.back();
             else router.replace({ pathname: CREW_WO_DETAIL, params: { id: task.id, projectId: task.projectId } });
           }} accessibilityRole="button" accessibilityLabel="Quay lại" style={({ pressed }) => [styles.floatingBack, pressed && styles.pressed]}>
-            <MaterialIcons name="arrow-back" size={20} color={colors.neutral} />
+            <MaterialIcons name="arrow-back" size={20} color={terrain.onHeader} />
           </CrewPressable>
 
           <View style={styles.gpsBadge}>
@@ -150,21 +155,29 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
             sheetHeightRef.current = h;
             setSheetHeight(h);
             if (isCollapsedRef.current) {
-              translateY.setValue(Math.max(140, h - 56));
+              translateY.setValue(getCollapsedOffset());
             }
           }
         }}
         style={[
           styles.bottomSheet,
+          { paddingBottom: Math.max(spacing.md, insets.bottom) },
           { transform: [{ translateY }] },
         ]}
       >
         {/* Drag Handle & Distance Header */}
         <Pressable
           accessibilityRole="button"
+          accessibilityState={{ expanded: !isCollapsed }}
           accessibilityLabel={isCollapsed ? 'Mở rộng chi tiết lộ trình' : 'Thu gọn chi tiết lộ trình'}
           onPress={toggleSheet}
           style={styles.dragHeader}
+          onLayout={event => {
+            collapsedHeaderHeightRef.current = event.nativeEvent.layout.height;
+            if (isCollapsedRef.current) {
+              translateY.setValue(getCollapsedOffset());
+            }
+          }}
           {...panResponder.panHandlers}
         >
           <View style={styles.handleBar}>
@@ -209,6 +222,7 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
         </Pressable>
 
         {/* Collapsible Content: Address Bar & Actions */}
+        <ScrollView style={{ maxHeight: height * 0.42 }} contentContainerStyle={styles.sheetContent} showsVerticalScrollIndicator keyboardShouldPersistTaps="handled" accessibilityElementsHidden={isCollapsed} importantForAccessibility={isCollapsed ? 'no-hide-descendants' : 'auto'}>
         <View style={styles.addressBar}>
           <View style={styles.addressLeft}>
             <MaterialIcons name="place" size={18} color={colors.secondary} />
@@ -227,15 +241,17 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
         <View style={styles.actionRow}>
           <View style={styles.actionItem}>
             <Button
+              appearance="warm"
               variant="secondary"
               title="Mở Google Maps"
               disabled={!task.coordinates}
-              icon={<MaterialIcons name="directions" size={18} color={colors.neutral} />}
+              icon={<MaterialIcons name="directions" size={18} color={colors.accentText} />}
               onPress={openGoogleMaps}
             />
           </View>
           <View style={styles.actionItem}>
             <Button
+              appearance="warm"
               variant="primary"
               title="Xem nhiệm vụ"
               onPress={() => router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}
@@ -245,6 +261,7 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
         {task.coordinates ? <Text style={[typography.caption, styles.arrivalHint]}>
           Đây là vị trí nhiệm vụ từ máy chủ, không phải GPS quan sát của thiết bị. Mở nhiệm vụ để xem thao tác được phép.
         </Text> : null}
+        </ScrollView>
       </Animated.View>
     </SafeAreaView>
   );
@@ -253,7 +270,7 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
 const styles = StyleSheet.create({
   missingMap: { flex: 1, justifyContent: 'center', padding: spacing.lg, paddingBottom: 300 },
   emptyContent: { padding: spacing.lg, gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
-  emptyIcon: { width: 48, height: 48, justifyContent: 'center', alignItems: 'center', borderRadius: radius.md, backgroundColor: '#FBF8EE', marginBottom: spacing.xs },
+  emptyIcon: { width: 48, height: 48, justifyContent: 'center', alignItems: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.xs },
   emptyTitle: { ...typography.titleMd, color: colors.neutral },
   emptyMessage: { ...typography.bodyMd, color: colors.secondary },
   container: {
@@ -278,9 +295,9 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: radius.full,
-    backgroundColor: '#FBF8EE',
+    backgroundColor: terrain.header,
     borderWidth: 1,
-    borderColor: '#E8D9A8',
+    borderColor: terrain.header,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -292,9 +309,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm + 4,
     paddingVertical: 7,
     borderRadius: radius.full,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceWarm,
     borderWidth: 1,
-    borderColor: '#E8D9A8',
+    borderColor: colors.border,
   },
   gpsDot: {
     width: 8,
@@ -307,7 +324,7 @@ const styles = StyleSheet.create({
     color: colors.neutral,
   },
   pressed: {
-    backgroundColor: '#F3ECD6',
+    backgroundColor: terrain.headerPressed,
   },
   bottomSheet: {
     position: 'absolute',
@@ -315,17 +332,18 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
     borderTopWidth: 1,
-    borderColor: '#E8D9A8',
-    paddingHorizontal: spacing.lg,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
     paddingTop: 2,
     paddingBottom: spacing.lg,
     gap: spacing.sm,
     zIndex: 30,
   },
   dragHeader: {
+    minHeight: 64,
     paddingBottom: 2,
   },
   handleBar: {
@@ -337,13 +355,14 @@ const styles = StyleSheet.create({
     width: 44,
     height: 5,
     borderRadius: radius.full,
-    backgroundColor: '#D1D5DB',
+    backgroundColor: colors.border,
   },
   collapsedSummaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 6,
+    gap: spacing.sm,
   },
   collapsedLeft: {
     flex: 1,
@@ -357,7 +376,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   collapsedRight: {
-    flexShrink: 0,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -422,6 +441,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.border,
     paddingVertical: spacing.md,
   },
+  sheetContent: { gap: spacing.sm, paddingBottom: spacing.xs },
   addressLeft: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -12,7 +12,7 @@ import { defectTypeLabel } from '../../src/constants/defect-types';
 import { CrewTaskBoundary, useCrewIdentity } from './tasks';
 import { fieldCapabilityBlock, type CrewTask } from '../../src/api/crewApi';
 import { localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, captureFieldPhoto, fieldDraftPending, fieldErrorMessage, type FieldDraft } from '../../src/api/crewFieldDraft';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain as terrain } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 
 type ViewfinderMode = 'before' | 'after' | 'measurement';
@@ -100,7 +100,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
         <View style={styles.blockedIcon}><MaterialIcons name="no-photography" size={28} color={colors.secondary} /></View>
         <Text style={styles.blockedTitle}>Chưa thể chụp ảnh</Text>
         <Text style={styles.blockedMessage}>{block}</Text>
-        <View style={styles.blockedAction}><Button variant="secondary" title="Quay lại" onPress={closeCamera} /></View>
+        <View style={styles.blockedAction}><Button appearance="warm" variant="secondary" title="Quay lại" onPress={closeCamera} /></View>
       </View>
     </ScrollView>
   </SafeAreaView>;
@@ -112,22 +112,22 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
           <MaterialIcons name="location-on" size={14} color={colors.warning} />
           <Text style={[typography.labelSm, styles.watermarkGpsText]}>{gpsText}</Text>
         </View>
-        <Text style={styles.rtkBadge}>{coords ? 'Có GPS' : locationStatus === 'locating' ? 'Đang lấy' : 'Chưa có'}</Text>
+        <Text style={[styles.rtkBadge, coords ? styles.gpsReady : styles.gpsPending]}>{coords ? 'Có GPS' : locationStatus === 'locating' ? 'Đang lấy' : 'Chưa có'}</Text>
       </View>
       <View style={styles.watermarkMeta}>
-        <MaterialIcons name="description" size={13} color="#94A3B8" />
+        <MaterialIcons name="description" size={13} color={terrain.onHeaderMuted} />
         <Text style={[typography.caption, styles.watermarkMetaText]}>
           {task.wo_code || `ID nhiệm vụ: ${task.id.slice(0,8)}`}
         </Text>
       </View>
       <View style={styles.watermarkMeta}>
-        <MaterialIcons name="warning" size={13} color="#94A3B8" />
+        <MaterialIcons name="warning" size={13} color={terrain.onHeaderMuted} />
         <Text style={[typography.caption, styles.watermarkMetaText]}>
           {task.defect_type_code ? defectTypeLabel(task.defect_type_code) : 'Chưa có phân loại từ máy chủ'}
         </Text>
       </View>
       <View style={styles.watermarkMeta}>
-        <MaterialIcons name="calendar-today" size={13} color="#94A3B8" />
+        <MaterialIcons name="calendar-today" size={13} color={terrain.onHeaderMuted} />
         <Text style={[typography.caption, styles.watermarkMetaText]}>{formatDateTime(previewDate)}</Text>
       </View>
     </View>
@@ -136,7 +136,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   const thumbs = (
     <View style={styles.thumbsRow}>
       <View style={styles.thumb}>
-        <MaterialIcons name="image" size={18} color="#64748B" />
+        <MaterialIcons name="image" size={18} color={terrain.onHeaderMuted} />
         <View style={[styles.thumbCheck, beforeReady ? styles.thumbCheckGreen : styles.thumbCheckPending]}>
           <MaterialIcons name={beforeReady ? 'check' : 'add'} size={10} color={colors.surface} />
         </View>
@@ -147,7 +147,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
 
       {task.detail?.purpose === 'PostRepair' ? (
         <View style={styles.thumb}>
-          <MaterialIcons name="image" size={18} color="#64748B" />
+          <MaterialIcons name="image" size={18} color={terrain.onHeaderMuted} />
           <View style={[styles.thumbCheck, afterReady ? styles.thumbCheckGold : styles.thumbCheckPending]}>
             <MaterialIcons name={afterReady ? 'check' : 'add'} size={10} color={colors.surface} />
           </View>
@@ -265,11 +265,12 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
         {draft?.repairClaim?<Pressable accessibilityRole="checkbox" accessibilityLabel="Tôi xác nhận đang chụp hiện trạng sau sửa" accessibilityState={{checked:postRepairCapture,disabled:busy||!!draft.command}} disabled={busy||!!draft.command} onPress={()=>setPostRepairCapture(v=>!v)} style={({pressed})=>[styles.afterConfirmation,postRepairCapture&&styles.afterConfirmationSelected,pressed&&styles.afterConfirmationPressed]}>
           <MaterialIcons name={postRepairCapture?'check-box':'check-box-outline-blank'} size={26} color="#FFFFFF"/>
           <Text style={styles.afterConfirmationText}>{postRepairCapture?'Đã xác nhận chụp sau sửa':'Xác nhận chụp sau sửa'}</Text>
-        </Pressable>:<Button variant="secondary" style={{backgroundColor:colors.surface}} title="Xem bước cần làm để chụp sau" disabled={busy||cameraShooting||pickerRef.current} onPress={()=>router.dismissTo({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>}
+        </Pressable>:<Button appearance="warm" variant="secondary" style={{backgroundColor:colors.surface}} title="Xem bước cần làm để chụp sau" disabled={busy||cameraShooting||pickerRef.current} onPress={()=>router.dismissTo({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>}
       </View>:null}
-      {!ready?<Button variant="secondary" style={{backgroundColor:colors.surface}} title="Quay lại hồ sơ để tải lại nháp" onPress={()=>router.dismissTo(fieldHref)}/>:null}
+      {!ready?<Button appearance="warm" variant="secondary" style={{backgroundColor:colors.surface}} title="Quay lại hồ sơ để tải lại nháp" onPress={()=>router.dismissTo(fieldHref)}/>:null}
       <View style={styles.viewport}>
         <ViewFinder
+          appearance="crew"
           key={`${task.projectId}:${task.id}:${isFocused}`}
           active={isFocused}
           taskKey={`${task.projectId}:${task.id}`}
@@ -292,7 +293,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
 
       <View style={styles.bottomSheet}>
 
-        <Button variant="primary" title="Đo kiểm và hồ sơ hiện trường" disabled={busy || !ready} onPress={handleConfirm} />
+        <Button appearance="warm" variant="primary" title="Đo kiểm và hồ sơ hiện trường" disabled={busy || !ready} onPress={handleConfirm} />
 
         <Text style={[typography.caption, styles.sheetHint]}>
           {notice || 'Ảnh chụp lưu GPS tại lần chụp. Ảnh chọn từ máy chỉ đọc GPS gốc nếu ảnh còn thông tin này.'}
@@ -306,17 +307,17 @@ const styles = StyleSheet.create({
   blockedSafe: { flex: 1, backgroundColor: colors.surfaceAlt },
   blockedContent: { flexGrow: 1, padding: spacing.lg, justifyContent: 'center' },
   blockedPanel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.sm },
-  blockedIcon: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: '#FBF8EE', alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs },
+  blockedIcon: { width: 48, height: 48, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xs },
   blockedTitle: { ...typography.titleMd, color: colors.neutral },
   blockedMessage: { ...typography.bodyMd, color: colors.secondary },
   blockedAction: { alignSelf: 'flex-start', minWidth: 144, marginTop: spacing.md },
-  afterConfirmation: {minHeight:52,padding:spacing.md,gap:spacing.sm,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#94A3B8',borderRadius:radius.md,backgroundColor:'#334155'},
+  afterConfirmation: {minHeight:52,padding:spacing.md,gap:spacing.sm,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:terrain.onHeaderMuted,borderRadius:radius.lg,backgroundColor:terrain.header},
   afterConfirmationSelected: {backgroundColor:'#14532D',borderColor:'#86EFAC'},
   afterConfirmationPressed: {opacity:0.85},
   afterConfirmationText: {...typography.labelLg,color:'#FFFFFF',flex:1,flexShrink:1},
   safe: {
     flex: 1,
-    backgroundColor: '#0F141C',
+    backgroundColor: '#17130F',
   },
   topBar: {
     flexDirection: 'row',
@@ -324,11 +325,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(15, 20, 28, 0.9)',
+    backgroundColor: terrain.header,
     borderBottomWidth: 1,
-    borderBottomColor: '#1E293B',
+    borderBottomColor: 'rgba(234,216,202,0.18)',
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 6,
+    paddingVertical: spacing.sm,
   },
   iconButton: {
     width: 48,
@@ -347,25 +348,28 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   modePills: {
+    flex: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
     flexShrink: 1,
     alignItems: 'center',
-    backgroundColor: '#1E2638',
+    backgroundColor: 'rgba(0,0,0,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(51, 65, 85, 0.6)',
+    borderColor: 'rgba(234,216,202,0.22)',
     borderRadius: radius.lg,
     padding: 2,
   },
   modePill: {
+    flexGrow: 1,
     minHeight: 48,
     minWidth: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    borderRadius: radius.full,
+    justifyContent: 'center',
+    borderRadius: radius.md,
     paddingVertical: 4,
-    paddingHorizontal: spacing.sm + 6,
+    paddingHorizontal: spacing.sm,
   },
   modePillActive: {
     backgroundColor: colors.primary,
@@ -374,15 +378,15 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: radius.full,
-    backgroundColor: colors.onSurface,
+    backgroundColor: colors.onPrimary,
   },
   modeText: {
     ...typography.bodyMd,
-    color: '#CBD5E1',
+    color: terrain.onHeaderMuted,
   },
   modeTextActive: {
     ...typography.bodyMd,
-    color: colors.onSurface,
+    color: colors.onPrimary,
     fontWeight: '500',
   },
   viewport: {
@@ -390,7 +394,8 @@ const styles = StyleSheet.create({
   },
   watermarkCard: {
     alignSelf: 'flex-start',
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    maxWidth: '100%',
+    backgroundColor: 'rgba(23,19,15,0.82)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.15)',
     borderRadius: radius.lg,
@@ -417,17 +422,16 @@ const styles = StyleSheet.create({
     color: colors.warning,
   },
   rtkBadge: {
-    backgroundColor: 'rgba(16, 185, 129, 0.3)',
     borderWidth: 1,
-    borderColor: 'rgba(52, 211, 153, 0.4)',
     borderRadius: radius.sm,
     paddingHorizontal: spacing.xs + 2,
     paddingVertical: 2,
     marginLeft: spacing.sm,
-    color: '#6EE7B7',
     ...typography.caption,
     overflow: 'hidden',
   },
+  gpsReady: { backgroundColor: 'rgba(16,185,129,0.22)', borderColor: '#6EE7B7', color: '#A7F3D0' },
+  gpsPending: { backgroundColor: 'rgba(245,158,11,0.16)', borderColor: '#FCD34D', color: '#FDE68A' },
   watermarkMeta: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -436,7 +440,7 @@ const styles = StyleSheet.create({
   watermarkMetaText: {
     ...typography.caption,
     flexShrink: 1,
-    color: '#CBD5E1',
+    color: terrain.onHeaderMuted,
   },
   thumbsRow: {
     flexDirection: 'row',
@@ -446,12 +450,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   thumb: {
-    width: 56,
-    height: 56,
+    width: 64,
+    height: 64,
     borderRadius: radius.lg,
-    backgroundColor: '#1E293B',
+    backgroundColor: terrain.header,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: spacing.xs,
     overflow: 'hidden',
     marginRight: spacing.sm,
   },
@@ -486,8 +491,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.secondary,
   },
   thumbLabelGreen: {
-    position: 'absolute',
-    bottom: 4,
     alignSelf: 'center',
     color: colors.surface,
     backgroundColor: 'rgba(4, 120, 87, 0.8)',
@@ -496,20 +499,16 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   thumbLabelGold: {
-    position: 'absolute',
-    bottom: 4,
     alignSelf: 'center',
-    color: colors.onSurface,
+    color: colors.onPrimary,
     backgroundColor: colors.primary,
     borderRadius: radius.sm,
     paddingHorizontal: 2,
     overflow: 'hidden',
   },
   thumbLabelPending: {
-    position: 'absolute',
-    bottom: 4,
     alignSelf: 'center',
-    color: '#CBD5E1',
+    color: terrain.onHeaderMuted,
     marginTop: 2,
   },
   readyBlock: {
@@ -543,15 +542,15 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   bottomSheet: {
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
+    backgroundColor: colors.surfaceWarm,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
     padding: spacing.md,
     gap: spacing.sm,
   },
   sheetHint: {
-    ...typography.bodyMd,
-    color: '#555F71',
+    ...typography.caption,
+    color: colors.secondary,
     textAlign: 'left',
   },
 });

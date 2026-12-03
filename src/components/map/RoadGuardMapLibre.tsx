@@ -28,6 +28,7 @@ export interface RoadGuardMapProps {
   interactive?: boolean;
   offlineBannerText?: string;
   controlsTopOffset?: number;
+  appearance?: 'default' | 'crew';
 }
 
 export function RoadGuardMapLibre({
@@ -41,6 +42,7 @@ export function RoadGuardMapLibre({
   interactive = true,
   offlineBannerText = 'Bản đồ chưa khả dụng. Chưa có bằng chứng bản đồ ngoại tuyến.',
   controlsTopOffset = spacing.sm,
+  appearance = 'default',
 }: RoadGuardMapProps) {
   const webViewRef = useRef<WebView>(null);
   const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
@@ -124,8 +126,8 @@ export function RoadGuardMapLibre({
     }
     .vehicle-pulse {
       position: absolute;
-      width: 38px;
-      height: 38px;
+      width: ${appearance === 'crew' ? 48 : 38}px;
+      height: ${appearance === 'crew' ? 48 : 38}px;
       border-radius: 50%;
       background: rgba(26, 115, 232, 0.35);
       animation: pulse 1.8s infinite ease-out;
@@ -348,7 +350,7 @@ export function RoadGuardMapLibre({
 </body>
 </html>
     `;
-  }, [center, zoom, markers, routeCoordinates, layerType, interactive, onMarkerPress, fitTo]);
+  }, [center, zoom, markers, routeCoordinates, layerType, interactive, onMarkerPress, fitTo, appearance]);
 
   // Handle message from WebView (e.g. marker click)
   const handleMessage = (event: {nativeEvent:{data:string;url:string}}) => {
@@ -397,7 +399,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel="Chuyển lớp bản đồ vệ tinh"
               onPress={() => setLayerType(prev => (prev === 'streets' ? 'satellite' : 'streets'))}
-              style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.controlBtn, appearance === 'crew' && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons
                 name={layerType === 'satellite' ? 'map' : 'public'}
@@ -412,7 +414,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel="Thử tải lại bản đồ"
               onPress={reloadMap}
-              style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.controlBtn, appearance === 'crew' && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons
                 name="refresh"
@@ -428,7 +430,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel="Định vị tâm lộ trình"
               onPress={() => webViewRef.current?.injectJavaScript('window.recenter && window.recenter(); true;')}
-              style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.controlBtn, appearance === 'crew' && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons name="my-location" size={18} color={colors.primary} />
             </Pressable>
@@ -439,7 +441,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel="Đặt lại hướng Bắc"
               onPress={() => webViewRef.current?.injectJavaScript('window.resetNorth && window.resetNorth(); true;')}
-              style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.controlBtn, appearance === 'crew' && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons name="explore" size={18} color={colors.neutral} />
             </Pressable>
@@ -451,7 +453,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel="Phóng to"
               onPress={() => webViewRef.current?.injectJavaScript('window.zoomIn && window.zoomIn(); true;')}
-              style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.controlBtn, appearance === 'crew' && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons name="add" size={20} color={colors.neutral} />
             </Pressable>
@@ -462,7 +464,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel="Thu nhỏ"
               onPress={() => webViewRef.current?.injectJavaScript('window.zoomOut && window.zoomOut(); true;')}
-              style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.controlBtn, appearance === 'crew' && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons name="remove" size={20} color={colors.neutral} />
             </Pressable>
@@ -513,6 +515,7 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 4,
   },
+  crewControl: { width: 48, height: 48 },
   controlBtn: {
     width: 38,
     height: 38,

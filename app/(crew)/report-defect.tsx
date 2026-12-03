@@ -6,7 +6,7 @@ import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/Button';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { defectTypeLabel } from '../../src/constants/defect-types';
 import { CrewTaskBoundary, type CrewTask } from './tasks';
 import { CrewContentTransition } from '../../src/components/crew/CrewMotion';
@@ -18,7 +18,7 @@ function CrewReportDefectScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const notes = task.detail?.instructions || task.description;
   const showNotes = notes?.trim() !== task.title?.trim();
-  return <SafeAreaScreen scroll header={<AppHeader subtitle="Khuyết tật nhiệm vụ" showBack onBack={()=>router.back()} />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Khuyết tật nhiệm vụ" showBack onBack={()=>router.back()} />}>
     <CrewContentTransition ready>
     <View style={styles.banner}>
       <MaterialIcons name="info-outline" size={20} color={colors.secondary}/>
@@ -50,7 +50,7 @@ function CrewReportDefectScreenContent({ task }: { task: CrewTask }) {
       <Card style={[styles.infoCard,styles.evidenceCard]}>
         <View style={styles.sectionHeading}><MaterialIcons name="photo-library" size={22} color={colors.brandGold}/><Text style={styles.fieldLabel}>Hình ảnh hiện trường</Text></View>
         <Text style={styles.body}>{task.detail?.latestSubmissionId ? 'Xem ảnh, số đo và kết quả kiểm tra trong hồ sơ đã được máy chủ tiếp nhận.' : 'Ảnh và số đo được quản lý trong hồ sơ hiện trường của nhiệm vụ.'}</Text>
-        {task.detail?.latestSubmissionId || task.detail?.firstStartOriginId ? <Button style={styles.compactAction} pressedStyle={styles.actionPressed} icon={<MaterialIcons name="folder-open" size={20} color={colors.brandGold}/>} variant="secondary" title={task.detail?.latestSubmissionId ? 'Xem hồ sơ đã nộp' : 'Mở hồ sơ hiện trường'} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/> : null}
+        {task.detail?.latestSubmissionId || task.detail?.firstStartOriginId ? <Button appearance="warm" style={styles.compactAction} pressedStyle={styles.actionPressed} icon={<MaterialIcons name="folder-open" size={20} color={colors.accentText}/>} variant="secondary" title={task.detail?.latestSubmissionId ? 'Xem hồ sơ đã nộp' : 'Mở hồ sơ hiện trường'} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/> : null}
       </Card>
     </View>
     </CrewContentTransition>
@@ -58,22 +58,22 @@ function CrewReportDefectScreenContent({ task }: { task: CrewTask }) {
 }
 
 const styles = StyleSheet.create({
-  infoCard: { padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+  infoCard: { padding: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm },
   taskCard: { backgroundColor: colors.surface },
   code: { ...typography.caption, color: colors.secondary },
   taskTitle: { ...typography.titleMd, color: colors.neutral },
   body: { ...typography.bodyMd, color: colors.neutral },
   hint: { ...typography.caption, color: colors.secondary },
-  locationGroup: { backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.sm, gap: spacing.md, marginTop: spacing.xs },
+  locationGroup: { backgroundColor: colors.background, borderRadius: radius.md, padding: spacing.md, gap: spacing.md, marginTop: spacing.xs },
   locationField: { gap: spacing.xs },
   locationLabel: { ...typography.caption, color: colors.secondary },
   notes: { gap: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md, marginTop: spacing.xs },
-  evidenceCard: { borderTopWidth: 3, borderTopColor: colors.primary },
+  evidenceCard: { borderTopWidth: 3, borderTopColor: colors.primary, backgroundColor: colors.surface },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  compactAction: { alignSelf: 'stretch', borderColor: colors.brandGold, marginTop: spacing.sm },
+  compactAction: { alignSelf: 'stretch', marginTop: spacing.sm },
   actionPressed: { backgroundColor: colors.surfaceAlt },
-  banner: { marginBottom: spacing.md, padding: spacing.sm, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  banner: { marginBottom: spacing.md, padding: spacing.md, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.accentSubtle },
   bannerText: { flex: 1, color: colors.secondary },
   fieldGroup: { marginBottom: spacing.md },
-  fieldLabel: { ...typography.titleMd, color: colors.secondary, flexShrink: 1 },
+  fieldLabel: { ...typography.titleMd, color: colors.neutral, flexShrink: 1 },
 });

@@ -51,7 +51,7 @@ test('Crew missing GPS does not block valid accept/start API guards; Submitted r
  const t=task();assert.equal(api.fieldCapabilityBlock(t.detail,t.etag,actor,'review'),null);assert.ok(api.fieldCapabilityBlock(t.detail,t.etag,actor,'capture'));
 });
 function navigation(t){const nav=[],urls=[];
- const native={View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{create:o=>o,absoluteFill:{}},Animated:{View:'AnimatedView',Value:class{setValue(){}},spring:()=>({start(){}})},PanResponder:{create:()=>({panHandlers:{}})}};
+ const native={View:'View',Text:'Text',Pressable:'Pressable',ScrollView:'ScrollView',useWindowDimensions:()=>({width:390,height:844,fontScale:1}),StyleSheet:{create:o=>o,absoluteFill:{}},Animated:{View:'AnimatedView',Value:class{setValue(){}},spring:()=>({start(){}})},PanResponder:{create:()=>({panHandlers:{}})}};
  const s=screen('app/(crew)/navigation.tsx',{expose:'CrewNavigationScreenContent',exportName:'CrewNavigationScreenContent',props:{task:t},modules:{
  'react-native':native,'expo-linking':{openURL:u=>{urls.push(u);return Promise.resolve();}},'expo-router':{useRouter:()=>({push:p=>nav.push(p),back(){}}),useLocalSearchParams:()=>({})},
  './tasks':{CrewTaskBoundary:'Boundary',TASK_MODE_CHIP:{MEASURE_ONLY:{variant:'measure-only',label:'Chỉ đo kiểm'}}},
