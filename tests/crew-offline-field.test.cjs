@@ -253,6 +253,24 @@ test('offline snapshot signs the persisted draft only after tap and retains one 
  assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Mở Đồng bộ'));ui.unmount();
 });
 
+test('persisted local FIELD start explains the next step without a contradictory unavailable warning',async()=>{
+ const {screen}=require('./helpers/roadfe-screen.cjs'),{h,draft}=submissionFixture();
+ draft.offlineStart={snapshotId:h.snapshot.id};
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTask',props:{projectId:h.project,taskId:h.task},modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
+  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:{...h.snapshot.snapshot,status:'NewAssigned'}})},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft},
+  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},'../../api/crewOfflinePreparation':{}
+ }});ui.render();await ui.flush();
+ const rendered=JSON.stringify(ui.nodes());
+ assert.doesNotMatch(rendered,/Bản dữ liệu này không cho phép tạo thao tác nhận/);
+ assert.match(rendered,/Đã bắt đầu trên thiết bị/);
+ assert.ok(ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Mở hồ sơ đo kiểm'));
+ assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Nhận và bắt đầu offline'));
+ ui.unmount();
+});
+
 test('REPAIR snapshot exposes the assessed action and blocks duplicate taps while signing',async()=>{
  const {screen,deferred}=require('./helpers/roadfe-screen.cjs'),f=repairFixture(),wait=deferred();let calls=0;
  const source={snapshot:{...f.h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:{...f.h.snapshot.snapshot,status:'InProgress',repair:f.ctx}};

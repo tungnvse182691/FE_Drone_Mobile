@@ -46,8 +46,19 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
     running.current=true;setBusy(true);setNotice('');
     try {
       await recordOfflineFieldStart(identity,projectId,taskId);
-      if(live.current&&sameQueueIdentity(identity)){setLocalStarted(true);setNotice('Đã lưu mốc bắt đầu trên thiết bị. Hoàn thiện số đo và ảnh rồi ký chung hồ sơ; chưa gửi tới máy chủ.');}
-    }catch {if(live.current&&sameQueueIdentity(identity))setNotice('Chưa lưu được thao tác mới. Kiểm tra Đồng bộ; không tạo lại lệnh đang chờ hoặc chưa rõ kết quả.');}
+      if(live.current&&sameQueueIdentity(identity)){setLocalStarted(true);setNotice('');}
+    }catch(error) {
+      const message=(error as Error)?.message;
+      const code=message&&[
+        'offline_field_start_not_available','offline_field_packet_exists','field_session_changed',
+        'field_command_pending','offline_local_start_source_mismatch','offline_journal_cas_failed',
+        'offline_session_changed','field_signed_capture_locked','field_draft_invalid',
+        'offline_protocol_invalid_or_unproved','offline_registration_reconciliation_required',
+        'offline_snapshot_reconciliation_required','BLOCKED_NATIVE',
+      ].includes(message)?message:'unknown';
+      console.warn(`[CrewOfflineFieldStart] failed:${code}`);
+      if(live.current&&sameQueueIdentity(identity))setNotice('Chưa lưu được thao tác mới. Kiểm tra Đồng bộ; không tạo lại lệnh đang chờ hoặc chưa rõ kết quả.');
+    }
     finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
   };
   const refreshSnapshot=async()=>{
@@ -74,7 +85,7 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
       const runtime=await openFieldRuntime(context),draft=await loadFieldDraft(context,runtime);
       if(!sameQueueIdentity(identity))return;
       const saved=await prepareOfflineFieldSubmission(identity,projectId,taskId,draft);
-      if(live.current&&sameQueueIdentity(identity)){setRecord(saved);setNotice('Đã ký hồ sơ từ nháp đã lưu. Chưa gửi tới máy chủ; mở Đồng bộ để gửi và đối soát.');}
+      if(live.current&&sameQueueIdentity(identity)){setRecord(saved);setNotice('');}
     }catch(error){
       if(live.current&&sameQueueIdentity(identity))setNotice((error as Error)?.message==='field_evidence_not_verified'
         ?'Ảnh chưa đủ dữ liệu gốc để ký hoặc đang có lượt tải chưa xác định. Giữ nguyên nháp và kiểm tra trạng thái ảnh.'
@@ -140,13 +151,15 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
       </View>
       <View style={styles.instructions}>
         <Text style={styles.instructionsLabel}>Hướng dẫn nhiệm vụ</Text>
-        <Text style={styles.body}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
+        <Text style={styles.instructionBody}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
       </View>
-      <Text style={styles.caption}>Bản lưu trên thiết bị. Quyền, phân công và phiên bản được máy chủ kiểm tra lại khi đồng bộ.</Text>
-      {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>:null}
+      <View style={styles.snapshotFooter}>
+        <Text style={styles.caption}>Máy chủ kiểm tra lại quyền, phân công và phiên bản khi đồng bộ.</Text>
+        {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>:null}
+      </View>
     </Card>
     <Card style={styles.card}>
-      <Text style={styles.title}>Thao tác hiện trường</Text>
+      <Text style={styles.title}>Bước tiếp theo</Text>
       {repair?<>
         <View style={styles.facts}>
           <Text style={styles.caption}>Trạng thái trong bản lưu</Text>
@@ -170,13 +183,21 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
           ?record.phase==='RECONCILED'?'Máy chủ đã xác nhận hồ sơ đo kiểm. Chưa phải kết quả nghiệm thu.':'Hồ sơ đã ký được giữ trên thiết bị. Gửi và kiểm tra biên nhận tại Đồng bộ.'
           :record.phase==='RECONCILED'?'Máy chủ đã xác nhận thao tác nhận / bắt đầu.':'Đã có thao tác nhận / bắt đầu lưu trên thiết bị. Kiểm tra kết quả tại Đồng bộ.'}</Text>
       </>:source&&!localStarted&&['NewAssigned','Accepted'].includes(state)?<>
-        <Text style={styles.body}>{state==='NewAssigned'?'Lưu thao tác nhận và bắt đầu nhiệm vụ. Thứ tự hai thao tác được giữ trong gói ký.':'Lưu thao tác bắt đầu cho nhiệm vụ đã nhận.'}</Text>
+        <Text style={styles.body}>{state==='NewAssigned'?'Nhận và bắt đầu trên thiết bị, sau đó bổ sung số đo và ảnh.':'Bắt đầu trên thiết bị, sau đó bổ sung số đo và ảnh.'} Chưa gửi tới máy chủ.</Text>
         <Button appearance="warm" title={state==='NewAssigned'?'Nhận và bắt đầu offline':'Bắt đầu offline'} variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepare()}/>
-      </>:<Text style={styles.body}>{!source?reading?'Đang đọc trạng thái nhiệm vụ…':'Cần bản lưu hợp lệ để hiển thị các thao tác.':'Bản dữ liệu này không cho phép tạo thao tác nhận / bắt đầu mới.'}</Text>}
+      </>:localStarted?<View style={styles.localStatus}>
+        <MaterialIcons name="save-alt" size={20} color={colors.brandGold} accessible={false}/>
+        <View style={styles.headingText}><Text style={styles.status}>Đã bắt đầu trên thiết bị</Text><Text style={styles.caption}>Chưa gửi tới máy chủ.</Text></View>
+      </View>:<Text style={styles.body}>{!source?reading?'Đang đọc trạng thái nhiệm vụ…':'Cần bản lưu hợp lệ để hiển thị các thao tác.':'Bản dữ liệu này không cho phép tạo thao tác nhận / bắt đầu mới.'}</Text>}
       {!repair&&source&&(state==='InProgress'||localStarted)&&!submission&&(!record||record.phase==='RECONCILED')?<>
-        <Text style={styles.body}>Ký hồ sơ từ số đo và ảnh đã lưu của nhiệm vụ. Có thể ký với ảnh gốc chưa tải lên; khi có mạng, ứng dụng tải và xác minh ảnh trước khi đối soát hồ sơ.</Text>
-        <Button appearance="warm" title="Mở hồ sơ đo kiểm" variant="secondary" style={styles.secondaryAction} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>
-        <Button appearance="warm" title="Ký hồ sơ từ nháp đã lưu" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareSubmission()}/>
+        <View style={styles.nextStep}>
+          <Text style={styles.status}>Hoàn thiện hồ sơ</Text>
+          <Text style={styles.body}>Lưu số đo và ảnh, rồi ký nháp. Khi có mạng, mở Đồng bộ để tải ảnh, xác minh và gửi hồ sơ.</Text>
+          <View style={styles.actions}>
+            <Button appearance="warm" title="Mở hồ sơ đo kiểm" variant="secondary" style={styles.secondaryAction} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>
+            <Button appearance="warm" title="Ký hồ sơ từ nháp đã lưu" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareSubmission()}/>
+          </View>
+        </View>
       </>:null}
       {notice?<Text accessibilityLiveRegion="polite" style={styles.callout}>{notice}</Text>:null}
     </Card>
@@ -186,12 +207,17 @@ const styles=StyleSheet.create({
   card:{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
   title:{...typography.titleMd,color:colors.neutral},
   body:{...typography.bodyMd,color:colors.secondary},
+  instructionBody:{...typography.bodyMd,color:colors.neutral},
   caption:{...typography.caption,color:colors.secondary},
   headingRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   headingText:{flex:1,gap:spacing.xs},
   savedIcon:{width:40,height:40,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  instructions:{gap:spacing.xs},
+  instructions:{gap:spacing.xs,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
   instructionsLabel:{...typography.labelLg,color:colors.secondary},
+  snapshotFooter:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+  localStatus:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+  nextStep:{gap:spacing.xs},
+  actions:{gap:spacing.sm,marginTop:spacing.sm},
   pressed:{backgroundColor:colors.surfaceAlt},
   facts:{padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,gap:spacing.xs},
   status:{...typography.labelLg,color:colors.neutral},

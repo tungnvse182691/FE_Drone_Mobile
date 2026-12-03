@@ -246,3 +246,110 @@ chỉ cho debuggable + emulator + local sandbox18181, không mở production gat
   Chỉ thêm ảnh tĩnh trên D phục vụ đối chiếu, không video/APK/source copy; không xóa thêm artifact,
   cache, database, journal hoặc dữ liệu owner. Biến động dung lượng toàn máy không phải thu hồi của task.
 - Giới hạn acceptance các route/fixture ở mục 2 vẫn giữ, không tự mở lại audit toàn hệ thống.
+
+## 9. Nhiệm vụ offline: hierarchy và kiểm luồng gửi thật — 04/12/2026
+
+Mode `IMPLEMENT_AND_SELF_REVIEW`, baseline `80ca857`, branch main; đã fetch origin/main,
+remote `b7a300021605b5809d41218ee5de4b2a44afde71` (ahead13/behind0 trước commit).
+Chỉ sửa `CrewOfflineFieldTask.tsx`, regression tương ứng và mục worklog này.
+Giữ WIP Login, helper test và 10 tài liệu Knowledge Space; không push/build/Ubuntu/OPPO.
+
+### Root cause và bản sửa
+
+- Các đoạn hướng dẫn, metadata, authority và trạng thái thành công nằm ngang cấp, khoảng
+  cách rời rạc. Gom hướng dẫn vào một surface, metadata cạnh heading; tách footer đối soát,
+  rút câu trùng, dùng mục “Bước tiếp theo” với các action liên quan đặt cạnh nhau theo chiều dọc.
+- Có lỗi trình bày trạng thái thật: sau mở lại nháp có `offlineStart`, màn hình không còn CTA
+  bắt đầu nhưng rơi vào câu “Bản dữ liệu này không cho phép tạo thao tác nhận / bắt đầu mới”.
+  Thêm nhánh “Đã bắt đầu trên thiết bị”, giữ “Chưa gửi tới máy chủ” và đường mở hồ sơ/ký.
+  Không sửa journal, signed bytes, handler nghiệp vụ, authority hoặc eligibility.
+- Thông báo thành công nhận/bắt đầu và ký FIELD không lặp lại đoạn status đang hiển thị.
+  Diagnostic lỗi bắt đầu chỉ in mã thuộc allowlist; không log raw error, actor hoặc credentials.
+  Lần bắt đầu đầu tiên từng thất bại nhưng không có exception gốc. Sau đổi Dev Client sang
+  Metro localhost, cùng logic thao tác được; chưa đủ bằng chứng xác định root cause lần lỗi đó.
+
+### ANDROID_E2E_VERIFIED / HTTP_VERIFIED trong sandbox
+
+Chỉ Pixel emulator-5554 Android14, Dev Client/source tại baseline + diff nêu trên;
+BE/runtime pin `3886427274263c0531af23291e01d7154faa08a8`,
+image `roadguard-crew-sandbox-api:develop-3886427`, API local18181.
+Tái dùng fixture riêng có sẵn `QA-LINKED-MOBILE-05`, task
+`5ea236e0-0c2b-478b-b3d1-bc9a405be03b`, project
+`72f84201-c001-4000-8000-000000000001`; MEASURE_ONLY, không sửa chữa hoặc seed thêm.
+
+1. Tắt Wi-Fi/data, gỡ riêng reverse18181; giữ Metro8081. Nhận/bắt đầu local, nhập độ sâu
+   2.5cm và lưu nháp; instrument QA-sandbox-ruler, method QA-direct-measurementg
+   (ký tự g cuối là metadata nhập thử), chưa có tọa độ, không tạo position proof giả.
+2. Chụp một ảnh BEFORE bằng camera; giữ media vault/checksum/seal. Ký hồ sơ khi chưa có mạng.
+3. Khôi phục mạng/reverse18181, gửi riêng gói này qua UI. App hiện 0 chờ / 1 đã xác nhận /
+   0 cần xử lý. Force-stop/mở lại Dev Client vẫn giữ kết quả xác nhận.
+4. GET batch và từng origin đều HTTP200, `COMMITTED`, `durableAcknowledgment=true`,
+   origin readback khớp batch; không lấy batch200 làm bằng chứng thay từng item.
+
+Batch `442ece25-7192-4534-8690-9ec2eb7a38bc`:
+
+| Kind | Origin | Readback |
+|---|---|---|
+| FIELD_ACCEPT | `7a649313-edce-4fd8-9baa-523537abde80` | COMMITTED + durable ACK |
+| FIELD_START | `2be90f0a-b31f-4cfe-aedc-a89908eee3fe` | COMMITTED + durable ACK |
+| FIELD_SUBMISSION | `5a576139-0bfa-4c7c-8825-217d6aaf7d66` | COMMITTED + durable ACK |
+
+Submission admission `81e844be-db0c-418e-8b8f-a26f87d11010`; ảnh có
+fileId `1c7b2317-ee8a-47bc-ab06-d9158e8b9e2c`, uploadStatus VERIFIED, size/declaredSize
+33583B và checksum khớp. Task readback `Submitted`, latestSubmissionId đúng origin trên;
+submission readback giữ 2.5cm. Declaration gốc vẫn có evidence.fileId=null; admission có
+fileId thật VERIFIED, không sửa declaration bất biến để điền ID sau upload.
+
+**Giới hạn:** readiness `INCOMPLETE`, missingReasons `LOCATION_UNKNOWN` vì locationProof=null.
+Đã chuyển giao hồ sơ thành công không có nghĩa PM nghiệm thu hoặc hồ sơ đủ vị trí.
+Luồng này không chứng minh recovery mọi hồ sơ lịch sử hoặc mọi loại REPAIR.
+Native signer là QA provider giới hạn debuggable/emulator/local sandbox; không cấp production
+authority. Sau reconnect/recreation emulator, Đồng bộ vẫn giữ 1 xác nhận nhưng có cảnh báo
+chưa đủ xác thực thiết bị cho lượt ký mới; không đăng ký lại hoặc hạ gate chỉ để chụp ảnh.
+`NATIVE_ACCEPTANCE_VERIFIED=false`; không claim Android9 physical/iPhone PASS.
+
+Evidence giữ trong `.cache/crew-terrain-implementation-20261203/` (không commit artifacts):
+
+- Trước: `offline-start-failed.png` và ảnh owner clipboard kết thúc `6b85e602-ba39-48f8-9cd9-22b920152416.png`.
+- Offline đã ký: `offline-signed-local-411-font100.png`.
+- Đồng bộ: `offline-sync-confirmed-411-font100.png`.
+- HTTP readback đã lọc an toàn: `offline-runtime-readback.json`, `offline-submission-readback.json`.
+- UI sau sửa cùng fixture/trạng thái server-confirmed: `after-offline-411-font100.png`
+  (548957B), `after-offline-360-font115.png` (572883B); đã mở ảnh kiểm trực tiếp, không có
+  chữ/nút/icon tràn hoặc cắt. Ghi đè đúng ảnh sau tạm chụp khi Refreshing của lượt này.
+  Trạng thái trước/sau lifecycle khác nhau vì gói QA đã được nộp; không gửi lại để tái tạo ảnh.
+
+Density560/fontScale1.0 tương ứng411dp; density640/fontScale1.15 tương ứng360dp trên cùng
+Pixel1440px. Đã restore density560/fontScale1.0, mạng và reverse8081/18181; không mở emulator mới.
+Hierarchy tool từng timeout do uiautomator “UiAutomationService already registered”, chưa
+phải bằng chứng crash RoadGuard. Emulator sau interruption từng offline, nay đã online.
+Đổi density có cảnh báo linking nhiều nơi, đã từng ghi ở checkpoint trước; không sửa ngoài scope.
+
+### Nguồn các lựa chọn Vị trí quan sát
+
+- FE `src/utils/crew-position-proof.ts:4`: choices được dẫn xuất từ task/geometry API.
+  Có routeVersionId hợp lệ mới đề xuất “Đối chiếu lý trình”; có segment thật và range hợp lệ,
+  khớp task/project/routeVersion/segmentSet mới thêm “Đối chiếu phân đoạn”. Có slab/layout thì
+  dùng “Đối chiếu ký hiệu tấm”. Luôn có “Chưa xác định”; không hardcode ba lựa chọn cho mọi task.
+- `app/(crew)/field-review.tsx:415,856` dùng helper và render choices; chọn UNKNOWN trả null
+  (`crew-position-proof.ts:21`), không tự xác nhận. Lý trình cần giá trị thực, phân đoạn cần
+  chọn segment thật và lý trình trong range; ký hiệu tấm cần nhập mã đã đối chiếu.
+- BE tại pin trên, `FieldInspectionWorkflowRepository.Intake.cs:131–181` kiểm readiness:
+  null/UNKNOWN → LOCATION_UNKNOWN; checklist thiếu/sai nguồn → POSITION_CHECKLIST_INSUFFICIENT.
+  Đây là bằng chứng người dùng đối chiếu vị trí, không phải ba mức GPS hoặc ba trạng thái tiến độ.
+  Không sửa logic này trong checkpoint UI.
+
+### Gates và tài nguyên
+
+- Regression mới đã RED trước fix nhánh persisted local start; `crew-offline-field.test.cjs`
+  75/75 PASS sau nhóm sửa chính. Sau rút success notices, chạy đúng 9 screen cases bị ảnh hưởng:
+  `node --max-old-space-size=256 --test --test-concurrency=1 --test-name-pattern='offline task separates|offline snapshot|persisted local FIELD|REPAIR screen|REPAIR snapshot|takeover REPAIR screen' tests/crew-offline-field.test.cjs`: 9/9 PASS.
+- TypeScript: `node --max-old-space-size=640 node_modules/typescript/bin/tsc --noEmit`: exit0.
+  Tái dùng kết quả còn hiệu lực, không chạy lại full regression; giới hạn full suite/WIP ở mục trước giữ nguyên.
+- Đọc toàn scoped diff/caller; diff-check PASS. Scan runtime app/src không có icon library thay
+  MaterialIcons hoặc nội dung UD-06 mới. Added lines không có secret/PII; log chỉ allowlisted codes.
+- Đầu phần chốt sau interruption C557142016B (~0.52GiB), D41841442816B (~38.97GiB).
+  Sau ảnh đối chiếu C950726656B (~0.89GiB), D41840631808B (~38.97GiB).
+  C vẫn rất thấp; không build, không tác vụ nặng, không tự xóa cache/dữ liệu hay đổi pagefile.
+  Chỉ giữ ảnh/evidence/helper read-only trên D cần cho truy vết, không video/source copy/APK mới.
+  Không thu hồi dung lượng chủ động; biến động toàn máy không phải cleanup của task.
