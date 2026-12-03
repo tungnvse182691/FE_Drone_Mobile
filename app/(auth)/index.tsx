@@ -128,7 +128,7 @@ export default function LoginScreen() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
@@ -158,6 +158,7 @@ export default function LoginScreen() {
             <Text accessibilityRole="header" style={[typography.headlineLg, styles.cardTitle]}>Đăng nhập</Text>
 
             <InputField appearance="warm"
+              containerStyle={styles.loginField}
               label="Email hoặc Số điện thoại"
               value={phoneOrEmail}
               onChangeText={(text) => {
@@ -170,6 +171,7 @@ export default function LoginScreen() {
               autoCorrect={false}
             />
             <InputField appearance="warm"
+              containerStyle={styles.loginField}
               label="Mật khẩu"
               value={password}
               onChangeText={(text) => {
@@ -209,7 +211,7 @@ export default function LoginScreen() {
               style={styles.submitButton}
             />
 
-            <Button appearance="warm" variant="text" title="Quên mật khẩu?" style={{ marginTop: spacing.sm }} disabled={loading} onPress={() => setRecoveryFlow('choice')} />
+            <Button appearance="warm" variant="text" title="Quên mật khẩu?" disabled={loading} onPress={() => setRecoveryFlow('choice')} />
             {isSubmitDisabled ? (
               <Text style={[typography.caption, styles.disabledReason]}>
                 Vui lòng nhập tài khoản và mật khẩu để tiếp tục
@@ -309,23 +311,25 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     alignSelf: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
+    gap: spacing.md,
     paddingHorizontal: 20,
     paddingVertical: spacing.md,
   },
   header: {
     alignItems: 'center',
-    marginBottom: spacing.lg,
+    gap: spacing.sm,
   },
-  logoCircle: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm, },
-  logoImage: { width: 64, height: 64, },
+  logoCircle: { width: 104, height: 104, alignItems: 'center', justifyContent: 'center' },
+  logoImage: { width: 96, height: 96 },
   brandTitle: { ...typography.titleLg, color: colors.neutral, textAlign: 'center', },
   subtitle: {
     color: colors.secondary,
     textAlign: 'center',
     paddingHorizontal: 8,
   },
-  loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, },
+  loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border, },
+  loginField: { marginBottom: 12 },
   cardTitle: {
     color: colors.neutral,
     marginBottom: spacing.sm,

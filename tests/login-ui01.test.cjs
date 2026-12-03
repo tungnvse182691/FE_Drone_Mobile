@@ -30,9 +30,14 @@ test('LOGIN-UI-01 uses approved Warm Minimalism with accessible form and preserv
  assert.equal(style.backgroundColor,'#FFFFFF');assert.equal(style.borderRadius,12);assert.ok(style.padding===16);
  const scroll=s.nodes().find(n=>n.type==='ScrollView');assert.equal(scroll.props.contentContainerStyle.maxWidth,440);assert.equal(scroll.props.contentContainerStyle.height,undefined);
  const logo=s.nodes().find(n=>n.type==='Image');
- assert.equal(logo.props.style.width,64);assert.equal(logo.props.style.height,64);
+ assert.equal(logo.props.style.width,96);assert.equal(logo.props.style.height,96);
  const circle=s.nodes().find(n=>n.props.children?.includes(logo));
- assert.equal(flat(circle.props.style).width,72);assert.equal(flat(circle.props.style).height,72);
+ assert.equal(flat(circle.props.style).width,104);assert.equal(flat(circle.props.style).height,104);
+ assert.equal(scroll.props.contentContainerStyle.justifyContent,'center');
+ assert.equal(scroll.props.contentContainerStyle.flexGrow,1);
+ assert.equal(scroll.props.contentContainerStyle.gap,16);
+ assert.equal(s.nodes().find(n=>n.type==='KeyboardAvoidingView').props.behavior,'height');
+ for(const field of s.nodes().filter(n=>n.type==='InputField'))assert.equal(flat(field.props.containerStyle).marginBottom,12);
  const brand=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('BÊ TÔNG HOÀNG HẢI'));
  assert.equal(flat(brand.props.style).fontSize,20);assert.equal(flat(brand.props.style).lineHeight,28);
  const header=s.nodes().find(n=>n.props.children?.includes(brand));
