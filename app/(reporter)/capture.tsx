@@ -107,14 +107,14 @@ export default function ReporterCaptureScreen() {
     );
   };
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="warm" header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
     <Text>{hydrateFailed ? 'Chưa tải được hàng đợi. Ảnh và dữ liệu tải lên vẫn được giữ.' : 'Đang tải hàng đợi của phiên hiện tại...'}</Text>
     {hydrateFailed ? <Button variant="primary" title="Thử tải lại" onPress={() => setHydrateAttempt(value => value + 1)} /> : null}
     <Button title="Về trang chủ" variant="secondary" onPress={() => router.replace('/(reporter)/home')} />
   </SafeAreaScreen>;
 
   return (
-    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
       <Text style={[typography.caption, styles.subtitle]}>
         Chụp tối đa 2 ảnh trong từng phản ánh. Ảnh và lượt tải cũ vẫn được giữ trong hàng đợi.
       </Text>

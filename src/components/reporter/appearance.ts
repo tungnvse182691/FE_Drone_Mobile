@@ -5,10 +5,10 @@ export const reporterAppearance = {
   border: colors.border,
   pressed: colors.surfaceHover,
   card: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.surfaceWarm,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     elevation: 0,
     shadowOpacity: 0,
   },
@@ -18,5 +18,5 @@ export const reporterAppearance = {
 export const reporterCard = {
   ...reporterAppearance.card,
   borderColor: colors.border,
-  borderRadius: radius.lg,
+  borderRadius: radius.xl,
 };

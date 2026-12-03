@@ -47,7 +47,7 @@ export default function ReporterAccountScreen() {
   if (leaving) return null;
 
   if (!reporterSession) return (
-    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Tài khoản" />}>
+    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Tài khoản" />}>
       <View style={styles.card}>
         <Text style={typography.labelLg}>Khách</Text>
         <Text style={[typography.caption, styles.sectionText]}>
@@ -60,7 +60,7 @@ export default function ReporterAccountScreen() {
   );
 
   return (
-    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Tài khoản" />}>
+    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Tài khoản" />}>
       <View style={[styles.card, styles.identityCard]}>
         <View style={styles.identityRow}>
           <View style={styles.avatar}>
@@ -114,7 +114,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
     ...reporterCard,
   },
-  identityCard: { ...reporterCard, backgroundColor: colors.accentSubtle, padding: spacing.md },
+  identityCard: { ...reporterCard, backgroundColor: colors.surfaceWarm, padding: spacing.md },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   avatar: {
     width: 56,
@@ -124,19 +124,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  identityText: { flex: 1, gap: 2 },
-  name: { ...typography.titleMd, color: colors.neutral },
+  identityText: { flex: 1, minWidth: 0, gap: 2 },
+  name: { ...typography.titleLg, color: colors.neutral },
   meta: { color: colors.secondary },
   divider: { height: 1, backgroundColor: colors.border },
   infoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   infoLabel: { color: colors.secondary },
   infoValue: { color: colors.neutral },
-  sectionTitle: { color: colors.neutral, marginBottom: spacing.sm },
+  sectionTitle: { ...typography.titleLg, color: colors.neutral, marginBottom: spacing.sm },
   sectionText: { color: colors.secondary },
   actionGroup: { ...reporterCard, overflow: 'hidden', marginBottom: spacing.lg },
   actionRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   actionIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
+  actionLabel: { ...typography.bodyLg, color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
   actionDivider: { height: 1, backgroundColor: colors.border, marginLeft: 64 },
   logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: `${colors.error}0D`, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
   logoutLabel: { color: colors.error },

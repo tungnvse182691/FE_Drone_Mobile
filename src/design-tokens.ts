@@ -60,3 +60,11 @@ export const warmTypography = {
   labelSm: { fontFamily: 'Roboto-Medium', fontSize: 12, lineHeight: 18 },
   caption: { fontFamily: 'Roboto', fontSize: 12, lineHeight: 18 },
 };
+
+// Terrain Reporter is opt-in; Auth, Crew and Operator retain their palettes.
+export const reporterTerrain = {
+  header: '#35241C',
+  onHeader: '#FFF9F3',
+  onHeaderMuted: '#EAD8CA',
+  headerPressed: 'rgba(255,249,243,0.12)',
+};

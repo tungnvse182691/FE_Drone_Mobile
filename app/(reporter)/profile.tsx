@@ -10,7 +10,7 @@ import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/reporter/Button';
 import { Toast } from '../../src/components/Toast';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { useReporterStore } from '../../src/store/reporter';
 import { startNewReporterForm } from '../../src/store/uploads';
@@ -89,12 +89,12 @@ export default function ReporterProfileScreen() {
   if (leaving) return null;
 
   return (
-    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Hồ sơ cá nhân" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}
+    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Hồ sơ cá nhân" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}
       rightAction={<Pressable testID="refresh-profile" accessibilityRole="button" accessibilityLabel="Làm mới hồ sơ"
         accessibilityState={{ disabled: !enabled || refreshing, busy: refreshing }} disabled={!enabled || refreshing}
         onPress={() => { void refreshProfile(); void refreshReports(); }}
         style={{ width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', opacity: !enabled ? 0.4 : 1 }}>
-        {refreshing ? <ActivityIndicator size="small" color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
+        {refreshing ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
       </Pressable>} />}>
       <View style={styles.profileHeader}>
         <View style={styles.identityRow}>
@@ -220,7 +220,7 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     gap: spacing.md,
     marginBottom: spacing.md,
-    backgroundColor: colors.accentSubtle,
+    backgroundColor: colors.surfaceWarm,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -236,7 +236,7 @@ const styles = StyleSheet.create({
   },
   name: {
     color: colors.neutral,
-    fontFamily: 'Roboto-Medium',
+    ...typography.titleLg,
     marginBottom: 2,
   },
   email: {
@@ -315,6 +315,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   sectionTitle: {
+    ...typography.titleLg,
     color: colors.neutral,
     marginBottom: spacing.sm,
   },
@@ -344,6 +345,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   menuLabel: {
+    ...typography.bodyLg,
     color: colors.neutral,
     fontFamily: 'Roboto-Medium',
   },

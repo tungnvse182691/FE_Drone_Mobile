@@ -1,5 +1,5 @@
 import React from 'react';
-import { KeyboardTypeOptions, StyleSheet, Text, TextInput, View, type TextInputInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { KeyboardTypeOptions, StyleSheet, Text, TextInput, View, type TextInputInstance, type StyleProp, type ViewStyle, type TextStyle } from 'react-native';
 import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
 
 interface InputFieldProps {
@@ -7,6 +7,7 @@ interface InputFieldProps {
   appearance?: 'default' | 'warm';
   inputRef?: React.Ref<TextInputInstance>;
   label?: string;
+  labelStyle?: StyleProp<TextStyle>;
   value: string;
   onChangeText: (text: string) => void;
   error?: string;
@@ -32,6 +33,7 @@ export function InputField({
   appearance = 'default',
   inputRef,
   label,
+  labelStyle,
   value,
   onChangeText,
   error,
@@ -54,7 +56,7 @@ export function InputField({
   const warm = appearance === 'warm';
   return (
     <View style={[styles.container, containerStyle]}>
-      {label ? <Text style={[typography.labelLg, styles.label, warm && warmStyles.label]}>{label}</Text> : null}
+      {label ? <Text style={[typography.labelLg, styles.label, warm && warmStyles.label, labelStyle]}>{label}</Text> : null}
       <View
         style={[
           styles.inputRow,

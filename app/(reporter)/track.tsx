@@ -9,7 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Card } from '../../src/components/Card';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -42,10 +42,11 @@ export default function ReporterTrackScreen() {
         <Pressable testID="refresh-reports" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
           accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
           onPress={load} style={styles.refreshButton}>
-          {loading ? <ActivityIndicator size="small" color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
+          {loading ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
         </Pressable>
       } />
       <ScrollView
+        style={{ backgroundColor: colors.background }}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         showsVerticalScrollIndicator={false}
@@ -139,15 +140,15 @@ function formatDate(iso: string) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.surfaceAlt },
+  safe: { flex: 1, backgroundColor: reporterTerrain.header },
   content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.sm },
   refreshButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.surfaceAlt, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
+  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
   progressChip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
   error: { color: colors.error, flex: 1 },
   list: { gap: spacing.md, marginTop: spacing.sm },
-  reportTouch: { borderRadius: radius.lg, overflow: 'hidden' },
+  reportTouch: { borderRadius: radius.xl, overflow: 'hidden' },
   reportCard: {
     gap: spacing.sm,
     ...reporterCard,
@@ -158,7 +159,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   reportDate: { color: colors.secondary, marginRight: spacing.xs },
-  description: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
+  description: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Bold' },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   metaRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
   metaText: { color: colors.secondary },

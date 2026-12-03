@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
   label: { textAlign: 'center', flexShrink: 1, maxWidth: '100%' },
   iconContainer: { width: 44, minHeight: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
   activeIcon: { backgroundColor: `${colors.primary}18` },
-  reporterContainer: { borderTopColor: reporterAppearance.border },
+  reporterContainer: { backgroundColor: warmColors.surfaceWarm, borderTopColor: reporterAppearance.border },
   crewContainer: { borderTopColor: '#E8D9A8' },
   crewActiveIcon: { backgroundColor: '#FFF9EB', borderColor: '#E8D9A8' },
   reporterTab: { borderRadius: 12, overflow: 'hidden' },

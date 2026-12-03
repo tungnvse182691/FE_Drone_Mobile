@@ -8,7 +8,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { Card } from '../../src/components/Card';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -54,11 +54,12 @@ export default function ReporterReportDetailScreen() {
           <Pressable testID="refresh-report" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
             accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
             onPress={load} style={styles.iconButton}>
-            {loading ? <ActivityIndicator color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
+            {loading ? <ActivityIndicator color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
           </Pressable>
         }
       />
       <ScrollView
+        style={{ backgroundColor: colors.background }}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         showsVerticalScrollIndicator={false}
@@ -275,13 +276,13 @@ function formatDate(iso: string) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.surfaceAlt },
+  safe: { flex: 1, backgroundColor: reporterTerrain.header },
   content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.md },
   iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   error: { color: colors.error, flex: 1 },
-  card: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
-  status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.surfaceAlt, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
+  card: { backgroundColor: colors.surfaceWarm, gap: spacing.md, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
+  status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   metaText: { color: colors.secondary, flex: 1 },
   descriptionBlock: { minWidth: 0, flexShrink: 1 },
@@ -291,10 +292,10 @@ const styles = StyleSheet.create({
   evidenceGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
   evidenceCell: { width: '48%', minWidth: 0, gap: spacing.xs },
   photoLabel: { color: colors.neutral },
-  sectionTitle: { color: colors.onSurface, fontSize: 18, lineHeight: 25, paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
+  sectionTitle: { color: colors.onSurface, ...typography.titleLg, paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   evidenceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   evidenceText: { flex: 1, gap: 2 },
-  previewFrame: { minHeight: 120, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
+  previewFrame: { minHeight: 120, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
   previewImage: { width: '100%', height: 120 },
   previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
   previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },

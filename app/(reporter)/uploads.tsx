@@ -153,7 +153,7 @@ export default function ReporterUploadsScreen() {
     );
   };
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="warm" header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
     <View style={styles.card}>
       {!hydrateFailed ? <ActivityIndicator color={colors.neutral} /> : null}
       <Text style={typography.labelLg}>{hydrateFailed ? 'Chưa tải được hàng đợi' : 'Đang đọc trạng thái ảnh'}</Text>
@@ -163,7 +163,7 @@ export default function ReporterUploadsScreen() {
     <Button title="Về trang chủ" variant="secondary" onPress={() => router.replace('/(reporter)/home')} />
   </SafeAreaScreen>;
   return (
-    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
       <View style={styles.gateCard}>
         <Text style={[typography.labelLg, styles.gateTitle]}>{verifiedCount}/{items.length} ảnh sẵn sàng</Text>
         <Text style={[typography.caption, styles.gateText]}>Ảnh sẵn sàng chưa có nghĩa phản ánh đã được nộp.</Text>

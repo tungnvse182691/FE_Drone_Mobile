@@ -33,7 +33,7 @@ test('Reporter header keeps the logo and uses the compact typography of other sc
  assert.ok(s.nodes().some(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải'));
  const title=s.nodes().find(n=>n.type==='Text'&&n.props.accessibilityRole==='header');
  const brand=s.nodes().find(n=>n.type==='Text'&&JSON.stringify(n.props.children).includes('BÊ TÔNG HOÀNG HẢI'));
- assert.equal(flatten(title.props.style).fontSize,16);assert.equal(flatten(brand.props.style).fontSize,12);s.unmount();
+ assert.equal(flatten(title.props.style).fontSize,20);assert.equal(flatten(brand.props.style).fontSize,12);s.unmount();
 });
 
 test('photo remove has a small white badge inside the image with a separate 48dp touch target',async()=>{

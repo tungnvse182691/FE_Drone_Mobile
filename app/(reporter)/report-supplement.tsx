@@ -306,11 +306,11 @@ export default function ReporterReportSupplementScreen() {
 
   const busy = phase === 'loading' || phase === 'submitting';
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="warm" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <SafeAreaScreen appearance="warm" scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
+    <SafeAreaScreen appearance="reporter" scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
       <Text style={[typography.caption, styles.subtitle]}>Thêm mô tả và ảnh hiện trường cho phản ánh này.</Text>
       {phase === 'failed' ? <Button title="Thử tải lại" variant="secondary" onPress={() => void loadReport()} /> : null}
 
@@ -384,7 +384,7 @@ export default function ReporterReportSupplementScreen() {
                 <Text style={[typography.caption, styles.frozenNoteText]}>Nội dung và ảnh được giữ nguyên để tiếp tục lần gửi này.</Text>
               </View>
             </View>
-          ) : <InputField appearance="warm"
+          ) : <InputField appearance="warm" labelStyle={styles.sectionLabel}
             onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
             onFocus={() => useReporterKeyboard.getState().setOpening(true)}
             onBlur={() => useReporterKeyboard.getState().setOpening(false)}
@@ -551,13 +551,13 @@ export default function ReporterReportSupplementScreen() {
 }
 
 const styles = StyleSheet.create({
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
+  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.md },
   card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceWarm,
+    borderRadius: radius.xl,
     padding: spacing.cardPadding,
     gap: spacing.xs,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -575,14 +575,14 @@ const styles = StyleSheet.create({
     borderColor: colors.warning,
     padding: spacing.cardPadding,
     gap: spacing.sm,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   conflictHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   conflictTitle: { color: colors.neutral, flex: 1 },
   conflictText: { color: colors.secondary },
   conflictActions: { gap: spacing.sm },
   detailsButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  sectionLabel: { color: colors.secondary, marginBottom: spacing.sm, marginTop: spacing.sm },
+  sectionLabel: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
   emptyPhotoGrid: { marginBottom: 0 },
   photoWrapper: { width: '48%', minWidth: 120 },

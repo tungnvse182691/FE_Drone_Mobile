@@ -68,7 +68,7 @@ function screenHarness(imageResult={}){
     if(name.endsWith('/api/report-display-code'))return {reporterReportCode:id=>id};
     if(name.endsWith('/api/uploads'))return {isReporterSession:s=>s.status==='AUTHENTICATED'};
     if(name.endsWith('/api/reporterApi'))return {downloadPublicationEvidenceReal:async(...args)=>calls.push(args)};
-    if(name.endsWith('/design-tokens'))return {colors:{},warmColors:{},radius:{},spacing:{},typography:{},warmTypography:{}};
+    if(name.endsWith('/design-tokens'))return {colors:{},warmColors:{},reporterTerrain:{},radius:{},spacing:{},typography:{},warmTypography:{}};
     return new Proxy({},{get:(_,key)=>key});
   }});
   const render=(component=module.exports.default,props={})=>{index=0;configs.length=0;focus.length=0;tree=component(props);};

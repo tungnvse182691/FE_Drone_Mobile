@@ -20,7 +20,8 @@ test('photo verification keeps the image visible with a compact green badge',()=
 test('photo status link has breathing room and a trailing chevron',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
  const link=s.nodes().find(n=>n.props.testID==='open-photo-status');
- assert.equal(flatten(link.props.style).marginTop,16);
+ assert.equal(flatten(link.props.style).marginTop,8);
+ assert.ok(link.props.children.some(n=>n?.props?.name==='chevron-right'));
  const label=link.props.children.find(n=>n?.type==='Text');assert.equal(flatten(label.props.style).flex,1);s.unmount();
 });
 

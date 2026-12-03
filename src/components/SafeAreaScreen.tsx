@@ -1,7 +1,7 @@
 import React, { ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, warmColors } from '../design-tokens';
+import { colors, spacing, warmColors, reporterTerrain } from '../design-tokens';
 
 interface SafeAreaScreenProps {
   children: ReactNode;
@@ -10,7 +10,8 @@ interface SafeAreaScreenProps {
   keyboardAware?: boolean;
   scrollRef?: React.Ref<ScrollViewInstance>;
   onScrollLayout?: (event: LayoutChangeEvent) => void;
-  appearance?: 'default' | 'warm';
+  appearance?: 'default' | 'warm' | 'reporter';
+  contentContainerStyle?: StyleProp<ViewStyle>;
 }
 
 const ProviderInsetsContext = React.createContext(false);
@@ -20,7 +21,7 @@ export function ProviderInsetScreens({ children }: { children: ReactNode }) {
   return <ProviderInsetsContext.Provider value={true}>{children}</ProviderInsetsContext.Provider>;
 }
 
-export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default' }: SafeAreaScreenProps) {
+export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
   const providerInsets = React.useContext(ProviderInsetsContext);
   const insets = useSafeAreaInsets();
   // Crew Android native-stack reattachment can render native SafeAreaView with
@@ -30,7 +31,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
   const Container = useProviderPadding ? View : SafeAreaView;
   return (
     <Container
-      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, useProviderPadding && {
+      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, appearance === 'reporter' && { backgroundColor: reporterTerrain.header }, useProviderPadding && {
         paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,
@@ -42,8 +43,8 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
         <ScrollView
           ref={scrollRef}
           onLayout={onScrollLayout}
-          style={styles.scroll}
-          contentContainerStyle={[styles.content, styles.scrollContent]}
+          style={[styles.scroll, appearance === 'reporter' && { backgroundColor: warmColors.background }]}
+          contentContainerStyle={[styles.content, styles.scrollContent, appearance === 'reporter' && { paddingBottom: spacing.lg }, contentContainerStyle]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets={keyboardAware}
@@ -52,7 +53,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
           {children}
         </ScrollView>
       ) : (
-        <View style={styles.content}>{children}</View>
+        <View style={[styles.content, appearance === 'reporter' && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
       )}
     </Container>
   );

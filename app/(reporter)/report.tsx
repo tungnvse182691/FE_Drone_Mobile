@@ -23,7 +23,7 @@ import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisib
 import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -279,7 +279,7 @@ export default function ReporterReportScreen() {
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
         <ReporterHeader title="Gửi phản ánh" />
         <ScrollView
-          contentContainerStyle={styles.recoveryScroll}
+          style={{ backgroundColor: colors.background }} contentContainerStyle={styles.recoveryScroll}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
@@ -419,6 +419,7 @@ export default function ReporterReportScreen() {
             pointerEvents={submitting || draftLocked ? "none" : "auto"}>
           <InputField appearance="warm"
             containerStyle={styles.descriptionField}
+            labelStyle={styles.label}
             onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
             label="Mô tả hiện trạng"
             value={description}
@@ -562,10 +563,10 @@ const styles = StyleSheet.create({
     minHeight: 48,
     width: '100%',
   },
-  safe: { flex: 1, backgroundColor: colors.surfaceAlt },
-  flex: { flex: 1 },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.sm },
-  formSection: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  safe: { flex: 1, backgroundColor: reporterTerrain.header },
+  flex: { flex: 1, backgroundColor: colors.background },
+  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.md },
+  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: radius.xl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
   statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   statusLinkLabel: { flex: 1 },
   photoActionsDisabled: { opacity: 0.45 },
@@ -578,7 +579,7 @@ const styles = StyleSheet.create({
   candidateAction: { flex: 1 },
   submitButton: { minHeight: 52, borderRadius: radius.lg },
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
-  label: { color: colors.secondary },
+  label: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
   chip: {
     borderRadius: radius.full,

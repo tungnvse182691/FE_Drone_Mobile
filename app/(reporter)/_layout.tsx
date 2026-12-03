@@ -1,3 +1,4 @@
+import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { Stack, usePathname, useRouter } from 'expo-router';
 import { ActivityIndicator, Alert, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
@@ -101,6 +102,7 @@ export default function ReporterLayout() {
       });
     }}>
       <View style={[styles.stackArea, { marginBottom: !keyboardVisible && !keyboardOpening ? navigationHeight : 0 }]}>
+        <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false }} />
       </View>
       {/* Keep the dock at the unresized bottom. Android clips it immediately

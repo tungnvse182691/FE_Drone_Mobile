@@ -4,14 +4,14 @@ import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { Card } from '../../src/components/Card';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -66,22 +66,17 @@ export default function ReporterHomeScreen() {
 
   return (
     <ProviderInsetScreens>
-    <SafeAreaScreen appearance="warm"
-      scroll
-      header={
-        <ReporterHeader title="Cổng phản ánh dân sinh" rightAction={
-          <Pressable
-            onPress={() => router.push(REPORTER_PROFILE)}
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
+      <ImageBackground source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover" style={styles.hero}>
+        <ReporterHeader title="Cổng phản ánh dân sinh" variant="hero" rightAction={
+          <Pressable onPress={() => router.push(REPORTER_PROFILE)}
             style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Hồ sơ tài khoản"
-          >
-            <MaterialIcons name="account-circle" size={28} color={colors.brandGold} />
+            accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
+            <MaterialIcons name="person" size={28} color={reporterTerrain.onHeader} />
           </Pressable>
         } />
-      }
-    >
-      <View style={styles.actions}>
+        <View style={styles.heroContent}>
+          <Text accessibilityRole="header" style={styles.heroTitle}>Cổng phản ánh{'\n'}dân sinh</Text>
         <ActionCard
           icon="add-circle"
           primary
@@ -90,6 +85,10 @@ export default function ReporterHomeScreen() {
           onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
           testID="reporter-action-report"
         />
+        </View>
+      </ImageBackground>
+      <View style={styles.homeBody}>
+      <View style={styles.actions}>
         <ActionCard
           icon="search"
           title="Phản ánh của tôi"
@@ -209,6 +208,7 @@ export default function ReporterHomeScreen() {
         </View>
       )}
       {enabled && query.hasNextPage ? <Button appearance="warm" variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
+      </View>
     </SafeAreaScreen>
     </ProviderInsetScreens>
   );
@@ -261,16 +261,22 @@ function formatDate(iso: string) {
 }
 
 const styles = StyleSheet.create({
+  homeScroll: { backgroundColor: reporterTerrain.header, padding: 0, paddingBottom: 0, flexGrow: 1 },
+  hero: { backgroundColor: reporterTerrain.header },
+  heroContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg, gap: spacing.lg },
+  heroTitle: { ...typography.headlineLg, fontSize: 32, lineHeight: 42, color: reporterTerrain.onHeader, paddingTop: spacing.md, paddingBottom: spacing.lg },
+  homeBody: { flexGrow: 1, backgroundColor: colors.background, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.lg },
   profileBtn: {
-    minWidth: 48,
+    width: 48,
     minHeight: 48,
+    backgroundColor: colors.primary,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
   profileBtnPressed: {
     opacity: 0.7,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: reporterTerrain.headerPressed,
   },
   actions: {
     gap: spacing.md,
@@ -278,7 +284,7 @@ const styles = StyleSheet.create({
   },
   primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
   actionWrapper: {
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     overflow: 'hidden',
   },
   actionPressed: {
@@ -312,6 +318,7 @@ const styles = StyleSheet.create({
     color: colors.secondary,
   },
   sectionTitle: {
+    ...typography.titleLg,
     color: colors.onSurface,
     flex: 1,
   },
@@ -352,8 +359,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  reportDescription: { flex: 1, color: colors.neutral },
-  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  reportDescription: { fontFamily: 'Roboto-Bold', flex: 1, color: colors.neutral },
+  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   reportFooter: {
     borderTopWidth: 1,
