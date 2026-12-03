@@ -40,12 +40,13 @@ export function photoInfoRows({ coordinates, capturedAt, localMetadata, serverMe
 }
 
 export function CrewPhotoInfo(props: Props) {
+  const styles = props.reporterPhoto ? baseStyles : crewStyles;
   const [open, setOpen] = useState(false);
   const { width, height, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reduced = useCrewReducedMotion();
   const close = () => setOpen(false);
-  const stacked = width < 350 || fontScale >= 1.4;
+  const stacked = props.reporterPhoto ? width < 350 || fontScale >= 1.4 : width / Math.max(fontScale, 1) < 350;
   const rows = photoInfoRows(props);
   const hasGps = props.coordinates && Number.isFinite(props.coordinates.latitude) && Math.abs(props.coordinates.latitude) <= 90 &&
     Number.isFinite(props.coordinates.longitude) && Math.abs(props.coordinates.longitude) <= 180;
@@ -119,7 +120,7 @@ export function CrewPhotoInfo(props: Props) {
           </>}
         </ScrollView>
         {!props.reporterPhoto ? <View style={styles.footer}>
-          <Button variant="secondary" title="Đóng" onPress={close} />
+          <Button appearance="warm" variant="primary" title="Đóng" onPress={close} />
         </View> : null}
         </View>
       </View>
@@ -127,7 +128,7 @@ export function CrewPhotoInfo(props: Props) {
   </>;
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   trigger: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   triggerText: { ...typography.bodyMd, color: colors.primaryDark, textAlign: 'center' },
   inlineTrigger: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.xs, borderWidth: 0, backgroundColor: 'transparent' },
@@ -173,4 +174,29 @@ const styles = StyleSheet.create({
   reporterCaption: { ...warmTypography.caption, color: warmColors.secondary },
   reporterMetaRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md },
   reporterMetaValue: { ...warmTypography.bodyMd, color: warmColors.neutral, flexShrink: 1, textAlign: 'right' },
+});
+
+// The Reporter branch retains its own approved appearance.
+const crewStyles = StyleSheet.create({
+  ...baseStyles,
+  trigger: { ...baseStyles.trigger, backgroundColor: warmColors.surfaceWarm, borderColor: warmColors.border },
+  triggerText: { ...warmTypography.bodyMd, color: warmColors.primaryDark, textAlign: 'center' },
+  pressed: { backgroundColor: warmColors.accentSoft },
+  backdrop: { ...baseStyles.backdrop, backgroundColor: warmColors.overlay },
+  dialog: { ...baseStyles.dialog, borderRadius: radius.lg, backgroundColor: warmColors.surfaceWarm },
+  header: { ...baseStyles.header, borderColor: warmColors.border },
+  close: { ...baseStyles.close, backgroundColor: warmColors.accentSoft },
+  title: { ...warmTypography.titleLg, color: warmColors.neutral },
+  subtitle: { ...warmTypography.bodyMd, color: warmColors.secondary },
+  location: { ...baseStyles.location, backgroundColor: warmColors.background },
+  sectionTitle: { ...warmTypography.titleMd, color: warmColors.neutral },
+  coordinateValue: { ...baseStyles.coordinateValue, ...warmTypography.titleMd, color: warmColors.neutral },
+  accuracyRow: { ...baseStyles.accuracyRow, borderColor: warmColors.border },
+  accuracyValue: { ...baseStyles.accuracyValue, color: warmColors.neutral },
+  source: { ...baseStyles.source, borderColor: warmColors.border },
+  sourceTitle: { ...warmTypography.labelLg, color: warmColors.secondary },
+  note: { ...warmTypography.caption, color: warmColors.secondary },
+  footer: { ...baseStyles.footer, borderColor: warmColors.border },
+  rowLabel: { ...warmTypography.bodyMd, color: warmColors.secondary },
+  value: { ...warmTypography.bodyLg, color: warmColors.neutral },
 });

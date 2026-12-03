@@ -8,7 +8,7 @@ import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/Button';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { repairSupplementBlock, type CrewRepairAttempt, type CrewTask } from '../../src/api/crewApi';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewTaskBoundary,useCrewIdentity } from './tasks';
 
 import { currentRepairIdentity, sameRepairIdentity, type RepairJournalRecord, type RepairIdentity } from '../../src/api/crewRepairDraft';
@@ -29,7 +29,7 @@ export function CorrectionReadOnly({ task }: { task: CrewTask }) {
   const review = repairReviewPresentation(task.detail?.repairContext?.attempt);
   const accepted=task.detail?.repairContext?.attempt?.review?.decision==='ACCEPT';
   const tone=accepted?'#166534':review.canSupplement?'#9A3412':colors.secondary;
-  return <SafeAreaScreen scroll header={<AppHeader subtitle="Kết quả hồ sơ sửa chữa" showBack onBack={()=>router.back()} />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Kết quả hồ sơ sửa chữa" showBack onBack={()=>router.back()} />}>
     <View style={{gap:spacing.md}}>
     <Card style={styles.summary}>
       <View style={[styles.badge,{backgroundColor:accepted?'#E8F5E9':review.canSupplement?'#FFF0E8':colors.surfaceAlt}]}>
@@ -37,13 +37,13 @@ export function CorrectionReadOnly({ task }: { task: CrewTask }) {
         <Text style={[styles.badgeLabel,{color:tone}]}>{review.statusLabel}</Text>
       </View>
       <Text accessibilityRole="header" style={styles.title}>{review.title}</Text>
-      <Text style={styles.body}>{review.message}</Text>
+      <Text style={[styles.body,review.canSupplement&&styles.supplementReason]}>{review.message}</Text>
       <View style={styles.taskInfo}>
         <Text style={styles.hint}>Nhiệm vụ liên quan</Text>
         <View style={styles.identity}><Text selectable style={styles.code}>{task.wo_code||`ID nhiệm vụ: ${task.id.slice(0,8)}`}</Text></View>
         <Text style={styles.body}>{task.title||'Nhiệm vụ hiện trường'}</Text>
       </View>
-      {review.canSupplement&&allowed?<Button variant="primary" title="Gửi bổ sung" onPress={() => router.push({
+      {review.canSupplement&&allowed?<Button appearance="warm" variant="primary" title="Gửi bổ sung" onPress={() => router.push({
         pathname: '/(crew)/field-review', params: { id: task.id, projectId: task.projectId, supplement: '1' },
       })} />:null}
     </Card>
@@ -81,12 +81,12 @@ export function CrewRepairRecoveryEntry({task}:{task:CrewTask}) {
     finally { if(valid())setBusy(false); }
   },[task.projectId,task.id,identity.scope,identity.user?.id,live?.environment]);
   useFocusEffect(useCallback(()=>{active.current=true;void load();return()=>{active.current=false;++generation.current;};},[load]));
-  if(message)return <Text accessibilityRole="alert">{message}</Text>;
-  if(!recovery)return busy?<Text>Đang kiểm tra lệnh bổ sung đã lưu…</Text>:null;
-  return <View style={{gap:spacing.xs}}>
-    <Text style={typography.titleMd}>Có lệnh bổ sung đã lưu cần đối soát</Text>
-    <Text>Lệnh API-159 được giữ nguyên theo đúng phiên, liên kết và nội dung gốc. Mở FIELD để tiếp tục có xác nhận hoặc đọc lại biên nhận.</Text>
-    <Button variant="secondary" title="Đối soát bổ sung đã lưu" disabled={busy||!live} onPress={()=>router.push({
+  if(message)return <Text style={styles.error} accessibilityRole="alert">{message}</Text>;
+  if(!recovery)return busy?<Text style={styles.body}>Đang kiểm tra lệnh bổ sung đã lưu…</Text>:null;
+  return <View style={styles.recovery}>
+    <Text style={styles.sectionTitle}>Có lệnh bổ sung đã lưu cần đối soát</Text>
+    <Text style={styles.body}>Lệnh API-159 được giữ nguyên theo đúng phiên, liên kết và nội dung gốc. Mở FIELD để tiếp tục có xác nhận hoặc đọc lại biên nhận.</Text>
+    <Button appearance="warm" variant="secondary" title="Đối soát bổ sung đã lưu" disabled={busy||!live} onPress={()=>router.push({
       pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId,supplement:'1'},
     })}/>
   </View>;
@@ -149,29 +149,32 @@ export function CrewRepairReceiptHistory({task}:{task:CrewTask}) {
   return <View style={{gap:spacing.sm}}>
     <Text style={styles.sectionTitle}>Lịch sử biên nhận trên thiết bị</Text>
     <Text style={styles.hint}>Nhật ký thao tác trên máy này, tách biệt với kết quả quản lý ở trên.</Text>
-    {busy?<Text>Đang kiểm tra lịch sử…</Text>:null}
+    {busy?<Text style={styles.body}>Đang kiểm tra lịch sử…</Text>:null}
     {rows?.length===0?<Text style={styles.hint}>Chưa có lịch sử trên thiết bị này.</Text>:null}
     {rows?.map(c=><View key={c.key} style={styles.receipt}><Text style={styles.receiptLabel}>{operation[c.operation]}</Text><Text style={styles.body}>{phase[c.phase]}</Text>{c.receipt?<Text style={styles.hint}>Biên nhận máy chủ đã lưu, đúng nguồn liên kết. {c.receipt.data.intakeReadiness==='READY'?'Hồ sơ đủ thông tin tiếp nhận; chưa phải được PM chấp thuận.':''}</Text>:null}</View>)}
-    {message?<Text accessibilityRole="alert">{message}</Text>:null}
-    <Button style={styles.compactAction} variant="secondary" title="Đọc lại lịch sử biên nhận" disabled={busy||!live} onPress={()=>void load()}/>
+    {message?<Text style={styles.error} accessibilityRole="alert">{message}</Text>:null}
+    <Button appearance="warm" style={styles.compactAction} variant="secondary" title="Đọc lại lịch sử biên nhận" disabled={busy||!live} onPress={()=>void load()}/>
   </View>;
 }
 
 const styles=StyleSheet.create({
-  summary:{padding:spacing.md,gap:spacing.sm,borderWidth:1,borderColor:'#DCE2E7',borderRadius:radius.lg,backgroundColor:'#F3F5F6'},
+  summary:{padding:spacing.md,gap:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
   badge:{flexDirection:'row',alignItems:'center',alignSelf:'flex-start',maxWidth:'100%',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md},
   badgeLabel:{...typography.bodyMd,color:colors.secondary,flexShrink:1},
-  title:{...typography.labelLg,fontSize:16,lineHeight:24,color:'#192D40'},
-  sectionTitle:{...typography.labelLg,lineHeight:21,color:'#192D40'},
+  title:{...typography.titleLg,color:colors.neutral},
+  sectionTitle:{...typography.titleMd,color:colors.neutral},
   body:{...typography.bodyMd,lineHeight:21,color:colors.neutral},hint:{...typography.caption,color:colors.secondary},
+  supplementReason:{padding:spacing.md,backgroundColor:colors.accentSubtle,borderLeftWidth:3,borderLeftColor:colors.warning,borderRadius:radius.md},
+  error:{...typography.bodyMd,color:colors.error},
+  recovery:{gap:spacing.sm,padding:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceWarm},
   taskInfo:{gap:spacing.sm,paddingTop:12,borderTopWidth:1,borderTopColor:colors.border},
-  identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:4,backgroundColor:'#E4E9ED',borderRadius:radius.sm},
-  code:{...typography.labelSm,lineHeight:18,color:'#192D40',flexShrink:1},
+  identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
+  code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
   history:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg},
-  disclosure:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,backgroundColor:'#F3F5F6',borderRadius:radius.lg,overflow:'hidden'},
-  pressed:{backgroundColor:'#E4E9ED'},
+  disclosure:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,overflow:'hidden'},
+  pressed:{backgroundColor:colors.shell},
   historyContent:{padding:spacing.md,gap:spacing.md},
-  compactAction:{alignSelf:'flex-start',maxWidth:'100%',backgroundColor:'#FBF8EE'},
+  compactAction:{alignSelf:'flex-start',maxWidth:'100%'},
   technical:{gap:spacing.sm,paddingBottom:12,borderBottomWidth:1,borderBottomColor:colors.border},
   receipt:{gap:spacing.xs,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
   receiptLabel:{...typography.labelLg,color:colors.neutral},flex:{flex:1,minWidth:0},

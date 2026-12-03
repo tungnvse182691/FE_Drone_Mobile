@@ -7,7 +7,7 @@ import { Card } from '../Card';
 import { Button } from '../Button';
 import { groupCrewLocalDrafts, readCrewLocalDrafts, readCrewLocalTaskCode, type CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { CREW_SYNC_DETAILS } from '../../constants/routes';
 import { CrewDraftPreview } from './CrewDraftPreview';
 
@@ -57,7 +57,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
     <View style={styles.overviewBody}><Text style={styles.taskTitle}>Hồ sơ trên thiết bị</Text><Text style={styles.secondaryText}>{loading ? 'Đang đọc hồ sơ…' : error || `${groups.length} nhiệm vụ · ${rows.length} bản lưu`}</Text></View>
     <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
   </Pressable>;
-  return <Card style={{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.xl}}>
+  return <Card style={styles.panel}>
     <View style={{flexDirection:'row',alignItems:'center',gap:spacing.sm}}>
       <Text style={[typography.titleMd,{flex:1,color:colors.neutral}]}>Hồ sơ trên thiết bị</Text>
     </View>
@@ -85,12 +85,12 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
           <Text style={styles.secondaryText}>{version.measurements} số đo · {version.photos} ảnh · {version.verifiedPhotos} ảnh đã xác minh</Text>
           <Text style={styles.secondaryText}>{version.updatedAt?new Date(version.updatedAt).toLocaleString('vi-VN'):'Chưa có thời điểm lưu'}</Text>
           <Text style={styles.secondaryText}>{version.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':version.hasCommand?'Có lịch sử gửi':version.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
-          <Button title={`Xem bản lưu ${index+1}`} variant="text" style={styles.openButton} onPress={()=>{if(sameQueueIdentity(identity))setPreview(version);}}/>
+          <Button appearance="warm" title={`Xem bản lưu ${index+1}`} variant="text" style={styles.openButton} onPress={()=>{if(sameQueueIdentity(identity))setPreview(version);}}/>
         </View>):null}
       </>:null}
       <View style={styles.actions}>
-        <Button style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId}});}}/>
-        {versions===1?<Button title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
+        <Button appearance="warm" style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId}});}}/>
+        {versions===1?<Button appearance="warm" title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
       </View>
     </View>)}
     {groups.length>3?<Pressable
@@ -108,26 +108,27 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
 }
 
 const styles=StyleSheet.create({
-  overview:{flexDirection:'row',alignItems:'center',gap:spacing.md,backgroundColor:colors.surface,padding:spacing.md,borderRadius:radius.xl,marginBottom:spacing.lg,minHeight:80},
-  overviewIcon:{width:44,height:44,borderRadius:radius.lg,backgroundColor:`${colors.primary}14`,alignItems:'center',justifyContent:'center'},
-  overviewBody:{flex:1,gap:spacing.xs},
+  panel:{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
+  overview:{flexDirection:'row',alignItems:'center',gap:spacing.md,backgroundColor:colors.surface,padding:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,marginBottom:spacing.lg,minHeight:80},
+  overviewIcon:{width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+  overviewBody:{flex:1,minWidth:0,gap:spacing.xs},
   draftHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   technicalCode:{...typography.caption,color:colors.secondary},
   versionsButton:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,minHeight:48},
   version:{padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,gap:spacing.xs},
-  loadingNotice:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:`${colors.primary}14`},
+  loadingNotice:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
   loadingText:{color:colors.secondary,flex:1,lineHeight:18},
-  draftRow:{gap:spacing.sm,borderTopWidth:1,borderColor:colors.border,paddingTop:spacing.md,paddingBottom:spacing.md},
+  draftRow:{gap:spacing.sm,borderTopWidth:1,borderColor:colors.divider,paddingTop:spacing.md,paddingBottom:spacing.md},
   secondaryText:{...typography.caption,color:colors.secondary,lineHeight:18},
   actions:{flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,alignItems:'center'},
   stateText:{color:colors.secondary},
   expandButton:{
     alignSelf:'center',minHeight:48,marginTop:spacing.sm,paddingVertical:12,paddingHorizontal:spacing.md,
     flexDirection:'row',alignItems:'center',justifyContent:'center',gap:spacing.sm,
-    borderRadius:radius.lg,backgroundColor:`${colors.primary}14`,
+    borderRadius:radius.lg,backgroundColor:colors.accentSubtle,
   },
-  expandButtonPressed:{backgroundColor:`${colors.primary}26`},
+  expandButtonPressed:{backgroundColor:colors.accentSoft},
   taskTitle:{...typography.labelLg,color:colors.neutral},
-  openButton:{alignSelf:'flex-start',minHeight:48,maxWidth:'100%',paddingHorizontal:spacing.md,borderRadius:radius.md,backgroundColor:`${colors.primary}14`},
+  openButton:{alignSelf:'flex-start',minHeight:48,maxWidth:'100%',paddingHorizontal:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
   expandLabel:{...typography.labelLg,color:colors.secondary,flexShrink:1,textAlign:'center'},
 });

@@ -191,7 +191,8 @@ for(const editor of ['measurements','position'])test('FIELD '+editor+' modal own
  if(editor==='position'){h.s.press('Lưu nháp số đo');await h.s.flush();h.s.press('Chỉnh vị trí');h.s.render();}
  const modal=h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible===true&&!n.props.transparent);assert.ok(modal);assert.equal(modal.props.presentationStyle,'fullScreen');
  const provider=modal.props.children.flat(Infinity).find(n=>n.type==='SafeAreaProvider');assert.ok(provider,'native modal needs local safe area measurement');
- const safe=provider.props.children.flat(Infinity).find(n=>n.type==='SafeAreaScreen');assert.ok(safe);assert.equal(safe.props.keyboardAware,true);assert.equal(safe.props.scroll,true);
+ const safe=provider.props.children.flat(Infinity).find(n=>n.type==='SafeAreaScreen');assert.ok(safe);assert.equal(safe.props.keyboardAware,true);assert.equal(safe.props.scroll,true);assert.equal(safe.props.appearance,'crew');
+ for(const control of h.s.nodes().filter(n=>n.type==='Button'||n.type==='InputField'))assert.equal(control.props.appearance,'warm','deep editors keep the Crew controls appearance');
  const before=JSON.stringify(h.saved());const count=h.calls.length;
  await safe.props.header.props.onBack();await h.s.flush();
  assert.equal(h.calls.length,count+1);assert.equal(JSON.stringify(h.saved()),before,'layout must preserve stored measurements, proof and command');h.s.unmount();

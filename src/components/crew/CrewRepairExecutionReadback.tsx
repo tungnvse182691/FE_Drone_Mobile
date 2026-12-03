@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import type { CrewRepairContext, CrewRepairEventTime } from '../../api/crewApi';
-import { colors, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { CrewPressable } from './CrewMotion';
 import { crewHistoryTime } from './CrewTaskFacts';
 
@@ -17,7 +17,7 @@ function EventTime({ title, event }: { title: string; event: CrewRepairEventTime
   const assessment = event.timeAssessment;
   const estimate = assessment?.status === 'CONSISTENT_UNDER_ASSUMPTIONS' ? assessment.estimatedAt : null;
   return <View style={styles.group}>
-    <Text style={typography.labelLg}>{title}</Text>
+    <Text style={styles.eventTitle}>{title}</Text>
     {event.claimedAt ? <Text style={styles.detail}>Crew khai báo · {crewHistoryTime(event.claimedAt)}</Text> : null}
     {event.serverReceivedAt ? <Text style={styles.detail}>Máy chủ tiếp nhận · {crewHistoryTime(event.serverReceivedAt)}</Text> : null}
     {estimate ? <Text style={styles.detail}>Ước tính có điều kiện · {crewHistoryTime(estimate)}</Text> : null}
@@ -62,10 +62,11 @@ export function CrewRepairExecutionReadback({ context, taskId, assignmentId }: {
 }
 
 const styles = StyleSheet.create({
-  section: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs, gap: spacing.xs },
+  section: { borderWidth: 1, borderColor: colors.border, borderRadius:radius.lg,backgroundColor:colors.surfaceWarm,padding:spacing.md,gap: spacing.sm },
   heading: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm },
-  title: { flex: 1, color: colors.secondary },
-  content: { gap: spacing.md, paddingTop: spacing.sm },
-  group: { gap: spacing.xs },
+  title: { ...typography.titleMd,flex: 1,minWidth:0,color: colors.neutral },
+  content: { gap: spacing.md, paddingTop: spacing.sm,borderTopWidth:1,borderTopColor:colors.border },
+  group: { gap: spacing.sm,paddingLeft:spacing.sm,borderLeftWidth:2,borderLeftColor:colors.accentBorder },
+  eventTitle: { ...typography.labelLg,color:colors.neutral },
   detail: { ...typography.bodyMd, color: colors.secondary },
 });

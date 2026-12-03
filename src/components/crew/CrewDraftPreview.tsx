@@ -8,7 +8,7 @@ import { openDatabase } from '../../offline/database';
 import { decodeFieldDraft } from '../../api/crewFieldDraft';
 import type { CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 
 /** Exact retained row, read-only. Never selects a different generation, restores,
  * reads media bytes or interprets a stored command as its current outcome. */
@@ -51,14 +51,14 @@ export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueId
   if (!sameQueueIdentity(identity)) return null;
   const titles: Record<string, string> = { Area: 'Diện tích hư hại', SlabFaultingHeight: 'Độ chênh tấm', ShoulderErosionExtent: 'Kích thước xói lở', DepressionDepth: 'Độ sâu chỗ lõm', DepressionLength: 'Chiều dài chỗ lõm', DepressionWidth: 'Chiều rộng chỗ lõm' };
   return <Modal visible animationType="none" onRequestClose={onClose}>
-    <StatusBar style="dark"/>
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Chi tiết bản lưu" showBack onBack={onClose}/> }>
+    <StatusBar style="light"/>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết bản lưu" showBack onBack={onClose}/> }>
       <View style={styles.heading}>
         <Text style={styles.title}>Bản lưu trên thiết bị</Text>
         <Text style={styles.caption}>Nội dung bản lưu gốc · chỉ xem. Kết quả đồng bộ hiện hành nằm trong Hàng đợi & lịch sử.</Text>
         {row.updatedAt ? <Text style={styles.caption}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
       </View>
-      {error ? <View style={styles.section}><Text style={styles.caption}>Không đọc được bản lưu này. Dữ liệu vẫn được giữ trên máy.</Text><Button variant="secondary" title="Đọc lại bản lưu" onPress={() => setRevision(n => n + 1)}/></View> : !content ? <ActivityIndicator color={colors.brandGold} accessibilityLabel="Đang đọc bản lưu"/> : <>
+      {error ? <View style={styles.section}><Text style={styles.caption}>Không đọc được bản lưu này. Dữ liệu vẫn được giữ trên máy.</Text><Button appearance="warm" variant="secondary" title="Đọc lại bản lưu" onPress={() => setRevision(n => n + 1)}/></View> : !content ? <ActivityIndicator color={colors.brandGold} accessibilityLabel="Đang đọc bản lưu"/> : <>
         <View style={styles.section}><Text style={styles.subtitle}>Số đo · {content.measurements.length}</Text>
           {!content.measurements.length ? <Text style={styles.caption}>Chưa có số đo trong bản lưu này.</Text> : null}
           {content.measurements.map((m, i) => <View key={i} style={styles.item}><Text style={styles.label}>{titles[m.type] ?? 'Số đo thực tế'}</Text><Text style={styles.caption}>{m.value === null ? 'Chưa đo' : `${m.value} ${m.unit}`}</Text></View>)}
@@ -73,8 +73,8 @@ export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueId
 }
 
 const styles = StyleSheet.create({
-  heading: { padding: spacing.lg, gap: spacing.sm, borderRadius: radius.xl, backgroundColor: `${colors.primary}1A`, marginBottom: spacing.lg },
-  section: { backgroundColor: colors.surface, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
+  heading: { padding: spacing.md, gap: spacing.sm, borderRadius: radius.lg, borderWidth:1,borderColor:colors.accentBorder,backgroundColor: colors.accentSubtle, marginBottom: spacing.md },
+  section: { backgroundColor: colors.surfaceWarm, borderWidth:1,borderColor:colors.border,padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
   title: { ...typography.titleLg, color: colors.neutral },
   subtitle: { ...typography.titleMd, color: colors.neutral },
   label: { ...typography.labelLg, color: colors.neutral },

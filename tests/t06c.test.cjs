@@ -202,7 +202,7 @@ function screen(file,name,states,overrides={}){
  const identity={actor:ids.actor,scope:'session',projectId:ids.projectId,taskId:ids.taskId,environment:'fixture'};
  const draft={...identity,captures:[],measurements:[]};
  const deps={react:React,'react-native':{StyleSheet:{create:v=>v}},'expo-status-bar':{StatusBar:'StatusBar'},'expo-router':{useRouter:()=>({push:v=>routes.push(v)}),useFocusEffect:f=>f(),useIsFocused:()=>true,useLocalSearchParams:()=>({mode:'AFTER'})},
- '../../src/design-tokens':{colors:{},radius:{},spacing:{},typography:{}},'./tasks':{useCrewIdentity:()=>({user:{id:ids.actor},scope:'session'})},
+ '../../src/design-tokens':require('./helpers/design-tokens.cjs'),'./tasks':{useCrewIdentity:()=>({user:{id:ids.actor},scope:'session'})},
  '../../src/api/crewApi':{repairExecutionBlock:()=>null,fieldCapabilityBlock:()=>null},
  '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:{status:'InProgress'},reload:async()=>{}})},
  '../../src/api/crewRepairDraft':{currentRepairIdentity:()=>identity,sameRepairIdentity:()=>true},

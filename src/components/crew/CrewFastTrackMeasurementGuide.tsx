@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import type { FieldMeasurementInput, RepairEligibilityReadView } from '../../api/crewApi';
 import { formatMeasurementPolicyRange } from '../../utils/crew-field-presentation';
 import { readAssignedFastTrackEligibility } from '../../api/crewFastTrackEligibility';
@@ -115,15 +115,15 @@ function MeasurementPolicyRead({identity, projectId, taskId, measurement, policy
 }
 
 const styles = StyleSheet.create({
-  panel:{paddingHorizontal:spacing.sm,borderRadius:12,borderWidth:1,borderColor:'#E8D9A8',backgroundColor:'#FBF8EE'},
-  heading:{flexDirection:'row',alignItems:'center',justifyContent:'center',gap:spacing.sm,minHeight:48,paddingVertical:spacing.sm},
+  panel:{paddingHorizontal:spacing.sm,borderRadius:radius.lg,borderWidth:1,borderColor:colors.accentBorder,backgroundColor:colors.accentSubtle},
+  heading:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,minHeight:48,paddingVertical:spacing.sm},
   details:{gap:spacing.sm,paddingBottom:spacing.sm},
-  title:{...typography.labelLg,color:colors.primaryDark,flex:1},
+  title:{...typography.labelLg,color:colors.primaryDark,flexGrow:1,flexShrink:1,flexBasis:120},
   content:{gap:spacing.xs,paddingBottom:spacing.sm},
   range:{...typography.labelLg,color:colors.primaryDark,flexShrink:1},
   message:{...typography.bodyMd,color:colors.secondary},
   caption:{...typography.caption,color:colors.secondary},
-  retry:{minHeight:48,flexDirection:'row',alignItems:'center',alignSelf:'flex-start',gap:spacing.sm,paddingHorizontal:spacing.sm,borderRadius:8},
+  retry:{minHeight:48,flexDirection:'row',alignItems:'center',alignSelf:'flex-start',maxWidth:'100%',gap:spacing.sm,paddingHorizontal:spacing.sm,borderRadius:radius.md},
   retryText:{...typography.labelLg,color:colors.primaryDark,flexShrink:1},
-  pressed:{backgroundColor:'#F1E8CA'},
+  pressed:{backgroundColor:colors.accentSoft},
 });
