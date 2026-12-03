@@ -1,9 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ComponentProps } from 'react';
-import { colors, typography, warmColors, warmTypography } from '../design-tokens';
+import { colors, typography, warmColors, warmTypography, crewCompact } from '../design-tokens';
+import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 import { reporterAppearance } from './reporter/appearance';
 
 type MatIconName = ComponentProps<typeof MaterialIcons>['name'];
@@ -28,6 +29,8 @@ interface BottomNavProps {
 
 export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default', activeColor = colors.primary }: BottomNavProps) {
   const router = useRouter();
+  const { width, fontScale } = useWindowDimensions();
+  const narrowCrew = appearance === 'crew' && crewAdaptiveLayout(width, fontScale).compact;
   const isWarm = appearance === 'reporter' || appearance === 'crew';
   const reporter = appearance === 'reporter';
   const activeIndex = tabs.findIndex(tab =>
@@ -50,10 +53,10 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
           >
             <View style={[styles.iconContainer, isActive && styles.activeIcon,
               isWarm && styles.reporterIcon, appearance === 'crew' && isActive && styles.crewActiveIcon,
-              reporter && isActive && styles.reporterActiveIcon, reporter && styles.neutralIcon]}>
-              <MaterialIcons name={tab.icon as any} size={22} color={iconColor} />
+              reporter && isActive && styles.reporterActiveIcon, reporter && styles.neutralIcon, narrowCrew && styles.narrowCrewIcon]}>
+              <MaterialIcons name={tab.icon as any} size={narrowCrew ? crewCompact.navIcon : 22} color={iconColor} />
             </View>
-            <Text style={[isWarm ? warmTypography.labelSm : typography.labelSm, styles.label, { color: iconColor }]}>
+            <Text style={[isWarm ? warmTypography.labelSm : typography.labelSm, styles.label, narrowCrew && crewCompact.navText, { color: iconColor }]}>
               {tab.label}
             </Text>
           </Pressable>
@@ -83,6 +86,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   label: { textAlign: 'center', flexShrink: 1, maxWidth: '100%' },
+  narrowCrewIcon: { width: 48, minHeight: 26 },
   iconContainer: { width: 44, minHeight: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
   activeIcon: { backgroundColor: `${colors.primary}18` },
   reporterContainer: { backgroundColor: warmColors.surfaceWarm, borderTopColor: reporterAppearance.border },

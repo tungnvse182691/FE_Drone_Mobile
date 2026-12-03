@@ -68,3 +68,18 @@ export const reporterTerrain = {
   onHeaderMuted: '#EAD8CA',
   headerPressed: 'rgba(255,249,243,0.12)',
 };
+
+// Crew opt-in visual sizes for narrow viewports. Text still uses system scaling;
+// touch targets and provider safe-area insets are independent of these sizes.
+export const crewCompact = {
+  breakpoint: 380,
+  inset: spacing.sm + spacing.xs,
+  logo: 40,
+  headerIcon: 22,
+  navIcon: 20,
+  text: { fontSize: 13, lineHeight: 20 },
+  headerText: { fontSize: 13, lineHeight: 18 },
+  navText: { fontSize: 11, lineHeight: 16 },
+  headline: { fontSize: 24, lineHeight: 32 },
+  metric: { fontSize: 24, lineHeight: 30 },
+};

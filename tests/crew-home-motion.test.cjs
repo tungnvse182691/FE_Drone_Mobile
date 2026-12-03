@@ -110,7 +110,7 @@ test('Home status cards match task icons, keep real counts and wrap at large tex
  const inbox={enabled:true,tasks:[],query:{}};
  const {s}=home(inbox,dimensions);
  const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
- for(const [width,fontScale,stacked] of [[430,1,false],[390,1,false],[360,1,false],[320,1.3,true],[360,1.3,true]]){
+ for(const [width,fontScale,stacked] of [[430,1,false],[390,1,false],[360,1,false],[360,1.15,false],[320,1,false],[320,1.3,true],[360,1.3,false]]){
   Object.assign(dimensions,{width,fontScale});s.render();
   for(const [label,icon] of [['Chưa hoàn thành','list'],['Hoàn thành','check-circle-outline']]){
    const card=s.nodes().find(n=>n.type==='View'&&n.props.children.flat(Infinity).some(c=>c?.type==='Text'&&c.props.children.includes(label)));

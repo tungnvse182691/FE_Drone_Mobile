@@ -9,7 +9,8 @@ import { CrewPressable, CrewContentTransition } from '../../src/components/crew/
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, crewCompact } from '../../src/design-tokens';
+import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
 import { useAuthStore } from '../../src/store/auth';
 import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime, crewTaskCodePreview } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
@@ -49,8 +50,8 @@ export default function CrewHomeScreen() {
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
   const { width, fontScale } = useWindowDimensions();
+  const { compact, inset, stackedHomeMetrics: stackedMetrics } = crewAdaptiveLayout(width, fontScale);
   const stackedHeading = (width - spacing.screenMargin * 2 - spacing.md * 2) / fontScale < 240;
-  const stackedMetrics = (width - spacing.screenMargin * 2 - spacing.sm) / (2 * fontScale) < 144;
   const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
   const employeeCode = inbox.enabled ? user?.employee_code?.trim() || 'Chưa có mã nhân viên' : 'Chưa đăng nhập';
@@ -59,13 +60,13 @@ export default function CrewHomeScreen() {
     <View style={styles.screen}>
       <SafeAreaScreen appearance="crew" scroll contentContainerStyle={styles.scrollContent}>
         <ImageBackground testID="crew-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover"
-          style={[styles.heroImage, { minHeight: Math.max(240, Math.min(width * 0.66, 320)) }]} imageStyle={styles.heroImageRadius}>
+          style={[styles.heroImage, { minHeight: compact ? 224 : Math.max(240, Math.min(width * 0.66, 320)) }]} imageStyle={styles.heroImageRadius}>
         <View style={styles.heroScrim}>
         <AppHeader subtitle="Đội sửa chữa" variant="crewHero" />
-        <View style={styles.heroSection}>
+        <View style={[styles.heroSection, compact && styles.compactHeroSection]}>
           <View style={styles.heroTextCol}>
             <Text style={[typography.caption, styles.heroSub]}>Xin chào,</Text>
-            <Text style={[typography.headlineLg, styles.heroName]}>{displayName}</Text>
+            <Text style={[typography.headlineLg, styles.heroName, compact && crewCompact.headline]}>{displayName}</Text>
           </View>
           <View style={styles.badgeWrapper}>
             <Text style={[typography.labelSm, styles.badgeText]}>{employeeCode}</Text>
@@ -74,46 +75,46 @@ export default function CrewHomeScreen() {
 
         </View>
         </ImageBackground>
-        <View style={styles.body}>
-        <View style={styles.overview}>
+        <View style={[styles.body, { paddingHorizontal: inset }]}>
+        <View style={[styles.overview, compact && styles.compactSection]}>
         <View style={styles.metricRow}>
           {CREW_METRICS.map((metric, index) => (
-            <View key={metric.label} style={[styles.metricCard, { backgroundColor: metric.background }, stackedMetrics && styles.stackedMetric]}>
+            <View key={metric.label} style={[styles.metricCard, { backgroundColor: metric.background }, compact && styles.compactMetric, stackedMetrics && styles.stackedMetric]}>
               <View style={styles.metricTopRow}>
-                <MaterialIcons name={metric.icon} size={23} color={metric.tone} importantForAccessibility="no" />
-                <Text style={[typography.titleLg, styles.metricValue, { color: metric.tone }]}>
+                <MaterialIcons name={metric.icon} size={compact ? 21 : 23} color={metric.tone} importantForAccessibility="no" />
+                <Text style={[typography.titleLg, styles.metricValue, compact && crewCompact.metric, { color: metric.tone }]}>
                   {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
                 </Text>
               </View>
-              <Text style={[typography.bodyMd, styles.metricLabel]}>{metric.label}</Text>
+              <Text style={[typography.bodyMd, styles.metricLabel, compact && crewCompact.text]}>{metric.label}</Text>
             </View>
           ))}
         </View>
         <Text style={styles.overviewNote}>Thống kê trong các nhiệm vụ đã tải</Text>
         </View>
 
-        <View testID="crew-home-actions" style={styles.quickActions}>
+        <View testID="crew-home-actions" style={[styles.quickActions, compact && styles.compactSection]}>
         {/* Nút inline Chọn nhiệm vụ để chụp ảnh */}
         <CrewPressable
-          style={({ pressed }) => [styles.captureBtn, pressed && styles.captureBtnPressed]}
+          style={({ pressed }) => [styles.captureBtn, compact && styles.compactAction, pressed && styles.captureBtnPressed]}
           onPress={() => router.push('/(crew)/tasks')}
           accessibilityRole="button"
           accessibilityLabel="Chọn nhiệm vụ để chụp ảnh"
         >
-          <View style={styles.actionIcon}><MaterialIcons name="photo-camera" size={26} color={colors.onPrimary} /></View>
-          <Text style={[typography.labelLg, styles.captureBtnText]}>Chọn nhiệm vụ để chụp ảnh</Text>
+          <View style={[styles.actionIcon, compact && styles.compactActionIcon]}><MaterialIcons name="photo-camera" size={compact ? 22 : 26} color={colors.onPrimary} /></View>
+          <Text style={[typography.labelLg, styles.captureBtnText, compact && crewCompact.text]}>Chọn nhiệm vụ để chụp ảnh</Text>
           <MaterialIcons name="chevron-right" size={24} color={colors.onPrimary} />
         </CrewPressable>
 
         {/* Nút inline Nhận việc (ACK) — C-11 */}
         <CrewPressable
-          style={({ pressed }) => [styles.receivingBtn, pressed && styles.receivingBtnPressed]}
+          style={({ pressed }) => [styles.receivingBtn, compact && styles.compactAction, pressed && styles.receivingBtnPressed]}
           onPress={() => router.push(CREW_RECEIVING)}
           accessibilityRole="button"
           accessibilityLabel="Nhận việc cần xác nhận"
         >
-          <View style={[styles.actionIcon, styles.secondaryActionIcon]}><MaterialIcons name="inbox" size={26} color={colors.neutral} /></View>
-          <Text style={[typography.labelLg, styles.receivingBtnText]}>
+          <View style={[styles.actionIcon, styles.secondaryActionIcon, compact && styles.compactActionIcon]}><MaterialIcons name="inbox" size={compact ? 22 : 26} color={colors.neutral} /></View>
+          <Text style={[typography.labelLg, styles.receivingBtnText, compact && crewCompact.text]}>
             Nhận việc cần xác nhận
           </Text>
           <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
@@ -125,7 +126,7 @@ export default function CrewHomeScreen() {
         {/* SECTION HEADER: Danh sách việc */}
         <View style={styles.taskSectionSummary}>
         <View style={[styles.sectionHeader, stackedHeading && styles.stackedSectionHeader]}>
-          <Text style={[typography.titleMd, styles.sectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ chưa hoàn thành</Text>
+          <Text style={[typography.titleMd, styles.sectionTitle, compact && styles.compactSectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ chưa hoàn thành</Text>
           <CrewPressable
             onPress={() => router.push('/(crew)/tasks')}
             accessibilityRole="button"
@@ -134,7 +135,7 @@ export default function CrewHomeScreen() {
             style={({ pressed }) => [styles.seeAllButton, stackedHeading && styles.stackedSeeAll, pressed && styles.pressedText]}
           >
             <View style={styles.seeAllWrap}>
-              <Text style={[typography.labelLg, styles.seeAll]}>Xem tất cả</Text>
+              <Text style={[typography.labelLg, styles.seeAll, compact && crewCompact.text]}>Xem tất cả</Text>
               <MaterialIcons name="chevron-right" size={18} color={colors.brandGold} />
             </View>
           </CrewPressable>
@@ -163,7 +164,7 @@ export default function CrewHomeScreen() {
                 android_ripple={{ color: '#1A1D2029', foreground: true }}
                 style={({ pressed }) => [styles.taskCardTouch, pressed && styles.taskCardPressed]}
               >
-                <Card style={[styles.taskCard, { borderLeftWidth: 2, borderLeftColor: tone.border }]}>
+                <Card style={[styles.taskCard, compact && { padding: crewCompact.inset }, { borderLeftWidth: 2, borderLeftColor: tone.border }]}>
                   <View style={styles.taskIdentity}>
                     <Text accessibilityLabel={task.wo_code || task.id} style={[typography.labelSm, styles.woCodeText]}>{crewTaskCodePreview(task.wo_code || task.id)}</Text>
                     <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
@@ -249,6 +250,12 @@ export default function CrewHomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  compactHeroSection: { paddingHorizontal: crewCompact.inset, paddingTop: spacing.md, paddingBottom: spacing.lg },
+  compactSection: { marginBottom: spacing.md },
+  compactMetric: { padding: spacing.sm, minHeight: 80 },
+  compactAction: { minHeight: 52, paddingVertical: spacing.sm, gap: spacing.sm },
+  compactActionIcon: { minWidth: 32 },
+  compactSectionTitle: { fontSize: 18, lineHeight: 24 },
   scrollContent: { padding: 0 },
   body: { padding: spacing.screenMargin },
   overview: { marginBottom: spacing.lg, gap: spacing.sm },

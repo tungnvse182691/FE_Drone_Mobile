@@ -2,7 +2,8 @@ import React from 'react';
 import { Alert, Image, ImageBackground, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography, reporterTerrain, warmColors, warmTypography } from '../design-tokens';
+import { colors, radius, spacing, typography, reporterTerrain, warmColors, warmTypography, crewCompact } from '../design-tokens';
+import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 import { useAuthStore } from '../store/auth';
 import { RoleCode } from '../types/enums';
 
@@ -23,9 +24,10 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
   const operatorCompact = variant === 'operatorCompact' && role === RoleCode.DRONE_OPERATOR;
   const compact = crew || operatorCompact;
   const { width, fontScale } = useWindowDimensions();
+  const narrowCrew = crew && crewAdaptiveLayout(width, fontScale).compact;
   const actionWidth = (!compact || onNotifications) ? 104 : 48;
-  const logoWidth = crew ? 44 : operatorCompact ? 40 : 36;
-  const textWidth = width - spacing.md * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
+  const logoWidth = crew ? (narrowCrew ? crewCompact.logo : 44) : operatorCompact ? 40 : 36;
+  const textWidth = width - (narrowCrew ? crewCompact.inset : spacing.md) * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
   // Reserve readable brand space without reducing the user's text size.
   const stackedHeader = textWidth / fontScale < 112;
   const balancedBrand = crew && !stackedHeader && textWidth / fontScale < 190;
@@ -61,27 +63,27 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
   if (crew) return (
     <ImageBackground source={variant === 'crewHero' ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
       style={[styles.crewBackground, variant === 'crewHero' && styles.crewHeroBackground]}>
-      <View style={[styles.container, styles.crewContainer, stackedHeader && styles.stackedContainer]}>
+      <View style={[styles.container, styles.crewContainer, narrowCrew && styles.narrowCrewContainer, stackedHeader && styles.stackedContainer]}>
         <View style={[styles.brandGroup, styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
           {showBack ? <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại"
             style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
-            <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader} />
+            <MaterialIcons name="arrow-back" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
           </Pressable> : null}
-          <View style={styles.crewLogoBacking}><Image source={require('../../assets/logo_hoanghai_icon.png')}
+          <View style={[styles.crewLogoBacking, narrowCrew && styles.narrowCrewLogo]}><Image source={require('../../assets/logo_hoanghai_icon.png')}
             style={styles.crewLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
           <View style={styles.compactBrandText}>
-            <Text accessibilityLabel="BÊ TÔNG HOÀNG HẢI" style={[warmTypography.labelLg, styles.crewBrand]}>BÊ TÔNG HOÀNG HẢI</Text>
-            <Text style={[warmTypography.bodyMd, styles.crewSubtitle]}>{subtitle}</Text>
+            <Text accessibilityLabel="BÊ TÔNG HOÀNG HẢI" style={[warmTypography.labelLg, styles.crewBrand, narrowCrew && crewCompact.headerText]}>BÊ TÔNG HOÀNG HẢI</Text>
+            <Text style={[warmTypography.bodyMd, styles.crewSubtitle, narrowCrew && crewCompact.headerText]}>{subtitle}</Text>
           </View>
         </View>
         <View style={[styles.actionGroup, stackedHeader && styles.stackedActions]}>
           {onNotifications ? <Pressable onPress={onNotifications} accessibilityRole="button" accessibilityLabel="Thông báo"
             style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
-            <MaterialIcons name="notifications-none" size={24} color={reporterTerrain.onHeader} />
+            <MaterialIcons name="notifications-none" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
           </Pressable> : null}
           <Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel="Trang cá nhân"
             style={({ pressed }) => [styles.crewAction, styles.crewAvatar, pressed && styles.crewPressed]}>
-            <MaterialIcons name="person" size={24} color={reporterTerrain.onHeader} />
+            <MaterialIcons name="person" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
           </Pressable>
         </View>
       </View>
@@ -136,6 +138,8 @@ const styles = StyleSheet.create({
   crewBackground: { backgroundColor: reporterTerrain.header },
   crewHeroBackground: { backgroundColor: 'transparent' },
   crewContainer: { backgroundColor: 'transparent', borderBottomWidth: 0, paddingVertical: spacing.md, minHeight: 88 },
+  narrowCrewContainer: { paddingHorizontal: crewCompact.inset, paddingVertical: spacing.sm, minHeight: 72 },
+  narrowCrewLogo: { width: crewCompact.logo, height: crewCompact.logo },
   crewLogoBacking: { width: 44, height: 44, padding: 3, borderRadius: radius.lg, backgroundColor: warmColors.shell, flexShrink: 0 },
   crewLogo: { width: '100%', height: '100%' },
   crewBrand: { color: reporterTerrain.onHeader },

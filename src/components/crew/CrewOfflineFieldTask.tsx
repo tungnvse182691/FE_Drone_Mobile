@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { AppHeader } from '../AppHeader';
@@ -20,7 +20,6 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
   const [source,setSource]=useState<Awaited<ReturnType<typeof readOfflineCrewTask>>|null>(null);
   const [localStarted,setLocalStarted]=useState(false);
   const [reading,setReading]=useState(true);
-  const [instructionsExpanded,setInstructionsExpanded]=useState(false);
   const [record,setRecord]=useState<OfflineJournalRecord|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const live=useRef(true),running=useRef(false);
   useFocusEffect(useCallback(()=>{
@@ -140,14 +139,8 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
         </View>
       </View>
       <View style={styles.instructions}>
-        <Pressable accessibilityRole="button" accessibilityState={{expanded:instructionsExpanded}}
-          accessibilityLabel={instructionsExpanded?'Thu gọn hướng dẫn nhiệm vụ':'Xem đầy đủ hướng dẫn nhiệm vụ'}
-          android_ripple={{color:colors.border}} style={({pressed})=>[styles.disclosure,pressed&&styles.pressed]}
-          onPress={()=>setInstructionsExpanded(value=>!value)}>
-          <Text style={styles.disclosureLabel}>Hướng dẫn nhiệm vụ</Text>
-          <MaterialIcons name={instructionsExpanded?'expand-less':'expand-more'} size={24} color={colors.secondary} accessible={false}/>
-        </Pressable>
-        <Text numberOfLines={instructionsExpanded?undefined:2} style={styles.body}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
+        <Text style={styles.instructionsLabel}>Hướng dẫn nhiệm vụ</Text>
+        <Text style={styles.body}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
       </View>
       <Text style={styles.caption}>Bản lưu trên thiết bị. Quyền, phân công và phiên bản được máy chủ kiểm tra lại khi đồng bộ.</Text>
       {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>:null}
@@ -198,8 +191,7 @@ const styles=StyleSheet.create({
   headingText:{flex:1,gap:spacing.xs},
   savedIcon:{width:40,height:40,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
   instructions:{gap:spacing.xs},
-  disclosure:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderRadius:radius.md},
-  disclosureLabel:{...typography.labelLg,color:colors.secondary,flex:1},
+  instructionsLabel:{...typography.labelLg,color:colors.secondary},
   pressed:{backgroundColor:colors.surfaceAlt},
   facts:{padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,gap:spacing.xs},
   status:{...typography.labelLg,color:colors.neutral},

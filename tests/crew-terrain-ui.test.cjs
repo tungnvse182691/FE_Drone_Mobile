@@ -5,7 +5,7 @@ const flatten = value => Array.isArray(value) ? Object.assign({}, ...value.filte
 
 // Native geometry is checked on Pixel separately; these cases protect scalable
 // text, action ownership and role isolation while presentation is migrated.
-for (const [width, fontScale] of [[320, 1.3], [360, 1.3], [390, 1], [430, 1]]) {
+for (const [width, fontScale] of [[320, 1.3], [360, 1.15], [360, 1.3], [390, 1], [411, 1], [430, 1]]) {
   test(`Crew Terrain header retains back, notifications and profile at ${width}/${fontScale}`, () => {
     let back = 0, notifications = 0;
     const routes = [];
@@ -34,6 +34,64 @@ for (const [width, fontScale] of [[320, 1.3], [360, 1.3], [390, 1], [430, 1]]) {
     s.unmount();
   });
 }
+
+test('Crew compact header and dock adapt visual sizes while keeping actions and other roles stable', () => {
+  const dimensions = { width: 411, height: 891, fontScale: 1, scale: 3.5 };
+  const native = ({ modules }) => ({ ...modules['react-native'], useWindowDimensions: () => dimensions });
+  const header = screen('src/components/AppHeader.tsx', { exportName: 'AppHeader', props: { subtitle: 'Công việc' }, moduleFactories: { 'react-native': native } });
+  header.h.changeAuth({ role: 'REPAIR_CREW' });
+  const brand = () => header.nodes().find(n => n.props.accessibilityLabel === 'BÊ TÔNG HOÀNG HẢI');
+  header.render(); assert.equal(flatten(brand().props.style).fontSize, 14);
+  Object.assign(dimensions, { width: 360, fontScale: 1.15 }); header.render();
+  assert.equal(flatten(brand().props.style).fontSize, 13);
+  assert.equal(brand().props.maxFontSizeMultiplier, undefined);
+  const avatar = header.nodes().find(n => n.props.accessibilityLabel === 'Trang cá nhân');
+  assert.ok(flatten(avatar.props.style({ pressed: false })).minHeight >= 48);
+  header.unmount();
+  for (const appearance of ['crew', 'reporter', 'default']) {
+    const nav = [];
+    const dock = screen('src/components/BottomNav.tsx', { exportName: 'BottomNav', props: {
+      appearance, tabs: [{ icon: 'home', label: 'Trang chủ', route: '/(crew)/home' }], activeRoute: '/(crew)/home', onNavigate: r => nav.push(r),
+    }, moduleFactories: { 'react-native': native } });
+    dock.render();
+    assert.equal(dock.nodes().find(n => n.type === 'MaterialIcons').props.size, appearance === 'crew' ? 20 : 22);
+    const tab = dock.nodes().find(n => n.props.accessibilityRole === 'tab');
+    assert.ok(flatten(tab.props.style).minHeight >= 48);
+    assert.equal(tab.props.accessibilityState.selected, true); tab.props.onPress();
+    assert.deepEqual(nav, ['/(crew)/home']);
+    const text = dock.nodes().find(n => n.type === 'Text'); assert.notEqual(text.props.allowFontScaling, false);
+    if (appearance === 'crew') {
+      assert.equal(flatten(text.props.style).fontSize, 11);
+      Object.assign(dimensions, { width: 411, fontScale: 1 }); dock.render();
+      assert.equal(dock.nodes().find(n => n.type === 'MaterialIcons').props.size, 22);
+      assert.equal(flatten(dock.nodes().find(n => n.type === 'Text').props.style).fontSize, 12);
+      Object.assign(dimensions, { width: 360, fontScale: 1.15 });
+    }
+    dock.unmount();
+  }
+});
+
+test('Crew compact content respects full-bleed overrides and counts safe-area insets only once', () => {
+  for (const scroll of [true, false]) {
+    const props = { appearance: 'crew', scroll, contentContainerStyle: { padding: 0 } };
+    const s = screen('src/components/SafeAreaScreen.tsx', { exportName: 'SafeAreaScreen', props,
+      moduleFactories: {
+        react: ({ react }) => ({ ...react, createContext: () => ({}), useContext: () => true }),
+        'react-native': ({ modules }) => ({ ...modules['react-native'], useWindowDimensions: () => ({ width: 360, height: 780, fontScale: 1.15 }) }),
+      }, modules: { 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 36, left: 0, right: 0, bottom: 24 }) } },
+    });
+    const content = () => scroll ? flatten(s.nodes().find(n => n.type === 'ScrollView').props.contentContainerStyle) : flatten(s.nodes().at(-1).props.style);
+    s.render();
+    assert.equal(content().padding, 0);
+    assert.equal(content().paddingHorizontal, undefined);
+    const outer = flatten(s.nodes()[0].props.style);
+    assert.equal(outer.paddingTop, 36);
+    assert.equal(outer.paddingBottom, undefined);
+    props.contentContainerStyle = undefined; s.render();
+    assert.equal(content().padding, 12);
+    s.unmount();
+  }
+});
 
 test('Crew Home preserves both task actions and real counts outside the road hero', () => {
   const routes = [];

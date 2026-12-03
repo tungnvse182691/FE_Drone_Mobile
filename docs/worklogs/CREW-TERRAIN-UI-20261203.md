@@ -171,3 +171,78 @@ Các giới hạn runtime ở mục 2 còn là acceptance pending, không tự �
 - Xóa thêm before-home-kpi.png (613,769 B): ảnh chụp nhầm màn Công việc, do chính lượt này tạo, không cần giữ. Tổng file tạm đã xóa 662,590 B; không quy biến động C/D toàn máy thành dung lượng giải phóng của task.
 - Sau thay đổi density, Dev Client có cảnh báo linking nhiều nơi trong development. Không có sửa navigation/root provider trong phần KPI; nguyên nhân cảnh báo chưa xác minh, không coi là regression đã được chứng minh hoặc tự sửa ngoài scope.
 - Bổ sung KPI Home được commit riêng cùng test/worklog theo một đơn vị sửa hoàn chỉnh; không sửa lại các commit đã tồn tại.
+
+## 8. Adaptive Crew và kiểm tra offline theo bổ sung owner — 04/12/2026
+
+Mode `IMPLEMENT_AND_SELF_REVIEW`, baseline `ec59e6d`, branch main. Trước edit/chốt đã fetch
+origin/main: ahead12/behind0, remote `b7a300021605b5809d41218ee5de4b2a44afde71`.
+Không push. Giữ nguyên 14 fingerprint tracked WIP ngoài scope đã ghi ở mục 6–7.
+
+### Phạm vi và nguyên nhân
+
+- Width hẹp và fontScale lớn làm visual cố định chiếm nhiều diện tích. Điều kiện KPI Home cũ
+  còn tính cả padding cố định như phần chữ được scale nên xuống một cột sớm.
+- Thêm `crewCompact` trong nguồn token hiện có và helper `crewAdaptiveLayout`: viewport dưới
+  380dp dùng visual header/logo/icon/text/spacing gọn hơn; không nhân scale toàn app, không
+  điều kiện tên máy, không khóa fontScale. Actions vẫn ít nhất 48dp; hai nút Home vẫn xếp dọc.
+- Home giữ hai KPI cạnh nhau ở 360/font1.15 và 360/font1.3; 320/font1.3 được xuống hàng
+  khi thiếu chỗ. Công việc giữ nguyên quy tắc ba nhóm và selected/filter/count/navigation.
+- Shared AppHeader/BottomNav/SafeAreaScreen chỉ opt-in Crew; Reporter/Operator/default
+  không đổi visual. Pixel 411/font1.0 giữ các giá trị visual đã duyệt. Insets từ provider và
+  dock giữ một lần; compact padding phải cho phép Home override `padding:0` để hero full-bleed.
+- Owner chỉ mũi tên “Hướng dẫn nhiệm vụ”: runtime trước sửa toggle expanded đúng nhưng
+  cả hai trạng thái đều chỉ có nội dung hai dòng, bounds176px giống nhau, chỉ đổi caret.
+  Bỏ disclosure và giới hạn hai dòng, hiển thị đầy đủ hướng dẫn trong màn cuộn. Không đổi
+  source snapshot, handler ký/start/submit/download/sync hoặc guard nghiệp vụ.
+
+### Evidence runtime và giới hạn offline
+
+Chỉ Pixel emulator-5554 Android14; đối chiếu 411dp/font1.0 với 360dp/font1.15 bằng density
+560/640, không thay độ phân giải. Đây không phải Android9 physical/iPhone acceptance.
+Ảnh trong `.cache/crew-terrain-implementation-20261203/`:
+
+- Trước: `compare-home-411-font100.png`, `compare-home-360-font115.png`,
+  `compare-tasks-411-font100.png`, `compare-filter-411-font100.png`,
+  `compare-field-411-font100.png`, `compare-field-360-font115.png`,
+  `compare-field-details-360-font115.png`.
+- Sau: `after-home-411-font100.png`, `after-home-360-font115.png`,
+  `after-tasks-360-font115.png`, `after-filter-360-font115.png`.
+- Offline sau bỏ disclosure: `after-offline-guidance-360-font115-api-blocked.png`.
+  Ảnh `offline-read-360-font115-no-network.png` là bước trước sửa, chỉ tắt radios;
+  không dùng riêng ảnh đó để khẳng định API localhost đã bị chặn.
+
+Nhãn READY không hardcode: `src/api/crewOfflinePreparation.ts` inspector kiểm journal,
+device/session/actor/environment/partition/revocation/snapshot/version/editor source;
+chỉ `editorReady` mới trả READY. CTA READY mở bản lưu, không tự tải hoặc replay.
+Reader `crewOfflineField.ts` → `crewOfflineDevice.ts` đọc/validate persisted snapshot.
+Đã đối chiếu read-only BE `3886427274263c0531af23291e01d7154faa08a8`,
+`OfflineWorkflowController` và source liên quan; không mutation BE/SQL/Docker.
+
+Runtime dùng bản lưu thật fixture 16f6fa58 / QA-LINKED-MOBILE-01, tải lúc
+00:37:58 04/12/2026. Tắt Wi-Fi/data và tạm gỡ riêng ADB reverse18181 (giữ8081 Metro),
+`dumpsys connectivity`: `Active default network: none`, `ip route` trống,
+`toybox nc -w 1 127.0.0.1 18181`: `Connection refused`. Sau đó bấm lại
+“Mở nhiệm vụ offline”: đọc được ngày tải/hướng dẫn thật, không còn disclosure.
+Trạng thái SupplementRequired vẫn báo không cho nhận/bắt đầu mới; không bypass.
+
+Kết luận: đọc bản lưu khi API không truy cập được đã VERIFIED trên Pixel QA.
+Ký/gửi/replay/receipt/restart toàn lifecycle chưa kiểm trong bổ sung này; không suy toàn bộ
+offline production PASS. `NATIVE_ACCEPTANCE_VERIFIED=false` giữ nguyên; QA native provider
+chỉ cho debuggable + emulator + local sandbox18181, không mở production gate.
+Đã restore Wi-Fi/data=1, reverse18181, density560/fontScale1.0; Metro8081 vẫn giữ.
+
+### Quality gates và tài nguyên
+
+- `node --test --test-concurrency=1 tests/crew-home-motion.test.cjs tests/crew-terrain-ui.test.cjs tests/ui-compat-01.test.cjs tests/dot-c-crew-filter.test.cjs tests/crew-polish-layout.test.cjs tests/operator-header-polish.test.cjs`: 50/50 PASS.
+- Sau sửa full-bleed padding: `node --max-old-space-size=256 --test --test-concurrency=1 --test-name-pattern='Crew compact content' tests/crew-terrain-ui.test.cjs`: 1/1 PASS.
+- Sau bỏ disclosure: `node --max-old-space-size=256 --test --test-concurrency=1 --test-name-pattern='REPAIR screen' tests/crew-offline-field.test.cjs`: 4/4 PASS, guard/action tests hiện có.
+- TypeScript final: `node --max-old-space-size=768 node_modules/typescript/bin/tsc --noEmit`: exit0.
+  Lượt giới hạn512MB trước đó V8 heap OOM, không phải diagnostics TypeScript; không che lỗi đó.
+- Scoped diff-check PASS; đọc toàn diff/caller, không đổi API/storage/offline/security/font/native.
+  Runtime icon/UD-06 và added-line privacy scan không phát hiện vi phạm mới.
+- Không chạy lại full regression; kết quả và 4 failure Login WIP ở mục 4 giữ nguyên, không claim full xanh.
+- Đầu bổ sung C khoảng0.19GiB, D38.97GiB. Trước chốt C201,236,480 B,
+  D41,844,772,864 B. RAM dao động khoảng0.36–0.83GiB; chạy check tuần tự, không native build.
+  Chỉ thêm ảnh tĩnh trên D phục vụ đối chiếu, không video/APK/source copy; không xóa thêm artifact,
+  cache, database, journal hoặc dữ liệu owner. Biến động dung lượng toàn máy không phải thu hồi của task.
+- Giới hạn acceptance các route/fixture ở mục 2 vẫn giữ, không tự mở lại audit toàn hệ thống.

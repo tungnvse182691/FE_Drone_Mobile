@@ -24,7 +24,8 @@ import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, crewCompact } from '../../src/design-tokens';
+import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
@@ -328,6 +329,7 @@ export default function CrewTasksScreen() {
   const router = useRouter();
   const { width, fontScale } = useWindowDimensions();
   const textWidth = width / Math.max(1, fontScale);
+  const compact = crewAdaptiveLayout(width, fontScale).compact;
   const wrapTabs = textWidth < 380;
   const stackTabs = textWidth < 290;
   const [segment, setSegment] = useState<TaskSegment>('active');
@@ -396,13 +398,13 @@ export default function CrewTasksScreen() {
 
             return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
               accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
-              android_ripple={ripple} style={[v2.tab, item.key === 'active' && v2.tabPrimary, { backgroundColor: item.background }, wide && v2.tabWide, selected && v2.tabActive]}
+              android_ripple={ripple} style={[v2.tab, item.key === 'active' && v2.tabPrimary, { backgroundColor: item.background }, compact && v2.compactTab, wide && v2.tabWide, selected && v2.tabActive]}
               onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
               <View style={v2.tabCountRow}>
-                <MaterialIcons name={item.icon} size={23} color={item.tone} importantForAccessibility="no" />
-                <Text style={[typography.titleLg, v2.tabCount, { color: item.tone }]}>{count}</Text>
+                <MaterialIcons name={item.icon} size={compact ? 21 : 23} color={item.tone} importantForAccessibility="no" />
+                <Text style={[typography.titleLg, v2.tabCount, compact && crewCompact.metric, { color: item.tone }]}>{count}</Text>
               </View>
-              <Text style={[typography.bodyMd, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
+              <Text style={[typography.bodyMd, v2.tabText, compact && crewCompact.text, selected && v2.tabTextActive]}>{item.label}</Text>
             </Pressable>;
           })}
         </View>
@@ -514,6 +516,7 @@ export default function CrewTasksScreen() {
 // Approved v2 palette; local token debt only, no shared token changes.
 const v2Palette = { navy: colors.neutral, muted: colors.secondary, quiet: colors.muted };
 const v2 = StyleSheet.create({
+  compactTab: { padding: spacing.sm, minHeight: 80 },
   summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
   controls: { paddingBottom: spacing.xs },
   tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },

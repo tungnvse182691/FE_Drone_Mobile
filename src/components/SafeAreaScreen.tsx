@@ -1,7 +1,8 @@
 import React, { ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, warmColors, reporterTerrain } from '../design-tokens';
+import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 
 interface SafeAreaScreenProps {
   children: ReactNode;
@@ -24,6 +25,8 @@ export function ProviderInsetScreens({ children }: { children: ReactNode }) {
 export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
   const providerInsets = React.useContext(ProviderInsetsContext);
   const insets = useSafeAreaInsets();
+  const { width, fontScale } = useWindowDimensions();
+  const crewLayout = appearance === 'crew' ? crewAdaptiveLayout(width, fontScale) : null;
   // Crew Android native-stack reattachment can render native SafeAreaView with
   // zero padding while the provider already has valid insets. Commit the screen
   // and its padding together instead. Read the nearest provider (also in modals).
@@ -44,7 +47,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
           ref={scrollRef}
           onLayout={onScrollLayout}
           style={[styles.scroll, (appearance === 'reporter' || appearance === 'crew') && { backgroundColor: warmColors.background }]}
-          contentContainerStyle={[styles.content, styles.scrollContent, (appearance === 'reporter' || appearance === 'crew') && { paddingBottom: spacing.lg }, contentContainerStyle]}
+          contentContainerStyle={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, styles.scrollContent, (appearance === 'reporter' || appearance === 'crew') && { paddingBottom: spacing.lg }, contentContainerStyle]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets={keyboardAware}
@@ -53,7 +56,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
           {children}
         </ScrollView>
       ) : (
-        <View style={[styles.content, (appearance === 'reporter' || appearance === 'crew') && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
+        <View style={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, (appearance === 'reporter' || appearance === 'crew') && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
       )}
     </Container>
   );
