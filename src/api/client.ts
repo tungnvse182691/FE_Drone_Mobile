@@ -101,8 +101,22 @@ const LOCAL_BACKEND_PORT = Number.isInteger(configuredPort) && configuredPort > 
   ? configuredPort
   : DEFAULT_BACKEND_PORT;
 
+const API_BASE_URL_PATTERN = /^https?:\/\/[^@?#\s]+$/;
+
+function normalizeApiBaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!API_BASE_URL_PATTERN.test(trimmed)) {
+    throw new Error('EXPO_PUBLIC_API_BASE_URL must be an http:// or https:// base URL without credentials, query, or fragment');
+  }
+  return trimmed;
+}
+
 /**
  * Tự chọn base URL theo môi trường chạy:
+ *
+ *   0. Full URL release / HTTPS công khai (ưu tiên cao nhất):
+ *        Đặt biến môi trường EXPO_PUBLIC_API_BASE_URL,
+ *        ví dụ: EXPO_PUBLIC_API_BASE_URL=https://roadguardsystem.tail79aea8.ts.net/api/v1
  *
  *   1. web (Expo web / browser):
  *        http://localhost:<port>/api/v1
@@ -125,6 +139,12 @@ const LOCAL_BACKEND_PORT = Number.isInteger(configuredPort) && configuredPort > 
  *   3. Restart `expo start`.
  */
 function resolveApiBaseUrl(): string {
+  // Ưu tiên 0: full base URL (HTTPS release / public endpoint)
+  const envBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL?.trim();
+  if (envBaseUrl) {
+    return normalizeApiBaseUrl(envBaseUrl);
+  }
+
   // Ưu tiên 1: biến môi trường (dành cho máy thật / CI)
   const envHost = process.env.EXPO_PUBLIC_API_HOST?.trim();
   if (envHost) {
@@ -142,6 +162,7 @@ function resolveApiBaseUrl(): string {
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
+export { resolveApiBaseUrl };
 
 const AUTH_BOOTSTRAP_PATHS = [
   '/auth/android/login',

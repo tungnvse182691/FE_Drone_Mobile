@@ -9,7 +9,7 @@ const axios = require('axios');
 // Unsigned synthetic JWTs only exercise continuity checks; the real server authenticates tokens.
 const token = (sub, sid, generation = 1) => ['fixture', Buffer.from(JSON.stringify({ sub, sid, generation })).toString('base64url'), 'fixture'].join('.');
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return {promise,resolve,reject}; };
-function harness() {
+function harness(env = {}, platform = 'web') {
   const timers=[]; const calls=[]; const events=[]; let credentials;
   function login(sub='A', sid='session-A', generation=1) { credentials={access:token(sub,sid,generation),refresh:`fixture-${sid}-${generation}`}; }
   login();
@@ -18,9 +18,9 @@ function harness() {
     if(modules.has(relative)) return modules.get(relative).exports;
     const module={exports:{}}; modules.set(relative,module);
     const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
-    const context={module,exports:module.exports,process:{env:{}},setTimeout:callback=>{timers.push(callback);return timers.length;},require:name=>{
+    const context={module,exports:module.exports,process:{env:{...env}},setTimeout:callback=>{timers.push(callback);return timers.length;},require:name=>{
       if(name==='axios') return axios;
-      if(name==='react-native') return {Platform:{select:options=>options.web}};
+      if(name==='react-native') return {Platform:{select:options=>options[platform]??options.default}};
       if(name==='./problemDetails') return load('src/api/problemDetails.ts');
       throw new Error('Unexpected dependency '+name);
     }};
@@ -191,4 +191,29 @@ test('durable refresh definitive rejection ends only the current session',async(
  const h=harness();h.configureAuthBridge({rotateCredentials:async()=>{throw h.fail({},401,'refresh_token_invalid');}});
  h.apiClient.defaults.adapter=async c=>{throw h.fail(c,401,'token_expired');};
  await h.apiClient.get('/me').catch(()=>{});assert.deepEqual(h.events,['refresh','logout']);
+});
+
+test('resolveApiBaseUrl supports full HTTPS release URL without breaking local fallbacks',()=>{
+  const ubuntu=harness({
+    EXPO_PUBLIC_API_BASE_URL:'https://roadguardsystem.tail79aea8.ts.net/api/v1/',
+    EXPO_PUBLIC_API_HOST:'127.0.0.1',
+    EXPO_PUBLIC_API_PORT:'18181',
+  },'android');
+  assert.equal(ubuntu.API_BASE_URL,'https://roadguardsystem.tail79aea8.ts.net/api/v1');
+  assert.equal(ubuntu.apiClient.defaults.baseURL,'https://roadguardsystem.tail79aea8.ts.net/api/v1');
+  assert.equal(ubuntu.bareClient.defaults.baseURL,'https://roadguardsystem.tail79aea8.ts.net/api/v1');
+  assert.match(ubuntu.API_BASE_URL,/^https?:\/\/[^@?#\s]+$/);
+
+  const localHost=harness({EXPO_PUBLIC_API_HOST:'127.0.0.1',EXPO_PUBLIC_API_PORT:'18181'},'android');
+  assert.equal(localHost.API_BASE_URL,'http://127.0.0.1:18181/api/v1');
+
+  const androidDefault=harness({},'android');
+  assert.equal(androidDefault.API_BASE_URL,'http://10.0.2.2:18081/api/v1');
+
+  const webDefault=harness({},'web');
+  assert.equal(webDefault.API_BASE_URL,'http://localhost:18081/api/v1');
+
+  for(const bad of ['ftp://roadguardsystem.tail79aea8.ts.net/api/v1','https://user:pass@roadguardsystem.tail79aea8.ts.net/api/v1','https://roadguardsystem.tail79aea8.ts.net/api/v1?x=1','https://roadguardsystem.tail79aea8.ts.net/api/v1#frag']){
+    assert.throws(()=>harness({EXPO_PUBLIC_API_BASE_URL:bad},'android'),/EXPO_PUBLIC_API_BASE_URL/);
+  }
 });
