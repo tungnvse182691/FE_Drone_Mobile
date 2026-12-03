@@ -18,30 +18,23 @@ import { CREW_RECEIVING } from '../../src/constants/routes';
 
 interface CrewMetric {
   label: string;
-  value: string;
   icon: keyof typeof MaterialIcons.glyphMap;
-  valueColor: string;
-  iconColor: string;
-  iconBg: string;
-
+  tone: string;
+  background: string;
 }
 
 const CREW_METRICS: CrewMetric[] = [
   {
     label: 'Chưa hoàn thành',
-    value: '',
-    icon: 'build',
-    valueColor: colors.primaryDark,
-    iconColor: '#6B5219',
-    iconBg: '#FEF9E7',
+    icon: 'list',
+    tone: colors.primaryDark,
+    background: colors.accentSoft,
   },
   {
     label: 'Hoàn thành',
-    value: '',
-    icon: 'check-circle',
-    valueColor: colors.success,
-    iconColor: '#2F9E44',
-    iconBg: '#E9F7EC',
+    icon: 'check-circle-outline',
+    tone: colors.success,
+    background: `${colors.success}0D`,
   },
 ];
 
@@ -57,7 +50,7 @@ export default function CrewHomeScreen() {
   const inbox = useCrewInbox();
   const { width, fontScale } = useWindowDimensions();
   const stackedHeading = (width - spacing.screenMargin * 2 - spacing.md * 2) / fontScale < 240;
-  const stackedMetrics = (width - spacing.screenMargin * 2 - spacing.md * 2 - spacing.sm) / (2 * fontScale) < 120;
+  const stackedMetrics = (width - spacing.screenMargin * 2 - spacing.sm) / (2 * fontScale) < 144;
   const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
   const employeeCode = inbox.enabled ? user?.employee_code?.trim() || 'Chưa có mã nhân viên' : 'Chưa đăng nhập';
@@ -85,11 +78,14 @@ export default function CrewHomeScreen() {
         <View style={styles.overview}>
         <View style={styles.metricRow}>
           {CREW_METRICS.map((metric, index) => (
-            <View key={metric.label} style={[styles.metricCard, stackedMetrics && styles.stackedMetric, index === 0 ? styles.metricPending : styles.metricDone]}>
-              <Text style={[typography.headlineLg, styles.metricValue, index === 0 ? styles.metricPendingValue : styles.metricDoneValue]}>
-                {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
-              </Text>
-              <Text style={[typography.caption, styles.metricLabel]}>{metric.label}</Text>
+            <View key={metric.label} style={[styles.metricCard, { backgroundColor: metric.background }, stackedMetrics && styles.stackedMetric]}>
+              <View style={styles.metricTopRow}>
+                <MaterialIcons name={metric.icon} size={23} color={metric.tone} importantForAccessibility="no" />
+                <Text style={[typography.titleLg, styles.metricValue, { color: metric.tone }]}>
+                  {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
+                </Text>
+              </View>
+              <Text style={[typography.bodyMd, styles.metricLabel]}>{metric.label}</Text>
             </View>
           ))}
         </View>
@@ -315,46 +311,30 @@ const styles = StyleSheet.create({
   metricCard: {
     flex: 1,
     minWidth: 0,
-    gap: 4,
-    padding: spacing.md,
-    borderLeftWidth: 3,
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: 12,
+    minHeight: 88,
+    gap: spacing.xs,
+    padding: spacing.sm + spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
   },
-  stackedMetric: { flexBasis: '100%' },
-  metricPending: { borderLeftColor: colors.warning, backgroundColor: colors.accentSubtle },
-  metricDone: { borderLeftColor: colors.success, backgroundColor: '#EFF7EF' },
-  metricPendingValue: { color: colors.primaryDark },
-  metricDoneValue: { color: colors.success },
+  stackedMetric: { flexBasis: '100%', minHeight: 0 },
   metricTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   metricLabel: {
     color: colors.neutral,
-    fontFamily: 'Roboto',
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  metricIconBox: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
+    lineHeight: 20,
   },
   metricValue: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    lineHeight: 40,
+    fontSize: 26,
+    lineHeight: 34,
+    flexShrink: 1,
     fontVariant: ['tabular-nums'],
     fontFamily: 'Roboto-Medium',
-  },
-  metricSub: {
-    color: colors.secondary,
-    fontSize: 11,
-    marginTop: 2,
   },
 
   /* Section Header */

@@ -151,7 +151,7 @@ Commit theo 5 nhóm hoàn chỉnh, foundation trước để route dùng appeara
 | 01 | Home/tasks/receiving/detail, facts/technical/safety/shared bootstrap, tests | `335e951`, staged diff-check/allowlist PASS; giới hạn fixture giữ nguyên |
 | 02 | Navigation/map/defect/camera, shared map/camera, tests | `6833ab5`, staged diff-check/allowlist PASS; camera/navigation runtime còn NOT_RUN như mục 2 |
 | 03 | Field/progress/complete/correction, preview/photo/readback, tests | `dca1d98`, checkpoint source/gates và runtime read-only đạt; editor editable/capture/mutation còn NOT_RUN như mục 2 |
-| 04 | Sync/notifications/profile, offline presentation, tests, final closeout | Checkpoint local trong commit chứa bảng này; source/runtime/gates đạt trong giới hạn mục 2 |
+| 04 | Sync/notifications/profile, offline presentation, tests, final closeout | `fbcd2a6`; source/runtime/gates đạt trong giới hạn mục 2 |
 
 Không stage Login WIP, 10 Knowledge Space LF/CRLF, cache/assets/login/components/login,
 cinematic-login test, hai offline handoff worklog hay JVM crash logs. Bảo toàn fingerprint tracked WIP trước/sau.
@@ -163,3 +163,11 @@ Các giới hạn runtime ở mục 2 còn là acceptance pending, không tự �
 - Fingerprint SHA Git của 14 tracked WIP ngoài scope giữ nguyên so với đầu task (Login, helper và Knowledge Space).
 - Docker API develop-3886427, SQL, Mailpit healthy; MinIO running. Metro 8081 vẫn chạy, HTTP status 200. Không rebuild/restart Docker.
 - Đo cuối: C 259,379,200 B; D 41,860,169,728 B; RAM 876,818,432 B. Không xóa cache/dữ liệu để lấy chỗ.
+- Owner bổ sung: hai KPI Home chưa đồng bộ Công việc. Source xác nhận Home chưa render icon, còn border trái và typography 32/40; Công việc dùng icon cạnh số 26/34 và nhãn dưới. Chỉ sửa presentation theo Công việc, giữ phép đếm/query/filter/action hiện có.
+- Home dùng MaterialIcons list/check-circle-outline, cùng palette/background/border/radius/spacing; đổi hàng theo width/fontScale, không khóa cỡ chữ.
+- Ca hồi quy mới FAIL trước fix vì thiếu hàng icon, sau fix cùng focused Home/header: 18/18 PASS; TypeScript chạy lại exit0. Không chạy lại full suite.
+- Runtime Home sau bổ sung: Pixel 411dp/font1.0, 320dp/font1.3; icon/số/nhãn đầy đủ, số thật 45/5. Đã khôi phục density560/font1.0.
+- Evidence trước: after-home.png; sau: after-home-kpi.png và after-home-kpi-320-font130.png (cùng thư mục runtime). Ảnh after-home-360-font130.png là checkpoint trước bổ sung KPI, không dùng làm source UI mới nhất.
+- Xóa thêm before-home-kpi.png (613,769 B): ảnh chụp nhầm màn Công việc, do chính lượt này tạo, không cần giữ. Tổng file tạm đã xóa 662,590 B; không quy biến động C/D toàn máy thành dung lượng giải phóng của task.
+- Sau thay đổi density, Dev Client có cảnh báo linking nhiều nơi trong development. Không có sửa navigation/root provider trong phần KPI; nguyên nhân cảnh báo chưa xác minh, không coi là regression đã được chứng minh hoặc tự sửa ngoài scope.
+- Bổ sung KPI Home được commit riêng cùng test/worklog theo một đơn vị sửa hoàn chỉnh; không sửa lại các commit đã tồn tại.

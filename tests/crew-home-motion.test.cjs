@@ -105,6 +105,36 @@ function home(inbox, dimensions={width:411,height:891,scale:1,fontScale:1}) {
  }});return {s,nav};
 }
 
+test('Home status cards match task icons, keep real counts and wrap at large text',()=>{
+ const dimensions={width:430,height:891,scale:1,fontScale:1};
+ const inbox={enabled:true,tasks:[],query:{}};
+ const {s}=home(inbox,dimensions);
+ const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
+ for(const [width,fontScale,stacked] of [[430,1,false],[390,1,false],[360,1,false],[320,1.3,true],[360,1.3,true]]){
+  Object.assign(dimensions,{width,fontScale});s.render();
+  for(const [label,icon] of [['Chưa hoàn thành','list'],['Hoàn thành','check-circle-outline']]){
+   const card=s.nodes().find(n=>n.type==='View'&&n.props.children.flat(Infinity).some(c=>c?.type==='Text'&&c.props.children.includes(label)));
+   assert.ok(card,label);
+   const row=card.props.children.flat(Infinity).find(n=>n?.type==='View');
+   assert.ok(row,`${label}: icon and count row`);
+   assert.equal(flatten(row.props.style).flexDirection,'row');
+   assert.ok(row.props.children.flat(Infinity).some(n=>n?.props.name===icon));
+   assert.equal(flatten(card.props.style).flexBasis==='100%',stacked);
+   const text=card.props.children.flat(Infinity).find(c=>c?.type==='Text');
+   assert.notEqual(text.props.allowFontScaling,false);assert.equal(text.props.numberOfLines,undefined);
+  }
+ }
+ inbox.tasks=['InProgress','Completed','Completed'].map((status,i)=>({id:String(i),status,task_mode:'MEASURE_ONLY'}));s.render();
+ for(const [label,count] of [['Chưa hoàn thành','1'],['Hoàn thành','2']]){
+  const card=s.nodes().find(n=>n.type==='View'&&n.props.children.flat(Infinity).some(c=>c?.type==='Text'&&c.props.children.includes(label)));
+  const row=card.props.children.flat(Infinity).find(n=>n?.type==='View');
+  assert.ok(row.props.children.flat(Infinity).some(n=>n?.type==='Text'&&n.props.children.includes(count)));
+ }
+ inbox.query.isPending=true;s.render();
+ assert.equal(s.nodes().filter(n=>n.type==='Text'&&n.props.children.includes('—')).length,2);
+ assert.equal(s.h.calls.length,0);s.unmount();
+});
+
 test('Home responds to narrow width and large text without changing quick action routes',()=>{
  const dimensions={width:430,height:891,scale:1,fontScale:1};
  const {s,nav}=home({enabled:true,tasks:[],query:{}},dimensions);
