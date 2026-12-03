@@ -10,7 +10,7 @@ interface SafeAreaScreenProps {
   keyboardAware?: boolean;
   scrollRef?: React.Ref<ScrollViewInstance>;
   onScrollLayout?: (event: LayoutChangeEvent) => void;
-  appearance?: 'default' | 'warm' | 'reporter';
+  appearance?: 'default' | 'warm' | 'reporter' | 'crew';
   contentContainerStyle?: StyleProp<ViewStyle>;
 }
 
@@ -31,7 +31,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
   const Container = useProviderPadding ? View : SafeAreaView;
   return (
     <Container
-      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, appearance === 'reporter' && { backgroundColor: reporterTerrain.header }, useProviderPadding && {
+      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, (appearance === 'reporter' || appearance === 'crew') && { backgroundColor: reporterTerrain.header }, useProviderPadding && {
         paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,
@@ -43,8 +43,8 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
         <ScrollView
           ref={scrollRef}
           onLayout={onScrollLayout}
-          style={[styles.scroll, appearance === 'reporter' && { backgroundColor: warmColors.background }]}
-          contentContainerStyle={[styles.content, styles.scrollContent, appearance === 'reporter' && { paddingBottom: spacing.lg }, contentContainerStyle]}
+          style={[styles.scroll, (appearance === 'reporter' || appearance === 'crew') && { backgroundColor: warmColors.background }]}
+          contentContainerStyle={[styles.content, styles.scrollContent, (appearance === 'reporter' || appearance === 'crew') && { paddingBottom: spacing.lg }, contentContainerStyle]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets={keyboardAware}
@@ -53,7 +53,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
           {children}
         </ScrollView>
       ) : (
-        <View style={[styles.content, appearance === 'reporter' && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
+        <View style={[styles.content, (appearance === 'reporter' || appearance === 'crew') && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
       )}
     </Container>
   );

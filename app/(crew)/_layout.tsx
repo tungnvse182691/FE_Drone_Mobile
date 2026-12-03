@@ -1,11 +1,12 @@
 import React from 'react';
+import { StatusBar } from 'expo-status-bar';
 import { Stack, usePathname } from 'expo-router';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
 import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
-import { colors } from '../../src/design-tokens';
+import { warmColors as colors } from '../../src/design-tokens';
 
 const CREW_TABS = [
   { icon: 'home', iconFamily: 'material' as const, label: 'Trang chủ', route: '/(crew)/home' },
@@ -42,6 +43,7 @@ export default function CrewLayout() {
 
   return (
     <ProviderInsetScreens>
+      <StatusBar style="light" />
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
           <Stack screenOptions={{ headerShown: false }}>
@@ -49,9 +51,9 @@ export default function CrewLayout() {
               ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
           </Stack>
         </View>
-        <SafeAreaView edges={['bottom']}>
+        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.surfaceWarm }}>
           <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew"
-            activeColor={colors.brandGold} />
+            activeColor={colors.primary} />
         </SafeAreaView>
       </CrewScreenShell>
     </ProviderInsetScreens>

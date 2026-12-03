@@ -18,7 +18,7 @@ test('premium header sizing is isolated to Operator compact; Crew and Reporter k
   for (const [role, variant, size, brandSize, subtitleSize] of [
     ['DRONE_OPERATOR', 'operatorCompact', 40, 18, 13],
     ['DRONE_OPERATOR', undefined, 36, 16, 12],
-    ['REPAIR_CREW', 'operatorCompact', 32, 16, 12],
+    ['REPAIR_CREW', 'operatorCompact', '100%', 14, 14],
     ['REPORTER', 'operatorCompact', 36, 16, 12],
   ]) {
     const s = header(role, { variant });
@@ -28,7 +28,7 @@ test('premium header sizing is isolated to Operator compact; Crew and Reporter k
       assert.equal(flatten(logo.props.style).height, size);
       const brand = s.nodes().find(n => n.type === 'Text' && n.props.children?.includes(role === 'REPAIR_CREW' ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'));
       const subtitle = s.nodes().find(n => n.type === 'Text' && n.props.children?.includes('Nhiệm vụ khảo sát'));
-      assert.equal(flatten(brand.props.style).fontFamily, 'Sansation');
+      assert.equal(flatten(brand.props.style).fontFamily, role === 'REPAIR_CREW' ? 'Roboto-Medium' : 'Sansation');
       assert.equal(flatten(brand.props.style).fontSize, brandSize);
       assert.equal(flatten(subtitle.props.style).fontSize, subtitleSize);
       assert.notEqual(brand.props.allowFontScaling, false);

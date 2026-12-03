@@ -37,12 +37,12 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
     <View style={[styles.container, appearance === 'crew' && styles.crewContainer, reporter && styles.reporterContainer]}>
       {tabs.map((tab, index) => {
         const isActive = index === activeIndex;
-        const iconColor = isActive ? activeColor : reporter ? warmColors.secondary : colors.secondary;
+        const iconColor = isActive ? activeColor : isWarm ? warmColors.secondary : colors.secondary;
         return (
           <Pressable
             key={tab.route}
             style={isWarm ? [styles.tab, styles.reporterTab] : styles.tab}
-            android_ripple={isWarm ? { color: reporter ? reporterAppearance.pressed : '#FFF9EB', foreground: true } : undefined}
+            android_ripple={isWarm ? { color: reporterAppearance.pressed, foreground: true } : undefined}
             accessibilityRole="tab"
             accessibilityLabel={tab.label}
             accessibilityState={{ selected: isActive }}
@@ -53,7 +53,7 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
               reporter && isActive && styles.reporterActiveIcon, reporter && styles.neutralIcon]}>
               <MaterialIcons name={tab.icon as any} size={22} color={iconColor} />
             </View>
-            <Text style={[reporter ? warmTypography.labelSm : typography.labelSm, styles.label, { color: iconColor }]}>
+            <Text style={[isWarm ? warmTypography.labelSm : typography.labelSm, styles.label, { color: iconColor }]}>
               {tab.label}
             </Text>
           </Pressable>
@@ -86,8 +86,8 @@ const styles = StyleSheet.create({
   iconContainer: { width: 44, minHeight: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
   activeIcon: { backgroundColor: `${colors.primary}18` },
   reporterContainer: { backgroundColor: warmColors.surfaceWarm, borderTopColor: reporterAppearance.border },
-  crewContainer: { borderTopColor: '#E8D9A8' },
-  crewActiveIcon: { backgroundColor: '#FFF9EB', borderColor: '#E8D9A8' },
+  crewContainer: { backgroundColor: warmColors.surfaceWarm, borderTopColor: warmColors.border },
+  crewActiveIcon: { backgroundColor: warmColors.accentSoft, borderColor: warmColors.accentSoft },
   reporterTab: { borderRadius: 12, overflow: 'hidden' },
   reporterIcon: { width: 56, borderRadius: 999, borderWidth: 1, borderColor: 'transparent' },
   reporterActiveIcon: { backgroundColor: reporterAppearance.pressed, borderColor: reporterAppearance.border },

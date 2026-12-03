@@ -49,7 +49,8 @@ test('Crew header balances the full brand under action pressure and preserves al
   modules:{'expo-router':{useRouter:()=>({push:r=>events.push(r),canGoBack:()=>true,back:()=>events.push('back')})}}});
  s.h.changeAuth({role:'REPAIR_CREW'});s.render();
  const brand=()=>s.nodes().find(n=>n.type==='Text'&&String(n.props.children).replace(/\s+/g,' ')==='BÊ TÔNG HOÀNG HẢI');
- assert.equal(String(brand().props.children),'BÊ TÔNG\nHOÀNG HẢI');
+ assert.equal(String(brand().props.children),'BÊ TÔNG HOÀNG HẢI');
+ assert.equal(brand().props.adjustsFontSizeToFit,undefined);
  assert.equal(brand().props.numberOfLines,undefined);assert.equal(brand().props.allowFontScaling,undefined);
  for(const label of ['Thông báo','Trang cá nhân'])s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();
  assert.deepEqual(events,['notifications','/(crew)/profile']);
