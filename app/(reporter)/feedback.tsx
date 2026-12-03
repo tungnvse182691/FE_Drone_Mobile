@@ -6,7 +6,7 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { Card } from '../../src/components/Card';
-import { colors, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { REPORTER_HOME, REPORTER_TRACK } from '../../src/constants/routes';
 
 export default function ReporterFeedbackScreen() {

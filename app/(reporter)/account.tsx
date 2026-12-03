@@ -7,7 +7,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { RoleCode } from '../../src/types/enums';
 import { isReporterSession } from '../../src/api/uploads';
@@ -47,7 +47,7 @@ export default function ReporterAccountScreen() {
   if (leaving) return null;
 
   if (!reporterSession) return (
-    <SafeAreaScreen scroll header={<ReporterHeader title="Tài khoản" />}>
+    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Tài khoản" />}>
       <View style={styles.card}>
         <Text style={typography.labelLg}>Khách</Text>
         <Text style={[typography.caption, styles.sectionText]}>
@@ -60,7 +60,7 @@ export default function ReporterAccountScreen() {
   );
 
   return (
-    <SafeAreaScreen scroll header={<ReporterHeader title="Tài khoản" />}>
+    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Tài khoản" />}>
       <View style={[styles.card, styles.identityCard]}>
         <View style={styles.identityRow}>
           <View style={styles.avatar}>
@@ -114,7 +114,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
     ...reporterCard,
   },
-  identityCard: { backgroundColor: `${colors.primary}1A`, borderWidth: 0, padding: spacing.lg },
+  identityCard: { ...reporterCard, backgroundColor: colors.accentSubtle, padding: spacing.md },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   avatar: {
     width: 56,
@@ -135,7 +135,7 @@ const styles = StyleSheet.create({
   sectionText: { color: colors.secondary },
   actionGroup: { ...reporterCard, overflow: 'hidden', marginBottom: spacing.lg },
   actionRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  actionIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: `${colors.primary}12`, alignItems: 'center', justifyContent: 'center' },
+  actionIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
   actionDivider: { height: 1, backgroundColor: colors.border, marginLeft: 64 },
   logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: `${colors.error}0D`, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },

@@ -24,7 +24,7 @@ import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { useUploadsStore, reporterContext } from '../../src/store/uploads';
 import { InputField } from '../../src/components/InputField';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   getOwnReportReal,
   type OwnReportDto,
@@ -37,11 +37,7 @@ import { useReporterStore, useReporterDraftScope, reporterFailureMessage, type R
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT_DETAIL, REPORTER_TRACK } from '../../src/constants/routes';
 
-const softShadow = Platform.select({
-  ios: { shadowColor: '#1A1D20', shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
-  android: { elevation: 1 },
-  default: {},
-});
+
 
 const MAX_PHOTOS = REPORTER_MAX_PHOTOS;
 
@@ -310,11 +306,11 @@ export default function ReporterReportSupplementScreen() {
 
   const busy = phase === 'loading' || phase === 'submitting';
 
-  if (dataScope !== scope.key) return <SafeAreaScreen header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="warm" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <SafeAreaScreen scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
+    <SafeAreaScreen appearance="warm" scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
       <Text style={[typography.caption, styles.subtitle]}>Thêm mô tả và ảnh hiện trường cho phản ánh này.</Text>
       {phase === 'failed' ? <Button title="Thử tải lại" variant="secondary" onPress={() => void loadReport()} /> : null}
 
@@ -388,7 +384,7 @@ export default function ReporterReportSupplementScreen() {
                 <Text style={[typography.caption, styles.frozenNoteText]}>Nội dung và ảnh được giữ nguyên để tiếp tục lần gửi này.</Text>
               </View>
             </View>
-          ) : <InputField
+          ) : <InputField appearance="warm"
             onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
             onFocus={() => useReporterKeyboard.getState().setOpening(true)}
             onBlur={() => useReporterKeyboard.getState().setOpening(false)}
@@ -465,7 +461,7 @@ export default function ReporterReportSupplementScreen() {
             title={phase === 'submitting' ? (submitProgress?.phase === 'readback' ? 'Đang xác nhận…' : submitProgress?.phase === 'submitting' ? 'Đang gửi…' : submitProgress?.phase === 'uploading' ? `Đang tải ảnh ${submitProgress.index}/${submitProgress.total}${submitProgress.uploadPercent === undefined ? '…' : ` · ${submitProgress.uploadPercent}%`}` : submitProgress?.phase === 'verifying' ? `Đã tải ảnh · Đang xác minh ${submitProgress.index}/${submitProgress.total}…` : submitProgress?.phase === 'verified' ? 'Đang chuẩn bị gửi…' : 'Đang chuẩn bị ảnh…') : 'Gửi bổ sung'}
             onPress={() => void submit()}
             loading={phase === 'submitting'}
-            progressPercent={submitProgress ? (submitProgress.phase === 'uploading' ? submitProgress.uploadPercent : 100) : undefined}
+            progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
             disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict'}
           />
         </>
@@ -529,8 +525,12 @@ export default function ReporterReportSupplementScreen() {
             </Text>
             <View style={styles.cameraClose} />
           </View>
+          {preparingPhoto ? <View testID="camera-processing-status" style={styles.cameraProcessing}>
+            <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.cameraProcessingText]}>
+              {preparingPhoto === 'PRIMARY' ? 'Đang lấy GPS và chuẩn bị ảnh' : 'Đang chuẩn bị ảnh'}
+            </Text>
+          </View> : null}
           <View testID="camera-footer" style={styles.cameraFooter}>
-            {preparingPhoto ? <Text accessibilityLiveRegion="polite" style={{ color: colors.onPrimary }}>{preparingPhoto === 'PRIMARY' ? 'Đang lấy GPS và chuẩn bị ảnh' : 'Đang chuẩn bị ảnh'}</Text> : null}
             <Pressable
               onPress={() => void handleCapture()}
               disabled={!cameraReady || preparingPhoto !== null}
@@ -554,11 +554,12 @@ const styles = StyleSheet.create({
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     padding: spacing.cardPadding,
     gap: spacing.xs,
     marginBottom: spacing.lg,
-    ...softShadow,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   cardTitle: { color: colors.neutral, flex: 1 },
@@ -634,6 +635,8 @@ const styles = StyleSheet.create({
   },
   cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   cameraTitle: { color: colors.onPrimary },
+  cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: 'rgba(36,29,25,0.8)' },
+  cameraProcessingText: { color: colors.onPrimary, textAlign: 'center' },
   cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
   shutter: {
     width: 64,

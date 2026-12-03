@@ -8,7 +8,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { Card } from '../../src/components/Card';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -280,7 +280,7 @@ const styles = StyleSheet.create({
   iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   error: { color: colors.error, flex: 1 },
-  card: { gap: spacing.sm, borderRadius: radius.lg },
+  card: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
   status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.surfaceAlt, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   metaText: { color: colors.secondary, flex: 1 },
@@ -294,7 +294,7 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.onSurface, fontSize: 18, lineHeight: 25, paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
   evidenceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   evidenceText: { flex: 1, gap: 2 },
-  previewFrame: { height: 120, minHeight: 48, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
+  previewFrame: { minHeight: 120, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
   previewImage: { width: '100%', height: 120 },
   previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
   previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },

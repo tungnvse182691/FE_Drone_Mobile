@@ -10,7 +10,7 @@ import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/reporter/Button';
 import { Toast } from '../../src/components/Toast';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { useReporterStore } from '../../src/store/reporter';
 import { startNewReporterForm } from '../../src/store/uploads';
@@ -89,7 +89,7 @@ export default function ReporterProfileScreen() {
   if (leaving) return null;
 
   return (
-    <SafeAreaScreen scroll header={<ReporterHeader title="Hồ sơ cá nhân" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}
+    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Hồ sơ cá nhân" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}
       rightAction={<Pressable testID="refresh-profile" accessibilityRole="button" accessibilityLabel="Làm mới hồ sơ"
         accessibilityState={{ disabled: !enabled || refreshing, busy: refreshing }} disabled={!enabled || refreshing}
         onPress={() => { void refreshProfile(); void refreshReports(); }}
@@ -217,14 +217,15 @@ export default function ReporterProfileScreen() {
 const styles = StyleSheet.create({
   profileHeader: {
     ...reporterCard,
-    padding: spacing.lg,
+    padding: spacing.md,
     gap: spacing.md,
     marginBottom: spacing.md,
-    backgroundColor: `${colors.primary}1A`,
-    borderWidth: 0,
+    backgroundColor: colors.accentSubtle,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  identityText: { flex: 1 },
+  identityText: { flex: 1, minWidth: 0 },
   avatar: {
     width: 64,
     height: 64,
@@ -335,7 +336,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: radius.md,
-    backgroundColor: `${colors.primary}12`,
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },

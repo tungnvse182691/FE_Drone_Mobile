@@ -88,7 +88,7 @@ Chỉ Pixel Dev Client + Metro8081 + BE3886427/Docker18181/Mailpit local; không
 
 ## Local checkpoint handoff
 
-- MUI-03 Auth + shared opt-in foundation: commit51cd306. Reporter MUI-10 (home/report/capture/uploads + scoped shared presentation) verified and being committed; MUI-11 runtime evidence complete. No push.
+- MUI-03 Auth + shared opt-in foundation: commit51cd306. MUI-10 (home/report/capture/uploads + scoped shared presentation): commit9d268e4. MUI-11 (track/detail/supplement/feedback/account/profile) and final scoped design QA: this commit. All14 assigned routes have runtime evidence; no push.
 - Resource end-of-acceptance: C1,049,726,976B/D40,070,508,544B free; RAM2.39GiB available. Initial C8,067,452,928B/D41,065,603,072B; no bulk cleanup/move/pagefile change. C remains low; no heavy build/test started.
 - Docker sandbox API/SQL/Mailpit healthy; MinIO running. Metro8081 runningPID27480. Existing Pixel Dev Client, no native/APK build.
 - NOT_RUN/NOT_VERIFIED: real OPPO/iPhone, Android9 rendering, successful password-reset mutation/employee forced-password mutation, exhaustive screen-reader/landscape. Legacy logic evidence reused where code unchanged. This closes only assigned Auth/Reporter presentation checkpoint, not whole Warm Minimalism or native acceptance.
