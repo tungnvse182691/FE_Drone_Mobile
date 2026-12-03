@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { uploadedRatio, type UploadQueueItem } from '../../store/uploads';
-import { colors, radius, typography } from '../../design-tokens';
+import { warmColors as colors, radius, warmTypography as typography } from '../../design-tokens';
 
 /** Presentation only: confirmed parts measure transfer, never server verification. */
 export function PhotoUploadStatus({ item, index, active = false, progressPercent }: { item?: UploadQueueItem; index: number; active?: boolean; progressPercent?: number }) {
@@ -71,10 +71,10 @@ const styles = StyleSheet.create({
   arc: { position: 'absolute', width: 36, height: 36, borderRadius: 18, borderWidth: 3, borderColor: 'transparent', borderTopColor: colors.surface, borderRightColor: colors.surface },
   rightArc: { right: 0 },
   leftArc: { left: 0 },
-  percent: { color: colors.surface, fontSize: 9, lineHeight: 12 },
+  percent: { color: colors.surface, fontSize: 12, lineHeight: 18 },
   badge: { position: 'absolute', left: 4, top: 4, borderRadius: radius.full, backgroundColor: colors.surface, padding: 1 },
   caption: { position: 'absolute', bottom: 4, left: 3, right: 3, borderRadius: radius.sm, backgroundColor: 'rgba(26,29,32,0.82)', paddingVertical: 2 },
   failureCaption: { backgroundColor: colors.surface },
   failureLabel: { color: colors.secondary },
-  label: { color: colors.surface, textAlign: 'center', fontSize: 10, lineHeight: 14 },
+  label: { color: colors.surface, textAlign: 'center', fontSize: 12, lineHeight: 18 },
 });

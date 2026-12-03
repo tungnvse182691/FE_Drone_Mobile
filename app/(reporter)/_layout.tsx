@@ -8,7 +8,7 @@ import { BottomNav, NavTab } from '../../src/components/BottomNav';
 import { useAuthStore } from '../../src/store/auth';
 import { isReporterSession } from '../../src/api/uploads';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { colors, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   PUBLIC_ROUTE_GROUP,
   REPORTER_ACCOUNT,

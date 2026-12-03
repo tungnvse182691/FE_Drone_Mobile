@@ -8,7 +8,7 @@ import { preserveReporterPhoto, reporterPhotoFailureMessage } from '../../src/ap
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   locationSourceFor,
   normalizePhotoMediaType,
@@ -24,11 +24,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_UPLOADS } from '../../src/constants/routes';
 import { useReporterDraftScope } from '../../src/store/reporter';
 
-const softShadow = Platform.select({
-  ios: { shadowColor: '#1A1D20', shadowOpacity: 0.04, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
-  android: { elevation: 1 },
-  default: {},
-});
+
 
 
 interface Coordinates {
@@ -111,14 +107,14 @@ export default function ReporterCaptureScreen() {
     );
   };
 
-  if (dataScope !== scope.key) return <SafeAreaScreen header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="warm" header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
     <Text>{hydrateFailed ? 'Chưa tải được hàng đợi. Ảnh và dữ liệu tải lên vẫn được giữ.' : 'Đang tải hàng đợi của phiên hiện tại...'}</Text>
     {hydrateFailed ? <Button variant="primary" title="Thử tải lại" onPress={() => setHydrateAttempt(value => value + 1)} /> : null}
     <Button title="Về trang chủ" variant="secondary" onPress={() => router.replace('/(reporter)/home')} />
   </SafeAreaScreen>;
 
   return (
-    <SafeAreaScreen scroll header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
       <Text style={[typography.caption, styles.subtitle]}>
         Chụp tối đa 2 ảnh trong từng phản ánh. Ảnh và lượt tải cũ vẫn được giữ trong hàng đợi.
       </Text>
@@ -206,8 +202,9 @@ const styles = StyleSheet.create({
   locationCard: {
     backgroundColor: colors.surface,
     padding: spacing.cardPadding,
-    borderRadius: radius.xl,
-    ...softShadow,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
     marginBottom: spacing.lg,
   },
   locationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

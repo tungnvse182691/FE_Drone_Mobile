@@ -3,12 +3,37 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const flatten=s=>Array.isArray(s)?Object.assign({},...s.filter(Boolean).map(flatten)):s??{};
 
+test('MUI10 report counters follow selected photos and validated description length',async()=>{
+ const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
+ const label=id=>s.nodes().find(n=>n.props.testID===id).props.children.flat(Infinity).join('');
+ assert.equal(label('reporter-photo-count'),'0/2 ảnh');
+ assert.equal(label('reporter-description-count'),'0/1.000 ký tự');
+ await s.press('Gửi phản ánh');await s.flush();assert.ok(s.nodes().some(n=>n.props.testID==='reporter-photo-error'));
+ await capturePhoto(s);await s.flush();assert.equal(label('reporter-photo-count'),'1/2 ảnh');
+ assert.ok(!s.nodes().some(n=>n.props.testID==='reporter-photo-error'),'photo feedback clears when the missing primary photo has been captured');
+ s.input('Mô tả hiện trạng','  Nứt tấm  ');await s.flush();assert.equal(label('reporter-description-count'),'7/1.000 ký tự');
+ await s.tap('remove-photo-0');await s.flush();assert.equal(label('reporter-photo-count'),'0/2 ảnh');
+ assert.equal(s.h.calls.length,0);s.unmount();
+});
+
+for(const scenario of ['empty','description-only','photo-only','too-long'])test('MUI10 invalid '+scenario+' shows block feedback without submitting',async()=>{
+ const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
+ let dispatch=0;s.reporter.useReporterStore.getState().submitPendingDraft=async()=>{dispatch++;return 'unexpected';};
+ if(scenario==='photo-only'||scenario==='too-long'){await capturePhoto(s);await s.flush();}
+ if(scenario==='description-only')s.input('Mô tả hiện trạng','Nứt tấm');
+ if(scenario==='too-long')s.input('Mô tả hiện trạng','a'.repeat(1001));
+ await s.press('Gửi phản ánh');await s.flush();
+ if(scenario==='empty'||scenario==='description-only')assert.ok(s.nodes().find(n=>n.props.testID==='reporter-photo-error'));
+ if(scenario!=='description-only')assert.ok(s.nodes().find(n=>n.type==='InputField').props.error);
+ assert.equal(dispatch,0);assert.equal(s.h.calls.length,0);assert.equal(s.nav.length,0);s.unmount();
+});
+
 test('Reporter header keeps the logo and uses the compact typography of other screens',()=>{
  const s=screen('src/components/ReporterHeader.tsx',{exportName:'ReporterHeader',props:{title:'Gửi phản ánh'}});s.render();
  assert.ok(s.nodes().some(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải'));
  const title=s.nodes().find(n=>n.type==='Text'&&n.props.accessibilityRole==='header');
  const brand=s.nodes().find(n=>n.type==='Text'&&JSON.stringify(n.props.children).includes('BÊ TÔNG HOÀNG HẢI'));
- assert.equal(flatten(title.props.style).fontSize,12);assert.equal(flatten(brand.props.style).fontSize,16);s.unmount();
+ assert.equal(flatten(title.props.style).fontSize,16);assert.equal(flatten(brand.props.style).fontSize,12);s.unmount();
 });
 
 test('photo remove has a small white badge inside the image with a separate 48dp touch target',async()=>{
@@ -86,7 +111,7 @@ for(const publication of [undefined,{id:'p',report:{id:'r'}}])test('UX04 preview
  s.render();assert.equal(s.nodes().some(n=>n.type==='Image'),false);
  s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();
  const frame=s.nodes().find(n=>n.type==='Pressable');assert.ok(frame,'preview needs a stable frame while downloading');
- assert.equal(flatten(frame.props.style).height,120);
+ assert.equal(flatten(frame.props.style).minHeight,120);
  assert.match(JSON.stringify(s.nodes()),/Đang tải ảnh/);
  query.isFetching=false;query.data='data:image/png;base64,qa';s.render();
  assert.match(JSON.stringify(s.nodes()),/Đang tải ảnh/);
@@ -114,7 +139,7 @@ test('D02 pending send keeps progress compact without a growing header',async()=
  let release;s.reporter.useReporterStore.getState().submitPendingDraft=async options=>{options.onProgress({phase:'verifying',index:1,total:1,elapsedMs:1000});await new Promise(r=>release=r);throw {code:'verification_timeout'};};
  const send=s.press('Gửi phản ánh');await s.flush();
  assert.equal(s.nodes().some(n=>n.props?.testID==='submission-progress'),false,'progress must not grow the header');
- const button=s.nodes().find(n=>n.type==='Button'&&n.props.loading);assert.ok(button);assert.equal(button.props.title,'Đã tải ảnh · Đang xác minh 1/1…');assert.equal(button.props.progressPercent,100);
+ const button=s.nodes().find(n=>n.type==='Button'&&n.props.loading);assert.ok(button);assert.equal(button.props.title,'Đã tải ảnh · Đang xác minh 1/1…');assert.equal(button.props.progressPercent,undefined,'verification is indeterminate, not a measured percentage');
  const scroll=s.nodes().find(n=>n.type==='ScrollView');assert.ok(!JSON.stringify(scroll).includes('submission-progress'));
  assert.equal(s.nodes().find(n=>n.type==='InputField').props.value,'QA progress');release();await send;await s.flush();s.unmount();
 });

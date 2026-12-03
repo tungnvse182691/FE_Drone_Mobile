@@ -11,7 +11,7 @@ import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { Card } from '../../src/components/Card';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -66,7 +66,7 @@ export default function ReporterHomeScreen() {
 
   return (
     <ProviderInsetScreens>
-    <SafeAreaScreen
+    <SafeAreaScreen appearance="warm"
       scroll
       header={
         <ReporterHeader title="Cổng phản ánh dân sinh" rightAction={
@@ -139,7 +139,7 @@ export default function ReporterHomeScreen() {
       </Card> : null}
       {enabled && historyMessage?.scope === recoveryScope.key && history?.scope !== recoveryScope.key ? <Card style={styles.recoveryCard}>
         <Text style={[typography.caption, styles.recoveryCopy]}>{historyMessage.text}</Text>
-        <Button variant="text" title="Thử tải lại bản nháp" onPress={() => setRecoveryAttempt(attempt => attempt + 1)} />
+        <Button appearance="warm" variant="text" title="Thử tải lại bản nháp" onPress={() => setRecoveryAttempt(attempt => attempt + 1)} />
       </Card> : null}
       <View style={styles.sectionRow}>
         <Text style={[typography.titleMd, styles.sectionTitle]}>Phản ánh gần đây</Text>
@@ -208,7 +208,7 @@ export default function ReporterHomeScreen() {
           ))}
         </View>
       )}
-      {enabled && query.hasNextPage ? <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
+      {enabled && query.hasNextPage ? <Button appearance="warm" variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
     </SafeAreaScreen>
     </ProviderInsetScreens>
   );
@@ -233,14 +233,14 @@ function ActionCard({ icon, title, description, onPress, testID, primary }: Acti
       style={({ pressed }) => [styles.actionWrapper, pressed && styles.actionPressed]}
     >
       <Card style={[styles.actionCard, primary && styles.primaryAction]}>
-        <View style={styles.actionIcon}>
-          <MaterialIcons name={icon} size={26} color={colors.neutral} />
+        <View style={[styles.actionIcon, primary && styles.primaryActionIcon]}>
+          <MaterialIcons name={icon} size={26} color={primary ? colors.onPrimary : colors.accentText} />
         </View>
         <View style={styles.actionText}>
-          <Text style={[typography.titleMd, styles.actionTitle]}>{title}</Text>
-          <Text style={[typography.caption, styles.actionDescription]}>{description}</Text>
+          <Text style={[typography.titleMd, styles.actionTitle, primary && styles.primaryActionText]}>{title}</Text>
+          <Text style={[typography.bodyMd, styles.actionDescription, primary && styles.primaryActionText]}>{description}</Text>
         </View>
-        <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+        <MaterialIcons name="chevron-right" size={22} color={primary ? colors.onPrimary : colors.secondary} />
       </Card>
     </AnimatedPressable>
   );
@@ -278,7 +278,7 @@ const styles = StyleSheet.create({
   },
   primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
   actionWrapper: {
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     overflow: 'hidden',
   },
   actionPressed: {
@@ -298,8 +298,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  primaryActionText: { color: colors.onPrimary },
+  primaryActionIcon: { backgroundColor: colors.primaryDark },
   actionText: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   actionTitle: {

@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ComponentProps } from 'react';
-import { colors, typography } from '../design-tokens';
+import { colors, typography, warmColors, warmTypography } from '../design-tokens';
 import { reporterAppearance } from './reporter/appearance';
 
 type MatIconName = ComponentProps<typeof MaterialIcons>['name'];
@@ -29,30 +29,31 @@ interface BottomNavProps {
 export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default', activeColor = colors.primary }: BottomNavProps) {
   const router = useRouter();
   const isWarm = appearance === 'reporter' || appearance === 'crew';
+  const reporter = appearance === 'reporter';
   const activeIndex = tabs.findIndex(tab =>
     (tab.activeRoutes ?? tab.activePrefixes ?? [tab.route]).includes(activeRoute));
 
   return (
-    <View style={[styles.container, isWarm && styles.reporterContainer, appearance === 'reporter' && styles.neutralContainer]}>
+    <View style={[styles.container, appearance === 'crew' && styles.crewContainer, reporter && styles.reporterContainer]}>
       {tabs.map((tab, index) => {
         const isActive = index === activeIndex;
-        const iconColor = isActive ? activeColor : colors.secondary;
+        const iconColor = isActive ? activeColor : reporter ? warmColors.secondary : colors.secondary;
         return (
           <Pressable
             key={tab.route}
             style={isWarm ? [styles.tab, styles.reporterTab] : styles.tab}
-            android_ripple={isWarm ? { color: reporterAppearance.pressed, foreground: true } : undefined}
+            android_ripple={isWarm ? { color: reporter ? reporterAppearance.pressed : '#FFF9EB', foreground: true } : undefined}
             accessibilityRole="tab"
             accessibilityLabel={tab.label}
             accessibilityState={{ selected: isActive }}
             onPress={() => onNavigate ? onNavigate(tab.route) : router.push(tab.route)}
           >
             <View style={[styles.iconContainer, isActive && styles.activeIcon,
-              isWarm && styles.reporterIcon, isWarm && isActive && styles.reporterActiveIcon,
-              appearance === 'reporter' && styles.neutralIcon]}>
+              isWarm && styles.reporterIcon, appearance === 'crew' && isActive && styles.crewActiveIcon,
+              reporter && isActive && styles.reporterActiveIcon, reporter && styles.neutralIcon]}>
               <MaterialIcons name={tab.icon as any} size={22} color={iconColor} />
             </View>
-            <Text style={[typography.labelSm, styles.label, { color: iconColor }]}>
+            <Text style={[reporter ? warmTypography.labelSm : typography.labelSm, styles.label, { color: iconColor }]}>
               {tab.label}
             </Text>
           </Pressable>
@@ -85,9 +86,10 @@ const styles = StyleSheet.create({
   iconContainer: { width: 44, minHeight: 28, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
   activeIcon: { backgroundColor: `${colors.primary}18` },
   reporterContainer: { borderTopColor: reporterAppearance.border },
+  crewContainer: { borderTopColor: '#E8D9A8' },
+  crewActiveIcon: { backgroundColor: '#FFF9EB', borderColor: '#E8D9A8' },
   reporterTab: { borderRadius: 12, overflow: 'hidden' },
   reporterIcon: { width: 56, borderRadius: 999, borderWidth: 1, borderColor: 'transparent' },
   reporterActiveIcon: { backgroundColor: reporterAppearance.pressed, borderColor: reporterAppearance.border },
-  neutralContainer: { borderTopColor: colors.border },
   neutralIcon: { borderWidth: 0 },
 });

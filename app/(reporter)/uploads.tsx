@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import {
   isTerminalMediaState,
@@ -21,11 +21,7 @@ import {
   REPORTER_REPORT,
 } from '../../src/constants/routes';
 
-const softShadow = Platform.select({
-  ios: { shadowColor: '#1A1D20', shadowOpacity: 0.04, shadowRadius: 6, shadowOffset: { width: 0, height: 2 } },
-  android: { elevation: 1 },
-  default: {},
-});
+
 
 function stateColor(state: UploadMediaState): string {
   if (state === 'VERIFIED') {
@@ -157,7 +153,7 @@ export default function ReporterUploadsScreen() {
     );
   };
 
-  if (dataScope !== scope.key) return <SafeAreaScreen header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="warm" header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
     <View style={styles.card}>
       {!hydrateFailed ? <ActivityIndicator color={colors.neutral} /> : null}
       <Text style={typography.labelLg}>{hydrateFailed ? 'Chưa tải được hàng đợi' : 'Đang đọc trạng thái ảnh'}</Text>
@@ -167,7 +163,7 @@ export default function ReporterUploadsScreen() {
     <Button title="Về trang chủ" variant="secondary" onPress={() => router.replace('/(reporter)/home')} />
   </SafeAreaScreen>;
   return (
-    <SafeAreaScreen scroll header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+    <SafeAreaScreen appearance="warm" scroll header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
       <View style={styles.gateCard}>
         <Text style={[typography.labelLg, styles.gateTitle]}>{verifiedCount}/{items.length} ảnh sẵn sàng</Text>
         <Text style={[typography.caption, styles.gateText]}>Ảnh sẵn sàng chưa có nghĩa phản ánh đã được nộp.</Text>
@@ -230,10 +226,11 @@ const styles = StyleSheet.create({
   list: { gap: spacing.sm, marginBottom: spacing.lg },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     padding: spacing.cardPadding,
     gap: spacing.xs,
-    ...softShadow,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   cardTitle: { color: colors.neutral },

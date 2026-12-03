@@ -4,7 +4,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Coords } from '../ViewFinder';
 import { Button } from '../Button';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { colors, radius, spacing, typography, warmColors, warmTypography } from '../../design-tokens';
 import { formatGpsAccuracy } from '../../utils/gpsAccuracy';
 import { CrewPressable, useCrewReducedMotion } from './CrewMotion';
 
@@ -59,16 +59,16 @@ export function CrewPhotoInfo(props: Props) {
   </View>;
   return <>
     <CrewPressable accessibilityRole="button" accessibilityLabel={`Thông tin ảnh: ${props.label}`} onPress={() => setOpen(true)} style={({ pressed }) => [styles.trigger, props.triggerVariant === 'inline' && styles.inlineTrigger, pressed && styles.pressed]}>
-      {props.triggerVariant === 'inline' ? <MaterialIcons name="info-outline" size={18} color={colors.primaryDark} /> : null}
-      <Text style={[styles.triggerText, props.triggerVariant === 'inline' && styles.inlineText]}>Thông tin ảnh</Text>
+      {props.triggerVariant === 'inline' ? <MaterialIcons name="info-outline" size={18} color={props.reporterPhoto ? warmColors.accentText : colors.primaryDark} /> : null}
+      <Text style={[styles.triggerText, props.reporterPhoto && styles.reporterTriggerText, props.triggerVariant === 'inline' && styles.inlineText]}>Thông tin ảnh</Text>
     </CrewPressable>
     <Modal visible={open} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={close}>
       <View style={[styles.backdrop, { paddingTop: insets.top + spacing.lg, paddingBottom: insets.bottom + spacing.lg, paddingLeft: insets.left + spacing.md, paddingRight: insets.right + spacing.md }]}>
         <Pressable testID="crew-photo-info-backdrop" accessible={false} importantForAccessibility="no" style={StyleSheet.absoluteFill} onPress={close} />
-        <View accessibilityViewIsModal style={[styles.dialog, { maxHeight: Math.max(1, height - insets.top - insets.bottom - spacing.lg * 2) }]}>
+        <View accessibilityViewIsModal style={[styles.dialog, props.reporterPhoto && styles.reporterDialog, { maxHeight: Math.max(1, height - insets.top - insets.bottom - spacing.lg * 2) }]}>
         <View style={[styles.header, props.reporterPhoto && styles.reporterHeader]}>
           <View style={styles.heading}>
-            <Text accessibilityRole="header" style={styles.title}>Thông tin ảnh</Text>
+            <Text accessibilityRole="header" style={[styles.title, props.reporterPhoto && styles.reporterTitle]}>Thông tin ảnh</Text>
             <Text style={props.reporterPhoto ? styles.reporterLabel : styles.subtitle}>{props.label}</Text>
           </View>
           <CrewPressable accessibilityRole="button" accessibilityLabel="Đóng thông tin ảnh" onPress={close} style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
@@ -157,17 +157,20 @@ const styles = StyleSheet.create({
   footer: { padding: spacing.md, borderTopWidth: 1, borderColor: colors.border },
   rowLabel: { ...typography.bodyMd, color: colors.secondary },
   value: { ...typography.bodyLg, color: colors.neutral },
-  reporterHeader: { borderBottomWidth: 0, padding: spacing.lg },
-  reporterLabel: { ...typography.labelLg, color: colors.primaryDark, paddingTop: spacing.xs },
-  reporterContent: { padding: spacing.lg, paddingTop: 0, gap: spacing.md },
-  reporterLocation: { backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, padding: spacing.md, gap: spacing.md },
-  reporterSection: { ...typography.labelLg, color: colors.secondary },
+  reporterDialog: { borderRadius: radius.lg },
+  reporterTitle: { ...warmTypography.titleLg, color: warmColors.neutral },
+  reporterTriggerText: { ...warmTypography.bodyMd, color: warmColors.accentText },
+  reporterHeader: { borderBottomWidth: 0, padding: spacing.md },
+  reporterLabel: { ...warmTypography.labelLg, color: warmColors.primaryDark, paddingTop: spacing.xs },
+  reporterContent: { padding: spacing.md, paddingTop: 0, gap: spacing.md },
+  reporterLocation: { backgroundColor: warmColors.surfaceAlt, borderRadius: radius.lg, padding: spacing.md, gap: spacing.md },
+  reporterSection: { ...warmTypography.labelLg, color: warmColors.secondary },
   reporterCoordinates: { flexDirection: 'row', gap: spacing.md },
   reporterCoordinate: { flex: 1, gap: spacing.xs },
   reporterCoordinateStacked: { flex: 0, width: '100%' },
-  reporterCoordinateValue: { ...typography.titleMd, color: colors.neutral, fontVariant: ['tabular-nums'] },
-  reporterMessage: { ...typography.bodyMd, color: colors.secondary },
-  reporterCaption: { ...typography.caption, color: colors.secondary },
+  reporterCoordinateValue: { ...warmTypography.titleMd, color: warmColors.neutral, fontVariant: ['tabular-nums'] },
+  reporterMessage: { ...warmTypography.bodyMd, color: warmColors.secondary },
+  reporterCaption: { ...warmTypography.caption, color: warmColors.secondary },
   reporterMetaRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.md },
-  reporterMetaValue: { ...typography.bodyMd, color: colors.neutral, flexShrink: 1, textAlign: 'right' },
+  reporterMetaValue: { ...warmTypography.bodyMd, color: warmColors.neutral, flexShrink: 1, textAlign: 'right' },
 });

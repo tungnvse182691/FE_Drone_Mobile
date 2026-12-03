@@ -23,7 +23,7 @@ import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisib
 import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -36,11 +36,7 @@ import { preserveReporterPhoto, reporterPhotoFailureMessage } from '../../src/ap
 import { acquireReporterPhotoGps } from '../../src/api/photoLocation';
 import { REPORTER_REPORT_DETAIL, REPORTER_HOME, REPORTER_UPLOADS } from '../../src/constants/routes';
 
-const softShadow = Platform.select({
-  ios: { shadowColor: '#1A1D20', shadowOpacity: 0.04, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
-  android: { elevation: 1 },
-  default: {},
-});
+
 
 const MAX_PHOTOS = REPORTER_MAX_PHOTOS;
 interface Coords {
@@ -209,6 +205,7 @@ export default function ReporterReportScreen() {
       if (!isCurrent()) return;
       photoMeta.current.set(saved.uri, saved);
       updatePhotos(() => next.map(p => p.uri));
+      setErrors(current => ({ ...current, photos: reporterCaptureError(next, true) ?? '' }));
       setCoords(nextCoords); setGpsStatus(nextCoords ? 'Vị trí ảnh chính' : 'Ảnh chính chưa có GPS; vẫn có thể gửi.');
       setCameraOpen(false);
     }
@@ -355,8 +352,8 @@ export default function ReporterReportScreen() {
         >
           <View style={styles.formSection}>
           <View style={styles.sectionHeading}>
-            <Text style={[typography.titleMd, styles.label]}>Ảnh hiện trường</Text>
-            <Text style={[typography.caption, styles.muted]}>Tối đa {MAX_PHOTOS} ảnh · {photos.length}/{MAX_PHOTOS}</Text>
+            <Text style={[typography.labelLg, styles.label]}>Ảnh hiện trường</Text>
+            <Text testID="reporter-photo-count" style={[typography.caption, styles.muted]}>{photos.length}/{MAX_PHOTOS} ảnh</Text>
           </View>
           <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
@@ -399,7 +396,7 @@ export default function ReporterReportScreen() {
             ) : null}
           </View>
           {errors.photos ? (
-            <Text style={[typography.caption, styles.error]}>{errors.photos}</Text>
+            <Text testID="reporter-photo-error" accessibilityRole="alert" accessibilityLiveRegion="polite" style={[typography.caption, styles.error]}>{errors.photos}</Text>
           ) : null}
           {!permission?.granted ? (
             <View style={styles.permissionRow}>
@@ -420,7 +417,8 @@ export default function ReporterReportScreen() {
           <View testID="description-section" onTouchStart={() => { if (descriptionFocused.current) useReporterKeyboard.getState().setOpening(true); }} style={styles.formSection}
             onLayout={event => { descriptionTop.current = event.nativeEvent.layout.y; }}
             pointerEvents={submitting || draftLocked ? "none" : "auto"}>
-          <InputField
+          <InputField appearance="warm"
+            containerStyle={styles.descriptionField}
             onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
             label="Mô tả hiện trạng"
             value={description}
@@ -432,13 +430,13 @@ export default function ReporterReportScreen() {
             multiline
             testID="reporter-description"
           />
-          <Text style={[typography.caption, styles.counter]}>1–1.000 ký tự · {description.trim().length}/1.000</Text>
+          <Text testID="reporter-description-count" style={[typography.caption, styles.counter]}>{description.trim().length}/1.000 ký tự</Text>
           {descriptionSaveFailed ? <Pressable accessibilityRole="button" onPress={() => saveDescription(description)}>
             <Text style={[typography.caption, styles.error]}>Chưa lưu được mô tả. Chạm để thử lại.</Text>
           </Pressable> : null}
           </View>
-          <View style={styles.gpsCard}>
-            <Text style={typography.labelLg}>Vị trí (không bắt buộc)</Text>
+          <View style={[styles.formSection, styles.gpsCard]}>
+            <Text style={[typography.labelLg, styles.label]}>Vị trí (không bắt buộc)</Text>
             <View style={styles.gpsRow}>
               <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
               <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
@@ -462,7 +460,7 @@ export default function ReporterReportScreen() {
               style={styles.submitButton}
               onPress={handleSubmit}
               loading={submitting}
-              progressPercent={submitProgress ? (submitProgress.phase === 'uploading' ? submitProgress.uploadPercent : 100) : undefined}
+              progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
               disabled={!restored || submitting}
             />
             {!submitError && !submitting && !isReporterSession(useAuthStore.getState()) ? <Text style={[typography.caption, styles.submitHint]}>Đăng nhập để gửi phản ánh.</Text> : null}
@@ -488,8 +486,12 @@ export default function ReporterReportScreen() {
             </Text>
             <View style={styles.cameraClose} />
           </View>
+          {preparingPhoto ? <View testID="camera-processing-status" style={styles.cameraProcessing}>
+            <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.cameraProcessingText]}>
+              {preparingPhoto === 'PRIMARY' ? 'Đang lấy GPS và chuẩn bị ảnh' : 'Đang chuẩn bị ảnh'}
+            </Text>
+          </View> : null}
           <View testID="camera-footer" style={styles.cameraFooter}>
-            {preparingPhoto ? <Text accessibilityLiveRegion="polite" style={{ color: colors.onPrimary }}>{preparingPhoto === 'PRIMARY' ? 'Đang lấy GPS và chuẩn bị ảnh' : 'Đang chuẩn bị ảnh'}</Text> : null}
             <Pressable
               onPress={handleCapture}
               disabled={!cameraReady || preparingPhoto !== null}
@@ -562,12 +564,12 @@ const styles = StyleSheet.create({
   },
   safe: { flex: 1, backgroundColor: colors.surfaceAlt },
   flex: { flex: 1 },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.md },
-  formSection: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.md },
-  statusLink: { minHeight: 48, marginTop: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.sm },
+  formSection: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   statusLinkLabel: { flex: 1 },
   photoActionsDisabled: { opacity: 0.45 },
-  sectionHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.md },
+  sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.sm },
   muted: { color: colors.secondary },
   reuseSection: { marginBottom: 0 },
   reuseToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -576,7 +578,7 @@ const styles = StyleSheet.create({
   candidateAction: { flex: 1 },
   submitButton: { minHeight: 52, borderRadius: radius.lg },
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
-  label: { color: colors.onSurface },
+  label: { color: colors.secondary },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
   chip: {
     borderRadius: radius.full,
@@ -591,11 +593,7 @@ const styles = StyleSheet.create({
   chipText: { color: colors.secondary },
   chipTextSelected: { color: colors.onPrimary },
   gpsCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    padding: spacing.md,
     gap: spacing.xs,
-    marginBottom: 0,
   },
   gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   gpsText: { color: colors.secondary, flex: 1 },
@@ -636,11 +634,12 @@ const styles = StyleSheet.create({
   photoAddText: { color: colors.secondary },
   permissionRow: { gap: spacing.sm, marginBottom: spacing.md },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
-  error: { color: colors.error, flex: 1 },
+  error: { color: colors.error, flexShrink: 1 },
   submitWrapper: { gap: spacing.sm, marginTop: spacing.sm },
   submitHint: { color: colors.secondary, textAlign: 'center' },
   fieldHint: { color: colors.secondary },
-  counter: { color: colors.secondary, textAlign: 'right', marginTop: spacing.sm },
+  descriptionField: { marginBottom: 0 },
+  counter: { color: colors.secondary, textAlign: 'right', marginTop: spacing.xs },
   cameraModal: { flex: 1, backgroundColor: colors.neutral },
   cameraControls: { flex: 1 },
   cameraTopBar: {
@@ -654,6 +653,8 @@ const styles = StyleSheet.create({
   },
   cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   cameraTitle: { color: colors.onPrimary },
+  cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: 'rgba(36,29,25,0.8)' },
+  cameraProcessingText: { color: colors.onPrimary, textAlign: 'center' },
   cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
   shutter: {
     width: 64,

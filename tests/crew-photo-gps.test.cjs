@@ -7,7 +7,7 @@ function load(file,deps={}) {
     {module,exports:module.exports,require:name=>deps[name]??(name==='../../utils/gpsAccuracy'?load('src/utils/gpsAccuracy.ts'):{}),setTimeout,clearTimeout});
   return module.exports;
 }
-const tokens={colors:{},spacing:{},radius:{},typography:{}};
+const tokens={colors:{},spacing:{},radius:{},typography:{},warmColors:{},warmTypography:{}};
 function camera(){return load('src/components/ViewFinder.tsx',{'expo-location':{Accuracy:{High:4}},'react-native':{StyleSheet:{create:x=>x}},'../design-tokens':tokens});}
 function gps(read){return {Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),getCurrentPositionAsync:read};}
 

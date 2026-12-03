@@ -13,12 +13,12 @@ test('UI02 selected local photo has one honest state and removing it does not de
  await s.tap('remove-photo-0');await s.flush();assert.equal(s.h.calls.length,0);s.unmount();
 });
 
-test('UI02 Reporter button uses dark text on gold, wraps and blocks duplicate press while busy',()=>{
+test('UI02 Reporter button uses white text on warm primary, wraps and blocks duplicate press while busy',()=>{
  const s=screen('src/components/reporter/Button.tsx',{exportName:'Button',props:{variant:'primary',title:'Gửi phản ánh',loading:true,onPress(){}}});s.render();
  const flatten=v=>Array.isArray(v)?Object.assign({},...v.filter(Boolean).map(flatten)):v??{};
  const button=s.nodes().find(n=>n.type==='Pressable');assert.equal(button.props.disabled,true);
- assert.equal(flatten(button.props.style({pressed:false})).backgroundColor,'#C9A227');
- const label=s.nodes().find(n=>n.type==='Text');assert.equal(flatten(label.props.style).color,'#1A1D20');assert.equal(flatten(label.props.style).flexShrink,1);s.unmount();
+ assert.equal(flatten(button.props.style({pressed:false})).backgroundColor,'#C44D0A');
+ const label=s.nodes().find(n=>n.type==='Text');assert.equal(flatten(label.props.style).color,'#FFFFFF');assert.equal(flatten(label.props.style).flexShrink,1);s.unmount();
 });
 
 test('UI02 a separate upload does not lock a fresh description and VERIFYING is not VERIFIED',async()=>{
