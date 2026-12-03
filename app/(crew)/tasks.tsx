@@ -24,7 +24,7 @@ import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
@@ -163,7 +163,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
       <Text style={[typography.caption, styles.inboxTimestampText]}>Đã tải lúc: {crewDateTime(inbox.query.data.pages[0].asOf)} (giờ Việt Nam)</Text>
     </View> : null}
     {inbox.query.hasNextPage && !inbox.error ? <View style={[styles.inboxMore, homePresentation && styles.homeInboxMore]}>
-      <Button variant="secondary" title="Tải thêm" icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />}
+      <Button appearance="warm" variant="secondary" title="Tải thêm" icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />}
         pressedStyle={{ backgroundColor: '#F3ECD6' }}
         style={[styles.inboxMoreButton, tasksPresentation && styles.tasksInboxMoreButton, homePresentation && styles.homeInboxMoreButton]}
         loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} />
@@ -252,25 +252,25 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
   const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
   const reassigned = isCrewAssignmentEnded(query.error) || (query.error as Error | null)?.message === 'field_assignment_reassigned';
-  if (reassigned && pathname.endsWith('/field-review')) return <SafeAreaScreen scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack fallbackRoute="/(crew)/tasks" />}>
+  if (reassigned && pathname.endsWith('/field-review')) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
         <MaterialIcons name="swap-horiz" size={24} color={colors.brandGold}/>
         <Text style={[typography.titleMd, { flex: 1, color: colors.neutral }]} accessibilityRole="header" accessibilityLiveRegion="polite">{CREW_ASSIGNMENT_ENDED}</Text>
       </View>
       <Text style={[typography.bodyMd, { color: colors.secondary }]}>Lượt giao cũ đã đóng. Nháp và ảnh chưa gửi vẫn được giữ trên thiết bị.</Text>
-      <Button variant="secondary" title="Xem nháp đã lưu" onPress={() => router.push({ pathname: CREW_SYNC_DETAILS, params: { section: 'drafts' } })}/>
+      <Button appearance="warm" variant="secondary" title="Xem nháp đã lưu" onPress={() => router.push({ pathname: CREW_SYNC_DETAILS, params: { section: 'drafts' } })}/>
     </Card>
   </SafeAreaScreen>;
-  if (!task || blocked) return <SafeAreaScreen scroll header={<AppHeader subtitle="Nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
+  if (!task || blocked) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.md, marginBottom: spacing.md }}>
       <MaterialIcons name={readUnavailable ? 'cloud-off' : 'assignment'} size={28} color={colors.secondary} />
       <Text style={[typography.titleLg, { color: colors.neutral }]}>{reassigned ? CREW_ASSIGNMENT_ENDED : blocked ? 'Chưa thể thao tác' : readUnavailable ? 'Chưa có dữ liệu để mở nhiệm vụ' : query.isError ? 'Chưa mở được nhiệm vụ' : 'Thông tin nhiệm vụ'}</Text>
       <Text style={[typography.bodyMd, { color: colors.secondary }]}>{blocked ?? (!inbox.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : !id ? 'Chưa chọn nhiệm vụ.' : !validIds ? 'Chưa xác định được dự án của nhiệm vụ. Chọn nhiệm vụ trong danh sách.' : readUnavailable ? 'Chưa kết nối được máy chủ và chưa có dữ liệu hợp lệ trong phiên này. Kết nối mạng rồi thử lại.' : query.isError ? crewReadError(query.error) : 'Đang tải nhiệm vụ…')}</Text>
-      {query.isError || readUnavailable ? <Button variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={() => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
+      {query.isError || readUnavailable ? <Button appearance="warm" variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={() => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
     </Card>
     {!validIds && id ? <CrewInboxState inbox={inbox} /> : null}
-    <Button variant="secondary" title="Danh sách nhiệm vụ" onPress={() => router.replace('/(crew)/tasks')} />
+    <Button appearance="warm" variant="secondary" title="Danh sách nhiệm vụ" onPress={() => router.replace('/(crew)/tasks')} />
   </SafeAreaScreen>;
   return <React.Fragment key={`${inbox.environment}:${inbox.scope}:${projectId}:${id}`}>{props.operational === false ? props.children(task) : isOperational(task) ? props.children(task) : null}</React.Fragment>;
 }
@@ -374,8 +374,10 @@ export default function CrewTasksScreen() {
   const asOf = (summaryItems.size ? cached : inbox.query.data)?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
-  const segments: { key: TaskSegment; label: string }[] = [
-    { key: 'active', label: 'Chưa hoàn thành' }, { key: 'done', label: 'Hoàn thành' }, { key: 'other', label: 'Khác' },
+  const segments: { key: TaskSegment; label: string; icon: 'list' | 'check-circle-outline' | 'layers'; tone: string; background: string }[] = [
+    { key: 'active', label: 'Chưa hoàn thành', icon: 'list', tone: colors.primaryDark, background: colors.accentSoft },
+    { key: 'done', label: 'Hoàn thành', icon: 'check-circle-outline', tone: colors.success, background: `${colors.success}0D` },
+    { key: 'other', label: 'Khác', icon: 'layers', tone: colors.neutral, background: colors.surfaceWarm },
   ];
   // API037 has already applied the AND filters across the full server collection.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
@@ -384,7 +386,7 @@ export default function CrewTasksScreen() {
   const ripple = { color: '#1A1D2020' };
 
   return <View style={styles.screen}>
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
       <View style={v2.controls}>
         <View style={[v2.tabs, wrapTabs && v2.tabsWrap]} accessibilityRole="tablist">
           {segments.map(item => {
@@ -394,13 +396,13 @@ export default function CrewTasksScreen() {
 
             return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
               accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
-              android_ripple={ripple} style={[v2.tab, wide && v2.tabWide, selected && v2.tabActive]}
+              android_ripple={ripple} style={[v2.tab, item.key === 'active' && v2.tabPrimary, { backgroundColor: item.background }, wide && v2.tabWide, selected && v2.tabActive]}
               onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
               <View style={v2.tabCountRow}>
-                <Text style={[typography.titleLg, v2.tabCount, selected && v2.tabCountActive]}>{count}</Text>
-                {selected ? <MaterialIcons name="check-circle" size={18} color={colors.brandGold} importantForAccessibility="no" /> : null}
+                <MaterialIcons name={item.icon} size={23} color={item.tone} importantForAccessibility="no" />
+                <Text style={[typography.titleLg, v2.tabCount, { color: item.tone }]}>{count}</Text>
               </View>
-              <Text style={[typography.labelLg, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
+              <Text style={[typography.bodyMd, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
             </Pressable>;
           })}
         </View>
@@ -468,7 +470,7 @@ export default function CrewTasksScreen() {
             </CrewHomeTaskPressable>
           </View>)}
         </View>)}
-      {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
+      {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
     </SafeAreaScreen>
     {filterOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setFilterOpen(false)}>
       <View style={v2.modalRoot}>
@@ -501,7 +503,7 @@ export default function CrewTasksScreen() {
           </ScrollView>
           <View style={v2.sheetActions}>
             <Pressable accessibilityRole="button" accessibilityLabel="Xóa lọc" android_ripple={ripple} style={[v2.sheetButton, v2.resetButton]} onPress={() => { setAcceptance('ALL'); setModeFilter('ALL'); setStatusFilter('ALL'); }}><Text style={[typography.labelLg, v2.chipText]}>Xóa lọc</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Hoàn tất" android_ripple={ripple} style={[v2.sheetButton, v2.applyButton]} onPress={() => setFilterOpen(false)}><Text style={[typography.labelLg, v2.chipText]}>Hoàn tất</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Hoàn tất" android_ripple={ripple} style={[v2.sheetButton, v2.applyButton]} onPress={() => setFilterOpen(false)}><Text style={[typography.labelLg, v2.chipTextSelected]}>Hoàn tất</Text></Pressable>
           </View>
         </View>
       </View>
@@ -510,25 +512,25 @@ export default function CrewTasksScreen() {
 }
 
 // Approved v2 palette; local token debt only, no shared token changes.
-const v2Palette = { navy: '#192D40', muted: '#5A6470', quiet: '#6E7A85' };
+const v2Palette = { navy: colors.neutral, muted: colors.secondary, quiet: colors.muted };
 const v2 = StyleSheet.create({
   summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
   controls: { paddingBottom: spacing.xs },
   tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
   tabsWrap: { flexWrap: 'wrap' },
   tab: {
-    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 104,
-    gap: spacing.sm, padding: spacing.sm + spacing.xs,
-    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg + spacing.xs,
+    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 88,
+    gap: spacing.xs, padding: spacing.sm + spacing.xs,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg,
     backgroundColor: colors.surface, overflow: 'hidden',
   },
   tabWide: { flexBasis: '100%', minHeight: 0 },
-  tabActive: { backgroundColor: `${colors.primary}18`, borderColor: colors.brandGold },
-  tabCountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
+  tabPrimary: { flex: 1.4 },
+  tabActive: { borderColor: colors.primary },
+  tabCountRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   tabText: { color: v2Palette.muted, lineHeight: 20 },
   tabTextActive: { color: v2Palette.navy },
-  tabCount: { fontVariant: ['tabular-nums'], fontSize: 28, lineHeight: 34, color: v2Palette.navy, flexShrink: 1 },
-  tabCountActive: { color: colors.primaryDark },
+  tabCount: { fontVariant: ['tabular-nums'], fontSize: 26, lineHeight: 34, color: v2Palette.navy, flexShrink: 1 },
   searchRow: { flexDirection: 'row', gap: 8, paddingTop: 12 },
   searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 10 },
@@ -567,7 +569,7 @@ const v2 = StyleSheet.create({
   filterHeading: { color: v2Palette.navy, marginTop: 14, marginBottom: 4, fontSize: 14, lineHeight: 20 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, minHeight: 48, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
-  chipSelected: { backgroundColor: v2Palette.navy, borderColor: v2Palette.navy },
+  chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { color: v2Palette.navy, flexShrink: 1, lineHeight: 22, textAlign: 'center' },
   chipTextSelected: { color: colors.surface },
   sheetActions: { flexDirection: 'row', gap: 12, paddingHorizontal: 20 },
@@ -597,9 +599,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: 12,
-    backgroundColor: '#F3F5F6',
+    backgroundColor: colors.background,
     borderBottomWidth: 1,
-    borderBottomColor: '#DCE2E7',
+    borderBottomColor: colors.border,
   },
   // Opt-in surface for Tasks; Home and task boundaries retain the default inbox.
   tasksInboxPanel: {
@@ -610,21 +612,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 0, paddingTop: 0, paddingBottom: 12,
     backgroundColor: 'transparent', borderBottomWidth: 0,
   },
-  tasksInboxRefresh: { borderColor: '#DDC98A' },
+  tasksInboxRefresh: { borderColor: colors.border },
   tasksInboxBody: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 16 },
-  tasksInboxMoreButton: { borderColor: '#DDC98A' },
+  tasksInboxMoreButton: { borderColor: colors.border },
   inboxIcon: {
     width: 32, height: 32,
     alignItems: 'center', justifyContent: 'center',
   },
   inboxHeading: { flex: 1, minWidth: 0, gap: 2 },
-  inboxTitle: { color: '#192D40', fontSize: 16, lineHeight: 24 },
+  inboxTitle: { color: colors.neutral, fontSize: 16, lineHeight: 24 },
   inboxSubtitle: { color: colors.secondary, lineHeight: 18 },
   inboxRefresh: {
     width: 48, height: 48,
     alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: '#89939F',
-    borderRadius: radius.lg, backgroundColor: '#F7F0DA',
+    borderWidth: 1, borderColor: colors.border,
+    borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
   },
   inboxBody: { paddingHorizontal: 12, paddingVertical: 8, gap: spacing.sm },
   inboxFooter: {
@@ -639,8 +641,8 @@ const styles = StyleSheet.create({
   inboxMore: { maxWidth: '100%', marginLeft: 'auto' },
   inboxMoreButton: {
     minWidth: 112, minHeight: 48,
-    borderWidth: 1, borderColor: '#89939F',
-    borderRadius: radius.lg, backgroundColor: '#F7F0DA',
+    borderWidth: 1, borderColor: colors.border,
+    borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
     paddingHorizontal: 12,
   },
   screen: { flex: 1, backgroundColor: colors.surfaceAlt },

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { CrewPressable } from './CrewMotion';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 
 /** Compact support metadata. Full source values remain selectable on explicit request. */
 export function CrewTechnicalDetails({ rows }: { rows: readonly (readonly [string, string])[] }) {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ImageBackground, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -9,7 +9,7 @@ import { CrewPressable, CrewContentTransition } from '../../src/components/crew/
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime, crewTaskCodePreview } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
@@ -56,8 +56,6 @@ export default function CrewHomeScreen() {
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
   const { width, fontScale } = useWindowDimensions();
-  // Keep two actions only when each has enough reading space at the user's text size.
-  const stackedActions = (width - spacing.screenMargin * 2 - spacing.sm) / (2 * fontScale) < 180;
   const stackedHeading = (width - spacing.screenMargin * 2 - spacing.md * 2) / fontScale < 240;
   const stackedMetrics = (width - spacing.screenMargin * 2 - spacing.md * 2 - spacing.sm) / (2 * fontScale) < 120;
   const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
@@ -66,8 +64,11 @@ export default function CrewHomeScreen() {
 
   return (
     <View style={styles.screen}>
-      <SafeAreaScreen scroll header={<AppHeader subtitle="Đội sửa chữa" />}>
-        <View style={styles.overview}>
+      <SafeAreaScreen appearance="crew" scroll contentContainerStyle={styles.scrollContent}>
+        <ImageBackground testID="crew-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover"
+          style={[styles.heroImage, { minHeight: Math.max(240, Math.min(width * 0.66, 320)) }]} imageStyle={styles.heroImageRadius}>
+        <View style={styles.heroScrim}>
+        <AppHeader subtitle="Đội sửa chữa" variant="crewHero" />
         <View style={styles.heroSection}>
           <View style={styles.heroTextCol}>
             <Text style={[typography.caption, styles.heroSub]}>Xin chào,</Text>
@@ -78,6 +79,10 @@ export default function CrewHomeScreen() {
           </View>
         </View>
 
+        </View>
+        </ImageBackground>
+        <View style={styles.body}>
+        <View style={styles.overview}>
         <View style={styles.metricRow}>
           {CREW_METRICS.map((metric, index) => (
             <View key={metric.label} style={[styles.metricCard, stackedMetrics && styles.stackedMetric, index === 0 ? styles.metricPending : styles.metricDone]}>
@@ -91,26 +96,27 @@ export default function CrewHomeScreen() {
         <Text style={styles.overviewNote}>Thống kê trong các nhiệm vụ đã tải</Text>
         </View>
 
-        <View style={styles.quickActions}>
+        <View testID="crew-home-actions" style={styles.quickActions}>
         {/* Nút inline Chọn nhiệm vụ để chụp ảnh */}
         <CrewPressable
-          style={({ pressed }) => [styles.captureBtn, stackedActions && styles.stackedAction, pressed && styles.captureBtnPressed]}
+          style={({ pressed }) => [styles.captureBtn, pressed && styles.captureBtnPressed]}
           onPress={() => router.push('/(crew)/tasks')}
           accessibilityRole="button"
           accessibilityLabel="Chọn nhiệm vụ để chụp ảnh"
         >
-          <MaterialIcons name="photo-camera" size={20} color={colors.neutral} />
+          <View style={styles.actionIcon}><MaterialIcons name="photo-camera" size={26} color={colors.onPrimary} /></View>
           <Text style={[typography.labelLg, styles.captureBtnText]}>Chọn nhiệm vụ để chụp ảnh</Text>
+          <MaterialIcons name="chevron-right" size={24} color={colors.onPrimary} />
         </CrewPressable>
 
         {/* Nút inline Nhận việc (ACK) — C-11 */}
         <CrewPressable
-          style={({ pressed }) => [styles.receivingBtn, stackedActions && styles.stackedAction, pressed && styles.receivingBtnPressed]}
+          style={({ pressed }) => [styles.receivingBtn, pressed && styles.receivingBtnPressed]}
           onPress={() => router.push(CREW_RECEIVING)}
           accessibilityRole="button"
           accessibilityLabel="Nhận việc cần xác nhận"
         >
-          <MaterialIcons name="inbox" size={20} color={colors.secondary} />
+          <View style={[styles.actionIcon, styles.secondaryActionIcon]}><MaterialIcons name="inbox" size={26} color={colors.neutral} /></View>
           <Text style={[typography.labelLg, styles.receivingBtnText]}>
             Nhận việc cần xác nhận
           </Text>
@@ -137,8 +143,6 @@ export default function CrewHomeScreen() {
             </View>
           </CrewPressable>
         </View>
-
-        <CrewInboxState inbox={inbox} presentation="home" />
         </View>
         {/* LIST CÔNG VIỆC: Card thoáng, chip chế độ, mã nhiệm vụ thật, chevron phải */}
         {inbox.enabled && inbox.query.isPending && tasks.length === 0 ? <View testID="crew-home-loading"
@@ -241,16 +245,24 @@ export default function CrewHomeScreen() {
           })}
         </View>
         </CrewContentTransition>
+        <CrewInboxState inbox={inbox} presentation="home" />
+        </View>
       </SafeAreaScreen>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  overview: { backgroundColor: '#192D40', borderRadius: 20, padding: 16, marginBottom: 12, gap: 12 },
-  overviewNote: { ...typography.caption, color: '#C8D3DD', fontSize: 12, lineHeight: 18 },
-  quickActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
-  stackedAction: { flexBasis: '100%' },
+  scrollContent: { padding: 0 },
+  body: { padding: spacing.screenMargin },
+  overview: { marginBottom: spacing.lg, gap: spacing.sm },
+  heroImage: { backgroundColor: '#35241C', borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, overflow: 'hidden' },
+  heroImageRadius: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
+  heroScrim: { flex: 1, backgroundColor: 'rgba(28,20,14,0.08)' },
+  overviewNote: { ...typography.caption, color: colors.secondary, fontSize: 12, lineHeight: 18 },
+  quickActions: { flexDirection: 'column', gap: spacing.sm, marginBottom: spacing.lg },
+  actionIcon: { minWidth: 40, alignItems: 'center', paddingRight: spacing.sm, borderRightWidth: 1, borderRightColor: 'rgba(255,249,243,0.5)' },
+  secondaryActionIcon: { borderRightColor: colors.border },
   taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
   screen: {
     flex: 1,
@@ -259,27 +271,26 @@ const styles = StyleSheet.create({
 
   /* Hero Section */
   heroSection: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexDirection: 'column',
     gap: spacing.sm,
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    paddingVertical: 0,
+    paddingHorizontal: spacing.screenMargin,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.xl,
   },
   heroTextCol: {
-    flex: 1,
-    flexBasis: 180,
     minWidth: 0,
   },
   heroSub: {
-    color: '#C8D3DD',
+    color: '#EAD8CA',
     marginBottom: 2,
   },
   heroName: {
     color: '#FFFFFF',
-    fontSize: 20,
-    lineHeight: 26,
-    fontFamily: 'Roboto-Medium',
+    fontSize: 28,
+    lineHeight: 36,
+    fontFamily: 'Roboto-Bold',
   },
   badgeWrapper: {
     flexDirection: 'row',
@@ -289,7 +300,7 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   badgeText: {
-    color: '#C8D3DD',
+    color: '#EAD8CA',
     fontSize: 12,
     lineHeight: 18,
     flexShrink: 1,
@@ -305,26 +316,26 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 4,
-    padding: 12,
+    padding: spacing.md,
     borderLeftWidth: 3,
-    backgroundColor: '#243D52',
+    backgroundColor: colors.surfaceWarm,
     borderRadius: 12,
   },
   stackedMetric: { flexBasis: '100%' },
-  metricPending: { borderLeftColor: '#C9A227' },
-  metricDone: { borderLeftColor: '#A8D5BA' },
-  metricPendingValue: { color: '#C9A227' },
-  metricDoneValue: { color: '#A8D5BA' },
+  metricPending: { borderLeftColor: colors.warning, backgroundColor: colors.accentSubtle },
+  metricDone: { borderLeftColor: colors.success, backgroundColor: '#EFF7EF' },
+  metricPendingValue: { color: colors.primaryDark },
+  metricDoneValue: { color: colors.success },
   metricTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   metricLabel: {
-    color: '#E0E7ED',
+    color: colors.neutral,
     fontFamily: 'Roboto',
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 22,
   },
   metricIconBox: {
     width: 28,
@@ -335,8 +346,8 @@ const styles = StyleSheet.create({
   },
   metricValue: {
     color: '#FFFFFF',
-    fontSize: 28,
-    lineHeight: 36,
+    fontSize: 32,
+    lineHeight: 40,
     fontVariant: ['tabular-nums'],
     fontFamily: 'Roboto-Medium',
   },
@@ -348,13 +359,7 @@ const styles = StyleSheet.create({
 
   /* Section Header */
   taskSectionSummary: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.xs,
-    marginBottom: spacing.md,
+    marginBottom: spacing.sm,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -368,9 +373,9 @@ const styles = StyleSheet.create({
     flex: 1,
     flexShrink: 1,
     minWidth: 0,
-    fontSize: 16,
-    lineHeight: 22,
-    fontFamily: 'Roboto-Medium',
+    fontSize: 20,
+    lineHeight: 28,
+    fontFamily: 'Roboto-Bold',
   },
   stackedSectionHeader: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },
   stackedSectionTitle: { flex: 0 },
@@ -391,15 +396,14 @@ const styles = StyleSheet.create({
 
   /* Capture Button */
   captureBtn: {
-    flex: 1,
-    minWidth: 140,
+    alignSelf: 'stretch',
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
+    gap: spacing.md,
     backgroundColor: colors.primary,
-    minHeight: 52,
+    minHeight: 58,
     borderRadius: radius.lg,
     paddingHorizontal: 12,
   },
@@ -407,30 +411,29 @@ const styles = StyleSheet.create({
     opacity: 0.84,
   },
   captureBtnText: {
-    color: colors.neutral,
-    flexShrink: 1,
-    textAlign: 'center',
+    color: colors.onPrimary,
+    flex: 1,
+    textAlign: 'left',
     lineHeight: 22,
   },
 
   /* Receiving (ACK) Button — C-11 */
   receivingBtn: {
-    flex: 1,
-    minWidth: 140,
+    alignSelf: 'stretch',
     paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.xs,
-    backgroundColor: '#F7F0DA',
-    minHeight: 52,
+    gap: spacing.md,
+    backgroundColor: colors.accentSubtle,
+    minHeight: 58,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     paddingHorizontal: 12,
   },
   receivingBtnText: {
-    color: colors.secondary,
+    color: colors.neutral,
     flex: 1,
     textAlign: 'left',
     lineHeight: 22,
@@ -541,7 +544,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F3F5',
   },
   woCodeText: {
-    color: '#192D40',
+    color: colors.neutral,
     fontSize: 12,
     lineHeight: 18,
     fontFamily: 'Roboto-Medium',

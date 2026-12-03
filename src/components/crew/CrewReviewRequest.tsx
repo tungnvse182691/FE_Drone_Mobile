@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
 import { InputField } from '../InputField';
-import { colors, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { readReviewSource, prepareReviewRequest, dispatchReviewRequest, reconcileReviewRequest, type ReviewResource } from '../../api/crewReviewRequest';
 import { crewReadGuard } from '../../api/crewSafetyWorkflow';
 import { openOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
@@ -55,18 +55,18 @@ export function CrewReviewRequest({identity,resource,onClose,onSaved}:{identity:
   };
   return <Modal visible animationType="slide" onRequestClose={()=>{if(!busy)onClose();}}>
     <SafeAreaView style={styles.screen}><KeyboardAvoidingView style={styles.screen} behavior={Platform.OS==='ios'?'padding':undefined}>
-      <View style={styles.header}><Text style={[typography.titleLg,styles.flex]}>Yêu cầu xem xét lại</Text><Button variant="text" title="Đóng" disabled={busy} onPress={onClose}/></View>
+      <View style={styles.header}><Text style={[typography.titleLg,styles.text,styles.flex]}>Yêu cầu xem xét lại</Text><Button appearance="warm" variant="text" title="Đóng" disabled={busy} onPress={onClose}/></View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
         <View style={styles.card}>
-          <View style={styles.heading}><MaterialIcons name="rate-review" size={24} color={colors.brandGold}/><Text style={[typography.titleMd,styles.flex]}>Quyết định hiện hành</Text></View>
-          {decision?<><Text style={typography.bodyMd}>{decision.result==='CONFIRMED'?'Đã xác nhận kết quả':'Đã có quyết định từ quản lý'}</Text><Text style={styles.hint}>{crewHistoryTime(decision.at)}</Text></>:null}
-          {!pending&&!done?<InputField label="Lý do đề nghị xem xét" multiline value={reason} onChangeText={v=>{if(!busy&&!blocked)setReason(v);}} placeholder="Nêu rõ nội dung cần quản lý xem xét lại"/>:null}
-          {pending?<Text style={typography.bodyMd}>{(JSON.parse(pending.body) as {reason:string}).reason}</Text>:null}
+          <View style={styles.heading}><MaterialIcons name="rate-review" size={24} color={colors.brandGold}/><Text style={[typography.titleMd,styles.text,styles.flex]}>Quyết định hiện hành</Text></View>
+          {decision?<><Text style={[typography.bodyMd,styles.text]}>{decision.result==='CONFIRMED'?'Đã xác nhận kết quả':'Đã có quyết định từ quản lý'}</Text><Text style={styles.hint}>{crewHistoryTime(decision.at)}</Text></>:null}
+          {!pending&&!done?<InputField appearance="warm" label="Lý do đề nghị xem xét" multiline value={reason} onChangeText={v=>{if(!busy&&!blocked)setReason(v);}} placeholder="Nêu rõ nội dung cần quản lý xem xét lại"/>:null}
+          {pending?<Text style={[typography.bodyMd,styles.text]}>{(JSON.parse(pending.body) as {reason:string}).reason}</Text>:null}
           {message?<Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text>:null}
-          {!done?<Button variant="primary" title={pending?'Đối soát lần gửi':'Gửi yêu cầu'} disabled={blocked} loading={busy} onPress={()=>void send()}/>:null}
+          {!done?<Button appearance="warm" variant="primary" title={pending?'Đối soát lần gửi':'Gửi yêu cầu'} disabled={blocked} loading={busy} onPress={()=>void send()}/>:null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 }
-const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:'#E8D9A8',borderRadius:12,backgroundColor:colors.surface,gap:spacing.md},heading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8}});
+const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.background},flex:{flex:1,minWidth:0},text:{color:colors.neutral},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface,borderBottomWidth:1,borderColor:colors.border},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,gap:spacing.md},heading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md}});

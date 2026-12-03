@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
 import { InputField } from '../InputField';
-import { colors, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
 import { crewReadGuard, readSafetyMeasure, type RepairSafetyResource, type SafetyCommand, type SafetyView } from '../../api/crewSafetyWorkflow';
 import { prepareSafetyIntent, dispatchSafetyIntent, reconcileSafetyIntent } from '../../api/crewSafetyDraft';
 import { openOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
@@ -57,19 +57,19 @@ export function CrewSafetyAcknowledgement({identity,resource,warningId,onClose,o
   const saved=pending?.proof.command as Extract<SafetyCommand,{kind:'acknowledgement'}>|undefined;
   return <Modal visible animationType="slide" onRequestClose={()=>{if(!busy)onClose();}}>
     <SafeAreaView style={styles.screen}><KeyboardAvoidingView style={styles.screen} behavior={Platform.OS==='ios'?'padding':undefined}>
-      <View style={styles.header}><Text style={[typography.titleLg,styles.flex]}>Tiếp nhận cảnh báo</Text><Button variant="text" title="Đóng" disabled={busy} onPress={onClose}/></View>
+      <View style={styles.header}><Text style={[typography.titleLg,styles.flex]}>Tiếp nhận cảnh báo</Text><Button appearance="warm" variant="text" title="Đóng" disabled={busy} onPress={onClose}/></View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
         <View style={styles.card}>
           <View style={styles.heading}><MaterialIcons name="warning" size={24} color="#B3261E"/><Text style={[typography.titleMd,styles.flex]}>Cảnh báo an toàn</Text></View>
           {warning?<><Text style={typography.bodyMd}>{warning.reason}</Text><Text style={styles.hint}>Hạn tiếp nhận: {crewHistoryTime(warning.originalDueAt)}</Text></>:null}
           {!done?<Text style={styles.hint}>Xác nhận đã nhận cảnh báo; việc khắc phục vẫn cần thực hiện tại hiện trường.</Text>:null}
-          {!pending&&!done?<InputField label="Ghi chú tiếp nhận" multiline value={reason} onChangeText={v=>{if(!busy&&!blocked)setReason(v);}} placeholder="Ghi nhận khi tiếp nhận cảnh báo"/>:null}
+          {!pending&&!done?<InputField appearance="warm" label="Ghi chú tiếp nhận" multiline value={reason} onChangeText={v=>{if(!busy&&!blocked)setReason(v);}} placeholder="Ghi nhận khi tiếp nhận cảnh báo"/>:null}
           {saved?<Text style={typography.bodyMd}>{saved.reason}</Text>:null}
           {message?<Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text>:null}
-          {!done?<Button variant="primary" title={pending?'Đối soát lần gửi':'Xác nhận đã nhận'} disabled={blocked} loading={busy} onPress={()=>void send()}/>:null}
+          {!done?<Button appearance="warm" variant="primary" title={pending?'Đối soát lần gửi':'Xác nhận đã nhận'} disabled={blocked} loading={busy} onPress={()=>void send()}/>:null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 }
-const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:'#E8D9A8',borderRadius:12,backgroundColor:colors.surface,gap:spacing.md},heading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8}});
+const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surface,gap:spacing.md},heading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8}});

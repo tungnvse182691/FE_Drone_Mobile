@@ -147,8 +147,8 @@ Commit theo 5 nhóm hoàn chỉnh, foundation trước để route dùng appeara
 
 | Nhóm | Phạm vi commit | Trạng thái |
 |---|---|---|
-| 05 foundation | AppHeader/BottomNav/SafeAreaScreen/Crew layout, token test helper, role-isolation tests | Chuẩn bị commit sau staged review |
-| 01 | Home/tasks/receiving/detail, facts/technical/safety/shared bootstrap, tests | Source/runtime/gates ghi trên; chưa commit |
+| 05 foundation | AppHeader/BottomNav/SafeAreaScreen/Crew layout, token test helper, role-isolation tests | `592c77c`, staged diff-check và allowlist PASS |
+| 01 | Home/tasks/receiving/detail, facts/technical/safety/shared bootstrap, tests | Checkpoint source/runtime khả dụng và focused gates đạt như trên; giới hạn fixture giữ nguyên |
 | 02 | Navigation/map/defect/camera, shared map/camera, tests | Source/gates và runtime khả dụng ghi trên; chưa commit |
 | 03 | Field/progress/complete/correction, preview/photo/readback, tests | Source/gates và runtime read-only ghi trên; chưa commit |
 | 04 | Sync/notifications/profile, offline presentation, tests, final closeout | Source/runtime/gates ghi trên; chưa commit |

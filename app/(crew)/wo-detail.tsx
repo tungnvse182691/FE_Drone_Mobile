@@ -28,7 +28,7 @@ import { repairSupplementBlock, createFieldCommand, executeFieldCommand, fieldCo
   fastTrackRepairBlock, isRepairItemVersion,
   isConcurrencyConflict, isPreconditionRequired, newIdempotencyKey,
   type FieldCommandRecord, type FieldCommandAction, type CrewTask } from '../../src/api/crewApi';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewTaskFacts } from '../../src/components/crew/CrewTaskFacts';
 import { CrewRepairExecutionReadback } from '../../src/components/crew/CrewRepairExecutionReadback';
 import { CrewOfflinePreparation } from '../../src/components/crew/CrewOfflinePreparation';
@@ -231,7 +231,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
   const blocked = (action: FieldCommandAction) => !ready || busy || pending || !fresh.detail || !!fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action);
   const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock);
   return (
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
       <CrewContentTransition ready={ready}>
       <CrewPressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách" testID="crew-detail-back" style={styles.backRow} onPress={() => router.replace('/(crew)/tasks')}>
         <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>
@@ -256,25 +256,25 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
               {busy ? <ActivityIndicator size="small" color={colors.primaryDark} /> : null}
               <Text style={styles.detailCheckLabel}>{busy ? 'Đang xử lý…' : 'Kiểm tra kết quả'}</Text>
             </CrewPressable>
-            {record?.phase === 'pending' ? <Button variant="text" title="Gửi lại đúng lệnh cũ" disabled={busy || record.scope !== scope} pressedStyle={styles.detailRecoveryPressed} onPress={() => void run(undefined, true)} /> : null}
+            {record?.phase === 'pending' ? <Button appearance="warm" variant="text" title="Gửi lại đúng lệnh cũ" disabled={busy || record.scope !== scope} pressedStyle={styles.detailRecoveryPressed} onPress={() => void run(undefined, true)} /> : null}
           </View>
         </Card>
       ) : <Card style={[styles.card, styles.detailCard, styles.detailState]}>
         <View style={styles.sectionHeading}>
           <Text style={[styles.detailTasteHeading,styles.detailStateHeading,styles.flex]}>Tình trạng hiện tại</Text>
           <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại / đối soát" accessibilityState={{disabled:busy,busy}} testID="crew-detail-refresh" disabled={busy} style={[styles.refreshButton,styles.detailRefresh]} onPress={()=>void run()}>
-            {busy?<ActivityIndicator size="small" color="#E8CA69"/>:<MaterialIcons name="refresh" size={24} color="#E8CA69"/>}
+            {busy?<ActivityIndicator size="small" color={colors.primaryDark}/>:<MaterialIcons name="refresh" size={24} color={colors.primaryDark}/>}
           </CrewPressable>
         </View>
         <Text style={styles.detailStateBody}>{presentation.summary}</Text>
         {!ready && !notice ? <Text style={styles.detailStateHint}>Đang kiểm tra thao tác đã lưu…</Text> : null}
-        {presentation.commands.includes('accept') ? <Button variant="secondary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Nhận nhiệm vụ" disabled={blocked('accept')} loading={busy} onPress={() => void run('accept')} /> : null}
+        {presentation.commands.includes('accept') ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Nhận nhiệm vụ" disabled={blocked('accept')} loading={busy} onPress={() => void run('accept')} /> : null}
         {presentation.commands.includes('reject') ? <>
-          {!blocked('reject') && <View style={styles.detailSecondarySurface}><InputField label="Lý do từ chối (1–2000 ký tự)" value={reason} onChangeText={setReason} multiline /></View>}
-          <Button variant="secondary" style={styles.detailSecondary} title="Từ chối nhiệm vụ" disabled={blocked('reject') || !reason.trim() || reason.trim().length > 2000} onPress={() => void run('reject')} />
+          {!blocked('reject') && <View style={styles.detailSecondarySurface}><InputField appearance="warm" label="Lý do từ chối (1–2000 ký tự)" value={reason} onChangeText={setReason} multiline /></View>}
+          <Button appearance="warm" variant="secondary" style={styles.detailSecondary} title="Từ chối nhiệm vụ" disabled={blocked('reject') || !reason.trim() || reason.trim().length > 2000} onPress={() => void run('reject')} />
         </> : null}
-        {presentation.commands.includes('start') ? <Button variant="secondary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Bắt đầu nhiệm vụ" disabled={blocked('start')} onPress={() => void run('start')} /> : null}
-        {presentation.fieldLabel ? <Button variant="secondary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title={presentation.fieldLabel} disabled={!ready||busy||pending||!!fieldBlock} onPress={() => void openField()} /> : null}
+        {presentation.commands.includes('start') ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Bắt đầu nhiệm vụ" disabled={blocked('start')} onPress={() => void run('start')} /> : null}
+        {presentation.fieldLabel ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title={presentation.fieldLabel} disabled={!ready||busy||pending||!!fieldBlock} onPress={() => void openField()} /> : null}
         {!presentation.commands.length && !presentation.fieldLabel && fieldBlock ? <Text style={styles.detailStateHint}>Thao tác hiện trường chưa khả dụng với trạng thái hoặc điều kiện hiện tại.</Text> : null}
         {notice ? <Text accessibilityLiveRegion="polite" style={styles.detailStateBody}>{notice}</Text> : null}
       </Card>}
@@ -283,7 +283,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{fresh.detail?.instructions || fresh.description || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
         <View style={styles.detailDeadline}><Text style={styles.hint}>Thời hạn hoàn thành (giờ Việt Nam)</Text><Text style={styles.detailDeadlineValue}>{fresh.due_label ? crewDateTime(fresh.due_label) : 'Chưa có thời hạn'}</Text></View>
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{crewTaskLocationLabel(fresh)}</Text></View></View>
-        {fresh.coordinates ? <Button variant="secondary" title="Dẫn đường" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
+        {fresh.coordinates ? <Button appearance="warm" variant="secondary" title="Dẫn đường" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
           icon={<MaterialIcons name="near-me" size={22} color={colors.brandGold} />}
           onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>
@@ -323,7 +323,7 @@ export function RepairContractStatus({ task }: { task: CrewTask }) {
   return <View style={{ gap: spacing.sm }}>
     {task.detail?.mode === 'CONDITIONAL_FT' ? FastTrackRepairSummary({ task }) : null}
     <Text>Hồ sơ sửa chữa chỉ được bổ sung khi có yêu cầu phù hợp từ người quản lý.</Text>
-    <Button variant="secondary" title="Kiểm tra yêu cầu bổ sung sửa chữa" onPress={() => router.push({
+    <Button appearance="warm" variant="secondary" title="Kiểm tra yêu cầu bổ sung sửa chữa" onPress={() => router.push({
       pathname: '/(crew)/repair-correction', params: { id: task.id, projectId: task.projectId },
     })} />
   </View>;
@@ -342,14 +342,14 @@ export function FastTrackRepairSummary({ task }: { task: CrewTask }) {
     <Text>Chưa có ngữ cảnh sửa chữa nhanh hiện hành được máy chủ cung cấp cho nhiệm vụ này.</Text>
     <Text>Chưa có đủ thông tin phân công hạng mục để kiểm tra điều kiện sửa nhanh.</Text>
     <Text>Chỉ có thể thi công khi hệ thống xác nhận đủ điều kiện và quyền xử lý.</Text>
-    <Button variant="secondary" title="Thi công sửa chữa nhanh" disabled onPress={() => {}} />
+    <Button appearance="warm" variant="secondary" title="Thi công sửa chữa nhanh" disabled onPress={() => {}} />
   </>;
   if (!valid) return <>
     <Text style={typography.titleMd}>Sửa nhanh chưa sẵn sàng</Text>
     <Text>Ngữ cảnh sửa chữa nhanh từ máy chủ không hợp lệ; chưa thể hiển thị như nguồn tác nghiệp.</Text>
     <Text>Chưa có đủ thông tin phân công hạng mục để kiểm tra điều kiện sửa nhanh.</Text>
     <Text>Chỉ có thể thi công khi hệ thống xác nhận đủ điều kiện và quyền xử lý.</Text>
-    <Button variant="secondary" title="Thi công sửa chữa nhanh" disabled onPress={() => {}} />
+    <Button appearance="warm" variant="secondary" title="Thi công sửa chữa nhanh" disabled onPress={() => {}} />
   </>;
   return <>
     <Text style={typography.titleMd}>Sửa chữa nhanh, có điều kiện</Text>
@@ -521,7 +521,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       <Pressable accessibilityRole="button" accessibilityLabel="Tải lại ngữ cảnh sửa chữa" accessibilityState={{disabled:busy||result.status==='loading',busy:busy||result.status==='loading'}} disabled={busy||result.status==='loading'} style={styles.refreshButton} onPress={()=>{void result.reload();void load();}}>
         {busy||result.status==='loading'?<ActivityIndicator size="small" color={colors.brandGold}/>:<MaterialIcons name="refresh" size={24} color={colors.brandGold}/>}</Pressable>
     </View>
-    {supplementAllowed?<Button variant="primary" title="Xem yêu cầu bổ sung" onPress={()=>router.push({pathname:'/(crew)/repair-correction',params:{id:task.id,projectId:task.projectId}})}/>:null}
+    {supplementAllowed?<Button appearance="warm" variant="primary" title="Xem yêu cầu bổ sung" onPress={()=>router.push({pathname:'/(crew)/repair-correction',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {stage!=='overview'&&stage!=='closeout'?<Card style={[styles.repairStepCard,started&&!finished&&styles.repairActiveCard]}>
       <View style={styles.sectionHeading}>
         <View style={styles.flex}><Text style={styles.hint}>Bước hiện tại</Text><Text style={styles.progressTitle}>{!loaded?'Đang đọc tiến trình…':finished?'Hồ sơ sau thi công':started?'Đang thi công':assessmentChanged?'Cần gửi lại đánh giá':ready?(task.detail?.mode==='CONDITIONAL_FT'?'Kiểm tra điều kiện sửa nhanh':'Sẵn sàng thi công'):incomplete?'Cần bổ sung đánh giá':sourceReady?'Đánh giá trước sửa':'Chuẩn bị số đo và ảnh'}</Text></View>
@@ -578,34 +578,34 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </>:null}
     {assessmentBlock&&!started?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={[styles.hint,styles.flex]}>{assessmentBlock}</Text></View>:null}
     {assessmentChanged&&!started&&!finished?<Text accessibilityRole="alert" style={styles.hint}>Số đo, ảnh hoặc vị trí đã thay đổi trong nháp. Đánh giá cũ chưa bao gồm thay đổi này; cần gửi lại để máy chủ kiểm tra trước khi thi công.</Text>:null}
-    {showAssessmentSubmit?<Button variant="primary" title={assessment?'Gửi lại đánh giá trước sửa':'Gửi đánh giá trước sửa'} disabled={assessmentDisabled} onPress={()=>void run('assessment')}/>:null}
+    {showAssessmentSubmit?<Button appearance="warm" variant="primary" title={assessment?'Gửi lại đánh giá trước sửa':'Gửi đánh giá trước sửa'} disabled={assessmentDisabled} onPress={()=>void run('assessment')}/>:null}
     {assessmentIssue?<View style={styles.repairNotice}>
       <MaterialIcons name="error-outline" size={20} color={colors.error}/>
       <View style={styles.flex}>
         <Text style={styles.body} accessibilityLiveRegion="polite">
           {issueSample?`${measurementNames[issueSample.type]??'Số đo thực tế'} · `:''}{assessmentIssue.message}
         </Text>
-        <Button variant="text" title={assessmentIssue.section==='evidence'?'Mở ảnh bằng chứng':'Mở số đo'} onPress={()=>openAssessmentIssue(assessmentIssue)}/>
+        <Button appearance="warm" variant="text" title={assessmentIssue.section==='evidence'?'Mở ảnh bằng chứng':'Mở số đo'} onPress={()=>openAssessmentIssue(assessmentIssue)}/>
       </View>
     </View>:null}
     </>:null}
     {renderHistory(history.filter(c=>c.phase!=='CONFIRMED'),false)}
     {stage!=='closeout'&&stage!=='overview'?<>
-    {assessment&&!ready?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><View style={[styles.flex,{gap:spacing.sm}]}><Text style={typography.labelLg}>Đánh giá cần bổ sung</Text>{assessmentReasons.length?assessmentReasons.map(reason=><Text key={reason} style={styles.body}>{reason}</Text>):<Text style={styles.body}>Chưa có lý do cụ thể. Tải lại để kiểm tra.</Text>}<Button variant="text" title="Mở hồ sơ để bổ sung" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/></View></View>:null}
+    {assessment&&!ready?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><View style={[styles.flex,{gap:spacing.sm}]}><Text style={typography.labelLg}>Đánh giá cần bổ sung</Text>{assessmentReasons.length?assessmentReasons.map(reason=><Text key={reason} style={styles.body}>{reason}</Text>):<Text style={styles.body}>Chưa có lý do cụ thể. Tải lại để kiểm tra.</Text>}<Button appearance="warm" variant="text" title="Mở hồ sơ để bổ sung" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/></View></View>:null}
     {fastTrack?<Card style={styles.card}><CrewFastTrackEligibility key={JSON.stringify([task.projectId,task.id,result.itemVersion,assessment?.key])} projectId={task.projectId} taskId={task.id}/><Text style={styles.hint}>Khi bắt đầu, ứng dụng kiểm tra lại điều kiện với máy chủ. Nếu còn thiếu, thi công chưa được mở.</Text></Card>:null}
-    {ready&&!assessmentChanged&&!started&&!finished?<Button variant="primary" title="Bắt đầu thi công" disabled={busy||!loaded||!draft||!ready||!!pending||rejected||!!started||activeHistory.some(c=>c.operation==='start')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('start')}/>:null}
+    {ready&&!assessmentChanged&&!started&&!finished?<Button appearance="warm" variant="primary" title="Bắt đầu thi công" disabled={busy||!loaded||!draft||!ready||!!pending||rejected||!!started||activeHistory.some(c=>c.operation==='start')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('start')}/>:null}
     </>:null}
-    {rejectedCommand?<View><Text>Thao tác bị từ chối. Cần đọc lại điều kiện hiện hành và xác nhận giải quyết lệnh cũ trước khi chuẩn bị lệnh mới. Lệnh chưa rõ kết quả không dùng cách này.</Text><Button variant="secondary" title="Kiểm tra để chuẩn bị lại thao tác bị từ chối" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i)setConfirmation({identity:i,key:rejectedCommand.key,kind:'resolve'});}}/></View>:null}
-    {pending?<><Text>Chưa xác nhận được kết quả. Chỉ đối soát/gửi lại đúng lệnh đã lưu.</Text><Button variant="secondary" title="Đối soát / gửi lại lệnh đã lưu" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i&&pending)setConfirmation({identity:i,key:pending.key});}}/></>:null}
+    {rejectedCommand?<View><Text>Thao tác bị từ chối. Cần đọc lại điều kiện hiện hành và xác nhận giải quyết lệnh cũ trước khi chuẩn bị lệnh mới. Lệnh chưa rõ kết quả không dùng cách này.</Text><Button appearance="warm" variant="secondary" title="Kiểm tra để chuẩn bị lại thao tác bị từ chối" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i)setConfirmation({identity:i,key:rejectedCommand.key,kind:'resolve'});}}/></View>:null}
+    {pending?<><Text>Chưa xác nhận được kết quả. Chỉ đối soát/gửi lại đúng lệnh đã lưu.</Text><Button appearance="warm" variant="secondary" title="Đối soát / gửi lại lệnh đã lưu" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i&&pending)setConfirmation({identity:i,key:pending.key});}}/></>:null}
     {confirmation&&sameRepairIdentity(confirmation.identity,live)?<View>
-      {confirmation.kind==='resolve'?<><Text accessibilityRole="alert">Xác nhận kiểm tra bằng chứng từ chối ở lần gửi đầu, quyền, liên kết và phiên bản hiện tại. Thao tác này không gửi lệnh sửa chữa; lịch sử cũ được giữ nguyên.</Text><Button variant="secondary" title="Xác nhận giải quyết lệnh bị từ chối" disabled={busy||!loaded} onPress={()=>void run('resolve')}/></>:<>
+      {confirmation.kind==='resolve'?<><Text accessibilityRole="alert">Xác nhận kiểm tra bằng chứng từ chối ở lần gửi đầu, quyền, liên kết và phiên bản hiện tại. Thao tác này không gửi lệnh sửa chữa; lịch sử cũ được giữ nguyên.</Text><Button appearance="warm" variant="secondary" title="Xác nhận giải quyết lệnh bị từ chối" disabled={busy||!loaded} onPress={()=>void run('resolve')}/></>:<>
       <Text accessibilityRole="alert">Đối soát có thể gửi lại đúng lệnh đã lưu. Nếu máy chủ chưa ghi lệnh, thao tác này có thể thực thi lần đầu. Nội dung, khóa chống trùng và phiên bản gốc được giữ nguyên.</Text>
-      <Button variant="secondary" title="Xác nhận đối soát lệnh gốc" disabled={busy||!loaded} onPress={()=>void run('replay')}/>
+      <Button appearance="warm" variant="secondary" title="Xác nhận đối soát lệnh gốc" disabled={busy||!loaded} onPress={()=>void run('replay')}/>
       </>}
-      <Button variant="secondary" title="Hủy đối soát" disabled={busy} onPress={()=>setConfirmation(null)}/>
+      <Button appearance="warm" variant="secondary" title="Hủy đối soát" disabled={busy} onPress={()=>setConfirmation(null)}/>
     </View>:null}
     {stage!=='closeout'&&stage!=='overview'?<>
-    {started&&!finished?<Button variant="primary" title="Kết thúc thi công" disabled={busy||!loaded||!started||!!finished||!!pending||rejected||activeHistory.some(c=>c.operation==='finish')||result.status!=='ready'||result.repairContext?.status!=='InProgress'} onPress={()=>void run('finish')}/>:null}
+    {started&&!finished?<Button appearance="warm" variant="primary" title="Kết thúc thi công" disabled={busy||!loaded||!started||!!finished||!!pending||rejected||activeHistory.some(c=>c.operation==='finish')||result.status!=='ready'||result.repairContext?.status!=='InProgress'} onPress={()=>void run('finish')}/>:null}
     </>:null}
     {stage!=='progress'&&stage!=='overview'?<>
     <Card style={styles.repairWorkCard}>
@@ -613,11 +613,11 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     <Text style={styles.hint}>{closeoutMessage}</Text>
     {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
-    {!finished?<Text style={styles.hint}>Ảnh sau sửa sẽ mở khi kết thúc thi công.</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
+    {!finished?<Text style={styles.hint}>Ảnh sau sửa sẽ mở khi kết thúc thi công.</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
     </>:null}
-    {draft?.repairClaim&&!intake&&!serverSubmitted?<Button variant={draft.command?.phase==='confirmed'?'text':'primary'} title="Mở ảnh và hồ sơ" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>:null}
+    {draft?.repairClaim&&!intake&&!serverSubmitted?<Button appearance="warm" variant={draft.command?.phase==='confirmed'?'text':'primary'} title="Mở ảnh và hồ sơ" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
-    {finished&&draft?.command?.phase==='confirmed'&&draft.repairClaim&&!intake?<Button variant="primary" title="Gửi hồ sơ hoàn tất" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||draft?.command?.phase!=='confirmed'||!draft?.repairClaim} onPress={()=>void run('attempt')}/>:null}
+    {finished&&draft?.command?.phase==='confirmed'&&draft.repairClaim&&!intake?<Button appearance="warm" variant="primary" title="Gửi hồ sơ hoàn tất" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||draft?.command?.phase!=='confirmed'||!draft?.repairClaim} onPress={()=>void run('attempt')}/>:null}
     </>:null}
     </Card>
     </>:null}
@@ -632,15 +632,15 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết bản lưu số đo và ảnh" accessibilityState={{expanded:showCloseoutEvidence}} style={[styles.repairDisclosure,styles.progressDisclosure]} onPress={()=>setShowCloseoutEvidence(v=>!v)}><Text style={styles.progressTitle}>Chi tiết bản lưu</Text><MaterialIcons name={showCloseoutEvidence?'expand-less':'expand-more'} size={22} color={colors.secondary}/></CrewPressable>
         {showCloseoutEvidence?<RepairFieldSummary draft={draft}/>:null}
       </>:null}
-      <Button style={styles.compactAction} variant="text" title="Xem số đo và ảnh" disabled={busy||!task.detail?.firstStartOriginId} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>
+      <Button appearance="warm" style={styles.compactAction} variant="text" title="Xem số đo và ảnh" disabled={busy||!task.detail?.firstStartOriginId} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>
     </View>:null}
-    {stage==='progress'&&finished?<Button variant="secondary" title="Mở hồ sơ sau thi công" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
-    {stage==='closeout'&&!finished&&!serverSubmitted?<Button style={styles.compactAction} variant="secondary" title="Xem các mốc thi công" onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>:null}
+    {stage==='progress'&&finished?<Button appearance="warm" variant="secondary" title="Mở hồ sơ sau thi công" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
+    {stage==='closeout'&&!finished&&!serverSubmitted?<Button appearance="warm" style={styles.compactAction} variant="secondary" title="Xem các mốc thi công" onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {notice&&notice!=='Đã lưu biên nhận máy chủ và đối chiếu hạng mục.'?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={[styles.hint,styles.flex]} accessibilityLiveRegion="polite">{notice}</Text></View>:null}
     </View>
     {result.repairContext ? <>
       {stage==='overview'?<View style={styles.overviewPlan}><Text style={typography.labelLg}>Phương án xử lý</Text><Text style={styles.body}>{crewRepairPlanLabel(result.repairContext.repairPlan)}</Text></View>:null}
-      <Button style={styles.repairTechnicalLink} variant="text" icon={<MaterialIcons name={showRepairTechnical?'expand-less':'history'} size={20} color={colors.secondary}/>} title={showRepairTechnical?'Thu gọn thông tin':stage==='closeout'?'Phương án và lịch sử':'Xem lịch sử và thông tin kỹ thuật'} onPress={()=>setShowRepairTechnical(v=>!v)}/>
+      <Button appearance="warm" style={styles.repairTechnicalLink} variant="text" icon={<MaterialIcons name={showRepairTechnical?'expand-less':'history'} size={20} color={colors.secondary}/>} title={showRepairTechnical?'Thu gọn thông tin':stage==='closeout'?'Phương án và lịch sử':'Xem lịch sử và thông tin kỹ thuật'} onPress={()=>setShowRepairTechnical(v=>!v)}/>
       {showRepairTechnical ? <View style={styles.technicalPanel}>
         {stage!=='overview'?<View style={styles.repairPlan}><Text style={typography.labelLg}>Phương án xử lý</Text><Text style={styles.body}>{crewRepairPlanLabel(result.repairContext.repairPlan)}</Text></View>:null}
         {renderHistory(history,true)}
@@ -683,76 +683,76 @@ const styles = StyleSheet.create({
   fieldEvidenceTitle: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
   fieldEvidenceHint: { ...typography.caption, color: colors.secondary, marginTop: spacing.xs },
   fieldEvidenceDisabled: { opacity: 0.5 },
-  detailCard: { borderColor: '#DCE2E7', borderRadius: 16, marginBottom: 16, gap: 16, padding: 16 },
+  detailCard: { borderColor: colors.border, borderRadius: radius.lg, marginBottom: 16, gap: 16, padding: 16 },
   detailHero: { backgroundColor: colors.surface, gap: 12 },
-  detailTitle: { ...typography.titleLg, lineHeight: 28, color: '#192D40' },
-  detailHeading: { ...typography.labelLg, fontSize: 14, lineHeight: 21, color: '#192D40' },
-  detailTasteHeading: { ...typography.titleMd, lineHeight: 24, color: '#192D40' },
-  detailId: { ...typography.labelLg, lineHeight: 21, color: '#526170' },
-  detailState: { backgroundColor: '#192D40', borderColor: '#192D40' },
-  detailStateHeading: { color: '#FFFFFF' },
-  detailStateBody: { ...typography.bodyMd, lineHeight: 23, color: '#E0E7EC' },
-  detailStateHint: { ...typography.caption, lineHeight: 19, color: '#CDD7DF' },
+  detailTitle: { ...typography.titleLg, lineHeight: 28, color: colors.neutral },
+  detailHeading: { ...typography.labelLg, fontSize: 14, lineHeight: 21, color: colors.neutral },
+  detailTasteHeading: { ...typography.titleMd, lineHeight: 24, color: colors.neutral },
+  detailId: { ...typography.labelLg, lineHeight: 21, color: colors.secondary },
+  detailState: { backgroundColor: colors.surfaceWarm, borderColor: colors.border },
+  detailStateHeading: { color: colors.neutral },
+  detailStateBody: { ...typography.bodyMd, lineHeight: 23, color: colors.neutral },
+  detailStateHint: { ...typography.caption, lineHeight: 19, color: colors.secondary },
   detailRecovery: { backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.primary, gap: spacing.sm },
   detailRecoveryHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   detailRecoveryBody: { ...typography.bodyMd, color: colors.secondary },
   detailRecoveryActions: { gap: spacing.xs, marginTop: spacing.xs },
   detailCheck: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.primary, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   detailCheckPressed: { opacity: 0.85 },
-  detailCheckLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1, textAlign: 'center' },
+  detailCheckLabel: { ...typography.labelLg, color: colors.onPrimary, flexShrink: 1, textAlign: 'center' },
   detailRecoveryPressed: { backgroundColor: colors.surfaceAlt },
   detailPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
-  detailPrimaryDisabled: { backgroundColor: '#486072', borderColor: '#6B8294', opacity: 1 },
-  detailPrimaryDisabledText: { color: '#FFFFFF' },
-  detailSecondary: { backgroundColor: '#F3F5F6', borderColor: '#DCE2E7' },
+  detailPrimaryDisabled: { backgroundColor: colors.disabledBg, borderColor: colors.border, opacity: 1 },
+  detailPrimaryDisabledText: { color: colors.disabledText },
+  detailSecondary: { backgroundColor: colors.background, borderColor: colors.border },
   detailSecondarySurface: { backgroundColor: colors.surface, padding: 12, borderRadius: radius.md },
-  detailRefresh: { backgroundColor: '#243D51', borderWidth: 1, borderColor: '#486072' },
+  detailRefresh: { backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.border },
   detailSectionTitle: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   detailAccent: { width: 3, height: 18, borderRadius: 2, backgroundColor: colors.primary },
-  detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: '#DCE2E7', paddingTop: 16 },
-  detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: '#192D40' },
+  detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 },
+  detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: colors.neutral },
   detailNavigate: { minHeight: 52, backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold, borderRadius: radius.lg },
   detailNavigatePressed: { backgroundColor: colors.border },
-  detailLinkPressed: { backgroundColor: '#E4E9ED' },
+  detailLinkPressed: { backgroundColor: colors.divider },
   detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
   detailUtilityRow: { minHeight: 80, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   detailUtilityIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   detailUtilityTitle: { ...typography.titleMd, color: colors.secondary },
   detailTechnicalPanel: { borderWidth: 0, borderTopWidth: 1, borderTopColor: colors.border, borderRadius: 0, backgroundColor: colors.surfaceAlt },
   overviewLinks: { gap: spacing.sm },
-  overviewLink: { minHeight: 48, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: '#FBF8EE', borderRadius: radius.md, borderWidth: 1, borderColor: '#E8D9A8', overflow: 'hidden' },
+  overviewLink: { minHeight: 48, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surfaceWarm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   overviewPlan: { gap: spacing.xs, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
-  repairActiveCard: {backgroundColor:'#EDF2F5',borderColor:'#DCE2E7',borderLeftColor:'#C9A227',borderLeftWidth:3},
+  repairActiveCard: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,borderLeftColor:colors.primary,borderLeftWidth:3},
   closeoutHeading: {flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:spacing.sm},
   closeoutIcon: {padding:spacing.xs,borderRadius:radius.md},
-  closeoutStat: {flexGrow:1,flexBasis:80,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:6,backgroundColor:'#F3F5F6'},
+  closeoutStat: {flexGrow:1,flexBasis:80,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:6,backgroundColor:colors.background},
   evidenceCounts: {gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
-  repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:'#DCE2E7',borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
+  repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
   repairNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.sm},
   compactAction: {alignSelf:"flex-start",maxWidth:"100%",backgroundColor:"#FBF8EE"},
   repairTechnicalLink: {borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
-  repairStepCard: {gap:12, borderWidth:1, borderColor:'#DCE2E7', backgroundColor:'#F3F5F6', padding:16, marginBottom:4},
-  progressTitle: {...typography.labelLg,lineHeight:21,color:'#192D40',fontVariant:['tabular-nums']},
-  progressDisclosure: {paddingHorizontal:12,borderWidth:1,borderColor:'#DCE2E7',backgroundColor:colors.surface,borderRadius:radius.md},
-  progressWork: {padding:16,gap:12,backgroundColor:colors.surface,borderRadius:radius.lg,borderWidth:1,borderColor:'#DCE2E7'},
+  repairStepCard: {gap:12, borderWidth:1, borderColor:colors.border, backgroundColor:colors.background, padding:16, marginBottom:4},
+  progressTitle: {...typography.labelLg,lineHeight:21,color:colors.neutral,fontVariant:['tabular-nums']},
+  progressDisclosure: {paddingHorizontal:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface,borderRadius:radius.md},
+  progressWork: {padding:16,gap:12,backgroundColor:colors.surface,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border},
   progressStats: {gap:12,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
   progressStat: {flexGrow:1,flexBasis:120,minWidth:0,gap:spacing.xs},
   repairDisclosure: {minHeight:48, flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:spacing.sm},
   repairStepRow: {flexDirection:'row', gap:12, alignItems:'flex-start', paddingVertical:8},
-  repairStepNumber: {width:24,height:24,borderRadius:6,backgroundColor:'#E4E9ED',alignItems:'center',justifyContent:'center'},
+  repairStepNumber: {width:24,height:24,borderRadius:6,backgroundColor:colors.divider,alignItems:'center',justifyContent:'center'},
   repairStepDone: {backgroundColor:colors.success},
   repairStats: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,paddingVertical:spacing.xs},
   repairStat: {flexGrow:1,flexBasis:120,minWidth:0,padding:spacing.sm,gap:spacing.xs,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
   statHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   repairPlan: {gap:spacing.sm,padding:spacing.md,marginTop:spacing.md,borderWidth:1,borderColor:colors.border},
 
-  backRow: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: '#FBF8EE', borderWidth: 1, borderColor: '#E8D9A8', borderRadius: radius.lg, overflow: 'hidden' },
+  backRow: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: colors.surfaceWarm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
   backLabel: { ...typography.labelLg, lineHeight: 21, color: colors.primaryDark, flexShrink: 1 },
   topBar: { padding: spacing.md },
-  card: { marginBottom: spacing.md, gap: spacing.md, borderWidth: 1, borderColor: '#E8D9A8', borderRadius: radius.lg },
-  hero: { backgroundColor: '#FFFCF4' },
+  card: { marginBottom: spacing.md, gap: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+  hero: { backgroundColor: colors.surfaceWarm },
   sectionHeading: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  refreshButton: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: '#FFF8E5' },
+  refreshButton: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.accentSoft },
   iconBox: { padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
   flex: { flex: 1, minWidth: 0 },
   eyebrow: { ...typography.labelSm, color: colors.secondary, marginBottom: spacing.xs },
@@ -760,10 +760,10 @@ const styles = StyleSheet.create({
   body: { ...typography.bodyMd, color: colors.neutral },
   hint: { ...typography.caption, color: colors.secondary },
   factRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
-  taskActionCard: { marginBottom: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: '#E8D9A8', borderRadius: radius.lg },
-  linkGroup:{borderWidth:1,borderColor:'#E8D9A8',borderRadius:radius.lg,overflow:'hidden'},
-  linkRow:{minHeight:56,padding:spacing.md,flexDirection:'row',alignItems:'center',gap:spacing.sm,backgroundColor:'#FFFCF4'},
-  linkPressed:{backgroundColor:'#F6ECCD'},
+  taskActionCard: { marginBottom: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+  linkGroup:{borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,overflow:'hidden'},
+  linkRow:{minHeight:56,padding:spacing.md,flexDirection:'row',alignItems:'center',gap:spacing.sm,backgroundColor:colors.surfaceWarm},
+  linkPressed:{backgroundColor:colors.accentSoft},
   planPanel:{gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,marginTop:spacing.sm},
   technicalPanel:{padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface,borderWidth:1,borderColor:'#D8E4F7',borderRadius:radius.lg},
   technicalHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingBottom:spacing.xs},

@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, Vi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../Button';
 import { InputField } from '../InputField';
-import { colors, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
 import { crewReadGuard, readSafetyMeasure, type RepairSafetyResource } from '../../api/crewSafetyWorkflow';
 import { prepareSafetyIntent, dispatchSafetyIntent, reconcileSafetyIntent } from '../../api/crewSafetyDraft';
 import { openOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
@@ -50,19 +50,19 @@ export function CrewSafetyInstallation({identity,resource,onClose,onSaved}:{iden
   };
   return <Modal visible animationType="slide" onRequestClose={()=>{if(!busy)onClose();}}>
     <SafeAreaView style={styles.screen}><KeyboardAvoidingView style={styles.screen} behavior={Platform.OS==='ios'?'padding':undefined}>
-      <View style={styles.header}><Text style={[typography.titleLg,styles.flex]}>Xác nhận lắp đặt</Text><Button variant="text" title="Đóng" disabled={busy} onPress={onClose}/></View>
+      <View style={styles.header}><Text style={[typography.titleLg,styles.flex]}>Xác nhận lắp đặt</Text><Button appearance="warm" variant="text" title="Đóng" disabled={busy} onPress={onClose}/></View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
         <View style={styles.card}><Text style={typography.titleMd}>Biện pháp an toàn</Text>
           {!pending&&!done?<><Text style={styles.hint}>Xác nhận sau khi đã lắp đặt tại hiện trường.</Text>
-            <InputField label="Kiểm tra lần đầu sau" value={hours} onChangeText={setHours} keyboardType="decimal-pad" unit="giờ" placeholder="Ví dụ: 4"/>
-            <InputField label="Ghi chú lắp đặt" value={reason} onChangeText={setReason} multiline placeholder="Biện pháp đã thực hiện"/>
+            <InputField appearance="warm" label="Kiểm tra lần đầu sau" value={hours} onChangeText={setHours} keyboardType="decimal-pad" unit="giờ" placeholder="Ví dụ: 4"/>
+            <InputField appearance="warm" label="Ghi chú lắp đặt" value={reason} onChangeText={setReason} multiline placeholder="Biện pháp đã thực hiện"/>
           </>:null}
           {pending?<Text style={styles.hint}>Hạn kiểm tra: {new Date(String((pending.proof.command as {firstCheckDueAt:string}).firstCheckDueAt)).toLocaleString('vi-VN')}</Text>:null}
           {message?<Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text>:null}
-          {!done?<Button variant="primary" title={pending?'Đối soát lần gửi':'Xác nhận đã lắp đặt'} loading={busy} disabled={blocked} onPress={()=>void send()}/>:null}
+          {!done?<Button appearance="warm" variant="primary" title={pending?'Đối soát lần gửi':'Xác nhận đã lắp đặt'} loading={busy} disabled={blocked} onPress={()=>void send()}/>:null}
         </View>
       </ScrollView>
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 }
-const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:'#E8D9A8',borderRadius:12,backgroundColor:colors.surface,gap:spacing.md},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8}});
+const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surface,gap:spacing.md},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8}});

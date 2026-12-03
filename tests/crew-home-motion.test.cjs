@@ -109,11 +109,11 @@ test('Home responds to narrow width and large text without changing quick action
  const dimensions={width:430,height:891,scale:1,fontScale:1};
  const {s,nav}=home({enabled:true,tasks:[],query:{}},dimensions);
  const flatten=value=>Object.assign({},...value.flat(Infinity).filter(Boolean));
- for(const [width,fontScale,stacked] of [[430,1,false],[320,1,true],[360,1.15,true],[430,1.3,true],[430,1,false]]){
+ for(const [width,fontScale,stacked] of [[430,1,true],[320,1,true],[360,1.15,true],[430,1.3,true],[430,1,true]]){
   Object.assign(dimensions,{width,fontScale});s.render();
   for(const label of ['Chọn nhiệm vụ để chụp ảnh','Nhận việc cần xác nhận']){
    const action=s.nodes().find(n=>n.props.accessibilityLabel===label);
-   assert.equal(flatten(action.props.style({pressed:false})).flexBasis==='100%',stacked,`${width}dp/${fontScale}`);
+   assert.equal(flatten(action.props.style({pressed:false})).alignSelf==='stretch',stacked,`${width}dp/${fontScale}`);
    action.props.onPress();
   }
  }

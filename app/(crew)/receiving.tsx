@@ -14,7 +14,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { currentReceivingIdentity, sameReceivingIdentity, type ReceivingIdentity } from '../../src/api/crewReceivingDraft';
 import { discoverReceivingProjects, listReceiving, readReceiving, acknowledgeReceiving, type ReceivingView as BusinessDutyView } from '../../src/api/crewReceivingWorkflow';
 import type { CrewProject } from '../../src/api/crewApi';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 
 export function kindLabel(kind: string | null): string {
   switch (kind) {
@@ -131,7 +131,7 @@ export function canAcknowledgeReceiving(request: Pick<BusinessDutyView, 'acknowl
 export default function CrewReceivingScreen() {
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
   const identity=currentReceivingIdentity();
-  if(!identity)return <SafeAreaScreen header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}><Text>Cần phiên đăng nhập đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
+  if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}><Text>Cần phiên đăng nhập đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
   return <ReceivingProjects key={JSON.stringify(identity)} identity={identity} />;
 }
 function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
@@ -156,7 +156,7 @@ function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
     finally{if(mounted.current&&n===sequence.current)setLoading(false);}
   },[identity,cursor]);
   useFocusEffect(useCallback(()=>{void load(false);},[identity]));
-  return <SafeAreaScreen scroll header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}>
     <CrewContentTransition ready={!loading} replayOnFocus>
     <Pressable onPress={()=>setShowHelp(value=>!value)} accessibilityRole="button" accessibilityState={{expanded:showHelp}} style={styles.helpToggle}>
       <MaterialIcons name="help-outline" size={18} color={colors.brandGold}/><Text style={styles.helpLabel}>Trợ giúp và cập nhật dự án</Text>
@@ -164,7 +164,7 @@ function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
     {showHelp?<Text style={[typography.caption,styles.helpText]}>Chỉ hiển thị yêu cầu trong các dự án mà máy chủ xác nhận quyền hiện tại. Danh sách có thể chưa bao phủ tất cả dự án của bạn.</Text>:null}
     <View style={styles.projectHeader}>
       <Text style={typography.labelLg}>Dự án</Text>
-      {showHelp || error || !projects.length ? <Button variant="text" title="Cập nhật dự án" loading={loading} onPress={()=>void load(false)} style={styles.compactButton} /> : null}
+      {showHelp || error || !projects.length ? <Button appearance="warm" variant="text" title="Cập nhật dự án" loading={loading} onPress={()=>void load(false)} style={styles.compactButton} /> : null}
     </View>
     {projects.map(p=>selected===p.projectId&&projects.length===1?
       <View key={p.projectId} style={styles.projectSelected}><MaterialIcons name="check-circle" size={18} color={colors.success}/><View style={styles.projectText}><Text style={typography.labelLg}>{p.projectCode}</Text><Text style={typography.caption}>{p.name}</Text></View></View>:
@@ -173,7 +173,7 @@ function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
       </Pressable>)}
     {error?<Text accessibilityRole="alert">{error}</Text>:null}
     {!loading&&!error&&!projects.length?<Text>Không có dự án trong phạm vi được máy chủ trả về.</Text>:null}
-    {cursor?<Button variant="secondary" title="Thêm dự án" disabled={loading} onPress={()=>void load(true)} />:null}
+    {cursor?<Button appearance="warm" variant="secondary" title="Thêm dự án" disabled={loading} onPress={()=>void load(true)} />:null}
     {selected?<ReceivingRequests key={selected} identity={{...identity,projectId:selected}} />:null}
     </CrewContentTransition>
   </SafeAreaScreen>;
@@ -348,7 +348,7 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
         </View> : null}
 
         {renderFeedback()}
-        <Button
+        <Button appearance="warm"
           variant={closed || acknowledged || ackInconsistent ? 'secondary' : 'primary'}
           title={closed ? 'Đã đóng' : acknowledged ? 'Đã xác nhận' : ackInconsistent ? 'Đang đối soát' : 'Xác nhận đã tiếp nhận yêu cầu'}
           loading={acking}
@@ -366,18 +366,18 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
       {step === 'list' ? <>
         <View style={styles.listHeader}>
           <Text style={typography.labelLg}>Danh sách yêu cầu</Text>
-          {!listError ? <Button variant="text" title="Làm mới yêu cầu" loading={loading} disabled={loading||acking} onPress={()=>void loadList()} style={styles.compactButton} /> : null}
+          {!listError ? <Button appearance="warm" variant="text" title="Làm mới yêu cầu" loading={loading} disabled={loading||acking} onPress={()=>void loadList()} style={styles.compactButton} /> : null}
         </View>
         {renderFeedback()}
         {renderList()}
-        {cursor?<Button variant="secondary" title="Tải thêm yêu cầu" disabled={loading||acking} onPress={()=>void loadList(true)} />:null}
+        {cursor?<Button appearance="warm" variant="secondary" title="Tải thêm yêu cầu" disabled={loading||acking} onPress={()=>void loadList(true)} />:null}
       </> : renderDetail()}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  requestId: { ...typography.labelSm, color: '#192D40', backgroundColor: '#E4E9ED', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, lineHeight: 18, flexShrink: 1 },
+  requestId: { ...typography.labelSm, color: colors.neutral, backgroundColor: colors.divider, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, lineHeight: 18, flexShrink: 1 },
   screen: {
     flex: 1,
   },
@@ -407,7 +407,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
   },
   rowHeader: {
     flexDirection: 'row',
@@ -423,7 +423,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   rowTitle: {
-    color: '#192D40',
+    color: colors.neutral,
     fontSize: 16,
     lineHeight: 24,
     flexShrink: 1,
@@ -441,10 +441,10 @@ const styles = StyleSheet.create({
   detailCard: {
     borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
   },
   detailTitle: {
-    color: '#192D40',
+    color: colors.neutral,
     fontSize: 16,
     lineHeight: 24,
     flexShrink: 1,
@@ -466,7 +466,7 @@ const styles = StyleSheet.create({
     minWidth: 112,
   },
   infoValue: {
-    color: '#192D40',
+    color: colors.neutral,
     fontSize: 14,
     lineHeight: 21,
     flexShrink: 1,
@@ -481,9 +481,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     padding: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: '#F7F0DA',
+    backgroundColor: colors.accentSubtle,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
   },
   noticeText: {
     color: colors.secondary,
@@ -514,7 +514,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingHorizontal: spacing.sm,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     borderRadius: radius.md,
     marginBottom: spacing.sm,
   },
@@ -524,9 +524,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.sm,
-    backgroundColor: '#F3F5F6',
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     borderRadius: radius.md,
     marginBottom: spacing.sm,
   },
@@ -553,7 +553,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
-    backgroundColor: '#F7F0DA',
+    backgroundColor: colors.accentSubtle,
   },
   topBar: {
     flexDirection: 'row',
@@ -569,9 +569,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.full,
-    backgroundColor: '#F3F5F6',
+    backgroundColor: colors.background,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
   },
   pressed: {
     opacity: 0.7,

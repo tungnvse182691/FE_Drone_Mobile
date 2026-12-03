@@ -141,7 +141,7 @@ function uiHarness(options={}){
   if(n.endsWith('/api/crewApi'))return {...h.api,newIdempotencyKey:()=>require('node:crypto').randomUUID()};
   if(n==='expo-crypto')return {randomUUID:()=>require('node:crypto').randomUUID()};
   if(n.endsWith('/offline/database'))return {openDatabase:()=>({getFirstAsync:async(_,key)=>journal.has(key)?{payload:journal.get(key)}:null}),initDatabase:async()=>{},saveDraft:async(_,key,kind,value)=>journal.set(key,JSON.stringify(value))};
-  if(n.endsWith('/design-tokens'))return {colors:{},radius:{},spacing:{},typography:{}};
+  if(n.endsWith('/design-tokens'))return require('./helpers/design-tokens.cjs');
   return new Proxy({},{get:(_,key)=>key});
  }});
  const task={...h.api.crewTaskFromWire({...detail(),crewId:actor,mode:'NORMAL',defectIds:[]},detail(),etag)};

@@ -60,6 +60,8 @@ test('Task summary wraps at narrow effective widths and preserves counts and sel
   {width:411,fontScale:1,wideTabs:[]},
   {width:360,fontScale:1.15,wideTabs:['Chưa hoàn thành']},
   {width:320,fontScale:1.3,wideTabs:['Chưa hoàn thành','Hoàn thành','Khác']},
+  {width:390,fontScale:1.3,wideTabs:['Chưa hoàn thành']},
+  {width:430,fontScale:1,wideTabs:[]},
  ];
  const style=node=>Object.assign({},...node.props.style.filter(Boolean));
  for(const {width,fontScale,wideTabs} of cases){
@@ -70,6 +72,16 @@ test('Task summary wraps at narrow effective widths and preserves counts and sel
    assert.equal(style(list).flexWrap,wideTabs.length?'wrap':undefined);
    assert.deepEqual(tabs().filter(n=>style(n).flexBasis==='100%').map(n=>n.props.accessibilityLabel),wideTabs);
    const counts=tabs().map(n=>n.props.accessibilityValue.text);
+   const text=n=>n==null?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?text(n.props?.children):String(n);
+   const icons=['list','check-circle-outline','layers'];
+   tabs().forEach((tab,index)=>{
+    const row=tab.props.children[0];
+    assert.equal(row.props.children[0].type,'MaterialIcons');
+    assert.equal(row.props.children[0].props.name,icons[index]);
+    assert.equal(row.props.children[0].props.importantForAccessibility,'no');
+    assert.equal(text(tab.props.children[1]),tab.props.accessibilityLabel);
+    assert.equal(style(tab).height,undefined);
+   });
    f.tap('Hoàn thành');
    assert.equal(tabs().find(n=>n.props.accessibilityState.selected).props.accessibilityLabel,'Hoàn thành');
    assert.deepEqual(tabs().map(n=>n.props.accessibilityValue.text),counts);
@@ -102,10 +114,10 @@ test('C4 filtered empty state, cached transient error and foreign-owner protecti
  f.query.data.pages[0].items[0].crewId='foreign';f.s.render();assert.equal(f.ids().length,0);assert.match(JSON.stringify(f.s.nodes()),/không khớp/);assert.equal(f.s.h.calls.length,0);f.s.unmount();
 });
 
-test('Selected acceptance is white on navy; unselected chips retain navy text',()=>{
+test('Selected acceptance uses warm primary; unselected chips retain readable neutral text',()=>{
  const f=fixture();f.tap('Đã nhận');
  const flat=s=>Object.assign({},...s.flat(Infinity).filter(Boolean));
- for(const [label,foreground,background] of [['Đã nhận','#FFFFFF','#192D40'],['Tất cả tiếp nhận','#192D40','#F8F9FA']]){
+ for(const [label,foreground,background] of [['Đã nhận','#FFFFFF','#C44D0A'],['Tất cả tiếp nhận','#241D19','#FEFAF7']]){
   const chip=f.s.nodes().find(n=>n.props.accessibilityLabel===label);
   assert.equal(flat(chip.props.style).backgroundColor,background);
   assert.equal(flat(chip.props.children[0].props.style).color,foreground);

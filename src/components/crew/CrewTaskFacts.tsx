@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { readAssignedFieldFacts, currentQueueIdentity, crewReadGuard } from '../../api/crewSafetyWorkflow';
@@ -63,7 +63,7 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
     {facts&&showFacts?<View style={styles.group}>
       <View style={styles.locationPanel}>
         <View style={styles.locationSummary}><View style={styles.flex}><Text style={styles.locationTitle}>Bản đồ nhiệm vụ</Text><Text style={styles.hint}>{target?'Điểm hư hại từ hồ sơ nhiệm vụ':'Chưa có vị trí hư hại'}</Text></View></View>
-        <Button style={styles.mapAction} variant="secondary" title="Mở bản đồ" onPress={()=>router.push({pathname:CREW_TASK_MAP,params:{id:taskId,projectId}})} />
+        <Button appearance="warm" style={styles.mapAction} variant="secondary" title="Mở bản đồ" onPress={()=>router.push({pathname:CREW_TASK_MAP,params:{id:taskId,projectId}})} />
       </View>
       <View style={styles.historyHeading}><Text style={[styles.locationTitle,styles.flex]}>Lịch sử xử lý</Text><Text style={styles.hint}>{events.length} sự kiện</Text></View>
       {events.length===0?<Text style={styles.hint}>Chưa có sự kiện được ghi nhận.</Text>:visibleEvents.map(e=><View key={e.id} style={styles.event}>
@@ -92,24 +92,24 @@ const styles=StyleSheet.create({
   entryRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.md,borderRadius:radius.md},
   entryIcon:{width:40,height:40,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,alignItems:'center',justifyContent:'center'},
   accent:{width:3,height:18,borderRadius:2,backgroundColor:colors.primary},
-  mapAction:{alignSelf:'center',marginLeft:'auto',maxWidth:'100%',backgroundColor:'#FFFFFF',borderColor:'#C9B56D'},
+  mapAction:{alignSelf:'center',marginLeft:'auto',maxWidth:'100%',backgroundColor:colors.surface,borderColor:colors.accentBorder},
   heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
   flex:{flex:1,minWidth:0},
-  hint:{...typography.caption,lineHeight:19,color:'#526170'},group:{gap:16},
-  locationPanel:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:12,borderRadius:12,backgroundColor:'#F8F5EA',borderWidth:1,borderColor:'#E4D9B4'},
-  locationTitle:{...typography.labelLg,lineHeight:22,color:'#192D40'},
+  hint:{...typography.caption,lineHeight:19,color:colors.secondary},group:{gap:16},
+  locationPanel:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:12,borderRadius:12,backgroundColor:colors.surfaceWarm,borderWidth:1,borderColor:colors.border},
+  locationTitle:{...typography.labelLg,lineHeight:22,color:colors.neutral},
   refresh:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:24},
   disclosure:{minHeight:48,paddingVertical:8,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderRadius:8},
-  pressed:{backgroundColor:'#EDF1F4'},
+  pressed:{backgroundColor:colors.surfaceHover},
   locationSummary:{flexGrow:1,flexShrink:1,flexBasis:150,minWidth:0,flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  message:{flexDirection:'row',gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8},
+  message:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8},
   historyHeading:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingTop:8},
   event:{flexDirection:'row',gap:12},
   eventTrack:{width:10,alignItems:'center',alignSelf:'stretch'},
-  eventRail:{position:'absolute',top:8,bottom:-16,width:1,backgroundColor:'#DCE2E7'},
-  eventDot:{width:8,height:8,borderRadius:4,backgroundColor:'#8393A1',marginTop:7},
+  eventRail:{position:'absolute',top:8,bottom:-16,width:1,backgroundColor:colors.border},
+  eventDot:{width:8,height:8,borderRadius:4,backgroundColor:colors.muted,marginTop:7},
   eventContent:{flex:1,minWidth:0,gap:4,paddingBottom:8},
-  eventTitle:{...typography.labelLg,lineHeight:22,color:'#192D40'},
+  eventTitle:{...typography.labelLg,lineHeight:22,color:colors.neutral},
   technicalToggle:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderColor:colors.border,marginTop:spacing.sm},
   unavailable:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.md},
 });
