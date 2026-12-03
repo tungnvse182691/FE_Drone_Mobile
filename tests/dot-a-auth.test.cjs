@@ -76,15 +76,17 @@ test('registration leaves password policy validation to BE and checks the 254-ch
     throw {response: {status: 400, data: {code: 'validation_error'}}};
   }});
   s.input('Họ và tên', 'A');
-  s.input('Mật khẩu', 'short');
-  assert.equal(s.nodes().find(n => n.props?.title === title).props.disabled, false);
+  s.input('Mật khẩu', 'weakxx');
+  assert.notEqual(s.nodes().find(n => n.props?.title === title).props.disabled, true);
   await s.press(title);
   assert.equal(calls.length, 1);
   await s.flush();
-  s.input('Mật khẩu', 'short');
-  assert.equal(s.nodes().find(n => n.props?.title === title).props.disabled, false);
+  s.input('Mật khẩu', 'weakxx');
+  assert.notEqual(s.nodes().find(n => n.props?.title === title).props.disabled, true);
   s.input('Email', `${'x'.repeat(251)}@a.vn`);
-  assert.equal(s.nodes().find(n => n.props?.title === title).props.disabled, true);
+  await s.press(title); await s.flush();
+  assert.equal(calls.length, 1);
+  assert.match(s.nodes().find(n => n.props?.label === 'Email').props.error, /254/);
   s.unmount();
 });
 

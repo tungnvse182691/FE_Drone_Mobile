@@ -8,13 +8,15 @@ import {
   StyleSheet,
   Text,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { AuthNotice } from '../../src/components/AuthNotice';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { registerReporterReal } from '../../src/api/reporterApi';
 import {
   endRegistrationOtp,
@@ -47,6 +49,10 @@ export default function ReporterRegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const nameRef = useRef<TextInputInstance>(null);
+  const emailRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
   const [reporterType, setReporterType] = useState<ReporterTypeValue>('CITIZEN');
   const [, setTime] = useState(Date.now);
   const active = useRef(true);
@@ -76,11 +82,12 @@ export default function ReporterRegisterScreen() {
   const originalEmail = recovery.kind === 'confirmed' ? recovery.email : null;
   const normalizedEmail = originalEmail ?? email.trim().toLowerCase();
 
-  const canSubmit =
-    Boolean(displayName.trim()) &&
-    normalizedEmail.length <= 254 &&
-    EMAIL_PATTERN.test(normalizedEmail) &&
-    Boolean(password.trim());
+  const fieldErrors = {
+    name: !displayName.trim() ? 'Vui lòng nhập họ và tên.' : undefined,
+    email: !normalizedEmail ? 'Vui lòng nhập email.' : normalizedEmail.length > 254 || !EMAIL_PATTERN.test(normalizedEmail) ? 'Email không đúng định dạng (tối đa 254 ký tự).' : undefined,
+    password: !password.trim() ? 'Vui lòng nhập mật khẩu.' : undefined,
+  };
+  const canSubmit = !fieldErrors.name && !fieldErrors.email && !fieldErrors.password;
 
   const openOtp = (session: ConfirmedRegistration) => {
     if (!active.current || getRegistrationRecovery() !== session || !registrationIsLive(session)) {
@@ -91,7 +98,12 @@ export default function ReporterRegisterScreen() {
   };
 
   const handleRegister = async (retry: boolean) => {
-    if (!active.current || (!retry && (!canSubmit || !showForm))) return;
+    if (!active.current || (!retry && !showForm)) return;
+    if (!retry && !canSubmit) {
+      setSubmitted(true);
+      (fieldErrors.name ? nameRef : fieldErrors.email ? emailRef : passwordRef).current?.focus();
+      return;
+    }
     const capturedGeneration = generation.current;
     const submitted = submitRegistration(registerReporterReal, retry ? undefined : {
       email: normalizedEmail, password, displayName: displayName.trim(), reporterType,
@@ -136,14 +148,16 @@ export default function ReporterRegisterScreen() {
             </Text>
 
             {showForm && <>
-            <InputField
+            <InputField appearance="warm"
+              inputRef={nameRef} error={submitted ? fieldErrors.name : undefined}
               label="Họ và tên"
               value={displayName}
               onChangeText={setDisplayName}
               placeholder="Nguyễn Văn Dân"
               autoCapitalize="words"
             />
-            {originalEmail ? <Text style={typography.bodyMd}>Email đã nhập: {originalEmail}</Text> : <InputField
+            {originalEmail ? <Text style={typography.bodyMd}>Email đã nhập: {originalEmail}</Text> : <InputField appearance="warm"
+              inputRef={emailRef} error={submitted ? fieldErrors.email : undefined}
               label="Email"
               value={email}
               onChangeText={setEmail}
@@ -151,7 +165,8 @@ export default function ReporterRegisterScreen() {
               keyboardType="email-address"
               autoCapitalize="none"
             />}
-            <InputField
+            <InputField appearance="warm"
+              inputRef={passwordRef} error={submitted ? fieldErrors.password : undefined}
               label="Mật khẩu"
               value={password}
               onChangeText={setPassword}
@@ -171,7 +186,8 @@ export default function ReporterRegisterScreen() {
               }
             />
 
-            <Text style={[typography.labelSm, styles.typeLabel]}>BẠN THAM GIA VỚI VAI TRÒ</Text>
+            <Text style={[typography.caption, styles.intro]}>Máy chủ kiểm tra độ mạnh của mật khẩu theo chính sách hiện hành.</Text>
+            <Text style={[typography.labelSm, styles.typeLabel]}>Bạn tham gia với vai trò</Text>
             <View style={styles.typeRow}>
               {REPORTER_TYPES.map((option) => {
                 const selected = option.value === reporterType;
@@ -200,13 +216,13 @@ export default function ReporterRegisterScreen() {
             </>}
 
             {'notice' in recovery && recovery.notice ?
-              <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{recovery.notice}</Text> : null}
-            {live && <Button variant="primary" title="Tiếp tục xác thực" onPress={() => openOtp(recovery)} />}
-            {recovery.kind === 'unknown' && <Button variant="primary" title="Kiểm tra lần đăng ký trước"
+              <AuthNotice message={recovery.notice} /> : null}
+            {live && <Button appearance="warm" variant="primary" title="Tiếp tục xác thực" onPress={() => openOtp(recovery)} />}
+            {recovery.kind === 'unknown' && <Button appearance="warm" variant="primary" title="Kiểm tra lần đăng ký trước"
               disabled={waitingToRetry} onPress={() => handleRegister(true)} />}
-            {showForm && <Button variant="primary" title={originalEmail ? 'Đăng ký lại' : 'Đăng ký và nhận mã xác thực'}
-              disabled={!canSubmit} onPress={() => handleRegister(false)} />}
-            {consumed && <Button variant="secondary" title="Đăng ký tài khoản khác" onPress={() => endRegistrationOtp(recovery)} />}
+            {showForm && <Button appearance="warm" variant="primary" title={originalEmail ? 'Đăng ký lại' : 'Đăng ký và nhận mã xác thực'}
+              onPress={() => handleRegister(false)} />}
+            {consumed && <Button appearance="warm" variant="secondary" title="Đăng ký tài khoản khác" onPress={() => endRegistrationOtp(recovery)} />}
 
             <Pressable
               onPress={() => router.replace('/(auth)')}
@@ -236,6 +252,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
+    width: '100%', maxWidth: 480, alignSelf: 'center',
     paddingHorizontal: spacing.screenMargin,
     paddingVertical: spacing.lg,
   },
@@ -245,8 +262,8 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   backButton: {
-    width: 36,
-    height: 36,
+    width: 48,
+    minHeight: 48,
     borderRadius: radius.full,
     alignItems: 'center',
     justifyContent: 'center',
@@ -255,15 +272,16 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   headerTitle: {
+    flex: 1,
     marginLeft: spacing.sm,
     color: colors.secondary,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.lg,
+    padding: spacing.md,
     gap: spacing.sm,
   },
   intro: {
@@ -304,6 +322,7 @@ const styles = StyleSheet.create({
     color: colors.error,
   },
   loginLink: {
+    minHeight: 48,
     alignItems: 'center',
     paddingVertical: spacing.xs,
   },

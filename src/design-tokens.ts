@@ -35,3 +35,28 @@ export const spacing = {
 export const radius = {
   sm: 4, md: 8, lg: 12, xl: 20, full: 9999,
 };
+
+// Warm Minimalism, opt-in during the Auth/Reporter migration. Legacy role
+// aliases above remain stable until their own UI checkpoint is authorized.
+export const warmColors = {
+  ...colors,
+  background: '#FEFAF7', shell: '#FEF5EF', surfaceWarm: '#FEFDFC',
+  surfaceHover: '#FFF3E9', accentSoft: '#FEE9D5', accentSubtle: '#FFF2E7',
+  accent: '#F47C20', primary: '#C44D0A', primaryDark: '#A83E08',
+  brandGold: '#A94109', accentText: '#A94109', accentBorder: '#E9A77E',
+  focus: '#A94109', neutral: '#241D19', onSurface: '#241D19',
+  secondary: '#645B55', muted: '#756A62', surfaceAlt: '#FEFAF7',
+  border: '#EADFD7', divider: '#F0E7E0', disabledBg: '#F3EEEA',
+  disabledText: '#776D65', overlay: 'rgba(36,29,25,0.36)',
+};
+
+export const warmTypography = {
+  headlineLg: { fontFamily: 'Roboto-Bold', fontSize: 24, lineHeight: 32 },
+  titleLg: { fontFamily: 'Roboto-Bold', fontSize: 20, lineHeight: 28 },
+  titleMd: { fontFamily: 'Roboto-Medium', fontSize: 16, lineHeight: 24 },
+  bodyLg: { fontFamily: 'Roboto', fontSize: 16, lineHeight: 24 },
+  bodyMd: { fontFamily: 'Roboto', fontSize: 14, lineHeight: 20 },
+  labelLg: { fontFamily: 'Roboto-Medium', fontSize: 14, lineHeight: 20 },
+  labelSm: { fontFamily: 'Roboto-Medium', fontSize: 12, lineHeight: 18 },
+  caption: { fontFamily: 'Roboto', fontSize: 12, lineHeight: 18 },
+};

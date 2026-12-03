@@ -16,7 +16,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
 import { ReporterPasswordReset } from '../../src/components/ReporterPasswordReset';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { loginReal, extractProblemCode } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { buildUserFromActor, useAuthStore } from '../../src/store/auth';
@@ -126,8 +126,6 @@ export default function LoginScreen() {
 
   return (
     <SafeAreaView style={styles.safe}>
-      <View style={styles.decorCircleTop} pointerEvents="none" />
-      <View style={styles.decorCircleBottom} pointerEvents="none" />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -137,7 +135,7 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Header logo căn giữa trên nền surfaceAlt */}
+          {/* Brand asset and form hierarchy; authentication flow stays unchanged. */}
           <View style={styles.header}>
             <View style={styles.logoCircle}>
               <Image
@@ -146,8 +144,7 @@ export default function LoginScreen() {
                 resizeMode="contain"
               />
             </View>
-            <Text style={styles.brandTitle}>HOÀNG HẢI</Text>
-            <View style={styles.brandDivider} />
+            <Text style={styles.brandTitle}>BÊ TÔNG HOÀNG HẢI</Text>
             <Text style={[typography.caption, styles.subtitle]}>
               Hệ thống quản lý bảo hành & sửa chữa hạ tầng đường bộ
             </Text>
@@ -158,9 +155,9 @@ export default function LoginScreen() {
             {passwordChanged === '1' ? (
               <Text style={[typography.caption, styles.pendingNoticeText]}>Đã đổi mật khẩu. Vui lòng đăng nhập lại bằng mật khẩu mới.</Text>
             ) : null}
-            <Text accessibilityRole="header" style={[typography.titleMd, styles.cardTitle]}>Đăng nhập</Text>
+            <Text accessibilityRole="header" style={[typography.headlineLg, styles.cardTitle]}>Đăng nhập</Text>
 
-            <InputField
+            <InputField appearance="warm"
               label="Email hoặc Số điện thoại"
               value={phoneOrEmail}
               onChangeText={(text) => {
@@ -172,7 +169,7 @@ export default function LoginScreen() {
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <InputField
+            <InputField appearance="warm"
               label="Mật khẩu"
               value={password}
               onChangeText={(text) => {
@@ -203,7 +200,7 @@ export default function LoginScreen() {
               </View>
             ) : null}
 
-            <Button
+            <Button appearance="warm"
               variant="primary"
               title="Đăng nhập"
               onPress={handleLogin}
@@ -212,7 +209,7 @@ export default function LoginScreen() {
               style={styles.submitButton}
             />
 
-            <Button variant="text" title="Quên mật khẩu?" style={{ marginTop: spacing.sm }} disabled={loading} onPress={() => setRecoveryFlow('choice')} />
+            <Button appearance="warm" variant="text" title="Quên mật khẩu?" style={{ marginTop: spacing.sm }} disabled={loading} onPress={() => setRecoveryFlow('choice')} />
             {isSubmitDisabled ? (
               <Text style={[typography.caption, styles.disabledReason]}>
                 Vui lòng nhập tài khoản và mật khẩu để tiếp tục
@@ -220,7 +217,7 @@ export default function LoginScreen() {
             ) : null}
           </View>
 
-          {/* Cổng phản ánh dân sinh: viền vàng trái 4px + icon trong vòng tròn + chevron-right */}
+          {/* Existing public portal and registration entry points. */}
           <View style={styles.reporterSection}>
             <Text style={[typography.caption, styles.reporterDividerText]}>
               Bạn là người dân muốn phản ánh hư hại đường bộ?
@@ -266,8 +263,8 @@ export default function LoginScreen() {
             <Text style={typography.titleMd}>Quên mật khẩu</Text>
             {recoveryFlow === 'choice' && <>
               <Text style={typography.bodyMd}>Bạn đang dùng loại tài khoản nào?</Text>
-              <Button variant="secondary" title="Người phản ánh" onPress={() => setRecoveryFlow('reporter')} />
-              <Button variant="secondary" title="Nhân viên" onPress={() => setRecoveryFlow('employee')} />
+              <Button appearance="warm" variant="secondary" title="Người phản ánh" onPress={() => setRecoveryFlow('reporter')} />
+              <Button appearance="warm" variant="secondary" title="Nhân viên" onPress={() => setRecoveryFlow('employee')} />
             </>}
             {recoveryFlow === 'employee' && <Text style={typography.bodyMd}>
               Nhân viên hãy liên hệ quản trị viên hoặc giám sát viên phụ trách để được đặt lại mật khẩu.
@@ -277,8 +274,8 @@ export default function LoginScreen() {
               router.replace({ pathname: '/(auth)', params: { passwordChanged: '1' } });
             }} />}
             {recoveryFlow !== null && recoveryFlow !== 'choice' &&
-              <Button variant="text" title="Đổi loại tài khoản" onPress={() => setRecoveryFlow('choice')} />}
-            <Button variant="secondary" title="Đóng" onPress={() => setRecoveryFlow(null)} />
+              <Button appearance="warm" variant="text" title="Đổi loại tài khoản" onPress={() => setRecoveryFlow('choice')} />}
+            <Button appearance="warm" variant="secondary" title="Đóng" onPress={() => setRecoveryFlow(null)} />
           </View>
           </ScrollView>
           </KeyboardAvoidingView>
@@ -294,25 +291,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.surfaceAlt,
     position: 'relative',
-    overflow: 'hidden',
-  },
-  decorCircleTop: {
-    position: 'absolute',
-    top: -90,
-    right: -70,
-    width: 220,
-    height: 220,
-    borderRadius: 110,
-    backgroundColor: 'rgba(201,162,39,0.08)',
-  },
-  decorCircleBottom: {
-    position: 'absolute',
-    bottom: -110,
-    left: -80,
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    backgroundColor: 'rgba(201,162,39,0.06)',
   },
   flex: {
     flex: 1,
@@ -339,70 +317,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.lg,
   },
-  logoCircle: {
-    width: 120,
-    height: 120,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.sm,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#1A1D20',
-        shadowOpacity: 0.1,
-        shadowRadius: 16,
-        shadowOffset: { width: 0, height: 6 },
-      },
-      android: {
-        elevation: 4,
-      },
-    }),
-  },
-  logoImage: {
-    width: 104,
-    height: 104,
-  },
-  brandTitle: {
-    fontFamily: 'Sansation',
-    fontSize: 30,
-    lineHeight: 42,
-    fontWeight: '500',
-    letterSpacing: 3,
-    color: colors.brandGold,
-    textAlign: 'center',
-    marginTop: spacing.xs,
-  },
-  brandDivider: {
-    width: 44,
-    height: 3,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
-    marginVertical: spacing.sm,
-  },
+  logoCircle: { width: 72, height: 72, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm, },
+  logoImage: { width: 64, height: 64, },
+  brandTitle: { ...typography.titleLg, color: colors.neutral, textAlign: 'center', },
   subtitle: {
     color: colors.secondary,
     textAlign: 'center',
     paddingHorizontal: 8,
   },
-  loginCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...Platform.select({
-      ios: {
-        shadowColor: colors.neutral,
-        shadowOpacity: 0.05,
-        shadowRadius: 12,
-        shadowOffset: { width: 0, height: 4 },
-      },
-      android: { elevation: 2 },
-    }),
-  },
+  loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, },
   cardTitle: {
     color: colors.neutral,
     marginBottom: spacing.sm,
@@ -448,8 +371,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.primary,
     padding: spacing.cardPadding,
   },
   reporterCardPressed: {
@@ -459,13 +380,14 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: radius.full,
-    backgroundColor: 'rgba(201,162,39,0.12)',
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
   reporterCardText: {
     flex: 1,
-    gap: 2,
+    minWidth: 0,
+    gap: 4,
   },
   reporterCardTitle: {
     color: colors.neutral,

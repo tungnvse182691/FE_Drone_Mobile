@@ -95,6 +95,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
+    if((name.endsWith('/components/AuthNotice')||name==='./AuthNotice'))return{AuthNotice:'AuthNotice'};
     if(name.endsWith('/components/AnimatedPressable'))return{AnimatedPressable:'AnimatedPressable'};
     if(name.endsWith('/components/OperatorLocalTasks'))return{OperatorLocalTasks:'OperatorLocalTasks'};
     if(name.endsWith('/components/LocalSavedDrafts'))return{LocalSavedDrafts:'LocalSavedDrafts'};

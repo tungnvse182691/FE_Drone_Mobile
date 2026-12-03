@@ -1,10 +1,11 @@
 import React, { type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
 
 type ButtonVariant = 'primary' | 'secondary' | 'text';
 
 interface ButtonProps {
+  appearance?: 'default' | 'warm';
   variant: ButtonVariant;
   onPress: () => void;
   disabled?: boolean;
@@ -27,7 +28,7 @@ const baseButtonStyle = {
   minHeight: 48,
 };
 
-export function Button({ variant, onPress, disabled, loading = false, title, icon, style, textStyle, pressedStyle, disabledStyle, disabledTextStyle }: ButtonProps) {
+export function Button({ appearance = 'default', variant, onPress, disabled, loading = false, title, icon, style, textStyle, pressedStyle, disabledStyle, disabledTextStyle }: ButtonProps) {
   const explicitlyDisabled = !!disabled;
   const isDisabled = explicitlyDisabled || !!loading;
 
@@ -43,7 +44,10 @@ export function Button({ variant, onPress, disabled, loading = false, title, ico
         variant === 'primary' && [styles.primary, pressed && !isDisabled && styles.primaryPressed],
         variant === 'secondary' && [styles.secondary, pressed && !isDisabled && styles.secondaryPressed],
         variant === 'text' && styles.text,
+        appearance === 'warm' && warmStyles[variant],
+        appearance === 'warm' && pressed && !isDisabled && (variant === 'primary' ? warmStyles.primaryPressed : warmStyles.pressed),
         explicitlyDisabled && styles.disabled,
+        appearance === 'warm' && explicitlyDisabled && warmStyles.disabled,
         explicitlyDisabled && disabledStyle,
         style,
         pressed && !isDisabled && pressedStyle,
@@ -58,14 +62,16 @@ export function Button({ variant, onPress, disabled, loading = false, title, ico
             variant === 'primary' && styles.primaryText,
             variant === 'secondary' && styles.secondaryText,
             variant === 'text' && styles.textLabel,
+            appearance === 'warm' && [warmTypography.labelLg, { color: variant === 'primary' ? warmColors.onPrimary : warmColors.accentText }],
             textStyle,
             explicitlyDisabled && styles.disabledText,
+            appearance === 'warm' && explicitlyDisabled && { color: warmColors.disabledText },
             explicitlyDisabled && disabledTextStyle,
           ]}
         >
           {title}
         </Text>
-        {loading ? <ActivityIndicator size="small" color={variant === 'primary' ? colors.neutral : colors.secondary} /> : null}
+        {loading ? <ActivityIndicator size="small" color={appearance === 'warm' ? (variant === 'primary' ? warmColors.onPrimary : warmColors.accentText) : (variant === 'primary' ? colors.neutral : colors.secondary)} /> : null}
       </View>
     </Pressable>
   );
@@ -97,4 +103,13 @@ const styles = StyleSheet.create({
   textLabel: { color: colors.secondary },
   disabled: { opacity: 0.5 },
   disabledText: { color: colors.secondary },
+});
+
+const warmStyles = StyleSheet.create({
+  primary: { backgroundColor: warmColors.primary, borderRadius: radius.lg },
+  secondary: { backgroundColor: warmColors.surface, borderColor: warmColors.accentBorder, borderRadius: radius.lg },
+  text: { backgroundColor: 'transparent' },
+  primaryPressed: { backgroundColor: warmColors.primaryDark },
+  pressed: { backgroundColor: warmColors.surfaceHover },
+  disabled: { opacity: 1, backgroundColor: warmColors.disabledBg, borderColor: warmColors.border },
 });

@@ -8,15 +8,14 @@ import {
   StyleSheet,
   Text,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
-import { Button as ReporterButton } from '../../src/components/reporter/Button';
-import { RoleCode } from '../../src/types/enums';
 import { InputField } from '../../src/components/InputField';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   changePasswordReal, forcedChangePasswordReal, passwordValidationMessage,
   passwordFailureMessage, passwordSessionIdentity, preparePasswordAttempt, type PasswordAttempt,
@@ -30,6 +29,13 @@ export default function ForceChangePasswordScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const oldRef = useRef<TextInputInstance>(null), newRef = useRef<TextInputInstance>(null), confirmRef = useRef<TextInputInstance>(null);
+  const fieldErrors = {
+    old: !oldPassword.trim() ? 'Vui lòng nhập mật khẩu hiện tại.' : oldPassword.length > 1024 ? 'Mật khẩu tối đa 1024 ký tự.' : undefined,
+    next: !newPassword.trim() ? 'Vui lòng nhập mật khẩu mới.' : newPassword.length < 6 || newPassword.length > 1024 ? 'Mật khẩu cần từ 6 đến 1024 ký tự.' : newPassword === oldPassword ? 'Mật khẩu mới phải khác mật khẩu hiện tại.' : undefined,
+    confirm: !confirmPassword ? 'Vui lòng xác nhận mật khẩu mới.' : confirmPassword !== newPassword ? 'Mật khẩu xác nhận chưa khớp.' : undefined,
+  };
 
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore((state) => state.token);
@@ -42,13 +48,15 @@ export default function ForceChangePasswordScreen() {
 
   const hasSession = !!user && !!token && (status === 'AUTHENTICATED' || status === 'REFRESHING');
   const isForced = user?.must_change_password === true || !!forcedUsername;
-  const reporterPresentation = user?.role_code === RoleCode.REPORTER;
-  const ActionButton = reporterPresentation ? ReporterButton : Button;
 
   const handleChangePassword = async () => {
     if (busy.current) return;
     const validation = passwordValidationMessage(oldPassword, newPassword, confirmPassword);
-    if (validation) { setError(validation); return; }
+    if (validation) {
+      setSubmitted(true); setError(null);
+      (fieldErrors.old ? oldRef : fieldErrors.next ? newRef : confirmRef).current?.focus();
+      return;
+    }
     if (!hasSession && !forcedUsername) {
       setError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
       return;
@@ -110,31 +118,33 @@ export default function ForceChangePasswordScreen() {
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <ScrollView contentContainerStyle={[styles.container, reporterPresentation && reporterStyles.container]} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <Image
-            source={reporterPresentation ? require('../../assets/logo_hoanghai_icon.png') : require('../../assets/logo_hoanghai.png')}
-            style={[styles.logoImage, reporterPresentation && reporterStyles.logoImage]}
+            source={require('../../assets/logo_hoanghai_icon.png')}
+            style={styles.logoImage}
             resizeMode="contain"
           />
-          <Text style={[typography.headlineLg, styles.brand, reporterPresentation && reporterStyles.brand]}>{'HOÀNG HẢI'}</Text>
-          <Text style={[typography.titleLg, styles.title, reporterPresentation && reporterStyles.title]}>Đổi mật khẩu</Text>
+          <Text style={[typography.titleMd, styles.brand]}>BÊ TÔNG HOÀNG HẢI</Text>
+          <Text style={[typography.headlineLg, styles.title]}>Đổi mật khẩu</Text>
           <Text style={[typography.caption, styles.subtitle]}>
             {isForced
               ? 'Bạn phải đổi mật khẩu trước khi sử dụng ứng dụng'
               : 'Nhập mật khẩu hiện tại và mật khẩu mới để cập nhật'}
           </Text>
 
-          <View style={[styles.form, reporterPresentation && reporterStyles.form]}>
-            <InputField
+          <View style={styles.form}>
+            <InputField appearance="warm"
+              inputRef={oldRef} error={submitted ? fieldErrors.old : undefined}
               label="Mật khẩu cũ"
               value={oldPassword}
               onChangeText={setOldPassword}
               placeholder="Mật khẩu cũ"
               secureTextEntry={!showPassword}
             />
-            <InputField
+            <InputField appearance="warm"
+              inputRef={newRef} error={submitted ? fieldErrors.next : undefined}
               label="Mật khẩu mới"
               value={newPassword}
               onChangeText={setNewPassword}
@@ -142,7 +152,8 @@ export default function ForceChangePasswordScreen() {
               secureTextEntry={!showPassword}
             />
             <Text style={[typography.caption, styles.hintText]}>Tối thiểu 6 ký tự</Text>
-            <InputField
+            <InputField appearance="warm"
+              inputRef={confirmRef} error={submitted ? fieldErrors.confirm : undefined}
               label="Xác nhận mật khẩu mới"
               value={confirmPassword}
               onChangeText={setConfirmPassword}
@@ -151,9 +162,10 @@ export default function ForceChangePasswordScreen() {
             />
 
             <Pressable
-              style={[styles.showPasswordRow, reporterPresentation && reporterStyles.showPasswordRow]}
+              style={styles.showPasswordRow}
               onPress={() => setShowPassword((prev) => !prev)}
               accessibilityRole="button"
+              accessibilityLabel={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
             >
               <MaterialIcons
                 name={showPassword ? 'visibility-off' : 'visibility'}
@@ -166,14 +178,13 @@ export default function ForceChangePasswordScreen() {
             </Pressable>
 
             {error ? <Text style={[typography.caption, styles.error]}>{error}</Text> : null}
-            <ActionButton
+            <Button appearance="warm"
               variant="primary"
               title="Đổi mật khẩu"
               onPress={handleChangePassword}
               loading={loading}
-              disabled={!oldPassword || !newPassword || !confirmPassword}
             />
-            <ActionButton
+            <Button appearance="warm"
               variant="secondary"
               title={isForced ? 'Hủy & Quay lại Đăng nhập' : 'Quay lại'}
               onPress={() => {
@@ -215,7 +226,7 @@ const styles = StyleSheet.create({
   },
   container: {
     flexGrow: 1,
-    justifyContent: 'center',
+    width: '100%', maxWidth: 480, alignSelf: 'center',
     padding: spacing.screenMargin,
   },
   logoImage: {
@@ -240,13 +251,15 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
   },
   form: {
-    gap: spacing.sm,
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
+    borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm,
   },
   hintText: {
     color: colors.secondary,
     marginTop: -4,
   },
   showPasswordRow: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
@@ -259,14 +272,4 @@ const styles = StyleSheet.create({
   error: {
     color: colors.error,
   },
-});
-
-// Presentation opt-in only. Crew/Operator retain the existing screen and guards.
-const reporterStyles = StyleSheet.create({
-  container: { justifyContent: 'flex-start', paddingTop: spacing.sm, paddingBottom: spacing.xl },
-  logoImage: { width: 56, height: 56 },
-  brand: { ...typography.titleMd, fontFamily: 'Sansation' },
-  title: { marginTop: spacing.md },
-  form: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.md, gap: spacing.sm },
-  showPasswordRow: { minHeight: 48, paddingHorizontal: spacing.sm, borderRadius: radius.md },
 });

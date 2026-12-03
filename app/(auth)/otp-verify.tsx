@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { AppState, Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/Button';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { AuthNotice } from '../../src/components/AuthNotice';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   verifyReporterOtpReal,
   resendReporterOtpReal,
@@ -246,10 +246,10 @@ export default function OtpVerifyScreen() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Image source={require('../../assets/logo_hoanghai.png')} style={styles.logoImage} resizeMode="contain" />
+          <Image source={require('../../assets/logo_hoanghai_icon.png')} style={styles.logoImage} resizeMode="contain" />
           <View style={styles.titleBlock}>
             <Text style={[typography.titleLg, styles.title]}>Xác thực phản ánh dân sinh</Text>
             <Text style={[typography.caption, styles.subtitle]}>
@@ -259,22 +259,17 @@ export default function OtpVerifyScreen() {
             {!intentUnavailable && <Text style={[typography.caption, styles.subtitle]}>Mã còn hiệu lực {expiryLabel}</Text>}
           </View>
 
-          {notice && (
-            <View style={styles.errorRow}>
-              <MaterialIcons name="error-outline" size={16} color={colors.error} />
-              <Text accessibilityRole="alert" style={[typography.caption, styles.error]}>{notice}</Text>
-            </View>
-          )}
+          {notice ? <AuthNotice message={notice} /> : null}
 
           {intentUnavailable ? <>
             {expired && !blocked && replayVerify &&
-              <Button variant="primary" title="Kiểm tra yêu cầu xác thực trước" onPress={handleVerify} loading={loading} disabled={verifyRetryAt > now} />}
+              <Button appearance="warm" variant="primary" title="Kiểm tra yêu cầu xác thực trước" onPress={handleVerify} loading={loading} disabled={verifyRetryAt > now} />}
             {blocked !== 'consumed' &&
-              <Button variant="primary" title="Đăng ký lại" onPress={reopenRegistration} disabled={loading || resending} />}
-            <Button variant="primary" title="Về màn đăng nhập" onPress={() => router.replace('/(auth)')} />
+              <Button appearance="warm" variant="primary" title="Đăng ký lại" onPress={reopenRegistration} disabled={loading || resending} />}
+            <Button appearance="warm" variant="secondary" title="Về màn đăng nhập" onPress={() => router.replace('/(auth)')} />
           </> : <>
-            <Pressable onPress={() => inputRef.current?.focus()} accessibilityRole="button" accessibilityLabel="Nhập mã xác thực 6 số">
-              <View style={styles.otpRow}>
+            <View style={styles.otpField}>
+              <View style={styles.otpRow} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
                 {Array.from({ length: OTP_LENGTH }).map((_, index) => (
                   <View
                     key={index}
@@ -288,8 +283,6 @@ export default function OtpVerifyScreen() {
                   </View>
                 ))}
               </View>
-            </Pressable>
-
             <TextInput
               ref={inputRef}
               value={code}
@@ -302,11 +295,16 @@ export default function OtpVerifyScreen() {
               keyboardType="number-pad"
               maxLength={OTP_LENGTH}
               autoFocus
+              caretHidden
+              selectTextOnFocus
               style={styles.hiddenInput}
               testID="otp-input"
+              accessibilityLabel="Mã xác thực 6 số"
+              textContentType="oneTimeCode"
             />
+            </View>
 
-            <Button
+            <Button appearance="warm"
               variant="primary"
               title={replayVerify ? 'Kiểm tra yêu cầu xác thực trước' : 'Xác nhận OTP'}
               onPress={handleVerify}
@@ -314,7 +312,7 @@ export default function OtpVerifyScreen() {
               disabled={!isValidReporterOtp(code) || loading || resending || attemptsExceeded || retainedCommand?.kind === 'resend' || verifyRetryAt > now}
             />
 
-            <Button
+            <Button appearance="warm"
               variant="text"
               title={cooldown > 0 ? `Gửi lại mã sau ${cooldown}s` : 'Gửi lại mã xác thực'}
               onPress={handleResend}
@@ -323,7 +321,7 @@ export default function OtpVerifyScreen() {
             />
           </>}
 
-          <Button
+          <Button appearance="warm"
             variant="text"
             title={intentUnavailable ? 'Quay lại màn phản ánh' : 'Quay lại đăng ký'}
             onPress={() => intentUnavailable ? router.replace(REPORTER_HOME) : router.back()}
@@ -345,17 +343,20 @@ const styles = StyleSheet.create({
   container: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: spacing.screenMargin,
+    width: '100%', maxWidth: 480, alignSelf: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.screenMargin,
+    paddingVertical: spacing.xl,
   },
   logoImage: {
-    width: 72,
-    height: 72,
+    width: 88,
+    height: 88,
     alignSelf: 'center',
   },
   titleBlock: {
     alignItems: 'center',
-    marginTop: spacing.md,
-    marginBottom: spacing.xl,
+    marginTop: spacing.sm,
+    marginBottom: spacing.sm,
   },
   title: {
     color: colors.brandGold,
@@ -364,18 +365,21 @@ const styles = StyleSheet.create({
   subtitle: {
     color: colors.secondary,
     textAlign: 'center',
-    marginTop: spacing.sm,
+    marginTop: spacing.md,
+  },
+  otpField: {
+    marginBottom: spacing.sm,
   },
   otpRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     gap: spacing.sm,
-    marginBottom: spacing.lg,
   },
   otpBox: {
     flex: 1,
     maxWidth: 46,
-    height: 56,
+    minHeight: 56,
+    paddingVertical: 8,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
@@ -399,40 +403,10 @@ const styles = StyleSheet.create({
     color: 'transparent',
     position: 'absolute',
     opacity: 0,
-    height: 1,
-    width: 1,
-  },
-  devHint: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.md,
-    backgroundColor: colors.surface,
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  devHintText: {
-    color: colors.secondary,
-    textAlign: 'center',
-  },
-  quickFillBtn: {
-    marginTop: 4,
-    paddingVertical: 4,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.full,
-    backgroundColor: 'rgba(201,162,39,0.15)',
-    borderWidth: 1,
-    borderColor: colors.brandGold,
-  },
-  quickFillBtnPressed: {
-    backgroundColor: 'rgba(201,162,39,0.3)',
-  },
-  quickFillText: {
-    ...typography.caption,
-    color: colors.primaryDark,
-    fontWeight: '700',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
   },
   errorRow: {
     flexDirection: 'row',

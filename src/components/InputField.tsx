@@ -1,8 +1,11 @@
 import React from 'react';
-import { KeyboardTypeOptions, StyleSheet, Text, TextInput, View } from 'react-native';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { KeyboardTypeOptions, StyleSheet, Text, TextInput, View, type TextInputInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
 
 interface InputFieldProps {
+  containerStyle?: StyleProp<ViewStyle>;
+  appearance?: 'default' | 'warm';
+  inputRef?: React.Ref<TextInputInstance>;
   label?: string;
   value: string;
   onChangeText: (text: string) => void;
@@ -25,6 +28,9 @@ interface InputFieldProps {
 }
 
 export function InputField({
+  containerStyle,
+  appearance = 'default',
+  inputRef,
   label,
   value,
   onChangeText,
@@ -45,25 +51,31 @@ export function InputField({
   onBlur,
   trailingAction,
 }: InputFieldProps) {
+  const warm = appearance === 'warm';
   return (
-    <View style={styles.container}>
-      {label ? <Text style={[typography.labelLg, styles.label]}>{label}</Text> : null}
+    <View style={[styles.container, containerStyle]}>
+      {label ? <Text style={[typography.labelLg, styles.label, warm && warmStyles.label]}>{label}</Text> : null}
       <View
         style={[
           styles.inputRow,
+          warm && warmStyles.row,
           !!error && styles.inputRowError,
           minHeight ? { minHeight } : null,
         ]}
       >
         <TextInput
+          ref={inputRef}
+          accessibilityLabel={label}
+          accessibilityHint={error}
           style={[
             styles.input,
+            warm && warmStyles.input,
             multiline ? styles.inputMultiline : null,
           ]}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor={colors.secondary}
+          placeholderTextColor={warm ? warmColors.muted : colors.secondary}
           secureTextEntry={secureTextEntry}
           keyboardType={keyboardType}
           autoCorrect={autoCorrect}
@@ -80,7 +92,7 @@ export function InputField({
         {unit ? <Text style={[typography.labelSm, styles.unit]}>{unit}</Text> : null}
         {trailingAction}
       </View>
-      {error ? <Text style={[typography.caption, styles.error]}>{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" style={[typography.caption, styles.error, warm && warmTypography.caption]}>{error}</Text> : null}
     </View>
   );
 }
@@ -124,4 +136,10 @@ const styles = StyleSheet.create({
     color: colors.error,
     marginTop: spacing.xs,
   },
+});
+
+const warmStyles = StyleSheet.create({
+  label: { ...warmTypography.labelLg, color: warmColors.secondary },
+  row: { backgroundColor: warmColors.surface, borderColor: warmColors.border },
+  input: { ...warmTypography.bodyLg, color: warmColors.onSurface },
 });

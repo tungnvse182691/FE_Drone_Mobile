@@ -1,7 +1,7 @@
 import React, { ReactNode } from 'react';
 import { Platform, ScrollView, StyleSheet, View, type LayoutChangeEvent, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing } from '../design-tokens';
+import { colors, spacing, warmColors } from '../design-tokens';
 
 interface SafeAreaScreenProps {
   children: ReactNode;
@@ -10,6 +10,7 @@ interface SafeAreaScreenProps {
   keyboardAware?: boolean;
   scrollRef?: React.Ref<ScrollViewInstance>;
   onScrollLayout?: (event: LayoutChangeEvent) => void;
+  appearance?: 'default' | 'warm';
 }
 
 const ProviderInsetsContext = React.createContext(false);
@@ -19,7 +20,7 @@ export function ProviderInsetScreens({ children }: { children: ReactNode }) {
   return <ProviderInsetsContext.Provider value={true}>{children}</ProviderInsetsContext.Provider>;
 }
 
-export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout }: SafeAreaScreenProps) {
+export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default' }: SafeAreaScreenProps) {
   const providerInsets = React.useContext(ProviderInsetsContext);
   const insets = useSafeAreaInsets();
   // Crew Android native-stack reattachment can render native SafeAreaView with
@@ -29,7 +30,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
   const Container = useProviderPadding ? View : SafeAreaView;
   return (
     <Container
-      style={[styles.safeArea, useProviderPadding && {
+      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, useProviderPadding && {
         paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,

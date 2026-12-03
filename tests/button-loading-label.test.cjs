@@ -13,7 +13,7 @@ function renderButton(props) {
   vm.runInNewContext(code, { module, exports: module.exports, require: name => {
     if (name === 'react') return react;
     if (name === 'react-native') return { Pressable: 'Pressable', Text: 'Text', View: 'View', ActivityIndicator: 'Spinner', StyleSheet: { create: value => value } };
-    if (name === '../design-tokens') return { colors: { secondary: '#2D3748', onPrimary: '#FFFFFF' }, radius: {}, spacing: {}, typography: {} };
+    if (name === '../design-tokens') return { colors: { neutral: '#1A1D20', secondary: '#2D3748', onPrimary: '#FFFFFF' }, warmColors: { primary: '#C44D0A', onPrimary: '#FFFFFF', accentText: '#A94109', disabledText: '#776D65' }, warmTypography: {}, radius: {}, spacing: {}, typography: {} };
     throw Error(name);
   } });
   return module.exports.Button({ variant: 'primary', onPress() {}, ...props });
@@ -42,7 +42,12 @@ test('Button supports scoped label contrast while disabled styling keeps precede
 test('Button loading preserves title, uses a small contrasting spinner and disables press', () => {
   const source = fs.readFileSync('src/components/Button.tsx', 'utf8');
   assert.match(source, /<Text[\s\S]*>\s*\{title\}\s*<\/Text>/);
-  assert.match(source, /<ActivityIndicator size="small" color=\{variant === 'primary' \? colors\.neutral/);
+  for (const appearance of ['default', 'warm']) {
+    const button = renderButton({ title: 'Gửi kiểm tra', loading: true, appearance });
+    const spinner = button.children[0].children.find(node => node?.type === 'Spinner');
+    assert.equal(spinner.props.size, 'small');
+    assert.equal(spinner.props.color, appearance === 'warm' ? '#FFFFFF' : '#1A1D20');
+  }
   assert.match(source, /disabled=\{isDisabled\}/);
   assert.match(source, /busy: loading/);
   assert.match(source, /explicitlyDisabled && styles\.disabled/);
@@ -54,5 +59,7 @@ test('Button keeps explicit disabled styling separate from loading state', () =>
   assert.match(source, /const explicitlyDisabled = !!disabled/);
   assert.match(source, /const isDisabled = explicitlyDisabled \|\| !!loading/);
   assert.match(source, /explicitlyDisabled && styles\.disabledText/);
-  assert.match(source, /colors\.secondary\} \/> : null/);
+  const button = renderButton({ title: 'Gửi kiểm tra', loading: true });
+  assert.equal(button.props.disabled, true);
+  assert.equal(button.props.accessibilityState.busy, true);
 });

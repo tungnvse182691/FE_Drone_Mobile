@@ -19,22 +19,22 @@ test('Login password visibility preserves input and conceals again before dispat
  pending.resolve({});await login;await s.flush();s.unmount();
 });
 
-test('LOGIN-UI-01 retains the card and passive decoration with LOGIN-BRAND-02 prominent branding',()=>{
+test('LOGIN-UI-01 uses approved Warm Minimalism with accessible form and preserved branding',()=>{
  const s=screen('app/(auth)/index.tsx');s.render();
- assert.equal(flat(s.nodes()[0].props.style).backgroundColor,'#F8F9FA');
- const circles=s.nodes().filter(n=>n.props.pointerEvents==='none');assert.equal(circles.length,2);
+ assert.equal(flat(s.nodes()[0].props.style).backgroundColor,'#FEFAF7');
+ const circles=s.nodes().filter(n=>n.props.pointerEvents==='none');assert.equal(circles.length,0);
  assert.ok(circles.every(n=>flat(n.props.style).position==='absolute'));
  const heading=s.nodes().find(n=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.props.children.includes('Đăng nhập'));
  assert.ok(heading);
  const card=s.nodes().find(n=>n.props.children?.includes(heading));const style=flat(card.props.style);
- assert.equal(style.backgroundColor,'#FFFFFF');assert.equal(style.borderRadius,20);assert.ok(style.paddingHorizontal>=16&&style.paddingHorizontal<=20);
+ assert.equal(style.backgroundColor,'#FFFFFF');assert.equal(style.borderRadius,12);assert.ok(style.padding===16);
  const scroll=s.nodes().find(n=>n.type==='ScrollView');assert.equal(scroll.props.contentContainerStyle.maxWidth,440);assert.equal(scroll.props.contentContainerStyle.height,undefined);
  const logo=s.nodes().find(n=>n.type==='Image');
- assert.equal(logo.props.style.width,104);assert.equal(logo.props.style.height,104);
+ assert.equal(logo.props.style.width,64);assert.equal(logo.props.style.height,64);
  const circle=s.nodes().find(n=>n.props.children?.includes(logo));
- assert.equal(flat(circle.props.style).width,120);assert.equal(flat(circle.props.style).height,120);
- const brand=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('HOÀNG HẢI'));
- assert.equal(flat(brand.props.style).fontSize,30);assert.equal(flat(brand.props.style).lineHeight,42);
+ assert.equal(flat(circle.props.style).width,72);assert.equal(flat(circle.props.style).height,72);
+ const brand=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('BÊ TÔNG HOÀNG HẢI'));
+ assert.equal(flat(brand.props.style).fontSize,20);assert.equal(flat(brand.props.style).lineHeight,28);
  const header=s.nodes().find(n=>n.props.children?.includes(brand));
  assert.equal(flat(header.props.style).alignItems,'center');
  for(const node of [circle,logo,brand,header,card]) {
