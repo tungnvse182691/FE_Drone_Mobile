@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { colors as semanticColors, warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { isCrewResourceId } from '../../api/crewApi';
@@ -214,18 +214,18 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     </View>
     {r.proof.kind === 'snapshot' && r.phase === 'RECONCILED' ? <>
       {typeof (r.receipt as { downloadedAt?: string })?.downloadedAt === 'string' ? <Text style={styles.description}>Tải lúc {new Date((r.receipt as { downloadedAt: string }).downloadedAt).toLocaleString('vi-VN')}</Text> : null}
-      {canOpenSnapshot(r) ? <Button title="Mở dữ liệu nhiệm vụ" variant="text" style={styles.softAction} disabled={busy} onPress={() => {
+      {canOpenSnapshot(r) ? <Button appearance="warm" title="Mở dữ liệu nhiệm vụ" variant="text" style={styles.softAction} disabled={busy} onPress={() => {
         if (sameQueueIdentity(identity)) router.push({pathname:'/(crew)/wo-detail',params:{id:JSON.parse(r.body).taskId,projectId:r.projectId,offline:'1'}});
       }} /> : !commonSnapshotNotice ? <Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại phiên hoặc cập nhật dữ liệu.</Text> : null}
     </> : null}
-    {recoveryTask(r)?<Button title="Khôi phục dữ liệu từ lần đăng nhập trước" variant="secondary" disabled={busy} onPress={()=>void recoverDevice(r)}/>:null}
+    {recoveryTask(r)?<Button appearance="warm" title="Khôi phục dữ liệu từ lần đăng nhập trước" variant="secondary" disabled={busy} onPress={()=>void recoverDevice(r)}/>:null}
     {!sameQueueIdentity(r.identity,identity)&&sameOfflinePartition(r.identity,identity)&&['enrollment','snapshot'].includes(String(r.proof.kind))&&r.phase!=='RECONCILED'&&!recoveryTask(r)?<Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại dữ liệu.</Text>:null}
     {r.terminalItems?.length?<Text style={styles.description}>{r.terminalItems.some(i=>i.state==='STALE_SNAPSHOT'||i.code==='concurrency_conflict')?'Dữ liệu nguồn đã thay đổi. Kiểm tra hồ sơ với người phụ trách.':'Có thao tác bị máy chủ từ chối. Kết quả đã xác nhận và dữ liệu đang chờ vẫn được giữ.'}</Text>:null}
     {r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' ? <Text style={styles.description}>Hồ sơ cũ được giữ trên thiết bị. Liên hệ người phụ trách để đối soát.</Text> : null}
-    {canRecoverSignedBatch(r)&&(['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)||(r.phase==='RECEIVED'&&pendingEvidence(r)))?<Button title={r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="primary" disabled={busy} onPress={()=>void send(r)}/>:null}
-    {(sameQueueIdentity(r.identity,identity)||canRecoverSignedBatch(r))&&((r.phase==='RECEIVED'&&['signed-field-batch','start-reconciliation','enrollment','snapshot','revocation'].includes(String(r.proof.kind)))||(['UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)&&['signed-field-batch','start-reconciliation','enrollment','snapshot'].includes(String(r.proof.kind))))?<Button title="Đối soát kết quả" variant="secondary" disabled={busy} onPress={()=>void reconcile(r)}/>:null}
+    {canRecoverSignedBatch(r)&&(['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)||(r.phase==='RECEIVED'&&pendingEvidence(r)))?<Button appearance="warm" title={r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="primary" disabled={busy} onPress={()=>void send(r)}/>:null}
+    {(sameQueueIdentity(r.identity,identity)||canRecoverSignedBatch(r))&&((r.phase==='RECEIVED'&&['signed-field-batch','start-reconciliation','enrollment','snapshot','revocation'].includes(String(r.proof.kind)))||(['UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)&&['signed-field-batch','start-reconciliation','enrollment','snapshot'].includes(String(r.proof.kind))))?<Button appearance="warm" title="Đối soát kết quả" variant="secondary" disabled={busy} onPress={()=>void reconcile(r)}/>:null}
   </View>;
   const openSection = (next: string) => { if (sameQueueIdentity(identity)) router.push({ pathname: CREW_SYNC_DETAILS, params: { section: next } }); };
   const link = (title: string, detail: string, icon: React.ComponentProps<typeof MaterialIcons>['name'], next: string) =>
@@ -240,7 +240,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
   const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED ? <View style={styles.warning}>
-    <MaterialIcons name="info-outline" size={20} color={colors.primaryDark}/>
+    <MaterialIcons name="info-outline" size={20} color={semanticColors.primaryDark}/>
     <Text style={styles.warningText}>Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.</Text>
   </View> : null;
   if (section === 'overview') return <>
@@ -262,6 +262,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     <Text style={styles.sectionHeading}>Làm việc ngoại tuyến</Text>
     <View style={styles.linkGroup}>
       {link('Bản tải & khôi phục', !loaded ? 'Đang đọc bản tải…' : error ? 'Chưa đọc được bản tải trên thiết bị' : `${taskCount(downloaded)} nhiệm vụ đã tải · ${taskCount(downloaded.filter(canOpenSnapshot))} có bản tải cho phiên này`, 'download', 'downloads')}
+      <View style={styles.linkDivider}/>
       {link('Thiết bị & nhật ký', 'Đăng ký, xác nhận và thông tin kỹ thuật', 'phonelink-lock', 'device')}
     </View>
     {securityNotice}
@@ -271,7 +272,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     {notices}{securityNotice}
     <Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text>
     {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã xác minh thiết bị trong phạm vi đã kiểm tra.</Text> : null}
-    <Button title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
+    <Button appearance="warm" title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
     <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
     {loaded && !error && !preparation.some(r => r.proof.kind !== 'snapshot') ? <Text style={styles.description}>Chưa có bản ghi đăng ký hoặc thu hồi trên thiết bị.</Text> : null}
     {preparation.filter(r => r.proof.kind !== 'snapshot').map(r => renderRecord(r))}
@@ -333,7 +334,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
 }
 
 const styles = StyleSheet.create({
-  overview: { backgroundColor: `${colors.primary}1A`, padding: spacing.lg, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.lg },
+  overview: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.lg },
   overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
   summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
   summaryCount: { flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, gap: spacing.xs },
@@ -341,35 +342,36 @@ const styles = StyleSheet.create({
   largeValue: { ...typography.headlineLg, fontFamily: typography.titleLg.fontFamily, fontSize: 48, lineHeight: 56, color: colors.primaryDark, fontVariant: ['tabular-nums'] },
   primaryLink: { minHeight: 48, maxWidth: '100%', flexShrink: 1, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   primaryLinkText: { ...typography.labelLg, color: colors.surface, flexShrink: 1 },
-  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: `${colors.brandGold}26`, paddingTop: spacing.md },
+  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.md },
   metric: { flex: 1, minWidth: 80, gap: spacing.xs },
   metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },
   sectionHeading: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
-  linkGroup: { backgroundColor: colors.surface, borderRadius: radius.xl, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  linkGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  linkDivider: { height: 1, backgroundColor: colors.divider },
   link: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
-  linkIcon: { width: 44, height: 44, borderRadius: radius.lg, backgroundColor: `${colors.primary}14`, alignItems: 'center', justifyContent: 'center' },
-  linkBody: { flex: 1, gap: spacing.xs, minWidth: 120 },
+  linkIcon: { width: 44, height: 44, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
+  linkBody: { flex: 1, gap: spacing.xs, minWidth: 0 },
   warning: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: `${colors.warning}14`, marginBottom: spacing.md },
-  warningText: { ...typography.caption, color: colors.primaryDark, flex: 1 },
+  warningText: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
   intro: { ...typography.bodyMd, color: colors.secondary, marginBottom: spacing.md },
-  versionGroup: { backgroundColor: colors.surface, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
-  panel: { backgroundColor: colors.surface, padding: spacing.md, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.md },
-  softAction: { backgroundColor: `${colors.primary}14`, alignSelf: 'flex-start', maxWidth: '100%' },
-  groupNotice: { ...typography.caption, color: colors.primaryDark, backgroundColor: `${colors.primary}14`, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
+  versionGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+  panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
+  softAction: { backgroundColor: colors.accentSubtle, alignSelf: 'flex-start', maxWidth: '100%' },
+  groupNotice: { ...typography.caption, color: colors.primaryDark, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
   description: { ...typography.caption, color: colors.secondary },
   title: { ...typography.titleMd, color: colors.neutral },
   recordName: { ...typography.labelLg, color: colors.neutral, flexGrow: 1, flexShrink: 1 },
   toggleLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
-  stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor: `${colors.primary}14`, padding:spacing.md, borderRadius:radius.lg },
+  stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor: colors.accentSubtle, padding:spacing.md, borderRadius:radius.lg },
   stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs },
   value: { ...typography.titleLg, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.primaryDark },
   label: { ...typography.caption, color: colors.secondary },
-  record: { gap: spacing.sm, borderTopWidth:1, borderColor:colors.border, paddingVertical:spacing.md },
-  recordTitle: { flexDirection:'row', flexWrap:'wrap', justifyContent:'space-between', gap: spacing.sm },
-  phase: { ...typography.caption, color: colors.secondary },
+  record: { gap: spacing.md, borderTopWidth:1, borderColor:colors.divider, paddingVertical:spacing.md },
+  recordTitle: { flexDirection:'row', flexWrap:'wrap', alignItems:'flex-start', justifyContent:'space-between', gap: spacing.sm },
+  phase: { ...typography.caption, color: colors.secondary, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexShrink: 1 },
   error: { color: colors.error },
   diagnosticToggle: { borderRadius:radius.md, paddingHorizontal:spacing.sm, backgroundColor:colors.surfaceAlt, flexDirection:'row', alignItems:'center', justifyContent:'space-between', minHeight:48 },
   diagnostics: { gap: spacing.xs, borderTopWidth:1, borderColor:colors.border, paddingTop:spacing.sm },
-  readButton: { alignSelf:'flex-start', minHeight:48, paddingHorizontal:spacing.md, borderWidth:1, borderColor:'#89939F', borderRadius:radius.lg, justifyContent:'center' },
+  readButton: { alignSelf:'flex-start', minHeight:48, paddingHorizontal:spacing.md, borderWidth:1, borderColor:colors.accentBorder, borderRadius:radius.lg, justifyContent:'center' },
   readLabel: { ...typography.labelLg, color: colors.secondary },
 });

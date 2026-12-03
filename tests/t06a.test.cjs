@@ -137,7 +137,7 @@ function syncHarness() {
     '../../src/offline/upload-queue': { decodeOutboxPayload: row => Buffer.from(row.data_b64,'base64').toString('utf8'), currentQueueIdentity:()=>({partition:'test-crew'}), sameQueueIdentity:i=>i.partition==='test-crew' },
     '../../src/types/enums': load('src/types/enums.ts'),
     'react-native':{StyleSheet:{create:x=>x},Platform:{select:x=>x.default}},
-    '../../src/design-tokens':{colors:{},spacing:{},typography:{},radius:{}},
+    '../../src/design-tokens':require('./helpers/design-tokens.cjs'),
   });
 }
 test('T06A real SQLite quarantine preserves bytes/key/IDs and never claims ACK', async () => {
@@ -222,7 +222,7 @@ test('T06A deep links to legacy execution screens never mount even with complete
     '../../src/store/auth': {useAuthStore: f => f({user:{id:actor,role_code:'REPAIR_CREW'},token:'fixture',status:'AUTHENTICATED'})},
     '../../src/api/authApi': {passwordSessionIdentity: () => context().scope},
     '../../src/types/enums': load('src/types/enums.ts'),
-    '../../src/design-tokens': {colors:{},radius:{},spacing:{},typography:{}},
+    '../../src/design-tokens': require('./helpers/design-tokens.cjs'),
   });
   for (const route of ['progress', 'complete', 'repair-correction']) {
     for (const prefix of ['', '/(crew)']) {

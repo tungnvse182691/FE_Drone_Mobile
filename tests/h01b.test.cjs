@@ -30,7 +30,7 @@ for(const role of ['crew','drone'])test('H01B '+role+' Sync actual component gua
    if(firstCrewToggle&&v===false){firstCrewToggle=false;return [true,()=>{}];}
    return [Array.isArray(v)?[row]:v,()=>{}];
  },useRef:v=>({current:v}),useMemo:f=>f(),useCallback:f=>f,useEffect:()=>{}};
- const deps={'react':React,'react-native':{StyleSheet:{create:x=>x},Platform:{select:x=>x.default}},'../../src/design-tokens':{colors:{},typography:{},spacing:{},radius:{}},'../../src/store/auth':{useAuthStore:fn=>fn(h.state())},'../../src/offline/upload-queue':h.q,'../../src/types/enums':{LocalState:{BLOCKED_CONTRACT:'BLOCKED_CONTRACT',ACKED:'ACKED'},SyncStatus:{INVALID:'INVALID'}}};
+ const deps={'react':React,'react-native':{StyleSheet:{create:x=>x},Platform:{select:x=>x.default}},'../../src/design-tokens':require('./helpers/design-tokens.cjs'),'../../src/store/auth':{useAuthStore:fn=>fn(h.state())},'../../src/offline/upload-queue':h.q,'../../src/types/enums':{LocalState:{BLOCKED_CONTRACT:'BLOCKED_CONTRACT',ACKED:'ACKED'},SyncStatus:{INVALID:'INVALID'}}};
  deps['../../src/hooks/useOperatorReadScope']={useOperatorReadScope:()=>({key:'fixture',capture:()=>()=>true})};
  deps['expo-router']={useRouter:()=>({navigate(){}}),useFocusEffect(){}};
  const file='app/('+role+')/sync.tsx',screen=load(deps,file);

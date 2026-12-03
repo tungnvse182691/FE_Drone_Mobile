@@ -8,7 +8,7 @@ import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { useCrewInbox } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
 
 const PERFORMANCE_STATS = [
@@ -109,7 +109,7 @@ export default function CrewProfileScreen() {
   };
 
   return (
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Hồ sơ" />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ" />}>
       <CrewContentTransition ready>
       <View style={styles.profileHeader}>
         <Text style={styles.eyebrow}>TÀI KHOẢN HOÀNG HẢI</Text>
@@ -156,13 +156,12 @@ export default function CrewProfileScreen() {
         </Text>
       </Card>
 
-      <Text style={[typography.labelSm, styles.sectionLabel]}>Cài đặt hệ thống</Text>
-
       {[
         { title: 'Tài khoản & bảo mật', rows: SETTINGS_ROWS.slice(0, 2) },
         { title: 'Ứng dụng & hỗ trợ', rows: SETTINGS_ROWS.slice(2) },
-      ].map(group => <View key={group.title} style={styles.settingsCard}>
+      ].map(group => <View key={group.title} style={styles.settingsGroup}>
         <Text style={styles.groupTitle}>{group.title}</Text>
+        <View style={styles.settingsCard}>
         {group.rows.map((row, index) => (
           <CrewPressable
             key={row.label}
@@ -178,9 +177,10 @@ export default function CrewProfileScreen() {
             <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
           </CrewPressable>
         ))}
+        </View>
       </View>)}
         <View style={styles.appearanceRow}>
-          <MaterialIcons name="light-mode" size={20} color={colors.secondary} />
+          <View style={styles.appearanceIcon}><MaterialIcons name="light-mode" size={28} color={colors.accentText} /></View>
           <View style={styles.rowText}>
             <Text style={[typography.bodyMd, styles.rowLabel]}>Giao diện: Tương phản cao ngoài trời</Text>
             <Text style={[typography.caption, styles.rowSubtitle]}>Cố định chế độ sáng</Text>
@@ -206,15 +206,19 @@ export default function CrewProfileScreen() {
 
 const styles = StyleSheet.create({
   eyebrow: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1, marginBottom: spacing.md },
-  groupTitle: { ...typography.caption, color: colors.brandGold, paddingHorizontal: spacing.sm, paddingTop: spacing.sm, marginBottom: spacing.xs },
-  appearanceRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center', paddingHorizontal: spacing.md, paddingBottom: spacing.lg },
+  settingsGroup: { marginBottom: spacing.lg, gap: spacing.sm },
+  groupTitle: { ...typography.titleMd, color: colors.neutral },
+  appearanceRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.lg },
+  appearanceIcon: { paddingRight: spacing.md, borderRightWidth: 1, borderColor: colors.accentBorder },
   profileHeader: {
-    padding: spacing.lg,
-    borderRadius: radius.xl,
-    backgroundColor: `${colors.primary}1A`,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.shell,
+    borderWidth: 1,
+    borderColor: colors.border,
     marginBottom: spacing.lg,
   },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   identityText: { flex: 1, minWidth: 0, gap: spacing.xs },
   accountDetails: { marginTop: spacing.md, gap: spacing.sm },
   avatar: {
@@ -233,16 +237,17 @@ const styles = StyleSheet.create({
     color: colors.secondary,
   },
   email: {
-    color: colors.secondary,
+    color: colors.neutral,
   },
   roleText: {
+    ...typography.bodyMd,
     color: colors.secondary,
-    fontSize: 12,
-    lineHeight: 18,
-    fontFamily: 'Roboto',
   },
   statsCard: {
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     marginBottom: spacing.lg,
   },
   statsRow: {
@@ -258,48 +263,40 @@ const styles = StyleSheet.create({
   refreshButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
   statCol: {
     flex: 1,
-    minWidth: 80,
+    minWidth: 72,
     alignItems: 'center',
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.xs,
     borderRadius: radius.lg,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.surfaceWarm,
   },
-  completedStat: { backgroundColor: `${colors.primary}1A` },
+  completedStat: { backgroundColor: colors.accentSubtle },
   statLabel: {
     color: colors.secondary,
     marginTop: spacing.xs,
     textAlign: 'center',
-    fontSize: 12,
-    lineHeight: 18,
-    fontFamily: 'Roboto',
+    ...typography.caption,
   },
   statNumber: { fontSize: 32, lineHeight: 40, color: colors.secondary, fontVariant: ['tabular-nums'] },
-  sectionLabel: {
-    color: colors.secondary,
-    ...typography.titleMd,
-    marginBottom: spacing.sm,
-  },
   settingsCard: {
     backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    marginBottom: spacing.md,
-    paddingVertical: spacing.xs,
-    paddingHorizontal: spacing.sm,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
   },
-  settingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: `${colors.primary}14`, borderRadius: radius.lg },
+  settingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSubtle, borderRadius: radius.lg },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xs,
     minHeight: 64,
     borderRadius: radius.md,
   },
   rowBorder: {
     borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+    borderBottomColor: colors.divider,
   },
   rowPressed: {
     backgroundColor: colors.surfaceAlt,
@@ -322,7 +319,9 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingVertical: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: `${colors.error}0D`,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.error,
   },
   logoutPressed: {
     backgroundColor: `${colors.error}1A`,

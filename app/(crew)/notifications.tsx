@@ -7,7 +7,7 @@ import { AppHeader } from '../../src/components/AppHeader';
 import { Button } from '../../src/components/Button';
 import { Card } from '../../src/components/Card';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { colors as semanticColors, warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewNotificationPresentation, type CrewNoticeAppearance } from '../../src/components/crew/notificationPresentation';
 import { apiClient } from '../../src/api/client';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../../src/api/crewApi';
@@ -20,13 +20,13 @@ import { crewDateTime, useCrewIdentity } from './tasks';
 
 // Event appearance only. Scope and current authority still come from protected API reads.
 const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<typeof MaterialIcons>['name']; accent: string; ink: string }> = {
-  assigned: { icon: 'assignment-ind', accent: colors.primary, ink: colors.brandGold },
-  ended: { icon: 'person-off', accent: colors.secondary, ink: colors.secondary },
-  review: { icon: 'hourglass-empty', accent: colors.info, ink: colors.secondary },
-  revision: { icon: 'edit-note', accent: colors.warning, ink: colors.primaryDark },
-  confirmed: { icon: 'verified', accent: colors.success, ink: colors.secondary },
-  overdue: { icon: 'alarm', accent: colors.error, ink: colors.error },
-  general: { icon: 'notifications-none', accent: colors.secondary, ink: colors.secondary },
+  assigned: { icon: 'assignment-ind', accent: semanticColors.primary, ink: semanticColors.brandGold },
+  ended: { icon: 'person-off', accent: semanticColors.secondary, ink: semanticColors.secondary },
+  review: { icon: 'hourglass-empty', accent: semanticColors.info, ink: semanticColors.secondary },
+  revision: { icon: 'edit-note', accent: semanticColors.warning, ink: semanticColors.primaryDark },
+  confirmed: { icon: 'verified', accent: semanticColors.success, ink: semanticColors.secondary },
+  overdue: { icon: 'alarm', accent: semanticColors.error, ink: semanticColors.error },
+  general: { icon: 'notifications-none', accent: semanticColors.secondary, ink: semanticColors.secondary },
 };
 
 export default function CrewNotifications() {
@@ -95,13 +95,14 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const openingDenied = isCrewAssignmentEnded(opening.error);
   const canOpenTask = target && !openingDenied &&
     (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
-  return <SafeAreaScreen scroll header={<AppHeader subtitle="Thông báo" showBack fallbackRoute={CREW_TASKS} />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Thông báo" showBack fallbackRoute={CREW_TASKS} />}>
     <View style={styles.list}>
-      {feed.isPending || feed.isError || !items.length ? <Card style={{ gap: spacing.sm }}>
-        <Text style={typography.bodyMd} accessibilityLiveRegion="polite">
+      {feed.isPending || feed.isError || !items.length ? <Card style={styles.emptyCard}>
+        <View style={styles.emptyIcon}><MaterialIcons name={feed.isError ? 'cloud-off' : 'notifications-none'} size={28} color={colors.accentText} accessible={false}/></View>
+        <Text style={styles.body} accessibilityLiveRegion="polite">
           {!enabled ? 'Vui lòng đăng nhập lại.' : feed.isError ? 'Chưa tải được thông báo.' : feed.isPending ? 'Đang tải thông báo…' : 'Chưa có thông báo.'}
         </Text>
-        {feed.isError ? <Button title="Tải lại" variant="secondary" onPress={() => { void feed.refetch(); }} /> : null}
+        {feed.isError ? <Button appearance="warm" title="Tải lại" variant="secondary" onPress={() => { void feed.refetch(); }} /> : null}
       </Card> : null}
       {items.map(item => {
         const presentation = crewNotificationPresentation(item.message, item.metadata);
@@ -145,54 +146,55 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
             {detail.isPending ? 'Đang đối chiếu thông báo…' : 'Chưa đối chiếu được quyền xem thông báo.'}
             </Text>
           </View> : null}
-          {detail.isError ? <Button title="Thử lại" variant="secondary" onPress={() => { void detail.refetch(); }} /> : null}
+          {detail.isError ? <Button appearance="warm" title="Thử lại" variant="secondary" onPress={() => { void detail.refetch(); }} /> : null}
           {target?.kind === 'crew-assignment-ended' ? <>
             <Text style={styles.body} accessibilityLiveRegion="polite">
               {detail.data?.ended ? `${CREW_ASSIGNMENT_ENDED}. Nháp và dữ liệu chưa đồng bộ vẫn được giữ.` : 'Thông báo thuộc lượt giao trước. Bạn hiện có quyền xem nhiệm vụ.'}
             </Text>
-            {!item.read && !acknowledgment.isSuccess ? <Button variant="text" style={styles.readAction}
+            {!item.read && !acknowledgment.isSuccess ? <Button appearance="warm" variant="text" style={styles.readAction}
               icon={<MaterialIcons name="done" size={18} color={colors.secondary} accessible={false} />}
               title="Đánh dấu đã đọc" loading={acknowledgment.isPending}
               onPress={() => acknowledgment.mutate(item.id)} /> : null}
           </> : null}
-          {canOpenTask ? <Button variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed}
+          {canOpenTask ? <Button appearance="warm" variant="primary"
             title="Xem nhiệm vụ" loading={opening.isPending} onPress={() => {
               const selection = selectedNotice.current;
               if (selection?.id === item.id) opening.mutate({ selection, target });
             }} /> : null}
-          {opening.isError ? <Text style={styles.body} accessibilityLiveRegion="polite">
+          {opening.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">
             {openingDenied ? CREW_ASSIGNMENT_ENDED : 'Chưa mở được nhiệm vụ. Vui lòng thử lại.'}
           </Text> : null}
-          {acknowledgment.isError ? <Text style={typography.bodyMd} accessibilityLiveRegion="polite">Chưa xác nhận đã đọc. Thử lại để đối soát.</Text> : null}
+          {acknowledgment.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">Chưa xác nhận đã đọc. Thử lại để đối soát.</Text> : null}
         </View>}
       </Card>;
       })}
-      {feed.hasNextPage && !feed.isError ? <Button title="Tải thêm" variant="secondary" loading={feed.isFetchingNextPage}
+      {feed.hasNextPage && !feed.isError ? <Button appearance="warm" title="Tải thêm" variant="secondary" loading={feed.isFetchingNextPage}
         onPress={() => { void feed.fetchNextPage(); }} /> : null}
     </View>
   </SafeAreaScreen>;
 }
 
 const styles = StyleSheet.create({
-  list: { gap: spacing.sm },
-  notification: { padding: 0, overflow: 'hidden', borderLeftWidth: 3 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm + spacing.xs, minHeight: 48 },
-  eventIcon: { width: 32, height: 32, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  list: { gap: spacing.md },
+  emptyCard: { gap: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  emptyIcon: { width: 48, height: 48, backgroundColor: colors.accentSubtle, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+  notification: { padding: 0, overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3 },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, minHeight: 80 },
+  eventIcon: { width: 36, height: 36, flexShrink: 0, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
   rowContent: { flex: 1, minWidth: 0, gap: spacing.xs },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
   readState: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: colors.brandGold },
-  unreadLabel: { color: colors.brandGold },
+  unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: semanticColors.brandGold },
+  unreadLabel: { color: semanticColors.brandGold },
   title: { ...typography.titleMd, color: colors.neutral },
   taskCode: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
   taskReference: { padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
   metadata: { ...typography.caption, color: colors.secondary },
   pressed: { backgroundColor: colors.surfaceAlt },
-  detail: { marginHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, gap: spacing.sm },
+  detail: { marginHorizontal: spacing.md, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider, gap: spacing.md },
   body: { ...typography.bodyMd, color: colors.secondary },
   feedback: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
   feedbackText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
-  primaryAction: { backgroundColor: colors.brandGold },
+  error: { ...typography.bodyMd, color: colors.neutral, borderLeftWidth: 3, borderLeftColor: colors.error, backgroundColor: `${colors.error}0D`, padding: spacing.md, borderRadius: radius.md },
   readAction: { alignSelf: 'flex-end' },
-  primaryPressed: { backgroundColor: colors.primaryDark },
 });

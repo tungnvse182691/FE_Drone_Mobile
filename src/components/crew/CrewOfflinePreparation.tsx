@@ -4,7 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-queue';
 import {
   inspectCrewOfflinePreparationState,
@@ -178,7 +178,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
       </View>
       {errorState?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{errorState.message}</Text> : null}
       <View style={styles.footer}>
-        <Button style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy} onPress={() => void onPressCta()} />
+        <Button appearance="warm" style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy} onPress={() => void onPressCta()} />
       </View>
     </Card>
   );
@@ -188,14 +188,14 @@ const styles = StyleSheet.create({
   card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   iconBox: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
-  iconBoxWarn: { backgroundColor: '#FBF8EE' },
+  iconBoxWarn: { backgroundColor: colors.surfaceWarm },
   titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
   title: { ...typography.titleMd, color: colors.secondary },
   badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.full },
   badgeReady: { backgroundColor: '#E8F5E9' },
-  badgeWarn: { backgroundColor: '#FBF8EE', borderWidth: 1, borderColor: '#E8D9A8' },
-  badgeNeutral: { backgroundColor: '#F3F5F6' },
-  badgeText: { ...typography.caption, fontWeight: '600' },
+  badgeWarn: { backgroundColor: colors.surfaceWarm, borderWidth: 1, borderColor: colors.border },
+  badgeNeutral: { backgroundColor: colors.background },
+  badgeText: { ...typography.labelSm },
   badgeTextReady: { color: colors.success },
   badgeTextWarn: { color: '#8A6D14' },
   badgeTextNeutral: { color: colors.secondary },

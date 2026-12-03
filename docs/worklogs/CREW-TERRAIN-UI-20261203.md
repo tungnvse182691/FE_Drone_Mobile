@@ -137,7 +137,7 @@ C còn rất thấp: không build/native/APK/full regression lại. Không tự 
 xóa cache/pagefile/AVD hoặc chuyển dữ liệu/đóng ứng dụng owner. Disk biến động toàn máy không coi là dung lượng task giải phóng.
 Chỉ cleanup 3 file tạm thuộc concept sau khi mapping/evidence quan trọng được chuyển vào worklog này:
 `prompts.json` (22,623 B), `README.md` (23,984 B), `prompt-photo-info.txt` (2,214 B).
-Tổng nội dung 48,821 B; xác minh path và kích thước thực tế lúc xóa. Giữ 18 PNG concept/baseline,
+Đã xóa đúng 3 đường dẫn trên, xác minh kích thước thực tế: 48,821 B. Giữ 18 PNG concept/baseline,
 ảnh runtime và 3 log đối chứng. Không tạo video/APK/source copy; bản gốc ImageGen trong Codex giữ nguyên.
 Không xóa dữ liệu, journal, database, media, APK hiện hành/rollback hoặc evidence lịch sử.
 
@@ -150,10 +150,16 @@ Commit theo 5 nhóm hoàn chỉnh, foundation trước để route dùng appeara
 | 05 foundation | AppHeader/BottomNav/SafeAreaScreen/Crew layout, token test helper, role-isolation tests | `592c77c`, staged diff-check và allowlist PASS |
 | 01 | Home/tasks/receiving/detail, facts/technical/safety/shared bootstrap, tests | `335e951`, staged diff-check/allowlist PASS; giới hạn fixture giữ nguyên |
 | 02 | Navigation/map/defect/camera, shared map/camera, tests | `6833ab5`, staged diff-check/allowlist PASS; camera/navigation runtime còn NOT_RUN như mục 2 |
-| 03 | Field/progress/complete/correction, preview/photo/readback, tests | Checkpoint source/gates và runtime read-only đạt; editor editable/capture/mutation còn NOT_RUN như mục 2 |
-| 04 | Sync/notifications/profile, offline presentation, tests, final closeout | Source/runtime/gates ghi trên; chưa commit |
+| 03 | Field/progress/complete/correction, preview/photo/readback, tests | `dca1d98`, checkpoint source/gates và runtime read-only đạt; editor editable/capture/mutation còn NOT_RUN như mục 2 |
+| 04 | Sync/notifications/profile, offline presentation, tests, final closeout | Checkpoint local trong commit chứa bảng này; source/runtime/gates đạt trong giới hạn mục 2 |
 
 Không stage Login WIP, 10 Knowledge Space LF/CRLF, cache/assets/login/components/login,
 cinematic-login test, hai offline handoff worklog hay JVM crash logs. Bảo toàn fingerprint tracked WIP trước/sau.
 Không push/merge/đổi branch/reset/stash/clean/rebase; không rebuild hoặc đổi môi trường.
 Các giới hạn runtime ở mục 2 còn là acceptance pending, không tự đánh dấu toàn bộ native/nghiệp vụ PASS.
+
+## 7. Chốt checkpoint và bổ sung owner về KPI Trang chủ
+
+- Fingerprint SHA Git của 14 tracked WIP ngoài scope giữ nguyên so với đầu task (Login, helper và Knowledge Space).
+- Docker API develop-3886427, SQL, Mailpit healthy; MinIO running. Metro 8081 vẫn chạy, HTTP status 200. Không rebuild/restart Docker.
+- Đo cuối: C 259,379,200 B; D 41,860,169,728 B; RAM 876,818,432 B. Không xóa cache/dữ liệu để lấy chỗ.
