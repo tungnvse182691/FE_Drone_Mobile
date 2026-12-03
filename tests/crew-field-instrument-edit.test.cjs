@@ -49,6 +49,19 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
   return {s,calls,saved:()=>saved,input:()=>s.nodes().find(n=>n.type==='InputField'&&n.props.label==='Dụng cụ đo thực tế')};
 }
 
+test('FIELD position editor has no unknown radio and keeps an unselected draft incomplete',async()=>{
+ const h=await mounted('Thước');
+ h.s.press('Lưu nháp số đo');await h.s.flush();
+ h.s.press('Chỉnh vị trí');h.s.render();
+ const text=h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' ');
+ assert.doesNotMatch(text,/Chưa xác định/);
+ assert.match(text,/Nhiệm vụ chưa có dữ liệu dấu mốc hợp lệ/);
+ assert.equal(h.s.nodes().some(n=>n.props.accessibilityRole==='radio'&&n.props.accessibilityState?.selected),false);
+ h.s.press('Lưu vị trí');await h.s.flush();
+ assert.equal(h.saved().locationProof,null,'removing a radio must never invent position evidence');
+ h.s.unmount();
+});
+
 test('FIELD Fast Track lists assigned rules and restores saved measurements', async () => {
   const rules = [
     {code:'Area',unit:'m²',minimum:0,maximum:3},

@@ -13,7 +13,6 @@ export function crewPositionSources(task:FieldTaskViewFact|null|undefined,geomet
     if(isCrewResourceId(task.routeVersionId))choices.push({value:'ROUTE_CHAINAGE_MARKINGS_CONFIRMED',label:'Đối chiếu lý trình'});
     if(segments.length)choices.push({value:'SEGMENT_MARKINGS_CONFIRMED',label:'Đối chiếu phân đoạn'});
   }
-  choices.push({value:'UNKNOWN',label:'Chưa xác định'});
   return {choices,segments};
 }
 

@@ -75,7 +75,7 @@ test('FIELD supplement with retained server evidence does not claim there are no
  const h=await mounted({previous:true,emptyCaptures:true});
  const text=h.s.nodes().filter(n=>n.type==='Text').map(n=>JSON.stringify(n.props.children)).join(' ');
  assert.equal(text.includes('Chưa có ảnh. Thêm ảnh hiện trường để gửi hồ sơ.'),false);
- assert.ok(text.includes('Ảnh đã gửi sẽ được giữ trong bản bổ sung. Có thể thêm ảnh mới nếu cần.'));
+ assert.ok(text.includes('Ảnh đã gửi được giữ lại. Thêm ảnh nếu cần.'));
  assert.ok(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Gửi bổ sung đo kiểm'&&!n.props.disabled));h.s.unmount();
 });
 

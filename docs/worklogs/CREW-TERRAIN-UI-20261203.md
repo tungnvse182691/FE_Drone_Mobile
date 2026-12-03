@@ -353,3 +353,52 @@ phải bằng chứng crash RoadGuard. Emulator sau interruption từng offline,
   C vẫn rất thấp; không build, không tác vụ nặng, không tự xóa cache/dữ liệu hay đổi pagefile.
   Chỉ giữ ảnh/evidence/helper read-only trên D cần cho truy vết, không video/source copy/APK mới.
   Không thu hồi dung lượng chủ động; biến động toàn máy không phải cleanup của task.
+
+## 10. Bỏ lựa chọn UNKNOWN và rút hướng dẫn hồ sơ — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; checkpoint nền d8bfaf5, BE readonly pin
+3886427274263c0531af23291e01d7154faa08a8. Owner yêu cầu bỏ lựa chọn
+“Chưa xác định” và rút chữ trong Vị trí quan sát / Ảnh bằng chứng.
+
+- Bỏ radio UNKNOWN khỏi helper tạo choices; không chọn mặc định một nguồn thay thế.
+  Các nguồn lý trình/phân đoạn/ký hiệu tấm vẫn chỉ xuất hiện khi task có dữ liệu hợp lệ.
+  Giữ xử lý UNKNOWN/null cho dữ liệu cũ; không sửa draft đã lưu, không đổi readiness BE.
+  Đối chiếu BE `FieldInspectionWorkflowRepository.Intake.cs:131–181` tại pin trên:
+  null/UNKNOWN vẫn thiếu vị trí. Ghi chú “luôn có Chưa xác định” ở mục 9 là hành vi trước sửa.
+- Tóm tắt draft trống: “Chưa bổ sung vị trí”. Không có nguồn: nói rõ nhiệm vụ thiếu dữ
+  liệu dấu mốc; không giả xác nhận. Giữ validation, đơn vị ở input, handler lưu và gửi.
+- Intro còn “Chọn dấu mốc đã đối chiếu.”; ảnh còn “Ảnh đã gửi được giữ lại. Thêm ảnh nếu cần.”
+  Không đổi card/tokens/MaterialIcons/API/security/journal hoặc upload.
+
+### Verify và review
+
+- Test RED trước sửa helper: 3 failures đúng lựa chọn UNKNOWN. Sau sửa:
+  `node --max-old-space-size=256 --test --test-concurrency=1 tests/crew-position-proof.test.cjs tests/crew-field-instrument-edit.test.cjs`: 24/24 PASS.
+- Test modal bổ sung sau lượt trên:
+  `node --max-old-space-size=256 --test --test-concurrency=1 --test-name-pattern='FIELD position editor' tests/crew-field-instrument-edit.test.cjs`: 1/1 PASS.
+  Chứng minh bỏ radio không tạo bằng chứng vị trí, lưu chưa chọn vẫn null.
+- Sau rút copy ảnh: `node --max-old-space-size=256 --test --test-concurrency=1 tests/crew-field-feedback-state.test.cjs`: 20/20 PASS.
+- `node --max-old-space-size=640 node_modules/typescript/bin/tsc --noEmit`: exit0 trước
+  lượt thay string literals cuối; tái dùng kết quả typecheck, không chạy full regression lặp.
+- Review scoped diff + caller, diff-check PASS; thay đổi chỉ choices/copy/selection presentation
+  và assertions liên quan. Không thêm dependency/icon khác, secret/PII hoặc nội dung UD-06.
+- Runtime Dev Client/Metro8081 trên emulator-5554 Android14, fixture sandbox
+  16f6fa58-2363-4b68-ac51-2ac8349aeeac (SupplementRequired), cùng source/trạng thái.
+  Mở hồ sơ và Chỉnh vị trí: đúng 2 lựa chọn thật, chưa chọn, không UNKNOWN. Copy mới hiển
+  thị ở cả 411dp/font1.0 và 360dp/font1.15, không cắt chữ/nút/icon; đã mở PNG kiểm trực tiếp.
+  Không gửi lại hồ sơ hoặc tạo fixture để chứng minh sửa presentation này.
+
+Evidence sau trong `.cache/crew-terrain-implementation-20261203/`, không stage:
+
+- `after-position-options-411-font100.png` (466170B), `after-position-options-360-font115.png` (466114B).
+- `after-field-copy-411-font100.png` (555627B), `after-field-copy-360-font115.png` (558919B).
+- Before: ảnh owner clipboard `1f6faa1d-af46-4daa-b4ef-ee74d74bdef9.png` và
+  `58a90be2-1f6e-4ef1-88b7-7565180c8aa8.png`. Ghi đè đúng ảnh411 trung gian của lượt này
+  bằng trạng thái copy cuối; không xóa cache/evidence khác.
+
+Đã restore density560/fontScale1.0; không thao tác OPPO/iPhone, không native build.
+C trước 939274240B, sau 922669056B; D trước 41840558080B, sau 41838379008B.
+Giữ 4 ảnh nhỏ phục vụ nghiệm thu; không tạo video/APK/source copy, không cleanup dữ liệu owner.
+Warning linking khi đổi density đã ghi ở mục9, ngoài scope; không coi đó là crash mới.
+WIP Auth/Login/Knowledge Space cùng untracked khác giữ nguyên, không stage vào checkpoint này.
+`NATIVE_ACCEPTANCE_VERIFIED=false`; responsive Android14 không chứng minh Android9 physical PASS.
