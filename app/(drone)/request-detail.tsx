@@ -303,10 +303,11 @@ export default function DroneRequestDetailScreen() {
         </Card>
 
         <View style={styles.actionContainer}>
-          {active ? <Button appearance="warm" variant="primary" title="Gửi dữ liệu khảo sát" textStyle={{color:colors.onPrimary}} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
+          {active ? <Button appearance="warm" variant="primary" title="Gửi dữ liệu khảo sát" textStyle={styles.actionButtonText} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
           <Button appearance="warm"
             variant="primary"
             title="Bản đồ và gói công việc"
+            textStyle={styles.actionButtonText}
             icon={<MaterialIcons name="folder-open" size={18} color={colors.onPrimary} />}
             onPress={handleOpenWorkPackage}
             style={styles.workPackageButton}
@@ -451,6 +452,7 @@ const styles = StyleSheet.create({
   techNote: { ...typography.caption, color: colors.secondary, lineHeight: 20 },
   technicalToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   actionContainer: { gap: spacing.sm, marginBottom: spacing.md },
+  actionButtonText: { ...typography.titleMd, color: colors.onPrimary },
   workPackageButton: { width: '100%', minHeight: 48, borderRadius: 12 },
   rejectButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 8, backgroundColor: colors.surface },
   rejectButtonText: { color: colors.neutral, textAlign: 'center', lineHeight: 21, flexShrink: 1 },

@@ -110,3 +110,14 @@ Tài nguyên đầu→cuối gần checkpoint: C15,555,723,264→6,144,036,864 B
 Commit nhóm: UI01 `6cf2f4b`, UI02 `4faaca2`, UI03 `2fb9c94`, UI04 `2ee5c67`; UI05 là commit chứa mục này và bốn test liên quan. Trước UI05 ahead19/behind0 so với origin/main đã fetch đầu task. WIP Auth, shared harness, Login tests, Knowledge Space và untracked cũ được bảo toàn, không stage. Không push.
 
 Trạng thái read-only cuối: Docker API develop-3886427, SQL và Mailpit healthy; MinIO running. Metro8081 trả `packager-status:running` HTTP200. Pixel density560/fontScale1.0 đã xác nhận qua ADB; không đổi cấu hình thiết bị thật.
+
+### Owner feedback — tăng chữ hai CTA chi tiết nhiệm vụ
+
+IMPLEMENT_AND_SELF_REVIEW từ HEAD `4eca42c`: hai nhãn “Gửi dữ liệu khảo sát” và “Bản đồ và gói công việc” dùng mặc định Button 14sp/20dp nên nhỏ trong ảnh owner. Áp dụng local `actionButtonText` với warm `typography.titleMd` (Roboto Medium 16sp/24dp), giữ màu trắng/cam, MaterialIcons, minHeight48 và toàn bộ handler/guard/API. Không đổi shared Button hoặc các màn khác.
+
+- TypeScript: `node --max-old-space-size=768 node_modules/typescript/bin/tsc --noEmit`, exit0.
+- Focused: `node --max-old-space-size=384 --test --test-concurrency=1 tests/operator-detail-focus.test.cjs tests/operator-ui06-crew.test.cjs`, **39/39 PASS**, exit0. Không tạo test chỉ lặp giá trị style; không chạy lại full regression, kết quả/5 failures ngoài scope ghi ở UI05 còn nguyên.
+- Android14 Dev Client emulator-5554: hai CTA vừa một dòng ở411dp/font1.0 và320dp/font1.3, chữ/icon không cắt, vùng chạm >=48dp. Compact dùng task6473d02f trạng thái Đã nhận; chỉ đọc/navigation, không dispatch upload. Khôi phục density560/font1.0 sau kiểm. Không thao tác OPPO/iPhone.
+- Evidence giữ trong `.cache/operator-terrain-implementation-20261204/`: `detail-cta-before-411.png`, `detail-cta-after-411.png`, `detail-cta-after-320-font130.png`. Ba ảnh cần cho before/after và màn nhỏ, không stage. Không xóa artifact cũ hoặc tạo build/cache lớn.
+- Cảnh báo dev linking nhiều NavigationContainers tái hiện khi density recreation; đã ghi ở UI05, nguyên nhân vẫn NOT_VERIFIED và không thuộc thay đổi typography này.
+- Storage trước→sau: C10,907,058,176→10,803,326,976 B (~10.16→10.06GiB); D41,719,885,824→41,718,198,272 B (~38.85GiB). Đây là số liệu toàn máy. Không build, dependency, Docker mutation hoặc thay endpoint. WIP cũ bảo toàn; chỉ commit source và worklog trong phạm vi, không push. **NATIVE_ACCEPTANCE_VERIFIED=false**.
