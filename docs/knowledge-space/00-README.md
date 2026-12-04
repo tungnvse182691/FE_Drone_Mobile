@@ -1,66 +1,65 @@
-# Knowledge Space — RoadGuard Mobile (Expo / React Native)
+# Knowledge Space — RoadGuard Mobile
 
-> Tài liệu tập trung dành cho thành viên nhóm, developer mới, tester, nhóm trưởng, chuẩn bị bảo vệ đồ án và AI coding agent tiếp nhận repository **FE Mobile (`com.hoanghai.roadguard`)**.
+Tài liệu cho nhóm trưởng, developer, tester, giảng viên và AI coding agent tiếp nhận FE Mobile `com.hoanghai.roadguard`. Cập nhật ngày **04/12/2026** theo phương án A đã được owner duyệt: giữ 10 tài liệu, bổ sung nội dung từ source và evidence hiện có; không thay đổi ứng dụng.
 
-## Thông tin baseline & nguồn sự thật
+## 1. Baseline và authority
 
-| Trường | Giá trị |
-| :--- | :--- |
-| **Ngày cập nhật** | `2026-12-01` |
-| **FE Mobile xuất bản** | GitHub `main`, baseline mã ứng dụng `64e2c926592b4b4715a80811737db83edfc0c2f2`. Commit bàn giao thêm đúng 10 tài liệu Knowledge Space. |
-| **Baseline rà soát local** | `ab177fc` là mốc triển khai local trước checkpoint probe `40c0de4`. RF-03 còn thay đổi chưa commit. Android 9 đang chờ nghiệm thu trên OPPO. |
-| **Backend baseline** | Snapshot `RoadGuardSystem` tại `57f5e284ce8b38fb036c92e909b99d10fdc4c376`, dùng để đối chiếu source và đọc evidence Docker. `origin/develop` được ghi nhận tại preflight là `b969cf4`. |
-| **Phạm vi đã đối chiếu** | Source FE Mobile (`app/`, `src/`, `modules/roadguard-offline-crypto/`, `plugins/`, `app.json`, `package.json`), tài liệu canonical Mobile (`docs/specs/06_Mobile-Expo/`), worklogs gần nhất (`docs/worklogs/`), và source Backend offline/auth/workflow liên quan |
-| **Trạng thái native acceptance** | `NATIVE_ACCEPTANCE_VERIFIED = false` ([modules/roadguard-offline-crypto/index.ts](../../modules/roadguard-offline-crypto/index.ts)) |
-| **Quy tắc quản trị gốc** | [AGENTS.md](../../AGENTS.md) · [skills/roadguard/SKILL.md](../../skills/roadguard/SKILL.md) |
+| Mốc | SHA / môi trường | Ý nghĩa và giới hạn |
+| --- | --- | --- |
+| FE ứng dụng đã xuất bản | `e67d08112482ea7715fb8f8a497a60ffaf2016bb`, `main` | GitHub main khớp local trước cập nhật docs: 709 commit, ahead/behind `0/0`. Các mô tả implementation trong bộ này dùng mốc này, trừ WIP được ghi riêng. Commit docs tiếp theo không thay source ứng dụng. |
+| BE local | `3886427274263c0531af23291e01d7154faa08a8` | Đã chứa OTP upstream `3c29e1f`; không cần merge lại phần này. |
+| BE Docker sandbox | `develop-3886427`, source SHA như BE local | Runtime đã được xác nhận trong worklog OTP và Operator; API 18181, SQL Server, MinIO, Mailpit. Không đồng nghĩa đang chạy GitHub develop mới nhất. |
+| GitHub BE develop | `c7f5c72191075b90b11712d1c3649c79ba816dcb` | Fetch read-only ngày 04/12. So với mốc audit `e86d198`, commit mới chỉ định dạng initializer tiến trình xử lý video; không có delta hành vi tại commit đó. |
+| GitHub BE deploy | `074ee5984d23909ede7f93cbd2ae27afad000d51` | Ref đọc được sau fetch ngày 04/12; khác mốc audit `a54bbc9`. Không dùng tên branch để suy là runtime mới nhất. DTO OTP ở ref này chưa có `expiresAt`. |
+| Ubuntu theo bàn giao 03/12 | `54e74bee52da5629c4cb3737a79c720bfa4ea441` | Mốc tài liệu bàn giao, **NOT_VERIFIED** đối với SHA đang phục vụ thực tế. Không truy cập/chuyển endpoint trong task docs. |
+| Native production | `NATIVE_ACCEPTANCE_VERIFIED=false` | Giữ gate tại [bridge native](../../modules/roadguard-offline-crypto/index.ts). Android 9 font/icon và QA signer không mở gate này. |
 
-> **Nguyên tắc vàng:** Không dùng tài liệu lịch sử hoặc WIP chưa hoàn tất để khẳng định trạng thái đã nghiệm thu. Mọi kết luận trạng thái trong Knowledge Space đều gắn nhãn minh bạch bên dưới.
+Các SHA BE là những trục độc lập. Source remote không chứng minh đã deploy; worklog HTTP/Android chỉ chứng minh đúng build, môi trường và fixture đã chạy. [Contract và delta](04-screen-api-mapping.md), [môi trường/APK](07-development-environment.md), [evidence](08-testing-and-acceptance.md).
 
----
+Authority theo [canonical governance](../specs/00_Governance/01_Authority-and-Source-of-Truth.md):
 
-## Quy ước nhãn trạng thái
+- **Business:** quyết định owner mới nhất có phạm vi/ngày/nguồn và governance.
+- **Implementation:** controller/DTO/service/repository/guard BE tại SHA đã pin và HTTP contract được ủy quyền; FE phản ánh đúng quyền server.
+- **Verification:** lệnh, SHA, môi trường, output và giới hạn. Source, logic, HTTP, Android và native là các trục riêng.
+- **Lịch sử:** scaffold/mock/spec/worklog cũ để truy vết, không cấp authority production. Canonical 17_10 không đè quyết định owner hiện hành hoặc executed evidence.
 
-| Nhãn | Ý nghĩa |
-| :--- | :--- |
-| `SOURCE_VERIFIED` | Đã đối chiếu mã nguồn hoặc contract tại SHA nêu rõ. |
-| `HOST_TEST_VERIFIED` | Đã chạy kiểm chứng trên host, ví dụ Node, JVM hoặc .NET. |
-| `RUNTIME_VERIFIED` | Đã kiểm chứng thực thi trên môi trường runtime thật (Android emulator/thiết bị + Metro + Docker Backend) và có evidence/worklog |
-| `IN_PROGRESS` | Đang triển khai (WIP), chưa hoàn tất kiểm chứng/chưa merge |
-| `NOT_RUN` | Chưa thực thi kiểm chứng ở phiên bản hiện hành |
-| `NOT_VERIFIED` | Chưa đủ bằng chứng thực thi hoặc phụ thuộc runtime probe |
-| `OUT_OF_SCOPE` | Nằm ngoài phạm vi Mobile hoặc ngoài phạm vi nghiệm thu hiện tại |
-| `HISTORICAL` | Tài liệu/artifact lịch sử chỉ để truy vết, không cấp quyền production |
+Nếu owner và implementation khác nhau, ghi EXPECTED/ACTUAL + `PRODUCT_SOURCE_GAP`. Thiếu wire/guard dùng `BE_CONTRACT_GAP`; thiếu discovery dùng `BE_DISCOVERY_GAP`; thiếu fixture dùng `BE_FIXTURE_BLOCKED`. Dừng bước phụ thuộc và tiếp tục phần độc lập an toàn. Catalog 241 operations / 223 paths / 357 schemas / 47 controllers là snapshot 15/10 tại `36c3a1d`, không phải inventory hiện hành.
 
----
+## 2. Nhãn kiểm chứng thống nhất
 
-## Danh mục tài liệu & thứ tự đọc khuyến nghị
+| Nhãn | Chỉ chứng minh |
+| --- | --- |
+| `SOURCE_VERIFIED` | Source/contract đã được đối chiếu tại mốc ghi rõ. |
+| `LOGIC_TESTED` | Logic và fixture host đã chạy; không thay HTTP/native/Android. |
+| `HOST_TEST_VERIFIED` | TypeScript, Node/JVM/.NET hoặc kiểm chứng host trong phạm vi đã ghi. |
+| `HTTP_VERIFIED` | Request thật, actor/fixture, status và receipt/readback tương ứng. |
+| `ANDROID_E2E_VERIFIED` | Ca thực thi trên Android đã ghi build/source, API level, môi trường và evidence. Emulator và thiết bị thật phải ghi riêng. |
+| `NOT_VERIFIED` | Chưa đủ bằng chứng để kết luận. |
+| `NOT_RUN` | Chưa thực thi ca kiểm chứng ở mốc được nêu. |
+| `OUT_OF_SCOPE` | Ngoài quyền hoặc phạm vi nghiệm thu hiện hành. |
 
-| # | Tài liệu | Nội dung chính | Đối tượng chính |
-| :---: | :--- | :--- | :--- |
-| 01 | [01-project-overview.md](01-project-overview.md) | Mục tiêu RoadGuard, phạm vi Mobile, 3 vai trò, quan hệ Web/BE/AI, công nghệ thực tế | Mọi thành viên, bảo vệ đồ án |
-| 02 | [02-mobile-architecture.md](02-mobile-architecture.md) | Expo Router, React Native, Zustand, API client, Auth, Native modules, SQLCipher, cấu trúc thư mục, ranh giới FE/BE | Developer mới, AI agent |
-| 03 | [03-business-workflows.md](03-business-workflows.md) | Nghiệp vụ chi tiết Reporter, Drone Operator, Repair Crew (FIELD / NORMAL / Fast Track), giao điểm PM & Supervisor | Developer, Tester, Bảo vệ đồ án |
-| 04 | [04-screen-api-mapping.md](04-screen-api-mapping.md) | Bản đồ Màn hình ↔ Route ↔ File source ↔ Role ↔ API ID ↔ Endpoint ↔ Contract/Guard | Developer, Tester |
-| 05 | [05-offline-and-sync.md](05-offline-and-sync.md) | Local draft, Offline session, Device registration, Snapshot, Signed sync, Durable journal, Upload recovery, Time Anchor, NORMAL closeout, giới hạn 42A | Developer, Tester, AI agent |
-| 06 | [06-security-and-local-storage.md](06-security-and-local-storage.md) | SecureStore, SQLCipher, Android Keystore, Media Vault, ECDSA/ECDH, binding, vòng đời khóa, tương thích Android 9 vs 12+, cách ly Production/QA | Developer, Bảo vệ đồ án, Security review |
-| 07 | [07-development-environment.md](07-development-environment.md) | Cài đặt môi trường, Docker sandbox, Metro, Expo Dev Client, Emulator, thiết bị Android thật (ADB/scrcpy), cấu hình host/port, Storage Hygiene | Developer mới, Tester |
-| 08 | [08-testing-and-acceptance.md](08-testing-and-acceptance.md) | TypeScript, targeted test, full regression, Android smoke, native probe, E2E Docker thật, evidence/worklog, phân biệt source vs runtime | Tester, Nhóm trưởng, AI agent |
-| 09 | [09-current-status.md](09-current-status.md) | Trạng thái tính đến `2026-12-01`: đã làm, đã nghiệm thu, chưa nghiệm thu, giới hạn, WIP hiện tại, bước tiếp theo | Nhóm trưởng, Toàn nhóm |
+“WIP” mô tả thay đổi chưa commit; “lịch sử” chỉ thời điểm của evidence, không thay nhãn kiểm chứng. Không dùng một nhãn runtime chung để suy tất cả các tầng đều PASS. `LOCAL_SAVED ≠ SENT ≠ FILE_VERIFIED ≠ WORK_FINISHED ≠ PM_ACCEPTED ≠ PUBLISHED`.
 
----
+## 3. Danh mục và lộ trình đọc
 
-## Lộ trình đọc nhanh theo vai trò
+| File | Nội dung | Người đọc chính |
+| --- | --- | --- |
+| [01 — Tổng quan](01-project-overview.md) | Sản phẩm, ba role Mobile, Web/BE/AI, capability và stack | Mọi thành viên |
+| [02 — Kiến trúc](02-mobile-architecture.md) | Router/state/API/native, Design System, Adaptive UI | Developer, AI agent |
+| [03 — Nghiệp vụ](03-business-workflows.md) | Auth/recovery, Reporter, Operator, Crew, authority và trạng thái | Developer, tester |
+| [04 — Screen/API](04-screen-api-mapping.md) | Đủ 40 route, API/method/path/actor/precondition và delta BE | Developer, tester |
+| [05 — Offline](05-offline-and-sync.md) | Crew signed offline; Operator cache/draft/manual resume riêng | Developer, tester |
+| [06 — Security](06-security-and-local-storage.md) | SQLCipher, MediaVault, key lifecycle, QA/production, Android 9 | Developer, reviewer |
+| [07 — Môi trường](07-development-environment.md) | Docker/Metro/ADB, endpoint, APK inventory, build và tài nguyên | Developer, tester |
+| [08 — Nghiệm thu](08-testing-and-acceptance.md) | Kết quả theo SHA/môi trường, worklog/artifact, gate còn thiếu | Tester, nhóm trưởng |
+| [09 — Trạng thái](09-current-status.md) | WIP, backlog thực sự, blocker và thứ tự tiếp theo | Nhóm trưởng, toàn nhóm |
 
-- **Nhóm trưởng / Chuẩn bị bảo vệ:** `00-README` → `01-project-overview` → `03-business-workflows` → `06-security-and-local-storage` → `09-current-status`.
-- **Developer mới / AI coding agent:** `AGENTS.md` → `00-README` → `02-mobile-architecture` → `04-screen-api-mapping` → `05-offline-and-sync` → `07-development-environment`.
-- **Tester / QA:** `01-project-overview` → `03-business-workflows` → `04-screen-api-mapping` → `07-development-environment` → `08-testing-and-acceptance` → `09-current-status`.
+- Nhóm trưởng/giảng viên: 00 → 01 → 03 → 08 → 09.
+- Developer/AI: [AGENTS](../../AGENTS.md) → 00 → 02 → 04 → 05 → 06 → 07.
+- Tester: 00 → 03 → 04 → 07 → 08 → 09.
 
-## Tài liệu tham chiếu liên quan trong repository
+## 4. Nguồn và cách sử dụng
 
-- Quản trị & quy tắc tác nghiệp: [AGENTS.md](../../AGENTS.md)
-- Spec tổng quan Mobile Expo: [docs/specs/06_Mobile-Expo/README.md](../specs/06_Mobile-Expo/README.md)
-- Ma trận màn hình/API theo vai trò:
-  - [Reporter Screen-API Matrix](../specs/06_Mobile-Expo/Reporter/01_Reporter-Screen-API-Matrix.md)
-  - [Operator Screen-API Matrix](../specs/06_Mobile-Expo/Operator/01_Operator-Screen-API-Matrix.md)
-  - [Crew Screen-API Matrix](../specs/06_Mobile-Expo/Crew/01_Crew-Screen-API-Matrix.md)
-- Nhật ký nghiệm thu gần nhất: [docs/worklogs/](../worklogs/)
+[AGENTS.md](../../AGENTS.md), [RoadGuard skill](../../skills/roadguard/SKILL.md), [DESIGN](../../skills/DESIGN.md), [review gate](../../skills/code-review/SKILL.md), [spec Mobile](../specs/06_Mobile-Expo/README.md) và ma trận [Reporter](../specs/06_Mobile-Expo/Reporter/01_Reporter-Screen-API-Matrix.md), [Operator](../specs/06_Mobile-Expo/Operator/01_Operator-Screen-API-Matrix.md), [Crew](../specs/06_Mobile-Expo/Crew/01_Crew-Screen-API-Matrix.md) là điểm vào theo phạm vi; không nạp toàn bộ lịch sử.
+
+Evidence tập trung tại **08**, backlog tại **09**. Các ảnh/JSON/TAP trong `.cache` chỉ lưu local, không có trên GitHub; bộ này ghi tên artifact và dẫn worklog đã commit để truy vết, không tạo link giả hoặc commit cache. Master Spec Warm Minimalism nằm ngoài repo: quyết định phù hợp source được tóm tắt tại 02, không phụ thuộc đường dẫn cá nhân.

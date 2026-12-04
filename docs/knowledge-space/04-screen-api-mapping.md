@@ -1,10 +1,59 @@
 # 04. Bản đồ màn hình và API
 
-> Cập nhật ngày 01/12/2026. FE xuất bản `64e2c92`, snapshot BE đối chiếu `57f5e28`. Bảng mô tả wiring và contract theo source.
+> Cập nhật 04/12/2026. Source FE và từng mốc BE theo [00](00-README.md#1-baseline-và-authority). Bảng ghi wiring/contract, không tự cấp nhãn HTTP hoặc Android PASS.
 
 Các đường dẫn dưới đây tương đối với `/api/v1`. `B` là `Authorization: Bearer`, `K` là `Idempotency-Key`, `V` là `If-Match` mạnh của tài nguyên đang ghi, `—` là không có ba header nghiệp vụ này. Mỗi nhóm ghi vai trò của luồng được mô tả. Backend đánh giá quyền và phạm vi cụ thể của từng request.
 
 ID tra theo [API Catalog canonical](../specs/04_API-Contracts/02_Full-API-Catalog.md). “Delta” đánh dấu endpoint đối chiếu từ source BE sau snapshot catalog. API-237 cho upload cancel là tên dùng trong caller/worklog Operator.
+
+## 0. Inventory đủ 40 màn theo source
+
+Không tính root `app/index.tsx` và các `_layout.tsx`. Route group là một phần đường dẫn điều hướng, không được bỏ để đoán actor. `G` = khách; `R` = Reporter; `C` = Repair Crew; `O` = Drone Operator. Mỗi link trỏ file màn; API chi tiết/method/header nằm trong các nhóm 1–7 bên dưới.
+
+| Route | Source | Actor và precondition | Nhóm API/chức năng |
+| --- | --- | --- | --- |
+| `/(auth)/index` | [index](../../app/%28auth%29/index.tsx) | G; actor có phiên đi qua guard | Login 002; recovery/reset theo lựa chọn vai trò |
+| `/(auth)/register` | [register](../../app/%28auth%29/register.tsx) | G, thông tin đăng ký hợp lệ | 010; không persist password để recovery |
+| `/(auth)/otp-verify` | [otp-verify](../../app/%28auth%29/otp-verify.tsx) | Intent/context đăng ký hợp lệ | 011/012; expiry authoritative |
+| `/(auth)/force-change-password` | [force-change-password](../../app/%28auth%29/force-change-password.tsx) | Forced context do login cấp | 005; không dùng phiên tự chế |
+| `/(reporter)/home` | [home](../../app/%28reporter%29/home.tsx) | G/R, UI theo phiên | Cổng phản ánh/điểm vào 215 |
+| `/(reporter)/report` | [report](../../app/%28reporter%29/report.tsx) | G được xem; gửi cần R hợp lệ + ảnh VERIFIED | 211–214/208/216 |
+| `/(reporter)/capture` | [capture](../../app/%28reporter%29/capture.tsx) | G/R đúng capture context và camera permission | Camera/GPS/Vault local; không tự nộp |
+| `/(reporter)/uploads` | [uploads](../../app/%28reporter%29/uploads.tsx) | R, đúng actor/environment | Hàng đợi private uploads/readback |
+| `/(reporter)/track` | [track](../../app/%28reporter%29/track.tsx) | R, chỉ phản ánh của mình | 215 |
+| `/(reporter)/report-detail` | [report-detail](../../app/%28reporter%29/report-detail.tsx) | R sở hữu/được nhận publication hợp lệ | 217/218/210 |
+| `/(reporter)/report-supplement` | [report-supplement](../../app/%28reporter%29/report-supplement.tsx) | R, reportId/version hiện hành, ảnh VERIFIED | 219 + V/K; 412 tải lại |
+| `/(reporter)/feedback` | [feedback](../../app/%28reporter%29/feedback.tsx) | R, context phản hồi sau thao tác | Presentation/kết quả luồng; không gán API mới |
+| `/(reporter)/account` | [account](../../app/%28reporter%29/account.tsx) | G/R theo guard | Điểm vào login/profile; không public tracking |
+| `/(reporter)/profile` | [profile](../../app/%28reporter%29/profile.tsx) | R có phiên | 047/004/007 |
+| `/(crew)/home` | [home](../../app/%28crew%29/home.tsx) | C đúng phiên/phân công | 037/049; tổng quan và local pending |
+| `/(crew)/tasks` | [tasks](../../app/%28crew%29/tasks.tsx) | C trong phạm vi hiện hành | 037/078 |
+| `/(crew)/receiving` | [receiving](../../app/%28crew%29/receiving.tsx) | C là người nhận, version hiện hành | 135/136/137; không gọi 138 như Supervisor |
+| `/(crew)/wo-detail` | [wo-detail](../../app/%28crew%29/wo-detail.tsx) | C, project/task đúng assignment | 080/088/094/096, context sửa thật |
+| `/(crew)/navigation` | [navigation](../../app/%28crew%29/navigation.tsx) | C có điểm đích từ task | Geometry/Google Maps đến defect |
+| `/(crew)/task-map` | [task-map](../../app/%28crew%29/task-map.tsx) | C, geometry đúng task | 087 |
+| `/(crew)/report-defect` | [report-defect](../../app/%28crew%29/report-defect.tsx) | C, field draft/start và task hợp lệ | Nhập số đo/vị trí theo context; 080/146 |
+| `/(crew)/viewfinder` | [viewfinder](../../app/%28crew%29/viewfinder.tsx) | C, draft/capture purpose hợp lệ | Camera/GPS/MediaVault; không tự gán VERIFIED |
+| `/(crew)/field-review` | [field-review](../../app/%28crew%29/field-review.tsx) | C, start-origin/nháp/phiên và quyền tương ứng | 093/094/095/096/146; offline signed khi đủ gate |
+| `/(crew)/progress` | [progress](../../app/%28crew%29/progress.tsx) | C, repair binding/itemVersion/safety | 152–156/161/160; MEASURE_ONLY không sửa |
+| `/(crew)/complete` | [complete](../../app/%28crew%29/complete.tsx) | C, finish receipt/AFTER/binding hợp lệ | 157/150 và readback; không tự nghiệm thu |
+| `/(crew)/repair-correction` | [repair-correction](../../app/%28crew%29/repair-correction.tsx) | C, current review/intake lineage | 159 + V/K |
+| `/(crew)/sync` | [sync](../../app/%28crew%29/sync.tsx) | C, identity + enrollment/snapshot/native gate | 116–118/127/128, Time Anchor/130 |
+| `/(crew)/sync-details` | [sync-details](../../app/%28crew%29/sync-details.tsx) | C, journal đúng actor/env/session | 115/123, durable per-item ACK/admission |
+| `/(crew)/notifications` | [notifications](../../app/%28crew%29/notifications.tsx) | C, scope thông báo đúng quyền | 039–042, GET scope trước mở nguồn/read |
+| `/(crew)/profile` | [profile](../../app/%28crew%29/profile.tsx) | C, phiên/profile hiện hành | 047/004/007, trạng thái thiết bị |
+| `/(drone)/home` | [home](../../app/%28drone%29/home.tsx) | O, nhiệm vụ trong scope | 038, local pending |
+| `/(drone)/requests` | [requests](../../app/%28drone%29/requests.tsx) | O được giao nhiệm vụ | 038/226 |
+| `/(drone)/request-detail` | [request-detail](../../app/%28drone%29/request-detail.tsx) | O, task/version/assignment hiện hành | 226/227, datasets/026/025/028 |
+| `/(drone)/request-decline` | [request-decline](../../app/%28drone%29/request-decline.tsx) | O, lý do + V/K + trạng thái cho phép | 230 |
+| `/(drone)/work-package` | [work-package](../../app/%28drone%29/work-package.tsx) | O, task package được ghim | 225/104 theo scope |
+| `/(drone)/survey-map` | [survey-map](../../app/%28drone%29/survey-map.tsx) | O, package/geometry task | Bản đồ, rendezvous/access point; không sửa geometry |
+| `/(drone)/upload` | [upload](../../app/%28drone%29/upload.tsx) | O, current assignment/drone/version, media hợp lệ | Eligible drones, 233–237/029/229 |
+| `/(drone)/sync` | [sync](../../app/%28drone%29/sync.tsx) | O, upload/draft cùng identity | Manual resume/cancel/readback; không API-130 |
+| `/(drone)/log` | [log](../../app/%28drone%29/log.tsx) | O, journal/dataset được quyền đọc | Dataset/task readback; không fake receipt |
+| `/(drone)/profile` | [profile](../../app/%28drone%29/profile.tsx) | O có phiên | 047/004/007 |
+
+Tổng: **Auth 4 + Reporter 10 + Crew 16 + Operator 10 = 40**. Đây là inventory source, không phải 40 màn đều được Android E2E mọi trạng thái. Layout có thể ẩn dock ở camera/map/keyboard theo chủ đích; không thêm route Notifications hoặc quản lý drone cho Operator chỉ để khớp demo.
 
 ## 1. Đăng nhập và tài khoản
 
@@ -152,3 +201,20 @@ PUT part gửi trực tiếp đến kho file bằng URL ký trước và header 
 | API-129 | `POST /projects/{projectId}/offline/starts/reconcile` | B + K | Đối soát mốc bắt đầu theo lineage được cấp. |
 
 Các đường đọc grant/package/artifact 42A thuộc hồ sơ lịch sử có quyền tương ứng. Xem [ma trận Crew](../specs/06_Mobile-Expo/Crew/01_Crew-Screen-API-Matrix.md) và [luồng ngoại tuyến](05-offline-and-sync.md).
+
+## 8. Contract tích hợp và delta Backend
+
+| Capability | Source và trạng thái FE | Ranh giới cần giữ |
+| --- | --- | --- |
+| OTP đăng ký `expiresAt`, status/code expiry/recovery | **Đã tích hợp** tại 96bc819/b7a3000; HTTP/Mailpit/Pixel trên Docker local. [DTO BE local](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/3886427274263c0531af23291e01d7154faa08a8/RoadGuardSystem.DTOs/Authentication/RegistrationIntentResponseDto.cs) | Không đưa expiry trở lại backlog “BE chưa có”. Gmail Ubuntu và contract runtime ở đó chưa xác minh. |
+| Reset password Reporter | **Đã tích hợp**, riêng request/confirm; internal employee UI hướng admin | Không dùng opaque 202 làm bằng chứng email tồn tại hoặc mail đã giao. |
+| FastTrack đơn vị/ngưỡng gốc API-146 | **Đã tích hợp** ff7458f; Area/DepressionDepth theo PM | Không tự quy đổi nháp cũ hoặc eligibility; giữ bootstrap API-080/itemVersion. |
+| Eligible drones, dataset retry/readback, cancel upload | **Đã tích hợp** các caller Operator hiện hành | Không đưa thành missing API do đọc bàn giao BE cũ. Trạng thái sâu Terrain còn thiếu Android evidence, xem 08. |
+| Metadata `originalName` tùy chọn | [DTO develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/c7f5c72191075b90b11712d1c3649c79ba816dcb/RoadGuardSystem.DTOs/Files/FileMetadataResponseDto.cs) giữ id/status/checksum/mediaType/size/version | Delta additive; chưa ghi nhận FE sử dụng đầy đủ trường mới hoặc nghiệm thu runtime. Không bỏ fallback tên đã có. |
+| Crew `visitObservation` | [DTO develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/c7f5c72191075b90b11712d1c3649c79ba816dcb/RoadGuardSystem.DTOs/Inspections/FieldInspectionWorkflowDtos.cs): input/view có outcome/occurredAt/detail/inspectedArea | **BE mới, FE chưa tích hợp** trong luồng FIELD hiện hành; cần đánh giá contract/guard và UX theo task được duyệt, không thêm payload giả trong docs task. |
+| Drone registry | [Controller develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/c7f5c72191075b90b11712d1c3649c79ba816dcb/RoadGuardSystem.API/Controllers/DronesController.cs) và guard service theo Supervisor | `OUT_OF_SCOPE` đối với quyền quản lý của Mobile Operator; eligible drones theo nhiệm vụ là capability khác. |
+| Survey preview/review mới | Source remote chủ yếu phục vụ Web/PM | Không tự mở Mobile mutation hoặc tuyên bố đã nghiệm thu video lớn/coverage. |
+
+Remote develop mới hơn local/Docker không chứng minh runtime có mọi delta. Ref deploy sau fetch hiện ở `074ee59`, DTO đăng ký vẫn chỉ intentId/status/resendAfterSeconds ([permalink](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/074ee5984d23909ede7f93cbd2ae27afad000d51/RoadGuardSystem.DTOs/Authentication/RegistrationIntentResponseDto.cs)); FE yêu cầu expiresAt phải đối chiếu SHA/OpenAPI runtime trước handoff. Task này không merge BE, không đổi Docker/endpoint. Mốc Ubuntu trong 00 chỉ là tài liệu, không thay bằng SHA branch deploy.
+
+Khi bổ sung operation, ghi method/path/actor/status/SHA/delta và preconditions; không tự tạo API ID sau catalog lịch sử. `SOURCE_VERIFIED` về wiring không thay `HTTP_VERIFIED` hoặc `ANDROID_E2E_VERIFIED` tại [08](08-testing-and-acceptance.md).

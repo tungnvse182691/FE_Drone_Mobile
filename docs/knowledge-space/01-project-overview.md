@@ -1,6 +1,6 @@
 # 01. Tổng quan dự án RoadGuard Mobile
 
-> Cập nhật: `2026-12-01` · FE xuất bản `64e2c92` · BE đối chiếu `57f5e28` · Trạng thái: `SOURCE_VERIFIED`
+> Cập nhật: `2026-12-04` · `SOURCE_VERIFIED` theo [baseline và authority](00-README.md#1-baseline-và-authority). Kết quả thực thi nằm tại [08](08-testing-and-acceptance.md).
 
 ## 1. Mục tiêu của hệ thống RoadGuard
 
@@ -53,7 +53,8 @@ Theo [AGENTS.md](../../AGENTS.md), mọi màn hình và tài liệu Mobile phả
 - **Nhận diện thương hiệu:** Công ty TNHH Xây dựng **Bê tông Hoàng Hải**, package Android/iOS `com.hoanghai.roadguard`, URL scheme `roadguard`, email nội bộ `@hoanghai.vn`.
 - **Quy tắc UD-06:** UI trong `app/` **không nhập và không hiển thị tiền, dự toán, kinh phí hoặc định mức/tiêu hao vật tư**. Chỉ dùng **phương án kỹ thuật + kích thước thực tế (m²/cm/m) + thời hạn**.
 - **Danh mục 5 mã hư hỏng BTXM chuẩn** ([src/constants/defect-types.ts](../../src/constants/defect-types.ts)): `POTH_DEEP`, `DEPR_POND`, `EDGE_BRK`, `SLAB_CRK`, `SHLD_EROS`. Không dùng thuật ngữ asphalt hoặc LiDAR.
-- **Hệ tọa độ:** GeoJSON/WGS84 trên wire luôn theo thứ tự `[lon, lat]`.
+- **Hệ tọa độ:** GeoJSON/WGS84 trên wire luôn theo thứ tự `[lon, lat]`. Google Maps dẫn Crew đến defect, Operator đến rendezvous/access point.
+- **BTXM:** TCVN 10380:2014; dày 18–22 cm, tấm 3,5 × 5,0 m theo quy định dự án. Pilot ĐH.05/Bình Chánh là bối cảnh tài liệu, không phải dữ liệu runtime tự tạo.
 
 ---
 
@@ -69,6 +70,14 @@ Theo [AGENTS.md](../../AGENTS.md), mọi màn hình và tài liệu Mobile phả
 | **Lưu trữ & bảo mật cục bộ** | `expo-sqlite` `~58.0.17` (`useSQLCipher: true`), `expo-secure-store` `~58.0.3`, `expo-crypto` `~58.0.8` | Cơ sở dữ liệu mã hóa SQLCipher, khóa thiết bị và lưu trữ bí mật phiên |
 | **Native module tùy biến** | `modules/roadguard-offline-crypto` (Kotlin + Java + C++/JNI) | Android Keystore, ECDSA P-256, Local Media Vault AES-GCM, đồng hồ đơn điệu Time Anchor |
 | **Phần cứng & media** | `expo-camera`, `expo-location`, `expo-image-picker`, `expo-media-library`, `expo-document-picker`, `expo-file-system`, `expo-video`, `react-native-webview` | Chụp ảnh, thu thập GPS, chọn tệp video, phát video và hiển thị bản đồ/tài liệu |
-| **Đóng gói Dev Client** | `expo-dev-client` `~58.0.20`, plugin [plugins/withRoadGuardAndroidSecurity.js](../../plugins/withRoadGuardAndroidSecurity.js) | Chạy native modules (SQLCipher, `RoadguardOfflineCrypto`), cấu hình bảo mật Android và `fontScale` |
+| **Đóng gói Dev Client** | `expo-dev-client` `~58.0.20`, plugin [plugins/withRoadGuardAndroidSecurity.js](../../plugins/withRoadGuardAndroidSecurity.js) | Chạy native modules (SQLCipher, `RoadguardOfflineCrypto`), bảo mật Android và xử lý Activity khi `fontScale` thay đổi; không khóa cỡ chữ |
 
 Dataset mới của Operator dùng một video trong `videoFileIds`, `telemetryFileIds = []` và cặp video có `telemetryFileId = null`, `timeOffsetMilliseconds = 0`. UI hiện tại chọn video. Backend vẫn có contract telemetry và dữ liệu SRT cũ vẫn có thể xuất hiện khi đọc lại hồ sơ. Xem [luồng Operator](03-business-workflows.md#2-luồng-drone-operator-drone_operator).
+
+## 6. Capability hiện hành và ranh giới nghiệm thu
+
+- **Auth/Reporter:** đã tích hợp OTP `expiresAt`, recovery phiên đăng ký và reset mật khẩu Reporter; tài khoản nội bộ được hướng dẫn liên hệ quản trị viên. Mailpit local không chứng minh Gmail Ubuntu đã gửi thành công.
+- **Crew:** giữ các nhánh NORMAL/Fast Track/MEASURE_ONLY, số đo theo chính sách PM và signed offline khi đủ điều kiện. “Sẵn sàng offline” phụ thuộc enrollment/snapshot/native/phiên thực tế, không phải quyền suy từ một nhãn UI.
+- **Operator:** nhiệm vụ được giao, eligible drones, upload cancel/retry, video-only dataset và readback đã có implementation. Offline là tải dữ liệu trước, nháp media và manual resume; không có quyền accept/start bằng Crew signed sync.
+- **UI:** Auth Warm Minimalism; Reporter/Crew/Operator Cinematic Terrain + Warm Minimalism đã có source. Cinematic Login còn WIP. Giữ Roboto, MaterialIcons, logo chính thức và Adaptive Layout; xem [Design System](02-mobile-architecture.md#7-design-system-và-adaptive-ui).
+- **Phân biệt capability và acceptance:** đủ 40 route không nghĩa mọi trạng thái đã chạy trên Android. Native production signer, Terrain UI trên OPPO/iPhone, video DJI lớn và upload bị ngắt vẫn có giới hạn tại [08](08-testing-and-acceptance.md) và [09](09-current-status.md).

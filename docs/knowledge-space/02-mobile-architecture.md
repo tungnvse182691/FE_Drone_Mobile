@@ -1,6 +1,6 @@
 # 02. Kiến trúc FE Mobile
 
-> Cập nhật: `2026-12-01` · FE xuất bản `64e2c92` · BE đối chiếu `57f5e28` · Trạng thái: `SOURCE_VERIFIED`
+> Cập nhật: `2026-12-04` · Implementation theo [baseline](00-README.md#1-baseline-và-authority); runtime acceptance được tách tại [08](08-testing-and-acceptance.md).
 
 ## 1. Cấu trúc thư mục thực tế
 
@@ -44,7 +44,7 @@ Thiết kế điều hướng tuân thủ các bất biến trong [app/_layout.t
   - `(reporter)`: một số màn khởi đầu cho khách (`home`, `report`, `account`, `capture`) mở được trước đăng nhập; các màn tra cứu/bổ sung yêu cầu phiên `REPORTER` đã xác thực.
   - `(drone)`: chỉ cho `DRONE_OPERATOR`.
   - `(crew)`: chỉ cho `REPAIR_CREW`.
-- **Xử lý thay đổi cỡ chữ Android (`fontScale`):** Plugin [plugins/withRoadGuardAndroidSecurity.js](../../plugins/withRoadGuardAndroidSecurity.js) bổ sung cờ `fontScale` vào `android:configChanges` của `MainActivity` để ngăn Android hủy/tạo lại Activity gây chồng lặp Expo Router root (`RUNTIME_VERIFIED` trên emulator API 34 ngày `2026-11-30`).
+- **Xử lý thay đổi cỡ chữ Android (`fontScale`):** Plugin [plugins/withRoadGuardAndroidSecurity.js](../../plugins/withRoadGuardAndroidSecurity.js) bổ sung cờ `fontScale` vào `android:configChanges` của `MainActivity`. Checkpoint 30/11 đã kiểm việc đổi cỡ chữ trên emulator API 34; không khóa scaling. Cảnh báo development linking sau density recreation ở lượt Terrain vẫn có nguyên nhân chưa xác minh, xem [09](09-current-status.md).
 
 ---
 
@@ -67,8 +67,9 @@ Thiết kế điều hướng tuân thủ các bất biến trong [app/_layout.t
   - Mọi lỗi HTTP `application/problem+json` được phân tích qua [src/api/problemDetails.ts](../../src/api/problemDetails.ts) và giữ nguyên status/code/correlationId.
   - Gửi `Idempotency-Key` và `If-Match` theo contract của từng operation. Khi cần `If-Match`, dùng strong ETag/rowversion của đúng tài nguyên. Xem [ma trận API và header](04-screen-api-mapping.md) để đối chiếu các điều kiện và xử lý HTTP `409`, `412`, `428`.
 - **Cơ chế phân giải `API_BASE_URL`:**
-  1. Ưu tiên `EXPO_PUBLIC_API_HOST` + `EXPO_PUBLIC_API_PORT` (mặc định cổng `18081`, Docker sandbox QA thường dùng `18181`).
-  2. Nếu không cấu hình host: Android tự chọn `http://10.0.2.2:<port>/api/v1` (alias host trên emulator), Web/mặc định chọn `http://localhost:<port>/api/v1`.
+  1. Ưu tiên **`EXPO_PUBLIC_API_BASE_URL` đầy đủ** nếu có: trim, bỏ dấu `/` cuối, chỉ nhận HTTP(S), không credential/query/fragment; URL sai bị từ chối.
+  2. Sau đó `EXPO_PUBLIC_API_HOST` + `EXPO_PUBLIC_API_PORT` (mặc định `18081`, sandbox QA dùng `18181`).
+  3. Không có host: Android dùng `http://10.0.2.2:<port>/api/v1`; iOS simulator/Web dùng localhost. Thiết bị thật cần cấu hình kết nối phù hợp. Không tự chuyển môi trường; URL còn là thành phần identity của dữ liệu offline.
 
 ---
 
@@ -98,3 +99,84 @@ Nằm tại [modules/roadguard-offline-crypto/](../../modules/roadguard-offline-
 | **Offline & Idempotency** | Ghi durable journal trước POST, giữ bất biến body/key/chữ ký, đối chiếu readback khi mất kết nối | Kiểm tra `Idempotency-Key`, `If-Match`, chữ ký P-256, snapshot lineage, chống replay và trả per-item receipt |
 
 Phiên bản cài đặt theo [package-lock.json](../../package-lock.json). [package.json](../../package.json) khai báo React Native `0.88.1` và khoảng Dev Client `~58.0.20`. Lockfile tại baseline chốt lần lượt `0.88.1` và `58.0.21`.
+
+## 7. Design System và Adaptive UI
+
+### 7.1. Hướng thiết kế và quyết định owner
+
+**Cinematic Terrain + Warm Minimalism**: header nâu tối có contour địa hình, hero theo vai trò ở trang chủ, nội dung tác nghiệp trên nền sáng ấm, card gọn và CTA cam rõ. Owner đã duyệt hướng này cho Reporter, Crew và Operator; các màn sâu đồng bộ cùng hệ thống thay vì lặp ảnh hero ở mọi màn. Màu/token hiện hành là authority implementation, ảnh demo không cấp phép thay logic hoặc ép giống từng pixel.
+
+Logo chính thức [logo_hoanghai_icon.png](../../assets/logo_hoanghai_icon.png) có nền trong suốt; phần xe màu navy là nội dung logo. Dùng `resizeMode="contain"`, giữ tỷ lệ; không tint, thêm nền/khung để che logo hoặc tự thay nhận diện. Tên doanh nghiệp là **Bê tông Hoàng Hải**.
+
+Auth đã có Warm Minimalism. **Cinematic Login còn WIP chưa xuất bản** trong cây làm việc; không lấy preview đang mở trên Metro làm bằng chứng GitHub main đã có Login đó. Master Spec ngoài repo đã được đối chiếu: hướng thị giác, logo, palette ấm, hierarchy gọn và khả năng đọc trên điện thoại được diễn giải ở đây theo source hiện hành.
+
+### 7.2. Palette và semantic tokens
+
+Nguồn duy nhất: [src/design-tokens.ts](../../src/design-tokens.ts). Không sao chép bảng màu riêng vào mỗi màn. Alias `colors`/`typography` cũ vẫn tồn tại cho caller chưa opt-in; không đổi global alias để vô tình đổi các role khác.
+
+| Nhóm token | Giá trị | Cách dùng |
+| --- | --- | --- |
+| `warmColors.background`, `surface`, `surfaceWarm` | `#FEFAF7`, `#FFFFFF`, `#FEFDFC` | Nền màn, surface trắng, card ấm |
+| `shell`, `surfaceHover` | `#FEF5EF`, `#FFF3E9` | Nền shell và phản hồi nhấn nhẹ |
+| `accent`, `primary`, `primaryDark` | `#F47C20`, `#C44D0A`, `#A83E08` | Điểm nhấn; CTA chính; trạng thái nhấn CTA |
+| `accentText` / `brandGold` / `focus` | `#A94109` | Chữ nhấn, link/focus có độ tương phản trên nền sáng |
+| `accentSoft`, `accentSubtle`, `accentBorder` | `#FEE9D5`, `#FFF2E7`, `#E9A77E` | Nền/border nhấn; không tô mọi surface thành cam |
+| `onSurface` / `neutral`, `secondary`, `muted` | `#241D19`, `#645B55`, `#756A62` | Chữ chính, chữ phụ và thông tin bổ trợ |
+| `border`, `divider` | `#EADFD7`, `#F0E7E0` | Viền card/input và đường chia |
+| `disabledBg`, `disabledText`, `overlay` | `#F3EEEA`, `#776D65`, `rgba(36,29,25,0.36)` | Disabled và nền modal; disabled phải có lý do nghiệp vụ |
+| `reporterTerrain.header`, `onHeader`, `onHeaderMuted` | `#35241C`, `#FFF9F3`, `#EAD8CA` | Header Terrain dùng lại giữa các role |
+| `success`, `warning`, `error`, `info` (kế thừa) | `#2F9E44`, `#F59E0B`, `#E5484D`, `#3B82F6` | Trạng thái có text/icon đi kèm; không chỉ phân biệt bằng màu |
+
+Camera/map/video là ngoại lệ có chủ đích: camera dùng nền tối và overlay trạng thái trắng dễ đọc; map ưu tiên vùng quan sát và control rõ; video giữ nền/control phù hợp media. Hai ô video Operator dùng surface trung tính theo owner, không tô cam toàn khối. Ngoại lệ không thay palette nghiệp vụ hoặc bộ icon.
+
+### 7.3. Typography, spacing, radius và icon
+
+Roboto **400/500/700** tương ứng `Roboto`, `Roboto-Medium`, `Roboto-Bold`. Dùng font face đã preload/nhúng thay vì ép weight làm Android 9 rơi về font hệ thống. Sansation legacy vẫn có cho caller cũ; không thay Roboto Warm một cách tùy ý.
+
+| `warmTypography` | Font | Cỡ chữ / lineHeight |
+| --- | --- | --- |
+| `headlineLg` | Roboto-Bold | 24 / 32 |
+| `titleLg` | Roboto-Bold | 20 / 28 |
+| `titleMd` | Roboto-Medium | 16 / 24 |
+| `bodyLg` | Roboto | 16 / 24 |
+| `bodyMd` | Roboto | 14 / 20 |
+| `labelLg` | Roboto-Medium | 14 / 20 |
+| `labelSm` | Roboto-Medium | 12 / 18 |
+| `caption` | Roboto | 12 / 18 |
+
+Font size theo đơn vị text React Native và tiếp tục chịu system fontScale; lineHeight trong style là giá trị nền, không phải cách khóa accessibility. Không dùng fixed-height text container gây cắt dấu tiếng Việt khi cỡ chữ tăng.
+
+`spacing`: xs **4**, sm **8**, md **16**, lg **24**, xl **32**; `screenMargin` và `cardPadding` **16**. `radius`: sm **4**, md **8**, lg **12**, xl **20**, full **9999**. Card cơ sở radius12/padding16; Reporter card opt-in radius20, border token và shadow nhẹ/không elevation. Chọn variant theo nhóm đã duyệt, tránh tự tạo nhiều thang spacing.
+
+Chỉ dùng **Google MaterialIcons** từ thư viện hiện hành; giữ preload `MaterialIcons.font` tại root và native font asset. Không cài bộ icon mới. Kích thước icon nhỏ hơn không đồng nghĩa vùng chạm nhỏ hơn: control tương tác tối thiểu **48dp**. Bảo toàn các fix `3e48edb`, `07dbf8f`, `45f457f` và native SHA256 `59aa464`; font/icon compatibility không thay production security gate.
+
+### 7.4. Shared components và appearance thực tế
+
+| Thành phần | Cơ chế implementation | Quy tắc tiếp tục phát triển |
+| --- | --- | --- |
+| [AppHeader](../../src/components/AppHeader.tsx) | Crew theo role; `crewHero`, `operatorCompact`, `operatorHero`; contour/brand/action slots | Header trang chủ gắn hero; màn sâu compact, back/avatar/icon không đè tên thương hiệu. Tính ngân sách chữ theo viewport/fontScale. |
+| [ReporterHeader](../../src/components/ReporterHeader.tsx) | Header riêng Reporter, dùng token Terrain | Giữ nhận diện chung; hero chỉ ở ngữ cảnh được duyệt. |
+| [SafeAreaScreen](../../src/components/SafeAreaScreen.tsx) | `default`, `warm`, `reporter`, `crew`, `operator`; scroll và keyboard-aware | Nền/screen inset opt-in. Android `ProviderInsetScreens` dùng nearest provider, không tạo provider mới hoặc cộng native inset lần hai. |
+| [Button](../../src/components/Button.tsx), [InputField](../../src/components/InputField.tsx) | `appearance="warm"` hoặc default, minHeight48 | Chiều cao tăng theo nội dung; giữ validation, loading, disabled, handler và accessibility. |
+| [Card](../../src/components/Card.tsx) | Card cơ sở nhận `style`; không có prop appearance | Dùng style/token role như [reporterCard](../../src/components/reporter/appearance.ts), không mô tả một API component chưa tồn tại. |
+| [BottomNav](../../src/components/BottomNav.tsx) | `default`, `reporter`, `crew`; active route theo danh sách route chính xác | Operator tái dùng appearance Crew ở layout; icon22 mặc định, compact20; label cho phép co hợp lý, tab minHeight48. |
+
+BottomNav có minHeight64 và padding dọc8 trong source, không phải chiều cao tuyệt đối khóa mọi fontScale. Bottom system inset thuộc route layout/dock; SafeAreaScreen chỉ xử lý top/left/right. Kiểm ownership trước khi thêm padding để không tạo hai lớp system navigation. Screen cần ẩn dock theo cấu trúc route hiện hành vẫn giữ chủ đích đó.
+
+### 7.5. Adaptive Responsive Layout
+
+Mục tiêu là **giữ bố cục, tỷ lệ thị giác và mật độ tương đồng** với Pixel đã duyệt, đồng thời tôn trọng viewport và cỡ chữ thật. Không hardcode model OPPO, không nhân toàn app bằng một hệ số, không khóa fontScale hay yêu cầu người dùng đổi cỡ chữ.
+
+[crewAdaptiveLayout](../../src/components/crew/crewAdaptiveLayout.ts) dùng `useWindowDimensions` ở caller và ngân sách chiều rộng chữ theo fontScale. `crewCompact` kích hoạt khi width **<380dp**: inset12, logo40, headerIcon22, navIcon20, body13/20, header13/18, nav11/16, headline24/32, metric24/30. Đây là token visual theo không gian; vùng chạm vẫn ≥48dp. Header có thể xếp brand khi text budget thiếu, không làm chữ bị cắt.
+
+- Ưu tiên hai cột KPI/card và dock; chỉ xuống hàng khi chiều rộng thực sau padding/icon và text scaling không đủ. Ví dụ Home Crew giữ hai KPI ở 360/font1.15 và 360/font1.3 trong evidence, 320/font1.3 cho phép xếp hàng dọc.
+- Dùng flex, `minWidth:0`, `flexShrink` có chọn lọc, wrap và scroll cho nội dung dài. Không ép mọi card cùng chiều cao nếu phải cắt ngày tháng, đơn vị hoặc lỗi validation.
+- Visual header/hero/logo/card có compact variant vừa đủ; CTA/input cần vùng chạm và chiều cao co giãn. Giữ keyboard handling theo màn, scroll được đến input/CTA trên màn thấp.
+- Chuẩn đối chiếu chính: **Pixel 411dp/fontScale1.0**; cấu hình mô phỏng hẹp **360dp/fontScale1.15** theo OPPO A31 720×1600/density320/API 28. Phủ thêm **320, 390, 430dp**, fontScale **1.3** và màn lớn khi thích hợp. Không suy rằng mọi màn đã chạy đủ tích Descartes các cấu hình này.
+- Khi nghiệm thu: so cùng role/màn/trạng thái, kiểm header/hero/card/KPI/button/input/modal/form dài/dock, safe area và keyboard; hoàn nguyên density/fontScale emulator sau test.
+
+### 7.6. Motion và ranh giới nghiệm thu
+
+Ưu tiên ảnh tĩnh tốt kết hợp fade/translate/scale nhỏ và press feedback; không dùng video nền/3D hoặc animation nặng cho tác nghiệp. Dùng library đã có, hỗ trợ **Reduced Motion**, cleanup listener và dừng phù hợp khi background/unmount. Source đã commit có [CrewMotion](../../src/components/crew/CrewMotion.tsx). WIP `src/components/login/LoginMotion.tsx` có native-driver opacity/transform, Reduce Motion và xử lý keyboard/background; file này **chỉ local, chưa nằm trong baseline GitHub**, vì vậy không coi là implementation đã publish.
+
+**Design guideline** ở mục này hướng dẫn tiếp tục phát triển; **implementation** là source tại baseline; **runtime acceptance** chỉ gồm màn/trạng thái/cấu hình có worklog ở [08](08-testing-and-acceptance.md). Responsive trên Pixel API 34 không chứng minh Android 9 physical hoặc iPhone PASS. Không mở native production gate bằng một kết quả UI.

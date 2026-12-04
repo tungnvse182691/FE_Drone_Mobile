@@ -1,6 +1,6 @@
 # 07. Môi trường phát triển (Development Environment)
 
-> Cập nhật: `2026-12-01` · FE xuất bản `64e2c92` · BE đối chiếu `57f5e28` · Trạng thái: `SOURCE_VERIFIED`
+> Cập nhật: `2026-12-04` · [Baseline FE/BE/runtime](00-README.md#1-baseline-và-authority). Các lệnh là hướng dẫn, không được thực thi trong task cập nhật Markdown này.
 
 ## 1. Yêu cầu cài đặt cơ bản (Windows)
 
@@ -21,15 +21,18 @@
   EXPO_PUBLIC_API_HOST=127.0.0.1
   EXPO_PUBLIC_API_PORT=18181
   ```
+  - **Ưu tiên cao nhất:** `EXPO_PUBLIC_API_BASE_URL` đầy đủ ghi đè HOST/PORT. Khi dùng local QA phải kiểm không còn biến full URL của bản release trong shell/build config. Resolver chỉ nhận HTTP(S), không credential/query/fragment. Không tự đổi endpoint trong task UI/docs; chuyển môi trường còn ảnh hưởng binding/journal.
   - **Trên Android Emulator:** Nếu không set `EXPO_PUBLIC_API_HOST`, app tự trỏ `10.0.2.2:<port>`. Nếu dùng `127.0.0.1`, cần thiết lập `adb reverse`.
   - **Trên thiết bị Android thật qua USB:** Dùng `127.0.0.1` kết hợp `adb reverse` (ổn định nhất, không phụ thuộc tường lửa Wi-Fi LAN), hoặc đặt `EXPO_PUBLIC_API_HOST=<IP LAN máy tính>`.
 - **Thông tin tài khoản QA / dữ liệu seed:** Lấy từ kênh bàn giao nội bộ được cấp quyền của nhóm BE/QA; **không** lưu mật khẩu hay manifest tài khoản QA trong mã nguồn hoặc Knowledge Space.
+- **Runtime đã ghi nhận:** Docker API `develop-3886427`, SQL/Mailpit healthy, MinIO running; Metro 8081 running, ADB có emulator-5554 ở checkpoint Operator 04/12. Đây là snapshot trong [worklog](../worklogs/OPERATOR-TERRAIN-UI-20261204.md), không phải health probe được lặp trong task docs. Mailpit local không phải SMTP Gmail production.
+- **Đồng bộ API khi được giao riêng:** tái dùng `Dockerfile.Handoff`, Compose/overlay và SDK/runtime cache; build riêng target API khi có delta, giữ DB/fixtures/rollback, không chạy migration nếu không có delta. [Quy trình đã thực thi](../worklogs/BE-DOCKER-SYNC-20261128.md), [lượt OTP 3886427](../worklogs/REPORTER-OTP-CONTRACT-SYNC-20261202.md). Không tự pull/merge/rebuild chỉ vì remote tiến lên.
 
 ---
 
 ## 3. Chạy Metro, Expo Dev Client & Kết nối thiết bị
 
-> **Quan trọng:** App sử dụng `SQLCipher` và native module `RoadguardOfflineCrypto`, nên **Expo Go không hỗ trợ đầy đủ** (không có SQLCipher và native crypto fail closed). Để kiểm thử thực tế cần **Expo Debug Dev Client**.
+> **Quan trọng:** App sử dụng SQLCipher và RoadguardOfflineCrypto; Expo Go không đủ để nghiệm thu. **Debug Dev Client** có native modules/font tương ứng mới nhận JS từ Metro. **Standalone release** chứa bundle lúc build, không tự nhận source từ GitHub/Metro. Fast Refresh không chứng minh APK owner đang dùng đã cập nhật.
 
 ### 3.1. Chạy Metro Bundler (cổng `8081`)
 ```powershell
@@ -59,7 +62,7 @@ Do ứng dụng có nhiều thư viện C++ (Reanimated, Worklets, Gesture Handl
    - Thiết bị Android thật 64-bit: `-PreactNativeArchitectures=arm64-v8a`
    - Lưu ý: Kiểm ABI thực tế của APK sau build và dùng APK đã kiểm phù hợp với thiết bị đích.
 2. **Đường dẫn staging ngắn & giới hạn song song:**
-   - Đặt `TEMP`, `TMP`, `GRADLE_USER_HOME` và `roadguard.native.cxxRoot` vào thư mục đường dẫn ngắn trên ổ `D:`.
+   - Tái dùng đường dẫn staging ngắn, native cache và cấu hình `TEMP`/`TMP`/`GRADLE_USER_HOME`/`roadguard.native.cxxRoot` đã được cấp cho workspace. Không tự di chuyển cache/source hoặc tạo ổ ảo để rút ngắn path.
    - Dùng cờ Gradle `--no-daemon --no-parallel --max-workers=1` và giới hạn bộ nhớ JVM hợp lý (ví dụ `-Xmx2048m -XX:MaxMetaspaceSize=512m`).
    - Không chạy đồng thời Metro, TypeScript check hoặc full regression trong lúc đang biên dịch C++ Gradle.
 3. **Không chạy `expo prebuild --clean` bừa bãi:** Giữ nguyên cấu hình native đã xác minh (`MainActivity` có `fontScale`, `withRoadGuardAndroidSecurity.js`, SQLCipher, Hermes).
@@ -73,6 +76,8 @@ Do ứng dụng có nhiều thư viện C++ (Reanimated, Worklets, Gesture Handl
 
    Nguồn cấu hình được Git quản lý gồm [app.json](../../app.json), [plugin Android](../../plugins/withRoadGuardAndroidSecurity.js) và [module native](../../modules/roadguard-offline-crypto/). Thư mục `android/` do workspace sinh ra.
 
+5. **Trước cài đè:** đối chiếu package/certificate/versionCode/ABI với app đích, bảo toàn data và rollback; không uninstall/clear data. Build native phải được owner cấp phạm vi riêng, gom thay đổi và tránh nhiều lượt khi C/RAM thấp. Release signing production và QA internal signing phải được ghi rõ, không gán nhầm.
+
 ---
 
 ## 5. Quy tắc Storage Hygiene bắt buộc
@@ -82,3 +87,28 @@ Theo mục `4.1` của [AGENTS.md](../../AGENTS.md):
 - **Tái sử dụng** cache, Gradle wrapper, fixture và APK hiện có; gom các thay đổi liên quan vào cùng một lần build, không nhân bản APK cho từng chỉnh sửa nhỏ.
 - **Cô lập và dọn dẹp file tạm** đúng phạm vi do lượt chạy tạo ra; tuyệt đối không tự ý xóa dữ liệu lịch sử, database, media vault, journal pending hoặc APK rollback chưa được duyệt.
 - **Không tạo ổ ảo / ổ R** và không commit `.cache/`, APK, `.cxx/`, build output hoặc log tạm lên Git.
+
+## 6. APK inventory đã đối chiếu
+
+Các đường dẫn dưới đây là **vị trí artifact local**, không phải link GitHub; APK không được commit. Cả bốn artifact: package `com.hoanghai.roadguard`, versionName 1.0.0/versionCode 1, minSdk 24/targetSdk 36. Không suy source/endpoint chỉ từ tên hoặc timestamp file.
+
+| Artifact local | Kích thước / ABI | Vai trò và giới hạn |
+| --- | --- | --- |
+| `android/app/build/outputs/apk/release/app-release.apk` | 56.734.809 B, ARM64 | Khớp SHA256 của standalone Ubuntu pre-redesign trong worklog 03/12; mốc source bàn giao b7a3000 + thay đổi resolver ở lượt build đó. Không chứa Terrain mới. Chữ ký QA Android Debug, không phải production signing. |
+| `RoadGuard-APK/Ban_Cu_ChuaUI_3_12_V2.apk` (thư mục artifact cạnh repo) | 93.063.976 B, ARM64 + x86_64 | APK đa kiến trúc owner giữ trước redesign. **Source SHA và endpoint chưa xác định**, không gán bằng tên file. |
+| `android/app/build/outputs/apk/debug/app-debug.apk` | 114.163.747 B, ARM64, debuggable, artifact 02/12 | Dev Client có thể nhận JS Metro tương thích; file tồn tại không chứng minh đang được cài/chạy. |
+| `.cache/oppo-arm64-build-20261201/rollback-x86_64.apk` | x86_64, debuggable | Rollback Dev Client emulator, không phải APK ARM64 cho OPPO. |
+
+SHA256 release: `cd11f36e05bbc982cba7fa4a6abc86ff54c21ab2c07c1813439c12d4f19f748d`.
+SHA256 APK đa kiến trúc: `904f07b90dbb304c60b3d6cad0c5307a0ba83f201360e262875a933500ef6804`.
+
+Đích bàn giao release ghi trong worklog lịch sử không còn là vị trí file hiện hữu được audit; dùng hash để nhận diện artifact thực tế thay vì tạo đường dẫn owner giả. [Worklog Ubuntu/OPPO](../worklogs/UBUNTU-APK-RELEASE-OPPO-ACCEPTANCE-20261203.md) ghi bundle/config/signing và smoke có giới hạn. Không biến mốc Ubuntu trong worklog thành SHA live hiện tại.
+
+**Standalone Terrain UI mới: NOT_RUN; chưa có evidence build.** Không dùng Dev Client đang hiện source/WIP để quảng bá APK Terrain đã có.
+
+## 7. Tài nguyên: số đo và bài học theo thời điểm
+
+- Worklog Operator 04/12 ghi C 14,49 → 5,72 GiB, D 38,88 → 38,86 GiB; đó là biến động **toàn máy**, không quy hết cho UI/test. Các lượt C thấp/RAM thấp cần đo lại trước hành động nặng.
+- Owner/audit đã ghi bối cảnh lịch sử C gần 0,2 GiB, pagefile khoảng 24,3 GiB, WSL swap trong Temp nhiều GiB; Docker VHDX nằm trên D. Chưa tìm được đầy đủ raw measurement cho mọi con số lịch sử này trong repo: chỉ dùng làm bài học, không khẳng định nguyên nhân hoặc trạng thái hiện tại. VHDX trên D không ngăn pagefile/Temp/swap trên C tăng.
+- Preflight docs 04/12 lúc 15:50 (+07): C **9.749.921.792 B** (~9,08 GiB), D **41.713.590.272 B** (~38,85 GiB), available RAM 609.432 KiB (~0,58 GiB). Đây là số đo ở thời điểm đó, không dùng để suy tài nguyên của lần build sau.
+- Đo C/D/RAM mới, cân nhắc build tuần tự và tái dùng cache trước khi báo blocker. Không tự chỉnh pagefile, dừng ứng dụng owner, prune Docker/xóa volume/DB hoặc chuyển dữ liệu. Không cleanup cache/artifact ngoài đường dẫn owner đã duyệt; chỉ dọn tạm của đúng lượt chạy theo AGENTS.
