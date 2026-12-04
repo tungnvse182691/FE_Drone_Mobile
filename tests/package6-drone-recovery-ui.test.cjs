@@ -6,6 +6,44 @@ async function showFiles(s){const toggle=s.nodes().find(n=>n.props.testID==='sav
 async function useSaved(s){await showFiles(s);return s.nodes().find(n=>n.props.accessibilityLabel==='Dùng tệp đã lưu: retained.mp4').props.onPress();}
 const saved={key:id(8),kind:'VIDEO',name:'retained.mp4',size:4,uri:'file:///private/retained.mp4',availability:'LOCAL_READY',checksumSha256:'a'.repeat(64)};
 
+test('Verification wait ends as information and resumes the same upload before dataset submission',async()=>{
+ const originalSet=global.setTimeout;
+ global.setTimeout=(fn,ms,...args)=>originalSet(fn,ms===1000?0:ms,...args);
+ const file={...saved,taskId:id(2),projectId:id(3)};
+ const intent={taskId:id(2),projectId:id(3),localFileId:file.key,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',uploadId:id(10),status:'VERIFY_PENDING',parts:[{}],body:{fileName:file.name}};
+ let verified=false,polls=0,submits=0;
+ const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',scope:[],version:'version'};
+ const s=drone('upload',{
+  getOperatorSurveyTaskDetailReal:async()=>({data:task,etag:'"version"'}),
+  listEligibleOperatorDronesReal:async()=>({items:[{id:id(7)}],nextCursor:null}),
+ },{params:{taskId:id(2),projectId:id(3)},modules:{
+  '../../src/api/operatorUploadDraft':{openOperatorUploadDraft:async()=>({read:async()=>({videoKey:file.key,recordedAt:'2026-11-14 08:30'}),save:async()=>{},close(){}})},
+  '../../src/api/droneSelectionJournal':{openDroneSelectionJournal:async()=>({read:async()=>({droneId:id(7)}),close(){}})},
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async kind=>kind==='upload'?[intent]:[],close(){}})},
+  '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
+  '../../src/api/droneDatasetWorkflow':{
+   orchestrateDroneUpload:async plan=>{polls++;assert.equal(plan.file.id,file.key);if(!verified)throw Error('drone_upload_verify_pending');return {fileId:id(8)};},
+   submitDroneDataset:async()=>{submits++;return {status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};},
+   operatorDatasetScope:()=> 'owner',readOperatorDatasetReadback:async()=>({dataset:{surveyTaskId:id(2)}}),
+  },
+ }});
+ try{
+  s.render();await s.flush();
+  assert.match(JSON.stringify(s.nodes()),/Chờ máy chủ xác minh/);
+  assert.ok(!s.nodes().some(n=>n.type==='VideoPreparationStatus'),'local READY must not claim the completed upload is still unsent');
+  await s.press('Kiểm tra và tiếp tục nộp');await s.flush();
+  for(let i=0;i<200&&!s.nodes().some(n=>n.type==='Button'&&n.props.title==='Kiểm tra và tiếp tục nộp');i++){
+   await new Promise(resolve=>originalSet(resolve,1));await s.flush();
+  }
+  assert.equal(polls,20);assert.equal(submits,0);
+  assert.ok(!s.nodes().some(n=>n.props.accessibilityRole==='alert'));
+  assert.ok(!s.nodes().some(n=>n.type==='UploadTransferRate'));
+  assert.doesNotMatch(JSON.stringify(s.nodes()),/Cần tiếp tục gửi/);
+  verified=true;await s.press('Kiểm tra và tiếp tục nộp');await s.flush();
+  assert.equal(submits,1);assert.match(JSON.stringify(s.nodes()),/Đã gửi dữ liệu/);
+ }finally{s.unmount();global.setTimeout=originalSet;}
+});
+
 test('Operator recovers an older interrupted upload whose draft never saved the video selection',async()=>{
  const file={...saved,taskId:id(2),projectId:id(3)};
  const intent={kind:'DRONE_UPLOAD_INTENT',taskId:id(2),projectId:id(3),localFileId:file.key,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',status:'VERIFY_PENDING',parts:[{}],body:{fileName:file.name}};

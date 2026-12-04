@@ -33,8 +33,17 @@ test('Upload rate shows measured average, waits for fresh bytes, and releases it
  try{
   s.render();await s.flush();assert.match(text(s),/Đang đo tốc độ/);assert.equal(typeof tick,'function');
   now=3000;props.sample=uploadRateSample(props.sample,6*1024**2,10*1024**2,now);tick();s.render();await s.flush();
-  assert.match(text(s),/Tốc độ tải TB · 1,00 MiB\/s/);assert.doesNotMatch(text(s),/ETA|còn lại/);
-  now=5000;tick();await s.flush();assert.match(text(s),/512,0 KiB\/s/);
+  assert.match(text(s),/Tốc độ tải TB · 1,05 MB\/s/);assert.doesNotMatch(text(s),/ETA|còn lại|KiB|MiB/);
+  now=5000;tick();await s.flush();assert.match(text(s),/524,3 KB\/s/);
  }finally{s.unmount();global.setInterval=originalSet;global.clearInterval=originalClear;}
  assert.equal(cleared,1);
+});
+
+test('Upload speed uses decimal KB and MB at their exact boundaries',async()=>{
+ for(const [bytes,label] of [[999,'999 B/s'],[1000,'1,0 KB/s'],[1000000,'1,00 MB/s']]){
+  const baseline=uploadRateSample(null,0,2000000,1000);
+  const sample=uploadRateSample(baseline,bytes,2000000,2000);
+  const s=screen(component,{exportName:'UploadTransferRate',props:{sample},modules:{'./uploadRate':{...mod.exports,uploadRateNow:()=>2000}}});
+  try{s.render();await s.flush();assert.ok(text(s).includes(label));}finally{s.unmount();}
+ }
 });

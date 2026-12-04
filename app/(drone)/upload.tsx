@@ -11,6 +11,7 @@ import { RecordingDateTimeField } from '../../src/components/drone/RecordingDate
 import { VideoPreparationStatus, type VideoPreparationState } from '../../src/components/drone/VideoPreparationStatus';
 import { UploadTransferRate } from '../../src/components/drone/UploadTransferRate';
 import { uploadRateNow, uploadRateSample, type UploadRateSample } from '../../src/components/drone/uploadRate';
+import { formatVideoBytes, videoPreparationError } from '../../src/components/drone/fileDisplay';
 import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
@@ -98,6 +99,14 @@ export default function DroneUploadScreen() {
   const eligibleRequest = useRef(0);
   const [copying, setCopying] = useState(false);
   const [preparation, setPreparation] = useState<VideoPreparationState | null>(null);
+  const selectedUpload = videoFile ? uploadIntents.find(item => item.uploadId &&
+    item.taskId === params.taskId && item.projectId === videoFile.projectId &&
+    item.localFileId === videoFile.key && item.sizeBytes === videoFile.size &&
+    item.checksumSha256 === videoFile.checksumSha256 && item.purpose === 'SURVEY_VIDEO' &&
+    !item.cancelRequest) : undefined;
+  const verificationPending = !received && !datasetAccepted && !submitError &&
+    (transferPhase === 'VERIFY' || selectedUpload?.status === 'VERIFY_PENDING');
+  const verificationMessage = 'Tệp đã tải lên. Máy chủ đang xác minh; bấm kiểm tra để tiếp tục nộp khi tệp hợp lệ.';
   const picking = useRef(false);
   const mounted = useRef(true);
   const setSelectedDrone = (value: string | null) => {
@@ -238,6 +247,7 @@ export default function DroneUploadScreen() {
     setDraftMessage(null);
     if (file.kind === 'VIDEO') {
       setVideoFile(file);
+      setTransferPhase(null); setTransferMessage(null);
     }
   };
   const restoreFile = async (key: string) => {
@@ -366,7 +376,7 @@ export default function DroneUploadScreen() {
         if (!isCurrent()) return;
         selectFile(file); setSubmitError(null); setPreparation({stage:'READY',name:file.name,size:file.size});
       } else setPreparation(null);
-    } catch { if (isCurrent()) setPreparation(previous=>({...previous,stage:'ERROR',error:'Không lưu được tệp đầy đủ. Lựa chọn trước và lịch sử vẫn được giữ; kiểm tra dung lượng và quyền đọc rồi chọn lại video MP4.'})); }
+    } catch (error) { if (isCurrent()) setPreparation(previous=>({...previous,stage:'ERROR',error:videoPreparationError(error)})); }
     finally {
       runtime?.close(); picking.current = false;
       if (mounted.current) setCopying(false);
@@ -444,7 +454,8 @@ export default function DroneUploadScreen() {
         let attempts=0;
         if(file.kind!=='VIDEO')throw Error('drone_file_invalid');
         const fileLabel='video';
-        setRateSample(null);setTransferPhase('UPLOAD');setTransferMessage(`Đang tải ${fileLabel}…`);setUploadProgress(0);
+        const awaitingVerification = selectedUpload?.status === 'VERIFY_PENDING';
+        setRateSample(null);setTransferPhase(awaitingVerification?'VERIFY':'UPLOAD');setTransferMessage(awaitingVerification?verificationMessage:`Đang tải ${fileLabel}…`);setUploadProgress(awaitingVerification?100:0);
         while(true) {
           try {
             const intent=await orchestrateDroneUpload({taskId:params.taskId!,projectId:current.data.projectId,targetId:params.taskId!,taskVersion:current.data.version,
@@ -467,7 +478,11 @@ export default function DroneUploadScreen() {
       const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:[],deviceId:selectedDroneId,recordedAt:recordedDate.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:null,timeOffsetMilliseconds:0}]}};
       setTransferPhase(null);setTransferMessage('Đang nộp bộ dữ liệu…');
       const result=await submitDroneDataset(plan);guard();setPendingDataset(result);await confirmDataset(result,isCurrent);
-    } catch(error) {if(isCurrent()&&mounted.current){setSubmitError(submitFailure(error));setTransferMessage('Tệp và tiến trình đã lưu trên thiết bị.');}}
+    } catch(error) {if(isCurrent()&&mounted.current){
+      if((error as Error).message==='drone_upload_verify_pending') {
+        setSubmitError(null);setTransferPhase('VERIFY');setUploadProgress(100);setTransferMessage(verificationMessage);
+      } else {setSubmitError(submitFailure(error));setTransferMessage('Tệp và tiến trình đã lưu trên thiết bị.');}
+    }}
     finally {sending.current=false;if(isCurrent()&&mounted.current){setSubmitting(false);setPausePending(false);await readDatasetIntent();}}
   };
   const handleCancelUpload = (intent: DroneUploadIntent) => {
@@ -551,7 +566,7 @@ export default function DroneUploadScreen() {
 
   const videoCard = () => {
     const file = videoFile;
-    const showPreparation = preparation && (preparation.stage !== 'READY' || !file || !verifiedFiles.includes(file.key));
+    const showPreparation = preparation && (preparation.stage !== 'READY' || !file || (!verifiedFiles.includes(file.key) && !verificationPending));
     return <Card style={styles.card}>
       <View style={styles.row}>
         <View style={styles.fileIcon}><MaterialIcons name="videocam" size={24} color={colors.secondary}/></View>
@@ -563,7 +578,7 @@ export default function DroneUploadScreen() {
       {showPreparation?<VideoPreparationStatus state={preparation}/>:null}
       {file&&(!showPreparation||preparation?.stage==='ERROR')?<View style={styles.fileRow}><MaterialIcons name="insert-drive-file" size={22} color={colors.secondary}/><View style={{flex:1,gap:4,minWidth:0}}>
         <Text testID="selected-video" numberOfLines={2} ellipsizeMode="middle" style={typography.bodyMd}>{videoName}</Text>
-        <Text style={styles.caption}>{(file.size / (1024 * 1024)).toFixed(1)} MB · {verifiedFiles.includes(file.key)?'Máy chủ đã xác minh tệp':'Đã lưu trên thiết bị'}</Text>
+        <Text style={styles.caption}>{formatVideoBytes(file.size)} · {verifiedFiles.includes(file.key)?'Máy chủ đã xác minh tệp':verificationPending?'Đã tải lên · Chờ máy chủ xác minh':'Đã lưu trên thiết bị'}</Text>
       </View></View>:!preparation?<Text style={styles.caption}>Chọn video từ thiết bị để bắt đầu.</Text>:null}
     </Card>;
   };
@@ -588,12 +603,11 @@ export default function DroneUploadScreen() {
     </Card>
     {videoCard()}
     <Card style={styles.card}>
-      <View style={styles.row}>
-        <AnimatedPressable testID="saved-files-toggle" accessibilityRole="button" accessibilityLabel="Tệp đã lưu trên thiết bị" accessibilityState={{expanded:filesExpanded}} onPress={()=>setFilesExpanded(v=>!v)} android_ripple={{color:operatorAppearance.pressed}} style={[styles.row,{flex:1,minHeight:48}]}>
-          <Text style={styles.heading}>Tệp đã lưu ({savedFiles.length})</Text><MaterialIcons name={filesExpanded?'expand-less':'expand-more'} size={24} color={colors.secondary}/>
-        </AnimatedPressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Đọc lại tệp đã lưu" onPress={()=>void refreshFiles()} android_ripple={{color:operatorAppearance.pressed}} style={styles.iconButton}><MaterialIcons name="refresh" size={22} color={colors.secondary}/></Pressable>
-      </View>
+      <AnimatedPressable testID="saved-files-toggle" accessibilityRole="button" accessibilityLabel="Tệp đã lưu trên thiết bị" accessibilityState={{expanded:filesExpanded}} onPress={()=>{setFilesExpanded(!filesExpanded);if(!filesExpanded)void refreshFiles();}} android_ripple={{color:operatorAppearance.pressed}} style={styles.savedFilesToggle}>
+        <MaterialIcons name="folder-open" size={22} color={colors.secondary}/>
+        <Text style={styles.heading}>Tệp đã lưu ({savedFiles.length})</Text>
+        <View style={styles.disclosureAction}><Text style={styles.chooseLabel}>{filesExpanded?'Thu gọn':'Mở'}</Text><MaterialIcons name={filesExpanded?'expand-less':'expand-more'} size={22} color={colors.secondary}/></View>
+      </AnimatedPressable>
       {filesExpanded?<>
         <Text style={styles.caption}>Video tối đa 8,6 GB</Text>
         {savedFiles.map(file=><View key={file.key} style={styles.savedFile}>
@@ -611,14 +625,14 @@ export default function DroneUploadScreen() {
       {!datasetLocksDraft?<Button appearance="warm" style={styles.secondaryAction} title="Lưu nháp trên máy" variant="secondary" disabled={submitting||copying||draftLoading||!params.taskId} onPress={()=>void saveDraft()}/>:null}
       {draftMessage?<Text accessibilityLiveRegion="polite" style={styles.caption}>{draftMessage}</Text>:null}
     </Card>:null}
-    {transferMessage||pendingDataset?<View testID="dataset-transfer-card" accessibilityLiveRegion="polite"><Card style={[styles.card,styles.transferCard,received&&styles.transferComplete]}>
+    {transferMessage||pendingDataset||verificationPending?<View testID="dataset-transfer-card" accessibilityLiveRegion="polite"><Card style={[styles.card,styles.transferCard,received&&styles.transferComplete]}>
       <View style={styles.row}>
         <View style={[styles.transferIcon,received&&styles.completeIcon]}><MaterialIcons name={received?'check-circle-outline':'cloud-upload'} size={28} color={received?colors.success:colors.primary}/></View>
-        <View style={styles.transferCopy}><Text style={styles.heading}>{datasetAccepted||received?'Đã gửi dữ liệu':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
+        <View style={styles.transferCopy}><Text style={styles.heading}>{datasetAccepted||received?'Đã gửi dữ liệu':verificationPending?'Chờ máy chủ xác minh':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
       </View>
       <View style={styles.transferStatus}>
         {submitting&&transferPhase!=='UPLOAD'?<ActivityIndicator size="small" color={colors.primary}/>:null}
-        <Text style={styles.noticeText}>{transferMessage??(datasetAccepted?'Máy chủ đã nhận bộ dữ liệu. Đọc lại kết quả để kiểm tra trạng thái mới nhất.':datasetNeedsReconciliation?'Máy chủ đã từ chối yêu cầu. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':canCorrectWarranty?'Tệp và bản nháp đã lưu. Sửa thời gian ghi hình trước khi nộp lại.':'Đọc lại kết quả để kiểm tra trạng thái mới nhất.')}</Text>
+        <Text style={styles.noticeText}>{transferMessage??(verificationPending?verificationMessage:datasetAccepted?'Máy chủ đã nhận bộ dữ liệu. Đọc lại kết quả để kiểm tra trạng thái mới nhất.':datasetNeedsReconciliation?'Máy chủ đã từ chối yêu cầu. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':canCorrectWarranty?'Tệp và bản nháp đã lưu. Sửa thời gian ghi hình trước khi nộp lại.':'Đọc lại kết quả để kiểm tra trạng thái mới nhất.')}</Text>
         {submitting&&transferPhase!==null?<Text style={styles.percentage}>{uploadProgress}%</Text>:null}
       </View>
       {submitting&&transferPhase!==null?<View accessibilityRole="progressbar" accessibilityLabel="Tiến trình tải tệp" accessibilityValue={{min:0,max:100,now:uploadProgress}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${uploadProgress}%`}]}/></View>:null}
@@ -628,7 +642,7 @@ export default function DroneUploadScreen() {
       {datasetAccepted?<Button appearance="warm" title="Đọc lại kết quả nộp" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReplay?<Button appearance="warm" title="Gửi lại đúng yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset(true)}/>:pendingDataset.status==='PREPARED'?<Button appearance="warm" title="Tiếp tục nộp yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReconciliation?<Button appearance="warm" title="Kiểm tra lại nhiệm vụ" variant="secondary" onPress={()=>void handleDatasetReconciliation()}/>:null}
     </View>:null}
     </Card></View>:null}
-    {!submitting&&!pendingDataset?uploadIntents.filter(item=>item.uploadId&&item.status!=='VERIFIED').map(item=><Card key={item.key} style={styles.card}>
+    {!submitting&&!pendingDataset?uploadIntents.filter(item=>item.uploadId&&item.status!=='VERIFIED'&&!(verificationPending&&item===selectedUpload)).map(item=><Card key={item.key} style={styles.card}>
       <Text style={styles.heading}>{item.error?.code==='upload_cancelled'?'Đã hủy phiên tải lên':item.cancelRequest?.phase==='UNKNOWN'?'Chưa xác nhận hủy':'Phiên tải lên đã lưu'}</Text>
       <Text numberOfLines={2} style={styles.caption}>{String(item.body.fileName??'Tệp khảo sát')}</Text>
       <Text style={styles.caption}>{item.error?.code==='upload_cancelled'?'Tệp gốc vẫn ở thiết bị. Chọn lại tệp để bắt đầu một phiên mới.':`${item.parts.length} phần tệp đã tải. Tệp gốc vẫn ở thiết bị.`}</Text>
@@ -637,7 +651,7 @@ export default function DroneUploadScreen() {
     {!submitting?<>
     {!datasetLocksDraft?<>
       {submitRequirement?<View testID="dataset-submit-requirement" accessibilityLiveRegion="polite" style={styles.notice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={styles.noticeText}>{submitRequirement}</Text></View>:null}
-      <Button appearance="warm" title="Nộp bộ dữ liệu 4K RGB" variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
+      <Button appearance="warm" title={verificationPending?'Kiểm tra và tiếp tục nộp':'Nộp bộ dữ liệu 4K RGB'} variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
     </>:null}
     {submitError?<Text accessibilityRole="alert" style={styles.error}>{submitError}</Text>:null}
     </>:null}
@@ -663,6 +677,8 @@ const styles=StyleSheet.create({
   option:{minHeight:52,borderWidth:1,borderColor:colors.border,borderRadius:12,padding:12,flexDirection:'row',alignItems:'center',gap:12},
   selected:{borderColor:colors.neutral,backgroundColor:colors.accentSoft},
   savedFile:{flexDirection:'row',alignItems:'center',gap:12,borderTopWidth:1,borderTopColor:colors.border,paddingTop:12},
+  savedFilesToggle:{flexDirection:'row',alignItems:'center',gap:10,minHeight:48,width:'100%',borderRadius:12},
+  disclosureAction:{flexDirection:'row',alignItems:'center',gap:4,flexShrink:0,minHeight:48},
   notice:{flexDirection:'row',alignItems:'center',gap:10,padding:14,borderRadius:12,backgroundColor:colors.surfaceAlt,marginBottom:16},
   noticeText:{...typography.caption,color:colors.secondary,lineHeight:20,flex:1},
   error:{...typography.bodyMd,color:colors.error,marginVertical:8},

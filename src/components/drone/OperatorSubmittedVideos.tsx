@@ -15,6 +15,7 @@ import { Button } from '../Button';
 import { Card } from '../Card';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../design-tokens';
 import { operatorAppearance } from './appearance';
+import { formatVideoBytes } from './fileDisplay';
 
 export function OperatorSubmittedVideos({ taskId, projectId }: { taskId: string; projectId: string }) {
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
@@ -97,7 +98,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     if (!current()) { await next.dispose(); return; }
     const index = selected.videos.findIndex(file => file.fileId === fileId);
     const file = selected.videos[index];
-    setPreviewLabel(file ? `Video ${index + 1} · ${(file.sizeBytes / 1024 ** 2).toFixed(1)} MB` : 'Video đã gửi');
+    setPreviewLabel(file ? `Video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}` : 'Video đã gửi');
     setOrientationError('');
     lease.current = next; setPreview(next);
   });
@@ -136,7 +137,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     </View> : null}
     {page?.nextCursor ? <Button appearance="warm" variant="secondary" title="Xem thêm lần nộp" disabled={busy} onPress={() => void load(true)} /> : null}
     {selected ? <View style={styles.fileList}>
-      {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) => <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${(file.sizeBytes / 1024 ** 2).toFixed(1)} MB`} onPress={() => void play(file.fileId)} disabled={busy} />)}
+      {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) => <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />)}
     </View> : null}
     {busy && abort.current ? <View style={{ gap: spacing.sm }}><Text>Đang tải bản xem tạm: {progress}%</Text><Button appearance="warm" title="Hủy tải bản xem" variant="secondary" onPress={() => abort.current?.abort()} /></View> : null}
     {preview ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => void stopPreview()}>

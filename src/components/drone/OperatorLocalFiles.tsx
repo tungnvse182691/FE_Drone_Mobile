@@ -6,6 +6,7 @@ import { openLocalDroneFiles, type DroneLocalFile } from '../../api/droneLocalFi
 import { useAuthStore } from '../../store/auth';
 import { Button } from '../Button';
 import { VideoPreparationStatus, type VideoPreparationState } from './VideoPreparationStatus';
+import { formatVideoBytes, videoPreparationError } from './fileDisplay';
 import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
 
 /** Local bytes only. Selecting a file never dispatches an upload. */
@@ -50,14 +51,7 @@ export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:st
       const rows=await store.list();if(!isCurrent())return;
       setFiles(rows);onSelect(file);setPreparation({stage:'READY',name:file.name,size:file.size});
     }catch(error){if(isCurrent()){
-      const code=error instanceof Error?error.message:'';
-      const errorMessage=['drone_file_cached_task_missing','drone_file_cached_task_invalid','drone_file_task_invalid'].includes(code)
-        ? 'Chưa có đủ thông tin nhiệm vụ trên máy. Kết nối lại và mở nhiệm vụ trước khi thêm tệp. Tệp gốc vẫn được giữ.'
-        : code==='drone_file_size_invalid'?'Không đọc được kích thước tệp hoặc tệp vượt giới hạn. Chọn lại video MP4 trên thiết bị.'
-        : code==='drone_file_invalid'?'Chọn tệp video có đuôi .mp4.'
-        : code==='drone_file_copy_incomplete'?'Bản sao tệp chưa đầy đủ. Tệp gốc vẫn được giữ, hãy thử chọn lại.'
-        : 'Chưa chọn được tệp. Tệp gốc và lựa chọn trước vẫn được giữ. Kiểm tra dung lượng và quyền đọc rồi thử lại.';
-      setPreparation(previous=>({...previous,stage:'ERROR',error:errorMessage}));
+      setPreparation(previous=>({...previous,stage:'ERROR',error:videoPreparationError(error)}));
     }}
     finally{lock.current=false;if(active.current)setBusy(false);}
   };
@@ -69,7 +63,7 @@ export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:st
       const ready=['LOCAL_READY','LOCAL_UNHASHED'].includes(file.availability);
       const selected=file.key===selectedVideoKey;
       const kind='Video';
-      const size=Number.isFinite(file.size)?(file.size>=1024**2?`${(file.size/1024**2).toFixed(1)} MB`:`${file.size} B`):'';
+      const size=Number.isFinite(file.size)?formatVideoBytes(file.size):'';
       return <Pressable key={file.key} testID={`local-file-${file.key}`} accessibilityRole="button"
         accessibilityLabel={`Dùng ${kind.toLowerCase()}: ${file.name}`}
         accessibilityState={{selected,disabled:busy||!ready}}

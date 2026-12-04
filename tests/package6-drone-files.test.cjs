@@ -14,7 +14,7 @@ function fixture(temp, options={}){
  class Directory extends File {create(){fs.mkdirSync(fileURLToPath(this.uri),{recursive:true});}}
  const task={id:id(2),projectId:id(3),operatorId:actor,version:'AAAAAAAAAAE='};
  if(options.configureFile)options.configureFile(File);
- const deps={'expo-file-system':{File,Directory,Paths:{document:{uri:docs}}},'expo-crypto':{randomUUID},'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../store/auth':{useAuthStore:{getState:()=>({token:sid,status:'AUTHENTICATED',user:{id:actor,role_code:'DRONE_OPERATOR'}}),subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);}}},'./authApi':{passwordSessionIdentity:()=>JSON.stringify([actor,sid])},'./client':{apiClient:{defaults:{get baseURL(){return env;}}}},'./droneApi':{getOperatorSurveyTaskDetailReal:async()=>{if(offline)throw {request:{}};return {data:task,etag:`"${task.version}"`};}}};
+ const deps={'expo-file-system':{File,Directory,Paths:{document:{uri:docs},get availableDiskSpace(){return typeof options.diskSpace==='function'?options.diskSpace():options.diskSpace??4*1024**3;}}},'expo-crypto':{randomUUID},'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../store/auth':{useAuthStore:{getState:()=>({token:sid,status:'AUTHENTICATED',user:{id:actor,role_code:'DRONE_OPERATOR'}}),subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);}}},'./authApi':{passwordSessionIdentity:()=>JSON.stringify([actor,sid])},'./client':{apiClient:{defaults:{get baseURL(){return env;}}}},'./droneApi':{getOperatorSurveyTaskDetailReal:async()=>{if(offline)throw {request:{}};return {data:task,etag:`"${task.version}"`};}}};
  const cached={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/operatorOfflineCache.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:cached,exports:cached.exports,require:n=>n==='../hooks/useOperatorReadScope'?{operatorReadScope:()=>JSON.stringify([env,actor,sid])}:deps[n],Date});
  deps['./operatorOfflineCache']=cached.exports;
@@ -33,11 +33,67 @@ function fixture(temp, options={}){
  const localScope=()=>JSON.stringify([env,JSON.stringify([actor,sid]),'']);
  const originalGetState=deps['../store/auth'].useAuthStore.getState;
  deps['../store/auth'].useAuthStore.getState=()=>localUser?{user:localUser,token:null,status:'RESTORING',operatorLocalReadScope:async()=>localScope()}:originalGetState();
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneLocalFiles.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date});
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneLocalFiles.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date,...(options.timers??{setInterval,clearInterval})});
  const source=path.join(root,'source.mp4');fs.writeFileSync(source,Buffer.from([1,2,3,4]));
  return {nativeCalls,vaults,api:mod.exports,reopen,task,source,offline:()=>offline=true,asset:{name:'flight.mp4',uri:pathToFileURL(source).href,size:4},rows:()=>disk.prepare('SELECT * FROM local_draft').all(),copy:f=>copy=f,change:(a=actor,s=sid,e=env)=>{actor=a;sid=s;env=e;listeners.forEach(f=>f());},listeners,sourceSize:n=>sourceSize=n,
   cold:()=>{offline=true;localUser={id:actor,role_code:'DRONE_OPERATOR'};},cacheLocal:()=>{const scope=localScope(),resource=`task:${task.id}`;disk.prepare('INSERT OR REPLACE INTO task_cache VALUES (?,?,?,?)').run(JSON.stringify(['operator_read_v1',scope,resource]),'operator_read_v1',JSON.stringify({schema:1,scope,resource,value:{data:task}}),new Date().toISOString());}};
 }
+test('Preparation fails before creating a draft or copying when custody would exhaust device storage',withTestFixture('drone-files', async temp => {
+ for(const native of [false,true]){
+  const size=837890547,f=fixture(temp,{native,diskSpace:native?size+64*1024**2:size-1});
+  const r=await f.api.openDroneLocalFiles(id(2));f.sourceSize(size);let copies=0;
+  f.copy(()=>{copies++;throw Error('must not start');});
+  await assert.rejects(r.preserve('VIDEO',{...f.asset,size}),/drone_file_storage_low/);
+  assert.equal(copies,0);assert.equal(f.rows().length,0);assert.equal(f.nativeCalls.length,0);r.close();
+ }
+}));
+
+test('Low storage is rejected from picker metadata before a cloud provider is opened',withTestFixture('drone-files',async temp=>{
+ const f=fixture(temp,{diskSpace:1,configureFile:File=>{
+  Object.defineProperty(File.prototype,'size',{get(){throw Error('provider must not open');}});
+ }}),r=await f.api.openDroneLocalFiles(id(2));
+ await assert.rejects(r.preserve('VIDEO',f.asset),error=>error.message==='drone_file_storage_low'&&error.availableBytes===1&&error.requiredBytes>f.asset.size);
+ assert.equal(f.rows().length,0);r.close();
+}));
+
+for(const copiedSize of [4,2,5])test('Cloud metadata avoids reopening the provider; private bytes remain authoritative: '+copiedSize,withTestFixture('drone-files',async temp=>{
+ let f,providerProbes=0,copies=0;
+ f=fixture(temp,{native:true,configureFile:File=>{
+  for(const property of ['size','exists']){
+   const original=Object.getOwnPropertyDescriptor(File.prototype,property).get;
+   Object.defineProperty(File.prototype,property,{get(){
+    if(this.uri.startsWith('content:')){providerProbes++;throw Error('must not reopen a cloud stream');}
+    return original.call(this);
+   }});
+  }
+  File.prototype.copy=async function(to){
+   assert.ok(this.uri.startsWith('content:'));copies++;
+   fs.writeFileSync(fileURLToPath(to.uri),Buffer.alloc(copiedSize,1));
+  };
+ }});
+ const r=await f.api.openDroneLocalFiles(id(2)),events=[];
+ const pending=r.preserve('VIDEO',{...f.asset,uri:'content://qa.cloud/video'},event=>events.push(event.stage));
+ if(copiedSize===4){
+  const saved=await pending;
+  assert.equal(saved.size,4);assert.equal(saved.checksumSha256,require('node:crypto').createHash('sha256').update(Buffer.alloc(4,1)).digest('hex'));
+  assert.equal(saved.vault.checksumSha256,saved.checksumSha256);assert.equal(events.at(-1),'READY');
+ }else{
+  await assert.rejects(pending,/drone_file_copy_incomplete/);
+  assert.equal(f.nativeCalls.length,0);assert.ok(!events.includes('READY'));
+  assert.equal(JSON.parse(f.rows()[0].payload).checksumSha256,null);
+ }
+ assert.equal(providerProbes,0);assert.equal(copies,1);assert.equal(f.rows().length,1);r.close();
+}));
+
+test('Space is checked again before sealing if another app consumes it during copy',withTestFixture('drone-files',async temp=>{
+ let free=1024**3;
+ const f=fixture(temp,{native:true,diskSpace:()=>free}),r=await f.api.openDroneLocalFiles(id(2)),events=[];
+ f.copy(async(from,to)=>{fs.copyFileSync(from,to);free=1;});
+ await assert.rejects(r.preserve('VIDEO',f.asset,event=>events.push(event.stage)),/drone_file_storage_low/);
+ assert.equal(f.rows().length,1);assert.equal(f.nativeCalls.length,0);assert.ok(!events.includes('READY'));
+ assert.ok(fs.existsSync(fileURLToPath(JSON.parse(f.rows()[0].payload).uri)),'keep complete source for recovery');r.close();
+}));
+
 test('Cold local recovery reselects and preserves bytes using only the secure owner cache',withTestFixture('drone-files', async temp => {
  const f=fixture(temp);let r=await f.api.openDroneLocalFiles(id(2));const saved=await r.preserve('VIDEO',f.asset);r.close();f.reopen();f.cacheLocal();f.cold();
  r=await f.api.openLocalDroneFiles(id(2));assert.equal((await r.list())[0].key,saved.key);
@@ -48,11 +104,39 @@ test('Cold local recovery reselects and preserves bytes using only the secure ow
 test('Preparation reports actual stages; ready follows durable vault metadata and observer errors cannot alter custody',withTestFixture('drone-files',async temp=>{
  const f=fixture(temp,{native:true}),r=await f.api.openDroneLocalFiles(id(2)),events=[];let readyPayload;
  const saved=await r.preserve('VIDEO',f.asset,event=>{events.push(event);if(event.stage==='READY')readyPayload=JSON.parse(f.rows()[0].payload);});
- assert.deepEqual(events.map(e=>e.stage),['CHECK','PROVENANCE','COPY','PUBLISH','HASH','SEAL','PERSIST','READY']);
+ assert.deepEqual(events.map(e=>e.stage).filter((stage,i,stages)=>i===0||stage!==stages[i-1]),['CHECK','PROVENANCE','COPY','PUBLISH','HASH','SEAL','PERSIST','READY']);
  assert.ok(events.every(e=>e.elapsedMs>=0&&e.stageMs>=0&&e.name===f.asset.name&&e.size===4));
  assert.equal(saved.vault.checksumSha256,saved.checksumSha256);
  assert.deepEqual(readyPayload.vault,JSON.parse(JSON.stringify(saved.vault)));
  await r.preserve('VIDEO',f.asset,()=>{throw Error('observer');});r.close();
+}));
+
+for(const outcome of ['ready','error','session','close'])test('Measured copy progress remains presentation-only and releases sampling: '+outcome,withTestFixture('drone-files',async temp=>{
+ const timers=new Set(),events=[];
+ const f=fixture(temp,{timers:{setInterval(fn,ms){assert.ok(ms>=250);timers.add(fn);return fn;},clearInterval(fn){timers.delete(fn);}}});
+ const r=await f.api.openDroneLocalFiles(id(2));let enter,finish,target;
+ const entered=new Promise(resolve=>enter=resolve),pending=new Promise(resolve=>finish=resolve);
+ f.copy(async(from,to)=>{target=to;enter();await pending;if(outcome==='error')throw Error('copy_failed');fs.copyFileSync(from,to);});
+ const preparing=r.preserve('VIDEO',f.asset,event=>{events.push(event);if(event.copyBytes===2)throw Error('observer');});
+ await entered;
+ const sample=()=>[...timers].forEach(fn=>fn());
+ assert.equal(timers.size,1);sample();assert.equal(events.at(-1).copyBytes,0);
+ fs.writeFileSync(target,Buffer.from([1,2]));sample();assert.equal(events.at(-1).copyBytes,2);
+ assert.equal(events.at(-1).source,'DEVICE');assert.equal(events.at(-1).stage,'COPY');
+ assert.equal(JSON.parse(f.rows()[0].payload).checksumSha256,null);
+ const count=events.length;
+ if(outcome==='session')f.change(id(1),'new');
+ if(outcome==='close')r.close();
+ if(['session','close'].includes(outcome)){sample();assert.equal(timers.size,0);assert.equal(events.length,count);}
+ finish();
+ if(outcome==='ready'){
+  const saved=await preparing;assert.equal(saved.checksumSha256,'9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a');
+  assert.equal(events.at(-1).stage,'READY');assert.equal(events.find(e=>e.copyBytes===4).stage,'COPY');
+ }else{
+  await assert.rejects(preparing,outcome==='error'?/copy_failed/:/session_changed/);
+  assert.ok(!events.some(e=>e.stage==='READY'));assert.equal(JSON.parse(f.rows()[0].payload).checksumSha256,null);
+ }
+ assert.equal(timers.size,0);const finalCount=events.length;sample();assert.equal(events.length,finalCount);r.close();
 }));
 test('Failed copy never emits ready; interrupted bytes remain discoverable',withTestFixture('drone-files',async temp=>{
  const f=fixture(temp),r=await f.api.openDroneLocalFiles(id(2)),events=[];

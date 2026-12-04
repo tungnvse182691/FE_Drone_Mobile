@@ -11,13 +11,24 @@ import { openMediaVaultAccess, type MediaVaultReference } from '../offline/media
 
 type Kind = 'VIDEO' | 'TELEMETRY';
 export type DronePreparationStage = 'CHECK' | 'PROVENANCE' | 'COPY' | 'PUBLISH' | 'HASH' | 'SEAL' | 'PERSIST' | 'READY';
-export type DronePreparationProgress = {stage:DronePreparationStage;name:string;size:number;elapsedMs:number;stageMs:number};
+export type DronePreparationProgress = {stage:DronePreparationStage;name:string;size:number;elapsedMs:number;stageMs:number;
+  source?:'DEVICE'|'PROVIDER';copyBytes?:number};
 export type DroneLocalFile = { schema: 1; key: string; actor: string; environment: string; session: string;
   taskId: string; projectId: string; taskVersion: string; kind: Kind; name: string; size: number;
   uri: string; partialUri: string; checksumSha256: string | null; vault?: MediaVaultReference };
 const KIND = 'DRONE_LOCAL_SOURCE';
 const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) && !v.startsWith('00000000-0000-0000-0000-');
 const version = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(v);
+
+function requireStorage(size: number, copyPending: boolean): void {
+  // Keep both the private source and authenticated vault. Match the current
+  // native chunk format; reserve extra room for metadata and concurrent I/O.
+  const vaultBytes = offlineNative ? size + 28 + 28 * Math.max(1, Math.ceil(size / (64 * 1024))) : 0;
+  const requiredBytes = (copyPending ? size : 0) + vaultBytes + 64 * 1024 ** 2;
+  const availableBytes = Paths.availableDiskSpace;
+  if (!Number.isFinite(availableBytes) || availableBytes < 0) throw Error('drone_file_storage_unavailable');
+  if (availableBytes < requiredBytes) throw Object.assign(Error('drone_file_storage_low'), { requiredBytes, availableBytes });
+}
 
 // Incremental SHA-256 with bounded native reads;
 // no whole-file ArrayBuffer/base64 is created for large video files.
@@ -101,6 +112,7 @@ async function sealFile(file:DroneLocalFile,owner:{actor:string;environment:stri
   // A present provider must succeed; an encryption error never falls back.
   if (!offlineNative) return file;
   if (!file.checksumSha256) throw Error('drone_file_unhashed');
+  requireStorage(file.size, false);
   const vault=await mediaAccess(owner,guard).seal(file.uri,{sizeBytes:file.size,checksumSha256:file.checksumSha256});guard();
   return {...file,vault};
 }
@@ -221,19 +233,29 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       guard();
       if (!['VIDEO','TELEMETRY'].includes(kind) || !/^(file|content):\/\//.test(asset.uri) ||
         !asset.name || !(kind === 'VIDEO' ? /\.mp4$/i : /\.srt$/i).test(asset.name)) throw Error('drone_file_invalid');
-      const source = new File(asset.uri), size = source.size;
       // UploadAdmissionPolicy at BE 01cc4725: per-file limits, not the dataset total.
       const maximum = kind === 'VIDEO' ? 8 * 1024 ** 3 : 10 * 1024 ** 2;
-      if (!source.exists || !Number.isSafeInteger(size) || size <= 0 || size > maximum ||
+      if (asset.size !== undefined && (!Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maximum)) throw Error('drone_file_size_invalid');
+      // Reject low space before opening Drive. A content provider's exists()
+      // opens a stream and size can read the entire remote file as a fallback.
+      // Reuse picker metadata, then validate the actual private copy below.
+      if (asset.size !== undefined) requireStorage(asset.size, true);
+      const provider = asset.uri.startsWith('content:');
+      const source = new File(asset.uri), size = provider && asset.size !== undefined ? asset.size : source.size;
+      if ((!provider && !source.exists) || !Number.isSafeInteger(size) || size <= 0 || size > maximum ||
         (asset.size !== undefined && asset.size !== size)) throw Error('drone_file_size_invalid');
+      requireStorage(size, true);
       const clock=()=>typeof performance==='undefined'?Date.now():performance.now();
       const started=clock();let previous=started,previousStage:DronePreparationStage|null=null;
-      const report=(stage:DronePreparationStage)=>{
+      const notify=(stage:DronePreparationStage,elapsedMs:number,stageMs:number,copyBytes?:number)=>{
+        try{onProgress?.({stage,name:asset.name,size,elapsedMs,stageMs,source:asset.uri.startsWith('content:')?'PROVIDER':'DEVICE',...(copyBytes===undefined?{}:{copyBytes})});}catch{/* Presentation cannot change storage custody. */}
+      };
+      const report=(stage:DronePreparationStage,copyBytes?:number)=>{
         guard();const now=clock(),elapsedMs=now-started,stageMs=now-previous;
         // Development-only, aggregate timings. Never log file names, URIs or identity.
         if(typeof __DEV__!=='undefined'&&__DEV__)console.info('[OperatorPreparation]',JSON.stringify({completed:previousStage,next:stage,stageMs,elapsedMs,size,nativeDigest:typeof source.digest==='function',vault:!!offlineNative}));
         previous=now;previousStage=stage;
-        try{onProgress?.({stage,name:asset.name,size,elapsedMs,stageMs});}catch{/* Presentation cannot change storage custody. */}
+        notify(stage,elapsedMs,stageMs,copyBytes);
       };
       report('CHECK');
       // A cached assignment is provenance for preserving bytes only. Upload and
@@ -241,6 +263,7 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const current = await sourceTask(); guard();
       const t = current.data;
       if (t.id !== taskId || t.operatorId !== owner.actor || !uuid(t.projectId) || !version(t.version) || (!current.cachedAt && current.etag !== `"${t.version}"`)) throw Error('drone_file_task_invalid');
+      requireStorage(size, true);
       directory.create({ idempotent: true, intermediates: true }); guard();
       const key = randomUUID();
       const record: DroneLocalFile = {schema:1,key,...owner,taskId,projectId:t.projectId,taskVersion:t.version,kind,name:asset.name,size,...paths(key,kind),checksumSha256:null};
@@ -249,9 +272,31 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       // Persist provenance and destination before copying. Failed/late copies remain discoverable.
       await db.runAsync('INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',prefix+key,KIND,JSON.stringify(record),now,now); guard();
       const partial = new File(record.partialUri);
-      report('COPY');
-      await source.copy(partial); guard();
-      if (!partial.exists || partial.size !== size || !source.exists || source.size !== size) throw Error('drone_file_copy_incomplete');
+      report('COPY',0);
+      // Observe only our private destination. The provider may wait before
+      // creating it; no bytes, percentage or completion are inferred from time.
+      let sampling:ReturnType<typeof setInterval>|undefined,lastBytes=0;
+      const stopSampling=()=>{if(sampling!==undefined){clearInterval(sampling);sampling=undefined;}};
+      if(onProgress)sampling=setInterval(()=>{
+        try{
+          guard();const bytes=partial.exists?partial.size:0;
+          if(!Number.isSafeInteger(bytes)||bytes<0||bytes>size||bytes===lastBytes)return;
+          lastBytes=bytes;const now=clock();notify('COPY',now-started,now-previous,bytes);
+        }catch{stopSampling();}
+      },500);
+      try{await source.copy(partial);guard();}
+      catch(error){
+        // Safe diagnostic fields only. Native exceptions can contain provider
+        // URIs, so never print their raw messages or stacks.
+        if(typeof __DEV__!=='undefined'&&__DEV__)try{
+          const message=error instanceof Error?error.message:'';
+          const category=/ENOSPC|No space left/i.test(message)?'STORAGE':/permission|EACCES|denied/i.test(message)?'ACCESS':'IO';
+          console.warn('[OperatorPreparation]',JSON.stringify({failed:'COPY',category,size,copyBytes:lastBytes,availableBytes:Paths.availableDiskSpace,source:asset.uri.startsWith('content:')?'PROVIDER':'DEVICE'}));
+        }catch{/* Diagnostics must not replace the original error. */}
+        throw error;
+      }finally{stopSampling();}
+      if (!partial.exists || partial.size !== size || (!provider && (!source.exists || source.size !== size))) throw Error('drone_file_copy_incomplete');
+      const copiedAt=clock();notify('COPY',copiedAt-started,copiedAt-previous,size);
       report('PUBLISH');
       await partial.move(new File(record.uri)); guard();
       if (!new File(record.uri).exists || new File(record.uri).size !== size) throw Error('drone_file_copy_incomplete');
