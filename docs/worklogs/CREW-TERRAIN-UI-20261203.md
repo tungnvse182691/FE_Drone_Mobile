@@ -634,6 +634,51 @@ C trước 2.39GiB, sau 2.07GiB; D trước/sau 38.36GiB (biến động toàn m
 Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
 field-review, crew-field-feedback-state test và mục worklog này; không push.
 
+## 18. Đưa Tải thêm lên đầu và rút gọn Trang chủ
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main
+63ada4d67f929322af10091b339474e13a5726a1. Owner yêu cầu đưa Tải thêm lên
+đầu danh sách, bỏ ô tải lại riêng và giảm thông tin rối trên Trang chủ.
+
+- Đưa CrewInboxState presentation home ngay dưới tiêu đề, trước các task card;
+  không còn phải cuộn qua 45 nhiệm vụ để tải trang tiếp theo. Theo review cuối
+  của owner, tiêu đề là Nhiệm vụ được giao; thống kê phía trên giữ nhãn trạng thái.
+- Home bỏ ô refresh, timestamp dài và khối Đã tải hết nhiệm vụ; hết trang thì
+  không render panel rỗng. Giữ loading, stale/error/empty, callback phân trang,
+  busy/disabled. Default/tasks presentation giữ refresh và thông tin hiện có.
+- Không đổi API, filter, counts, routes, quyền hoặc dữ liệu/offline. Giữ Roboto,
+  MaterialIcons, tokens và vùng chạm tối thiểu 48dp.
+
+### Verify / review
+
+- Regression mới RED trước source, GREEN sau sửa. Source cuối chạy
+  `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit` exit0;
+  `node --test tests/crew-home-motion.test.cjs tests/crew-taste-tasks-presentation.test.cjs tests/crew-ui-restore.test.cjs`:
+  37/37 PASS, exit0. Bao phủ vị trí controls trước 45 cards ở 411/1.0,
+  360/1.15, 320/1.3; pagination/busy và các presentation khác.
+- Pixel emulator-5554 Android14 Dev Client/Metro8081, Synthetic crew-a:
+  bấm Tải thêm thật từ 50 lên 95 nhiệm vụ (45/5 thành 87/8 chưa hoàn thành/
+  hoàn thành), nút busy rồi biến mất khi hết trang; task card nối ngay dưới
+  tiêu đề, không còn refresh/timestamp/end block. Không mutation hoặc clear data.
+  Xem tất cả mở đúng màn Công việc; quay về Trang chủ giữ 95 nhiệm vụ.
+- Kiểm 411dp/font1.0 và 360dp/font1.15: heading/CTA/card/bottom navigation không
+  chồng hoặc cắt bất thường; scroll hoạt động. Đã restore và đọc lại
+  size1440x3120/density560/fontScale1.0. Không thao tác OPPO;
+  Android9 physical NOT_RUN; NATIVE_ACCEPTANCE_VERIFIED=false.
+- Review diff/source/test và privacy/secret check trong diff; runtime icon/UD-06
+  scan không có match. git diff --check PASS. Không chạy full regression hoặc
+  native build theo ràng buộc owner; không dùng Node thay Android evidence.
+
+Evidence giữ đúng 3 PNG (3,082,412 bytes, khoảng 2.94MiB) tại
+`.cache/crew-home-load-more-20261205/`: before.png, after-411.png,
+after-360-font115.png; đã mở kiểm hai ảnh sau lưu. Giữ để đối chiếu lỗi trước
+sửa và hai viewport. Screenshot tạm /sdcard/crew-home-final.png đã xóa sau pull.
+Không tạo APK/video/source copy, không xóa dữ liệu/artifact khác.
+C trước 2.70GiB, sau 4.55GiB; D trước/sau 38.35GiB (biến động toàn máy,
+không phải dung lượng do task này dọn).
+Login WIP4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
+home, tasks, hai test liên quan và mục worklog này; không push.
+
 ## 16. Làm rõ thống kê hồ sơ hoàn tất — owner 04/12/2026
 
 Mode IMPLEMENT_AND_SELF_REVIEW; baseline main

@@ -41,25 +41,23 @@ test('Tasks presentation retains stale/error/empty messages and never offers pag
  }
 });
 
-test('Home inbox groups one timestamp with refresh and retains pagination without repeating headings',()=>{
+test('Home keeps only pagination, without a separate refresh box or technical metadata',()=>{
  const {s,calls}=setup('home');
  const text=JSON.stringify(s.nodes());
  assert.ok(!text.includes('Nhiệm vụ được giao'));
  assert.ok(!text.includes('Thống kê trong các nhiệm vụ đã tải'));
- assert.equal(s.nodes().filter(n=>n.type==='Text'&&String(n.props.children).includes('giờ Việt Nam')).length,1);
+ assert.equal(s.nodes().filter(n=>n.type==='Text'&&String(n.props.children).includes('giờ Việt Nam')).length,0);
+ assert.equal(s.nodes().some(n=>n.props.accessibilityLabel==='Tải lại nhiệm vụ'),false);
  assert.equal(flat(s.nodes().find(n=>n.type==='Card').props.style).borderWidth,0);
- s.nodes().find(n=>n.props.accessibilityLabel==='Tải lại nhiệm vụ').props.onPress();
- s.press('Tải thêm');assert.deepEqual(calls,['refresh','more']);s.unmount();
- const busy=setup('home',{isFetching:true});
- assert.equal(busy.s.nodes().find(n=>n.props.accessibilityLabel==='Tải lại nhiệm vụ').props.disabled,true);busy.s.unmount();
+ s.press('Tải thêm');assert.deepEqual(calls,['more']);s.unmount();
+ const busy=setup('home',{isFetching:true,isFetchingNextPage:true});
+ const button=busy.s.nodes().find(n=>n.type==='Button');
+ assert.equal(button.props.disabled,true);assert.equal(button.props.loading,true);busy.s.unmount();
 });
 
-test('Home reports the end of a loaded list without adding an action or blocking refresh',()=>{
+test('Home removes the controls panel after the last page instead of leaving a completion block',()=>{
  const {s,calls}=setup('home',{hasNextPage:false,data:{pages:[{asOf:'2026-11-20T07:02:00Z'},{items:[{}]}]}});
- assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đã tải hết nhiệm vụ')));
- assert.equal(s.nodes().some(n=>n.type==='Button'),false);
- s.nodes().find(n=>n.props.accessibilityLabel==='Tải lại nhiệm vụ').props.onPress();
- assert.deepEqual(calls,['refresh']);s.unmount();
+ assert.equal(s.nodes().length,0);assert.deepEqual(calls,[]);s.unmount();
 });
 
 test('End-of-list feedback is Home-only and never claims success for pending, empty or unavailable reads',()=>{

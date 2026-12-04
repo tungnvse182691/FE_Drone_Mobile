@@ -141,20 +141,21 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
 export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: ReturnType<typeof useCrewInbox>; presentation?: 'default' | 'tasks' | 'home' }) {
   const tasksPresentation = presentation === 'tasks';
   const homePresentation = presentation === 'home';
+  if (homePresentation && !inbox.stale && !inbox.error && !inbox.query.isPending && inbox.tasks.length > 0 && !inbox.query.hasNextPage) return null;
   return <Card style={[styles.inboxPanel, tasksPresentation && styles.tasksInboxPanel, homePresentation && styles.homeInboxPanel]}>
-    <View style={[styles.inboxHeader, tasksPresentation && styles.tasksInboxHeader, homePresentation && styles.homeInboxHeader]}>
+    {!homePresentation ? <View style={[styles.inboxHeader, tasksPresentation && styles.tasksInboxHeader]}>
       <View style={styles.inboxHeading}>
-        <Text style={[homePresentation ? typography.caption : typography.titleMd, homePresentation ? styles.inboxSubtitle : styles.inboxTitle]}>{homePresentation && !inbox.query.isPending && !inbox.error ? (inbox.query.data?.pages[0]?.asOf ? `Đã tải lúc ${crewDateTime(inbox.query.data.pages[0].asOf)} (giờ Việt Nam)` : 'Chưa có thời gian tải') : inbox.query.isPending && inbox.enabled ? 'Đang tải nhiệm vụ…' : inbox.error ? 'Chưa tải được nhiệm vụ' : 'Nhiệm vụ được giao'}</Text>
-        {!homePresentation ? <Text style={[typography.caption, styles.inboxSubtitle]}>Thống kê trong các nhiệm vụ đã tải.</Text> : null}
+        <Text style={[typography.titleMd, styles.inboxTitle]}>{inbox.query.isPending && inbox.enabled ? 'Đang tải nhiệm vụ…' : inbox.error ? 'Chưa tải được nhiệm vụ' : 'Nhiệm vụ được giao'}</Text>
+        <Text style={[typography.caption, styles.inboxSubtitle]}>Thống kê trong các nhiệm vụ đã tải.</Text>
       </View>
       <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại nhiệm vụ"
         accessibilityState={{ busy: !!inbox.query.isFetching, disabled: !inbox.enabled || !!inbox.query.isFetching }}
         disabled={!inbox.enabled || inbox.query.isFetching}
-        style={[styles.inboxRefresh, tasksPresentation && styles.tasksInboxRefresh, homePresentation && styles.homeInboxRefresh]}
+        style={[styles.inboxRefresh, tasksPresentation && styles.tasksInboxRefresh]}
         onPress={() => { void inbox.refresh(); }}>
         {inbox.query.isFetching ? <ActivityIndicator color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
       </CrewPressable>
-    </View>
+    </View> : inbox.query.isPending && inbox.enabled ? <Text style={typography.bodyMd}>Đang tải nhiệm vụ…</Text> : null}
     <View style={[styles.inboxBody, tasksPresentation && styles.tasksInboxBody, homePresentation && styles.homeInboxBody]}>
     {inbox.stale ? <Text style={typography.bodyMd}>Đang hiển thị danh sách đã tải trước đó. Chưa cập nhật được dữ liệu mới; mở nhiệm vụ để kiểm tra lại quyền và trạng thái.</Text> : null}
     {inbox.error ? <Text style={typography.bodyMd} accessibilityLiveRegion="polite">{inbox.error}</Text> : null}
@@ -168,12 +169,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
         pressedStyle={{ backgroundColor: '#F3ECD6' }}
         style={[styles.inboxMoreButton, tasksPresentation && styles.tasksInboxMoreButton, homePresentation && styles.homeInboxMoreButton]}
         loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} />
-    </View> : homePresentation && inbox.enabled && !inbox.error && !inbox.query.isPending && inbox.query.hasNextPage === false && (inbox.query.data?.pages.length ?? 0) > 1 && inbox.tasks.length > 0 ?
-      <View style={[styles.inboxMore, styles.homeInboxMore]}>
-        <View style={[styles.inboxMoreButton, styles.homeInboxMoreButton, styles.homeInboxEnd]}>
-          <Text style={[typography.labelLg, styles.inboxSubtitle]}>Đã tải hết nhiệm vụ</Text>
-        </View>
-      </View> : null}
+    </View> : null}
     </View>
     </View>
   </Card>;
@@ -583,12 +579,9 @@ const v2 = StyleSheet.create({
 
 const styles = StyleSheet.create({
   homeInboxPanel: { backgroundColor: 'transparent', borderWidth: 0, padding: 0, elevation: 0, shadowOpacity: 0 },
-  homeInboxHeader: { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent', borderBottomWidth: 0 },
-  homeInboxRefresh: { backgroundColor: colors.surface, borderColor: colors.border },
   homeInboxBody: { paddingHorizontal: 0, paddingVertical: 0 },
   homeInboxMore: { width: '100%', marginLeft: 0, marginTop: spacing.sm },
   homeInboxMoreButton: { width: '100%' },
-  homeInboxEnd: { alignItems: 'center', justifyContent: 'center', paddingVertical: 12, borderColor: 'transparent', backgroundColor: 'transparent' },
   inboxPanel: {
     padding: 0,
     marginBottom: spacing.md,

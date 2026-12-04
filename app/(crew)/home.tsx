@@ -126,7 +126,7 @@ export default function CrewHomeScreen() {
         {/* SECTION HEADER: Danh sách việc */}
         <View style={styles.taskSectionSummary}>
         <View style={[styles.sectionHeader, stackedHeading && styles.stackedSectionHeader]}>
-          <Text style={[typography.titleMd, styles.sectionTitle, compact && styles.compactSectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ chưa hoàn thành</Text>
+          <Text style={[typography.titleMd, styles.sectionTitle, compact && styles.compactSectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ được giao</Text>
           <CrewPressable
             onPress={() => router.push('/(crew)/tasks')}
             accessibilityRole="button"
@@ -141,6 +141,7 @@ export default function CrewHomeScreen() {
           </CrewPressable>
         </View>
         </View>
+        <CrewInboxState inbox={inbox} presentation="home" />
         {/* LIST CÔNG VIỆC: Card thoáng, chip chế độ, mã nhiệm vụ thật, chevron phải */}
         {inbox.enabled && inbox.query.isPending && tasks.length === 0 ? <View testID="crew-home-loading"
           accessible accessibilityRole="progressbar" accessibilityLabel="Đang tải danh sách nhiệm vụ" style={styles.taskList}>
@@ -242,7 +243,6 @@ export default function CrewHomeScreen() {
           })}
         </View>
         </CrewContentTransition>
-        <CrewInboxState inbox={inbox} presentation="home" />
         </View>
       </SafeAreaScreen>
     </View>

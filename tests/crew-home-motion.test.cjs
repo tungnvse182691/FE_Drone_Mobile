@@ -157,7 +157,7 @@ test('Home reserves reading space for its list heading at large text and keeps s
  const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
  for(const [width,fontScale,stacked] of [[360,1.15,false],[320,1.3,true],[430,1,false]]){
   Object.assign(dimensions,{width,fontScale});s.render();
-  const title=s.nodes().find(n=>n.type==='Text'&&String(n.props.children)==='Nhiệm vụ chưa hoàn thành');
+  const title=s.nodes().find(n=>n.type==='Text'&&String(n.props.children)==='Nhiệm vụ được giao'&&flatten(n.props.style).fontFamily==='Roboto-Bold');
   assert.equal(flatten(title.props.style).flex,stacked ? 0 : 1);assert.equal(title.props.numberOfLines,undefined);
   const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem tất cả nhiệm vụ');
   assert.equal(flatten(action.props.style({pressed:false})).alignSelf==='flex-end',stacked);
@@ -189,7 +189,19 @@ test('Home uses one list heading and leaves the loaded-scope note only in the ov
  const {s}=home({enabled:true,tasks:[],query:{}});s.render();
  const text=JSON.stringify(s.nodes());
  assert.equal(s.nodes().filter(n=>n.type==='Text'&&String(n.props.children)==='Thống kê trong các nhiệm vụ đã tải').length,1);
- assert.ok(text.includes('Nhiệm vụ chưa hoàn thành'));
+ assert.ok(text.includes('Nhiệm vụ được giao'));
  assert.ok(!text.includes('Nhiệm vụ đang theo dõi'));
  assert.equal(s.nodes().find(n=>n.type==='CrewInboxState').props.presentation,'home');s.unmount();
+});
+
+test('Home exposes loading and pagination controls before any task cards, including a long inbox',()=>{
+ for(const [width,fontScale] of [[411,1],[360,1.15],[320,1.3]]){
+  const inbox={enabled:true,tasks:Array.from({length:45},(_,i)=>({id:`task-${i}`,status:'InProgress',task_mode:'MEASURE_ONLY',projectId:'project',version:'version'})),query:{hasNextPage:true}};
+  const {s}=home(inbox,{width,height:891,scale:1,fontScale});s.render();
+  const nodes=s.nodes(),controls=nodes.filter(n=>n.type==='CrewInboxState');
+  assert.equal(controls.length,1);assert.equal(controls[0].props.inbox,inbox);
+  const firstTask=nodes.findIndex(n=>n.type==='Pressable'&&n.props.accessibilityRole==='button');
+  assert.ok(firstTask>=0);assert.ok(nodes.indexOf(controls[0])<firstTask,'load more must not require scrolling past 45 task cards');
+  s.unmount();
+ }
 });
