@@ -21,8 +21,9 @@
 | WIP tại thời điểm cập nhật | Phạm vi và cách xử lý |
 | --- | --- |
 | **Cinematic Login** | Tracked `app/(auth)/index.tsx`, `tests/helpers/roadfe-screen.cjs`, `tests/login-ui01.test.cjs`, `tests/package45-auth.test.cjs`; untracked `assets/login/`, `src/components/login/`, `tests/cinematic-login.test.cjs`. Không gộp vào commit docs hoặc coi preview Metro là source đã publish. Hoàn thiện/kiểm/commit riêng khi được owner giao. |
-| **Native iOS untracked** | `modules/roadguard-offline-crypto/ios/` có trong cây làm việc, ngoài phạm vi Knowledge Space. Giữ nguyên; sự tồn tại file không chứng minh iOS implementation/acceptance. |
 | **Artifacts ngoài phạm vi** | Cache, media/build/rollback, crash logs và worklog handoff untracked được bảo toàn. Không stage, đổi tên hoặc cleanup trong task docs; không suy ownership từ trạng thái Git. |
+
+Kiểm tra ngày 04/12/2026: `modules/roadguard-offline-crypto/ios/` là thư mục rỗng, không có file tracked, untracked hoặc ignored; không có căn cứ ghi nhận iOS WIP từ đường dẫn này. Thư mục và source native được giữ nguyên; nhận định này không chứng minh iOS implementation/acceptance.
 
 Danh sách này là snapshot, không phải lệnh sửa/xóa. Không đưa RF-03 hoặc Android 9 host probe cũ trở lại WIP hiện hành khi source/evidence đã đi tiếp. Không lưu credentials hoặc serial thiết bị trong inventory.
 

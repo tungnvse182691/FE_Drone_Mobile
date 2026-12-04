@@ -106,7 +106,9 @@ Phiên bản cài đặt theo [package-lock.json](../../package-lock.json). [pac
 
 **Cinematic Terrain + Warm Minimalism**: header nâu tối có contour địa hình, hero theo vai trò ở trang chủ, nội dung tác nghiệp trên nền sáng ấm, card gọn và CTA cam rõ. Owner đã duyệt hướng này cho Reporter, Crew và Operator; các màn sâu đồng bộ cùng hệ thống thay vì lặp ảnh hero ở mọi màn. Màu/token hiện hành là authority implementation, ảnh demo không cấp phép thay logic hoặc ép giống từng pixel.
 
-Logo chính thức [logo_hoanghai_icon.png](../../assets/logo_hoanghai_icon.png) có nền trong suốt; phần xe màu navy là nội dung logo. Dùng `resizeMode="contain"`, giữ tỷ lệ; không tint, thêm nền/khung để che logo hoặc tự thay nhận diện. Tên doanh nghiệp là **Bê tông Hoàng Hải**.
+Logo chính thức [logo_hoanghai_icon.png](../../assets/logo_hoanghai_icon.png) có nền trong suốt; phần xe màu navy là nội dung logo. Quy chuẩn thiết kế cho phép nền kem nhỏ phía sau logo theo thiết kế đã duyệt để chi tiết navy không chìm vào header. Dùng `resizeMode="contain"`, giữ tỷ lệ và màu gốc; không tint, che chi tiết hoặc tự thay nhận diện. Tên doanh nghiệp là **Bê tông Hoàng Hải**.
+
+Implementation hiện tại: nhánh Crew và các variant Operator compact/hero trong [AppHeader](../../src/components/AppHeader.tsx) đã có nền `warmColors.shell` phía sau logo; [ReporterHeader](../../src/components/ReporterHeader.tsx) hiển thị ảnh logo trực tiếp, chưa có lớp nền riêng. Quy chuẩn cho phép nền kem không có nghĩa mọi header đã triển khai lớp nền này.
 
 Auth đã có Warm Minimalism. **Cinematic Login còn WIP chưa xuất bản** trong cây làm việc; không lấy preview đang mở trên Metro làm bằng chứng GitHub main đã có Login đó. Master Spec ngoài repo đã được đối chiếu: hướng thị giác, logo, palette ấm, hierarchy gọn và khả năng đọc trên điện thoại được diễn giải ở đây theo source hiện hành.
 
@@ -172,7 +174,7 @@ Mục tiêu là **giữ bố cục, tỷ lệ thị giác và mật độ tươn
 - Ưu tiên hai cột KPI/card và dock; chỉ xuống hàng khi chiều rộng thực sau padding/icon và text scaling không đủ. Ví dụ Home Crew giữ hai KPI ở 360/font1.15 và 360/font1.3 trong evidence, 320/font1.3 cho phép xếp hàng dọc.
 - Dùng flex, `minWidth:0`, `flexShrink` có chọn lọc, wrap và scroll cho nội dung dài. Không ép mọi card cùng chiều cao nếu phải cắt ngày tháng, đơn vị hoặc lỗi validation.
 - Visual header/hero/logo/card có compact variant vừa đủ; CTA/input cần vùng chạm và chiều cao co giãn. Giữ keyboard handling theo màn, scroll được đến input/CTA trên màn thấp.
-- Chuẩn đối chiếu chính: **Pixel 411dp/fontScale1.0**; cấu hình mô phỏng hẹp **360dp/fontScale1.15** theo OPPO A31 720×1600/density320/API 28. Phủ thêm **320, 390, 430dp**, fontScale **1.3** và màn lớn khi thích hợp. Không suy rằng mọi màn đã chạy đủ tích Descartes các cấu hình này.
+- Chuẩn đối chiếu chính: **Pixel 411dp/fontScale1.0**; cấu hình mô phỏng hẹp **360dp/fontScale1.15** theo OPPO A31 720×1600/density320/API 28. Phủ thêm **320, 390, 430dp**, fontScale **1.3** và màn lớn khi thích hợp. Không suy rằng mọi màn đã được kiểm tra với mọi tổ hợp cấu hình màn hình và cỡ chữ.
 - Khi nghiệm thu: so cùng role/màn/trạng thái, kiểm header/hero/card/KPI/button/input/modal/form dài/dock, safe area và keyboard; hoàn nguyên density/fontScale emulator sau test.
 
 ### 7.6. Motion và ranh giới nghiệm thu
