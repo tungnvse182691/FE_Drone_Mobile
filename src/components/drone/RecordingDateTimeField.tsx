@@ -3,7 +3,7 @@ import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from '
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, typography } from '../../design-tokens';
+import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 function parse(value: string): Date | null {

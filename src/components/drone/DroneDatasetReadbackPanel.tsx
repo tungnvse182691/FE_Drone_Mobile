@@ -4,7 +4,7 @@ import { useAuthStore } from '../../store/auth';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { CrewContentTransition } from '../crew/CrewMotion';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { isDroneResourceId, operatorDatasetScope, readOperatorDatasetReadback } from '../../api/droneDatasetWorkflow';
 
 const label = (value: string) => ({ PASS: 'Đạt', FAIL: 'Chưa đạt', UNKNOWN: 'Chưa xác định',
@@ -48,7 +48,7 @@ function DatasetContent({ scope, compact = false }: { scope: string; compact?: b
     <TextInput accessibilityLabel="Mã bộ dữ liệu máy chủ" placeholder="UUID bộ dữ liệu" autoCapitalize="none" value={datasetId} editable={!busy}
       style={[{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, color: colors.secondary }, compact && styles.input]}
       onChangeText={value => { setDatasetId(value); setResult(null); setError(null); }} />
-    <Button style={compact ? styles.action : undefined} title="Đọc bộ dữ liệu và phạm vi phủ" variant="secondary" disabled={busy || !isDroneResourceId(datasetId.trim())} loading={busy} onPress={() => void read()} />
+    <Button appearance="warm" style={compact ? styles.action : undefined} title="Đọc bộ dữ liệu và phạm vi phủ" variant="secondary" disabled={busy || !isDroneResourceId(datasetId.trim())} loading={busy} onPress={() => void read()} />
     {!isDroneResourceId(datasetId.trim()) ? <Text style={[typography.caption, compact && styles.caption]}>Cần UUID bộ dữ liệu từ máy chủ.</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
     {result ? <CrewContentTransition ready={compact}>
@@ -70,8 +70,8 @@ const styles = StyleSheet.create({
   title: { ...typography.bodyLg, fontFamily: 'Roboto-Medium', color: colors.neutral },
   caption: { color: colors.secondary },
   input: { ...typography.bodyMd, minHeight: 48, backgroundColor: colors.surface },
-  action: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: radius.full, borderColor: '#E8D9A9', backgroundColor: '#FFF8E8' },
-  readback: { backgroundColor: '#F1F3F5', borderRadius: radius.md, padding: spacing.sm },
+  action: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: radius.full, borderColor: colors.border, backgroundColor: colors.shell },
+  readback: { backgroundColor: colors.shell, borderRadius: radius.md, padding: spacing.sm },
   resultId: { ...typography.caption, color: colors.secondary },
   resultValue: { color: colors.secondary, fontFamily: 'Roboto-Medium' },
   coverageRow: { color: colors.secondary, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },

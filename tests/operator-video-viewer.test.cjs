@@ -18,12 +18,21 @@ function fixture(){
  return {...ui,orientations,disposed:()=>disposed,downloads:()=>downloads,background:()=>background('background'),invalidate:()=>{scope='other';subscribers.forEach(fn=>fn());}};
 }
 async function open(ui){ui.press('Xem video đã gửi');await ui.flush();ui.press('Lần nộp 1');await ui.flush();ui.press('Mở video 1 · 1.0 MB');await ui.flush();}
+test('Terrain video actions keep orange refresh and light submission and playback controls',async()=>{
+ const ui=fixture();try{
+  const action=title=>ui.nodes().find(n=>n.props.title===title);
+  const check=(title,variant='primary')=>{const n=action(title);assert.equal(n.props.appearance,'warm');assert.equal(n.props.variant,variant);const style=n.props.style;for(const st of [style].flat(Infinity).filter(Boolean))assert.equal(st.backgroundColor,undefined,'button states must own their background');};
+  check('Xem video đã gửi');ui.press('Xem video đã gửi');await ui.flush();
+  check('Làm mới video đã gửi');check('Lần nộp 1','secondary');ui.press('Lần nộp 1');await ui.flush();check('Mở video 1 · 1.0 MB','secondary');
+ }finally{ui.unmount();}
+});
+
 test('authorized preview opens a dedicated full-screen viewer; Android Back closes only viewer',async()=>{
  const ui=fixture();try{
   await open(ui);assert.equal(ui.downloads(),1);
   const modal=ui.nodes().find(n=>n.type==='Modal');assert.ok(modal);assert.equal(modal.props.visible,true);assert.equal(modal.props.presentationStyle,'fullScreen');
   const safeRoot=ui.nodes().find(n=>n.type==='SafeAreaProvider');assert.ok(safeRoot,'native Modal needs its own safe-area measurement root');
-  assert.equal(ui.nodes().find(n=>n.type==='StatusBar')?.props.style,'dark','light viewer surface needs dark system icons');
+  assert.equal(ui.nodes().find(n=>n.type==='StatusBar')?.props.style,'light','Terrain viewer header needs light system icons');
   assert.match(JSON.stringify(safeRoot.props.children),/SafeAreaView/);
   assert.deepEqual(Array.from(modal.props.supportedOrientations),['portrait','landscape-left','landscape-right']);
   const frame=ui.nodes().find(n=>n.props.testID==='operator-video-frame');assert.ok(frame,'expand must live inside video frame');

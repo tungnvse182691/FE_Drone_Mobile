@@ -34,3 +34,13 @@ Feedback owner chữ khó đọc: nền primary trong style cục bộ ghi đè 
 Gates: TypeScript heap768 exit0; affected detail/work-package/decline tests 23 PASS, map 15 PASS; command/decline keyboard 36/36 PASS sau sửa contrast. Tái dùng gates còn hiệu lực, không full regression từng nhóm. Scoped diff-check exit0.
 Pixel emulator-5554 Android14/Dev Client: detail, work-package, map tại 411/font1.0 và 360/font1.15; decline disabled, nhập lý do/keyboard tại 411 và disabled 360. Không bấm chuẩn bị/gửi, không thay drone hoặc dữ liệu sandbox. Evidence: ui02-detail-{411,360-font115}.png, ui02-work-package-{411,360-font115}.png, ui02-map-{411,360-font115}.png; ui02-decline-before-contrast-411.png, ui02-decline-disabled-411.png, ui02-decline-enabled-keyboard-411.png, ui02-decline-disabled-360-font115.png trong .cache/operator-terrain-implementation-20261204.
 Không suy Pixel thành Android9 physical hoặc iOS PASS. NATIVE_ACCEPTANCE_VERIFIED=false.
+
+## UI-03
+
+Upload, tệp local, date/time, recovery/readback và video viewer dùng warm tokens/Roboto, header contour nâu, nội dung kem. Owner chốt: bản đồ và làm mới video cam/trắng; hai ô lần nộp và mở video nền sáng, viền nhẹ. Disabled palette không bị style cục bộ ghi đè. Giữ nguyên callback, selection, hash/upload/journal/lease/orientation và mọi điều kiện gửi.
+
+Gates: TypeScript heap768 exit0. Viewer/local-files/log affected 21/21 PASS (gồm 11 bài package45 được import); recording-time/video-playback/upload-draft 32/32 PASS. Log assertion cập nhật riêng ở UI-04 vì header chuyển vào SafeAreaScreen, không thay business assertions. Scoped diff-check exit0; không thêm icon package hoặc secret. Full regression dành checkpoint cuối.
+
+Pixel Android14 Dev Client: upload fixture 6473d02f tại 411/font1 và 360/font1.15, mở/đóng date picker bằng CANCEL, mở tệp đã lưu rỗng, scroll đến lý do khóa và CTA. Drone không chọn, không POST. Dataset 25324063 mở thật, clip fixture 2 giây có native controls/duration00:02, bấm Play và đọc position00:02. Không suy ra playback video 4K/Android9 hoặc toàn pipeline. Fullscreen/Back còn kiểm ở final; một lần Fast Refresh làm mất modal nên chưa coi lần đó là PASS.
+
+Evidence trong .cache/operator-terrain-implementation-20261204: ui03-upload-411.png, ui03-upload-requirement-411.png, ui03-upload-360-font115.png, ui03-upload-requirement-360-font115.png, ui03-video-actions-final-411.png, ui03-viewer-ready-411.png. Trạng thái chuẩn bị/đang upload/chờ verify/retry thiếu fixture runtime thích hợp: SOURCE_BASED + LOGIC_TESTED, không dựng upload giả hoặc gửi clip lớn. NATIVE_ACCEPTANCE_VERIFIED=false.

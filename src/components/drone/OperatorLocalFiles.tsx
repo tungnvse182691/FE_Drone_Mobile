@@ -5,7 +5,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { openLocalDroneFiles, type DroneLocalFile } from '../../api/droneLocalFiles';
 import { useAuthStore } from '../../store/auth';
 import { Button } from '../Button';
-import { colors, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
 
 /** Local bytes only. Selecting a file never dispatches an upload. */
 export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:string;selectedVideoKey?:string|null;onSelect:(file:DroneLocalFile)=>void}) {
@@ -76,7 +76,7 @@ export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:st
       </Pressable>;
     })}
     <View style={styles.actions}>
-      <Button style={styles.action} icon={<MaterialIcons name="video-call" size={20} color={colors.brandGold} accessible={false}/>} variant="secondary" title="Thêm video MP4" disabled={loading||busy||!runtime.current} onPress={()=>void select()}/>
+      <Button appearance="warm" style={styles.action} icon={<MaterialIcons name="video-call" size={20} color={colors.brandGold} accessible={false}/>} variant="secondary" title="Thêm video MP4" disabled={loading||busy||!runtime.current} onPress={()=>void select()}/>
     </View>
     {message?<Text accessibilityLiveRegion="polite" style={styles.support}>{message}</Text>:null}
   </View>;

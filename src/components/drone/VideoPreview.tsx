@@ -3,7 +3,7 @@ import { Text, View } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import type { OperatorVideoLease } from '../../api/operatorVideoCache';
-import { spacing, typography } from '../../design-tokens';
+import { spacing, warmTypography as typography, warmColors } from '../../design-tokens';
 
 const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
@@ -45,7 +45,7 @@ export function VideoPreview({ lease, expanded = false, immersive = false }: { l
 
   const failed = status === 'error' || Boolean(error) || timedOut;
   return <View style={{ gap: spacing.sm, ...(immersive ? { flex: 1 } : {}) }}>
-    {failed ? <Text accessibilityRole="alert" style={[typography.bodyMd, expanded && { padding: spacing.md,  backgroundColor: '#FFFFFF', color: '#1A1D20' }]}>
+    {failed ? <Text accessibilityRole="alert" style={[typography.bodyMd, expanded && { padding: spacing.md,  backgroundColor: warmColors.surface, color: warmColors.neutral }]}>
       {timedOut ? 'Video đã tải nhưng thiết bị chưa đọc được dữ liệu để phát.' : 'Video đã tải nhưng trình phát của thiết bị không giải mã được tệp. Định dạng có thể không được hỗ trợ hoặc tệp không hợp lệ.'}
       {' Đóng video rồi mở lại để thử; nếu vẫn lỗi, cần bản xem H.264 tương thích với thiết bị.'}
     </Text> : <>

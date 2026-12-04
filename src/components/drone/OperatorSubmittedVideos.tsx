@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, ImageBackground, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -13,7 +13,7 @@ import type { SurveyAssessmentView } from '../../api/droneApi';
 import { downloadOperatorVideo, type OperatorVideoLease } from '../../api/operatorVideoCache';
 import { Button } from '../Button';
 import { Card } from '../Card';
-import { colors, radius, spacing, typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../design-tokens';
 import { operatorAppearance } from './appearance';
 
 export function OperatorSubmittedVideos({ taskId, projectId }: { taskId: string; projectId: string }) {
@@ -116,14 +116,14 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   }, [scope, taskId, projectId, preview, selected]));
   return <Card style={styles.section}>
     <View style={styles.sectionHeading}><MaterialIcons name="video-library" size={22} color={colors.secondary}/><Text style={[typography.titleMd, styles.sectionTitle]}>Video đã gửi</Text>
-    <Button style={styles.readAction} icon={<MaterialIcons name="refresh" size={20} color={colors.secondary}/>} variant="secondary" title={page ? 'Làm mới video đã gửi' : 'Xem video đã gửi'} onPress={() => void load()} disabled={busy} loading={busy} />
+    <Button appearance="warm" style={styles.readAction} icon={<MaterialIcons name="refresh" size={20} color={busy ? colors.disabledText : colors.onPrimary}/>} variant="primary" title={page ? 'Làm mới video đã gửi' : 'Xem video đã gửi'} onPress={() => void load()} disabled={busy} loading={busy} />
     </View>
     {error ? <Text accessibilityRole="alert" style={typography.bodyMd}>{error}</Text> : null}
     {page?.items.length === 0 ? <Text style={typography.bodyMd}>Nhiệm vụ chưa có bộ dữ liệu đã nộp.</Text> : null}
     {page?.items.map((row, index) => <View key={row.id} style={styles.fileList}>
-      <Button style={[styles.submission, selected?.id === row.id && styles.selectedSubmission]} icon={<MaterialIcons name={selected?.id === row.id ? "check-circle-outline" : "chevron-right"} size={22} color={colors.secondary}/>} variant="secondary" title={`Lần nộp ${row.versionNo ?? index + 1}${row.submittedAt ? ` · ${new Date(row.submittedAt).toLocaleDateString('vi-VN')}` : ''}`} onPress={() => void select(row.id)} disabled={busy} />
+      <Button appearance="warm" style={[styles.submission, selected?.id === row.id && styles.selectedSubmission]} icon={<MaterialIcons name={selected?.id === row.id ? "check-circle-outline" : "chevron-right"} size={22} color={colors.accentText}/>} variant="secondary" title={`Lần nộp ${row.versionNo ?? index + 1}${row.submittedAt ? ` · ${new Date(row.submittedAt).toLocaleDateString('vi-VN')}` : ''}`} onPress={() => void select(row.id)} disabled={busy} />
       <Text style={typography.bodyMd}>Xử lý: {row.processingCounts === undefined ? 'Chưa được cung cấp trạng thái xử lý.' : operatorProcessingText(row.processingCounts)}</Text>
-      {row.assessmentId ? <Button variant="secondary" title={`Xem đánh giá lần nộp ${row.versionNo ?? index + 1}`} disabled={busy} onPress={() => void inspectAssessment(row.id, row.assessmentId!)} /> : null}
+      {row.assessmentId ? <Button appearance="warm" variant="secondary" title={`Xem đánh giá lần nộp ${row.versionNo ?? index + 1}`} disabled={busy} onPress={() => void inspectAssessment(row.id, row.assessmentId!)} /> : null}
     </View>)}
     {assessment ? <View style={styles.fileList}>
       <Text style={typography.labelLg}>Đánh giá bộ dữ liệu · {assessment.methodVersion}</Text>
@@ -134,28 +134,29 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
         <Text style={typography.bodyMd}>{item.reason}</Text>
       </View>)}
     </View> : null}
-    {page?.nextCursor ? <Button variant="secondary" title="Xem thêm lần nộp" disabled={busy} onPress={() => void load(true)} /> : null}
+    {page?.nextCursor ? <Button appearance="warm" variant="secondary" title="Xem thêm lần nộp" disabled={busy} onPress={() => void load(true)} /> : null}
     {selected ? <View style={styles.fileList}>
-      {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) => <Button key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.neutral}/>} variant="secondary" title={`Mở video ${index + 1} · ${(file.sizeBytes / 1024 ** 2).toFixed(1)} MB`} onPress={() => void play(file.fileId)} disabled={busy} />)}
+      {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) => <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${(file.sizeBytes / 1024 ** 2).toFixed(1)} MB`} onPress={() => void play(file.fileId)} disabled={busy} />)}
     </View> : null}
-    {busy && abort.current ? <View style={{ gap: spacing.sm }}><Text>Đang tải bản xem tạm: {progress}%</Text><Button title="Hủy tải bản xem" variant="secondary" onPress={() => abort.current?.abort()} /></View> : null}
+    {busy && abort.current ? <View style={{ gap: spacing.sm }}><Text>Đang tải bản xem tạm: {progress}%</Text><Button appearance="warm" title="Hủy tải bản xem" variant="secondary" onPress={() => abort.current?.abort()} /></View> : null}
     {preview ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => void stopPreview()}>
-      <StatusBar style={immersive ? 'light' : 'dark'} />
+      <StatusBar style="light" />
       <SafeAreaProvider>
       <SafeAreaView style={[styles.viewer, immersive && { backgroundColor: '#000000' }]}>
-        <View style={[styles.viewerHeader, immersive && styles.viewerDarkHeader]}>
+        <ImageBackground source={require('../../../assets/reporter/terrain-header.png')} style={[styles.viewerHeader, immersive && styles.viewerDarkHeader]} imageStyle={{ opacity: immersive ? 0 : 0.32 }}>
           <Pressable accessibilityRole="button" accessibilityLabel="Đóng video, quay lại chi tiết nhiệm vụ"
             onPress={() => void stopPreview()} android_ripple={{ color: operatorAppearance.border }}
             style={({ pressed }) => [styles.viewerBack, immersive && styles.viewerDarkButton, pressed && { opacity: 0.7 }]}>
-            <MaterialIcons name="arrow-back" size={24} color={immersive ? '#FFFFFF' : '#192D40'} />
+            <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader} />
           </Pressable>
           <View style={styles.viewerHeading}>
             {!immersive ? <>
             <Text accessibilityRole="header" style={[typography.titleMd, styles.viewerTitle]}>Xem video</Text>
             </> : null}
           </View>
-        </View>
-        {orientationError ? <Text accessibilityRole="alert" style={[typography.bodyMd, { padding: spacing.md }]}>{orientationError}</Text> : null}
+        </ImageBackground>
+        <View style={[styles.viewerBody, immersive && { backgroundColor: '#000000' }]} >
+        {orientationError ? <Text accessibilityRole="alert" style={[typography.bodyMd, { padding: spacing.md, color: immersive ? reporterTerrain.onHeader : colors.neutral }]}>{orientationError}</Text> : null}
         <View testID="operator-video-frame" style={[styles.videoFrame, immersive && { flex: 1 }]}>
           <VideoPreview key={preview.videoUri} lease={preview} expanded immersive={immersive} />
           <Pressable accessibilityRole="button" accessibilityLabel={immersive ? 'Thoát toàn màn hình' : 'Xem toàn màn hình'}
@@ -167,6 +168,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
           </Pressable>
         </View>
         {!immersive ? <Text style={[typography.bodyMd, styles.viewerMetadata]}>{previewLabel}</Text> : null}
+        </View>
       </SafeAreaView>
       </SafeAreaProvider>
     </Modal> : null}
@@ -174,24 +176,25 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
 }
 
 const styles = StyleSheet.create({
-  viewer: { flex: 1, backgroundColor: colors.surfaceAlt },
-  viewerHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  viewer: { flex: 1, backgroundColor: reporterTerrain.header },
+  viewerHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: reporterTerrain.header, borderBottomWidth: 1, borderBottomColor: reporterTerrain.headerPressed },
   viewerDarkHeader: { backgroundColor: '#000000', borderBottomWidth: 0, paddingVertical: spacing.xs },
   viewerDarkButton: { backgroundColor: 'transparent', borderWidth: 0 },
-  viewerBack: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
+  viewerBack: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: reporterTerrain.headerPressed, overflow: 'hidden' },
   viewerHeading: { flex: 1, minWidth: 0, gap: spacing.xs },
-  viewerTitle: { color: '#192D40', lineHeight: 24 },
-  viewerMetadata: { color: '#526170', paddingHorizontal: 16, paddingVertical: 12, fontVariant: ['tabular-nums'] },
+  viewerTitle: { color: reporterTerrain.onHeader, lineHeight: 24 },
+  viewerBody: { flex: 1, backgroundColor: colors.background },
+  viewerMetadata: { color: colors.neutral, paddingHorizontal: 16, paddingVertical: 12, fontVariant: ['tabular-nums'] },
   videoFrame: { position: 'relative', minHeight: 0 },
   viewerExpand: { position: 'absolute', top: 4, right: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, overflow: 'hidden' },
   viewerExpandSurface: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.48)' },
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  sectionTitle: { color: '#192D40', flexGrow: 1, lineHeight: 24 },
-  submission: { alignItems: 'flex-start', borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg },
-  selectedSubmission: { borderColor: operatorAppearance.border, backgroundColor: operatorAppearance.pressed },
+  sectionTitle: { color: colors.neutral, flexGrow: 1, lineHeight: 24 },
+  submission: { alignItems: 'flex-start', borderRadius: radius.lg },
+  selectedSubmission: { borderColor: colors.accentText },
   fileList: { gap: spacing.sm, paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },
-  videoAction: { alignItems: 'flex-start', borderColor: '#DCE2E7', backgroundColor: '#F3F5F6', borderRadius: 12 },
-  section: { gap: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#DCE2E7', borderRadius: 16 },
+  videoAction: { alignItems: 'flex-start', borderRadius: 12 },
+  section: { gap: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 16 },
   title: { color: colors.neutral },
-  readAction: { alignSelf: 'flex-start', minHeight: 48, maxWidth: '100%', borderColor: '#DCE2E7', backgroundColor: '#F3F5F6', borderRadius: 12 },
+  readAction: { alignSelf: 'flex-start', minHeight: 48, maxWidth: '100%', borderRadius: 12 },
 });
