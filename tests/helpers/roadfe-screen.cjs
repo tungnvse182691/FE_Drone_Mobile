@@ -118,8 +118,11 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewPhotoInfo'))return{CrewPhotoInfo:'CrewPhotoInfo'};
     if(name.endsWith('/components/Button')||name.endsWith('/components/reporter/Button'))return{Button:'Button'};
     if(name.endsWith('/components/InputField'))return{InputField:'InputField'};
+    // Login presentation has its own native-field/motion tests below this boundary.
+    if(name.endsWith('/login/CinematicLoginField'))return{CinematicLoginField:'InputField'};
+    if(name.endsWith('/login/LoginMotion'))return{LoginMotionView:'View',useLoginMotion:()=>({background:{},brand:{},form:{}})};
     if(name.endsWith('/components/SafeAreaScreen'))return{SafeAreaScreen:'SafeAreaScreen'};
-    if(name.endsWith('.png'))return 0;
+    if(/\.(png|jpg)$/.test(name))return 0;
     return h.load(path.relative(path.resolve(__dirname,'../..'),path.resolve(path.dirname(path.resolve(__dirname,'../..',file)),name))+'.ts');
   }},{filename:file});
   const render = () => { if(!alive)throw Error('unmounted');cursor=0;dirty=false;tree=module.exports[options.exportName??'default'](options.props??{});while(effects.length)effects.shift()(); };

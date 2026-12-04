@@ -9,12 +9,15 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
-import { InputField } from '../../src/components/InputField';
+import { CinematicLoginField as InputField } from '../../src/components/login/CinematicLoginField';
+import { LoginMotionView, useLoginMotion } from '../../src/components/login/LoginMotion';
+import { StatusBar } from 'expo-status-bar';
 import { ReporterPasswordReset } from '../../src/components/ReporterPasswordReset';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { loginReal, extractProblemCode } from '../../src/api/authApi';
@@ -58,6 +61,8 @@ export default function LoginScreen() {
   };
 
   const [recoveryFlow, setRecoveryFlow] = useState<'choice' | 'reporter' | 'employee' | null>(null);
+  const { height, fontScale } = useWindowDimensions();
+  const motion = useLoginMotion(recoveryFlow !== null);
   const isSubmitDisabled = !phoneOrEmail.trim() || !password.trim();
 
   const handleLogin = async () => {
@@ -125,7 +130,13 @@ export default function LoginScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <View style={styles.cinematicSafe}>
+      <StatusBar style="light" />
+      <LoginMotionView pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, motion.background]}>
+        <Image source={require('../../assets/login/cinematic-road.jpg')} style={styles.background} resizeMode="cover" />
+        <Image source={require('../../assets/login/cinematic-scrim.png')} style={styles.scrim} resizeMode="stretch" />
+      </LoginMotionView>
+      <SafeAreaView style={styles.flex}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -136,29 +147,31 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Brand asset and form hierarchy; authentication flow stays unchanged. */}
-          <View style={styles.header}>
+          <LoginMotionView style={[styles.header, { minHeight: Math.min(350, Math.max(230, height * 0.38)) }, motion.brand]}>
             <View style={styles.logoCircle}>
               <Image
-                source={require('../../assets/logo_hoanghai_icon.png')}
+                source={require('../../assets/logo_hoanghai.png')}
                 style={styles.logoImage}
+                accessibilityLabel="Logo Bê tông Hoàng Hải"
                 resizeMode="contain"
               />
             </View>
             <Text style={styles.brandTitle}>BÊ TÔNG HOÀNG HẢI</Text>
-            <Text style={[typography.caption, styles.subtitle]}>
-              Hệ thống quản lý bảo hành & sửa chữa hạ tầng đường bộ
-            </Text>
-          </View>
+            <View style={styles.productName}>
+              <View style={styles.productRule} />
+              <Text style={styles.subtitle}>RoadGuard</Text>
+              <View style={styles.productRule} />
+            </View>
+          </LoginMotionView>
 
-          {/* Form giữ nguyên Auth API; Card tách nhẹ khỏi nền. */}
-          <View style={styles.loginCard}>
+          <LoginMotionView style={motion.form}>
+          <View style={styles.cinematicForm}>
             {passwordChanged === '1' ? (
               <Text style={[typography.caption, styles.pendingNoticeText]}>Đã đổi mật khẩu. Vui lòng đăng nhập lại bằng mật khẩu mới.</Text>
             ) : null}
             <Text accessibilityRole="header" style={[typography.headlineLg, styles.cardTitle]}>Đăng nhập</Text>
 
-            <InputField appearance="warm"
-              containerStyle={styles.loginField}
+            <InputField
               label="Email hoặc Số điện thoại"
               value={phoneOrEmail}
               onChangeText={(text) => {
@@ -170,8 +183,7 @@ export default function LoginScreen() {
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <InputField appearance="warm"
-              containerStyle={styles.loginField}
+            <InputField
               label="Mật khẩu"
               value={password}
               onChangeText={(text) => {
@@ -190,17 +202,19 @@ export default function LoginScreen() {
                   onPress={() => setShowPassword(visible => !visible)}
                   style={({ pressed }) => [styles.passwordToggle, pressed && styles.reporterCardPressed]}
                 >
-                  <MaterialIcons name={showPassword ? 'visibility-off' : 'visibility'} size={24} color={colors.secondary} />
+                  <MaterialIcons name={showPassword ? 'visibility-off' : 'visibility'} size={24} color="#FFF6ED" />
                 </Pressable>
               }
             />
 
+            <View testID="login-error-slot" style={[styles.errorSlot, { minHeight: Math.ceil(typography.caption.lineHeight * fontScale) + spacing.sm }]}>
             {error ? (
               <View style={styles.errorBox}>
-                <MaterialIcons name="error-outline" size={16} color={colors.error} />
-                <Text style={[typography.caption, styles.errorText]}>{error}</Text>
+                <MaterialIcons name="error-outline" size={16} color="#FFB4A8" />
+                <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.errorText]}>{error}</Text>
               </View>
             ) : null}
+            </View>
 
             <Button appearance="warm"
               variant="primary"
@@ -208,22 +222,19 @@ export default function LoginScreen() {
               onPress={handleLogin}
               loading={loading}
               disabled={isSubmitDisabled}
-              style={styles.submitButton}
+              style={[styles.submitButton, isSubmitDisabled && styles.submitDisabled]}
+              textStyle={styles.submitText}
+              disabledTextStyle={styles.submitDisabledText}
+              pressedStyle={styles.actionPressed}
             />
 
-            <Button appearance="warm" variant="text" title="Quên mật khẩu?" disabled={loading} onPress={() => setRecoveryFlow('choice')} />
-            {isSubmitDisabled ? (
-              <Text style={[typography.caption, styles.disabledReason]}>
-                Vui lòng nhập tài khoản và mật khẩu để tiếp tục
-              </Text>
-            ) : null}
+            <Button appearance="warm" variant="text" textStyle={styles.linkText} pressedStyle={styles.actionPressed}
+              disabledStyle={styles.linkDisabled} disabledTextStyle={styles.linkDisabledText}
+              title="Quên mật khẩu?" disabled={loading} onPress={() => setRecoveryFlow('choice')} />
           </View>
 
           {/* Existing public portal and registration entry points. */}
           <View style={styles.reporterSection}>
-            <Text style={[typography.caption, styles.reporterDividerText]}>
-              Bạn là người dân muốn phản ánh hư hại đường bộ?
-            </Text>
             <Pressable
               onPress={() => router.push(REPORTER_HOME)}
               style={({ pressed }) => [styles.reporterCard, pressed && styles.reporterCardPressed]}
@@ -231,34 +242,34 @@ export default function LoginScreen() {
               accessibilityLabel="Mở cổng phản ánh dân sinh"
             >
               <View style={styles.reporterIconCircle}>
-                <MaterialIcons name="campaign" size={24} color={colors.brandGold} />
+                <MaterialIcons name="campaign" size={24} color={colors.primary} />
               </View>
               <View style={styles.reporterCardText}>
                 <Text style={[typography.titleMd, styles.reporterCardTitle]}>
                   Cổng phản ánh dân sinh
                 </Text>
-                <Text style={[typography.caption, styles.reporterCardSubtitle]}>
-                  Xem cổng phản ánh · Đăng nhập để gửi
-                </Text>
               </View>
-              <MaterialIcons name="chevron-right" size={22} color={colors.brandGold} />
+              <MaterialIcons name="chevron-right" size={22} color="#FFB676" />
             </Pressable>
 
             <Pressable
               onPress={() => router.push(AUTH_REGISTER)}
-              style={styles.registerLink}
+              style={({ pressed }) => [styles.registerLink, pressed && styles.actionPressed]}
               accessibilityRole="button"
               accessibilityLabel="Đăng ký tài khoản người phản ánh"
             >
               <Text style={[typography.caption, styles.registerLinkText]}>
-                Chưa có tài khoản? Đăng ký người phản ánh
+                Đăng ký người phản ánh
               </Text>
             </Pressable>
           </View>
+          </LoginMotionView>
         </ScrollView>
       </KeyboardAvoidingView>
+      </SafeAreaView>
       <Modal visible={recoveryFlow !== null} statusBarTranslucent animationType="fade" onRequestClose={() => setRecoveryFlow(null)}>
         <SafeAreaView style={styles.safe}>
+          <StatusBar style="dark" />
           <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.recoveryContent} keyboardShouldPersistTaps="handled">
           <View style={[styles.loginCard, styles.recoveryCard]}>
@@ -283,7 +294,7 @@ export default function LoginScreen() {
           </KeyboardAvoidingView>
         </SafeAreaView>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -306,106 +317,41 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg,
   },
   recoveryCard: { gap: spacing.sm },
+  cinematicSafe: { flex: 1, backgroundColor: '#241D19' },
+  background: { width: '100%', height: '68%' },
+  scrim: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
   scrollContent: {
-    flexGrow: 1,
-    width: '100%',
-    maxWidth: 440,
-    alignSelf: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    paddingHorizontal: 20,
-    paddingVertical: spacing.md,
+    flexGrow: 1, width: '100%', maxWidth: 440, alignSelf: 'center',
+    paddingHorizontal: 28, paddingTop: 0, paddingBottom: 12,
   },
-  header: {
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  logoCircle: { width: 104, height: 104, alignItems: 'center', justifyContent: 'center' },
-  logoImage: { width: 96, height: 96 },
-  brandTitle: { ...typography.titleLg, color: colors.neutral, textAlign: 'center', },
-  subtitle: {
-    color: colors.secondary,
-    textAlign: 'center',
-    paddingHorizontal: 8,
-  },
-  loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border, },
-  loginField: { marginBottom: 12 },
-  cardTitle: {
-    color: colors.neutral,
-    marginBottom: spacing.sm,
-  },
-  pendingNoticeText: {
-    color: colors.info,
-    flexShrink: 1,
-    marginBottom: spacing.sm,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  errorText: {
-    color: colors.error,
-    flex: 1,
-  },
-  submitButton: {
-    minHeight: 54,
-    borderRadius: radius.lg,
-    marginTop: spacing.xs,
-    width: '100%',
-  },
-  disabledReason: {
-    color: colors.secondary,
-    textAlign: 'center',
-    marginTop: spacing.xs,
-  },
-  reporterSection: {
-    gap: spacing.sm,
-  },
-  reporterDividerText: {
-    color: colors.secondary,
-    textAlign: 'center',
-  },
-  reporterCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.cardPadding,
-  },
-  reporterCardPressed: {
-    backgroundColor: colors.surfaceAlt,
-  },
-  reporterIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  reporterCardText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
-  },
-  reporterCardTitle: {
-    color: colors.neutral,
-  },
-  reporterCardSubtitle: {
-    color: colors.secondary,
-  },
-  registerLink: {
-    minHeight: 48,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingVertical: spacing.sm,
-  },
-  registerLinkText: {
-    color: colors.primaryDark,
-  },
+  header: { alignItems: 'center', gap: 8 },
+  logoCircle: { width: 120, height: 120, alignItems: 'center', justifyContent: 'center' },
+  logoImage: { width: 112, height: 112 },
+  brandTitle: { ...typography.titleLg, fontSize: 24, lineHeight: 32, color: '#241D19', textAlign: 'center' },
+  subtitle: { ...typography.titleLg, fontSize: 22, lineHeight: 30, fontStyle: 'italic', color: '#9C3905', textAlign: 'center' },
+  productName: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, maxWidth: '100%' },
+  productRule: { width: 32, borderTopWidth: 1, borderColor: '#9C3905', flexShrink: 1 },
+  loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  cinematicForm: { paddingBottom: 0 },
+  cardTitle: { ...typography.headlineLg, fontSize: 28, lineHeight: 36, color: '#FFF6ED', marginBottom: 8 },
+  pendingNoticeText: { color: '#FFD7AD', flexShrink: 1, marginBottom: spacing.sm },
+  errorSlot: { paddingBottom: spacing.sm },
+  errorBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  errorText: { color: '#FFB4A8', flex: 1 },
+  submitButton: { minHeight: 52, borderRadius: radius.lg, width: '100%', backgroundColor: colors.primary },
+  submitDisabled: { backgroundColor: '#AD450B', borderColor: '#B6A08D' },
+  submitText: { ...typography.titleLg, color: '#FFF6ED' },
+  submitDisabledText: { color: '#E8D6C6' },
+  actionPressed: { opacity: 0.8, transform: [{ scale: 0.99 }], backgroundColor: '#4B3628' },
+  linkText: { ...typography.titleMd, color: '#FFB676' },
+  linkDisabled: { backgroundColor: 'transparent', borderColor: 'transparent' },
+  linkDisabledText: { color: '#CEC2B9' },
+  reporterSection: { gap: 4, borderTopWidth: 1, borderColor: '#9D826C', paddingTop: 12 },
+  reporterCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8 },
+  reporterCardPressed: { opacity: 0.8, backgroundColor: '#4B3628' },
+  reporterIconCircle: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: '#FEE9D5', alignItems: 'center', justifyContent: 'center' },
+  reporterCardText: { flex: 1, minWidth: 0 },
+  reporterCardTitle: { ...typography.titleMd, fontSize: 18, lineHeight: 26, color: '#FFF6ED' },
+  registerLink: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingVertical: spacing.sm },
+  registerLinkText: { ...typography.labelLg, color: '#FFB676', textAlign: 'center' },
 });

@@ -8,15 +8,15 @@ test('default Login omits guest draft notice and uses the responsive mobile layo
   assert.doesNotMatch(JSON.stringify(nodes),/Đăng nhập tác nghiệp/);
   assert.ok(nodes.some(n=>n.type==='Text'&&n.props.children.includes('Đăng nhập')));
   const scroll=nodes.find(n=>n.type==='ScrollView');
-  assert.equal(scroll.props.contentContainerStyle.justifyContent,'center');
-  assert.equal(scroll.props.contentContainerStyle.paddingHorizontal,20);
-  const image=nodes.find(n=>n.type==='Image');
-  assert.equal(image.props.style.width,96);
-  assert.equal(image.props.style.height,96);
-  const logo=nodes.find(n=>n.type==='View'&&n.props.style?.width===104);
-  assert.equal(logo.props.style.height,104);
+  assert.equal(scroll.props.contentContainerStyle.height,undefined);
+  assert.equal(scroll.props.contentContainerStyle.paddingHorizontal,28);
+  const image=nodes.find(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải');
+  assert.equal(image.props.style.width,112);
+  assert.equal(image.props.style.height,112);
+  const logo=nodes.find(n=>n.type==='View'&&n.props.style?.width===120);
+  assert.equal(logo.props.style.height,120);
   assert.ok(nodes.some(n=>n.type==='InputField'&&n.props.placeholder==='Email hoặc SĐT'));
-  assert.match(JSON.stringify(nodes),/Xem cổng phản ánh · Đăng nhập để gửi/);
+  assert.ok(nodes.some(n=>n.props.accessibilityLabel==='Mở cổng phản ánh dân sinh'));
   s.unmount();
 });
 test('OTP new intent resets old code and uses the new server cooldown', async () => {
