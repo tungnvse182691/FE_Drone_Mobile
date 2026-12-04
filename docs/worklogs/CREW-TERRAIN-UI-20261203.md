@@ -496,3 +496,48 @@ không cleanup media/database/cache khác. C trước 2.86GiB, sau 2.70GiB;
 D trước 38.36GiB, sau 38.36GiB (biến động toàn máy, không phải cleanup).
 Login WIP 4 file giữ nguyên SHA256; untracked/artifacts khác bảo toàn.
 Commit chỉ field-review, regression test liên quan và mục worklog này; không push.
+
+## 13. Vuốt đóng banner hồ sơ hiện trường — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main 0d81f0f6cd0765257fd6faf8365da9ea6665575f.
+Owner yêu cầu vuốt trái/phải để đóng banner thông báo đã cập nhật.
+
+- FieldNotice dùng PanResponder sẵn có của React Native. Chỉ nhận gesture ngang
+  rõ ràng (>12dp và lớn hơn dọc 1.5 lần); release >=48dp theo cả hai hướng mới đóng.
+  Chạm ngắn, cuộn dọc, gesture bị ngắt không đóng. Không thêm animation/dependency.
+- Có nút MaterialIcons close, vùng chạm 48dp và nhãn “Đóng thông báo” để thay thế
+  gesture; giữ nút mở chi tiết, live region và hỗ trợ accessibility escape.
+- Dismiss chỉ giữ trong state trình bày của banner, không xóa notice/result/draft,
+  không thay upload/gửi hồ sơ, dữ liệu server hay recovery. Áp dụng cả FieldNotice
+  trong modal vị trí đang dùng cùng component; không đổi các loại toast khác.
+- Runtime phát hiện thông báo mới có cùng câu chữ chưa xuất hiện lại sau dismiss.
+  Thêm notice revision theo từng sự kiện setNotice; banner mới hiện lại kể cả khi
+  nội dung giống lần trước, còn rerender thông thường không tự mở banner đã đóng.
+
+### Verify / review
+
+- Test RED: thiếu swipe/close đúng yêu cầu; thêm RED riêng cho sự kiện mới cùng câu
+  chữ, sau đó sửa. `node --test tests/crew-field-feedback-state.test.cjs`: 31/31 PASS.
+  Bao phủ hai hướng vuốt, short/vertical/interrupted gestures, close không đổi model,
+  event mới và giữ các tests batch upload/cancel/session/read-only đã có.
+- Thêm assertion caller phát notice revision mới khi lưu lại cùng nội dung:
+  `node --test --test-name-pattern='FIELD saving measurements' tests/crew-field-feedback-state.test.cjs`:
+  1/1 PASS (delta của suite trên, không cộng thành 32 tests riêng).
+- TypeScript source cuối: `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit`
+  exit0. Scoped diff/privacy review, git diff --check PASS. Không full regression/build
+  theo ràng buộc owner về tài nguyên và phạm vi presentation.
+- Pixel emulator-5554 Android14 Dev Client/Metro8081, fixture 32838773: dùng Lưu nháp
+  số đo không sửa giá trị 5cm để phát banner thật; vuốt phải đóng, vuốt trái đóng,
+  lưu lại cùng nội dung hiện banner mới. Nút đóng hoạt động ở 360dp/font1.15.
+  Không gửi hồ sơ hoặc upload thêm ảnh; không dùng mock thay chứng minh Android.
+- Kiểm screenshot 411dp/font1.0 và 360dp/font1.15: banner/close đọc được, không cắt
+  hoặc chồng. Đã restore size1440x3120/density560/fontScale1.0 và đọc lại.
+  Không thao tác OPPO; Android9 physical NOT_RUN; NATIVE_ACCEPTANCE_VERIFIED=false.
+
+Evidence giữ đúng 3 ảnh khoảng 1.5MiB trong `.cache/crew-photo-batch-20261204/`:
+notice-before.png, notice-dismissed.png, notice-360-font115.png. Tái dùng folder
+evidence hiện có, không tạo report/source copy/APK/video; screenshot tạm của lượt này
+trên /sdcard đã xóa đúng file sau pull. Không xóa dữ liệu/cache khác.
+C trước 2.64GiB, sau 2.63GiB; D trước/sau 38.36GiB (biến động toàn máy).
+Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
+field-review, test liên quan và mục worklog này; không push.

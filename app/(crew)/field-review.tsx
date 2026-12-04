@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -80,13 +80,24 @@ function FieldErrorPanel({title,message,detail,expanded,onToggle,tone='error'}:{
     {expanded?<Text style={styles.errorDetail}>{detail}</Text>:null}
   </Card>;
 }
-function FieldNotice({model,expanded,onToggle}:{model:ReturnType<typeof fieldNoticeModel>;expanded:boolean;onToggle:()=>void}) {
+function FieldNotice({model,revision=0,expanded,onToggle}:{model:ReturnType<typeof fieldNoticeModel>;revision?:number;expanded:boolean;onToggle:()=>void}) {
+  const identity=JSON.stringify([revision,model]);
+  const [dismissedIdentity,setDismissedIdentity]=useState<string|null>(null);
+  const swipe=useMemo(()=>PanResponder.create({
+    onMoveShouldSetPanResponder:(_,gesture)=>Math.abs(gesture.dx)>12&&Math.abs(gesture.dx)>Math.abs(gesture.dy)*1.5,
+    onPanResponderRelease:(_,gesture)=>{
+      if(Math.abs(gesture.dx)>=48&&Math.abs(gesture.dx)>Math.abs(gesture.dy)*1.5)setDismissedIdentity(identity);
+    },
+    onPanResponderTerminationRequest:()=>true,
+  }),[identity]);
   const color=model.tone==='success'?colors.success:model.tone==='pending'?colors.warning:colors.error;
-  return <View style={styles.noticeContainer}>
+  if(dismissedIdentity===identity)return null;
+  return <View style={styles.noticeContainer} {...swipe.panHandlers} onAccessibilityEscape={()=>setDismissedIdentity(identity)}>
     <View style={[styles.noticeBanner,{borderLeftColor:color}]}>
       <MaterialIcons name={model.tone==='success'?'check-circle':model.tone==='pending'?'info-outline':'error-outline'} size={22} color={color}/>
       <View style={styles.flex} accessibilityLiveRegion="polite"><Text style={styles.errorTitle}>{model.title}</Text><Text style={styles.noticeSummary}>{model.summary}</Text></View>
       {model.detail?<CrewPressable accessibilityRole="button" accessibilityLabel={expanded?'Ẩn chi tiết thông báo':'Xem chi tiết thông báo'} accessibilityState={{expanded}} onPress={onToggle} style={({pressed})=>[styles.noticeToggle,pressed&&styles.refreshPressed]}><MaterialIcons name={expanded?'expand-less':'expand-more'} size={24} color={colors.secondary}/></CrewPressable>:null}
+      <CrewPressable accessibilityRole="button" accessibilityLabel="Đóng thông báo" onPress={()=>setDismissedIdentity(identity)} style={({pressed})=>[styles.noticeDismiss,pressed&&styles.refreshPressed]}><MaterialIcons name="close" size={20} color={colors.secondary}/></CrewPressable>
     </View>
     {expanded&&model.detail?<ScrollView style={styles.noticeDetails}><Text style={styles.errorDetail}>{model.detail}</Text></ScrollView>:null}
   </View>;
@@ -273,7 +284,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [replayConfirmed,setReplayConfirmed]=useState<{key:string;context:string}|null>(null);
   const [repairRecovery,setRepairRecovery]=useState<RepairJournalRecord|null>(null);
   const [repairRecoveryConfirmed,setRepairRecoveryConfirmed]=useState<{key:string;context:string}|null>(null);
-  const [notice,setNotice]=useState(''),[noticeDetail,setNoticeDetail]=useState(''),[preview,setPreview]=useState<string|null>(null);
+  const [notice,setNoticeText]=useState(''),[noticeRevision,setNoticeRevision]=useState(0),[noticeDetail,setNoticeDetail]=useState(''),[preview,setPreview]=useState<string|null>(null);
+  const setNotice=useCallback((message:string)=>{setNoticeText(message);setNoticeRevision(value=>value+1);},[]);
   const [fieldSupplementReason,setFieldSupplementReason]=useState<string|null>(null);
   const [localRecoveryBlocked,setLocalRecoveryBlocked]=useState(false);
   const [resumableScope,setResumableScope]=useState<string|null>(null);
@@ -715,7 +727,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     </View>
   </SafeAreaScreen>;
   return <SafeAreaScreen appearance="crew" scroll header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
-    {showNotice||showRepairDecision||showLinkedSubmission?<FieldNotice model={noticeModel} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
+    {showNotice||showRepairDecision||showLinkedSubmission?<FieldNotice model={noticeModel} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
   </>}>
     <View style={styles.content}>
       <Card style={[styles.card,styles.taskSummary]}>
@@ -896,7 +908,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           {locationProof?.checklist==='SLAB_MARKINGS_CONFIRMED'?(taskReadOnly?<Text style={styles.muted}>Ký hiệu tấm: {locationProof.observedSlabId||'Chưa có'}</Text>:<InputField appearance="warm" label="Ký hiệu tấm đã đối chiếu thực tế" value={locationProof.observedSlabId??''} onChangeText={value=>{if(!busy&&!frozen)setLocationProof({...locationProof,observedSlabId:value});}}/>):null}
 
               {!taskReadOnly?<Button appearance="warm" variant="primary" title="Lưu vị trí" loading={busy&&busyAction==='save'} disabled={busy||cancelling||frozen||!!positionInputError} onPress={()=>void run('save')}/>:null}
-              {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
+              {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
             </View></CrewContentTransition>
           </SafeAreaScreen>
           </SafeAreaProvider>
@@ -965,6 +977,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 }
 
 const styles = StyleSheet.create({
+  noticeDismiss:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},
   photoBatchActions:{gap:spacing.sm,paddingTop:spacing.md},
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
   measurementBody: {gap:spacing.md,paddingBottom:spacing.lg},

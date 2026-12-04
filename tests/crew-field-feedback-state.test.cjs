@@ -1,5 +1,35 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
+function mountedNotice(){
+ const props={model:{tone:'success',title:'Đã cập nhật',summary:'Ảnh đã xác minh. Hồ sơ chưa gửi.',detail:''},revision:0,expanded:false,onToggle(){}};
+ const s=screen('app/(crew)/field-review.tsx',{expose:'FieldNotice',exportName:'FieldNotice',props,
+  modules:{'expo-crypto':{},'./tasks':{},'../../src/components/AppHeader':{},'../../src/components/Card':{},'../../src/components/Chip':{},'../../src/components/Toast':{},'../../src/api/crewApi':{},'../../src/api/crewFieldDraft':{},'../../src/api/crewRepairWorkflow':{},'../../src/api/crewRepairDraft':{},
+   'react-native':{View:'View',Text:'Text',ScrollView:'ScrollView',StyleSheet:{create:o=>o},PanResponder:{create:handlers=>({panHandlers:handlers})}}}});
+ s.render();return {s,props,gesture:()=>s.nodes().find(n=>n.props.onMoveShouldSetPanResponder)};
+}
+test('FIELD notice dismisses with either horizontal swipe and shows a new notice',()=>{
+ for(const dx of [-80,80]){
+  const h=mountedNotice(),g=h.gesture();assert.ok(g,'notice supports swipe');
+  assert.equal(g.props.onMoveShouldSetPanResponder(null,{dx,dy:3}),true);
+  g.props.onPanResponderRelease(null,{dx,dy:3});h.s.render();assert.equal(h.s.nodes().length,0);
+  h.props.model={...h.props.model,summary:'Thông báo mới'};h.s.render();assert.ok(h.gesture());h.s.unmount();
+ }
+});
+test('FIELD notice keeps vertical scroll, short gestures and interrupted gestures',()=>{
+ const h=mountedNotice(),g=h.gesture();assert.ok(g,'notice supports swipe');
+ for(const movement of [{dx:8,dy:2},{dx:30,dy:70},{dx:15,dy:15}])assert.equal(g.props.onMoveShouldSetPanResponder(null,movement),false);
+ for(const movement of [{dx:35,dy:0},{dx:80,dy:90}]){g.props.onPanResponderRelease(null,movement);h.s.render();assert.ok(h.gesture());}
+ g.props.onPanResponderTerminate?.();h.s.render();assert.ok(h.gesture());h.s.unmount();
+});
+test('FIELD notice has an accessible close button without changing its result model',()=>{
+ const h=mountedNotice(),original=structuredClone(h.props.model);
+ const close=h.s.nodes().find(n=>n.props.accessibilityLabel==='Đóng thông báo');assert.ok(close);
+ close.props.onPress();h.s.render();assert.equal(h.s.nodes().length,0);assert.deepEqual(h.props.model,original);h.s.unmount();
+});
+test('FIELD notice reappears for a new event even when its message is identical',()=>{
+ const h=mountedNotice();h.gesture().props.onPanResponderRelease(null,{dx:80,dy:0});h.s.render();assert.equal(h.s.nodes().length,0);
+ h.props.revision++;h.s.render();assert.ok(h.gesture());h.s.unmount();
+});
 async function mounted(options={}){
  const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const navigation=[];
@@ -64,7 +94,10 @@ test('FIELD saving measurements never shows submit spinner and success drops old
  h.setFailure(true);h.s.press('Lưu nháp số đo');await h.s.flush();assert.ok(h.notice());
  h.setFailure(false);const waiting=deferred();h.setWait(waiting);h.s.press('Lưu nháp số đo');await h.s.flush();
  assert.equal(h.submit().props.loading,false);assert.equal(h.submit().props.disabled,true);
- waiting.resolve();await h.s.flush();assert.equal(h.notice().props.model.detail,'');h.s.unmount();
+ waiting.resolve();await h.s.flush();assert.equal(h.notice().props.model.detail,'');
+ const revision=h.notice().props.revision;
+ h.s.press('Chỉnh số đo');h.s.render();h.s.press('Lưu nháp số đo');await h.s.flush();
+ assert.ok(h.notice().props.revision>revision,'a repeated result must be a new dismissible notification');h.s.unmount();
 });
 test('FIELD confirmed frozen command hides redundant disabled submit',async()=>{
  const h=await mounted();h.setCommand({phase:'confirmed'});await h.focus();
