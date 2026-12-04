@@ -6,7 +6,7 @@ const flatten = value => Array.isArray(value)
 
 // Layout acceptance lives in Pixel screenshots. These tests protect header
 // navigation and accessibility while the responsive presentation changes.
-for (const [width, fontScale] of [[320, 1.3], [360, 1.3], [390, 1], [430, 1]]) {
+for (const [width, fontScale] of [[320, 1.3], [360, 1.15], [360, 1.3], [390, 1], [411, 1], [430, 1]]) {
   test(`Terrain header preserves back/action and scalable text at ${width}dp/${fontScale}`, () => {
     let back = 0;
     const action = { type: 'Pressable', props: { testID: 'screen-owned-action', children: [] } };
@@ -34,6 +34,14 @@ for (const [width, fontScale] of [[320, 1.3], [360, 1.3], [390, 1], [430, 1]]) {
     const logo = s.nodes().find(n => n.type === 'Image');
     assert.equal(logo.props.resizeMode, 'contain');
     assert.equal(flatten(logo.props.style).backgroundColor, undefined, 'official transparent logo has no dark frame');
+    assert.equal(flatten(logo.props.style).tintColor, undefined, 'official logo keeps its original colors');
+    const backing = flatten(s.nodes().find(n => n.props.testID === 'reporter-logo-backing').props.style);
+    const tokens = s.h.load('src/design-tokens.ts');
+    assert.equal(backing.backgroundColor, tokens.warmColors.shell);
+    assert.equal(backing.borderRadius, tokens.radius.lg);
+    assert.equal(backing.padding, 3);
+    assert.equal(backing.width, width < tokens.crewCompact.breakpoint ? tokens.crewCompact.logo : 44);
+    assert.equal(backing.height, backing.width);
     s.unmount();
   });
 }
