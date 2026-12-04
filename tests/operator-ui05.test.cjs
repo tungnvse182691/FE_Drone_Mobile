@@ -12,7 +12,7 @@ test('UI05 Home compact summary counts loaded statuses, removes email and duplic
  s.render();await s.flush();
  assert.match(text(s),/Đã tải/);assert.match(text(s),/Đã nộp/);
  for(const [name,count] of [['loaded',3],['ongoing',2],['submitted',1]]) {
-  const n=s.nodes().find(n=>n.props.testID===`operator-kpi-${name}`);assert.ok(n);assert.equal(n.props.children[0],count);assert.equal(n.props.style.fontSize,28);
+  const n=s.nodes().find(n=>n.props.testID===`operator-kpi-${name}`);assert.ok(n);assert.equal(n.props.children[0],count);assert.equal(Object.assign({},...n.props.style.flat(Infinity).filter(Boolean)).fontSize,26);
  }
  assert.doesNotMatch(text(s),/@|nhiệm vụ trong danh sách đã tải/);
  assert.ok(!s.nodes().some(n=>n.type==='AnimatedPressable'&&/Đồng bộ|Nhiệm vụ"/.test(JSON.stringify(n.props.children))));

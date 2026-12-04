@@ -5,14 +5,14 @@ const {drone,id,task}=require('./package45-drone.test.cjs');
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 for(const [status,rail,label] of [
  ['NEW_ASSIGNED','#F59E0B','Mới giao'],['Reassigned','#F59E0B','Được giao lại'],
- ['Accepted','#8C6D1F','Đã nhận'],['IN_PROGRESS','#8C6D1F','Đang thực hiện'],
- ['Submitted','#2D3748','Đã nộp'],['COMPLETED','#2F9E44','Hoàn tất'],
+ ['Accepted','#A94109','Đã nhận'],['IN_PROGRESS','#A94109','Đang thực hiện'],
+ ['Submitted','#645B55','Đã nộp'],['COMPLETED','#2F9E44','Hoàn tất'],
  ['SUPPLEMENT_REQUIRED','#F59E0B','Cần bổ sung'],['Rejected','#E5484D','Đã từ chối'],
- ['CANCELLED','#E5484D','Đã huỷ'],['POSTPONED','#F59E0B','Tạm hoãn'],['FUTURE','#2D3748','Đang cập nhật']
+ ['CANCELLED','#E5484D','Đã huỷ'],['POSTPONED','#F59E0B','Tạm hoãn'],['FUTURE','#645B55','Đang cập nhật']
 ])test('UI06 Operator row maps server status '+status+' to status dot and readable label',()=>{
  const t={...task,status};let taps=0;
  const s=screen('src/components/drone/OperatorTaskRow.tsx',{exportName:'OperatorTaskRow',props:{task:t,onPress:()=>taps++},modules:{'../Card':{Card:'Card'},'../AnimatedPressable':{AnimatedPressable:'AnimatedPressable'}}});s.render();
- const card=s.nodes().find(n=>n.type==='Card');assert.equal(card.props.style.borderLeftWidth,undefined);assert.equal(card.props.style.borderColor,'#DCE2E7');
+ const card=s.nodes().find(n=>n.type==='Card');assert.equal(card.props.style.borderLeftWidth,undefined);assert.equal(card.props.style.borderColor,'#EADFD7');
  const dot=s.nodes().find(n=>n.props.testID==='operator-status-dot');assert.equal(dot.props.style.width,6);assert.equal(dot.props.style.backgroundColor,rail);
  assert.match(text(s),new RegExp(label));s.nodes().find(n=>n.type==='AnimatedPressable').props.onPress();assert.equal(taps,1);assert.equal(t.status,status);s.unmount();
 });
@@ -32,7 +32,7 @@ test('UI06 Upload uses compact file rows without invented preview or location me
  assert.doesNotMatch(text(s),/Chưa có ảnh xem trước/);assert.doesNotMatch(text(s),/Chưa được máy chủ xác minh/);
  assert.doesNotMatch(text(s),/Tọa độ ghi hình:|Ghi chú hiện trường/);assert.match(text(s),/Video MP4/);assert.doesNotMatch(text(s),/Dữ liệu GPS · SRT|Không bắt buộc/);
  assert.ok(s.nodes().some(n=>n.type==='RecordingDateTimeField'));
- const submit=s.nodes().find(n=>n.type==='Button'&&n.props.title==='Nộp bộ dữ liệu 4K RGB');assert.equal(submit.props.disabled,true);assert.equal(submit.props.style.backgroundColor,'#C9A227');assert.equal(submit.props.variant,'primary');
+ const submit=s.nodes().find(n=>n.type==='Button'&&n.props.title==='Nộp bộ dữ liệu 4K RGB');assert.equal(submit.props.disabled,true);assert.equal(submit.props.appearance,'warm');assert.equal(submit.props.style?.backgroundColor,undefined,'disabled palette must come from Button');assert.equal(submit.props.variant,'primary');
  const reason=s.nodes().find(n=>n.props.testID==='dataset-submit-requirement');assert.ok(reason,'disabled dataset submission must explain the next requirement');
  assert.match(text(s),/Chọn video MP4 trước khi nộp\./);
  assert.ok(!s.nodes().some(n=>n.type==='MaterialIcons'&&n.props.name==='check-circle'));s.unmount();

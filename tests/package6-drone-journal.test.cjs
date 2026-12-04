@@ -79,7 +79,7 @@ test('Warranty correction keeps the original dataset body, key and version acros
  await assert.rejects(journal.prepare({...corrected,body:{...corrected.body,recordedAt:'2026-11-08T00:00:00.000Z'}}), /drone_upload_intent_pending/);
  journal.close();
 }));
-function panel(runtime){return screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskCommandPanel',props:{taskId:id(2),operation:'accept'},modules:{'../../api/droneTaskJournal':{openDroneTaskJournal:async()=>runtime},'../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'},'../../design-tokens':{typography:{},spacing:{},colors:{}}}});}
+function panel(runtime){return screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskCommandPanel',props:{taskId:id(2),operation:'accept'},modules:{'../../api/droneTaskJournal':{openDroneTaskJournal:async()=>runtime},'../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'}}});}
 test('Recovery distinguishes interrupted part transport from a frozen completion command',withTestFixture('drone-journal', async temp => {
  const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));
  const item=await r.prepare({kind:'upload',projectId:id(3),localFileId:id(8),localUri:'file:///private.mp4',sizeBytes:4,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mimeType:'video/mp4',body:{fileName:'private.mp4'}});
@@ -96,7 +96,6 @@ test('Upload recovery opens UNKNOWN for review without dispatch and collapses co
    {taskId:id(2),key:id(7),kind:'DRONE_DATASET_INTENT',status:'DATASET_UNKNOWN',partCount:0},
    {taskId:id(3),key:id(8),kind:'DRONE_DATASET_INTENT',status:'DATASET_CONFIRMED',partCount:0}];}},
   '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Card':{Card:'Card'},
-  '../../design-tokens':{typography:{},spacing:{},colors:{}}
  }});
  s.render();await s.flush();assert.equal(reads,1);
  const row=s.nodes().find(n=>n.props.testID===`upload-recovery-${id(7)}`);assert.ok(row);
@@ -179,7 +178,7 @@ test('Drone command panel can reopen failed storage without dispatch or losing s
  let opens=0,sends=0;
  const s=screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskCommandPanel',props:{taskId:id(2),operation:'accept'},modules:{
  '../../api/droneTaskJournal':{openDroneTaskJournal:async()=>{if(++opens===1)throw Error('storage');return {close(){},read:async()=>({command:{key:id(9),operation:'accept',payload:{}},phase:'UNKNOWN_OUTCOME'}),dispatch:async()=>sends++};}},
- '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'},'../../design-tokens':{typography:{},spacing:{},colors:{}}
+ '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'}
  }});
  s.render();await s.flush();await s.press('Thử mở lại lịch sử yêu cầu');await s.flush();assert.equal(opens,2);assert.equal(sends,0);assert.ok(s.nodes().some(n=>n.type==='Button'&&n.props.title==='Xác nhận gửi'));s.unmount();
 });
@@ -198,7 +197,7 @@ test('Drone recovery list links owned stored tasks without UUID input or dispatc
  let calls=0;
  const s=screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskRecoveryList',modules:{
   '../../api/droneTaskJournal':{listDroneTaskCommands:async()=>{calls++;return [{taskId:id(2),operation:'decline',phase:'UNKNOWN_OUTCOME'}];}},
-  '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'},'../../design-tokens':{typography:{},spacing:{},colors:{}}
+  '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'}
  }});
  s.render();await s.flush();assert.equal(calls,1);
  const link=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes('Chưa rõ kết quả'));assert.ok(link);
@@ -210,7 +209,7 @@ test('Drone recovery separates pending actions from collapsed history and opens 
  const rows=[{taskId:id(2),operation:'accept',phase:'UNKNOWN_OUTCOME'},{taskId:id(3),operation:'decline',phase:'RECEIPT'}];
  const s=screen('src/components/drone/DroneTaskCommandPanel.tsx',{exportName:'DroneTaskRecoveryList',modules:{
   '../../api/droneTaskJournal':{listDroneTaskCommands:async()=>rows},
-  '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'},'../../design-tokens':{typography:{},spacing:{},colors:{}}
+  '../../hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'scope',capture})},'../Button':{Button:'Button'},'../Card':{Card:'Card'}
  }});
  s.render();await s.flush();
  assert.ok(s.nodes().some(n=>n.props.testID===`saved-task-${id(2)}`));
