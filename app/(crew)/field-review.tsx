@@ -290,6 +290,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [deleteTarget,setDeleteTarget]=useState<string|null>(null),[showErrorDetail,setShowErrorDetail]=useState(false);
   const [cancelTarget,setCancelTarget]=useState<string|null>(null);
   const [cancelling,setCancelling]=useState(false),cancelRef=useRef(false);
+  // A completed cancel/readback must still stop the current group before its next photo.
+  const uploadCancelSequence=useRef(0);
   const [uploadingCaptureId,setUploadingCaptureId]=useState<string|null>(null);
   const active=useRef(true);
   const loadSequence=useRef(0);
@@ -415,6 +417,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const positionSources=crewPositionSources(verifiedTask,positionGeometry);
   const positionInputError=crewPositionInputError(locationProof,chainage,positionSources.segments);
   const normalMeasurement=(verifiedTask?.mode==='NORMAL'||verifiedTask?.mode==='CONDITIONAL_FT')&&!draft?.repairClaim&&!supplementMode;
+  const photoUploadAvailable=normalMeasurement&&!signedMode&&serverLoaded&&!taskReadOnly&&!evidenceModel.readOnly&&!frozen;
+  const pendingPhotos=draft?.captures.filter(c=>!c.verified&&c.cancelState!=='CONFIRMED')??[];
+  const cancelledPhotoCount=draft?.captures.filter(c=>c.cancelState==='CONFIRMED').length??0;
+  const photoCancelPending=pendingPhotos.some(c=>!!c.cancelState);
   const fastTrack=verifiedTask?.mode==='CONDITIONAL_FT';
   const requiredMeasurementType = verifiedTask?.requiredMeasurementType ?? 0;
   const mainMeasurement = requiredMeasurementType ? measurementTemplate(requiredMeasurementType, 'required') : null;
@@ -495,11 +501,13 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     }catch(e){if(current(c)){setNotice(fieldErrorMessage(e));setNoticeDetail(safeFieldErrorDetail(e));}}
     finally{busyRef.current=false;if(current(c))setBusy(false);}
   };
-  const run=async(action:'prepare-supplement'|'bind-supplement'|'save'|'camera'|'upload'|'submit'|'replay'|'reconcile'|'recover'|'new'|'download',fileId?:string,checksum?:string)=>{
+  const run=async(action:'prepare-supplement'|'bind-supplement'|'save'|'camera'|'upload-all'|'submit'|'replay'|'reconcile'|'recover'|'new'|'download',fileId?:string,checksum?:string)=>{
     if(busyRef.current||cancelRef.current)return;
     if(signedMode&&['submit','replay','bind-supplement','prepare-supplement'].includes(action))return;
+    if(action==='upload-all'&&(!photoUploadAvailable||captureBlock||photoCancelPending||!pendingPhotos.length))return;
     if(action==='submit'&&fastTrack&&(submitDisabled||taskReadOnly||!draft))return;
     const c=context();if(!c)return;
+    const cancelSequence=uploadCancelSequence.current;
     if(action==='replay'&&(!replayConfirmed||replayConfirmed.key!==draft?.command?.key||replayConfirmed.context!==JSON.stringify(c)))return;
     if(action==='recover'&&(!repairRecovery||repairRecovery.phase==='CONFIRMED'||
       (['PREPARED','PENDING'].includes(repairRecovery.phase)&&(!repairRecoveryConfirmed||repairRecoveryConfirmed.key!==repairRecovery.key||repairRecoveryConfirmed.context!==JSON.stringify(c)))))return;
@@ -557,11 +565,20 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         if(current(c))router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{})}});
         return;
       }
-      if(action==='upload') {
-        const index=saved.captures.findIndex(capture=>capture.id===fileId);
-        if(index<0)throw Error('field_capture_missing');
-        setUploadingCaptureId(fileId??null);
-        saved=await uploadFieldCapture(saved,index,runtime,(updated,percent)=>{if(current(c)){setDraft(updated);setTransferProgress(percent===undefined?null:{captureId:fileId!,percent});}});
+      if(action==='upload-all') {
+        if(saved.command)throw Error('field_command_pending');
+        if(saved.captures.some(capture=>!capture.verified&&capture.cancelState&&capture.cancelState!=='CONFIRMED'))throw Error('field_upload_cancel_pending');
+        // One uploader at a time: all photos share the same durable draft revision.
+        for(let index=0;index<saved.captures.length;index++) {
+          if(!current(c)||uploadCancelSequence.current!==cancelSequence)return;
+          const capture=saved.captures[index];
+          if(capture.verified||capture.cancelState==='CONFIRMED')continue;
+          setUploadingCaptureId(capture.id);setTransferProgress(null);
+          saved=await uploadFieldCapture(saved,index,runtime,(updated,percent)=>{if(current(c)&&uploadCancelSequence.current===cancelSequence){setDraft(updated);setTransferProgress(percent===undefined?null:{captureId:capture.id,percent});}});
+          if(!current(c)||uploadCancelSequence.current!==cancelSequence)return;
+          if(!saved.captures[index]?.verified)throw Error('field_verification_pending');
+          setDraft({...saved});
+        }
       }
       if(action==='submit'||action==='bind-supplement') {
         if(action==='submit')saved=await uploadAndSubmitFieldDraft(saved,runtime,(updated,captureId,percent)=>{if(current(c)){setUploadingCaptureId(captureId);setDraft(updated);setTransferProgress(percent===undefined?null:{captureId,percent});}});
@@ -584,10 +601,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       if(!current(c))return;
       setDraft({...saved});
       setNotice(saved.command?.phase==='confirmed'?'Đã đọc lại và xác nhận hồ sơ từ máy chủ. '+(saved.result?.readiness==='READY'?'Đủ thông tin theo đánh giá máy chủ; chưa phải nghiệm thu.':'Hồ sơ còn thiếu thông tin; chưa được nghiệm thu.'):
-        action==='upload'?'Ảnh đã được máy chủ xác minh.':saved.command?'Chưa xác nhận kết quả. Lệnh gốc được giữ nguyên.':'Đã lưu nháp cục bộ.');
+        action==='upload-all'?`Ảnh đã được máy chủ xác minh: ${saved.captures.filter(c=>c.verified).length}/${saved.captures.length}. Hồ sơ chưa được gửi.`:saved.command?'Chưa xác nhận kết quả. Lệnh gốc được giữ nguyên.':'Đã lưu nháp cục bộ.');
       if(action==='new')await load();
       else if(saved.command?.phase==='confirmed')await load(true);
-    }catch(e){if(current(c)){
+    }catch(e){if(current(c)&&uploadCancelSequence.current===cancelSequence){
       setNotice(fieldErrorMessage(e));
       setNoticeDetail(safeFieldErrorDetail(e));
       try{const saved=await loadFieldDraft(c,await openFieldRuntime(c));if(current(c)){setDraft(saved);await loadRepairRecovery(c,saved.result?.id);}}catch{/* keep explicit error; never reset an unresolved command */}
@@ -596,6 +613,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const confirmCancelUpload=()=>{
     const captureId=cancelTarget;setCancelTarget(null);
     if(!captureId||cancelRef.current)return;
+    uploadCancelSequence.current++;
     cancelRef.current=true;setCancelling(true);setNotice('');setNoticeDetail('');setShowErrorDetail(false);
     void (async()=>{
       const c=context();
@@ -650,7 +668,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     detail:'Máy chủ đã liên kết hồ sơ ảnh với lượt sửa chữa. Không cần gửi lại ảnh. Kết quả kiểm tra lúc nộp được giữ trong lịch sử; chưa phải xác nhận nghiệm thu.',
   }:historicalNotice;
   const evidenceCard=draft?<Card style={styles.card}><View style={styles.helpHeading}><MaterialIcons name="photo-library" size={22} color={colors.primaryDark}/><Text style={styles.helpTitle}>Ảnh bằng chứng</Text>{normalMeasurement?<CrewPressable accessibilityRole="button" accessibilityLabel="Hướng dẫn ảnh bằng chứng" accessibilityState={{expanded:showEvidenceHelp}} style={({pressed})=>[styles.helpToggle,pressed&&styles.refreshPressed]} onPress={()=>setShowEvidenceHelp(v=>!v)}><MaterialIcons name={showEvidenceHelp?"expand-less":"help-outline"} size={22} color={colors.secondary}/></CrewPressable>:null}</View>
-          {normalMeasurement&&showEvidenceHelp?<Text style={styles.muted}>{signedMode?'Ảnh gốc được giữ trên máy. Sau khi ký hồ sơ, mở Đồng bộ để tải ảnh, xác minh và gửi lại hồ sơ đã ký.':'Ảnh chụp được lưu trên máy trước. Bấm “Tải ảnh này lên” dưới từng ảnh và chờ “Đã xác minh” để dùng cho đánh giá trước sửa.'}</Text>:null}
+          {normalMeasurement&&showEvidenceHelp?<Text style={styles.muted}>{signedMode?'Ảnh gốc được giữ trên máy. Sau khi ký hồ sơ, mở Đồng bộ để tải ảnh, xác minh và gửi lại hồ sơ đã ký.':'Ảnh chụp được lưu trên máy trước. Bấm “Tải tất cả ảnh” một lần và chờ xác minh để dùng cho đánh giá trước sửa.'}</Text>:null}
           {!draft.captures.length?<Text style={styles.muted}>{latest?.evidence?.some(e=>e.fileId)?'Ảnh đã gửi được giữ lại. Thêm ảnh nếu cần.':'Chưa có ảnh hiện trường.'}</Text>:null}
           <View style={styles.localPhotoList}>{draft.captures.map((c,index)=>{const feedback=fieldPhotoFeedback(c,uploadingCaptureId===c.id,transferProgress?.captureId===c.id?transferProgress.percent:undefined);return <View key={c.id} style={[styles.localPhotoItem,index>0&&styles.localPhotoDivider]}>
             <View style={styles.localPhotoRow}>
@@ -669,10 +687,15 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             </View>
             </View>
             {!evidenceModel.readOnly&&!frozen&&serverLoaded?<View style={styles.evidenceActions}>
-              {!signedMode&&normalMeasurement&&serverLoaded&&!taskReadOnly&&!c.verified&&!c.cancelState&&(!c.upload||['PENDING','UPLOADING','VERIFYING'].includes(c.upload.status))?<Button appearance="warm" variant="secondary" title={uploadingCaptureId===c.id?'Đang tải ảnh':'Tải ảnh này lên'} disabled={busy||cancelling||!!captureBlock} onPress={()=>void run('upload',c.id)}/>:null}
               {c.upload?.id&&(['PENDING','UPLOADING'].includes(c.upload.status)||['REQUESTED','UNKNOWN','BLOCKED'].includes(c.cancelState??''))?<Button appearance="warm" variant="text" title={c.cancelState?'Đối soát hủy phiên':'Hủy tải lên'} disabled={cancelling||(busy&&uploadingCaptureId!==c.id)} onPress={()=>setCancelTarget(c.id)}/>:null}
             </View>:null}
           </View>;})}</View>
+          {photoUploadAvailable&&draft.captures.length?<View style={styles.photoBatchActions}>
+            <Text style={styles.muted} accessibilityLiveRegion="polite">{`Đã xác minh ${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh`}</Text>
+            {cancelledPhotoCount?<Text style={styles.muted}>{`${cancelledPhotoCount} ảnh đã hủy · Giữ trên máy, không tải lại.`}</Text>:null}
+            {pendingPhotos.length?<Button appearance="warm" variant="secondary" title={busyAction==='upload-all'&&uploadingCaptureId?`Đang tải ảnh ${draft.captures.findIndex(c=>c.id===uploadingCaptureId)+1}/${draft.captures.length}`:'Tải tất cả ảnh'} loading={busy&&busyAction==='upload-all'} disabled={busy||cancelling||!!captureBlock||photoCancelPending} onPress={()=>void run('upload-all')}/>:null}
+            {photoCancelPending?<Text style={styles.muted}>Có phiên ảnh đã hủy hoặc đang chờ đối soát. Xem trạng thái tại ảnh tương ứng trước khi tải tiếp.</Text>:null}
+          </View>:null}
           {evidenceModel.readOnly?<Text style={styles.muted}>Trạng thái {evidenceModel.statusLabel}: chỉ xem ảnh và kết quả đọc lại từ máy chủ.</Text>:null}
           {!evidenceModel.readOnly&&captureBlock?<Text style={styles.muted}>{captureBlock}</Text>:null}
           {evidenceModel.canCapture&&!frozen?<View style={styles.addPhotoFooter}><Button appearance="warm" variant="text" icon={<MaterialIcons name="add-a-photo" size={20} color={colors.primaryDark}/>} title="Chụp / chọn ảnh" disabled={busy||cancelling} onPress={()=>void run('camera')}/></View>:null}
@@ -942,6 +965,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 }
 
 const styles = StyleSheet.create({
+  photoBatchActions:{gap:spacing.sm,paddingTop:spacing.md},
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
   measurementBody: {gap:spacing.md,paddingBottom:spacing.lg},
   measurementRequirements: {backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,padding:spacing.md,gap:spacing.sm,borderWidth:1,borderColor:colors.border},

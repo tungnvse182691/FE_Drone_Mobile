@@ -3,8 +3,8 @@ const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 async function mounted(options={}){
  const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const navigation=[];
- let focus,cleanup,failSave=false,waitSave=null,submitted=false,detailReads=0,readError=null,uploads=0;
- let draft={measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}],command:null};
+ let focus,cleanup,failSave=false,waitSave=null,submitted=false,detailReads=0,readError=null,uploads=0,currentContext=context;
+ let draft={measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.captures??(options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}]),command:null};
  const s=screen('app/(crew)/field-review.tsx',{
  expose:'CrewFieldReviewScreenContent,safeFieldErrorDetail',exportName:'CrewFieldReviewScreenContent',
  props:{task:{id:'task',projectId:'project',task_mode:'MEASURE_ONLY',detail:{status:'InProgress',mode:'MEASURE_ONLY',requiredMeasurementType:1},etag:'version'}},
@@ -14,9 +14,10 @@ async function mounted(options={}){
  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:'session'}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
  '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.code==='ERR_NETWORK'&&!e.response,fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>{detailReads++;if(readError)throw readError;return {data:{status:options.completed?'Completed':submitted?'Submitted':options.previous?'SupplementRequired':'InProgress',mode:options.normal?'NORMAL':'MEASURE_ONLY',repairContext:options.repairContext,requiredMeasurementType:1,latestSubmissionId:submitted?'receipt':options.previous?'parent':null},etag:'version'};},getFieldSubmissionDetailReal:async()=>({data:{id:submitted?'receipt':'parent',taskId:'task',readiness:options.incomplete?'INCOMPLETE':'READY',missingReasons:options.incomplete?['AFTER_ATTEMPT_BINDING_UNAVAILABLE']:[],measurements:draft.measurements,evidence:options.previous?[{fileId:'retained-file',captureOriginId:'old-photo',purpose:'MEASUREMENT'}]:[]}})},
- '../../src/api/crewFieldDraft':{currentFieldContext:()=>context,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>draft.measurements[0],fieldDraftPending:d=>d.command?.phase==='pending',fieldErrorMessage:e=>e.message,
+ '../../src/api/crewFieldDraft':{currentFieldContext:()=>currentContext,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>draft.measurements[0],fieldDraftPending:d=>d.command?.phase==='pending',fieldErrorMessage:e=>e.message,
  saveFieldMeasurements:async()=>{if(waitSave)await waitSave.promise;if(failSave)throw Error('Lưu chưa thành công');return structuredClone(draft);},acknowledgeFieldResult:async()=>({...draft,command:null}),
- uploadFieldCapture:async(d,index)=>{uploads++;draft.captures[index]={...draft.captures[index],verified:true,upload:{status:'VERIFIED',fileId:'verified-file'}};return structuredClone(draft);},
+ uploadFieldCapture:async(d,index,r,onProgress)=>{uploads++;draft.captures[index]={...draft.captures[index],upload:{id:'upload-'+index,status:'UPLOADING'}};onProgress?.(structuredClone(draft),37);await options.onUpload?.(index);draft.captures[index]={...draft.captures[index],verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};onProgress?.(structuredClone(draft));return structuredClone(draft);},
+ cancelFieldUpload:async(d,index)=>{draft.captures[index]={...draft.captures[index],cancelState:'BLOCKED',verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};return structuredClone(draft);},
  uploadAndSubmitFieldDraft:async(d,r,onProgress)=>{
   if(options.transfer){
    draft.captures[0]={...draft.captures[0],upload:{status:'UPLOADING',partSizeBytes:3}};
@@ -29,7 +30,7 @@ async function mounted(options={}){
  },
  }});
  s.render();await s.flush();
- return {s,navigation,uploads:()=>uploads,detailReads:()=>detailReads,setReadError:e=>readError=e,focus:async()=>{cleanup=focus();await s.flush();},setFailure:v=>failSave=v,setWait:d=>waitSave=d,setCommand:c=>draft.command=c,
+ return {s,navigation,uploads:()=>uploads,submitted:()=>submitted,saved:()=>structuredClone(draft),switchSession:()=>currentContext={...context,scope:'new-session'},detailReads:()=>detailReads,setReadError:e=>readError=e,focus:async()=>{cleanup=focus();await s.flush();},setFailure:v=>failSave=v,setWait:d=>waitSave=d,setCommand:c=>draft.command=c,
  submit:()=>s.nodes().find(n=>n.type==='Button'&&n.props.title==='Gửi hồ sơ đo kiểm'),notice:()=>s.nodes().find(n=>typeof n.type==='function'&&n.type.name==='FieldNotice')};
 }
 test('FIELD camera navigation clears busy when returning to the editor',async()=>{
@@ -207,7 +208,62 @@ test('FIELD signed editor retains local evidence for admission without ordinary 
  test('FIELD checklist evidence route opens existing evidence controls without acquiring a new photo',async()=>{
  const h=await mounted({normal:true,section:'evidence'});
  const modal=h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible);
- assert.ok(modal);assert.ok(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải ảnh này lên'));
+ assert.ok(modal);assert.ok(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải tất cả ảnh'));
  assert.equal(h.navigation.length,0);assert.equal(h.uploads(),0);
  modal.props.onRequestClose();h.s.render();assert.equal(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible),false);h.s.unmount();
  });
+
+const photos=()=>[0,1,2].map(i=>({id:'photo-'+i,parts:[],size:3,uri:'file://photo-'+i}));
+const bulk=h=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Tải tất cả ảnh');
+test('FIELD one group action uploads waiting photos sequentially, skips verified and never submits dossier',async()=>{
+ const captures=photos();captures[0].verified=true;const wait=deferred(),order=[];
+ const h=await mounted({normal:true,captures,onUpload:async i=>{order.push(i);if(i===1)await wait.promise;}});
+ assert.ok(bulk(h));assert.equal(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải ảnh này lên'),false);
+ const press=bulk(h).props.onPress;press();press();await h.s.flush();
+ assert.deepEqual(order,[1]);assert.equal(h.uploads(),1);
+ assert.ok(h.s.nodes().some(n=>n.props.accessibilityLabel==='Ảnh 2: Đang tải 37%'));
+ wait.resolve();await h.s.flush();assert.deepEqual(order,[1,2]);
+ assert.equal(h.submitted(),false);assert.ok(h.saved().captures.every(c=>c.verified));
+ assert.equal(h.notice().props.model.tone,'success');
+ assert.equal(bulk(h),undefined);assert.match(JSON.stringify(h.s.nodes().map(n=>n.props.children)),/Đã xác minh 3\/3 ảnh/);
+ h.s.unmount();
+});
+test('FIELD group error stops at failing photo and explicit retry resumes without reuploading verified photos',async()=>{
+ let fail=true;const order=[],h=await mounted({normal:true,captures:photos(),onUpload:async i=>{order.push(i);if(i===1&&fail)throw Error('network-failed');}});
+ h.s.press('Tải tất cả ảnh');await h.s.flush();assert.deepEqual(order,[0,1]);
+ assert.equal(h.saved().captures[0].verified,true);assert.equal(h.saved().captures[2].verified,undefined);
+ assert.equal(h.notice().props.model.detail.includes('network-failed'),true);
+ fail=false;h.s.press('Tải tất cả ảnh');await h.s.flush();assert.deepEqual(order,[0,1,1,2]);
+ assert.equal(h.submitted(),false);h.s.unmount();
+});
+test('FIELD confirmed cancel stops group even when active photo finishes before cancellation readback',async()=>{
+ const wait=deferred(),h=await mounted({normal:true,captures:photos(),onUpload:async()=>wait.promise});
+ h.s.press('Tải tất cả ảnh');await h.s.flush();h.s.press('Hủy tải lên');h.s.render();h.s.press('Xác nhận');await h.s.flush();
+ wait.resolve();await h.s.flush();assert.equal(h.uploads(),1);
+ assert.equal(h.saved().captures[1].verified,undefined);assert.equal(h.submitted(),false);h.s.unmount();
+});
+test('FIELD session change between photos stops the group',async()=>{
+ const wait=deferred(),h=await mounted({normal:true,captures:photos(),onUpload:async()=>wait.promise});
+ h.s.press('Tải tất cả ảnh');await h.s.flush();h.switchSession();wait.resolve();await h.s.flush();
+ assert.equal(h.uploads(),1);assert.equal(h.submitted(),false);h.s.unmount();
+});
+test('FIELD group action is absent in signed, read-only and local-only modes',async()=>{
+ for(const options of [{normal:true,signed:true},{normal:true,completed:true},{normal:false}]){
+  const h=await mounted(options);assert.equal(bulk(h),undefined);assert.equal(h.uploads(),0);h.s.unmount();
+ }
+ const h=await mounted({normal:true});h.setReadError({code:'ERR_NETWORK'});await h.focus();assert.equal(bulk(h),undefined);h.s.unmount();
+});
+test('FIELD group blocks unresolved cancellation without uploading any other photo',async()=>{
+ const captures=photos();captures[1].cancelState='UNKNOWN';const h=await mounted({normal:true,captures});
+ const action=bulk(h);assert.ok(!action||action.props.disabled);
+ if(action)action.props.onPress();await h.s.flush();assert.equal(h.uploads(),0);h.s.unmount();
+});
+test('FIELD confirmed cancelled photo stays local while the group uploads the remaining photos',async()=>{
+ const captures=photos();captures[0].cancelState='CONFIRMED';const order=[];
+ const h=await mounted({normal:true,captures,onUpload:async i=>order.push(i)});
+ h.s.press('Tải tất cả ảnh');await h.s.flush();assert.deepEqual(order,[1,2]);
+ assert.equal(h.saved().captures[0].verified,undefined);assert.equal(h.submitted(),false);
+ const copy=JSON.stringify(h.s.nodes().map(n=>n.props.children));
+ assert.match(copy,/Đã xác minh 2\/3 ảnh/);assert.match(copy,/1 ảnh đã hủy/);
+ assert.doesNotMatch(JSON.stringify(h.notice()?.props),/Tất cả ảnh đã/);h.s.unmount();
+});

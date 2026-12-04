@@ -441,3 +441,58 @@ do lượt này tạo đã xóa sau pull, không xóa media/database/cache khác
 C trước 3.03GiB, sau 2.90GiB; D trước 38.37GiB, sau 38.36GiB (biến động toàn máy).
 Login WIP 4 file giữ nguyên SHA256; untracked/artifacts khác bảo toàn. Commit chỉ
 field-review, SafeAreaScreen, test liên quan và mục worklog này; không push.
+
+## 12. Một thao tác tải toàn bộ ảnh bằng chứng — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main 3fd27934f0193367d1e01e6bffdd91a80937015b.
+BE readonly pin 3886427274263c0531af23291e01d7154faa08a8. Owner yêu cầu chụp nhiều
+ảnh rồi tải một lượt và bỏ nút tải riêng ở từng ảnh, giữ bước gửi hồ sơ riêng.
+
+- Bỏ “Tải ảnh này lên”; chỉ còn “Tải tất cả ảnh” trong khối bằng chứng ở luồng
+  NORMAL/CONDITIONAL_FT phù hợp. Hiện số ảnh đã xác minh và ảnh đang tải.
+- Gọi tuần tự uploader uploadFieldCapture hiện có vì các ảnh dùng chung durable
+  draft revision. Bỏ qua ảnh verified và ảnh đã hủy CONFIRMED; ảnh hủy giữ trên máy,
+  có thông báo riêng, không tự tải lại. Lỗi dừng lượt; bấm lại tiếp tục ảnh chưa verified.
+- Giữ busy/double-tap, read-only, signed, offline, frozen và capture guards. Kiểm
+  session trước/sau từng ảnh; cancel sequence chặn chạy sang ảnh kế tiếp cả khi
+  cancel readback hoàn tất trước promise upload. Cancel chưa đối soát khóa lượt mới.
+- Không đổi API/uploader/hash/MediaVault/journal/idempotency/receipt/security hoặc
+  submit. BE UploadsController tạo session cho từng file, complete rồi readback
+  trạng thái VERIFIED; không cần endpoint bulk. MEASURE_ONLY/signed dùng luồng cũ.
+- Runtime phát hiện câu success ban đầu bị notice helper nhận thành error; thêm
+  assertion RED rồi sửa copy thành “Ảnh đã được máy chủ xác minh…” để banner xanh
+  đúng trạng thái. Không sửa helper hoặc dùng copy che lỗi tải ảnh.
+
+### Verify / review
+
+- RED trước implementation: 4 test FAIL đúng phần batch chưa có. Sau sửa:
+  `node --test tests/crew-field-feedback-state.test.cjs tests/master-crew-cancel.test.cjs`:
+  37/37 PASS (27 screen + 10 uploader/cancel tests). Bao phủ tuần tự, skip verified,
+  retry sau lỗi ảnh thứ hai, double tap, cancel race, session switch và mode guards.
+- Sau sửa success copy cuối, chạy đúng delta:
+  `node --test --test-name-pattern='FIELD (one group|group error|confirmed cancelled)' tests/crew-field-feedback-state.test.cjs`:
+  3/3 PASS; có assertion notice tone success. Không cộng thành 40 test riêng.
+- `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit`: exit0
+  trên source cuối. Scoped diff/privacy review và git diff --check PASS.
+  Full regression NOT_RUN theo ràng buộc owner về tài nguyên; không native build.
+- Android14 Dev Client + Metro8081, emulator-5554, fixture sandbox 32838773
+  (QA Fast Track 03). Trước sửa có các nút tải riêng; sau sửa một nút chung khi
+  1/3 verified, quan sát ảnh2 rồi ảnh3 xác minh thành 3/3; lượt sau runtime hiển thị
+  4/4 và banner success “Hồ sơ chưa được gửi”. Các lượt tải do owner thao tác;
+  agent quan sát tiến trình, không nhận là agent tự bấm. Không nộp hồ sơ.
+- Metro network capture không trả request trong lượt quan sát: không claim độc lập
+  HTTP status/receipt từ công cụ network. Runtime VERIFIED và logic tests là hai trục
+  evidence riêng; không dùng mock tests để thay Android evidence.
+- Kiểm screenshot 411dp/font1.0 và 360dp/font1.15: trạng thái, card, count, nút chụp
+  và bottom navigation không chồng/cắt chữ. Restore wm size reset = 1440x3120,
+  density560/fontScale1.0 đã đọc lại. Không thao tác OPPO/iPhone, không claim
+  Android9 physical PASS. NATIVE_ACCEPTANCE_VERIFIED=false.
+
+Evidence không stage trong `.cache/crew-photo-batch-20261204/`: before.png,
+ready-411.png, verified-411.png, verified-360-font115.png (4 ảnh khoảng 2MiB).
+Giữ để đối chiếu UI trước/sau; không tạo video/APK/source copy. Screenshot tạm
+/sdcard/crew-photo-batch-*.png do lượt này tạo đã xóa đúng file sau pull;
+không cleanup media/database/cache khác. C trước 2.86GiB, sau 2.70GiB;
+D trước 38.36GiB, sau 38.36GiB (biến động toàn máy, không phải cleanup).
+Login WIP 4 file giữ nguyên SHA256; untracked/artifacts khác bảo toàn.
+Commit chỉ field-review, regression test liên quan và mục worklog này; không push.
