@@ -1,12 +1,12 @@
 # Knowledge Space — RoadGuard Mobile
 
-Tài liệu cho nhóm trưởng, developer, tester, giảng viên và AI coding agent tiếp nhận FE Mobile `com.hoanghai.roadguard`. Cập nhật ngày **04/12/2026** theo phương án A đã được owner duyệt: giữ 10 tài liệu, bổ sung nội dung từ source và evidence hiện có; không thay đổi ứng dụng.
+Tài liệu cho nhóm trưởng, developer, tester, giảng viên và AI coding agent tiếp nhận FE Mobile `com.hoanghai.roadguard`. Cập nhật ngày **05/12/2026**: chốt Cinematic Login, logo Reporter, regression và trạng thái video theo task closeout đã được owner duyệt; giữ 10 tài liệu hiện có.
 
 ## 1. Baseline và authority
 
 | Mốc | SHA / môi trường | Ý nghĩa và giới hạn |
 | --- | --- | --- |
-| FE ứng dụng đã xuất bản | `e67d08112482ea7715fb8f8a497a60ffaf2016bb`, `main` | GitHub main khớp local trước cập nhật docs: 709 commit, ahead/behind `0/0`. Các mô tả implementation trong bộ này dùng mốc này, trừ WIP được ghi riêng. Commit docs tiếp theo không thay source ứng dụng. |
+| FE source checkpoint của đợt xuất bản | `e211b9b`, `main` | Gồm chín commit Crew/Operator từ `f009467` đến `67e5eaa`, Login `930097f`, test/hygiene `552bb9c` và logo Reporter `e211b9b`. Cinematic Login đã commit đủ source/assets/tests. Ref remote trước đợt push là `a382e1c`; commit docs tiếp theo không thay source ứng dụng. SHA GitHub thực tế phải đối chiếu bằng fetch/ls-remote, không suy từ preview Metro. |
 | BE local | `3886427274263c0531af23291e01d7154faa08a8` | Đã chứa OTP upstream `3c29e1f`; không cần merge lại phần này. |
 | BE Docker sandbox | `develop-3886427`, source SHA như BE local | Runtime đã được xác nhận trong worklog OTP và Operator; API 18181, SQL Server, MinIO, Mailpit. Không đồng nghĩa đang chạy GitHub develop mới nhất. |
 | GitHub BE develop | `c7f5c72191075b90b11712d1c3649c79ba816dcb` | Fetch read-only ngày 04/12. So với mốc audit `e86d198`, commit mới chỉ định dạng initializer tiến trình xử lý video; không có delta hành vi tại commit đó. |

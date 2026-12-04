@@ -1,14 +1,16 @@
 # 09. Trạng thái hiện tại và việc còn mở
 
-> Cập nhật 04/12/2026 theo [baseline](00-README.md#1-baseline-và-authority). [08](08-testing-and-acceptance.md) là nguồn tập trung kết quả kiểm chứng; bảng dưới không nâng implementation thành acceptance. **NATIVE_ACCEPTANCE_VERIFIED=false**.
+> Cập nhật 05/12/2026 theo [baseline](00-README.md#1-baseline-và-authority). [08](08-testing-and-acceptance.md) là nguồn tập trung kết quả kiểm chứng; bảng dưới không nâng implementation thành acceptance. **NATIVE_ACCEPTANCE_VERIFIED=false**, **PERFORMANCE_FIXED=false**.
 
-## 1. Phần đã có trên main
+## 1. Source đã chốt cho main
 
 | Hạng mục | Trạng thái đúng phạm vi |
 | --- | --- |
 | Auth/Reporter OTP và recovery | Source 96bc819/b7a3000 đã có authoritative expiry/cooldown, status/code và đăng ký lại expired Pending, phân vai reset Reporter/internal. Local HTTP/Mailpit/Pixel đã kiểm các ca tại 08; Gmail Ubuntu chưa xác minh. Không còn backlog “BE chưa có expiry”. |
+| Cinematic Login 930097f | Đã commit đầy đủ source, components, ảnh nền/scrim và focused tests; không còn Login WIP. Giữ concept owner duyệt và nghiệp vụ Auth. Có emulator evidence chức năng, keyboard, responsive và lifecycle tại 08; không đồng nghĩa APK owner đang dùng đã cập nhật. |
 | FastTrack unit closeout ff7458f | Giữ ngưỡng/unit gốc PM/API-146, số đo mới ưu tiên policy, không đổi nháp cũ âm thầm; Area/DepressionDepth. Không mở lại như thiếu implementation. |
 | Terrain Reporter/Crew/Operator | Source các nhóm UI đã xuất bản, giữ logic/API và Android 9 fixes; e67d081 là follow-up hai CTA Operator. Acceptance theo từng màn/cấu hình ở 08, chưa phải toàn thiết bị. |
+| Reporter logo e211b9b | Shared header đã đồng bộ nền kem, 44dp/compact40dp/padding3/radius.lg theo Crew/Operator, giữ official logo/contain/màu gốc. Home và inner header có ảnh đối chiếu emulator hai cấu hình; không thay hero hoặc nghiệp vụ. |
 | Crew signed offline | NORMAL closeout/Time Anchor và MeasureOnly d8bfaf5 có ca HTTP/Android giới hạn QA. Ba FIELD origin COMMITTED/durable ACK không phải PM acceptance. LOCATION_UNKNOWN vẫn là thiếu proof, không phải sync failure. |
 | Vị trí quan sát 022c3d4 | Đã bỏ “Chưa xác định” khỏi lựa chọn. Dữ liệu UNKNOWN/null lịch sử vẫn được xử lý; không xóa hồ sơ cũ hoặc tự chọn thay người dùng. |
 | Operator video-only/offline | Có eligible drones, cancel/retry/readback, nháp/cached task/manual resume và ca synthetic nhỏ; không dùng signed Crew API-130 hoặc claim background auto-sync. |
@@ -16,12 +18,28 @@
 
 Đây là tóm tắt capability và checkpoint, không thay kết quả full regression hoặc mở gate native. Actor Web PM/Supervisor vẫn ngoài Mobile; mọi mutation theo server authority, assignment và phiên hiện hành.
 
-## 2. WIP được bảo toàn, chưa xuất bản
+Chín commit local được owner cấp quyền trong đợt đồng bộ main (remote trước push `a382e1c`):
+
+| SHA | Thay đổi |
+| --- | --- |
+| f009467 | Operator: preparation, đơn vị KB/MB, thiếu dung lượng và xác minh upload/recovery rõ trạng thái. |
+| 3fd2793 | Crew: số đo dễ đọc, keyboard không che form. |
+| 0d81f0f | Crew: tải ảnh đã chụp bằng một thao tác nhóm, giữ upload/verify theo từng ảnh. |
+| cee5ef0 | Crew: vuốt ngang tắt notice. |
+| ffdf218 | Crew: gom thông tin tiến độ trước sửa. |
+| 62cc523 | Crew: tách Ảnh bằng chứng khỏi hồ sơ. |
+| e842b79 | Crew: tóm tắt evidence closeout rõ hơn. |
+| 63ada4d | Crew: nhóm BEFORE/AFTER và khôi phục CTA tải ảnh sau sửa theo precondition. |
+| 67e5eaa | Crew: đơn giản hóa điều khiển tải nhiệm vụ ở Home. |
+
+Ba checkpoint mới: Login `930097f`, test/hygiene `552bb9c`, Reporter logo `e211b9b`; tiếp theo là commit cập nhật năm tài liệu Knowledge Space hiện có. Đợt push gồm các commit hoàn chỉnh này và chín commit trên; kiểm fetch/ls-remote mới xác nhận được trạng thái xuất bản, không lấy số commit làm acceptance.
+
+## 2. WIP và artifacts được bảo toàn
 
 | WIP tại thời điểm cập nhật | Phạm vi và cách xử lý |
 | --- | --- |
-| **Cinematic Login** | Tracked `app/(auth)/index.tsx`, `tests/helpers/roadfe-screen.cjs`, `tests/login-ui01.test.cjs`, `tests/package45-auth.test.cjs`; untracked `assets/login/`, `src/components/login/`, `tests/cinematic-login.test.cjs`. Không gộp vào commit docs hoặc coi preview Metro là source đã publish. Hoàn thiện/kiểm/commit riêng khi được owner giao. |
-| **Artifacts ngoài phạm vi** | Cache, media/build/rollback, crash logs và worklog handoff untracked được bảo toàn. Không stage, đổi tên hoặc cleanup trong task docs; không suy ownership từ trạng thái Git. |
+| **Login** | Không còn WIP tại checkpoint `930097f`; cả hai assets, hai components và suite Cinematic đã được commit. |
+| **Artifacts ngoài phạm vi** | Hai worklog handoff untracked, cache/evidence/media/build/rollback được bảo toàn, không stage. Hai crash log cũ và các ứng viên DELETE ở 08 vẫn còn vì lệnh xóa bị automatic approval review chặn; thu hồi thực tế 0B. Không có source Operator WIP bị đưa vào đợt commit này. |
 
 Kiểm tra ngày 04/12/2026: `modules/roadguard-offline-crypto/ios/` là thư mục rỗng, không có file tracked, untracked hoặc ignored; không có căn cứ ghi nhận iOS WIP từ đường dẫn này. Thư mục và source native được giữ nguyên; nhận định này không chứng minh iOS implementation/acceptance.
 
@@ -31,11 +49,11 @@ Danh sách này là snapshot, không phải lệnh sửa/xóa. Không đưa RF-0
 
 | Hạng mục | Trạng thái/điều còn thiếu | Bước tiếp theo khi được giao |
 | --- | --- | --- |
-| **Regression chưa xanh** | Full gần nhất 2638 tests / 2605 PASS / 33 FAIL; 28 lỗi Operator được focused 100/100 xác nhận sau sửa test. Năm failure Crew/Login còn biết đến; không có full run mới. | Xử lý assertion Crew, logo Login và ba ca resolver cùng checkpoint có liên quan. Giữ assertions nghiệp vụ; không chạy lại full chỉ để tạo commit. Chi tiết file/line ở 08. |
+| **Giới hạn full regression** | Full mới nhất 2699 tests / 2690 PASS / 9 FAIL; cả chín failure harness/assertion đã sửa và bốn affected suites 63/63 PASS. Năm failure Crew/Login lịch sử cũng đóng bằng focused 161/161 PASS. TypeScript exit 0. | Không còn failure chưa xử lý được xác minh trong các suite đó; chưa có full run sau sửa assertions, không báo full xanh hoặc chạy full lần hai chỉ để commit. Chi tiết tại 08. |
 | **Terrain OPPO/iPhone** | Pixel 411dp/fontScale 1.0 và 360dp/fontScale 1.15, 320dp/fontScale 1.3 chỉ là emulator Android 14 evidence. Physical Android 9/iPhone mới `NOT_RUN`. | So cùng role/màn/trạng thái trên native build phù hợp, đo font/display/safe-area thật khi owner cấp quyền. Giữ Roboto/MaterialIcons, 48dp touch và font scaling. |
 | **Native signed offline production** | `NATIVE_ACCEPTANCE_VERIFIED=false`; QA/software signer không thay hardware/key custody/BE interop/restart trên target thật. API 28 hiện fail closed gửi signed offline. | Nghiệm thu riêng production key lifecycle/custody, interop và recovery; không hạ gate hoặc tự đổi provider/native config trong task UI/docs. |
-| **Operator video lớn và gián đoạn upload** | Synthetic 7.915 byte và playback 2 giây không chứng minh video DJI 4K lớn, ngắt giữa part, mọi cold-start state hoặc background auto-sync. Terrain demo 08/15/16/17 và LocalTasks runtime còn thiếu. | Dùng fixture riêng được duyệt và đọc upload/dataset receipt; giữ body/key/version, actor/session/environment, hashing/encryption và recovery. Không tạo trạng thái giả để chụp ảnh. |
-| **Video chuẩn bị local 17 phút** | Owner phản ánh, root cause `NOT_VERIFIED`; chưa có đo từng giai đoạn copy/hash/Vault/metadata. | Đo trên file/thiết bị được cấp, phân biệt preparation và network upload trước kết luận. Không bỏ checksum/encryption/security để làm nhanh bề ngoài. |
+| **Operator video lớn và gián đoạn upload** | Đã có lượt Drive 837.890.547 byte, POST dataset 201/GET readback 200 và UI “Đã gửi dữ liệu”; không còn chỉ có fixture nhỏ. Vẫn thiếu toàn bộ mid-part/cold-start/background recovery và một số trạng thái ảnh demo/LocalTasks runtime. | Giữ phạm vi evidence tại 08; dùng fixture riêng khi nghiệm thu phần còn thiếu, bảo toàn body/key/version/actor/session/hash/Vault. Không suy mọi video lớn/recovery đã PASS. |
+| **Video preparation/performance** | Có timing COPY 232405ms/HASH 7700ms/SEAL 111094ms, tổng 351596ms. Nguồn Drive và Vault chiếm phần lớn lượt đo; `f009467` đã sửa presentation/precondition/pending verify. Chưa benchmark trước/sau cùng điều kiện, **PERFORMANCE_FIXED=false**; lỗi Drive cũ chưa phục hồi đủ để kết luận nguyên nhân chung. | Khi được giao, đo đối chứng cùng file/thiết bị/nguồn và tách chuẩn bị local khỏi throughput upload. Không bỏ checksum/encryption hoặc gọi thay đổi UI là tăng tốc đã chứng minh. |
 | **Ảnh Reporter xử lý chậm** | Owner phản ánh, root cause `NOT_VERIFIED`; không quy ngay cho GPS, hash hoặc BE. | Thu timing theo capture/processing/storage/upload/verify và quyền/thiết bị thật khi được giao; bảo toàn lifecycle và MediaVault. |
 | **BE delta chưa tích hợp/đủ evidence** | Crew `visitObservation` ở develop chưa vào FE FIELD; `originalName` metadata additive chưa được FE dùng/kiểm đầy đủ; preview/review Web/PM cần phân loại scope. [Contract delta](04-screen-api-mapping.md#8-contract-tích-hợp-và-delta-backend). | Pin SHA runtime/guard/DTO, đối chiếu Mobile actor và owner decision trước sửa. Không đưa eligible drones, cancel upload hoặc OTP expiry đã có trở lại missing API. Supervisor drone registry không thuộc quản lý Operator. |
 | **Gmail Ubuntu/runtime contract** | Mailpit local PASS không chứng minh provider thật. Ubuntu handoff SHA chưa live verify; ref deploy hiện thiếu expiresAt, không được coi mặc định là bản server đang chạy. | Khi có quyền: BE xác nhận image/deployment SHA, Swagger/API-010/011/012, status/code/correlation, log gửi mail và SMTP/provider config đã che secret, sender/quota/delivery/spam. Không hardcode lifetime hoặc giả mail thành công; FE chưa tự chuyển endpoint. |
@@ -54,8 +72,8 @@ Danh sách này là snapshot, không phải lệnh sửa/xóa. Không đưa RF-0
 
 ## 5. Thứ tự công việc đề xuất
 
-1. Owner chọn checkpoint tiếp theo: hoàn tất Cinematic Login WIP và các regression liên quan, hoặc ưu tiên lỗi có tác động thực tế được xác minh. Commit theo đơn vị hoàn chỉnh, không lẫn docs/WIP.
-2. Đánh giá BE delta theo actor/runtime contract; tách điều tra Gmail/deploy và hai vấn đề hiệu năng chưa có root cause. Chỉ thực thi trong phạm vi được duyệt.
+1. Cinematic Login và logo Reporter đã chốt; giữ evidence và xác minh GitHub main sau đợt push được cấp quyền. Không mở lại các màn đã nghiệm thu hoặc chạy full regression lặp lại chỉ để đổi số tổng.
+2. Đánh giá BE delta theo actor/runtime contract; tách điều tra Gmail/deploy, benchmark video và ảnh Reporter chưa có root cause. Chỉ thực thi trong phạm vi được duyệt.
 3. Khi có build/phần cứng và tài nguyên phù hợp, nghiệm thu Terrain đa thiết bị, upload lớn/recovery và gate native riêng; bổ sung evidence đúng SHA/môi trường.
 
-Thứ tự này để owner quyết định, không tự mở task/build/push. Task Knowledge Space chỉ cập nhật 10 tài liệu và tạo một commit local để senior review; không sửa app, tests, BE/Web, Docker/Metro hoặc thao tác thiết bị.
+Thứ tự tiếp theo để owner quyết định, không tự mở task/build. Task Login closeout hiện hành đã cấp quyền commit/push FE Mobile; không mở rộng quyền đó sang BE/Web, APK, OPPO, Docker/Metro hoặc xóa dữ liệu chưa được xác minh. Cleanup còn bị chặn phải báo đúng 0B, không coi ignore cache là đã giải phóng dung lượng.
