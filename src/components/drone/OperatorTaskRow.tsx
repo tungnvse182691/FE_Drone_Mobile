@@ -4,7 +4,7 @@ import { AnimatedPressable } from '../AnimatedPressable';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
 import { operatorAppearance } from './appearance';
-import { colors, typography } from '../../design-tokens';
+import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
 import type { SurveyTaskV2ResponseDto } from '../../api/droneApi';
 import { formatOperatorTaskDeadline, operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../api/operator-task-view';
 
@@ -44,23 +44,21 @@ export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
       <View style={styles.body}>
       <View style={styles.metadata}>
         <Text style={styles.code}>Mã {code}</Text>
-      </View>
-      <View style={styles.heading}>
-        <Text style={styles.title}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
-        <MaterialIcons name="chevron-right" size={22} color="#192D40" accessible={false} />
-      </View>
-      {task.projectName?.trim() ? <Text style={styles.metaText} numberOfLines={2}>Dự án: {task.projectName}</Text> : null}
-      <Text style={styles.metaText}>Phạm vi: {operatorTaskTargetBand(task)}</Text>
-      {deadline ? <Text testID="operator-task-deadline" style={styles.metaText}>Hạn nộp {deadline}</Text> : null}
-      </View>
-      <View style={styles.footer}>
       <View style={[styles.status, { backgroundColor: visual.background }]}>
         <View testID="operator-status-dot" style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: visual.rail }} />
         <MaterialIcons name={icon} size={16} color={visual.ink} />
         <Text style={[styles.statusText, { color: visual.ink }]}>{label}</Text>
       </View>
+      </View>
+      <View style={styles.heading}>
+        <Text style={styles.title}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
+        <MaterialIcons name="chevron-right" size={22} color={colors.primary} accessible={false} />
+      </View>
+      {task.projectName?.trim() ? <Text style={styles.metaText} numberOfLines={2}>Dự án: {task.projectName}</Text> : null}
+      <Text style={styles.metaText}>Phạm vi: {operatorTaskTargetBand(task)}</Text>
+      {deadline ? <Text testID="operator-task-deadline" style={styles.metaText}>Hạn nộp {deadline}</Text> : null}
       <View style={styles.segmentGroup}>
-        <MaterialIcons name="route" size={16} color="#526170" accessible={false} />
+        <MaterialIcons name="route" size={16} color={colors.secondary} accessible={false} />
         <Text style={styles.metaText}>{segments} phân đoạn</Text>
       </View>
       </View>
@@ -78,17 +76,16 @@ export function OperatorTaskSkeleton() {
 
 const styles = StyleSheet.create({
   touch: { minHeight: 48, borderRadius: 16, overflow: 'hidden' },
-  card: { ...operatorAppearance.card, borderRadius: 16, borderColor: '#DCE2E7', padding: 0, overflow: 'hidden' },
+  card: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, padding: 0, overflow: 'hidden' },
   body: { paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
-  footer: { paddingHorizontal: 16, paddingVertical: 8, backgroundColor: '#F3F5F6', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   segmentGroup: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { ...typography.titleMd, fontWeight: '500', lineHeight: 24, color: '#192D40', flex: 1, minWidth: 0 },
+  title: { ...typography.titleMd, fontWeight: '500', lineHeight: 24, color: colors.neutral, flex: 1, minWidth: 0 },
   status: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 9999, backgroundColor: colors.surfaceAlt, maxWidth: '100%' },
   statusText: { ...typography.caption, lineHeight: 18, color: colors.secondary, flexShrink: 1 },
-  metadata: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  code: { ...typography.caption, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'], lineHeight: 18, color: '#192D40', backgroundColor: '#F3F5F6', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
-  metaText: { ...typography.caption, lineHeight: 18, color: '#526170' },
+  metadata: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  code: { ...typography.caption, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'], lineHeight: 18, color: colors.neutral, backgroundColor: colors.shell, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 },
+  metaText: { ...typography.caption, lineHeight: 18, color: colors.secondary },
   skeletonGroup: { gap: 12 },
   skeletonCard: { borderRadius: 12, padding: 16, gap: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   skeletonTitle: { width: '70%', height: 24, borderRadius: 4, backgroundColor: colors.border },

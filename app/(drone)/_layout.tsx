@@ -1,3 +1,5 @@
+import { StatusBar } from 'expo-status-bar';
+import { warmColors } from '../../src/design-tokens';
 import React from 'react';
 import { Stack, useNavigation, usePathname } from 'expo-router';
 import { Keyboard, StyleSheet, View } from 'react-native';
@@ -68,13 +70,14 @@ export default function DroneLayout() {
         return previous.width === layout.width && previous.height === height ? previous : { width: layout.width, height };
       });
     }}>
+      <StatusBar style="light" />
       <View style={[styles.stackArea, { marginBottom: keyboardVisible || focusedMap ? 0 : navigationHeight }]}>
         <Stack screenOptions={{ headerShown: false }} />
       </View>
       {!keyboardVisible && !focusedMap ? <View testID="operator-navigation-dock" pointerEvents="box-none"
         style={[styles.navigationDock, { height: viewport.height || '100%' }]}>
         <SafeAreaView edges={['bottom']} onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}>
-          <BottomNav tabs={DRONE_TABS} activeRoute={activeRoute} appearance="crew" onNavigate={navigateOperatorTab} />
+          <BottomNav tabs={DRONE_TABS} activeRoute={activeRoute} appearance="crew" activeColor={warmColors.primary} onNavigate={navigateOperatorTab} />
         </SafeAreaView>
       </View> : null}
     </View>

@@ -9,7 +9,7 @@ import { RoleCode } from '../types/enums';
 
 interface AppHeaderProps {
   subtitle: string;
-  variant?: 'operatorCompact' | 'crewHero';
+  variant?: 'operatorCompact' | 'operatorHero' | 'crewHero';
   showBack?: boolean;
   onBack?: () => void;
   onNotifications?: () => void;
@@ -21,12 +21,12 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
   const role = useAuthStore((state) => state.role);
 
   const crew = role === RoleCode.REPAIR_CREW;
-  const operatorCompact = variant === 'operatorCompact' && role === RoleCode.DRONE_OPERATOR;
+  const operatorCompact = (variant === 'operatorCompact' || variant === 'operatorHero') && role === RoleCode.DRONE_OPERATOR;
   const compact = crew || operatorCompact;
   const { width, fontScale } = useWindowDimensions();
-  const narrowCrew = crew && crewAdaptiveLayout(width, fontScale).compact;
+  const narrowCrew = (crew || operatorCompact) && crewAdaptiveLayout(width, fontScale).compact;
   const actionWidth = (!compact || onNotifications) ? 104 : 48;
-  const logoWidth = crew ? (narrowCrew ? crewCompact.logo : 44) : operatorCompact ? 40 : 36;
+  const logoWidth = (crew || operatorCompact) ? (narrowCrew ? crewCompact.logo : 44) : operatorCompact ? 40 : 36;
   const textWidth = width - (narrowCrew ? crewCompact.inset : spacing.md) * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
   // Reserve readable brand space without reducing the user's text size.
   const stackedHeader = textWidth / fontScale < 112;
@@ -60,9 +60,9 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
     );
   };
 
-  if (crew) return (
-    <ImageBackground source={variant === 'crewHero' ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
-      style={[styles.crewBackground, variant === 'crewHero' && styles.crewHeroBackground]}>
+  if (crew || operatorCompact) return (
+    <ImageBackground source={(variant === 'crewHero' || variant === 'operatorHero') ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
+      style={[styles.crewBackground, (variant === 'crewHero' || variant === 'operatorHero') && styles.crewHeroBackground]}>
       <View style={[styles.container, styles.crewContainer, narrowCrew && styles.narrowCrewContainer, stackedHeader && styles.stackedContainer]}>
         <View style={[styles.brandGroup, styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
           {showBack ? <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại"

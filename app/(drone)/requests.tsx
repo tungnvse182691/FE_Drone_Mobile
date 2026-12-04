@@ -9,7 +9,7 @@ import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeA
 import { AppHeader } from '../../src/components/AppHeader';
 import { OperatorTaskRow, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 
@@ -57,7 +57,8 @@ export default function DroneRequestsScreen() {
 
   return (
     <ProviderInsetScreens>
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Nhiệm vụ khảo sát" variant="operatorCompact" />}>
+    <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Nhiệm vụ khảo sát" variant="operatorCompact" />}>
+      <Text style={[typography.titleLg, { color: colors.neutral, marginBottom: 16 }]}>Nhiệm vụ khảo sát</Text>
       <View style={styles.controls}>
       <View style={styles.toolbar}>
         <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel={`Lọc trạng thái: ${selectedLabel}`}
@@ -129,14 +130,14 @@ export default function DroneRequestsScreen() {
             onPress={() => router.push({ pathname: '/(drone)/request-detail', params: { taskId: item.id, code: operatorTaskDisplayCode(item.id) } })} />)}
         </View>
       )}
-      {search.trim() === debouncedSearch && pages.nextCursor ? <Button style={styles.loadMore} icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />} title={error ? 'Thử lại tải thêm' : 'Tải thêm nhiệm vụ'} variant="secondary" disabled={loading} loading={loading} onPress={() => void pages.loadMore()} /> : !loading && !error ? <Text style={[typography.caption, styles.endOfList]}>Đã tải hết danh sách nhiệm vụ.</Text> : null}
+      {search.trim() === debouncedSearch && pages.nextCursor ? <Button appearance="warm" style={styles.loadMore} icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />} title={error ? 'Thử lại tải thêm' : 'Tải thêm nhiệm vụ'} variant="secondary" disabled={loading} loading={loading} onPress={() => void pages.loadMore()} /> : !loading && !error ? <Text style={[typography.caption, styles.endOfList]}>Đã tải hết danh sách nhiệm vụ.</Text> : null}
     </SafeAreaScreen>
     </ProviderInsetScreens>
   );
 }
 
 const styles = StyleSheet.create({
-  controls: { gap: 12, marginBottom: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: '#DCE2E7' },
+  controls: { gap: 12, marginBottom: 16, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: colors.border },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -152,7 +153,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: spacing.sm,
     borderWidth: 1,
-    borderColor: '#C7D0D8',
+    borderColor: colors.border,
     borderRadius: radius.lg,
     overflow: 'hidden',
     backgroundColor: colors.surface,
@@ -160,10 +161,10 @@ const styles = StyleSheet.create({
   filterLabel: {
     ...typography.bodyMd,
     flex: 1,
-    color: '#192D40',
+    color: colors.neutral,
     lineHeight: 22,
   },
-  iconButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#DCE2E7', backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden' },
+  iconButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden' },
   filterMenu: {
     borderWidth: 1,
     borderColor: colors.border,
@@ -179,11 +180,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
-  filterOptionSelected: { backgroundColor: '#F7F0DA' },
+  filterOptionSelected: { backgroundColor: colors.accentSoft },
   optionLabel: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
-  optionLabelSelected: { fontWeight: '600' },
-  optionCount: { ...typography.caption, color: '#526170', fontVariant: ['tabular-nums'], minWidth: 24, textAlign: 'right' },
-  resultSummary: { color: '#526170', lineHeight: 18 },
+  optionLabelSelected: { fontFamily: 'Roboto-Medium', fontWeight: '500' },
+  optionCount: { ...typography.caption, color: colors.secondary, fontVariant: ['tabular-nums'], minWidth: 24, textAlign: 'right' },
+  resultSummary: { color: colors.secondary, lineHeight: 18 },
   loadMore: { alignSelf: 'center', maxWidth: '100%', borderRadius: radius.full, borderColor: operatorAppearance.border, backgroundColor: operatorAppearance.pressed, marginBottom: spacing.md },
   endOfList: { color: colors.secondary, textAlign: 'center', paddingBottom: spacing.md },
   errorCard: { ...operatorAppearance.card, padding: 12, marginBottom: 12 },
