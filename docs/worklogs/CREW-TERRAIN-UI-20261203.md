@@ -582,3 +582,54 @@ Không tạo APK/video/source copy; screenshot tạm /sdcard/crew-progress-polis
 C trước 2.43GiB, sau 2.34GiB; D trước/sau 38.36GiB (biến động toàn máy).
 Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
 wo-detail, crew-c3-detail test và mục worklog này; không push.
+
+## 15. Tách màn Ảnh bằng chứng — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main ffdf218201497834b0a391fc083ef4c2ee425e0b.
+Owner duyệt tách danh sách ảnh khỏi Hồ sơ hiện trường và yêu cầu Chụp / chọn ảnh
+có hình thức nút bấm rõ ràng. BE đối chiếu read-only tại
+3886427274263c0531af23291e01d7154faa08a8 (UploadsController/UploadSessionResponseDto).
+
+- Hồ sơ chỉ giữ hàng Mở ảnh bằng chứng, count xác minh thực và chevron. Danh sách,
+  tải tất cả và chụp ảnh nằm trong màn fullScreen riêng dùng cùng draft hiện hành.
+- Chụp / chọn ảnh dùng warm secondary button viền cam, MaterialIcons, vùng chạm
+  tối thiểu 48dp. Đưa action lên trước danh sách; không thêm thư viện hoặc route mới.
+- Đóng overlay trước camera, chỉ mở lại sau focus trong cùng field context/session;
+  rời hồ sơ sang route khác đóng overlay. Giữ số đo trước camera như luồng cũ.
+- Notice nằm trong màn ảnh; back không ẩn tiến trình đang chạy. Giữ uploader tuần tự,
+  skip verified, cancel/reconcile/delete confirmation và signed/read-only guards.
+  Không đổi API, journal, bảo mật hoặc tự gửi hồ sơ sau tải ảnh. Safe-area bottom
+  dùng insets của provider trong modal, không cộng padding bottom navigation.
+
+### Verify / review
+
+- Tests mới RED trước sửa vì chưa có summary/màn riêng. Lượt
+  `node --test tests/crew-field-feedback-state.test.cjs tests/master-crew-cancel.test.cjs`:
+  43/44 PASS; test cancel-delete cũ coi mọi modal là confirmation nên FAIL khi màn ảnh
+  còn mở. Sửa assertion phân biệt fullScreen với confirmation, vẫn kiểm draft không đổi.
+- Sau sửa và bổ sung focus/secondary-button assertions, delta cuối:
+  `node --test --test-name-pattern='FIELD camera|FIELD photo removal|FIELD one group action|FIELD dossier|FIELD leaving' tests/crew-field-feedback-state.test.cjs`:
+  7/7 PASS, exit0. Bao phủ back, camera/session, rời route, cancel delete, batch busy,
+  notice hiện đúng màn, reentry không upload lại. Tái dùng các ca không đổi của lượt
+  suite trước; không diễn giải đây là một lượt chạy toàn suite PASS.
+- Source cuối: `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit`
+  exit0. Scoped source/privacy review, MaterialIcons scan và git diff --check PASS.
+  Không full regression/build theo owner; Node tests không thay Android evidence.
+- Pixel emulator-5554 Android14 Dev Client/Metro8081, fixture sandbox 32838773:
+  hồ sơ summary 4/4, mở màn ảnh, Chụp / chọn ảnh mở camera, đóng camera quay lại đúng
+  màn ảnh sau load; 4 ảnh verified và số đo 5cm giữ nguyên. Trang cá nhân mở đúng,
+  không bị overlay che; back trở về hồ sơ. Thông tin ảnh mở/đóng đúng trên fullScreen.
+- Kiểm 411dp/font1.0 và 360dp/font1.15: header, nút, photo rows, summary, CTA và
+  bottom navigation không chồng/cắt; scroll tới CTA. Không tạo/xóa/upload ảnh hoặc
+  gửi hồ sơ mới trong lượt Android này; không claim runtime delete/upload mới PASS.
+  Đã restore và đọc lại size1440x3120/density560/fontScale1.0. Không thao tác OPPO;
+  Android9 physical NOT_RUN; NATIVE_ACCEPTANCE_VERIFIED=false.
+
+Evidence giữ 5 ảnh (~2.49MiB) tại `.cache/crew-evidence-screen-20261204/`:
+before.png, dossier-411.png, evidence-411.png, dossier-360-font115.png,
+evidence-360-font115.png. Đã mở kiểm ảnh lưu; giữ để đối chiếu trước/sau và hai
+viewport. Screenshot tạm /sdcard/crew-evidence-screen.png đã xóa đúng file sau pull.
+Không tạo APK/video/source copy; không cleanup dữ liệu/cache/artifact khác.
+C trước 2.39GiB, sau 2.07GiB; D trước/sau 38.36GiB (biến động toàn máy).
+Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
+field-review, crew-field-feedback-state test và mục worklog này; không push.

@@ -60,21 +60,56 @@ async function mounted(options={}){
  },
  }});
  s.render();await s.flush();
- return {s,navigation,uploads:()=>uploads,submitted:()=>submitted,saved:()=>structuredClone(draft),switchSession:()=>currentContext={...context,scope:'new-session'},detailReads:()=>detailReads,setReadError:e=>readError=e,focus:async()=>{cleanup=focus();await s.flush();},setFailure:v=>failSave=v,setWait:d=>waitSave=d,setCommand:c=>draft.command=c,
+ return {s,navigation,uploads:()=>uploads,submitted:()=>submitted,saved:()=>structuredClone(draft),switchSession:()=>currentContext={...context,scope:'new-session'},detailReads:()=>detailReads,blur:()=>{cleanup?.();s.render();},setReadError:e=>readError=e,focus:async()=>{cleanup=focus();await s.flush();},setFailure:v=>failSave=v,setWait:d=>waitSave=d,setCommand:c=>draft.command=c,
  submit:()=>s.nodes().find(n=>n.type==='Button'&&n.props.title==='Gửi hồ sơ đo kiểm'),notice:()=>s.nodes().find(n=>typeof n.type==='function'&&n.type.name==='FieldNotice')};
 }
+
+function evidenceModal(h){return h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible&&n.props.presentationStyle==='fullScreen');}
+function openPhotos(h){
+ const entry=h.s.nodes().find(n=>n.props.accessibilityLabel==='Mở ảnh bằng chứng');
+ assert.ok(entry,'dossier has a compact entry to the evidence screen');entry.props.onPress();h.s.render();
+ assert.ok(evidenceModal(h),'photos open in a separate full-screen view');
+}
+
+test('FIELD dossier summarizes photos without rendering the long list and back preserves its draft',async()=>{
+ const captures=photos();captures[0].verified=true;const h=await mounted({normal:true,captures}),original=h.saved();
+ assert.equal(bulk(h),undefined);assert.equal(h.s.nodes().some(n=>n.props.accessibilityLabel==='Xóa ảnh cục bộ 2'),false);
+ assert.match(JSON.stringify(h.s.nodes().map(n=>n.props.children)),/1\/3 ảnh đã xác minh/);
+ openPhotos(h);assert.ok(bulk(h));assert.ok(h.s.nodes().some(n=>n.props.accessibilityLabel==='Xóa ảnh cục bộ 2'));
+ evidenceModal(h).props.onRequestClose();h.s.render();assert.equal(evidenceModal(h),undefined);assert.equal(bulk(h),undefined);
+ assert.deepEqual(h.saved(),original);assert.equal(h.uploads(),0);assert.equal(h.submitted(),false);h.s.unmount();
+});
+
+test('FIELD camera dismisses evidence screen and focus returns there for the same session',async()=>{
+ const h=await mounted({normal:true}),original=h.saved();openPhotos(h);
+ assert.equal(h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Chụp / chọn ảnh').props.variant,'secondary');
+ h.s.press('Chụp / chọn ảnh');await h.s.flush();assert.equal(evidenceModal(h),undefined);
+ assert.equal(h.navigation.at(-1).pathname,'/(crew)/viewfinder');
+ await h.focus();assert.ok(evidenceModal(h));assert.deepEqual(h.saved(),original);
+ assert.equal(h.uploads(),0);assert.equal(h.submitted(),false);h.s.unmount();
+});
+
+test('FIELD leaving the dossier dismisses its evidence overlay for other routes',async()=>{
+ const h=await mounted();openPhotos(h);h.blur();assert.equal(evidenceModal(h),undefined);
+ await h.focus();assert.equal(evidenceModal(h),undefined);assert.equal(h.uploads(),0);h.s.unmount();
+});
+
+test('FIELD camera return does not reopen evidence in a different session',async()=>{
+ const h=await mounted();openPhotos(h);h.s.press('Chụp / chọn ảnh');await h.s.flush();h.switchSession();await h.focus();
+ assert.equal(evidenceModal(h),undefined);assert.equal(h.uploads(),0);h.s.unmount();
+});
 test('FIELD camera navigation clears busy when returning to the editor',async()=>{
- const h=await mounted();h.s.press('Chụp / chọn ảnh');await h.s.flush();await h.focus();
+ const h=await mounted();openPhotos(h);h.s.press('Chụp / chọn ảnh');await h.s.flush();await h.focus();
  assert.equal(h.submit().props.loading,false);assert.equal(h.submit().props.disabled,false);h.s.unmount();
 });
 
 test('FIELD photo removal still requires confirmation and cancel preserves the draft',async()=>{
- const h=await mounted({normal:true});
+ const h=await mounted({normal:true});openPhotos(h);
  const remove=()=>h.s.nodes().find(n=>n.props.accessibilityLabel==='Xóa ảnh cục bộ 1');
  assert.ok(remove());remove().props.onPress();h.s.render();
  assert.ok(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible));
  h.s.press('Hủy');h.s.render();
- assert.equal(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible),false);
+ assert.ok(evidenceModal(h));assert.equal(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible&&n.props.presentationStyle!=='fullScreen'),false);
  assert.ok(remove());assert.equal(h.uploads(),0);h.s.unmount();
 });
 
@@ -106,7 +141,7 @@ test('FIELD confirmed frozen command hides redundant disabled submit',async()=>{
 });
 
 test('FIELD supplement with retained server evidence does not claim there are no photos',async()=>{
- const h=await mounted({previous:true,emptyCaptures:true});
+ const h=await mounted({previous:true,emptyCaptures:true});openPhotos(h);
  const text=h.s.nodes().filter(n=>n.type==='Text').map(n=>JSON.stringify(n.props.children)).join(' ');
  assert.equal(text.includes('Chưa có ảnh. Thêm ảnh hiện trường để gửi hồ sơ.'),false);
  assert.ok(text.includes('Ảnh đã gửi được giữ lại. Thêm ảnh nếu cần.'));
@@ -186,7 +221,7 @@ test('FIELD labels submitted snapshot separately from unsent supplement',async()
 
 test('FIELD screen shows transport percent then keeps 100 while waiting for verification',async()=>{
  const transfer=deferred(),verification=deferred(),h=await mounted({transfer,verification});
- h.s.press('Gửi hồ sơ đo kiểm');await h.s.flush();
+ h.s.press('Gửi hồ sơ đo kiểm');await h.s.flush();openPhotos(h);
  const progress=()=>h.s.nodes().filter(n=>n.props?.accessibilityRole==='progressbar');
  assert.ok(progress().some(n=>n.props.accessibilityValue.now===37));
  transfer.resolve();await h.s.flush();
@@ -197,7 +232,7 @@ test('FIELD screen shows transport percent then keeps 100 while waiting for veri
 });
 
 test('FIELD long help is opt-in and each section expands independently',async()=>{
- const h=await mounted({normal:true,emptyCaptures:true});
+ const h=await mounted({normal:true,emptyCaptures:true});openPhotos(h);
  const copy=()=>JSON.stringify(h.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
  assert.doesNotMatch(copy(),/Ảnh chụp được lưu trên máy trước|Sau khi lưu số đo và tải ảnh/);
  const toggle=label=>h.s.nodes().find(n=>n.props.accessibilityLabel===label);
@@ -205,15 +240,16 @@ test('FIELD long help is opt-in and each section expands independently',async()=
  toggle('Hướng dẫn ảnh bằng chứng').props.onPress();h.s.render();
  assert.match(copy(),/Ảnh chụp được lưu trên máy trước/);
  assert.doesNotMatch(copy(),/Sau khi lưu số đo và tải ảnh/);
+ evidenceModal(h).props.onRequestClose();h.s.render();
  toggle('Hướng dẫn đánh giá trước sửa').props.onPress();h.s.render();
  assert.match(copy(),/Sau khi lưu số đo và tải ảnh/);
- toggle('Hướng dẫn ảnh bằng chứng').props.onPress();h.s.render();
+ openPhotos(h);toggle('Hướng dẫn ảnh bằng chứng').props.onPress();h.s.render();
  assert.doesNotMatch(copy(),/Ảnh chụp được lưu trên máy trước/);
  h.s.unmount();
 });
 
  test('FIELD offline return restores local form and camera but never enables send or upload',async()=>{
- const h=await mounted();h.setReadError({code:'ERR_NETWORK'});await h.focus();
+ const h=await mounted();h.setReadError({code:'ERR_NETWORK'});await h.focus();openPhotos(h);
  const action=title=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title===title);
  assert.ok(action('Chỉnh số đo'));assert.equal(action('Chụp / chọn ảnh').props.disabled,false);
  assert.equal(h.submit().props.disabled,true);assert.equal(action('Tải ảnh này lên'),undefined);
@@ -229,7 +265,7 @@ test('FIELD long help is opt-in and each section expands independently',async()=
 
 
 test('FIELD signed editor retains local evidence for admission without ordinary upload or submission',async()=>{
- const h=await mounted({signed:true});
+ const h=await mounted({signed:true});openPhotos(h);
  const action=t=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title===t);
  assert.equal(action('Tải ảnh này lên'),undefined);
  assert.equal(h.submit(),undefined);
@@ -250,19 +286,23 @@ const photos=()=>[0,1,2].map(i=>({id:'photo-'+i,parts:[],size:3,uri:'file://phot
 const bulk=h=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Tải tất cả ảnh');
 test('FIELD one group action uploads waiting photos sequentially, skips verified and never submits dossier',async()=>{
  const captures=photos();captures[0].verified=true;const wait=deferred(),order=[];
- const h=await mounted({normal:true,captures,onUpload:async i=>{order.push(i);if(i===1)await wait.promise;}});
+ const h=await mounted({normal:true,captures,onUpload:async i=>{order.push(i);if(i===1)await wait.promise;}});openPhotos(h);
  assert.ok(bulk(h));assert.equal(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải ảnh này lên'),false);
  const press=bulk(h).props.onPress;press();press();await h.s.flush();
  assert.deepEqual(order,[1]);assert.equal(h.uploads(),1);
  assert.ok(h.s.nodes().some(n=>n.props.accessibilityLabel==='Ảnh 2: Đang tải 37%'));
+ evidenceModal(h).props.onRequestClose();h.s.render();assert.ok(evidenceModal(h),'back cannot hide an active transfer');
  wait.resolve();await h.s.flush();assert.deepEqual(order,[1,2]);
  assert.equal(h.submitted(),false);assert.ok(h.saved().captures.every(c=>c.verified));
  assert.equal(h.notice().props.model.tone,'success');
+ const photoHeader=h.s.nodes().find(n=>typeof n.type==='function'&&n.type.name==='FieldEvidenceScreen').props.header;
+ assert.match(JSON.stringify(photoHeader),/Ảnh đã được máy chủ xác minh/,'upload result is visible inside the photo screen');
+ evidenceModal(h).props.onRequestClose();h.s.render();openPhotos(h);assert.equal(h.uploads(),2);
  assert.equal(bulk(h),undefined);assert.match(JSON.stringify(h.s.nodes().map(n=>n.props.children)),/Đã xác minh 3\/3 ảnh/);
  h.s.unmount();
 });
 test('FIELD group error stops at failing photo and explicit retry resumes without reuploading verified photos',async()=>{
- let fail=true;const order=[],h=await mounted({normal:true,captures:photos(),onUpload:async i=>{order.push(i);if(i===1&&fail)throw Error('network-failed');}});
+ let fail=true;const order=[],h=await mounted({normal:true,captures:photos(),onUpload:async i=>{order.push(i);if(i===1&&fail)throw Error('network-failed');}});openPhotos(h);
  h.s.press('Tải tất cả ảnh');await h.s.flush();assert.deepEqual(order,[0,1]);
  assert.equal(h.saved().captures[0].verified,true);assert.equal(h.saved().captures[2].verified,undefined);
  assert.equal(h.notice().props.model.detail.includes('network-failed'),true);
@@ -270,30 +310,30 @@ test('FIELD group error stops at failing photo and explicit retry resumes withou
  assert.equal(h.submitted(),false);h.s.unmount();
 });
 test('FIELD confirmed cancel stops group even when active photo finishes before cancellation readback',async()=>{
- const wait=deferred(),h=await mounted({normal:true,captures:photos(),onUpload:async()=>wait.promise});
+ const wait=deferred(),h=await mounted({normal:true,captures:photos(),onUpload:async()=>wait.promise});openPhotos(h);
  h.s.press('Tải tất cả ảnh');await h.s.flush();h.s.press('Hủy tải lên');h.s.render();h.s.press('Xác nhận');await h.s.flush();
  wait.resolve();await h.s.flush();assert.equal(h.uploads(),1);
  assert.equal(h.saved().captures[1].verified,undefined);assert.equal(h.submitted(),false);h.s.unmount();
 });
 test('FIELD session change between photos stops the group',async()=>{
- const wait=deferred(),h=await mounted({normal:true,captures:photos(),onUpload:async()=>wait.promise});
+ const wait=deferred(),h=await mounted({normal:true,captures:photos(),onUpload:async()=>wait.promise});openPhotos(h);
  h.s.press('Tải tất cả ảnh');await h.s.flush();h.switchSession();wait.resolve();await h.s.flush();
  assert.equal(h.uploads(),1);assert.equal(h.submitted(),false);h.s.unmount();
 });
 test('FIELD group action is absent in signed, read-only and local-only modes',async()=>{
  for(const options of [{normal:true,signed:true},{normal:true,completed:true},{normal:false}]){
-  const h=await mounted(options);assert.equal(bulk(h),undefined);assert.equal(h.uploads(),0);h.s.unmount();
+  const h=await mounted(options);if(!options.completed)openPhotos(h);assert.equal(bulk(h),undefined);assert.equal(h.uploads(),0);h.s.unmount();
  }
- const h=await mounted({normal:true});h.setReadError({code:'ERR_NETWORK'});await h.focus();assert.equal(bulk(h),undefined);h.s.unmount();
+ const h=await mounted({normal:true});h.setReadError({code:'ERR_NETWORK'});await h.focus();openPhotos(h);assert.equal(bulk(h),undefined);h.s.unmount();
 });
 test('FIELD group blocks unresolved cancellation without uploading any other photo',async()=>{
- const captures=photos();captures[1].cancelState='UNKNOWN';const h=await mounted({normal:true,captures});
+ const captures=photos();captures[1].cancelState='UNKNOWN';const h=await mounted({normal:true,captures});openPhotos(h);
  const action=bulk(h);assert.ok(!action||action.props.disabled);
  if(action)action.props.onPress();await h.s.flush();assert.equal(h.uploads(),0);h.s.unmount();
 });
 test('FIELD confirmed cancelled photo stays local while the group uploads the remaining photos',async()=>{
  const captures=photos();captures[0].cancelState='CONFIRMED';const order=[];
- const h=await mounted({normal:true,captures,onUpload:async i=>order.push(i)});
+ const h=await mounted({normal:true,captures,onUpload:async i=>order.push(i)});openPhotos(h);
  h.s.press('Tải tất cả ảnh');await h.s.flush();assert.deepEqual(order,[1,2]);
  assert.equal(h.saved().captures[0].verified,undefined);assert.equal(h.submitted(),false);
  const copy=JSON.stringify(h.s.nodes().map(n=>n.props.children));

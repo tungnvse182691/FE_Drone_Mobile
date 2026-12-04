@@ -3,7 +3,7 @@ import { ActivityIndicator, Image, Keyboard, Modal, PanResponder, Pressable, Scr
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { MaterialIcons } from '@expo/vector-icons';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
@@ -253,6 +253,10 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
     </Modal>
   </SafeAreaScreen>;
 }
+function FieldEvidenceScreen({header,children}:{header:React.ReactNode;children:React.ReactNode}) {
+  const insets=useSafeAreaInsets();
+  return <SafeAreaScreen appearance="crew" scroll header={header} contentContainerStyle={{paddingBottom:spacing.lg+insets.bottom}}>{children}</SafeAreaScreen>;
+}
 function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;section?:string;sampleId?:string;validation?:string}>():{};
@@ -267,6 +271,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [showPosition,setShowPosition]=useState(params.section==='position');
   const [showEvidenceHelp,setShowEvidenceHelp]=useState(false);
   const [showEvidenceSection,setShowEvidenceSection]=useState(params.section==='evidence');
+  const returnToEvidence=useRef<ReturnType<typeof currentFieldContext>>(null);
   const [showAssessmentHelp,setShowAssessmentHelp]=useState(false);
   const [editingSampleId,setEditingSampleId]=useState<string|null>(params.sampleId??null);
   const [showRecoveryDetail,setShowRecoveryDetail]=useState(false);
@@ -415,7 +420,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     }}
     finally{if(isLatest())setLoading(false);}
   },[loadRepairRecovery,task.id,task.projectId,identity.scope,signedMode]);
-  useFocusEffect(useCallback(()=>{active.current=true;setBusy(busyRef.current);setCancelling(cancelRef.current);if(!busyRef.current){setBusyAction('');setUploadingCaptureId(null);}void load();return()=>{active.current=false;};},[load]));
+  useFocusEffect(useCallback(()=>{
+    active.current=true;setBusy(busyRef.current);setCancelling(cancelRef.current);
+    if(!busyRef.current){setBusyAction('');setUploadingCaptureId(null);}
+    const evidenceContext=returnToEvidence.current;
+    returnToEvidence.current=null;
+    if(evidenceContext)setShowEvidenceSection(JSON.stringify(evidenceContext)===JSON.stringify(currentFieldContext(task.projectId,task.id)));
+    void load();return()=>{active.current=false;setShowEvidenceSection(false);};
+  },[load,task.projectId,task.id]));
   const block=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi lưu hoặc gửi hồ sơ.':!identity.user||!identity.scope||!verifiedTask||loading||!serverLoaded?'Kết nối mạng để xác minh trạng thái và gửi hồ sơ.':fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'submit');
   const captureBlock=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi thêm ảnh.':!identity.user||!identity.scope||!verifiedTask||loading?'Chưa xác minh trạng thái nhiệm vụ mới nhất từ máy chủ.':signedMode&&draft?.offlineStart&&localFieldStartAllowsCapture(draft,verifiedTask,identity.user.id)?null:fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'capture');
   const evidenceModel=fieldEvidenceActionModel(verifiedTask?.status, captureBlock, draft?.captures.length ?? 0);
@@ -574,7 +586,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         if(action==='save'&&current(c)){setShowMeasurements(false);setShowPosition(false);setEditingSampleId(null);}
       }
       if(action==='camera') {
-        if(current(c))router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{})}});
+        if(current(c)){
+          if(showEvidenceSection){returnToEvidence.current=c;setShowEvidenceSection(false);}
+          router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{})}});
+        }
         return;
       }
       if(action==='upload-all') {
@@ -682,6 +697,15 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const evidenceCard=draft?<Card style={styles.card}><View style={styles.helpHeading}><MaterialIcons name="photo-library" size={22} color={colors.primaryDark}/><Text style={styles.helpTitle}>Ảnh bằng chứng</Text>{normalMeasurement?<CrewPressable accessibilityRole="button" accessibilityLabel="Hướng dẫn ảnh bằng chứng" accessibilityState={{expanded:showEvidenceHelp}} style={({pressed})=>[styles.helpToggle,pressed&&styles.refreshPressed]} onPress={()=>setShowEvidenceHelp(v=>!v)}><MaterialIcons name={showEvidenceHelp?"expand-less":"help-outline"} size={22} color={colors.secondary}/></CrewPressable>:null}</View>
           {normalMeasurement&&showEvidenceHelp?<Text style={styles.muted}>{signedMode?'Ảnh gốc được giữ trên máy. Sau khi ký hồ sơ, mở Đồng bộ để tải ảnh, xác minh và gửi lại hồ sơ đã ký.':'Ảnh chụp được lưu trên máy trước. Bấm “Tải tất cả ảnh” một lần và chờ xác minh để dùng cho đánh giá trước sửa.'}</Text>:null}
           {!draft.captures.length?<Text style={styles.muted}>{latest?.evidence?.some(e=>e.fileId)?'Ảnh đã gửi được giữ lại. Thêm ảnh nếu cần.':'Chưa có ảnh hiện trường.'}</Text>:null}
+          {photoUploadAvailable&&draft.captures.length?<View style={styles.photoBatchActions}>
+            <Text style={styles.muted} accessibilityLiveRegion="polite">{`Đã xác minh ${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh`}</Text>
+            {cancelledPhotoCount?<Text style={styles.muted}>{`${cancelledPhotoCount} ảnh đã hủy · Giữ trên máy, không tải lại.`}</Text>:null}
+            {pendingPhotos.length?<Button appearance="warm" variant="secondary" title={busyAction==='upload-all'&&uploadingCaptureId?`Đang tải ảnh ${draft.captures.findIndex(c=>c.id===uploadingCaptureId)+1}/${draft.captures.length}`:'Tải tất cả ảnh'} loading={busy&&busyAction==='upload-all'} disabled={busy||cancelling||!!captureBlock||photoCancelPending} onPress={()=>void run('upload-all')}/>:null}
+            {photoCancelPending?<Text style={styles.muted}>Có phiên ảnh đã hủy hoặc đang chờ đối soát. Xem trạng thái tại ảnh tương ứng trước khi tải tiếp.</Text>:null}
+          </View>:null}
+          {evidenceModel.readOnly?<Text style={styles.muted}>Trạng thái {evidenceModel.statusLabel}: chỉ xem ảnh và kết quả đọc lại từ máy chủ.</Text>:null}
+          {!evidenceModel.readOnly&&captureBlock?<Text style={styles.muted}>{captureBlock}</Text>:null}
+          {evidenceModel.canCapture&&!frozen?<View style={styles.addPhotoFooter}><Button appearance="warm" variant="secondary" icon={<MaterialIcons name="add-a-photo" size={20} color={colors.primaryDark}/>} title="Chụp / chọn ảnh" disabled={busy||cancelling} onPress={()=>void run('camera')}/></View>:null}
           <View style={styles.localPhotoList}>{draft.captures.map((c,index)=>{const feedback=fieldPhotoFeedback(c,uploadingCaptureId===c.id,transferProgress?.captureId===c.id?transferProgress.percent:undefined);return <View key={c.id} style={[styles.localPhotoItem,index>0&&styles.localPhotoDivider]}>
             <View style={styles.localPhotoRow}>
             <View style={[styles.photoFrame,styles.localPhotoFrame]}><Image source={{uri:c.uri}} style={styles.photoImage} resizeMode="cover"/>
@@ -702,15 +726,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               {c.upload?.id&&(['PENDING','UPLOADING'].includes(c.upload.status)||['REQUESTED','UNKNOWN','BLOCKED'].includes(c.cancelState??''))?<Button appearance="warm" variant="text" title={c.cancelState?'Đối soát hủy phiên':'Hủy tải lên'} disabled={cancelling||(busy&&uploadingCaptureId!==c.id)} onPress={()=>setCancelTarget(c.id)}/>:null}
             </View>:null}
           </View>;})}</View>
-          {photoUploadAvailable&&draft.captures.length?<View style={styles.photoBatchActions}>
-            <Text style={styles.muted} accessibilityLiveRegion="polite">{`Đã xác minh ${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh`}</Text>
-            {cancelledPhotoCount?<Text style={styles.muted}>{`${cancelledPhotoCount} ảnh đã hủy · Giữ trên máy, không tải lại.`}</Text>:null}
-            {pendingPhotos.length?<Button appearance="warm" variant="secondary" title={busyAction==='upload-all'&&uploadingCaptureId?`Đang tải ảnh ${draft.captures.findIndex(c=>c.id===uploadingCaptureId)+1}/${draft.captures.length}`:'Tải tất cả ảnh'} loading={busy&&busyAction==='upload-all'} disabled={busy||cancelling||!!captureBlock||photoCancelPending} onPress={()=>void run('upload-all')}/>:null}
-            {photoCancelPending?<Text style={styles.muted}>Có phiên ảnh đã hủy hoặc đang chờ đối soát. Xem trạng thái tại ảnh tương ứng trước khi tải tiếp.</Text>:null}
-          </View>:null}
-          {evidenceModel.readOnly?<Text style={styles.muted}>Trạng thái {evidenceModel.statusLabel}: chỉ xem ảnh và kết quả đọc lại từ máy chủ.</Text>:null}
-          {!evidenceModel.readOnly&&captureBlock?<Text style={styles.muted}>{captureBlock}</Text>:null}
-          {evidenceModel.canCapture&&!frozen?<View style={styles.addPhotoFooter}><Button appearance="warm" variant="text" icon={<MaterialIcons name="add-a-photo" size={20} color={colors.primaryDark}/>} title="Chụp / chọn ảnh" disabled={busy||cancelling} onPress={()=>void run('camera')}/></View>:null}
         </Card>:null;
   if(assignmentEnded)return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />}>
     <View style={styles.content}>
@@ -913,11 +928,20 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </SafeAreaScreen>
           </SafeAreaProvider>
         </Modal>
-        {!showEvidenceSection?evidenceCard:null}
-        {showEvidenceSection?<Modal visible animationType={reduced?'none':'slide'} onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
-          <SafeAreaProvider><SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Ảnh bằng chứng" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>}>
+        <CrewPressable accessibilityRole="button" accessibilityLabel="Mở ảnh bằng chứng" style={({pressed})=>[styles.card,styles.evidenceSummary,pressed&&styles.refreshPressed]} onPress={()=>setShowEvidenceSection(true)}>
+          <View style={styles.evidenceSummaryIcon}><MaterialIcons name="photo-library" size={24} color={colors.primaryDark}/></View>
+          <View style={styles.evidenceSummaryCopy}>
+            <Text style={styles.sectionTitle}>Ảnh bằng chứng</Text>
+            <Text style={styles.muted} accessibilityLiveRegion="polite">{draft.captures.length?`${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh đã xác minh`:latest?.evidence?.some(e=>e.fileId)?'Ảnh đã gửi được giữ lại · Chưa thêm ảnh mới':'Chưa có ảnh · Thêm ảnh hiện trường'}</Text>
+          </View>
+          <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
+        </CrewPressable>
+        {showEvidenceSection?<Modal visible presentationStyle="fullScreen" animationType={reduced?'none':'slide'} onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
+          <SafeAreaProvider><FieldEvidenceScreen header={<><AppHeader subtitle="Ảnh bằng chứng" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>
+            {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
+          </>}>
             {evidenceCard}
-          </SafeAreaScreen></SafeAreaProvider>
+          </FieldEvidenceScreen></SafeAreaProvider>
         </Modal>:null}
         {block?<Text style={styles.muted}>{block}</Text>:null}
         {normalMeasurement?<Card style={styles.card}>
@@ -978,7 +1002,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 
 const styles = StyleSheet.create({
   noticeDismiss:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},
-  photoBatchActions:{gap:spacing.sm,paddingTop:spacing.md},
+  photoBatchActions:{gap:spacing.sm},
+  evidenceSummary:{minHeight:80,flexDirection:'row',alignItems:'center',backgroundColor:colors.surface},
+  evidenceSummaryIcon:{width:48,height:48,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+  evidenceSummaryCopy:{flex:1,gap:spacing.xs},
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
   measurementBody: {gap:spacing.md,paddingBottom:spacing.lg},
   measurementRequirements: {backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,padding:spacing.md,gap:spacing.sm,borderWidth:1,borderColor:colors.border},
