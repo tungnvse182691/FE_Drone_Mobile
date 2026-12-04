@@ -70,14 +70,14 @@ test('FIELD Fast Track lists assigned rules and restores saved measurements', as
   const h = await mounted('Thước', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules);
   const statuses = screen => screen.nodes().filter(node => node.type === 'Text')
     .flatMap(node => node.props.children).join(' ').replace(/\s+/g, ' ');
-  assert.match(statuses(h.s), /Loại đo chính · Tiêu chí sửa nhanh · Đã nhập số đo/);
-  assert.match(statuses(h.s), /Tiêu chí sửa nhanh · Còn thiếu số đo/);
+  assert.match(statuses(h.s), /Diện tích hư hại Đã nhập Ngưỡng sửa nhanh 0–3 m²/);
+  assert.match(statuses(h.s), /Độ sâu chỗ lõm Chưa nhập Ngưỡng sửa nhanh 0–30 mm/);
   assert.equal(h.saved().measurements.length, 1);
   h.s.press('Nhập độ sâu chỗ lõm');
   h.s.render();
   assert.equal(h.s.nodes().some(node => node.props.accessibilityLabel === 'Bỏ Độ sâu chỗ lõm'), false);
   h.s.input('Giá trị đo thực', '4');
-  assert.doesNotMatch(statuses(h.s), /Còn thiếu số đo/);
+  assert.doesNotMatch(statuses(h.s), /Chưa nhập/);
   h.s.press('Lưu nháp số đo');
   await h.s.flush();
   const measurements = h.saved().measurements;
@@ -87,7 +87,7 @@ test('FIELD Fast Track lists assigned rules and restores saved measurements', as
   assert.equal(measurements[0].sampleId, 'sample');
   h.s.unmount();
   const restored = await mounted('Thước', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules, measurements);
-  assert.doesNotMatch(statuses(restored.s), /Còn thiếu số đo/);
+  assert.doesNotMatch(statuses(restored.s), /Chưa nhập/);
   assert.equal(restored.saved().measurements[1].sampleId, measurements[1].sampleId);
   restored.s.unmount();
 });
@@ -230,8 +230,8 @@ test('FIELD Area-only policy keeps the API-080 depth requirement without assigni
   const rules = [{code:'Area', unit:'m²', minimum:0, maximum:3}];
   const h = await mounted('', null, {}, undefined, undefined, 'CONDITIONAL_FT', rules, [], 1);
   const text = h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' ').replace(/\s+/g, ' ');
-  assert.match(text, /Độ sâu chỗ lõm Loại đo chính · Còn thiếu số đo/);
-  assert.match(text, /Diện tích hư hại Tiêu chí sửa nhanh · Còn thiếu số đo Ngưỡng sửa nhanh: 0–3 m²/);
+  assert.match(text, /Độ sâu chỗ lõm Chưa nhập/);
+  assert.match(text, /Diện tích hư hại Chưa nhập Ngưỡng sửa nhanh 0–3 m²/);
   assert.doesNotMatch(text, /Độ chênh tấm|0–3 cm/);
   h.s.press('Nhập diện tích hư hại');
   h.s.render();

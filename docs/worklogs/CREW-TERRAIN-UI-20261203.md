@@ -402,3 +402,42 @@ Giữ 4 ảnh nhỏ phục vụ nghiệm thu; không tạo video/APK/source copy
 Warning linking khi đổi density đã ghi ở mục9, ngoài scope; không coi đó là crash mới.
 WIP Auth/Login/Knowledge Space cùng untracked khác giữ nguyên, không stage vào checkpoint này.
 `NATIVE_ACCEPTANCE_VERIFIED=false`; responsive Android14 không chứng minh Android9 physical PASS.
+
+## 11. Số đo: bàn phím và tóm tắt yêu cầu — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main f009467. Owner báo bàn phím che
+“Phương pháp đo thực tế”, phần đầu Số đo hiện trường lặp ý và nhiều chữ.
+
+- Root cause: SafeAreaScreen chỉ dùng automaticallyAdjustKeyboardInsets (iOS), nên
+  modal full-screen Android không thu vùng cuộn theo bàn phím. Thêm KeyboardAvoidingView
+  behavior=height cho Android khi đồng thời opt-in scroll + keyboardAware, bao gồm header/
+  safe area cùng hệ tọa độ. Caller hiện tại chỉ hai modal Số đo/Vị trí trong field-review;
+  không sửa native config hoặc các màn không opt-in.
+- Gộp hai intro thành một card trung tính: tên số đo, Đã nhập/Chưa nhập và ngưỡng gốc.
+  Giữ Bắt buộc ở từng số đo, API-146 range/unit, handler thêm/sửa/lưu, validation và draft.
+  Assertion UI đổi theo copy mới; giữ assertions nghiệp vụ, sample identity và restore.
+
+### Verify / review
+
+- `node --test tests/crew-safearea.test.cjs tests/crew-field-instrument-edit.test.cjs tests/crew-field-feedback-state.test.cjs tests/crew-terrain-ui.test.cjs`:
+  53/53 PASS sau keyboard fix. Sau tinh chỉnh summary, chạy lại đúng suite thay đổi:
+  `node --test tests/crew-field-instrument-edit.test.cjs`: 20/20 PASS, không cộng thành 73 test riêng.
+- `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit`: exit0
+  trên source cuối. Diff-check PASS; review toàn scoped diff/caller, không secret/PII mới,
+  không thêm icon library, dependency, API hoặc nội dung UD-06. Không full regression/build.
+- Runtime Dev Client + Metro8081, emulator-5554 Android14, task sandbox 32838773
+  (QA Fast Track 03). Kiểm 411dp/font1.0 và 360dp/font1.15 (wm size1260x2730,
+  density560): method input hiện trọn trên Gboard, header không nhảy; cuộn dismiss keyboard,
+  Xong số đo này thu form và Lưu nháp số đo truy cập được. Lưu rồi mở lại còn 5cm,
+  card ngưỡng giữ 1–10cm. Không nộp hồ sơ hoặc tạo fixture mới.
+- Đã restore wm size reset, density560/font1.0. Không thao tác OPPO/iPhone;
+  đây là responsive test Android14, không chứng minh Android9 physical PASS.
+  `NATIVE_ACCEPTANCE_VERIFIED=false`.
+
+Evidence không stage: `.cache/crew-field-keyboard-20261204/` gồm before.png,
+summary-before.png, summary-411.png, summary-360-font115.png, keyboard-411.png,
+keyboard-360-font115.png. Giữ đúng 6 ảnh phục vụ đối chiếu; screenshot tạm trên /sdcard
+do lượt này tạo đã xóa sau pull, không xóa media/database/cache khác.
+C trước 3.03GiB, sau 2.90GiB; D trước 38.37GiB, sau 38.36GiB (biến động toàn máy).
+Login WIP 4 file giữ nguyên SHA256; untracked/artifacts khác bảo toàn. Commit chỉ
+field-review, SafeAreaScreen, test liên quan và mục worklog này; không push.

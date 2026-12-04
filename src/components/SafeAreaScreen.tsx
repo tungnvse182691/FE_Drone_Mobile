@@ -1,5 +1,5 @@
 import React, { ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, warmColors, reporterTerrain } from '../design-tokens';
 import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
@@ -32,7 +32,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
   // and its padding together instead. Read the nearest provider (also in modals).
   const useProviderPadding = providerInsets && Platform.OS === 'android';
   const Container = useProviderPadding ? View : SafeAreaView;
-  return (
+  const screen = (
     <Container
       style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: reporterTerrain.header }, useProviderPadding && {
         paddingTop: insets.top,
@@ -60,6 +60,12 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
       )}
     </Container>
   );
+  // ScrollView keyboard insets are iOS-only. Android full-screen modals can
+  // keep their full height above the IME, so resize this opt-in screen instead.
+  // Include the safe-area/header here so keyboard coordinates share its origin.
+  return keyboardAware && scroll && Platform.OS === 'android'
+    ? <KeyboardAvoidingView style={styles.scroll} behavior="height">{screen}</KeyboardAvoidingView>
+    : screen;
 }
 
 const styles = StyleSheet.create({

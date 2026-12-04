@@ -776,19 +776,25 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <SafeAreaProvider>
           <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader subtitle="Số đo hiện trường" showBack onBack={()=>{if(!busy){if(frozen)setShowMeasurements(false);else void run('save');}}}/>}>
             <CrewContentTransition ready={showMeasurements}><View style={styles.measurementBody}>
-              <View style={styles.measurementIntro}><Text style={styles.sectionTitle}>Nhập số đo thực tế</Text>
-              <Text style={styles.muted}>Chọn số đo để nhập hoặc chỉnh sửa.</Text></View>
-          {showFastTrackRequirements ? <View style={styles.measurementIntro} accessibilityLiveRegion="polite">
+              {!showFastTrackRequirements ? <Text style={styles.muted}>Chọn số đo để nhập hoặc chỉnh sửa.</Text> : null}
+          {showFastTrackRequirements ? <View style={styles.measurementRequirements} accessibilityLiveRegion="polite">
             <Text style={styles.sectionTitle}>Số đo cần thực hiện</Text>
-            {requirements.map(({type,code,label}) => {
+            {requirements.map(({type,code}) => {
               const hasSample = measurements.some(m => m.type === code);
               const policyCriterion = policyTemplates.find(({template}) => template.type === code)?.rule;
-              return <View key={code} style={styles.measurementHeadingRow}>
-                <View style={styles.flex}>
-                  <Text style={styles.measurementTitle}>{fieldMeasurementTitle(code)}</Text>
-                  <Text style={styles.muted}>{label === 'Loại đo chính' && policyCriterion ? 'Loại đo chính · Tiêu chí sửa nhanh' : label} · {measurementStatus(code) ? 'Đã nhập số đo' : 'Còn thiếu số đo'}</Text>
-                  {policyCriterion ? <Text style={styles.muted}>Ngưỡng sửa nhanh: {formatMeasurementPolicyRange(policyCriterion)}</Text> : null}
+              const measured = measurementStatus(code);
+              return <View key={code} style={styles.measurementRequirement}>
+                <View style={styles.measurementHeadingRow}>
+                  <Text style={[styles.measurementTitle,styles.measurementRequirementTitle]}>{fieldMeasurementTitle(code)}</Text>
+                  <View style={styles.measurementStatus}>
+                    <MaterialIcons name={measured?'check-circle-outline':'radio-button-unchecked'} size={16} color={measured?colors.success:colors.secondary}/>
+                    <Text style={styles.measurementKind}>{measured?'Đã nhập':'Chưa nhập'}</Text>
+                  </View>
                 </View>
+                {policyCriterion ? <View style={styles.measurementHeadingRow}>
+                  <Text style={[styles.measurementKind,styles.measurementRequirementTitle]}>Ngưỡng sửa nhanh</Text>
+                  <Text style={styles.measurementRange}>{formatMeasurementPolicyRange(policyCriterion)}</Text>
+                </View> : null}
                 {!hasSample ? <Button appearance="warm" variant="text" title={`Nhập ${fieldMeasurementTitle(code).toLowerCase()}`} disabled={busy||cancelling} onPress={() => addMeasurement(type)}/> : null}
               </View>;
             })}
@@ -938,8 +944,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 const styles = StyleSheet.create({
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
   measurementBody: {gap:spacing.md,paddingBottom:spacing.lg},
-  measurementIntro: {backgroundColor:colors.accentSubtle,borderRadius:radius.lg,padding:spacing.md,gap:spacing.xs,borderWidth:1,borderColor:colors.accentBorder},
-  measurementHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.xs},
+  measurementRequirements: {backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,padding:spacing.md,gap:spacing.sm,borderWidth:1,borderColor:colors.border},
+  measurementRequirement: {gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+  measurementHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:spacing.sm},
+  measurementRequirementTitle: {flexGrow:1,flexShrink:1,flexBasis:140},
+  measurementStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,flexShrink:1},
+  measurementRange: {...typography.labelLg,color:colors.primaryDark,flexShrink:1},
   measurementHeading: {flexGrow:1,flexShrink:1,flexBasis:150,gap:spacing.xs},
   measurementTitle: {...typography.labelLg,color:colors.neutral},
   measurementKind: {...typography.caption,color:colors.secondary},
