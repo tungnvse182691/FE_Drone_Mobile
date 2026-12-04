@@ -633,3 +633,48 @@ Không tạo APK/video/source copy; không cleanup dữ liệu/cache/artifact kh
 C trước 2.39GiB, sau 2.07GiB; D trước/sau 38.36GiB (biến động toàn máy).
 Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
 field-review, crew-field-feedback-state test và mục worklog này; không push.
+
+## 16. Làm rõ thống kê hồ sơ hoàn tất — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main
+62cc52312def28b0e0cf2a9f6591f225b2a3deee. Owner gửi hai ảnh yêu cầu các ô
+số đo/ảnh biểu thị rõ hơn; áp dụng Product Design và Expo trong scope closeout.
+BE tham chiếu read-only giữ pin 3886427274263c0531af23291e01d7154faa08a8.
+
+- Ba ô có MaterialIcons, số lớn, nhãn rõ và accessible count. Giữ nguyên nguồn
+  đếm: số đo trong bản lưu; ảnh đúng BEFORE/AFTER, verified và có upload.fileId.
+  Thêm chú thích ảnh chỉ tính khi đã xác minh; badge Trên máy/Đã gửi theo state cũ.
+- Chi tiết bản lưu có icon và pressed state; giữ collapsed/toggle. Nút Xem số đo
+  và ảnh dùng warm secondary đầy chiều ngang, icon perm-media và handler cũ.
+- Chỉ sửa trình bày và accessibility trong wo-detail; không đổi API, authority,
+  claim/start/finish/submit, uploader, journal hoặc dữ liệu. Không thêm package.
+
+### Verify / review
+
+- Test mới RED trước source vì thiếu accessible labels. Sau sửa chạy
+  `node --test --test-name-pattern='Crew closeout|Crew mounted closeout' tests/crew-flow-recovery.test.cjs`:
+  4/4 PASS, exit0. Bao phủ nhóm CTA, disclosure, verified counts không lấy ảnh
+  thiếu fileId/chưa verified, secondary navigation và mutation0.
+- Source cuối: `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit`
+  exit0. Review diff source/test, privacy và git diff --check PASS. Scan runtime
+  app/src cho bộ icon khác và tiền/định mức: không có match (rg exit1).
+  Không full regression/build theo ràng buộc owner; tái dùng evidence trước cho
+  luồng nghiệp vụ không thay đổi, không coi targeted tests là full regression.
+- Pixel emulator-5554 Android14 Dev Client/Metro8081, fixture sandbox 32838773:
+  thống kê 1 số đo/4 ảnh trước/0 ảnh sau đúng bản lưu. Mở/đóng Chi tiết bản lưu;
+  mở Xem số đo và ảnh đến field-review (editor số đo đang mở), back đóng editor
+  về hồ sơ hiện trường rồi về closeout; số đo 5cm và các count giữ nguyên.
+  Không chụp/xóa/upload ảnh, claim hoặc gửi hồ sơ trong lượt kiểm này. Khi back
+  editor có notice lưu nháp cục bộ theo luồng hiện hành; không nhập giá trị mới.
+- Kiểm 411dp/font1.0 và 360dp/font1.15: ba ô cùng hàng, label không cắt/chồng,
+  disclosure/secondary CTA và bottom navigation rõ; scroll tới cuối được.
+  Đã restore và đọc lại size1440x3120/density560/fontScale1.0. Không thao tác OPPO;
+  Android9 physical NOT_RUN; NATIVE_ACCEPTANCE_VERIFIED=false.
+
+Evidence giữ đúng 3 ảnh (~1.53MiB) tại `.cache/crew-closeout-polish-20261204/`:
+before.png, after-411.png, after-360-font115.png; đã mở kiểm ảnh sau lưu.
+Screenshot tạm /sdcard/crew-closeout-polish.png đã xóa đúng file sau pull.
+Không tạo APK/video/source copy; không xóa dữ liệu hay artifact khác.
+C trước 2.08GiB, sau 2.09GiB; D trước/sau 38.35GiB (biến động toàn máy).
+Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
+wo-detail, crew-flow-recovery test và mục worklog này; không push.

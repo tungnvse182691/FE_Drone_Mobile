@@ -619,17 +619,21 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </Card>
     </>:null}
     {stage==='closeout'?<View style={styles.repairWorkCard}>
-      <View style={styles.closeoutHeading}><Text style={[typography.labelLg,styles.flex]}>Số đo và ảnh</Text><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Bản lưu trên máy'}</Text></View>
+      <View style={styles.closeoutHeading}><Text style={[typography.titleMd,styles.flex]}>Số đo và ảnh</Text><View style={styles.closeoutStorage}><MaterialIcons name={serverSubmitted?'cloud-done':'save'} size={16} color={colors.secondary}/><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Trên máy'}</Text></View></View>
       {!serverSubmitted?<>
-        <View style={styles.repairStats}>{[
-          {label:'Số đo',value:draft?.measurements.length??0},
-          {label:'Ảnh trước',value:draft?.captures.filter(c=>c.purpose==='BEFORE'&&c.verified&&c.upload?.fileId).length??0},
-          {label:'Ảnh sau',value:draft?.captures.filter(c=>c.purpose==='AFTER'&&c.verified&&c.upload?.fileId).length??0},
-        ].map(stat=><View key={stat.label} style={styles.closeoutStat}><Text style={styles.progressTitle}>{stat.value}</Text><Text style={styles.hint}>{stat.label}</Text></View>)}</View>
-        <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết bản lưu số đo và ảnh" accessibilityState={{expanded:showCloseoutEvidence}} style={[styles.repairDisclosure,styles.progressDisclosure]} onPress={()=>setShowCloseoutEvidence(v=>!v)}><Text style={styles.progressTitle}>Chi tiết bản lưu</Text><MaterialIcons name={showCloseoutEvidence?'expand-less':'expand-more'} size={22} color={colors.secondary}/></CrewPressable>
+        <View style={styles.closeoutStats}>{[
+          {label:'Số đo',name:'Số đo',icon:'straighten' as const,value:draft?.measurements.length??0,detail:'mục trong bản lưu'},
+          {label:'Ảnh trước',name:'Ảnh trước sửa',icon:'photo-library' as const,value:draft?.captures.filter(c=>c.purpose==='BEFORE'&&c.verified&&c.upload?.fileId).length??0,detail:'ảnh đã xác minh'},
+          {label:'Ảnh sau',name:'Ảnh sau sửa',icon:'add-photo-alternate' as const,value:draft?.captures.filter(c=>c.purpose==='AFTER'&&c.verified&&c.upload?.fileId).length??0,detail:'ảnh đã xác minh'},
+        ].map(stat=><View key={stat.label} accessible accessibilityLabel={`${stat.name}: ${stat.value} ${stat.detail}`} style={styles.closeoutStat}>
+          <View style={styles.closeoutStatValue}><MaterialIcons name={stat.icon} size={20} color={colors.primaryDark}/><Text style={styles.closeoutCount}>{stat.value}</Text></View>
+          <Text style={styles.closeoutStatLabel}>{stat.label}</Text>
+        </View>)}</View>
+        <Text style={styles.hint}>Ảnh chỉ tính khi đã xác minh.</Text>
+        <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết bản lưu số đo và ảnh" accessibilityState={{expanded:showCloseoutEvidence}} style={({pressed})=>[styles.repairDisclosure,styles.progressDisclosure,pressed&&styles.detailLinkPressed]} onPress={()=>setShowCloseoutEvidence(v=>!v)}><MaterialIcons name="inventory-2" size={20} color={colors.secondary}/><Text style={[styles.progressTitle,styles.flex]}>Chi tiết bản lưu</Text><MaterialIcons name={showCloseoutEvidence?'expand-less':'expand-more'} size={22} color={colors.secondary}/></CrewPressable>
         {showCloseoutEvidence?<RepairFieldSummary draft={draft}/>:null}
       </>:null}
-      <Button appearance="warm" style={styles.compactAction} variant="text" title="Xem số đo và ảnh" disabled={busy||!task.detail?.firstStartOriginId} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>
+      <Button appearance="warm" variant="secondary" icon={<MaterialIcons name="perm-media" size={20} color={colors.primaryDark}/>} title="Xem số đo và ảnh" disabled={busy||!task.detail?.firstStartOriginId} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>
     </View>:null}
     {stage==='progress'&&finished?<Button appearance="warm" variant="secondary" title="Mở hồ sơ sau thi công" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {stage==='closeout'&&!finished&&!serverSubmitted?<Button appearance="warm" style={styles.compactAction} variant="secondary" title="Xem các mốc thi công" onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>:null}
@@ -722,7 +726,12 @@ const styles = StyleSheet.create({
   repairActiveCard: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,borderLeftColor:colors.primary,borderLeftWidth:3},
   closeoutHeading: {flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:spacing.sm},
   closeoutIcon: {padding:spacing.xs,borderRadius:radius.md},
-  closeoutStat: {flexGrow:1,flexBasis:80,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:6,backgroundColor:colors.background},
+  closeoutStorage: {flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+  closeoutStats: {flexDirection:'row',gap:spacing.sm},
+  closeoutStat: {flex:1,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:radius.md,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceWarm,alignItems:'center'},
+  closeoutStatValue: {flexDirection:'row',alignItems:'center',justifyContent:'center',flexWrap:'wrap',gap:spacing.sm},
+  closeoutCount: {...typography.headlineLg,color:colors.neutral,fontVariant:['tabular-nums']},
+  closeoutStatLabel: {...typography.labelLg,color:colors.secondary,textAlign:'center'},
   evidenceCounts: {gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
   repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
   repairNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.sm},

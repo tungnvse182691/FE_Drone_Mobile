@@ -392,3 +392,21 @@ test('Crew closeout evidence starts collapsed and expands without dispatch',asyn
  toggle().props.onPress();await f.s.flush();assert.equal(summary(),false);
  assert.equal(f.posts(),0);f.s.unmount();
 });
+
+test('Crew closeout labels verified photo counts and keeps the evidence action separate from submission',async()=>{
+ const f=normalScreen('closeout',[],{readRepairFieldDraft:async()=>({measurements:[{type:'DepressionDepth',value:5,unit:'cm'}],captures:[
+  {purpose:'BEFORE',verified:true,upload:{fileId:'before'}},
+  {purpose:'BEFORE',verified:false,upload:{fileId:'waiting'}},
+  {purpose:'AFTER',verified:true,upload:{fileId:'after'}},
+  {purpose:'AFTER',verified:true,upload:{}},
+  {purpose:'AFTER',verified:false,upload:{fileId:'unverified'}},
+ ]})});
+ f.s.render();await f.s.flush();
+ const labels=f.s.nodes().map(n=>n.props.accessibilityLabel);
+ for(const label of ['Số đo: 1 mục trong bản lưu','Ảnh trước sửa: 1 ảnh đã xác minh','Ảnh sau sửa: 1 ảnh đã xác minh'])assert.ok(labels.includes(label),label);
+ const action=f.s.nodes().find(n=>n.props.title==='Xem số đo và ảnh');
+ assert.equal(action.props.variant,'secondary');assert.equal(action.props.disabled,false);
+ f.s.press('Xem số đo và ảnh');await f.s.flush();
+ assert.equal(f.s.nav.at(-1).pathname,'/(crew)/field-review');
+ assert.equal(f.posts(),0);f.s.unmount();
+});
