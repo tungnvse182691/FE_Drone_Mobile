@@ -541,3 +541,44 @@ trên /sdcard đã xóa đúng file sau pull. Không xóa dữ liệu/cache khá
 C trước 2.64GiB, sau 2.63GiB; D trước/sau 38.36GiB (biến động toàn máy).
 Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
 field-review, test liên quan và mục worklog này; không push.
+
+## 14. Gom thông tin theo dõi thi công — owner 04/12/2026
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main cee5ef0c60fb3b1e97731507264ba8581e8d4238.
+Scope: presentation trong NormalRepairBootstrap ở wo-detail; không đổi field-review
+hoặc triển khai đề xuất tách danh sách ảnh sang màn riêng khi owner chưa chốt.
+
+- Bỏ hai ô thống kê rời, đưa số đo đã lưu và ảnh BEFORE đã xác minh vào hàng mở
+  hồ sơ hiện có. Giữ filter không tính AFTER và guard/route/handler hiện hành.
+- Đưa cảnh báo thiếu dữ liệu lên trước nút gửi, tách tên số đo khỏi nội dung lỗi;
+  nút Mở số đo/ảnh căn trái, giữ vùng chạm 48dp và feedback/params hiện có.
+- Bỏ card lồng ngoài eligibility, dùng divider và câu hướng dẫn ngắn. Không đổi
+  điều kiện server, API, start/finish, journal, upload hoặc security.
+
+### Verify / review
+
+- Test mới RED trước sửa source vì hàng mở hồ sơ chưa có count. Sau sửa:
+  `node --test tests/crew-c3-detail.test.cjs tests/crew-reassessment-presentation.test.cjs tests/crew-eligibility-presentation.test.cjs tests/crew-fasttrack-editor-policy.test.cjs`:
+  22/22 PASS, exit0. Bao phủ count không lấy AFTER, cảnh báo trước CTA, route sửa
+  số đo, mutation0 khi thiếu dụng cụ/phương pháp, reassessment và recovery guards.
+- `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit`: exit0
+  trên source cuối. Tái dùng kết quả này, source/tests không sửa sau lượt chạy.
+  Scoped diff/privacy review và git diff --check PASS. Không full regression/build
+  theo ràng buộc owner về tài nguyên; không dùng Node tests thay nghiệm thu Android.
+- Pixel emulator-5554 Android14 Dev Client/Metro8081, fixture sandbox 32838773:
+  hàng hồ sơ hiển thị 1 số đo/4 ảnh đã xác minh; bấm Gửi đánh giá trước sửa phát
+  validation thật do thiếu dụng cụ/phương pháp đo, không nộp hồ sơ. Cảnh báo và
+  nút sửa hiện trước CTA; mở số đo trở về hồ sơ. Không claim runtime tự mở editor;
+  test xác minh sampleId và validation params riêng.
+- Screenshot 411dp/font1.0 và 360dp/font1.15: các hàng, cảnh báo, CTA, eligibility
+  và bottom navigation không chồng/cắt chữ; cấu hình compact cho phép wrap tự nhiên.
+  Đã restore và đọc lại size1440x3120/density560/fontScale1.0. Không thao tác OPPO;
+  Android9 physical NOT_RUN; NATIVE_ACCEPTANCE_VERIFIED=false.
+
+Evidence giữ 3 ảnh trong `.cache/crew-progress-polish-20261204/`: before.png,
+after-411.png, after-360-font115.png (khoảng 1.64MiB), đã mở kiểm tra ảnh lưu.
+Không tạo APK/video/source copy; screenshot tạm /sdcard/crew-progress-polish.png
+được xóa đúng file sau pull. Không cleanup dữ liệu hoặc artifact khác.
+C trước 2.43GiB, sau 2.34GiB; D trước/sau 38.36GiB (biến động toàn máy).
+Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
+wo-detail, crew-c3-detail test và mục worklog này; không push.

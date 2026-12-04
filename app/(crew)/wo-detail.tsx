@@ -561,10 +561,6 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     {result.status === 'ready' && !result.repairContext ? <Text>Chưa có hạng mục sửa chữa được liên kết hợp lệ với nhiệm vụ này. Các thao tác sửa chữa chưa khả dụng.</Text> : null}
     {stage!=='closeout'&&stage!=='overview'?<>
     {(!started||stage!=='progress'||showBeforeEvidence)?<>
-    <View style={[styles.repairStats,styles.progressStats]}>
-      <View style={styles.progressStat}><View style={styles.statHeading}><MaterialIcons name="straighten" size={20} color={colors.secondary}/><Text style={styles.progressTitle}>{draft?.measurements.length??0}</Text></View><Text style={styles.hint}>Số đo đã lưu</Text></View>
-      <View style={styles.progressStat}><View style={styles.statHeading}><MaterialIcons name="photo-library" size={20} color={colors.secondary}/><Text style={styles.progressTitle}>{draft?.captures.filter(c=>c.purpose!=='AFTER'&&c.verified).length??0}</Text></View><Text style={styles.hint}>Ảnh đã xác minh</Text></View>
-    </View>
     <CrewPressable accessibilityRole="button" accessibilityLabel="Số đo / ảnh hiện trường"
       accessibilityHint="Mở số đo, vị trí và ảnh của nhiệm vụ này"
       accessibilityState={{disabled:busy||!task.detail?.firstStartOriginId}}
@@ -572,27 +568,28 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       style={({pressed})=>[styles.fieldEvidenceLink,pressed&&styles.linkPressed,(busy||!task.detail?.firstStartOriginId)&&styles.fieldEvidenceDisabled]}
       onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}>
       <View style={styles.fieldEvidenceIcon}><MaterialIcons name="perm-media" size={24} color={colors.brandGold}/></View>
-      <View style={styles.flex}><Text style={styles.fieldEvidenceTitle}>Số đo / ảnh hiện trường</Text><Text style={styles.fieldEvidenceHint}>Xem số đo, vị trí và ảnh đã lưu</Text></View>
+      <View style={styles.flex}><Text style={styles.fieldEvidenceTitle}>Số đo / ảnh hiện trường</Text><Text style={styles.fieldEvidenceHint}>{`${draft?.measurements.length??0} số đo đã lưu · ${draft?.captures.filter(c=>c.purpose!=='AFTER'&&c.verified).length??0} ảnh đã xác minh`}</Text></View>
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
     </CrewPressable>
     </>:null}
     {assessmentBlock&&!started?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={[styles.hint,styles.flex]}>{assessmentBlock}</Text></View>:null}
     {assessmentChanged&&!started&&!finished?<Text accessibilityRole="alert" style={styles.hint}>Số đo, ảnh hoặc vị trí đã thay đổi trong nháp. Đánh giá cũ chưa bao gồm thay đổi này; cần gửi lại để máy chủ kiểm tra trước khi thi công.</Text>:null}
-    {showAssessmentSubmit?<Button appearance="warm" variant="primary" title={assessment?'Gửi lại đánh giá trước sửa':'Gửi đánh giá trước sửa'} disabled={assessmentDisabled} onPress={()=>void run('assessment')}/>:null}
-    {assessmentIssue?<View style={styles.repairNotice}>
+    {assessmentIssue?<View style={styles.assessmentNotice}>
       <MaterialIcons name="error-outline" size={20} color={colors.error}/>
-      <View style={styles.flex}>
+      <View style={[styles.flex,styles.assessmentNoticeContent]}>
+        {issueSample?<Text style={styles.fieldEvidenceTitle}>{measurementNames[issueSample.type]??'Số đo thực tế'}</Text>:null}
         <Text style={styles.body} accessibilityLiveRegion="polite">
-          {issueSample?`${measurementNames[issueSample.type]??'Số đo thực tế'} · `:''}{assessmentIssue.message}
+          {assessmentIssue.message}
         </Text>
-        <Button appearance="warm" variant="text" title={assessmentIssue.section==='evidence'?'Mở ảnh bằng chứng':'Mở số đo'} onPress={()=>openAssessmentIssue(assessmentIssue)}/>
+        <Button appearance="warm" variant="text" style={styles.assessmentFixAction} title={assessmentIssue.section==='evidence'?'Mở ảnh bằng chứng':'Mở số đo'} onPress={()=>openAssessmentIssue(assessmentIssue)}/>
       </View>
     </View>:null}
+    {showAssessmentSubmit?<Button appearance="warm" variant="primary" title={assessment?'Gửi lại đánh giá trước sửa':'Gửi đánh giá trước sửa'} disabled={assessmentDisabled} onPress={()=>void run('assessment')}/>:null}
     </>:null}
     {renderHistory(history.filter(c=>c.phase!=='CONFIRMED'),false)}
     {stage!=='closeout'&&stage!=='overview'?<>
     {assessment&&!ready?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><View style={[styles.flex,{gap:spacing.sm}]}><Text style={typography.labelLg}>Đánh giá cần bổ sung</Text>{assessmentReasons.length?assessmentReasons.map(reason=><Text key={reason} style={styles.body}>{reason}</Text>):<Text style={styles.body}>Chưa có lý do cụ thể. Tải lại để kiểm tra.</Text>}<Button appearance="warm" variant="text" title="Mở hồ sơ để bổ sung" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/></View></View>:null}
-    {fastTrack?<Card style={styles.card}><CrewFastTrackEligibility key={JSON.stringify([task.projectId,task.id,result.itemVersion,assessment?.key])} projectId={task.projectId} taskId={task.id}/><Text style={styles.hint}>Khi bắt đầu, ứng dụng kiểm tra lại điều kiện với máy chủ. Nếu còn thiếu, thi công chưa được mở.</Text></Card>:null}
+    {fastTrack?<View style={styles.eligibilitySection}><CrewFastTrackEligibility key={JSON.stringify([task.projectId,task.id,result.itemVersion,assessment?.key])} projectId={task.projectId} taskId={task.id}/><Text style={styles.hint}>Chỉ mở thi công khi máy chủ xác nhận đủ điều kiện.</Text></View>:null}
     {ready&&!assessmentChanged&&!started&&!finished?<Button appearance="warm" variant="primary" title="Bắt đầu thi công" disabled={busy||!loaded||!draft||!ready||!!pending||rejected||!!started||activeHistory.some(c=>c.operation==='start')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('start')}/>:null}
     </>:null}
     {rejectedCommand?<View><Text>Thao tác bị từ chối. Cần đọc lại điều kiện hiện hành và xác nhận giải quyết lệnh cũ trước khi chuẩn bị lệnh mới. Lệnh chưa rõ kết quả không dùng cách này.</Text><Button appearance="warm" variant="secondary" title="Kiểm tra để chuẩn bị lại thao tác bị từ chối" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i)setConfirmation({identity:i,key:rejectedCommand.key,kind:'resolve'});}}/></View>:null}
@@ -729,14 +726,16 @@ const styles = StyleSheet.create({
   evidenceCounts: {gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
   repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
   repairNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.sm},
+  assessmentNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.md},
+  assessmentNoticeContent: {gap:spacing.xs},
+  assessmentFixAction: {alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm},
+  eligibilitySection: {gap:spacing.sm,paddingTop:spacing.md,borderTopWidth:1,borderTopColor:colors.border},
   compactAction: {alignSelf:"flex-start",maxWidth:"100%",backgroundColor:"#FBF8EE"},
   repairTechnicalLink: {borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
   repairStepCard: {gap:12, borderWidth:1, borderColor:colors.border, backgroundColor:colors.background, padding:16, marginBottom:4},
   progressTitle: {...typography.labelLg,lineHeight:21,color:colors.neutral,fontVariant:['tabular-nums']},
   progressDisclosure: {paddingHorizontal:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface,borderRadius:radius.md},
   progressWork: {padding:16,gap:12,backgroundColor:colors.surface,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border},
-  progressStats: {gap:12,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
-  progressStat: {flexGrow:1,flexBasis:120,minWidth:0,gap:spacing.xs},
   repairDisclosure: {minHeight:48, flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:spacing.sm},
   repairStepRow: {flexDirection:'row', gap:12, alignItems:'flex-start', paddingVertical:8},
   repairStepNumber: {width:24,height:24,borderRadius:6,backgroundColor:colors.divider,alignItems:'center',justifyContent:'center'},

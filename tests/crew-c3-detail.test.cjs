@@ -39,13 +39,13 @@ test('C3 closeout distinguishes all three depression dimensions without treating
  for(const text of ['Chiều dài chỗ lõm: 2 m','Chiều rộng chỗ lõm: 50 cm','Độ sâu chỗ lõm: Có nước đọng'])assert.ok(result.includes(text),text);
 });
 const common={'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'}};
-function repairOverview(context,history=[],stage='overview',taskDetail={}){
+function repairOverview(context,history=[],stage='overview',taskDetail={},draft=null){
  const identity={actor:'actor',scope:'scope',environment:'qa',projectId:'project',taskId:'task'};
  let mutations=0;const navigation=[];
  const s=screen('app/(crew)/wo-detail.tsx',{exportName:'NormalRepairBootstrap',props:{task:{id:'task',projectId:'project',detail:{mode:'NORMAL',...taskDetail}},stage},modules:{...common,
   '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:context,reload:async()=>{}})},
   '../../src/api/crewRepairDraft':{currentRepairIdentity:()=>identity,sameRepairIdentity:(a,b)=>a?.actor===b?.actor},
-  '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>history,readRepairFieldDraft:async()=>null,dispatchRepair:async()=>{mutations++;},repairErrorMessage:()=>''},
+  '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>history,readRepairFieldDraft:async()=>draft,dispatchRepair:async()=>{mutations++;},repairErrorMessage:()=>''},
   '../../src/api/crewFieldDraft':{},'expo-crypto':{},'../../src/offline/database':{},'../../src/api/authApi':{},'../../src/api/crewApi':{repairExecutionBlock:()=>null},
   './tasks':{useCrewIdentity:()=>({scope:'scope',user:{id:'actor'}})},
  },moduleFactories:{'expo-router':({react})=>({useFocusEffect:fn=>react.useEffect(fn,[fn]),useRouter:()=>({push:value=>navigation.push(value)})})}});
@@ -64,7 +64,7 @@ test('C3 ongoing construction keeps finish visible and collapses preparation evi
  assert.equal(disclosure.props.accessibilityState.expanded,false);
  disclosure.props.onPress();f.s.render();
  text=JSON.stringify(f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
- assert.match(text,/Số đo đã lưu/);assert.equal(f.mutations,0);f.s.unmount();
+ assert.match(text,/số đo đã lưu/i);assert.equal(f.mutations,0);f.s.unmount();
 });
 
 for(const context of [null,{repairPlan:'Keep backend text',itemId:'item',bindingId:'binding',status:'Assigned'}])test('C3 repair overview retains valid links and visible pending recovery with context '+!!context,async()=>{
@@ -134,4 +134,23 @@ test('field evidence action remains guarded and opens the same task without issu
  if(ready){action.props.onPress();assert.equal(f.navigation.at(-1).pathname,'/(crew)/field-review');assert.equal(f.navigation.at(-1).params.id,'task');assert.equal(f.navigation.at(-1).params.projectId,'project');}
  assert.equal(f.mutations,0);f.s.unmount();
  }
+});
+
+test('progress groups real evidence counts in its link and places validation before submission',async()=>{
+ const draft={measurements:[{sampleId:'depth',type:'DepressionDepth',dimension:'LENGTH',state:'KNOWN',value:5,unit:'cm',instrument:'',method:''}],captures:[
+  {purpose:'BEFORE',verified:true,upload:{fileId:'before'}},
+  {purpose:'AFTER',verified:true,upload:{fileId:'after'}},
+ ]};
+ const f=repairOverview({status:'Assigned'},[],'progress',{mode:'CONDITIONAL_FT',firstStartOriginId:'origin'},draft);
+ f.s.render();await f.s.flush();
+ const link=f.s.nodes().find(n=>n.props.accessibilityLabel==='Số đo / ảnh hiện trường');
+ assert.match(JSON.stringify(link.props.children),/1 số đo đã lưu/);
+ assert.match(JSON.stringify(link.props.children),/1 ảnh đã xác minh/);
+ f.s.press('Gửi đánh giá trước sửa');await f.s.flush();
+ const nodes=f.s.nodes(),issue=nodes.findIndex(n=>n.type==='Text'&&JSON.stringify(n.props.children).includes('Bổ sung dụng cụ và phương pháp đo.'));
+ assert.ok(issue>=0);assert.ok(issue<nodes.findIndex(n=>n.props.title==='Gửi đánh giá trước sửa'));
+ f.s.press('Mở số đo');f.s.render();
+ assert.equal(f.navigation.at(-1).pathname,'/(crew)/field-review');
+ assert.equal(f.navigation.at(-1).params.sampleId,'depth');assert.equal(f.navigation.at(-1).params.validation,'assessment');
+ assert.equal(f.mutations,0);f.s.unmount();
 });
