@@ -20,6 +20,8 @@ function drone(file,api={},extra={}) {
     return mod.exports;
   },...extra.moduleFactories},modules:{
     '../../src/components/drone/RecordingDateTimeField':component('RecordingDateTimeField'),
+    '../../src/components/drone/VideoPreparationStatus':component('VideoPreparationStatus'),
+    '../../src/components/drone/UploadTransferRate':component('UploadTransferRate'),
     '../../src/components/drone/OperatorTaskRow':{OperatorTaskRow:'OperatorTaskRow',OperatorTaskSkeleton:'OperatorTaskSkeleton'},
     '../../src/components/AppHeader':component('AppHeader'), '../../src/components/Card':component('Card'),
     '../../src/components/Chip':component('Chip'),'../../src/components/EmptyState':component('EmptyState'),

@@ -45,6 +45,21 @@ test('Cold local recovery reselects and preserves bytes using only the secure ow
  await assert.rejects(f.api.readDroneFileRange(another,0,4),'local read scope cannot dispatch byte transport');
  f.change();await assert.rejects(r.list(),/session_changed/);r.close();assert.equal(f.rows().length,2);
 }));
+test('Preparation reports actual stages; ready follows durable vault metadata and observer errors cannot alter custody',withTestFixture('drone-files',async temp=>{
+ const f=fixture(temp,{native:true}),r=await f.api.openDroneLocalFiles(id(2)),events=[];let readyPayload;
+ const saved=await r.preserve('VIDEO',f.asset,event=>{events.push(event);if(event.stage==='READY')readyPayload=JSON.parse(f.rows()[0].payload);});
+ assert.deepEqual(events.map(e=>e.stage),['CHECK','PROVENANCE','COPY','PUBLISH','HASH','SEAL','PERSIST','READY']);
+ assert.ok(events.every(e=>e.elapsedMs>=0&&e.stageMs>=0&&e.name===f.asset.name&&e.size===4));
+ assert.equal(saved.vault.checksumSha256,saved.checksumSha256);
+ assert.deepEqual(readyPayload.vault,JSON.parse(JSON.stringify(saved.vault)));
+ await r.preserve('VIDEO',f.asset,()=>{throw Error('observer');});r.close();
+}));
+test('Failed copy never emits ready; interrupted bytes remain discoverable',withTestFixture('drone-files',async temp=>{
+ const f=fixture(temp),r=await f.api.openDroneLocalFiles(id(2)),events=[];
+ f.copy(()=>{throw Error('ENOSPC');});
+ await assert.rejects(r.preserve('VIDEO',f.asset,e=>events.push(e.stage)),/ENOSPC/);
+ assert.ok(events.includes('COPY'));assert.ok(!events.includes('READY'));assert.equal(f.rows().length,1);r.close();
+}));
 test('Cold recovery cannot attach a file without the exact cached task source',withTestFixture('drone-files', async temp => {
  const f=fixture(temp);f.cold();const r=await f.api.openLocalDroneFiles(id(2));
  await assert.rejects(r.preserve('VIDEO',f.asset),/cached_task_missing/);assert.equal(f.rows().length,0);r.close();

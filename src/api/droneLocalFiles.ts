@@ -10,6 +10,8 @@ import { offlineNative } from '../../modules/roadguard-offline-crypto';
 import { openMediaVaultAccess, type MediaVaultReference } from '../offline/mediaVaultAccess';
 
 type Kind = 'VIDEO' | 'TELEMETRY';
+export type DronePreparationStage = 'CHECK' | 'PROVENANCE' | 'COPY' | 'PUBLISH' | 'HASH' | 'SEAL' | 'PERSIST' | 'READY';
+export type DronePreparationProgress = {stage:DronePreparationStage;name:string;size:number;elapsedMs:number;stageMs:number};
 export type DroneLocalFile = { schema: 1; key: string; actor: string; environment: string; session: string;
   taskId: string; projectId: string; taskVersion: string; kind: Kind; name: string; size: number;
   uri: string; partialUri: string; checksumSha256: string | null; vault?: MediaVaultReference };
@@ -215,7 +217,7 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ?', JSON.stringify(hashed), new Date().toISOString(), prefix + key, KIND); guard();
       return hashed;
     },
-    preserve: async (kind: Kind, asset: {name: string; uri: string; size?: number}) => {
+    preserve: async (kind: Kind, asset: {name: string; uri: string; size?: number}, onProgress?: (event:DronePreparationProgress)=>void) => {
       guard();
       if (!['VIDEO','TELEMETRY'].includes(kind) || !/^(file|content):\/\//.test(asset.uri) ||
         !asset.name || !(kind === 'VIDEO' ? /\.mp4$/i : /\.srt$/i).test(asset.name)) throw Error('drone_file_invalid');
@@ -224,6 +226,16 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const maximum = kind === 'VIDEO' ? 8 * 1024 ** 3 : 10 * 1024 ** 2;
       if (!source.exists || !Number.isSafeInteger(size) || size <= 0 || size > maximum ||
         (asset.size !== undefined && asset.size !== size)) throw Error('drone_file_size_invalid');
+      const clock=()=>typeof performance==='undefined'?Date.now():performance.now();
+      const started=clock();let previous=started,previousStage:DronePreparationStage|null=null;
+      const report=(stage:DronePreparationStage)=>{
+        guard();const now=clock(),elapsedMs=now-started,stageMs=now-previous;
+        // Development-only, aggregate timings. Never log file names, URIs or identity.
+        if(typeof __DEV__!=='undefined'&&__DEV__)console.info('[OperatorPreparation]',JSON.stringify({completed:previousStage,next:stage,stageMs,elapsedMs,size,nativeDigest:typeof source.digest==='function',vault:!!offlineNative}));
+        previous=now;previousStage=stage;
+        try{onProgress?.({stage,name:asset.name,size,elapsedMs,stageMs});}catch{/* Presentation cannot change storage custody. */}
+      };
+      report('CHECK');
       // A cached assignment is provenance for preserving bytes only. Upload and
       // dataset journals still require a fresh authorized task read before POST.
       const current = await sourceTask(); guard();
@@ -233,17 +245,24 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const key = randomUUID();
       const record: DroneLocalFile = {schema:1,key,...owner,taskId,projectId:t.projectId,taskVersion:t.version,kind,name:asset.name,size,...paths(key,kind),checksumSha256:null};
       const now = new Date().toISOString();
+      report('PROVENANCE');
       // Persist provenance and destination before copying. Failed/late copies remain discoverable.
       await db.runAsync('INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',prefix+key,KIND,JSON.stringify(record),now,now); guard();
       const partial = new File(record.partialUri);
+      report('COPY');
       await source.copy(partial); guard();
       if (!partial.exists || partial.size !== size || !source.exists || source.size !== size) throw Error('drone_file_copy_incomplete');
+      report('PUBLISH');
       await partial.move(new File(record.uri)); guard();
       if (!new File(record.uri).exists || new File(record.uri).size !== size) throw Error('drone_file_copy_incomplete');
+      report('HASH');
       const checksumSha256 = await hashFile(new File(record.uri), size, guard); guard();
+      report('SEAL');
       const hashed = await sealFile({...record,checksumSha256},owner,guard);guard();
       const nowHashed = new Date().toISOString();
+      report('PERSIST');
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ?', JSON.stringify(hashed), nowHashed, prefix + key); guard();
+      report('READY');
       return hashed;
     },
   };

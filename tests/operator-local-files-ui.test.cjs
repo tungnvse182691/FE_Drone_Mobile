@@ -6,7 +6,7 @@ test('Cold file selector reuses retained bytes and selects new local copies with
  const s=screen('src/components/drone/OperatorLocalFiles.tsx',{exportName:'OperatorLocalFiles',props:{taskId:'task',onSelect:f=>selected.push(f)},modules:{
   '../../api/droneLocalFiles':{openLocalDroneFiles:async()=>({list:async()=>[file],rehash:async()=>file,preserve:async()=>{copies++;return{...file,key:'new'};},close:()=>closed++})},
   '../../store/auth':{useAuthStore:{subscribe:()=>()=>{}}},'expo-document-picker':{getDocumentAsync:async(options)=>{assert.equal(options.type,'video/mp4');assert.equal(options.copyToCacheDirectory,false);assert.equal(options.multiple,false);return{canceled:false,assets:[{name:'flight.mp4',uri:'file:///picked'}]};}},
-  '../Button':{Button:'Button'},'../../design-tokens':{warmTypography:{},spacing:{},warmColors:{}}
+  './VideoPreparationStatus':{VideoPreparationStatus:'VideoPreparationStatus'},'../Button':{Button:'Button'},'../../design-tokens':{warmTypography:{},spacing:{},warmColors:{}}
  }});
  s.render();await s.flush();await s.tap('local-file-saved');await s.flush();assert.equal(selected[0].key,'saved');assert.equal(copies,0);
  await s.press('Thêm video MP4');await s.flush();assert.equal(selected[1].key,'new');assert.equal(copies,1);s.unmount();assert.equal(closed,1);
@@ -20,7 +20,7 @@ test('Retained files expose draft selection separately from availability and kee
    {key:'other',kind:'VIDEO',name:'other.mp4',availability:'LOCAL_READY',size:8},
    {key:'legacy',kind:'TELEMETRY',name:'legacy.srt',availability:'LOCAL_READY',size:8},
   ],close(){}})},'../../store/auth':{useAuthStore:{subscribe:()=>()=>{}}},
-  '../Button':{Button:'Button'},'../../design-tokens':{warmTypography:{},spacing:{},warmColors:{}}
+  './VideoPreparationStatus':{VideoPreparationStatus:'VideoPreparationStatus'},'../Button':{Button:'Button'},'../../design-tokens':{warmTypography:{},spacing:{},warmColors:{}}
  }});
  s.render();await s.flush();
  const chosen=s.nodes().find(n=>n.props?.testID==='local-file-chosen');
@@ -39,7 +39,7 @@ test('Cold file picker ignores a selection completed after the account changes',
   '../../api/droneLocalFiles':{openLocalDroneFiles:async()=>({list:async()=>[],preserve:async()=>{preserved++;},close(){}})},
   '../../store/auth':{useAuthStore:{subscribe:f=>{changed=f;return()=>{};}}},
   'expo-document-picker':{getDocumentAsync:()=>new Promise(r=>resolve=r)},
-  '../Button':{Button:'Button'},'../../design-tokens':{warmTypography:{},spacing:{},warmColors:{}}
+  './VideoPreparationStatus':{VideoPreparationStatus:'VideoPreparationStatus'},'../Button':{Button:'Button'},'../../design-tokens':{warmTypography:{},spacing:{},warmColors:{}}
  }});
  s.render();await s.flush();const pending=s.press('Thêm video MP4');await Promise.resolve();changed();
  resolve({canceled:false,assets:[{name:'flight.mp4',uri:'file:///picked'}]});await pending;await s.flush();

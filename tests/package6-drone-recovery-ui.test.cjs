@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {drone,id}=require('./package45-drone.test.cjs');
 const {deferred}=require('./helpers/roadfe-screen.cjs');
+const selection=s=>s.nodes().filter(n=>n.props?.testID==='selected-video'||n.type==='VideoPreparationStatus'&&n.props.state.stage==='READY');
 async function showFiles(s){const toggle=s.nodes().find(n=>n.props.testID==='saved-files-toggle');if(toggle&&!toggle.props.accessibilityState.expanded){toggle.props.onPress();await s.flush();}}
 async function useSaved(s){await showFiles(s);return s.nodes().find(n=>n.props.accessibilityLabel==='Dùng tệp đã lưu: retained.mp4').props.onPress();}
 const saved={key:id(8),kind:'VIDEO',name:'retained.mp4',size:4,uri:'file:///private/retained.mp4',availability:'LOCAL_READY',checksumSha256:'a'.repeat(64)};
@@ -14,7 +15,7 @@ test('Operator recovers an older interrupted upload whose draft never saved the 
   '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
  }});
  s.render();await s.flush();
- assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
+ assert.match(JSON.stringify(selection(s)),/retained.mp4/);
  assert.doesNotMatch(JSON.stringify(s.nodes()),/Chọn video MP4 trước khi nộp/);
  assert.equal(s.nodes().find(n=>n.type==='RecordingDateTimeField').props.value,'');
  s.unmount();
@@ -30,7 +31,7 @@ for(const reason of ['checksum-mismatch','ambiguous','cancel-pending'])test('Ope
   '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async kind=>kind==='upload'?(reason==='ambiguous'?[intent,{...intent}]:[intent]):[],close(){}})},
   '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
  }});
- s.render();await s.flush();assert.equal(s.nodes().filter(n=>n.props.testID==='selected-video').length,0);s.unmount();
+ s.render();await s.flush();assert.equal(selection(s).length,0);s.unmount();
 });
 
 test('Operator persists upload inputs before any transfer and restores them after same-account login',async()=>{
@@ -51,7 +52,7 @@ test('Operator persists upload inputs before any transfer and restores them afte
  s.press('Nộp bộ dữ liệu 4K RGB');await s.flush();
  assert.deepEqual(calls,['save','transfer']);assert.equal(draft.videoKey,file.key);
  s.h.logout();s.render();await s.flush();s.h.login('DRONE_OPERATOR',id(1));s.render();await s.flush();
- assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
+ assert.match(JSON.stringify(selection(s)),/retained.mp4/);
  assert.equal(s.nodes().find(n=>n.type==='RecordingDateTimeField').props.value,'2026-11-14 08:30');
  s.unmount();
 });
@@ -101,6 +102,7 @@ test('Operator verification polls retain completed byte progress without restart
   const progress=()=>s.nodes().find(n=>n.props.accessibilityRole==='progressbar');
   assert.equal(progress()?.props.accessibilityValue.now,100,'verification retains the completed upload bar');
   assert.match(JSON.stringify(s.nodes()),/Đã tải video/);
+  assert.ok(!s.nodes().some(n=>n.type==='UploadTransferRate'),'server verification must not display an upload speed');
   await new Promise(resolve=>setTimeout(resolve,1100));await s.flush();
   assert.equal(polls,2);assert.equal(progress()?.props.accessibilityValue.now,100);
   assert.doesNotMatch(JSON.stringify(s.nodes()),/Đang tải video/);
@@ -113,19 +115,19 @@ test('Operator finishes interrupted checksum before selecting retained bytes and
  const s=drone('upload',{}, {params:{taskId:id(2)},modules:{'../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],rehash:async key=>{assert.equal(key,file.key);hashes++;return pending.promise;},close(){}})}}});
  s.render();await s.flush();await showFiles(s);const button=s.nodes().find(n=>n.props.accessibilityLabel==='Dùng tệp đã lưu: retained.mp4');
  const restore=button.props.onPress();await s.flush();assert.equal(hashes,1);
- assert.doesNotMatch(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
- assert.match(JSON.stringify(s.nodes()),/Đang chọn hoặc sao lưu tệp/);
+ assert.doesNotMatch(JSON.stringify(selection(s)),/retained.mp4/);
+ assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'RESTORE');
  await button.props.onPress();assert.equal(hashes,1);
  pending.resolve(saved);await restore;await s.flush();
- assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
- assert.match(JSON.stringify(s.nodes()),/Đã lưu trên thiết bị/);s.unmount();
+ assert.match(JSON.stringify(selection(s)),/retained.mp4/);
+ assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'READY');s.unmount();
 });
 test('Operator never publishes an interrupted checksum into a different session',async()=>{
  const pending=deferred();const file={...saved,availability:'LOCAL_UNHASHED',checksumSha256:null};
  const s=drone('upload',{}, {params:{taskId:id(2)},modules:{'../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],rehash:()=>pending.promise,close(){}})}}});
  s.render();await s.flush();await showFiles(s);const restore=s.nodes().find(n=>n.props.accessibilityLabel==='Dùng tệp đã lưu: retained.mp4').props.onPress();await s.flush();
  s.h.login('DRONE_OPERATOR',id(9));s.render();await s.flush();pending.resolve(saved);await restore;await s.flush();
- assert.doesNotMatch(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);s.unmount();
+ assert.doesNotMatch(JSON.stringify(selection(s)),/retained.mp4/);s.unmount();
 });
 for(const change of ['task','session','actor','environment','logout-relogin'])test('Drone copy stays visibly busy across '+change+' until old preservation settles',async()=>{
  const d=deferred(),params={taskId:id(2)};let copies=0,picks=0;
@@ -140,11 +142,11 @@ for(const change of ['task','session','actor','environment','logout-relogin'])te
  else if(change==='actor')s.h.login('DRONE_OPERATOR',id(9));
  else {s.h.logout();s.render();await s.flush();s.h.changeAuth(auth);}
  s.render();await s.flush();
- assert.match(JSON.stringify(s.nodes()),/Đang chọn hoặc sao lưu tệp/);
+ assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'WAIT');
  assert.equal(picker().props.disabled,true);
  await picker().props.onPress();assert.equal(picks,1,'old operation still owns lock');
  d.resolve({...saved,name:'private-old.mp4'});await pending;await s.flush();
- assert.doesNotMatch(JSON.stringify(s.nodes().filter(n=>n.props?.testID==='selected-video')),/private-old.mp4/);
+ assert.doesNotMatch(JSON.stringify(selection(s)),/private-old.mp4/);
  assert.equal(picker().props.disabled,false);
  await picker().props.onPress();await s.flush();assert.equal(picks,2);s.unmount();
 });
@@ -158,11 +160,11 @@ test('Drone upload preserves picker bytes before displaying selection and reopen
  let writes=0;const d=deferred();
  const s=drone('upload',{}, {params:{taskId:id(2)},pick:async()=>({canceled:false,assets:[{name:'new.mp4',uri:'file:///source.mp4',size:4}]}),modules:{
   '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[saved],preserve:async()=>{writes++;return d.promise;},close(){}})}}});
- s.render();await s.flush();assert.doesNotMatch(JSON.stringify(s.nodes().filter(n=>n.props?.testID==='selected-video')),/retained.mp4/);
+ s.render();await s.flush();assert.doesNotMatch(JSON.stringify(selection(s)),/retained.mp4/);
  const pending=s.nodes().find(n=>n.type==='Pressable'&&n.props.children?.some(c=>c?.props?.children?.includes('Chọn tệp'))).props.onPress();
- await s.flush();assert.equal(writes,1);assert.match(JSON.stringify(s.nodes()),/Đang chọn hoặc sao lưu tệp/);assert.doesNotMatch(JSON.stringify(s.nodes().filter(n=>n.props?.testID==='selected-video')),/new.mp4/);
- d.resolve({...saved,name:'new.mp4'});await pending;await s.flush();assert.match(JSON.stringify(s.nodes().filter(n=>n.props?.testID==='selected-video')),/new.mp4/);
- await useSaved(s);await s.flush();assert.match(JSON.stringify(s.nodes().filter(n=>n.props?.testID==='selected-video')),/retained.mp4/);s.unmount();
+ await s.flush();assert.equal(writes,1);assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'OPEN');assert.doesNotMatch(JSON.stringify(selection(s)),/new.mp4/);
+ d.resolve({...saved,name:'new.mp4'});await pending;await s.flush();assert.match(JSON.stringify(selection(s)),/new.mp4/);
+ await useSaved(s);await s.flush();assert.match(JSON.stringify(selection(s)),/retained.mp4/);s.unmount();
 });
 test('Drone upload retains prior selection when preservation fails and hides late preservation after logout',async()=>{
  for(const logout of [false,true]){
@@ -201,7 +203,7 @@ test('Operator restores a hashed local file without mislabelling it missing',asy
  const file={...saved,availability:'LOCAL_READY',checksumSha256:'a'.repeat(64)};
  const s=drone('upload',{}, {params:{taskId:id(2)},modules:{'../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})}}});
  s.render();await s.flush();await showFiles(s);const button=s.nodes().find(n=>n.props.accessibilityLabel==='Dùng tệp đã lưu: retained.mp4');assert.equal(button.props.disabled,false);
- await button.props.onPress();await s.flush();assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);assert.doesNotMatch(JSON.stringify(s.nodes()),/Không tìm thấy tệp/);s.unmount();
+ await button.props.onPress();await s.flush();assert.match(JSON.stringify(selection(s)),/retained.mp4/);assert.doesNotMatch(JSON.stringify(s.nodes()),/Không tìm thấy tệp/);s.unmount();
 });
 
 test('Operator one press transfers verified video then submits and reads the dataset receipt',async()=>{
@@ -236,9 +238,14 @@ test('Operator one press transfers verified video then submits and reads the dat
  assert.ok(!s.nodes().some(n=>n.props.accessibilityLabel==='Dùng tệp đã lưu: retained.mp4'));
  assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator').length,0,'byte progress must not show a second spinner');
  const progress=s.nodes().find(n=>n.props.accessibilityRole==='progressbar');assert.equal(progress.props.accessibilityValue.now,0);
+ const transferPlan=calls[0][1];transferPlan.onProgress(2,4);await s.flush();
+ assert.equal(s.nodes().find(n=>n.type==='UploadTransferRate').props.sample.baselineBytes,2,'resumed parts form the baseline');
+ transferPlan.onProgress(4,4);await s.flush();
+ assert.equal(s.nodes().find(n=>n.type==='UploadTransferRate').props.sample.sentBytes,4);
  assert.ok(s.nodes().some(n=>n.props.accessibilityLiveRegion==='polite'));
  assert.ok(!s.nodes().some(n=>n.props.accessibilityRole==='status'),'unsupported Android role must not return');
  pending.resolve();await s.flush();
+ assert.ok(!s.nodes().some(n=>n.type==='UploadTransferRate'),'completed transfer releases the speed display');
  assert.deepEqual(calls.map(c=>c[0]),['transfer','submit','read']);
  assert.deepEqual(Array.from(calls[1][1].payload.videoFileIds),[id(8)]);assert.equal(calls[1][1].payload.deviceId,id(7));
  assert.equal(calls[1][1].ifMatch,'"version"');
@@ -284,7 +291,7 @@ test('Operator corrects a retained warranty rejection with video only and preser
  assert.equal(date().props.disabled,false);
  assert.match(date().props.error,/07\/11\/2026.*27\/11\/2026/);
  assert.equal(send().props.disabled,true);
- assert.match(JSON.stringify(s.nodes().filter(n=>n.props.testID==='selected-video')),/retained.mp4/);
+ assert.match(JSON.stringify(selection(s)),/retained.mp4/);
  await showFiles(s);
  assert.doesNotMatch(JSON.stringify(s.nodes()),/SRT|retained.srt/);
  date().props.onChangeText('2026-11-10 08:30');await s.flush();
