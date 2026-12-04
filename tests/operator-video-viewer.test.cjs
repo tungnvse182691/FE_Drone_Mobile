@@ -17,13 +17,13 @@ function fixture(){
  ui.render();
  return {...ui,orientations,disposed:()=>disposed,downloads:()=>downloads,background:()=>background('background'),invalidate:()=>{scope='other';subscribers.forEach(fn=>fn());}};
 }
-async function open(ui){ui.press('Xem video đã gửi');await ui.flush();ui.press('Lần nộp 1');await ui.flush();ui.press('Mở video 1 · 1.0 MB');await ui.flush();}
+async function open(ui){ui.press('Xem video đã gửi');await ui.flush();ui.press('Lần nộp 1');await ui.flush();ui.press('Mở video 1 · 1,0 MB');await ui.flush();}
 test('Terrain video actions keep orange refresh and light submission and playback controls',async()=>{
  const ui=fixture();try{
   const action=title=>ui.nodes().find(n=>n.props.title===title);
   const check=(title,variant='primary')=>{const n=action(title);assert.equal(n.props.appearance,'warm');assert.equal(n.props.variant,variant);const style=n.props.style;for(const st of [style].flat(Infinity).filter(Boolean))assert.equal(st.backgroundColor,undefined,'button states must own their background');};
   check('Xem video đã gửi');ui.press('Xem video đã gửi');await ui.flush();
-  check('Làm mới video đã gửi');check('Lần nộp 1','secondary');ui.press('Lần nộp 1');await ui.flush();check('Mở video 1 · 1.0 MB','secondary');
+  check('Làm mới video đã gửi');check('Lần nộp 1','secondary');ui.press('Lần nộp 1');await ui.flush();check('Mở video 1 · 1,0 MB','secondary');
  }finally{ui.unmount();}
 });
 
@@ -39,14 +39,14 @@ test('authorized preview opens a dedicated full-screen viewer; Android Back clos
   assert.match(JSON.stringify(frame.props.children),/Xem toàn màn hình/);
   const player=ui.nodes().filter(n=>n.type==='VideoPreview');assert.equal(player.length,1);assert.equal(player[0].props.expanded,true);assert.equal(player[0].props.immersive,false);
   assert.ok(ui.nodes().some(n=>n.props.accessibilityLabel==='Đóng video, quay lại chi tiết nhiệm vụ'));
-  assert.match(JSON.stringify(ui.nodes()),/Video 1 · 1.0 MB/);
+  assert.match(JSON.stringify(ui.nodes()),/Video 1 · 1,0 MB/);
   ui.nodes().find(n=>n.props.accessibilityLabel==='Xem toàn màn hình').props.onPress();await ui.flush();
   assert.equal(ui.nodes().find(n=>n.type==='VideoPreview').props.immersive,true);assert.equal(ui.downloads(),1);assert.equal(ui.disposed(),0);assert.equal(ui.orientations.at(-1),true);
   assert.equal(ui.nodes().find(n=>n.type==='StatusBar')?.props.style,'light','immersive black viewer needs light system icons');
   ui.nodes().find(n=>n.props.accessibilityLabel==='Thoát toàn màn hình').props.onPress();await ui.flush();
   assert.equal(ui.nodes().find(n=>n.type==='VideoPreview').props.immersive,false);assert.equal(ui.orientations.at(-1),false);
   modal.props.onRequestClose();await ui.flush();assert.equal(ui.disposed(),1);assert.ok(!ui.nodes().some(n=>n.type==='Modal'));assert.equal(ui.orientations.at(-1),false);
-  assert.ok(ui.nodes().some(n=>n.props.title==='Mở video 1 · 1.0 MB'));assert.equal(ui.nav.length,0);
+  assert.ok(ui.nodes().some(n=>n.props.title==='Mở video 1 · 1,0 MB'));assert.equal(ui.nav.length,0);
  }finally{ui.unmount();await new Promise(resolve=>setImmediate(resolve));}
 });
 for(const close of ['header','blur','background','invalidate'])test('viewer closes and disposes authorized lease on '+close,async()=>{

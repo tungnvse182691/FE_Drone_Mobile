@@ -286,7 +286,9 @@ test('Crew FIELD supplement saves local edits before camera and carries mode wit
    '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:h.task,etag:'"fresh"'})},
    '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,saveFieldMeasurements:async()=>{events.push('save');return draft;},measurementTemplate:()=>null,fieldDraftPending:()=>false,submitFieldDraft:async()=>{posts++;}},
    '../../src/api/crewRepairDraft':{currentRepairIdentity:()=>null},'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'}}});
- s.render();await s.flush();assert.deepEqual(events,[]);s.press('Chụp / chọn ảnh');await s.flush();assert.deepEqual(events,['save','navigate']);assert.equal(nav[0].pathname,'/(crew)/viewfinder');assert.equal(nav[0].params.supplement,'1');assert.equal(posts,0);s.unmount();
+ s.render();await s.flush();assert.deepEqual(events,[]);
+ s.nodes().find(n=>n.props.accessibilityLabel==='Mở ảnh bằng chứng').props.onPress();s.render();
+ assert.deepEqual(events,[]);s.press('Chụp / chọn ảnh');await s.flush();assert.deepEqual(events,['save','navigate']);assert.equal(nav[0].pathname,'/(crew)/viewfinder');assert.equal(nav[0].params.supplement,'1');assert.equal(posts,0);s.unmount();
 });
 for(const phase of ['pending','acknowledged'])test('Crew mounted FIELD '+phase+' exposes only the applicable recovery action',async()=>{
  const f=fieldScreen(phase,phase==='acknowledged'?'server-submission':undefined);f.s.render();await f.s.flush();
@@ -355,6 +357,7 @@ test('Crew FIELD cancel is per-photo, requires confirmation and never POSTs on m
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});
  s.render();await s.flush();assert.equal(posts,0);
+ s.nodes().find(n=>n.props.accessibilityLabel==='Mở ảnh bằng chứng').props.onPress();s.render();assert.equal(posts,0);
  assert.equal(s.nodes().filter(n=>n.props.title==='Hủy tải lên').length,1);
  s.press('Hủy tải lên');s.render();assert.equal(posts,0);
  s.press('Xác nhận');await s.flush();

@@ -48,7 +48,8 @@ test('Fast Track field submit retains UNKNOWN with a reason and points to missin
  assert.ok(h.messages().includes('Thêm ảnh bằng chứng.'));
  assert.doesNotMatch(h.messages(),/ghi lý do chưa đo|chưa xác định giá trị; giữ nguyên/);
  h.s.press('Mở ảnh bằng chứng');h.s.render();
- assert.ok(h.s.nodes().some(n=>n.type==='SafeAreaScreen'&&n.props.header?.props.subtitle==='Ảnh bằng chứng'));
+ // The evidence modal now owns its safe-area wrapper; inspect its actual header.
+ assert.ok(h.s.nodes().some(n=>n.type?.name==='FieldEvidenceScreen'&&n.props.header?.props.children?.some(child=>child?.type==='AppHeader'&&child.props.subtitle==='Ảnh bằng chứng')));
  assert.equal(h.writes(),0);assert.equal(h.submissions(),0);h.s.unmount();
 });
 test('Fast Track field submit stays disabled when the existing guard blocks',async()=>{

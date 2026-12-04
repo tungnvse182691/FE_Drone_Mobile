@@ -218,7 +218,7 @@ test('snapshot screen only prepares after explicit tap and prevents duplicate ta
   ,'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>null}
  }});ui.render();await ui.flush();assert.equal(prepared,0);
  const first=ui.press('Nhận và bắt đầu offline');ui.press('Nhận và bắt đầu offline');assert.equal(prepared,1);
- wait.resolve({phase:'PREPARED',body:JSON.stringify({operations:[{kind:'FIELD_START',taskId:h.task}]})});await first;await ui.flush();assert.ok(JSON.stringify(ui.nodes()).includes('chưa gửi tới máy chủ'));assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Nhận và bắt đầu offline'));ui.unmount();
+ wait.resolve({phase:'PREPARED',body:JSON.stringify({operations:[{kind:'FIELD_START',taskId:h.task}]})});await first;await ui.flush();assert.match(JSON.stringify(ui.nodes()),/chưa gửi tới máy chủ/i);assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Nhận và bắt đầu offline'));ui.unmount();
 });
 
 test('offline snapshot can refresh an assigned task before any signed record exists',async()=>{

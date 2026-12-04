@@ -41,6 +41,7 @@ yarn-error.*
 /android
 
 # RoadGuard test fixtures and local native module build outputs
+/.cache/
 /.cache/test-runs/
 /modules/roadguard-offline-crypto/android/.cxx/
 /modules/roadguard-offline-crypto/android/build/
