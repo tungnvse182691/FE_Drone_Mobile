@@ -34,16 +34,16 @@ async function mounted(options={}){
  const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const navigation=[];
  let focus,cleanup,failSave=false,waitSave=null,submitted=false,detailReads=0,readError=null,uploads=0,currentContext=context;
- let draft={measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.captures??(options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}]),command:null};
+ let draft={repairClaim:options.repairClaim,measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.captures??(options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}]),command:null};
  const s=screen('app/(crew)/field-review.tsx',{
  expose:'CrewFieldReviewScreenContent,safeFieldErrorDetail',exportName:'CrewFieldReviewScreenContent',
  props:{task:{id:'task',projectId:'project',task_mode:'MEASURE_ONLY',detail:{status:'InProgress',mode:'MEASURE_ONLY',requiredMeasurementType:1},etag:'version'}},
- moduleFactories:{'expo-router':({react})=>({useLocalSearchParams:()=>options.signed?{signed:'1'}:options.section?{section:options.section}:{},useRouter:()=>({push:p=>{navigation.push(p);cleanup?.();}}),useFocusEffect:fn=>{focus=fn;react.useEffect(()=>{cleanup=fn();return()=>cleanup?.();},[fn]);}})},
+ moduleFactories:{'expo-router':({react})=>({useLocalSearchParams:()=>({...options.signed?{signed:'1'}:{},...options.supplement?{supplement:'1'}:{},...options.section?{section:options.section}:{}}),useRouter:()=>({push:p=>{navigation.push(p);cleanup?.();}}),useFocusEffect:fn=>{focus=fn;react.useEffect(()=>{cleanup=fn();return()=>cleanup?.();},[fn]);}})},
  modules:{
  'expo-crypto':{randomUUID:()=> 'sample'},
  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:'session'}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
- '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.code==='ERR_NETWORK'&&!e.response,fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>{detailReads++;if(readError)throw readError;return {data:{status:options.completed?'Completed':submitted?'Submitted':options.previous?'SupplementRequired':'InProgress',mode:options.normal?'NORMAL':'MEASURE_ONLY',repairContext:options.repairContext,requiredMeasurementType:1,latestSubmissionId:submitted?'receipt':options.previous?'parent':null},etag:'version'};},getFieldSubmissionDetailReal:async()=>({data:{id:submitted?'receipt':'parent',taskId:'task',readiness:options.incomplete?'INCOMPLETE':'READY',missingReasons:options.incomplete?['AFTER_ATTEMPT_BINDING_UNAVAILABLE']:[],measurements:draft.measurements,evidence:options.previous?[{fileId:'retained-file',captureOriginId:'old-photo',purpose:'MEASUREMENT'}]:[]}})},
+ '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.code==='ERR_NETWORK'&&!e.response,fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>{detailReads++;if(readError)throw readError;return {data:{status:options.completed?'Completed':submitted?'Submitted':options.previous?'SupplementRequired':'InProgress',mode:options.mode??(options.normal?'NORMAL':'MEASURE_ONLY'),repairContext:options.repairContext,requiredMeasurementType:1,latestSubmissionId:submitted?'receipt':options.previous?'parent':null},etag:'version'};},getFieldSubmissionDetailReal:async()=>({data:{id:submitted?'receipt':'parent',taskId:'task',readiness:options.incomplete?'INCOMPLETE':'READY',missingReasons:options.incomplete?['AFTER_ATTEMPT_BINDING_UNAVAILABLE']:[],measurements:draft.measurements,evidence:options.previous?[{fileId:'retained-file',captureOriginId:'old-photo',purpose:'MEASUREMENT'}]:[]}})},
  '../../src/api/crewFieldDraft':{currentFieldContext:()=>currentContext,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>draft.measurements[0],fieldDraftPending:d=>d.command?.phase==='pending',fieldErrorMessage:e=>e.message,
  saveFieldMeasurements:async()=>{if(waitSave)await waitSave.promise;if(failSave)throw Error('Lưu chưa thành công');return structuredClone(draft);},acknowledgeFieldResult:async()=>({...draft,command:null}),
  uploadFieldCapture:async(d,index,r,onProgress)=>{uploads++;draft.captures[index]={...draft.captures[index],upload:{id:'upload-'+index,status:'UPLOADING'}};onProgress?.(structuredClone(draft),37);await options.onUpload?.(index);draft.captures[index]={...draft.captures[index],verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};onProgress?.(structuredClone(draft));return structuredClone(draft);},
@@ -284,6 +284,41 @@ test('FIELD signed editor retains local evidence for admission without ordinary 
 
 const photos=()=>[0,1,2].map(i=>({id:'photo-'+i,parts:[],size:3,uri:'file://photo-'+i}));
 const bulk=h=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Tải tất cả ảnh');
+
+test('FIELD repair photos keep before and after groups with one fixed upload action and original indices',async()=>{
+ const captures=photos();captures[0].purpose='AFTER';captures[1].purpose='BEFORE';captures[1].verified=true;captures[2].purpose='AFTER';
+ const order=[],h=await mounted({normal:true,repairClaim:{attemptId:'attempt'},captures,onUpload:async i=>order.push(i)});openPhotos(h);
+ const before=h.s.nodes().find(n=>n.props.accessibilityLabel==='Ảnh trước sửa · 1 ảnh');
+ const after=h.s.nodes().find(n=>n.props.accessibilityLabel==='Ảnh sau sửa · 2 ảnh');
+ assert.ok(before,'before photos have their own group');assert.ok(after,'after photos have their own group');
+ const actions=h.s.nodes().filter(n=>n.type==='Button'&&n.props.title==='Tải tất cả ảnh');assert.equal(actions.length,1);
+ const scroll=h.s.nodes().find(n=>n.type==='ScrollView'&&n.props.testID==='field-evidence-scroll');assert.ok(scroll);
+ assert.equal(JSON.stringify(scroll.props.children).includes('Tải tất cả ảnh'),false,'upload stays outside the scrolling list');
+ assert.ok(h.s.nodes().some(n=>n.props.accessibilityLabel==='Xóa ảnh cục bộ 1'));
+ const original=h.saved();h.s.press('Tải tất cả ảnh');await h.s.flush();
+ assert.deepEqual(order,[0,2]);assert.equal(h.submitted(),false);assert.equal(h.saved().command,null);
+ assert.deepEqual(h.saved().repairClaim,original.repairClaim);assert.deepEqual(h.saved().captures.map(c=>[c.id,c.purpose]),original.captures.map(c=>[c.id,c.purpose]));
+ assert.equal(bulk(h),undefined);h.s.unmount();
+});
+
+test('FIELD repair photos show separate empty before and after sections without creating captures',async()=>{
+ const h=await mounted({normal:true,repairClaim:{attemptId:'attempt'},emptyCaptures:true});openPhotos(h);
+ for(const label of ['Ảnh trước sửa · 0 ảnh','Ảnh sau sửa · 0 ảnh'])assert.ok(h.s.nodes().some(n=>n.props.accessibilityLabel===label));
+ assert.equal(bulk(h),undefined);assert.equal(h.saved().captures.length,0);assert.equal(h.uploads(),0);h.s.unmount();
+});
+test('FIELD repair upload keeps signed, supplement, completed and frozen guards in both repair modes',async()=>{
+ for(const mode of ['NORMAL','CONDITIONAL_FT']){
+  const repairClaim={attemptId:'attempt'};
+  const enabled=await mounted({mode,repairClaim});openPhotos(enabled);assert.ok(bulk(enabled));enabled.s.unmount();
+  for(const guard of [{signed:true},{supplement:true},{completed:true},{frozen:true}]){
+   const h=await mounted({mode,repairClaim,...guard});
+   if(guard.frozen){h.setCommand({phase:'pending'});await h.focus();}
+   if(h.s.nodes().some(n=>n.props.accessibilityLabel==='Mở ảnh bằng chứng'))openPhotos(h);
+   assert.equal(bulk(h),undefined,`${mode}: ${JSON.stringify(guard)}`);assert.equal(h.uploads(),0);h.s.unmount();
+  }
+ }
+});
+
 test('FIELD one group action uploads waiting photos sequentially, skips verified and never submits dossier',async()=>{
  const captures=photos();captures[0].verified=true;const wait=deferred(),order=[];
  const h=await mounted({normal:true,captures,onUpload:async i=>{order.push(i);if(i===1)await wait.promise;}});openPhotos(h);

@@ -678,3 +678,58 @@ Không tạo APK/video/source copy; không xóa dữ liệu hay artifact khác.
 C trước 2.08GiB, sau 2.09GiB; D trước/sau 38.35GiB (biến động toàn máy).
 Login WIP 4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
 wo-detail, crew-flow-recovery test và mục worklog này; không push.
+
+## 17. Khôi phục tải ảnh sau sửa và chia nhóm bằng chứng
+
+Mode IMPLEMENT_AND_SELF_REVIEW; baseline main
+e842b7947592a65dfc85685308215ee76005c485. Owner yêu cầu có chỗ tải ảnh và
+chia rõ ảnh trước/sau sửa. BE đối chiếu read-only tại
+3886427274263c0531af23291e01d7154faa08a8: UploadsController và UploadService
+kiểm actor/purpose BEFORE/AFTER/MEASUREMENT. FE uploader giữ kiểm PostRepair,
+repairClaim, ownership, journal, session và cancel/reconcile hiện hành.
+
+- Root cause: photoUploadAvailable dùng normalMeasurement, trong khi biến này
+  loại draft có repairClaim; vì vậy ảnh AFTER có thật nhưng không hiện nút tải.
+  Cho NORMAL/CONDITIONAL_FT có claim dùng cùng uploader; vẫn chặn signed,
+  supplement, read-only, frozen, captureBlock, busy và cancel pending.
+- Nhóm theo purpose thật: Ảnh trước sửa, Ảnh sau sửa, Ảnh đo kiểm; giữ nguyên
+  capture id, purpose, thứ tự dữ liệu và index gốc khi thao tác. Nhóm trống không
+  tự tạo ảnh. Không thêm action tải từng ảnh.
+- Một nút Tải tất cả ảnh ở footer ngoài ScrollView; hiện count xác minh và nhắc
+  gửi hồ sơ ở màn trước. Giữ MaterialIcons/tokens, vùng chạm 48dp và safe area.
+  Không đổi API, dữ liệu, uploader hoặc tự submit hồ sơ sau khi tải.
+
+### Verify / review
+
+- Hai test nhóm RED trước source, sau sửa GREEN. Source cuối chạy
+  `node --max-old-space-size=3072 node_modules/typescript/bin/tsc --noEmit` exit0;
+  `node --test tests/crew-field-feedback-state.test.cjs`: 37/37 PASS.
+- Sau đó thêm guard test và tham số harness; lượt đầu FAIL vì test cố mở màn ảnh
+  khi entry bị guard ẩn. Sửa test chỉ mở entry nếu có, không sửa source để ép PASS.
+  `node --test --test-name-pattern='FIELD repair upload keeps' tests/crew-field-feedback-state.test.cjs`:
+  1/1 PASS, kiểm 10 trường hợp cho NORMAL/CONDITIONAL_FT và các guard liên quan.
+  Không diễn giải 37+1 là một lượt full suite 38 tests.
+- `node --test --test-name-pattern='T06C AFTER upload|T06C claim wrong-owner' tests/t06c.test.cjs`:
+  2/2 PASS. Review diff/source/test, runtime icon/UD-06 scan và git diff --check
+  PASS. Không full regression/build theo owner; không dùng Node thay Android.
+- Pixel emulator-5554 Android14 Dev Client/Metro8081, fixture riêng sandbox
+  32838773 (QA Fast Track 03): giữ 4 BEFORE verified và 2 AFTER pending của owner.
+  Hot refresh gặp ANR khi RAM khả dụng khoảng 480MB; Wait không hết nên chỉ đóng
+  DevClient rồi mở lại, không clear data. Sáu ảnh và số đo 5cm giữ nguyên.
+- Android thực: nhóm BEFORE/AFTER đúng, footer nhìn thấy ở đầu/cuối danh sách.
+  Bấm Tải tất cả ảnh tải thật hai AFTER tuần tự, bỏ qua bốn BEFORE verified;
+  qua trạng thái tải/kiểm tra đến máy chủ xác minh 6/6. Back về hồ sơ có count6/6,
+  vẫn Chưa có hồ sơ đã gửi và nút Gửi hồ sơ đo kiểm sau sửa; mở lại màn ảnh vẫn6/6.
+  Không bấm gửi hồ sơ, không tạo/xóa ảnh hoặc thay claim trong lượt này.
+- Kiểm 411dp/font1.0 và 360dp/font1.15: nhóm, footer, scroll và nút không chồng/cắt.
+  Đã restore và đọc lại size1440x3120/density560/fontScale1.0. Không thao tác OPPO;
+  Android9 physical NOT_RUN; NATIVE_ACCEPTANCE_VERIFIED=false.
+
+Evidence giữ 4 PNG (~1.82MiB) tại `.cache/crew-evidence-groups-20261205/`:
+before.png, after-411.png, after-360-font115.png, upload-verified.png; đã mở kiểm
+ảnh lưu. Giữ để chứng minh lỗi trước sửa, hai viewport và kết quả tải thật.
+Screenshot tạm /sdcard/crew-evidence-groups.png được xóa đúng file sau mỗi pull.
+Không tạo APK/video/source copy, không xóa dữ liệu/cache/artifact khác.
+C trước/sau 2.07GiB; D trước/sau38.35GiB (biến động toàn máy).
+Login WIP4 file giữ nguyên SHA256; untracked khác bảo toàn. Commit local chỉ
+field-review, crew-field-feedback-state test và mục worklog này; không push.
