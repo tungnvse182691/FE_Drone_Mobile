@@ -11,10 +11,22 @@ function panel(row, options={}) {
   '../../api/operator-task-view':{operatorTaskStatusLabel:v=>v},
   '../../api/droneTaskJournal':{openDroneTaskJournal:options.open??(async()=>({read:async()=>row,readCurrent:async()=>task,close(){},prepare:async()=>posts++,dispatch:async()=>posts++}))},
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},
-  '../../design-tokens':{spacing:{sm:8,md:16},colors:{border:'gray'},typography:{}},
+  '../../design-tokens':{spacing:{sm:8,md:16},warmColors:{border:'gray',primary:'#C44D0A',onPrimary:'#FFFFFF',disabledText:'#776D65'},warmTypography:{}},
  }});
  return Object.assign(s,{props,scope,posts:()=>posts,opened:()=>opened});
 }
+test('Decline action preserves disabled palette and switches to white icon only with a reason',async()=>{
+ const s=panel(null,{props:{collapsed:false,operation:'decline'},open:async()=>({read:async()=>null,readCurrent:async()=>({...task,status:'NEW_ASSIGNED'}),close(){}})});
+ s.render();await s.flush();
+ const action=()=>s.nodes().find(n=>n.type==='Button'&&n.props.title==='Lưu yêu cầu từ chối để xác nhận');
+ assert.equal(action().props.disabled,true);
+ assert.equal(action().props.style.backgroundColor,undefined,'local style must not override the shared disabled background');
+ assert.equal(action().props.icon.props.color,'#776D65');
+ s.nodes().find(n=>n.type==='TextInput').props.onChangeText('QA preview only');await s.flush();
+ assert.equal(action().props.disabled,false);
+ assert.equal(action().props.icon.props.color,'#FFFFFF');
+ assert.equal(s.posts(),0);s.unmount();
+});
 for(const phase of ['PREPARED','UNKNOWN_OUTCOME']) test('UI03 collapsed recovery exposes '+phase+' without sending',async()=>{
  const row={phase,command:{operation:'accept',key:id(8),payload:{}}};const s=panel(row);s.render();await s.flush();
  const alert=s.nodes().find(n=>n.props?.testID==='command-recovery-notice');assert.ok(alert);

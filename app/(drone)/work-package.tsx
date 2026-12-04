@@ -3,14 +3,14 @@ import { DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Card } from '../../src/components/Card';
 import { Chip } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { operatorMapSegments } from '../../src/api/operatorMapGeometry';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
@@ -140,15 +140,15 @@ export default function DroneWorkPackageScreen() {
 
         <Card style={styles.mapCard}>
           <AnimatedPressable testID="open-survey-map" accessibilityRole="button" accessibilityLabel="Mở bản đồ khảo sát"
-            android_ripple={{ color: '#C9A22720' }} pressedScale={0.99}
+            android_ripple={{ color: colors.accentSoft }} pressedScale={0.99}
             onPress={() => router.push({ pathname: DRONE_SURVEY_MAP, params: { taskId: target } })}
             style={styles.mapEntry}>
-            <View style={styles.mapEntryIcon}><MaterialIcons name="map" size={26} color="#C9A227" /></View>
+            <View style={styles.mapEntryIcon}><MaterialIcons name="map" size={26} color={colors.primary} /></View>
             <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[typography.titleMd, { color: '#FFFFFF' }]}>Mở bản đồ</Text>
-              <Text style={[typography.caption, { color: '#DCE5EC' }]}>Phân đoạn khảo sát và điểm tiếp cận</Text>
+              <Text style={[typography.titleMd, { color: colors.primary }]}>Mở bản đồ</Text>
+              <Text style={[typography.caption, { color: colors.secondary }]}>Phân đoạn khảo sát và điểm tiếp cận</Text>
             </View>
-            <MaterialIcons name="chevron-right" size={24} color="#FFFFFF" />
+            <MaterialIcons name="chevron-right" size={24} color={colors.primary} />
           </AnimatedPressable>
         </Card>
 
@@ -201,7 +201,7 @@ export default function DroneWorkPackageScreen() {
             <Text style={[typography.caption, styles.noticeText]}>Phiên bản tuyến: {geometry.route.versionNo}</Text>
             {geometry.segmentSet.segments.filter(segment => ref?.segmentIds.includes(segment.id)).map(segment => (
               <View key={segment.id} style={styles.segmentCard}>
-                <AnimatedPressable android_ripple={{color:'#C9A22720'}} pressedScale={0.99} accessibilityRole="button" accessibilityLabel={`Chi tiết phân đoạn ${segment.sequence ?? ''}`} accessibilityState={{expanded:expandedSegments.includes(segment.id)}} onPress={()=>setExpandedSegments(ids=>ids.includes(segment.id)?ids.filter(id=>id!==segment.id):[...ids,segment.id])} style={styles.segmentToggle}>
+                <AnimatedPressable android_ripple={{color:colors.accentSoft}} pressedScale={0.99} accessibilityRole="button" accessibilityLabel={`Chi tiết phân đoạn ${segment.sequence ?? ''}`} accessibilityState={{expanded:expandedSegments.includes(segment.id)}} onPress={()=>setExpandedSegments(ids=>ids.includes(segment.id)?ids.filter(id=>id!==segment.id):[...ids,segment.id])} style={styles.segmentToggle}>
                   <View style={{flex:1,gap:4}}><Text style={typography.titleMd}>{segment.sequence == null ? 'Phân đoạn chưa có mã' : `Phân đoạn ${segment.sequence}`}</Text>
                     <Text style={styles.guidanceNote}>{optionalMeters(segment.fromOffsetMeters)} → {optionalMeters(segment.toOffsetMeters)}</Text></View>
                   <MaterialIcons name={expandedSegments.includes(segment.id)?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
@@ -233,7 +233,7 @@ export default function DroneWorkPackageScreen() {
         ) : null}
 
         <Card style={styles.card}>
-          <AnimatedPressable android_ripple={{color:'#C9A22720'}} pressedScale={0.995} accessibilityRole="button" accessibilityLabel="Thông tin kỹ thuật"
+          <AnimatedPressable android_ripple={{color:colors.accentSoft}} pressedScale={0.995} accessibilityRole="button" accessibilityLabel="Thông tin kỹ thuật"
             accessibilityState={{ expanded: technicalExpanded }} onPress={() => setTechnicalExpanded(value => !value)} style={styles.technicalToggle}>
             <Text style={[typography.bodyMd, styles.sectionTitle]}>Thông tin kỹ thuật</Text>
             <MaterialIcons name={technicalExpanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
@@ -252,7 +252,7 @@ export default function DroneWorkPackageScreen() {
             <AnimatedPressable accessibilityRole="button" accessibilityLabel="Xem mã đầy đủ"
               accessibilityState={{ expanded: fullTechnicalIds }}
               onPress={() => setFullTechnicalIds(value => !value)}
-              android_ripple={{ color: '#192D4010' }} pressedScale={0.995} style={styles.technicalIdToggle}>
+              android_ripple={{ color: colors.accentSoft }} pressedScale={0.995} style={styles.technicalIdToggle}>
               <Text style={styles.technicalLink}>{fullTechnicalIds ? 'Thu gọn mã' : 'Xem mã đầy đủ'}</Text>
             </AnimatedPressable>
             {fullTechnicalIds ? <Text style={styles.technicalHint}>Nhấn giữ mã đầy đủ để chọn và sao chép.</Text> : null}
@@ -286,10 +286,10 @@ export default function DroneWorkPackageScreen() {
 
   return (
     <View style={styles.screen}>
-      <SafeAreaScreen
+      <SafeAreaScreen appearance="operator"
         scroll
         header={
-          <View style={styles.topBar}>
+          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
             <Pressable
               onPress={() => router.back()}
               accessibilityRole="button"
@@ -297,10 +297,10 @@ export default function DroneWorkPackageScreen() {
               hitSlop={8}
               style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
             >
-              <MaterialIcons name="arrow-back" size={20} color={colors.neutral} />
+              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
             </Pressable>
             <Text style={[typography.titleMd, styles.topBarTitle]}>Gói công việc</Text>
-          </View>
+          </ImageBackground>
         }
       >
         {renderBody()}
@@ -310,36 +310,36 @@ export default function DroneWorkPackageScreen() {
 }
 
 const styles = StyleSheet.create({
-  technicalDetails: { borderTopWidth: 1, borderTopColor: '#DCE2E7', marginTop: 8, paddingTop: 16 },
-  technicalVersions: { backgroundColor: '#F3F5F6', borderRadius: 10, padding: 12, gap: 12 },
+  technicalDetails: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 8, paddingTop: 16 },
+  technicalVersions: { backgroundColor: colors.shell, borderRadius: 10, padding: 12, gap: 12 },
   technicalRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 4 },
-  technicalLabel: { ...typography.caption, color: '#526170', lineHeight: 20, flexBasis: 124, flexGrow: 1 },
-  technicalValue: { ...typography.bodyMd, color: '#192D40', lineHeight: 22, flexBasis: 156, flexGrow: 1, flexShrink: 1, fontVariant: ['tabular-nums'] },
-  technicalGroup: { borderTopWidth: 1, borderTopColor: '#DCE2E7', paddingTop: 16, marginTop: 12, gap: 12 },
-  technicalGroupTitle: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: '#192D40', lineHeight: 22, marginBottom: 4 },
+  technicalLabel: { ...typography.caption, color: colors.secondary, lineHeight: 20, flexBasis: 124, flexGrow: 1 },
+  technicalValue: { ...typography.bodyMd, color: colors.neutral, lineHeight: 22, flexBasis: 156, flexGrow: 1, flexShrink: 1, fontVariant: ['tabular-nums'] },
+  technicalGroup: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16, marginTop: 12, gap: 12 },
+  technicalGroupTitle: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, lineHeight: 22, marginBottom: 4 },
   technicalIdToggle: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 12, marginTop: 8, borderRadius: 8, overflow: 'hidden' },
-  technicalLink: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: '#192D40', lineHeight: 22 },
-  technicalHint: { ...typography.caption, color: '#526170', lineHeight: 20 },
+  technicalLink: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, lineHeight: 22 },
+  technicalHint: { ...typography.caption, color: colors.secondary, lineHeight: 20 },
   metrics:{flexDirection:'row',flexWrap:'wrap',gap:12,marginTop:16},
   metric:{flex:1,minWidth:120,gap:6,padding:14,borderRadius:12,backgroundColor:colors.surfaceAlt},
-  metricValue:{...typography.titleMd,color:'#192D40',fontVariant:['tabular-nums']},
-  segmentCard:{marginTop:12,borderTopWidth:1,borderTopColor:'#DCE2E7',paddingTop:12},
+  metricValue:{...typography.titleMd,color:colors.neutral,fontVariant:['tabular-nums']},
+  segmentCard:{marginTop:12,borderTopWidth:1,borderTopColor:colors.border,paddingTop:12},
   segmentToggle:{flexDirection:'row',alignItems:'center',gap:12,minHeight:48},
   segmentNumber:{width:40,height:40,borderRadius:10,backgroundColor:colors.surface,alignItems:'center',justifyContent:'center'},
   segmentDetails:{gap:6,paddingTop:12,marginTop:12,borderTopWidth:1,borderTopColor:colors.border},
   guidanceRow:{flexDirection:'row',alignItems:'center',gap:10,minHeight:44,flexWrap:'wrap'},
   mapEntry: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, overflow: 'hidden' },
-  mapEntryIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#2B4053', alignItems: 'center', justifyContent: 'center' },
+  mapEntryIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   mapNotice: { flexDirection: 'row', gap: 8, padding: 12, marginTop: 12, backgroundColor: colors.surfaceAlt, borderRadius: 10 },
   mapNoticeText: { ...typography.caption, color: colors.secondary, flex: 1, lineHeight: 19 },
   segmentChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  segmentChoice: { paddingHorizontal: 12, minHeight: 44, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+  segmentChoice: { paddingHorizontal: 12, minHeight: 48, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border },
   segmentActive: { backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold },
   uploadGuidance: { gap: 8, marginTop: 12 },
   guidanceText: { ...typography.bodyMd, color: colors.neutral,flex:1,minWidth:120 },
   guidanceNote: { ...typography.caption, color: colors.secondary, lineHeight: 18 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  taskCode: { ...typography.bodyMd, fontFamily:'Roboto-Medium', fontVariant:['tabular-nums'], color:'#192D40', backgroundColor:'#EEF2F5', paddingHorizontal:10, paddingVertical:6, borderRadius:8 },
+  taskCode: { ...typography.bodyMd, fontFamily:'Roboto-Medium', fontVariant:['tabular-nums'], color:colors.neutral, backgroundColor:colors.shell, paddingHorizontal:10, paddingVertical:6, borderRadius:8 },
   groupLabel: { ...typography.labelSm, color: colors.secondary, marginTop: 16, marginBottom: 4 },
   divider: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 12 },
   emptyEvidence: { minHeight: 150, borderStyle: 'dashed', borderWidth: 1, borderColor: colors.border, borderRadius: 12, alignItems: 'center', justifyContent: 'center', padding: 16, gap: 12, backgroundColor: colors.surfaceAlt, marginTop: 16 },
@@ -370,9 +370,9 @@ const styles = StyleSheet.create({
     color: colors.neutral,
     flex: 1,
   },
-  mapCard: { ...operatorAppearance.card, borderRadius:16, borderColor:'#192D40', backgroundColor:'#192D40', marginBottom:12 },
-  card: { ...operatorAppearance.card, borderRadius:16, borderColor:'#DCE2E7', marginBottom:12 },
-  scopeCard: { ...operatorAppearance.card, borderRadius:16, borderColor:'#DCE2E7', marginBottom:12 },
+  mapCard: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, backgroundColor:colors.shell, marginBottom:12 },
+  card: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, marginBottom:12 },
+  scopeCard: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, marginBottom:12 },
   scopeTitle: {
     color: colors.neutral,
     marginTop: spacing.sm,
@@ -387,7 +387,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   sectionTitle: {
-    flex:1, color:'#192D40', fontSize:16, lineHeight:24, fontFamily:'Roboto-Medium',
+    flex:1, color:colors.neutral, fontSize:16, lineHeight:24, fontFamily:'Roboto-Medium',
   },
   chipRow: {
     flexDirection: 'row',
@@ -403,7 +403,7 @@ const styles = StyleSheet.create({
     flexGrow:1, flexBasis:112,
   },
   infoValue: {
-    color:'#192D40', flexGrow:1, flexBasis:160, flexShrink:1, fontFamily:'Roboto-Medium', textAlign:'right',
+    color:colors.neutral, flexGrow:1, flexBasis:160, flexShrink:1, fontFamily:'Roboto-Medium', textAlign:'right',
   },
   topBar: {
     flexDirection: 'row',
@@ -411,12 +411,13 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingHorizontal: spacing.screenMargin,
     paddingVertical: spacing.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: reporterTerrain.header,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   topBarTitle: {
-    color: colors.neutral,
+    flex: 1, minWidth: 0,
+    color: reporterTerrain.onHeader,
   },
   backButton: {
     width: 48,
@@ -424,7 +425,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.full,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: reporterTerrain.headerPressed,
     borderWidth: 1,
     borderColor: colors.border,
   },

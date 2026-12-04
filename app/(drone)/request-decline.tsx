@@ -1,6 +1,6 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
+import { ImageBackground, ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -27,7 +27,7 @@ import {
   operatorTaskCanRespond,
 } from '../../src/api/operator-task-view';
 import { DroneTaskCommandPanel } from '../../src/components/drone/DroneTaskCommandPanel';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 
 /**
  * O-04 — Từ chối nhiệm vụ khảo sát (API-230).
@@ -202,7 +202,7 @@ export default function DroneRequestDeclineScreen() {
           </View>
         </Card>
 
-        <Button
+        <Button appearance="warm"
           variant="text"
           title="Quay lại chi tiết nhiệm vụ"
           onPress={() =>
@@ -220,12 +220,12 @@ export default function DroneRequestDeclineScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <SafeAreaScreen
+      <SafeAreaScreen appearance="operator"
         scroll
         scrollRef={scrollRef}
         onScrollLayout={revealReason}
         header={
-          <View style={styles.topBar}>
+          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
             <Pressable
               onPress={() => router.back()}
               accessibilityRole="button"
@@ -233,10 +233,10 @@ export default function DroneRequestDeclineScreen() {
               hitSlop={8}
               style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
             >
-              <MaterialIcons name="arrow-back" size={20} color={colors.neutral} />
+              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
             </Pressable>
             <Text style={[typography.titleMd, styles.topBarTitle]}>Từ chối nhiệm vụ</Text>
-          </View>
+          </ImageBackground>
         }
       >
         {renderBody()}
@@ -270,9 +270,9 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: '#F3F5F6',
+    backgroundColor: colors.shell,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     marginBottom: spacing.md,
   },
   noticeText: {
@@ -295,7 +295,7 @@ const styles = StyleSheet.create({
   },
   card: {
     ...operatorAppearance.card,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     borderRadius: 16,
     marginBottom: spacing.md,
   },
@@ -311,16 +311,16 @@ const styles = StyleSheet.create({
     ...typography.bodyMd,
     fontFamily: 'Roboto-Medium',
     flexShrink: 1,
-    color: '#192D40',
+    color: colors.neutral,
     fontVariant: ['tabular-nums'],
-    backgroundColor: '#F3F5F6',
+    backgroundColor: colors.shell,
     borderRadius: radius.md,
     paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs,
     overflow: 'hidden',
   },
   cardTitle: {
-    color: '#192D40',
+    color: colors.neutral,
     fontFamily: 'Roboto-Medium',
     fontSize: 16,
     lineHeight: 24,
@@ -340,17 +340,17 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     paddingTop: spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: '#EDF0F2',
+    borderTopColor: colors.divider,
   },
   infoLabel: {
-    color: '#526170',
+    color: colors.secondary,
     flexGrow: 1,
     flexBasis: 112,
     fontSize: 13,
     lineHeight: 21,
   },
   infoValue: {
-    color: '#192D40',
+    color: colors.neutral,
     fontFamily: 'Roboto-Medium',
     flexGrow: 1,
     flexBasis: 160,
@@ -400,7 +400,7 @@ const styles = StyleSheet.create({
   topBar: {
     paddingHorizontal: spacing.screenMargin,
     paddingVertical: spacing.sm,
-    backgroundColor: colors.surface,
+    backgroundColor: reporterTerrain.header,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
     flexDirection: 'row',
@@ -408,10 +408,11 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   topBarTitle: {
+    flex: 1, minWidth: 0,
     ...typography.bodyLg,
     fontFamily: 'Roboto-Medium',
     flexShrink: 1,
-    color: colors.secondary,
+    color: reporterTerrain.onHeader,
   },
   backButton: {
     width: 48,
@@ -419,7 +420,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.full,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: reporterTerrain.headerPressed,
     borderWidth: 1,
     borderColor: colors.border,
   },

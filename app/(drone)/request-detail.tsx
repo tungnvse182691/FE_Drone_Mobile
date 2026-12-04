@@ -2,7 +2,7 @@ import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { useAuthStore } from '../../src/store/auth';
 import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -12,7 +12,7 @@ import { Button } from '../../src/components/Button';
 import { EmptyState } from '../../src/components/EmptyState';
 import { DRONE_REQUEST_DECLINE, DRONE_WORK_PACKAGE, DRONE_UPLOAD, DRONE_REQUESTS } from '../../src/constants/routes';
 import { operatorAppearance } from '../../src/components/drone/appearance';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 import {
   getOperatorSurveyTaskDetailReal,
   getOperatorWorkPackageReal,
@@ -244,7 +244,7 @@ export default function DroneRequestDetailScreen() {
         {status === 'SUPPLEMENTREQUIRED' ? <Card style={styles.scopeCard}>
           <Text style={typography.titleMd}>Khảo sát bổ sung</Text>
           <Text style={[typography.bodyMd, styles.supplementText]}>{task.supplementTaskId ? 'Quản lý yêu cầu khảo sát bổ sung. Mở nhiệm vụ được liên kết để xem phân công hiện tại.' : 'Quản lý yêu cầu khảo sát bổ sung. Kiểm tra danh sách nhiệm vụ được giao để xem các lượt anh có quyền truy cập.'}</Text>
-          {task.supplementTaskId ? <Button variant="secondary" title="Mở nhiệm vụ bổ sung"
+          {task.supplementTaskId ? <Button appearance="warm" variant="secondary" title="Mở nhiệm vụ bổ sung"
             onPress={() => {
               if (!scope.capture()()) return;
               if (task.supplementTaskId) router.push({ pathname: '/(drone)/request-detail', params: { taskId: task.supplementTaskId } });
@@ -262,7 +262,7 @@ export default function DroneRequestDetailScreen() {
 
           {workLoading ? <Text>Đang đọc gói công việc…</Text> : workError ? <View>
             <Text accessibilityRole="alert">{workError}</Text>
-            <Button title="Thử lại gói công việc" variant="secondary" onPress={() => void loadWorkPackage()} />
+            <Button appearance="warm" title="Thử lại gói công việc" variant="secondary" onPress={() => void loadWorkPackage()} />
           </View> : accessPoint ? (
             <>
               <View style={styles.accessPointBody}>
@@ -303,8 +303,8 @@ export default function DroneRequestDetailScreen() {
         </Card>
 
         <View style={styles.actionContainer}>
-          {active ? <Button variant="primary" title="Gửi dữ liệu khảo sát" textStyle={{color:colors.neutral}} pressedStyle={{backgroundColor:colors.primary,opacity:0.85}} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
-          <Button
+          {active ? <Button appearance="warm" variant="primary" title="Gửi dữ liệu khảo sát" textStyle={{color:colors.onPrimary}} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
+          <Button appearance="warm"
             variant="secondary"
             title="Bản đồ và gói công việc"
             icon={<MaterialIcons name="folder-open" size={18} color={colors.neutral} />}
@@ -355,17 +355,17 @@ export default function DroneRequestDetailScreen() {
   };
 
   return (
-    <SafeAreaScreen
+    <SafeAreaScreen appearance="operator"
       scroll
       header={
-        <View style={styles.topBar}>
+        <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
           <Pressable
             style={styles.circleIconButton}
             onPress={handleBack}
             accessibilityRole="button"
             accessibilityLabel="Quay lại"
           >
-            <MaterialIcons name="arrow-back" size={20} color={colors.secondary} />
+            <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
           </Pressable>
 
           <View style={styles.topBarCenter}>
@@ -374,9 +374,9 @@ export default function DroneRequestDetailScreen() {
 
           <Pressable style={styles.circleIconButton} accessibilityRole="button" accessibilityLabel="Làm mới chi tiết nhiệm vụ"
             disabled={loading} accessibilityState={{ busy: loading, disabled: loading }} onPress={() => void loadTask()}>
-            {loading ? <ActivityIndicator size="small" color={colors.brandGold} /> : <MaterialIcons name="refresh" size={22} color={colors.secondary} />}
+            {loading ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={22} color={reporterTerrain.onHeader} />}
           </Pressable>
-        </View>
+        </ImageBackground>
       }
     >
       {renderBody()}
@@ -402,57 +402,57 @@ export default function DroneRequestDetailScreen() {
 
 
 const styles = StyleSheet.create({
-  overviewScope: { borderTopWidth: 1, borderTopColor: '#DCE2E7', paddingTop: 12 },
+  overviewScope: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 },
   scopeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   scopeCell: { flexGrow: 1, flexBasis: 120, minWidth: 0, gap: 4 },
-  metricLabel: { ...typography.caption, color: '#526170', lineHeight: 18 },
-  metricValue: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: '#192D40', lineHeight: 22, fontVariant: ['tabular-nums'] },
-  deadlineRow: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#DCE2E7' },
-  disclosureLabel: { ...typography.bodyMd, color: '#526170', flex: 1, lineHeight: 21 },
+  metricLabel: { ...typography.caption, color: colors.secondary, lineHeight: 18 },
+  metricValue: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, lineHeight: 22, fontVariant: ['tabular-nums'] },
+  deadlineRow: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+  disclosureLabel: { ...typography.bodyMd, color: colors.secondary, flex: 1, lineHeight: 21 },
   loading: { alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xl, gap: spacing.sm },
   loadingText: { color: colors.secondary },
-  topBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.screenMargin, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
-  circleIconButton: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.screenMargin, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: reporterTerrain.header },
+  circleIconButton: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: reporterTerrain.headerPressed, borderWidth: 1, borderColor: reporterTerrain.headerPressed, alignItems: 'center', justifyContent: 'center' },
   topBarCenter: { flex: 1, minWidth: 0, alignItems: 'center' },
-  topBarTitle: { color: colors.neutral },
-  heroCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: '#DCE2E7', marginBottom: 12, padding: 16 },
+  topBarTitle: { color: reporterTerrain.onHeader },
+  heroCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, padding: 16 },
   headerTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   overline: { ...typography.labelSm, color: colors.brandGold, flex: 1, lineHeight: 18 },
   statusChip: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6 },
-  groupLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: '#192D40', lineHeight: 21, marginBottom: 12 },
+  groupLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, lineHeight: 21, marginBottom: 12 },
   infoLine: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   infoText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
   medium: { fontFamily: 'Roboto-Medium', color: colors.neutral },
   divider: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 4 },
-  heroTitle: { ...typography.titleMd, fontSize: 18, lineHeight: 26, color: '#192D40', marginTop: 12, marginBottom: 16 },
-  codeLabel: { color: '#192D40', fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'], backgroundColor: '#F3F5F6', borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, overflow: 'hidden', lineHeight: 18 },
+  heroTitle: { ...typography.titleMd, fontSize: 18, lineHeight: 26, color: colors.neutral, marginTop: 12, marginBottom: 16 },
+  codeLabel: { color: colors.neutral, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'], backgroundColor: colors.shell, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, overflow: 'hidden', lineHeight: 18 },
   sectionTitle: { color: colors.neutral, marginBottom: spacing.sm },
   supplementText: { color: colors.secondary, marginVertical: spacing.sm },
-  scopeCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: '#DCE2E7', marginBottom: 12 },
-  accessPointCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: '#DCE2E7', marginBottom: 12, padding: 16 },
+  scopeCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12 },
+  accessPointCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, padding: 16 },
   accessPointHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.xs },
   accessPointHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 },
-  accessPointHeaderTitle: { flex: 1, color: '#192D40', lineHeight: 24 },
+  accessPointHeaderTitle: { flex: 1, color: colors.neutral, lineHeight: 24 },
   accessPointBody: { gap: 8, marginVertical: 8 },
   accessPointDetailRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  accessPointDesc: { ...typography.bodyMd, color: '#526170', flex: 1, lineHeight: 21 },
-  accessPointCoord: { ...typography.bodyMd, color: '#526170', flex: 1, lineHeight: 21 },
-  boldCoord: { color: '#192D40', fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'] },
-  navMapButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#DCE2E7', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#F3F5F6', marginTop: 4, overflow: 'hidden' },
-  navMapButtonText: { ...typography.bodyMd, color: '#192D40', flexShrink: 1, lineHeight: 21, textAlign: 'center' },
-  technicalCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: '#DCE2E7', marginBottom: 12, paddingVertical: 4 },
-  techDetailBox: { borderTopWidth: 1, borderTopColor: '#DCE2E7', paddingTop: 16, paddingBottom: 16, marginTop: 4, gap: 12 },
+  accessPointDesc: { ...typography.bodyMd, color: colors.secondary, flex: 1, lineHeight: 21 },
+  accessPointCoord: { ...typography.bodyMd, color: colors.secondary, flex: 1, lineHeight: 21 },
+  boldCoord: { color: colors.neutral, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'] },
+  navMapButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.shell, marginTop: 4, overflow: 'hidden' },
+  navMapButtonText: { ...typography.bodyMd, color: colors.neutral, flexShrink: 1, lineHeight: 21, textAlign: 'center' },
+  technicalCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, paddingVertical: 4 },
+  techDetailBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16, paddingBottom: 16, marginTop: 4, gap: 12 },
   techRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 4 },
-  techLabel: { ...typography.caption, color: '#526170', lineHeight: 20, flexBasis: 124, flexGrow: 1 },
-  techValue: { ...typography.bodyMd, color: '#192D40', lineHeight: 22, flexBasis: 156, flexGrow: 1, flexShrink: 1, fontVariant: ['tabular-nums'] },
-  techVersions: { backgroundColor: '#F3F5F6', borderRadius: 10, padding: 12, gap: 12 },
+  techLabel: { ...typography.caption, color: colors.secondary, lineHeight: 20, flexBasis: 124, flexGrow: 1 },
+  techValue: { ...typography.bodyMd, color: colors.neutral, lineHeight: 22, flexBasis: 156, flexGrow: 1, flexShrink: 1, fontVariant: ['tabular-nums'] },
+  techVersions: { backgroundColor: colors.shell, borderRadius: 10, padding: 12, gap: 12 },
   techIdToggle: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8, overflow: 'hidden' },
-  techLink: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: '#192D40', lineHeight: 22 },
-  techNote: { ...typography.caption, color: '#526170', lineHeight: 20 },
+  techLink: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, lineHeight: 22 },
+  techNote: { ...typography.caption, color: colors.secondary, lineHeight: 20 },
   technicalToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   actionContainer: { gap: spacing.sm, marginBottom: spacing.md },
-  workPackageButton: { width: '100%', minHeight: 48, backgroundColor: colors.surface, borderColor: '#DCE2E7', borderRadius: 12 },
-  rejectButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: '#DCE2E7', borderRadius: 12, padding: 8, backgroundColor: colors.surface },
+  workPackageButton: { width: '100%', minHeight: 48, backgroundColor: colors.surface, borderColor: colors.border, borderRadius: 12 },
+  rejectButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 8, backgroundColor: colors.surface },
   rejectButtonText: { color: colors.neutral, textAlign: 'center', lineHeight: 21, flexShrink: 1 },
   syncFootnote: { textAlign: 'center', color: colors.secondary, marginTop: spacing.xs },
 });
