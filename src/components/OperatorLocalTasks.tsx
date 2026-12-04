@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Platform, 
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from './Button';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../design-tokens';
 import { useAuthStore } from '../store/auth';
 import { loadLocalOperatorTasks, loadLocalOperatorWork, type LocalOperatorTask, type LocalOperatorWork } from '../offline/operatorLocalTasks';
 import { openLocalOperatorUploadDraft, type OperatorUploadDraft } from '../api/operatorUploadDraft';
@@ -45,9 +45,9 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
   return <SafeAreaView style={styles.root}>
     <View style={styles.toolbar}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại kết nối" onPress={onClose} style={styles.backButton}>
-        <MaterialIcons name="arrow-back" size={24} color={colors.secondary}/>
+        <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/>
       </Pressable>
-      <View style={styles.toolbarTitle}><Text style={styles.title}>Nhiệm vụ đã tải</Text><Text style={styles.caption}>Bản lưu trên thiết bị</Text></View>
+      <View style={styles.toolbarTitle}><Text style={styles.title}>Nhiệm vụ đã tải</Text><Text style={[styles.caption, styles.headerCaption]}>Bản lưu trên thiết bị</Text></View>
       {!loading&&!error?<View style={styles.countBadge} accessibilityLabel={`${tasks.length} nhiệm vụ đã tải`}><Text style={styles.count}>{tasks.length}</Text></View>:null}
     </View>
     <ScrollView contentContainerStyle={styles.detailContent}>
@@ -72,9 +72,9 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
         </View>
       </Pressable>)}
     </ScrollView>
-    <View style={styles.saveBar}><Button variant="secondary" title="Quay lại kết nối" onPress={onClose}
+    <View style={styles.saveBar}><Button appearance="warm" variant="primary" title="Quay lại kết nối" onPress={onClose}
       icon={<MaterialIcons name="wifi" size={20} color={colors.surface} accessible={false}/>}
-      style={styles.connectionButton} textStyle={styles.connectionButtonText} pressedStyle={styles.connectionButtonPressed}/></View>
+      style={styles.connectionButton}/></View>
   </SafeAreaView>;
 }
 
@@ -128,11 +128,11 @@ function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()
   return <SafeAreaView style={styles.root}>
     <View style={styles.toolbar}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại nhiệm vụ đã tải" disabled={saving} onPress={back} style={styles.backButton}>
-        <MaterialIcons name="arrow-back" size={24} color={colors.secondary}/>
+        <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/>
       </Pressable>
       <View style={styles.toolbarTitle}>
         <Text style={styles.title}>Nháp khảo sát</Text>
-        <View style={styles.taskMetadata}><Text style={styles.caption}>Mã {operatorTaskDisplayCode(task.id)}</Text><View style={styles.offlineBadge}><MaterialIcons name="cloud-off" size={14} color={colors.secondary} accessible={false}/><Text style={styles.caption}>Ngoại tuyến</Text></View></View>
+        <View style={styles.taskMetadata}><Text style={[styles.caption, styles.headerCaption]}>Mã {operatorTaskDisplayCode(task.id)}</Text><View style={styles.offlineBadge}><MaterialIcons name="cloud-off" size={14} color={colors.secondary} accessible={false}/><Text style={styles.caption}>Ngoại tuyến</Text></View></View>
       </View>
     </View>
     <KeyboardAvoidingView style={styles.body} behavior={Platform.OS==='ios'?'padding':'height'}>
@@ -163,14 +163,14 @@ function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()
       </ScrollView>
       <View style={styles.saveBar}>
         <Text accessibilityLiveRegion="polite" style={styles.caption}>{message??(dirty?'Có thay đổi chưa lưu':'Bản nháp trên thiết bị · Chưa gửi')}</Text>
-        <Button variant="primary" title="Lưu nháp trên máy" style={styles.saveButton} textStyle={styles.saveButtonText} loading={saving} disabled={!runtime||loading||saving} onPress={()=>void save()}/>
+        <Button appearance="warm" variant="primary" title="Lưu nháp trên máy" style={styles.saveButton} loading={saving} disabled={!runtime||loading||saving} onPress={()=>void save()}/>
       </View>
     </KeyboardAvoidingView>
   </SafeAreaView>;
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, width: '100%', backgroundColor: colors.surfaceAlt },
+  root: { flex: 1, width: '100%', backgroundColor: reporterTerrain.header },
   description: { ...typography.bodyMd, color: colors.secondary },
   caption: { ...typography.caption, color: colors.secondary },
   countBadge:{minWidth:40,minHeight:40,padding:spacing.sm,alignItems:'center',justifyContent:'center',borderRadius:radius.lg,backgroundColor:colors.surfaceAlt,marginRight:spacing.sm},
@@ -185,13 +185,14 @@ const styles = StyleSheet.create({
   statusBadge:{paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,maxWidth:'100%'},
   statusText:{...typography.caption,fontFamily:typography.labelLg.fontFamily,color:colors.secondary},
   cachedAt:{...typography.caption,color:colors.secondary,flexShrink:1},
-  body:{flex:1},
-  toolbar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border,backgroundColor:colors.surface},
+  body:{flex:1,backgroundColor:colors.background},
+  toolbar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:reporterTerrain.headerPressed,backgroundColor:reporterTerrain.header},
   backButton:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},
   toolbarTitle:{flex:1,minWidth:0,gap:spacing.xs},
-  title:{...typography.titleLg,color:colors.neutral},
+  title:{...typography.titleLg,color:reporterTerrain.onHeader},
+  headerCaption:{color:reporterTerrain.onHeaderMuted},
   offlineBadge:{flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.surfaceAlt,borderRadius:radius.full},
-  detailContent:{padding:spacing.md,gap:spacing.md},
+  detailContent:{padding:spacing.md,gap:spacing.md,flexGrow:1,backgroundColor:colors.background},
   notice:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.md},
   noticeText:{...typography.caption,color:colors.secondary,flex:1},
   detailCard:{padding:spacing.md,gap:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.xl,backgroundColor:colors.surface},
@@ -207,8 +208,5 @@ const styles = StyleSheet.create({
   field:{gap:spacing.sm},
   saveBar:{padding:spacing.md,gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},
   saveButton:{minHeight:52,borderRadius:radius.lg},
-  saveButtonText:{color:colors.neutral},
-  connectionButton:{minHeight:52,borderRadius:radius.lg,borderWidth:0,backgroundColor:colors.secondary},
-  connectionButtonText:{color:colors.surface},
-  connectionButtonPressed:{backgroundColor:colors.neutral},
+  connectionButton:{minHeight:52,borderRadius:radius.lg},
 });

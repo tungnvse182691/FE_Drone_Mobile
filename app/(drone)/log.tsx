@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { CrewContentTransition } from '../../src/components/crew/CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -18,7 +17,7 @@ import { operatorTaskDisplayCode, operatorTaskStatusLabel } from '../../src/api/
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { getOperatorUploadSessionReal, getOperatorSurveyTaskDetailReal } from '../../src/api/droneApi';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) && s !== '00000000-0000-0000-0000-000000000000';
 const STATUS_LABELS: Record<string, string> = {
@@ -59,12 +58,21 @@ export async function readOperatorLogResource(scope: string, kind: 'task' | 'upl
 export default function DroneLogScreen() {
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
   const scope = operatorLogScope();
-  if (!scope) return <SafeAreaScreen header={<AppHeader subtitle="Nhật ký" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
+  if (!scope) return <SafeAreaScreen appearance="operator" header={<AppHeader subtitle="Nhật ký" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
   return <DroneLogContent key={scope} scope={scope} />;
 }
 function DroneLogContent({ scope }: { scope: string }) {
   const router = useRouter();
   const readScope = useOperatorReadScope('log');
+  const lookupScroll = useRef<ScrollViewInstance>(null);
+  const datasetFocused = useRef(false);
+  const revealDataset = useCallback(() => {
+    if (datasetFocused.current) lookupScroll.current?.scrollToEnd({ animated: true });
+  }, []);
+  useEffect(() => {
+    const subscription = Keyboard.addListener('keyboardDidShow', revealDataset);
+    return () => subscription.remove();
+  }, [revealDataset]);
   const [activeTab, setActiveTab] = useState<'commands' | 'lookup'>('commands');
   const [advanced, setAdvanced] = useState(false);
   const [taskId, setTaskId] = useState(''), [uploadId, setUploadId] = useState('');
@@ -96,8 +104,8 @@ function DroneLogContent({ scope }: { scope: string }) {
       if (active() && isCurrent()) setBusy(false);
     }
   };
-  return <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-    <AppHeader subtitle="Nhật ký" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />
+  return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+  <SafeAreaScreen appearance="operator" contentContainerStyle={styles.body} header={<AppHeader subtitle="Nhật ký" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}>
     <View style={styles.tabBar} accessibilityRole="tablist">
       {([
         ['commands', 'Lệnh đã lưu'], ['lookup', 'Tra cứu'],
@@ -120,19 +128,19 @@ function DroneLogContent({ scope }: { scope: string }) {
     <DroneTaskRecoveryList />
     </CrewContentTransition>
     </ScrollView>
-    <ScrollView testID="log-panel-lookup" style={[styles.panel, activeTab !== 'lookup' && styles.hidden]}
+    <ScrollView ref={lookupScroll} onLayout={revealDataset} testID="log-panel-lookup" style={[styles.panel, activeTab !== 'lookup' && styles.hidden]}
       accessibilityElementsHidden={activeTab !== 'lookup'} importantForAccessibility={activeTab === 'lookup' ? 'auto' : 'no-hide-descendants'}
       contentContainerStyle={styles.panelContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
     <CrewContentTransition ready={activeTab === 'lookup'}>
     <View style={styles.lookupSection}>
     <View style={styles.sectionHeading}><Text style={styles.lookupHeading}>Kết quả từ máy chủ</Text></View>
-    <Button style={styles.lookupButton} title={advanced ? 'Ẩn tra cứu nâng cao' : 'Tra cứu nâng cao bằng mã máy chủ'} variant="secondary" onPress={() => setAdvanced(v => !v)} />
+    <Button appearance="warm" style={styles.lookupButton} title={advanced ? 'Ẩn tra cứu nâng cao' : 'Tra cứu nâng cao bằng mã máy chủ'} variant="secondary" onPress={() => setAdvanced(v => !v)} />
     {advanced ? <>
     <Card style={styles.lookupCard}>
       <Text style={styles.lookupTitle}>Đọc lại nhiệm vụ</Text>
       <Text style={styles.inputLabel}>Mã nhiệm vụ máy chủ</Text>
       <TextInput style={styles.input} accessibilityLabel="Mã nhiệm vụ máy chủ" placeholder="UUID nhiệm vụ" value={taskId} editable={!busy} autoCapitalize="none" onChangeText={value => { setTaskId(value); setTaskText(null); setError(null); }} />
-      <Button style={styles.lookupAction} title="Đọc trạng thái nhiệm vụ" variant="secondary" disabled={busy || !uuid(taskId.trim())} onPress={() => void check('task')} />
+      <Button appearance="warm" style={styles.lookupAction} title="Đọc trạng thái nhiệm vụ" variant="secondary" disabled={busy || !uuid(taskId.trim())} onPress={() => void check('task')} />
       {taskText ? <CrewContentTransition ready>
         <View style={styles.readback} accessibilityLiveRegion="polite">
           <View style={styles.readbackHeading}><MaterialIcons name="fact-check" size={18} color={colors.secondary} /><Text style={styles.readbackLabel}>Trạng thái từ máy chủ</Text></View>
@@ -144,7 +152,7 @@ function DroneLogContent({ scope }: { scope: string }) {
       <Text style={styles.lookupTitle}>Kiểm tra tải lên</Text>
       <Text style={styles.inputLabel}>Mã phiên tải lên máy chủ</Text>
       <TextInput style={styles.input} accessibilityLabel="Mã phiên tải lên máy chủ" placeholder="UUID phiên tải lên" value={uploadId} editable={!busy} autoCapitalize="none" onChangeText={value => { setUploadId(value); setUploadText(null); setError(null); }} />
-      <Button style={styles.lookupAction} title="Kiểm tra trạng thái tệp" variant="secondary" disabled={busy || !uuid(uploadId.trim())} onPress={() => void check('upload')} />
+      <Button appearance="warm" style={styles.lookupAction} title="Kiểm tra trạng thái tệp" variant="secondary" disabled={busy || !uuid(uploadId.trim())} onPress={() => void check('upload')} />
       {uploadText ? <CrewContentTransition ready>
       <View style={styles.readback} accessibilityLiveRegion="polite">
         <View style={styles.readbackHeading}><MaterialIcons name="insert-drive-file" size={18} color={colors.secondary} /><Text style={styles.readbackLabel}>Trạng thái từ máy chủ</Text></View>
@@ -156,41 +164,43 @@ function DroneLogContent({ scope }: { scope: string }) {
       </View>
       </CrewContentTransition> : null}
     </Card>
-    <DroneDatasetReadbackPanel compact />
+    <DroneDatasetReadbackPanel compact onInputFocusChange={focused => { datasetFocused.current = focused; revealDataset(); }} />
     </> : null}
     {busy ? <Text>Đang đọc dữ liệu máy chủ…</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
     </View>
     </CrewContentTransition>
     </ScrollView>
-  </SafeAreaView>;
+  </SafeAreaScreen>
+  </KeyboardAvoidingView>;
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.surfaceAlt },
+  screen: { flex: 1 },
+  body: { flex: 1, padding: 0 },
   tabBar: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.screenMargin, paddingVertical: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   tab: { flex: 1, minHeight: 48, paddingHorizontal: spacing.xs, paddingVertical: spacing.sm, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
-  selectedTab: { backgroundColor: '#192D40', borderColor: '#192D40' },
+  selectedTab: { backgroundColor: colors.primary, borderColor: colors.primary },
   selectedTabLabel: { color: colors.surface, fontFamily: 'Roboto-Medium' },
-  panel: { flex: 1 },
+  panel: { flex: 1, backgroundColor: colors.background },
   hidden: { display: 'none' },
-  panelContent: { padding: spacing.screenMargin, paddingBottom: 96 },
+  panelContent: { padding: spacing.screenMargin, paddingBottom: spacing.lg },
   lookupSection: { gap: spacing.sm },
-  lookupHeading: { ...typography.titleMd, color: '#192D40', flexShrink: 1 },
-  inputLabel: { ...typography.caption, color: '#526170' },
-  lookupTitle: { ...typography.titleMd, color: '#192D40' },
-  lookupCard: { borderWidth: 0, borderTopWidth: 1, borderColor: '#DCE2E7', borderRadius: 0, backgroundColor: 'transparent', paddingHorizontal: 0, paddingVertical: spacing.md, gap: spacing.sm, elevation: 0 },
-  lookupAction: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 12, borderColor: '#DCE2E7', backgroundColor: colors.surface },
+  lookupHeading: { ...typography.titleMd, color: colors.neutral, flexShrink: 1 },
+  inputLabel: { ...typography.caption, color: colors.secondary },
+  lookupTitle: { ...typography.titleMd, color: colors.neutral },
+  lookupCard: { borderWidth: 0, borderTopWidth: 1, borderColor: colors.border, borderRadius: 0, backgroundColor: 'transparent', paddingHorizontal: 0, paddingVertical: spacing.md, gap: spacing.sm, elevation: 0 },
+  lookupAction: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: 12, borderColor: colors.border },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', paddingBottom: spacing.sm, minHeight: 48 },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap', marginBottom: spacing.sm },
-  sectionLabel: { ...typography.titleMd, color: '#192D40', flexShrink: 1 },
+  sectionLabel: { ...typography.titleMd, color: colors.neutral, flexShrink: 1 },
   tabLabel: { color: colors.secondary, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   taskLink: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  lookupButton: { alignSelf: 'flex-start', maxWidth: '100%', borderColor: colors.border, backgroundColor: '#F7F0DA', borderRadius: 12 },
-  input: { ...typography.bodyMd, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, backgroundColor: colors.surface, color: '#192D40' },
-  readback: { backgroundColor: '#F1F3F5', borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs },
+  lookupButton: { alignSelf: 'flex-start', maxWidth: '100%', borderColor: colors.border, backgroundColor: colors.accentSoft, borderRadius: 12 },
+  input: { ...typography.bodyMd, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, backgroundColor: colors.surface, color: colors.neutral },
+  readback: { backgroundColor: colors.shell, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs },
   readbackHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   readbackLabel: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
-  readbackValue: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: '#192D40', fontVariant: ['tabular-nums'] },
+  readbackValue: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, fontVariant: ['tabular-nums'] },
   revealIdButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   revealIdText: { color: colors.secondary },
 });

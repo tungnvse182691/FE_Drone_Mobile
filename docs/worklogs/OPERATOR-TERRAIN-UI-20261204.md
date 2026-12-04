@@ -35,6 +35,18 @@ Gates: TypeScript heap768 exit0; affected detail/work-package/decline tests 23 P
 Pixel emulator-5554 Android14/Dev Client: detail, work-package, map tại 411/font1.0 và 360/font1.15; decline disabled, nhập lý do/keyboard tại 411 và disabled 360. Không bấm chuẩn bị/gửi, không thay drone hoặc dữ liệu sandbox. Evidence: ui02-detail-{411,360-font115}.png, ui02-work-package-{411,360-font115}.png, ui02-map-{411,360-font115}.png; ui02-decline-before-contrast-411.png, ui02-decline-disabled-411.png, ui02-decline-enabled-keyboard-411.png, ui02-decline-disabled-360-font115.png trong .cache/operator-terrain-implementation-20261204.
 Không suy Pixel thành Android9 physical hoặc iOS PASS. NATIVE_ACCEPTANCE_VERIFIED=false.
 
+## UI-04
+
+Sync, Log, Profile và OperatorLocalTasks dùng warm tokens/Roboto, nền kem, header nâu và action warm. Modal thông tin có safe-area, giới hạn chiều cao và vùng cuộn; đóng vẫn qua handler cũ. Không thêm thông báo hoặc API mới. Giữ queue identity, ACK/receipt/purge, local draft/save/back và readback session guards.
+
+Feedback owner panel dữ liệu: hướng dẫn, placeholder, nút dài và thông báo UUID trống lặp cùng nội dung. Rút mô tả còn một câu, nút Tra cứu, placeholder Mã bộ dữ liệu (UUID); chỉ báo sai định dạng sau khi có nội dung. Không đổi điều kiện cho phép đọc. Bỏ override màu disabled. Keyboard Log: KAV ngoài SafeAreaScreen, scrollToEnd chỉ khi trường dataset focus và sau resize/show; cleanup listener khi unmount. Không thay network/persistence.
+
+Gates cuối source UI-04: TypeScript heap768 exit0; 22/22 tests PASS với node --max-old-space-size=256 --test --test-concurrency=1 tests/operator-log-tabs.test.cjs tests/operator-local-detail.test.cjs tests/operator-local-tasks.test.cjs. Trước đó 64/64 Log/wave1/UI05 PASS; tái dùng phần không thay đổi. Scoped diff-check exit0; quét MaterialIcons/UD06 không match icon cấm hoặc tiền trong runtime UI. Self-review diff: chỉ presentation, keyboard và assertions UI; không payload/handler mutation mới.
+
+Pixel Android14/Dev Client: Sync queue trống, Profile/modal tại 411/font1 và 360/font1.15; Log tab/advanced và keyboard360; modal/keyboard kiểm thêm320/font1.3. Evidence .cache/operator-terrain-implementation-20261204: ui04-sync-{411,360-font115}.png, ui04-profile-{411,360-font115}.png, ui04-profile-info-{411,360-font115}.png, ui04-log-411.png, ui04-log-commands-360-font115.png, ui04-dataset-lookup-final-360-font115.png, ui04-log-keyboard-{before,after}-360-font115.png; ui05-log-keyboard-320-font130.png, ui05-profile-info-320-font130.png. So sánh với baseline11–15 đã giữ trong thư mục concept.
+
+OperatorLocalTasks: SOURCE_BASED + LOGIC_TESTED (local-detail/local-tasks); chưa chuyển app sang offline/login gate để mở runtime, không logout/tạo pending. Không coi empty queue là pipeline đồng bộ PASS. Full regression cuối đang chạy một lượt tuần tự, đã thấy failures ngoài scope Crew/Login; không sửa hoặc che các assertion đó. NATIVE_ACCEPTANCE_VERIFIED=false.
+
 ## UI-03
 
 Upload, tệp local, date/time, recovery/readback và video viewer dùng warm tokens/Roboto, header contour nâu, nội dung kem. Owner chốt: bản đồ và làm mới video cam/trắng; hai ô lần nộp và mở video nền sáng, viền nhẹ. Disabled palette không bị style cục bộ ghi đè. Giữ nguyên callback, selection, hash/upload/journal/lease/orientation và mọi điều kiện gửi.

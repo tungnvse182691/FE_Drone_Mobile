@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { operatorAppearance } from '../../src/components/drone/appearance';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 
 function normalizeName(name: string): string {
@@ -15,6 +16,7 @@ function normalizeName(name: string): string {
 
 export default function DroneProfileScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const employeeCode = user?.employee_code?.trim() || '';
@@ -26,7 +28,7 @@ export default function DroneProfileScreen() {
   };
 
   return (
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Hồ sơ" variant="operatorCompact" />}>
+    <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Hồ sơ" variant="operatorCompact" />}>
       {/* Avatar & Personal Header */}
       <View style={styles.profileHeader}>
         <View style={styles.avatarCircle}>
@@ -117,7 +119,7 @@ export default function DroneProfileScreen() {
         onRequestClose={() => setInfoVisible(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={styles.infoModalCard}>
+          <View style={[styles.infoModalCard, { paddingBottom: Math.max(spacing.lg, insets.bottom), marginTop: insets.top }]}>
             <View style={styles.infoModalHeader}>
               <Text style={[typography.titleMd, styles.infoModalTitle]}>Thông tin phi công</Text>
               <Pressable
@@ -130,7 +132,7 @@ export default function DroneProfileScreen() {
               </Pressable>
             </View>
 
-            <View style={styles.infoModalBody}>
+            <ScrollView style={styles.infoModalScroll} contentContainerStyle={styles.infoModalBody}>
               <View style={styles.infoRow}>
                 <Text style={[typography.caption, styles.infoLabel]}>Họ và tên</Text>
                 <Text style={[typography.bodyMd, styles.infoValue]}>
@@ -147,7 +149,7 @@ export default function DroneProfileScreen() {
                 <Text style={[typography.bodyMd, styles.infoValue]}>Phi công hiện trường</Text>
               </View>
 
-            </View>
+            </ScrollView>
 
             <Pressable
               style={styles.infoModalFooterBtn}
@@ -185,13 +187,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
   },
   avatarCircle: {
     width: 64,
     height: 64,
     borderRadius: radius.full,
-    backgroundColor: '#192D40',
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
@@ -212,13 +214,13 @@ const styles = StyleSheet.create({
     borderColor: colors.surface,
   },
   userName: {
-    color: '#192D40',
+    color: colors.neutral,
     fontSize: 20,
     lineHeight: 28,
     textAlign: 'center',
   },
   userSub: {
-    color: '#526170',
+    color: colors.secondary,
     fontVariant: ['tabular-nums'],
     marginTop: spacing.xs,
     textAlign: 'center',
@@ -228,7 +230,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
-    backgroundColor: '#F3F5F6',
+    backgroundColor: colors.shell,
     maxWidth: '100%',
     paddingHorizontal: 12,
     paddingVertical: spacing.xs,
@@ -236,7 +238,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   roleChipText: {
-    color: '#526170',
+    color: colors.secondary,
     flexShrink: 1,
     textAlign: 'center',
     fontSize: 12,
@@ -301,7 +303,7 @@ const styles = StyleSheet.create({
   },
   menuCard: {
     ...operatorAppearance.card,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     borderRadius: 16,
     padding: 0,
     marginBottom: spacing.md,
@@ -325,19 +327,19 @@ const styles = StyleSheet.create({
   },
   menuItemTitle: {
     flexShrink: 1,
-    color: '#192D40',
+    color: colors.neutral,
   },
   menuSubText: {
-    color: '#526170',
+    color: colors.secondary,
     marginTop: 4,
   },
   menuDivider: {
     height: 1,
-    backgroundColor: '#E6EBEF',
+    backgroundColor: colors.divider,
     marginHorizontal: 16,
   },
   sectionLabel: {
-    color: '#192D40',
+    color: colors.neutral,
     fontSize: 16,
     lineHeight: 24,
     marginBottom: spacing.sm,
@@ -354,13 +356,13 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#DCE2E7',
+    borderColor: colors.border,
     paddingVertical: spacing.md,
     borderRadius: radius.lg,
   },
   logoutText: {
     color: colors.error,
-    fontWeight: '500',
+    fontFamily: 'Roboto-Medium',
   },
   versionFootnote: {
     textAlign: 'center',
@@ -372,7 +374,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'flex-end',
   },
+  infoModalScroll: { flexShrink: 1 },
   infoModalCard: {
+    maxHeight: '90%',
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -391,9 +395,9 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
   },
   infoModalTitle: {
-    color: '#192D40',
+    color: colors.neutral,
     flexShrink: 1,
-    fontWeight: '500',
+    fontFamily: 'Roboto-Medium',
   },
   infoModalCloseBtn: {
     minWidth: 48,
@@ -415,15 +419,15 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   infoValue: {
-    color: '#192D40',
+    color: colors.neutral,
     fontVariant: ['tabular-nums'],
-    fontWeight: '500',
+    fontFamily: 'Roboto-Medium',
   },
   infoModalFooterBtn: {
     minHeight: 48,
-    backgroundColor: '#FFF1CB',
+    backgroundColor: colors.primary,
     borderWidth: 1,
-    borderColor: '#E8D9A9',
+    borderColor: colors.primary,
     borderRadius: radius.md,
     paddingVertical: 12,
     alignItems: 'center',
@@ -431,7 +435,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   infoModalFooterText: {
-    color: colors.neutral,
-    fontWeight: '500',
+    color: colors.onPrimary,
+    fontFamily: 'Roboto-Medium',
   },
 });

@@ -56,7 +56,7 @@ test('W1-03 late WP after session switch cannot render or enable Maps',async()=>
 test('W1-04 integrity PASSED has its own label while coverage remains UNKNOWN',async()=>{
  for(const status of ['PASSED','FAIL','UNKNOWN','NEW_STATUS']){
  const s=screen('src/components/drone/DroneDatasetReadbackPanel.tsx',{exportName:'DatasetContent',expose:'DatasetContent',props:{scope:'A'},modules:{'../../api/droneDatasetWorkflow':{isDroneResourceId:()=>true,operatorDatasetScope:()=>'A',readOperatorDatasetReadback:async()=>({dataset:{id:id(1),integrityStatus:status,telemetryStatus:'MISSING'},coverage:{items:[{scope:{},overallCoverage:'UNKNOWN',positionCoverage:'UNKNOWN',qualityCoverage:'UNKNOWN'}]}})},'../Card':{Card:'Card'},'../Button':{Button:'Button'}}});
- s.render();s.press('Đọc bộ dữ liệu và phạm vi phủ');await s.flush();assert.match(text(s),new RegExp({PASSED:'Đạt kiểm tra toàn vẹn',FAIL:'Chưa đạt',UNKNOWN:'Chưa xác định',NEW_STATUS:'Chưa có nhãn trạng thái'}[status]));assert.match(text(s),/Thiếu dữ liệu/);assert.match(text(s),/Chưa xác định/);s.unmount();
+ s.render();s.press('Tra cứu');await s.flush();assert.match(text(s),new RegExp({PASSED:'Đạt kiểm tra toàn vẹn',FAIL:'Chưa đạt',UNKNOWN:'Chưa xác định',NEW_STATUS:'Chưa có nhãn trạng thái'}[status]));assert.match(text(s),/Thiếu dữ liệu/);assert.match(text(s),/Chưa xác định/);s.unmount();
  }
 });
 test('W1-06 accuracy is a position precision, including zero and unavailable values',async()=>{

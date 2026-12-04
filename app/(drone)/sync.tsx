@@ -7,7 +7,7 @@ import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { Button } from '../../src/components/Button';
-import { colors, radius, spacing, typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 
 import { initDatabase, openDatabase } from '../../src/offline/database';
 import { currentQueueIdentity, sameQueueIdentity, createQueueReader, queueChecksumLabel, type QueueIdentity, type OutboxItem } from '../../src/offline/upload-queue';
@@ -81,7 +81,7 @@ function describeItem(row: OutboxItem): SyncItem {
 export default function DroneSyncScreen() {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
-  if(!identity||identity.role!=='DRONE_OPERATOR')return <SafeAreaScreen header={<AppHeader subtitle="Đồng bộ" variant="operatorCompact" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
+  if(!identity||identity.role!=='DRONE_OPERATOR')return <SafeAreaScreen appearance="operator" header={<AppHeader subtitle="Đồng bộ" variant="operatorCompact" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
   return <DroneSyncContent key={JSON.stringify(identity)} identity={identity} />;
 }
 function DroneSyncContent({identity}:{identity:QueueIdentity}) {
@@ -155,7 +155,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
 
 
   return (
-    <SafeAreaScreen scroll header={<AppHeader subtitle="Đồng bộ" variant="operatorCompact" />}>
+    <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Đồng bộ" variant="operatorCompact" />}>
       {/* Toast Notification */}
       {toastMsg && (
         <View style={styles.toast}>
@@ -356,7 +356,7 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...typography.titleMd,
-    color: '#192D40',
+    color: colors.neutral,
   },
   tabToggle: {
     width: '100%',
@@ -377,7 +377,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
   },
   toggleBtnActive: {
-    backgroundColor: '#192D40',
+    backgroundColor: colors.primary,
   },
   toggleBtnText: {
     fontSize: 13,
@@ -386,13 +386,13 @@ const styles = StyleSheet.create({
   },
   toggleBtnTextActive: {
     color: colors.surface,
-    fontWeight: '500',
+    fontFamily: 'Roboto-Medium',
   },
   summaryCard: {
     marginBottom: spacing.md,
     ...operatorAppearance.card,
-    backgroundColor: '#192D40',
-    borderColor: '#192D40',
+    backgroundColor: colors.surface,
+    borderColor: colors.border,
     padding: 20,
     gap: 12,
   },
@@ -414,11 +414,11 @@ const styles = StyleSheet.create({
   },
   summaryCount: {
     ...typography.titleMd,
-    color: colors.surface,
+    color: colors.neutral,
     flex: 1,
   },
   totalSize: {
-    color: '#C9D3DC',
+    color: colors.secondary,
     fontFamily: 'Roboto',
   },
   sectionHeader: {
@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     ...typography.titleMd,
-    color: '#192D40',
+    color: colors.neutral,
   },
   sectionSub: {
     color: colors.secondary,
@@ -474,7 +474,7 @@ const styles = StyleSheet.create({
   },
   itemName: {
     color: colors.neutral,
-    fontWeight: '500',
+    fontFamily: 'Roboto-Medium',
   },
   itemMeta: {
     color: colors.secondary,
@@ -500,7 +500,7 @@ const styles = StyleSheet.create({
   uploadingText: {
     color: colors.secondary,
     fontSize: 10,
-    fontWeight: 'bold',
+    fontFamily: 'Roboto-Bold',
   },
   queuedPill: {
     backgroundColor: colors.surfaceAlt,
@@ -513,7 +513,7 @@ const styles = StyleSheet.create({
   queuedText: {
     color: colors.secondary,
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: 'Roboto-Medium',
   },
   confirmedPill: {
     flexDirection: 'row',
@@ -527,7 +527,7 @@ const styles = StyleSheet.create({
   confirmedText: {
     color: colors.success,
     fontSize: 12,
-    fontWeight: 'bold',
+    fontFamily: 'Roboto-Bold',
   },
   emptyCard: {
     alignItems: 'center',
@@ -540,18 +540,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderWidth: 1,
-    borderColor: '#E8D9A9',
+    borderColor: colors.accentBorder,
     borderRadius: radius.md,
-    backgroundColor: '#FFF1CB',
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
     gap: spacing.xs,
   },
-  operatorReloadPressed: { backgroundColor: '#F3E3B2' },
+  operatorReloadPressed: { backgroundColor: colors.surfaceHover },
   operatorReloadDisabled: { opacity: 0.5 },
   operatorReloadText: { ...typography.labelLg, color: colors.neutral },
-  reloadNote: { color: '#C9D3DC', lineHeight: 20 },
+  reloadNote: { color: colors.secondary, lineHeight: 20 },
   purgeCard: {
     marginBottom: spacing.xl,
     gap: spacing.sm,
@@ -565,7 +565,7 @@ const styles = StyleSheet.create({
   },
   purgeTitle: {
     ...typography.titleMd,
-    color: '#192D40',
+    color: colors.neutral,
     flex: 1,
   },
   purgeDesc: {

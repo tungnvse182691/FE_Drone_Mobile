@@ -13,12 +13,13 @@ type Readback = Awaited<ReturnType<typeof readOperatorDatasetReadback>>;
 // Dataset integrity is independent of upload VERIFIED and coverage PASS.
 const integrityLabel = (value: string) => ({ PASSED: 'Đạt kiểm tra toàn vẹn', FAIL: 'Chưa đạt', UNKNOWN: 'Chưa xác định' }[value] ?? 'Chưa có nhãn trạng thái');
 
-export function DroneDatasetReadbackPanel({ compact = false }: { compact?: boolean } = {}) {
+type PanelProps = { compact?: boolean; onInputFocusChange?: (focused: boolean) => void };
+export function DroneDatasetReadbackPanel({ compact = false, onInputFocusChange }: PanelProps = {}) {
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
   const scope = operatorDatasetScope();
-  return scope ? <DatasetContent key={scope} scope={scope} compact={compact} /> : null;
+  return scope ? <DatasetContent key={scope} scope={scope} compact={compact} onInputFocusChange={onInputFocusChange} /> : null;
 }
-function DatasetContent({ scope, compact = false }: { scope: string; compact?: boolean }) {
+function DatasetContent({ scope, compact = false, onInputFocusChange }: PanelProps & { scope: string }) {
   const [datasetId, setDatasetId] = useState('');
   const [result, setResult] = useState<Readback | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -44,12 +45,13 @@ function DatasetContent({ scope, compact = false }: { scope: string; compact?: b
   };
   return <Card style={[{ marginBottom: spacing.md, gap: spacing.sm }, compact && styles.card]}>
     <Text style={compact ? styles.title : typography.titleMd}>Bộ dữ liệu và phạm vi phủ</Text>
-    <Text style={[typography.caption, compact && styles.caption]}>Nhập mã bộ dữ liệu máy chủ để đọc lại. Trạng thái tệp, dữ liệu GPS và phạm vi phủ được kiểm tra riêng; không thay thế nghiệm thu.</Text>
-    <TextInput accessibilityLabel="Mã bộ dữ liệu máy chủ" placeholder="UUID bộ dữ liệu" autoCapitalize="none" value={datasetId} editable={!busy}
+    <Text style={[typography.caption, compact && styles.caption]}>Kiểm tra tệp, GPS và phạm vi phủ; không thay thế nghiệm thu.</Text>
+    <TextInput accessibilityLabel="Mã bộ dữ liệu máy chủ" placeholder="Mã bộ dữ liệu (UUID)" autoCapitalize="none" value={datasetId} editable={!busy}
+      onFocus={() => onInputFocusChange?.(true)} onBlur={() => onInputFocusChange?.(false)}
       style={[{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm, color: colors.secondary }, compact && styles.input]}
       onChangeText={value => { setDatasetId(value); setResult(null); setError(null); }} />
-    <Button appearance="warm" style={compact ? styles.action : undefined} title="Đọc bộ dữ liệu và phạm vi phủ" variant="secondary" disabled={busy || !isDroneResourceId(datasetId.trim())} loading={busy} onPress={() => void read()} />
-    {!isDroneResourceId(datasetId.trim()) ? <Text style={[typography.caption, compact && styles.caption]}>Cần UUID bộ dữ liệu từ máy chủ.</Text> : null}
+    <Button appearance="warm" style={compact ? styles.action : undefined} title="Tra cứu" variant="secondary" disabled={busy || !isDroneResourceId(datasetId.trim())} loading={busy} onPress={() => void read()} />
+    {datasetId.trim() && !isDroneResourceId(datasetId.trim()) ? <Text accessibilityRole="alert" style={[typography.caption, compact && styles.caption]}>Mã bộ dữ liệu phải có định dạng UUID.</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
     {result ? <CrewContentTransition ready={compact}>
     <View style={[{ gap: spacing.sm }, compact && styles.readback]} accessibilityLiveRegion="polite">
@@ -70,7 +72,7 @@ const styles = StyleSheet.create({
   title: { ...typography.bodyLg, fontFamily: 'Roboto-Medium', color: colors.neutral },
   caption: { color: colors.secondary },
   input: { ...typography.bodyMd, minHeight: 48, backgroundColor: colors.surface },
-  action: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: radius.full, borderColor: colors.border, backgroundColor: colors.shell },
+  action: { alignSelf: 'flex-start', maxWidth: '100%', borderRadius: radius.md, borderColor: colors.border },
   readback: { backgroundColor: colors.shell, borderRadius: radius.md, padding: spacing.sm },
   resultId: { ...typography.caption, color: colors.secondary },
   resultValue: { color: colors.secondary, fontFamily: 'Roboto-Medium' },
