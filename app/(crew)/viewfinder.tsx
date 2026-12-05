@@ -43,7 +43,8 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const isFocused = useIsFocused();
   const params = useLocalSearchParams<{ id?: string; mode?: string; supplement?: string; signed?: string }>();
-  const initialMode: ViewfinderMode = params.mode === 'AFTER' ? 'after' : 'before';
+  const measureOnly = task.detail?.mode === 'MEASURE_ONLY';
+  const initialMode: ViewfinderMode = measureOnly || params.mode === 'MEASUREMENT' ? 'measurement' : params.mode === 'AFTER' ? 'after' : 'before';
 
   const [mode, setMode] = useState<ViewfinderMode>(initialMode);
   const [flashOn, setFlashOn] = useState(false);
@@ -71,7 +72,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
     return ()=>{active=false;activeRef.current=false;};
   },[task.id,task.projectId,scope]));
   const block = !user || !scope || !task.detail ? 'Phiên đội sửa chữa không hợp lệ.' : params.signed==='1'&&draft?.offlineStart&&localFieldStartAllowsCapture(draft,task.detail,user.id)?null:fieldCapabilityBlock(task.detail,task.etag??'',user.id,'capture');
-  const beforeReady = !!draft?.captures.some(c=>c.purpose==='BEFORE');
+  const primaryPhotoReady = !!draft?.captures.some(c=>c.purpose===(mode==='measurement'?'MEASUREMENT':'BEFORE'));
   const afterReady = !!draft?.captures.some(c=>c.purpose==='AFTER');
   const photoCount = draft?.captures.length??0;
   const previewDate = new Date();
@@ -137,11 +138,11 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
     <View style={styles.thumbsRow}>
       <View style={styles.thumb}>
         <MaterialIcons name="image" size={18} color={terrain.onHeaderMuted} />
-        <View style={[styles.thumbCheck, beforeReady ? styles.thumbCheckGreen : styles.thumbCheckPending]}>
-          <MaterialIcons name={beforeReady ? 'check' : 'add'} size={10} color={colors.surface} />
+        <View style={[styles.thumbCheck, primaryPhotoReady ? styles.thumbCheckGreen : styles.thumbCheckPending]}>
+          <MaterialIcons name={primaryPhotoReady ? 'check' : 'add'} size={10} color={colors.surface} />
         </View>
-        <Text style={[typography.labelSm, beforeReady ? styles.thumbLabelGreen : styles.thumbLabelPending]}>
-          TRƯỚC
+        <Text style={[typography.labelSm, primaryPhotoReady ? styles.thumbLabelGreen : styles.thumbLabelPending]}>
+          {mode==='measurement'?'Ảnh đo kiểm':'TRƯỚC'}
         </Text>
       </View>
 
@@ -229,7 +230,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
         </CrewPressable>
 
         <View style={styles.modePills}>
-          {MODES.filter(item=>item.key!=='after'||task.detail?.purpose==='PostRepair').map((item) => {
+          {MODES.filter(item=>measureOnly?item.key==='measurement':item.key!=='after'||task.detail?.purpose==='PostRepair').map((item) => {
             const active = item.key === mode;
             return (
               <CrewPressable
@@ -450,8 +451,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   thumb: {
-    width: 64,
-    height: 64,
+    minWidth: 64,
+    minHeight: 64,
+    maxWidth: '100%',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
     borderRadius: radius.lg,
     backgroundColor: terrain.header,
     alignItems: 'center',
