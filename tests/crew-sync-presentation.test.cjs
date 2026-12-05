@@ -2,11 +2,25 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 const identity={actor:'crew',scope:'current',environment:'api',role:'REPAIR_CREW'};
-function panel(section,records=[],current=()=>true){return screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:{identity,section},modules:{
- '../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{apiLevel:34}})},
+function panel(section,records=[],current=()=>true,options={}){return screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:{identity,section},modules:{
+ '../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{apiLevel:34,...options.capability}})},
  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>records}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment},
- '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false},
+ '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false,offlineQaNativeFor:()=>options.qa?{}:null},
  }});}
+test('verified QA capability is presented separately from production acceptance without enabling any action',async()=>{
+ const s=panel('device',[],()=>true,{qa:true,capability:{signingUsable:true,agreementUsable:true}});s.render();await s.flush();
+ assert.match(texts(s),/Có thể ký thử nghiệm trên máy ảo với máy chủ local/);
+ assert.match(texts(s),/Chưa nghiệm thu cho thiết bị thật/);
+ assert.doesNotMatch(texts(s),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);s.unmount();
+ for(const options of [{qa:false,capability:{signingUsable:true,agreementUsable:true}},{qa:true},{qa:true,capability:{signingUsable:true,agreementUsable:false}}]){
+  const blocked=panel('device',[],()=>true,options);blocked.render();await blocked.flush();assert.doesNotMatch(texts(blocked),/Có thể ký thử nghiệm/);blocked.unmount();
+ }
+});
+test('mixed evidence rejection explains the server requirement without claiming confirmed submission or asking for fake evidence',async()=>{
+ const s=panel('queue',[{id:'mixed',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'RECEIVED',body:'{}',terminalItems:[{originId:'submission',state:'CONFLICT',code:'evidence_declaration_required'}]}]);s.render();await s.flush();
+ assert.match(texts(s),/Máy chủ chưa nhận hồ sơ vì yêu cầu ảnh/);assert.match(texts(s),/Gói đã ký và nháp vẫn được giữ/);
+ assert.doesNotMatch(texts(s),/Đã gửi hồ sơ|Đã nộp/);s.unmount();
+});
 test('overview routes to long sections and exposes native gate without embedding histories',async()=>{
  let current=true;const s=panel('overview',[],()=>current);s.render();await s.flush();
  assert.match(texts(s),/Không có hồ sơ đang chờ/);assert.match(texts(s),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);

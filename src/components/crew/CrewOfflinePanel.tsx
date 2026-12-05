@@ -12,7 +12,7 @@ import { inspectOfflineDevice, reconcileDeviceIntent } from '../../api/crewOffli
 import { dispatchOfflineIntent } from '../../api/crewOfflineWorkflow';
 import { reconcileSignedBatch, recoverSignedOrigins, reconcileStartIntent } from '../../offline/crewSignedSync';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
-import { NATIVE_ACCEPTANCE_VERIFIED } from '../../../modules/roadguard-offline-crypto';
+import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor } from '../../../modules/roadguard-offline-crypto';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { sendSignedFieldIntent } from '../../offline/crewSignedSync';
 import { fieldErrorMessage } from '../../api/crewFieldDraft';
@@ -220,7 +220,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     </> : null}
     {recoveryTask(r)?<Button appearance="warm" title="Khôi phục dữ liệu từ lần đăng nhập trước" variant="secondary" disabled={busy} onPress={()=>void recoverDevice(r)}/>:null}
     {!sameQueueIdentity(r.identity,identity)&&sameOfflinePartition(r.identity,identity)&&['enrollment','snapshot'].includes(String(r.proof.kind))&&r.phase!=='RECONCILED'&&!recoveryTask(r)?<Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại dữ liệu.</Text>:null}
-    {r.terminalItems?.length?<Text style={styles.description}>{r.terminalItems.some(i=>i.state==='STALE_SNAPSHOT'||i.code==='concurrency_conflict')?'Dữ liệu nguồn đã thay đổi. Kiểm tra hồ sơ với người phụ trách.':'Có thao tác bị máy chủ từ chối. Kết quả đã xác nhận và dữ liệu đang chờ vẫn được giữ.'}</Text>:null}
+    {r.terminalItems?.length?<Text style={styles.description}>{r.terminalItems.some(i=>i.state==='STALE_SNAPSHOT'||i.code==='concurrency_conflict')?'Dữ liệu nguồn đã thay đổi. Kiểm tra hồ sơ với người phụ trách.':r.terminalItems.some(i=>i.code==='evidence_declaration_required')?'Máy chủ chưa nhận hồ sơ vì yêu cầu ảnh. Gói đã ký và nháp vẫn được giữ để đối soát.':'Có thao tác bị máy chủ từ chối. Kết quả đã xác nhận và dữ liệu đang chờ vẫn được giữ.'}</Text>:null}
     {r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' ? <Text style={styles.description}>Hồ sơ cũ được giữ trên thiết bị. Liên hệ người phụ trách để đối soát.</Text> : null}
@@ -239,9 +239,13 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
     {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
+  const qaSigningAvailable = !!offlineQaNativeFor(identity.environment) && probe?.capability?.signingUsable === true && probe?.capability?.agreementUsable === true;
+  const securityDescription = NATIVE_ACCEPTANCE_VERIFIED ? 'Đã xác minh thiết bị trong phạm vi đã kiểm tra.' : qaSigningAvailable
+    ? 'Có thể ký thử nghiệm trên máy ảo với máy chủ local. Chưa nghiệm thu cho thiết bị thật.'
+    : 'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.';
   const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED ? <View style={styles.warning}>
     <MaterialIcons name="info-outline" size={20} color={semanticColors.primaryDark}/>
-    <Text style={styles.warningText}>Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.</Text>
+    <Text style={styles.warningText}>{securityDescription}</Text>
   </View> : null;
   if (section === 'overview') return <>
     <View style={styles.overview}>
@@ -328,7 +332,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
         ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
-      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text><Text style={styles.description}>{NATIVE_ACCEPTANCE_VERIFIED?'Đã xác minh thiết bị trong phạm vi đã kiểm tra.':'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.'}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
+      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text><Text style={styles.description}>{securityDescription}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
     </Card> : securityNotice}
   </>;
 }

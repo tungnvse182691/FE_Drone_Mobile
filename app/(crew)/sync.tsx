@@ -121,7 +121,7 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
         <View style={styles.titleRow}>
           <View style={styles.titleGroup}>
             <Text style={styles.pageTitle}>{SECTION_TITLES[section]}</Text>
-            {section === 'overview' ? <Text style={styles.caption}>Chưa xác định trạng thái kết nối</Text> : null}
+            {section === 'overview' ? <Text style={styles.caption}>Dữ liệu và hàng đợi trên thiết bị</Text> : null}
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
             accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
