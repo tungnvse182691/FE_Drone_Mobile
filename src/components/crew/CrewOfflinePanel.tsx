@@ -273,7 +273,6 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   if (section === 'device') return <View style={styles.panel}>
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
     {notices}{securityNotice}
-    <Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text>
     {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã xác minh thiết bị trong phạm vi đã kiểm tra.</Text> : null}
     <Button appearance="warm" title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
     <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
@@ -330,7 +329,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
         ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
-      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text>{securityDescription ? <Text style={styles.description}>{securityDescription}</Text> : null}<Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
+      {showDiagnostics?<View style={styles.diagnostics}>{securityDescription ? <Text style={styles.description}>{securityDescription}</Text> : null}<Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
     </Card> : securityNotice}
   </>;
 }
