@@ -212,7 +212,8 @@ test('T06A deep links to legacy execution screens never mount even with complete
     coordinates: { latitude: 10, longitude: 106 }, wo_code: 'server-WO', defect_type_code: 'POTH_DEEP' };
   assert.equal(a.crewTaskActionBlock(task), null); // Presentation guard alone would allow it.
   let pathname = '/progress', mounted = 0;
-  const react = { createElement: (type, props, ...children) => ({type, props, children}), useCallback: f => f };
+  const react = { createElement: (type, props, ...children) => ({type, props, children}), useCallback: f => f,
+    useState: value => [value, () => {}] };
   const m = load('app/(crew)/tasks.tsx', {
     react,
     'react-native': { StyleSheet: { create: x => x }, Platform: { select: x => x.default } },

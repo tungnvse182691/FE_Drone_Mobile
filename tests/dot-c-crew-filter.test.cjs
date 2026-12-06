@@ -5,13 +5,13 @@ function fixture(modes,cache,motion=true,dimensions){
  const copied=[], queries=[];
  const api=harness({modules:{axios:require('axios')}}).load('src/api/crewApi.ts');
  const rows=(modes??[['Completed','MEASURE_ONLY'],['Completed','INSPECT_AND_REPAIR'],['Completed','FUTURE'],['Submitted','MEASURE_ONLY'],['Assigned','INSPECT_AND_REPAIR']]).map(([status,mode],i)=>({id:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000001'+i,assignmentStatus:'ACTIVE',projectId,crewId:actor,mode,status,version:'v1',defectIds:[]}));
- const query={data:{pages:[{items:rows.slice(0,2)},{items:rows.slice(2)}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
+ const query={data:{pages:[{items:rows.slice(0,2),asOf:'2026-11-23T02:30:00Z'},{items:rows.slice(2)}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
  const listeners=new Map();
  const s=screen('app/(crew)/tasks.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],...(dimensions?{useWindowDimensions:()=>dimensions}:{}),Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
   '../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
-  '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){if(!cache||key[0]==='crew-task')return undefined;assert.equal(key[0],'crew-inbox');assert.equal(key[1],'["'+actor+'","s1"]');assert.equal(key[3],'fixture-env');assert.equal(key[2].statusGroup,undefined);assert.equal(key[2].mode,undefined);return {pages:[{items:cache(rows),asOf:'2026-11-23T02:30:00Z'}]};}}),useInfiniteQuery:options=>{
+  '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){if(!cache||key[0]==='crew-task')return undefined;assert.equal(key[0],'crew-inbox');assert.equal(key[1],'["'+actor+'","s1"]');assert.equal(key[3],'fixture-env');const f=key[2];assert.ok(['INCOMPLETE','COMPLETED','OTHER'].includes(f.statusGroup));const selected=cache(rows).filter(r=>(!f.status||r.status.toUpperCase()===f.status)&&(!f.mode||r.mode===f.mode)&&(f.statusGroup==='COMPLETED'?r.status.toUpperCase()==='COMPLETED':f.statusGroup==='INCOMPLETE'?r.status.toUpperCase()!=='COMPLETED':false));return {pages:[{items:selected,asOf:'2026-11-23T02:30:00Z'}]};}}),useInfiniteQuery:options=>{
     queries.push(options); const f=options.queryKey[2],selected=query.data.pages.flatMap(p=>p.items).filter(r=>(!f.status||r.status.toUpperCase()===f.status)&&(!f.mode||r.mode===f.mode)&&(!f.statusGroup|| (f.statusGroup==='COMPLETED'?r.status.toUpperCase()==='COMPLETED':f.statusGroup==='INCOMPLETE'?r.status.toUpperCase()!=='COMPLETED':false)));
-    return {...query,data:{pages:[{items:selected}]}};
+    return {...query,data:{pages:[{items:selected,asOf:query.data.pages[0]?.asOf}]}};
   }},
   'expo-router':{useRouter:()=>({push(){throw Error('unexpected navigation');}}),useFocusEffect(){},usePathname:()=>'/tasks'},
   '../../src/api/authApi':{passwordSessionIdentity:t=>t?'["'+actor+'","s1"]':null},
@@ -45,7 +45,7 @@ test('Cached summary uses exact session/environment key, deduplicates and exclud
  const summary=()=>f.s.nodes().find(n=>n.props.accessibilityLabel==='Thống kê trong các nhiệm vụ đã tải');
  const text=n=>n==null?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?text(n.props?.children):String(n);
  assert.equal(summary(),undefined);
- assert.ok(f.s.nodes().some(n=>n.type==='Text'&&text(n)==='Trong các nhiệm vụ đã tải · Tải lúc 09:30'));
+ assert.ok(f.s.nodes().some(n=>n.type==='Text'&&text(n)==='Đã tải theo bộ lọc · Tải lúc 09:30'));
  const controls=f.s.nodes().find(n=>n.type==='View'&&n.props.children?.some?.(child=>child?.props?.accessibilityRole==='tablist'));
  const children=controls.props.children;
  assert.equal(children[0].props.accessibilityRole,'tablist');

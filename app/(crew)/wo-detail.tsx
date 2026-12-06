@@ -6,7 +6,7 @@ import { useRepairBootstrap } from '../../src/hooks/useRepairBootstrap';
 import { CrewRepairFacts } from '../../src/components/crew/CrewRepairFacts';
 import { currentRepairIdentity, sameRepairIdentity, repairAssessmentMatchesDraft, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
 import { prepareRepairAssessment, prepareRepairStart, prepareRepairFinish, prepareRepairAttempt, dispatchRepair, resolveRepairRejection, readRepairFieldDraft, readRepairHistory, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
-import { prepareFieldRepairClaim, type FieldDraft } from '../../src/api/crewFieldDraft';
+import { prepareFieldRepairClaim, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from '../../src/api/crewFieldDraft';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -33,7 +33,8 @@ import { CrewTaskFacts } from '../../src/components/crew/CrewTaskFacts';
 import { CrewRepairExecutionReadback } from '../../src/components/crew/CrewRepairExecutionReadback';
 import { CrewOfflinePreparation } from '../../src/components/crew/CrewOfflinePreparation';
 import { CrewOfflineFieldTask } from '../../src/components/crew/CrewOfflineFieldTask';
-import { currentQueueIdentity } from '../../src/offline/upload-queue';
+import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
+import { readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { openOfflineJournal, writeOnlineFieldJournal } from '../../src/api/crewOfflineJournal';
 import { CrewFastTrackEligibility } from '../../src/components/crew/CrewFastTrackEligibility';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
@@ -82,7 +83,60 @@ export function crewRepairPlanLabel(value?: string | null): string {
 export default function CrewWoDetailScreen() {
   const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string}>();
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
-  return <CrewTaskBoundary operational={false}>{task => <CrewFieldActions task={task} />}</CrewTaskBoundary>;
+  return <CrewTaskBoundary operational={false} localDraft localDraftFallback={(task, refresh, refreshing) =>
+    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{task => <CrewFieldActions task={task} />}</CrewTaskBoundary>;
+}
+
+/** This transport-only route opens a validated existing draft. It grants no
+ * server operation or signed authority; the editor rechecks its own guards. */
+function CrewLocalDraftContinuation({ task, refresh, refreshing }: { task: CrewTask; refresh: () => void; refreshing: boolean }) {
+  const router = useRouter();
+  const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const generation = useRef(0);
+  const read = useCallback(async () => {
+    const identity = currentQueueIdentity(), context = currentFieldContext(task.projectId, task.id);
+    const current = () => !!identity && sameQueueIdentity(identity) &&
+      JSON.stringify(currentFieldContext(task.projectId, task.id)) === JSON.stringify(context);
+    if (!identity || !context || !current()) throw Error('crew_editor_session_changed');
+    const source = await readCrewEditorSource(identity, task.projectId, task.id);
+    if (!current() || source.detail?.assignmentId !== task.detail?.assignmentId || source.detail?.version !== task.detail?.version)
+      throw Error('crew_editor_snapshot_changed');
+    const saved = await loadFieldDraft(context, await openFieldRuntime(context));
+    if (!current() || !(saved.captures.length || saved.measurements.length || saved.visitObservation || saved.locationProof || saved.offlineStart || saved.command || saved.repairClaim))
+      throw Error('field_saved_draft_unavailable');
+    return context;
+  }, [task]);
+  useEffect(() => {
+    const current = ++generation.current;
+    setState('loading');
+    void read().then(() => { if (current === generation.current) setState('ready'); }, () => { if (current === generation.current) setState('unavailable'); });
+    return () => { generation.current++; };
+  }, [read]);
+  const open = async () => {
+    if (openingRef.current || state !== 'ready') return;
+    const current = generation.current;
+    openingRef.current = true; setOpening(true);
+    try {
+      const context = await read();
+      if (current !== generation.current || JSON.stringify(currentFieldContext(task.projectId, task.id)) !== JSON.stringify(context)) return;
+      router.push({ pathname: CREW_FIELD_REVIEW, params: { id: task.id, projectId: task.projectId } });
+    } catch { if (current === generation.current) setState('unavailable'); }
+    finally { openingRef.current = false; if (current === generation.current) setOpening(false); }
+  };
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ đã tải" showBack fallbackRoute="/(crew)/tasks" />}>
+    <Card style={{ gap: spacing.md }}>
+      <MaterialIcons name="cloud-off" size={28} color={colors.secondary} />
+      <Text style={[typography.titleLg, { color: colors.neutral }]}>Hồ sơ trên thiết bị</Text>
+      <Text style={[typography.bodyMd, { color: colors.secondary }]} accessibilityLiveRegion="polite">{state === 'loading' ? 'Đang kiểm tra nháp đã lưu…' : state === 'ready'
+        ? 'Có thể tiếp tục nháp đã lưu. Kết nối mạng để xác minh trạng thái và gửi hồ sơ.'
+        : 'Chưa có nháp phù hợp với dữ liệu nhiệm vụ hiện tại. Nháp cũ vẫn được giữ trong Đồng bộ.'}</Text>
+      {state === 'loading' ? <ActivityIndicator color={colors.secondary} /> : null}
+      {state === 'ready' ? <Button appearance="warm" variant="primary" title="Tiếp tục nháp trên thiết bị" loading={opening} disabled={opening} onPress={() => void open()} /> : null}
+      <Button appearance="warm" variant="secondary" title="Thử kết nối lại" loading={refreshing} disabled={refreshing || opening} onPress={refresh} />
+    </Card>
+  </SafeAreaScreen>;
 }
 
 /** Durable online command journal, separate from offline repair sync. Errors never fall back to memory. */

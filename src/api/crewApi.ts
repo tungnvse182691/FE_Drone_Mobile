@@ -659,6 +659,13 @@ export interface FieldPositionProofInput {
   observedChainageMeters?: number | null;
 }
 
+export interface FieldVisitObservation {
+  outcome: 'DEFECT_NOT_OBSERVED' | 'SITE_INACCESSIBLE';
+  occurredAt: string;
+  detail: string;
+  inspectedArea?: string | null;
+}
+
 /** Body gửi hồ sơ hiện trường (API-095). */
 export interface FieldSubmissionInput {
   originId: string;
@@ -671,6 +678,7 @@ export interface FieldSubmissionInput {
   repaired?: boolean | null;
   unrepairedReason?: string | null;
   deviceId?: string | null;
+  visitObservation?: FieldVisitObservation | null;
 }
 
 /** DTO trả về từ API-095/096. */
@@ -692,6 +700,7 @@ export interface FieldSubmissionViewFact {
   captureType: string | null;
   repaired: boolean | null;
   unrepairedReason: string | null;
+  visitObservation?: FieldVisitObservation | null;
 }
 
 export interface FieldEvidenceReference {
@@ -721,6 +730,8 @@ export interface RepairEligibilityReadView {
   missingReasons: string[];
   version: string;
   assessmentId?: string | null;
+  originalVerifiedStart?: string | null;
+  executionExpiresAt?: string | null;
 }
 
 // -----------------------------------------------------------------------------

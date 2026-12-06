@@ -153,6 +153,8 @@ test('Crew timeout then late HTTP rejection never creates definitive proof or re
  assert.equal(JSON.parse(h.raw.prepare('SELECT payload FROM local_draft WHERE kind=?').get('T06A_REPAIR_COMMAND').payload).phase,'PENDING');
 });
 const {screen:mount,deferred}=require('./helpers/roadfe-screen.cjs');
+const visitScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
+vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.visit=load('src/api/crewFieldDraft.ts');",visitScope);
 function normalScreen(stage,rows=[],extra={},mode){
  const h=harness();let current=h.identity,history=rows.map(row=>({...row,...(row.operation==='assessment'&&!row.payload?{payload:h.command().payload}:{})})),posts=0,resolutions=0;
  const journal={repairAssessmentMatchesDraft:h.assessmentMatchesDraft,currentRepairIdentity:()=>current,sameRepairIdentity:(a,b)=>!!a&&!!b&&['actor','scope','environment','taskId','projectId'].every(k=>a[k]===b[k])};
@@ -163,7 +165,7 @@ function normalScreen(stage,rows=[],extra={},mode){
   '../../src/api/crewApi':h.api,'../../src/api/crewRepairDraft':journal,
   '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>history,readRepairFieldDraft:async()=>h.draft(),repairErrorMessage:e=>e.message,
    resolveRepairRejection:async()=>{resolutions++;history=history.map(c=>({...c,rejectionResolved:true}));},dispatchRepair:async()=>{posts++;return {phase:'CONFIRMED'};},...extra},
-  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Chip':{Chip:'Chip'},'../../src/api/crewFieldDraft':{},'../../src/components/Card':{Card:'Card'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'},
+  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Chip':{Chip:'Chip'},'../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,},'../../src/components/Card':{Card:'Card'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'},
  }});return {s,posts:()=>posts,resolutions:()=>resolutions,switch:()=>current=null};
 }
 for(const stage of ['progress','closeout'])test('Crew mounted '+stage+' filters actual action groups without a second dispatcher',async()=>{
@@ -251,7 +253,7 @@ function fieldScreen(phase,responseId){
  const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'NORMAL',detail:h.task}},modules:{
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
   '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:h.task,etag:'"'+h.task.version+'"'})},
-  '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,measurementTemplate:()=>null,fieldDraftPending:d=>['pending','acknowledged'].includes(d.command?.phase),reconcileFieldDraft:async(...args)=>{reconciles.push(args);return draft;}},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,measurementTemplate:()=>null,fieldDraftPending:d=>['pending','acknowledged'].includes(d.command?.phase),reconcileFieldDraft:async(...args)=>{reconciles.push(args);return draft;}},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});return {s,reconciles};
 }
@@ -262,7 +264,7 @@ test('Crew FIELD groups reassignment into one notice and opens saved drafts read
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},
   './tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
   '../../src/api/crewApi':{getFieldInspectionTaskDetailReal:async()=>{throw reassigned;},crewLocalReadUnavailable:()=>false},
-  '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>{throw Error('field_assignment_reassigned');},fieldErrorMessage:e=>e.message,fieldDraftPending:()=>false},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>{throw Error('field_assignment_reassigned');},fieldErrorMessage:e=>e.message,fieldDraftPending:()=>false},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});
  s.render();await s.flush();
@@ -284,7 +286,7 @@ test('Crew FIELD supplement saves local edits before camera and carries mode wit
   moduleFactories:{'expo-router':({react})=>({useRouter:()=>({push:value=>{events.push('navigate');nav.push(value);}}),useLocalSearchParams:()=>({supplement:'1'}),useFocusEffect:fn=>react.useEffect(fn,[fn])})},
   modules:{'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
    '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:h.task,etag:'"fresh"'})},
-   '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,saveFieldMeasurements:async()=>{events.push('save');return draft;},measurementTemplate:()=>null,fieldDraftPending:()=>false,submitFieldDraft:async()=>{posts++;}},
+   '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,saveFieldMeasurements:async()=>{events.push('save');return draft;},measurementTemplate:()=>null,fieldDraftPending:()=>false,submitFieldDraft:async()=>{posts++;}},
    '../../src/api/crewRepairDraft':{currentRepairIdentity:()=>null},'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'}}});
  s.render();await s.flush();assert.deepEqual(events,[]);
  s.nodes().find(n=>n.props.accessibilityLabel==='Mở ảnh bằng chứng').props.onPress();s.render();
@@ -304,7 +306,7 @@ for(const phase of ['none','pending','acknowledged'])test('Crew mounted FIELD ol
  const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'NORMAL',detail:h.task}},modules:{
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
   '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:h.task,etag:'"fresh"'})},
-  '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({recoveryRead:async()=>historical}),loadFieldDraft:async()=>{if(created)return {...c,captures:[],measurements:[]};throw Error('field_previous_session_requires_reconciliation');},fieldErrorMessage:e=>e.message,measurementTemplate:()=>null,fieldDraftPending:d=>['pending','acknowledged'].includes(d.command?.phase),startNewFieldSessionDraft:async()=>{news++;created=true;},reconcileFieldDraft:async()=>{posts++;}},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({recoveryRead:async()=>historical}),loadFieldDraft:async()=>{if(created)return {...c,captures:[],measurements:[]};throw Error('field_previous_session_requires_reconciliation');},fieldErrorMessage:e=>e.message,measurementTemplate:()=>null,fieldDraftPending:d=>['pending','acknowledged'].includes(d.command?.phase),startNewFieldSessionDraft:async()=>{news++;created=true;},reconcileFieldDraft:async()=>{posts++;}},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});s.render();await s.flush();
  const titles=s.nodes().filter(n=>n.type==='Button').map(n=>n.props.title);
@@ -336,7 +338,7 @@ test('Crew FIELD refresh preserves local editor until GET fails, then fails clos
  const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'NORMAL',detail:h.task}},modules:{
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
   '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.isAxiosError&&!e.response&&e.code==='ERR_NETWORK',fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>{requests++;if(fail)throw Error('GET failed');return {data:h.task,etag:'"fresh"'};}},
-  '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,fieldErrorMessage:e=>e.message,measurementTemplate:()=>null,fieldDraftPending:()=>false,submitFieldDraft:async()=>{post++;}},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,fieldErrorMessage:e=>e.message,measurementTemplate:()=>null,fieldDraftPending:()=>false,submitFieldDraft:async()=>{post++;}},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});s.render();await s.flush();assert.equal(requests,1);
  assert.ok(s.nodes().some(n=>n.props.title==='Lưu nháp số đo'));
@@ -352,7 +354,7 @@ test('Crew FIELD cancel is per-photo, requires confirmation and never POSTs on m
  const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'NORMAL',detail:h.task}},modules:{
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
   '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:h.task,etag:'"fresh"'})},
-  '../../src/api/crewFieldDraft':{currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,measurementTemplate:()=>null,fieldDraftPending:()=>false,
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,measurementTemplate:()=>null,fieldDraftPending:()=>false,
    cancelFieldUpload:async(_saved,index)=>{posts++;selected=index;draft={...draft,captures:draft.captures.map((photo,i)=>i===index?{...photo,cancelState:'CONFIRMED',upload:{...photo.upload,status:'FAILED',failureCode:'upload_cancelled'}}:photo)};return draft;}},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  }});

@@ -25,6 +25,17 @@ test('code preview preserves prefix and original code case; only display is shor
  assert.equal(preview('60a04265-1234-4567-890a-123456789abc'),'60a04265…');
 });
 
+test('selected tab counts the displayed filtered assignments, never an older unfiltered cache',()=>{
+ const count=helper('crewTaskTabCount');
+ const current=Array.from({length:50},(_,i)=>({assignmentId:`current-${i}`}));
+ const stale=Array.from({length:45},(_,i)=>({assignmentId:`old-${i}`}));
+ assert.equal(count('active','active',current,stale,true),50);
+ assert.equal(count('done','active',current,[{assignmentId:'done'}],true),1);
+ assert.equal(count('other','active',current,undefined,true),'—');
+ assert.equal(count('active','active',[],stale,false),'—');
+ assert.equal(count('active','active',[],stale,true),0);
+});
+
 test('completed and historical lists describe past deadlines without implying late completion',()=>{
  const group=helper('crewTasksDueGroups');
  const now=Date.parse('2026-11-28T05:00:00Z');

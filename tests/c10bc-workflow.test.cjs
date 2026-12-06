@@ -13,7 +13,7 @@ test('admission continuation binds every source identity and signed capture with
  for(const status of ['CONFLICT','REJECTED','STALE_SNAPSHOT','invented'])assert.throws(()=>a.validateAdmissionSource(record,{...item,admission:{...admission,status}}),/admission/);
  assert.equal(record.body,before);
 });
-function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(!(n in deps))throw Error('unmocked '+n);return deps[n];},Date,URL});return m.exports;}
+function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(n==='../api/crewFieldReadback'&&file==='src/offline/crewSignedSync.ts')return load('src/api/crewFieldReadback.ts',{});if(!(n in deps))throw Error('unmocked '+n);return deps[n];},Date,URL});return m.exports;}
 function setup(native=true){const project=randomUUID(),actor=randomUUID(),scope='session-A';const i={actor,role:'REPAIR_CREW',scope,environment:'http://fixture/api/v1',partition:'fixture'};let current=i,calls=[],error=null,switchDuring=false;
  const guard=x=>{if(x.actor!==current.actor||x.scope!==current.scope||x.role!=='REPAIR_CREW'||x.environment!==current.environment)throw Error('crew_session_changed');};
  const client=axios.create({baseURL:i.environment,adapter:async c=>{calls.push(c);if(switchDuring)current={...i,actor:randomUUID(),scope:'session-B'};if(error)throw error;return {status:200,data:{id:randomUUID()},headers:{},config:c};}});
@@ -85,6 +85,14 @@ test('REPAIR signer requires actual item version and binding, preserves typed ha
   snapshot.snapshot.repair={...repair,...change};await assert.rejects(s.prepareSignedRepairBatch(h.i,h.project,registration,[op],sha),/repair.*source/);
  }
  assert.equal(signs,1);snapshot.snapshot.repair=repair;
+ const savedBefore=saved;
+ await assert.rejects(s.prepareSignedRepairBatch(h.i,h.project,registration,[op],sha,async()=>{
+  assert.equal(signs,2);throw Error('authority_expired_after_signing');
+ }),/authority_expired_after_signing/);
+ assert.equal(saved,savedBefore,'a failed final authority check must not persist signed bytes');
+ await s.prepareSignedRepairBatch(h.i,h.project,registration,[op],sha,undefined,true);
+ assert.equal(saved.proof.serverAssessmentOnly,true);
+ assert.equal(Object.hasOwn(JSON.parse(saved.body),'serverAssessmentOnly'),false,'local admission guard must never change the signed wire contract');
  const startOrigin=randomUUID(),start={...op,originId:startOrigin,effectId:startOrigin,kind:'FIELD_START',repair:null,fieldStart:{originId:startOrigin,claimedAt:'2026-11-25T00:00:00Z',deviceId:device}};
  start.corePayloadHash=await p.fieldCoreHash(start,sha);
  await s.prepareSignedRepairBatch(h.i,h.project,registration,[start,op],sha);
@@ -132,4 +140,244 @@ test('admission cached source cannot bypass fresh actor or stale mapping checks'
  await assert.rejects(stale.module.admissionCaptureTransport(stale.draft,stale.c,stale.runtime),/admission/);assert.equal(stale.sent.length,0);
  const wrongBinding=admissionHarness();wrongBinding.c.offlineUpload.admissionId=crypto.randomUUID();
  await assert.rejects(wrongBinding.module.admissionCaptureTransport(wrongBinding.draft,wrongBinding.c,wrongBinding.runtime),/admission/);assert.equal(wrongBinding.sent.length,0);
+});
+
+function fastTrackProofHarness(){
+ const h=setup(),id=randomUUID,task=id(),registration=id();let active=true,detailReads=0,stored=null,alterDetail=null;
+ const repair={schemaVersion:1,packageId:id(),itemId:id(),bindingId:id(),itemVersion:'AAAAAAAAB9I=',taskId:task,assignmentId:id(),crewId:h.i.actor,mode:'FastTrack',state:'Assigned',authorizationId:id(),policyRevisionId:id(),policyContentHash:'a'.repeat(64),originalCrewFirstStartId:id(),currentAssessmentId:id(),currentExecutionStartId:null,currentExecutionFinishId:null,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION'};
+ const snapshot={id:id(),taskId:task,assignmentId:repair.assignmentId,originalActorId:h.i.actor,deviceRegistrationId:registration,taskVersion:'AAAAAAAAB9E=',contentHash:'b'.repeat(64),snapshot:{repair}};
+ const data={eligible:true,activation:'ELIGIBLE',itemId:repair.itemId,bindingId:repair.bindingId,assessmentId:repair.currentAssessmentId,policyRevisionId:repair.policyRevisionId,policyContentHash:repair.policyContentHash,policyState:'CONFIGURED',missingReasons:[],version:'h4-eligibility-v1-'+'c'.repeat(64),originalVerifiedStart:new Date(Date.now()-60000).toISOString(),executionExpiresAt:new Date(Date.now()+60000).toISOString()};
+ const guard=()=>{if(!active)throw Error('session_changed');};
+ const db={getFirstAsync:async(_sql,id,kind)=>stored?.id===id&&stored?.kind===kind?{payload:stored.payload}:null};
+ const detail={id:task,projectId:h.project,version:snapshot.taskVersion,assignmentId:repair.assignmentId,assignedToUserId:h.i.actor,firstStartOriginId:repair.originalCrewFirstStartId,status:'InProgress',mode:'CONDITIONAL_FT',repairContext:{packageId:repair.packageId,itemId:repair.itemId,bindingId:repair.bindingId,itemVersion:repair.itemVersion,mode:'FAST_TRACK'}};
+ const deps={'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewOfflineJournal':{},'./crewOfflineDevice':{},'./crewOfflineWorkflow':{validateRepairSnapshot:()=>repair},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x),getRepairEligibilityReal:async()=>({data,etag:'"'+data.version+'"'}),getFieldInspectionTaskDetailReal:async()=>{detailReads++;return {data:{...detail,...alterDetail},etag:'"'+snapshot.taskVersion+'"'};},validateCrewTaskDetail:()=>{}},'./crewOfflineEditorSource':{},'../utils/uuid':{},'./crewOfflineTimeAnchor':{},'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{},saveDraft:async(_db,id,kind,payload)=>{guard();stored={id,kind,payload:JSON.stringify(payload)};}}};
+ const app=load('src/api/crewOfflinePreparation.ts',deps);
+ return {h,repair,snapshot,data,app,db,api:deps['./crewApi'],get stored(){return stored;},get detailReads(){return detailReads;},switch:()=>active=false,alterDetail:value=>alterDetail=value};
+}
+test('FastTrack eligibility preparation retains exact original window with snapshot/item/policy custody and no invented expiry',async()=>{
+ const f=fastTrackProofHarness();
+ assert.equal(typeof f.app.retainOfflineFastTrackEligibility,'function');
+ await f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ const proof=await f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ assert.equal(proof.eligibility.originalVerifiedStart,f.data.originalVerifiedStart);
+ assert.equal(proof.eligibility.executionExpiresAt,f.data.executionExpiresAt);assert.equal(f.detailReads,1);
+ for(const key of ['itemVersion','policyContentHash','originalCrewFirstStartId','currentAssessmentId','authorizationId']){
+  const old=f.repair[key];f.repair[key]=key==='itemVersion'?'AAAAAAAAB9E=':randomUUID();
+  await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);f.repair[key]=old;
+ }
+ f.switch();await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/session/);
+});
+for(const fault of ['missing-first-start-time','missing-expiry','expired','policy','assessment','denied','changed-detail'])test('FastTrack proof refuses '+fault,async()=>{
+ const f=fastTrackProofHarness();
+ if(fault==='missing-first-start-time')f.data.originalVerifiedStart=null;
+ if(fault==='missing-expiry')f.data.executionExpiresAt=null;
+ if(fault==='expired')f.data.executionExpiresAt=new Date(Date.now()-1).toISOString();
+ if(fault==='policy')f.data.policyContentHash='d'.repeat(64);
+ if(fault==='assessment')f.data.assessmentId=randomUUID();
+ if(fault==='denied'){f.data.eligible=false;f.data.activation='INELIGIBLE';f.data.missingReasons=['FIRST_START_NOT_VERIFIED'];}
+ if(fault==='changed-detail')f.alterDetail({repairContext:{itemVersion:'AAAAAAAAB9E='}});
+ await assert.rejects(f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+ assert.equal(JSON.parse(f.stored.payload).eligibility,null);
+ await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+});
+test('FastTrack later denial invalidates a prior positive download without changing the original entitlement',async()=>{
+ const f=fastTrackProofHarness();await f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ const original=f.data.originalVerifiedStart,expiry=f.data.executionExpiresAt;
+ f.data.eligible=false;f.data.activation='INELIGIBLE';f.data.missingReasons=['POLICY_UNAVAILABLE'];
+ await assert.rejects(f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+ await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+ assert.equal(f.data.originalVerifiedStart,original);assert.equal(f.data.executionExpiresAt,expiry);
+});
+test('FastTrack overlapping refreshes serialize reads and keep a later denial authoritative locally',async()=>{
+ const f=fastTrackProofHarness();let calls=0,resolveFirst,started;
+ const firstRead=new Promise(resolve=>{started=resolve;});
+ f.api.getRepairEligibilityReal=async()=>{
+  calls++;
+  if(calls===1){started();return new Promise(resolve=>{resolveFirst=resolve;});}
+  return {data:{...f.data,eligible:false,activation:'INELIGIBLE',missingReasons:['POLICY_UNAVAILABLE']},etag:'"'+f.data.version+'"'};
+ };
+ const first=f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);await firstRead;
+ const second=f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ const denial=assert.rejects(second,/fasttrack/);
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(calls,1);
+ await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+ resolveFirst({data:{...f.data},etag:'"'+f.data.version+'"'});await first;await denial;
+ assert.equal(calls,2);await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+});
+test('FastTrack read cannot return an earlier positive row after a complete denying refresh during its DB await',async()=>{
+ const f=fastTrackProofHarness();await f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ let release,started;const reading=new Promise(resolve=>{started=resolve;});
+ const oldPayload=f.stored.payload;
+ f.db.getFirstAsync=async()=>{started();return new Promise(resolve=>{release=()=>resolve({payload:oldPayload});});};
+ const pending=f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ const rejected=assert.rejects(pending,/fasttrack/);await reading;
+ f.data.eligible=false;f.data.activation='INELIGIBLE';f.data.missingReasons=['POLICY_UNAVAILABLE'];
+ await assert.rejects(f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
+ release();await rejected;
+});
+for(const ready of [true,false])test('FastTrack signed start CTA requires the exact downloaded eligibility proof: '+ready,async()=>{
+ const {screen}=require('./helpers/roadfe-screen.cjs'),f=fastTrackProofHarness();let calls=0;
+ const source={snapshot:f.snapshot,facts:{status:'InProgress',repair:f.repair}};
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.i,projectId:f.h.project,taskId:f.snapshot.taskId},modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.i,sameQueueIdentity:()=>true},
+  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
+  '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>{if(!ready)throw Error('offline_fasttrack_authority_source_required');return {eligibility:f.data};}},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{prepareOfflineRepairStart:async()=>{calls++;return {phase:'PREPARED'};}}
+ }});
+ ui.render();await ui.flush();
+ const button=ui.nodes().find(n=>n.type==='Button'&&n.props.title==='Ký bắt đầu sửa chữa');
+ assert.equal(!!button,ready);
+ assert.doesNotMatch(JSON.stringify(ui.nodes()),/Chưa có phê duyệt phương án/);
+ if(ready){await ui.press('Ký bắt đầu sửa chữa');assert.equal(calls,1);}
+ else assert.match(JSON.stringify(ui.nodes()),/Chưa có điều kiện Sửa Nhanh hợp lệ/);
+ ui.unmount();
+});
+function fastTrackStartHarness(options={}){
+ const f=fastTrackProofHarness();let saved=null,reads=0,deniedAt=0,active=true;
+ f.repair.policy={stopConditions:[]};
+ const assessment={fieldFirstStartId:f.repair.originalCrewFirstStartId,evidence:[],measurements:[]};
+ const draftModule=load('src/api/crewRepairDraft.ts',new Proxy({},{has:()=>true,get:()=>({})}));
+ const draft={actor:f.h.i.actor,scope:f.h.i.scope,environment:f.h.i.environment,projectId:f.h.project,taskId:f.snapshot.taskId,captures:[],measurements:[]};
+ const guard=()=>{if(!active)throw Error('session_changed');};
+ const deps={'./crewEvidenceCoordinates':{},'./crewFieldDraft':{currentFieldContext:()=>draft,readHistoricalFieldDraft:async()=>draft},'./crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:f.snapshot,repair:f.repair,facts:{status:'InProgress'},registrationId:f.snapshot.deviceRegistrationId,deviceId:randomUUID()})},
+  './crewOfflineWorkflow':{validateRepairSnapshot:()=>f.repair},'./crewSignedRepairClaim':{readSignedRepairPredecessor:async()=>{if(options.serverAssessment)throw Error('offline_repair_predecessor_required');return {scope:f.h.i.scope,op:{repair:{assessment}},outcome:{readiness:'READY',stage:'PRE_EXECUTION',firstStartId:f.repair.originalCrewFirstStartId}};}},
+  './crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x)},'./crewRepairWorkflow':{validateRepairInput:()=>{},validateSignedRepairAssessment:()=>{}},'./crewRepairDraft':draftModule,
+  './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>options.serverAssessment&&!options.localHistory?[]:[{projectId:f.h.project,identity:f.h.i,phase:options.localHistory??'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:f.snapshot.taskId}]})}]}),sameOfflinePartition:()=>true},'./crewOfflineProtocol':{repairCoreHash:async()=> 'a'.repeat(64)},'../offline/crewSignedSync':{prepareSignedRepairBatch:async(...args)=>{options.beforePersist?.();await args[5]?.();saved=args;return {phase:'PREPARED'};}},
+  '../offline/checksum':{},'../utils/uuid':{uuidv4:randomUUID},'./crewOfflineTimeAnchor':{readCrewTimeObservation:async()=>{throw Error('FastTrack must not turn timing estimates into authority');}},
+  './crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>{reads++;if(reads===deniedAt)throw Error('offline_fasttrack_authority_source_required');return {eligibility:f.data};}}
+ };
+ let row=null,onTransaction=null,onWrite=null;
+ const storage={getAllAsync:async()=>{await options.onDraftRead?.();return options.localDraft?[{payload:JSON.stringify(draft)}]:[];},getFirstAsync:async()=>row,withExclusiveTransactionAsync:async fn=>{
+  const before=row;try{if(onTransaction)onTransaction();await fn({runAsync:async(_sql,id,kind,payload)=>{row={id,kind,payload};if(onWrite)onWrite();}});}catch(error){row=before;throw error;}
+ }};
+ deps['../offline/database']={openDatabase:()=>storage,initDatabase:async()=>{}};
+ return {...f,draft,assessment,app:load('src/api/crewOfflineRepair.ts',deps),get row(){return row;},storage,onTransaction:fn=>onTransaction=fn,onWrite:fn=>onWrite=fn,get saved(){return saved;},get reads(){return reads;},denyAt:n=>deniedAt=n,switch:()=>active=false};
+}
+test('stop observations persist exact explicit values and missing storage returns null',async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE','FLOOD','UNKNOWN']};
+ assert.equal(await f.app.readOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId),null);
+ const values={UNSTABLE:true,FLOOD:false,UNKNOWN:null};
+ const pending=f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,values);values.FLOOD=true;await pending;
+ assert.equal(JSON.stringify(await f.app.readOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId)),JSON.stringify({UNSTABLE:true,FLOOD:false,UNKNOWN:null}));
+});
+test('stop observation storage rejects changed snapshot and rolls back session switch after write',async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE']};
+ f.onTransaction(()=>f.snapshot.contentHash='c'.repeat(64));
+ await assert.rejects(f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,{UNSTABLE:false}),/fasttrack/);assert.equal(f.row,null);
+ f.onTransaction(null);f.onWrite(()=>f.switch());
+ await assert.rejects(f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,{UNSTABLE:false}),/session/);assert.equal(f.row,null);
+});
+
+for(const action of ['read','save','assessment'])test('displayed stop observations reject a snapshot replaced before the first read: '+action,async()=>{
+ const f=fastTrackStartHarness();f.repair.currentAssessmentId=null;f.repair.policy={stopConditions:['UNSTABLE']};
+ const expected=f.app.offlineRepairStopConditionsBinding(f.h.i,f.h.project,f.snapshot.taskId,f.snapshot);
+ f.snapshot.contentHash='c'.repeat(64);
+ const pending=action==='read'?f.app.readOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,expected)
+  :action==='save'?f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,{UNSTABLE:false},expected)
+  :f.app.prepareOfflineRepairAssessment(f.h.i,f.h.project,f.snapshot.taskId,f.draft,{UNSTABLE:false},expected);
+ await assert.rejects(pending,/fasttrack/);assert.equal(f.row,null);assert.equal(f.saved,null);
+});
+test('stop observation read rejects changed policy binding rather than adopting stored answers',async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE']};
+ await f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,{UNSTABLE:false});
+ f.repair.policyContentHash='e'.repeat(64);
+ await assert.rejects(f.app.readOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack/);
+});
+test('stop observation storage cannot be adopted by another identity, snapshot or item version',async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE']};
+ await f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,{UNSTABLE:null});
+ for(const [object,key,value] of [[f.h.i,'scope','session-B'],[f.h.i,'partition','other'],[f.h.i,'environment','https://other/api/v1'],
+  [f.snapshot,'id',randomUUID()],[f.snapshot,'taskVersion','AAAAAAAAB9I='],[f.snapshot,'assignmentId',randomUUID()],
+  [f.repair,'itemId',randomUUID()],[f.repair,'bindingId',randomUUID()],[f.repair,'itemVersion','AAAAAAAAB9E='],
+  [f.repair,'authorizationId',randomUUID()],[f.repair,'policyRevisionId',randomUUID()]]){
+  const old=object[key];object[key]=value;
+  await assert.rejects(f.app.readOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack/,key);object[key]=old;
+ }
+ assert.equal((await f.app.readOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId)).UNSTABLE,null);
+});
+test('stop observation storage rejects invalid values without overwriting the saved observation',async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE']};
+ await f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,{UNSTABLE:true});const original=f.row.payload;
+ for(const values of [undefined,null,[],{}, {UNSTABLE:'false'},{UNSTABLE:false,EXTRA:null}]){
+  await assert.rejects(f.app.saveOfflineRepairStopConditions(f.h.i,f.h.project,f.snapshot.taskId,values),/fasttrack/);
+  assert.equal(f.row.payload,original);
+ }
+});
+for(const observed of [true,false,null])test('signed FastTrack assessment retains explicit stop observation '+observed+' without granting start authority',async()=>{
+ const f=fastTrackStartHarness();f.repair.currentAssessmentId=null;f.repair.policy={stopConditions:['UNSTABLE']};
+ const observations={UNSTABLE:observed};
+ const pending=f.app.prepareOfflineRepairAssessment(f.h.i,f.h.project,f.snapshot.taskId,f.draft,observations);
+ observations.UNSTABLE=observed===false?true:false;
+ await pending;
+ assert.equal(f.saved[3][0].repair.assessment.stopConditions.UNSTABLE,observed);
+ assert.equal(f.saved[3][0].kind,'REPAIR_ASSESSMENT');assert.equal(f.reads,0);
+});
+for(const observations of [undefined,{}, {UNSTABLE:false,EXTRA:false},{UNSTABLE:'false'},{UNSTABLE:undefined}])test('signed FastTrack assessment rejects incomplete or foreign policy observations '+JSON.stringify(observations),async()=>{
+ const f=fastTrackStartHarness();f.repair.currentAssessmentId=null;f.repair.policy={stopConditions:['UNSTABLE']};
+ await assert.rejects(f.app.prepareOfflineRepairAssessment(f.h.i,f.h.project,f.snapshot.taskId,f.draft,observations),/fasttrack/);
+ assert.equal(f.saved,null);
+});
+test('signed assessment with empty stop policy preserves omitted legacy field',async()=>{
+ const f=fastTrackStartHarness();f.repair.currentAssessmentId=null;f.repair.policy={stopConditions:[]};
+ await f.app.prepareOfflineRepairAssessment(f.h.i,f.h.project,f.snapshot.taskId,f.draft);
+ assert.equal(Object.hasOwn(f.saved[3][0].repair.assessment,'stopConditions'),false);
+});
+test('signed FastTrack starts from exact eligible signed assessment without Normal approval or synthetic timing',async()=>{
+ const f=fastTrackStartHarness();
+ await f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId);
+ assert.equal(f.reads,3);const op=f.saved[3][0];
+ assert.equal(op.repair.start.fieldFirstStartId,f.repair.originalCrewFirstStartId);
+ assert.equal(op.repair.start.assessmentId,f.repair.currentAssessmentId);
+ assert.equal(op.schemaVersion,1);assert.equal(op.timeObservation,undefined);
+ assert.equal(op.taskVersion,f.snapshot.taskVersion);assert.equal(op.repair.resourceId,f.repair.itemId);
+});
+test('signed FastTrack starts from an eligible server assessment without inventing a local predecessor',async()=>{
+ const f=fastTrackStartHarness({serverAssessment:true});
+ await f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId);
+ assert.equal(f.reads,3);assert.equal(f.saved[3][0].repair.start.assessmentId,f.repair.currentAssessmentId);
+ assert.equal(f.saved[3][0].repair.assessment,null);
+ assert.equal(f.saved[6],true);
+});
+test('server assessment rechecks eligibility after final asynchronous local-source reads',async()=>{
+ let invalidated=false,finalRead=false;
+ const options={serverAssessment:true,beforePersist:()=>{finalRead=true;},onDraftRead:async()=>{if(finalRead)invalidated=true;}};
+ const f=fastTrackStartHarness(options),read=f.storage.getAllAsync;
+ f.storage.getAllAsync=async(...args)=>{const rows=await read(...args);if(invalidated)f.denyAt(f.reads+1);return rows;};
+ await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack/);
+ assert.equal(f.saved,null);
+});
+for(const localHistory of ['RECONCILED','PREPARED','UNKNOWN_OUTCOME','REJECTED'])test('server assessment cannot bypass local signed lineage '+localHistory,async()=>{
+ const f=fastTrackStartHarness({serverAssessment:true,localHistory});
+ await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/predecessor|reconciliation/);assert.equal(f.saved,null);
+});
+test('server assessment bootstrap never silently adopts or ignores an editable local draft',async()=>{
+ for(const localDraft of [false,true]){
+  const f=fastTrackStartHarness({serverAssessment:true,localDraft});
+  await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId,localDraft?undefined:f.draft),/assessment_source/);assert.equal(f.saved,null);
+ }
+});
+for(const change of ['localDraft','localHistory'])test('server assessment bootstrap rechecks local source immediately before persistence: '+change,async()=>{
+ const options={serverAssessment:true};options.beforePersist=()=>{options[change]=change==='localDraft'?true:'UNKNOWN_OUTCOME';};
+ const f=fastTrackStartHarness(options);
+ await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/assessment_source/);assert.equal(f.saved,null);
+});
+for(const read of [1,2])test('signed FastTrack refuses missing or expired eligibility before preparing immutable bytes at read '+read,async()=>{
+ const f=fastTrackStartHarness();f.denyAt(read);
+ await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack/);
+ assert.equal(f.saved,null);
+});
+
+for(const observed of [false,true,null])test('FastTrack start compares real draft helper and exact committed stop observations '+observed,async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE']};f.assessment.stopConditions={UNSTABLE:observed};
+ if(observed===false){await f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId);assert.ok(f.saved);}
+ else {await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack|assessment/);assert.equal(f.saved,null);}
+});
+for(const stops of [{},{UNSTABLE:false,EXTRA:false}])test('FastTrack start rejects missing or foreign committed stop codes '+JSON.stringify(stops),async()=>{
+ const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE']};f.assessment.stopConditions=stops;
+ await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack|assessment/);assert.equal(f.saved,null);
+});
+test('FastTrack denial at final persistence boundary never saves a newly signed start',async()=>{
+ const f=fastTrackStartHarness();f.denyAt(3);
+ await assert.rejects(f.app.prepareOfflineRepairStart(f.h.i,f.h.project,f.snapshot.taskId),/fasttrack/);assert.equal(f.saved,null);
 });

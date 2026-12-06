@@ -1,6 +1,7 @@
 import type { QueueIdentity } from './upload-queue';
 import { crewReadGuard } from '../api/crewSafetyWorkflow';
-import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../api/crewApi';
+import { getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, validateCrewTaskDetail, type FieldSubmissionInput } from '../api/crewApi';
+import { validateFieldVisitReadback } from '../api/crewFieldReadback';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem } from '../api/crewOfflineJournal';
 import { canonicalOfflineAttached, canonicalOfflineManifest, describeOfflineOperation, type OfflineRecord, type Sha256 } from '../api/crewOfflineProtocol';
 import { offlineP1363 } from '../api/crewOfflineCrypto';
@@ -67,13 +68,13 @@ function snapshotOperations(input:OfflineRecord[]):OfflineRecord[] {
 }
 
 /** No legacy queue/T06 journal conversion. FIELD remains an independently bounded capability. */
-export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256) {
-  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true);
+export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false) {
+  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true,beforePersist,serverAssessmentOnly);
 }
 export function prepareSignedFieldBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256) {
   return prepareSignedBatch(identity,projectId,registrationId,input,sha,false);
 }
-async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean) {
+async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false) {
   const offlineNative=crewOfflineNative(identity);
   requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
   if(!offlineNative||input.length<1||input.length>1000)throw Error('offline_batch_invalid');
@@ -102,8 +103,10 @@ async function prepareSignedBatch(identity:QueueIdentity,projectId:string,regist
   crewReadGuard(identity);
   const body=await canonicalOfflineAttached(batchId,registrationId,operations,signature,sha);crewReadGuard(identity);
   const journal=await openOfflineJournal(identity);
+  await beforePersist?.();crewReadGuard(identity);
   return journal.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/sync',key:uuidv4(),body,
     proof:{kind:'signed-field-batch',sourceBatchId:batchId,registrationId,deviceId:probe.deviceId,manifest,descriptors,
+      ...(serverAssessmentOnly?{serverAssessmentOnly:true}:{}),
       ...(operations.filter(o=>o.kind==='FIELD_START').length===1
         ?{fieldStartTaskId:operations.find(o=>o.kind==='FIELD_START')!.taskId}:{} )}});
 }
@@ -158,6 +161,7 @@ export async function reconcileSignedBatch(record:OfflineJournalRecord,authority
     const origin=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',String(d.originId));
     crewReadGuard(authority);
     if(!durable(origin,d)||origin.canonicalOriginId!==b.canonicalOriginId)throw Error('offline_origin_readback_mismatch');
+    await verifyVisitEffect(record,d,origin,authority);crewReadGuard(authority);
     next=await journal.checkpoint(next,[observation(origin,received.batchId)]);verifiedCount++;
   }
   // Never ACK the whole batch merely because HTTP200 or one member is durable.
@@ -180,6 +184,19 @@ function durable(i:OfflineItemReceipt,d:OfflineRecord):boolean {
 }
 function observation(i:OfflineItemReceipt,serverBatchId:string|null):VerifiedOfflineItem {
   return {originId:i.originId,effectId:i.effectId!,canonicalOriginId:i.canonicalOriginId!,kind:i.kind,state:i.state,serverReceivedAt:i.serverReceivedAt,serverBatchId};
+}
+/** New visit packets need the saved business fact as well as the durable origin.
+ * Legacy packets keep their original reconciliation path and immutable bytes. */
+async function verifyVisitEffect(record:OfflineJournalRecord,d:OfflineRecord,item:OfflineItemReceipt,authority:QueueIdentity):Promise<void>{
+  if(d.kind!=='FIELD_SUBMISSION')return;
+  const op=(JSON.parse(record.body).operations as OfflineRecord[]).find(o=>o.originId===d.originId);
+  const body=op?.fieldSubmission as FieldSubmissionInput|undefined;
+  if(!body?.visitObservation)return;
+  const read=await getFieldSubmissionDetailReal(record.projectId,String(d.taskId),item.effectId!);crewReadGuard(authority);
+  if(read.data.id!==item.effectId||read.data.taskId!==d.taskId||
+    read.data.parentId!==(body.parentSubmissionId??null)||(!body.parentSubmissionId&&read.data.rootId!==read.data.id))
+    throw Error('field_readback_mismatch');
+  validateFieldVisitReadback(read.data,body);
 }
 /** Journal metadata must describe the immutable payload, not an unrelated route or actor. */
 function sourceDescriptors(r:OfflineJournalRecord):OfflineRecord[]{
@@ -231,7 +248,10 @@ export async function recoverSignedOrigins(record:OfflineJournalRecord,authority
     }
     crewReadGuard(authority);
     if(actual.originId!==d.originId||actual.kind!==d.kind||(actual.effectId!==null&&actual.effectId!==d.effectId))throw Error('offline_origin_readback_mismatch');
-    if(durable(actual,d))next=await journal.checkpoint(next,[observation(actual,null)]);
+    if(durable(actual,d)){
+      await verifyVisitEffect(record,d,actual,authority);crewReadGuard(authority);
+      next=await journal.checkpoint(next,[observation(actual,null)]);
+    }
   }
   return next;
 }

@@ -18,6 +18,20 @@ async function transportWriters(){
  return h;
 }
 
+for(const competing of ['draft','assessment'])test('server-assessment start atomically excludes a competing '+competing,async()=>{
+ const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),task=randomUUID(),item=randomUUID();
+ const start={...base,proof:{kind:'signed-field-batch',serverAssessmentOnly:true},body:JSON.stringify({operations:[{kind:'REPAIR_EXECUTION_START',taskId:task,repair:{resourceId:item}}]})};
+ const transaction=h.db.withExclusiveTransactionAsync;
+ h.db.withExclusiveTransactionAsync=async fn=>{
+  h.db.withExclusiveTransactionAsync=transaction;
+  if(competing==='draft')h.raw.prepare('INSERT INTO local_draft(id,kind,payload) VALUES (?,?,?)').run('concurrent-draft','T05B_FIELD',JSON.stringify({actor:h.i.actor,environment:h.i.environment,scope:'other-session',projectId:base.projectId,taskId:task}));
+  else await j.prepare({...base,id:randomUUID(),key:randomUUID(),proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:task,repair:{resourceId:item}}]})});
+  return transaction(fn);
+ };
+ await assert.rejects(j.prepare(start),/repair_assessment_source_changed/);
+ assert.equal((await j.list()).some(r=>r.id===start.id),false);h.raw.close();
+});
+
 test('takeover real SQLite rejects a stale caller even when writers save sequentially',async()=>{
  const h=await transportWriters();
  const original=h.raw.prepare('SELECT payload FROM local_draft WHERE id=?').get('transport').payload;
@@ -209,6 +223,27 @@ for(const mode of ['pending-snapshot','missing-version','wrong-parent','pending-
  const current=await h.m.openOfflineJournal(h.current(),h.db);
  await assert.rejects(current.prepare({...base,identity:h.current(),id:randomUUID(),key:randomUUID(),body:old.body,proof:{kind:'snapshot',taskVersion:mode==='missing-version'?'':'v2',previousSnapshotIntentId:mode==='wrong-parent'?randomUUID():old.id}}));
  assert.equal(JSON.stringify((await current.list())[0]),JSON.stringify(old));h.raw.close();
+});
+
+for(const kind of ['FIELD_SUBMISSION','REPAIR_ASSESSMENT'])for(const refreshed of [false,true])test('signed command cannot persist an old snapshot after concurrent refresh '+kind+' '+refreshed,async()=>{
+ const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),task=randomUUID(),registration=randomUUID();
+ try {
+  let old=await j.prepare({...base,body:JSON.stringify({taskId:task,deviceRegistrationId:registration}),proof:{kind:'snapshot',taskVersion:'v1'}});
+  old=await j.transition(old,'IN_FLIGHT');old=await j.transition(old,'RECEIVED',{id:randomUUID()});old=await j.transition(old,'RECONCILED');
+  const oldBytes=JSON.stringify(old);
+  const op={kind,taskId:task,snapshotId:old.receipt.id,...(kind==='REPAIR_ASSESSMENT'?{repair:{resourceId:randomUUID()}}:{fieldSubmission:{evidence:[]}})};
+  const signed={...base,id:randomUUID(),key:randomUUID(),proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[op]})};
+  // A new snapshot intent wins the transaction while hashing/signing the old source is in flight.
+  let next=await j.prepare({...base,id:randomUUID(),key:randomUUID(),body:old.body,proof:{kind:'snapshot',taskVersion:'v2',previousSnapshotIntentId:old.id}});
+  if(refreshed){next=await j.transition(next,'IN_FLIGHT');next=await j.transition(next,'RECEIVED',{id:randomUUID()});next=await j.transition(next,'RECONCILED');}
+  await assert.rejects(j.prepare(signed),/offline_current_snapshot_required/);
+  const rows=await j.list();assert.equal(rows.length,2);assert.equal(JSON.stringify(rows.find(r=>r.id===old.id)),oldBytes);
+  assert.equal(rows.some(r=>r.id===signed.id),false);
+  if(refreshed){
+   const current=await j.prepare({...signed,body:JSON.stringify({operations:[{...op,snapshotId:next.receipt.id}]})});
+   assert.equal(current.phase,'PREPARED');assert.equal(JSON.parse(current.body).operations[0].snapshotId,next.receipt.id);
+  }
+ } finally {h.raw.close();}
 });
 
 for(const online of [false,true])test('signed REPAIR blocks duplicate or online history atomically '+online,async()=>{

@@ -76,7 +76,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   const afterReady = !!draft?.captures.some(c=>c.purpose==='AFTER');
   const photoCount = draft?.captures.length??0;
   const previewDate = new Date();
-  const gpsText = coords ? `GPS: ${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}` : locationStatus === 'locating' ? 'Đang lấy vị trí thiết bị…' : 'Chưa lấy được vị trí. Bấm Lấy lại GPS để thử lại.';
+  const gpsText = coords ? `GPS ${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}` : locationStatus === 'locating' ? 'Đang lấy GPS…' : 'Chưa có GPS · Chọn Lấy lại GPS để thử lại';
   const savePhoto = async (uri: string, mediaType: string, camera: boolean, metadata?: CaptureMetadata) => {
     if (!isFocused || !activeRef.current || savingRef.current || busy || block || afterBlocked || localRecoveryBlocked || !ready || !draft || draft.command) {
       if (activeRef.current && !busy && (block || afterBlocked || localRecoveryBlocked)) setNotice(block || (afterBlocked ? 'Cần xác nhận điều kiện ảnh sau sửa.' : 'Cần đối soát nháp cũ trước khi lưu ảnh mới.'));
@@ -113,7 +113,6 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
           <MaterialIcons name="location-on" size={14} color={colors.warning} />
           <Text style={[typography.labelSm, styles.watermarkGpsText]}>{gpsText}</Text>
         </View>
-        <Text style={[styles.rtkBadge, coords ? styles.gpsReady : styles.gpsPending]}>{coords ? 'Có GPS' : locationStatus === 'locating' ? 'Đang lấy' : 'Chưa có'}</Text>
       </View>
       <View style={styles.watermarkMeta}>
         <MaterialIcons name="description" size={13} color={terrain.onHeaderMuted} />
@@ -121,12 +120,12 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
           {task.wo_code || `ID nhiệm vụ: ${task.id.slice(0,8)}`}
         </Text>
       </View>
-      <View style={styles.watermarkMeta}>
-        <MaterialIcons name="warning" size={13} color={terrain.onHeaderMuted} />
+      {task.defect_type_code ? <View style={styles.watermarkMeta}>
+        <MaterialIcons name="info-outline" size={13} color={terrain.onHeaderMuted} />
         <Text style={[typography.caption, styles.watermarkMetaText]}>
-          {task.defect_type_code ? defectTypeLabel(task.defect_type_code) : 'Chưa có phân loại từ máy chủ'}
+          {defectTypeLabel(task.defect_type_code)}
         </Text>
-      </View>
+      </View> : null}
       <View style={styles.watermarkMeta}>
         <MaterialIcons name="calendar-today" size={13} color={terrain.onHeaderMuted} />
         <Text style={[typography.caption, styles.watermarkMetaText]}>{formatDateTime(previewDate)}</Text>
@@ -297,7 +296,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
         <Button appearance="warm" variant="primary" title="Đo kiểm và hồ sơ hiện trường" disabled={busy || !ready} onPress={handleConfirm} />
 
         <Text style={[typography.caption, styles.sheetHint]}>
-          {notice || 'Ảnh chụp lưu GPS tại lần chụp. Ảnh chọn từ máy chỉ đọc GPS gốc nếu ảnh còn thông tin này.'}
+          {notice || 'Ảnh lưu vào nháp, chưa gửi. GPS được giữ theo ảnh gốc.'}
         </Text>
       </View>
     </SafeAreaView>

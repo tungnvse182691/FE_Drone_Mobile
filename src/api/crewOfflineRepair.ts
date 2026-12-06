@@ -2,7 +2,7 @@ import type { QueueIdentity } from '../offline/upload-queue';
 import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import { signedCaptureReady, currentFieldContext, readHistoricalFieldDraft, type FieldDraft } from './crewFieldDraft';
 import { readOfflineCrewTask } from './crewOfflineField';
-import { validateRepairSnapshot } from './crewOfflineWorkflow';
+import { validateRepairSnapshot, type SourceSnapshot } from './crewOfflineWorkflow';
 import { readSignedRepairPredecessor as previous } from './crewSignedRepairClaim';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { isCrewResourceId } from './crewApi';
@@ -14,8 +14,10 @@ import { prepareSignedRepairBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
 import { readCrewTimeObservation } from './crewOfflineTimeAnchor';
+import { readOfflineFastTrackEligibility } from './crewOfflinePreparation';
+import { initDatabase, openDatabase } from '../offline/database';
 
-/** Physical events are explicit, independent actions. Never convert online history
+/** Physical events are explicit, independent actions. Never convert local online commands
  * or infer canonical effects from locally ACKed transport. Snapshot refresh is
  * required between these bounded operations; pending packets remain immutable. */
 async function source(identity:QueueIdentity,projectId:string,taskId:string) {
@@ -25,12 +27,85 @@ async function source(identity:QueueIdentity,projectId:string,taskId:string) {
   return {...s,repair};
 }
 type Source=Awaited<ReturnType<typeof source>>;
+const stopConditionsKind='CREW_OFFLINE_REPAIR_STOP_CONDITIONS';
+function freezeStopConditions(values:unknown):Record<string,boolean|null>|undefined {
+  if(values===undefined)return undefined;
+  if(!values||typeof values!=='object'||Array.isArray(values)||Object.keys(values).length>100||
+    Object.entries(values).some(([code,value])=>!code.trim()||code.length>200||(value!==null&&typeof value!=='boolean')))
+    throw Error('offline_fasttrack_assessment_source_required');
+  return Object.fromEntries(Object.entries(values)) as Record<string,boolean|null>;
+}
+function validateStopConditions(repair:Source['repair'],values:Record<string,boolean|null>|undefined) {
+  const codes=(repair.policy as {stopConditions?:unknown}|null)?.stopConditions;
+  if(repair.mode!=='FastTrack'||!Array.isArray(codes)||codes.length>100||
+    codes.some(code=>typeof code!=='string'||!code.trim()||code.length>200)||new Set(codes).size!==codes.length||
+    codes.some(code=>!values||!Object.prototype.hasOwnProperty.call(values,code))||
+    Object.keys(values??{}).some(code=>!codes.includes(code)))throw Error('offline_fasttrack_assessment_source_required');
+}
+function stopConditionsSource(identity:QueueIdentity,projectId:string,taskId:string,s:Pick<Source,'repair'|'snapshot'>) {
+  const r=s.repair,v=s.snapshot;
+  if(r.mode!=='FastTrack'||v.taskId!==taskId||v.originalActorId!==identity.actor||
+    !['authorizationId','policyRevisionId'].every(k=>isCrewResourceId(r[k]))||
+    typeof r.policyContentHash!=='string'||!/^[a-f0-9]{64}$/i.test(r.policyContentHash))throw Error('offline_fasttrack_assessment_source_required');
+  const identityKey=[identity.environment,identity.role,identity.actor,identity.partition,identity.scope,projectId,taskId];
+  const binding=JSON.stringify([...identityKey,
+    v.id,v.contentHash,v.taskVersion,v.assignmentId,v.deviceRegistrationId,
+    r.packageId,r.itemId,r.bindingId,r.itemVersion,r.authorizationId,r.policyRevisionId,r.policyContentHash,
+    r.originalCrewFirstStartId,r.currentAssessmentId,(r.policy as {stopConditions?:unknown}|null)?.stopConditions]);
+  return {id:stopConditionsKind+':'+binding,binding};
+}
+/** Capture the displayed source before any async work. Never rebind user observations to a refreshed policy. */
+export function offlineRepairStopConditionsBinding(identity:QueueIdentity,projectId:string,taskId:string,snapshot:SourceSnapshot):string {
+  crewReadGuard(identity);
+  return stopConditionsSource(identity,projectId,taskId,{snapshot,repair:validateRepairSnapshot(snapshot,identity)}).binding;
+}
+function requireExpectedBinding(actual:string,expected:string|undefined) {
+  if(expected!==undefined&&actual!==expected)throw Error('offline_fasttrack_assessment_source_required');
+}
+/** Saved observations are draft data, never execution authority or a signed receipt. */
+export async function readOfflineRepairStopConditions(identity:QueueIdentity,projectId:string,taskId:string,expectedBinding?:string):Promise<Record<string,boolean|null>|null> {
+  const s=await source(identity,projectId,taskId);crewReadGuard(identity);
+  const expected=stopConditionsSource(identity,projectId,taskId,s);
+  requireExpectedBinding(expected.binding,expectedBinding);
+  const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
+  const row=await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',expected.id,stopConditionsKind);crewReadGuard(identity);
+  const current=await source(identity,projectId,taskId);crewReadGuard(identity);
+  if(stopConditionsSource(identity,projectId,taskId,current).binding!==expected.binding)throw Error('offline_fasttrack_assessment_source_required');
+  if(!row)return null;
+  let saved:{binding?:string;values?:unknown};
+  try {saved=JSON.parse(row.payload);}catch {throw Error('offline_fasttrack_assessment_source_required');}
+  if(saved?.binding!==expected.binding)throw Error('offline_fasttrack_assessment_source_required');
+  const values=freezeStopConditions(saved.values);
+  if(!values)throw Error('offline_fasttrack_assessment_source_required');
+  validateStopConditions(current.repair,values);
+  return values;
+}
+export async function saveOfflineRepairStopConditions(identity:QueueIdentity,projectId:string,taskId:string,values:Record<string,boolean|null>,expectedBinding?:string):Promise<void> {
+  const observations=freezeStopConditions(values);
+  if(!observations)throw Error('offline_fasttrack_assessment_source_required');
+  const s=await source(identity,projectId,taskId);crewReadGuard(identity);
+  validateStopConditions(s.repair,observations);
+  const expected=stopConditionsSource(identity,projectId,taskId,s);
+  requireExpectedBinding(expected.binding,expectedBinding);
+  const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
+  await db.withExclusiveTransactionAsync(async tx=>{
+    crewReadGuard(identity);
+    const current=await source(identity,projectId,taskId);crewReadGuard(identity);
+    if(stopConditionsSource(identity,projectId,taskId,current).binding!==expected.binding)throw Error('offline_fasttrack_assessment_source_required');
+    validateStopConditions(current.repair,observations);
+    const now=new Date().toISOString();
+    await tx.runAsync('INSERT OR REPLACE INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',
+      expected.id,stopConditionsKind,JSON.stringify({binding:expected.binding,values:observations}),now,now);
+    crewReadGuard(identity);
+  });
+  crewReadGuard(identity);
+}
 function freezeDraft(identity:QueueIdentity,projectId:string,taskId:string,input:FieldDraft,historical=false):FieldDraft {
   const draft=JSON.parse(JSON.stringify(input,(_k,v)=>{if(typeof v==='number'&&!Number.isFinite(v))throw Error('repair_measurements_required');return v;})) as FieldDraft;
   if(draft.actor!==identity.actor||(!historical&&draft.scope!==identity.scope)||draft.environment!==identity.environment||draft.projectId!==projectId||draft.taskId!==taskId||draft.command||draft.result||draft.supplement||draft.repairClaim)throw Error('repair_field_source_invalid');
   return draft;
 }
-async function prepare(identity:QueueIdentity,projectId:string,s:Source,kind:string,action:string,key:string,input:OfflineRecord) {
+async function prepare(identity:QueueIdentity,projectId:string,s:Source,kind:string,action:string,key:string,input:OfflineRecord,expectedBinding?:string,sourceGuard?:()=>Promise<void>) {
   const rows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
   if(rows.some(row=>row.projectId===projectId&&row.phase==='RECONCILED'&&row.proof.kind==='signed-field-batch'&&
     sameOfflinePartition(row.identity,identity)&&
@@ -53,27 +128,73 @@ async function prepare(identity:QueueIdentity,projectId:string,s:Source,kind:str
     repair:{resourceId:s.repair.itemId,action,start:null,finish:null,assessment:null,[key]:input},
     ...(timeObservation ? {timeObservation} : {})};
   op.corePayloadHash=await repairCoreHash(op,generateChecksum);crewReadGuard(identity);
-  return prepareSignedRepairBatch(identity,projectId,s.registrationId,[op],generateChecksum);
+  if(expectedBinding!==undefined){
+    const current=await source(identity,projectId,s.snapshot.taskId);crewReadGuard(identity);
+    requireExpectedBinding(stopConditionsSource(identity,projectId,s.snapshot.taskId,current).binding,expectedBinding);
+  }
+  const beforePersist=expectedBinding!==undefined||s.repair.mode==='FastTrack'&&kind==='REPAIR_EXECUTION_START'?async()=>{
+    if(sourceGuard)await sourceGuard();
+    crewReadGuard(identity);
+    const current=await source(identity,projectId,s.snapshot.taskId);crewReadGuard(identity);
+    requireExpectedBinding(stopConditionsSource(identity,projectId,s.snapshot.taskId,current).binding,
+      expectedBinding??stopConditionsSource(identity,projectId,s.snapshot.taskId,s).binding);
+    if(kind==='REPAIR_EXECUTION_START')await readOfflineFastTrackEligibility(identity,projectId,current.snapshot);
+    crewReadGuard(identity);
+  }:undefined;
+  return prepareSignedRepairBatch(identity,projectId,s.registrationId,[op],generateChecksum,beforePersist,sourceGuard!==undefined);
 }
-export async function prepareOfflineRepairAssessment(identity:QueueIdentity,projectId:string,taskId:string,input:FieldDraft) {
+export async function prepareOfflineRepairAssessment(identity:QueueIdentity,projectId:string,taskId:string,input:FieldDraft,stopConditions?:Record<string,boolean|null>,expectedBinding?:string) {
+  // Freeze explicit observations before awaiting source/media. Missing is never false.
+  const observations=freezeStopConditions(stopConditions);
   const draft=freezeDraft(identity,projectId,taskId,input),s=await source(identity,projectId,taskId);crewReadGuard(identity);
   if(s.repair.state!=='Assigned'||s.repair.currentAssessmentId!=null||s.repair.currentExecutionStartId!=null)throw Error('offline_repair_not_available');
+  if(s.repair.mode==='FastTrack') {
+    validateStopConditions(s.repair,observations);
+    requireExpectedBinding(stopConditionsSource(identity,projectId,taskId,s).binding,expectedBinding);
+  } else if(observations!==undefined)throw Error('offline_fasttrack_assessment_source_required');
   if(!isCrewResourceId(s.repair.originalCrewFirstStartId))throw Error('offline_repair_first_start_required');
   const captures=draft.captures.filter(c=>c.purpose!=='AFTER');
   if(captures.some(c=>!signedCaptureReady(c)))throw Error('repair_verified_evidence_required');
   const payload:OfflineRecord={originId:uuidv4(),fieldFirstStartId:s.repair.originalCrewFirstStartId,measurements:draft.measurements,
     evidence:captures.map(c=>({captureOriginId:c.id,fileId:c.upload?.fileId??null,purpose:c.purpose,...(c.size!=null?{sizeBytes:c.size}:{}),
       checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt,...crewEvidenceGpsFields(c.coordinates)})),
-    locationProof:draft.locationProof,deviceId:s.deviceId};
+    locationProof:draft.locationProof,deviceId:s.deviceId,...(observations===undefined?{}:{stopConditions:observations})};
   validateSignedRepairAssessment(payload);
   payload.measurements=draft.measurements.map(m=>({...m,value:m.value===null?null:{decimal:String(m.value)}}));
-  return prepare(identity,projectId,s,'REPAIR_ASSESSMENT','assessment','assessment',payload);
+  return prepare(identity,projectId,s,'REPAIR_ASSESSMENT','assessment','assessment',payload,
+    s.repair.mode==='FastTrack'?stopConditionsSource(identity,projectId,taskId,s).binding:undefined);
 }
 export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input?:FieldDraft) {
   const supplied=input?freezeDraft(identity,projectId,taskId,input,true):null,s=await source(identity,projectId,taskId);crewReadGuard(identity);
-  if(s.repair.mode!=='Normal')throw Error('offline_fasttrack_authority_source_required');
-  if(s.repair.state!=='Assigned'||s.repair.currentExecutionStartId!=null||!isCrewResourceId(s.repair.approvedBy)||
-    typeof s.repair.approvedPlanHash!=='string'||s.repair.approvedPlanHash!==s.repair.proposalPlanHash)throw Error('offline_repair_not_available');
+  if(s.repair.state!=='Assigned'||s.repair.currentExecutionStartId!=null)throw Error('offline_repair_not_available');
+  if(s.repair.mode==='Normal'&&(!isCrewResourceId(s.repair.approvedBy)||
+    typeof s.repair.approvedPlanHash!=='string'||s.repair.approvedPlanHash!==s.repair.proposalPlanHash))throw Error('offline_repair_not_available');
+  if(s.repair.mode==='FastTrack')await readOfflineFastTrackEligibility(identity,projectId,s.snapshot);
+  crewReadGuard(identity);
+  const rows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
+  if(rows.some(row=>row.projectId===projectId&&row.proof.kind==='revocation'&&row.proof.registrationId===s.registrationId))throw Error('offline_device_revocation_requires_online_check');
+  const hasSignedAssessment=rows.some(row=>row.projectId===projectId&&row.proof.kind==='signed-field-batch'&&
+    sameOfflinePartition(row.identity,identity)&&(JSON.parse(row.body).operations as OfflineRecord[]).some(op=>op.kind==='REPAIR_ASSESSMENT'&&op.taskId===taskId));
+  // A current server assessment may predate this installation. The downloaded
+  // snapshot and exact API-146 proof pin it; do not fabricate a signed predecessor.
+  // Existing local lineage, including rejected/uncertain history, still requires
+  // the complete receipt and draft checks below.
+  if(s.repair.mode==='FastTrack'&&!hasSignedAssessment){
+    if(supplied)throw Error('repair_assessment_source_changed');
+    const sourceGuard=async()=>{
+      const currentRows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
+      if(currentRows.some(row=>row.projectId===projectId&&row.proof.kind==='signed-field-batch'&&sameOfflinePartition(row.identity,identity)&&
+        (JSON.parse(row.body).operations as OfflineRecord[]).some(op=>op.kind==='REPAIR_ASSESSMENT'&&op.taskId===taskId)))throw Error('repair_assessment_source_changed');
+      const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
+      const drafts=await db.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T05B_FIELD');crewReadGuard(identity);
+      if(drafts.some(row=>{const d=JSON.parse(row.payload) as FieldDraft;return d.actor===identity.actor&&d.environment===identity.environment&&d.projectId===projectId&&d.taskId===taskId;}))throw Error('repair_assessment_source_changed');
+    };
+    await sourceGuard();crewReadGuard(identity);
+    const payload={originId:uuidv4(),fieldFirstStartId:s.repair.originalCrewFirstStartId,assessmentId:s.repair.currentAssessmentId,claimedAt:new Date().toISOString(),deviceId:s.deviceId,monotonicMilliseconds:null,bootId:null};
+    await readOfflineFastTrackEligibility(identity,projectId,s.snapshot);crewReadGuard(identity);
+    validateRepairInput('start',payload);
+    return prepare(identity,projectId,s,'REPAIR_EXECUTION_START','execution-start','start',payload,undefined,sourceGuard);
+  }
   const a=await previous(identity,projectId,s,'REPAIR_ASSESSMENT',s.repair.currentAssessmentId);crewReadGuard(identity);
   const context=supplied?null:currentFieldContext(projectId,taskId);
   if(!supplied&&!context)throw Error('field_session_changed');
@@ -96,8 +217,18 @@ export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId
   const comparable={...assessment,evidence,measurements:(assessment.measurements as OfflineRecord[]).map(m=>({...m,value:m.value===null?null:Number((m.value as {decimal?:string})?.decimal??m.value)}))};
   if(a.outcome.readiness!=='READY'||a.outcome.stage!=='PRE_EXECUTION')throw failSource('readiness_mismatch');
   if(a.outcome.firstStartId!==s.repair.originalCrewFirstStartId||assessment.fieldFirstStartId!==s.repair.originalCrewFirstStartId)throw failSource('first_start_mismatch');
-  if(!repairAssessmentMatchesDraft(comparable,draft))throw failSource('draft_source_mismatch');
+  if(s.repair.mode==='FastTrack'){
+    const observations=freezeStopConditions(assessment.stopConditions);
+    validateStopConditions(s.repair,observations);
+    if(Object.values(observations??{}).some(value=>value!==false))throw failSource('stop_condition_unresolved');
+  }
+  // Stop observations belong to the committed predecessor, not the refreshed draft snapshot.
+  // Validate their pinned policy above; compare editable measurements/evidence independently.
+  if(!repairAssessmentMatchesDraft(s.repair.mode==='FastTrack'?{...comparable,stopConditions:undefined}:comparable,draft))throw failSource('draft_source_mismatch');
   const payload={originId:uuidv4(),fieldFirstStartId:s.repair.originalCrewFirstStartId,assessmentId:s.repair.currentAssessmentId,claimedAt:new Date().toISOString(),deviceId:s.deviceId,monotonicMilliseconds:null,bootId:null};
+  // Re-read at the event boundary after draft/media awaits. Admission still checks current server time.
+  if(s.repair.mode==='FastTrack')await readOfflineFastTrackEligibility(identity,projectId,s.snapshot);
+  crewReadGuard(identity);
   validateRepairInput('start',payload);return prepare(identity,projectId,s,'REPAIR_EXECUTION_START','execution-start','start',payload);
 }
 export async function prepareOfflineRepairFinish(identity:QueueIdentity,projectId:string,taskId:string) {

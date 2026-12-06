@@ -16,7 +16,7 @@ function mount(options={}){
   './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:context.scope}),TASK_MODE_CHIP:{CONDITIONAL_FT:{label:'Sửa nhanh'}}},
   '../../src/api/crewFastTrackEligibility':{readAssignedFastTrackEligibility:async()=>{reads++;}},
   '../../src/api/crewApi':{fieldCapabilityBlock:()=>options.block??null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>({data:task,etag:'version'})},
-  '../../src/api/crewFieldDraft':{currentFieldContext:()=>context,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>measurement,fieldDraftPending:()=>false,fieldErrorMessage:e=>e.message,saveFieldMeasurements:async()=>{writes++;return structuredClone(draft);},uploadAndSubmitFieldDraft:async saved=>{submissions++;return saved;}},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:()=>false,currentFieldContext:()=>context,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>measurement,fieldDraftPending:()=>false,fieldErrorMessage:e=>e.message,saveFieldMeasurements:async()=>{writes++;return structuredClone(draft);},uploadAndSubmitFieldDraft:async saved=>{submissions++;return saved;}},
  }});
  const messages=()=>JSON.stringify(s.nodes().map(x=>x.props.children));
  return {s,messages,reads:()=>reads,writes:()=>writes,submissions:()=>submissions};

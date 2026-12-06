@@ -43,8 +43,9 @@ function screenHarness(file,options={}){
  const params={id,projectId:project,...options.params};
  const detail={...wire(),assignedToUserId:actor,defectId:id};
  const task=api.crewTaskFromWire(wire(),detail,'"'+detail.version+'"');
+ const states=[];let stateCursor=0;
  const react={Fragment:'Fragment',createElement:(type,props,...children)=>({type,props:{...props,children:children.length===1?children[0]:children}}),
-  useState:v=>[typeof v==='function'?v():v,()=>{}],useCallback:f=>f,useMemo:f=>f(),useEffect:f=>effects.push(f)};
+  useState:v=>{const i=stateCursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return[states[i],next=>{states[i]=next;}];},useCallback:f=>f,useMemo:f=>f(),useEffect:f=>effects.push(f)};
  const cache=new Map();
  function load(relative){
   if(cache.has(relative))return cache.get(relative);
@@ -56,6 +57,7 @@ function screenHarness(file,options={}){
    if(n==='@tanstack/react-query')return {useQueryClient:()=>options.client??({resetQueries(){},setQueryData(){}}),useInfiniteQuery:c=>{configs.push(c);return {data:{pages:[]},isPending:false,refetch(){}};},useQuery:c=>{configs.push(c);return {data:options.noTask?undefined:task,isPending:!!options.noTask,isError:!!options.readError,error:options.readError,refetch(){}};}};
    if(n.endsWith('/store/auth'))return {useAuthStore:Object.assign(s=>s(state),{getState:()=>state})};
    if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',partition:'test-crew',scope:'test-session',environment:'http://fixture/api/v1'})};
+   if(n.endsWith('/api/crewOfflineEditorSource'))return {readCrewEditorSource:async()=>{if(!options.savedSource)throw Error('no_valid_saved_source');return task;},retainCrewEditorSource:async()=>{}};
    if(n.endsWith('/api/authApi'))return {passwordSessionIdentity:t=>t?JSON.stringify([state.user.id,'sid-'+state.user.id]):null};
    if(n.endsWith('/api/crewAssignmentAuthority'))return {isCrewAssignmentEnded:()=>false};
    if(n.endsWith('/api/crewApi'))return {...api,getFieldInspectionTaskDetailReal:async()=>options.read?options.read({data:detail,etag:'"'+detail.version+'"'}):({data:options.wireDetail??detail,etag:'"'+detail.version+'"'})};
@@ -69,7 +71,7 @@ function screenHarness(file,options={}){
  }
  const route=load('app/(crew)/'+file+'.tsx'),shared=load('app/(crew)/tasks.tsx');
  const tree=route.default({});
- function guard(operational=true,localDraft=false){return shared.CrewTaskBoundary({operational,localDraft,children:()=>{mounted++;return 'PRIVATE';}});}
+ function guard(operational=true,localDraft=false,localDraftFallback){stateCursor=0;return shared.CrewTaskBoundary({operational,localDraft,localDraftFallback,children:()=>{mounted++;return 'PRIVATE';}});}
  return {tree,state,params,configs,effects,guard,shared,get mounted(){return mounted;}};
 }
 for(const file of ['report-defect','viewfinder','progress','complete','field-review','repair-correction']){
@@ -180,6 +182,60 @@ test('offline local camera can use a previously validated task, but other routes
  for(const status of [400,401,403,404,409,412,500]){const denied=screenHarness('viewfinder',{readError:{response:{status}}});denied.guard(false,true);assert.equal(denied.mounted,0);}
  const invalid=screenHarness('viewfinder',{readError:Error('crew_version_or_identity_invalid')});invalid.guard(false,true);assert.equal(invalid.mounted,0);
  h.state.token=null;h.guard(false,true);assert.equal(h.mounted,1);
+});
+test('task detail routes transport-only local work to its dedicated continuation, never online operations',async()=>{
+ let continued=0;
+ const fallback=task=>{assert.equal(task.id,id);continued++;return 'LOCAL_DRAFT';};
+ const h=screenHarness('wo-detail',{readError:{isAxiosError:true,code:'ERR_NETWORK'}});
+ h.guard(false,true,fallback);assert.equal(continued,1);assert.equal(h.mounted,0);
+ for(const status of [401,403,404,409,412,500]){
+  const denied=screenHarness('wo-detail',{readError:{response:{status}}});denied.guard(false,true,fallback);assert.equal(denied.mounted,0);
+ }
+ assert.equal(continued,1,'definitive rejection must not offer local continuation');
+ h.state.token=null;h.guard(false,true,fallback);assert.equal(continued,1);
+ const online=screenHarness('wo-detail');online.guard(false,true,fallback);assert.equal(online.mounted,0,'cached detail is not a current online read');
+ await online.configs.at(-1).queryFn({signal:new AbortController().signal});online.guard(false,true,fallback);assert.equal(online.mounted,1);
+});
+
+test('local continuation survives structurally shared query data and route remount',async()=>{
+ let offline=false,continued=0;
+ const h=screenHarness('wo-detail',{savedSource:true,read:async response=>{if(offline)throw {isAxiosError:true,code:'ERR_NETWORK'};return response;}});
+ const fallback=()=>{continued++;return 'LOCAL_DRAFT';};
+ h.guard(false,true,fallback);await h.configs.at(-1).queryFn({signal:new AbortController().signal});
+ h.guard(false,true,fallback);assert.equal(h.mounted,1);
+ offline=true;await h.configs.at(-1).queryFn({signal:new AbortController().signal});
+ const previous=continued;h.guard(false,true,fallback);assert.equal(continued,previous+1,'same cached reference still opens only local work');assert.equal(h.mounted,1);
+ const remounted=screenHarness('wo-detail');remounted.guard(false,true,fallback);assert.equal(remounted.mounted,0,'remount waits for its own current online read');
+});
+test('local detail continuation verifies saved source and draft again before navigation, with no dispatch',async()=>{
+ const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
+ const context={actor:'crew',scope:'session',environment:'api',projectId:'project',taskId:'task'};
+ const task={id:'task',projectId:'project',detail:{assignmentId:'assignment',version:'v1'}};
+ for(const scenario of ['valid','empty','snapshot','session','unmount']){
+  let current=true,reads=0,pending;
+  const s=screen('app/(crew)/wo-detail.tsx',{expose:'CrewLocalDraftContinuation',exportName:'CrewLocalDraftContinuation',props:{task,refresh(){},refreshing:false},modules:{
+   '../../src/components/Card':{Card:'Card'},'../../src/components/Button':{Button:'Button'},
+   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Chip':{Chip:'Chip'},
+   '../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'},'./tasks':{},
+   'expo-crypto':{randomUUID:()=>{throw Error('local continuation must not create an operation');}},
+   '../../src/offline/upload-queue':{currentQueueIdentity:()=>({actor:'crew'}),sameQueueIdentity:()=>current},
+   '../../src/api/crewOfflineEditorSource':{readCrewEditorSource:async()=>scenario==='snapshot'?{...task,detail:{...task.detail,version:'v2'}}:task},
+   '../../src/api/crewFieldDraft':{currentFieldContext:()=>current?context:null,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>{
+    reads++;if(reads>1&&['session','unmount'].includes(scenario)){pending=deferred();return pending.promise;}
+    return {...context,captures:[],measurements:[],...(scenario==='empty'?{}:{visitObservation:{kind:'SITE_INACCESSIBLE'}})};
+   }},
+  }});s.render();await s.flush();
+  if(['empty','snapshot'].includes(scenario)){assert.ok(!s.nodes().some(n=>n.props.title==='Tiếp tục nháp trên thiết bị'));assert.equal(s.nav.length,0);s.unmount();continue;}
+  s.press('Tiếp tục nháp trên thiết bị');await new Promise(resolve=>setImmediate(resolve));
+  if(['session','unmount'].includes(scenario)){
+   assert.ok(pending,'the second durable draft read must be pending before scope/lifecycle changes');
+   if(scenario==='session')current=false;else s.unmount();pending.resolve({...context,captures:[],measurements:[],visitObservation:{kind:'SITE_INACCESSIBLE'}});
+  }
+  if(scenario==='unmount')await new Promise(resolve=>setImmediate(resolve));else await s.flush();
+  if(scenario==='valid'){assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(JSON.stringify(s.nav[0].params),JSON.stringify({id:'task',projectId:'project'}));}
+  else assert.equal(s.nav.length,0);
+  s.unmount();
+ }
 });
 test('task query survives route unmount and refetch error only for local work, with no authority after denied read',async()=>{
  const {QueryObserver}=require('@tanstack/react-query');

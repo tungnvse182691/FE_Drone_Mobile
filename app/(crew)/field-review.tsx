@@ -22,10 +22,10 @@ import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
 import { CrewTaskBoundary, useCrewIdentity, TASK_MODE_CHIP } from './tasks';
 import { repairSupplementBlock, crewLocalReadUnavailable, fieldCapabilityBlock, validateCrewTaskDetail, getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, getFieldTaskGeometryReal, getFieldTaskHistoryReal, isCrewResourceId,
-  type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact } from '../../src/api/crewApi';
+  type CrewTask, type FieldTaskGeometry, type FieldMeasurementInput, type FieldPositionProofInput, type FieldSubmissionViewFact, type FieldVisitObservation } from '../../src/api/crewApi';
 import { chooseCrewPosition, crewPositionSources, crewPositionInputError } from '../../src/utils/crew-position-proof';
 import { currentFieldSupplementReason } from '../../src/utils/crew-field-supplement';
-import { prepareFieldRepairSupplement, reconcileFieldDraft, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, canResumeUnsentFieldDraft, resumeUnsentFieldDraft, measurementTemplate, saveFieldMeasurements,
+import { prepareFieldRepairSupplement, reconcileFieldDraft, fieldVisitObservationAllowed, validateFieldVisitObservation, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, canResumeUnsentFieldDraft, resumeUnsentFieldDraft, measurementTemplate, saveFieldMeasurements,
   uploadFieldCapture, cancelFieldUpload, uploadAndSubmitFieldDraft, acknowledgeFieldResult, fieldDraftPending, fieldErrorMessage, downloadFieldPhoto, removeLocalFieldCapture,
   type FieldDraft } from '../../src/api/crewFieldDraft';
 import { prepareRepairSupplement, dispatchRepair, readRepairHistory, repairRuntime, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
@@ -140,7 +140,14 @@ function SubmissionPosition({ proof }: { proof: FieldPositionProofInput | null |
 }
 
 function SubmissionMeasurements({ submission }: { submission: FieldSubmissionViewFact }) {
-  return <>{(submission.measurements??[]).map(m=><View key={m.sampleId} style={styles.measurementResult}>
+  const visit=submission.visitObservation;
+  return <>{visit?<View style={styles.measurementResult}>
+    <Text style={typography.labelLg}>{visit.outcome==='DEFECT_NOT_OBSERVED'?'Không thấy lỗi tại hiện trường':visit.outcome==='SITE_INACCESSIBLE'?'Không tiếp cận được vị trí':'Kết quả chuyến kiểm tra chưa nhận diện'}</Text>
+    <Text style={styles.muted}>Thời điểm ghi nhận: {new Date(visit.occurredAt).toLocaleString('vi-VN',{timeZoneName:'short'})}</Text>
+    {visit.inspectedArea?<Text style={styles.resultText}>Phạm vi đã kiểm tra: {visit.inspectedArea}</Text>:null}
+    <Text style={styles.resultText}>{visit.detail}</Text>
+    <Text style={styles.muted}>Hồ sơ chưa đủ dữ liệu đo; đang chờ PM đánh giá.</Text>
+  </View>:null}{(submission.measurements??[]).map(m=><View key={m.sampleId} style={styles.measurementResult}>
     <View style={styles.resultHeading}><Text style={[typography.labelLg,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{m.value==null?'Chưa đo':`${m.value} ${m.unit}`}</Text></View>
     {m.value==null&&m.unknownReason?<Text style={styles.muted}>{m.unknownReason}</Text>:null}
     <View style={styles.resultRow}><Text style={styles.resultLabel}>Dụng cụ</Text><Text style={styles.resultText}>{crewInstrumentLabel(m.instrument)}</Text></View>
@@ -265,6 +272,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const identity=useCrewIdentity();
   const [draft,setDraft]=useState<FieldDraft|null>(null);
   const [measurements,setMeasurements]=useState<FieldMeasurementInput[]>([]);
+  const [visitObservation,setVisitObservation]=useState<FieldVisitObservation|null>(null);
   const newMainSampleId = useRef<string | null>(null);
   const [showMeasurementChoices,setShowMeasurementChoices]=useState(false);
   const [showMeasurements,setShowMeasurements]=useState(params.section==='measurements');
@@ -337,6 +345,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     let revokedDraft=false;
     try {
       const runtime=await openFieldRuntime(c);
+      if(!current(c))return;
       try{saved=await loadFieldDraft(c,runtime);}catch(e){
         revokedDraft=(e as Error | null)?.message==='field_assignment_reassigned';
         localError=fieldErrorMessage(e);
@@ -377,6 +386,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       const prior = previous?.measurements?.length ? previous.measurements : [];
       setPreviousMeasurements(prior);
       if (!refresh && !localError) {
+        setVisitObservation(saved?.visitObservation??null);
         newMainSampleId.current = saved?.measurements.length ? null : initial?.sampleId ?? null;
         setMeasurements(saved?.measurements.length ? saved.measurements : initial ? [initial] : []);
       }
@@ -408,6 +418,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           setDraft(saved);setLatest(null);setVerifiedTask(snapshot.data);setVerifiedEtag(snapshot.etag);setLocalOnly(true);
           setPositionGeometry(null);setRepairRecovery(null);
           if(!refresh){
+            setVisitObservation(saved?.visitObservation??null);
             setLocationProof(saved?.locationProof??null);
             setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));
             setRawValues({});
@@ -438,6 +449,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const repairAccepted=repairContext?.attempt?.review?.decision==='ACCEPT';
   const linkedSubmission=!!latest?.id&&!!repairContext?.attempt?.attemptId&&repairContext.attempt.effectiveSubmissionId===latest.id;
   const frozen=!!draft?.command;
+  const visitAllowed=!!verifiedTask&&fieldVisitObservationAllowed(verifiedTask)&&!draft?.repairClaim&&!supplementMode;
   const positionSources=crewPositionSources(verifiedTask,positionGeometry);
   const positionInputError=crewPositionInputError(locationProof,chainage,positionSources.segments);
   const normalMeasurement=(verifiedTask?.mode==='NORMAL'||verifiedTask?.mode==='CONDITIONAL_FT')&&!draft?.repairClaim&&!supplementMode;
@@ -492,7 +504,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const submitDisabled=busy||cancelling||frozen||normalMeasurement||!!block;
   const showMeasurementFeedback=fastTrack&&!signedMode&&!taskReadOnly&&!frozen&&
     (submitAttempted||(normalMeasurement&&params.validation==='assessment'&&params.section==='measurements'));
-  const measurementFeedback=showMeasurementFeedback?measurementSubmitFeedback(measurements):[];
+  const ordinaryMeasurementIssues=submitAttempted&&!fastTrack&&!visitObservation?measurementDraftIssues(measurements).filter(issue=>issue.invalid):[];
+  const measurementFeedback=showMeasurementFeedback?measurementSubmitFeedback(measurements):ordinaryMeasurementIssues;
   const feedbackBySample=new Map(measurementFeedback.map(issue=>[issue.sampleId,issue.message]));
   const invalidChainage=!!measurementValidationMessage(chainage);
   const fieldSubmitIssue=(source:FieldDraft, firstMeasurementIssue?:DraftIssue):DraftIssue|undefined=>{
@@ -562,6 +575,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       if(action==='replay'||action==='reconcile')saved=await reconcileFieldDraft(c,action==='replay',draft?.command?.key);
       else if(action==='new')saved=await acknowledgeFieldResult(c);
       else saved=await loadFieldDraft(c,runtime);
+      if(!current(c))return;
       if(action==='submit'){
         if(fastTrack){
           if(!current(c))return;
@@ -572,24 +586,29 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             return;
           }
           setSubmitAttempted(false);
-        }else{
+        }else if(!visitObservation){
           const invalid=measurementDraftIssues(measurements).filter(issue=>issue.invalid);
-          if(invalid.length){setShowMeasurements(true);setEditingSampleId(invalid[0].sampleId??null);setNotice(invalid.map(issue=>issue.message).join('\n'));setNoticeDetail('Bổ sung các mục đã liệt kê trong Số đo hiện trường.');return;}
+          if(invalid.length){setSubmitAttempted(true);setShowMeasurements(true);setEditingSampleId(invalid[0].sampleId??null);setNotice(invalid.map(issue=>issue.message).join('\n'));setNoticeDetail('Bổ sung các mục đã liệt kê trong Số đo hiện trường.');return;}
         }
       }
       if(action==='save'||action==='submit'||action==='camera') {
         if(saved.command)throw Error('field_command_pending');
-        if(Object.values(rawValues).some(v=>v.trim()!==''&&(!Number.isFinite(Number(v.replace(',','.')))||Number(v.replace(',','.'))<0)))throw Error('field_measurements_required');
+        if(!visitObservation&&Object.values(rawValues).some(v=>v.trim()!==''&&(!Number.isFinite(Number(v.replace(',','.')))||Number(v.replace(',','.'))<0)))throw Error('field_measurements_required');
         if(chainage.trim()!==''&&(!Number.isFinite(Number(chainage.replace(',','.')))||Number(chainage.replace(',','.'))<0))throw Error('field_measurements_required');
         const proof=locationProof?{...locationProof,observedChainageMeters:chainage.trim()===''?null:Number(chainage.replace(',','.'))}:null;
         newMainSampleId.current = null;
-        saved=await saveFieldMeasurements(c,measurements,proof);
+        if(visitObservation){
+          if(!visitAllowed)throw Error('field_visit_observation_not_allowed');
+          if(action==='submit')validateFieldVisitObservation(visitObservation);
+        }
+        saved=await saveFieldMeasurements(c,visitObservation?[]:measurements,proof,visitObservation);
+        if(!current(c))return;
         if(action==='save'&&current(c)){setShowMeasurements(false);setShowPosition(false);setEditingSampleId(null);}
       }
       if(action==='camera') {
         if(current(c)){
           if(showEvidenceSection){returnToEvidence.current=c;setShowEvidenceSection(false);}
-          router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{})}});
+          router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:verifiedTask?.mode==='MEASURE_ONLY'?'MEASUREMENT':saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{})}});
         }
         return;
       }
@@ -768,7 +787,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <CrewTaskStatus status={verifiedTask?.status ?? task.status} label={fieldTaskStatusLabel(verifiedTask?.status ?? task.status)} />
         </View>
         <View style={styles.summaryHeader}>
-          {serverLoaded&&latest?<Chip label={linkedSubmission&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons)?'Hồ sơ: Đã liên kết lượt sửa chữa':`${finalConfirmed||repairAccepted?'Kết quả lúc nộp':'Hồ sơ'}: ${fieldSubmissionReadinessLabel(latest.readiness,latest.missingReasons)}`} variant={latest.readiness==='READY'?'approved':'status-pending'} uppercase={false}/>:null}
+          {serverLoaded&&latest?<Chip label={linkedSubmission&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons)?'Lần gửi trước: Đã liên kết lượt sửa chữa':`Lần gửi trước: ${fieldSubmissionReadinessLabel(latest.readiness,latest.missingReasons)}`} variant={latest.readiness==='READY'?'approved':'status-pending'} uppercase={false}/>:null}
           <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại hồ sơ hiện trường" style={({pressed})=>[styles.refreshAction,pressed&&styles.refreshPressed,{opacity:busy||cancelling||loading?0.5:1}]} disabled={busy||cancelling||loading} onPress={()=>void load(true)}><MaterialIcons name="refresh" size={18} color={colors.secondary}/><Text style={styles.actionLabel}>Tải lại</Text></CrewPressable>
         </View>
         {supplementMode||draft?.repairClaim?<Text style={styles.muted}>{supplementMode?'Bổ sung hồ sơ sửa chữa':'Đo kiểm sau sửa chữa'}</Text>:null}
@@ -821,6 +840,25 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       {localOnly?<Card style={styles.card}><Text style={styles.sectionTitle}>Đang làm việc với dữ liệu đã tải</Text><Text style={styles.muted}>Chỉ lưu nháp trên máy. Kết nối mạng để xác minh trạng thái và gửi hồ sơ.</Text></Card>:null}
       {draft&&(serverLoaded||localOnly)&&!localRecoveryBlocked?<>
         {!taskReadOnly&&!frozen?<>
+        {visitAllowed?<Card style={styles.card}>
+          <Text style={typography.labelLg}>Kết quả tại hiện trường</Text>
+          <View style={styles.choiceRow} accessibilityRole="radiogroup" accessibilityLabel="Kết quả tại hiện trường">
+            {([{value:null,label:'Ghi số đo'},{value:'DEFECT_NOT_OBSERVED',label:'Không thấy lỗi'},{value:'SITE_INACCESSIBLE',label:'Không tiếp cận được'}] as const).map(choice=>{const selected=(visitObservation?.outcome??null)===choice.value;return <CrewPressable key={choice.value??'measure'} accessibilityRole="radio" accessibilityLabel={choice.label} accessibilityState={{selected,disabled:busy||cancelling}} style={({pressed})=>[styles.positionOption,selected&&styles.positionOptionSelected,pressed&&styles.refreshPressed]} disabled={busy||cancelling} onPress={()=>{
+              if(busy||cancelling)return;
+              setVisitObservation(choice.value?{outcome:choice.value,occurredAt:visitObservation?.occurredAt??new Date().toISOString(),detail:visitObservation?.detail??'',...(choice.value==='DEFECT_NOT_OBSERVED'?{inspectedArea:visitObservation?.inspectedArea??''}:{})}:null);
+              setSubmitAttempted(false);
+            }}><MaterialIcons name={selected?'radio-button-checked':'radio-button-unchecked'} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{choice.label}</Text></CrewPressable>;})}
+          </View>
+          {visitObservation?<>
+            <Text style={styles.muted}>Thời điểm ghi nhận: {new Date(visitObservation.occurredAt).toLocaleString('vi-VN',{timeZoneName:'short'})}</Text>
+            <Button appearance="warm" variant="text" title="Ghi nhận lại thời điểm" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,occurredAt:new Date().toISOString()});}}/>
+            {visitObservation.outcome==='DEFECT_NOT_OBSERVED'?<View><InputField appearance="warm" label="Phạm vi đã kiểm tra (bắt buộc)" value={visitObservation.inspectedArea??''} error={(visitObservation.inspectedArea?.length??0)>500?'Phạm vi tối đa 500 ký tự.':undefined} multiline onChangeText={inspectedArea=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,inspectedArea});}}/><Text style={styles.muted}>{(visitObservation.inspectedArea?.length??0).toLocaleString('vi-VN')}/500 ký tự</Text></View>:null}
+            <View><InputField appearance="warm" label="Mô tả thực tế (bắt buộc)" value={visitObservation.detail} error={visitObservation.detail.length>1000?'Mô tả tối đa 1000 ký tự.':undefined} multiline onChangeText={detail=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,detail});}}/><Text style={styles.muted}>{visitObservation.detail.length.toLocaleString('vi-VN')}/1.000 ký tự</Text></View>
+            <Text style={styles.muted}>Chỉ bổ sung ảnh, GPS thực tế. PM sẽ xem xét kết quả này.</Text>
+            <Button appearance="warm" variant="secondary" title="Lưu kết quả chuyến kiểm tra" disabled={busy||cancelling} onPress={()=>void run('save')}/>
+          </>:null}
+        </Card>:null}
+        {!visitObservation?<>
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><MaterialIcons name="straighten" size={24} color={colors.primaryDark}/></View>
           {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{m.value===null?'Chưa đo':`${m.value} ${m.unit}`}</Text></View>)}
@@ -841,6 +879,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <SafeAreaProvider>
           <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader subtitle="Số đo hiện trường" showBack onBack={()=>{if(!busy){if(frozen)setShowMeasurements(false);else void run('save');}}}/>}>
             <CrewContentTransition ready={showMeasurements}><View style={styles.measurementBody}>
+              {ordinaryMeasurementIssues.length ? <Text testID="measurement-submit-error" accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>Chưa gửi được hồ sơ. Bổ sung số đo được đánh dấu bên dưới.</Text> : null}
               {!showFastTrackRequirements ? <Text style={styles.muted}>Chọn số đo để nhập hoặc chỉnh sửa.</Text> : null}
           {showFastTrackRequirements ? <View style={styles.measurementRequirements} accessibilityLiveRegion="polite">
             <Text style={styles.sectionTitle}>Số đo cần thực hiện</Text>
@@ -911,11 +950,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </SafeAreaScreen>
           </SafeAreaProvider>
         </Modal>
+        </>:null}
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Vị trí quan sát</Text><MaterialIcons name="place" size={24} color={colors.primaryDark}/></View>
           <View style={styles.positionSummary}><MaterialIcons name={draft.locationProof?"location-on":"location-off"} size={22} color={colors.secondary}/><View style={styles.flex}>
             <Text style={typography.labelLg}>{positionSources.choices.find(c=>c.value===draft.locationProof?.checklist)?.label??'Chưa bổ sung vị trí'}</Text>
-            <Text style={styles.positionHintText}>{draft.locationProof?.observedChainageMeters!=null?`Lý trình ${draft.locationProof.observedChainageMeters} m`:draft.locationProof?.observedSlabId?`Ký hiệu tấm: ${draft.locationProof.observedSlabId}`:draft.locationProof?'Chưa có dấu mốc quan sát':'Cần bổ sung vị trí hiện trường'}</Text>
+            <Text style={styles.positionHintText}>{draft.locationProof?.observedChainageMeters!=null?`Lý trình ${draft.locationProof.observedChainageMeters} m`:draft.locationProof?.observedSlabId?`Ký hiệu tấm: ${draft.locationProof.observedSlabId}`:draft.locationProof?'Chưa có dấu mốc quan sát':visitObservation?'Không bắt buộc với kết quả chuyến kiểm tra':'Cần bổ sung vị trí hiện trường'}</Text>
           </View></View>
           <Button appearance="warm" variant="secondary" style={styles.compactAction} title={taskReadOnly?'Xem vị trí':'Chỉnh vị trí'} disabled={busy||cancelling} onPress={()=>{setNotice('');setShowErrorDetail(false);setShowPosition(true);}}/>
         </Card>
@@ -961,14 +1001,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             {photoBatchActions}
           </FieldEvidenceScreen></SafeAreaProvider>
         </Modal>:null}
-        {block?<Text style={styles.muted}>{block}</Text>:null}
+        {block&&(!signedMode||localRecoveryBlocked)?<Text style={styles.muted}>{block}</Text>:null}
         {normalMeasurement?<Card style={styles.card}>
           <View style={styles.helpHeading}><MaterialIcons name="fact-check" size={22} color={colors.primaryDark}/><Text style={styles.helpTitle}>Đánh giá trước sửa</Text><CrewPressable accessibilityRole="button" accessibilityLabel="Hướng dẫn đánh giá trước sửa" accessibilityState={{expanded:showAssessmentHelp}} style={({pressed})=>[styles.helpToggle,pressed&&styles.refreshPressed]} onPress={()=>setShowAssessmentHelp(v=>!v)}><MaterialIcons name={showAssessmentHelp?"expand-less":"help-outline"} size={22} color={colors.secondary}/></CrewPressable></View>
           {showAssessmentHelp?<Text style={styles.muted}>Sau khi lưu số đo và tải ảnh, mở theo dõi thi công để gửi đánh giá trước sửa.</Text>:null}
           <Button appearance="warm" variant="primary" title="Mở theo dõi thi công" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>
         </Card>:null}
         {!signedMode&&!taskReadOnly&&!frozen&&!normalMeasurement?<View style={styles.submitActions}>
-          <Button appearance="warm" variant="primary" title={supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>void run('submit')}/>
+          <Button appearance="warm" variant="primary" title={visitObservation?'Gửi kết quả chuyến kiểm tra':supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!visitObservation&&!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>void run('submit')}/>
           {submitIssue?<View>
             <Text style={styles.errorText} accessibilityLiveRegion="polite">{submitIssueSample?`${fieldMeasurementTitle(submitIssueSample.type)} · `:''}{submitIssue.message}</Text>
             <Button appearance="warm" variant="text" title={submitIssue.section==='measurements'?'Mở số đo':submitIssue.section==='position'?'Mở vị trí':'Mở ảnh bằng chứng'} onPress={()=>openSubmitIssue(submitIssue)}/>
@@ -1002,8 +1042,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       {serverLoaded&&latest&&repairContext?<Button appearance="warm" variant="secondary" title={linkedSubmission||finalConfirmed||repairAccepted?'Xem hồ sơ hoàn tất':'Tiếp tục hồ sơ hoàn tất'} disabled={busy||cancelling||loading} onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
       <Modal visible={!!deleteTarget} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setDeleteTarget(null)}>
         <View style={styles.modalBackdrop}><View style={styles.confirmModal} accessibilityViewIsModal>
-          <Text style={styles.sectionTitle}>Xóa ảnh cục bộ?</Text>
-          <Text style={styles.muted}>Chỉ ảnh đã chứng minh còn LOCAL mới được xóa. Ảnh đang tải, đã xác minh hoặc có lệnh chưa đối soát sẽ được giữ nguyên.</Text>
+        <Text style={styles.sectionTitle}>Xóa ảnh khỏi nháp?</Text>
+        <Text style={styles.muted}>Ảnh này sẽ bị xóa khỏi nháp trên máy. Ảnh đã gửi lên máy chủ được giữ nguyên.</Text>
           <View style={styles.modalActions}><Button appearance="warm" variant="text" title="Hủy" onPress={()=>setDeleteTarget(null)} /><Button appearance="warm" variant="secondary" title="Xóa ảnh" onPress={confirmRemoveLocalCapture} /></View>
         </View></View>
       </Modal>

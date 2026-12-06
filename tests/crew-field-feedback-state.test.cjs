@@ -1,5 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
+const fs=require('node:fs'),vm=require('node:vm');
+const visitScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
+vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.visit=load('src/api/crewFieldDraft.ts');",visitScope);
 function mountedNotice(){
  const props={model:{tone:'success',title:'Đã cập nhật',summary:'Ảnh đã xác minh. Hồ sơ chưa gửi.',detail:''},revision:0,expanded:false,onToggle(){}};
  const s=screen('app/(crew)/field-review.tsx',{expose:'FieldNotice',exportName:'FieldNotice',props,
@@ -34,7 +37,7 @@ async function mounted(options={}){
  const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const navigation=[];
  let focus,cleanup,failSave=false,waitSave=null,submitted=false,detailReads=0,readError=null,uploads=0,currentContext=context;
- let draft={repairClaim:options.repairClaim,measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.captures??(options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}]),command:null};
+ let draft={repairClaim:options.repairClaim,measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.captures??(options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}]),command:null,...options.draft};
  const s=screen('app/(crew)/field-review.tsx',{
  expose:'CrewFieldReviewScreenContent,safeFieldErrorDetail',exportName:'CrewFieldReviewScreenContent',
  props:{task:{id:'task',projectId:'project',task_mode:'MEASURE_ONLY',detail:{status:'InProgress',mode:'MEASURE_ONLY',requiredMeasurementType:1},etag:'version'}},
@@ -43,9 +46,9 @@ async function mounted(options={}){
  'expo-crypto':{randomUUID:()=> 'sample'},
  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
  './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:'session'}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
- '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.code==='ERR_NETWORK'&&!e.response,fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>{detailReads++;if(readError)throw readError;return {data:{status:options.completed?'Completed':submitted?'Submitted':options.previous?'SupplementRequired':'InProgress',mode:options.mode??(options.normal?'NORMAL':'MEASURE_ONLY'),repairContext:options.repairContext,requiredMeasurementType:1,latestSubmissionId:submitted?'receipt':options.previous?'parent':null},etag:'version'};},getFieldSubmissionDetailReal:async()=>({data:{id:submitted?'receipt':'parent',taskId:'task',readiness:options.incomplete?'INCOMPLETE':'READY',missingReasons:options.incomplete?['AFTER_ATTEMPT_BINDING_UNAVAILABLE']:[],measurements:draft.measurements,evidence:options.previous?[{fileId:'retained-file',captureOriginId:'old-photo',purpose:'MEASUREMENT'}]:[]}})},
- '../../src/api/crewFieldDraft':{currentFieldContext:()=>currentContext,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>draft.measurements[0],fieldDraftPending:d=>d.command?.phase==='pending',fieldErrorMessage:e=>e.message,
- saveFieldMeasurements:async()=>{if(waitSave)await waitSave.promise;if(failSave)throw Error('Lưu chưa thành công');return structuredClone(draft);},acknowledgeFieldResult:async()=>({...draft,command:null}),
+ '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.code==='ERR_NETWORK'&&!e.response,fieldCapabilityBlock:(_t,_e,_a,action)=>action==='submit'?options.submitBlock??null:null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>{detailReads++;if(readError)throw readError;return {data:{status:options.completed?'Completed':submitted?'Submitted':options.previous?'SupplementRequired':'InProgress',mode:options.mode??(options.normal?'NORMAL':'MEASURE_ONLY'),purpose:options.purpose,repairContext:options.repairContext,requiredMeasurementType:1,latestSubmissionId:submitted?'receipt':options.previous?'parent':null},etag:'version'};},getFieldSubmissionDetailReal:async()=>({data:{id:submitted?'receipt':'parent',taskId:'task',visitObservation:draft.visitObservation,readiness:options.incomplete||draft.visitObservation?'INCOMPLETE':'READY',missingReasons:draft.visitObservation?[draft.visitObservation.outcome]:options.incomplete?['AFTER_ATTEMPT_BINDING_UNAVAILABLE']:[],measurements:draft.measurements,evidence:options.previous?[{fileId:'retained-file',captureOriginId:'old-photo',purpose:'MEASUREMENT'}]:[]}})},
+ '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>currentContext,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>draft.measurements[0],fieldDraftPending:d=>d.command?.phase==='pending',fieldErrorMessage:e=>e.message,
+ saveFieldMeasurements:async(c,measurements,proof,visitObservation)=>{if(waitSave)await waitSave.promise;if(failSave)throw Error('Lưu chưa thành công');if(options.visitTest&&currentContext.scope===c.scope)draft={...draft,measurements:structuredClone(measurements),locationProof:proof,visitObservation:structuredClone(visitObservation)};return structuredClone(draft);},acknowledgeFieldResult:async()=>({...draft,command:null}),
  uploadFieldCapture:async(d,index,r,onProgress)=>{uploads++;draft.captures[index]={...draft.captures[index],upload:{id:'upload-'+index,status:'UPLOADING'}};onProgress?.(structuredClone(draft),37);await options.onUpload?.(index);draft.captures[index]={...draft.captures[index],verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};onProgress?.(structuredClone(draft));return structuredClone(draft);},
  cancelFieldUpload:async(d,index)=>{draft.captures[index]={...draft.captures[index],cancelState:'BLOCKED',verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};return structuredClone(draft);},
  uploadAndSubmitFieldDraft:async(d,r,onProgress)=>{
@@ -65,6 +68,64 @@ async function mounted(options={}){
 }
 
 function evidenceModal(h){return h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible&&n.props.presentationStyle==='fullScreen');}
+test('signed FIELD editor omits the online submit prerequisite while online editor retains it',async()=>{
+ const submitBlock='Cần bắt đầu nhiệm vụ và đọc mốc bắt đầu đầu tiên từ máy chủ.';
+ for(const signed of [true,false]){
+  const h=await mounted({signed,submitBlock});
+  assert.equal(h.s.nodes().some(n=>n.type==='Text'&&n.props.children?.includes(submitBlock)),!signed);
+  assert.equal(h.submitted(),false);h.s.unmount();
+ }
+});
+function chooseVisit(h,label){const choice=h.s.nodes().find(n=>n.props.accessibilityRole==='radio'&&n.props.accessibilityLabel===label);assert.ok(choice,label);choice.props.onPress();h.s.render();return choice;}
+const visitDetailLabel='Mô tả thực tế (bắt buộc)';
+const visitAreaLabel='Phạm vi đã kiểm tra (bắt buộc)';
+
+for(const [label,outcome] of [['Không thấy lỗi','DEFECT_NOT_OBSERVED'],['Không tiếp cận được','SITE_INACCESSIBLE']])test('FIELD visit screen saves actual '+outcome+' without invented measurements or evidence',async()=>{
+ const h=await mounted({purpose:'Verification',emptyCaptures:true,visitTest:true});
+ const before=Date.now();chooseVisit(h,label);
+ assert.equal(h.s.nodes().find(n=>n.props.accessibilityRole==='radio'&&n.props.accessibilityLabel===label).props.accessibilityState.selected,true);
+ assert.equal(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Chỉnh số đo'),false);
+ h.s.press('Lưu kết quả chuyến kiểm tra');await h.s.flush();
+ const unfinished=h.saved().visitObservation;
+ assert.equal(unfinished.outcome,outcome);assert.equal(unfinished.detail,'');assert.ok(Date.parse(unfinished.occurredAt)>=before);
+ h.s.input(visitDetailLabel,'Ghi nhận thực tế tại hiện trường');
+ if(outcome==='DEFECT_NOT_OBSERVED')h.s.input(visitAreaLabel,'Đoạn tấm đã kiểm tra cạnh cột mốc');
+ else assert.equal(h.s.nodes().some(n=>n.props.label===visitAreaLabel),false);
+ const send=h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Gửi kết quả chuyến kiểm tra');assert.equal(send.props.disabled,false);
+ send.props.onPress();await h.s.flush();
+ assert.equal(h.submitted(),true);assert.deepEqual(h.saved().measurements,[]);assert.deepEqual(h.saved().captures,[]);
+ assert.equal(h.saved().visitObservation.detail,'Ghi nhận thực tế tại hiện trường');assert.equal(h.saved().visitObservation.occurredAt,unfinished.occurredAt);
+ const group=h.s.nodes().find(n=>n.type?.name==='SubmissionMeasurements');assert.ok(group);
+ const text=JSON.stringify(group.type(group.props));assert.match(text,/Ghi nhận thực tế tại hiện trường/);assert.match(text,/chờ PM đánh giá/);assert.match(text,/Thời điểm ghi nhận/);assert.doesNotMatch(text,/Đã sửa|Đủ điều kiện sửa/);h.s.unmount();
+});
+
+test('FIELD visit screen validates notes and inspected area before sending but preserves incomplete local notes',async()=>{
+ const h=await mounted({purpose:'PreMeasurement',emptyCaptures:true,visitTest:true});chooseVisit(h,'Không thấy lỗi');
+ h.s.press('Lưu kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.saved().visitObservation.detail,'');
+ h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),false);
+ h.s.input(visitDetailLabel,'Không thấy lỗi trong phạm vi quan sát');
+ h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),false);
+ h.s.input(visitAreaLabel,'x'.repeat(501));h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),false);
+ h.s.input(visitAreaLabel,'Phạm vi đã kiểm tra thực tế');h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),true);h.s.unmount();
+});
+
+test('FIELD visit screen restores the saved timestamp and notes and clears observation when measurement is selected',async()=>{
+ const visitObservation={outcome:'DEFECT_NOT_OBSERVED',occurredAt:'2026-12-01T02:03:04Z',detail:'Ghi chú đã lưu',inspectedArea:'Tấm đã kiểm tra'};
+ const h=await mounted({purpose:'Verification',visitTest:true,draft:{measurements:[],visitObservation}});
+ assert.equal(h.s.nodes().find(n=>n.props.label===visitDetailLabel).props.value,visitObservation.detail);
+ h.s.press('Lưu kết quả chuyến kiểm tra');await h.s.flush();assert.deepEqual(h.saved().visitObservation,visitObservation);
+ chooseVisit(h,'Ghi số đo');h.s.press('Chỉnh số đo');h.s.render();h.s.press('Lưu nháp số đo');await h.s.flush();assert.equal(h.saved().visitObservation,null);h.s.unmount();
+});
+
+for(const options of [{mode:'NORMAL',purpose:'Verification'},{mode:'CONDITIONAL_FT',purpose:'PreMeasurement'},{purpose:'PostRepair'},{purpose:'Verification',repairClaim:{itemId:'item'}},{purpose:'Verification',supplement:true}])test('FIELD visit choices stay absent outside authorized task '+JSON.stringify(options),async()=>{
+ const h=await mounted(options);assert.equal(h.s.nodes().some(n=>n.props.accessibilityRole==='radiogroup'&&n.props.accessibilityLabel==='Kết quả tại hiện trường'),false);h.s.unmount();
+});
+
+test('FIELD visit screen cannot submit across a session change while saving',async()=>{
+ const h=await mounted({purpose:'Verification',emptyCaptures:true,visitTest:true});chooseVisit(h,'Không tiếp cận được');h.s.input(visitDetailLabel,'Cổng đang đóng');
+ const wait=deferred();h.setWait(wait);h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();h.switchSession();wait.resolve();await h.s.flush();
+ assert.equal(h.submitted(),false);assert.equal(h.saved().command,null);h.s.unmount();
+});
 function openPhotos(h){
  const entry=h.s.nodes().find(n=>n.props.accessibilityLabel==='Mở ảnh bằng chứng');
  assert.ok(entry,'dossier has a compact entry to the evidence screen');entry.props.onPress();h.s.render();
@@ -134,6 +195,15 @@ test('FIELD saving measurements never shows submit spinner and success drops old
  h.s.press('Chỉnh số đo');h.s.render();h.s.press('Lưu nháp số đo');await h.s.flush();
  assert.ok(h.notice().props.revision>revision,'a repeated result must be a new dismissible notification');h.s.unmount();
 });
+
+test('FIELD incomplete measurement explains blocked submission inside the opened editor without uploading',async()=>{
+ const h=await mounted({draft:{measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:null,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp'}]}});
+ h.s.press('Gửi hồ sơ đo kiểm');await h.s.flush();
+ assert.ok(h.s.nodes().some(n=>n.type==='Modal'&&n.props.visible));
+ const alert=h.s.nodes().find(n=>n.props.testID==='measurement-submit-error');
+ assert.ok(alert);assert.match(JSON.stringify(alert.props.children),/Chưa gửi được hồ sơ/);
+ assert.equal(h.uploads(),0);assert.equal(h.submitted(),false);h.s.unmount();
+});
 test('FIELD confirmed frozen command hides redundant disabled submit',async()=>{
  const h=await mounted();h.setCommand({phase:'confirmed'});await h.focus();
  assert.equal(h.s.nodes().some(n=>n.type==='Button'&&['Chỉnh số đo','Chỉnh vị trí','Chụp / chọn ảnh'].includes(n.props.title)),false);
@@ -160,7 +230,7 @@ test('FIELD confirmed send refreshes task and receipt immediately without anothe
 test('FIELD final decision takes precedence over historical FIELD readiness without rewriting it',async()=>{
  const h=await mounted({previous:true,completed:true,incomplete:true,repairContext:{status:'Confirmed',finalDecision:{result:'CONFIRMED'}}});
  assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Sửa chữa: Đã nghiệm thu'));
- assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Kết quả lúc nộp: Chờ liên kết lượt sửa chữa'));
+ assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Lần gửi trước: Chờ liên kết lượt sửa chữa'));
  const banner=h.s.nodes()[0].props.header.props.children[1];
  assert.equal(banner.props.model.title,'Đã nghiệm thu');
  assert.match(banner.props.model.detail,/Ảnh sau sửa chưa liên kết/);
@@ -187,7 +257,7 @@ test('FIELD current linked attempt replaces historical binding warning and opens
  assert.equal(banner.props.model.title,'Đã nộp hồ sơ sửa chữa');
  assert.equal(banner.props.model.summary,'Chờ quản lý đánh giá');
  assert.equal(banner.props.model.tone,'success');
- assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Hồ sơ: Đã liên kết lượt sửa chữa'));
+ assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Lần gửi trước: Đã liên kết lượt sửa chữa'));
  const text=JSON.stringify(h.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
  assert.doesNotMatch(text,/Thông tin còn thiếu|Ảnh sau sửa chưa liên kết/);
  h.s.press('Xem hồ sơ hoàn tất');

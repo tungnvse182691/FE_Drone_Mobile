@@ -18,6 +18,7 @@ function fixture(){
  let stored=structuredClone(l1),current=context,posted=null;const rows=[structuredClone(l1)],calls=[],submissions=new Map([[ids.root,root]]);
  const m=load('src/api/crewFieldDraft.ts',{
    './crewApi':api,
+   './crewFieldReadback':load('src/api/crewFieldReadback.ts'),
    './crewEvidenceCoordinates':load('src/api/crewEvidenceCoordinates.ts'),
  });
  const identity={...context,packageId:ids.package,itemId:ids.item,bindingId:ids.binding,assignmentId:ids.assignment};

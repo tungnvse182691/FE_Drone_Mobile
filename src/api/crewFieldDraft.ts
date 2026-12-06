@@ -16,6 +16,7 @@ import type { MediaVaultReference } from '../offline/mediaVaultAccess';
 import { expiredPartUrlReceipt, sameUploadPartNumbers, type ExpiredPartUrlReceipt, type PartUrlIssuance } from './uploadPartUrlRenewal';
 import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
 import { currentQueueIdentity } from '../offline/upload-queue';
+import { sameFieldVisitObservation, validateFieldVisitReadback } from './crewFieldReadback';
 
 export interface FieldContext { actor: string; scope: string; environment: string; projectId: string; taskId: string }
 export interface FieldCapture {
@@ -54,6 +55,7 @@ export interface FieldDraft extends FieldContext {
   offlineStart?: {snapshotId:string;registrationId:string;deviceId:string;operations:import('./crewOfflineProtocol').OfflineRecord[]};
   captures: FieldCapture[]; measurements: crew.FieldMeasurementInput[];
   locationProof: crew.FieldPositionProofInput | null;
+  visitObservation?: crew.FieldVisitObservation | null;
   command?: { key: string; body: crew.FieldSubmissionInput; ifMatch: string; assignmentId: string;
     phase: 'pending' | 'acknowledged' | 'confirmed' | 'rejected'; responseId?: string; rejectionStatus?: number };
   result?: crew.FieldSubmissionViewFact;
@@ -312,6 +314,7 @@ export function decodeFieldDraft(payload:string): FieldDraft {
   try {
     const value=JSON.parse(payload);
     if (!value || typeof value!=='object' || !Array.isArray(value.captures) || !Array.isArray(value.measurements)) throw Error();
+    validateVisitDraft(value);
     return value;
   } catch { throw new Error('field_draft_invalid'); }
 }
@@ -320,6 +323,7 @@ export async function loadFieldDraft(context: FieldContext, runtime: FieldRuntim
   if (!saved) return newFieldDraft(context);
   if (!sameContext(saved,context)) throw new Error('field_previous_session_requires_reconciliation');
   if (!Array.isArray(saved.captures) || !Array.isArray(saved.measurements)) throw new Error('field_draft_invalid');
+  validateVisitDraft(saved);
   return saved;
 }
 /** Start an empty draft for the current login after an explicit user decision.
@@ -508,6 +512,7 @@ export async function prepareFieldRepairClaim(context: FieldContext,runtime?: Fi
     // Explicit claim can create an empty current-session draft, never adopt old photos/measurements.
     const draft=saved&&sameContext(saved,context)?saved:newFieldDraft(context);
     if(draft.command)throw Error('field_command_pending');
+    if(draft.visitObservation)throw Error('field_visit_observation_not_allowed');
     const fresh=await freshTask(draft,r,'capture');
     if(fresh.data.latestSubmissionId)throw Error('repair_claim_root_required');
     draft.repairClaim=await claimSource(context,fresh.data,r);
@@ -840,11 +845,14 @@ export async function cancelFieldUpload(draft: FieldDraft,index: number,runtime:
   }
 }
 export async function saveFieldMeasurements(context: FieldContext,measurements: crew.FieldMeasurementInput[],
-  locationProof: crew.FieldPositionProofInput | null): Promise<FieldDraft> {
+  locationProof: crew.FieldPositionProofInput | null, visitObservation?: crew.FieldVisitObservation | null): Promise<FieldDraft> {
   return exclusive(context,async()=>{
     const runtime = await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
     draft.measurements=JSON.parse(JSON.stringify(measurements));draft.locationProof=locationProof;
+    if(visitObservation!==undefined)draft.visitObservation=visitObservation?JSON.parse(JSON.stringify(visitObservation)):null;
+    // An unfinished observation may be saved locally; submission validates all required fields.
+    validateVisitDraft(draft);
     await persist(draft,runtime);return draft;
   });
 }
@@ -891,16 +899,43 @@ export function measurementTemplate(type: number, sampleId: string, policyUnit?:
     dimension:isArea?'AREA':'LENGTH',unit,instrument:'',method:'',locationReason:'Chưa có tọa độ quan sát'};
 }
 export function validateFieldMeasurements(draft: FieldDraft): void {
+  if(draft.visitObservation){validateVisitDraft(draft);validateFieldVisitObservation(draft.visitObservation);return;}
   if (!draft.measurements.length || draft.measurements.some(m=>!m.instrument.trim() || !m.method.trim() ||
     (m.value === null ? m.state!=='UNKNOWN' || !m.unknownReason?.trim() : m.state!=='KNOWN' || !Number.isFinite(m.value) || m.value < 0) ||
     ((m.latitude == null || m.longitude == null) ? !m.locationReason?.trim() :
       !Number.isFinite(m.latitude) || !Number.isFinite(m.longitude) || Math.abs(m.latitude)>90 || Math.abs(m.longitude)>180))) throw new Error('field_measurements_required');
+}
+export function fieldVisitObservationAllowed(task:{mode?:unknown;purpose?:unknown}):boolean {
+  return task.mode==='MEASURE_ONLY'&&['Verification','PreMeasurement'].includes(String(task.purpose??''));
+}
+/** Validate persisted shape independently of completion, so unfinished notes survive restart. */
+function validateVisitDraft(draft:FieldDraft):void {
+  const v=draft.visitObservation;
+  if(draft.command&&!sameFieldVisitObservation(v,draft.command.body?.visitObservation))throw Error('field_visit_observation_invalid');
+  if(v==null)return;
+  if(typeof v!=='object'||Array.isArray(v)||!['DEFECT_NOT_OBSERVED','SITE_INACCESSIBLE'].includes(v.outcome)||
+    typeof v.occurredAt!=='string'||typeof v.detail!=='string'||v.detail.length>1000||
+    (v.inspectedArea!=null&&(typeof v.inspectedArea!=='string'||v.inspectedArea.length>500))||
+    (v.outcome==='SITE_INACCESSIBLE'&&v.inspectedArea!=null)||draft.measurements.length||draft.repairClaim||draft.supplement)
+    throw Error('field_visit_observation_invalid');
+}
+export function validateFieldVisitObservation(v:crew.FieldVisitObservation):void {
+  if(!v||typeof v.detail!=='string'||(v.inspectedArea!=null&&typeof v.inspectedArea!=='string'))throw Error('field_visit_observation_invalid');
+  const m=typeof v.occurredAt==='string'?/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$/.exec(v.occurredAt):null;
+  const offset=m?.[2]==='Z'?[0,0]:m?.[2].slice(1).split(':').map(Number);
+  if(!m||!offset||offset[0]>14||offset[1]>59||(offset[0]===14&&offset[1]!==0)||!Number.isFinite(Date.parse(v.occurredAt))||!Number.isFinite(Date.parse(m[1]+'Z'))||
+    !new Date(m[1]+'Z').toISOString().startsWith(m[1])||m[1].startsWith('0000-')||
+    Date.parse(v.occurredAt)===Date.parse('0001-01-01T00:00:00Z')||!v.detail.trim()||v.detail.length>1000||
+    !['DEFECT_NOT_OBSERVED','SITE_INACCESSIBLE'].includes(v.outcome)||
+    (v.outcome==='DEFECT_NOT_OBSERVED'&&(!v.inspectedArea?.trim()||v.inspectedArea.length>500))||
+    (v.outcome==='SITE_INACCESSIBLE'&&v.inspectedArea!=null))throw Error('field_visit_observation_invalid');
 }
 /** A new user intent only. Never replays an existing submission or skips VERIFIED readback. */
 export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,onProgress?: (draft: FieldDraft,captureId: string,transferPercent?: number) => void): Promise<FieldDraft> {
   assertFieldContext(draft,runtime);
   if(draft.command)throw Error('field_command_pending');
   validateFieldMeasurements(draft);
+  if(draft.visitObservation){const fresh=await freshTask(draft,runtime,'submit');if(!fieldVisitObservationAllowed(fresh.data))throw Error('field_visit_observation_not_allowed');}
   // Sequential uploads preserve the durable per-draft journal and cancellation lock.
   for(let index=0;index<draft.captures.length;index++) {
     assertFieldContext(draft,runtime);
@@ -920,6 +955,7 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
     if (cmd?.phase === 'rejected') throw new Error('field_command_rejected');
     if (!cmd) {
       const fresh = await freshTask(draft,runtime,'submit');
+      if(draft.visitObservation&&!fieldVisitObservationAllowed(fresh.data))throw Error('field_visit_observation_not_allowed');
       if(draft.repairClaim) {
         const source=await verifyRepairClaim(draft,fresh.data,runtime);
         if(fresh.data.latestSubmissionId&&!draft.supplement)throw Error('repair_claim_root_required');
@@ -951,7 +987,7 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
           if (file.state!=='VERIFIED' || file.fileId!==e.fileId || file.checksum!==e.checksumSha256 || file.mediaType!==e.mediaType) throw new Error('field_file_not_verified');
         }
       }
-      if (!retained.length && !draft.captures.length) throw new Error('field_verified_evidence_required');
+      if (!draft.visitObservation && !retained.length && !draft.captures.length) throw new Error('field_verified_evidence_required');
       const body: crew.FieldSubmissionInput = {
         originId:runtime.uuid(),startOriginId:fresh.data.firstStartOriginId!,parentSubmissionId:fresh.data.latestSubmissionId??null,
         measurements:JSON.parse(JSON.stringify(draft.measurements)),locationProof:draft.locationProof,
@@ -959,6 +995,7 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
           mediaType:c.mediaType,capturedAt:c.capturedAt,attemptChecklist:draft.repairClaim&&c.purpose==='AFTER'&&c.postRepairCapture?'POST_REPAIR_CAPTURE':null,
           ...crewEvidenceGpsFields(c.coordinates)}))],
         captureType:draft.repairClaim?'REPAIR_CLAIM':'MEASUREMENT',repaired:draft.repairClaim?true:null,unrepairedReason:null,
+        ...(draft.visitObservation?{visitObservation:JSON.parse(JSON.stringify(draft.visitObservation))}:{}),
       };
       cmd = {key:runtime.uuid(),body:JSON.parse(JSON.stringify(body)),ifMatch:fresh.etag,assignmentId:fresh.data.assignmentId!,phase:'pending'};
       draft.command = cmd; await persist(draft,runtime);
@@ -968,6 +1005,9 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
       const fresh = await guarded(draft,runtime,()=>runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId));
       runtime.api.validateCrewTaskDetail(fresh.data,fresh.etag,draft.projectId,draft.taskId,draft.actor);
       if (fresh.data.assignmentId !== cmd.assignmentId) throw new Error('field_assignment_changed');
+      if(cmd.body.visitObservation&&(!fieldVisitObservationAllowed(fresh.data)||cmd.body.captureType!=='MEASUREMENT'||
+        (cmd.body.measurements??[]).length||cmd.body.repaired!=null||cmd.body.unrepairedReason!=null))throw Error('field_visit_observation_not_allowed');
+      if(cmd.body.visitObservation)validateFieldVisitObservation(cmd.body.visitObservation);
       if(cmd.body.captureType==='REPAIR_CLAIM')await verifyRepairClaim(draft,fresh.data,runtime);
       try {
         const result = await guarded(draft,runtime,()=>runtime.api.submitFieldTaskReal(draft.projectId,draft.taskId,cmd!.body,cmd!.ifMatch,cmd!.key));
@@ -989,6 +1029,7 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
       if(draft.supplement)validateRepairSupplementReadback(read.data,cmd.body,draft.supplement);
       else validateRepairClaimReadback(read.data,cmd.body);
     }
+    validateFieldVisitReadback(read.data,cmd.body);
     for (const evidence of cmd.body.evidence??[]) if (!(read.data.evidence??[]).some(e=>e.captureOriginId===evidence.captureOriginId && e.fileId===evidence.fileId && e.checksumSha256===evidence.checksumSha256 && e.purpose===evidence.purpose &&
       sameCrewEvidenceCoordinates(evidence.coordinates,e.coordinates))) throw new Error('field_readback_mismatch');
     for (const measurement of cmd.body.measurements??[]) if (!(read.data.measurements??[]).some(m=>Object.entries(measurement).every(([key,value])=>(m[key as keyof crew.FieldMeasurementInput]??null)===(value??null)))) throw new Error('field_readback_mismatch');
@@ -999,6 +1040,7 @@ export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,r
     const latest = await guarded(draft,runtime,()=>runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId));
     runtime.api.validateCrewTaskDetail(latest.data,latest.etag,draft.projectId,draft.taskId,draft.actor);
     if(latest.data.assignmentId!==cmd.assignmentId)throw Error('field_assignment_changed');
+    if(cmd.body.visitObservation&&(!fieldVisitObservationAllowed(latest.data)||latest.data.latestSubmissionId!==read.data.id||latest.data.status!=='Submitted'))throw Error('field_readback_mismatch');
     if(cmd.body.captureType==='REPAIR_CLAIM'&&(latest.data.latestSubmissionId!==read.data.id||latest.data.status!=='Submitted'))throw Error('field_readback_mismatch');
     if(cmd.body.captureType==='REPAIR_CLAIM')await verifyRepairClaim(draft,latest.data,runtime);
     cmd.phase='confirmed';draft.result=read.data;await persist(draft,runtime);return draft;
@@ -1062,6 +1104,8 @@ export function fieldErrorMessage(error: unknown): string {
     repair_claim_readback_invalid:'Dữ liệu đọc lại chưa khớp hồ sơ sửa chữa gốc. Chưa xác nhận gửi thành công.',
   };
   if(repairMessages[message])return repairMessages[message];
+  if(message==='field_visit_observation_invalid')return 'Bổ sung thời điểm, mô tả thực tế (tối đa 1000 ký tự) và phạm vi đã kiểm tra nếu không thấy lỗi (tối đa 500 ký tự). Chuyến kiểm tra không kèm số đo hoặc hồ sơ sửa chữa.';
+  if(message==='field_visit_observation_not_allowed')return 'Nhiệm vụ này không cho phép gửi kết quả chuyến kiểm tra chưa đo. Tải lại trạng thái nhiệm vụ.';
   const messages: Record<string,string>={field_previous_session_requires_reconciliation:'Có nháp thuộc phiên đăng nhập cũ. Đã khóa gửi lại để tránh ghi trùng; cần đối soát hồ sơ cũ.',field_session_changed:'Phiên đội sửa chữa đã thay đổi. Đã dừng thao tác.',field_verified_evidence_required:'Cần ảnh đã được máy chủ xác minh trước khi gửi.',field_measurements_required:'Nhập số đo hoặc lý do chưa đo, dụng cụ, phương pháp và lý do thiếu GPS.',field_verification_pending:'Máy chủ đang xác minh ảnh. Tải lại trạng thái; chưa được gửi hồ sơ.',field_command_rejected:'Lệnh đã bị từ chối. Xem lỗi, tải lại rồi xác nhận tạo nháp mới.',field_unknown_outcome_use_reconcile:'Kết quả lệnh cũ chưa xác định. Dùng đối soát hoặc gửi lại đúng lệnh đã lưu.',field_upload_cancel_pending:'Đang hủy hoặc đối soát phiên tải ảnh. Ảnh cục bộ vẫn được giữ.',field_upload_not_cancellable:'Phiên ảnh không còn ở trạng thái cho phép hủy. Đọc lại trạng thái máy chủ.',field_upload_session_missing:'Ảnh chưa có phiên tải để hủy.',field_cancel_receipt_invalid:'Biên nhận hủy không khớp phiên ảnh. Cần đối soát trước khi thao tác tiếp.'};
   if (messages[message]) return messages[message];
   if (message && /[À-ỹ]/.test(message)) return message;

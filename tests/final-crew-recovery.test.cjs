@@ -10,6 +10,7 @@ function fixture(kind='FIELD_START'){const actor=id(),project=id(),origin=id(),e
  const journal={checkpoint:async(r,items)=>{checkpoints.push(items);return {...r,verifiedItems:[...(r.verifiedItems??[]),...items]};},checkpointTerminal:async(r,item)=>({...r,terminalItems:[...(r.terminalItems??[]),item]}),transition:async(r,phase,v)=>{phases.push(phase);return {...r,phase,receipt:v??r.receipt};}};
  const w=load('src/api/crewOfflineWorkflow.ts',{'./crewApi':{isCrewResourceId:guid,isRepairItemVersion:()=>true}});
  const deps={'../api/crewOfflineWorkflow':{...w,requireOfflineNativeAcceptance:()=>{},readOfflineResource:async(_i,_p,kind,resource)=>{reads.push({kind,resource});return kind==='batches'?result:originResult;}},'../api/crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:{assignmentId:assignment},etag:'fresh'}),validateCrewTaskDetail:()=>{}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineJournal':{openOfflineJournal:async()=>journal},'../utils/uuid':{uuidv4:id}};
+ deps['../api/crewFieldReadback']=load('src/api/crewFieldReadback.ts');
  const s=load('src/offline/crewSignedSync.ts',deps);
  return {s,w,record,item,receipt,d,phases,checkpoints,reads,setBatch:v=>result=v,setOrigin:v=>originResult=v,deps};}
 
@@ -133,4 +134,22 @@ test('FINAL pending recovery origin transport failure never ACKs or rewrites imm
  const h=fixture();h.record.receipt=pendingReceipt(h);const original=JSON.stringify(h.record),reader=h.deps['../api/crewOfflineWorkflow'].readOfflineResource;
  h.deps['../api/crewOfflineWorkflow'].readOfflineResource=async(...args)=>{if(args[2]==='origins')throw {response:{status:403}};return reader(...args);};
  await assert.rejects(h.s.reconcileSignedBatch(h.record));assert.equal(h.checkpoints.length,0);assert.equal(h.phases.length,0);assert.equal(JSON.stringify(h.record),original);
+});
+
+for(const recovery of [false,true])for(const fault of ['none','missing','changed','complete','wrong-task'])test(`visit recovery validates saved observation before durable checkpoint: ${recovery}/${fault}`,async()=>{
+ const h=fixture('FIELD_SUBMISSION'),body=JSON.parse(h.record.body);
+ const visit={outcome:'SITE_INACCESSIBLE',occurredAt:'2026-12-05T10:00:00Z',detail:'Lối vào đang đóng'};
+ body.operations[0].fieldSubmission={originId:h.d.originId,startOriginId:id(),captureType:'MEASUREMENT',measurements:[],evidence:[],visitObservation:visit};
+ h.record.body=JSON.stringify(body);if(recovery){h.record.phase='UNKNOWN_OUTCOME';delete h.record.receipt;}
+ const read={id:h.item.effectId,taskId:h.d.taskId,rootId:h.item.effectId,parentId:null,captureType:'MEASUREMENT',measurements:[],evidence:[],repaired:null,unrepairedReason:null,readiness:'INCOMPLETE',missingReasons:['SITE_INACCESSIBLE'],visitObservation:visit};
+ if(fault==='missing')delete read.visitObservation;
+ if(fault==='changed')read.visitObservation={...visit,detail:'Khác nội dung đã ký'};
+ if(fault==='complete')read.readiness='READY';
+ if(fault==='wrong-task')read.taskId=id();
+ h.deps['../api/crewApi'].getFieldSubmissionDetailReal=async(project,task,submission)=>{assert.equal(project,h.record.projectId);assert.equal(task,h.d.taskId);assert.equal(submission,h.item.effectId);return {data:read};};
+ h.deps['../api/crewFieldReadback']=load('src/api/crewFieldReadback.ts');
+ const original=h.record.body,run=()=>recovery?h.s.recoverSignedOrigins(h.record):h.s.reconcileSignedBatch(h.record);
+ if(fault==='none'){const result=await run();assert.equal(result.verifiedItems.length,1);assert.equal(result.phase,recovery?'UNKNOWN_OUTCOME':'RECONCILED');}
+ else {await assert.rejects(run(),/field_readback_mismatch/);assert.equal(h.checkpoints.length,0);assert.equal(h.phases.length,0);}
+ assert.equal(h.record.body,original);
 });

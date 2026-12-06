@@ -33,7 +33,7 @@ function mount(options={}){
    '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
    './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:context.scope}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Đo kiểm'}}},
    '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>({data:options.taskRead?options.taskRead(++reads,detail):detail,etag:'version'}),getFieldSubmissionDetailReal:async()=>({data:{...submission,measurements:[],evidence:[]}}),getFieldTaskHistoryReal:async()=>options.history?options.history():{events:[event]}},
-   '../../src/api/crewFieldDraft':{currentFieldContext:()=>context,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>null,measurementTemplate:()=>null,fieldDraftPending:()=>false,fieldErrorMessage:e=>e.message},
+   '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:()=>false,currentFieldContext:()=>context,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>null,measurementTemplate:()=>null,fieldDraftPending:()=>false,fieldErrorMessage:e=>e.message},
   }});
  const text=()=>JSON.stringify(s.nodes().map(n=>n.props.children));
  return {s,text,blur:()=>cleanup?.(),switchSession:()=>context={...context,scope:'other'},refocus:async()=>{cleanup?.();cleanup=focus();await s.flush();}};

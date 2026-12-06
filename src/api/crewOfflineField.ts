@@ -9,7 +9,7 @@ import { fieldCoreHash, type OfflineRecord } from './crewOfflineProtocol';
 import { prepareSignedFieldBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
-import { validateFieldMeasurements, signedCaptureReady, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from './crewFieldDraft';
+import { validateFieldMeasurements, fieldVisitObservationAllowed, signedCaptureReady, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from './crewFieldDraft';
 import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
 
 /** Explicit local mode: never invoked as a fallback from a forbidden HTTP read.
@@ -117,9 +117,13 @@ export async function prepareOfflineFieldSubmission(identity:QueueIdentity,proje
     draft.projectId!==projectId||draft.taskId!==taskId)throw Error('field_session_changed');
   if(draft.command||draft.result||draft.supplement||draft.repairClaim)throw Error('offline_field_submission_source_not_supported');
   validateFieldMeasurements(draft);
-  if(!draft.captures.length||draft.captures.some(c=>!signedCaptureReady(c)))
+  if((!draft.visitObservation&&!draft.captures.length)||draft.captures.some(c=>!signedCaptureReady(c)))
     throw Error('field_evidence_not_verified');
   const source=await readOfflineFieldTask(identity,projectId,taskId);crewReadGuard(identity);
+  // API-127 snapshot uses taskMode; API-080 editor uses mode. Read only the
+  // authenticated snapshot field, never infer permission from purpose alone.
+  if(draft.visitObservation&&!fieldVisitObservationAllowed({mode:source.facts.taskMode,purpose:source.facts.purpose}))
+    throw Error('field_visit_observation_not_allowed');
   const localOps=draft.offlineStart?validateLocalStart(draft,source,identity):[];
   if(!localOps.length&&source.facts.status!=='InProgress')throw Error('offline_field_submission_not_available');
   for(const o of localOps)if(o.corePayloadHash!==await fieldCoreHash(o,generateChecksum))throw Error('offline_local_start_source_mismatch');
@@ -165,7 +169,8 @@ export async function prepareOfflineFieldSubmission(identity:QueueIdentity,proje
       evidence:draft.captures.map(c=>({captureOriginId:c.id,fileId:c.upload?.fileId??null,purpose:c.purpose,...(c.size!=null?{sizeBytes:c.size}:{}),
         checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt,attemptChecklist:null,
         ...crewEvidenceGpsFields(c.coordinates)})),
-      locationProof:draft.locationProof,captureType:'MEASUREMENT',repaired:null,unrepairedReason:null,deviceId:source.deviceId}};
+      locationProof:draft.locationProof,captureType:'MEASUREMENT',repaired:null,unrepairedReason:null,deviceId:source.deviceId,
+      ...(draft.visitObservation?{visitObservation:draft.visitObservation}:{})}};
   op.corePayloadHash=await fieldCoreHash(op,generateChecksum);crewReadGuard(identity);
   return prepareSignedFieldBatch(identity,projectId,source.registrationId,[...localOps,op],generateChecksum);
 }

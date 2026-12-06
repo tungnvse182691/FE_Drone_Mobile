@@ -383,6 +383,17 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         if(copy.proof.kind==='signed-field-batch'){
           const repairOperations=new Set<string>();
           for(const op of JSON.parse(copy.body).operations??[]){
+            // This bootstrap deliberately has no local assessment lineage. Check
+            // the exclusion under the same lock as INSERT, including older sessions.
+            if(copy.proof.serverAssessmentOnly===true){
+              if(op.kind!=='REPAIR_EXECUTION_START')throw Error('repair_assessment_source_changed');
+              if(records.some(r=>r.projectId===copy.projectId&&r.proof.kind==='signed-field-batch'&&
+                (JSON.parse(r.body).operations??[]).some((old:{kind?:string;taskId?:string})=>
+                  old.kind==='REPAIR_ASSESSMENT'&&old.taskId===op.taskId)))throw Error('repair_assessment_source_changed');
+              const drafts=await tx.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T05B_FIELD');guard();
+              if(drafts.some(row=>{const d=JSON.parse(row.payload);return d.actor===owner.actor&&d.environment===owner.environment&&
+                d.projectId===copy.projectId&&d.taskId===op.taskId;}))throw Error('repair_assessment_source_changed');
+            }
             if(['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].includes(op.kind)){
               const operationKey=JSON.stringify([op.kind,op.taskId,op.repair?.resourceId]);
               if(repairOperations.has(operationKey))throw Error('repair_signed_command_pending');

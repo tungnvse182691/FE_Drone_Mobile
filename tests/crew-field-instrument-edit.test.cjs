@@ -33,7 +33,7 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
       '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail(){},
         getFieldInspectionTaskDetailReal:async()=>({data:{mode,status,requiredMeasurementType,latestSubmissionId:submission?.id},etag:'version'}),
         getFieldSubmissionDetailReal:async()=>({data:submission})},
-      '../../src/api/crewFieldDraft':{
+      '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:()=>false,
         currentFieldContext:()=>context, openFieldRuntime:async()=>({}),
         loadFieldDraft:async()=>structuredClone(saved), measurementTemplate:templateScope.template,
         fieldDraftPending:d=>!!d.command, fieldErrorMessage:e=>e.message,

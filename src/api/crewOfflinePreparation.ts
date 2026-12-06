@@ -2,11 +2,84 @@ import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, prepareDeviceEnrollment, prepareDeviceSnapshot, reconcileDeviceIntent, recoverInterruptedDeviceIntent } from './crewOfflineDevice';
-import { dispatchOfflineIntent, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
-import { getFieldInspectionTaskDetailReal, crewTaskFromWire, validateCrewTaskDetail } from './crewApi';
+import { dispatchOfflineIntent, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, validateRepairSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
+import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, isCrewResourceId, crewTaskFromWire, validateCrewTaskDetail, type RepairEligibilityReadView } from './crewApi';
 import { retainCrewEditorSource, readCrewEditorSource } from './crewOfflineEditorSource';
 import { uuidv4 } from '../utils/uuid';
 import { prepareCrewTimeAnchor } from './crewOfflineTimeAnchor';
+import { initDatabase, openDatabase, saveDraft } from '../offline/database';
+
+const fastTrackProofKind = 'CREW_OFFLINE_FAST_TRACK_ELIGIBILITY';
+const fastTrackProofRefreshes = new Map<string,Promise<void>>();
+const fastTrackProofRevisions = new Map<string,number>();
+interface FastTrackProof {
+  binding: string;
+  eligibility: RepairEligibilityReadView;
+  etag: string;
+}
+function fastTrackProofSource(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot) {
+  crewReadGuard(identity);
+  const repair=validateRepairSnapshot(snapshot,identity);
+  if(repair.mode!=='FastTrack'||repair.state!=='Assigned'||repair.currentExecutionStartId!=null||
+    !['authorizationId','policyRevisionId','originalCrewFirstStartId','currentAssessmentId'].every(k=>isCrewResourceId(repair[k]))||
+    typeof repair.policyContentHash!=='string'||!/^[a-f0-9]{64}$/i.test(repair.policyContentHash))throw Error('offline_fasttrack_authority_source_required');
+  const id=fastTrackProofKind+':'+JSON.stringify([identity.environment,identity.role,identity.actor,identity.partition,identity.scope,projectId,snapshot.id]);
+  const binding=JSON.stringify([identity.environment,identity.role,identity.actor,identity.partition,identity.scope,projectId,
+    snapshot.id,snapshot.contentHash,snapshot.taskId,snapshot.assignmentId,snapshot.taskVersion,snapshot.deviceRegistrationId,
+    repair.packageId,repair.itemId,repair.bindingId,repair.itemVersion,repair.authorizationId,repair.policyRevisionId,
+    repair.policyContentHash,repair.originalCrewFirstStartId,repair.currentAssessmentId]);
+  return {id,binding,repair};
+}
+function validateFastTrackProof(proof:FastTrackProof,binding:string,repair:Record<string,unknown>) {
+  const v=proof?.eligibility;
+  if(proof?.binding!==binding||!v||v.eligible!==true||v.activation!=='ELIGIBLE'||v.itemId!==repair.itemId||
+    v.bindingId!==repair.bindingId||v.assessmentId!==repair.currentAssessmentId||v.policyRevisionId!==repair.policyRevisionId||
+    v.policyContentHash!==repair.policyContentHash||v.policyState!=='CONFIGURED'||!Array.isArray(v.missingReasons)||v.missingReasons.length!==0||
+    !/^h4-eligibility-v1-[a-f0-9]{64}$/.test(v.version)||proof.etag!==`"${v.version}"`||
+    typeof v.originalVerifiedStart!=='string'||typeof v.executionExpiresAt!=='string'||
+    !Number.isFinite(Date.parse(v.originalVerifiedStart))||!Number.isFinite(Date.parse(v.executionExpiresAt))||
+    Date.parse(v.originalVerifiedStart)>Date.now()||Date.parse(v.executionExpiresAt)<=Date.now()||
+    Date.parse(v.executionExpiresAt)<=Date.parse(v.originalVerifiedStart))throw Error('offline_fasttrack_authority_source_required');
+  return proof;
+}
+/** GET evidence only: the original window is never derived, reset or promoted to admission authority. */
+export async function retainOfflineFastTrackEligibility(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot):Promise<void> {
+  const {id}=fastTrackProofSource(identity,projectId,snapshot);
+  fastTrackProofRevisions.set(id,(fastTrackProofRevisions.get(id)??0)+1);
+  // Serialize refreshes so an older positive response cannot overwrite a newer denial.
+  const previous=fastTrackProofRefreshes.get(id)??Promise.resolve();
+  const refresh=previous.catch(()=>{}).then(()=>retainFastTrackProof(identity,projectId,snapshot));
+  fastTrackProofRefreshes.set(id,refresh);
+  try {await refresh;} finally {if(fastTrackProofRefreshes.get(id)===refresh)fastTrackProofRefreshes.delete(id);}
+}
+async function retainFastTrackProof(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot):Promise<void> {
+  const {id,binding,repair}=fastTrackProofSource(identity,projectId,snapshot);
+  const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
+  // A failed refresh or newer denial must not leave an earlier positive read active.
+  await saveDraft(db,id,fastTrackProofKind,{binding,eligibility:null,etag:null});crewReadGuard(identity);
+  const read=await getRepairEligibilityReal(projectId,String(repair.packageId),String(repair.itemId));crewReadGuard(identity);
+  const proof=validateFastTrackProof({binding,eligibility:read.data,etag:read.etag},binding,repair);
+  const detail=await getFieldInspectionTaskDetailReal(projectId,snapshot.taskId);crewReadGuard(identity);
+  validateCrewTaskDetail(detail.data,detail.etag,projectId,snapshot.taskId,identity.actor);
+  const ctx=detail.data.repairContext;
+  if(detail.data.version!==snapshot.taskVersion||detail.data.assignmentId!==snapshot.assignmentId||
+    detail.data.assignedToUserId!==identity.actor||detail.data.firstStartOriginId!==repair.originalCrewFirstStartId||
+    detail.data.status!=='InProgress'||detail.data.mode!=='CONDITIONAL_FT'||ctx?.mode!=='FAST_TRACK'||
+    ctx.packageId!==repair.packageId||ctx.itemId!==repair.itemId||ctx.bindingId!==repair.bindingId||ctx.itemVersion!==repair.itemVersion)
+    throw Error('offline_fasttrack_authority_source_required');
+  validateFastTrackProof(proof,binding,repair);
+  await saveDraft(db,id,fastTrackProofKind,{...proof});crewReadGuard(identity);
+}
+/** Local read for a new signed start only. Signed/pending bytes never consume a refreshed proof. */
+export async function readOfflineFastTrackEligibility(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot):Promise<FastTrackProof> {
+  const {id,binding,repair}=fastTrackProofSource(identity,projectId,snapshot);
+  if(fastTrackProofRefreshes.has(id))throw Error('offline_fasttrack_authority_source_required');
+  const revision=fastTrackProofRevisions.get(id);
+  const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
+  const row=await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,fastTrackProofKind);crewReadGuard(identity);
+  if(!row||fastTrackProofRefreshes.has(id)||fastTrackProofRevisions.get(id)!==revision)throw Error('offline_fasttrack_authority_source_required');
+  return validateFastTrackProof(JSON.parse(row.payload) as FastTrackProof,binding,repair);
+}
 
 export type CrewOfflinePreparationStatus =
   | 'UNAVAILABLE'
@@ -86,6 +159,11 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
     }
   } catch { /* Snapshot remains usable for signed commands; editor source stays unavailable. */ }
   crewReadGuard(identity);
+  if ((snapshot.snapshot as { repair?: { mode?: string } })?.repair?.mode === 'FastTrack') {
+    try { await retainOfflineFastTrackEligibility(identity,projectId,snapshot); }
+    catch { /* Missing/current denial stays unavailable for signed FastTrack start. */ }
+    crewReadGuard(identity);
+  }
   if ((snapshot.snapshot as { repair?: { mode?: string } })?.repair?.mode === 'Normal') {
     try {
       validateDevice(device, identity, snapshot.deviceRegistrationId);
@@ -235,6 +313,7 @@ export async function recoverAndDownloadCrewOfflineTask(
   projectId: string,
   taskId: string,
   serverVersion?: string,
+  forceRefresh = false,
 ): Promise<OfflineTaskDownloadResult> {
   requireOfflineNativeAcceptance(identity);
   crewReadGuard(identity);
@@ -294,6 +373,6 @@ export async function recoverAndDownloadCrewOfflineTask(
   }
 
   const headReceipt = head?.receipt as SourceSnapshot | undefined;
-  const shouldRefresh = !!head && head.phase === 'RECONCILED' && !!serverVersion && !!headReceipt?.taskVersion && headReceipt.taskVersion !== serverVersion;
+  const shouldRefresh = !!head && head.phase === 'RECONCILED' && (forceRefresh || !!serverVersion && !!headReceipt?.taskVersion && headReceipt.taskVersion !== serverVersion);
   return downloadCrewOfflineTaskDetailed(identity, projectId, taskId, shouldRefresh);
 }

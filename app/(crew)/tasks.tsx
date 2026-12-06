@@ -16,7 +16,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { apiClient } from '../../src/api/client';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import {
-  crewInboxOptions, crewTaskFromWire, crewTaskIsComplete, crewTaskActionBlock,
+  crewInboxOptions, crewTaskFromWire, crewTaskActionBlock,
   getFieldInspectionTaskDetailReal, isCrewResourceId, validateCrewTaskDetail,
   crewAssignmentCanOpen, crewLocalReadUnavailable, type CrewListQuery, type CrewTask, type OperationalCrewTask,
 } from '../../src/api/crewApi';
@@ -191,13 +191,14 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
   </Card>;
 }
 /** Mount children only after an owner-scoped detail read. A new sid unmounts old task UI. */
-type TaskBoundaryProps = { operational: false; localDraft?: boolean; children: (task: CrewTask) => React.ReactNode } |
+type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask) => React.ReactNode } |
   { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
 function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
 export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const router = useRouter();
   const operational = props.operational !== false;
   const localDraft = props.operational === false && props.localDraft === true;
+  const [detailRead, setDetailRead] = useState<{ key: string; online: boolean } | null>(null);
   const client = useQueryClient();
   const pathname = usePathname();
   const params = useLocalSearchParams<{ id?: string; projectId?: string }>();
@@ -207,6 +208,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const projectId = typeof params.projectId === 'string' ? params.projectId : item?.projectId ?? '';
   const validIds = isCrewResourceId(id) && isCrewResourceId(projectId);
   const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id, localDraft];
+  const detailReadKey = JSON.stringify(queryKey);
   const assertCurrent = () => {
     const current = useAuthStore.getState();
     if (!inbox.enabled || passwordSessionIdentity(current.token) !== inbox.scope ||
@@ -229,6 +231,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
         if (owner) try { await retainCrewEditorSource(owner, detailTask); } catch { /* Online detail remains usable; offline storage is optional until verified. */ }
         assertCurrent();
       }
+      setDetailRead({ key: detailReadKey, online: true });
       return detailTask;
       } catch (error) {
         // Revoke a previous snapshot after any definitive HTTP/contract denial.
@@ -241,6 +244,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
           if (owner) try {
             const saved = await readCrewEditorSource(owner, projectId, id);
             assertCurrent();
+            setDetailRead({ key: detailReadKey, online: false });
             return saved;
           } catch (savedError) {
             if ((savedError as Error)?.message === 'field_assignment_reassigned') {
@@ -285,7 +289,13 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     {!validIds && id ? <CrewInboxState inbox={inbox} /> : null}
     <Button appearance="warm" variant="secondary" title="Danh sách nhiệm vụ" onPress={() => router.replace('/(crew)/tasks')} />
   </SafeAreaScreen>;
-  return <React.Fragment key={`${inbox.environment}:${inbox.scope}:${projectId}:${id}`}>{props.operational === false ? props.children(task) : isOperational(task) ? props.children(task) : null}</React.Fragment>;
+  return <React.Fragment key={`${inbox.environment}:${inbox.scope}:${projectId}:${id}`}>{props.operational === false
+    // Cached query objects may be structurally shared or survive a route remount.
+    // Only this mounted boundary's current online read enables online actions.
+    ? localDraft && props.localDraftFallback && (readUnavailable || detailRead?.key !== detailReadKey || !detailRead.online)
+      ? props.localDraftFallback(task, () => { void refetch(); }, query.isFetching)
+      : props.children(task)
+    : isOperational(task) ? props.children(task) : null}</React.Fragment>;
 }
 
 export type TaskModeFilter = 'ALL' | 'NORMAL' | 'CONDITIONAL_FT' | 'MEASURE_ONLY';
@@ -331,6 +341,11 @@ export function crewTaskCodePreview(code: string): string {
   return prefix + value.slice(0, 8) + (value.length > 8 ? '…' : '');
 }
 
+/** Counts describe loaded assignments in the same filter scope, not server totals. */
+export function crewTaskTabCount(key: TaskSegment, selected: TaskSegment, tasks: CrewTask[], cachedTasks: CrewTask[] | undefined, ready: boolean): number | '—' {
+  return key === selected ? ready ? tasks.length : '—' : cachedTasks?.length ?? '—';
+}
+
 const ACCEPTANCE_FILTERS = [
   { key: 'ALL', label: 'Tất cả tiếp nhận' }, { key: 'PENDING', label: 'Chờ tiếp nhận' },
   { key: 'ACCEPTED', label: 'Đã nhận' }, { key: 'REJECTED', label: 'Đã từ chối' },
@@ -372,20 +387,7 @@ export default function CrewTasksScreen() {
     mode: modeFilter === 'ALL' ? undefined : modeFilter,
     acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
   }, true);
-  // Reuse an already loaded, actor/environment-scoped inbox for summary only.
-  // No extra request, no global totals inferred from a server-filtered page.
-  const cached = inbox.enabled ? client.getQueryData?.<NonNullable<typeof inbox.query.data>>([
-    ...crewInboxOptions(inbox.scope ?? '').queryKey, inbox.environment,
-  ]) : undefined;
-  const summaryItems = new Map<string, CrewTask>();
-  for (const page of cached?.pages ?? []) for (const item of page.items) {
-    if (item.crewId?.toLowerCase() === inbox.user?.id.toLowerCase() && isCrewResourceId(item.assignmentId) && isCrewResourceId(item.id)) {
-      summaryItems.set(item.assignmentId!.toLowerCase(), crewTaskFromWire(item));
-    }
-  }
-  const loaded = summaryItems.size ? [...summaryItems.values()] : inbox.tasks;
-  const completed = loaded.filter(crewTaskIsComplete).length;
-  const asOf = (summaryItems.size ? cached : inbox.query.data)?.pages[0]?.asOf;
+  const asOf = inbox.query.data?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
   const segments: { key: TaskSegment; label: string; icon: 'list' | 'check-circle-outline' | 'layers'; tone: string; background: string }[] = [
@@ -396,7 +398,24 @@ export default function CrewTasksScreen() {
   // API037 has already applied the AND filters across the full server collection.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
   const groups = crewTasksDueGroups(list, Date.now(), segment);
-  const tabCount = (key: TaskSegment) => summaryItems.size ? (key === 'done' ? completed : key === 'active' ? loaded.filter(task => !crewTaskIsComplete(task) && !['CANCELLED', 'REJECTED', 'UNKNOWN'].includes(task.status.toUpperCase())).length : loaded.filter(task => ['CANCELLED', 'REJECTED', 'UNKNOWN'].includes(task.status.toUpperCase())).length) : key === segment && !inbox.query.isPending ? list.length : '—';
+  const tabCount = (key: TaskSegment) => {
+    const cached = inbox.enabled ? client.getQueryData?.<NonNullable<typeof inbox.query.data>>([
+      ...crewInboxOptions(inbox.scope ?? '', undefined, {
+        statusGroup: key === 'active' ? 'INCOMPLETE' : key === 'done' ? 'COMPLETED' : 'OTHER',
+        status: key === 'active' && statusFilter !== 'ALL' ? statusFilter : undefined,
+        mode: modeFilter === 'ALL' ? undefined : modeFilter,
+        acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
+      }).queryKey, inbox.environment,
+    ]) : undefined;
+    const assignments = new Map<string, CrewTask>();
+    for (const page of cached?.pages ?? []) for (const item of page.items) {
+      if (item.crewId?.toLowerCase() === inbox.user?.id.toLowerCase() && isCrewResourceId(item.assignmentId) && isCrewResourceId(item.id)) {
+        assignments.set(item.assignmentId!.toLowerCase(), crewTaskFromWire(item));
+      }
+    }
+    return crewTaskTabCount(key, segment, list, cached ? [...assignments.values()] : undefined,
+      inbox.enabled && !inbox.query.isPending && search.trim() === debouncedSearch);
+  };
   const ripple = { color: '#1A1D2020' };
 
   return <View style={styles.screen}>
@@ -420,7 +439,7 @@ export default function CrewTasksScreen() {
             </Pressable>;
           })}
         </View>
-        <Text style={[typography.caption, v2.summaryCaption]}>Trong các nhiệm vụ đã tải · {loadedTime === '—' ? 'Chưa có thời gian tải' : `Tải lúc ${loadedTime}`}</Text>
+        <Text style={[typography.caption, v2.summaryCaption]}>Đã tải theo bộ lọc · {loadedTime === '—' ? 'Chưa có thời gian tải' : `Tải lúc ${loadedTime}`}</Text>
         <View style={v2.searchRow}>
           <View style={v2.searchField}>
             <MaterialIcons name="search" size={20} color={v2Palette.muted} />

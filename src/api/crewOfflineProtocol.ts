@@ -16,7 +16,8 @@ const schemas:Record<string,Field[]> = {
  action: fields('reason:string assignedToUserId:guid? handover:handover?'),
  handover: fields('performedPortionState:string summary:string startOriginId:guid submissionIds:guid[] recipientUserId:guid?'),
  start: fields('originId:guid claimedAt:date deviceId:guid? monotonicMilliseconds:int? bootId:string? offlineProof:string?'),
- submission: fields('originId:guid startOriginId:guid parentSubmissionId:guid? measurements:measurement[]? evidence:evidence[]? locationProof:position? captureType:string repaired:bool? unrepairedReason:string? deviceId:guid?'),
+ submission: fields('originId:guid startOriginId:guid parentSubmissionId:guid? measurements:measurement[]? evidence:evidence[]? locationProof:position? captureType:string repaired:bool? unrepairedReason:string? deviceId:guid? visitObservation:visitObservation?'),
+ visitObservation: fields('outcome:string occurredAt:date detail:string inspectedArea:string?'),
  measurement: fields('sampleId:string type:string value:decimal? state:string unknownReason:string? dimension:string unit:string longitude:double? latitude:double? locationReason:string? instrument:string method:string notes:string?'),
  evidence: fields('captureOriginId:guid fileId:guid? purpose:string checksumSha256:string mediaType:string capturedAt:date? attemptChecklist:string? sizeBytes:int? coordinates:captureCoordinates?'),
  captureCoordinates: fields('longitude:gpsDouble? latitude:gpsDouble? accuracyMeters:gpsDouble? source:string? acquiredAt:date?'),
@@ -88,7 +89,8 @@ function value(type:string,v:unknown):string {
  if(Object.keys(r).some(k=>!fs.some(([name])=>name===k)))return fail();
  return '{'+fs.filter(([name])=>!(((type==='assessment'&&name==='stopConditions')||
    (type==='evidence'&&(name==='sizeBytes'||name==='coordinates'))||
-   (type==='operation'&&name==='timeObservation'))&&r[name]==null))
+   (type==='operation'&&name==='timeObservation')||
+   (type==='submission'&&name==='visitObservation'))&&r[name]==null))
   .map(([name,t])=>offlineWebString(name)+':'+value(t,r[name])).join(',')+'}';
 }
 /** Preserve numeric identity and reject cyclic/non-data inputs before any await. */
