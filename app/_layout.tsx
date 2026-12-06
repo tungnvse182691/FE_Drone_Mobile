@@ -1,11 +1,13 @@
 import 'react-native-gesture-handler';
 import { ReactNode, useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { MaterialIcons } from '@expo/vector-icons';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { AppFontGate } from '../src/components/AppFontGate';
-import { colors } from '../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../src/design-tokens';
 import { Button } from '../src/components/Button';
 import { OperatorLocalTasks } from '../src/components/OperatorLocalTasks';
 import { LocalSavedDrafts } from '../src/components/LocalSavedDrafts';
@@ -103,22 +105,24 @@ function AuthGuard({ children }: { children: ReactNode }) {
             <OperatorLocalTasks onClose={closeLocalTasks} /> :
             showLocalTasks && authRestoreError && !user?.must_change_password &&
               (user?.role_code === 'REPAIR_CREW' || user?.role_code === 'REPORTER') ?
-            <LocalSavedDrafts role={user.role_code} onClose={closeLocalTasks} /> : <>
-          <Image source={require('../assets/logo_hoanghai.png')} style={styles.loadingLogo} resizeMode="contain" />
+            <LocalSavedDrafts role={user.role_code} onClose={closeLocalTasks} /> : <SafeAreaView style={styles.recoverySafeArea}>
+          <ScrollView contentContainerStyle={styles.recoveryContent}>
+          <View style={styles.logoBacking}><Image source={require('../assets/logo_hoanghai.png')} style={styles.loadingLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
           {authRestoreError ? <View style={styles.sessionRecovery}>
-            <Text style={styles.sessionTitle}>Chưa kết nối được phiên đăng nhập</Text>
-            <Text style={styles.sessionDescription}>Kiểm tra kết nối rồi thử lại. Nội dung đang gửi được giữ trên máy.</Text>
-            <Button variant="primary" title="Thử lại" onPress={() => { void useAuthStore.getState().restoreRefreshToken(); }} />
+            <MaterialIcons name="cloud-off" size={28} color={colors.secondary} style={styles.recoveryIcon} />
+            <Text accessibilityRole="header" style={styles.sessionTitle}>Chưa kết nối được phiên đăng nhập</Text>
+            <Text style={styles.sessionDescription}>Dữ liệu đang gửi vẫn được giữ trên máy. Kết nối lại để khôi phục phiên.</Text>
             {user?.role_code === 'DRONE_OPERATOR' && !user.must_change_password ?
-              <Button variant="text" title="Xem nhiệm vụ đã tải" onPress={() => setShowLocalTasks(true)} /> : null}
+              <Button appearance="warm" variant="primary" title="Xem nhiệm vụ đã tải" onPress={() => setShowLocalTasks(true)} /> : null}
             {(user?.role_code === 'REPAIR_CREW' || user?.role_code === 'REPORTER') && !user.must_change_password ?
-              <Button variant="text" title="Xem bản nháp đã lưu" onPress={() => setShowLocalTasks(true)} /> : null}
-            <Button variant="text" title="Đến màn đăng nhập" onPress={() => {
+              <Button appearance="warm" variant="primary" title="Xem bản nháp đã lưu" onPress={() => setShowLocalTasks(true)} /> : null}
+            <Button appearance="warm" variant="secondary" title="Thử lại" onPress={() => { void useAuthStore.getState().restoreRefreshToken(); }} />
+            <Button appearance="warm" variant="text" title="Đến màn đăng nhập" onPress={() => {
               useAuthStore.getState().dismissAuthRestore();
               router.replace('/(auth)');
             }} />
           </View> : <ActivityIndicator size="large" color={colors.primary} />}
-          </>}
+          </ScrollView></SafeAreaView>}
         </View>
       ) : null}
       {showWebOnlyToast ? <Toast type="warning" message={WEB_ONLY_ROLE_MESSAGE} duration={WEB_ONLY_TOAST_MS} /> : null}
@@ -139,13 +143,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.background,
   },
   loadingLogo: {
-    width: 220,
-    height: 120,
+    width: '100%',
+    height: 72,
   },
-  sessionRecovery: { width: '100%', maxWidth: 400, paddingHorizontal: 24, gap: 16 },
-  sessionTitle: { fontFamily: 'Roboto-Bold', fontSize: 20, lineHeight: 28, color: colors.secondary, textAlign: 'center' },
-  sessionDescription: { fontFamily: 'Roboto', fontSize: 15, lineHeight: 22, color: colors.secondary, textAlign: 'center' },
+  recoverySafeArea: {flex: 1, width: '100%'},
+  recoveryContent: {flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.md, gap: spacing.lg},
+  logoBacking: {width: '55%', maxWidth: 180, padding: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.shell},
+  recoveryIcon: {alignSelf: 'center'},
+  sessionRecovery: {width: '100%', maxWidth: 400, gap: spacing.md},
+  sessionTitle: {...typography.titleLg, color: colors.neutral, textAlign: 'center'},
+  sessionDescription: {...typography.bodyMd, color: colors.secondary, textAlign: 'center'},
 });

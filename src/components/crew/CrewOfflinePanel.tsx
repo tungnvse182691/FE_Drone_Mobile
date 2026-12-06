@@ -321,7 +321,11 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     }
     return <>
       {notices}
-      {loaded && !error && !groups.size ? <Text style={styles.description}>Chưa có bản tải. Mở nhiệm vụ khi có mạng để tải dữ liệu.</Text> : null}
+      {loaded && !error && !groups.size ? <View style={styles.emptyDownloads}>
+        <MaterialIcons name="download-for-offline" size={28} color={colors.secondary}/>
+        <Text style={styles.title}>Chưa có nhiệm vụ đã tải</Text>
+        <Text style={styles.description}>Mở nhiệm vụ khi có mạng và chọn tải dữ liệu offline.</Text>
+      </View> : null}
       {[...groups].map(([key, versions]) => <View key={key} style={styles.versionGroup}>
         <Pressable accessibilityRole="button" accessibilityLabel={`${recordHeading(versions[0], preparation)} · ${versions.length} bản tải`} accessibilityState={{expanded: expandedTasks.includes(key)}} style={styles.link}
           onPress={() => setExpandedTasks(keys => keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key])}>
@@ -388,6 +392,7 @@ const styles = StyleSheet.create({
   warning: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: `${colors.warning}14`, marginBottom: spacing.md },
   warningText: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
   intro: { ...typography.bodyMd, color: colors.secondary, marginBottom: spacing.md },
+  emptyDownloads: {padding:spacing.lg,gap:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.lg,marginBottom:spacing.md},
   versionGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
   panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
   softAction: { backgroundColor: colors.accentSubtle, alignSelf: 'flex-start', maxWidth: '100%' },

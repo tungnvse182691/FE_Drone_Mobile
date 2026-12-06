@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from './Button';
 import { InputField } from './InputField';
 import { fieldMeasurementTitle } from '../utils/crew-field-presentation';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../design-tokens';
 import { useAuthStore } from '../store/auth';
 import { loadLocalDraftSummaries, openLocalCrewMeasurementDraft, saveLocalCrewMeasurementDraft, type LocalCrewMeasurementDraft, type LocalDraftReadIdentity, type LocalDraftSummary } from '../offline/localDraftRead';
 
@@ -66,17 +66,17 @@ export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentit
         <Text style={styles.caption}>{role === 'REPAIR_CREW' ? 'Dữ liệu cục bộ · Chưa gửi' : 'Chỉ xem trên thiết bị'}</Text>
       </View>
       <Text accessibilityRole="header" style={styles.title}>Bản nháp đã lưu</Text>
-      <Text style={styles.body}>{editor ? 'Chỉnh giá trị số đo đã lưu. Ảnh, nguồn đo và lệnh đã ký được giữ nguyên.' : role === 'REPAIR_CREW'
-        ? 'Có thể chỉnh số đo của nháp chưa ký đủ ngữ cảnh. Kết nối lại và khôi phục phiên để gửi hồ sơ.'
-        : 'Dữ liệu trên máy của phiên này. Khôi phục phiên đăng nhập để tiếp tục xử lý.'}</Text>
+      <Text style={styles.body}>{editor ? 'Chỉ chỉnh số đo nháp chưa ký. Ảnh và nguồn đo được giữ nguyên.' : role === 'REPAIR_CREW'
+        ? 'Tiếp tục nháp trên máy. Khôi phục phiên khi có mạng để gửi hồ sơ.'
+        : 'Bản lưu của phiên này. Khôi phục đăng nhập để tiếp tục.'}</Text>
       {notice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text> : null}
     </View>
-    {editor ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+    {editor ? <KeyboardAvoidingView style={styles.editor} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       {editor.measurements.map((m, index) => <InputField key={index} appearance="warm" label={fieldMeasurementTitle(m.type)} unit={m.unit}
         value={values[index]} keyboardType="decimal-pad" onChangeText={value => setValues(previous => previous.map((old, i) => i === index ? value : old))} />)}
-      <Button title="Lưu nháp trên thiết bị" variant="primary" loading={busy} disabled={busy} onPress={() => void save()} />
-      <Button title="Quay lại danh sách nháp" variant="secondary" disabled={busy} onPress={() => { Keyboard.dismiss(); setEditor(null); setNotice(''); }} />
-    </ScrollView> : <FlatList data={rows} keyExtractor={row => row.key} contentContainerStyle={styles.content}
+      <Button appearance="warm" title="Lưu nháp trên thiết bị" variant="primary" loading={busy} disabled={busy} onPress={() => void save()} />
+      <Button appearance="warm" title="Quay lại danh sách nháp" variant="secondary" disabled={busy} onPress={() => { Keyboard.dismiss(); setEditor(null); setNotice(''); }} />
+    </ScrollView></KeyboardAvoidingView> : <FlatList data={rows} keyExtractor={row => row.key} contentContainerStyle={styles.content}
       ListEmptyComponent={<View style={styles.empty} accessibilityLiveRegion="polite">
         {loading ? <ActivityIndicator color={colors.brandGold} /> :
           <View style={styles.stateIcon}>
@@ -89,7 +89,7 @@ export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentit
           : 'Dữ liệu phiên cũ vẫn được giữ trên máy. Kết nối lại để kiểm tra.'}</Text>
       </View>}
       ListFooterComponent={<View style={styles.footer}>
-        <Button variant="secondary" title="Quay lại khôi phục phiên" onPress={onClose}
+        <Button appearance="warm" variant="secondary" title="Quay lại khôi phục phiên" onPress={onClose}
           icon={<MaterialIcons name="arrow-back" size={20} color={colors.secondary} importantForAccessibility="no" />} />
       </View>}
       renderItem={({item}) => <View style={styles.card}>
@@ -98,7 +98,7 @@ export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentit
         {item.photoCount>0||item.measurementCount>0?<Text style={styles.body}>{item.photoCount>0?`${item.photoCount} ảnh`:''}{item.photoCount>0&&role==='REPAIR_CREW'&&item.measurementCount>0?' · ':''}{role==='REPAIR_CREW'&&item.measurementCount>0?`${item.measurementCount} số đo`:''}</Text>:null}
         <Text style={styles.caption}>{item.hasCommand ? 'Có lệnh đã lưu · Cần đối soát khi kết nối lại' : 'Bản nháp cục bộ · Chưa gửi'}</Text>
         <Text style={styles.caption}>Đã lưu {new Date(item.updatedAt).toLocaleString('vi-VN')}</Text>
-        {role === 'REPAIR_CREW' && !item.hasCommand && item.measurementCount > 0 ? <Button title="Chỉnh số đo nháp" variant="secondary" disabled={busy}
+        {role === 'REPAIR_CREW' && !item.hasCommand && item.measurementCount > 0 ? <Button appearance="warm" title="Chỉnh số đo nháp" variant="secondary" disabled={busy}
           onPress={() => void edit(item.key)} /> : null}
       </View>}/>}
   </SafeAreaView>;
@@ -106,13 +106,14 @@ export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentit
 
 const styles = StyleSheet.create({
   root: {flex: 1, width: '100%', backgroundColor: colors.surfaceAlt},
-  header: {padding: spacing.lg, paddingBottom: spacing.sm, gap: spacing.sm},
+  editor: {flex: 1},
+  header: {padding: spacing.md, paddingBottom: spacing.sm, gap: spacing.sm},
   localLabel: {flexDirection: 'row', alignItems: 'center', gap: spacing.xs},
   title: {...typography.titleLg, color: colors.neutral},
   body: {...typography.bodyMd, color: colors.secondary},
   caption: {...typography.caption, color: colors.secondary},
   reference: {...typography.labelLg, color: colors.neutral},
-  content: {padding: spacing.lg, gap: spacing.md},
+  content: {padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md},
   empty: {padding: spacing.lg, gap: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.border},
   stateIcon: {alignSelf: 'flex-start', marginBottom: spacing.sm},

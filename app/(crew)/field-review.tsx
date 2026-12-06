@@ -148,10 +148,13 @@ function SubmissionMeasurements({ submission }: { submission: FieldSubmissionVie
     <Text style={styles.resultText}>{visit.detail}</Text>
     <Text style={styles.muted}>Hồ sơ chưa đủ dữ liệu đo; đang chờ PM đánh giá.</Text>
   </View>:null}{(submission.measurements??[]).map(m=><View key={m.sampleId} style={styles.measurementResult}>
-    <View style={styles.resultHeading}><Text style={[typography.labelLg,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{m.value==null?'Chưa đo':`${m.value} ${m.unit}`}</Text></View>
+    <Text style={styles.resultMeasureLabel}>{fieldMeasurementTitle(m.type)}</Text>
+    <Text style={styles.resultMeasureValue}>{m.value==null?'Chưa đo':`${m.value} ${m.unit}`}</Text>
     {m.value==null&&m.unknownReason?<Text style={styles.muted}>{m.unknownReason}</Text>:null}
-    <View style={styles.resultRow}><Text style={styles.resultLabel}>Dụng cụ</Text><Text style={styles.resultText}>{crewInstrumentLabel(m.instrument)}</Text></View>
-    <View style={styles.resultRow}><Text style={styles.resultLabel}>Phương pháp</Text><Text style={styles.resultText}>{m.method||'Chưa có thông tin'}</Text></View>
+    <View style={styles.measurementMetadata}>
+      <Text style={styles.measurementMetadataText}>Dụng cụ: {crewInstrumentLabel(m.instrument)}</Text>
+      <Text style={styles.measurementMetadataText}>Phương pháp: {m.method||'Chưa có thông tin'}</Text>
+    </View>
     {m.latitude!=null&&m.longitude!=null?<View style={styles.resultRow}><Text style={styles.resultLabel}>Tọa độ đo</Text><Text style={styles.resultText}>{m.latitude}, {m.longitude}</Text></View>:null}
   </View>)}</>;
 }
@@ -1070,19 +1073,19 @@ const styles = StyleSheet.create({
   evidenceSummaryIcon:{width:48,height:48,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
   evidenceSummaryCopy:{flex:1,gap:spacing.xs},
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
-  measurementBody: {gap:spacing.md,paddingBottom:spacing.lg},
-  measurementRequirements: {backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,padding:spacing.md,gap:spacing.sm,borderWidth:1,borderColor:colors.border},
+  measurementBody: {gap:spacing.lg,paddingBottom:spacing.lg},
+  measurementRequirements: {paddingHorizontal:spacing.sm,gap:spacing.md},
   measurementRequirement: {gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
   measurementHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:spacing.sm},
   measurementRequirementTitle: {flexGrow:1,flexShrink:1,flexBasis:140},
   measurementStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,flexShrink:1},
-  measurementRange: {...typography.labelLg,color:colors.primaryDark,flexShrink:1},
+  measurementRange: {...typography.caption,color:colors.secondary,flexShrink:1},
   measurementHeading: {flexGrow:1,flexShrink:1,flexBasis:150,gap:spacing.xs},
   measurementTitle: {...typography.labelLg,color:colors.neutral},
   measurementKind: {...typography.caption,color:colors.secondary},
   measurementToggle: {flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,padding:12,minHeight:72,backgroundColor:colors.surface},
   measurementToggleOpen: {backgroundColor:colors.accentSubtle},
-  measurementValue: {...typography.labelLg,color:colors.neutral,flexShrink:1,textAlign:'right',backgroundColor:colors.shell,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderRadius:radius.md},
+  measurementValue: {...typography.titleLg,color:colors.primaryDark,flexShrink:1,fontVariant:['tabular-nums']},
   measurementUnknown: {...typography.bodyMd},
   measurementSecondary: {backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
   measurementUnitSelected: {backgroundColor:colors.accentSoft,borderColor:colors.primaryDark},
@@ -1102,6 +1105,10 @@ const styles = StyleSheet.create({
   previewClose: {backgroundColor:colors.surface},
   previewImage: {width:'100%',flex:1},
   measurementResult: {gap:spacing.sm,paddingVertical:spacing.md,borderBottomWidth:1,borderColor:colors.border},
+  resultMeasureLabel: {...typography.bodyMd,color:colors.secondary},
+  resultMeasureValue: {...typography.headlineLg,color:colors.neutral,fontVariant:['tabular-nums']},
+  measurementMetadata: {gap:spacing.xs,marginTop:spacing.xs},
+  measurementMetadataText: {...typography.caption,color:colors.secondary},
   resultHeading: {flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,flexWrap:'wrap'},
   resultValue: {...typography.titleMd,color:colors.neutral,flexShrink:1,fontVariant:['tabular-nums']},
   resultRow: {flexDirection:'row',flexWrap:'wrap',gap:spacing.xs,alignItems:'baseline'},
