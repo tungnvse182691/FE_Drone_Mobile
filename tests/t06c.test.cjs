@@ -210,6 +210,9 @@ function screen(file,name,states,overrides={}){
  '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>states[0]??[],readRepairFieldDraft:async()=>draft,repairErrorMessage:()=>'',
  prepareRepairFinish:async()=>{calls.push('finish');return {key:'finish'};},prepareRepairAttempt:async()=>{calls.push('attempt');return {key:'attempt'};},dispatchRepair:async()=>{calls.push('POST');return {phase:'CONFIRMED'};}},...overrides};
  const ts=require('typescript'),module={exports:{}};
+ const feedback={exports:{}};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewFastTrackFeedback.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:feedback,exports:feedback.exports,Date});
+ deps['../../src/api/crewFastTrackFeedback']=feedback.exports;
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8')+(name==='NormalRepairBootstrap'?'':'\nexport { '+name+' };'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>deps[n]??new Proxy({},{get:(_,p)=>String(p)})});
  const rendered=module.exports[name]({task:{id:ids.taskId,projectId:ids.projectId,detail:{mode:'NORMAL',purpose:'PostRepair',firstStartOriginId:ids.first}}});
  const nodes=[];function visit(x){if(Array.isArray(x))return x.forEach(visit);if(x&&typeof x==='object'){nodes.push(x);visit(x.props?.children);}}visit(rendered);

@@ -445,11 +445,17 @@ export interface CrewRepairTimeAssessment {
 }
 
 export interface CrewRepairEventTime {
+  effectId?: string | null;
+  originId?: string | null;
+  originalActorId?: string | null;
+  contentHash?: string | null;
   claimedAt?: string | null;
   serverReceivedAt?: string | null;
   verifiedOriginalAt?: string | null;
   timeProvenance?: string | null;
   timeAssessment?: CrewRepairTimeAssessment | null;
+  /** Diagnostics provenance is VERIFIED_ONLINE/OFFLINE, unlike write SERVER_ONLINE. */
+  sync?: { state?: 'COMMITTED' | 'REPLAYED' | (string & {}) | null; durableAcknowledgment: boolean } | null;
 }
 
 export interface CrewRepairExecutionTime {
@@ -458,6 +464,26 @@ export interface CrewRepairExecutionTime {
   assignmentId: string;
   start?: CrewRepairEventTime | null;
   finish?: CrewRepairEventTime | null;
+  attempt?: {
+    attemptId: string;
+    effectiveSubmissionId: string;
+    startedAt?: string | null;
+    finishedAt?: string | null;
+    timeProvenance?: string | null;
+  } | null;
+  missingReasons?: string[] | null;
+  reconciliationAvailability?: 'NOT_REQUIRED' | 'NO_SUPPORTED_PROOF_SOURCE' | 'SOURCE_NOT_READY' | (string & {}) | null;
+  syncClockId?: string | null;
+  originalSyncDueAt?: string | null;
+  fastTrack?: {
+    supportedWorkflow?: 'HYBRID' | (string & {}) | null;
+    timeReadiness?: 'TIME_SOURCES_ESTABLISHED' | 'INCOMPLETE' | (string & {}) | null;
+    authorizationId?: string | null;
+    originalVerifiedStart?: string | null;
+    executionExpiresAt?: string | null;
+    windowState?: 'UNPROVEN' | 'NOT_YET_OPEN' | 'OPEN' | 'EXPIRED' | (string & {}) | null;
+    serverNow: string;
+  } | null;
   normalOfflineReview?: {
     eligible: boolean;
     missingReasons: string[];

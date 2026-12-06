@@ -1,5 +1,5 @@
 import { readCurrentSignedRepairClaim, readCurrentSignedRepairAssessment } from '../../src/api/crewSignedRepairClaim';
-import { fastTrackReason, measurementNames, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
+import { fastTrackTimeReadback, fastTrackReason, measurementNames, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
 import { CREW_FIELD_REVIEW } from '../../src/constants/routes';
 import { useRepairBootstrap } from '../../src/hooks/useRepairBootstrap';
@@ -467,7 +467,12 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         try {
           const source=await readCurrentSignedRepairAssessment(i,task.detail);
           if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedAssessmentId(source.assessmentId);
-        }catch{/* A missing or changed signed source cannot enable online START. */}
+        }catch(error){
+          // Only bounded codes are logged; never journal content or user data.
+          const code=(error as Error)?.message;
+          const stage=(error as {repairDiagStage?:string})?.repairDiagStage;
+          console.warn(`[CrewHybridSource] ${code==='offline_repair_predecessor_required'?'predecessor':code==='repair_assessment_source_changed'?'source_changed':'unavailable'}:${['invalid_effect_id','no_reconciled_batch','reg_or_device_mismatch','scope_unconfirmed','op_mismatch','snapshot_binding_mismatch','verified_missing','receipt_missing','outcome_mismatch','multiple_matches'].includes(stage??'')?stage:'none'}`);
+        }
       }
       if(rows.every(row=>row.operation==='attempt'||row.operation==='supplement')&&task.detail) {
         try {
@@ -495,10 +500,12 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const serverSubmitted=!!currentContext?.attempt?.attemptId&&!!currentContext.attempt.effectiveSubmissionId;
   const finalConfirmed=currentContext?.status==='Confirmed'&&currentContext.finalDecision?.result==='CONFIRMED';
   const pmAccepted=currentContext?.attempt?.review?.decision==='ACCEPT';
+  const fastTrackTiming=currentContext?fastTrackTimeReadback(currentContext,task.id,task.detail?.assignmentId):null;
   const closeoutMessage=finalConfirmed?'Đã nghiệm thu. Hạng mục đã có xác nhận cuối từ người có thẩm quyền.':
-    pmAccepted?'PM đã chấp nhận hồ sơ. Đang chờ xác nhận nghiệm thu cuối.':
+    pmAccepted?(fastTrack?'PM đã chấp nhận hồ sơ. Đây chưa phải xác nhận đóng hạng mục.':'PM đã chấp nhận hồ sơ. Đang chờ xác nhận nghiệm thu cuối.'):
     currentContext?.attempt?.review?.decision==='SUPPLEMENT'?'Quản lý yêu cầu bổ sung hồ sơ. Mở yêu cầu bổ sung để xem nội dung.':
     !currentContext?'Tải lại để xem kết quả đánh giá mới nhất.':
+    fastTrackTiming?.unverified?fastTrackTiming.message:
     serverSubmitted||intake?'Đã tiếp nhận hồ sơ. Đang chờ quản lý đánh giá.':
     finished?'Đã kết thúc thi công. Cần gửi hồ sơ để quản lý đánh giá.':'Chưa kết thúc thi công.';
   const activeHistory=history.filter(c=>!c.rejectionResolved);
@@ -670,7 +677,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     {stage!=='progress'&&stage!=='overview'?<>
     <Card style={styles.repairWorkCard}>
     <View style={styles.closeoutHeading}><View style={[styles.closeoutIcon,{backgroundColor:finalConfirmed||pmAccepted?"#E8F5E9":serverSubmitted||intake?"#FBF8EE":"#F8F9FA"}]}><MaterialIcons name={finalConfirmed||pmAccepted?"check-circle":serverSubmitted||intake?"upload-file":"construction"} size={24} color={finalConfirmed||pmAccepted?"#166534":serverSubmitted||intake?colors.brandGold:colors.secondary}/></View><Text style={[styles.progressTitle,styles.flex]}>{finalConfirmed?'Đã nghiệm thu':pmAccepted?'Hồ sơ đã được chấp nhận':serverSubmitted||intake?'Đã gửi hồ sơ':draft?.command?.phase==='confirmed'?'Gửi hồ sơ hoàn tất':draft?.repairClaim?'Hoàn thiện ảnh sau sửa':'Thêm ảnh sau sửa'}</Text></View>
-    <Text style={styles.hint}>{closeoutMessage}</Text>
+    {!fastTrackTiming?<Text style={styles.hint}>{closeoutMessage}</Text>:null}
     {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
     {!finished?<Text style={styles.hint}>Ảnh sau sửa sẽ mở khi kết thúc thi công.</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
@@ -681,6 +688,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </>:null}
     </Card>
     </>:null}
+    {stage!=='closeout'&&fastTrackTiming&&currentContext?<CrewRepairExecutionReadback context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {stage==='closeout'?<View style={styles.repairWorkCard}>
       <View style={styles.closeoutHeading}><Text style={[typography.titleMd,styles.flex]}>Số đo và ảnh</Text><View style={styles.closeoutStorage}><MaterialIcons name={serverSubmitted?'cloud-done':'save'} size={16} color={colors.secondary}/><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Trên máy'}</Text></View></View>
       {!serverSubmitted?<>

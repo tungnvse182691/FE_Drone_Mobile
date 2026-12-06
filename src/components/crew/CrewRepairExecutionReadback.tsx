@@ -5,6 +5,13 @@ import type { CrewRepairContext, CrewRepairEventTime } from '../../api/crewApi';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { CrewPressable } from './CrewMotion';
 import { crewHistoryTime } from './CrewTaskFacts';
+import { CrewTechnicalDetails } from './CrewTechnicalDetails';
+
+import { fastTrackTimeReadback } from '../../api/crewFastTrackFeedback';
+
+const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const verifiedTime = (event: CrewRepairEventTime) => validTime(event.verifiedOriginalAt) &&
+  ['VERIFIED_ONLINE', 'VERIFIED_OFFLINE'].includes(event.timeProvenance ?? '');
 
 const assessmentLabels: Record<string, string> = {
   METADATA_MISSING: 'Hồ sơ chưa có dữ liệu đối chiếu giờ.',
@@ -13,7 +20,7 @@ const assessmentLabels: Record<string, string> = {
   SOURCE_INVALID: 'Nguồn đối chiếu giờ không hợp lệ.',
 };
 
-function EventTime({ title, event }: { title: string; event: CrewRepairEventTime }) {
+function EventTime({ title, event, strict = false }: { title: string; event: CrewRepairEventTime; strict?: boolean }) {
   const assessment = event.timeAssessment;
   const estimate = assessment?.status === 'CONSISTENT_UNDER_ASSUMPTIONS' ? assessment.estimatedAt : null;
   return <View style={styles.group}>
@@ -21,7 +28,7 @@ function EventTime({ title, event }: { title: string; event: CrewRepairEventTime
     {event.claimedAt ? <Text style={styles.detail}>Crew khai báo · {crewHistoryTime(event.claimedAt)}</Text> : null}
     {event.serverReceivedAt ? <Text style={styles.detail}>Máy chủ tiếp nhận · {crewHistoryTime(event.serverReceivedAt)}</Text> : null}
     {estimate ? <Text style={styles.detail}>Ước tính có điều kiện · {crewHistoryTime(estimate)}</Text> : null}
-    <Text style={styles.detail}>{event.verifiedOriginalAt
+    <Text style={styles.detail}>{(strict ? verifiedTime(event) : validTime(event.verifiedOriginalAt))
       ? `Giờ gốc đã xác minh · ${crewHistoryTime(event.verifiedOriginalAt)}`
       : 'Giờ gốc chưa được xác minh.'}</Text>
     {!estimate && assessment ? <Text style={styles.detail}>{assessmentLabels[assessment.status] ?? 'Chưa có kết quả đối chiếu giờ.'}</Text> : null}
@@ -33,8 +40,10 @@ export function CrewRepairExecutionReadback({ context, taskId, assignmentId }: {
 }) {
   const [expanded, setExpanded] = useState(false);
   const timing = context.executionTime;
-  if (context.mode !== 'NORMAL' || !timing || timing.bindingId !== context.bindingId ||
-    timing.taskId !== taskId || timing.assignmentId !== assignmentId || !(timing.start || timing.finish)) return null;
+  const fastTrack = fastTrackTimeReadback(context, taskId, assignmentId);
+  if (!fastTrack && (context.mode !== 'NORMAL' || !timing || timing.bindingId !== context.bindingId ||
+    timing.taskId !== taskId || timing.assignmentId !== assignmentId || !(timing.start || timing.finish))) return null;
+  if (!timing) return null;
 
   const review = context.attempt?.review;
   const decision = timing.normalOfflineReview?.currentDecision;
@@ -48,12 +57,37 @@ export function CrewRepairExecutionReadback({ context, taskId, assignmentId }: {
       <Text style={[typography.labelLg, styles.title]}>Thời gian và kết quả duyệt</Text>
       <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={24} color={colors.secondary} />
     </CrewPressable>
-    {timing.finish ? <Text style={styles.detail}>{timing.finish.verifiedOriginalAt
+    {fastTrack ? <>
+      <Text style={styles.detail}>{review?.decision === 'ACCEPT' ? 'PM đã chấp nhận hồ sơ. Đây chưa phải xác nhận đóng hạng mục.' : fastTrack.message}</Text>
+      {!timing.finish ? <Text style={styles.detail}>{fastTrack.window}</Text> : null}
+    </> : timing.finish ? <Text style={styles.detail}>{timing.finish.verifiedOriginalAt
       ? 'Đã tiếp nhận kết thúc thi công.'
       : 'Đã tiếp nhận kết thúc thi công · Giờ gốc chưa xác minh'}</Text> : null}
     {expanded ? <View style={styles.content}>
-      {timing.start ? <EventTime title="Bắt đầu thi công" event={timing.start} /> : null}
-      {timing.finish ? <EventTime title="Kết thúc thi công" event={timing.finish} /> : null}
+      {timing.start ? <EventTime title="Bắt đầu thi công" event={timing.start} strict={!!fastTrack} /> : null}
+      {timing.finish ? <EventTime title="Kết thúc thi công" event={timing.finish} strict={!!fastTrack} /> : null}
+      {fastTrack ? <>
+        {timing.finish ? <Text style={styles.detail}>{fastTrack.window}</Text> : null}
+        <CrewTechnicalDetails rows={[
+          ['Quy trình', fastTrack.ft.supportedWorkflow ?? ''],
+          ['Ủy quyền', fastTrack.ft.authorizationId ?? 'Chưa có dữ liệu'],
+          ['Giờ máy chủ', crewHistoryTime(fastTrack.ft.serverNow)],
+          ['Nguồn thời gian', fastTrack.ft.timeReadiness ?? 'Chưa có dữ liệu'],
+          ['Khả năng xác minh', timing.reconciliationAvailability ?? 'Chưa có dữ liệu'],
+          ['Dữ liệu còn thiếu', fastTrack.reasons.join(', ') || 'Không có mã được cung cấp'],
+          ...(timing.attempt ? [
+            ['Lượt nộp', timing.attempt.attemptId], ['Hồ sơ hiệu lực', timing.attempt.effectiveSubmissionId],
+            ['Lượt nộp · bắt đầu', crewHistoryTime(timing.attempt.startedAt)],
+            ['Lượt nộp · kết thúc', crewHistoryTime(timing.attempt.finishedAt)],
+            ['Lượt nộp · nguồn giờ', timing.attempt.timeProvenance ?? 'Chưa có dữ liệu'],
+          ] as [string,string][] : []),
+          ...([['Bắt đầu', timing.start], ['Kết thúc', timing.finish]] as const).flatMap(([title,event]) => event ? [
+            [title + ' · hiệu lực', event.effectId ?? ''], [title + ' · nguồn', event.originId ?? ''],
+            [title + ' · người thực hiện', event.originalActorId ?? ''], [title + ' · hash', event.contentHash ?? ''],
+            [title + ' · đồng bộ', `${event.sync?.state ?? 'Chưa có biên nhận ký'} / ${event.sync?.durableAcknowledgment === true ? 'durable' : 'chưa xác nhận'}`],
+          ] as [string,string][] : []),
+        ]}/>
+      </> : null}
       {evidenceAccepted ? <Text style={styles.detail}>PM chấp nhận theo chứng cứ · {crewHistoryTime(decision.reviewedAt)}</Text>
         : review?.decision === 'ACCEPT' ? <Text style={styles.detail}>PM đã chấp nhận hồ sơ.</Text> : null}
       {final ? <Text style={styles.detail}>Giám sát đã nghiệm thu · {crewHistoryTime(final.at)}</Text> : null}

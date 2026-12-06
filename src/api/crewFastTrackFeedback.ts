@@ -1,4 +1,4 @@
-import type { FieldMeasurementInput, FieldPositionProofInput, FieldTaskViewFact, RepairEligibilityReadView } from './crewApi';
+import type { CrewRepairEventTime as apiTimeEvent, CrewRepairContext as apiTimeContext, FieldMeasurementInput, FieldPositionProofInput, FieldTaskViewFact, RepairEligibilityReadView } from './crewApi';
 import type { FieldDraft } from './crewFieldDraft';
 
 export const measurementNames: Record<string,string> = {
@@ -96,4 +96,39 @@ const enumReasons:Record<string,[string,'crew'|'server']>={
 export function fastTrackReason(reason:string){
   const entry=reasons[reason]??(/^(POLICY_|EXECUTION_)/.test(reason)?enumReasons[reason.replace(/^(POLICY_|EXECUTION_)/,'')]:undefined);
   return {code:safeReasonCode(reason),message:entry?.[0]??`Điều kiện chưa có diễn giải: ${safeReasonCode(reason)}. Gửi mã này cho quản lý để đối chiếu.`,owner:entry?.[1]??'server'};
+}
+
+const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const verifiedTime = (event: apiTimeEvent) => validTime(event.verifiedOriginalAt) &&
+  ['VERIFIED_ONLINE', 'VERIFIED_OFFLINE'].includes(event.timeProvenance ?? '');
+const durableEvent = (event: apiTimeEvent) => event.sync?.durableAcknowledgment === true &&
+  ['COMMITTED', 'REPLAYED'].includes(event.sync.state ?? '') &&
+  [event.effectId, event.originId, event.originalActorId].every(value => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)) &&
+  typeof event.contentHash === 'string' && /^[0-9a-f]{64}$/i.test(event.contentHash);
+
+/** Read-only explanation, never command eligibility or review authority. Older servers may omit this projection. */
+export function fastTrackTimeReadback(context: apiTimeContext, taskId: string, assignmentId?: string | null) {
+  const timing = context.executionTime, ft = timing?.fastTrack;
+  if (context.mode !== 'FAST_TRACK' || !context.bindingId || !assignmentId || !timing ||
+    timing.bindingId !== context.bindingId || timing.taskId !== taskId || timing.assignmentId !== assignmentId ||
+    ft?.supportedWorkflow !== 'HYBRID' || !validTime(ft.serverNow)) return null;
+  const events = [timing.start, timing.finish].filter((event): event is apiTimeEvent => !!event);
+  const unverified = events.some(event => !verifiedTime(event));
+  const synced = events.length > 0 && events.every(durableEvent);
+  const reasons = Array.isArray(timing.missingReasons) ? timing.missingReasons.filter(value => typeof value === 'string') : [];
+  let window = 'Chưa xác minh thời hạn thực hiện. Kết nối mạng để kiểm tra điều kiện hiện hành.';
+  if (validTime(ft.originalVerifiedStart) && validTime(ft.executionExpiresAt)) {
+    const now = Date.parse(ft.serverNow), start = Date.parse(ft.originalVerifiedStart), end = Date.parse(ft.executionExpiresAt);
+    if (end > start && ft.windowState === 'OPEN' && now >= start && now < end)
+      window = `Còn ${Math.ceil((end - now) / 60000)} phút theo lần kiểm tra máy chủ. Máy chủ kiểm tra lại khi thực hiện.`;
+    else if (end > start && ft.windowState === 'EXPIRED' && now >= end) window = 'Đã hết thời hạn thực hiện. Không bắt đầu hoặc kết thúc lại thao tác cũ.';
+    else if (end > start && ft.windowState === 'NOT_YET_OPEN' && now < start) window = 'Chưa đến thời điểm thực hiện theo máy chủ.';
+  }
+  const message = unverified
+    ? `${synced ? 'Đã đồng bộ hồ sơ. ' : ''}Thời điểm thực hiện chưa được xác minh nên chưa đủ điều kiện nghiệm thu FastTrack.`
+    : !events.length ? 'Có thể đánh giá offline. Đồng bộ đánh giá, sau đó kết nối mạng để bắt đầu và kết thúc thi công.'
+    : ft.timeReadiness === 'TIME_SOURCES_ESTABLISHED' && reasons.length === 0
+      ? 'Đã có nguồn thời gian thực hiện. Hồ sơ vẫn cần đủ ảnh, dữ liệu và điều kiện để quản lý đánh giá.'
+      : 'Hồ sơ còn thiếu nguồn thời gian hoặc dữ liệu thực hiện. Kiểm tra hồ sơ hiện hành trước bước tiếp theo.';
+  return { timing, ft, unverified, message, window, reasons };
 }
