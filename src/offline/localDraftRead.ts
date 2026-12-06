@@ -1,7 +1,11 @@
 import { initDatabase, openDatabase } from './database';
 import { decodeOfflineJournalRecord } from '../api/crewOfflineJournal';
+import { validateCrewTaskDetail } from '../api/crewApi';
+import { decodeFieldDraft } from '../api/crewFieldDraft';
+import type { FieldDraft } from '../api/crewFieldDraft';
+import type { CrewTask } from '../api/crewApi';
 
-/** SecureStore continuity permits inspection only, never a network request. */
+/** SecureStore continuity identifies local data only; it never authorizes network requests. */
 export interface LocalDraftReadIdentity {
   environment: string;
   actor: string;
@@ -17,6 +21,97 @@ export interface LocalDraftSummary {
   measurementCount: number;
   description: string | null;
   hasCommand: boolean;
+}
+
+/** This handle carries no authority to sign, upload, submit or open a role route. */
+export interface LocalCrewMeasurementDraft {
+  measurements: ReadonlyArray<{type: string; unit: string; value: number}>;
+}
+const localEdits = new WeakMap<LocalCrewMeasurementDraft, {
+  identity: LocalDraftReadIdentity; key: string; payload: string; source: string;
+}>();
+
+async function readEditableLocalDraft(db: ReturnType<typeof openDatabase>, identity: LocalDraftReadIdentity,
+  key: string, current: () => boolean) {
+  const check = () => { if (!current()) throw Error('local_session_changed'); };
+  check();
+  let scope: unknown;
+  try { scope = JSON.parse(identity.scope); } catch { throw Error('local_identity_invalid'); }
+  if (identity.role !== 'REPAIR_CREW' || !identity.actor || !identity.environment || !Array.isArray(scope) ||
+    scope.length !== 2 || scope[0] !== identity.actor || typeof scope[1] !== 'string' || !scope[1]) throw Error('local_identity_invalid');
+  const row = await db.getFirstAsync<{payload: string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?', key, 'T05B_FIELD'); check();
+  if (!row) throw Error('local_draft_unavailable');
+  const draft = decodeFieldDraft(row.payload);
+  const base = 't05b:' + JSON.stringify([identity.environment, identity.actor, draft.projectId, draft.taskId]);
+  const scoped = base + ':' + JSON.stringify(identity.scope);
+  if (draft.actor !== identity.actor || draft.environment !== identity.environment || draft.scope !== identity.scope ||
+    !draft.projectId || !draft.taskId || (key !== scoped && !key.startsWith(scoped + ':')) ||
+    draft.command || draft.result || draft.supplement || draft.repairClaim || draft.offlineStart || draft.visitObservation ||
+    !draft.measurements.length || draft.measurements.some(m => m.state !== 'KNOWN' || typeof m.value !== 'number' ||
+      !Number.isFinite(m.value) || m.value < 0 || !m.sampleId || !m.type || !m.unit)) throw Error('local_draft_read_only');
+  const latest = await db.getFirstAsync<{id: string}>(
+    'SELECT id FROM local_draft WHERE kind=? AND (id=? OR substr(id,1,?)=?) ORDER BY rowid DESC LIMIT 1',
+    'T05B_FIELD', base, base.length + 1, base + ':'); check();
+  if (latest?.id !== key) throw Error('local_draft_changed');
+  const deny = await db.getFirstAsync<{id: string}>('SELECT id FROM local_draft WHERE id=? AND kind=?',
+    'crew-assignment-ended:' + JSON.stringify([identity.environment, identity.actor, draft.projectId.toLowerCase(), draft.taskId.toLowerCase()]),
+    'CREW_ASSIGNMENT_ENDED_V1'); check();
+  if (deny) throw Error('local_draft_read_only');
+  const source = await db.getFirstAsync<{payload: string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',
+    'crew-editor:' + JSON.stringify([identity.environment, identity.actor, identity.scope, draft.projectId, draft.taskId]), 'CREW_FIELD_EDITOR_SOURCE_V1'); check();
+  if (!source) throw Error('local_draft_read_only');
+  const saved = JSON.parse(source.payload) as {identity: LocalDraftReadIdentity & {partition: string}; task: CrewTask};
+  const i = saved.identity, task = saved.task;
+  if (!i || i.actor !== identity.actor || i.environment !== identity.environment || i.scope !== identity.scope || i.role !== identity.role ||
+    i.partition !== 'h01:' + JSON.stringify([i.environment, i.actor, i.role]) || !task || task.isHistory || task.assignmentStatus === 'REJECTED' ||
+    task.id !== draft.taskId || task.projectId !== draft.projectId || !task.detail || !task.etag ||
+    task.detail.mode !== 'MEASURE_ONLY' || task.detail.status !== 'InProgress' || !task.detail.assignmentId || task.detail.repairContext) throw Error('local_draft_read_only');
+  validateCrewTaskDetail(task.detail, task.etag, draft.projectId, draft.taskId, identity.actor);
+  // Never rewrite measurements already referred to by a durable command, including another session.
+  const commands = await db.getAllAsync<{payload: string; kind: string}>(
+    'SELECT payload,kind FROM local_draft WHERE kind IN (?,?,?,?)',
+    'C10BC_IMMUTABLE_COMMAND_V1', 'T05A_FIELD_COMMAND', 'T06A_REPAIR_COMMAND', 'CREW_FIELD_RECOVERY'); check();
+  for (const command of commands) {
+    const d = JSON.parse(command.payload), owner = d.identity ?? d.draft ?? d;
+    // Legacy online start/accept records have no environment. Only confirmed
+    // non-measurement actions are harmless; unresolved records fail closed.
+    if (command.kind === 'T05A_FIELD_COMMAND' && d.actorId === identity.actor &&
+      d.projectId === draft.projectId && d.taskId === draft.taskId &&
+      (d.phase !== 'confirmed' || !['accept', 'start'].includes(d.action))) throw Error('local_draft_read_only');
+    if ((owner.actor ?? owner.actorId) !== identity.actor || owner.environment !== identity.environment) continue;
+    if (d.projectId === draft.projectId && typeof d.body === 'string' &&
+      (JSON.parse(d.body).operations ?? []).some((op: {taskId?: string}) => op.taskId === draft.taskId) ||
+      owner.projectId === draft.projectId && owner.taskId === draft.taskId) throw Error('local_draft_read_only');
+  }
+  check(); return {payload: row.payload, source: source.payload, draft};
+}
+
+export async function openLocalCrewMeasurementDraft(identity: LocalDraftReadIdentity, key: string, current: () => boolean): Promise<LocalCrewMeasurementDraft> {
+  if (!current()) throw Error('local_session_changed');
+  const db = openDatabase(); await initDatabase(db);
+  const source = await readEditableLocalDraft(db, identity, key, current);
+  const handle: LocalCrewMeasurementDraft = {measurements: source.draft.measurements.map(m => ({type: m.type, unit: m.unit, value: m.value!}))};
+  localEdits.set(handle, {identity: {...identity}, key, payload: source.payload, source: source.source});
+  return handle;
+}
+
+/** Exact-row CAS and exclusions run under the same lock used by signed journal insertion. */
+export async function saveLocalCrewMeasurementDraft(handle: LocalCrewMeasurementDraft, values: readonly string[], current: () => boolean): Promise<void> {
+  const edit = localEdits.get(handle);
+  if (!edit || !current()) throw Error('local_session_changed');
+  const numbers = values.map(value => /^\d+(?:[.,]\d+)?$/.test(value.trim()) ? Number(value.trim().replace(',', '.')) : NaN);
+  if (numbers.length !== handle.measurements.length || numbers.some(value => !Number.isFinite(value) || value < 0)) throw Error('local_measurement_invalid');
+  const db = openDatabase(); await initDatabase(db);
+  await db.withExclusiveTransactionAsync(async tx => {
+    const original = await readEditableLocalDraft(tx, edit.identity, edit.key, current);
+    if (original.payload !== edit.payload || original.source !== edit.source) throw Error('local_draft_changed');
+    const next: FieldDraft = {...original.draft, measurements: original.draft.measurements.map((m, index) => ({...m, value: numbers[index]}))};
+    const result = await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',
+      JSON.stringify(next), new Date().toISOString(), edit.key, 'T05B_FIELD', edit.payload);
+    if (!current()) throw Error('local_session_changed');
+    if (result.changes !== 1) throw Error('local_draft_changed');
+  });
+  localEdits.delete(handle);
 }
 
 /** No task authority, URI, command body/key, version, token or write API escapes. */

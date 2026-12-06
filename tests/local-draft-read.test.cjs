@@ -17,9 +17,15 @@ function harness(){
     {module:journal,exports:journal.exports,require:()=>({}),Date});
    return journal.exports;
   }
-  return {openDatabase:()=>({getAllAsync:async(sql,...args)=>{during();return disk.prepare(sql).all(...args);}}),initDatabase:async()=>{}};
+  if(name==='../api/crewApi')return {validateCrewTaskDetail:(d,e,p,t,a)=>{if(d.id!==t||d.projectId!==p||d.assignedToUserId!==a||e!=='"'+d.version+'"')throw Error('bad_source');}};
+  if(name==='../api/crewFieldDraft')return {decodeFieldDraft:JSON.parse};
+  const db={getAllAsync:async(sql,...args)=>{during();return disk.prepare(sql).all(...args);},
+   getFirstAsync:async(sql,...args)=>{during();return disk.prepare(sql).get(...args);},
+   runAsync:async(sql,...args)=>{during();return disk.prepare(sql).run(...args);},
+   withExclusiveTransactionAsync:async fn=>{disk.exec('BEGIN');try{await fn(db);disk.exec('COMMIT');}catch(e){disk.exec('ROLLBACK');throw e;}}};
+  return {openDatabase:()=>db,initDatabase:async()=>{}};
  },Date});
- return {disk,load:mod.exports.loadLocalDraftSummaries,during:fn=>during=fn,
+ return {disk,load:mod.exports.loadLocalDraftSummaries,edit:mod.exports.openLocalCrewMeasurementDraft,save:mod.exports.saveLocalCrewMeasurementDraft,during:fn=>during=fn,
  put:(id,kind,d)=>disk.prepare('INSERT OR REPLACE INTO local_draft VALUES(?,?,?,?)').run(id,kind,JSON.stringify(d),'2026-11-24T00:00:00Z')};
 }
 test('cold Crew reads only exact-owned field drafts and exposes no dispatch payload or private file URI',async()=>{
@@ -93,4 +99,47 @@ test('Crew inventories owned repair and receiving commands without exposing payl
  assert.ok(rows.some(r=>r.reference==='receiving-request'&&r.referenceLabel==='Yêu cầu tiếp nhận'&&r.hasCommand));
  for(const r of rows){assert.equal(r.payload,undefined);assert.equal(r.identity,undefined);assert.equal(r.command,undefined);}
  assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),before);
+});
+
+const editableField={...field,command:undefined,captures:[],measurements:[{sampleId:'sample',type:'Area',value:2,state:'KNOWN',dimension:'AREA',unit:'m²',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Không có GPS'}]};
+function editableFixture(){
+ const h=harness(),d=JSON.parse(JSON.stringify(editableField)),key=fieldKey(d);
+ h.put(key,'T05B_FIELD',d);
+ h.put('crew-editor:'+JSON.stringify([identity.environment,identity.actor,identity.scope,d.projectId,d.taskId]),'CREW_FIELD_EDITOR_SOURCE_V1',
+ {identity:{...identity,partition:'h01:'+JSON.stringify([identity.environment,identity.actor,identity.role])},task:{id:d.taskId,projectId:d.projectId,etag:'"version"',detail:{id:d.taskId,projectId:d.projectId,assignedToUserId:d.actor,assignmentId:'assignment',version:'version',mode:'MEASURE_ONLY',status:'InProgress'}}});
+ return {h,d,key};
+}
+test('cold Crew edits only numeric values locally, preserves media and metadata, and survives a reopened reader',async()=>{
+ const {h,d,key}=editableFixture(),before=h.disk.prepare('SELECT * FROM local_draft WHERE id<>?').all(key);
+ const edit=await h.edit(identity,key,()=>true);assert.equal(edit.measurements[0].value,2);assert.equal(edit.captures,undefined);
+ await h.save(edit,['3,5'],()=>true);
+ const saved=JSON.parse(h.disk.prepare('SELECT payload FROM local_draft WHERE id=?').get(key).payload);
+ assert.equal(saved.measurements[0].value,3.5);saved.measurements[0].value=2;assert.deepEqual(saved,d);
+ assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft WHERE id<>?').all(key),before);
+ assert.equal((await h.edit(identity,key,()=>true)).measurements[0].value,3.5);
+});
+test('cold local editor rejects signed/command sources, deny markers, other sessions, and stale revisions',async()=>{
+ for(const patch of [{command:{key:'immutable'}},{offlineStart:{operations:[]}},{visitObservation:{}},{repairClaim:{}},{result:{id:'submitted'}}]){
+  const {h,d,key}=editableFixture();h.put(key,'T05B_FIELD',{...d,...patch});await assert.rejects(h.edit(identity,key,()=>true));
+ }
+ const {h,d,key}=editableFixture(),edit=await h.edit(identity,key,()=>true);
+ await assert.rejects(h.edit({...identity,scope:JSON.stringify(['A','other'])},key,()=>true));
+ h.put(key,'T05B_FIELD',{...d,measurements:[{...d.measurements[0],value:9}]});await assert.rejects(h.save(edit,['4'],()=>true),/local_draft_changed/);
+ const other=editableFixture();other.h.put('crew-assignment-ended:'+JSON.stringify([identity.environment,identity.actor,d.projectId,d.taskId]),'CREW_ASSIGNMENT_ENDED_V1',{});
+ await assert.rejects(other.h.edit(identity,other.key,()=>true));
+ const signed=editableFixture();signed.h.put('journal','C10BC_IMMUTABLE_COMMAND_V1',{identity,projectId:d.projectId,body:JSON.stringify({operations:[{taskId:d.taskId,kind:'REPAIR_ASSESSMENT'}]})});
+ await assert.rejects(signed.h.edit(identity,signed.key,()=>true));
+ for(const phase of ['pending','acknowledged','rejected']){
+  const legacy=editableFixture();legacy.h.put('legacy','T05A_FIELD_COMMAND',{actorId:identity.actor,projectId:d.projectId,taskId:d.taskId,phase,action:'start'});
+  await assert.rejects(legacy.h.edit(identity,legacy.key,()=>true));
+ }
+ const confirmed=editableFixture();confirmed.h.put('legacy','T05A_FIELD_COMMAND',{actorId:identity.actor,projectId:d.projectId,taskId:d.taskId,phase:'confirmed',action:'start'});
+ assert.equal((await confirmed.h.edit(identity,confirmed.key,()=>true)).measurements[0].value,2);
+});
+test('cold local save rejects session changes and invalid values without partially updating SQLite',async()=>{
+ for(const values of [['-1'],['Infinity'],['1.2.3'],[''],[],['4','5']]){const {h,key}=editableFixture(),edit=await h.edit(identity,key,()=>true),before=h.disk.prepare('SELECT * FROM local_draft').all();
+  await assert.rejects(h.save(edit,values,()=>true));assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft').all(),before);}
+ const {h,key}=editableFixture(),edit=await h.edit(identity,key,()=>true);let active=true;h.during(()=>active=false);
+ await assert.rejects(h.save(edit,['5'],()=>active),/local_session_changed/);
+ assert.equal(JSON.parse(h.disk.prepare('SELECT payload FROM local_draft WHERE id=?').get(key).payload).measurements[0].value,2);
 });

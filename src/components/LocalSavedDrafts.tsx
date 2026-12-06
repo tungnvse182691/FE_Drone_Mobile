@@ -1,43 +1,82 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, FlatList, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from './Button';
+import { InputField } from './InputField';
+import { fieldMeasurementTitle } from '../utils/crew-field-presentation';
 import { colors, radius, spacing, typography } from '../design-tokens';
 import { useAuthStore } from '../store/auth';
-import { loadLocalDraftSummaries, type LocalDraftReadIdentity, type LocalDraftSummary } from '../offline/localDraftRead';
+import { loadLocalDraftSummaries, openLocalCrewMeasurementDraft, saveLocalCrewMeasurementDraft, type LocalCrewMeasurementDraft, type LocalDraftReadIdentity, type LocalDraftSummary } from '../offline/localDraftRead';
 
-/** An isolated local inspection surface. Does not mount role routes or dispatch. */
+/** Isolated local drafts. Does not mount role routes, sign or dispatch commands. */
 export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentity['role']; onClose: () => void}) {
   const owner = useAuthStore(state => state.user);
   const [rows, setRows] = useState<LocalDraftSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const identityRef = useRef<LocalDraftReadIdentity | null>(null), live = useRef(false), running = useRef(false);
+  const [editor, setEditor] = useState<LocalCrewMeasurementDraft | null>(null);
+  const [values, setValues] = useState<string[]>([]), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => {
     let active = true;
-    const unsubscribe = useAuthStore.subscribe(() => { active = false; setRows([]); onClose(); });
+    live.current = true;
+    const unsubscribe = useAuthStore.subscribe(() => { active = false; live.current = false; identityRef.current = null; setRows([]); setEditor(null); onClose(); });
     const back = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
     void (async () => {
       try {
         const identity = await useAuthStore.getState().localDraftReadIdentity(role);
         if (!identity || !active) throw Error('local_session_changed');
+        identityRef.current = identity;
         const saved = await loadLocalDraftSummaries(identity, () => active);
         if (active) setRows(saved);
       } catch { if (active) setError(true); }
       finally { if (active) setLoading(false); }
     })();
-    return () => { active = false; unsubscribe(); back.remove(); };
+    return () => { active = false; live.current = false; identityRef.current = null; unsubscribe(); back.remove(); };
   }, [role, owner, onClose]);
+  const edit = async (key: string) => {
+    if (!identityRef.current || running.current || !live.current) return;
+    running.current = true; setBusy(true); setNotice('');
+    try {
+      const draft = await openLocalCrewMeasurementDraft(identityRef.current, key, () => live.current);
+      if (live.current) { setEditor(draft); setValues(draft.measurements.map(m => String(m.value))); }
+    } catch { if (live.current) setNotice('Nháp này chỉ có thể xem: đã có lệnh liên quan hoặc chưa đủ ngữ cảnh trên máy. Khôi phục phiên để kiểm tra.'); }
+    finally { running.current = false; if (live.current) setBusy(false); }
+  };
+  const save = async () => {
+    if (!editor || running.current || !live.current) return;
+    running.current = true; setBusy(true); setNotice(''); Keyboard.dismiss();
+    try {
+      await saveLocalCrewMeasurementDraft(editor, values, () => live.current);
+      if (live.current) { setEditor(null); setNotice('Đã lưu số đo trên thiết bị. Chưa gửi lên máy chủ.'); }
+      const identity = identityRef.current;
+      if (identity && live.current) {
+        const latest = await loadLocalDraftSummaries(identity, () => live.current).catch(() => null);
+        if (latest && live.current) setRows(latest);
+      }
+    } catch (error) { if (live.current) setNotice((error as Error)?.message === 'local_measurement_invalid'
+      ? 'Nhập giá trị số không âm cho từng số đo.' : 'Nháp hoặc phiên đã thay đổi. Quay lại mở nháp mới nhất; dữ liệu được giữ nguyên.'); }
+    finally { running.current = false; if (live.current) setBusy(false); }
+  };
   return <SafeAreaView style={styles.root}>
     <View style={styles.header}>
       <View style={styles.localLabel}>
         <MaterialIcons name="phone-android" size={16} color={colors.secondary} importantForAccessibility="no" />
-        <Text style={styles.caption}>Chỉ xem trên thiết bị</Text>
+        <Text style={styles.caption}>{role === 'REPAIR_CREW' ? 'Dữ liệu cục bộ · Chưa gửi' : 'Chỉ xem trên thiết bị'}</Text>
       </View>
       <Text accessibilityRole="header" style={styles.title}>Bản nháp đã lưu</Text>
-      <Text style={styles.body}>Dữ liệu trên máy của phiên này. Khôi phục phiên đăng nhập để tiếp tục xử lý.</Text>
+      <Text style={styles.body}>{editor ? 'Chỉnh giá trị số đo đã lưu. Ảnh, nguồn đo và lệnh đã ký được giữ nguyên.' : role === 'REPAIR_CREW'
+        ? 'Có thể chỉnh số đo của nháp chưa ký đủ ngữ cảnh. Kết nối lại và khôi phục phiên để gửi hồ sơ.'
+        : 'Dữ liệu trên máy của phiên này. Khôi phục phiên đăng nhập để tiếp tục xử lý.'}</Text>
+      {notice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text> : null}
     </View>
-    <FlatList data={rows} keyExtractor={row => row.key} contentContainerStyle={styles.content}
+    {editor ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+      {editor.measurements.map((m, index) => <InputField key={index} appearance="warm" label={fieldMeasurementTitle(m.type)} unit={m.unit}
+        value={values[index]} keyboardType="decimal-pad" onChangeText={value => setValues(previous => previous.map((old, i) => i === index ? value : old))} />)}
+      <Button title="Lưu nháp trên thiết bị" variant="primary" loading={busy} disabled={busy} onPress={() => void save()} />
+      <Button title="Quay lại danh sách nháp" variant="secondary" disabled={busy} onPress={() => { Keyboard.dismiss(); setEditor(null); setNotice(''); }} />
+    </ScrollView> : <FlatList data={rows} keyExtractor={row => row.key} contentContainerStyle={styles.content}
       ListEmptyComponent={<View style={styles.empty} accessibilityLiveRegion="polite">
         {loading ? <ActivityIndicator color={colors.brandGold} /> :
           <View style={styles.stateIcon}>
@@ -59,7 +98,9 @@ export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentit
         {item.photoCount>0||item.measurementCount>0?<Text style={styles.body}>{item.photoCount>0?`${item.photoCount} ảnh`:''}{item.photoCount>0&&role==='REPAIR_CREW'&&item.measurementCount>0?' · ':''}{role==='REPAIR_CREW'&&item.measurementCount>0?`${item.measurementCount} số đo`:''}</Text>:null}
         <Text style={styles.caption}>{item.hasCommand ? 'Có lệnh đã lưu · Cần đối soát khi kết nối lại' : 'Bản nháp cục bộ · Chưa gửi'}</Text>
         <Text style={styles.caption}>Đã lưu {new Date(item.updatedAt).toLocaleString('vi-VN')}</Text>
-      </View>}/>
+        {role === 'REPAIR_CREW' && !item.hasCommand && item.measurementCount > 0 ? <Button title="Chỉnh số đo nháp" variant="secondary" disabled={busy}
+          onPress={() => void edit(item.key)} /> : null}
+      </View>}/>}
   </SafeAreaView>;
 }
 
