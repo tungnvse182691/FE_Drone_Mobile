@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { screen } = require('./helpers/roadfe-screen.cjs');
+const { screen, deferred } = require('./helpers/roadfe-screen.cjs');
 
 const identity = { projectId: 'project-a' };
 const request = { id: 'request-a', kind: 'CrewSupplement', sourceKind: 'RepairReview', requestedAt: '2026-11-23T10:00:00Z', waitingSeconds: 60, completedAt: null, acknowledgmentId: null, acknowledgedAt: null };
@@ -18,6 +18,7 @@ function mount(component, overrides = {}) {
       discoverReceivingProjects: async () => { calls.projects++; return { items: [{ projectId: identity.projectId, projectCode: 'TEST', name: 'Test project' }], nextCursor: null }; },
       listReceiving: async () => { calls.list++; return { items: [request], continuation: 'next-page' }; },
       readReceiving: async () => request,
+      readReceivingTask: async () => null,
       acknowledgeReceiving: async () => { calls.ack++; return { ...request, acknowledgmentId: 'ack', acknowledgedAt: '2026-11-23T10:01:00Z' }; },
       ...overrides,
     },
@@ -67,4 +68,25 @@ test('Detail read failure is an inline alert and does not acknowledge anything',
   assert.ok(ui.nodes().some(n => n.props?.accessibilityRole === 'alert'));
   assert.match(text(ui), /Không đọc được yêu cầu/);
   assert.equal(calls.ack, 0);
+});
+test('Receiving detail uses real task instructions and deadline, keeping UUID behind technical details',async()=>{
+  const real={...request,id:'long-request-uuid',scopeId:'actual-task',currentDueAt:'2026-12-06T10:00:00Z'};
+  let reads=0;
+  const {ui,calls}=mount('ReceivingRequests',{listReceiving:async()=>({items:[real],continuation:null}),readReceiving:async()=>real,
+    readReceivingTask:async(i,r)=>{reads++;assert.equal(r.scopeId,'actual-task');return {instructions:'Kiểm tra tấm bê tông tại cầu',purpose:'Verification',dueAt:real.currentDueAt};}});
+  await ui.flush();assert.doesNotMatch(text(ui),/long-request-uuid/);assert.match(text(ui),/Hạn xử lý/);assert.equal(reads,0);
+  ui.nodes().find(n=>n.type==='Pressable').props.onPress();await ui.flush();
+  assert.match(text(ui),/Kiểm tra tấm bê tông tại cầu/);assert.doesNotMatch(text(ui),/long-request-uuid/);assert.equal(calls.ack,0);
+  ui.press('Chi tiết kỹ thuật');ui.render();assert.match(text(ui),/long-request-uuid/);ui.unmount();
+});
+test('Late task enrichment cannot replace another selected request and failure preserves receiving actions',async()=>{
+  const pending=deferred();let id=0;
+  const first={...request,id:'first',scopeId:'task-first'},second={...request,id:'second',scopeId:'task-second'};
+  const {ui}=mount('ReceivingRequests',{readReceiving:async()=>++id===1?first:second,
+    readReceivingTask:async(i,r)=>r.id==='first'?pending.promise:Promise.reject(Error('network'))});
+  await ui.flush();ui.nodes().find(n=>n.type==='Pressable').props.onPress();await ui.flush();
+  ui.nodes().find(n=>n.props.accessibilityLabel==='Quay lại danh sách').props.onPress();await ui.flush();
+  ui.nodes().find(n=>n.type==='Pressable').props.onPress();await ui.flush();pending.resolve({instructions:'STALE-TASK'});await ui.flush();
+  assert.doesNotMatch(text(ui),/STALE-TASK/);assert.match(text(ui),/Chưa tải được thông tin nhiệm vụ/);
+  assert.ok(ui.nodes().some(n=>n.props.title==='Xác nhận đã tiếp nhận yêu cầu'));ui.unmount();
 });

@@ -12,8 +12,8 @@ import { EmptyState } from '../../src/components/EmptyState';
 import { repairCommandErrorMessage } from '../../src/hooks/useRepairBootstrap';
 import { useAuthStore } from '../../src/store/auth';
 import { currentReceivingIdentity, sameReceivingIdentity, type ReceivingIdentity } from '../../src/api/crewReceivingDraft';
-import { discoverReceivingProjects, listReceiving, readReceiving, acknowledgeReceiving, type ReceivingView as BusinessDutyView } from '../../src/api/crewReceivingWorkflow';
-import type { CrewProject } from '../../src/api/crewApi';
+import { discoverReceivingProjects, listReceiving, readReceiving, readReceivingTask, acknowledgeReceiving, type ReceivingView as BusinessDutyView } from '../../src/api/crewReceivingWorkflow';
+import type { CrewProject, FieldTaskViewFact } from '../../src/api/crewApi';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 
 export function kindLabel(kind: string | null): string {
@@ -184,6 +184,8 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [selected, setSelected] = useState<BusinessDutyView | null>(null);
+  const [taskDetail,setTaskDetail]=useState<FieldTaskViewFact|null>(null);
+  const [taskError,setTaskError]=useState(false),[technical,setTechnical]=useState(false);
   const [acking, setAcking] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [feedbackType,setFeedbackType]=useState<'error'|'success'>('error');
@@ -202,8 +204,14 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
   useEffect(()=>{void loadList();},[identity.projectId]);
   const openDetail=async(requestId:string)=>{
     if(ackLock.current)return;
-    const n=++sequence.current;setLoading(true);setFeedback(null);
-    try{const detail=await readReceiving(identity,requestId);if(active()&&n===sequence.current){setSelected(detail);setStep('detail');}}
+    const n=++sequence.current;setLoading(true);setFeedback(null);setTaskDetail(null);setTaskError(false);setTechnical(false);
+    try{const detail=await readReceiving(identity,requestId);if(!active()||n!==sequence.current)return;
+      setSelected(detail);setStep('detail');
+      if(detail.kind==='CrewSupplement'&&detail.scopeId){
+        try{const task=await readReceivingTask(identity,detail);if(active()&&n===sequence.current)setTaskDetail(task);}
+        catch{if(active()&&n===sequence.current)setTaskError(true);}
+      }
+    }
     catch(e){if(active()&&n===sequence.current){setFeedbackType('error');setFeedback(repairCommandErrorMessage(e));}}
     finally{if(active()&&n===sequence.current)setLoading(false);}
   };
@@ -265,9 +273,7 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
                   </View>
                   <Chip variant={state.variant} label={state.label} uppercase={false} />
                 </View>
-                <View style={styles.metaRow}>
-                  <Text style={[typography.caption, styles.requestId]}>ID yêu cầu: {request.id.slice(0, 8)}</Text>
-                </View>
+                {request.currentDueAt ? <Text style={[typography.labelLg,styles.metaText]}>Hạn xử lý: {formatDateTime(request.currentDueAt)}</Text> : null}
                 <View style={styles.metaRow}>
                   <Text style={[typography.caption, styles.metaText]}>{receivingTimingLabel(request)}</Text>
                 </View>
@@ -308,10 +314,12 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
             <Chip variant={state.variant} label={state.label} uppercase={false} />
           </View>
 
-          <View style={styles.infoRow}>
-            <Text style={[typography.caption, styles.infoLabel]}>ID yêu cầu</Text>
-            <Text selectable style={[typography.caption, styles.infoValue]}>{selected.id}</Text>
-          </View>
+          {taskDetail?.instructions ? <Text style={[typography.bodyMd,styles.infoValue]}>{taskDetail.instructions}</Text> : null}
+          {taskDetail?.purpose ? <Text style={[typography.caption,styles.metaText]}>{taskDetail.purpose==='Verification'?'Xác minh hiện trường':taskDetail.purpose==='PreMeasurement'?'Đo kiểm hiện trường':taskDetail.purpose==='PostRepair'?'Kiểm tra sau sửa chữa':'Nhiệm vụ hiện trường'}</Text> : null}
+          {selected.currentDueAt || taskDetail?.dueAt ? <View style={styles.infoRow}>
+            <Text style={[typography.caption,styles.infoLabel]}>Hạn xử lý</Text><Text style={[typography.bodyMd,styles.infoValue]}>{formatDateTime(selected.currentDueAt??taskDetail?.dueAt??null)}</Text>
+          </View> : null}
+          {taskError ? <Text style={[typography.caption,styles.metaText]}>Chưa tải được thông tin nhiệm vụ liên quan. Thông tin yêu cầu bên dưới vẫn được giữ.</Text> : null}
           {sourceLabel ? (
             <View style={styles.infoRow}>
               <Text style={[typography.caption, styles.infoLabel]}>Nguồn yêu cầu</Text>
@@ -338,6 +346,8 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
               </Text>
             </View>
           ) : null}
+          <Button appearance="warm" variant="text" title={technical?'Ẩn chi tiết kỹ thuật':'Chi tiết kỹ thuật'} onPress={()=>setTechnical(value=>!value)}/>
+          {technical ? <Text selectable style={[typography.caption,styles.metaText]}>Mã yêu cầu: {selected.id}</Text> : null}
         </Card>
 
         {!closed && !acknowledged ? <View style={styles.notice}>

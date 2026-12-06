@@ -69,8 +69,11 @@ test('Receiving navigation and reference ID remain read-only, without invented t
  const source=fs.readFileSync('app/(crew)/receiving.tsx','utf8');
  assert.equal((source.match(/showBack fallbackRoute="\/\(crew\)\/home"/g)||[]).length,2);
  assert.match(source,/accessibilityLabel="Quay lại danh sách"/);
- assert.match(source,/ID yêu cầu: \{request\.id\.slice\(0, 8\)\}/);
- assert.match(source,/<Text selectable style=\{\[typography\.caption, styles\.infoValue\]\}>\{selected\.id\}<\/Text>/);
+ assert.doesNotMatch(source,/ID yêu cầu: \{request\.id\.slice\(0, 8\)\}/);
+ assert.match(source,/Hạn xử lý: \{formatDateTime\(request\.currentDueAt\)\}/);
+ assert.match(source,/sourceKindLabel\(request\.sourceKind\)/);
+ assert.match(source,/receivingTimingLabel\(request\)/);
+ assert.match(source,/technical \? <Text selectable[^>]*>Mã yêu cầu: \{selected\.id\}<\/Text>/);
  assert.match(source,/!closed && !acknowledged \? <View style=\{styles\.notice\}>/);
  assert.doesNotMatch(source,/selected\.taskCode\s*\|\|/);
 });

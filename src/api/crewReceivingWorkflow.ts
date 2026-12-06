@@ -1,6 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 import { apiClient } from './client';
-import { isCrewResourceId, isRepairItemVersion, listCrewProjectsReal } from './crewApi';
+import { getFieldInspectionTaskDetailReal, isCrewResourceId, isRepairItemVersion, listCrewProjectsReal } from './crewApi';
 import { currentReceivingIdentity, sameReceivingIdentity, openReceivingJournal, type ReceivingIdentity } from './crewReceivingDraft';
 
 export interface ReceivingView {
@@ -8,6 +8,7 @@ export interface ReceivingView {
   scopeId:string; responsibleActorId:string|null; responsibleRole:string; requestedAt:string;
   receivingState:string; waitingSeconds:number; acknowledgmentId:string|null; acknowledgedBy:string|null;
   acknowledgedAt:string|null; claimedDeviceAt:string|null; completedAt:string|null; version:string;
+  originalDueAt?:string|null; currentDueAt?:string|null;
 }
 export interface ReceivingRuntime {
   current:()=>ReceivingIdentity|null; uuid:()=>string; http:Pick<typeof apiClient,'get'|'post'>;
@@ -40,6 +41,15 @@ export async function readReceiving(i:ReceivingIdentity,id:string,r=receivingRun
   validateReceiving(response.data,i,id);
   if(response.headers.etag!==`"${response.data.version}"`)throw Error('receiving_etag_invalid');
   return response.data;
+}
+/** CrewSupplement scope is the field task; sourceId is the review, never a task ID. */
+export async function readReceivingTask(i:ReceivingIdentity,request:ReceivingView) {
+  const r=receivingRuntime(i); guard(i,r); validateReceiving(request,i);
+  if(request.kind!=='CrewSupplement'||!isCrewResourceId(request.scopeId))return null;
+  const {data,etag}=await guarded(i,r,()=>getFieldInspectionTaskDetailReal(i.projectId,request.scopeId));
+  if(data.id!==request.scopeId||data.projectId!==i.projectId||data.assignedToUserId!==i.actor||
+      !isRepairItemVersion(data.version)||etag!==`"${data.version}"`)throw Error('receiving_task_readback_invalid');
+  return data;
 }
 function confirmed(v:ReceivingView,i:ReceivingIdentity) {
   if(!isCrewResourceId(v.acknowledgmentId)||v.acknowledgedBy!==i.actor)throw Error('receiving_ack_unconfirmed');

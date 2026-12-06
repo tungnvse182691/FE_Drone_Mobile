@@ -35,6 +35,25 @@ function phaseLabel(r:OfflineJournalRecord):string {
   if(r.phase==='RECEIVED'&&pendingEvidence(r))return evidenceLabel(r);
   return ({RECONCILED:'Đã xác nhận',RECEIVED:'Cần đối soát',UNKNOWN_OUTCOME:'Chưa rõ kết quả',IN_FLIGHT:'Đang xử lý',PREPARED:'Chờ gửi',CONFLICT:'Dữ liệu đã thay đổi',REJECTED:'Chưa được chấp nhận'} as Record<string,string>)[r.phase]??'Chưa xác nhận';
 }
+function terminalMessage(record: OfflineJournalRecord): string {
+  const items = record.terminalItems ?? [];
+  if (items.some(item => item.state === 'STALE_SNAPSHOT' || item.code === 'concurrency_conflict'))
+    return 'Dữ liệu nguồn đã thay đổi. Mở nhiệm vụ khi có mạng để kiểm tra phiên bản mới; giữ gói cũ để đối soát.';
+  if (items.some(item => item.code === 'access_forbidden'))
+    return 'Không còn đủ quyền gửi hồ sơ. Kiểm tra phân công với người phụ trách; dữ liệu trên máy được giữ nguyên.';
+  if (items.some(item => item.code === 'evidence_declaration_required')) {
+    let observation = false;
+    try {
+      const operations = JSON.parse(record.body).operations ?? [];
+      observation = items.filter(item => item.code === 'evidence_declaration_required').every(item =>
+        operations.some((operation: {originId?: string; kind?: string; fieldSubmission?: {visitObservation?: unknown}}) =>
+          operation.originId === item.originId && operation.kind === 'FIELD_SUBMISSION' && !!operation.fieldSubmission?.visitObservation));
+    } catch { /* Unknown saved payload: retain the generic server reason. */ }
+    return (observation ? 'Ghi nhận quan sát chưa được máy chủ chấp nhận. Nhờ người phụ trách đối soát kết quả lần gửi này.'
+      : 'Hồ sơ này bị từ chối vì thiếu ảnh. Mở nhiệm vụ để kiểm tra yêu cầu và chuẩn bị hồ sơ hợp lệ.') + ' Gói đã ký và nháp vẫn được giữ để đối soát.';
+  }
+  return 'Máy chủ chưa chấp nhận một số thao tác. Nhờ người phụ trách kiểm tra kết quả lần gửi này; dữ liệu trên máy được giữ nguyên.';
+}
 function snapshotCode(record: OfflineJournalRecord) {
   const snapshot = (record.receipt as { snapshot?: { taskCode?: string; instructions?: string } })?.snapshot;
   return snapshot?.taskCode?.trim() || snapshot?.instructions?.trim().match(/^([A-Z0-9][A-Z0-9_-]{2,24}):/)?.[1];
@@ -74,6 +93,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const [showPreparation, setShowPreparation] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
+  const [expandedRecords, setExpandedRecords] = useState<string[]>([]);
   const [progress,setProgress]=useState('');
   const sequence=useRef(0),running=useRef(false),refreshQueued=useRef(false);
   useEffect(()=>()=>{sequence.current++;},[]);
@@ -212,6 +232,19 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         ? canOpenSnapshot(r) ? 'Đã tải' : 'Cần xác nhận lại'
         : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói' : phaseLabel(r)}</Text>
     </View>
+    {r.proof.kind === 'enrollment' ? <>
+      {typeof (r.receipt as {registeredAt?: string})?.registeredAt === 'string' && Number.isFinite(Date.parse((r.receipt as {registeredAt: string}).registeredAt))
+        ? <Text style={styles.description}>Đăng ký lúc {new Date((r.receipt as {registeredAt: string}).registeredAt).toLocaleString('vi-VN')}</Text> : null}
+      <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết đăng ký" accessibilityState={{expanded:expandedRecords.includes(r.id)}} style={styles.diagnosticToggle}
+        onPress={() => setExpandedRecords(ids => ids.includes(r.id) ? ids.filter(id => id !== r.id) : [...ids, r.id])}>
+        <Text style={styles.toggleLabel}>Chi tiết đăng ký</Text><MaterialIcons name={expandedRecords.includes(r.id)?'expand-less':'expand-more'} size={20} color={colors.secondary}/>
+      </Pressable>
+      {expandedRecords.includes(r.id) ? <View style={styles.diagnostics}>
+        <Text selectable style={styles.description}>Mã thiết bị: {String((r.receipt as {deviceId?:string})?.deviceId ?? 'Chưa được xác nhận')}</Text>
+        <Text selectable style={styles.description}>Mã dự án: {r.projectId}</Text>
+        <Text selectable style={styles.description}>Mã thao tác: {r.id}</Text>
+      </View> : null}
+    </> : null}
     {r.proof.kind === 'snapshot' && r.phase === 'RECONCILED' ? <>
       {typeof (r.receipt as { downloadedAt?: string })?.downloadedAt === 'string' ? <Text style={styles.description}>Tải lúc {new Date((r.receipt as { downloadedAt: string }).downloadedAt).toLocaleString('vi-VN')}</Text> : null}
       {canOpenSnapshot(r) ? <Button appearance="warm" title="Mở dữ liệu nhiệm vụ" variant="text" style={styles.softAction} disabled={busy} onPress={() => {
@@ -220,7 +253,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     </> : null}
     {recoveryTask(r)?<Button appearance="warm" title="Khôi phục dữ liệu từ lần đăng nhập trước" variant="secondary" disabled={busy} onPress={()=>void recoverDevice(r)}/>:null}
     {!sameQueueIdentity(r.identity,identity)&&sameOfflinePartition(r.identity,identity)&&['enrollment','snapshot'].includes(String(r.proof.kind))&&r.phase!=='RECONCILED'&&!recoveryTask(r)?<Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại dữ liệu.</Text>:null}
-    {r.terminalItems?.length?<Text style={styles.description}>{r.terminalItems.some(i=>i.state==='STALE_SNAPSHOT'||i.code==='concurrency_conflict')?'Dữ liệu nguồn đã thay đổi. Kiểm tra hồ sơ với người phụ trách.':r.terminalItems.some(i=>i.code==='evidence_declaration_required')?'Máy chủ chưa nhận hồ sơ vì yêu cầu ảnh. Gói đã ký và nháp vẫn được giữ để đối soát.':'Có thao tác bị máy chủ từ chối. Kết quả đã xác nhận và dữ liệu đang chờ vẫn được giữ.'}</Text>:null}
+    {r.terminalItems?.length?<Text style={styles.description}>{terminalMessage(r)}</Text>:null}
     {r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' ? <Text style={styles.description}>Hồ sơ cũ được giữ trên thiết bị. Liên hệ người phụ trách để đối soát.</Text> : null}

@@ -30,3 +30,21 @@ test('H01A journal rejects changed body/version/key for the same intent',async()
 test('H01A no automatic POST on runtime creation/list/detail',async()=>{const h=harness(),v=h.view();await h.runtime.journal(h.identity);await h.workflow.readReceiving(h.identity,v.id,h.runtime);assert.equal(h.posts(),0);assert.equal(h.raw.prepare('SELECT COUNT(*) n FROM local_draft').get().n,0);});
 test('H01A real discovery wrapper passes opaque cursor, handles zero/multiple projects',async()=>{let result={items:[],nextCursor:null,asOf:new Date().toISOString()},calls=[];const api=load('src/api/crewApi.ts',{'./client':{apiClient:{get:async(...a)=>{calls.push(a);return {data:result};}}}});assert.equal((await api.listCrewProjectsReal()).items.length,0);result={...result,items:[{projectId:randomUUID()},{projectId:randomUUID()}],nextCursor:'opaque'};assert.equal((await api.listCrewProjectsReal({cursor:'opaque',limit:1})).items.length,2);assert.equal(calls[1][0],'/projects');assert.equal(calls[1][1].params.cursor,'opaque');});
 test('H01A two concurrent confirmations dispatch only once',async()=>{const h=harness(),v=h.view();let release;const original=h.runtime.http.get;h.runtime.http.get=async(...a)=>{await new Promise(r=>release=r);return original(...a);};const first=h.workflow.acknowledgeReceiving(h.identity,v.id,h.runtime);await new Promise(r=>setImmediate(r));await assert.rejects(h.workflow.acknowledgeReceiving(h.identity,v.id,h.runtime),/receiving_busy/);h.runtime.http.get=original;release();await first;assert.equal(h.posts(),1);});
+
+test('H01A receiving task enrichment validates scope, actor, strong version and session after await',async()=>{
+ const h=harness(),request={...h.view(),kind:'CrewSupplement',scopeId:randomUUID(),sourceId:randomUUID()};let reads=0,current=h.identity;
+ const valid={id:request.scopeId,projectId:h.identity.projectId,assignedToUserId:h.identity.actor,version:request.version,instructions:'Actual task'};
+ let data=valid,etag=`"${valid.version}"`,switchDuringRead=false;
+ const api=load('src/api/crewApi.ts');
+ const workflow=load('src/api/crewReceivingWorkflow.ts',{'./crewApi':{...api,getFieldInspectionTaskDetailReal:async(project,id)=>{
+   reads++;assert.equal(project,h.identity.projectId);assert.equal(id,request.scopeId);assert.notEqual(id,request.sourceId);
+   if(switchDuringRead)current={...h.identity,scope:'new-session'};return {data,etag};
+ }},'./crewReceivingDraft':{currentReceivingIdentity:()=>current,sameReceivingIdentity:(a,b)=>JSON.stringify(a)===JSON.stringify(b)},'expo-crypto':{randomUUID}});
+ assert.equal((await workflow.readReceivingTask(h.identity,request)).instructions,'Actual task');
+ for(const patch of [{id:randomUUID()},{projectId:randomUUID()},{assignedToUserId:randomUUID()},{version:'invalid'}]){
+   data={...valid,...patch};await assert.rejects(workflow.readReceivingTask(h.identity,request),/receiving_task_readback_invalid/);
+ }
+ data=valid;etag='W/"'+valid.version+'"';await assert.rejects(workflow.readReceivingTask(h.identity,request),/receiving_task_readback_invalid/);
+ etag=`"${valid.version}"`;switchDuringRead=true;await assert.rejects(workflow.readReceivingTask(h.identity,request),/receiving_session_changed/);
+ current=h.identity;const before=reads;assert.equal(await workflow.readReceivingTask(h.identity,{...request,kind:'Other'}),null);assert.equal(reads,before);
+});

@@ -18,8 +18,33 @@ test('QA acceptance notes are absent from mobile while unavailable-device warnin
 });
 test('mixed evidence rejection explains the server requirement without claiming confirmed submission or asking for fake evidence',async()=>{
  const s=panel('queue',[{id:'mixed',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'RECEIVED',body:'{}',terminalItems:[{originId:'submission',state:'CONFLICT',code:'evidence_declaration_required'}]}]);s.render();await s.flush();
- assert.match(texts(s),/Máy chủ chưa nhận hồ sơ vì yêu cầu ảnh/);assert.match(texts(s),/Gói đã ký và nháp vẫn được giữ/);
+ assert.match(texts(s),/Hồ sơ này bị từ chối vì thiếu ảnh/);assert.match(texts(s),/Gói đã ký và nháp vẫn được giữ/);
  assert.doesNotMatch(texts(s),/Đã gửi hồ sơ|Đã nộp/);s.unmount();
+});
+test('device journal keeps distinct registrations and displays real registration times without key material',async()=>{
+ const records=[0,1].map(i=>({id:'enrollment-'+i,identity,projectId:'project-'+i,proof:{kind:'enrollment'},phase:'RECONCILED',body:'{}',receipt:{registeredAt:`2026-12-0${i+1}T10:00:00Z`,deviceId:'device-'+i,signingPublicKey:'PRIVATE-TECHNICAL-KEY'}}));
+ const s=panel('device',records);s.render();await s.flush();const text=texts(s);
+ assert.equal((text.match(/Đăng ký thiết bị/g)||[]).length,2);assert.equal((text.match(/Đăng ký lúc/g)||[]).length,2);
+ for(const r of records)assert.ok(text.includes(new Date(r.receipt.registeredAt).toLocaleString('vi-VN')));
+ assert.doesNotMatch(text,/PRIVATE-TECHNICAL-KEY/);assert.equal(records.length,2);s.unmount();
+});
+test('observation rejection asks for reconciliation, never invented photos or retry of rejected packet',async()=>{
+ const s=panel('queue',[{id:'old',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'RECEIVED',body:JSON.stringify({operations:[{originId:'old-origin',kind:'FIELD_SUBMISSION',fieldSubmission:{visitObservation:{outcome:'SITE_INACCESSIBLE'}}}]}),terminalItems:[{originId:'old-origin',state:'CONFLICT',code:'evidence_declaration_required'}]}]);s.render();await s.flush();
+ assert.match(texts(s),/Ghi nhận quan sát chưa được máy chủ chấp nhận/);assert.match(texts(s),/đối soát/);assert.doesNotMatch(texts(s),/chụp thêm|thiếu ảnh/);
+ assert.ok(!s.nodes().some(n=>/Gửi gói đã ký|gửi lại đúng gói/.test(n.props.title??'')));s.unmount();
+});
+
+test('mixed batch resolves missing evidence by rejected origin, not by an unrelated observation',async()=>{
+ const s=panel('queue',[{id:'mixed-origin',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'REJECTED',body:JSON.stringify({operations:[
+  {originId:'visit',kind:'FIELD_SUBMISSION',fieldSubmission:{visitObservation:{outcome:'SITE_INACCESSIBLE'}}},
+  {originId:'ordinary',kind:'FIELD_SUBMISSION',fieldSubmission:{}}
+ ]}),terminalItems:[{originId:'ordinary',state:'CONFLICT',code:'evidence_declaration_required'}]}]);s.render();await s.flush();
+ assert.match(texts(s),/Hồ sơ này bị từ chối vì thiếu ảnh/);assert.doesNotMatch(texts(s),/Ghi nhận quan sát chưa/);s.unmount();
+});
+
+test('unknown terminal rejection does not promise an unavailable reconciliation button',async()=>{
+ const s=panel('queue',[{id:'rejected',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'REJECTED',body:'{}',terminalItems:[{originId:'x',state:'REJECTED',code:'unknown_reason'}]}]);s.render();await s.flush();
+ assert.doesNotMatch(texts(s),/Chọn Đối soát kết quả/);assert.match(texts(s),/người phụ trách/);s.unmount();
 });
 test('overview routes to long sections without embedding diagnostics or histories',async()=>{
  let current=true;const s=panel('overview',[],()=>current);s.render();await s.flush();
