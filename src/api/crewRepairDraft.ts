@@ -278,7 +278,33 @@ export async function openRepairJournal(identity: RepairIdentity,
           (JSON.parse(r.body).operations??[]).some((op:{kind?:string;taskId?:string;repair?:{resourceId?:string}})=>
             ['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].includes(String(op.kind))&&op.taskId===record.identity.taskId&&op.repair?.resourceId===record.identity.itemId));
         const onlineFollowup=record.operation==='attempt'||record.operation==='supplement';
-        if(signedRepair.some(r=>!onlineFollowup||r.phase!=='RECONCILED'))throw Error('repair_signed_command_pending');
+        const hybridAssessmentId=record.operation==='start'?record.payload.assessmentId:
+          stored.find(r=>r.operation==='start'&&r.phase==='CONFIRMED')?.payload.assessmentId;
+        const hybridAssessment=(record.operation==='start'||record.operation==='finish')&&signedRepair.length>0&&signedRepair.every(r=>{
+          const owned=(row:typeof r)=>row.identity?.actor===context.actor&&row.identity?.environment===context.environment&&row.identity?.role==='REPAIR_CREW';
+          const {registrationId,deviceId}=r.proof,exact=JSON.parse(r.body);
+          if(r.phase!=='RECONCILED'||!owned(r)||!isCrewResourceId(registrationId)||!isCrewResourceId(deviceId)||
+            !isCrewResourceId(exact.batchId)||exact.batchId!==r.proof.sourceBatchId||exact.sourceDeviceRegistrationId!==registrationId||
+            offlineRows.some(row=>row.proof?.kind==='revocation'&&owned(row)&&row.proof.registrationId===registrationId)||
+            !offlineRows.some(row=>row.phase==='RECONCILED'&&row.proof?.kind==='enrollment'&&owned(row)&&row.receipt?.id===registrationId&&
+              row.receipt?.deviceId===deviceId&&row.receipt?.actorId===context.actor&&row.receipt?.revokedAt===null))return false;
+          if(r.identity.scope!==context.scope&&!offlineRows.some(row=>row.phase==='RECONCILED'&&row.proof?.kind==='session-confirm'&&owned(row)&&
+            row.identity.scope===context.scope&&row.proof.confirmedScope===context.scope&&row.proof.registrationId===registrationId))return false;
+          const ops=(exact.operations??[]).filter((op:OfflineRecord)=>op.taskId===context.taskId&&(op.repair as OfflineRecord)?.resourceId===record.identity.itemId);
+          return ops.length>0&&ops.every((op:OfflineRecord)=>op.kind==='REPAIR_ASSESSMENT'&&op.effectId===hybridAssessmentId&&
+            op.originalActorId===context.actor&&op.sourceDeviceId===deviceId&&op.assignmentId===record.identity.assignmentId&&
+            offlineRows.some(row=>row.phase==='RECONCILED'&&row.proof?.kind==='snapshot'&&owned(row)&&
+              signedRepairSnapshotMatches(row.receipt,op,registrationId,record.identity)&&row.receipt?.snapshot?.repair?.mode==='FastTrack')&&
+            (r.verifiedItems??[]).some((v:OfflineRecord)=>v.originId===op.originId&&v.effectId===op.effectId&&v.canonicalOriginId===op.originId&&
+              v.serverBatchId===r.receipt?.batchId&&isCrewResourceId(v.serverBatchId)&&v.kind===op.kind&&['COMMITTED','REPLAYED'].includes(String(v.state)))&&
+            (r.receipt?.items??[]).some((v:OfflineRecord)=>v.originId===op.originId&&v.effectId===op.effectId&&v.canonicalOriginId===op.originId&&
+              v.kind===op.kind&&['COMMITTED','REPLAYED'].includes(String(v.state))&&v.durableAcknowledgment===true&&
+              (v.outcome as OfflineRecord)?.id===hybridAssessmentId&&(v.outcome as OfflineRecord)?.itemId===record.identity.itemId&&
+              (v.outcome as OfflineRecord)?.taskId===context.taskId&&(v.outcome as OfflineRecord)?.readiness==='READY'&&
+              (v.outcome as OfflineRecord)?.stage==='PRE_EXECUTION'&&(v.outcome as OfflineRecord)?.firstStartId===
+                (record.operation==='start'?record.payload.fieldFirstStartId:stored.find(r=>r.operation==='start')?.payload.fieldFirstStartId)));
+        });
+        if(signedRepair.some(r=>r.phase!=='RECONCILED'||(!onlineFollowup&&!hybridAssessment)))throw Error('repair_signed_command_pending');
         const existing = stored.find(r => !['CONFIRMED','REJECTED'].includes(r.phase));
         // Includes old sessions and replaced items: unknown work cannot be overwritten by relogin/reassignment.
         if (existing) {
@@ -322,11 +348,11 @@ export async function openRepairJournal(identity: RepairIdentity,
             throw new Error('repair_history_requires_reconciliation');
         } else if (record.operation === 'start') {
           const assessment = stored.filter(r=>r.operation==='assessment').at(-1);
-          if (!assessment || assessment.phase!=='CONFIRMED' || assessment.receipt?.data.id!==record.payload.assessmentId || assessment.receipt?.data.readiness !== 'READY' ||
+          if (stored.some(r=>r.operation==='start')||(!hybridAssessment&&(!assessment || assessment.phase!=='CONFIRMED' || assessment.receipt?.data.id!==record.payload.assessmentId || assessment.receipt?.data.readiness !== 'READY' ||
             assessment.receipt.data.stage !== 'PRE_EXECUTION' ||
             !sameBinding(assessment.identity,record.identity) ||
             assessment.payload.fieldFirstStartId !== record.payload.fieldFirstStartId ||
-            assessment.receipt.itemVersion !== record.itemVersion || stored.some(r => r.operation === 'start')) throw new Error('repair_assessment_required');
+            assessment.receipt.itemVersion !== record.itemVersion))) throw new Error('repair_assessment_required');
         } else if (record.operation === 'supplement' && stored.length) {
           const previous = stored.at(-1);
           const previousSubmission = previous?.payload.fieldSubmissionId;

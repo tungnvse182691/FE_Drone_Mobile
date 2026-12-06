@@ -18,6 +18,19 @@ async function transportWriters(){
  return h;
 }
 
+test('new signed intent rolls back if authority changes between preflight and journal persistence',async()=>{
+ const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),intent=h.intent();let revision=1;
+ const transaction=h.db.withExclusiveTransactionAsync;
+ h.db.withExclusiveTransactionAsync=async fn=>{revision++;return transaction(fn);};
+ const guard=async()=>{if(revision!==1)throw Error('offline_fasttrack_authority_source_required');return()=>{if(revision!==1)throw Error('offline_fasttrack_authority_source_required');};};
+ await assert.rejects(j.prepare(intent,guard),/fasttrack/);
+ assert.equal((await j.list()).length,0);
+ h.db.withExclusiveTransactionAsync=transaction;revision=1;
+ const run=h.db.runAsync;h.db.runAsync=async(...args)=>{const result=await run(...args);revision++;return result;};
+ await assert.rejects(j.prepare(intent,guard),/fasttrack/);
+ assert.equal((await j.list()).length,0);h.raw.close();
+});
+
 for(const competing of ['draft','assessment'])test('server-assessment start atomically excludes a competing '+competing,async()=>{
  const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),task=randomUUID(),item=randomUUID();
  const start={...base,proof:{kind:'signed-field-batch',serverAssessmentOnly:true},body:JSON.stringify({operations:[{kind:'REPAIR_EXECUTION_START',taskId:task,repair:{resourceId:item}}]})};

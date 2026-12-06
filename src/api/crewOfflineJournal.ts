@@ -184,6 +184,8 @@ export interface OfflineIntent {
 export interface VerifiedOfflineItem {originId:string;effectId:string;canonicalOriginId:string;kind:string;serverBatchId:string|null;state:string;serverReceivedAt:string}
 export interface TerminalOfflineItem {originId:string;kind:string;serverBatchId:string;state:'REJECTED'|'CONFLICT'|'STALE_SNAPSHOT';code:string|null;serverReceivedAt:string}
 export interface OfflineJournalRecord extends OfflineIntent {schema:1;phase:OfflinePhase;receipt?:unknown;verifiedItems?:VerifiedOfflineItem[];terminalItems?:TerminalOfflineItem[]}
+/** New-intent admission only; exact replay never consumes refreshed authority. */
+export type OfflinePrepareGuard=(transaction:SQLiteDatabase)=>Promise<()=>void>;
 const KIND='C10BC_IMMUTABLE_COMMAND_V1';
 const ARTIFACT_KIND='C10BC_HANDOVER_ARTIFACT_V1';
 const rowKind=(r:OfflineIntent)=>r.proof.kind==='handover-artifact'?ARTIFACT_KIND:KIND;
@@ -344,7 +346,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         guard();if(result.changes!==1)throw Error('offline_journal_cas_failed');
       });guard();return next;
     },
-    async prepare(intent:OfflineIntent):Promise<OfflineJournalRecord> {
+    async prepare(intent:OfflineIntent,beforeInsert?:OfflinePrepareGuard):Promise<OfflineJournalRecord> {
       guard();const copy=immutable(intent);
       if(['handover-export','handover-import','handover-artifact'].includes(String(copy.proof.kind)))throw Error('offline_write_not_admitted');
       if(!sameQueueIdentity(copy.identity,owner))throw Error('offline_session_changed');
@@ -435,8 +437,9 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         if(copy.proof.kind==='review-request'&&records.some(r=>r.proof.kind==='review-request'&&
           (r.proof.resource as {itemId?:string})?.itemId===(copy.proof.resource as {itemId?:string})?.itemId&&
           !['RECONCILED','REJECTED','CONFLICT'].includes(r.phase)))throw Error('review_pending_command');
+        const assertAuthority=await beforeInsert?.(tx);guard();assertAuthority?.();
         const now=new Date().toISOString();
-        await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',prefix+copy.id,KIND,JSON.stringify(result),now,now);guard();
+        await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',prefix+copy.id,KIND,JSON.stringify(result),now,now);guard();assertAuthority?.();
       });guard();return result;
     },
     async confirmSession(intent:OfflineIntent,deviceReceipt:unknown):Promise<OfflineJournalRecord> {

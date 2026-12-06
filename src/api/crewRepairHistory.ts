@@ -12,6 +12,13 @@ export interface RepairRuntime {
   journal: (identity: RepairIdentity) => ReturnType<typeof openRepairJournal>;
   fieldDraft?: () => Promise<FieldDraft>;
   signedRepairClaim?: (task:api.FieldTaskViewFact) => Promise<NonNullable<FieldDraft['repairClaim']>>;
+  signedAssessment?: (task:api.FieldTaskViewFact) => Promise<SignedAssessmentSource>;
+}
+export interface SignedAssessmentSource {
+  identity: RepairCommandIdentity;
+  assessmentId: string;
+  firstStartId: string;
+  itemVersion: string;
 }
 export function repairRuntime(identity: RepairIdentity): RepairRuntime {
   return { current: () => currentRepairIdentity(identity.projectId,identity.taskId), uuid: randomUUID,

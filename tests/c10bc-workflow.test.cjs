@@ -188,6 +188,15 @@ test('FastTrack later denial invalidates a prior positive download without chang
  await assert.rejects(f.app.readOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
  assert.equal(f.data.originalVerifiedStart,original);assert.equal(f.data.executionExpiresAt,expiry);
 });
+test('FastTrack persistence guard rechecks exact durable proof and a concurrent refresh after INSERT',async()=>{
+ const f=fastTrackProofHarness();await f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ const guard=await f.app.offlineFastTrackPersistenceGuard(f.h.i,f.h.project,f.snapshot);
+ const assertCurrent=await guard(f.db);assertCurrent();
+ await assert.rejects(guard({getFirstAsync:async()=>({payload:'changed'})}),/fasttrack/);
+ f.data.eligible=false;f.data.activation='INELIGIBLE';f.data.missingReasons=['POLICY_UNAVAILABLE'];
+ const refresh=f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot);
+ assert.throws(assertCurrent,/fasttrack/);await assert.rejects(refresh,/fasttrack/);await assert.rejects(guard(f.db),/fasttrack/);
+});
 test('FastTrack overlapping refreshes serialize reads and keep a later denial authoritative locally',async()=>{
  const f=fastTrackProofHarness();let calls=0,resolveFirst,started;
  const firstRead=new Promise(resolve=>{started=resolve;});
@@ -245,7 +254,7 @@ function fastTrackStartHarness(options={}){
   './crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x)},'./crewRepairWorkflow':{validateRepairInput:()=>{},validateSignedRepairAssessment:()=>{}},'./crewRepairDraft':draftModule,
   './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>options.serverAssessment&&!options.localHistory?[]:[{projectId:f.h.project,identity:f.h.i,phase:options.localHistory??'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:f.snapshot.taskId}]})}]}),sameOfflinePartition:()=>true},'./crewOfflineProtocol':{repairCoreHash:async()=> 'a'.repeat(64)},'../offline/crewSignedSync':{prepareSignedRepairBatch:async(...args)=>{options.beforePersist?.();await args[5]?.();saved=args;return {phase:'PREPARED'};}},
   '../offline/checksum':{},'../utils/uuid':{uuidv4:randomUUID},'./crewOfflineTimeAnchor':{readCrewTimeObservation:async()=>{throw Error('FastTrack must not turn timing estimates into authority');}},
-  './crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>{reads++;if(reads===deniedAt)throw Error('offline_fasttrack_authority_source_required');return {eligibility:f.data};}}
+  './crewOfflinePreparation':{offlineFastTrackPersistenceGuard:async()=>async()=>()=>{},readOfflineFastTrackEligibility:async()=>{reads++;if(reads===deniedAt)throw Error('offline_fasttrack_authority_source_required');return {eligibility:f.data};}}
  };
  let row=null,onTransaction=null,onWrite=null;
  const storage={getAllAsync:async()=>{await options.onDraftRead?.();return options.localDraft?[{payload:JSON.stringify(draft)}]:[];},getFirstAsync:async()=>row,withExclusiveTransactionAsync:async fn=>{

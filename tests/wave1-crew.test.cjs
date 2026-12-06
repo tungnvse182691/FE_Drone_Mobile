@@ -4,7 +4,7 @@ const scope={require:n=>n==='node:test'?{test:()=>{}}:require(n),console,process
 vm.runInNewContext(fs.readFileSync('tests/t06c.test.cjs','utf8')+';globalThis.f={harness,started,finishedForIntake,load};',scope);
 const {harness,started,finishedForIntake,load}=scope.f;
 
-const mountedCode=fs.readFileSync('tests/crew-flow-recovery.test.cjs','utf8').split("const {screen:mount,deferred}=")[1].split("for(const stage of ['progress','closeout'])")[0];
+const mountedCode=fs.readFileSync('tests/crew-flow-recovery.test.cjs','utf8').split("const {screen:mount,deferred}=")[1].split("\ntest(")[0];
 function reviewedScreen(stage,rows){
  const code='const {screen:mount,deferred}='+mountedCode.replace('const h=harness();let current=',"const h=harness();h.task.repairContext.status='Reviewed';let current=");
  return new Function('harness','require','vm','fs',code+';return normalScreen;')(harness,require,vm,fs)(stage,rows);

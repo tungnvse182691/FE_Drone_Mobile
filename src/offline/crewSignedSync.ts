@@ -2,7 +2,7 @@ import type { QueueIdentity } from './upload-queue';
 import { crewReadGuard } from '../api/crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, validateCrewTaskDetail, type FieldSubmissionInput } from '../api/crewApi';
 import { validateFieldVisitReadback } from '../api/crewFieldReadback';
-import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem } from '../api/crewOfflineJournal';
+import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem, type OfflinePrepareGuard } from '../api/crewOfflineJournal';
 import { canonicalOfflineAttached, canonicalOfflineManifest, describeOfflineOperation, type OfflineRecord, type Sha256 } from '../api/crewOfflineProtocol';
 import { offlineP1363 } from '../api/crewOfflineCrypto';
 import { dispatchOfflineIntent, readOfflineResource, validateDevice, validateSnapshot, validateRepairSnapshot, validateBatch, offlineProjectPath, requireOfflineNativeAcceptance,
@@ -68,13 +68,13 @@ function snapshotOperations(input:OfflineRecord[]):OfflineRecord[] {
 }
 
 /** No legacy queue/T06 journal conversion. FIELD remains an independently bounded capability. */
-export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false) {
-  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true,beforePersist,serverAssessmentOnly);
+export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard) {
+  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true,beforePersist,serverAssessmentOnly,persistenceGuard);
 }
 export function prepareSignedFieldBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256) {
   return prepareSignedBatch(identity,projectId,registrationId,input,sha,false);
 }
-async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false) {
+async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard) {
   const offlineNative=crewOfflineNative(identity);
   requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
   if(!offlineNative||input.length<1||input.length>1000)throw Error('offline_batch_invalid');
@@ -108,7 +108,7 @@ async function prepareSignedBatch(identity:QueueIdentity,projectId:string,regist
     proof:{kind:'signed-field-batch',sourceBatchId:batchId,registrationId,deviceId:probe.deviceId,manifest,descriptors,
       ...(serverAssessmentOnly?{serverAssessmentOnly:true}:{}),
       ...(operations.filter(o=>o.kind==='FIELD_START').length===1
-        ?{fieldStartTaskId:operations.find(o=>o.kind==='FIELD_START')!.taskId}:{} )}});
+        ?{fieldStartTaskId:operations.find(o=>o.kind==='FIELD_START')!.taskId}:{} )}},persistenceGuard);
 }
 
 /** HTTP200 and even a durable POST receipt are not a verified batch. GET115 must agree per item. */

@@ -5,7 +5,7 @@ function setup(){let active=true,rows=[],calls=[];const identity={actor:'actor',
  const prepare=async (kind,parent)=>{guard();calls.push('prepare:'+kind);const r={id:kind+':'+rows.length,identity,projectId:project,phase:'PREPARED',proof:{kind,...(parent?{previousSnapshotIntentId:parent}:{})},body:JSON.stringify(kind==='snapshot'?{taskId:task,deviceRegistrationId:'registration'}:{}),receipt:undefined};rows.push(r);return r;};
  const m={exports:{}};const deps={'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows}),sameOfflinePartition},'./crewOfflineDevice':{prepareDeviceEnrollment:()=>prepare('enrollment'),prepareDeviceSnapshot:(_i,_p,_t,_r,parent)=>prepare('snapshot',parent),reconcileDeviceIntent:async r=>{calls.push('GET:'+r.proof.kind);const next={...r,phase:'RECONCILED',receipt:r.proof.kind==='enrollment'?{id:'registration'}:{id:'snapshot',taskId:task}};rows=rows.map(x=>x.id===r.id?next:x);return next;}},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},dispatchOfflineIntent:async r=>{calls.push('POST:'+r.proof.kind);const next={...r,phase:'RECEIVED',receipt:{id:r.proof.kind==='enrollment'?'registration':'snapshot'}};rows=rows.map(x=>x.id===r.id?next:x);return next;}},'./crewApi':{getFieldInspectionTaskDetailReal:async()=>{throw Error('no editor fixture');}},'./crewOfflineEditorSource':{retainCrewEditorSource:async()=>{throw Error('unexpected save');}},'../utils/uuid':{uuidv4:id}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]});
- return {run:(refresh=false)=>m.exports.downloadCrewOfflineTask(identity,project,task,refresh),calls,get rows(){return rows;},setRows:v=>rows=v,switch:()=>active=false,identity};
+ return {run:(refresh=false)=>m.exports.downloadCrewOfflineTask(identity,project,task,refresh),recover:()=>m.exports.recoverAndDownloadCrewOfflineTask(identity,project,task),calls,get rows(){return rows;},setRows:v=>rows=v,switch:()=>active=false,identity};
 }
 test('snapshot download retains only a matching API-080 editor source',async()=>{
  const text=fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8');
@@ -37,7 +37,35 @@ test('editor source survives a new module instance but rejects stale snapshot an
  await assert.rejects(load().readCrewEditorSource(identity,'project','task'),/session_changed/);
 });
 test('download performs enrollment POST/GET then snapshot POST/GET, second tap reuses receipts',async()=>{const h=setup();assert.equal((await h.run()).id,'snapshot');assert.deepEqual(h.calls,['prepare:enrollment','POST:enrollment','GET:enrollment','prepare:snapshot','POST:snapshot','GET:snapshot']);await h.run();assert.equal(h.calls.length,6);});
+
+test('preparation marks a consumed signed snapshot for explicit refresh without changing journal history',async()=>{
+ const identity={actor:'crew',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'};
+ const snapshot={id:'snapshot',taskId:'task',taskVersion:'v1',assignmentId:'assignment',originalActorId:'crew'};
+ const base=[{id:'registration',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}},
+  {id:'snapshot-row',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'snapshot'},body:JSON.stringify({taskId:'task'}),receipt:snapshot}];
+ for(const mode of ['consumed','fresh','foreign-environment','other-task','pending']){
+  const batch={identity:mode==='foreign-environment'?{...identity,environment:'other'}:identity,projectId:'project',phase:mode==='pending'?'PREPARED':'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:mode==='other-task'?'other':'task',snapshotId:mode==='fresh'?'previous-snapshot':'snapshot',kind:'REPAIR_ASSESSMENT'}]})};
+  const rows=[...base,batch],before=JSON.stringify(rows),m={exports:{}};
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
+  const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task','v1');
+  assert.equal(result.status,mode==='consumed'?'NEEDS_UPDATE':'READY',mode);
+  assert.equal(JSON.stringify(rows),before);
+ }
+});
 test('restart at RECEIVED reads existing registration, never repeats POST or generates new keys',async()=>{const h=setup();h.setRows([{id:'enrollment',identity:h.identity,projectId:'project',phase:'RECEIVED',proof:{kind:'enrollment'},body:'{}',receipt:{id:'registration'}}]);await h.run();assert.equal(h.calls.includes('POST:enrollment'),false);assert.equal(h.calls.includes('prepare:enrollment'),false);assert.equal(h.calls[0],'GET:enrollment');});
+
+test('explicit recovery refreshes a consumed snapshot at the same version and preserves committed history',async()=>{
+ const h=setup();await h.run();
+ const old=h.rows.at(-1),batch={id:'committed-batch',identity:h.identity,projectId:'project',phase:'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:'task',snapshotId:old.receipt.id,kind:'REPAIR_ASSESSMENT'}]})};
+ const history=[...h.rows,batch],before=JSON.stringify(history);h.setRows(history);
+ await h.recover();
+ const snapshots=h.rows.filter(r=>r.proof.kind==='snapshot');
+ assert.equal(snapshots.length,2);assert.notEqual(snapshots[1].id,old.id);
+ assert.equal(snapshots[1].proof.previousSnapshotIntentId,old.id);
+ assert.equal(JSON.stringify(h.rows.filter(r=>r.id!==snapshots[1].id)),before);
+ assert.equal(h.calls.filter(c=>c==='POST:snapshot').length,2);
+});
 test('uncertain enrollment replays exact existing object',async()=>{const h=setup();h.setRows([{id:'enrollment',identity:h.identity,projectId:'project',phase:'UNKNOWN_OUTCOME',proof:{kind:'enrollment'},body:'{}'}]);await h.run();assert.equal(h.calls[0],'POST:enrollment');assert.equal(h.calls.includes('prepare:enrollment'),false);});
 test('old session is preserved and blocks new registration rather than adoption',async()=>{const h=setup();h.setRows([{identity:{...h.identity,scope:'old'},projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'}}]);await assert.rejects(h.run(),/session_recovery/);assert.equal(h.calls.length,0);});
 test('IN_FLIGHT requires reconciliation, not silent resubmission',async()=>{const h=setup();h.setRows([{identity:h.identity,projectId:'project',phase:'IN_FLIGHT',proof:{kind:'enrollment'}}]);await assert.rejects(h.run(),/uncertain/);assert.equal(h.calls.length,0);});

@@ -155,7 +155,7 @@ test('Crew timeout then late HTTP rejection never creates definitive proof or re
 const {screen:mount,deferred}=require('./helpers/roadfe-screen.cjs');
 const visitScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
 vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.visit=load('src/api/crewFieldDraft.ts');",visitScope);
-function normalScreen(stage,rows=[],extra={},mode){
+function normalScreen(stage,rows=[],extra={},mode,signedSource=async()=>{throw Error('no_signed_assessment');}){
  const h=harness();let current=h.identity,history=rows.map(row=>({...row,...(row.operation==='assessment'&&!row.payload?{payload:h.command().payload}:{})})),posts=0,resolutions=0;
  const journal={repairAssessmentMatchesDraft:h.assessmentMatchesDraft,currentRepairIdentity:()=>current,sameRepairIdentity:(a,b)=>!!a&&!!b&&['actor','scope','environment','taskId','projectId'].every(k=>a[k]===b[k])};
  const detail=mode==='CONDITIONAL_FT'?{...h.task,mode,repairContext:{...h.task.repairContext,mode:'FAST_TRACK'}}:h.task;
@@ -163,11 +163,32 @@ function normalScreen(stage,rows=[],extra={},mode){
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'../../src/offline/database':{},'./tasks':{useCrewIdentity:()=>({scope:current?.scope,user:current?{id:current.actor}:null})},
   '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:detail.repairContext,reload:async()=>{}})},
   '../../src/api/crewApi':h.api,'../../src/api/crewRepairDraft':journal,
+  '../../src/api/crewSignedRepairClaim':{readCurrentSignedRepairClaim:async()=>{throw Error('no_signed_finish');},readCurrentSignedRepairAssessment:signedSource},
   '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>history,readRepairFieldDraft:async()=>h.draft(),repairErrorMessage:e=>e.message,
    resolveRepairRejection:async()=>{resolutions++;history=history.map(c=>({...c,rejectionResolved:true}));},dispatchRepair:async()=>{posts++;return {phase:'CONFIRMED'};},...extra},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Chip':{Chip:'Chip'},'../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,},'../../src/components/Card':{Card:'Card'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'},
  }});return {s,posts:()=>posts,resolutions:()=>resolutions,switch:()=>current=null};
 }
+test('Crew Hybrid keeps replacement START after a resolved rejection is reloaded',async()=>{
+ const f=normalScreen('progress',[{operation:'start',phase:'REJECTED',key:'old-start',rejectionResolved:true}],{},'CONDITIONAL_FT',async()=>({assessmentId:'signed-assessment'}));
+ f.s.render();await f.s.flush();
+ assert.ok(f.s.nodes().some(n=>n.props.title==='Bắt đầu thi công khi có mạng'&&!n.props.disabled));
+ assert.equal(f.posts(),0);f.s.unmount();
+});
+
+test('Crew Hybrid exposes an explicit online start only after validated signed assessment and discards stale session results',async()=>{
+ const f=normalScreen('progress',[],{},'CONDITIONAL_FT',async()=>({assessmentId:'signed-assessment'}));
+ f.s.render();await f.s.flush();
+ assert.ok(f.s.nodes().some(n=>n.props.title==='Bắt đầu thi công khi có mạng'&&!n.props.disabled));
+ assert.ok(!f.s.nodes().some(n=>n.props.title==='Gửi đánh giá trước sửa'));
+ assert.ok(JSON.stringify(f.s.nodes()).includes('Đánh giá đã đồng bộ'));
+ assert.equal(f.posts(),0);f.s.unmount();
+ const wait=deferred(),g=normalScreen('progress',[],{},'CONDITIONAL_FT',()=>wait.promise);
+ g.s.render();await g.s.flush();g.switch();wait.resolve({assessmentId:'signed-assessment'});await g.s.flush();
+ assert.ok(!g.s.nodes().some(n=>n.props.title==='Bắt đầu thi công khi có mạng'));g.s.unmount();
+ const k=normalScreen('progress',[],{},'CONDITIONAL_FT');k.s.render();await k.s.flush();
+ assert.ok(!k.s.nodes().some(n=>n.props.title==='Bắt đầu thi công khi có mạng'));k.s.unmount();
+});
 for(const stage of ['progress','closeout'])test('Crew mounted '+stage+' filters actual action groups without a second dispatcher',async()=>{
  const f=normalScreen(stage);f.s.render();await f.s.flush();const titles=f.s.nodes().filter(n=>n.type==='Button').map(n=>n.props.title);
  assert.equal(titles.includes('Gửi đánh giá trước sửa'),stage==='progress');

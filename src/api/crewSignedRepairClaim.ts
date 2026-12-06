@@ -1,5 +1,7 @@
 import type { QueueIdentity } from '../offline/upload-queue';
-import type { FieldContext } from './crewFieldDraft';
+import { readHistoricalFieldDraft, type FieldContext } from './crewFieldDraft';
+import { repairAssessmentMatchesDraft } from './crewRepairDraft';
+import type { SignedAssessmentSource } from './crewRepairHistory';
 import { readOfflineCrewTask } from './crewOfflineField';
 import { readOfflineResource, validateRepairSnapshot, type OfflineItemReceipt } from './crewOfflineWorkflow';
 import { crewReadGuard, currentQueueIdentity } from './crewSafetyWorkflow';
@@ -80,4 +82,57 @@ export async function readCurrentSignedRepairClaim(context:FieldContext,task:Fie
   const identity=currentQueueIdentity();
   if(!identity||identity.actor!==context.actor||identity.scope!==context.scope||identity.environment!==context.environment)throw Error('repair_session_changed');
   return readSignedRepairClaim(identity,context.projectId,context.taskId,task);
+}
+
+function sameReadback(a:unknown,b:unknown):boolean {
+  if(a===b)return true;
+  if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+  const left=Object.keys(a),right=Object.keys(b);
+  return left.length===right.length&&left.every(k=>Object.hasOwn(b,k)&&sameReadback((a as OfflineRecord)[k],(b as OfflineRecord)[k]));
+}
+
+/** A signed assessment remains signed custody; it is never inserted into the online journal. */
+export async function readSignedRepairAssessment(identity:QueueIdentity,projectId:string,taskId:string,task:FieldTaskViewFact):Promise<SignedAssessmentSource> {
+  const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+  const repair=validateRepairSnapshot(s.snapshot,identity),ctx=task.repairContext;
+  if(!ctx||task.mode!=='CONDITIONAL_FT'||ctx.mode!=='FAST_TRACK'||repair.mode!=='FastTrack'||
+    task.id!==taskId||task.projectId!==projectId||task.assignedToUserId!==identity.actor||task.purpose!=='PostRepair'||
+    task.assignmentId!==s.snapshot.assignmentId||task.firstStartOriginId!==repair.originalCrewFirstStartId||
+    ctx.packageId!==repair.packageId||ctx.itemId!==repair.itemId||ctx.bindingId!==repair.bindingId||
+    ctx.itemVersion!==repair.itemVersion||ctx.status!=='Assigned'||repair.currentExecutionStartId!=null||repair.currentExecutionFinishId!=null)throw Error('repair_assessment_source_changed');
+  const a=await readSignedRepairPredecessor(identity,projectId,{...s,repair},'REPAIR_ASSESSMENT',repair.currentAssessmentId);crewReadGuard(identity);
+  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(a.op.originId));crewReadGuard(identity);
+  if(!actual||!actual.durableAcknowledgment||!['COMMITTED','REPLAYED'].includes(actual.state)||actual.kind!=='REPAIR_ASSESSMENT'||
+    actual.originId!==a.op.originId||actual.effectId!==a.op.effectId||actual.canonicalOriginId!==a.op.originId||
+    !sameReadback(actual.outcome,a.outcome))throw Error('repair_assessment_source_changed');
+  const draft=await readHistoricalFieldDraft({actor:identity.actor,scope:identity.scope,environment:identity.environment,projectId,taskId},a.scope);crewReadGuard(identity);
+  if(draft.actor!==identity.actor||draft.environment!==identity.environment||draft.projectId!==projectId||draft.taskId!==taskId||
+    (draft.scope!==identity.scope&&draft.scope!==a.scope))throw Error('repair_assessment_source_changed');
+  const assessment=(a.op.repair as OfflineRecord).assessment as OfflineRecord;
+  if(!assessment||!Array.isArray(assessment.evidence)||!Array.isArray(assessment.measurements)||
+    a.outcome.readiness!=='READY'||a.outcome.stage!=='PRE_EXECUTION'||a.outcome.firstStartId!==task.firstStartOriginId||
+    assessment.fieldFirstStartId!==task.firstStartOriginId)throw Error('repair_assessment_source_changed');
+  const codes=(repair.policy as {stopConditions?:unknown}|null)?.stopConditions;
+  const stops=assessment.stopConditions===undefined&&Array.isArray(codes)&&codes.length===0?{}:assessment.stopConditions;
+  if(!Array.isArray(codes)||!stops||typeof stops!=='object'||Array.isArray(stops)||new Set(codes).size!==codes.length||
+    codes.some(code=>typeof code!=='string'||!code.trim()||(stops as OfflineRecord)[code]!==false)||
+    Object.keys(stops).some(code=>!codes.includes(code)))throw Error('repair_assessment_source_changed');
+  const evidence=(assessment.evidence as OfflineRecord[]).map(e=>{
+    const c=draft.captures.find(c=>c.id===e.captureOriginId);
+    if(e.fileId===null&&(!c?.verified||c.upload?.status!=='VERIFIED'||!isCrewResourceId(c.upload.fileId)||
+      c.offlineUpload?.originId!==a.op.originId||(e.sizeBytes!=null&&e.sizeBytes!==c.size)))throw Error('repair_assessment_source_changed');
+    const {sizeBytes,...original}=e;
+    return {...original,fileId:e.fileId===null?c!.upload!.fileId:e.fileId};
+  });
+  const comparable={...assessment,stopConditions:undefined,evidence,
+    measurements:(assessment.measurements as OfflineRecord[]).map(m=>({...m,value:m.value===null?null:Number((m.value as {decimal?:string})?.decimal??m.value)}))};
+  if(!repairAssessmentMatchesDraft(comparable,draft))throw Error('repair_assessment_source_changed');
+  return {identity:{actor:identity.actor,scope:identity.scope,environment:identity.environment,projectId,taskId,
+    packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId,assignmentId:task.assignmentId!},
+    assessmentId:String(a.op.effectId),firstStartId:task.firstStartOriginId!,itemVersion:ctx.itemVersion};
+}
+export async function readCurrentSignedRepairAssessment(context:FieldContext,task:FieldTaskViewFact) {
+  const identity=currentQueueIdentity();
+  if(!identity||identity.actor!==context.actor||identity.scope!==context.scope||identity.environment!==context.environment)throw Error('repair_session_changed');
+  return readSignedRepairAssessment(identity,context.projectId,context.taskId,task);
 }

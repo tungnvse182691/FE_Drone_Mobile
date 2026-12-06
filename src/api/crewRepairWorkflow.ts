@@ -41,6 +41,9 @@ async function requireFastTrackStart(i: RepairIdentity,r: RepairRuntime,task: ap
     v.eligible!==true||v.activation!=='ELIGIBLE'||!Array.isArray(v.missingReasons)||v.missingReasons.length!==0||
     v.policyState!=='CONFIGURED'||!api.isCrewResourceId(v.policyRevisionId)||
     typeof v.policyContentHash!=='string'||!/^[a-f0-9]{64}$/i.test(v.policyContentHash)||
+    !timestamp(v.originalVerifiedStart)||!timestamp(v.executionExpiresAt)||
+    Date.parse(v.originalVerifiedStart)>Date.parse(r.now())||Date.parse(v.executionExpiresAt)<=Date.parse(r.now())||
+    Date.parse(v.executionExpiresAt)<=Date.parse(v.originalVerifiedStart)||
     !/^h4-eligibility-v1-[a-f0-9]{64}$/.test(v.version)||read.etag!==`"${v.version}"`)throw Error('fasttrack_start_not_eligible');
   const after=await fresh(i,r,commandIdentity(i,task));
   if(after.etag!==`"${task.version}"`||after.data.repairContext!.itemVersion!==ctx.itemVersion||
@@ -109,6 +112,17 @@ export async function prepareRepairStart(i: RepairIdentity,r=repairRuntime(i)) {
   const j=await guarded(i,r,()=>r.journal(i)),history=await guarded(i,r,()=>j.history()).then(rows=>rows.filter(row=>!row.rejectionResolved));
   if(history.some(c=>!['CONFIRMED','REJECTED'].includes(c.phase)))throw Error('repair_unresolved_command');
   const assessment=history.filter(c=>c.operation==='assessment').at(-1);
+  if(!assessment) {
+    const response=await fresh(i,r),task=response.data;
+    const block=r.api.repairExecutionBlock(task,response.etag,i.actor,'start');if(block)throw Error(block);
+    const source=await requireSignedAssessmentSource(i,r,task);
+    await requireFastTrackStart(i,r,task,source.assessmentId);
+    const latest=await requireSignedAssessmentSource(i,r,task);
+    if(latest.assessmentId!==source.assessmentId)throw Error('repair_assessment_source_changed');
+    const payload={originId:r.uuid(),fieldFirstStartId:source.firstStartId,assessmentId:source.assessmentId,claimedAt:r.now(),deviceId:null};
+    validateRepairInput('start',payload);
+    return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'start',key:r.uuid(),itemVersion:source.itemVersion,payload}));
+  }
   if(assessment?.phase!=='CONFIRMED'||assessment.receipt?.data.readiness!=='READY')throw Error('repair_assessment_required');
   if(!assessment?.receipt)throw Error('repair_assessment_required');
   validateRepairReceipt(assessment,assessment.receipt.data,`"${assessment.receipt.itemVersion}"`);
@@ -123,6 +137,18 @@ export async function prepareRepairStart(i: RepairIdentity,r=repairRuntime(i)) {
   const payload={originId:r.uuid(),fieldFirstStartId:first,assessmentId:assessment.receipt.data.id,claimedAt:r.now(),deviceId:null};
   validateRepairInput('start',payload);
   return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'start',key:r.uuid(),itemVersion:task.repairContext!.itemVersion,payload}));
+}
+async function requireSignedAssessmentSource(i:RepairIdentity,r:RepairRuntime,task:api.FieldTaskViewFact,command?:RepairJournalRecord) {
+  if(task.mode!=='CONDITIONAL_FT'||task.repairContext?.mode!=='FAST_TRACK')throw Error('repair_assessment_required');
+  const source=await guarded(i,r,()=>r.signedAssessment?r.signedAssessment(task):
+    import('./crewSignedRepairClaim').then(m=>m.readCurrentSignedRepairAssessment(i,task)));
+  const expected=commandIdentity(i,task);
+  if(!source||Object.entries(expected).some(([k,v])=>source.identity?.[k as keyof typeof expected]!==v)||
+    !api.isCrewResourceId(source.assessmentId)||source.firstStartId!==task.firstStartOriginId||
+    source.itemVersion!==task.repairContext.itemVersion||
+    (command&&(source.assessmentId!==command.payload.assessmentId||source.itemVersion!==command.itemVersion||source.firstStartId!==command.payload.fieldFirstStartId)))throw Error('repair_assessment_source_changed');
+  if(await firstStart(i,r,task)!==source.firstStartId)throw Error('repair_first_start_invalid');
+  return source;
 }
 async function requireCurrentAssessmentSource(i: RepairIdentity,r: RepairRuntime,assessment: RepairJournalRecord) {
   const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));
@@ -254,10 +280,16 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
     validateRepairInput(c.operation as 'assessment'|'start'|'finish'|'attempt'|'supplement',c.payload);
     if(c.operation==='start') {
       const previous=(await guarded(i,r,()=>j.history())).filter(row=>!row.rejectionResolved&&row.operation==='assessment').at(-1);
-      if(!previous?.receipt || previous.phase!=='CONFIRMED' || previous.receipt.data.readiness!=='READY' ||
+      if(!previous) {
+        if(task.mode!=='CONDITIONAL_FT'||task.repairContext?.mode!=='FAST_TRACK')throw Error('repair_assessment_required');
+        // Only first dispatch consumes editable source. Unknown outcomes replay the frozen command.
+        if(c.phase==='PREPARED')await requireSignedAssessmentSource(i,r,task,c);
+      } else {
+      if(!previous.receipt || previous.phase!=='CONFIRMED' || previous.receipt.data.readiness!=='READY' ||
           previous.receipt.data.id!==c.payload.assessmentId || previous.receipt.itemVersion!==c.itemVersion)throw Error('repair_assessment_required');
       validateRepairReceipt(previous,previous.receipt.data,`"${previous.receipt.itemVersion}"`);
       if(c.phase==='PREPARED')await requireCurrentAssessmentSource(i,r,previous);
+      }
     }
     if(c.operation==='finish'||c.operation==='attempt') {
       const history=(await guarded(i,r,()=>j.history())).filter(row=>!row.rejectionResolved);
@@ -294,8 +326,8 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
       if(c.operation==='start') {
         await requireFastTrackStart(i,r,task,c.payload.assessmentId);
         const assessment=(await guarded(i,r,()=>j.history())).filter(row=>!row.rejectionResolved&&row.operation==='assessment').at(-1);
-        if(!assessment)throw Error('repair_assessment_required');
-        await requireCurrentAssessmentSource(i,r,assessment);
+        if(assessment)await requireCurrentAssessmentSource(i,r,assessment);
+        else await requireSignedAssessmentSource(i,r,task,c);
       }
       c=await guarded(i,r,()=>j.transition(key,'PENDING'));
     }
@@ -356,7 +388,8 @@ export async function resolveRepairRejection(i: RepairIdentity,key: string,r=rep
   if(command.operation!=='assessment'){
     const previous=prior.at(-1),required=command.operation==='start'?'assessment':command.operation==='finish'?'start':'finish';
     const id=command.operation==='start'?command.payload.assessmentId:command.operation==='finish'?command.payload.executionStartId:command.payload.executionFinishId;
-    if(previous?.operation!==required||!previous.receipt||previous.receipt.data.id!==id||previous.receipt.itemVersion!==command.itemVersion)throw Error('repair_history_requires_reconciliation');
+    if(command.operation==='start'&&!previous)await requireSignedAssessmentSource(i,r,task,command);
+    else if(previous?.operation!==required||!previous.receipt||previous.receipt.data.id!==id||previous.receipt.itemVersion!==command.itemVersion)throw Error('repair_history_requires_reconciliation');
   }
   const j=await guarded(i,r,()=>r.journal(i));
   await guarded(i,r,()=>j.resolveRejection(key,commandIdentity(i,task),task.repairContext!.itemVersion));

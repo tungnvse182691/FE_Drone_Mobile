@@ -1,6 +1,6 @@
 import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
-import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
+import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type OfflinePrepareGuard } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, prepareDeviceEnrollment, prepareDeviceSnapshot, reconcileDeviceIntent, recoverInterruptedDeviceIntent } from './crewOfflineDevice';
 import { dispatchOfflineIntent, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, validateRepairSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, isCrewResourceId, crewTaskFromWire, validateCrewTaskDetail, type RepairEligibilityReadView } from './crewApi';
@@ -79,6 +79,26 @@ export async function readOfflineFastTrackEligibility(identity:QueueIdentity,pro
   const row=await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,fastTrackProofKind);crewReadGuard(identity);
   if(!row||fastTrackProofRefreshes.has(id)||fastTrackProofRevisions.get(id)!==revision)throw Error('offline_fasttrack_authority_source_required');
   return validateFastTrackProof(JSON.parse(row.payload) as FastTrackProof,binding,repair);
+}
+
+/** Recheck proof under the journal's SQLite lock and revision after its final await. */
+export async function offlineFastTrackPersistenceGuard(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot):Promise<OfflinePrepareGuard> {
+  const {id,binding,repair}=fastTrackProofSource(identity,projectId,snapshot),revision=fastTrackProofRevisions.get(id);
+  const proof=await readOfflineFastTrackEligibility(identity,projectId,snapshot);
+  const expected=JSON.stringify(proof);
+  const assertCurrent=()=>{
+    crewReadGuard(identity);
+    if(fastTrackProofRefreshes.has(id)||fastTrackProofRevisions.get(id)!==revision)throw Error('offline_fasttrack_authority_source_required');
+    validateFastTrackProof(proof,binding,repair);
+  };
+  assertCurrent();
+  return async tx=>{
+    assertCurrent();
+    const row=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,fastTrackProofKind);
+    assertCurrent();
+    if(row?.payload!==expected)throw Error('offline_fasttrack_authority_source_required');
+    return assertCurrent;
+  };
 }
 
 export type CrewOfflinePreparationStatus =
@@ -224,6 +244,13 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
   return actual;
 }
 
+function signedSnapshotConsumed(rows: OfflineJournalRecord[], identity: QueueIdentity, projectId: string, taskId: string, snapshotId: string): boolean {
+  return rows.some(r => r.projectId === projectId && sameOfflinePartition(r.identity, identity) &&
+    r.phase === 'RECONCILED' && r.proof.kind === 'signed-field-batch' &&
+    (JSON.parse(r.body) as {operations?: {taskId?: string; snapshotId?: string}[]}).operations?.some(
+      op => op.taskId === taskId && op.snapshotId === snapshotId) === true);
+}
+
 /** Read-only persisted state inspection for CrewOfflinePreparation. Never mutates or dispatches. */
 export async function inspectCrewOfflinePreparationState(
   identity: QueueIdentity,
@@ -288,6 +315,9 @@ export async function inspectCrewOfflinePreparationState(
     return { status: 'NEEDS_CONFIRMATION', snapshot, editorReady: false };
   }
   if (serverVersion && snapshot?.taskVersion && snapshot.taskVersion !== serverVersion) {
+    return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
+  }
+  if (signedSnapshotConsumed(rows, identity, projectId, taskId, snapshot.id)) {
     return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
   }
   let editorReady = false;
@@ -373,6 +403,8 @@ export async function recoverAndDownloadCrewOfflineTask(
   }
 
   const headReceipt = head?.receipt as SourceSnapshot | undefined;
-  const shouldRefresh = !!head && head.phase === 'RECONCILED' && (forceRefresh || !!serverVersion && !!headReceipt?.taskVersion && headReceipt.taskVersion !== serverVersion);
+  const shouldRefresh = !!head && head.phase === 'RECONCILED' && (forceRefresh ||
+    !!serverVersion && !!headReceipt?.taskVersion && headReceipt.taskVersion !== serverVersion ||
+    !!headReceipt?.id && signedSnapshotConsumed(latestRows, identity, projectId, taskId, headReceipt.id));
   return downloadCrewOfflineTaskDetailed(identity, projectId, taskId, shouldRefresh);
 }

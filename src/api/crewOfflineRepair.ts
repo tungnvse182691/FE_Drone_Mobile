@@ -14,7 +14,7 @@ import { prepareSignedRepairBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
 import { readCrewTimeObservation } from './crewOfflineTimeAnchor';
-import { readOfflineFastTrackEligibility } from './crewOfflinePreparation';
+import { readOfflineFastTrackEligibility, offlineFastTrackPersistenceGuard } from './crewOfflinePreparation';
 import { initDatabase, openDatabase } from '../offline/database';
 
 /** Physical events are explicit, independent actions. Never convert local online commands
@@ -141,7 +141,10 @@ async function prepare(identity:QueueIdentity,projectId:string,s:Source,kind:str
     if(kind==='REPAIR_EXECUTION_START')await readOfflineFastTrackEligibility(identity,projectId,current.snapshot);
     crewReadGuard(identity);
   }:undefined;
-  return prepareSignedRepairBatch(identity,projectId,s.registrationId,[op],generateChecksum,beforePersist,sourceGuard!==undefined);
+  const persistenceGuard=s.repair.mode==='FastTrack'&&kind==='REPAIR_EXECUTION_START'
+    ?await offlineFastTrackPersistenceGuard(identity,projectId,s.snapshot):undefined;
+  crewReadGuard(identity);
+  return prepareSignedRepairBatch(identity,projectId,s.registrationId,[op],generateChecksum,beforePersist,sourceGuard!==undefined,persistenceGuard);
 }
 export async function prepareOfflineRepairAssessment(identity:QueueIdentity,projectId:string,taskId:string,input:FieldDraft,stopConditions?:Record<string,boolean|null>,expectedBinding?:string) {
   // Freeze explicit observations before awaiting source/media. Missing is never false.

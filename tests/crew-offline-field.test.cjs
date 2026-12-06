@@ -86,6 +86,24 @@ function addReconciledRepair(f,kind,effectId,body,outcome){
  const origin=id(),op={schemaVersion:1,originId:origin,effectId,kind,taskId:f.h.task,assignmentId:f.h.snapshot.assignmentId,originalActorId:f.h.identity.actor,sourceDeviceId:f.h.device,snapshotId:f.h.snapshot.id,taskVersion:f.h.snapshot.taskVersion,repair:{resourceId:f.ctx.itemId,...body}};
  f.h.rows.push({identity:f.h.identity,projectId:f.h.project,phase:'RECONCILED',proof:{kind:'signed-field-batch',registrationId:f.h.registration,deviceId:f.h.device},body:JSON.stringify({operations:[op]}),verifiedItems:[{originId:origin,effectId,canonicalOriginId:origin,kind,state:'COMMITTED'}],receipt:{items:[{originId:origin,effectId,canonicalOriginId:origin,kind,state:'COMMITTED',durableAcknowledgment:true,outcome:{id:effectId,itemId:f.ctx.itemId,taskId:f.h.task,...outcome}}]}});
 }
+
+for(const fault of ['none','empty-policy','empty-policy-extra-stop','source','receipt','binding','version','actor','revocation','session'])test('hybrid assessment validates signed custody and current source: '+fault,async()=>{
+ const f=repairFixture(),assessmentId=id();Object.assign(f.ctx,{mode:'FastTrack',currentAssessmentId:assessmentId,policy:{stopConditions:['UNSAFE']}});
+ const assessment={originId:id(),fieldFirstStartId:f.origin,measurements:f.draft.measurements.map(m=>({...m,value:{decimal:String(m.value)}})),evidence:f.draft.captures.map(c=>({captureOriginId:c.id,fileId:c.upload.fileId,purpose:c.purpose,checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt})),locationProof:f.draft.locationProof,stopConditions:{UNSAFE:false}};
+ if(fault.startsWith('empty-policy')){f.ctx.policy.stopConditions=[];if(fault==='empty-policy')delete assessment.stopConditions;}
+ addReconciledRepair(f,'REPAIR_ASSESSMENT',assessmentId,{assessment},{readiness:'READY',stage:'PRE_EXECUTION',firstStartId:f.origin});
+ const task={id:f.h.task,projectId:f.h.project,assignedToUserId:f.h.identity.actor,assignmentId:f.h.snapshot.assignmentId,firstStartOriginId:f.origin,purpose:'PostRepair',mode:'CONDITIONAL_FT',repairContext:{packageId:f.ctx.packageId,itemId:f.ctx.itemId,bindingId:f.ctx.bindingId,itemVersion:f.ctx.itemVersion,mode:'FAST_TRACK',status:'Assigned'}};
+ if(fault==='source')f.draft.measurements[0].value=99;
+ if(fault==='receipt')f.h.rows.at(-1).receipt.items[0].durableAcknowledgment=false;
+ if(fault==='binding')task.repairContext.bindingId=id();
+ if(fault==='version')task.repairContext.itemVersion='AAAAAAAAB9I=';
+ if(fault==='actor')task.assignedToUserId=id();
+ if(fault==='revocation')f.h.rows.push({projectId:f.h.project,proof:{kind:'revocation',registrationId:f.h.registration}});
+ if(fault==='session')f.onHistory(()=>f.switch());
+ assert.equal(typeof f.m.readSignedRepairAssessment,'function');
+ if(['none','empty-policy'].includes(fault)){const source=await f.m.readSignedRepairAssessment(f.h.identity,f.h.project,f.h.task,task);assert.equal(source.assessmentId,assessmentId);assert.equal(source.itemVersion,f.ctx.itemVersion);}
+ else await assert.rejects(f.m.readSignedRepairAssessment(f.h.identity,f.h.project,f.h.task,task));
+});
 test('signed REPAIR start uses reconciled assessment and current approved source',async()=>{
  const f=repairFixture(),assessmentId=id();f.ctx.currentAssessmentId=assessmentId;
  addReconciledRepair(f,'REPAIR_ASSESSMENT',assessmentId,{assessment:{originId:id(),fieldFirstStartId:f.origin,measurements:f.draft.measurements.map(m=>({...m,value:{decimal:String(m.value)}})),evidence:f.draft.captures.map(c=>({captureOriginId:c.id,fileId:c.upload.fileId,purpose:c.purpose,checksumSha256:c.checksum,mediaType:c.mediaType,capturedAt:c.capturedAt})),locationProof:f.draft.locationProof,deviceId:f.h.device}},{readiness:'READY',stage:'PRE_EXECUTION',firstStartId:f.origin});
