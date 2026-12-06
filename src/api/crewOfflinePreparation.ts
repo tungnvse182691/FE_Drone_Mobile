@@ -111,6 +111,7 @@ export type CrewOfflinePreparationStatus =
 
 export interface CrewOfflinePreparationState {
   status: CrewOfflinePreparationStatus;
+  reason?: 'MODULE_UNAVAILABLE' | 'ANDROID_UNSUPPORTED' | 'NATIVE_ACCEPTANCE_PENDING' | 'KEY_UNAVAILABLE' | 'DEVICE_REVOKED';
   snapshot: SourceSnapshot | null;
   editorReady: boolean;
 }
@@ -258,11 +259,28 @@ export async function inspectCrewOfflinePreparationState(
   taskId: string,
   serverVersion?: string,
 ): Promise<CrewOfflinePreparationState> {
+  let missingKeys = false;
   try {
-    requireOfflineNativeAcceptance(identity);
     crewReadGuard(identity);
-  } catch {
-    return { status: 'UNAVAILABLE', snapshot: null, editorReady: false };
+    // Read capability only. Missing aliases before enrollment are not proof of
+    // unsupported hardware, and this inspection must never generate keys.
+    const {capability: cap} = await inspectOfflineDevice(identity);
+    crewReadGuard(identity);
+    if (!cap.available) return {status:'UNAVAILABLE', reason:'MODULE_UNAVAILABLE', snapshot:null, editorReady:false};
+    if (cap.apiLevel < 31) return {status:'UNAVAILABLE', reason:'ANDROID_UNSUPPORTED', snapshot:null, editorReady:false};
+    requireOfflineNativeAcceptance(identity);
+    const levels = [cap.securityLevel.signing, cap.securityLevel.agreement];
+    missingKeys = levels.every(level => level === 'MISSING');
+    if ((!cap.signingUsable || !cap.agreementUsable) && !levels.every(level => level === 'MISSING')) {
+      return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
+    }
+    crewReadGuard(identity);
+  } catch (error) {
+    crewReadGuard(identity);
+    if ((error as Error)?.message === 'BLOCKED_NATIVE') {
+      return {status:'UNAVAILABLE', reason:'NATIVE_ACCEPTANCE_PENDING', snapshot:null, editorReady:false};
+    }
+    throw error;
   }
   const owned = (r: OfflineJournalRecord) =>
     r.identity.actor === identity.actor && r.identity.role === identity.role &&
@@ -281,12 +299,13 @@ export async function inspectCrewOfflinePreparationState(
   }
   const reg = registrations[0];
   if (reg) {
+    if (missingKeys) return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
     if (reg.phase !== 'RECONCILED') {
       return { status: 'NEEDS_CONFIRMATION', snapshot: null, editorReady: false };
     }
     const regId = String((reg.receipt as { id?: string } | undefined)?.id ?? '');
     if (rows.some(r => r.projectId === projectId && r.proof.kind === 'revocation' && r.proof.registrationId === regId)) {
-      return { status: 'UNAVAILABLE', snapshot: null, editorReady: false };
+      return { status: 'UNAVAILABLE', reason:'DEVICE_REVOKED', snapshot: null, editorReady: false };
     }
     if (!owned(reg) && !confirmedRegistrations.has(regId)) {
       return { status: 'NEEDS_CONFIRMATION', snapshot: null, editorReady: false };

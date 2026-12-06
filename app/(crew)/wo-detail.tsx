@@ -342,7 +342,8 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>
       <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
-      <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}/>
+      <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/>
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>

@@ -7,6 +7,42 @@ function setup(){let active=true,rows=[],calls=[];const identity={actor:'actor',
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]});
  return {run:(refresh=false)=>m.exports.downloadCrewOfflineTask(identity,project,task,refresh),recover:()=>m.exports.recoverAndDownloadCrewOfflineTask(identity,project,task),calls,get rows(){return rows;},setRows:v=>rows=v,switch:()=>active=false,identity};
 }
+test('preparation explains native capability without creating keys or dispatching',async()=>{
+ const identity={actor:'crew',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'};
+ const capability={available:true,apiLevel:34,signingUsable:true,agreementUsable:true,securityLevel:{signing:'TRUSTED_ENVIRONMENT',agreement:'TRUSTED_ENVIRONMENT'}};
+ for(const [cap,gate,reason] of [
+  [{...capability,available:false,apiLevel:0},false,'MODULE_UNAVAILABLE'],
+  [{...capability,apiLevel:28},false,'ANDROID_UNSUPPORTED'],
+  [capability,true,'NATIVE_ACCEPTANCE_PENDING'],
+  [{...capability,signingUsable:false,securityLevel:{signing:'SOFTWARE',agreement:'TRUSTED_ENVIRONMENT'}},false,'KEY_UNAVAILABLE'],
+ ]){
+  const m={exports:{}};let journalReads=0;
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({deviceId:'device',capability:cap})},'./crewOfflineJournal':{openOfflineJournal:async()=>{journalReads++;return{list:async()=>[]};}},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{if(gate)throw Error('BLOCKED_NATIVE');}}};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
+  const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
+  assert.equal(result.status,'UNAVAILABLE');assert.equal(result.reason,reason);assert.equal(journalReads,0);
+ }
+});
+
+test('read-only capability distinguishes fresh missing keys from lost registered keys and rejects stale sessions',async()=>{
+ const identity={actor:'crew',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'};
+ for(const mode of ['fresh','registered','probe-error','session-change']){
+  let active=true,reads=0;const m={exports:{}};
+  const rows=mode==='registered'?[{identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}}]:[];
+  const before=JSON.stringify(rows);
+  const deps={
+   './crewSafetyWorkflow':{crewReadGuard:()=>{if(!active)throw Error('session_changed');}},
+   './crewOfflineDevice':{inspectOfflineDevice:async()=>{if(mode==='probe-error')throw Error('native_probe_error');if(mode==='session-change')active=false;return {capability:{available:true,apiLevel:34,signingUsable:false,agreementUsable:false,securityLevel:{signing:'MISSING',agreement:'MISSING'}}};}},
+   './crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>{reads++;return {list:async()=>rows};}},
+   './crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},
+  };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
+  const inspect=()=>m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
+  if(mode==='probe-error'||mode==='session-change'){await assert.rejects(inspect(),mode==='probe-error'?/native_probe_error/:/session_changed/);assert.equal(reads,0);}
+  else {const result=await inspect();assert.equal(result.status,mode==='fresh'?'NOT_DOWNLOADED':'UNAVAILABLE');assert.equal(result.reason,mode==='fresh'?undefined:'KEY_UNAVAILABLE');assert.equal(JSON.stringify(rows),before);}
+ }
+});
+
 test('snapshot download retains only a matching API-080 editor source',async()=>{
  const text=fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8');
  for(const match of [true,false]){
@@ -46,7 +82,7 @@ test('preparation marks a consumed signed snapshot for explicit refresh without 
  for(const mode of ['consumed','fresh','foreign-environment','other-task','pending']){
   const batch={identity:mode==='foreign-environment'?{...identity,environment:'other'}:identity,projectId:'project',phase:mode==='pending'?'PREPARED':'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:mode==='other-task'?'other':'task',snapshotId:mode==='fresh'?'previous-snapshot':'snapshot',kind:'REPAIR_ASSESSMENT'}]})};
   const rows=[...base,batch],before=JSON.stringify(rows),m={exports:{}};
-  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{available:true,apiLevel:34,signingUsable:true,agreementUsable:true,securityLevel:{signing:'TRUSTED_ENVIRONMENT',agreement:'TRUSTED_ENVIRONMENT'}}})},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
   const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task','v1');
   assert.equal(result.status,mode==='consumed'?'NEEDS_UPDATE':'READY',mode);

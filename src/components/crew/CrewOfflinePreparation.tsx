@@ -10,6 +10,7 @@ import {
   inspectCrewOfflinePreparationState,
   recoverAndDownloadCrewOfflineTask,
   type CrewOfflinePreparationStatus,
+  type CrewOfflinePreparationState,
 } from '../../api/crewOfflinePreparation';
 
 type UiStatus = CrewOfflinePreparationStatus | 'LOADING' | 'ERROR';
@@ -86,10 +87,13 @@ function statusMeta(uiStatus: UiStatus): { label: string; cta: string; icon: key
 }
 
 /** User initiated, scoped to the assigned task. Reads persisted state on mount without mutation. */
-export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { projectId: string; taskId: string; serverVersion?: string }) {
+export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpenLocalDraft }: { projectId: string; taskId: string; serverVersion?: string; onOpenLocalDraft?: () => void }) {
   const router = useRouter();
   const [identity] = useState(currentQueueIdentity);
   const [persistedStatus, setPersistedStatus] = useState<CrewOfflinePreparationStatus>('NOT_DOWNLOADED');
+  const [reason, setReason] = useState<CrewOfflinePreparationState['reason']>();
+  const [checking, setChecking] = useState(true);
+  const [inspectionFailed, setInspectionFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorState, setErrorState] = useState<{ status: 'ERROR' | 'NEEDS_CONFIRMATION' | 'PARTIAL'; message: string } | null>(null);
   const running = useRef(false);
@@ -99,15 +103,20 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
   const readPersistedState = useCallback(async () => {
     if (!identity || !sameQueueIdentity(identity)) return;
     const seq = ++sequence.current;
+    setChecking(true);
     try {
       const next = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion);
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(next.status);
+        setReason(next.reason);
+        setInspectionFailed(false);
       }
     } catch {
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
-        setPersistedStatus('UNAVAILABLE');
+        setInspectionFailed(true);
       }
+    } finally {
+      if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) setChecking(false);
     }
   }, [identity, projectId, taskId, serverVersion]);
 
@@ -123,12 +132,20 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
 
   if (!identity || !sameQueueIdentity(identity)) return null;
 
-  const uiStatus: UiStatus = busy ? 'LOADING' : errorState ? errorState.status : persistedStatus;
+  const uiStatus: UiStatus = busy || checking ? 'LOADING' : inspectionFailed ? 'ERROR' : errorState ? errorState.status : persistedStatus;
   const meta = statusMeta(uiStatus);
-  const disabled = busy || persistedStatus === 'UNAVAILABLE';
+  const disabled = busy || checking || (persistedStatus === 'UNAVAILABLE' && !inspectionFailed);
+  const unavailableNote = reason ? {
+    ANDROID_UNSUPPORTED:'Android hiện tại chưa hỗ trợ ký offline.',
+    MODULE_UNAVAILABLE:'Bản ứng dụng này chưa có tính năng ký offline.',
+    NATIVE_ACCEPTANCE_PENDING:'Tính năng ký offline chưa được nghiệm thu cho bản phát hành này.',
+    KEY_UNAVAILABLE:'Khóa bảo mật trên thiết bị chưa đáp ứng ký offline.',
+    DEVICE_REVOKED:'Đăng ký ký offline của thiết bị đã bị thu hồi.',
+  }[reason] : '';
 
   const onPressCta = async () => {
     if (disabled || running.current || !sameQueueIdentity(identity)) return;
+    if (inspectionFailed) {await readPersistedState(); return;}
     if (uiStatus === 'READY') {
       router.push({ pathname: '/(crew)/wo-detail', params: { id: taskId, projectId, offline: '1' } });
       return;
@@ -142,6 +159,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
       const refreshed = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion);
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(refreshed.status);
+        setReason(refreshed.reason);
         if (!result.editorReady || refreshed.status === 'PARTIAL') {
           setErrorState({ status: 'PARTIAL', message: 'Đã lưu dữ liệu ký nhưng chưa đủ biểu mẫu. Hãy cập nhật lại.' });
         }
@@ -176,9 +194,12 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion }: { p
           </View>
         </View>
       </View>
-      {errorState?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{errorState.message}</Text> : null}
+      {inspectionFailed ? <Text accessibilityLiveRegion="polite" style={styles.note}>Chưa kiểm tra được dữ liệu offline. Thử lại để kiểm tra; bản lưu vẫn được giữ.</Text> : errorState?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{errorState.message}</Text> : null}
+      {!inspectionFailed && !errorState && persistedStatus === 'UNAVAILABLE' && unavailableNote ? <Text style={styles.note}>{unavailableNote}{onOpenLocalDraft ? ' Bạn vẫn có thể lưu nháp thông thường trên máy.' : ''}</Text> : null}
       <View style={styles.footer}>
-        <Button appearance="warm" style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy} onPress={() => void onPressCta()} />
+        {persistedStatus === 'UNAVAILABLE' && onOpenLocalDraft && !inspectionFailed ?
+          <Button appearance="warm" title="Mở hồ sơ để lưu nháp" variant="primary" disabled={busy || checking} onPress={() => {if (!busy && !checking && sameQueueIdentity(identity)) onOpenLocalDraft();}} /> :
+          <Button appearance="warm" style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy || checking} onPress={() => void onPressCta()} />}
       </View>
     </Card>
   );
