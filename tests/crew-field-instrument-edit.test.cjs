@@ -190,12 +190,24 @@ test('FIELD pending command exposes reconciliation without editable draft contro
   h.s.unmount();
 });
 
-test('FIELD choosing a length unit retains the entered value and sample identity',async()=>{
+test('FIELD length unit changes preserve saved quantities and require a new value after clearing',async()=>{
   const h=await mounted('Thước',null,{type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:4});
+  const unit=name=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title===name);
+  assert.equal(unit('mm').props.disabled,true);
+  unit('mm').props.onPress();h.s.render();
+  h.s.press('Lưu nháp số đo');await h.s.flush();
+  assert.equal(h.saved().measurements[0].unit,'cm');
+  assert.equal(h.saved().measurements[0].value,4);
+  h.s.press('Chỉnh số đo');h.s.render();
+  expand(h.s,'Sửa Độ sâu chỗ lõm');
+  h.s.input('Giá trị đo thực','');h.s.render();
+  assert.equal(unit('mm').props.disabled,false);
   h.s.press('mm');h.s.render();
+  assert.equal(h.s.nodes().find(n=>n.props.label==='Giá trị đo thực').props.value,'');
+  h.s.input('Giá trị đo thực','40');h.s.render();
   h.s.press('Lưu nháp số đo');await h.s.flush();
   const m=h.calls.at(-1).measurements[0];
-  assert.equal(m.unit,'mm');assert.equal(m.value,4);assert.equal(m.sampleId,'sample');
+  assert.equal(m.unit,'mm');assert.equal(m.value,40);assert.equal(m.sampleId,'sample');
   h.s.unmount();
 });
 

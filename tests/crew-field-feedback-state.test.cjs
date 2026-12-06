@@ -196,6 +196,23 @@ test('FIELD saving measurements never shows submit spinner and success drops old
  assert.ok(h.notice().props.revision>revision,'a repeated result must be a new dismissible notification');h.s.unmount();
 });
 
+test('FIELD unit selection requires clearing the current quantity before entering a new unit',async()=>{
+ const h=await mounted();h.s.press('Chỉnh số đo');h.s.render();
+ h.s.nodes().find(n=>n.props.accessibilityLabel==='Sửa Độ sâu chỗ lõm').props.onPress();h.s.render();
+ const unit=name=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title===name);
+ assert.equal(unit('mm').props.disabled,true);
+ // Even a stale direct press cannot relabel an existing quantity.
+ unit('mm').props.onPress();h.s.render();assert.equal(unit('cm').props.variant,'secondary');
+ for(const value of ['0','0,8','-','1.']){h.s.input('Giá trị đo thực',value);h.s.render();assert.equal(unit('mm').props.disabled,true,value);}
+ h.s.input('Giá trị đo thực','');h.s.render();assert.equal(unit('mm').props.disabled,false);
+ unit('mm').props.onPress();h.s.render();assert.equal(unit('mm').props.variant,'secondary');
+ assert.equal(h.s.nodes().find(n=>n.props.label==='Giá trị đo thực').props.value,'');
+ h.s.input('Giá trị đo thực','800');h.s.render();assert.equal(unit('cm').props.disabled,true);
+ assert.match(JSON.stringify(h.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children)),/Xóa giá trị hiện tại/);
+ assert.equal(h.saved().measurements[0].value,5);assert.equal(h.saved().measurements[0].unit,'cm');
+ assert.equal(h.submitted(),false);h.s.unmount();
+});
+
 test('FIELD incomplete measurement explains blocked submission inside the opened editor without uploading',async()=>{
  const h=await mounted({draft:{measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:null,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp'}]}});
  h.s.press('Gửi hồ sơ đo kiểm');await h.s.flush();
