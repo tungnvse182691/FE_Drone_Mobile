@@ -28,10 +28,11 @@ test('Tasks presentation retains stale/error/empty messages and never offers pag
  for(const presentation of [undefined,'tasks','home']){
   const stale=setup(presentation,{}, {stale:true,error:'Không tải được dữ liệu nhiệm vụ.'});
   const text=JSON.stringify(stale.s.nodes());
-  assert.ok(text.includes('Đang hiển thị danh sách đã tải trước đó.'));
-  assert.ok(text.includes('Không tải được dữ liệu nhiệm vụ.'));
+  assert.ok(text.includes('Đang xem bản đã tải. Mở nhiệm vụ để kiểm tra trạng thái mới.'));
+  assert.equal(text.includes('Không tải được dữ liệu nhiệm vụ.'),false);
+  if(presentation==='home'){stale.s.nodes().find(n=>n.props.accessibilityLabel==='Thử lại').props.onPress();assert.deepEqual(stale.calls,['refresh']);}
   assert.equal(stale.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải thêm'),false);
-  assert.equal(stale.s.nodes().find(n=>n.props.accessibilityLiveRegion==='polite').type,'Text');
+  assert.equal(stale.s.nodes().filter(n=>n.props.accessibilityLiveRegion==='polite').length,1);
   stale.s.unmount();
   const empty=setup(presentation,{hasNextPage:false},{tasks:[]});
   assert.ok(JSON.stringify(empty.s.nodes()).includes('Chưa có nhiệm vụ được giao.'));empty.s.unmount();
@@ -73,4 +74,10 @@ test('End-of-list feedback is Home-only and never claims success for pending, em
   assert.equal(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đã tải hết nhiệm vụ')),false);
   s.unmount();
  }
+});
+
+ test('Home retry is disabled during refresh and preserves a specific non-cached error',()=>{
+ const busy=setup('home',{isFetching:true},{stale:true,error:'Không tải được dữ liệu nhiệm vụ.'});
+ const retry=busy.s.nodes().find(n=>n.props.accessibilityLabel==='Thử lại');assert.equal(retry.props.disabled,true);assert.equal(flat(retry.props.style).minHeight,48);busy.s.unmount();
+ const denied=setup('home',{}, {tasks:[],error:'Bạn không có quyền hoặc không còn được giao nhiệm vụ này.'});assert.ok(JSON.stringify(denied.s.nodes()).includes('Bạn không có quyền hoặc không còn được giao nhiệm vụ này.'));assert.equal(JSON.stringify(denied.s.nodes()).includes('Đang xem bản đã tải'),false);denied.s.unmount();
 });

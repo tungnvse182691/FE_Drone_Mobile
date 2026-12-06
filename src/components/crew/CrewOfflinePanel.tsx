@@ -241,9 +241,9 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   </>;
   const qaSigningAvailable = !!offlineQaNativeFor(identity.environment) && probe?.capability?.signingUsable === true && probe?.capability?.agreementUsable === true;
   const securityDescription = NATIVE_ACCEPTANCE_VERIFIED ? 'Đã xác minh thiết bị trong phạm vi đã kiểm tra.' : qaSigningAvailable
-    ? 'Có thể ký thử nghiệm trên máy ảo với máy chủ local. Chưa nghiệm thu cho thiết bị thật.'
+    ? null
     : 'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.';
-  const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED ? <View style={styles.warning}>
+  const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED && !qaSigningAvailable ? <View style={styles.warning}>
     <MaterialIcons name="info-outline" size={20} color={semanticColors.primaryDark}/>
     <Text style={styles.warningText}>{securityDescription}</Text>
   </View> : null;
@@ -269,7 +269,6 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       <View style={styles.linkDivider}/>
       {link('Thiết bị & nhật ký', 'Đăng ký, xác nhận và thông tin kỹ thuật', 'phonelink-lock', 'device')}
     </View>
-    {securityNotice}
   </>;
   if (section === 'device') return <View style={styles.panel}>
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
@@ -290,7 +289,6 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     }
     return <>
       {notices}
-      <Text style={styles.intro}>Tất cả bản tải được giữ nguyên. Trạng thái xác nhận được hiển thị riêng cho từng bản.</Text>
       {loaded && !error && !groups.size ? <Text style={styles.description}>Chưa có bản tải. Mở nhiệm vụ khi có mạng để tải dữ liệu.</Text> : null}
       {[...groups].map(([key, versions]) => <View key={key} style={styles.versionGroup}>
         <Pressable accessibilityRole="button" accessibilityLabel={`${recordHeading(versions[0], preparation)} · ${versions.length} bản tải`} accessibilityState={{expanded: expandedTasks.includes(key)}} style={styles.link}
@@ -332,7 +330,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
         ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
-      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text><Text style={styles.description}>{securityDescription}</Text><Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
+      {showDiagnostics?<View style={styles.diagnostics}><Text style={styles.description}>Phiên bản Android: {probe?.capability?.apiLevel ? `API ${probe.capability.apiLevel}` : 'Chưa đọc'}</Text>{securityDescription ? <Text style={styles.description}>{securityDescription}</Text> : null}<Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
     </Card> : securityNotice}
   </>;
 }

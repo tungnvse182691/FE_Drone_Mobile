@@ -138,6 +138,23 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
     : query.refetch();
   return { ...identity, environment, query, refresh, error, stale, tasks: (!identity.enabled || foreign || (query.isError && !transient)) ? [] : [...items.values()] };
 }
+function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = false) {
+  if (!inbox.stale && !inbox.error) return null;
+  return <View style={styles.inboxNotice}>
+    <View style={styles.inboxNoticeMessage}>
+      <MaterialIcons name="info-outline" size={20} color={colors.secondary} />
+      <Text style={[typography.bodyMd, styles.inboxNoticeText]} accessibilityLiveRegion="polite">{inbox.stale
+        ? 'Đang xem bản đã tải. Mở nhiệm vụ để kiểm tra trạng thái mới.'
+        : inbox.error}</Text>
+    </View>
+    {retry ? <CrewPressable accessibilityRole="button" accessibilityLabel="Thử lại"
+      accessibilityState={{ busy: !!inbox.query.isFetching, disabled: !inbox.enabled || !!inbox.query.isFetching }}
+      disabled={!inbox.enabled || inbox.query.isFetching} style={styles.inboxRetry} onPress={() => { void inbox.refresh(); }}>
+      {inbox.query.isFetching ? <ActivityIndicator color={colors.secondary} /> : <MaterialIcons name="refresh" size={20} color={colors.secondary} />}
+      <Text style={[typography.labelSm, styles.inboxNoticeText]}>{inbox.query.isFetching ? 'Đang tải…' : 'Thử lại'}</Text>
+    </CrewPressable> : null}
+  </View>;
+}
 export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: ReturnType<typeof useCrewInbox>; presentation?: 'default' | 'tasks' | 'home' }) {
   const tasksPresentation = presentation === 'tasks';
   const homePresentation = presentation === 'home';
@@ -157,8 +174,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
       </CrewPressable>
     </View> : inbox.query.isPending && inbox.enabled ? <Text style={typography.bodyMd}>Đang tải nhiệm vụ…</Text> : null}
     <View style={[styles.inboxBody, tasksPresentation && styles.tasksInboxBody, homePresentation && styles.homeInboxBody]}>
-    {inbox.stale ? <Text style={typography.bodyMd}>Đang hiển thị danh sách đã tải trước đó. Chưa cập nhật được dữ liệu mới; mở nhiệm vụ để kiểm tra lại quyền và trạng thái.</Text> : null}
-    {inbox.error ? <Text style={typography.bodyMd} accessibilityLiveRegion="polite">{inbox.error}</Text> : null}
+    {renderCrewInboxNotice(inbox, homePresentation)}
     {!inbox.error && !inbox.query.isPending && !inbox.tasks.length ? <Text style={typography.bodyMd}>Chưa có nhiệm vụ được giao.</Text> : null}
     <View style={styles.inboxFooter}>
     {!homePresentation && inbox.query.data?.pages[0]?.asOf ? <View style={styles.inboxTimestamp}>
@@ -424,8 +440,7 @@ export default function CrewTasksScreen() {
         </View>
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
-      {inbox.stale ? <Text style={[typography.bodyMd, v2.notice]}>Đang hiển thị danh sách đã tải trước đó. Chưa cập nhật được dữ liệu mới; mở nhiệm vụ để kiểm tra lại quyền và trạng thái.</Text> : null}
-      {inbox.error && list.length > 0 ? <Text style={[typography.bodyMd, v2.notice]} accessibilityLiveRegion="polite">{inbox.error}</Text> : null}
+      {inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
       {inbox.query.isPending && inbox.enabled ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
@@ -624,6 +639,10 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border,
     borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
   },
+  inboxNotice: { backgroundColor: colors.accentSubtle, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
+  inboxNoticeMessage: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  inboxNoticeText: { color: colors.secondary, flexShrink: 1 },
+  inboxRetry: { minHeight: 48, minWidth: 48, alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
   inboxBody: { paddingHorizontal: 12, paddingVertical: 8, gap: spacing.sm },
   inboxFooter: {
     flexDirection: 'row', flexWrap: 'wrap',

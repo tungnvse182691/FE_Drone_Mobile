@@ -129,6 +129,8 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
       if(live.current&&sameQueueIdentity(identity))setNotice(
         msg==='offline_repair_first_start_required'
           ?'Chưa có mốc bắt đầu sửa chữa hợp lệ từ máy chủ nên chưa thể ký đánh giá; dữ liệu cũ được giữ nguyên.'
+          :msg==='offline_fasttrack_authority_source_required'
+            ?'Chưa có điều kiện Sửa Nhanh hợp lệ. Kết nối mạng rồi tải phiên bản mới.'
           :msg==='repair_verified_evidence_required'||msg==='repair_measurements_required'
             ?'Nháp chưa đủ số đo hoặc ảnh gốc hợp lệ để ký đánh giá sửa chữa; dữ liệu cũ được giữ nguyên.'
             :'Chưa tạo được lệnh sửa chữa. Kiểm tra nháp, ảnh gốc đã lưu, bản dữ liệu mới và biên nhận ở Đồng bộ; dữ liệu cũ được giữ nguyên.');
@@ -153,10 +155,9 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
         <Text style={styles.instructionsLabel}>Hướng dẫn nhiệm vụ</Text>
         <Text style={styles.instructionBody}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
       </View>
-      <View style={styles.snapshotFooter}>
-        <Text style={styles.caption}>Máy chủ kiểm tra lại quyền, phân công và phiên bản khi đồng bộ.</Text>
-        {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>:null}
-      </View>
+      {!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair)?<View style={styles.snapshotFooter}>
+        <Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>
+      </View>:null}
     </Card>
     <Card style={styles.card}>
       <Text style={styles.title}>Bước tiếp theo</Text>

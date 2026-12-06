@@ -134,7 +134,7 @@ test('Summary replaces disclosure while refresh, warnings and pagination remain 
  assert.ok(!f.s.nodes().some(n=>n.props.accessibilityLabel==='Dữ liệu danh sách nhiệm vụ'));
  assert.ok(!f.s.nodes().some(n=>n.props.accessibilityLabel==='Thống kê trong các nhiệm vụ đã tải'));
  f.query.isError=true;f.query.error={response:{status:503}};f.s.render();
- assert.match(JSON.stringify(f.s.nodes()),/Đang hiển thị danh sách đã tải trước đó/);
+ assert.match(JSON.stringify(f.s.nodes()),/Đang xem bản đã tải/);
  assert.equal(f.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải thêm'),false);f.s.unmount();
 });
 
