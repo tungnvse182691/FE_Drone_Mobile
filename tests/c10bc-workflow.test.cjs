@@ -224,7 +224,7 @@ test('FastTrack read cannot return an earlier positive row after a complete deny
  await assert.rejects(f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
  release();await rejected;
 });
-for(const ready of [true,false])test('FastTrack signed start CTA requires the exact downloaded eligibility proof: '+ready,async()=>{
+for(const ready of [true,false])test('FastTrack directs new execution to Hybrid even with downloaded eligibility: '+ready,async()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs'),f=fastTrackProofHarness();let calls=0;
  const source={snapshot:f.snapshot,facts:{status:'InProgress',repair:f.repair}};
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.i,projectId:f.h.project,taskId:f.snapshot.taskId},modules:{
@@ -236,11 +236,33 @@ for(const ready of [true,false])test('FastTrack signed start CTA requires the ex
  }});
  ui.render();await ui.flush();
  const button=ui.nodes().find(n=>n.type==='Button'&&n.props.title==='Ký bắt đầu sửa chữa');
- assert.equal(!!button,ready);
+ assert.equal(!!button,false);
  assert.doesNotMatch(JSON.stringify(ui.nodes()),/Chưa có phê duyệt phương án/);
- if(ready){await ui.press('Ký bắt đầu sửa chữa');assert.equal(calls,1);}
- else assert.match(JSON.stringify(ui.nodes()),/Chưa có điều kiện Sửa Nhanh hợp lệ/);
+ assert.equal(calls,0);
+ for(const label of ['Đánh giá offline','Đồng bộ đánh giá','Bắt đầu và kết thúc khi có mạng'])assert.ok(ui.nodes().some(n=>n.props?.accessibilityLabel?.startsWith(label)));
+ await ui.press('Mở quy trình khi có mạng');
+ assert.ok(ui.nav.some(n=>JSON.stringify(n).includes('/(crew)/progress')));
+ if(!ready)assert.match(JSON.stringify(ui.nodes()),/Điều kiện Sửa Nhanh trong bản lưu chưa hợp lệ/);
  ui.unmount();
+});
+test('offline refresh finishing while blurred releases busy controls on focus',async()=>{
+ const {screen,deferred}=require('./helpers/roadfe-screen.cjs'),f=fastTrackProofHarness(),pending=deferred();let focus,cleanup;
+ const source={snapshot:f.snapshot,facts:{status:'InProgress',repair:f.repair}};
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.i,projectId:f.h.project,taskId:f.snapshot.taskId},moduleFactories:{
+  'expo-router':({react})=>({useRouter:()=>({push(){}}),useFocusEffect:fn=>{focus=fn;react.useEffect(()=>{cleanup=fn();return cleanup;},[fn]);}}),
+ },modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},
+  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
+  '../../api/crewOfflinePreparation':{recoverAndDownloadCrewOfflineTask:()=>pending.promise,readOfflineFastTrackEligibility:async()=>({eligibility:f.data})},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{},
+ }});
+ ui.render();await ui.flush();await ui.press('Tải phiên bản mới');await ui.flush();
+ const refresh=()=>ui.nodes().find(n=>n.type==='Button'&&n.props.title==='Tải phiên bản mới');
+ assert.equal(refresh().props.loading,true);cleanup();pending.resolve();await ui.flush();
+ cleanup=focus();await ui.flush();assert.equal(refresh().props.loading,false);
+ assert.equal(ui.nodes().find(n=>n.type==='Button'&&n.props.title==='Mở quy trình khi có mạng').props.disabled,false);
+ cleanup();ui.unmount();
 });
 function fastTrackStartHarness(options={}){
  const f=fastTrackProofHarness();let saved=null,reads=0,deniedAt=0,active=true;

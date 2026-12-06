@@ -313,8 +313,8 @@ test('offline snapshot can refresh an assigned task before any signed record exi
 });
 
 test('FastTrack stop observations require explicit choices and save before signing the displayed snapshot',async()=>{
- const {screen}=require('./helpers/roadfe-screen.cjs'),f=repairFixture();let saves=0,signs=0;
- f.ctx.mode='FastTrack';f.ctx.policy={stopConditions:['Ngập nước','Không tiếp cận được']};
+ const {screen,deferred}=require('./helpers/roadfe-screen.cjs'),f=repairFixture(),signWait=deferred();let saves=0,signs=0;
+ f.ctx.mode='FastTrack';f.ctx.policy={stopConditions:['DANGER','Không tiếp cận được']};
  const binding='displayed-snapshot-binding',source={snapshot:f.h.snapshot,facts:{status:'InProgress',repair:f.ctx}};
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
@@ -325,19 +325,35 @@ test('FastTrack stop observations require explicit choices and save before signi
   '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft},
   '../../api/crewOfflineRepair':{
    offlineRepairStopConditionsBinding:()=>binding,readOfflineRepairStopConditions:async(...args)=>{assert.equal(args[3],binding);return null;},
-   saveOfflineRepairStopConditions:async(...args)=>{saves++;assert.equal(args[4],binding);assert.deepEqual(JSON.parse(JSON.stringify(args[3])),{'Ngập nước':false,'Không tiếp cận được':null});},
-   prepareOfflineRepairAssessment:async(...args)=>{signs++;assert.equal(args[3],f.draft);assert.equal(args[5],binding);assert.deepEqual(JSON.parse(JSON.stringify(args[4])),{'Ngập nước':false,'Không tiếp cận được':null});return {phase:'PREPARED',body:'{}'};}
+   saveOfflineRepairStopConditions:async(...args)=>{saves++;assert.equal(args[4],binding);assert.deepEqual(JSON.parse(JSON.stringify(args[3])),{'DANGER':false,'Không tiếp cận được':null});},
+   prepareOfflineRepairAssessment:async(...args)=>{signs++;assert.equal(args[3],f.draft);assert.equal(args[5],binding);assert.deepEqual(JSON.parse(JSON.stringify(args[4])),{'DANGER':false,'Không tiếp cận được':null});return signWait.promise;}
   }
  }});
  ui.render();await ui.flush();
  const button=title=>ui.nodes().find(n=>n.type==='Button'&&n.props.title===title);
+  const checkSignColors=(disabled,loading=false)=>{
+   const control=screen('src/components/Button.tsx',{exportName:'Button',props:{...button('Ký đánh giá hiện trường').props,loading}});
+   control.render();const tokens=control.h.load('src/design-tokens.ts').warmColors;
+   const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
+   const pressable=control.nodes().find(n=>n.type==='Pressable');
+   assert.equal(flatten(pressable.props.style({pressed:false})).backgroundColor,disabled&&!loading?tokens.disabledBg:tokens.primary);
+   assert.equal(flatten(control.nodes().find(n=>n.type==='Text').props.style).color,disabled&&!loading?tokens.disabledText:tokens.onPrimary);
+   assert.equal(pressable.props.disabled,disabled||loading);
+   control.unmount();
+  };
+ assert.match(JSON.stringify(ui.nodes()),/Nguy hiểm tại hiện trường/);
  assert.equal(button('Lưu điều kiện dừng').props.disabled,true);assert.equal(button('Ký đánh giá hiện trường').props.disabled,true);
+  checkSignColors(true);
  assert.equal(ui.nodes().filter(n=>n.type==='Button'&&['Có','Không','Chưa rõ'].includes(n.props.title)&&n.props.variant==='primary').length,0);
  await ui.press('Không');await ui.flush();assert.equal(button('Lưu điều kiện dừng').props.disabled,true);
  ui.nodes().filter(n=>n.type==='Button'&&n.props.title==='Chưa rõ')[1].props.onPress();await ui.flush();
  assert.equal(button('Lưu điều kiện dừng').props.disabled,false);assert.equal(button('Ký đánh giá hiện trường').props.disabled,true);
  await ui.press('Lưu điều kiện dừng');await ui.flush();assert.equal(saves,1);assert.equal(button('Ký đánh giá hiện trường').props.disabled,false);
- await ui.press('Ký đánh giá hiện trường');await ui.flush();assert.equal(signs,1);ui.unmount();
+  checkSignColors(false);
+ assert.equal(button('Đã lưu điều kiện dừng'),undefined);assert.match(JSON.stringify(ui.nodes()),/Đã lưu điều kiện dừng/);
+ await ui.press('Ký đánh giá hiện trường');await ui.flush();assert.equal(signs,1);
+ assert.equal(button('Ký đánh giá hiện trường').props.loading,true);checkSignColors(true,true);
+ signWait.resolve({phase:'PREPARED',body:'{}'});await ui.flush();ui.unmount();
 });
 
 test('offline snapshot signs the persisted draft only after tap and retains one pending submission action',async()=>{

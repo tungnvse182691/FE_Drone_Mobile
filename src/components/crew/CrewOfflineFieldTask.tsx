@@ -38,6 +38,8 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
   useFocusEffect(useCallback(()=>{
     let active=true;
     live.current=true;
+    // A request may finish while this route is blurred and its UI updates are suppressed.
+    setBusy(running.current);
     setReading(true);
     if(identity)void (async()=>{
       try {
@@ -199,6 +201,12 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
   const assessmentSupported=repair?.mode!=='FastTrack'||!!stopSource&&Array.isArray(policy?.stopConditions)&&stopCodes.length===policy.stopConditions.length;
   const allStopsAnswered=stopCodes.every(code=>Object.prototype.hasOwnProperty.call(stopValues,code));
   const submission=!!record&&(JSON.parse(record.body).operations??[]).some((o:{kind?:string})=>o.kind==='FIELD_SUBMISSION');
+  // Presentation only: these facts never grant permission to sign or execute.
+  const needsFastTrackRefresh=repair?.mode==='FastTrack'&&repair.currentExecutionStartId==null&&!fastTrackReady;
+  const signedAssessment=record?(JSON.parse(record.body).operations??[]).find((o:{taskId?:string;kind?:string})=>o.taskId===taskId&&o.kind==='REPAIR_ASSESSMENT'):undefined;
+  const assessmentSynced=repair?.currentAssessmentId!=null||!!signedAssessment&&record?.phase==='RECONCILED'&&
+    !!record.verifiedItems?.some(item=>item.originId===signedAssessment.originId&&item.kind==='REPAIR_ASSESSMENT'&&['COMMITTED','REPLAYED'].includes(item.state));
+  const hybridStep=assessmentSynced?2:signedAssessment?1:0;
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ offline" showBack fallbackRoute="/(crew)/sync"/>}>
     <Card style={styles.card}>
       <View style={styles.headingRow}>
@@ -217,44 +225,61 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       </View>:null}
     </Card>
     <Card style={styles.card}>
-      <Text style={styles.title}>Bước tiếp theo</Text>
+      <Text style={styles.sectionLabel}>Bước tiếp theo</Text>
       {repair?<>
         <View style={styles.facts}>
-          <Text style={styles.caption}>Trạng thái trong bản lưu</Text>
-          <Text style={styles.status}>{repair.state==='Assigned'?'Đã phân công':repair.state==='InProgress'?'Đang thi công':'Chưa xác định'}</Text>
-          <Text style={styles.planLabel}>Phương án xử lý</Text>
-          <Text style={styles.body}>{typeof repair.repairPlan==='string'&&repair.repairPlan.trim()?repair.repairPlan:'Phương án xử lý chưa có trong bản đã tải.'}</Text>
+          <View style={styles.headingRow}><MaterialIcons name={repair.currentExecutionFinishId!=null?'fact-check':repair.state==='InProgress'?'construction':'assignment'} size={22} color={colors.brandGold} accessible={false}/><Text style={styles.taskStatus}>{repair.state==='Assigned'?'Đã phân công':repair.state==='InProgress'?'Đang thi công':'Chưa xác định'}</Text></View>
+          <View style={styles.plan}>
+            <Text style={styles.caption}>Phương án xử lý · Trong bản lưu</Text>
+            <Text style={styles.body}>{typeof repair.repairPlan==='string'&&repair.repairPlan.trim()?repair.repairPlan:'Chưa có phương án trong bản lưu.'}</Text>
+          </View>
         </View>
         {record&&record.phase!=='RECONCILED'?<Text style={styles.callout}>Gói ký đang chờ gửi hoặc đối soát tại Đồng bộ.</Text>:null}
-        {usedSnapshot?<View style={styles.callout}>
-          <Text style={styles.status}>Cần cập nhật bản lưu</Text>
-          <Text style={styles.body}>Thao tác đã được xác nhận. Chọn Tải phiên bản mới để xem trạng thái tiếp theo.</Text>
+        {usedSnapshot||needsFastTrackRefresh?<View style={styles.refreshNotice}>
+          <MaterialIcons name="info-outline" size={20} color={colors.brandGold} accessible={false}/>
+          <View style={styles.headingText}><Text style={styles.status}>Cần cập nhật bản lưu</Text>
+            <Text style={styles.refreshHint}>Kết nối mạng, chọn “Tải phiên bản mới”.</Text>
+            <Text style={styles.caption}>{usedSnapshot?needsFastTrackRefresh?'Thao tác đã xác nhận; điều kiện Sửa Nhanh trong bản lưu chưa hợp lệ.':'Thao tác đã xác nhận. Cập nhật để xem bước tiếp theo.':'Điều kiện Sửa Nhanh trong bản lưu chưa hợp lệ.'}</Text>
+          </View>
         </View>:null}
         {repair.mode==='Normal'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&!approved?<Text style={styles.callout}>Chưa có phê duyệt phương án khớp bản dữ liệu. Tải phiên bản mới sau khi người phụ trách phê duyệt.</Text>:null}
-        {repair.mode==='FastTrack'&&repair.currentExecutionStartId==null&&!fastTrackReady?<Text style={styles.callout}>Chưa có điều kiện Sửa Nhanh hợp lệ. Kết nối mạng rồi tải phiên bản mới.</Text>:null}
         {state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&!assessmentSupported?<Text style={styles.callout}>Chưa đọc được điều kiện dừng theo chính sách. Tải phiên bản mới trước khi ký đánh giá.</Text>:null}
-        {state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&assessmentSupported&&stopCodes.length>0?<View style={styles.instructions}>
-          <Text style={styles.status}>Điều kiện dừng thi công</Text>
-          <Text style={styles.caption}>Ghi nhận thực tế từng điều kiện. Chưa xác định được thì giữ rõ trạng thái đó.</Text>
+        {state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&assessmentSupported&&stopCodes.length>0?<View style={styles.section}>
+          <View style={styles.sectionHeading}>
+            <Text style={styles.sectionTitle}>Điều kiện dừng thi công</Text>
+            <Text style={styles.caption}>Chọn theo thực tế; chưa xác định thì chọn Chưa rõ.</Text>
+          </View>
           {stopCodes.map((code,index)=><View key={code} style={styles.stopItem}>
-            <Text style={styles.body}>{index+1}. {code}</Text>
-            <View style={styles.stopChoices}>{([{value:true,label:'Có'},{value:false,label:'Không'},{value:null,label:'Chưa rõ'}] as const).map(choice=><Button key={choice.label} appearance="warm" title={choice.label} variant={Object.prototype.hasOwnProperty.call(stopValues,code)&&stopValues[code]===choice.value?'primary':'secondary'} style={styles.stopChoice} disabled={busy} onPress={()=>{if(!running.current){setStopValues(values=>({...values,[code]:choice.value}));setStopsSaved(false);}}}/>)}</View>
+            <Text style={styles.stopLabel}>{index+1}. {code==='DANGER'?'Nguy hiểm tại hiện trường':code}</Text>
+            <View style={styles.stopChoices}>{([{value:true,label:'Có'},{value:false,label:'Không'},{value:null,label:'Chưa rõ'}] as const).map(choice=>{const selected=Object.prototype.hasOwnProperty.call(stopValues,code)&&stopValues[code]===choice.value;return <Button key={choice.label} appearance="warm" title={choice.label} variant={selected?'primary':'secondary'} icon={selected?<MaterialIcons name="check" size={16} color={colors.onPrimary} accessible={false}/>:undefined} style={styles.stopChoice} disabled={busy} onPress={()=>{if(!running.current){setStopValues(values=>({...values,[code]:choice.value}));setStopsSaved(false);}}}/>;})}</View>
           </View>)}
-          <Button appearance="warm" title={stopsSaved?'Đã lưu điều kiện dừng':'Lưu điều kiện dừng'} variant="secondary" disabled={busy||!allStopsAnswered||stopsSaved} onPress={()=>void saveStops()}/>
+          {stopsSaved?<View accessibilityLiveRegion="polite" style={styles.savedConfirmation}><MaterialIcons name="check-circle" size={18} color={colors.brandGold} accessible={false}/><Text style={styles.caption}>Đã lưu điều kiện dừng</Text></View>:<Button appearance="warm" title="Lưu điều kiện dừng" variant="secondary" disabled={busy||!allStopsAnswered} onPress={()=>void saveStops()}/>}
           {!allStopsAnswered?<Text style={styles.caption}>Chọn một câu trả lời cho mỗi điều kiện để lưu.</Text>:!stopsSaved?<Text style={styles.caption}>Lưu các câu trả lời trước khi ký đánh giá.</Text>:null}
         </View>:null}
+        {repair.mode==='FastTrack'?<View style={styles.section}>
+          <Text style={styles.sectionTitle}>Quy trình sửa nhanh</Text>
+          {repair.currentExecutionStartId!=null?<Text style={styles.body}>Giữ nguyên các thao tác đã lưu. Nếu bắt đầu hoặc kết thúc bằng gói ký offline, đồng bộ không đồng nghĩa thời điểm đã được xác minh; không thực hiện lại để thay giờ cũ.</Text>:<View style={styles.hybridSteps}>
+            {['Đánh giá offline','Đồng bộ đánh giá','Bắt đầu và kết thúc khi có mạng'].map((label,index)=><View key={label} accessibilityLabel={`${label}${index===hybridStep?' · Bước hiện tại':index<hybridStep?' · Đã xác nhận':''}`} style={styles.hybridRow}>
+              <View style={[styles.stepMarker,index===hybridStep&&styles.stepCurrent]}>{index<hybridStep?<MaterialIcons name="check" size={16} color={colors.brandGold} accessible={false}/>:<Text style={[styles.caption,index===hybridStep&&styles.stepCurrentText]}>{index+1}</Text>}</View>
+              <Text style={[styles.stepText,index===hybridStep&&styles.stepActiveText]}>{label}</Text>
+            </View>)}
+          </View>}
+          <Button appearance="warm" title="Mở quy trình khi có mạng" variant={assessmentSynced||repair.currentExecutionStartId!=null?'primary':'secondary'} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:taskId,projectId}})}/>
+        </View>:null}
         {repair.currentExecutionFinishId!=null?<Text style={styles.callout}>Đã ghi nhận kết thúc thi công; đây không phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp hồ sơ riêng khi có nguồn hợp lệ.</Text>:null}
+        <View style={styles.finalActions}>
         {state==='InProgress'&&repair.state==='Assigned'?<Button appearance="warm" title="Mở số đo và ảnh" variant="secondary" style={styles.secondaryAction} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>:null}
-        {source&&!usedSnapshot&&assessmentSupported&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId==null?<Button appearance="warm" title="Ký đánh giá hiện trường" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy||stopCodes.length>0&&!stopsSaved} onPress={()=>void prepareRepair('assessment')}/>:null}
-        {source&&!usedSnapshot&&((repair.mode==='Normal'&&approved)||fastTrackReady)&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null?<Button appearance="warm" title="Ký bắt đầu sửa chữa" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareRepair('start')}/>:null}
-        {source&&!usedSnapshot&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='InProgress'&&repair.currentExecutionStartId!=null&&repair.currentExecutionFinishId==null?<Button appearance="warm" title="Ký kết thúc sửa chữa" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareRepair('finish')}/>:null}
+        {source&&!usedSnapshot&&assessmentSupported&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId==null?<Button appearance="warm" title="Ký đánh giá hiện trường" variant="primary" disabledStyle={busy?styles.loadingAction:undefined} disabledTextStyle={busy?styles.loadingActionText:undefined} loading={busy} disabled={busy||stopCodes.length>0&&!stopsSaved} onPress={()=>void prepareRepair('assessment')}/>:null}
+        {source&&!usedSnapshot&&repair.mode==='Normal'&&approved&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='Assigned'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null?<Button appearance="warm" title="Ký bắt đầu sửa chữa" variant="primary" disabledStyle={busy?styles.loadingAction:undefined} disabledTextStyle={busy?styles.loadingActionText:undefined} loading={busy} disabled={busy} onPress={()=>void prepareRepair('start')}/>:null}
+        {source&&!usedSnapshot&&repair.mode==='Normal'&&(!record||record.phase==='RECONCILED')&&state==='InProgress'&&repair.state==='InProgress'&&repair.currentExecutionStartId!=null&&repair.currentExecutionFinishId==null?<Button appearance="warm" title="Ký kết thúc sửa chữa" variant="primary" disabledStyle={busy?styles.loadingAction:undefined} disabledTextStyle={busy?styles.loadingActionText:undefined} loading={busy} disabled={busy} onPress={()=>void prepareRepair('finish')}/>:null}
+        </View>
       </>:record?<>
         <Text accessibilityLiveRegion="polite" style={styles.body}>{submission
           ?record.phase==='RECONCILED'?'Máy chủ đã xác nhận hồ sơ đo kiểm. Chưa phải kết quả nghiệm thu.':'Hồ sơ đã ký được giữ trên thiết bị. Gửi và kiểm tra biên nhận tại Đồng bộ.'
           :record.phase==='RECONCILED'?'Máy chủ đã xác nhận thao tác nhận / bắt đầu.':'Đã có thao tác nhận / bắt đầu lưu trên thiết bị. Kiểm tra kết quả tại Đồng bộ.'}</Text>
       </>:source&&!localStarted&&['NewAssigned','Accepted'].includes(state)?<>
         <Text style={styles.body}>{state==='NewAssigned'?'Nhận và bắt đầu trên thiết bị, sau đó bổ sung số đo và ảnh.':'Bắt đầu trên thiết bị, sau đó bổ sung số đo và ảnh.'} Chưa gửi tới máy chủ.</Text>
-        <Button appearance="warm" title={state==='NewAssigned'?'Nhận và bắt đầu offline':'Bắt đầu offline'} variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepare()}/>
+        <Button appearance="warm" title={state==='NewAssigned'?'Nhận và bắt đầu offline':'Bắt đầu offline'} variant="primary" disabledStyle={busy?styles.loadingAction:undefined} disabledTextStyle={busy?styles.loadingActionText:undefined} loading={busy} disabled={busy} onPress={()=>void prepare()}/>
       </>:localStarted?<View style={styles.localStatus}>
         <MaterialIcons name="save-alt" size={20} color={colors.brandGold} accessible={false}/>
         <View style={styles.headingText}><Text style={styles.status}>Đã bắt đầu trên thiết bị</Text><Text style={styles.caption}>Chưa gửi tới máy chủ.</Text></View>
@@ -265,7 +290,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
           <Text style={styles.body}>Lưu nội dung hồ sơ, rồi ký nháp. Khi có mạng, mở Đồng bộ để gửi và kiểm tra kết quả.</Text>
           <View style={styles.actions}>
             <Button appearance="warm" title="Mở hồ sơ đo kiểm" variant="secondary" style={styles.secondaryAction} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1'}})}/>
-            <Button appearance="warm" title="Ký hồ sơ từ nháp đã lưu" variant="primary" style={styles.primaryAction} pressedStyle={styles.primaryPressed} loading={busy} disabled={busy} onPress={()=>void prepareSubmission()}/>
+            <Button appearance="warm" title="Ký hồ sơ từ nháp đã lưu" variant="primary" disabledStyle={busy?styles.loadingAction:undefined} disabledTextStyle={busy?styles.loadingActionText:undefined} loading={busy} disabled={busy} onPress={()=>void prepareSubmission()}/>
           </View>
         </View>
       </>:null}
@@ -282,22 +307,39 @@ const styles=StyleSheet.create({
   headingRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   headingText:{flex:1,gap:spacing.xs},
   savedIcon:{width:40,height:40,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  instructions:{gap:spacing.xs,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+  instructions:{gap:spacing.xs},
   instructionsLabel:{...typography.labelLg,color:colors.secondary},
   snapshotFooter:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
   localStatus:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
   nextStep:{gap:spacing.xs},
   actions:{gap:spacing.sm,marginTop:spacing.sm},
   pressed:{backgroundColor:colors.surfaceAlt},
-  facts:{padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,gap:spacing.xs},
+  facts:{gap:spacing.md},
+  plan:{gap:spacing.sm},
+  sectionLabel:{...typography.titleMd,color:colors.neutral},
+  taskStatus:{...typography.titleLg,color:colors.neutral,flex:1},
+  section:{gap:spacing.md,marginTop:spacing.sm,borderTopWidth:1,borderTopColor:colors.divider,paddingTop:spacing.lg},
+  sectionHeading:{gap:spacing.xs},
+  sectionTitle:{...typography.titleMd,color:colors.neutral},
+  refreshNotice:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+  refreshHint:{...typography.labelSm,color:colors.accentText},
+  savedConfirmation:{flexDirection:'row',alignItems:'center',gap:spacing.xs},
+  hybridSteps:{gap:spacing.md},
+  hybridRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  stepMarker:{width:24,height:24,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
+  stepCurrent:{backgroundColor:colors.primary},
+  stepCurrentText:{color:colors.onPrimary},
+  stepText:{...typography.bodyMd,color:colors.secondary,flex:1},
+  stepActiveText:{...typography.labelLg,color:colors.neutral},
   status:{...typography.labelLg,color:colors.neutral},
-  planLabel:{...typography.caption,color:colors.secondary,marginTop:spacing.sm},
   callout:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle,gap:spacing.sm},
   refreshAction:{borderWidth:1,borderColor:colors.border},
-  secondaryAction:{borderColor:colors.border,backgroundColor:colors.surfaceAlt},
-  primaryAction:{backgroundColor:colors.primary},
-  primaryPressed:{backgroundColor:colors.primaryDark},
-  stopItem:{gap:spacing.sm,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
+  secondaryAction:{borderColor:colors.border},
+  loadingAction:{backgroundColor:colors.primary},
+  loadingActionText:{color:colors.onPrimary},
+  finalActions:{gap:spacing.sm,marginTop:spacing.sm},
+  stopItem:{gap:spacing.sm},
+  stopLabel:{...typography.bodyMd,color:colors.neutral},
   stopChoices:{flexDirection:'row',flexWrap:'wrap',gap:spacing.xs},
-  stopChoice:{minHeight:48,flexGrow:1,flexBasis:72},
+  stopChoice:{minHeight:48,minWidth:48,paddingVertical:spacing.sm,paddingHorizontal:spacing.sm,flexGrow:1,flexBasis:'auto'},
 });
