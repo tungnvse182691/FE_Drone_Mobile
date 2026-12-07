@@ -4,7 +4,7 @@ function fn(file,name){const s=ts.createSourceFile(file,read(file),ts.ScriptTarg
 function pure(name){const n=fn('app/(crew)/tasks.tsx',name);assert.ok(n,`${name} exists`);const code=ts.transpileModule(n.getText().replace(/^export /,''),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;return vm.runInNewContext(code+`;${name}`,{isCrewAssignmentEnded:()=>false});}
 test('Crew UI localizes real states and preserves unknown state visibility',()=>{const label=pure('crewStatusLabel');assert.equal(label('Submitted'),'Đã gửi hồ sơ');assert.equal(label('Assigned'),'Chờ nhận nhiệm vụ');assert.equal(label('Completed'),'Hoàn thành nhiệm vụ');assert.equal(label('FutureState'),'Trạng thái chưa được hỗ trợ');});
 test('Crew UI distinguishes NORMAL/FastTrack from missing field mode',()=>{const label=pure('crewModeLabel');assert.equal(label('NORMAL'),'Sửa chữa theo kế hoạch');assert.equal(label('CONDITIONAL_FT'),'Sửa chữa nhanh có điều kiện');assert.equal(label('MEASURE_ONLY'),'Chỉ đo kiểm');assert.equal(label('UNKNOWN'),'Chưa có thông tin chế độ');});
-test('Crew navigation shell supports null coordinates without operational assertion or fake center',()=>{const s=read('app/(crew)/navigation.tsx');assert.match(s,/CrewTaskBoundary operational=\{false\}/);assert.doesNotMatch(s,/OperationalCrewTask/);assert.match(s,/task\.coordinates \?/);assert.match(s,/disabled=\{!task\.coordinates\}/);assert.match(s,/projectId: task.projectId/);});
+test('Crew navigation shell supports null coordinates without operational assertion or fake center',()=>{const s=read('app/(crew)/navigation.tsx');assert.match(s,/CrewTaskBoundary operational=\{false\}/);assert.doesNotMatch(s,/OperationalCrewTask/);assert.match(s,/crewTaskLocationMarkers\(task\.coordinates, references\)/);assert.match(s,/markers\.length \? <RoadGuardMapLibre/);assert.match(s,/projectId: task.projectId/);});
 test('Crew technical WKT is opt-in, Submitted detail retains task and readable cards',()=>{assert.match(read('src/components/crew/CrewTaskFacts.tsx'),/showGeometry\s*&&/);const s=read('app/(crew)/wo-detail.tsx');assert.match(s,/Thông tin nhiệm vụ/);assert.match(s,/Chi tiết kỹ thuật/);assert.match(s,/crewStatusLabel\(fresh.status\)/);});
 test('Crew original UI-only checkpoint did not modify journal/workflow/API/bootstrap sources',()=>{const names=cp.execFileSync('git',['diff','--name-only','635e367..8199cbe'],{encoding:'utf8'}).trim().split(/\r?\n/);assert.ok(!names.some(p=>/^src\/(api|offline|hooks)\//.test(p)));for(const name of ['fieldJournal','currentCrewScope','currentCrewActor']){const file='app/(crew)/wo-detail.tsx';const old=cp.execFileSync('git',['show',`635e367:${file}`],{encoding:'utf8'});const checkpoint=cp.execFileSync('git',['show',`8199cbe:${file}`],{encoding:'utf8'});const s=ts.createSourceFile(file,old,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);const n=s.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);const after=ts.createSourceFile(file,checkpoint,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX).statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name);assert.equal(after.getText().replace(/\r\n/g,'\n'),n.getText().replace(/\r\n/g,'\n'));}});
 
@@ -32,7 +32,7 @@ function detailScreen(t){const nav=[];const s=screen('app/(crew)/wo-detail.tsx',
 const textNodes=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).filter(v=>typeof v==='string'||typeof v==='number').join('')).join('\n');
 test('Crew Submitted detail renders instructions with null GPS, hidden technical IDs and no commands',async()=>{
  const {s}=detailScreen(task());s.render();await s.flush();assert.match(textNodes(s),/Thông tin nhiệm vụ|Đo kiểm vị trí được giao/);assert.doesNotMatch(textNodes(s),new RegExp(taskId));
- const buttons=s.nodes().filter(n=>n.type==='Button');for(const title of ['Dẫn đường','Nhận nhiệm vụ','Từ chối nhiệm vụ','Bắt đầu nhiệm vụ'])assert.equal(buttons.some(n=>n.props.title===title),false);
+ const buttons=s.nodes().filter(n=>n.type==='Button');for(const title of ['Xem bản đồ và vị trí nguồn','Nhận nhiệm vụ','Từ chối nhiệm vụ','Bắt đầu nhiệm vụ'])assert.equal(buttons.some(n=>n.props.title===title),false);
  assert.equal(s.h.calls.length,0);const toggle=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityState?.expanded===false);toggle.props.onPress();s.render();assert.ok(s.nodes().find(n=>n.type==='CrewTechnicalDetails').props.rows.some(([label,value])=>label==='Mã nhiệm vụ'&&value===taskId));s.unmount();
 });
 
@@ -50,21 +50,23 @@ test('Crew missing GPS does not block valid accept/start API guards; Submitted r
  for(const state of ['NewAssigned','Accepted','Submitted']){const t=task(state);assert.equal(t.coordinates,null);assert.equal(api.fieldCommandBlock(t.detail,t.etag,actor,state==='Accepted'?'start':'accept')===null,state!=='Submitted');assert.ok(api.fieldCommandBlock(t.detail,t.etag,project,'accept'));}
  const t=task();assert.equal(api.fieldCapabilityBlock(t.detail,t.etag,actor,'review'),null);assert.ok(api.fieldCapabilityBlock(t.detail,t.etag,actor,'capture'));
 });
-function navigation(t){const nav=[],urls=[];
+function navigation(t){const nav=[];
  const native={View:'View',Text:'Text',Pressable:'Pressable',ScrollView:'ScrollView',useWindowDimensions:()=>({width:390,height:844,fontScale:1}),StyleSheet:{create:o=>o,absoluteFill:{}},Animated:{View:'AnimatedView',Value:class{setValue(){}},spring:()=>({start(){}})},PanResponder:{create:()=>({panHandlers:{}})}};
  const s=screen('app/(crew)/navigation.tsx',{expose:'CrewNavigationScreenContent',exportName:'CrewNavigationScreenContent',props:{task:t},modules:{
- 'react-native':native,'expo-linking':{openURL:u=>{urls.push(u);return Promise.resolve();}},'expo-router':{useRouter:()=>({push:p=>nav.push(p),back(){}}),useLocalSearchParams:()=>({})},
+ 'react-native':native,'../../src/components/crew/CrewLocationDirections':{CrewLocationDirections:'Directions'},'expo-router':{useRouter:()=>({push:p=>nav.push(p),back(){}}),useLocalSearchParams:()=>({})},
  './tasks':{CrewTaskBoundary:'Boundary',TASK_MODE_CHIP:{MEASURE_ONLY:{variant:'measure-only',label:'Chỉ đo kiểm'}}},
  '../../src/components/Chip':{Chip:'Chip'},'../../src/components/map/RoadGuardMapLibre':{RoadGuardMapLibre:'Map'},
- }});return {s,nav,urls};
+ }});return {s,nav};
 }
 test('Crew null GPS navigation keeps layout, no map or URL, and returns with project/task identity',()=>{
- const {s,nav,urls}=navigation(task());s.render();assert.match(textNodes(s),/Chưa có vị trí dẫn đường/);assert.ok(!s.nodes().some(n=>n.type==='Map'));
- const map=s.nodes().find(n=>n.type==='Button'&&n.props.title==='Mở Google Maps');assert.equal(map.props.disabled,true);map.props.onPress();assert.equal(urls.length,0);
+ const {s,nav}=navigation(task());s.render();assert.match(textNodes(s),/Chưa có vị trí dẫn đường/);assert.ok(!s.nodes().some(n=>n.type==='Map'));
+ const directions=s.nodes().find(n=>n.type==='Directions');assert.equal(directions.props.target,null);assert.equal(directions.props.references,undefined);
  s.press('Xem nhiệm vụ');assert.equal(nav[0].params.id,taskId);assert.equal(nav[0].params.projectId,project);s.unmount();
 });
 test('Crew valid server coordinates alone provide map destination; opening it does not claim arrival',()=>{
- const {s,urls}=navigation({...task(),coordinates:{latitude:10.75,longitude:106.6}});s.render();s.press('Mở Google Maps');assert.match(urls[0],/destination=10.75,106.6$/);assert.ok(s.nodes().some(n=>n.type==='Map'));assert.ok(!s.nodes().some(n=>n.props.title==='Đã đến nơi'));s.unmount();
+ const coordinates={latitude:10.75,longitude:106.6};const {s}=navigation({...task(),coordinates});s.render();
+ assert.deepEqual(s.nodes().find(n=>n.type==='Directions').props.target,coordinates);
+ assert.ok(s.nodes().some(n=>n.type==='Map'));assert.ok(!s.nodes().some(n=>n.props.title==='Đã đến nơi'));s.unmount();
 });
 test('Crew FIELD preparation retains baseline guards, reads and navigation after presentation changes',()=>{
  const file='app/(crew)/wo-detail.tsx',old=cp.execFileSync('git',['show',`5ffba7e:${file}`],{encoding:'utf8'});

@@ -4,16 +4,16 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { CREW_WO_DETAIL } from '../../src/constants/routes';
 import { MaterialIcons } from '@expo/vector-icons';
-import * as Linking from 'expo-linking';
 import { Button } from '../../src/components/Button';
 import { Chip } from '../../src/components/Chip';
-import { defectTypeLabel } from '../../src/constants/defect-types';
 import { TASK_MODE_CHIP } from './tasks';
 import { CrewTaskBoundary } from './tasks';
 import type { CrewTask } from '../../src/api/crewApi';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain as terrain } from '../../src/design-tokens';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
+import { CrewLocationDirections } from '../../src/components/crew/CrewLocationDirections';
+import { crewTaskLocationMarkers } from '../../src/utils/crew-task-location';
 
 export default function CrewNavigationScreen() {
   return <CrewTaskBoundary operational={false}>{task => <CrewNavigationScreenContent task={task} />}</CrewTaskBoundary>;
@@ -26,13 +26,8 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
   const insets = useSafeAreaInsets();
   const [headerHeight, setHeaderHeight] = useState(48);
 
-  const targetLng = task.coordinates?.longitude;
-  const targetLat = task.coordinates?.latitude;
-
-  const openGoogleMaps = () => {
-    if (!task.coordinates) return;
-    Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${targetLat},${targetLng}`).catch(() => {});
-  };
+  const references = task.detail?.locationReferences;
+  const markers = crewTaskLocationMarkers(task.coordinates, references);
 
   const [sheetHeight, setSheetHeight] = useState(240);
   const sheetHeightRef = useRef(240);
@@ -106,23 +101,13 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={styles.map}>
-        {task.coordinates ? <RoadGuardMapLibre
+        {markers.length ? <RoadGuardMapLibre
           appearance="crew"
           style={StyleSheet.absoluteFill}
-          center={[task.coordinates.longitude, task.coordinates.latitude]}
+          center={markers[0].coordinate}
           zoom={16}
           controlsTopOffset={headerHeight + spacing.md}
-          markers={[
-            {
-              id: `defect-${task.id}`,
-              title: defectTypeLabel(task.defect_type_code) || 'Vị trí hư hại',
-              label: defectTypeLabel(task.defect_type_code) || 'Vị trí hư hại',
-              subtitle: [task.chainage,task.route_code,task.section_name].filter(Boolean).join(' • '),
-              coordinate: [task.coordinates.longitude, task.coordinates.latitude],
-              type: 'defect',
-            },
-          ]}
-
+          markers={markers}
         /> : <View style={styles.missingMap}>
           <View style={styles.emptyContent}>
             <View style={styles.emptyIcon}><MaterialIcons name="location-off" size={28} color={colors.secondary} /></View>
@@ -142,7 +127,7 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
 
           <View style={styles.gpsBadge}>
             <MaterialIcons name="place" size={14} color={colors.secondary} />
-            <Text style={[typography.caption, styles.gpsText]}>{task.coordinates ? 'Tọa độ nhiệm vụ từ máy chủ' : 'Chưa có tọa độ'}</Text>
+            <Text style={[typography.caption, styles.gpsText]}>{task.coordinates ? 'Tọa độ nhiệm vụ từ máy chủ' : markers.length ? 'GPS nguồn tham khảo' : 'Chưa có tọa độ'}</Text>
           </View>
         </View>
       </View>
@@ -230,25 +215,11 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
               {[task.locality, task.defect_location].filter(Boolean).join(' • ') || 'Chưa có địa chỉ hiện trường'}
             </Text>
           </View>
-          <View style={styles.coordinateRow}>
-            <Text style={styles.coordinateLabel}>Tọa độ nhiệm vụ</Text>
-            <Text selectable style={styles.coordText}>
-              {task.coordinates ? `${task.coordinates.latitude.toFixed(4)}, ${task.coordinates.longitude.toFixed(4)}` : 'Chưa có tọa độ'}
-            </Text>
-          </View>
         </View>
-
+        <CrewLocationDirections key={JSON.stringify([task.id, task.assignmentId, task.etag, references?.version, task.coordinates])}
+          projectId={task.projectId} taskId={task.id} assignmentId={task.assignmentId} etag={task.etag}
+          target={task.coordinates} references={references} />
         <View style={styles.actionRow}>
-          <View style={styles.actionItem}>
-            <Button
-              appearance="warm"
-              variant="secondary"
-              title="Mở Google Maps"
-              disabled={!task.coordinates}
-              icon={<MaterialIcons name="directions" size={18} color={colors.accentText} />}
-              onPress={openGoogleMaps}
-            />
-          </View>
           <View style={styles.actionItem}>
             <Button
               appearance="warm"
@@ -258,9 +229,6 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
             />
           </View>
         </View>
-        {task.coordinates ? <Text style={[typography.caption, styles.arrivalHint]}>
-          Đây là vị trí nhiệm vụ từ máy chủ, không phải GPS quan sát của thiết bị. Mở nhiệm vụ để xem thao tác được phép.
-        </Text> : null}
         </ScrollView>
       </Animated.View>
     </SafeAreaView>
@@ -452,13 +420,6 @@ const styles = StyleSheet.create({
     color: colors.secondary,
     flexShrink: 1,
   },
-  coordText: {
-    ...typography.bodyMd,
-    color: colors.secondary,
-    flexShrink: 1,
-  },
-  coordinateRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, justifyContent: 'space-between' },
-  coordinateLabel: { ...typography.caption, color: colors.secondary },
   actionRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -468,10 +429,5 @@ const styles = StyleSheet.create({
   actionItem: {
     flex: 1,
     minWidth: 144,
-  },
-  arrivalHint: {
-    color: colors.secondary,
-    textAlign: 'center',
-    marginTop: 4,
   },
 });

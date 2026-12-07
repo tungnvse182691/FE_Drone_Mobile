@@ -59,3 +59,34 @@ test('inbox reads cached coordinates from the current session/environment withou
  identity={...identity,scope:'session-B'};assert.equal(read().tasks[0].coordinates,null);
  identity={...identity,scope:'session-A'};environment='https://b.example.test';assert.equal(read().tasks[0].coordinates,null);
 });
+
+
+test('DATA-01 references support legacy detail, reject invalid positions and keep colocated sources distinct', () => {
+  const location = harness().load('src/utils/crew-task-location.ts');
+  const version = 'a'.repeat(64);
+  const report = { sourceKind: 'REPORT', sourceId: 'report-fixture', evidenceId: 'evidence-fixture', fileId: null,
+    source: 'CAPTURE', positionMeaning: 'PHOTO_CAPTURE_REFERENCE', latitude: 10.5, longitude: 106.5, accuracyMeters: 12 };
+  const drone = { ...report, sourceKind: 'AI_DETECTION', sourceId: 'drone-fixture', positionMeaning: 'DRONE_REFERENCE_NOT_GROUND_LOCATION', accuracyMeters: null };
+  const official = { latitude: 10, longitude: 106 };
+  for (const legacy of [undefined, null, { version, items: [] }]) {
+    assert.equal(location.crewLocationReferences(legacy).items.length, 0);
+    assert.equal(location.crewTaskLocationMarkers(official, legacy)[0].type, 'defect');
+    assert.equal(location.crewTaskLocationMarkers(null, legacy).length, 0);
+  }
+  const references = { version, items: [report, drone, { ...report, latitude: 91 }, { ...report, longitude: '106' }, { ...report, sourceId: '' }, null],
+    hasMore: true, unavailableReason: 'location_source_unavailable' };
+  const parsed = location.crewLocationReferences(references);
+  assert.equal(parsed.items.length, 2);
+  assert.equal(parsed.hasMore, true);
+  assert.match(parsed.notice, /chưa đọc được/);
+  assert.equal(parsed.items[0].evidenceId, undefined);
+  const markers = location.crewTaskLocationMarkers(null, references);
+  assert.equal(markers[0].type, 'survey');
+  assert.notEqual(markers[0].id, markers[1].id);
+  assert.deepEqual(markers[0].coordinate, markers[1].coordinate);
+  assert.match(markers[0].subtitle, /±12 m/);
+  assert.match(markers[1].subtitle, /chưa xác minh điểm hư hỏng/);
+  assert.doesNotMatch(markers[1].subtitle, /Sai số/);
+  assert.equal(location.crewTaskLocationMarkers(official, references).length, 3);
+  assert.equal(location.crewTaskLocationMarkers(null, { ...references, version: 'invalid' }).length, 0);
+});

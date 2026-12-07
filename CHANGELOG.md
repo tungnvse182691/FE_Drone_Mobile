@@ -1,5 +1,9 @@
 # RoadGuard Mobile changelog
 
+## 2026-12-07
+
+- Crew xem riêng điểm hư hỏng và GPS tham khảo từ ảnh Reporter, Drone hoặc quan sát hiện trường. Bạn chọn và xác nhận điểm trước khi mở Google Maps. App vẫn mở được nhiệm vụ với API cũ. Đã kiểm trên Pixel với một điểm GPS từ ảnh Reporter trả về qua API-080 trên Ubuntu.
+
 ## 2026-11-30
 
 - Kiểm chứng Android: Reporter recovery A/B/C/D và GPS theo file, ba bước signed Offline NORMAL REPAIR với durable receipt, Operator command recovery sau restart và nộp lại đúng nháp video 7792. Coverage khảo sát, AFTER chờ tải và hardware security được ghi riêng, không coi là đã nghiệm thu. [Evidence và giới hạn](docs/worklogs/ANTI-RETEST-OPERATOR-UI-20261130.md)

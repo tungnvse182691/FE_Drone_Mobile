@@ -1,6 +1,8 @@
 import * as api from './crewApi';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import { apiClient } from './client';
+import { crewLocationReferenceVersion } from '../utils/crew-task-location';
+import { parseProblemDetails } from './problemDetails';
 
 export function crewReadGuard(identity:QueueIdentity):void {
   if(identity.role!=='REPAIR_CREW'||!sameQueueIdentity(identity))throw Error('crew_session_changed');
@@ -12,7 +14,13 @@ export async function readAssignedFieldFacts(identity:QueueIdentity,projectId:st
   let geometry:Awaited<ReturnType<typeof api.getFieldTaskGeometryReal>>|null=null;
   let geometryUnavailable=false;
   try {geometry=await api.getFieldTaskGeometryReal(projectId,taskId);}
-  catch(e) {crewReadGuard(identity);if((e as {response?:{status?:number}})?.response?.status!==409)throw e;geometryUnavailable=true;}
+  catch (error) {
+    crewReadGuard(identity);
+    const response = (error as { response?: { status?: number; data?: unknown } })?.response;
+    const { code } = parseProblemDetails(response?.data);
+    if (response?.status !== 409 || (code && code !== 'source_not_ready')) throw error;
+    geometryUnavailable = true;
+  }
   crewReadGuard(identity);
   const pins=['routeVersionId','segmentSetId','layoutRevisionId','slabId','mapPublicationId','crsProfileRevisionId'] as const;
   if(geometry&&(geometry.etag!==before.etag||pins.some(k=>geometry!.data[k]!==before.data[k])))throw Error('geometry_source_changed');
@@ -20,7 +28,12 @@ export async function readAssignedFieldFacts(identity:QueueIdentity,projectId:st
   const after=await api.getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
   api.validateCrewTaskDetail(after.data,after.etag,projectId,taskId,identity.actor);
   if(after.etag!==before.etag||after.data.assignmentId!==before.data.assignmentId)throw Error('crew_task_changed');
-  return {geometry:geometry?.data??null,geometryUnavailable,history,defectTarget:before.data.defectTarget??null};
+  if (crewLocationReferenceVersion(after.data.locationReferences) !== crewLocationReferenceVersion(before.data.locationReferences)) {
+    throw Error('crew_location_references_changed');
+  }
+  return { geometry: geometry?.data ?? null, geometryUnavailable, history,
+    defectTarget: after.data.defectTarget ?? null, locationReferences: after.data.locationReferences ?? null,
+    assignmentId: after.data.assignmentId, etag: after.etag };
 }
 export interface SafetyView {
   id:string;projectId:string;defectId:string;formalObligationId:string;safetyObligationId:string;responsibleActorId:string;

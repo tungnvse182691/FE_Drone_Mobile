@@ -10,6 +10,7 @@ import { sameQueueIdentity } from '../../offline/upload-queue';
 import { useRouter } from 'expo-router';
 import { CREW_TASK_MAP } from '../../constants/routes';
 import { crewDefectCoordinates } from '../../utils/crew-map-geometry';
+import { crewLocationReferences } from '../../utils/crew-task-location';
 import { CrewTechnicalDetails } from './CrewTechnicalDetails';
 
 /** Kind values verified against Candidate3 FieldInspectionWorkflowRepository emit calls. */
@@ -39,11 +40,13 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
     try {const result=await readAssignedFieldFacts(identity,projectId,taskId);crewReadGuard(identity);if(n===sequence.current){setFacts(result);setShowFacts(true);}}
     catch(e) {if(n===sequence.current && sameQueueIdentity(identity)) {
       const status=(e as {response?:{status?:number}})?.response?.status;
-      setError(status===401?'Phiên đã hết hạn.':status===403?'Không có quyền đọc nhiệm vụ.':status===404?'Nguồn không còn tồn tại.':status===409?'Nguồn hình học chưa sẵn sàng hoặc phiên bản đã đổi.':'Không đọc được dữ liệu. Tải lại để thử lại.');
+      const changed = ['crew_task_changed', 'crew_location_references_changed', 'geometry_source_changed'].includes((e as Error)?.message);
+      setError(status===401?'Phiên đã hết hạn.':status===403?'Không có quyền đọc nhiệm vụ.':status===404?'Nguồn không còn tồn tại.':status===409||changed?'Dữ liệu nhiệm vụ đã thay đổi. Vui lòng tải lại.':'Không đọc được dữ liệu. Tải lại để thử lại.');
     }} finally {if(n===sequence.current)setBusy(false);}
   };
   try {if(!identity)return null;crewReadGuard(identity);}catch{return null;}
   const target=crewDefectCoordinates(facts?.defectTarget);
+  const referenceCount = crewLocationReferences(facts?.locationReferences).items.length;
   const events=facts?.history.events??[];
   const visibleEvents=showAllHistory?events:events.slice(0,3);
   return <Card style={styles.card}>
@@ -62,7 +65,7 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
     </Pressable> : null}
     {facts&&showFacts?<View style={styles.group}>
       <View style={styles.locationPanel}>
-        <View style={styles.locationSummary}><View style={styles.flex}><Text style={styles.locationTitle}>Bản đồ nhiệm vụ</Text><Text style={styles.hint}>{target?'Điểm hư hại từ hồ sơ nhiệm vụ':'Chưa có vị trí hư hại'}</Text></View></View>
+        <View style={styles.locationSummary}><View style={styles.flex}><Text style={styles.locationTitle}>Bản đồ nhiệm vụ</Text><Text style={styles.hint}>{referenceCount ? `${target ? 'Có điểm hư hỏng · ' : ''}${referenceCount} điểm GPS tham khảo` : target ? 'Điểm hư hại từ hồ sơ nhiệm vụ' : 'Chưa có vị trí hư hại'}</Text></View></View>
         <Button appearance="warm" style={styles.mapAction} variant="secondary" title="Mở bản đồ" onPress={()=>router.push({pathname:CREW_TASK_MAP,params:{id:taskId,projectId}})} />
       </View>
       <View style={styles.historyHeading}><Text style={[styles.locationTitle,styles.flex]}>Lịch sử xử lý</Text><Text style={styles.hint}>{events.length} sự kiện</Text></View>

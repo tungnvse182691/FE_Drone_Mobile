@@ -39,7 +39,7 @@ import { openOfflineJournal, writeOnlineFieldJournal } from '../../src/api/crewO
 import { CrewFastTrackEligibility } from '../../src/components/crew/CrewFastTrackEligibility';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewTechnicalDetails } from '../../src/components/crew/CrewTechnicalDetails';
-import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
+import { crewLocationReferences, crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { crewDefectCoordinates } from '../../src/utils/crew-map-geometry';
 
 /** Câu tiếng Việt cho lỗi API-081/091/093 — không lộ mã kỹ thuật lên màn hình. */
@@ -337,7 +337,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{fresh.detail?.instructions || fresh.description || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
         <View style={styles.detailDeadline}><Text style={styles.hint}>Thời hạn hoàn thành (giờ Việt Nam)</Text><Text style={styles.detailDeadlineValue}>{fresh.due_label ? crewDateTime(fresh.due_label) : 'Chưa có thời hạn'}</Text></View>
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{crewTaskLocationLabel(fresh)}</Text></View></View>
-        {fresh.coordinates ? <Button appearance="warm" variant="secondary" title="Dẫn đường" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
+        {fresh.coordinates || crewLocationReferences(fresh.detail?.locationReferences).items.length > 0 ? <Button appearance="warm" variant="secondary" title="Xem bản đồ và vị trí nguồn" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
           icon={<MaterialIcons name="near-me" size={22} color={colors.brandGold} />}
           onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>

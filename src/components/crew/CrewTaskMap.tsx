@@ -10,11 +10,13 @@ import { readAssignedFieldFacts, currentQueueIdentity, crewReadGuard } from '../
 import { sameQueueIdentity } from '../../offline/upload-queue';
 import { crewDefectCoordinates, crewRouteCoordinates } from '../../utils/crew-map-geometry';
 import { RoadGuardMapLibre } from '../map/RoadGuardMapLibre';
+import { crewTaskLocationMarkers } from '../../utils/crew-task-location';
+import { CrewLocationDirections } from './CrewLocationDirections';
 
 /** Read-only assigned task map. Source geometry and current assignment remain server authority. */
 export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: string }) {
   const router = useRouter();
-  const { width, fontScale } = useWindowDimensions();
+  const { width, fontScale, height } = useWindowDimensions();
   const compactActions = width / fontScale < 360;
   const [identity] = useState(currentQueueIdentity);
   const [facts, setFacts] = useState<Awaited<ReturnType<typeof readAssignedFieldFacts>> | null>(null);
@@ -33,7 +35,8 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
     } catch (e) {
       if (n === sequence.current && sameQueueIdentity(identity)) {
         const status = (e as { response?: { status?: number } })?.response?.status;
-        setError(status === 401 ? 'Phiên đã hết hạn.' : status === 403 ? 'Không có quyền đọc nhiệm vụ.' : status === 404 ? 'Nhiệm vụ không còn tồn tại.' : status === 409 ? 'Dữ liệu nhiệm vụ đã thay đổi. Vui lòng tải lại.' : 'Chưa tải được bản đồ. Vui lòng thử lại.');
+        const changed = ['crew_task_changed', 'crew_location_references_changed', 'geometry_source_changed'].includes((e as Error)?.message);
+        setError(status === 401 ? 'Phiên đã hết hạn.' : status === 403 ? 'Không có quyền đọc nhiệm vụ.' : status === 404 ? 'Nhiệm vụ không còn tồn tại.' : status === 409 || changed ? 'Dữ liệu nhiệm vụ đã thay đổi. Vui lòng tải lại.' : 'Chưa tải được bản đồ. Vui lòng thử lại.');
       }
     } finally { if (n === sequence.current) setBusy(false); }
   };
@@ -42,7 +45,8 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
   const target = crewDefectCoordinates(facts?.defectTarget);
   const source = selectedSegment ? facts?.geometry?.segments.find(s => s.id === selectedSegment) : facts?.geometry?.route;
   const coordinates = source ? crewRouteCoordinates(source) : [];
-  const center = coordinates[0] ?? (target ? [target.longitude, target.latitude] as [number, number] : null);
+  const markers = crewTaskLocationMarkers(target, facts?.locationReferences);
+  const center = coordinates[0] ?? markers[0]?.coordinate;
   return <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại nhiệm vụ" onPress={() => {
@@ -57,13 +61,18 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
       {facts?.geometry ? <View style={styles.selector}><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choices}>
         {[{ id: null, label: 'Tuyến' }, ...facts.geometry.segments.map(s => ({ id: s.id, label: `Đoạn ${s.sequence}` }))].map(choice => <Pressable key={choice.id ?? 'route'} accessibilityRole="button" accessibilityState={{ selected: selectedSegment === choice.id }} onPress={() => setSelectedSegment(choice.id)} style={[styles.choice, selectedSegment === choice.id && styles.active]}><Text style={[styles.actionLabel, selectedSegment === choice.id && styles.activeLabel]}>{choice.label}</Text></Pressable>)}
       </ScrollView></View> : null}
-      <View style={styles.canvas}>{center ? <RoadGuardMapLibre appearance="crew" key={selectedSegment ?? 'route'} style={styles.canvas} center={center} routeCoordinates={coordinates} fitTo="route" markers={target ? [{ id: 'defect-target', title: 'Vị trí hư hại', coordinate: [target.longitude, target.latitude], type: 'defect' }] : []} /> : <View style={styles.center}><View style={styles.statePanel}><MaterialIcons name="location-off" size={28} color={colors.brandGold} /><View style={styles.stateCopy}><Text style={styles.heading}>Chưa có vị trí bản đồ</Text><Text style={styles.body}>Chưa có vị trí bản đồ cho phần đang chọn.</Text><Text style={styles.hint}>Có thể tải lại để kiểm tra dữ liệu mới hoặc quay lại nhiệm vụ.</Text></View></View></View>}</View>
+      <View style={styles.canvas}>{center ? <RoadGuardMapLibre appearance="crew" key={selectedSegment ?? 'route'} style={styles.canvas} center={center} routeCoordinates={coordinates} fitTo={markers.some(marker => marker.type === 'survey') ? 'all' : 'route'} markers={markers} /> : <View style={styles.center}><View style={styles.statePanel}><MaterialIcons name="location-off" size={28} color={colors.brandGold} /><View style={styles.stateCopy}><Text style={styles.heading}>Chưa có vị trí bản đồ</Text><Text style={styles.body}>Chưa có vị trí bản đồ cho phần đang chọn.</Text><Text style={styles.hint}>Có thể tải lại để kiểm tra dữ liệu mới hoặc quay lại nhiệm vụ.</Text></View></View></View>}</View>
       <View style={styles.footer}><MaterialIcons name="place" size={22} color={colors.secondary} /><View style={styles.title}><Text style={styles.sourceLabel}>Vị trí từ hồ sơ nhiệm vụ</Text><Text style={styles.body}>{target ? 'Điểm hư hại từ hồ sơ nhiệm vụ' : 'Chưa có vị trí hư hại'}</Text>{!coordinates.length ? <Text style={styles.hint}>{facts?.geometry ? 'Phần đang chọn chưa có hình học bản đồ.' : 'Tuyến chưa sẵn sàng.'}</Text> : null}</View></View>
+      {facts ? <ScrollView style={[styles.directions, { maxHeight: height * 0.38 }]}>
+        <CrewLocationDirections projectId={projectId} taskId={taskId} assignmentId={facts.assignmentId} etag={facts.etag}
+          target={target} references={facts.locationReferences} />
+      </ScrollView> : null}
     </>}
   </SafeAreaView>;
 }
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: terrain.header },
+  directions: { flexGrow: 0, backgroundColor: colors.surface, paddingHorizontal: 12, paddingVertical: 8 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: terrain.header },
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   logoFrame: { width: 32, height: 32, padding: 3, backgroundColor: colors.shell, borderRadius: 8 },

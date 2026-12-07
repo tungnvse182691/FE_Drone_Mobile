@@ -584,9 +584,32 @@ export function isLegacyRepairQueueEntry(kind: unknown, payload: unknown): boole
     (/^repair(?:_|$)/i.test(value) || /^fast_track/i.test(value)));
 }
 
+export interface FieldTaskLocationReference {
+  sourceKind: 'REPORT' | 'AI_DETECTION' | 'FIELD_OBSERVATION';
+  sourceId: string;
+  evidenceId: string | null;
+  fileId: string | null;
+  source: string;
+  positionMeaning: 'PHOTO_CAPTURE_REFERENCE' | 'DRONE_REFERENCE_NOT_GROUND_LOCATION';
+  longitude: number;
+  latitude: number;
+  accuracyMeters: number | null;
+  capturedAt: string | null;
+  timestampMs: number | null;
+  sourceVersion: string | null;
+}
+
+export interface FieldTaskLocationReferences {
+  items: FieldTaskLocationReference[];
+  version: string;
+  hasMore: boolean;
+  unavailableReason: string | null;
+}
+
 /** Chi tiết nhiệm vụ hiện trường từ GET /projects/{projectId}/field-inspection-tasks/{taskId} (API-080). */
 export interface FieldTaskViewFact {
   defectTarget?: {longitude:number;latitude:number}|null;
+  locationReferences?: FieldTaskLocationReferences | null;
   id: string;
   projectId: string;
   defectId: string;

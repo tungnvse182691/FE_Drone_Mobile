@@ -20,8 +20,10 @@ export async function retainCrewEditorSource(identity: QueueIdentity, task: Crew
   await db.withExclusiveTransactionAsync(async tx => {
     if (!sameQueueIdentity(identity)) throw Error('crew_editor_session_changed');
     const now = new Date().toISOString();
+    // GPS references belong to the live assignment read and are not a saved editor input.
+    const editorTask = { ...task, detail: { ...task.detail, locationReferences: undefined } };
     await tx.runAsync('INSERT OR REPLACE INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',
-      id, CREW_EDITOR_SOURCE_KIND, JSON.stringify({identity, task}), now, now);
+      id, CREW_EDITOR_SOURCE_KIND, JSON.stringify({ identity, task: editorTask }), now, now);
     if (!sameQueueIdentity(identity)) throw Error('crew_editor_session_changed');
   });
 }

@@ -1,5 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),{randomUUID}=require('node:crypto');
-function load(file,deps={}) {const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??(n==='axios'?require('axios'):{}),Date,URL,Uint8Array});return m.exports;}
+function load(file,deps={}) {const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??workflowDeps[n]??(n==='axios'?require('axios'):{}),Date,URL,Uint8Array});return m.exports;}
+const workflowDeps={};
+workflowDeps['./problemDetails']=load('src/api/problemDetails.ts');
+workflowDeps['../utils/crew-task-location']=load('src/utils/crew-task-location.ts');
 const project=randomUUID(),task=randomUUID(),actor=randomUUID(),version='AAAAAAAAB9E=';
 test('C10BC geometry/history real transport paths and response contracts',async()=>{
  const calls=[];const a=load('src/api/crewApi.ts',{'./client':{apiClient:{get:async path=>{calls.push(path);return {data:path.endsWith('geometry')?{schemaVersion:1,taskId:task,projectId:project,segments:[],route:{wkt:'LINESTRING EMPTY',spatialSrid:4326}}:{assignments:[],events:[]},headers:{etag:`"${version}"`}};}}}});
@@ -57,4 +60,31 @@ test('C10BC safety acknowledgement requires matching server readback before reco
  await assert.rejects(a.reconcileSafetyIntent(record),/readback_mismatch/);assert.equal(transitions,0);
  actual={acknowledgements:[{id:ackId,warningId,actorId:actor}]};assert.equal((await a.reconcileSafetyIntent(record)).phase,'RECONCILED');
  actual={acknowledgements:[{id:ackId,warningId,actorId:randomUUID()}]};await assert.rejects(a.reconcileSafetyIntent(record),/readback_mismatch/);assert.equal(transitions,1);
+});
+
+
+test('DATA-01 keeps authorized references on geometry source_not_ready and rejects conflicting reads', async () => {
+  const identity = { actor, role: 'REPAIR_CREW' };
+  const references = { version: 'a'.repeat(64), items: [{ longitude: 106.5, latitude: 10.5 }] };
+  const detail = { assignmentId: randomUUID(), locationReferences: references };
+  let read = 0, after = detail, code = 'source_not_ready';
+  const api = load('src/api/crewSafetyWorkflow.ts', {
+    '../offline/upload-queue': { sameQueueIdentity: () => true },
+    './crewApi': {
+      validateCrewTaskDetail: () => {},
+      getFieldInspectionTaskDetailReal: async () => ({ data: ++read % 2 ? detail : after, etag: 'same' }),
+      getFieldTaskGeometryReal: async () => { throw { response: { status: 409, data: { code } } }; },
+      getFieldTaskHistoryReal: async () => ({ events: [], assignments: [] }),
+    },
+  });
+  const facts = await api.readAssignedFieldFacts(identity, project, task);
+  assert.equal(facts.geometry, null);
+  assert.equal(facts.defectTarget, null);
+  assert.equal(facts.locationReferences, references);
+  after = { ...detail, locationReferences: { ...references, version: 'b'.repeat(64) } };
+  await assert.rejects(api.readAssignedFieldFacts(identity, project, task), /crew_location_references_changed/);
+  after = { ...detail, assignmentId: randomUUID() };
+  await assert.rejects(api.readAssignedFieldFacts(identity, project, task), /crew_task_changed/);
+  code = 'concurrency_conflict';
+  await assert.rejects(api.readAssignedFieldFacts(identity, project, task), error => error.response.data.code === code);
 });
