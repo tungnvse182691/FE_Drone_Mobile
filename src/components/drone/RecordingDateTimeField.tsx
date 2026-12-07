@@ -13,13 +13,13 @@ function parse(value: string): Date | null {
   const date = new Date(y,mo-1,d,h,mi);
   return date.getFullYear()===y && date.getMonth()===mo-1 && date.getDate()===d && date.getHours()===h && date.getMinutes()===mi ? date : null;
 }
-function format(date: Date) {
+export function formatRecordingLocalTime(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /** Local wall-clock time, matching the existing upload draft and submit contract. */
-export function RecordingDateTimeField({value,onChangeText,disabled=false,error}: {
-  value: string; onChangeText: (value: string) => void; disabled?: boolean; error?: string | null;
+export function RecordingDateTimeField({value,onChangeText,disabled=false,error,subject='ghi hình'}: {
+  value: string; onChangeText: (value: string) => void; disabled?: boolean; error?: string | null; subject?: string;
 }) {
   const insets = useSafeAreaInsets();
   const [mode,setMode] = useState<'date'|'time'|null>(null);
@@ -39,7 +39,7 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error}
   };
   const confirm = (date=temp) => {
     if(!active.current || latest.current.disabled)return;
-    if(mode)latest.current.onChangeText(format(date));
+    if(mode)latest.current.onChangeText(formatRecordingLocalTime(date));
     setMode(null);
   };
   const nativePicker = mode && !disabled ? <DateTimePicker testID="recording-native-picker" value={temp} mode={mode}
@@ -50,14 +50,14 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error}
       const next=merge(date);
       if(Platform.OS==='android')confirm(next);else setTemp(next);
     }}/>:null;
-  return <View accessibilityLabel="Thời gian ghi hình" style={styles.container}>
+  return <View accessibilityLabel={`Thời gian ${subject}`} style={styles.container}>
     {Platform.OS==='web' ? React.createElement('input',{
-      type:'datetime-local',value:value.replace(' ','T'),disabled,'aria-label':'Thời gian ghi hình',
+      type:'datetime-local',value:value.replace(' ','T'),disabled,'aria-label':`Thời gian ${subject}`,
       onChange:(event: {target:{value:string}})=>{const next=event.target.value.replace('T',' ');if(active.current && !latest.current.disabled && parse(next))latest.current.onChangeText(next);},
       style:{minHeight:52,fontSize:16,padding:12,border:'1px solid '+colors.border,borderRadius:12,color:colors.neutral,background:colors.surfaceAlt},
     }):<View style={styles.fields}>
       {(['date','time'] as const).map(kind=><Pressable key={kind} testID={`recording-${kind}`} accessibilityRole="button"
-        accessibilityLabel={kind==='date'?'Chọn ngày ghi hình':'Chọn giờ ghi hình'} accessibilityState={{disabled}}
+        accessibilityLabel={kind==='date'?`Chọn ngày ${subject}`:`Chọn giờ ${subject}`} accessibilityState={{disabled}}
         disabled={disabled} onPress={()=>open(kind)} style={[styles.field,error&&styles.invalid,disabled&&styles.disabled]}>
         <MaterialIcons name={kind==='date'?'calendar-today':'access-time'} size={22} color={colors.secondary}/>
         <View style={styles.copy}><Text style={styles.label}>{kind==='date'?'Ngày':'Giờ'}</Text>
@@ -74,7 +74,7 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error}
         <View accessibilityViewIsModal style={[styles.sheet,{paddingBottom:Math.max(insets.bottom,16)}]}>
           <View style={styles.toolbar}>
             <Pressable testID="recording-cancel" accessibilityRole="button" onPress={()=>setMode(null)} style={styles.action}><Text style={styles.label}>Hủy</Text></Pressable>
-            <Text style={styles.title}>{mode==='date'?'Ngày ghi hình':'Giờ ghi hình'}</Text>
+            <Text style={styles.title}>{mode==='date'?`Ngày ${subject}`:`Giờ ${subject}`}</Text>
             <Pressable testID="recording-confirm" accessibilityRole="button" onPress={()=>confirm()} style={styles.action}><Text style={styles.done}>Xong</Text></Pressable>
           </View>
           <ScrollView bounces={false} contentContainerStyle={styles.picker}>{nativePicker}</ScrollView>

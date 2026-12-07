@@ -1,0 +1,310 @@
+import { useEffect, useRef, useState } from 'react';
+import { Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { MaterialIcons } from '@expo/vector-icons';
+import { CrewTaskBoundary, type CrewTask } from './tasks';
+import { AppHeader } from '../../src/components/AppHeader';
+import { Button } from '../../src/components/Button';
+import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
+import { ViewFinder } from '../../src/components/ViewFinder';
+import { formatRecordingLocalTime, RecordingDateTimeField } from '../../src/components/drone/RecordingDateTimeField';
+import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
+import { captureFieldPhoto, type FieldCapture } from '../../src/api/crewFieldDraft';
+import { isCrewResourceId } from '../../src/api/crewApi';
+import {
+  activeDiscoveryGrant, discoveryChild, discoveryEditable, discoveryError, discoveryParentOpen, discoveryReason,
+  discoveryStates, discoverySubmissionPhotos, emptyDiscoveryMeasurement, listDiscoveries, listDiscoveryGrants, newDiscoveryForm, openDiscovery, readDiscovery,
+  type Discovery, type DiscoveryForm, type DiscoveryGrant, type DiscoveryScope,
+} from '../../src/api/crewFieldDiscovery';
+import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../src/constants/defect-types';
+import { radius, spacing, warmColors as colors, warmTypography as type } from '../../src/design-tokens';
+
+import { CREW_FIELD_DISCOVERY as route } from '../../src/constants/routes';
+type Store = Awaited<ReturnType<typeof openDiscovery>>;
+type Local = Awaited<ReturnType<Store['load']>>;
+type ListPage = Awaited<ReturnType<typeof listDiscoveries>>;
+
+export default function DiscoveryScreen() {
+  const { observationId } = useLocalSearchParams<{ observationId?: string }>();
+  return <CrewTaskBoundary operational={false} localDraft>{task => <DiscoveryContent
+    key={`${task.detail?.assignmentId}:${observationId ?? ''}`} task={task} selection={observationId} />}</CrewTaskBoundary>;
+}
+
+function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: string }) {
+  const router = useRouter();
+  const identity = currentQueueIdentity();
+  const taskId = task.id, projectId = task.projectId, assignmentId = task.detail?.assignmentId;
+  const [store, setStore] = useState<Store>();
+  const [local, setLocal] = useState<Local>();
+  const [form, setForm] = useState(newDiscoveryForm);
+  const [remote, setRemote] = useState<Discovery>();
+  const [grants, setGrants] = useState<DiscoveryGrant[]>([]);
+  const [list, setList] = useState<ListPage>({ items: [], nextAfterId: null });
+  const [captures, setCaptures] = useState<FieldCapture[]>([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [camera, setCamera] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [version, setVersion] = useState(0);
+  const lock = useRef(false);
+  const edited = useRef(false);
+  const scope: DiscoveryScope | undefined = projectId && isCrewResourceId(assignmentId) ? { projectId, taskId, assignmentId } : undefined;
+  const enabled = !!identity && !!scope;
+  const scopeKey = enabled ? JSON.stringify([identity.partition, identity.scope, projectId, taskId, assignmentId, selection]) : '';
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
+  const isCurrent = () => !!identity && sameQueueIdentity(identity, currentQueueIdentity()) && scopeRef.current === scopeKey;
+
+  useEffect(() => {
+    if (!identity || !scope) return;
+    let mounted = true;
+    const current = () => mounted && isCurrent();
+    void (async () => {
+      try {
+        const nextStore = await openDiscovery(identity, scope, selection);
+        const draft = await nextStore.load();
+        const photos = await (await nextStore.photos(draft)).read();
+        const command = await nextStore.pending();
+        if (!current()) return;
+        setStore(nextStore);
+        setLocal(draft);
+        setCaptures(photos?.captures ?? []);
+        setPending(!!command);
+        if (!edited.current) setForm(draft.form);
+        const requests = await Promise.allSettled([
+          draft.serverId ? readDiscovery(identity, scope, draft.serverId) : Promise.resolve(undefined),
+          listDiscoveryGrants(identity, scope), listDiscoveries(identity, scope),
+        ] as const);
+        if (!current()) return;
+        const [detail, permissions, page] = requests;
+        if (permissions.status === 'fulfilled') setGrants(permissions.value);
+        if (page.status === 'fulfilled') setList(page.value);
+        if (detail.status === 'fulfilled') {
+          setRemote(detail.value);
+          if (detail.value && !command) {
+            const next = await nextStore.refresh(draft, detail.value, permissions.status === 'fulfilled' ? permissions.value : []);
+            if (!current()) return;
+            setLocal(next);
+            if (!edited.current) setForm(next.form);
+          }
+        }
+        if (detail.status === 'rejected' || permissions.status === 'rejected' || page.status === 'rejected') {
+          setMessage('Chưa tải được bản ghi trên máy chủ. Bạn có thể tiếp tục lưu nháp trên thiết bị.');
+        }
+      } catch (error) { if (current()) setMessage(discoveryError(error)); }
+    })();
+    return () => { mounted = false; };
+    // The key pins the authenticated environment and assignment for this screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey, version]);
+
+  const editable = !!store && !!local && !pending && discoveryParentOpen(task.detail?.status) &&
+    (!local.serverId || !!remote && discoveryEditable(remote.state) || !!local.revision && !remote);
+  const grant = grants.find(item => item.id === form.grantId);
+  const patch = (values: Partial<DiscoveryForm>) => { edited.current = true; setForm(previous => ({ ...previous, ...values })); setDirty(true); setMessage(''); };
+  const open = (id?: string) => router.push({ pathname: route, params: { id: taskId, projectId, ...(id ? { observationId: id } : {}) } });
+
+  async function run(action: (store: Store, local: Local, scope: DiscoveryScope, owner: NonNullable<typeof identity>) => Promise<void>) {
+    if (lock.current || !store || !local || !scope || !identity || !isCurrent()) return;
+    lock.current = true;
+    setBusy(true);
+    setMessage('');
+    try { await action(store, { ...local, form }, scope, identity); }
+    catch (error) {
+      if (!isCurrent()) return;
+      setMessage(discoveryError(error));
+      try {
+        const saved = await store.load();
+        const command = await store.pending();
+        const photos = await (await store.photos(saved)).read();
+        if (isCurrent()) { setLocal(saved); setPending(!!command); setCaptures(photos?.captures ?? []); }
+      } catch { /* Keep the prior screen state if local storage cannot be read. */ }
+    } finally { lock.current = false; if (isCurrent()) setBusy(false); }
+  }
+
+  const submit = (retry: boolean) => void run(async (runtime, draft) => {
+    const result = retry ? await runtime.retry() : await runtime.submit(draft, grant);
+    if (!isCurrent()) return;
+    setLocal(result.local); setRemote(result.remote); setDirty(false); setPending(false);
+    const photos = await (await runtime.photos(result.local)).read();
+    if (isCurrent()) setCaptures(photos?.captures ?? []);
+  });
+  const header = <AppHeader subtitle="Ghi nhận hư hỏng mới" showBack fallbackRoute="/(crew)/tasks" />;
+  return <SafeAreaScreen appearance="crew" scroll keyboardAware header={header} contentContainerStyle={styles.screen}>
+    {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
+    {remote ? <View style={styles.section}>
+      <Text accessibilityRole="header" style={styles.heading}>{discoveryStates[remote.state]}</Text>
+      {remote.defectId ? <Text selectable style={styles.body}>Mã hư hỏng: {remote.defectId}</Text> : null}
+      {remote.state === 'FAST_TRACK_READY' ? <Text style={styles.hint}>Cần có mạng để nhận nhiệm vụ, đánh giá và bắt đầu thi công.</Text> : null}
+      {remote.history.filter(entry => entry.kind === 'DECISION' && typeof entry.payload.reason === 'string').slice(-1).map(entry =>
+        <Text key={entry.id} style={styles.body}>{String(entry.payload.reason)}</Text>)}
+      {[...new Set(remote.reasonCodes.map(discoveryReason))].map(reason => <Text key={reason} style={styles.hint}>{reason}</Text>)}
+      {remote.state === 'FAST_TRACK_READY' && remote.repair ? <Button appearance="warm" variant="primary" title="Mở nhiệm vụ sửa nhanh" loading={busy}
+        onPress={() => void run(async (_store, _local, target, owner) => {
+          const params = await discoveryChild(owner, target, remote.id);
+          if (isCurrent()) router.push({ pathname: '/(crew)/wo-detail', params });
+        })} /> : null}
+    </View> : null}
+    {editable ? <>
+      <View style={styles.section}>
+        <Text accessibilityRole="header" style={styles.heading}>Thông tin quan sát</Text>
+        <Input label="Mô tả hư hỏng" value={form.description} maxLength={2000} multiline disabled={busy} change={description => patch({ description })} />
+        <Choices label="Loại hư hỏng" options={DEFECT_TYPE_OPTIONS.map(item => ({ value: item.code, title: item.label }))} selected={form.defectTypeCode} disabled={busy}
+          change={defectTypeCode => patch({ defectTypeCode, grantId: null, grantVersion: null, measurements: {}, stopConditions: {}, segmentConfirmed: false, chainage: '', scope: newDiscoveryForm().scope })} />
+        <Choices label="Mức độ nghiêm trọng" options={[1, 2, 3, 4].map(value => ({ value, title: String(value) }))} selected={form.severity} disabled={busy} change={severity => patch({ severity })} />
+        <Text style={styles.label}>Thời điểm quan sát</Text>
+        <RecordingDateTimeField subject="quan sát" value={formatRecordingLocalTime(new Date(form.observedAt))} disabled={busy}
+          onChangeText={value => patch({ observedAt: new Date(value.replace(' ', 'T')).toISOString() })} />
+      </View>
+      <View style={styles.section}>
+        <Text accessibilityRole="header" style={styles.heading}>Ảnh hiện trường</Text>
+        <View style={styles.choices}>{captures.map((photo, index) => <View key={photo.id} style={styles.photo}>
+          <Image accessibilityLabel={`Ảnh hiện trường ${index + 1}`} source={{ uri: photo.uri }} style={styles.thumbnail} />
+          <Text style={styles.hint}>{photo.verified ? 'Đã xác minh' : 'Đã lưu trên máy'}{photo.coordinates ? ' · Có GPS' : ''}</Text>
+          {photo.upload?.status === 'FAILED' ? <Button appearance="warm" variant="text" title="Bỏ ảnh lỗi" disabled={busy} onPress={() => void run(async (runtime, draft) => {
+            const photos = await runtime.photos(draft);
+            const saved = await photos.read();
+            if (!saved) return;
+            const next = { ...saved, captures: saved.captures.filter(item => item.id !== photo.id) };
+            await photos.write(next);
+            if (isCurrent()) setCaptures(next.captures);
+          })} /> : null}
+        </View>)}</View>
+        <Button appearance="warm" variant="secondary" title="Chụp ảnh hiện trường" disabled={busy || captures.length >= 20} onPress={() => setCamera(true)}
+          icon={<MaterialIcons name="photo-camera" size={20} color={colors.accentText} />} />
+      </View>
+      {(grants.length > 0 || form.grantId) ? <View style={styles.section}>
+        <Text accessibilityRole="header" style={styles.heading}>Quyền sửa nhanh</Text>
+        <Choices label="Cách xử lý" disabled={busy} selected={form.grantId ?? ''} options={[
+          { value: '', title: 'Chuyển quản lý xem xét' },
+          ...grants.filter(item => item.defectTypeCode === form.defectTypeCode && !item.scope.slabId && (activeDiscoveryGrant(item) || item.id === form.grantId))
+            .map(item => ({ value: item.id, title: `${defectTypeLabel(item.defectTypeCode)} · ${item.scope.fromMeters}–${item.scope.toMeters} m`, disabled: !activeDiscoveryGrant(item) })),
+        ]} change={id => {
+          const selected = grants.find(item => item.id === id);
+          patch({ grantId: selected?.id ?? null, grantVersion: selected?.version ?? null, measurements: {}, stopConditions: {},
+            segmentConfirmed: false, chainage: '', scope: newDiscoveryForm().scope });
+        }} />
+        {form.grantId && (!grant || !activeDiscoveryGrant(grant) || grant.version !== form.grantVersion) ? <Text style={styles.notice}>
+          {discoveryReason('field_observation_grant_not_active')}
+        </Text> : null}
+        {grant ? <GrantFields grant={grant} form={form} disabled={busy} patch={patch} /> : null}
+      </View> : null}
+      <Button appearance="warm" variant="primary" title={remote?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi ghi nhận'} loading={busy}
+        disabled={!captures.length && !(remote?.state === 'SUPPLEMENT_REQUIRED' && discoverySubmissionPhotos(remote).length)} onPress={() => submit(false)} />
+      <Button appearance="warm" variant="secondary" title="Lưu nháp trên thiết bị" disabled={busy} onPress={() => void run(async (runtime, draft) => {
+        await runtime.save(draft);
+        if (isCurrent()) { setLocal(draft); setDirty(false); setMessage('Đã lưu nháp trên thiết bị.'); }
+      })} />
+    </> : null}
+    {pending ? <Button appearance="warm" variant="primary" title="Kiểm tra lại lần gửi" loading={busy} onPress={() => submit(true)} /> : null}
+    <View style={styles.section}>
+      <Text accessibilityRole="header" style={styles.heading}>Ghi nhận của nhiệm vụ</Text>
+      {list.items.filter(item => item.id !== remote?.id).map(item => <Button appearance="warm" variant="secondary" key={item.id}
+        title={`${discoveryStates[item.state]} · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`} disabled={busy || dirty}
+        onPress={() => open(item.id)} />)}
+      {list.nextAfterId ? <Button appearance="warm" variant="text" title="Xem thêm ghi nhận" disabled={busy} onPress={() => void run(async (_runtime, _draft, target, owner) => {
+        const page = await listDiscoveries(owner, target, list.nextAfterId!);
+        if (isCurrent()) setList({ ...page, items: [...list.items, ...page.items.filter(item => !list.items.some(previous => previous.id === item.id))] });
+      })} /> : null}
+      {selection ? <Button appearance="warm" variant="text" title="Mở nháp ghi nhận khác" disabled={busy || dirty} onPress={() => open()} /> : null}
+      {!selection && remote && !discoveryEditable(remote.state) && discoveryParentOpen(task.detail?.status) ? <Button appearance="warm" variant="secondary"
+        title="Ghi nhận hư hỏng khác" disabled={busy} onPress={() => void run(async (runtime, draft) => {
+          const next = await runtime.startAnother(draft, remote);
+          if (isCurrent()) { setLocal(next); setForm(next.form); setCaptures([]); setRemote(undefined); setDirty(false); }
+        })} /> : null}
+      <Button appearance="warm" variant="text" title="Tải lại từ máy chủ" disabled={busy || dirty || !enabled} onPress={() => setVersion(value => value + 1)} />
+      {dirty ? <Text style={styles.hint}>Lưu nháp để giữ nội dung đang nhập.</Text> : null}
+    </View>
+    <Modal visible={camera} onRequestClose={() => setCamera(false)}>
+      <SafeAreaView style={styles.camera}>
+        <Button appearance="warm" variant="secondary" title="Quay lại ghi nhận" onPress={() => setCamera(false)} />
+        {camera ? <View style={styles.preview}><ViewFinder appearance="crew" defectType={defectTypeLabel(form.defectTypeCode)} disabled={busy}
+          onCapture={(photo, metadata) => {
+            setCamera(false);
+            void run(async (runtime, draft) => {
+              if (!metadata) throw Error('field_observation_evidence_invalid');
+              await runtime.save(draft);
+              const storage = await runtime.photos(draft);
+              const context = storage.current();
+              if (!context) throw Error('discovery_assignment_changed');
+              const saved = await captureFieldPhoto(context, photo.uri, 'BEFORE', '', metadata.coordinates, true, false, metadata.capturedAt, undefined, storage);
+              if (isCurrent()) { setCaptures(saved.captures); setLocal(draft); setDirty(false); }
+            });
+          }} /></View> : null}
+      </SafeAreaView>
+    </Modal>
+  </SafeAreaScreen>;
+}
+
+const boundLabels = { fromMeters: 'Lý trình đầu (m)', toMeters: 'Lý trình cuối (m)', offsetFromMeters: 'Độ lệch đầu (m)', offsetToMeters: 'Độ lệch cuối (m)' };
+const checkOptions = [{ value: true, title: 'Có' }, { value: false, title: 'Không' }, { value: null, title: 'Chưa rõ' }];
+function GrantFields({ grant, form, disabled, patch }: { grant: DiscoveryGrant; form: DiscoveryForm; disabled: boolean; patch: (value: Partial<DiscoveryForm>) => void }) {
+  return <>
+    <Text style={styles.hint}>Phạm vi được cấp: {grant.scope.fromMeters}–{grant.scope.toMeters} m · Độ lệch {grant.scope.offsetFromMeters}–{grant.scope.offsetToMeters} m</Text>
+    {(Object.keys(boundLabels) as (keyof typeof boundLabels)[]).map(key => <Input key={key} label={boundLabels[key]} value={form.scope[key]} numeric disabled={disabled}
+      change={value => patch({ scope: { ...form.scope, [key]: value } })} />)}
+    <Input label="Lý trình quan sát (m)" value={form.chainage} numeric disabled={disabled} change={chainage => patch({ chainage })} />
+    <Choices label="Đã đối chiếu mốc đoạn tuyến tại hiện trường" selected={form.segmentConfirmed} options={checkOptions.slice(0, 2)} disabled={disabled}
+      change={segmentConfirmed => patch({ segmentConfirmed: segmentConfirmed === true })} />
+    {grant.measurements.map(rule => {
+      const item = form.measurements[rule.code];
+      const change = (values: Partial<typeof emptyDiscoveryMeasurement>) => patch({ measurements: { ...form.measurements,
+        [rule.code]: { ...(item ?? emptyDiscoveryMeasurement), ...values } } });
+      return <View key={rule.code} style={styles.subsection}>
+        <Choices label={`Số đo ${rule.code} (${rule.unit})`} disabled={disabled} selected={item?.state ?? ''} options={[
+          { value: '', title: 'Để trống' }, { value: 'KNOWN', title: 'Có số đo' }, { value: 'UNKNOWN', title: 'Chưa đo' },
+        ]} change={state => {
+          if (state === 'KNOWN' || state === 'UNKNOWN') change({ state });
+          else { const rest = { ...form.measurements }; delete rest[rule.code]; patch({ measurements: rest }); }
+        }} />
+        {item ? <>
+          {item.state === 'KNOWN' ? <Input label={`Giá trị (${rule.unit})`} value={item.value} disabled={disabled} numeric change={value => change({ value })} /> :
+            <Input label="Lý do chưa đo" value={item.unknownReason} disabled={disabled} maxLength={500} change={unknownReason => change({ unknownReason })} />}
+          <Input label="Kích thước đo" value={item.dimension} disabled={disabled} maxLength={120} change={dimension => change({ dimension })} />
+          <Input label="Dụng cụ" value={item.instrument} disabled={disabled} maxLength={260} change={instrument => change({ instrument })} />
+          <Input label="Phương pháp" value={item.method} disabled={disabled} maxLength={260} change={method => change({ method })} />
+        </> : null}
+      </View>;
+    })}
+    {grant.stopConditions.length ? <Text style={styles.label}>Điều kiện dừng thi công</Text> : null}
+    {grant.stopConditions.map(code => <Choices key={code} label={code === 'DANGER' ? 'Có nguy hiểm tại hiện trường' : code}
+      disabled={disabled} selected={form.stopConditions[code] ?? null} options={checkOptions}
+      change={value => patch({ stopConditions: { ...form.stopConditions, [code]: value } })} />)}
+  </>;
+}
+
+function Input({ label, value, disabled, change, numeric, multiline, maxLength }: {
+  label: string; value: string; disabled: boolean; change: (value: string) => void; numeric?: boolean; multiline?: boolean; maxLength?: number;
+}) {
+  return <View style={styles.control}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={change} maxLength={maxLength}
+    accessibilityLabel={label} editable={!disabled} keyboardType={numeric ? 'numbers-and-punctuation' : 'default'} multiline={multiline}
+    style={[styles.input, multiline && styles.multiline]} /></View>;
+}
+function Choices<T extends string | number | boolean | null>({ label, options, selected, change, disabled }: {
+  label: string; options: { value: T; title: string; disabled?: boolean }[]; selected: T; change: (value: T) => void; disabled: boolean;
+}) {
+  return <View style={styles.control}><Text style={styles.label}>{label}</Text><View style={styles.choices}>
+    {options.map(item => <Pressable key={String(item.value)} accessibilityRole="radio" accessibilityState={{ checked: selected === item.value, disabled: disabled || item.disabled }}
+      disabled={disabled || item.disabled} onPress={() => change(item.value)} style={[styles.choice, selected === item.value && styles.chosen]}>
+      <Text style={[styles.body, selected === item.value && styles.chosenText, item.disabled && styles.hint]}>{item.title}</Text>
+    </Pressable>)}
+  </View></View>;
+}
+
+const styles = StyleSheet.create({
+  screen: { gap: spacing.lg }, section: { gap: spacing.sm }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
+  heading: { ...type.titleLg, color: colors.onSurface }, label: { ...type.labelLg, color: colors.onSurface },
+  body: { ...type.bodyMd, color: colors.onSurface }, hint: { ...type.bodyMd, color: colors.secondary },
+  control: { gap: spacing.xs }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  input: { ...type.bodyLg, color: colors.onSurface, backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1,
+    borderRadius: radius.md, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  multiline: { minHeight: 96, textAlignVertical: 'top' },
+  choice: { backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center', maxWidth: '100%' },
+  chosen: { backgroundColor: colors.accentSubtle, borderColor: colors.accentText }, chosenText: { ...type.labelLg, color: colors.accentText },
+  notice: { ...type.bodyMd, color: colors.accentText, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md },
+  photo: { gap: spacing.xs }, thumbnail: { width: 104, height: 78, borderRadius: radius.md, backgroundColor: colors.surfaceHover },
+  camera: { flex: 1, backgroundColor: colors.background }, preview: { flex: 1 },
+});

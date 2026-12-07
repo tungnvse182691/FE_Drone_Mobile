@@ -1,7 +1,7 @@
 import type { QueueIdentity } from '../offline/upload-queue';
 import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import { signedCaptureReady, currentFieldContext, readHistoricalFieldDraft, type FieldDraft } from './crewFieldDraft';
-import { readOfflineCrewTask } from './crewOfflineField';
+import { discoveryRequiresOnlineStart, readOfflineCrewTask } from './crewOfflineField';
 import { validateRepairSnapshot, type SourceSnapshot } from './crewOfflineWorkflow';
 import { readSignedRepairPredecessor as previous } from './crewSignedRepairClaim';
 import { crewReadGuard } from './crewSafetyWorkflow';
@@ -150,6 +150,7 @@ export async function prepareOfflineRepairAssessment(identity:QueueIdentity,proj
   // Freeze explicit observations before awaiting source/media. Missing is never false.
   const observations=freezeStopConditions(stopConditions);
   const draft=freezeDraft(identity,projectId,taskId,input),s=await source(identity,projectId,taskId);crewReadGuard(identity);
+  if(discoveryRequiresOnlineStart(s.facts))throw Error('field_observation_online_start_required');
   if(s.repair.state!=='Assigned'||s.repair.currentAssessmentId!=null||s.repair.currentExecutionStartId!=null)throw Error('offline_repair_not_available');
   if(s.repair.mode==='FastTrack') {
     validateStopConditions(s.repair,observations);
@@ -169,6 +170,7 @@ export async function prepareOfflineRepairAssessment(identity:QueueIdentity,proj
 }
 export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input?:FieldDraft) {
   const supplied=input?freezeDraft(identity,projectId,taskId,input,true):null,s=await source(identity,projectId,taskId);crewReadGuard(identity);
+  if(discoveryRequiresOnlineStart(s.facts))throw Error('field_observation_online_start_required');
   if(s.repair.state!=='Assigned'||s.repair.currentExecutionStartId!=null)throw Error('offline_repair_not_available');
   if(s.repair.mode==='Normal'&&(!isCrewResourceId(s.repair.approvedBy)||
     typeof s.repair.approvedPlanHash!=='string'||s.repair.approvedPlanHash!==s.repair.proposalPlanHash))throw Error('offline_repair_not_available');

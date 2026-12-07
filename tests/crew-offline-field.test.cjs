@@ -1,5 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto');
-function load(file,deps={}){if(!fs.existsSync(file))return {};const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(n==='./crewEvidenceCoordinates')return load('src/api/crewEvidenceCoordinates.ts');if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
+function load(file,deps={}){if(!fs.existsSync(file))return {};const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(n==='./crewApi'&&!(n in deps))return {isCrewResourceId};if(n==='./crewOfflineField'&&n in deps)return {discoveryRequiresOnlineStart,...deps[n]};if(n==='./crewEvidenceCoordinates')return load('src/api/crewEvidenceCoordinates.ts');if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
+const isCrewResourceId = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+const { discoveryRequiresOnlineStart } = load('src/api/crewOfflineField.ts', new Proxy({}, {has:()=>true,get:()=>({isCrewResourceId})}));
 const sha=async s=>crypto.createHash('sha256').update(s).digest('hex'),id=crypto.randomUUID;
 
 test('offline task separates a pending snapshot read from a failed read without enabling signed actions',async()=>{
@@ -7,7 +9,7 @@ test('offline task separates a pending snapshot read from a failed read without 
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:()=>wait.promise},'../../api/crewOfflineJournal':{},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{}
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:()=>wait.promise},'../../api/crewOfflineJournal':{},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{}
  }});
  ui.render();await ui.flush();assert.match(JSON.stringify(ui.nodes()),/Đang đọc bản lưu nhiệm vụ/);
  assert.doesNotMatch(JSON.stringify(ui.nodes()),/Chưa đọc được bản lưu nhiệm vụ/);
@@ -23,7 +25,7 @@ for(const status of ['NewAssigned','Accepted'])test('FastTrack '+status+' snapsh
  const source={snapshot:h.snapshot,facts:{status,instructions:'Hướng dẫn QA hợp lệ',repair:{mode:'FastTrack',state:'Assigned',currentAssessmentId:null,currentExecutionFinishId:null,policy:{stopConditions:[]}}}};
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
-  '../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},
+  '../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{recoverAndDownloadCrewOfflineTask:async()=>{downloads++;},readOfflineFastTrackEligibility:async()=>{throw Error('offline_fasttrack_authority_source_required');}},
   '../../api/crewOfflineRepair':{offlineRepairStopConditionsBinding:()=> 'source-bound',readOfflineRepairStopConditions:async()=>{observationReads++;throw Error('offline_repair_not_available');}},
@@ -287,7 +289,7 @@ test('snapshot screen only prepares after explicit tap and prevents duplicate ta
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:h.snapshot.snapshot}),recordOfflineFieldStart:async()=>{prepared++;return wait.promise;}},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:h.snapshot.snapshot}),recordOfflineFieldStart:async()=>{prepared++;return wait.promise;}},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})}
   ,'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>null}
  }});ui.render();await ui.flush();assert.equal(prepared,0);
@@ -301,7 +303,7 @@ test('offline snapshot can refresh an assigned task before any signed record exi
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{recoverAndDownloadCrewOfflineTask:async(...args)=>{downloads++;assert.deepEqual(args,[h.identity,h.project,h.task,undefined,true]);}}
  }});
@@ -319,7 +321,7 @@ test('FastTrack stop observations require explicit choices and save before signi
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>null},
   '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft},
@@ -361,7 +363,7 @@ test('offline snapshot signs the persisted draft only after tap and retains one 
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:h.snapshot.snapshot}),prepareOfflineFieldSubmission:async(...args)=>{calls++;assert.equal(args[3],draft);return wait.promise;}},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:h.snapshot.snapshot}),prepareOfflineFieldSubmission:async(...args)=>{calls++;assert.equal(args[3],draft);return wait.promise;}},
   '../../api/crewFieldDraft':{currentFieldContext:()=>draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>{read++;return draft;}},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>h.rows.slice(1)})},'../../api/crewOfflinePreparation':{}
  }});ui.render();await ui.flush();assert.equal(calls,0);assert.equal(read,1);
@@ -377,7 +379,7 @@ test('persisted local FIELD start explains the next step without a contradictory
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:{...h.snapshot.snapshot,status:'NewAssigned'}})},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:{...h.snapshot.snapshot,status:'NewAssigned'}})},
   '../../api/crewFieldDraft':{currentFieldContext:()=>draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},'../../api/crewOfflinePreparation':{}
  }});ui.render();await ui.flush();
@@ -395,7 +397,7 @@ test('REPAIR snapshot exposes the assessed action and blocks duplicate taps whil
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewOfflineRepair':{prepareOfflineRepairAssessment:async(...args)=>{calls++;assert.equal(args[3],f.draft);return wait.promise;}},
   '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},'../../api/crewOfflinePreparation':{}
@@ -463,7 +465,7 @@ test('takeover REPAIR screen reaches start without adopting an old FIELD draft a
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:{...f.h.snapshot,downloadedAt:'2026-11-26T00:00:00Z'},facts:{status:'InProgress',repair:f.ctx}})},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...f.h.snapshot,downloadedAt:'2026-11-26T00:00:00Z'},facts:{status:'InProgress',repair:f.ctx}})},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>({}),openFieldRuntime:async()=>({}),loadFieldDraft:async()=>{draftReads++;throw Error('field_previous_session_requires_reconciliation');}},
   '../../api/crewOfflineRepair':{prepareOfflineRepairStart:async(...input)=>{starts++;args=input;return wait.promise;}}
@@ -478,7 +480,7 @@ for(const fault of ['approval','already-signed','finished'])test('REPAIR screen 
  if(fault==='approval')f.ctx.approvedBy=null;
  if(fault==='finished'){f.ctx.state='InProgress';f.ctx.currentExecutionStartId=id();f.ctx.currentExecutionFinishId=id();}
  if(fault==='already-signed')rows=[{id:id(),projectId:f.h.project,phase:'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:f.h.task,snapshotId:f.h.snapshot.id,kind:'REPAIR_EXECUTION_START'}]})}];
- const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{'../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},'../../api/crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:{...f.h.snapshot,downloadedAt:'2026-11-26T00:00:00Z'},facts:{status:'InProgress',repair:f.ctx}})},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows})},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{}}});
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{'../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},'../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...f.h.snapshot,downloadedAt:'2026-11-26T00:00:00Z'},facts:{status:'InProgress',repair:f.ctx}})},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows})},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{}}});
  ui.render();await ui.flush();assert.equal(ui.nodes().some(n=>['Ký bắt đầu sửa chữa','Ký kết thúc sửa chữa'].includes(n.props?.title)),false);assert.match(JSON.stringify(ui.nodes()),fault==='approval'?/phê duyệt/:fault==='finished'?/không phải nghiệm thu/:/Tải phiên bản mới/);ui.unmount();
 });
 
@@ -518,4 +520,35 @@ test('offline task reacts to restored identity and keys session/resource state w
  const first=ui.nodes().find(n=>typeof n.type==='function');assert.ok(first);assert.equal(first.props.identity.scope,'session-A');
  identity={...identity,scope:'session-B'};ui.render();const next=ui.nodes().find(n=>typeof n.type==='function');assert.notEqual(first.props.key,next.props.key);
  identity=null;ui.render();assert.ok(!ui.nodes().some(n=>typeof n.type==='function'));ui.unmount();
+});
+
+
+test('delegated Field Discovery requires an online start for the pinned repair snapshot', () => {
+  const repairItemId = id();
+  assert.equal(discoveryRequiresOnlineStart({sourceKind:'FIELD_OBSERVATION',repairItemId}), true);
+  assert.equal(discoveryRequiresOnlineStart({sourceKind:'DEFECT',repairItemId}), false);
+  assert.equal(discoveryRequiresOnlineStart({sourceKind:'FIELD_OBSERVATION'}), false);
+});
+
+test('HT06 keeps unknown measurements and unanswered stops distinct from negative observations', () => {
+ const {buildDiscoveryBody,newDiscoveryForm,emptyDiscoveryMeasurement}=load('src/api/crewFieldDiscovery.ts',{
+  './client':{}, './crewSafetyWorkflow':{}, './crewFieldDraft':{}, '../offline/database':{}, '../offline/upload-queue':{},
+  '../utils/uuid':{uuidv4:id}, '../constants/defect-types':{DEFECT_TYPE_OPTIONS:[{code:'POTH_DEEP'}]},
+ });
+ const grant={id:id(),version:'v2',defectTypeCode:'POTH_DEEP',checklistVersion:'p1',segmentId:id(),
+  startsAt:'2020-01-01',endsAt:'2099-01-01',scope:{routeVersionId:id(),fromMeters:0,toMeters:10,offsetFromMeters:0,offsetToMeters:3},
+  measurements:[{code:'Area',unit:'m2'}],stopConditions:['DANGER','WATER','TRAFFIC']};
+ const form={...newDiscoveryForm(),description:'Defect',defectTypeCode:'POTH_DEEP',severity:3,observedAt:'2020-01-01',
+  grantId:grant.id,grantVersion:grant.version,scope:{fromMeters:'1',toMeters:'5',offsetFromMeters:'0',offsetToMeters:'2'},
+  chainage:'2',segmentConfirmed:true,measurements:{Area:{...emptyDiscoveryMeasurement,dimension:'A',instrument:'Tape',method:'Manual',unknownReason:'Unavailable'}},
+  stopConditions:{DANGER:false,WATER:true}};
+ const body=buildDiscoveryBody(form,grant);
+ assert.equal(body.measurements[0].state,'UNKNOWN');
+ assert.equal(body.measurements[0].value,null);
+ assert.equal(body.measurements[0].unit,'m2');
+ assert.deepEqual({...body.stopConditions},{DANGER:false,WATER:true,TRAFFIC:null});
+ assert.equal(body.locationProof.longitude,null);
+ assert.throws(()=>buildDiscoveryBody(form,{...grant,version:'v3'}),/field_observation_grant_not_active/);
+ assert.throws(()=>buildDiscoveryBody(form,{...grant,revokedAt:'2020-01-02'}),/field_observation_grant_not_active/);
+ assert.throws(()=>buildDiscoveryBody({...form,segmentConfirmed:false},grant),/discovery_scope_invalid/);
 });

@@ -650,6 +650,7 @@ export interface FieldTaskViewFact {
   defectId: string;
   surveyId: string | null;
   sourceKind: string | null;
+  fieldDiscoveryId?: string | null;
   routeVersionId: string;
   segmentSetId: string | null;
   layoutRevisionId: string | null;
@@ -1355,7 +1356,7 @@ export async function createCrewUploadSession(
   mediaType: string,
   sizeBytes: number,
   checksumSha256: string,
-  purpose: 'BEFORE' | 'AFTER' | 'MEASUREMENT' = 'MEASUREMENT',
+  purpose: 'BEFORE' | 'AFTER' | 'MEASUREMENT' | 'FIELD_OBSERVATION_BEFORE' = 'MEASUREMENT',
   idempotencyKey: string = newIdempotencyKey(),
 ): Promise<CrewUploadSessionDto> {
   const response = await apiClient.post<CrewUploadSessionDto>(

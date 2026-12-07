@@ -10,6 +10,7 @@ import { prepareSignedFieldBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
 import { validateFieldMeasurements, fieldVisitObservationAllowed, signedCaptureReady, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from './crewFieldDraft';
+import { isCrewResourceId } from './crewApi';
 import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
 
 /** Explicit local mode: never invoked as a fallback from a forbidden HTTP read.
@@ -39,9 +40,15 @@ export async function readOfflineCrewTask(identity:QueueIdentity,projectId:strin
   return {snapshot,facts,registrationId,deviceId:probe.deviceId};
 }
 
+/** The signed snapshot includes the FIELD_OBSERVATION source kind and repair item pin. */
+export function discoveryRequiresOnlineStart(facts: OfflineRecord) {
+  return facts.sourceKind === 'FIELD_OBSERVATION' && isCrewResourceId(facts.repairItemId);
+}
+
 export async function readOfflineFieldTask(identity:QueueIdentity,projectId:string,taskId:string) {
   const source=await readOfflineCrewTask(identity,projectId,taskId);
   // Do not interpret a repair snapshot as an independent FIELD capability.
+  if(discoveryRequiresOnlineStart(source.facts))throw Error('field_observation_online_start_required');
   if(source.facts.repair!=null)throw Error('offline_field_repair_source_not_supported');
   return source;
 }

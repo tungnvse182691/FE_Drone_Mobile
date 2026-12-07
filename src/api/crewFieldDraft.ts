@@ -87,6 +87,11 @@ export interface FieldRuntime {
   readSealedPhoto?: (capture: FieldCapture) => Promise<Uint8Array>;
   sealPhoto?: (photo: Pick<FieldCapture,'uri'|'size'|'checksum'>) => Promise<MediaVaultReference | undefined>;
   lateClaimAfter?: () => Promise<void>;
+  observationBefore?: {
+    assertLocalEditable: () => Promise<void>;
+    assertUploadEditable: () => Promise<void>;
+    observationId?: string;
+  };
   authority?: import('../offline/upload-queue').QueueIdentity;
 }
 export function newFieldDraft(context: FieldContext): FieldDraft {
@@ -358,7 +363,10 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     try {
     const runtime = photoRuntime ?? await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
-    if (runtime.lateClaimAfter) {
+    if (runtime.observationBefore) {
+      if (purpose !== 'BEFORE' || draft.captures.length >= 20) throw Error('field_observation_evidence_invalid');
+      await guarded(context, runtime, runtime.observationBefore.assertLocalEditable);
+    } else if (runtime.lateClaimAfter) {
       if (purpose !== 'AFTER' || !camera || !postRepairCapture || draft.captures.length >= 30) throw Error('late_claim_evidence_invalid');
       await guarded(context, runtime, runtime.lateClaimAfter);
     } else {
@@ -657,8 +665,14 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     if (admission || c.purpose !== 'AFTER' || !c.postRepairCapture || draft.repairClaim || draft.command) throw Error('late_claim_evidence_invalid');
     await guarded(draft, runtime, lateAfter);
   }
-  const response = admission || lateAfter ? null : await freshTask(draft,runtime,'capture');
-  const checkAssignment = admission?.checkAssignment ?? lateAfter ?? (response?.data.mode === 'MEASURE_ONLY' ? async () => {
+  const observation = runtime.observationBefore;
+  if (observation) {
+    if (!observation.observationId || admission || c.purpose !== 'BEFORE' || draft.command || draft.repairClaim)
+      throw Error('field_observation_evidence_invalid');
+    await guarded(draft, runtime, observation.assertUploadEditable);
+  }
+  const response = admission || lateAfter || observation ? null : await freshTask(draft,runtime,'capture');
+  const checkAssignment = admission?.checkAssignment ?? lateAfter ?? observation?.assertUploadEditable ?? (response?.data.mode === 'MEASURE_ONLY' ? async () => {
     const latest = await guarded(draft,runtime,() => runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId));
     runtime.api.validateCrewTaskDetail(latest.data,latest.etag,draft.projectId,draft.taskId,draft.actor);
     if (latest.data.assignmentId !== response.data.assignmentId) throw Error('field_assignment_changed');
@@ -679,8 +693,8 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     await persist(draft,runtime);
     if(checkAssignment)await checkAssignment();
     try {
-      c.upload = await guarded(draft,runtime,() => admission ? admission.create() : runtime.api.createCrewUploadSession(draft.projectId,draft.taskId,
-        `${c.id}.${c.mediaType === 'image/png' ? 'png' : 'jpg'}`,c.mediaType,c.size,c.checksum,c.purpose,c.createKey));
+      c.upload = await guarded(draft,runtime,() => admission ? admission.create() : runtime.api.createCrewUploadSession(draft.projectId,observation?.observationId ?? draft.taskId,
+        `${c.id}.${c.mediaType === 'image/png' ? 'png' : 'jpg'}`,c.mediaType,c.size,c.checksum,observation ? 'FIELD_OBSERVATION_BEFORE' : c.purpose,c.createKey));
     } catch (error) {
       c.uploadAttempt.stage = 'CREATE_UNKNOWN';
       await persist(draft,runtime);

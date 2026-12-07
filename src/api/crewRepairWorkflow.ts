@@ -1,7 +1,7 @@
 import { measurementDraftIssues, fastTrackReason } from './crewFastTrackFeedback';
 import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import * as api from './crewApi';
-import { sameRepairIdentity, repairAssessmentMatchesDraft,
+import { sameRepairIdentity, repairAssessmentMatchesDraft, sameRepairAssessmentSource,
   type RepairIdentity, type RepairCommandIdentity, type RepairJournalRecord } from './crewRepairDraft';
 import { openFieldRuntime, loadFieldDraft, readHistoricalFieldDraft, validateRepairClaimReadback, validateRepairSupplementReadback, type FieldDraft } from './crewFieldDraft';
 import { repairRuntime, guard, guarded, timestamp, fresh, validateRepairReceipt, readRepairHistory, type RepairRuntime } from './crewRepairHistory';
@@ -84,14 +84,26 @@ function validateRepairInputCore(operation: 'assessment'|'start'|'finish'|'attem
     !/^[a-f0-9]{64}$/i.test(e.checksumSha256)||!['image/jpeg','image/png'].includes(e.mediaType)||
     (e.capturedAt!=null&&!timestamp(e.capturedAt))))throw Error('repair_verified_evidence_required');
 }
-/** Uses only the current session's durable FIELD captures; complete is not VERIFIED. */
-export async function prepareRepairAssessment(i: RepairIdentity,draft: FieldDraft,r=repairRuntime(i)) {
+export async function prepareRepairAssessment(i: RepairIdentity,draft: FieldDraft|null,r=repairRuntime(i)) {
   guard(i,r);
-  if(!sameRepairIdentity(i,draft))throw Error('repair_field_source_invalid');
-  draft=JSON.parse(JSON.stringify(draft));
+  draft=draft && JSON.parse(JSON.stringify(draft));
   const response=await fresh(i,r),task=response.data;
   const block=r.api.repairExecutionBlock(task,response.etag,i.actor,'assessment');if(block)throw Error(block);
   const first=await firstStart(i,r,task);
+  const source = task.fieldDiscoveryId ? await delegatedAssessment(i, r, task) : await localAssessment(i, r, draft);
+  const payload={originId:r.uuid(),fieldFirstStartId:first,...source,deviceId:null};
+  validateRepairInput('assessment',payload);
+  const j=await guarded(i,r,()=>r.journal(i));
+  return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'assessment',key:r.uuid(),itemVersion:task.repairContext!.itemVersion,payload}));
+}
+
+function delegatedAssessment(i: RepairIdentity, r: RepairRuntime, task: api.FieldTaskViewFact, recorded?: Record<string, unknown>) {
+  return guarded(i,r,()=>import('./crewFieldDiscovery').then(module=>module.readDiscoveryAssessmentSource(i, task,
+    Array.isArray(recorded?.evidence) ? recorded.evidence : [])));
+}
+
+async function localAssessment(i: RepairIdentity, r: RepairRuntime, draft: FieldDraft|null) {
+  if(!draft||!sameRepairIdentity(i,draft))throw Error('repair_field_source_invalid');
   const captures=draft.captures.filter(c=>c.purpose!=='AFTER');
   const evidence: api.FieldEvidenceDeclaration[]=[];
   for(const c of captures){
@@ -103,10 +115,7 @@ export async function prepareRepairAssessment(i: RepairIdentity,draft: FieldDraf
     evidence.push({captureOriginId:c.id,fileId:file.id,purpose:c.purpose,checksumSha256:c.checksum,mediaType:c.mediaType,
       capturedAt:c.capturedAt,...crewEvidenceGpsFields(c.coordinates)});
   }
-  const payload={originId:r.uuid(),fieldFirstStartId:first,measurements:draft.measurements,evidence,locationProof:draft.locationProof,deviceId:null};
-  validateRepairInput('assessment',payload);
-  const j=await guarded(i,r,()=>r.journal(i));
-  return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'assessment',key:r.uuid(),itemVersion:task.repairContext!.itemVersion,payload}));
+  return {measurements:draft.measurements,evidence,locationProof:draft.locationProof};
 }
 export async function prepareRepairStart(i: RepairIdentity,r=repairRuntime(i)) {
   const j=await guarded(i,r,()=>r.journal(i)),history=await guarded(i,r,()=>j.history()).then(rows=>rows.filter(row=>!row.rejectionResolved));
@@ -131,9 +140,9 @@ export async function prepareRepairStart(i: RepairIdentity,r=repairRuntime(i)) {
   if(task.repairContext!.itemVersion!==assessment.receipt.itemVersion)throw Error('repair_stale_assessment');
   const first=await firstStart(i,r,task);
   if(first!==assessment.payload.fieldFirstStartId)throw Error('repair_first_start_invalid');
-  await requireCurrentAssessmentSource(i,r,assessment);
+  await requireCurrentAssessmentSource(i,r,task,assessment);
   await requireFastTrackStart(i,r,task,assessment.receipt.data.id);
-  await requireCurrentAssessmentSource(i,r,assessment);
+  await requireCurrentAssessmentSource(i,r,task,assessment);
   const payload={originId:r.uuid(),fieldFirstStartId:first,assessmentId:assessment.receipt.data.id,claimedAt:r.now(),deviceId:null};
   validateRepairInput('start',payload);
   return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'start',key:r.uuid(),itemVersion:task.repairContext!.itemVersion,payload}));
@@ -150,7 +159,13 @@ async function requireSignedAssessmentSource(i:RepairIdentity,r:RepairRuntime,ta
   if(await firstStart(i,r,task)!==source.firstStartId)throw Error('repair_first_start_invalid');
   return source;
 }
-async function requireCurrentAssessmentSource(i: RepairIdentity,r: RepairRuntime,assessment: RepairJournalRecord) {
+async function requireCurrentAssessmentSource(i: RepairIdentity,r: RepairRuntime,task: api.FieldTaskViewFact,assessment: RepairJournalRecord) {
+  if(task.fieldDiscoveryId){
+    const source=await delegatedAssessment(i,r,task,assessment.payload);
+    if(!sameRepairAssessmentSource(assessment.payload,{...source,fieldFirstStartId:assessment.payload.fieldFirstStartId}))
+      throw Error('repair_assessment_source_changed');
+    return;
+  }
   const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));
   if(!sameRepairIdentity(i,draft)||!repairAssessmentMatchesDraft(assessment.payload,draft))throw Error('repair_assessment_source_changed');
 }
@@ -303,7 +318,7 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
       if(!previous.receipt || previous.phase!=='CONFIRMED' || previous.receipt.data.readiness!=='READY' ||
           previous.receipt.data.id!==c.payload.assessmentId || previous.receipt.itemVersion!==c.itemVersion)throw Error('repair_assessment_required');
       validateRepairReceipt(previous,previous.receipt.data,`"${previous.receipt.itemVersion}"`);
-      if(c.phase==='PREPARED')await requireCurrentAssessmentSource(i,r,previous);
+      if(c.phase==='PREPARED')await requireCurrentAssessmentSource(i,r,task,previous);
       }
     }
     if(c.operation==='finish'||c.operation==='attempt') {
@@ -347,10 +362,11 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
       const block=c.operation==='supplement'?null:r.api.repairExecutionBlock(task,response.etag,i.actor,c.operation as 'assessment'|'start'|'finish'|'attempt');
       if(block)throw Error(block);
       if(task.repairContext!.itemVersion!==c.itemVersion)throw Error('repair_stale_assessment');
+      if(c.operation==='assessment'&&task.fieldDiscoveryId)await requireCurrentAssessmentSource(i,r,task,c);
       if(c.operation==='start') {
         await requireFastTrackStart(i,r,task,c.payload.assessmentId);
         const assessment=(await guarded(i,r,()=>j.history())).filter(row=>!row.rejectionResolved&&row.operation==='assessment').at(-1);
-        if(assessment)await requireCurrentAssessmentSource(i,r,assessment);
+        if(assessment)await requireCurrentAssessmentSource(i,r,task,assessment);
         else await requireSignedAssessmentSource(i,r,task,c);
       }
       c=await guarded(i,r,()=>j.transition(key,'PENDING'));
@@ -443,6 +459,11 @@ export function repairErrorMessage(e: unknown): string {
   if(status===409||status===412||status===428)return 'Chưa xác nhận kết quả do phiên bản hoặc điều kiện lệnh. Giữ nguyên lệnh và khóa gửi mới; đối soát lệnh gốc.';
   const code=e instanceof Error?e.message:'';
   const messages: Record<string,string>={
+    field_observation_online_start_required:'Nhiệm vụ phát sinh cần có mạng để bắt đầu thi công.',
+    field_observation_grant_not_active:'Quyền sửa nhanh đã hết hạn hoặc bị thu hồi. Liên hệ quản lý dự án.',
+    field_observation_parent_assignment_changed:'Phân công nhiệm vụ gốc đã thay đổi. Tải lại nhiệm vụ.',
+    field_observation_location_changed:'Vị trí ghi nhận đã thay đổi. Đối chiếu lại với quản lý dự án.',
+    field_observation_scope_conflict:'Phạm vi ghi nhận trùng với phạm vi thi công khác.',
     repair_rejection_proof_missing:'Chưa có bằng chứng lệnh cũ bị từ chối ở lần gửi đầu. Cần nguồn đối soát máy chủ cho khóa lệnh này; tiếp tục giữ khóa tạo mới.',
     repair_rejection_resolution_blocked:'Chưa đủ bằng chứng giải quyết lệnh bị từ chối. Giữ nguyên lịch sử và khóa tạo lệnh mới.',
     repair_measurements_required:'Cần số đo hoặc lý do chưa đo, dụng cụ, phương pháp và lý do thiếu GPS quan sát.',

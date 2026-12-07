@@ -5,7 +5,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
-import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_FIELD_DISCOVERY, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { warmColors as colors } from '../../src/design-tokens';
 
 const CREW_TABS = [
@@ -25,6 +25,7 @@ const CREW_TABS = [
       '/(crew)/report-defect',
       '/(crew)/viewfinder',
       '/(crew)/field-review',
+      CREW_FIELD_DISCOVERY,
       '/(crew)/complete',
       '/(crew)/repair-correction',
       '/(crew)/receiving',
@@ -47,6 +48,8 @@ export default function CrewLayout() {
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
           <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="field-discovery" dangerouslySingular={(_name, params) => params?.projectId && params?.id
+              ? `${params.projectId}:${params.id}:${params.observationId ?? 'new'}` : undefined} />
             <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id
               ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
           </Stack>

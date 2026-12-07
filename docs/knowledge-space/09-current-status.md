@@ -11,6 +11,7 @@
 | FastTrack unit closeout ff7458f | Giữ ngưỡng/unit gốc PM/API-146, số đo mới ưu tiên policy, không đổi nháp cũ âm thầm; Area/DepressionDepth. Không mở lại như thiếu implementation. |
 | Terrain Reporter/Crew/Operator | Source các nhóm UI đã xuất bản, giữ logic/API và Android 9 fixes; e67d081 là follow-up hai CTA Operator. Acceptance theo từng màn/cấu hình ở 08, chưa phải toàn thiết bị. |
 | Reporter logo e211b9b | Shared header đã đồng bộ nền kem, 44dp/compact40dp/padding3/radius.lg theo Crew/Operator, giữ official logo/contain/màu gốc. Home và inner header có ảnh đối chiếu emulator hai cấu hình; không thay hero hoặc nghiệp vụ. |
+| Crew Field Discovery (HT06) | Lưu nháp và ảnh theo phân công; gửi ghi nhận, bổ sung và đọc quyết định PM qua API dự án. Nhiệm vụ sửa nhanh được máy chủ tạo; nhận việc, đánh giá và bắt đầu thi công cần online. Phạm vi kiểm chứng logic và runtime được báo riêng. |
 | Crew signed offline | NORMAL closeout/Time Anchor và MeasureOnly d8bfaf5 có ca HTTP/Android giới hạn QA. Ba FIELD origin COMMITTED/durable ACK không phải PM acceptance. LOCATION_UNKNOWN vẫn là thiếu proof, không phải sync failure. |
 | Vị trí quan sát 022c3d4 | Đã bỏ “Chưa xác định” khỏi lựa chọn. Dữ liệu UNKNOWN/null lịch sử vẫn được xử lý; không xóa hồ sơ cũ hoặc tự chọn thay người dùng. |
 | Operator video-only/offline | Có eligible drones, cancel/retry/readback, nháp/cached task/manual resume và ca synthetic nhỏ; không dùng signed Crew API-130 hoặc claim background auto-sync. |
