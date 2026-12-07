@@ -34,6 +34,24 @@ function sameBinding(a: RepairCommandIdentity,b: RepairCommandIdentity): boolean
   return sameTask(a,b) && (['packageId','itemId','bindingId','assignmentId'] as const).every(k=>a[k]===b[k]);
 }
 
+/** Match the durable online predecessor to the next signed FastTrack snapshot. */
+export function confirmedOnlineFastTrackStart(rows: RepairJournalRecord[], binding: RepairCommandIdentity,
+  repair: Record<string, unknown>): RepairJournalRecord | undefined {
+  if (repair.mode !== 'FastTrack' || !rows.length || rows.some(row => row.phase !== 'CONFIRMED' ||
+    !sameRepairIdentity(binding, row.identity) || !sameBinding(binding, row.identity) ||
+    !['assessment', 'start'].includes(row.operation))) return;
+  const starts = rows.filter(row => row.operation === 'start');
+  if (starts.length !== 1) return;
+  const [start] = starts, receipt = start.receipt;
+  if (!receipt || !isCrewResourceId(receipt.data.id) ||
+    receipt.data.id !== repair.currentExecutionStartId || receipt.data.itemId !== binding.itemId ||
+    receipt.data.taskId !== binding.taskId || receipt.data.firstStartId !== repair.originalCrewFirstStartId ||
+    start.payload.fieldFirstStartId !== repair.originalCrewFirstStartId ||
+    receipt.data.assessmentId !== repair.currentAssessmentId || start.payload.assessmentId !== repair.currentAssessmentId ||
+    receipt.data.timeProvenance !== 'SERVER_ONLINE') return;
+  return start;
+}
+
 export function currentRepairIdentity(projectId: string, taskId: string): RepairIdentity | null {
   const state = useAuthStore.getState(), scope = passwordSessionIdentity(state.token);
   if (!scope || !state.user || state.user.role_code !== 'REPAIR_CREW' || state.user.must_change_password ||
@@ -181,6 +199,60 @@ function taskPartition(i: RepairIdentity): string {
 function sameTask(a: RepairIdentity, b: RepairIdentity): boolean {
   return (['actor','environment','projectId','taskId'] as const).every(k => a[k] === b[k]);
 }
+async function readOriginalRepairRows(connection: SQLiteDatabase, context: RepairIdentity): Promise<RepairJournalRecord[]> {
+  // Scope before decoding: corruption in another account/task/environment stays isolated.
+  // Sessions share this partition so relogin cannot overwrite unresolved work.
+  const prefix = taskPartition(context);
+  const result = await connection.getAllAsync<{id:string;payload:string}>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY rowid', KIND, prefix.length, prefix);
+  return result.map(row => {
+    const record = decode(row.payload);
+    if (!sameTask(context, record.identity) || row.id!==journalKey(record)) throw new Error('repair_journal_invalid');
+    return record;
+  });
+}
+// Recovery evidence is separate from the command row. Its source fingerprint includes
+// the original phase/receipt, so a replaced/corrupt source never acquires an overlay.
+export async function readRepairJournalRows(connection: SQLiteDatabase, context: RepairIdentity,
+  guard: () => void): Promise<RepairJournalRecord[]> {
+  const source = await readOriginalRepairRows(connection, context); guard();
+  const prefix=taskPartition(context);
+  const overlays=await connection.getAllAsync<{id:string;payload:string}>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ?', RECOVERY_KIND,prefix.length,prefix);
+  guard();
+  const seen=new Set<string>();
+  const result=source.map(original=>{
+    if(seen.has(original.key))throw Error('repair_journal_invalid');seen.add(original.key);
+    const overlay=overlays.find(o=>o.id===journalKey(original)+':recovery');
+    if(overlay){
+      try {
+        const evidence=JSON.parse(overlay.payload), recovered=decode(canonical(evidence.record));
+        if(evidence.source!==canonical(original)||canonical(snapshot(original))!==canonical(snapshot(recovered))||
+          !['PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'].includes(recovered.phase))throw Error();
+        return recovered;
+      }catch{throw Error('repair_journal_invalid');}
+    }
+    // Historical authentication/concurrency errors do not prove that the intent was never committed.
+    if(original.phase==='REJECTED'&&[401,409,412].includes(original.rejection?.status??0)){
+      const {rejection: _rejection,...rest}=original;return {...rest,phase:'PENDING' as const};
+    }
+    return original;
+  });
+  if(overlays.some(o=>!source.some(row=>journalKey(row)+':recovery'===o.id)))throw Error('repair_journal_invalid');
+  const resolutions=await connection.getAllAsync<{id:string;payload:string}>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ?', REJECTION_RESOLUTION,prefix.length,prefix);
+  guard();
+  return result.map(row=>{
+    const candidates=resolutions.filter(o=>o.id.startsWith(journalKey(row)+':resolved:'));
+    const resolution=candidates.map(o=>JSON.parse(o.payload)).find(value=>sameRepairIdentity(value.current,context)||
+      value.successor&&source.some(next=>canonical(snapshot(next))===canonical(value.successor)));
+    if(!resolution)return row;
+    if(row.phase!=='REJECTED'||resolution.source!==canonical(row)||!sameTask(resolution.current,context))throw Error('repair_journal_invalid');
+    if(resolution.successor&&(!sameBinding(row.identity,resolution.successor.identity)||row.itemVersion!==resolution.successor.itemVersion||row.operation!==resolution.successor.operation))throw Error('repair_journal_invalid');
+    return {...row,rejectionResolved:true};
+  });
+}
+
 /** Durable storage only. Dispatch is explicit and online in crewRepairWorkflow. */
 export async function openRepairJournal(identity: RepairIdentity,
   current: () => RepairIdentity | null = () => currentRepairIdentity(identity.projectId, identity.taskId)) {
@@ -189,58 +261,8 @@ export async function openRepairJournal(identity: RepairIdentity,
   const guard = () => { if (!sameRepairIdentity(context, current())) throw new Error('repair_session_changed'); };
   guard();
   const db = openDatabase(); await initDatabase(db); guard();
-  const originals = async (connection: SQLiteDatabase): Promise<RepairJournalRecord[]> => {
-    // Scope before decoding: corruption in another account/task/environment stays isolated.
-    // Sessions share this partition so relogin cannot overwrite unresolved work.
-    const prefix = taskPartition(context);
-    const result = await connection.getAllAsync<{id:string;payload:string}>(
-      'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY rowid', KIND, prefix.length, prefix);
-    return result.map(row => {
-      const record = decode(row.payload);
-      if (!sameTask(context, record.identity) || row.id!==journalKey(record)) throw new Error('repair_journal_invalid');
-      return record;
-    });
-  };
-  // Recovery evidence is separate from the command row. Its source fingerprint includes
-  // the original phase/receipt, so a replaced/corrupt source never acquires an overlay.
-  const rows = async (connection: SQLiteDatabase): Promise<RepairJournalRecord[]> => {
-    const source = await originals(connection); guard();
-    const prefix=taskPartition(context);
-    const overlays=await connection.getAllAsync<{id:string;payload:string}>(
-      'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ?', RECOVERY_KIND,prefix.length,prefix);
-    guard();
-    const seen=new Set<string>();
-    const result=source.map(original=>{
-      if(seen.has(original.key))throw Error('repair_journal_invalid');seen.add(original.key);
-      const overlay=overlays.find(o=>o.id===journalKey(original)+':recovery');
-      if(overlay){
-        try {
-          const evidence=JSON.parse(overlay.payload), recovered=decode(canonical(evidence.record));
-          if(evidence.source!==canonical(original)||canonical(snapshot(original))!==canonical(snapshot(recovered))||
-            !['PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'].includes(recovered.phase))throw Error();
-          return recovered;
-        }catch{throw Error('repair_journal_invalid');}
-      }
-      // Historical authentication/concurrency errors do not prove that the intent was never committed.
-      if(original.phase==='REJECTED'&&[401,409,412].includes(original.rejection?.status??0)){
-        const {rejection: _rejection,...rest}=original;return {...rest,phase:'PENDING' as const};
-      }
-      return original;
-    });
-    if(overlays.some(o=>!source.some(row=>journalKey(row)+':recovery'===o.id)))throw Error('repair_journal_invalid');
-    const resolutions=await connection.getAllAsync<{id:string;payload:string}>(
-      'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ?', REJECTION_RESOLUTION,prefix.length,prefix);
-    guard();
-    return result.map(row=>{
-      const candidates=resolutions.filter(o=>o.id.startsWith(journalKey(row)+':resolved:'));
-      const resolution=candidates.map(o=>JSON.parse(o.payload)).find(value=>sameRepairIdentity(value.current,context)||
-        value.successor&&source.some(next=>canonical(snapshot(next))===canonical(value.successor)));
-      if(!resolution)return row;
-      if(row.phase!=='REJECTED'||resolution.source!==canonical(row)||!sameTask(resolution.current,context))throw Error('repair_journal_invalid');
-      if(resolution.successor&&(!sameBinding(row.identity,resolution.successor.identity)||row.itemVersion!==resolution.successor.itemVersion||row.operation!==resolution.successor.operation))throw Error('repair_journal_invalid');
-      return {...row,rejectionResolved:true};
-    });
-  };
+  const originals = (connection: SQLiteDatabase) => readOriginalRepairRows(connection, context);
+  const rows = (connection: SQLiteDatabase) => readRepairJournalRows(connection, context, guard);
   return {
     /** Workflow must validate current assignment/binding before exposing these rows. Never dispatches. */
     async history(): Promise<RepairJournalRecord[]> {guard();const result=await rows(db);guard();return result;},
@@ -304,7 +326,9 @@ export async function openRepairJournal(identity: RepairIdentity,
               (v.outcome as OfflineRecord)?.stage==='PRE_EXECUTION'&&(v.outcome as OfflineRecord)?.firstStartId===
                 (record.operation==='start'?record.payload.fieldFirstStartId:stored.find(r=>r.operation==='start')?.payload.fieldFirstStartId)));
         });
-        if(signedRepair.some(r=>r.phase!=='RECONCILED'||(!onlineFollowup&&!hybridAssessment)))throw Error('repair_signed_command_pending');
+        if (signedRepair.some(r => r.phase !== 'RECONCILED')) throw Error('repair_signed_command_pending');
+        if (!onlineFollowup && !hybridAssessment && signedRepair.length && record.operation !== 'finish')
+          throw Error('repair_signed_command_pending');
         const existing = stored.find(r => !['CONFIRMED','REJECTED'].includes(r.phase));
         // Includes old sessions and replaced items: unknown work cannot be overwritten by relogin/reassignment.
         if (existing) {
@@ -314,7 +338,19 @@ export async function openRepairJournal(identity: RepairIdentity,
           const previous = stored.at(-1);
           const required = record.operation === 'finish' ? 'start' : 'finish';
           const receiptId = record.operation === 'finish' ? record.payload.executionStartId : record.payload.executionFinishId;
-          const signedFinish = record.operation === 'attempt' && stored.length === 0 && signedRepair.some(r => {
+          const mixedFinish = record.operation === 'finish' && stored.length === 0;
+          const signedAttempt = record.operation === 'attempt' && (stored.length === 0 || previous?.operation === 'start');
+          const currentSnapshot = mixedFinish ? offlineRows.filter(row => row.proof?.kind === 'snapshot' &&
+            JSON.parse(row.body).taskId === context.taskId).at(-1) : undefined;
+          const currentRepair = currentSnapshot?.receipt?.snapshot?.repair;
+          const snapshotConfirmsStart = currentSnapshot?.phase === 'RECONCILED' &&
+            currentRepair?.mode === 'FastTrack' && currentRepair.state === 'InProgress' &&
+            currentRepair.currentExecutionStartId === receiptId && currentRepair.currentExecutionFinishId == null &&
+            currentRepair.itemVersion === record.itemVersion && currentRepair.crewId === context.actor &&
+            currentRepair.assignmentId === record.identity.assignmentId && currentRepair.taskId === context.taskId &&
+            currentRepair.packageId === record.identity.packageId && currentRepair.itemId === record.identity.itemId &&
+            currentRepair.bindingId === record.identity.bindingId;
+          const signedPredecessor = (mixedFinish && snapshotConfirmsStart || signedAttempt) && signedRepair.some(r => {
             const owned=(row:typeof r)=>row.identity?.actor===context.actor&&row.identity?.environment===context.environment&&row.identity?.role==='REPAIR_CREW';
             const {registrationId,deviceId}=r.proof;
             const exact=JSON.parse(r.body);
@@ -328,21 +364,30 @@ export async function openRepairJournal(identity: RepairIdentity,
             const ops = (exact.operations ?? []) as OfflineRecord[];
             const verified = (r.verifiedItems ?? []) as Record<string, unknown>[];
             const receipts = ((r.receipt as { items?: Record<string, unknown>[] } | undefined)?.items ?? []);
-            return ops.some(op => op.kind === 'REPAIR_EXECUTION_FINISH' && op.effectId === receiptId && op.originId === receiptId &&
+            const kind = mixedFinish ? 'REPAIR_EXECUTION_START' : 'REPAIR_EXECUTION_FINISH';
+            return ops.some(op => op.kind === kind && op.effectId === receiptId && op.originId === receiptId &&
               op.originalActorId===context.actor&&op.sourceDeviceId===deviceId&&op.assignmentId===record.identity.assignmentId&&
               op.taskId === record.identity.taskId && (op.repair as { resourceId?: string } | undefined)?.resourceId === record.identity.itemId &&
               offlineRows.some(row=>row.phase==='RECONCILED'&&row.proof?.kind==='snapshot'&&owned(row)&&
-                signedRepairSnapshotMatches(row.receipt,op,registrationId,record.identity))&&
+                signedRepairSnapshotMatches(row.receipt,op,registrationId,record.identity) &&
+                (!(mixedFinish || stored.length) || row.receipt?.snapshot?.repair?.mode === 'FastTrack') &&
+                (!stored.length || !!confirmedOnlineFastTrackStart(stored, record.identity, row.receipt.snapshot.repair))) &&
               verified.some(v => v.originId === op.originId && v.effectId === receiptId && v.canonicalOriginId === op.originId &&
                 v.serverBatchId===r.receipt?.batchId&&isCrewResourceId(v.serverBatchId)&&
-                v.kind === 'REPAIR_EXECUTION_FINISH' && ['COMMITTED','REPLAYED'].includes(String(v.state))) &&
+                v.kind === kind && ['COMMITTED','REPLAYED'].includes(String(v.state))) &&
               receipts.some(item => item.originId === op.originId && item.effectId === receiptId && item.canonicalOriginId === op.originId &&
-                item.kind === 'REPAIR_EXECUTION_FINISH' && ['COMMITTED','REPLAYED'].includes(String(item.state)) && item.durableAcknowledgment === true &&
+                item.kind === kind && ['COMMITTED','REPLAYED'].includes(String(item.state)) && item.durableAcknowledgment === true &&
+                (!stored.length || (item.outcome as OfflineRecord)?.executionStartId === previous?.receipt?.data.id) &&
                 (item.outcome as Record<string, unknown> | undefined)?.id === receiptId &&
                 (item.outcome as Record<string, unknown> | undefined)?.itemId === record.identity.itemId &&
                 (item.outcome as Record<string, unknown> | undefined)?.taskId === record.identity.taskId));
           });
-          if (!signedFinish && (!previous || previous.operation !== required || previous.phase !== 'CONFIRMED' ||
+          if (record.operation === 'finish' && signedRepair.length && !hybridAssessment && !signedPredecessor)
+            throw Error('repair_signed_command_pending');
+          if (mixedFinish && signedRepair.some(row => (JSON.parse(row.body).operations as OfflineRecord[]).some(op =>
+            op.kind === 'REPAIR_EXECUTION_FINISH' && op.taskId === context.taskId &&
+            (op.repair as OfflineRecord)?.resourceId === record.identity.itemId))) throw Error('repair_signed_command_pending');
+          if (!signedPredecessor && (!previous || previous.operation !== required || previous.phase !== 'CONFIRMED' ||
               !sameBinding(previous.identity,record.identity) || previous.receipt?.data.id !== receiptId ||
               previous.receipt?.itemVersion !== record.itemVersion || stored.some(r => r.operation === record.operation || r.phase === 'REJECTED')))
             throw new Error('repair_history_requires_reconciliation');

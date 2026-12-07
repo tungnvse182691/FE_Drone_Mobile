@@ -483,6 +483,9 @@ export interface CrewRepairExecutionTime {
     executionExpiresAt?: string | null;
     windowState?: 'UNPROVEN' | 'NOT_YET_OPEN' | 'OPEN' | 'EXPIRED' | (string & {}) | null;
     serverNow: string;
+    offlineReview?: CrewFastTrackReviewAvailability | null;
+    timeReconciliation?: CrewFastTrackTimeReconciliation | null;
+    reconciledReview?: CrewFastTrackReviewAvailability | null;
   } | null;
   normalOfflineReview?: {
     eligible: boolean;
@@ -496,6 +499,38 @@ export interface CrewRepairExecutionTime {
       originalTimeVerified: boolean;
     } | null;
   } | null;
+}
+
+export interface CrewFastTrackTimeReconciliation {
+  eventPattern: string;
+  status: string;
+  suggestedAction: string;
+  startSource: string;
+  finishSource: string;
+  originalTimeVerified: boolean;
+  physicalExecutionTime: string;
+  timingExceptionRequired: boolean;
+}
+
+export interface CrewFastTrackReviewAvailability {
+  eligible: boolean;
+  missingReasons: string[];
+  currentDecision?: CrewFastTrackReviewDecision | null;
+}
+
+export interface CrewFastTrackReviewDecision {
+  reviewId: string;
+  basis: string;
+  itemId: string;
+  bindingId: string;
+  taskId: string;
+  assignmentId: string;
+  attemptId: string;
+  submissionId: string;
+  reviewedAt: string;
+  originalTimeVerified: boolean;
+  executionTimeCompliance: string;
+  timeReconciliation?: CrewFastTrackTimeReconciliation | null;
 }
 
 export interface CrewRepairAttempt {

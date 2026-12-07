@@ -52,13 +52,23 @@ export function CrewRepairExecutionReadback({ context, taskId, assignmentId }: {
     decision.submissionId === context.attempt?.effectiveSubmissionId;
   const final = context.status === 'Confirmed' && context.finalDecision?.result === 'CONFIRMED' ? context.finalDecision : null;
 
+  const fastTrackDecision = fastTrack?.currentDecision;
+  const reviewed = review?.decision === 'ACCEPT' && ['Reviewed', 'Confirmed'].includes(context.status);
+  const fastTrackSummary = final ? 'PM đã xác nhận đóng hạng mục.'
+    : fastTrackDecision ? 'PM đã chấp nhận theo chứng cứ. Hạng mục đang chờ xác nhận đóng.'
+    : reviewed ? 'PM đã chấp nhận hồ sơ. Hạng mục đang chờ xác nhận đóng.'
+    : fastTrack?.message;
+
   return <View style={styles.section}>
     <CrewPressable style={styles.heading} accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}>
       <Text style={[typography.labelLg, styles.title]}>Thời gian và kết quả duyệt</Text>
       <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={24} color={colors.secondary} />
     </CrewPressable>
     {fastTrack ? <>
-      <Text style={styles.detail}>{review?.decision === 'ACCEPT' ? 'PM đã chấp nhận hồ sơ. Đây chưa phải xác nhận đóng hạng mục.' : fastTrack.message}</Text>
+      <Text style={styles.detail}>{fastTrackSummary}</Text>
+      {fastTrack.signedSynced && !fastTrackSummary?.includes('xác nhận thao tác ký')
+        ? <Text style={styles.detail}>Máy chủ đã xác nhận thao tác ký.</Text> : null}
+      {fastTrack.unverified ? <Text style={styles.detail}>Giờ thi công gốc chưa được xác minh.</Text> : null}
       {!timing.finish ? <Text style={styles.detail}>{fastTrack.window}</Text> : null}
     </> : timing.finish ? <Text style={styles.detail}>{timing.finish.verifiedOriginalAt
       ? 'Đã tiếp nhận kết thúc thi công.'
@@ -67,7 +77,10 @@ export function CrewRepairExecutionReadback({ context, taskId, assignmentId }: {
       {timing.start ? <EventTime title="Bắt đầu thi công" event={timing.start} strict={!!fastTrack} /> : null}
       {timing.finish ? <EventTime title="Kết thúc thi công" event={timing.finish} strict={!!fastTrack} /> : null}
       {fastTrack ? <>
-        {timing.finish ? <Text style={styles.detail}>{fastTrack.window}</Text> : null}
+        {fastTrack.reconciliationMessage && fastTrack.reconciliationMessage !== fastTrackSummary
+          ? <Text style={styles.detail}>{fastTrack.reconciliationMessage}</Text> : null}
+        {fastTrack.reviewBlocks.filter(message => message !== fastTrackSummary).map(message =>
+          <Text key={message} style={styles.detail}>{message}</Text>)}
         <CrewTechnicalDetails rows={[
           ['Quy trình', fastTrack.ft.supportedWorkflow ?? ''],
           ['Ủy quyền', fastTrack.ft.authorizationId ?? 'Chưa có dữ liệu'],
@@ -88,9 +101,10 @@ export function CrewRepairExecutionReadback({ context, taskId, assignmentId }: {
           ] as [string,string][] : []),
         ]}/>
       </> : null}
-      {evidenceAccepted ? <Text style={styles.detail}>PM chấp nhận theo chứng cứ · {crewHistoryTime(decision.reviewedAt)}</Text>
-        : review?.decision === 'ACCEPT' ? <Text style={styles.detail}>PM đã chấp nhận hồ sơ.</Text> : null}
-      {final ? <Text style={styles.detail}>Giám sát đã nghiệm thu · {crewHistoryTime(final.at)}</Text> : null}
+      {fastTrackDecision ? <Text style={styles.detail}>PM chấp nhận theo chứng cứ · {crewHistoryTime(fastTrackDecision.reviewedAt)}</Text>
+        : evidenceAccepted ? <Text style={styles.detail}>PM chấp nhận theo chứng cứ · {crewHistoryTime(decision.reviewedAt)}</Text>
+        : (fastTrack ? reviewed : review?.decision === 'ACCEPT') ? <Text style={styles.detail}>PM đã chấp nhận hồ sơ.</Text> : null}
+      {final ? <Text style={styles.detail}>{context.mode === 'FAST_TRACK' ? 'PM đã xác nhận đóng hạng mục' : 'Giám sát đã nghiệm thu'} · {crewHistoryTime(final.at)}</Text> : null}
     </View> : null}
   </View>;
 }

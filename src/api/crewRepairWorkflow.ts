@@ -154,16 +154,29 @@ async function requireCurrentAssessmentSource(i: RepairIdentity,r: RepairRuntime
   const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));
   if(!sameRepairIdentity(i,draft)||!repairAssessmentMatchesDraft(assessment.payload,draft))throw Error('repair_assessment_source_changed');
 }
+async function signedStartSource(i: RepairIdentity,r: RepairRuntime,task: api.FieldTaskViewFact,requireVersion: boolean) {
+  return guarded(i,r,()=>import('./crewSignedRepairClaim').then(m=>m.readCurrentSignedFastTrackStart(i,task,requireVersion)));
+}
+
+function mayUseSignedFinish(history: RepairJournalRecord[], task: api.FieldTaskViewFact) {
+  const execution = history.filter(row => row.operation !== 'attempt' && row.operation !== 'supplement');
+  return execution.length === 0 || task.repairContext?.mode === 'FAST_TRACK' &&
+    execution.at(-1)?.operation === 'start' &&
+    execution.every(row => row.phase === 'CONFIRMED' && ['assessment','start'].includes(row.operation));
+}
+
 /** Finish is an explicit physical event following a confirmed execution-start receipt. */
 export async function prepareRepairFinish(i: RepairIdentity,r=repairRuntime(i)) {
   const j=await guarded(i,r,()=>r.journal(i)),history=await readRepairHistory(i,r);
   const start=history.at(-1);
-  if(start?.operation!=='start'||start.phase!=='CONFIRMED'||!start.receipt)throw Error('repair_start_required');
-  const response=await fresh(i,r,start.identity),task=response.data;
+  if(start&&(start.operation!=='start'||start.phase!=='CONFIRMED'||!start.receipt))throw Error('repair_start_required');
+  const response=await fresh(i,r,start?.identity),task=response.data;
   const block=r.api.repairExecutionBlock(task,response.etag,i.actor,'finish');if(block)throw Error(block);
-  if(task.repairContext!.itemVersion!==start.receipt.itemVersion)throw Error('repair_reconciliation_pending');
-  if(await firstStart(i,r,task)!==start.payload.fieldFirstStartId)throw Error('repair_first_start_invalid');
-  const payload={originId:r.uuid(),executionStartId:start.receipt.data.id,claimedAt:r.now(),deviceId:null};
+  if(!start&&task.repairContext?.mode!=='FAST_TRACK')throw Error('repair_start_required');
+  if(start&&task.repairContext!.itemVersion!==start.receipt!.itemVersion)throw Error('repair_reconciliation_pending');
+  const signed=start?null:await signedStartSource(i,r,task,true);
+  if(await firstStart(i,r,task)!==(start?.payload.fieldFirstStartId??signed?.firstStartId))throw Error('repair_first_start_invalid');
+  const payload={originId:r.uuid(),executionStartId:start?.receipt?.data.id??signed?.executionStartId,claimedAt:r.now(),deviceId:null};
   validateRepairInput('finish',payload);
   return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'finish',key:r.uuid(),itemVersion:task.repairContext!.itemVersion,payload}));
 }
@@ -201,9 +214,11 @@ async function attemptSource(i: RepairIdentity,r: RepairRuntime,task: api.FieldT
   return {fieldSubmissionId:read.data.id,expectedContentHash:read.data.contentHash,executionFinishId:claim.finishId};
 }
 export async function prepareRepairAttempt(i: RepairIdentity,r=repairRuntime(i)) {
-  const j=await guarded(i,r,()=>r.journal(i)),history=await readRepairHistory(i,r),finish=history.at(-1)??null;
-  if(finish&&(finish.operation!=='finish'||finish.phase!=='CONFIRMED'||!finish.receipt))throw Error('repair_finish_required');
-  const response=await fresh(i,r,finish?.identity),task=response.data;
+  const j=await guarded(i,r,()=>r.journal(i)),history=await readRepairHistory(i,r),last=history.at(-1);
+  const finish=last?.operation==='finish' ? last : null;
+  if(finish&&(finish.phase!=='CONFIRMED'||!finish.receipt))throw Error('repair_finish_required');
+  const response=await fresh(i,r,last?.identity),task=response.data;
+  if(!finish&&!mayUseSignedFinish(history,task))throw Error('repair_finish_required');
   const block=r.api.repairExecutionBlock(task,response.etag,i.actor,'attempt');if(block)throw Error(block);
   if(finish&&ctxVersion(task)!==finish.receipt!.itemVersion)throw Error('repair_reconciliation_pending');
   await firstStart(i,r,task);
@@ -294,13 +309,22 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
     if(c.operation==='finish'||c.operation==='attempt') {
       const history=(await guarded(i,r,()=>j.history())).filter(row=>!row.rejectionResolved);
       const previous=history.find(row=>row.operation===(c!.operation==='finish'?'start':'finish'));
-      const signedAttempt=c.operation==='attempt'&&!previous&&history.every(row=>row.operation==='attempt');
-      if(!signedAttempt&&(previous?.phase!=='CONFIRMED'||!previous.receipt||previous.receipt.data.id!==
+      const signedAttempt=c.operation==='attempt'&&!previous&&mayUseSignedFinish(history,task);
+      const signedFinish=c.operation==='finish'&&!previous&&task.repairContext?.mode==='FAST_TRACK'&&
+        history.every(row=>row.key===c!.key);
+      const mixedStart=signedFinish?await signedStartSource(i,r,task,c.phase==='PREPARED'):null;
+      if(mixedStart&&(mixedStart.executionStartId!==c.payload.executionStartId||mixedStart.firstStartId!==first))
+        throw Error('repair_history_requires_reconciliation');
+      if(!signedAttempt&&!signedFinish&&(previous?.phase!=='CONFIRMED'||!previous.receipt||previous.receipt.data.id!==
         (c.operation==='finish'?c.payload.executionStartId:c.payload.executionFinishId)||
         previous.receipt.itemVersion!==c.itemVersion))throw Error('repair_history_requires_reconciliation');
       if(previous)validateRepairReceipt(previous,previous.receipt!.data,`"${previous.receipt!.itemVersion}"`);
       const start=history.find(row=>row.operation==='start');
-      if(!signedAttempt&&start?.payload.fieldFirstStartId!==first)throw Error('repair_first_start_invalid');
+      const mixedAfter=c.operation==='attempt'&&!!previous&&!start&&task.repairContext?.mode==='FAST_TRACK';
+      if(mixedAfter){
+        const signed=await signedStartSource(i,r,task,false);
+        if(signed.firstStartId!==first||signed.executionStartId!==previous.payload.executionStartId)throw Error('repair_first_start_invalid');
+      }else if(!signedAttempt&&!signedFinish&&start?.payload.fieldFirstStartId!==first)throw Error('repair_first_start_invalid');
       if(c.operation==='attempt') {
         const source=await attemptSource(i,r,task,previous??null,c.identity);
         if(signedAttempt){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():sameRepairIdentity(i,c!.identity)?readRepairFieldDraft(i):readHistoricalFieldDraft(i,c!.identity.scope));if(draft.repairClaim?.itemVersion!==c.itemVersion)throw Error('repair_claim_source_changed');}
@@ -389,7 +413,13 @@ export async function resolveRepairRejection(i: RepairIdentity,key: string,r=rep
     const previous=prior.at(-1),required=command.operation==='start'?'assessment':command.operation==='finish'?'start':'finish';
     const id=command.operation==='start'?command.payload.assessmentId:command.operation==='finish'?command.payload.executionStartId:command.payload.executionFinishId;
     if(command.operation==='start'&&!previous)await requireSignedAssessmentSource(i,r,task,command);
-    else if(previous?.operation!==required||!previous.receipt||previous.receipt.data.id!==id||previous.receipt.itemVersion!==command.itemVersion)throw Error('repair_history_requires_reconciliation');
+    else if(command.operation==='finish'&&!previous&&task.repairContext?.mode==='FAST_TRACK'){
+      const signed=await signedStartSource(i,r,task,true);
+      if(signed.executionStartId!==id||signed.firstStartId!==first)throw Error('repair_history_requires_reconciliation');
+    }else if(command.operation==='attempt'&&previous?.operation!=='finish'&&mayUseSignedFinish(prior,task)){
+      const source=await attemptSource(i,r,task,null,command.identity);
+      if(Object.entries(source).some(([k,v])=>command.payload[k]!==v))throw Error('repair_claim_source_changed');
+    }else if(previous?.operation!==required||!previous.receipt||previous.receipt.data.id!==id||previous.receipt.itemVersion!==command.itemVersion)throw Error('repair_history_requires_reconciliation');
   }
   const j=await guarded(i,r,()=>r.journal(i));
   await guarded(i,r,()=>j.resolveRejection(key,commandIdentity(i,task),task.repairContext!.itemVersion));

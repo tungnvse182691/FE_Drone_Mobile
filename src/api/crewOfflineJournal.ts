@@ -4,6 +4,8 @@ import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../
 import type { FieldCommandRecord } from './crewApi';
 import { saveDraft } from '../offline/database';
 import type { FieldContext, FieldDraft } from './crewFieldDraft';
+import { confirmedOnlineFastTrackStart, readRepairJournalRows } from './crewRepairDraft';
+import { signedRepairSnapshotMatches } from './crewOfflineProtocol';
 
 function containsSubmission(record:OfflineJournalRecord,projectId:string,taskId:string):boolean {
   return record.projectId===projectId&&record.proof.kind==='signed-field-batch'&&
@@ -400,10 +402,29 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
               const operationKey=JSON.stringify([op.kind,op.taskId,op.repair?.resourceId]);
               if(repairOperations.has(operationKey))throw Error('repair_signed_command_pending');
               repairOperations.add(operationKey);
-              // Independent online history cannot be adopted into a signed lineage.
-              const online=await tx.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T06A_REPAIR_COMMAND');guard();
-              if(online.some(row=>{const c=JSON.parse(row.payload),i=c.identity;return i?.actor===owner.actor&&i.environment===owner.environment&&
-                i.projectId===copy.projectId&&i.taskId===op.taskId&&i.itemId===op.repair?.resourceId;}))throw Error('repair_online_history_reconciliation_required');
+              // An explicit signed FastTrack FINISH can extend a confirmed online START.
+              // Serialize this check with the online journal so competing FINISH commands cannot both prepare.
+              const online = await readRepairJournalRows(tx, {
+                actor: owner.actor, environment: owner.environment, scope: owner.scope,
+                projectId: copy.projectId, taskId: op.taskId,
+              }, guard);
+              const related = online.filter(row => row.identity.itemId === op.repair?.resourceId);
+              if (related.length) {
+                const snapshot = records.find(row => row.projectId === copy.projectId && row.phase === 'RECONCILED' &&
+                  row.proof.kind === 'snapshot' && sameOfflinePartition(row.identity, owner) &&
+                  (row.receipt as {id?: string})?.id === op.snapshotId);
+                const repair = (snapshot?.receipt as {snapshot?: {repair?: Record<string,unknown>}})?.snapshot?.repair;
+                const active = related.filter(row => !row.rejectionResolved);
+                const activeStart = active.find(row => row.operation === 'start');
+                const start = repair && activeStart && confirmedOnlineFastTrackStart(active, {
+                  ...activeStart.identity, scope: owner.scope,
+                }, repair);
+                if (op.kind !== 'REPAIR_EXECUTION_FINISH' || !snapshot || !repair || !start ||
+                  !signedRepairSnapshotMatches(snapshot.receipt as Record<string,unknown>, op, copy.proof.registrationId, start.identity) ||
+                  repair.state !== 'InProgress' || repair.currentExecutionFinishId != null ||
+                  repair.itemVersion !== start.receipt?.itemVersion || op.repair?.finish?.executionStartId !== repair.currentExecutionStartId)
+                  throw Error('repair_online_history_reconciliation_required');
+              }
               if(records.some(r=>r.projectId===copy.projectId&&r.proof.kind==='signed-field-batch'&&
                 (JSON.parse(r.body).operations??[]).some((old:{kind?:string;taskId?:string;repair?:{resourceId?:string}})=>
                   old.kind===op.kind&&old.taskId===op.taskId&&old.repair?.resourceId===op.repair?.resourceId)))throw Error('repair_signed_command_pending');

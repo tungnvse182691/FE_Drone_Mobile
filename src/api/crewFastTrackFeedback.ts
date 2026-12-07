@@ -98,6 +98,29 @@ export function fastTrackReason(reason:string){
   return {code:safeReasonCode(reason),message:entry?.[0]??`Điều kiện chưa có diễn giải: ${safeReasonCode(reason)}. Gửi mã này cho quản lý để đối chiếu.`,owner:entry?.[1]??'server'};
 }
 
+const reconciliationLabels: Record<string, string> = {
+  START_SOURCE_REQUIRED: 'Chưa có nguồn ghi nhận bắt đầu thi công.',
+  FINISH_SOURCE_REQUIRED: 'Chưa có nguồn ghi nhận kết thúc thi công.',
+  SOURCE_CONTRADICTORY: 'Nguồn ghi nhận thời gian mâu thuẫn. Liên hệ quản lý để đối chiếu.',
+  AUTHORITY_WINDOW_UNPROVEN: 'Chưa xác định được thời hạn thi công đã cấp.',
+  START_ADMISSION_OUTSIDE_WINDOW: 'Máy chủ nhận mốc bắt đầu ngoài thời hạn đã cấp.',
+  DECLARATION_OUTSIDE_WINDOW_OR_ORDER: 'Thời điểm khai báo ngoài thời hạn hoặc sai thứ tự.',
+  SERVER_EVENTS_IN_WINDOW: 'Máy chủ ghi nhận cả hai thao tác trong thời hạn.',
+  ADMISSIONS_IN_WINDOW: 'Máy chủ tiếp nhận cả hai mốc trong thời hạn.',
+  FINISH_RECEIVED_AFTER_WINDOW: 'Máy chủ tiếp nhận mốc kết thúc sau hạn. PM cần xem xét ngoại lệ thời gian.',
+};
+
+const reviewBlockLabels: Record<string, string> = {
+  fast_track_offline_time_metadata_conflict: reconciliationLabels.SOURCE_CONTRADICTORY,
+  fast_track_offline_original_window_conflict: 'Nguồn thời gian chưa đáp ứng thời hạn thi công đã cấp.',
+  fast_track_offline_authority_source_invalid: 'Chưa đối chiếu được quyền thi công gốc.',
+  fast_track_offline_policy_stale: 'Chính sách đã thay đổi. Liên hệ quản lý để kiểm tra.',
+  fast_track_offline_eligibility_source_invalid: 'Chưa đối chiếu được nguồn đủ điều kiện sửa nhanh.',
+  fast_track_offline_coverage_stale: 'Phạm vi bảo hành cần được kiểm tra lại.',
+  repair_binding_not_current: 'Phân công của hồ sơ đã thay đổi.',
+  repair_review_source_insufficient: 'Cần đủ hồ sơ và ảnh sau sửa đã xác minh để quản lý đánh giá.',
+};
+
 const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 const verifiedTime = (event: apiTimeEvent) => validTime(event.verifiedOriginalAt) &&
   ['VERIFIED_ONLINE', 'VERIFIED_OFFLINE'].includes(event.timeProvenance ?? '');
@@ -113,9 +136,30 @@ export function fastTrackTimeReadback(context: apiTimeContext, taskId: string, a
     timing.bindingId !== context.bindingId || timing.taskId !== taskId || timing.assignmentId !== assignmentId ||
     ft?.supportedWorkflow !== 'HYBRID' || !validTime(ft.serverNow)) return null;
   const events = [timing.start, timing.finish].filter((event): event is apiTimeEvent => !!event);
-  const unverified = events.some(event => !verifiedTime(event));
-  const synced = events.length > 0 && events.every(durableEvent);
-  const reasons = Array.isArray(timing.missingReasons) ? timing.missingReasons.filter(value => typeof value === 'string') : [];
+  const reconciliation = ft.timeReconciliation;
+  const review = context.attempt?.review;
+  const decisions = [ft.offlineReview?.currentDecision, ft.reconciledReview?.currentDecision];
+  const currentDecision = ['Reviewed', 'Confirmed'].includes(context.status) ? decisions.find(decision =>
+    decision && ['FT_SIGNED_EVIDENCE_REVIEW_V1', 'FT_RECONCILED_EVIDENCE_REVIEW_V2'].includes(decision.basis) &&
+    review?.decision === 'ACCEPT' && decision.reviewId === review.reviewId &&
+    decision.itemId === context.itemId && decision.bindingId === context.bindingId && decision.taskId === taskId &&
+    decision.assignmentId === assignmentId && decision.attemptId === context.attempt?.attemptId &&
+    decision.submissionId === context.attempt?.effectiveSubmissionId) : undefined;
+  const unverified = events.some(event => !verifiedTime(event)) || reconciliation?.originalTimeVerified === false ||
+    currentDecision?.originalTimeVerified === false || currentDecision?.executionTimeCompliance === 'NOT_VERIFIED';
+  const signedSynced = events.some(durableEvent);
+  const v1Eligible = ft.offlineReview?.eligible === true;
+  const v2Eligible = ft.reconciledReview?.eligible === true;
+  // V2 remains the applicable lane for mixed execution and a signed finish received late.
+  const v2Only = reconciliation?.eventPattern === 'MIXED' || reconciliation?.status === 'FINISH_RECEIVED_AFTER_WINDOW';
+  const lanes = v2Only ? [ft.reconciledReview] : [ft.offlineReview, ft.reconciledReview];
+  const missingReasons = lanes.flatMap(lane => Array.isArray(lane?.missingReasons) ? lane.missingReasons : [])
+    .filter((reason): reason is string => typeof reason === 'string');
+  const reasons = [...new Set(missingReasons)];
+  const reviewBlocks = !currentDecision && !v1Eligible && !v2Eligible
+    ? [...new Set(reasons.map(reason => reviewBlockLabels[reason]).filter(Boolean))] : [];
+  const reconciliationMessage = typeof reconciliation?.status === 'string'
+    ? reconciliationLabels[reconciliation.status] : undefined;
   let window = 'Chưa xác minh thời hạn thực hiện. Kết nối mạng để kiểm tra điều kiện hiện hành.';
   if (validTime(ft.originalVerifiedStart) && validTime(ft.executionExpiresAt)) {
     const now = Date.parse(ft.serverNow), start = Date.parse(ft.originalVerifiedStart), end = Date.parse(ft.executionExpiresAt);
@@ -124,11 +168,14 @@ export function fastTrackTimeReadback(context: apiTimeContext, taskId: string, a
     else if (end > start && ft.windowState === 'EXPIRED' && now >= end) window = 'Đã hết thời hạn thực hiện. Không bắt đầu hoặc kết thúc lại thao tác cũ.';
     else if (end > start && ft.windowState === 'NOT_YET_OPEN' && now < start) window = 'Chưa đến thời điểm thực hiện theo máy chủ.';
   }
-  const message = unverified
-    ? `${synced ? 'Đã đồng bộ hồ sơ. ' : ''}Thời điểm thực hiện chưa được xác minh nên chưa đủ điều kiện nghiệm thu FastTrack.`
-    : !events.length ? 'Có thể đánh giá offline. Đồng bộ đánh giá, sau đó kết nối mạng để bắt đầu và kết thúc thi công.'
-    : ft.timeReadiness === 'TIME_SOURCES_ESTABLISHED' && reasons.length === 0
-      ? 'Đã có nguồn thời gian thực hiện. Hồ sơ vẫn cần đủ ảnh, dữ liệu và điều kiện để quản lý đánh giá.'
-      : 'Hồ sơ còn thiếu nguồn thời gian hoặc dữ liệu thực hiện. Kiểm tra hồ sơ hiện hành trước bước tiếp theo.';
-  return { timing, ft, unverified, message, window, reasons };
+  let message = 'Hồ sơ còn thiếu dữ liệu. Mở chi tiết để kiểm tra.';
+  if (context.status === 'CorrectionRequired' || review?.decision === 'SUPPLEMENT') message = 'PM yêu cầu bổ sung hồ sơ.';
+  else if (v1Eligible || v2Eligible) message = 'Hồ sơ đủ điều kiện để PM đánh giá theo chứng cứ.';
+  else if (context.status === 'Submitted') message = 'Đã nộp hồ sơ. Đang chờ PM đánh giá.';
+  else if (reconciliation?.status === 'SERVER_EVENTS_IN_WINDOW') message = 'Hồ sơ dùng quy trình đánh giá thông thường.';
+  else if (reviewBlocks.length) message = reviewBlocks[0];
+  else if (reconciliationMessage) message = reconciliationMessage;
+  else if (!events.length) message = 'Đánh giá hiện trường rồi kết nối mạng để đồng bộ và kiểm tra điều kiện sửa nhanh.';
+  else if (signedSynced) message = 'Máy chủ đã xác nhận thao tác ký. Kiểm tra hồ sơ trước bước tiếp theo.';
+  return { ft, unverified, signedSynced, message, window, reasons, currentDecision, reconciliationMessage, reviewBlocks };
 }

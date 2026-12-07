@@ -7,7 +7,7 @@ import { readSignedRepairPredecessor as previous } from './crewSignedRepairClaim
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { isCrewResourceId } from './crewApi';
 import { validateRepairInput, validateSignedRepairAssessment } from './crewRepairWorkflow';
-import { repairAssessmentMatchesDraft } from './crewRepairDraft';
+import { confirmedOnlineFastTrackStart, openRepairJournal, repairAssessmentMatchesDraft } from './crewRepairDraft';
 import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
 import { repairCoreHash, type OfflineRecord } from './crewOfflineProtocol';
 import { prepareSignedRepairBatch } from '../offline/crewSignedSync';
@@ -234,11 +234,31 @@ export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId
   crewReadGuard(identity);
   validateRepairInput('start',payload);return prepare(identity,projectId,s,'REPAIR_EXECUTION_START','execution-start','start',payload);
 }
-export async function prepareOfflineRepairFinish(identity:QueueIdentity,projectId:string,taskId:string) {
+async function offlineRepairFinishSource(identity:QueueIdentity,projectId:string,taskId:string) {
   const s=await source(identity,projectId,taskId);crewReadGuard(identity);
   if(s.repair.state!=='InProgress')throw Error('offline_repair_not_available');
-  const start=await previous(identity,projectId,s,'REPAIR_EXECUTION_START',s.repair.currentExecutionStartId);crewReadGuard(identity);
-  if(start.outcome.firstStartId!==s.repair.originalCrewFirstStartId)throw Error('offline_repair_first_start_required');
+  const binding={actor:identity.actor,environment:identity.environment,scope:identity.scope,projectId,taskId,
+    packageId:String(s.repair.packageId),itemId:String(s.repair.itemId),bindingId:String(s.repair.bindingId),assignmentId:s.snapshot.assignmentId};
+  const online=s.repair.mode==='FastTrack' ? await (await openRepairJournal(binding)).history() : [];
+  crewReadGuard(identity);
+  if (online.length) {
+    const start=confirmedOnlineFastTrackStart(online.filter(row => !row.rejectionResolved),binding,s.repair);
+    if (!start || start.receipt?.itemVersion!==s.repair.itemVersion) throw Error('repair_online_history_reconciliation_required');
+  } else {
+    const start=await previous(identity,projectId,s,'REPAIR_EXECUTION_START',s.repair.currentExecutionStartId);crewReadGuard(identity);
+    if(start.outcome.firstStartId!==s.repair.originalCrewFirstStartId)throw Error('offline_repair_first_start_required');
+  }
+  return s;
+}
+
+export async function canPrepareOfflineRepairFinish(identity:QueueIdentity,projectId:string,taskId:string) {
+  const source=await offlineRepairFinishSource(identity,projectId,taskId);
+  return source.repair.currentExecutionFinishId==null;
+}
+
+export async function prepareOfflineRepairFinish(identity:QueueIdentity,projectId:string,taskId:string) {
+  const s=await offlineRepairFinishSource(identity,projectId,taskId);crewReadGuard(identity);
+  if(s.repair.currentExecutionFinishId!=null)throw Error('offline_repair_not_available');
   const payload={originId:uuidv4(),executionStartId:s.repair.currentExecutionStartId,claimedAt:new Date().toISOString(),deviceId:s.deviceId,monotonicMilliseconds:null,bootId:null};
   validateRepairInput('finish',payload);return prepare(identity,projectId,s,'REPAIR_EXECUTION_FINISH','execution-finish','finish',payload);
 }

@@ -3,6 +3,7 @@
 ## 2026-12-07
 
 - Crew xem riêng điểm hư hỏng và GPS tham khảo từ ảnh Reporter, Drone hoặc quan sát hiện trường. Bạn chọn và xác nhận điểm trước khi mở Google Maps. App vẫn mở được nhiệm vụ với API cũ. Đã kiểm trên Pixel với một điểm GPS từ ảnh Reporter trả về qua API-080 trên Ubuntu.
+- Crew đọc trạng thái đồng bộ, đối soát thời gian FastTrack V1/V2, kết quả PM và xác nhận đóng theo API-080. Hỗ trợ kết hợp START/FINISH online và ký ngoại tuyến khi nguồn đã được xác nhận. Giữ thông báo giờ thi công chưa xác minh theo dữ liệu máy chủ.
 
 ## 2026-11-30
 

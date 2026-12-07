@@ -411,29 +411,36 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
 }
 async function claimSource(context: FieldContext,task: crew.FieldTaskViewFact,runtime: FieldRuntime) {
   const history=await guarded(context,runtime,async()=>runtime.repairHistory ? runtime.repairHistory() : readRepairHistory(context));
-  if(!history.length) {
+  const ctx=task.repairContext;
+  const finish=history.at(-1),start=history.find(row=>row.operation==='start');
+  const fastTrack=task.mode==='CONDITIONAL_FT'&&ctx?.mode==='FAST_TRACK';
+  const onlineStartOnly=fastTrack&&finish?.operation==='start'&&
+    history.every(row=>row.phase==='CONFIRMED'&&['assessment','start'].includes(row.operation));
+  if(!history.length||onlineStartOnly) {
     const signed=await guarded(context,runtime,()=>runtime.signedRepairClaim?runtime.signedRepairClaim(task):
       import('./crewSignedRepairClaim').then(m=>m.readCurrentSignedRepairClaim(context,task)));
     if(signed.itemVersion!==task.repairContext?.itemVersion||signed.timeBasis!=='SERVER_RECEIVED'||!crew.isCrewResourceId(signed.signedFinishOriginId))throw Error('repair_finish_required');
     return signed;
   }
-  const finish=history.at(-1),start=history.find(row=>row.operation==='start');
-  const ctx=task.repairContext;
+  const mixedStart=fastTrack&&!start&&finish?.operation==='finish'&&history.length===1
+    ? await guarded(context,runtime,()=>import('./crewSignedRepairClaim').then(m=>m.readCurrentSignedFastTrackStart(context,task,false))) : null;
+  const executionStartId=start?.receipt?.data.id??mixedStart?.executionStartId;
   const repairMode=task.mode==='NORMAL'?'NORMAL':task.mode==='CONDITIONAL_FT'?'FAST_TRACK':null;
   if(!ctx||!repairMode||ctx.mode!==repairMode||ctx.status!=='InProgress'||task.purpose!=='PostRepair'||
-    !start?.receipt||!finish?.receipt||start.phase!=='CONFIRMED'||finish.phase!=='CONFIRMED'||finish.operation!=='finish'||
+    (!mixedStart&&(!start?.receipt||start.phase!=='CONFIRMED'))||!finish?.receipt||finish.phase!=='CONFIRMED'||finish.operation!=='finish'||
     history.some(row=>row.phase!=='CONFIRMED')||
-    !sameResource(finish.identity,context)||!sameResource(start.identity,context)||
-    [start,finish].some(row=>row.identity.packageId!==ctx.packageId||row.identity.itemId!==ctx.itemId||
+    !sameResource(finish.identity,context)||!!start&&!sameResource(start.identity,context)||
+    (start?[start,finish]:[finish]).some(row=>row.identity.packageId!==ctx.packageId||row.identity.itemId!==ctx.itemId||
       row.identity.bindingId!==ctx.bindingId||row.identity.assignmentId!==task.assignmentId)||
     finish.receipt.itemVersion!==ctx.itemVersion||
-    !crew.isCrewResourceId(finish.receipt.data.id)||!crew.isCrewResourceId(start.receipt.data.id)||
-    finish.payload.executionStartId!==start.receipt.data.id||finish.receipt.data.executionStartId!==start.receipt.data.id||
+    !crew.isCrewResourceId(finish.receipt.data.id)||!crew.isCrewResourceId(executionStartId)||
+    finish.payload.executionStartId!==executionStartId||finish.receipt.data.executionStartId!==executionStartId||
     finish.receipt.data.itemId!==ctx.itemId||finish.receipt.data.taskId!==task.id||
-    start.payload.fieldFirstStartId!==task.firstStartOriginId||start.receipt.data.firstStartId!==task.firstStartOriginId||
+    (start ? start.payload.fieldFirstStartId!==task.firstStartOriginId||start.receipt?.data.firstStartId!==task.firstStartOriginId
+      : mixedStart?.firstStartId!==task.firstStartOriginId)||
     finish.receipt.data.timeProvenance!=='SERVER_ONLINE'||typeof finish.receipt.data.verifiedOriginalAt!=='string'||
     !Number.isFinite(Date.parse(finish.receipt.data.verifiedOriginalAt)))throw Error('repair_finish_required');
-  return {finishId:finish.receipt.data.id,executionStartId:start.receipt.data.id,firstStartId:task.firstStartOriginId!,
+  return {finishId:finish.receipt.data.id,executionStartId,firstStartId:task.firstStartOriginId!,
     finishAt:finish.receipt.data.verifiedOriginalAt,packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId,
     assignmentId:task.assignmentId!,itemVersion:ctx.itemVersion};
 }

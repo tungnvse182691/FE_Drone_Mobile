@@ -62,6 +62,14 @@ stateDiagram-v2
 - Readback hồ sơ trên giữ số đo nhưng **readiness=INCOMPLETE, missingReasons=LOCATION_UNKNOWN** do locationProof=null. Đây không phải lỗi đồng bộ, không phải PM nghiệm thu và không tự chứng minh thiếu vị trí luôn cấm nộp. Lựa chọn “Chưa xác định” đã bỏ khỏi UI tại `022c3d4`; UNKNOWN/null lịch sử vẫn xử lý thiếu proof. Xem [worklog Crew](../worklogs/CREW-TERRAIN-UI-20261203.md), mục offline/runtime và vị trí.
 - **FastTrack** còn yêu cầu policy revision/API-146 + package/item/binding/itemVersion và preconditions thật; server quyết định eligibility. **MEASURE_ONLY** chỉ đo, không chạy repair; **NORMAL** dùng repair context riêng. Một ca FIELD ký/gửi thành công không cấp acceptance cho toàn bộ các nhánh.
 
+### FastTrack: đối soát thời gian và nghiệm thu theo chứng cứ
+
+- **Crew thực hiện và gửi hồ sơ.** Mobile đọc `itemVersion`, lượt nộp và hồ sơ hiệu lực từ API-080. Ảnh AFTER phải được máy chủ xác minh trước khi nộp hồ sơ. `durableAcknowledgment` xác nhận thao tác ký đã được đồng bộ. Trạng thái nộp hồ sơ, PM chấp nhận và PM xác nhận đóng được hiển thị theo kết quả riêng của máy chủ.
+- **V1 (`FT_SIGNED_EVIDENCE_REVIEW_V1`).** START và FINISH ký ngoại tuyến phải được tiếp nhận trong thời hạn ủy quyền gốc. PM xác nhận đã xem chứng cứ, hiểu giới hạn xác minh giờ gốc, đã kiểm ảnh AFTER và đã kiểm thời hạn ủy quyền.
+- **V2 (`FT_RECONCILED_EVIDENCE_REVIEW_V2`).** Máy chủ đối soát hai hướng online/offline và trường hợp FINISH ký được tiếp nhận muộn nhưng khai báo hoàn thành trong hạn. START lần đầu đến sau hạn, mốc khai báo mâu thuẫn hoặc FINISH online ngoài hạn vẫn do máy chủ từ chối theo contract. PM cần thêm xác nhận ngoại lệ thời gian. Hai mốc online dùng quy trình duyệt chuẩn. Mobile dùng `offlineReview` và `reconciledReview` để đọc điều kiện và quyết định, đồng thời đối chiếu lượt nộp, hồ sơ hiệu lực và phân công hiện tại.
+- **Giới hạn thời gian.** Chữ ký, Time Anchor và thời điểm máy chủ tiếp nhận là dữ liệu đối soát. Khi máy chủ trả `originalTimeVerified=false` hoặc `executionTimeCompliance=NOT_VERIFIED`, Mobile giữ trạng thái giờ thi công gốc chưa được xác minh. Bản ghi gửi lại giữ nguyên body, phiên bản và Idempotency-Key gốc.
+- **Mức kiểm chứng G01.** Source BE xác nhận contract V1/V2. Ubuntu trả API-080 với các trường đối soát và API-146 cho binding tương ứng. Nghiệm thu PM review, final-confirmation và Signed Offline xuyên suốt trên thiết bị cần hồ sơ QA được ủy quyền và signer đáp ứng policy của môi trường.
+
 ---
 
 ## 5. Giới hạn Handover 42A (`OUT_OF_SCOPE`)

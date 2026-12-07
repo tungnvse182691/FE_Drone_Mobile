@@ -352,3 +352,79 @@ test('signed finish root in real SQLite journal prepares and dispatches attempt 
  const j=await h.runtime.journal();
  await assert.rejects(j.prepare(h.command()),/repair_signed_command_pending/);
 });
+
+test('FastTrack signed START anchors online FINISH and preserves the original request on retry', async () => {
+ const uuid = require('node:crypto').randomUUID;
+ const registrationId = uuid(), deviceId = uuid(), snapshotId = uuid(), batchId = uuid(), sourceBatchId = uuid();
+ let signedClaim;
+ const h = harness({signedClaim: {readCurrentSignedFastTrackStart: (identity, task, requireVersion) =>
+  signedClaim.readCurrentSignedFastTrackStart(identity, task, requireVersion)}});
+ try {
+  const identity = {...h.identity, role: 'REPAIR_CREW'};
+  const repair = {schemaVersion: 1, executeAuthority: 'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION', mode: 'FastTrack',
+   taskId: ids.taskId, assignmentId: ids.assignmentId, crewId: ids.actor, packageId: ids.packageId, itemId: ids.itemId,
+   bindingId: ids.bindingId};
+  const original = {id: snapshotId, taskId: ids.taskId, assignmentId: ids.assignmentId, originalActorId: ids.actor,
+   taskVersion: version, deviceRegistrationId: registrationId, snapshot: {repair}};
+  const current = {...original, id: uuid(), snapshot: {repair: {...repair, state: 'InProgress', itemVersion: next,
+   currentExecutionStartId: ids.start, currentAssessmentId: ids.assessment, originalCrewFirstStartId: ids.first}}};
+  const op = {kind: 'REPAIR_EXECUTION_START', originId: ids.start, effectId: ids.start, taskId: ids.taskId,
+   assignmentId: ids.assignmentId, originalActorId: ids.actor, sourceDeviceId: deviceId, snapshotId, taskVersion: version,
+   repair: {resourceId: ids.itemId, start: {fieldFirstStartId: ids.first, assessmentId: ids.assessment}}};
+  const verified = {originId: ids.start, effectId: ids.start, canonicalOriginId: ids.start, kind: op.kind, state: 'COMMITTED'};
+  const rows = [
+   {proof: {kind: 'enrollment'}, receipt: {id: registrationId, actorId: ids.actor, deviceId, revokedAt: null}},
+   {proof: {kind: 'snapshot'}, body: JSON.stringify({taskId: ids.taskId}), receipt: original},
+   {proof: {kind: 'signed-field-batch', registrationId, deviceId, sourceBatchId},
+    body: JSON.stringify({batchId: sourceBatchId, sourceDeviceRegistrationId: registrationId, operations: [op]}),
+    verifiedItems: [{...verified, serverBatchId: batchId}],
+    receipt: {batchId, items: [{...verified, durableAcknowledgment: true, outcome: {id: ids.start, itemId: ids.itemId,
+     taskId: ids.taskId, firstStartId: ids.first, assessmentId: ids.assessment}}]}},
+   {proof: {kind: 'snapshot'}, body: JSON.stringify({taskId: ids.taskId}), receipt: current},
+  ].map(row => ({identity, projectId: ids.projectId, phase: 'RECONCILED', ...row}));
+  const prefix = 'c10bc:' + JSON.stringify([identity.environment, identity.actor, identity.role]) + ':';
+  const now = new Date().toISOString();
+  for (const [index, row] of rows.entries()) {
+   await h.port.runAsync('INSERT INTO local_draft VALUES (?, ?, ?, ?, ?)', prefix + index,
+    'C10BC_IMMUTABLE_COMMAND_V1', JSON.stringify(row), now, now);
+  }
+  const protocol = load('src/api/crewOfflineProtocol.ts');
+  signedClaim = load('src/api/crewSignedRepairClaim.ts', {
+   './crewApi': h.api, './crewOfflineProtocol': protocol,
+   './crewOfflineField': {readOfflineCrewTask: async () => ({snapshot: current, registrationId, deviceId})},
+   './crewOfflineWorkflow': {validateRepairSnapshot: snapshot => snapshot.snapshot.repair},
+   './crewSafetyWorkflow': {currentQueueIdentity: () => identity, crewReadGuard: () => {}},
+   './crewOfflineJournal': {openOfflineJournal: async () => ({list: async () => rows}),
+    sameOfflinePartition: (a, b) => ['environment', 'actor', 'role'].every(key => a[key] === b[key])},
+  });
+  Object.assign(h.task, {purpose: 'PostRepair', mode: 'CONDITIONAL_FT'});
+  Object.assign(h.task.repairContext, {mode: 'FAST_TRACK', status: 'InProgress', itemVersion: next});
+  current.snapshot.repair.itemVersion = version;
+  await assert.rejects(h.workflow.prepareRepairFinish(h.identity, h.runtime), /repair_start_required/);
+  current.snapshot.repair.itemVersion = next;
+  const finish = await h.workflow.prepareRepairFinish(h.identity, h.runtime);
+  assert.equal(finish.payload.executionStartId, ids.start);
+  assert.equal(finish.ifMatch, `"${next}"`);
+  await assert.rejects(h.workflow.prepareRepairFinish(h.identity, h.runtime), /repair_start_required/);
+
+  let originalRequest;
+  const finalVersion = 'AAAAAAAAAAM=';
+  h.runtime.api.finishRepairExecutionReal = async (...args) => {
+   originalRequest = structuredClone(args);
+   h.task.repairContext.itemVersion = finalVersion;
+   throw Error('lost response');
+  };
+  await assert.rejects(h.workflow.dispatchRepair(h.identity, finish.key, h.runtime), /lost response/);
+  const journal = await h.runtime.journal();
+  assert.equal((await journal.read(finish.key)).phase, 'PENDING');
+  h.runtime.api.finishRepairExecutionReal = async (...args) => {
+   assert.equal(JSON.stringify(args), JSON.stringify(originalRequest));
+   return {etag: `"${finalVersion}"`, data: {id: uuid(), itemId: ids.itemId, taskId: ids.taskId, executionStartId: ids.start,
+    claimedAt: args[4].claimedAt, serverReceivedAt: now, verifiedOriginalAt: now, timeProvenance: 'SERVER_ONLINE',
+    syncClockId: uuid(), originalSyncDueAt: now}};
+  };
+  assert.equal((await h.workflow.dispatchRepair(h.identity, finish.key, h.runtime)).phase, 'CONFIRMED');
+ } finally {
+  h.raw.close();
+ }
+});

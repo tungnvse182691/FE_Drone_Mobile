@@ -16,7 +16,7 @@ const visible=s=>JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.pr
 test('FastTrack durable sync never becomes verified time or acceptance',()=>{
   const t=ftTiming();t.finish={...t.finish,effectId:'00000000-0000-4000-8000-000000000001',originId:'00000000-0000-4000-8000-000000000002',originalActorId:'00000000-0000-4000-8000-000000000003',contentHash:'a'.repeat(64),timeProvenance:'UNCERTAIN',sync:{state:'COMMITTED',durableAcknowledgment:true}};
   const s=readback({mode:'FAST_TRACK',bindingId:'binding',executionTime:t});s.render();
-  assert.match(visible(s),/Đã đồng bộ hồ sơ/);assert.match(visible(s),/chưa đủ điều kiện nghiệm thu FastTrack/);
+  assert.match(visible(s),/Máy chủ đã xác nhận thao tác ký/);assert.match(visible(s),/Giờ thi công gốc chưa được xác minh/);
   assert.doesNotMatch(visible(s),/Đang đối soát|Đã nghiệm thu|Đủ điều kiện nghiệm thu/);
   s.nodes().find(n=>n.props.accessibilityRole==='button').props.onPress();s.render();
   assert.ok(s.nodes().some(n=>n.props.rows?.some(r=>r[1]==='NO_SUPPORTED_PROOF_SOURCE')));
@@ -31,7 +31,7 @@ test('FastTrack optional diagnostics remain backward compatible and unknown valu
     const t=ftTiming();t.finish={...t.finish,verifiedOriginalAt:'2026-12-06T11:00:00Z',timeProvenance:'FUTURE',sync};
     t.fastTrack.windowState='FUTURE';t.fastTrack.timeReadiness='TIME_SOURCES_ESTABLISHED';
     const s=readback({mode:'FAST_TRACK',bindingId:'binding',executionTime:t});s.render();
-    assert.match(visible(s),/chưa được xác minh/);assert.doesNotMatch(visible(s),/Đã đồng bộ hồ sơ|Đủ điều kiện|Còn .*phút/);s.unmount();
+    assert.match(visible(s),/chưa được xác minh/);assert.doesNotMatch(visible(s),/Máy chủ đã xác nhận thao tác ký|Đủ điều kiện|Còn .*phút/);s.unmount();
   }
 });
 
@@ -54,6 +54,57 @@ for(const windowState of ['OPEN','EXPIRED','UNPROVEN','NOT_YET_OPEN'])test('Fast
   assert.match(visible(s),/kết nối mạng/);assert.match(visible(s),{OPEN:/Còn 720 phút/,EXPIRED:/Đã hết thời hạn/,UNPROVEN:/Chưa xác minh thời hạn/,NOT_YET_OPEN:/Chưa đến thời điểm/}[windowState]);
   assert.doesNotMatch(visible(s),/Đủ điều kiện nghiệm thu|Đã nghiệm thu/);s.unmount();
 });
+
+const ftContext = () => ({mode:'FAST_TRACK', status:'Submitted', itemId:'item', bindingId:'binding',
+  executionTime:ftTiming(), attempt:{attemptId:'attempt', effectiveSubmissionId:'submission', review:null}});
+
+for (const [pattern, status, eligibleLane, sources] of [
+  ['ONLINE', 'SERVER_EVENTS_IN_WINDOW', null, ['SERVER_ONLINE', 'SERVER_ONLINE']],
+  ['FULL_SIGNED', 'ADMISSIONS_IN_WINDOW', 'offlineReview', ['SIGNED_CLAIM', 'SIGNED_CLAIM']],
+  ['MIXED', 'ADMISSIONS_IN_WINDOW', 'reconciledReview', ['SERVER_ONLINE', 'SIGNED_CLAIM']],
+  ['MIXED', 'ADMISSIONS_IN_WINDOW', 'reconciledReview', ['SIGNED_CLAIM', 'SERVER_ONLINE']],
+  ['FULL_SIGNED', 'FINISH_RECEIVED_AFTER_WINDOW', 'reconciledReview', ['SIGNED_CLAIM', 'SIGNED_CLAIM']],
+  ['FULL_SIGNED', 'START_ADMISSION_OUTSIDE_WINDOW', null, ['SIGNED_CLAIM', 'SIGNED_CLAIM']],
+  ['MIXED', 'SOURCE_CONTRADICTORY', null, ['SERVER_ONLINE', 'SIGNED_CLAIM']],
+]) test(`FastTrack ${pattern} ${sources.join('/')} ${status} requires explicit review eligibility`, () => {
+  const context = ftContext();
+  const ft = context.executionTime.fastTrack;
+  ft.timeReconciliation = {eventPattern:pattern, status, startSource:sources[0], finishSource:sources[1], originalTimeVerified:false};
+  ft.offlineReview = {eligible:false, missingReasons:['fast_track_offline_original_window_conflict']};
+  ft.reconciledReview = {eligible:false, missingReasons:[]};
+  const s = readback(context);s.render();
+  assert.doesNotMatch(visible(s), /đủ điều kiện để PM|PM đã chấp nhận|đã xác nhận đóng/);
+  s.unmount();
+  if (eligibleLane) {
+    ft[eligibleLane].eligible = true;
+    const eligible = readback(context);eligible.render();
+    assert.match(visible(eligible), /đủ điều kiện để PM/);
+    assert.match(visible(eligible), /Giờ thi công gốc chưa được xác minh/);
+    assert.doesNotMatch(visible(eligible), /PM đã chấp nhận|đã xác nhận đóng/);eligible.unmount();
+  }
+});
+
+for (const basis of ['FT_SIGNED_EVIDENCE_REVIEW_V1', 'FT_RECONCILED_EVIDENCE_REVIEW_V2'])
+  test(`FastTrack review and final stay bound to the effective submission: ${basis}`, () => {
+    const context = ftContext();
+    context.status = 'Reviewed';
+    context.attempt.review = {reviewId:'review', decision:'ACCEPT'};
+    context.executionTime.fastTrack.reconciledReview = {eligible:false, missingReasons:[], currentDecision:{
+      basis, reviewId:'review', itemId:'item', bindingId:'binding', taskId:'task', assignmentId:'assignment',
+      attemptId:'attempt', submissionId:'submission', originalTimeVerified:false, executionTimeCompliance:'NOT_VERIFIED',
+    }};
+    const text = () => { const s=readback(context);s.render();const value=visible(s);s.unmount();return value; };
+    assert.match(text(), /PM đã chấp nhận theo chứng cứ.*chờ xác nhận đóng/);
+    context.status = 'Confirmed';context.finalDecision={result:'CONFIRMED'};
+    assert.match(text(), /PM đã xác nhận đóng hạng mục/);
+    assert.match(text(), /Giờ thi công gốc chưa được xác minh/);
+    context.status='CorrectionRequired';context.attempt.review={reviewId:'supplement', decision:'SUPPLEMENT'};
+    assert.match(text(), /PM yêu cầu bổ sung hồ sơ/);
+    assert.doesNotMatch(text(), /PM đã chấp nhận|đã xác nhận đóng/);
+    context.status='Submitted';context.attempt={attemptId:'attempt',effectiveSubmissionId:'revision',review:null};
+    assert.match(text(), /Đã nộp hồ sơ.*chờ PM đánh giá/);
+    assert.doesNotMatch(text(), /PM đã chấp nhận|đã xác nhận đóng/);
+  });
 
 test('Terrain closeout disclosure preserves unverified timing and full readback after expansion',()=>{
   const s=readback({mode:'NORMAL',bindingId:'binding',executionTime:timing()});s.render();

@@ -1,4 +1,4 @@
-import { readCurrentSignedRepairClaim, readCurrentSignedRepairAssessment } from '../../src/api/crewSignedRepairClaim';
+import { readCurrentSignedFastTrackStart, readCurrentSignedRepairClaim, readCurrentSignedRepairAssessment } from '../../src/api/crewSignedRepairClaim';
 import { fastTrackTimeReadback, fastTrackReason, measurementNames, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
 import { CREW_FIELD_REVIEW } from '../../src/constants/routes';
@@ -451,6 +451,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const [showRepairSteps,setShowRepairSteps]=useState(false);
   const [showCloseoutEvidence,setShowCloseoutEvidence]=useState(false);
   const [showBeforeEvidence,setShowBeforeEvidence]=useState(false);
+  const [signedStarted,setSignedStarted]=useState(false);
   const [signedFinished,setSignedFinished]=useState(false);
   const [signedAssessmentId,setSignedAssessmentId]=useState<string|null>(null);
   const live=currentRepairIdentity(task.projectId,task.id);
@@ -459,11 +460,12 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const active=useRef(false),lock=useRef(false);
   const load=useCallback(async()=>{
     const i=currentRepairIdentity(task.projectId,task.id);if(!i)return;
-    setLoaded(false);setBusy(false);setSignedFinished(false);setSignedAssessmentId(null);setHistory([]);setHistoryIdentity(null);setConfirmation(null);setDraft(null);setNotice('');
+    setLoaded(false);setBusy(false);setSignedStarted(false);setSignedFinished(false);setSignedAssessmentId(null);setHistory([]);setHistoryIdentity(null);setConfirmation(null);setDraft(null);setNotice('');
     try {
       const rows=await readRepairHistory(i,undefined,true);
       if(!active.current||!sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))return;
-      setHistoryIdentity(i);setHistory(rows);setLoaded(true);
+      setHistoryIdentity(i);setHistory(rows);
+      const activeRows=rows.filter(row=>!row.rejectionResolved);
       if(fastTrack&&rows.every(row=>row.rejectionResolved)&&task.detail?.repairContext?.status==='Assigned') {
         try {
           const source=await readCurrentSignedRepairAssessment(i,task.detail);
@@ -475,10 +477,17 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
           console.warn(`[CrewHybridSource] ${code==='offline_repair_predecessor_required'?'predecessor':code==='repair_assessment_source_changed'?'source_changed':'unavailable'}:${['invalid_effect_id','no_reconciled_batch','reg_or_device_mismatch','scope_unconfirmed','op_mismatch','snapshot_binding_mismatch','verified_missing','receipt_missing','outcome_mismatch','multiple_matches'].includes(stage??'')?stage:'none'}`);
         }
       }
-      if(rows.every(row=>row.operation==='attempt'||row.operation==='supplement')&&task.detail) {
+      if(fastTrack&&task.detail?.repairContext?.status==='InProgress'&&!activeRows.length) {
+        try {
+          await readCurrentSignedFastTrackStart(i,task.detail,true);
+          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedStarted(true);
+        }catch{/* Online FINISH requires a current snapshot and signed START receipt. */}
+      }
+      if(task.detail&&!activeRows.some(row=>row.operation==='finish')&&
+        (fastTrack||activeRows.every(row=>row.operation==='attempt'||row.operation==='supplement'))) {
         try {
           const claim=await readCurrentSignedRepairClaim(i,task.detail);
-          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedFinished(rows.length>0||claim.itemVersion===task.detail.repairContext?.itemVersion);
+          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedFinished(activeRows.some(row=>row.operation==='attempt'||row.operation==='supplement')||claim.itemVersion===task.detail.repairContext?.itemVersion);
         }catch{/* No signed proof: existing online guards remain closed. */}
       }
       try {
@@ -487,12 +496,14 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       }catch{
         if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setNotice('Nháp đo kiểm cũ được giữ riêng để đối soát. Lịch sử sửa chữa không bị xóa; không tự nhận nháp phiên cũ.');
       }
+      if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setLoaded(true);
     }catch(e){if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setNotice(repairErrorMessage(e));}
   },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment]);
   useFocusEffect(useCallback(()=>{active.current=true;void load();return()=>{active.current=false;};},[load]));
   const pending=history.find(c=>!['CONFIRMED','REJECTED'].includes(c.phase));
   const assessment=history.filter(c=>c.operation==='assessment'&&c.phase==='CONFIRMED').at(-1);
-  const started=history.find(c=>c.operation==='start'&&c.phase==='CONFIRMED');
+  const signedStartReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&signedStarted;
+  const started=signedStartReady||history.some(c=>c.operation==='start'&&c.phase==='CONFIRMED');
   const finished=history.find(c=>c.operation==='finish'&&c.phase==='CONFIRMED')||(sameRepairIdentity(historyIdentity??{actor:'',scope:'',environment:'',projectId:'',taskId:''},live)&&signedFinished);
   const intake=history.find(c=>c.operation==='attempt'&&c.phase==='CONFIRMED');
   // Current API-080 decision takes precedence over historical intake readiness.
@@ -598,7 +609,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         <View style={styles.flex}><Text style={styles.hint}>Bước hiện tại</Text><Text style={styles.progressTitle}>{!loaded?'Đang đọc tiến trình…':finished?'Hồ sơ sau thi công':started?'Đang thi công':assessmentChanged?'Cần gửi lại đánh giá':ready?(task.detail?.mode==='CONDITIONAL_FT'?'Kiểm tra điều kiện sửa nhanh':'Sẵn sàng thi công'):incomplete?'Cần bổ sung đánh giá':sourceReady?'Đánh giá trước sửa':'Chuẩn bị số đo và ảnh'}</Text></View>
         <MaterialIcons name={finished?'task-alt':started?'construction':'assignment'} size={22} color={started&&!finished?'#1D4ED8':colors.secondary}/>
       </View>
-      <Text style={styles.hint}>{!loaded?'Chờ đối chiếu dữ liệu đã lưu.':finished?closeoutMessage:started?(hybrid?'Kết nối mạng để ghi nhận kết thúc khi đã sửa xong tại hiện trường.':'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.'):assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':signedAssessment?'Đánh giá đã đồng bộ. Kết nối mạng để bắt đầu và kết thúc thi công; máy chủ kiểm tra lại điều kiện khi bắt đầu.':ready?(fastTrack?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':fastTrack?'Gửi đánh giá để máy chủ kiểm tra hồ sơ hiện trường.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
+      <Text style={styles.hint}>{!loaded?'Chờ đối chiếu dữ liệu đã lưu.':finished?closeoutMessage:started?(fastTrack?'Khi sửa xong, ghi nhận kết thúc tại đây hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.'):assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':signedAssessment?'Đánh giá đã đồng bộ. Có thể bắt đầu khi có mạng hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':ready?(fastTrack?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':fastTrack?'Gửi đánh giá để máy chủ kiểm tra hồ sơ hiện trường.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
       <CrewPressable accessibilityRole="button" accessibilityLabel={showRepairSteps?'Thu gọn các bước':'Xem các bước'} accessibilityState={{expanded:showRepairSteps}} onPress={()=>setShowRepairSteps(v=>!v)} style={[styles.repairDisclosure,styles.progressDisclosure]}>
         <Text style={typography.labelLg}>{showRepairSteps?'Thu gọn các bước':'Xem các bước'}</Text><MaterialIcons name={showRepairSteps?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
       </CrewPressable>
@@ -673,7 +684,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       <Button appearance="warm" variant="secondary" title="Hủy đối soát" disabled={busy} onPress={()=>setConfirmation(null)}/>
     </View>:null}
     {stage!=='closeout'&&stage!=='overview'?<>
-    {started&&!finished?<Button appearance="warm" variant="primary" title={hybrid?'Kết thúc thi công khi có mạng':'Kết thúc thi công'} disabled={busy||!loaded||!started||!!finished||!!pending||rejected||activeHistory.some(c=>c.operation==='finish')||result.status!=='ready'||result.repairContext?.status!=='InProgress'} onPress={()=>void run('finish')}/>:null}
+    {started&&!finished?<Button appearance="warm" variant="primary" title={fastTrack?'Kết thúc thi công khi có mạng':'Kết thúc thi công'} disabled={busy||!loaded||!started||!!finished||!!pending||rejected||activeHistory.some(c=>c.operation==='finish')||result.status!=='ready'||result.repairContext?.status!=='InProgress'} onPress={()=>void run('finish')}/>:null}
     </>:null}
     {stage!=='progress'&&stage!=='overview'?<>
     <Card style={styles.repairWorkCard}>

@@ -224,7 +224,7 @@ test('FastTrack read cannot return an earlier positive row after a complete deny
  await assert.rejects(f.app.retainOfflineFastTrackEligibility(f.h.i,f.h.project,f.snapshot),/fasttrack/);
  release();await rejected;
 });
-for(const ready of [true,false])test('FastTrack directs new execution to Hybrid even with downloaded eligibility: '+ready,async()=>{
+for(const ready of [true,false])test('FastTrack offers signed START only with current downloaded eligibility: '+ready,async()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs'),f=fastTrackProofHarness();let calls=0;
  const source={snapshot:f.snapshot,facts:{status:'InProgress',repair:f.repair}};
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.i,projectId:f.h.project,taskId:f.snapshot.taskId},modules:{
@@ -236,13 +236,19 @@ for(const ready of [true,false])test('FastTrack directs new execution to Hybrid 
  }});
  ui.render();await ui.flush();
  const button=ui.nodes().find(n=>n.type==='Button'&&n.props.title==='Ký bắt đầu sửa chữa');
- assert.equal(!!button,false);
+ assert.equal(!!button,ready);
  assert.doesNotMatch(JSON.stringify(ui.nodes()),/Chưa có phê duyệt phương án/);
  assert.equal(calls,0);
- for(const label of ['Đánh giá offline','Đồng bộ đánh giá','Bắt đầu và kết thúc khi có mạng'])assert.ok(ui.nodes().some(n=>n.props?.accessibilityLabel?.startsWith(label)));
+ for(const label of ['Đánh giá hiện trường','Đồng bộ đánh giá','Chọn cách bắt đầu thi công'])assert.ok(ui.nodes().some(n=>n.props?.accessibilityLabel?.startsWith(label)));
  await ui.press('Mở quy trình khi có mạng');
  assert.ok(ui.nav.some(n=>JSON.stringify(n).includes('/(crew)/progress')));
- if(!ready)assert.match(JSON.stringify(ui.nodes()),/Điều kiện Sửa Nhanh trong bản lưu chưa hợp lệ/);
+ if(ready){
+  await ui.press('Ký bắt đầu sửa chữa');
+  assert.equal(calls,1);
+ }else{
+  assert.match(JSON.stringify(ui.nodes()),/Cần cập nhật bản lưu/);
+  assert.equal(calls,0);
+ }
  ui.unmount();
 });
 test('offline refresh finishing while blurred releases busy controls on focus',async()=>{

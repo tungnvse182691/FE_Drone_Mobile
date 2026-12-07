@@ -1,10 +1,15 @@
 const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),{randomUUID}=require('node:crypto'),{DatabaseSync}=require('node:sqlite');
-function load(deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflineJournal.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n],Date,URL});return m.exports;}
+function load(deps, file = 'crewOfflineJournal'){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(`src/api/${file}.ts`,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n],Date,URL});return m.exports;}
+const protocol = load({}, 'crewOfflineProtocol');
+const repairDraft = load({'./crewOfflineProtocol':protocol,'./crewApi':{
+ isCrewResourceId: value => typeof value === 'string' && /^[\da-f-]{36}$/i.test(value),
+ isRepairItemVersion: value => typeof value === 'string' && /^[A-Za-z0-9+/]{11}=$/.test(value),
+}}, 'crewRepairDraft');
 function fixture(filename=':memory:', openDatabase = file => new DatabaseSync(file)){let raw=openDatabase(filename);raw.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
  const db={getAllAsync:async(s,...p)=>raw.prepare(s).all(...p),getFirstAsync:async(s,...p)=>raw.prepare(s).get(...p),runAsync:async(s,...p)=>raw.prepare(s).run(...p),withExclusiveTransactionAsync:async f=>{raw.exec('BEGIN IMMEDIATE');try{await f(db);raw.exec('COMMIT');}catch(e){raw.exec('ROLLBACK');throw e;}}};
  const i={actor:randomUUID(),role:'REPAIR_CREW',environment:'http://fixture/api/v1',scope:'session-A',partition:'unused'};let current=i;
- const m=load({'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{},saveDraft:async(tx,id,kind,payload)=>tx.runAsync('INSERT OR REPLACE INTO local_draft(id,kind,payload) VALUES (?,?,?)',id,kind,JSON.stringify(payload))},'../offline/upload-queue':{currentQueueIdentity:()=>current,sameQueueIdentity:(a,b=current)=>JSON.stringify(a)===JSON.stringify(b)}});
+ const m=load({'./crewRepairDraft':repairDraft,'./crewOfflineProtocol':protocol,'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{},saveDraft:async(tx,id,kind,payload)=>tx.runAsync('INSERT OR REPLACE INTO local_draft(id,kind,payload) VALUES (?,?,?)',id,kind,JSON.stringify(payload))},'../offline/upload-queue':{currentQueueIdentity:()=>current,sameQueueIdentity:(a,b=current)=>JSON.stringify(a)===JSON.stringify(b)}});
  const intent=()=>({id:randomUUID(),identity:i,projectId:randomUUID(),path:'/devices',key:randomUUID(),body:'{"deviceId":"synthetic"}',proof:{kind:'device'}});
  return {m,db,get raw(){return raw;},i,intent,restart:()=>{raw.close();raw=openDatabase(filename);},current:()=>current,setCurrent:v=>current=v,switch:()=>current={...i,scope:'session-B'}};}
 
@@ -259,16 +264,73 @@ for(const kind of ['FIELD_SUBMISSION','REPAIR_ASSESSMENT'])for(const refreshed o
  } finally {h.raw.close();}
 });
 
-for(const online of [false,true])test('signed REPAIR blocks duplicate or online history atomically '+online,async()=>{
- const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),task=randomUUID(),item=randomUUID();
- const intent={...base,proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:task,repair:{resourceId:item}}]})};
- if(online){h.raw.prepare('INSERT INTO local_draft(id,kind,payload) VALUES (?,?,?)').run('online','T06A_REPAIR_COMMAND',JSON.stringify({identity:{actor:h.i.actor,environment:h.i.environment,projectId:base.projectId,taskId:task,itemId:item},phase:'CONFIRMED'}));}
- else await j.prepare(intent);
+function putOnlineCommand(h, identity, command) {
+ const prefix = `t06a:${JSON.stringify([identity.environment,identity.actor,identity.projectId,identity.taskId])}:`;
+ const id = prefix + JSON.stringify([identity.scope,identity.itemId,command.key]);
+ const itemVersion = 'AAAAAAAAAAA=';
+ const row = {schema:1, identity, itemVersion, ifMatch:`"${itemVersion}"`, ...command};
+ h.raw.prepare('INSERT INTO local_draft(id,kind,payload) VALUES (?,?,?)').run(id,'T06A_REPAIR_COMMAND',JSON.stringify(row));
+ return {id,row};
+}
+
+for (const online of [false,true]) test(`signed REPAIR excludes duplicate or competing online command: ${online}`, async () => {
+ const h=fixture(), task=randomUUID(), item=randomUUID(), base=h.intent();
+ const owner={...h.i,scope:JSON.stringify([h.i.actor,'session-A'])};
+ h.setCurrent(owner);
+ const j=await h.m.openOfflineJournal(owner,h.db);
+ const intent={...base,identity:owner,proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:task,repair:{resourceId:item}}]})};
+ if (online) {
+  const {actor,environment,scope}=owner;
+  putOnlineCommand(h,{actor,environment,scope,projectId:base.projectId,taskId:task,itemId:item,
+   packageId:randomUUID(),bindingId:randomUUID(),assignmentId:randomUUID()},
+  {key:randomUUID(),operation:'assessment',phase:'PENDING',payload:{}});
+ } else await j.prepare(intent);
  await assert.rejects(j.prepare({...intent,id:randomUUID(),key:randomUUID()}),/repair.*(pending|reconciliation)/);
  h.switch();const next=await h.m.openOfflineJournal(h.current(),h.db);
  await assert.rejects(next.prepare({...intent,identity:h.current(),id:randomUUID(),key:randomUUID()}),/repair.*(pending|reconciliation)/);
  assert.equal(h.raw.prepare('SELECT count(*) n FROM local_draft').get().n,1);h.raw.close();
 });
+
+for (const fault of [null,'stale snapshot','different session','wrong receipt','pending finish']) {
+ test(`signed FastTrack FINISH requires a confirmed online START: ${fault ?? 'matched'}`, async t => {
+  const h=fixture();t.after(()=>h.raw.close());
+  const base=h.intent(), registrationId=randomUUID(), snapshotId=randomUUID(), taskId=randomUUID();
+  const {actor,environment}=h.i, scope=JSON.stringify([actor,'session-A']);
+  const owner={...h.i,scope};h.setCurrent(owner);
+  const identity={actor,environment,scope,projectId:base.projectId,taskId,itemId:randomUUID(),
+   packageId:randomUUID(),bindingId:randomUUID(),assignmentId:randomUUID()};
+  const {itemId,packageId,bindingId,assignmentId}=identity;
+  const startId=randomUUID(), assessmentId=randomUUID(), firstStartId=randomUUID();
+  const version='AAAAAAAAB9E=';
+  putOnlineCommand(h,{...identity,scope:fault==='different session'?JSON.stringify([actor,'session-B']):scope},
+   {key:randomUUID(),operation:'start',phase:'CONFIRMED',payload:{assessmentId,fieldFirstStartId:firstStartId},
+    receipt:{itemVersion:version,data:{id:startId,assessmentId,firstStartId,itemId,taskId,
+     timeProvenance:fault==='wrong receipt'?'UNKNOWN':'SERVER_ONLINE'}}});
+  if (fault==='pending finish') {
+   putOnlineCommand(h,identity,{key:randomUUID(),operation:'finish',phase:'PENDING',payload:{executionStartId:startId}});
+  }
+  const snapshot = {...base,schema:1,identity:owner,proof:{kind:'snapshot'},body:JSON.stringify({taskId}),phase:'RECONCILED',
+   receipt:{id:snapshotId,taskVersion:version,deviceRegistrationId:registrationId,originalActorId:actor,taskId,assignmentId,
+    snapshot:{repair:{schemaVersion:1,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION',mode:'FastTrack',state:'InProgress',
+     itemVersion:fault==='stale snapshot'?'AAAAAAAAAAA=':version,crewId:actor,taskId,assignmentId,packageId,itemId,bindingId,
+     currentExecutionStartId:startId,currentAssessmentId:assessmentId,originalCrewFirstStartId:firstStartId}}}};
+  h.raw.prepare('INSERT INTO local_draft(id,kind,payload) VALUES (?,?,?)').run(
+   `c10bc:${JSON.stringify([environment,actor,owner.role])}:${snapshot.id}`,'C10BC_IMMUTABLE_COMMAND_V1',JSON.stringify(snapshot));
+  const j=await h.m.openOfflineJournal(owner,h.db);
+  const intent={...base,id:randomUUID(),key:randomUUID(),identity:owner,proof:{kind:'signed-field-batch',registrationId},
+   body:JSON.stringify({operations:[{kind:'REPAIR_EXECUTION_FINISH',taskId,snapshotId,taskVersion:version,
+    repair:{resourceId:itemId,finish:{executionStartId:startId}}}]})};
+  if (fault) {
+   await assert.rejects(j.prepare(intent),/repair_online_history_reconciliation_required/);
+   assert.equal((await j.list()).length,1);
+   return;
+  }
+  const prepared=await j.prepare(intent);
+  assert.equal(prepared.body,intent.body);
+  assert.equal(prepared.key,intent.key);
+  await assert.rejects(j.prepare({...intent,id:randomUUID(),key:randomUUID()}),/repair_signed_command_pending/);
+ });
+}
 
 for(const kind of ['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'])test('signed REPAIR rejects duplicate operation within one batch '+kind,async()=>{
  const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),op={kind,taskId:randomUUID(),repair:{resourceId:randomUUID()}};
