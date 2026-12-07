@@ -14,6 +14,12 @@ test('admission continuation binds every source identity and signed capture with
  assert.equal(record.body,before);
 });
 function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(n==='../api/crewFieldReadback'&&file==='src/offline/crewSignedSync.ts')return load('src/api/crewFieldReadback.ts',{});if(!(n in deps))throw Error('unmocked '+n);return deps[n];},Date,URL});return m.exports;}
+const {isCrewResourceId}=load('src/api/crewApi.ts',{'axios':axios,'./client':{},'./problemDetails':{},'../offline/upload-queue':{},'./crewAssignmentAuthority':{}});
+const {discoveryRequiresOnlineStart}=load('src/api/crewOfflineField.ts',{
+ './crewApi':{isCrewResourceId},'./crewEvidenceCoordinates':{},'./crewOfflineEditorStorage':{},'./crewSafetyWorkflow':{},
+ './crewOfflineDevice':{},'./crewOfflineWorkflow':{},'./crewOfflineJournal':{},'./crewOfflineProtocol':{},
+ '../offline/crewSignedSync':{},'../offline/checksum':{},'../utils/uuid':{},'./crewFieldDraft':{},'./crewAssignmentAuthority':{},
+});
 function setup(native=true){const project=randomUUID(),actor=randomUUID(),scope='session-A';const i={actor,role:'REPAIR_CREW',scope,environment:'http://fixture/api/v1',partition:'fixture'};let current=i,calls=[],error=null,switchDuring=false;
  const guard=x=>{if(x.actor!==current.actor||x.scope!==current.scope||x.role!=='REPAIR_CREW'||x.environment!==current.environment)throw Error('crew_session_changed');};
  const client=axios.create({baseURL:i.environment,adapter:async c=>{calls.push(c);if(switchDuring)current={...i,actor:randomUUID(),scope:'session-B'};if(error)throw error;return {status:200,data:{id:randomUUID()},headers:{},config:c};}});
@@ -230,7 +236,7 @@ for(const ready of [true,false])test('FastTrack offers signed START only with cu
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.i,projectId:f.h.project,taskId:f.snapshot.taskId},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.i,sameQueueIdentity:()=>true},
-  '../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>{if(!ready)throw Error('offline_fasttrack_authority_source_required');return {eligibility:f.data};}},
   '../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{prepareOfflineRepairStart:async()=>{calls++;return {phase:'PREPARED'};}}
  }});
@@ -258,7 +264,7 @@ test('offline refresh finishing while blurred releases busy controls on focus',a
   'expo-router':({react})=>({useRouter:()=>({push(){}}),useFocusEffect:fn=>{focus=fn;react.useEffect(()=>{cleanup=fn();return cleanup;},[fn]);}}),
  },modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
-  '../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewOfflineField':{readOfflineCrewTask:async()=>source},
+  '../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{recoverAndDownloadCrewOfflineTask:()=>pending.promise,readOfflineFastTrackEligibility:async()=>({eligibility:f.data})},
   '../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{},
@@ -277,7 +283,7 @@ function fastTrackStartHarness(options={}){
  const draftModule=load('src/api/crewRepairDraft.ts',new Proxy({},{has:()=>true,get:()=>({})}));
  const draft={actor:f.h.i.actor,scope:f.h.i.scope,environment:f.h.i.environment,projectId:f.h.project,taskId:f.snapshot.taskId,captures:[],measurements:[]};
  const guard=()=>{if(!active)throw Error('session_changed');};
- const deps={'./crewEvidenceCoordinates':{},'./crewFieldDraft':{currentFieldContext:()=>draft,readHistoricalFieldDraft:async()=>draft},'./crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:f.snapshot,repair:f.repair,facts:{status:'InProgress'},registrationId:f.snapshot.deviceRegistrationId,deviceId:randomUUID()})},
+ const deps={'./crewEvidenceCoordinates':{},'./crewFieldDraft':{currentFieldContext:()=>draft,readHistoricalFieldDraft:async()=>draft},'./crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:f.snapshot,repair:f.repair,facts:{status:'InProgress'},registrationId:f.snapshot.deviceRegistrationId,deviceId:randomUUID()})},
   './crewOfflineWorkflow':{validateRepairSnapshot:()=>f.repair},'./crewSignedRepairClaim':{readSignedRepairPredecessor:async()=>{if(options.serverAssessment)throw Error('offline_repair_predecessor_required');return {scope:f.h.i.scope,op:{repair:{assessment}},outcome:{readiness:'READY',stage:'PRE_EXECUTION',firstStartId:f.repair.originalCrewFirstStartId}};}},
   './crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x)},'./crewRepairWorkflow':{validateRepairInput:()=>{},validateSignedRepairAssessment:()=>{}},'./crewRepairDraft':draftModule,
   './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>options.serverAssessment&&!options.localHistory?[]:[{projectId:f.h.project,identity:f.h.i,phase:options.localHistory??'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:f.snapshot.taskId}]})}]}),sameOfflinePartition:()=>true},'./crewOfflineProtocol':{repairCoreHash:async()=> 'a'.repeat(64)},'../offline/crewSignedSync':{prepareSignedRepairBatch:async(...args)=>{options.beforePersist?.();await args[5]?.();saved=args;return {phase:'PREPARED'};}},

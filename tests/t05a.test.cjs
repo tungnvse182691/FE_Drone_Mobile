@@ -138,6 +138,7 @@ function uiHarness(options={}){
   if(n==='./tasks')return {...require('./helpers/crew-ui-labels.cjs'),CrewTaskBoundary:'Boundary',useCrewIdentity:()=>({scope:scope(),user:auth.user})};
   if(n.endsWith('/store/auth'))return {useAuthStore};
   if(n.endsWith('/api/authApi'))return {passwordSessionIdentity:scope};
+  if(n.endsWith('/api/crewFieldDiscovery'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/crewFieldDiscovery.ts');
   if(n.endsWith('/api/crewLateClaim'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/crewLateClaim.ts');
   if(n.endsWith('/api/crewApi'))return {...h.api,newIdempotencyKey:()=>require('node:crypto').randomUUID()};
   if(n==='expo-crypto')return {randomUUID:()=>require('node:crypto').randomUUID()};
