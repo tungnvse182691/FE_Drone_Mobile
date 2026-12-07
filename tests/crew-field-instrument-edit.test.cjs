@@ -151,11 +151,17 @@ test('FIELD submitted page shows server measurements once and no editable draft 
   const nodes=h.s.nodes();
   const measurementGroups=nodes.filter(n=>n.type?.name==='SubmissionMeasurements');
   assert.equal(measurementGroups.length,1);
-  // The hook harness leaves child components as nodes. Render this pure group to inspect its text.
-  const group=measurementGroups[0];
-  const readText=n=>Array.isArray(n)?n.map(readText).join(' '):
-    typeof n==='object'&&n!==null?readText(n.props?.children):String(n??'');
-  const text=readText(group.type(group.props));
+  // Render the pure submission group and its fact rows, which the hook harness leaves as nodes.
+  const readText = node => {
+    if (Array.isArray(node)) return node.map(readText).join(' ');
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node !== 'object') return String(node);
+    if (['SubmissionMeasurements', 'SubmissionFact'].includes(node.type?.name)) {
+      return readText(node.type(node.props));
+    }
+    return readText(node.props?.children);
+  };
+  const text = readText(measurementGroups[0]);
   assert.match(nodes.filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' '),/Hồ sơ đã gửi/);
   assert.match(text,/Thước máy chủ/);
   assert.doesNotMatch(readText(nodes.filter(n=>n.type==='Text'))+' '+text,/Số đo lượt trước|Số đo đang chỉnh|Nháp không phải kết quả/);

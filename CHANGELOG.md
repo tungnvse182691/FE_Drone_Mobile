@@ -2,6 +2,8 @@
 
 ## 2026-12-07
 
+- Hồ sơ đã gửi của Crew phân nhóm số đo, vị trí và ảnh theo lần nộp. Trạng thái sửa chữa hiển thị cùng thông tin nhiệm vụ.
+
 - Cảnh báo ngoại tuyến của Crew dùng chung một kiểu hiển thị. Tiêu đề nêu rõ việc đang bị chặn, nội dung cho biết bước tiếp theo và chi tiết có thể mở khi cần.
 
 - Crew có thể lưu nháp ghi nhận hư hỏng mới trong nhiệm vụ đang thực hiện. Khi có mạng, app tải ảnh, kiểm xác minh và gửi hồ sơ để PM xem xét hoặc để máy chủ đánh giá theo quyền sửa nhanh được cấp.
