@@ -7,7 +7,7 @@ import { CrewRepairFacts } from '../../src/components/crew/CrewRepairFacts';
 import { currentRepairIdentity, sameRepairIdentity, repairAssessmentMatchesDraft, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
 import { prepareRepairAssessment, prepareRepairStart, prepareRepairFinish, prepareRepairAttempt, dispatchRepair, resolveRepairRejection, readRepairFieldDraft, readRepairHistory, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
 import { prepareFieldRepairClaim, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from '../../src/api/crewFieldDraft';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -32,6 +32,8 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { CrewTaskFacts } from '../../src/components/crew/CrewTaskFacts';
 import { CrewRepairExecutionReadback } from '../../src/components/crew/CrewRepairExecutionReadback';
 import { CrewOfflinePreparation } from '../../src/components/crew/CrewOfflinePreparation';
+import { CrewLateClaimPanel } from '../../src/components/crew/CrewLateClaimPanel';
+import { lateClaimScope } from '../../src/api/crewLateClaim';
 import { CrewOfflineFieldTask } from '../../src/components/crew/CrewOfflineFieldTask';
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
@@ -197,6 +199,8 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
   const [notice, setNotice] = useState('');
   const scope = identity.scope;
   const actor = identity.user?.id ?? '';
+  const claimScope = useMemo(() => lateClaimScope(task.projectId, task.id, fresh.detail?.assignmentId, fresh.detail?.repairContext),
+    [task.projectId, task.id, fresh.detail?.assignmentId, fresh.detail?.repairContext]);
   const apply = useCallback((result: FieldCommandRecord) => {
     if (currentCrewScope() !== scope) return;
     setRecord(result);
@@ -354,6 +358,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       </Card>
       {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
       {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
+      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} /> : null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{ expanded: showTechnical }} onPress={() => setShowTechnical(v => !v)} style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="info-outline" size={22} color={colors.secondary}/></View>

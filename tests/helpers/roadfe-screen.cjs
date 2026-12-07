@@ -113,6 +113,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewRepairExecutionReadback'))return{CrewRepairExecutionReadback:'CrewRepairExecutionReadback'};
     if(name.endsWith('/crew/CrewOfflinePreparation'))return{CrewOfflinePreparation:'CrewOfflinePreparation'};
     if(name.endsWith('/crew/CrewTechnicalDetails')||name==='./CrewTechnicalDetails')return{CrewTechnicalDetails:'CrewTechnicalDetails'};
+    if(name.endsWith('/crew/CrewLateClaimPanel')||name==='./CrewLateClaimPanel')return{CrewLateClaimPanel:'CrewLateClaimPanel'};
     if(name.endsWith('/crew/CrewOfflineFieldTask'))return{CrewOfflineFieldTask:'CrewOfflineFieldTask'};
     // Photo metadata modal has its own behavior tests in crew-photo-gps.
     if(name.endsWith('/crew/CrewPhotoInfo'))return{CrewPhotoInfo:'CrewPhotoInfo'};

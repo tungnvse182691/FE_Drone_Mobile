@@ -123,7 +123,7 @@ function uiHarness(options={}){
  const useAuthStore=selector=>selector(auth);useAuthStore.getState=()=>auth;
  const react={createElement:(type,props,...children)=>({type,props:{...props,children:children.length===1?children[0]:children}}),
   useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v]},
-  useCallback:f=>f,useEffect:(f,d)=>{const i=ec++;if(!deps[i]||d.some((v,j)=>v!==deps[i][j])){deps[i]=d;effects.push(f)}}};
+  useMemo:f=>f(),useCallback:f=>f,useEffect:(f,d)=>{const i=ec++;if(!deps[i]||d.some((v,j)=>v!==deps[i][j])){deps[i]=d;effects.push(f)}}};
  // useCallback must retain identity, matching React for stable effect dependencies.
  const callbacks=[],callbackDeps=[];let cc=0;react.useCallback=(f,d)=>{const i=cc++;if(!callbackDeps[i]||d.some((v,j)=>v!==callbackDeps[i][j])){callbacks[i]=f;callbackDeps[i]=d}return callbacks[i]};
  const module={exports:{}};
@@ -138,6 +138,7 @@ function uiHarness(options={}){
   if(n==='./tasks')return {...require('./helpers/crew-ui-labels.cjs'),CrewTaskBoundary:'Boundary',useCrewIdentity:()=>({scope:scope(),user:auth.user})};
   if(n.endsWith('/store/auth'))return {useAuthStore};
   if(n.endsWith('/api/authApi'))return {passwordSessionIdentity:scope};
+  if(n.endsWith('/api/crewLateClaim'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/crewLateClaim.ts');
   if(n.endsWith('/api/crewApi'))return {...h.api,newIdempotencyKey:()=>require('node:crypto').randomUUID()};
   if(n==='expo-crypto')return {randomUUID:()=>require('node:crypto').randomUUID()};
   if(n.endsWith('/offline/database'))return {openDatabase:()=>({getFirstAsync:async(_,key)=>journal.has(key)?{payload:journal.get(key)}:null}),initDatabase:async()=>{},saveDraft:async(_,key,kind,value)=>journal.set(key,JSON.stringify(value))};

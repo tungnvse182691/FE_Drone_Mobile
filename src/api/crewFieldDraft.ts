@@ -86,6 +86,7 @@ export interface FieldRuntime {
   confirmSignedRepairSession?: () => Promise<void>;
   readSealedPhoto?: (capture: FieldCapture) => Promise<Uint8Array>;
   sealPhoto?: (photo: Pick<FieldCapture,'uri'|'size'|'checksum'>) => Promise<MediaVaultReference | undefined>;
+  lateClaimAfter?: () => Promise<void>;
   authority?: import('../offline/upload-queue').QueueIdentity;
 }
 export function newFieldDraft(context: FieldContext): FieldDraft {
@@ -347,27 +348,33 @@ export async function startNewFieldSessionDraft(context: FieldContext): Promise<
 /** Native bytes closed by arrayBuffer; hash durable temp, rename, then commit its URI in SQLite. */
 export async function captureFieldPhoto(context: FieldContext, uri: string, purpose: FieldCapture['purpose'],
   mediaType: string, coordinates: Coords | null, camera: boolean, postRepairCapture=false, capturedAt?: string,
-  localTask?: FieldContext & {data:crew.FieldTaskViewFact;etag:string}): Promise<FieldDraft> {
+  localTask?: FieldContext & {data:crew.FieldTaskViewFact;etag:string},
+  photoRuntime?: FieldRuntime): Promise<FieldDraft> {
   // Snapshot at entry for legacy callers too; file/network work must not move the shutter time.
   const captureTime = camera ? (capturedAt ?? new Date().toISOString()) : null;
   if (captureTime !== null && (!Number.isFinite(Date.parse(captureTime)) || Date.parse(captureTime) > Date.now())) throw new Error('Thời gian chụp ảnh không hợp lệ.');
   return exclusive(context, async () => {
     let captureStage='read_draft';
     try {
-    const runtime = await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
+    const runtime = photoRuntime ?? await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
-    // Local evidence is not a server command. The route supplies a previously
-    // validated snapshot for this exact login/environment/task; upload/submit
-    // still call freshTask and enforce current server preconditions.
-    if(localTask&&!sameContext(localTask,context))throw Error('field_session_changed');
-    const detail = localTask ?? await guarded(context,runtime,() => crew.getFieldInspectionTaskDetailReal(context.projectId,context.taskId));
-    if(localTask)crew.validateCrewTaskDetail(detail.data,detail.etag,context.projectId,context.taskId,context.actor);
-    const reason = localTask&&localFieldStartAllowsCapture(draft,detail.data,context.actor)?null:crew.fieldCapabilityBlock(detail.data,detail.etag,context.actor,'capture');
-    if (reason) throw new Error(reason);
-    if (purpose === 'AFTER' && detail.data.purpose !== 'PostRepair') throw new Error('Ảnh sau sửa chỉ hợp lệ với nhiệm vụ sau sửa chữa.');
-    if (purpose==='AFTER'&&['NORMAL','CONDITIONAL_FT'].includes(detail.data.mode??'')) {
-      await verifyRepairClaim(draft,detail.data,runtime);
-      if(!camera||!postRepairCapture)throw Error('repair_after_camera_required');
+    if (runtime.lateClaimAfter) {
+      if (purpose !== 'AFTER' || !camera || !postRepairCapture || draft.captures.length >= 30) throw Error('late_claim_evidence_invalid');
+      await guarded(context, runtime, runtime.lateClaimAfter);
+    } else {
+      // Local evidence is not a server command. The route supplies a previously
+      // validated snapshot for this exact login/environment/task; upload/submit
+      // still call freshTask and enforce current server preconditions.
+      if(localTask&&!sameContext(localTask,context))throw Error('field_session_changed');
+      const detail = localTask ?? await guarded(context,runtime,() => crew.getFieldInspectionTaskDetailReal(context.projectId,context.taskId));
+      if(localTask)crew.validateCrewTaskDetail(detail.data,detail.etag,context.projectId,context.taskId,context.actor);
+      const reason = localTask&&localFieldStartAllowsCapture(draft,detail.data,context.actor)?null:crew.fieldCapabilityBlock(detail.data,detail.etag,context.actor,'capture');
+      if (reason) throw new Error(reason);
+      if (purpose === 'AFTER' && detail.data.purpose !== 'PostRepair') throw new Error('Ảnh sau sửa chỉ hợp lệ với nhiệm vụ sau sửa chữa.');
+      if (purpose==='AFTER'&&['NORMAL','CONDITIONAL_FT'].includes(detail.data.mode??'')) {
+        await verifyRepairClaim(draft,detail.data,runtime);
+        if(!camera||!postRepairCapture)throw Error('repair_after_camera_required');
+      }
     }
     captureStage='read_photo';
     const bytes = await guarded(context,runtime,() => runtime.bytes(uri));
@@ -645,8 +652,13 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
   // It must not borrow authority from a cached task or from the normal upload route.
   const admission = c.offlineUpload
     ? await (await import('./crewOfflineAdmission')).admissionCaptureTransport(draft,c,runtime) : null;
-  const response = admission ? null : await freshTask(draft,runtime,'capture');
-  const checkAssignment = admission?.checkAssignment ?? (response?.data.mode === 'MEASURE_ONLY' ? async () => {
+  const lateAfter = runtime.lateClaimAfter;
+  if (lateAfter) {
+    if (admission || c.purpose !== 'AFTER' || !c.postRepairCapture || draft.repairClaim || draft.command) throw Error('late_claim_evidence_invalid');
+    await guarded(draft, runtime, lateAfter);
+  }
+  const response = admission || lateAfter ? null : await freshTask(draft,runtime,'capture');
+  const checkAssignment = admission?.checkAssignment ?? lateAfter ?? (response?.data.mode === 'MEASURE_ONLY' ? async () => {
     const latest = await guarded(draft,runtime,() => runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId));
     runtime.api.validateCrewTaskDetail(latest.data,latest.etag,draft.projectId,draft.taskId,draft.actor);
     if (latest.data.assignmentId !== response.data.assignmentId) throw Error('field_assignment_changed');

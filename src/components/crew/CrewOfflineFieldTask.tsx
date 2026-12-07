@@ -4,6 +4,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { AppHeader } from '../AppHeader';
 import { SafeAreaScreen } from '../SafeAreaScreen';
+import { CrewLateClaimPanel } from './CrewLateClaimPanel';
+import { lateClaimScope } from '../../api/crewLateClaim';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
@@ -195,9 +197,11 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
             :'Chưa tạo được lệnh sửa chữa. Kiểm tra nháp, ảnh gốc đã lưu, bản dữ liệu mới và biên nhận ở Đồng bộ; dữ liệu cũ được giữ nguyên.');
     }finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
   };
+  const repair=source?.facts.repair as Record<string,unknown>|null|undefined;
+  const claimScope=useMemo(() => lateClaimScope(projectId,taskId,source?.snapshot.assignmentId,repair),
+    [projectId,taskId,source?.snapshot.assignmentId,repair]);
   if(!identity||!sameQueueIdentity(identity))return null;
   const state=String(source?.facts.status??'');
-  const repair=source?.facts.repair as Record<string,unknown>|null|undefined;
   const usedSnapshot=!!source&&record?.phase==='RECONCILED'&&(JSON.parse(record.body).operations??[]).some((o:{snapshotId?:string})=>o.snapshotId===source.snapshot.id);
   const approved=!!repair&&typeof repair.approvedBy==='string'&&typeof repair.approvedPlanHash==='string'&&repair.approvedPlanHash===repair.proposalPlanHash;
   const fastTrackReady=repair?.mode==='FastTrack'&&fastTrackExpiry!=null&&Date.parse(fastTrackExpiry)>Date.now();
@@ -291,6 +295,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         <MaterialIcons name="save-alt" size={20} color={colors.brandGold} accessible={false}/>
         <View style={styles.headingText}><Text style={styles.status}>Đã bắt đầu trên thiết bị</Text><Text style={styles.caption}>Chưa gửi tới máy chủ.</Text></View>
       </View>:<Text style={styles.body}>{!source?reading?'Đang đọc trạng thái nhiệm vụ…':'Cần bản lưu hợp lệ để hiển thị các thao tác.':'Bản dữ liệu này không cho phép tạo thao tác nhận / bắt đầu mới.'}</Text>}
+      {claimScope ? <CrewLateClaimPanel key={JSON.stringify(claimScope)} scope={claimScope} offlineEntry /> : null}
       {!repair&&source&&(state==='InProgress'||localStarted)&&!submission&&(!record||record.phase==='RECONCILED')?<>
         <View style={styles.nextStep}>
           <Text style={styles.status}>Hoàn thiện hồ sơ</Text>

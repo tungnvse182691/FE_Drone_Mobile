@@ -105,3 +105,11 @@ flowchart LR
 Ca 25/11 dùng **MP4 synthetic 7.915 byte**, Pixel Android 14 và Docker b891e88: offline pick/save → force-stop → mở lại → online manual resume → server readback đúng một dataset, integrity PASSED. VERIFY_PENDING từng kéo dài quá cửa sổ quan sát; continue đọc lại cùng upload đã VERIFIED, không upload part lần nữa. [Android review](../worklogs/OFFLINE-OPERATOR-ANDROID-20261125-review.md), [Vault review](../worklogs/OFFLINE-OPERATOR-VAULT-20261125-review.md), [cold-read](../worklogs/OPERATOR-OFFLINE-COLD-READ-20261115.md).
 
 Chỉ `ANDROID_E2E_VERIFIED`/`HTTP_VERIFIED` cho ca nhỏ đó; không chứng minh video DJI lớn, ngắt giữa part, mọi cold-start state hoặc background auto-sync. Terrain OperatorLocalTasks hiện có source/logic evidence nhưng chưa mở runtime offline trong đợt UI mới. Acceptance chi tiết và artifact local nằm tại [08](08-testing-and-acceptance.md).
+
+## 7. FastTrack Late Claim
+
+Crew mở **Khai báo muộn** từ chi tiết nhiệm vụ FastTrack. Nguồn tạo hồ sơ là bản ký START trong journal mà máy chủ từ chối vì đến sau hạn (`fast_track_offline_authority_not_activated`, `durableAcknowledgment=false`). App giữ nguyên bản ký và chỉ gắn FINISH tương ứng nếu nguồn phụ thuộc đó đã được lưu và máy chủ xác nhận. Hồ sơ có thể gửi khi thiếu FINISH hoặc chưa có ảnh. Ảnh AFTER được đính kèm khi upload đã `VERIFIED` và metadata khớp.
+
+App lưu lệnh tạo/gửi trước POST. Lượt đối soát dùng lại nội dung, `Idempotency-Key` và `If-Match` theo phiên bản của chính hồ sơ. Khi xung đột phiên bản, Crew phải tải lại và xem nội dung trước khi gửi lệnh mới. PM có thể yêu cầu bổ sung, từ chối hoặc ghi nhận kết quả theo ngoại lệ. Sau quyết định cuối, Crew chỉ xem kết quả và lịch sử.
+
+`ACCEPTED_RESULT_ONLY` là ghi nhận kết quả ngoại lệ. Ba cờ `originalTimeVerified`, `executionAuthorizationCreated` và `formalRepairResolved` đều là `false`. Trạng thái sửa chữa chính thức do quy trình sửa chữa quyết định.
