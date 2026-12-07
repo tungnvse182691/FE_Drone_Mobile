@@ -1,3 +1,4 @@
+import { CrewOfflineNotice } from '../../src/components/crew/CrewOfflineNotice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -71,15 +72,6 @@ function safeFieldErrorDetail(error: unknown): string {
   return '';
 }
 
-function FieldErrorPanel({title,message,detail,expanded,onToggle,tone='error'}:{title:string;message:string;detail:string;expanded:boolean;onToggle:()=>void;tone?:'error'|'success'|'pending'}) {
-  const palette=tone==='success'?{icon:'check-circle' as const,color:colors.success,style:styles.successPanel}:tone==='pending'?{icon:'hourglass-top' as const,color:colors.warning,style:styles.pendingPanel}:{icon:'error-outline' as const,color:colors.error,style:styles.errorPanel};
-  return <Card style={palette.style}>
-    <View style={styles.errorHeading}><MaterialIcons name={palette.icon} size={20} color={palette.color}/><Text style={[styles.errorTitle,{color:palette.color}]}>{title}</Text></View>
-    <Text accessibilityLiveRegion="polite" style={[styles.errorMessage,tone==='error'?null:styles.noticeMessage]}>{message}</Text>
-    <CrewPressable accessibilityRole="button" accessibilityState={{expanded}} onPress={onToggle} style={({pressed})=>[styles.detailToggle,pressed&&styles.refreshPressed]}><Text style={styles.detailLabel}>{expanded?'Ẩn chi tiết':'Chi tiết'}</Text><MaterialIcons name={expanded?'expand-less':'expand-more'} size={18} color={colors.secondary}/></CrewPressable>
-    {expanded?<Text style={styles.errorDetail}>{detail}</Text>:null}
-  </Card>;
-}
 function FieldNotice({model,revision=0,expanded,onToggle}:{model:ReturnType<typeof fieldNoticeModel>;revision?:number;expanded:boolean;onToggle:()=>void}) {
   const identity=JSON.stringify([revision,model]);
   const [dismissedIdentity,setDismissedIdentity]=useState<string|null>(null);
@@ -90,16 +82,11 @@ function FieldNotice({model,revision=0,expanded,onToggle}:{model:ReturnType<type
     },
     onPanResponderTerminationRequest:()=>true,
   }),[identity]);
-  const color=model.tone==='success'?colors.success:model.tone==='pending'?colors.warning:colors.error;
-  if(dismissedIdentity===identity)return null;
-  return <View style={styles.noticeContainer} {...swipe.panHandlers} onAccessibilityEscape={()=>setDismissedIdentity(identity)}>
-    <View style={[styles.noticeBanner,{borderLeftColor:color}]}>
-      <MaterialIcons name={model.tone==='success'?'check-circle':model.tone==='pending'?'info-outline':'error-outline'} size={22} color={color}/>
-      <View style={styles.flex} accessibilityLiveRegion="polite"><Text style={styles.errorTitle}>{model.title}</Text><Text style={styles.noticeSummary}>{model.summary}</Text></View>
-      {model.detail?<CrewPressable accessibilityRole="button" accessibilityLabel={expanded?'Ẩn chi tiết thông báo':'Xem chi tiết thông báo'} accessibilityState={{expanded}} onPress={onToggle} style={({pressed})=>[styles.noticeToggle,pressed&&styles.refreshPressed]}><MaterialIcons name={expanded?'expand-less':'expand-more'} size={24} color={colors.secondary}/></CrewPressable>:null}
-      <CrewPressable accessibilityRole="button" accessibilityLabel="Đóng thông báo" onPress={()=>setDismissedIdentity(identity)} style={({pressed})=>[styles.noticeDismiss,pressed&&styles.refreshPressed]}><MaterialIcons name="close" size={20} color={colors.secondary}/></CrewPressable>
-    </View>
-    {expanded&&model.detail?<ScrollView style={styles.noticeDetails}><Text style={styles.errorDetail}>{model.detail}</Text></ScrollView>:null}
+  if (dismissedIdentity === identity) return null;
+  const dismiss = () => setDismissedIdentity(identity);
+  return <View style={styles.noticeContainer} {...swipe.panHandlers} onAccessibilityEscape={dismiss}>
+    <CrewOfflineNotice title={model.title} summary={model.summary} detail={model.detail}
+      tone={model.tone === 'pending' ? 'info' : model.tone} expanded={expanded} onToggle={onToggle} onDismiss={dismiss} />
   </View>;
 }
 export function fieldRequestIsCurrent(requestSequence: number, latestSequence: number): boolean { return requestSequence === latestSequence; }
@@ -805,17 +792,18 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {supplementMode&&draft?.supplement&&draft.command?.phase==='confirmed'&&!linkedSubmission&&!repairRecovery?<Button appearance="warm" variant="primary" title="Liên kết bản bổ sung đã xác nhận" disabled={busy||cancelling||localRecoveryBlocked} onPress={()=>void run('bind-supplement')}/>:null}
       </View>:null}
       {loading?<View style={styles.loadingRow}><ActivityIndicator size="small" color={colors.primaryDark}/><Text style={styles.muted}>Đang tải hồ sơ…</Text></View>:null}
-      {error?<FieldErrorPanel title="Không đọc được hồ sơ" message={error} detail={noticeDetail} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)} />:null}
-      {localRecoveryBlocked?<Card style={[styles.card,styles.recoveryCard]}>
-        <View style={styles.recoveryHeading}><MaterialIcons name={recoveryDecision?'note-add':'history'} size={22} color={colors.primaryDark}/><Text style={[styles.recoveryTitle,styles.flex]}>{recoveryDecision?(recoveryDecision==='new'?'Tạo hồ sơ mới?':'Gửi lại lệnh gốc?'):canStartFreshSession?'Có nháp từ lần đăng nhập trước':'Hồ sơ cần kiểm tra kết quả'}</Text>
-          {!recoveryDecision?<CrewPressable accessibilityRole="button" accessibilityLabel={showRecoveryDetail?'Ẩn giải thích':'Vì sao có thông báo này?'} accessibilityState={{expanded:showRecoveryDetail}} onPress={()=>setShowRecoveryDetail(v=>!v)} style={({pressed})=>[styles.recoveryToggle,pressed&&styles.refreshPressed]}><MaterialIcons name={showRecoveryDetail?'expand-less':'expand-more'} size={22} color={colors.secondary}/></CrewPressable>:null}
-        </View>
+      {error?<CrewOfflineNotice tone="error" title="Không đọc được hồ sơ" summary={error} detail={noticeDetail} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)} />:null}
+      {localRecoveryBlocked ? <CrewOfflineNotice
+        title={recoveryDecision ? recoveryDecision === 'new' ? 'Tạo hồ sơ mới?' : 'Gửi lại lệnh gốc?' :
+          canStartFreshSession ? 'Có nháp từ lần đăng nhập trước' : 'Hồ sơ cần kiểm tra kết quả'}
+        summary={recoveryDecision ? undefined : canResumeHistorical ? 'Có thể dùng tiếp ảnh và số đo đã lưu.' :
+          canStartFreshSession ? 'Nháp cũ được giữ trên máy.' : 'Kiểm tra kết quả hồ sơ cũ trước khi gửi tiếp.'}
+        detail={recoveryDecision ? undefined : `${localRecoveryError} Ảnh, số đo và lệnh cũ vẫn được giữ trên thiết bị.`}
+        expanded={showRecoveryDetail} onToggle={() => setShowRecoveryDetail(value => !value)}>
         {recoveryDecision?<>
           <Text style={styles.recoveryCopy} accessibilityRole="alert">{recoveryDecision==='new'?'Nháp và ảnh cũ vẫn được giữ. Hồ sơ mới bắt đầu trống.':'Lệnh có thể được gửi nếu máy chủ chưa nhận. Nội dung, khóa và phiên bản gốc được giữ nguyên.'}</Text>
           <View style={styles.recoveryActions}><Button appearance="warm" variant="text" title="Hủy" disabled={busy} onPress={()=>setRecoveryDecision(null)}/><Button appearance="warm" variant="primary" title={recoveryDecision==='new'?'Xác nhận tạo nháp trống':'Xác nhận gửi lại lệnh gốc'} loading={busy} disabled={!serverLoaded} onPress={()=>void recoverHistorical(recoveryDecision)}/></View>
         </>:<>
-        <Text style={styles.recoveryCopy}>{canResumeHistorical?'Ảnh và số đo đã lưu có thể dùng tiếp.':canStartFreshSession?'Nháp cũ được giữ trên máy.':'Kiểm tra kết quả hồ sơ cũ trước khi gửi tiếp.'}</Text>
-        {showRecoveryDetail?<View style={styles.recoveryDetail}><Text style={styles.recoveryCopy}>{localRecoveryError} Ảnh, số đo và lệnh cũ không bị xóa hoặc tự gửi lại.</Text></View>:null}
         {historicalDraft?.command?.phase==='acknowledged'?<><Button appearance="warm" variant="secondary" title="Đọc lại kết quả đã lưu" disabled={busy||!serverLoaded} onPress={()=>void recoverHistorical('read')}/></>:null}
         {historicalDraft?.command?.phase==='pending'?<><Button appearance="warm" variant="secondary" title="Đối soát lệnh gốc" disabled={busy||!serverLoaded} onPress={()=>setRecoveryDecision('replay')}/></>:null}
         {historicalDraft?.captures.some(c=>c.cancelState==='REQUESTED'||c.cancelState==='UNKNOWN'||(c.cancelState==='BLOCKED'&&!(c.verified&&c.upload?.status==='VERIFIED')))?<Text style={styles.muted}>Phiên cũ còn lệnh hủy ảnh chưa đối soát. Cần khôi phục đúng phiên và quyền trước khi tiếp tục; không tạo nháp mới hoặc gửi ảnh khác.</Text>:null}
@@ -823,7 +811,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {canStartFreshSession?<Button appearance="warm" variant={canResumeHistorical?'text':'secondary'} title="Tạo nháp trống cho phiên này" disabled={busy||!serverLoaded||loading} onPress={()=>setRecoveryDecision('new')}/>:null}
         {!historicalDraft?<Text style={styles.muted}>Chưa đọc được hồ sơ cũ. Thử tải lại hồ sơ.</Text>:null}
         </>}
-      </Card>:null}
+      </CrewOfflineNotice> : null}
       {serverLoaded&&latest?<Card style={styles.card}>
         <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Lần {latest.revision}</Text></View>
         {!frozen&&!taskReadOnly?<Text style={styles.muted}>Đây là kết quả lần gửi trước. Thông tin bên dưới là bản bổ sung đang soạn; chỉ cập nhật vào hồ sơ sau khi gửi và được máy chủ nhận.</Text>:null}
@@ -925,7 +913,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             </CrewPressable>
             {editingSampleId===m.sampleId?<CrewContentTransition ready><View style={styles.measurementEditor}>
             <View style={styles.resultHeading}><Text style={[typography.labelLg,{flex:1}]}>{fieldMeasurementTitle(m.type)} · {m.unit}</Text>
-              {!taskReadOnly&&mainMeasurement?.type!==m.type&&(!showFastTrackRequirements||!policyTemplates.some(({template})=>template.type===m.type))?<Pressable style={styles.noticeToggle} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} disabled={busy||frozen} onPress={()=>{if(busy||frozen)return;setMeasurements(values=>values.filter(v=>v.sampleId!==m.sampleId));}}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
+              {!taskReadOnly&&mainMeasurement?.type!==m.type&&(!showFastTrackRequirements||!policyTemplates.some(({template})=>template.type===m.type))?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} disabled={busy||frozen} onPress={()=>{if(busy||frozen)return;setMeasurements(values=>values.filter(v=>v.sampleId!==m.sampleId));}}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
             </View>
             {!taskReadOnly?<InputField appearance="warm" label="Giá trị đo thực" value={rawValues[m.sampleId]??(m.value===null?'':String(m.value))} keyboardType="decimal-pad" onChangeText={text=>{
               if(busy||frozen)return;setRawValues(values=>({...values,[m.sampleId]:text}));
@@ -1062,7 +1050,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 }
 
 const styles = StyleSheet.create({
-  noticeDismiss:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},
   evidenceScroll:{flex:1},
   evidenceScrollContent:{padding:spacing.md},
   photoBatchActions:{gap:spacing.sm,padding:spacing.md,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},
@@ -1092,11 +1079,8 @@ const styles = StyleSheet.create({
   measurementEditor: {padding:spacing.md,borderTopWidth:1,borderColor:colors.border,gap:spacing.sm,backgroundColor:colors.surfaceWarm},
   recoveryCard: {gap:spacing.sm},
   recoveryHeading: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  recoveryTitle: {...typography.labelLg,color:colors.neutral,lineHeight:21},
   recoveryCopy: {...typography.bodyMd,color:colors.secondary},
   assignmentEndedTitle: {flex:1,color:colors.neutral},
-  recoveryToggle: {minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
-  recoveryDetail: {borderTopWidth:1,borderTopColor:colors.accentBorder,paddingTop:spacing.sm},
   recoveryActions: {flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-end',gap:spacing.sm,marginTop:spacing.sm},
   submitActions:{paddingTop:spacing.md,paddingBottom:spacing.sm,gap:spacing.sm},
   unitRow: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,marginBottom:spacing.sm},
@@ -1119,11 +1103,8 @@ const styles = StyleSheet.create({
   placeholderLabel: {...typography.caption,color:colors.secondary,textAlign:'center'},
   placeholderCaption: {backgroundColor:colors.shell},
   viewPhotoBadge: {position:'absolute',top:spacing.sm,right:spacing.sm,backgroundColor:colors.surfaceWarm,borderRadius:radius.full,padding:spacing.sm,borderWidth:1,borderColor:colors.border},
+  removeMeasurement: {width:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
   noticeContainer: {marginHorizontal:spacing.screenMargin,marginVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surface,overflow:'hidden'},
-  noticeBanner: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingLeft:spacing.sm,paddingVertical:spacing.xs,borderLeftWidth:3},
-  noticeSummary: {...typography.caption,color:colors.secondary,marginTop:2},
-  noticeToggle: {width:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
-  noticeDetails: {maxHeight:160,paddingHorizontal:spacing.md,paddingBottom:spacing.sm},
   content: {
     paddingBottom: spacing.xl,
   },
@@ -1216,7 +1197,6 @@ const styles = StyleSheet.create({
   errorMessage: { ...typography.bodyMd, color: colors.neutral },
   detailToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, alignSelf: 'flex-start', minHeight: 48, paddingHorizontal:spacing.sm, borderRadius:radius.md, backgroundColor:colors.accentSubtle },
   detailLabel: { ...typography.labelLg, color: colors.secondary },
-  errorDetail: { ...typography.caption, color: colors.secondary },
   modalBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing.md },
   confirmModal: { backgroundColor: colors.surfaceWarm, borderWidth:1,borderColor:colors.border,borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
   modalActions: { flexDirection: 'row', flexWrap:'wrap', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.sm },

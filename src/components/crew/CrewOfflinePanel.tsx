@@ -1,9 +1,10 @@
+import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors as semanticColors, warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { isCrewResourceId } from '../../api/crewApi';
@@ -87,7 +88,7 @@ const preparationKinds = new Set(['snapshot', 'enrollment', 'revocation']);
 export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{identity:QueueIdentity; refreshSignal?: number; section?: CrewOfflineSection}) {
   const router=useRouter();
   const [probe,setProbe]=useState<Awaited<ReturnType<typeof inspectOfflineDevice>>|null>(null);
-  const [records,setRecords]=useState<OfflineJournalRecord[]>([]),[confirmedSnapshots,setConfirmedSnapshots]=useState<Set<string>>(new Set()),[confirmedRegistrations,setConfirmedRegistrations]=useState<Set<string>>(new Set()),[revokedRegistrations,setRevokedRegistrations]=useState<Set<string>>(new Set()),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [records,setRecords]=useState<OfflineJournalRecord[]>([]),[confirmedSnapshots,setConfirmedSnapshots]=useState<Set<string>>(new Set()),[confirmedRegistrations,setConfirmedRegistrations]=useState<Set<string>>(new Set()),[revokedRegistrations,setRevokedRegistrations]=useState<Set<string>>(new Set()),[error,setError]=useState<{ title: string; summary: string } | null>(null),[busy,setBusy]=useState(false);
   const [showDiagnostics,setShowDiagnostics]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
   const [showPreparation, setShowPreparation] = useState(false);
@@ -100,7 +101,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const refresh=useCallback(async function readJournal(){
     if(!sameQueueIdentity(identity))return;
     if(running.current){refreshQueued.current=true;return;}
-    running.current=true;setBusy(true);setError('');const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
     try {
       const j=await openOfflineJournal(identity),rows=await j.list();
       if(n!==sequence.current||!sameQueueIdentity(identity))return;
@@ -115,7 +116,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         const p=await inspectOfflineDevice(identity);
         if(n===sequence.current&&sameQueueIdentity(identity))setProbe(p);
       }catch {if(n===sequence.current&&sameQueueIdentity(identity))setProbe(null);}
-    }catch {if(n===sequence.current&&sameQueueIdentity(identity))setError('Không đọc được thông tin thiết bị hoặc nhật ký; dữ liệu được giữ nguyên.');}
+    }catch {if(n===sequence.current&&sameQueueIdentity(identity))setError({ title: 'Nhật ký trên thiết bị', summary: 'Không đọc được thông tin thiết bị hoặc nhật ký; dữ liệu được giữ nguyên.' });}
     finally {
       running.current=false;
       if(n===sequence.current&&sameQueueIdentity(identity)){
@@ -146,9 +147,9 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const recoverDevice=async(record:OfflineJournalRecord)=>{
     const taskId=recoveryTask(record);
     if(!taskId||running.current||!sameQueueIdentity(identity))return;
-    running.current=true;setBusy(true);setError('');const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
     try{await recoverAndDownloadCrewOfflineTask(identity,record.projectId,taskId);}
-    catch{if(n===sequence.current&&sameQueueIdentity(identity))setError('Chưa khôi phục được dữ liệu nhiệm vụ. Cần kết nối mạng, đúng tài khoản và khóa thiết bị đã đăng ký; nhật ký gốc vẫn được giữ nguyên.');}
+    catch{if(n===sequence.current&&sameQueueIdentity(identity))setError({ title: 'Khôi phục nhiệm vụ', summary: 'Chưa khôi phục được dữ liệu nhiệm vụ. Cần kết nối mạng, đúng tài khoản và khóa thiết bị đã đăng ký; nhật ký gốc vẫn được giữ nguyên.' });}
     finally{
       if(n===sequence.current&&sameQueueIdentity(identity)){
         // Reload confirmations as well as rows after explicit session recovery.
@@ -167,7 +168,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   };
   const reconcile=async(record:OfflineJournalRecord)=>{
     if(running.current||!sameQueueIdentity(identity)||(!sameQueueIdentity(record.identity,identity)&&!canRecoverSignedBatch(record)))return;
-    running.current=true;setBusy(true);setError('');const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
     try {
       setProgress('Đang đối soát kết quả…');
       if(record.proof.kind==='signed-field-batch'){
@@ -189,7 +190,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         const latest=rows.find(r=>r.id===record.id);
         setProgress(JSON.stringify(latest)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':latest?.phase==='RECONCILED'?'Máy chủ đã xác nhận đầy đủ gói đã gửi.':'Đã cập nhật kết quả từng thao tác; phần chưa xác nhận vẫn được giữ.');
       }
-    }catch(error){console.warn('[CrewOfflinePanel:reconcile] failed');if(n===sequence.current&&sameQueueIdentity(identity))setError('Chưa xác nhận đầy đủ kết quả. Lệnh, khóa và dữ liệu chờ vẫn được giữ nguyên.');}
+    }catch(error){console.warn('[CrewOfflinePanel:reconcile] failed');if(n===sequence.current&&sameQueueIdentity(identity))setError({ title: 'Chưa xác nhận đầy đủ kết quả', summary: 'Lệnh, khóa và dữ liệu chờ vẫn được giữ.' });}
     finally {
       try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));}catch{/* Keep last view; partial checkpoints remain durable. */}
       running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
@@ -198,7 +199,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   if(!sameQueueIdentity(identity))return null;
   const send=async(record:OfflineJournalRecord)=>{
     if(running.current||!sameQueueIdentity(identity)||(!sameQueueIdentity(record.identity,identity)&&!canRecoverSignedBatch(record)))return;
-    running.current=true;setBusy(true);setError('');const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
     try{
       const result=await sendSignedFieldIntent(record,identity,stage=>{
         if(n===sequence.current&&sameQueueIdentity(identity))setProgress(({upload_urls:'Đang cấp đường tải ảnh…',upload_put:'Đang tải ảnh…',upload_complete:'Đang xác nhận hoàn tất tải ảnh…',upload_verify:'Đang chờ máy chủ xác minh ảnh…',batch_receipt:'Đang gửi đúng gói đã ký…',reconcile:'Đang đối soát kết quả…'})[stage]);
@@ -206,7 +207,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       if(n===sequence.current&&sameQueueIdentity(identity))setProgress(result.phase==='RECONCILED'?'Máy chủ đã xác nhận đầy đủ gói đã gửi.':JSON.stringify(result)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':'Đã cập nhật tiến độ; còn thao tác chờ xác nhận hoặc cần xử lý.');
       const rows=await (await openOfflineJournal(identity)).list();
       if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));
-    }catch(error){console.warn('[CrewOfflinePanel:send] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');const e=error as {response?:{status?:number;data?:{code?:unknown}};code?:string;uploadStage?:string;message?:string};setError(fieldErrorMessage({response:{status:e?.response?.status,data:{code:e?.response?.data?.code}},code:e?.code,uploadStage:e?.uploadStage,message:['field_verification_pending','field_upload_failed','field_assignment_changed','field_assignment_reassigned'].includes(e?.message??'')?e.message:undefined}));}}
+    }catch(error){console.warn('[CrewOfflinePanel:send] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');const e=error as {response?:{status?:number;data?:{code?:unknown}};code?:string;uploadStage?:string;message?:string};setError({ title: 'Chưa hoàn tất gửi hồ sơ', summary: fieldErrorMessage({response:{status:e?.response?.status,data:{code:e?.response?.data?.code}},code:e?.code,uploadStage:e?.uploadStage,message:['field_verification_pending','field_upload_failed','field_assignment_changed','field_assignment_reassigned'].includes(e?.message??'')?e.message:undefined}) });}}
     finally{
       try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));}catch{/* Keep last view; durable journal remains authoritative. */}
       running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
@@ -268,18 +269,14 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
     </Pressable>;
   const notices = <>
-    {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+    {error ? <CrewOfflineNotice tone="error" title={error.title} summary={error.summary} /> : null}
     {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
     {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
   const qaSigningAvailable = !!offlineQaNativeFor(identity.environment) && probe?.capability?.signingUsable === true && probe?.capability?.agreementUsable === true;
-  const securityDescription = NATIVE_ACCEPTANCE_VERIFIED ? 'Đã xác minh thiết bị trong phạm vi đã kiểm tra.' : qaSigningAvailable
-    ? null
-    : 'Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến.';
-  const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED && !qaSigningAvailable ? <View style={styles.warning}>
-    <MaterialIcons name="info-outline" size={20} color={semanticColors.primaryDark}/>
-    <Text style={styles.warningText}>{securityDescription}</Text>
-  </View> : null;
+  const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED && !qaSigningAvailable ? <CrewOfflineNotice
+    title="Ký ngoại tuyến chưa khả dụng"
+    summary="Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến. Bạn vẫn có thể lưu nháp trên thiết bị." /> : null;
   if (section === 'overview') return <>
     <View style={styles.overview}>
       <Text style={styles.overline}>HÀNG ĐỢI HỒ SƠ</Text>
@@ -347,9 +344,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         <View style={styles.stateCell}><Text style={styles.value}>{loaded ? confirmedCount : '–'}</Text><Text style={styles.label}>Đã xác nhận</Text></View>
         <View style={styles.stateCell}><Text style={styles.value}>{loaded ? attention : '–'}</Text><Text style={styles.label}>Cần xử lý</Text></View>
       </View>
-      {error?<Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>:null}
-      {progress&&!error?<Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text>:null}
-      {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
+      {notices}
       {loaded && !error && activeRecords.length === 0 ? <Text style={styles.description}>Không có hồ sơ đang chờ hoặc cần xử lý.</Text> : null}
       {activeRecords.map(r => renderRecord(r))}
       {historyRecords.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Lịch sử đã xác nhận" accessibilityState={{expanded:showHistory}} onPress={()=>setShowHistory(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Lịch sử đã xác nhận</Text><MaterialIcons name={showHistory?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable> : null}
@@ -366,7 +361,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       {showPreparation || preparation.some(record => record.phase !== 'RECONCILED')
         ? preparation.filter(record => showPreparation || record.phase !== 'RECONCILED').map(r => renderRecord(r)) : null}
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{expanded:showDiagnostics}} onPress={()=>setShowDiagnostics(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Chi tiết kỹ thuật</Text><MaterialIcons name={showDiagnostics?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable>
-      {showDiagnostics?<View style={styles.diagnostics}>{securityDescription ? <Text style={styles.description}>{securityDescription}</Text> : null}<Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
+      {showDiagnostics?<View style={styles.diagnostics}>{securityNotice}<Pressable accessibilityRole="button" style={styles.readButton} onPress={()=>void refresh()} disabled={busy}><Text style={styles.readLabel}>{busy?'Đang đọc…':'Đọc lại nhật ký'}</Text></Pressable></View>:null}
     </Card> : securityNotice}
   </>;
 }
@@ -389,8 +384,6 @@ const styles = StyleSheet.create({
   link: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
   linkIcon: { width: 44, height: 44, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
   linkBody: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  warning: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: `${colors.warning}14`, marginBottom: spacing.md },
-  warningText: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
   intro: { ...typography.bodyMd, color: colors.secondary, marginBottom: spacing.md },
   emptyDownloads: {padding:spacing.lg,gap:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.lg,marginBottom:spacing.md},
   versionGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },

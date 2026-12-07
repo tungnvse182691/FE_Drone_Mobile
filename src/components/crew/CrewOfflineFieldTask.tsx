@@ -1,3 +1,4 @@
+import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -248,13 +249,8 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         </View>
         {discoveryOnline && repair.currentExecutionStartId == null ? <Text style={styles.callout}>Nhiệm vụ phát sinh cần có mạng để nhận việc, đánh giá và bắt đầu thi công.</Text> : null}
         {record&&record.phase!=='RECONCILED'?<Text style={styles.callout}>Gói ký đang chờ gửi hoặc đối soát tại Đồng bộ.</Text>:null}
-        {usedSnapshot||needsFastTrackRefresh?<View style={styles.refreshNotice}>
-          <MaterialIcons name="info-outline" size={20} color={colors.brandGold} accessible={false}/>
-          <View style={styles.headingText}><Text style={styles.status}>Cần cập nhật bản lưu</Text>
-            <Text style={styles.refreshHint}>Kết nối mạng, chọn “Tải phiên bản mới”.</Text>
-            <Text style={styles.caption}>{usedSnapshot?needsFastTrackRefresh?'Cần bản lưu mới để dùng kết quả đã đối soát.':'Thao tác đã xác nhận. Cập nhật để xem bước tiếp theo.':'Cần đối soát điều kiện sửa nhanh hoặc mốc bắt đầu.'}</Text>
-          </View>
-        </View>:null}
+        {usedSnapshot || needsFastTrackRefresh ? <CrewOfflineNotice title="Cần cập nhật bản lưu"
+          summary={usedSnapshot ? needsFastTrackRefresh ? 'Tải bản mới để dùng kết quả đã đối soát.' : 'Thao tác đã xác nhận. Tải bản mới để xem bước tiếp theo.' : 'Tải bản mới để kiểm tra điều kiện sửa nhanh hoặc mốc bắt đầu.'} /> : null}
         {repair.mode==='Normal'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&!approved?<Text style={styles.callout}>Chưa có phê duyệt phương án khớp bản dữ liệu. Tải phiên bản mới sau khi người phụ trách phê duyệt.</Text>:null}
         {!discoveryOnline&&state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&!assessmentSupported?<Text style={styles.callout}>Chưa đọc được điều kiện dừng theo chính sách. Tải phiên bản mới trước khi ký đánh giá.</Text>:null}
         {!discoveryOnline&&state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&assessmentSupported&&stopCodes.length>0?<View style={styles.section}>
@@ -335,8 +331,6 @@ const styles=StyleSheet.create({
   section:{gap:spacing.md,marginTop:spacing.sm,borderTopWidth:1,borderTopColor:colors.divider,paddingTop:spacing.lg},
   sectionHeading:{gap:spacing.xs},
   sectionTitle:{...typography.titleMd,color:colors.neutral},
-  refreshNotice:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
-  refreshHint:{...typography.labelSm,color:colors.accentText},
   savedConfirmation:{flexDirection:'row',alignItems:'center',gap:spacing.xs},
   executionSteps:{gap:spacing.md},
   hybridRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},

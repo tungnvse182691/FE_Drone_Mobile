@@ -21,6 +21,10 @@ function otpParams(options) {
   return { intentId, expiresAt, expiresAtMs: String(expiresAtMs), resendAtMs: String(resendAtMs), email: 'fixture@example.test' };
 }
 
+const offlineNoticeCode = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../../src/components/crew/CrewOfflineNotice.tsx'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
+}).outputText;
+
 function screen(file, options = {}) {
   let cursor = 0, tree, dirty = false, alive = true;
   const slots = [], effects = [], nav = [], focus = [];
@@ -111,6 +115,12 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewMotion')||name==='./CrewMotion')return{CrewPressable:'Pressable',CrewContentTransition:'CrewContentTransition',useCrewReducedMotion:()=>true};
     if(name.endsWith('/crew/CrewRepairFacts'))return{CrewRepairFacts:'CrewRepairFacts'};
     if(name.endsWith('/crew/CrewRepairExecutionReadback'))return{CrewRepairExecutionReadback:'CrewRepairExecutionReadback'};
+    if (name.endsWith('/CrewOfflineNotice')) {
+      const loaded = { exports: {} };
+      vm.runInNewContext(offlineNoticeCode, { module: loaded, exports: loaded.exports, require: n =>
+        n.endsWith('/design-tokens') ? h.load('src/design-tokens.ts') : modules[n] });
+      return factoryModules[name] = loaded.exports;
+    }
     if(name.endsWith('/crew/CrewOfflinePreparation'))return{CrewOfflinePreparation:'CrewOfflinePreparation'};
     if(name.endsWith('/crew/CrewTechnicalDetails')||name==='./CrewTechnicalDetails')return{CrewTechnicalDetails:'CrewTechnicalDetails'};
     if(name.endsWith('/crew/CrewLateClaimPanel')||name==='./CrewLateClaimPanel')return{CrewLateClaimPanel:'CrewLateClaimPanel'};
@@ -127,7 +137,14 @@ function screen(file, options = {}) {
     return h.load(path.relative(path.resolve(__dirname,'../..'),path.resolve(path.dirname(path.resolve(__dirname,'../..',file)),name))+'.ts');
   }},{filename:file});
   const render = () => { if(!alive)throw Error('unmounted');cursor=0;dirty=false;tree=module.exports[options.exportName??'default'](options.props??{});while(effects.length)effects.shift()(); };
-  const walk = n => !n?[]:Array.isArray(n)?n.flatMap(walk):typeof n==='object'?[n,...walk(n.props?.children)]:[];
+  const walk = n => {
+    if (!n) return [];
+    if (Array.isArray(n)) return n.flatMap(walk);
+    if (typeof n !== 'object') return [];
+    if (Object.values(factoryModules).some(m => m.CrewOfflineNotice && m.CrewOfflineNotice === n.type))
+      return [n, ...walk(n.type(n.props))];
+    return [n, ...walk(n.props?.children)];
+  };
   const nodes = () => walk(tree);
   const initialOtp = file.endsWith('/otp-verify.tsx') && !options.harness && !options.unconfirmedOtp && params.expiresAt ? seedOtp(params) : null;
   const flush = async () => { await initialOtp; for(let i=0;i<12;i++){await new Promise(r=>setImmediate(r));if(dirty)render();} };

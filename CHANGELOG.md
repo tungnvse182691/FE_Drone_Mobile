@@ -2,6 +2,8 @@
 
 ## 2026-12-07
 
+- Cảnh báo ngoại tuyến của Crew dùng chung một kiểu hiển thị. Tiêu đề nêu rõ việc đang bị chặn, nội dung cho biết bước tiếp theo và chi tiết có thể mở khi cần.
+
 - Crew có thể lưu nháp ghi nhận hư hỏng mới trong nhiệm vụ đang thực hiện. Khi có mạng, app tải ảnh, kiểm xác minh và gửi hồ sơ để PM xem xét hoặc để máy chủ đánh giá theo quyền sửa nhanh được cấp.
 
 - Crew có mục Khai báo muộn riêng cho Sửa chữa nhanh. Hồ sơ dùng bản ký bắt đầu đã lưu, hỗ trợ gửi bổ sung và đối soát lệnh sau khi mất phản hồi. Kết quả ngoại lệ không xác minh thời gian gốc, cấp quyền hồi tố hoặc đóng hạng mục sửa chữa.

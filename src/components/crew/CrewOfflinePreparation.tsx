@@ -1,3 +1,4 @@
+import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -181,6 +182,13 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const badgeTextStyle = meta.tone === 'ready' ? styles.badgeTextReady : meta.tone === 'warn' ? styles.badgeTextWarn : styles.badgeTextNeutral;
   const iconColor = meta.tone === 'ready' ? colors.success : colors.brandGold;
 
+  const signingUnavailable = !inspectionFailed && !errorState && persistedStatus === 'UNAVAILABLE' && !!unavailableNote;
+  const noticeTitle = inspectionFailed ? 'Chưa kiểm tra được dữ liệu offline'
+    : signingUnavailable ? 'Ký ngoại tuyến chưa khả dụng'
+      : errorState?.status === 'ERROR' ? 'Chưa tải được dữ liệu offline' : meta.label;
+  const noticeSummary = inspectionFailed ? 'Thử kiểm tra lại. Bản lưu vẫn được giữ.' : errorState?.message ??
+    (signingUnavailable ? unavailableNote ?? undefined : undefined);
+
   return (
     <Card style={styles.card}>
       <View style={styles.header}>
@@ -189,13 +197,14 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
         </View>
         <View style={styles.titleWrap}>
           <Text style={styles.title}>Dữ liệu offline</Text>
-          <View style={[styles.badge, badgeStyle]}>
+          {!noticeSummary ? <View style={[styles.badge, badgeStyle]}>
             <Text style={[styles.badgeText, badgeTextStyle]}>{meta.label}</Text>
-          </View>
+          </View> : null}
         </View>
       </View>
-      {inspectionFailed ? <Text accessibilityLiveRegion="polite" style={styles.note}>Chưa kiểm tra được dữ liệu offline. Thử lại để kiểm tra; bản lưu vẫn được giữ.</Text> : errorState?.message ? <Text accessibilityLiveRegion="polite" style={styles.note}>{errorState.message}</Text> : null}
-      {!inspectionFailed && !errorState && persistedStatus === 'UNAVAILABLE' && unavailableNote ? <Text style={styles.note}>{unavailableNote}{onOpenLocalDraft ? ' Bạn vẫn có thể lưu nháp thông thường trên máy.' : ''}</Text> : null}
+      {noticeSummary ? <CrewOfflineNotice title={noticeTitle}
+        summary={signingUnavailable && onOpenLocalDraft ? `${noticeSummary} Bạn vẫn có thể lưu nháp trên thiết bị.` : noticeSummary}
+        tone={inspectionFailed || errorState?.status === 'ERROR' ? 'error' : 'info'} /> : null}
       <View style={styles.footer}>
         {persistedStatus === 'UNAVAILABLE' && onOpenLocalDraft && !inspectionFailed ?
           <Button appearance="warm" title="Mở hồ sơ để lưu nháp" variant="primary" disabled={busy || checking} onPress={() => {if (!busy && !checking && sameQueueIdentity(identity)) onOpenLocalDraft();}} /> :
@@ -220,7 +229,6 @@ const styles = StyleSheet.create({
   badgeTextReady: { color: colors.success },
   badgeTextWarn: { color: '#8A6D14' },
   badgeTextNeutral: { color: colors.secondary },
-  note: { ...typography.bodyMd, color: colors.secondary },
   footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   action: { width: '100%', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
   actionPressed: { backgroundColor: colors.border },
