@@ -1,5 +1,5 @@
-import React, { useState, useMemo, useRef } from 'react';
-import { View, StyleSheet, Text, Pressable, Platform, StyleProp, ViewStyle } from 'react-native';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { View, StyleSheet, Text, Pressable, StyleProp, ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { mapMarkers, mapCoordinate, mapScriptJson, mapBridge, mapDocument } from './mapWebViewSafety';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -28,6 +28,8 @@ export interface RoadGuardMapProps {
   interactive?: boolean;
   offlineBannerText?: string;
   controlsTopOffset?: number;
+  controlsBottomOffset?: number;
+  fitPadding?: { top?: number; bottom?: number; left?: number; right?: number };
   appearance?: 'default' | 'crew' | 'operator';
 }
 
@@ -40,18 +42,42 @@ export function RoadGuardMapLibre({
   onMarkerPress,
   style,
   interactive = true,
-  offlineBannerText = 'Bản đồ chưa khả dụng. Chưa có bằng chứng bản đồ ngoại tuyến.',
+  offlineBannerText = 'Chưa thể mở bản đồ. Hãy thử tải lại.',
   controlsTopOffset = spacing.sm,
+  controlsBottomOffset = 0,
+  fitPadding,
   appearance = 'default',
 }: RoadGuardMapProps) {
   const webViewRef = useRef<WebView>(null);
   const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
   const [loadError, setLoadError] = useState(false);
+  const [basemapFailed, setBasemapFailed] = useState(false);
   const [reloadRevision, setReloadRevision] = useState(0);
+  const [containerHeight, setContainerHeight] = useState(0);
+  const [toolbarSize, setToolbarSize] = useState({ width: 0, height: 0 });
   const reloadMap = () => {
     setLoadError(false);
+    setBasemapFailed(false);
     setReloadRevision(revision => revision + 1);
   };
+  const compactToolbar = interactive && controlsBottomOffset > 0 && containerHeight > 0 &&
+    (containerHeight - controlsTopOffset - controlsBottomOffset - spacing.sm) < (appearance === 'crew' ? 316 : 256);
+  const effectivePadding = useMemo(() => {
+    const defaultRight = interactive && appearance === 'crew'
+      ? Math.max(60, (toolbarSize.width || (compactToolbar ? 108 : 56)) + 36)
+      : 60;
+    return {
+      top: Math.max(0, Math.round(fitPadding?.top ?? 70)),
+      bottom: Math.max(0, Math.round(fitPadding?.bottom ?? 70)),
+      left: Math.max(0, Math.round(fitPadding?.left ?? 60)),
+      right: Math.max(0, Math.round(fitPadding?.right != null ? Math.max(fitPadding.right, defaultRight) : defaultRight)),
+    };
+  }, [fitPadding?.top, fitPadding?.bottom, fitPadding?.left, fitPadding?.right, interactive, appearance, toolbarSize.width, compactToolbar]);
+  const initialPaddingRef = useRef(effectivePadding);
+  useEffect(() => {
+    const p = effectivePadding;
+    webViewRef.current?.injectJavaScript(`window.setFitPadding && window.setFitPadding(${p.top}, ${p.bottom}, ${p.left}, ${p.right}); true;`);
+  }, [effectivePadding]);
 
   const validMarkers=mapMarkers(markers);
   // Generate HTML for MapLibre GL JS (Official WebGL Engine)
@@ -171,8 +197,8 @@ export function RoadGuardMapLibre({
   <div id="map"></div>
   <script>
     try {
-      // Modern Google Maps style raster tiles
-      var styleStreet = {
+      // Combined raster style so toggling streets/satellite preserves zoom, pan, route and markers.
+      var combinedStyle = {
         version: 8,
         sources: {
           'google-streets': {
@@ -180,23 +206,7 @@ export function RoadGuardMapLibre({
             tiles: ['https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}'],
             tileSize: 256,
             attribution: '&copy; Google Maps &mdash; Ho&agrave;ng Hải GIS'
-          }
-        },
-        layers: [
-          {
-            id: 'google-streets-layer',
-            type: 'raster',
-            source: 'google-streets',
-            minzoom: 0,
-            maxzoom: 20
-          }
-        ]
-      };
-
-      // Modern Google Hybrid Satellite style raster tiles
-      var styleSatellite = {
-        version: 8,
-        sources: {
+          },
           'google-satellite': {
             type: 'raster',
             tiles: ['https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'],
@@ -206,9 +216,18 @@ export function RoadGuardMapLibre({
         },
         layers: [
           {
+            id: 'google-streets-layer',
+            type: 'raster',
+            source: 'google-streets',
+            layout: { visibility: 'visible' },
+            minzoom: 0,
+            maxzoom: 20
+          },
+          {
             id: 'google-satellite-layer',
             type: 'raster',
             source: 'google-satellite',
+            layout: { visibility: 'none' },
             minzoom: 0,
             maxzoom: 20
           }
@@ -217,13 +236,51 @@ export function RoadGuardMapLibre({
 
       var map = new maplibregl.Map({
         container: 'map',
-        style: '${layerType}' === 'satellite' ? styleSatellite : styleStreet,
+        style: combinedStyle,
         center: [${centerLng}, ${centerLat}],
         zoom: ${Number.isFinite(zoom)?Math.max(0,Math.min(22,zoom)):15},
         interactive: ${interactive===true},
         attributionControl: false,
         pitch: 35
       });
+
+      var rasterSource = 'google-streets';
+      var rasterFailed = false;
+      var rasterLoaded = false;
+      var failureReported = false;
+      var currentPadding = ${mapScriptJson(initialPaddingRef.current)};
+
+      // Raster loads independently of the task route and markers.
+      map.on('movestart', function() {
+        rasterFailed = false;
+        rasterLoaded = false;
+      });
+      map.on('error', function(event) {
+        if (event.sourceId === rasterSource && event.tile) rasterFailed = true;
+      });
+      map.on('sourcedata', function(event) {
+        if (event.sourceId === rasterSource && event.tile) rasterLoaded = true;
+      });
+      map.on('idle', function() {
+        var failed = rasterFailed && !rasterLoaded;
+        if ((!failed && !rasterLoaded) || failed === failureReported) return;
+        failureReported = failed;
+        if (window.ReactNativeWebView) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: failed ? 'BASEMAP_FAILED' : 'BASEMAP_RECOVERED' }));
+        }
+      });
+
+      window.setLayerType = function(nextLayer) {
+        var isSat = nextLayer === 'satellite';
+        rasterSource = isSat ? 'google-satellite' : 'google-streets';
+        rasterFailed = false;
+        rasterLoaded = false;
+        failureReported = false;
+        if (window.mapInstance && window.mapInstance.isStyleLoaded && window.mapInstance.isStyleLoaded()) {
+          window.mapInstance.setLayoutProperty('google-streets-layer', 'visibility', isSat ? 'none' : 'visible');
+          window.mapInstance.setLayoutProperty('google-satellite-layer', 'visibility', isSat ? 'visible' : 'none');
+        }
+      };
 
       var markers = ${markersJson};
       var route = ${routeJson};
@@ -307,7 +364,7 @@ export function RoadGuardMapLibre({
             route.forEach(function(c) { bounds.extend(c); });
           }
           map.fitBounds(bounds, {
-            padding: { top: 70, bottom: 70, left: 60, right: 60 },
+            padding: currentPadding,
             maxZoom: 16.5,
             duration: 800
           });
@@ -315,6 +372,13 @@ export function RoadGuardMapLibre({
       });
 
       window.mapInstance = map;
+      window.setFitPadding = function(top, bottom, left, right) {
+        var changed = currentPadding.top !== top || currentPadding.bottom !== bottom || currentPadding.left !== left || currentPadding.right !== right;
+        currentPadding = { top: top, bottom: bottom, left: left, right: right };
+        if (changed && window.mapInstance && window.mapInstance.isStyleLoaded && window.mapInstance.isStyleLoaded()) {
+          window.recenter();
+        }
+      };
       window.zoomIn = function() {
         if (window.mapInstance) window.mapInstance.zoomIn({ duration: 250 });
       };
@@ -333,7 +397,7 @@ export function RoadGuardMapLibre({
             route.forEach(function(c) { bounds.extend(c); });
           }
           window.mapInstance.fitBounds(bounds, {
-            padding: { top: 70, bottom: 70, left: 60, right: 60 },
+            padding: currentPadding,
             maxZoom: 16.5,
             duration: 700
           });
@@ -350,24 +414,31 @@ export function RoadGuardMapLibre({
 </body>
 </html>
     `;
-  }, [center, zoom, markers, routeCoordinates, layerType, interactive, onMarkerPress, fitTo, appearance]);
+  }, [center, zoom, markers, routeCoordinates, interactive, onMarkerPress, fitTo, appearance]);
 
   // Handle message from WebView (e.g. marker click)
   const handleMessage = (event: {nativeEvent:{data:string;url:string}}) => {
     const data=mapBridge(event.nativeEvent.data,event.nativeEvent.url,validMarkers);
     if(data?.type==='MARKER_CLICK')onMarkerPress?.(data.id);
     if(data?.type==='ERROR')setLoadError(true);
+    if(data?.type==='BASEMAP_FAILED')setBasemapFailed(true);
+    if(data?.type==='BASEMAP_RECOVERED')setBasemapFailed(false);
   };
   const renderOfflineFallback = () => (
     <View style={styles.offlineContainer} accessibilityLabel="Bản đồ chưa khả dụng">
       <MaterialIcons name="cloud-off" size={24} color={colors.neutral} />
       <Text style={typography.labelSm}>{offlineBannerText}</Text>
-      <Text>Không có bản đồ ngoại tuyến đã được xác minh.</Text>
     </View>
   );
 
   return (
-    <View style={[styles.container, style]}>
+    <View
+      style={[styles.container, style]}
+      onLayout={event => {
+        const h = Math.round(event.nativeEvent.layout.height);
+        if (h > 0 && h !== containerHeight) setContainerHeight(h);
+      }}
+    >
       {!loadError ? (
         <WebView<{}>
           key={reloadRevision}
@@ -382,6 +453,11 @@ export function RoadGuardMapLibre({
           source={{ html: mapHtml, baseUrl: 'about:blank' }}
           style={styles.webview}
           onMessage={handleMessage}
+          onLoadEnd={() => {
+            if (layerType === 'satellite') {
+              webViewRef.current?.injectJavaScript("window.setLayerType && window.setLayerType('satellite'); true;");
+            }
+          }}
           onError={() => setLoadError(true)}
           renderError={() => renderOfflineFallback()}
           scrollEnabled={false}
@@ -390,15 +466,36 @@ export function RoadGuardMapLibre({
         renderOfflineFallback()
       )}
 
+      {basemapFailed && !loadError ? (
+        <View pointerEvents="none" style={[styles.offlineBanner, interactive && styles.bannerWithControls, { top: controlsTopOffset }]}>
+          <MaterialIcons name="cloud-off" size={18} color={colors.primaryDark} accessible={false} />
+          <Text accessibilityLiveRegion="polite" style={styles.offlineBannerText}>
+            {interactive ? 'Lỗi tải nền bản đồ' : 'Chưa tải được nền bản đồ'}
+          </Text>
+        </View>
+      ) : null}
+
       {/* Overlay Map Controls Toolbar */}
       {interactive && (
-        <View style={[styles.controlsStack, { top: controlsTopOffset }]}>
+        <View
+          onLayout={event => {
+            const w = Math.round(event.nativeEvent.layout.width);
+            const h = Math.round(event.nativeEvent.layout.height);
+            if (w !== toolbarSize.width || h !== toolbarSize.height) setToolbarSize({ width: w, height: h });
+          }}
+          style={[styles.controlsStack, compactToolbar && styles.controlsCompact, { top: controlsTopOffset }]}
+        >
           {/* Group 1: Map Layers & Offline Mode */}
           <View style={styles.controlGroup}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Chuyển lớp bản đồ vệ tinh"
-              onPress={() => setLayerType(prev => (prev === 'streets' ? 'satellite' : 'streets'))}
+              onPress={() => {
+                const next = layerType === 'streets' ? 'satellite' : 'streets';
+                setLayerType(next);
+                setBasemapFailed(false);
+                webViewRef.current?.injectJavaScript(`window.setLayerType && window.setLayerType('${next}'); true;`);
+              }}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons
@@ -419,7 +516,7 @@ export function RoadGuardMapLibre({
               <MaterialIcons
                 name="refresh"
                 size={18}
-                color={loadError ? colors.warning : colors.neutral}
+                color={loadError || basemapFailed ? colors.warning : colors.neutral}
               />
             </Pressable>
           </View>
@@ -502,6 +599,10 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     zIndex: 15,
   },
+  controlsCompact: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+  },
   controlGroup: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -560,10 +661,9 @@ const styles = StyleSheet.create({
   },
   offlineBanner: {
     position: 'absolute',
-    top: spacing.sm,
     left: spacing.sm,
     right: spacing.sm,
-    backgroundColor: '#FEF3E2',
+    backgroundColor: warmColors.surfaceWarm,
     borderWidth: 1,
     borderColor: colors.warning,
     paddingHorizontal: spacing.sm,
@@ -574,9 +674,6 @@ const styles = StyleSheet.create({
     gap: 6,
     zIndex: 5,
   },
-  offlineBannerText: {
-    color: colors.primaryDark,
-    fontSize: 11,
-    fontWeight: '600',
-  },
+  bannerWithControls: { right: 48 + spacing.sm * 2 },
+  offlineBannerText: { ...typography.labelSm, color: colors.primaryDark, flexShrink: 1 },
 });

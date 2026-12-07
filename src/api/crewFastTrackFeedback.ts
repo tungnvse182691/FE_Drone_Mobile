@@ -95,7 +95,7 @@ const enumReasons:Record<string,[string,'crew'|'server']>={
 };
 export function fastTrackReason(reason:string){
   const entry=reasons[reason]??(/^(POLICY_|EXECUTION_)/.test(reason)?enumReasons[reason.replace(/^(POLICY_|EXECUTION_)/,'')]:undefined);
-  return {code:safeReasonCode(reason),message:entry?.[0]??`Điều kiện chưa có diễn giải: ${safeReasonCode(reason)}. Gửi mã này cho quản lý để đối chiếu.`,owner:entry?.[1]??'server'};
+  return {code:safeReasonCode(reason),message:entry?.[0]??'Liên hệ quản lý để kiểm tra điều kiện sửa nhanh.',owner:entry?.[1]??'server'};
 }
 
 const reconciliationLabels: Record<string, string> = {
@@ -122,8 +122,9 @@ const reviewBlockLabels: Record<string, string> = {
 };
 
 const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+// FastTrackTimeReconciler only classifies SERVER_ONLINE, SIGNED_CLAIM, MISSING, INVALID.
 const verifiedTime = (event: apiTimeEvent) => validTime(event.verifiedOriginalAt) &&
-  ['VERIFIED_ONLINE', 'VERIFIED_OFFLINE'].includes(event.timeProvenance ?? '');
+  event.timeProvenance === 'VERIFIED_ONLINE';
 const durableEvent = (event: apiTimeEvent) => event.sync?.durableAcknowledgment === true &&
   ['COMMITTED', 'REPLAYED'].includes(event.sync.state ?? '') &&
   [event.effectId, event.originId, event.originalActorId].every(value => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)) &&

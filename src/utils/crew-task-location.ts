@@ -39,12 +39,22 @@ export function crewTaskLocationMarkers(official: unknown, references?: FieldTas
   const markers: MapMarker[] = point ? [{
     id: 'defect-target', title: 'Vị trí hư hỏng', coordinate: [point.longitude, point.latitude], type: 'defect',
   }] : [];
-  for (const item of crewLocationReferences(references).items) {
-    const accuracy = item.accuracyMeters !== null
-      ? ` · Sai số ±${item.accuracyMeters} m` : '';
+  const { items } = crewLocationReferences(references);
+  const totals = new Map<string, number>();
+  const ordinals = new Map<string, number>();
+  for (const item of items) totals.set(item.sourceKind, (totals.get(item.sourceKind) ?? 0) + 1);
+  for (const item of items) {
+    const ordinal = (ordinals.get(item.sourceKind) ?? 0) + 1;
+    ordinals.set(item.sourceKind, ordinal);
+    const title = (totals.get(item.sourceKind) ?? 0) > 1 ? `${item.label} ${ordinal}` : item.label;
+    const accuracyValue = item.accuracyMeters !== null
+      ? (item.accuracyMeters >= 10 ? Math.round(item.accuracyMeters) : Math.round(item.accuracyMeters * 10) / 10)
+      : null;
+    const accuracy = accuracyValue !== null
+      ? ` · Sai số ±${accuracyValue} m` : '';
     const meaning = item.positionMeaning === 'DRONE_REFERENCE_NOT_GROUND_LOCATION' || item.sourceKind === 'AI_DETECTION'
-      ? 'Tham khảo, chưa xác minh điểm hư hỏng' : 'Vị trí ghi nhận từ ảnh';
-    markers.push({ id: item.id, title: item.label, type: 'survey',
+      ? 'Tham chiếu Drone, chưa xác minh điểm hư hỏng' : 'GPS ghi nhận từ ảnh';
+    markers.push({ id: item.id, title, type: 'survey',
       coordinate: [item.longitude, item.latitude], subtitle: `${meaning}${accuracy}` });
   }
   return markers;

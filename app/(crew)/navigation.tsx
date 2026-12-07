@@ -98,6 +98,10 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
     })
   ).current;
 
+  const visibleSheetHeight = isCollapsed
+    ? collapsedHeaderHeightRef.current + Math.max(spacing.md, insets.bottom)
+    : sheetHeight;
+
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={styles.map}>
@@ -107,6 +111,8 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
           center={markers[0].coordinate}
           zoom={16}
           controlsTopOffset={headerHeight + spacing.md}
+          controlsBottomOffset={visibleSheetHeight}
+          fitPadding={{ top: headerHeight + spacing.md + 20, bottom: visibleSheetHeight + 28, left: 48 }}
           markers={markers}
         /> : <View style={styles.missingMap}>
           <View style={styles.emptyContent}>

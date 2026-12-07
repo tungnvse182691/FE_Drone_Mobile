@@ -25,14 +25,14 @@ test('cached location requires same current task, actor, assignment and version;
  assert.equal(p.crewTaskWithCachedLocation(task,cached,'other').coordinates,null);
 });
 
-test('technical disclosure starts compact and exposes exact selectable values only on request',()=>{
+test('technical disclosure starts hidden and exposes exact selectable values only on request',()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs');
  const id='a04d9ca8-2464-4c0b-829a-79994154bd10';
  const s=screen('src/components/crew/CrewTechnicalDetails.tsx',{exportName:'CrewTechnicalDetails',props:{rows:[['Mã nhiệm vụ',id],['Chế độ','Sửa chữa nhanh có điều kiện']]}});
  const texts=()=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join(''));
  const toggle=()=>s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityRole==='button');
- s.render();assert.ok(!texts().includes(id));assert.ok(texts().includes('a04d9ca8…bd10'));
- assert.ok(texts().includes('Sửa chữa nhanh có điều kiện'));assert.equal(toggle().props.accessibilityState.expanded,false);
+ s.render();assert.ok(!texts().includes(id));assert.ok(!texts().includes('a04d9ca8…bd10'));
+ assert.ok(!texts().includes('Sửa chữa nhanh có điều kiện'));assert.equal(toggle().props.accessibilityState.expanded,false);
  toggle().props.onPress();s.render();assert.ok(texts().includes(id));
  assert.ok(s.nodes().find(n=>n.type==='Text'&&n.props.children.includes(id)).props.selectable);
  assert.equal(toggle().props.accessibilityState.expanded,true);
@@ -89,4 +89,57 @@ test('DATA-01 references support legacy detail, reject invalid positions and kee
   assert.doesNotMatch(markers[1].subtitle, /Sai số/);
   assert.equal(location.crewTaskLocationMarkers(official, references).length, 3);
   assert.equal(location.crewTaskLocationMarkers(null, { ...references, version: 'invalid' }).length, 0);
+});
+
+
+test('Multiple GPS references of the same source have distinct map and direction labels', () => {
+  const { crewTaskLocationMarkers, crewLocationReferences } = harness().load('src/utils/crew-task-location.ts');
+  const report = { sourceKind: 'REPORT', sourceId: 'report', positionMeaning: 'PHOTO_CAPTURE_REFERENCE',
+    latitude: 10.5, longitude: 106.5, accuracyMeters: 47.739 };
+  const refs = { version: 'a'.repeat(64), items: [report, { ...report, accuracyMeters: 15 }] };
+  const markers = crewTaskLocationMarkers(null, refs);
+  assert.equal(markers[0].title, 'Ảnh Reporter 1');
+  assert.equal(markers[1].title, 'Ảnh Reporter 2');
+  assert.notEqual(markers[0].id, markers[1].id);
+  assert.match(markers[0].subtitle, /±48 m/);
+  assert.match(markers[1].subtitle, /±15 m/);
+  assert.equal(crewLocationReferences(refs).items[0].accuracyMeters, 47.739);
+});
+
+test('Crew map distinguishes the defect target, reference GPS and missing location', async () => {
+  const {screen} = require('./helpers/roadfe-screen.cjs');
+  const report = {sourceKind:'REPORT', sourceId:'photo', positionMeaning:'PHOTO_CAPTURE_REFERENCE', latitude:10.5, longitude:106.5};
+  const drone = {...report, sourceKind:'AI_DETECTION', sourceId:'flight', positionMeaning:'DRONE_REFERENCE_NOT_GROUND_LOCATION'};
+  const references = {version:'a'.repeat(64), items:[report, drone]};
+  const target = {latitude:10, longitude:106};
+  for (const [defectTarget, locationReferences, heading] of [
+    [target, references, 'Vị trí hư hỏng'],
+    [null, references, '2 điểm GPS tham khảo'],
+    [null, null, 'Chưa có dữ liệu vị trí'],
+  ]) {
+    const s = screen('src/components/crew/CrewTaskMap.tsx', {exportName:'CrewTaskMap', props:{projectId:'project', taskId:'task'}, modules:{
+      '../../api/crewSafetyWorkflow':{
+        currentQueueIdentity:() => ({actor:'crew'}), crewReadGuard() {},
+        readAssignedFieldFacts:async () => ({defectTarget, locationReferences, assignmentId:'assignment', etag:'tag'}),
+      },
+      '../../offline/upload-queue':{sameQueueIdentity:() => true},
+      '../map/RoadGuardMapLibre':{RoadGuardMapLibre:'RoadGuardMapLibre'},
+      './CrewLocationDirections':{CrewLocationDirections:'CrewLocationDirections'},
+      'react-native':{StyleSheet:{create:value => value}, useWindowDimensions:() => ({width:411, height:800, fontScale:1}), Text:'Text', View:'View'},
+    }});
+    s.render(); await s.flush();
+    const texts = s.nodes().filter(n => n.type === 'Text').flatMap(n => n.props.children);
+    assert.ok(texts.includes(heading), `Expected map heading: ${heading}`);
+    assert.equal(texts.some(text => String(text).includes('đối chiếu vị trí hư hỏng tại hiện trường')), !defectTarget && !!locationReferences);
+    const directions = s.nodes().find(n => n.type === 'CrewLocationDirections');
+    assert.deepEqual(directions.props.target, defectTarget);
+    assert.equal(directions.props.references, locationReferences);
+    if (!defectTarget && locationReferences) {
+      const markers = s.nodes().find(n => n.type === 'RoadGuardMapLibre').props.markers;
+      assert.ok(markers.every(marker => marker.type === 'survey'));
+      assert.match(markers[0].subtitle, /GPS ghi nhận từ ảnh/);
+      assert.match(markers[1].subtitle, /Tham chiếu Drone/);
+    }
+    s.unmount();
+  }
 });

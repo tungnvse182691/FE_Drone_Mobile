@@ -11,17 +11,19 @@ function reviewedScreen(stage,rows){
 }
 test('W1-01 restored history reaches Progress/Complete without authorizing new start after PM review',async()=>{
  for(const stage of ['progress','closeout']){
- const f=reviewedScreen(stage,[{key:'assessment',operation:'assessment',phase:'CONFIRMED',receipt:{data:{readiness:'READY'}}}]);
+ const receiptId='history-receipt-fixture';
+ const f=reviewedScreen(stage,[{key:'assessment',operation:'assessment',phase:'CONFIRMED',receipt:{data:{id:receiptId,readiness:'READY'}}}]);
+ const hasReceiptDetails=n=>n.type==='CrewTechnicalDetails'&&n.props.rows.some(([label,value])=>label==='Mã biên nhận'&&value===receiptId);
  f.s.render();await f.s.flush();
- assert.ok(!JSON.stringify(f.s.nodes()).includes('Biên nhận máy chủ đã lưu.'));
+ assert.ok(!f.s.nodes().some(hasReceiptDetails));
  await f.s.press(stage==='closeout'?'Phương án và lịch sử':'Xem lịch sử và thông tin kỹ thuật');await f.s.flush();
- assert.ok(JSON.stringify(f.s.nodes()).includes('Biên nhận máy chủ đã lưu.'));
  const expanded=f.s.nodes();
  const disclosure=expanded.findIndex(n=>n.props.title==='Thu gọn thông tin');
- const receipt=expanded.findIndex(n=>n.type==='Text'&&JSON.stringify(n.props.children).includes('Biên nhận máy chủ đã lưu.'));
- assert.ok(receipt>disclosure,'confirmed receipt must expand below the pressed disclosure, not above the closeout card');
+ const receipt=expanded.findIndex(hasReceiptDetails);
+ assert.ok(disclosure>=0&&receipt>disclosure,'confirmed receipt details must follow the history disclosure');
+ assert.ok(!expanded.some(n=>n.type==='Text'&&JSON.stringify(n.props.children).includes(receiptId)));
  await f.s.press('Thu gọn thông tin');await f.s.flush();
- assert.ok(!JSON.stringify(f.s.nodes()).includes('Biên nhận máy chủ đã lưu.'));
+ assert.ok(!f.s.nodes().some(hasReceiptDetails));
 
  if(stage==='progress')assert.equal(f.s.nodes().find(n=>n.props.title==='Bắt đầu thi công').props.disabled,true);
  assert.equal(f.posts(),0);f.s.unmount();

@@ -131,7 +131,7 @@ test('owner FT maps every current policy/execution enum reason and leaves unknow
  const {api}=feedbackFixture();const enums=['NOTCONFIGURED','UNKNOWNMEASUREMENT','WRONGUNIT','THRESHOLDNOTMET','STOPCONDITION','MEASUREONLY','UNPROVENTIME','EXPIRED','SCOPEMISMATCH','CURRENTAUTHORITYDENIED','ROADNOTHANDEDOVER','COVERAGEUNKNOWN','COVERAGEDENIED','POLICYUNAVAILABLE','LOCATIONUNVERIFIED','CHECKLISTINCOMPLETE','REVOKED'];
  for(const prefix of ['POLICY_','EXECUTION_'])for(const code of enums)assert.ok(!api.fastTrackReason(prefix+code).message.includes('chưa có diễn giải'));
  for(const code of ['ASSESSMENT_REQUIRED','POLICY_UNAVAILABLE','COVERAGE_PARTIAL_OR_MISMATCH','COVERAGE_AMBIGUOUS','SOURCE_STALE'])assert.ok(!api.fastTrackReason(code).message.includes('chưa có diễn giải'));
- const unknown=api.fastTrackReason('FUTURE_<code>\n');assert.equal(unknown.code,'FUTURE_code');assert.match(unknown.message,/FUTURE_code/);assert.equal(unknown.owner,'server');assert.equal(api.fastTrackReason('ASSESSMENT_REQUIRED').owner,'crew');assert.equal(api.fastTrackReason('POLICY_UNAVAILABLE').owner,'server');
+ const unknown=api.fastTrackReason('FUTURE_<code>\n');assert.equal(unknown.code,'FUTURE_code');assert.doesNotMatch(unknown.message,/FUTURE_code/);assert.equal(unknown.owner,'server');assert.equal(api.fastTrackReason('ASSESSMENT_REQUIRED').owner,'crew');assert.equal(api.fastTrackReason('POLICY_UNAVAILABLE').owner,'server');
 });
 test('owner FT submit feedback groups each sample and excludes advisory UNKNOWN guidance',()=>{
  const {measurementSubmitFeedback}=harness().load('src/utils/crew-draft-feedback.ts');

@@ -251,7 +251,7 @@ test('Crew incomplete assessment shows server reasons without technical disclosu
  const text=JSON.stringify(f.s.nodes());
  assert.ok(text.includes('Bổ sung vị trí quan sát.'));
  assert.ok(text.includes('Bổ sung loại đo nhiệm vụ yêu cầu.'));
- assert.ok(text.includes('Điều kiện chưa có diễn giải: NEW_SERVER_REASON. Gửi mã này cho quản lý để đối chiếu.'));
+ assert.ok(text.includes('Liên hệ quản lý để kiểm tra điều kiện sửa nhanh.'));
  assert.ok(f.s.nodes().some(n=>n.props.title==='Mở hồ sơ để bổ sung'));
  assert.ok(!text.includes('Ảnh và số đo đã lưu được giữ nguyên. Sửa phần còn thiếu'));
  assert.ok(text.includes('Cần bổ sung đánh giá'));

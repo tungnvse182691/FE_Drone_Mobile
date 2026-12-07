@@ -60,7 +60,7 @@ export function CrewPhotoInfo(props: Props) {
   </View>;
   return <>
     <CrewPressable accessibilityRole="button" accessibilityLabel={`Thông tin ảnh: ${props.label}`} onPress={() => setOpen(true)} style={({ pressed }) => [styles.trigger, props.triggerVariant === 'inline' && styles.inlineTrigger, pressed && styles.pressed]}>
-      {props.triggerVariant === 'inline' ? <MaterialIcons name="info-outline" size={18} color={props.reporterPhoto ? warmColors.accentText : colors.primaryDark} /> : null}
+      {props.triggerVariant === 'inline' ? <MaterialIcons name="info-outline" size={18} color={props.reporterPhoto ? warmColors.accentText : warmColors.primaryDark} /> : null}
       <Text style={[styles.triggerText, props.reporterPhoto && styles.reporterTriggerText, props.triggerVariant === 'inline' && styles.inlineText]}>Thông tin ảnh</Text>
     </CrewPressable>
     <Modal visible={open} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={close}>

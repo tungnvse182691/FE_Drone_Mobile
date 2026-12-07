@@ -64,6 +64,8 @@ export {
   fieldSubmissionSummary,
 } from '../../src/utils/crew-field-presentation';
 
+import { CrewTechnicalDetails } from '../../src/components/crew/CrewTechnicalDetails';
+
 function safeFieldErrorDetail(error: unknown): string {
   const status=(error as {response?:{status?:number}})?.response?.status;
   const stage=(error as {uploadStage?:unknown})?.uploadStage;
@@ -147,7 +149,7 @@ function SubmissionMeasurements({ submission, awaitingReview }: { submission: Fi
     </View> : null}
     {measurements.length ? <View style={styles.submissionSection}>
       <Text accessibilityRole="header" style={styles.submissionSectionTitle}>Số đo hiện trường</Text>
-      {measurements.map(m => <View key={m.sampleId} style={styles.measurementResult}>
+      {measurements.map((m, index) => <View key={m.sampleId} style={[styles.measurementResult, index > 0 && styles.measurementResultDivider]}>
         <Text style={styles.resultMeasureLabel}>{fieldMeasurementTitle(m.type)}</Text>
         <Text style={m.value == null ? styles.resultMeasureLabel : styles.resultMeasureValue}>
           {m.value == null ? 'Chưa đo' : `${m.value} ${m.unit}`}
@@ -190,12 +192,12 @@ function SubmittedEvidence({ submission, draft, busy, onOpen }: {
         </View>
         {fileId ? <MaterialIcons name="chevron-right" size={22} color={colors.primaryDark} accessible={false} /> : null}
       </>;
-      return <View key={evidence.captureOriginId}>
+      return <View key={evidence.captureOriginId} style={[styles.submissionPhotoItem, index > 0 && styles.submissionPhotoDivider]}>
         {fileId ? <CrewPressable accessibilityRole="button" accessibilityLabel={`Xem ảnh ${index + 1}: ${label}`}
           accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => onOpen(fileId, evidence.checksumSha256)}
           style={({ pressed }) => [styles.submissionPhoto, pressed && styles.refreshPressed]}>{row}</CrewPressable> :
           <View style={styles.submissionPhoto}>{row}</View>}
-        <CrewPhotoInfo label={caption} coordinates={evidence.coordinates} capturedAt={evidence.capturedAt} localMetadata={false} serverMetadata />
+        <CrewPhotoInfo label={caption} coordinates={evidence.coordinates} capturedAt={evidence.capturedAt} localMetadata={false} serverMetadata triggerVariant="inline" />
       </View>;
     })}
   </View>;
@@ -268,6 +270,9 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
         <SubmissionPosition proof={result.locationProof}/>
         <SubmittedEvidence submission={result} busy={opening} onOpen={(fileId, checksum) => void openPhoto(fileId, checksum)}/>
         <EarlierSubmissionLink task={task} parentId={result.parentId === result.id ? null : result.parentId}/>
+        {result.missingReasons?.length ? <CrewTechnicalDetails rows={[
+          ['Mã thông tin còn thiếu', [...new Set(result.missingReasons)].join(', ')],
+        ]}/> : null}
       </Card>:null}
     </View>
     <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
@@ -798,7 +803,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   </>}>
     <View style={styles.content}>
       <Card style={[styles.card,styles.taskSummary]}>
-        <View style={styles.identity}><Text style={styles.taskCode}>{task.wo_code||`ID nhiệm vụ: ${task.id.slice(0,8)}`}</Text></View>
+        {task.wo_code ? <View style={styles.identity}><Text style={styles.taskCode}>{task.wo_code}</Text></View> : null}
         <Text style={styles.taskTitle}>{task.title||'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.taskStatusRow}>
           <Text style={styles.resultLabel}>Trạng thái nhiệm vụ</Text>
@@ -853,6 +858,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
         <SubmittedEvidence submission={latest} draft={draft} busy={busy} onOpen={(fileId,checksum)=>void run('download',fileId,checksum)}/>
         <EarlierSubmissionLink task={task} parentId={latest.parentId === latest.id ? null : latest.parentId}/>
+        {latest.missingReasons?.length ? <CrewTechnicalDetails rows={[
+          ['Mã thông tin còn thiếu', [...new Set(latest.missingReasons)].join(', ')],
+        ]}/> : null}
       </Card>:serverLoaded&&!loading?<Card style={styles.card}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Chưa có hồ sơ đã gửi.</Text></Card>:null}
       <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
         <View style={styles.previewBackdrop} accessibilityViewIsModal>
@@ -1124,16 +1132,19 @@ const styles = StyleSheet.create({
   submissionSection: {gap:spacing.sm,marginTop:spacing.sm,paddingTop:spacing.md,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.border},
   submissionSectionTitle: {...typography.titleMd,color:colors.neutral,flexShrink:1},
   submissionRevision: {...typography.labelSm,color:colors.secondary,backgroundColor:colors.shell,borderRadius:radius.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs},
-  submissionFact: {gap:spacing.xs / 2,flexGrow:1,flexShrink:1},
+  submissionFact: {gap:spacing.xs / 2,flexGrow:1,flexShrink:1,minWidth:120},
   submissionFactLabel: {...typography.caption,color:colors.secondary},
-  submissionFactValue: {...typography.bodyMd,color:colors.neutral},
+  submissionFactValue: {...typography.labelLg,color:colors.neutral},
   measurementResult: {gap:spacing.xs,paddingVertical:spacing.sm},
+  measurementResultDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:spacing.md},
   resultMeasureLabel: {...typography.labelLg,color:colors.neutral},
   resultMeasureValue: {...typography.headlineLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
-  measurementMetadata: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,marginTop:spacing.xs},
+  measurementMetadata: {flexDirection:'row',flexWrap:'wrap',gap:spacing.md,marginTop:spacing.xs},
   resultHeading: {flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,flexWrap:'wrap'},
   resultValue: {...typography.titleMd,color:colors.neutral,flexShrink:1,fontVariant:['tabular-nums']},
   resultLabel: {...typography.bodyMd,color:colors.secondary,minWidth:96,flexShrink:1},
+  submissionPhotoItem: {gap:spacing.xs / 2},
+  submissionPhotoDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:spacing.sm},
   submissionPhoto: {flexDirection:'row',minHeight:56,alignItems:'center',gap:spacing.sm,paddingVertical:spacing.xs},
   submissionPhotoThumb: {width:52,height:52,borderRadius:radius.md,overflow:'hidden',alignItems:'center',justifyContent:'center',backgroundColor:colors.shell},
   removeMeasurement: {width:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.surfaceAlt},

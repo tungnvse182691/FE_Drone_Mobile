@@ -47,6 +47,8 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
   const coordinates = source ? crewRouteCoordinates(source) : [];
   const markers = crewTaskLocationMarkers(target, facts?.locationReferences);
   const center = coordinates[0] ?? markers[0]?.coordinate;
+  const locationHeading = target ? 'Vị trí hư hỏng'
+    : markers.length ? `${markers.length} điểm GPS tham khảo` : 'Chưa có dữ liệu vị trí';
   return <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại nhiệm vụ" onPress={() => {
@@ -61,8 +63,15 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
       {facts?.geometry ? <View style={styles.selector}><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choices}>
         {[{ id: null, label: 'Tuyến' }, ...facts.geometry.segments.map(s => ({ id: s.id, label: `Đoạn ${s.sequence}` }))].map(choice => <Pressable key={choice.id ?? 'route'} accessibilityRole="button" accessibilityState={{ selected: selectedSegment === choice.id }} onPress={() => setSelectedSegment(choice.id)} style={[styles.choice, selectedSegment === choice.id && styles.active]}><Text style={[styles.actionLabel, selectedSegment === choice.id && styles.activeLabel]}>{choice.label}</Text></Pressable>)}
       </ScrollView></View> : null}
-      <View style={styles.canvas}>{center ? <RoadGuardMapLibre appearance="crew" key={selectedSegment ?? 'route'} style={styles.canvas} center={center} routeCoordinates={coordinates} fitTo={markers.some(marker => marker.type === 'survey') ? 'all' : 'route'} markers={markers} /> : <View style={styles.center}><View style={styles.statePanel}><MaterialIcons name="location-off" size={28} color={colors.brandGold} /><View style={styles.stateCopy}><Text style={styles.heading}>Chưa có vị trí bản đồ</Text><Text style={styles.body}>Chưa có vị trí bản đồ cho phần đang chọn.</Text><Text style={styles.hint}>Có thể tải lại để kiểm tra dữ liệu mới hoặc quay lại nhiệm vụ.</Text></View></View></View>}</View>
-      <View style={styles.footer}><MaterialIcons name="place" size={22} color={colors.secondary} /><View style={styles.title}><Text style={styles.sourceLabel}>Vị trí từ hồ sơ nhiệm vụ</Text><Text style={styles.body}>{target ? 'Điểm hư hại từ hồ sơ nhiệm vụ' : 'Chưa có vị trí hư hại'}</Text>{!coordinates.length ? <Text style={styles.hint}>{facts?.geometry ? 'Phần đang chọn chưa có hình học bản đồ.' : 'Tuyến chưa sẵn sàng.'}</Text> : null}</View></View>
+      <View style={styles.canvas}>{center ? <RoadGuardMapLibre appearance="crew" key={selectedSegment ?? 'route'} style={styles.canvas} center={center} routeCoordinates={coordinates} fitTo={markers.some(marker => marker.type === 'survey') ? 'all' : 'route'} markers={markers} /> : <View style={styles.center}><View style={styles.statePanel}><MaterialIcons name="location-off" size={28} color={colors.brandGold} /><View style={styles.stateCopy}><Text style={styles.heading}>{locationHeading}</Text><Text style={styles.hint}>Có thể tải lại để kiểm tra dữ liệu mới hoặc quay lại nhiệm vụ.</Text></View></View></View>}</View>
+      {center ? <View style={styles.footer}>
+        <MaterialIcons name="place" size={22} color={colors.secondary} accessible={false} />
+        <View style={styles.title}>
+          <Text style={styles.sourceLabel}>{locationHeading}</Text>
+          {!target && markers.length > 0 ? <Text style={styles.hint}>Dùng các điểm này để dẫn đường và đối chiếu vị trí hư hỏng tại hiện trường.</Text> : null}
+          {!coordinates.length ? <Text style={styles.hint}>{facts?.geometry ? 'Chưa có đường tuyến cho phần đang chọn.' : 'Tuyến chưa sẵn sàng.'}</Text> : null}
+        </View>
+      </View> : null}
       {facts ? <ScrollView style={[styles.directions, { maxHeight: height * 0.38 }]}>
         <CrewLocationDirections projectId={projectId} taskId={taskId} assignmentId={facts.assignmentId} etag={facts.etag}
           target={target} references={facts.locationReferences} />

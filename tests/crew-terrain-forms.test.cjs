@@ -23,6 +23,58 @@ test('FastTrack durable sync never becomes verified time or acceptance',()=>{
   s.unmount();
 });
 
+test('FastTrack distinguishes verified online events from unverified physical execution time',()=>{
+  const t=ftTiming();
+  t.start={claimedAt:'2026-12-06T10:00:00Z',serverReceivedAt:'2026-12-06T10:00:00Z',verifiedOriginalAt:'2026-12-06T10:00:00Z',timeProvenance:'VERIFIED_ONLINE'};
+  t.finish={claimedAt:'2026-12-06T11:00:00Z',serverReceivedAt:'2026-12-06T11:00:00Z',verifiedOriginalAt:'2026-12-06T11:00:00Z',timeProvenance:'VERIFIED_ONLINE'};
+  t.fastTrack.timeReconciliation={eventPattern:'ONLINE',status:'SERVER_EVENTS_IN_WINDOW',startSource:'SERVER_ONLINE',finishSource:'SERVER_ONLINE',originalTimeVerified:false};
+  const s=readback({mode:'FAST_TRACK',status:'Submitted',bindingId:'binding',executionTime:t});s.render();
+  assert.match(visible(s),/Các mốc thao tác đã xác minh online\. Chưa xác minh thời gian thi công thực tế\./);
+  assert.match(visible(s),/Máy chủ ghi nhận trong hạn/);
+  assert.doesNotMatch(visible(s),/Giờ thi công gốc chưa được xác minh/);
+  s.unmount();
+
+  // VERIFIED_OFFLINE is not accepted by FastTrack contract and must remain unverified.
+  const offline=ftTiming();
+  offline.start={claimedAt:'2026-12-06T10:00:00Z',serverReceivedAt:'2026-12-06T10:05:00Z',verifiedOriginalAt:'2026-12-06T10:00:00Z',timeProvenance:'VERIFIED_OFFLINE'};
+  offline.finish={claimedAt:'2026-12-06T11:00:00Z',serverReceivedAt:'2026-12-06T11:05:00Z',verifiedOriginalAt:'2026-12-06T11:00:00Z',timeProvenance:'VERIFIED_OFFLINE'};
+  const so=readback({mode:'FAST_TRACK',status:'Submitted',bindingId:'binding',executionTime:offline});so.render();
+  assert.match(visible(so),/Giờ thi công gốc chưa được xác minh/);
+  assert.doesNotMatch(visible(so),/đã xác minh online/);
+  so.unmount();
+});
+
+test('FastTrack summary variant links to dedicated screen and detail variant preserves durable receipt without duplicate reconciliation',()=>{
+  let opened=0;
+  const t=ftTiming();
+  t.start={claimedAt:'2026-12-06T10:00:00Z',serverReceivedAt:'2026-12-06T10:00:00Z',verifiedOriginalAt:'2026-12-06T10:00:00Z',timeProvenance:'VERIFIED_ONLINE'};
+  t.finish={claimedAt:'2026-12-06T11:00:00Z',serverReceivedAt:'2026-12-06T11:05:00Z',verifiedOriginalAt:null,timeProvenance:'UNCERTAIN',
+    effectId:'00000000-0000-4000-8000-000000000001',originId:'00000000-0000-4000-8000-000000000002',
+    originalActorId:'00000000-0000-4000-8000-000000000003',contentHash:'a'.repeat(64),sync:{state:'COMMITTED',durableAcknowledgment:true}};
+  t.fastTrack.timeReconciliation={eventPattern:'MIXED',status:'ADMISSIONS_IN_WINDOW',startSource:'SERVER_ONLINE',finishSource:'SIGNED_CLAIM',originalTimeVerified:false};
+  const ctx={mode:'FAST_TRACK',status:'Submitted',bindingId:'binding',executionTime:t};
+  const sum=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
+    exportName:'CrewRepairExecutionReadback',props:{context:ctx,taskId:'task',assignmentId:'assignment',variant:'summary',onOpenDetails:()=>{opened++;}},
+    modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
+  });
+  sum.render();
+  assert.doesNotMatch(visible(sum),/Bắt đầu thi công|Kết thúc thi công|HYBRID/);
+  sum.nodes().find(n=>n.props.accessibilityLabel==='Xem chi tiết thời gian và đối chiếu').props.onPress();
+  assert.equal(opened,1);sum.unmount();
+
+  const det=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
+    exportName:'CrewRepairExecutionReadback',props:{context:ctx,taskId:'task',assignmentId:'assignment',variant:'detail'},
+    modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
+  });
+  det.render();
+  assert.match(visible(det),/Máy chủ ghi nhận trong hạn\./);
+  assert.doesNotMatch(visible(det),/Máy chủ tiếp nhận cả hai mốc trong thời hạn\./);
+  assert.match(visible(det),/Mốc thi công/);
+  const rows=det.nodes().find(n=>n.props.rows).props.rows;
+  assert.ok(rows.some(r=>r[0]==='Kết thúc · đồng bộ'&&r[1].includes('COMMITTED')&&r[1].includes('durable')));
+  det.unmount();
+});
+
 test('FastTrack optional diagnostics remain backward compatible and unknown values fail closed',()=>{
   for(const t of [undefined,null,{...ftTiming(),bindingId:'other'}, {...ftTiming(),fastTrack:null}]){
     const s=readback({mode:'FAST_TRACK',bindingId:'binding',executionTime:t});s.render();assert.equal(s.nodes().length,0);s.unmount();

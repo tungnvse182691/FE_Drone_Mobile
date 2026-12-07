@@ -55,10 +55,10 @@ export function fieldMissingReasonLabel(reason: string): string {
     AFTER_EVIDENCE_MISSING: 'Chưa có ảnh sau sửa',
     AFTER_ATTEMPT_BINDING_UNAVAILABLE: 'Ảnh sau sửa chưa liên kết được lượt sửa chữa',
   };
-  return labels[reason] ?? `Máy chủ trả mã chưa có diễn giải: ${reason}`;
+  return labels[reason] ?? 'Cần đối chiếu thông tin còn thiếu với quản lý';
 }
 
-export function fieldMissingReasonLabels(reasons: string[] | null | undefined): string[] { return (reasons ?? []).filter(Boolean).map(fieldMissingReasonLabel); }
+export function fieldMissingReasonLabels(reasons: string[] | null | undefined): string[] { return [...new Set((reasons ?? []).filter(Boolean).map(fieldMissingReasonLabel))]; }
 
 export function fieldTaskReadOnly(status: string | null | undefined): boolean { return status === 'Submitted' || status === 'Completed'; }
 

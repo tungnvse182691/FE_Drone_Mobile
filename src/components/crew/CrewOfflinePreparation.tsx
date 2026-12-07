@@ -139,7 +139,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const unavailableNote = reason ? {
     ANDROID_UNSUPPORTED:'Android hiện tại chưa hỗ trợ ký offline.',
     MODULE_UNAVAILABLE:'Bản ứng dụng này chưa có tính năng ký offline.',
-    NATIVE_ACCEPTANCE_PENDING:'Tính năng ký offline chưa được nghiệm thu cho bản phát hành này.',
+    NATIVE_ACCEPTANCE_PENDING:'Cần kết nối mạng để gửi hồ sơ.',
     KEY_UNAVAILABLE:'Khóa bảo mật trên thiết bị chưa đáp ứng ký offline.',
     DEVICE_REVOKED:'Đăng ký ký offline của thiết bị đã bị thu hồi.',
   }[reason] : '';
@@ -183,27 +183,45 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const iconColor = meta.tone === 'ready' ? colors.success : colors.brandGold;
 
   const signingUnavailable = !inspectionFailed && !errorState && persistedStatus === 'UNAVAILABLE' && !!unavailableNote;
+  const localDraftOnly = signingUnavailable && !!onOpenLocalDraft;
   const noticeTitle = inspectionFailed ? 'Chưa kiểm tra được dữ liệu offline'
-    : signingUnavailable ? 'Ký ngoại tuyến chưa khả dụng'
-      : errorState?.status === 'ERROR' ? 'Chưa tải được dữ liệu offline' : meta.label;
-  const noticeSummary = inspectionFailed ? 'Thử kiểm tra lại. Bản lưu vẫn được giữ.' : errorState?.message ??
-    (signingUnavailable ? unavailableNote ?? undefined : undefined);
+    : errorState?.status === 'ERROR' ? 'Chưa tải được dữ liệu offline' : meta.label;
+  const noticeSummary = inspectionFailed ? 'Thử kiểm tra lại. Bản lưu vẫn được giữ.' : errorState?.message;
 
   return (
     <Card style={styles.card}>
       <View style={styles.header}>
         <View style={[styles.iconBox, meta.tone === 'warn' && styles.iconBoxWarn]}>
-          <MaterialIcons name={meta.icon} size={20} color={iconColor} />
+          <MaterialIcons name={localDraftOnly ? 'edit-note' : meta.icon} size={20} color={iconColor} accessible={false} />
         </View>
         <View style={styles.titleWrap}>
-          <Text style={styles.title}>Dữ liệu offline</Text>
-          {!noticeSummary ? <View style={[styles.badge, badgeStyle]}>
+          <Text style={styles.title} accessibilityRole="header">
+            {localDraftOnly ? 'Lưu nháp trên máy' : 'Dữ liệu offline'}
+          </Text>
+          {signingUnavailable && !localDraftOnly ? <Text style={styles.description}>{unavailableNote}</Text> : null}
+          {!noticeSummary && !signingUnavailable ? <View style={[styles.badge, badgeStyle]}>
             <Text style={[styles.badgeText, badgeTextStyle]}>{meta.label}</Text>
           </View> : null}
         </View>
       </View>
+      {localDraftOnly ? (
+        <View style={styles.capabilityList}>
+          <View style={styles.capabilityRow}>
+            <MaterialIcons name="check-circle-outline" size={16} color={colors.success} accessible={false} />
+            <Text style={styles.capabilityAvailable}>Lưu nháp số đo và ảnh trên máy.</Text>
+          </View>
+          <View style={styles.capabilityRow}>
+            <MaterialIcons name="cloud-off" size={16} color={colors.secondary} accessible={false} />
+            <Text style={styles.capabilityUnavailable}>
+              {reason === 'NATIVE_ACCEPTANCE_PENDING'
+                ? 'Chưa hỗ trợ ký offline · Cần kết nối mạng để gửi hồ sơ.'
+                : `${unavailableNote} Cần kết nối mạng để gửi hồ sơ.`}
+            </Text>
+          </View>
+        </View>
+      ) : null}
       {noticeSummary ? <CrewOfflineNotice title={noticeTitle}
-        summary={signingUnavailable && onOpenLocalDraft ? `${noticeSummary} Bạn vẫn có thể lưu nháp trên thiết bị.` : noticeSummary}
+        summary={noticeSummary}
         tone={inspectionFailed || errorState?.status === 'ERROR' ? 'error' : 'info'} /> : null}
       <View style={styles.footer}>
         {persistedStatus === 'UNAVAILABLE' && onOpenLocalDraft && !inspectionFailed ?
@@ -221,6 +239,11 @@ const styles = StyleSheet.create({
   iconBoxWarn: { backgroundColor: colors.surfaceWarm },
   titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
   title: { ...typography.titleMd, color: colors.secondary },
+  description: { ...typography.bodyMd, color: colors.secondary },
+  capabilityList: { gap: spacing.xs },
+  capabilityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
+  capabilityAvailable: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
+  capabilityUnavailable: { ...typography.caption, color: colors.secondary, flex: 1 },
   badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.full },
   badgeReady: { backgroundColor: '#E8F5E9' },
   badgeWarn: { backgroundColor: colors.surfaceWarm, borderWidth: 1, borderColor: colors.border },

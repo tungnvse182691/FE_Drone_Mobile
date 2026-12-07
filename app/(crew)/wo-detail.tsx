@@ -32,7 +32,7 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { CrewTaskFacts } from '../../src/components/crew/CrewTaskFacts';
 import { CrewRepairExecutionReadback } from '../../src/components/crew/CrewRepairExecutionReadback';
 import { readDelegatedDiscovery, discoveryError } from '../../src/api/crewFieldDiscovery';
-import { CREW_FIELD_DISCOVERY } from '../../src/constants/routes';
+import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY } from '../../src/constants/routes';
 import { discoveryParentOpen } from '../../src/api/crewFieldDiscovery';
 import { CrewOfflinePreparation } from '../../src/components/crew/CrewOfflinePreparation';
 import { CrewLateClaimPanel } from '../../src/components/crew/CrewLateClaimPanel';
@@ -298,7 +298,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>
       </CrewPressable>
       <Card style={[styles.card, styles.detailCard, styles.detailHero]}>
-        <Text selectable style={styles.detailId}>{fresh.wo_code || `ID nhiệm vụ: ${fresh.id.slice(0,8)}`}</Text>
+        {fresh.wo_code ? <Text selectable style={styles.detailId}>{fresh.wo_code}</Text> : null}
         <Text style={styles.detailTitle}>{fresh.title || 'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.chips}>
           <CrewTaskStatus status={fresh.status} label={crewStatusLabel(fresh.status)} />
@@ -627,8 +627,11 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   };
   const renderHistory=(rows:RepairJournalRecord[],detailed:boolean)=>rows.map(c=><Card key={c.key} style={styles.card}>
       <Text style={styles.body}>{{assessment:'Đánh giá',start:'Bắt đầu',finish:'Kết thúc thi công',attempt:'Nộp hồ sơ',supplement:'Bổ sung'}[c.operation]}: {{PREPARED:'Đã lưu lệnh',PENDING:'Đang chờ xác nhận',IN_FLIGHT:'Đang gửi',UNKNOWN_OUTCOME:'Chưa rõ kết quả',ACKNOWLEDGED:'Đã ghi nhận',CONFIRMED:'Đã đối soát',REJECTED:'Bị từ chối'}[c.phase] ?? 'Cần đối soát'}</Text>
-      {c.receipt?<><Text style={styles.hint}>Biên nhận máy chủ đã lưu.</Text>{detailed ? <Text selectable style={styles.hint}>Mã biên nhận: {String(c.receipt.data.id??c.receipt.data.attemptId)}</Text> : null}<Text>{(c.receipt.data.readiness??c.receipt.data.intakeReadiness)==='READY'?'Đủ thông tin theo máy chủ':(c.receipt.data.readiness??c.receipt.data.intakeReadiness)==='INCOMPLETE'?'Còn thiếu thông tin':'Đã ghi nhận mốc thi công'}</Text>
-        {detailed&&Array.isArray(c.receipt.data.missingReasons)?c.receipt.data.missingReasons.map(r=><Text key={String(r)}>{String(r)}</Text>):null}</>:null}
+      {c.receipt && detailed ? <CrewTechnicalDetails rows={[
+        ['Mã biên nhận', String(c.receipt.data.id ?? c.receipt.data.attemptId ?? '')],
+        ...(Array.isArray(c.receipt.data.missingReasons) && c.receipt.data.missingReasons.length
+          ? [['Mã thông tin còn thiếu', c.receipt.data.missingReasons.join(', ')] as const] : []),
+      ]}/> : null}
       {c.phase==='REJECTED'&&c.rejectionResolved?<Text>Đã giải quyết bằng chứng từ chối; lệnh gốc được giữ trong lịch sử.</Text>:null}
       {c.phase==='REJECTED'&&!c.rejectionResolved?<Text>Máy chủ đã từ chối thao tác. Lịch sử được giữ nguyên; cần kiểm tra quyền và điều kiện trước khi tiếp tục.</Text>:null}
     </Card>);
@@ -734,7 +737,10 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </>:null}
     </Card>
     </>:null}
-    {stage!=='closeout'&&fastTrackTiming&&currentContext?<CrewRepairExecutionReadback context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
+    {stage!=='closeout'&&fastTrackTiming&&currentContext?<CrewRepairExecutionReadback
+      variant={stage==='overview'?'summary':'collapsible'}
+      onOpenDetails={stage==='overview'?()=>router.push({pathname:CREW_EXECUTION_TIMELINE,params:{id:task.id,projectId:task.projectId}}):undefined}
+      context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {stage==='closeout'?<View style={styles.repairWorkCard}>
       <View style={styles.closeoutHeading}><Text style={[typography.titleMd,styles.flex]}>Số đo và ảnh</Text><View style={styles.closeoutStorage}><MaterialIcons name={serverSubmitted?'cloud-done':'save'} size={16} color={colors.secondary}/><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Trên máy'}</Text></View></View>
       {!serverSubmitted?<>

@@ -58,3 +58,44 @@ test('HARDEN installed WebView whitelist wrapper never calls Linking for rejecte
  for(const url of ['https://evil.example','javascript:alert(1)','file:///private','intent://app','about:blank'])handler({nativeEvent:{url,lockIdentifier:1,isTopFrame:true}});
  await new Promise(r=>setImmediate(r));assert.deepEqual(opened,[]);assert.deepEqual(decisions.map(d=>d[0]),[false,false,false,false,true]);
 });
+
+
+test('Raster failure keeps map overlays mounted and clears after a successful tile load', () => {
+ const {s, web} = map();
+ const send = (data, url = 'about:blank') => web.onMessage({nativeEvent:{data:JSON.stringify(data),url}});
+ const warning = () => s.nodes().some(n => n.type === 'Text' && n.props.children.flat(Infinity).join('') === 'Lỗi tải nền bản đồ');
+ send({type:'BASEMAP_FAILED'}, 'https://unpkg.com/'); s.render(); assert.equal(warning(), false);
+ send({type:'BASEMAP_FAILED', detail:'extra'}); s.render(); assert.equal(warning(), false);
+ send({type:'BASEMAP_FAILED'}); s.render();
+ assert.equal(warning(), true);
+ assert.ok(s.nodes().some(n => n.type === 'WebView'));
+ send({type:'BASEMAP_RECOVERED'}); s.render(); assert.equal(warning(), false);
+ send({type:'BASEMAP_FAILED'}); s.render();
+ s.nodes().find(n => n.props?.accessibilityLabel === 'Thử tải lại bản đồ').props.onPress();
+ s.render(); assert.equal(warning(), false);
+});
+
+test('MapLibre bridge distinguishes raster tile failures from unrelated source errors', () => {
+ const {web} = map();
+ const handlers = new Map();
+ const messages = [];
+ class MapLibre { on(name, callback) { handlers.set(name, callback); } }
+ const script = web.source.html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
+ vm.runInNewContext(script, {
+  window:{ReactNativeWebView:{postMessage:message => messages.push(JSON.parse(message).type)}},
+  maplibregl:{Map:MapLibre},
+ });
+ const tile = {};
+ handlers.get('error')({sourceId:'route-source',tile});
+ handlers.get('idle')();
+ assert.deepEqual(messages, []);
+ handlers.get('error')({sourceId:'google-streets',tile});
+ handlers.get('idle')();
+ assert.deepEqual(messages, ['BASEMAP_FAILED']);
+ handlers.get('sourcedata')({sourceId:'google-streets',sourceDataType:'metadata'});
+ handlers.get('idle')();
+ assert.deepEqual(messages, ['BASEMAP_FAILED']);
+ handlers.get('sourcedata')({sourceId:'google-streets',tile});
+ handlers.get('idle')();
+ assert.deepEqual(messages, ['BASEMAP_FAILED', 'BASEMAP_RECOVERED']);
+});
