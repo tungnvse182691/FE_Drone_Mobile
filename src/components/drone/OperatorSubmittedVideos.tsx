@@ -4,7 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
-import { VideoPreview } from './VideoPreview';
+import { formatVideoDuration, VideoPreview, type VideoPreviewMetadata } from './VideoPreview';
 import { requestVideoOrientation } from './videoOrientation';
 import { useAuthStore } from '../../store/auth';
 import { operatorDatasetScope } from '../../api/droneDatasetWorkflow';
@@ -27,7 +27,8 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   const [selected, setSelected] = useState<{ id: string; videos: OperatorVideoSource[]; telemetryStatus: string } | null>(null);
   const [assessment, setAssessment] = useState<SurveyAssessmentView | null>(null);
   const [preview, setPreview] = useState<OperatorVideoLease | null>(null), [progress, setProgress] = useState(0), [busy, setBusy] = useState(false);
-  const [previewLabel, setPreviewLabel] = useState('');
+  const [previewInfo, setPreviewInfo] = useState<{ fileId: string; title: string; sizeText: string } | null>(null);
+  const [previewMeta, setPreviewMeta] = useState<VideoPreviewMetadata | null>(null);
   const [immersive, setImmersive] = useState(false);
   const [orientationError, setOrientationError] = useState('');
   useEffect(() => {
@@ -53,6 +54,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     abort.current?.abort(); abort.current = null;
     const prior = lease.current; lease.current = null;
     setPreview(null);
+    setPreviewMeta(null);
     setImmersive(false);
     cleanup.current = cleanup.current.then(() => prior?.dispose()).then(() => undefined).catch(() => undefined);
     return cleanup.current;
@@ -98,7 +100,12 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     if (!current()) { await next.dispose(); return; }
     const index = selected.videos.findIndex(file => file.fileId === fileId);
     const file = selected.videos[index];
-    setPreviewLabel(file ? `Video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}` : 'Video đã gửi');
+    setPreviewInfo({
+      fileId,
+      title: file ? `Video ${index + 1}` : 'Video đã gửi',
+      sizeText: file ? formatVideoBytes(file.sizeBytes) : '',
+    });
+    setPreviewMeta(null);
     setOrientationError('');
     lease.current = next; setPreview(next);
   });
@@ -157,9 +164,16 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
           </View>
         </ImageBackground>
         <View style={[styles.viewerBody, immersive && { backgroundColor: '#000000' }]} >
-        {orientationError ? <Text accessibilityRole="alert" style={[typography.bodyMd, { padding: spacing.md, color: immersive ? reporterTerrain.onHeader : colors.neutral }]}>{orientationError}</Text> : null}
-        <View testID="operator-video-frame" style={[styles.videoFrame, immersive && { flex: 1 }]}>
-          <VideoPreview key={preview.videoUri} lease={preview} expanded immersive={immersive} />
+        {orientationError ? <Text accessibilityRole="alert" style={[typography.bodyMd, { padding: spacing.md, color: reporterTerrain.onHeader, backgroundColor: '#1E1612' }]}>{orientationError}</Text> : null}
+        <View testID="operator-video-frame" style={styles.videoFrame}>
+          <VideoPreview
+            key={preview.videoUri}
+            lease={preview}
+            expanded
+            immersive={immersive}
+            onMetadata={setPreviewMeta}
+            onRetry={previewInfo ? () => void play(previewInfo.fileId) : undefined}
+          />
           <Pressable accessibilityRole="button" accessibilityLabel={immersive ? 'Thoát toàn màn hình' : 'Xem toàn màn hình'}
             onPress={() => { setOrientationError(''); setImmersive(value => !value); }} android_ripple={{ color: operatorAppearance.border }}
             style={({ pressed }) => [styles.viewerExpand, pressed && { opacity: 0.7 }]}>
@@ -168,7 +182,27 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
             </View>
           </Pressable>
         </View>
-        {!immersive ? <Text style={[typography.bodyMd, styles.viewerMetadata]}>{previewLabel}</Text> : null}
+        {!immersive && previewInfo ? (
+          <View style={styles.viewerMetaBar}>
+            <Text style={[typography.titleMd, styles.viewerMetaTitle]} numberOfLines={1}>
+              {previewInfo.sizeText ? `${previewInfo.title} · ${previewInfo.sizeText}` : previewInfo.title}
+            </Text>
+            <View style={styles.viewerMetaRow}>
+              <View style={styles.viewerMetaChip}>
+                <MaterialIcons name="sd-storage" size={16} color={colors.secondary} />
+                <Text style={[typography.caption, styles.viewerMetaChipText]}>
+                  Dung lượng: {previewInfo.sizeText || 'Chưa rõ'}
+                </Text>
+              </View>
+              <View style={styles.viewerMetaChip}>
+                <MaterialIcons name="schedule" size={16} color={colors.secondary} />
+                <Text style={[typography.caption, styles.viewerMetaChipText]}>
+                  Thời lượng: {previewMeta && previewMeta.durationSeconds > 0 ? formatVideoDuration(previewMeta.durationSeconds) : 'Đang đọc…'}
+                </Text>
+              </View>
+            </View>
+          </View>
+        ) : null}
         </View>
       </SafeAreaView>
       </SafeAreaProvider>
@@ -184,9 +218,13 @@ const styles = StyleSheet.create({
   viewerBack: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: reporterTerrain.headerPressed, overflow: 'hidden' },
   viewerHeading: { flex: 1, minWidth: 0, gap: spacing.xs },
   viewerTitle: { color: reporterTerrain.onHeader, lineHeight: 24 },
-  viewerBody: { flex: 1, backgroundColor: colors.background },
-  viewerMetadata: { color: colors.neutral, paddingHorizontal: 16, paddingVertical: 12, fontVariant: ['tabular-nums'] },
-  videoFrame: { position: 'relative', minHeight: 0 },
+  viewerBody: { flex: 1, backgroundColor: '#000000' },
+  viewerMetaBar: { backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.xs },
+  viewerMetaTitle: { color: colors.neutral, fontVariant: ['tabular-nums'] },
+  viewerMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  viewerMetaChip: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.md, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border },
+  viewerMetaChipText: { color: colors.secondary, fontVariant: ['tabular-nums'] },
+  videoFrame: { flex: 1, position: 'relative', minHeight: 0, backgroundColor: '#000000' },
   viewerExpand: { position: 'absolute', top: 4, right: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, overflow: 'hidden' },
   viewerExpandSurface: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.48)' },
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },

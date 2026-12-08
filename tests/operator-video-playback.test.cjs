@@ -148,20 +148,28 @@ test('initial readiness timeout never expires a previously ready video during se
   ui.unmount();
 });
 
-test('default dedicated viewer uses a contained 16:9 player instead of filling the screen',()=>{
+test('default dedicated viewer fills available viewport with contain scaling for both landscape and portrait videos',()=>{
  const ui=previewFixture({expanded:true});const view=ui.nodes().find(n=>n.type==='VideoView');
- assert.equal(view.props.style.aspectRatio,16/9);assert.equal(view.props.style.flex,undefined);assert.equal(view.props.contentFit,'contain');
- assert.equal(view.props.fullscreenOptions.enable,false);ui.unmount();
+ assert.equal(view.props.style.flex,1);assert.equal(view.props.style.aspectRatio,undefined);assert.equal(view.props.contentFit,'contain');
+ assert.equal(view.props.fullscreenOptions.enable,false);
+ const mute=ui.nodes().find(n=>n.props.accessibilityLabel==='Tắt âm thanh');assert.ok(mute,'dedicated viewer exposes mute toggle without duplicating native controls');
+ mute.props.onPress();assert.equal(ui.player.muted,true);
+ ui.unmount();
 });
 
-test('dedicated viewer keeps loading and error feedback without duplicating ready native controls',async()=>{
- const ui=previewFixture({expanded:true});
+test('dedicated viewer keeps loading, metadata reporting, and error retry without duplicating ready native controls',async()=>{
+ let retried=0,meta=null;
+ const ui=previewFixture({expanded:true,onRetry:()=>{retried++;},onMetadata:m=>{meta=m;}});
  try {
   assert.ok(ui.nodes().some(n=>n.props.accessibilityLiveRegion==='polite'));
+  await ui.emit('sourceLoad',{duration:95,availableVideoTracks:[{size:{width:1080,height:1920}}]});
   await ui.emit('statusChange',{status:'readyToPlay'});
+  assert.deepEqual({...meta},{durationSeconds:95,width:1080,height:1920});
   assert.ok(ui.nodes().some(n=>n.type==='VideoView'));
   assert.ok(!ui.nodes().some(n=>n.props.accessibilityLiveRegion==='polite'));
   await ui.emit('statusChange',{status:'error',error:{message:'decode failed'}});
   assert.ok(ui.nodes().some(n=>n.props.accessibilityRole==='alert'));
+  const retryBtn=ui.nodes().find(n=>n.props.accessibilityLabel==='Thử phát lại video');assert.ok(retryBtn);
+  retryBtn.props.onPress();assert.equal(retried,1);
  } finally { ui.unmount(); }
 });
