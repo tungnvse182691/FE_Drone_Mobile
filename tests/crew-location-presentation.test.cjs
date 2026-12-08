@@ -143,3 +143,33 @@ test('Crew map distinguishes the defect target, reference GPS and missing locati
     s.unmount();
   }
 });
+
+test('CrewTaskMap collapses and re-expands its GPS sheet while updating map controlsBottomOffset', async () => {
+  const {screen} = require('./helpers/roadfe-screen.cjs');
+  const report = {sourceKind:'REPORT', sourceId:'photo', positionMeaning:'PHOTO_CAPTURE_REFERENCE', latitude:10.5, longitude:106.5};
+  const references = {version:'a'.repeat(64), items:[report]};
+  const s = screen('src/components/crew/CrewTaskMap.tsx', {exportName:'CrewTaskMap', props:{projectId:'project', taskId:'task'}, modules:{
+    '../../api/crewSafetyWorkflow':{
+      currentQueueIdentity:() => ({actor:'crew'}), crewReadGuard() {},
+      readAssignedFieldFacts:async () => ({defectTarget:null, locationReferences:references, assignmentId:'assignment', etag:'tag'}),
+    },
+    '../../offline/upload-queue':{sameQueueIdentity:() => true},
+    '../map/RoadGuardMapLibre':{RoadGuardMapLibre:'RoadGuardMapLibre'},
+    './CrewLocationDirections':{CrewLocationDirections:'CrewLocationDirections'},
+    'react-native':{StyleSheet:{create:value => value}, useWindowDimensions:() => ({width:411, height:800, fontScale:1}), Text:'Text', View:'View'},
+  }});
+  s.render(); await s.flush();
+  const mapBefore = s.nodes().find(n => n.type === 'RoadGuardMapLibre');
+  const toggleBtn = () => s.nodes().find(n => n.props.accessibilityLabel === 'Thu gọn bảng thông tin GPS' || n.props.accessibilityLabel === 'Mở rộng bảng thông tin GPS');
+  assert.equal(toggleBtn().props.accessibilityState.expanded, true);
+  const expandedOffset = mapBefore.props.controlsBottomOffset;
+  assert.ok(expandedOffset > 100);
+  toggleBtn().props.onPress(); await s.flush();
+  const mapCollapsed = s.nodes().find(n => n.type === 'RoadGuardMapLibre');
+  assert.equal(toggleBtn().props.accessibilityState.expanded, false);
+  assert.ok(mapCollapsed.props.controlsBottomOffset < expandedOffset);
+  toggleBtn().props.onPress(); await s.flush();
+  assert.equal(toggleBtn().props.accessibilityState.expanded, true);
+  assert.equal(s.nodes().find(n => n.type === 'RoadGuardMapLibre').props.controlsBottomOffset, expandedOffset);
+  s.unmount();
+});
