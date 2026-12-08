@@ -353,6 +353,29 @@ for(const phase of ['none','pending','acknowledged'])test('Crew mounted FIELD ol
  }
  s.unmount();
 });
+for(const [status,phase,expectFresh,expectReconcile] of [
+ ['Submitted','none',false,false],
+ ['Completed','none',false,false],
+ ['Submitted','pending',false,true],
+ ['Submitted','acknowledged',false,true],
+ ['SupplementRequired','none',true,false],
+])test(`Crew FIELD old-session recovery respects taskReadOnly for ${status}/${phase}`,async()=>{
+ const h=harness(),c=h.identity,old={...c,scope:JSON.stringify([c.actor,'old'])};let news=0;
+ const taskState={...h.task,status};
+ const historical={...old,captures:[],measurements:[],locationProof:null,...(phase==='none'?{}:{command:{key:'original',phase,...(phase==='acknowledged'?{responseId:'response'}:{})}})};
+ const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'NORMAL',status,detail:taskState}},modules:{
+  'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
+  '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:taskState,etag:'"fresh"'})},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({recoveryRead:async()=>historical}),loadFieldDraft:async()=>{throw Error('field_previous_session_requires_reconciliation');},fieldErrorMessage:e=>e.message,measurementTemplate:()=>null,fieldDraftPending:d=>['pending','acknowledged'].includes(d.command?.phase),startNewFieldSessionDraft:async()=>{news++;},reconcileFieldDraft:async()=>historical},
+  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
+ }});s.render();await s.flush();
+ const titles=s.nodes().filter(n=>n.type==='Button').map(n=>n.props.title);
+ assert.equal(titles.includes('Tạo nháp trống cho phiên này'),expectFresh);
+ assert.equal(titles.includes('Đối soát lệnh gốc'),expectReconcile&&phase==='pending');
+ assert.equal(titles.includes('Đọc lại kết quả đã lưu'),expectReconcile&&phase==='acknowledged');
+ assert.equal(news,0);
+ s.unmount();
+});
 test('Crew FIELD refresh preserves local editor until GET fails, then fails closed without false empty state',async()=>{
  const h=harness(),c=h.identity;let requests=0,post=0,fail=false;
  const draft={...c,captures:[],measurements:[],locationProof:null};

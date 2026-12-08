@@ -589,13 +589,15 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     else setShowEvidenceSection(true);
   };
   const historicalCancelPending=historicalDraft?.captures.some(c=>c.cancelState==='REQUESTED'||c.cancelState==='UNKNOWN'||(c.cancelState==='BLOCKED'&&!(c.verified&&c.upload?.status==='VERIFIED')));
-  const canStartFreshSession=!!historicalDraft&&!fieldDraftPending(historicalDraft)&&!historicalCancelPending;
+  const historicalSettled=!!historicalDraft&&!fieldDraftPending(historicalDraft)&&!historicalCancelPending;
+  const canStartFreshSession=!taskReadOnly&&historicalSettled;
+  const readOnlyHistoricalDraft=taskReadOnly&&historicalSettled;
   const canResumeHistorical=!!historicalDraft&&resumableScope===historicalDraft.scope&&canStartFreshSession;
   const recoverHistorical=async(action:'new'|'read'|'replay'|'resume')=>{
     if(busyRef.current||cancelRef.current)return;
     const c=context();if(!c||!current(c)||!historicalDraft||!serverLoaded)return;
     if(action==='replay'&&recoveryDecision!=='replay')return;
-    if(action==='new'&&recoveryDecision!=='new')return;
+    if(action==='new'&&(recoveryDecision!=='new'||!canStartFreshSession))return;
     if(action==='resume'&&!canResumeHistorical)return;
     busyRef.current=true;setBusy(true);setRecoveryDecision(null);
     try {
@@ -873,9 +875,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       {error?<CrewOfflineNotice tone="error" title="Không đọc được hồ sơ" summary={error} detail={noticeDetail} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)} />:null}
       {localRecoveryBlocked ? <CrewOfflineNotice
         title={recoveryDecision ? recoveryDecision === 'new' ? 'Tạo hồ sơ mới?' : 'Gửi lại lệnh gốc?' :
-          canStartFreshSession ? 'Có nháp từ lần đăng nhập trước' : 'Hồ sơ cần kiểm tra kết quả'}
+          canStartFreshSession || readOnlyHistoricalDraft ? 'Có nháp từ lần đăng nhập trước' : 'Hồ sơ cần kiểm tra kết quả'}
         summary={recoveryDecision ? undefined : canResumeHistorical ? 'Có thể dùng tiếp ảnh và số đo đã lưu.' :
-          canStartFreshSession ? 'Nháp cũ được giữ trên máy.' : 'Kiểm tra kết quả hồ sơ cũ trước khi gửi tiếp.'}
+          readOnlyHistoricalDraft ? 'Hồ sơ chỉ đọc. Nháp cũ vẫn được giữ trên máy.' :
+            canStartFreshSession ? 'Nháp cũ được giữ trên máy.' : 'Kiểm tra kết quả hồ sơ cũ trước khi gửi tiếp.'}
         detail={recoveryDecision ? undefined : `${localRecoveryError} Ảnh, số đo và lệnh cũ vẫn được giữ trên thiết bị.`}
         expanded={showRecoveryDetail} onToggle={() => setShowRecoveryDetail(value => !value)}>
         {recoveryDecision?<>
