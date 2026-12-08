@@ -14,10 +14,12 @@ import { captureFieldPhoto, type FieldCapture } from '../../src/api/crewFieldDra
 import { isCrewResourceId } from '../../src/api/crewApi';
 import {
   activeDiscoveryGrant, discoveryChild, discoveryEditable, discoveryError, discoveryParentOpen, discoveryReason,
-  discoveryStates, discoverySubmissionPhotos, emptyDiscoveryMeasurement, listDiscoveries, listDiscoveryGrants, newDiscoveryForm, openDiscovery, readDiscovery,
-  type Discovery, type DiscoveryForm, type DiscoveryGrant, type DiscoveryScope,
+  discoveryStates, discoverySubmissionPhotos, emptyDiscoveryMeasurement, hasDiscoveryFieldErrors, listDiscoveries,
+  listDiscoveryGrants, newDiscoveryForm, openDiscovery, readDiscovery, validateDiscoveryForm,
+  type Discovery, type DiscoveryFieldErrors, type DiscoveryForm, type DiscoveryGrant, type DiscoveryScope,
 } from '../../src/api/crewFieldDiscovery';
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../src/constants/defect-types';
+import { isAllowedMeasurementDraft, isAllowedSignedDecimalDraft, MEASUREMENT_BLOCKED_CHAR_MESSAGE } from '../../src/utils/measurementInput';
 import { radius, spacing, warmColors as colors, warmTypography as type } from '../../src/design-tokens';
 
 import { CREW_FIELD_DISCOVERY as route } from '../../src/constants/routes';
@@ -47,6 +49,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   const [pending, setPending] = useState(false);
   const [camera, setCamera] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [version, setVersion] = useState(0);
   const lock = useRef(false);
   const edited = useRef(false);
@@ -103,6 +106,13 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   const editable = !!store && !!local && !pending && discoveryParentOpen(task.detail?.status) &&
     (!local.serverId || !!remote && discoveryEditable(remote.state) || !!local.revision && !remote);
   const grant = grants.find(item => item.id === form.grantId);
+  const rawFieldErrors = validateDiscoveryForm(form, grant);
+  const fieldErrors: DiscoveryFieldErrors = submitted ? rawFieldErrors : {
+    description: form.description.trim().length > 2000 ? rawFieldErrors.description : undefined,
+    observedAt: rawFieldErrors.observedAt,
+    scope: {},
+    measurements: {},
+  };
   const patch = (values: Partial<DiscoveryForm>) => { edited.current = true; setForm(previous => ({ ...previous, ...values })); setDirty(true); setMessage(''); };
   const open = (id?: string) => router.push({ pathname: route, params: { id: taskId, projectId, ...(id ? { observationId: id } : {}) } });
 
@@ -124,13 +134,19 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
     } finally { lock.current = false; if (isCurrent()) setBusy(false); }
   }
 
-  const submit = (retry: boolean) => void run(async (runtime, draft) => {
-    const result = retry ? await runtime.retry() : await runtime.submit(draft, grant);
-    if (!isCurrent()) return;
-    setLocal(result.local); setRemote(result.remote); setDirty(false); setPending(false);
-    const photos = await (await runtime.photos(result.local)).read();
-    if (isCurrent()) setCaptures(photos?.captures ?? []);
-  });
+  const submit = (retry: boolean) => {
+    if (!retry) {
+      const check = validateDiscoveryForm(form, grant);
+      if (hasDiscoveryFieldErrors(check)) { setSubmitted(true); setMessage(''); return; }
+    }
+    void run(async (runtime, draft) => {
+      const result = retry ? await runtime.retry() : await runtime.submit(draft, grant);
+      if (!isCurrent()) return;
+      setLocal(result.local); setRemote(result.remote); setDirty(false); setSubmitted(false); setPending(false);
+      const photos = await (await runtime.photos(result.local)).read();
+      if (isCurrent()) setCaptures(photos?.captures ?? []);
+    });
+  };
   const header = <AppHeader subtitle="Ghi nhận hư hỏng mới" showBack fallbackRoute="/(crew)/tasks" />;
   return <SafeAreaScreen appearance="crew" scroll keyboardAware header={header} contentContainerStyle={styles.screen}>
     {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
@@ -150,13 +166,14 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
     {editable ? <>
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.heading}>Thông tin quan sát</Text>
-        <Input label="Mô tả hư hỏng" value={form.description} maxLength={2000} multiline disabled={busy} change={description => patch({ description })} />
+        <Input label="Mô tả hư hỏng" value={form.description} multiline disabled={busy} error={fieldErrors.description} change={description => patch({ description })} />
         <Choices label="Loại hư hỏng" options={DEFECT_TYPE_OPTIONS.map(item => ({ value: item.code, title: item.label }))} selected={form.defectTypeCode} disabled={busy}
           change={defectTypeCode => patch({ defectTypeCode, grantId: null, grantVersion: null, measurements: {}, stopConditions: {}, segmentConfirmed: false, chainage: '', scope: newDiscoveryForm().scope })} />
         <Choices label="Mức độ nghiêm trọng" options={[1, 2, 3, 4].map(value => ({ value, title: String(value) }))} selected={form.severity} disabled={busy} change={severity => patch({ severity })} />
         <Text style={styles.label}>Thời điểm quan sát</Text>
         <RecordingDateTimeField subject="quan sát" value={formatRecordingLocalTime(new Date(form.observedAt))} disabled={busy}
           onChangeText={value => patch({ observedAt: new Date(value.replace(' ', 'T')).toISOString() })} />
+        {fieldErrors.observedAt ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.observedAt}</Text> : null}
       </View>
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.heading}>Ảnh hiện trường</Text>
@@ -189,7 +206,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
         {form.grantId && (!grant || !activeDiscoveryGrant(grant) || grant.version !== form.grantVersion) ? <Text style={styles.notice}>
           {discoveryReason('field_observation_grant_not_active')}
         </Text> : null}
-        {grant ? <GrantFields grant={grant} form={form} disabled={busy} patch={patch} /> : null}
+        {grant ? <GrantFields grant={grant} form={form} errors={fieldErrors} disabled={busy} patch={patch} /> : null}
       </View> : null}
       <Button appearance="warm" variant="primary" title={remote?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi ghi nhận'} loading={busy}
         disabled={!captures.length && !(remote?.state === 'SUPPLEMENT_REQUIRED' && discoverySubmissionPhotos(remote).length)} onPress={() => submit(false)} />
@@ -240,16 +257,18 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
 
 const boundLabels = { fromMeters: 'Lý trình đầu (m)', toMeters: 'Lý trình cuối (m)', offsetFromMeters: 'Độ lệch đầu (m)', offsetToMeters: 'Độ lệch cuối (m)' };
 const checkOptions = [{ value: true, title: 'Có' }, { value: false, title: 'Không' }, { value: null, title: 'Chưa rõ' }];
-function GrantFields({ grant, form, disabled, patch }: { grant: DiscoveryGrant; form: DiscoveryForm; disabled: boolean; patch: (value: Partial<DiscoveryForm>) => void }) {
+function GrantFields({ grant, form, errors, disabled, patch }: { grant: DiscoveryGrant; form: DiscoveryForm; errors: DiscoveryFieldErrors; disabled: boolean; patch: (value: Partial<DiscoveryForm>) => void }) {
   return <>
     <Text style={styles.hint}>Phạm vi được cấp: {grant.scope.fromMeters}–{grant.scope.toMeters} m · Độ lệch {grant.scope.offsetFromMeters}–{grant.scope.offsetToMeters} m</Text>
-    {(Object.keys(boundLabels) as (keyof typeof boundLabels)[]).map(key => <Input key={key} label={boundLabels[key]} value={form.scope[key]} numeric disabled={disabled}
+    {(Object.keys(boundLabels) as (keyof typeof boundLabels)[]).map(key => <Input key={key} label={boundLabels[key]} value={form.scope[key]} error={errors.scope[key]} numeric signedNumeric={key === 'offsetFromMeters' || key === 'offsetToMeters'} disabled={disabled}
       change={value => patch({ scope: { ...form.scope, [key]: value } })} />)}
-    <Input label="Lý trình quan sát (m)" value={form.chainage} numeric disabled={disabled} change={chainage => patch({ chainage })} />
+    <Input label="Lý trình quan sát (m)" value={form.chainage} error={errors.chainage} numeric disabled={disabled} change={chainage => patch({ chainage })} />
     <Choices label="Đã đối chiếu mốc đoạn tuyến tại hiện trường" selected={form.segmentConfirmed} options={checkOptions.slice(0, 2)} disabled={disabled}
       change={segmentConfirmed => patch({ segmentConfirmed: segmentConfirmed === true })} />
+    {errors.segmentConfirmed ? <Text accessibilityRole="alert" style={styles.errorText}>{errors.segmentConfirmed}</Text> : null}
     {grant.measurements.map(rule => {
       const item = form.measurements[rule.code];
+      const itemErr = errors.measurements[rule.code];
       const change = (values: Partial<typeof emptyDiscoveryMeasurement>) => patch({ measurements: { ...form.measurements,
         [rule.code]: { ...(item ?? emptyDiscoveryMeasurement), ...values } } });
       return <View key={rule.code} style={styles.subsection}>
@@ -260,11 +279,11 @@ function GrantFields({ grant, form, disabled, patch }: { grant: DiscoveryGrant; 
           else { const rest = { ...form.measurements }; delete rest[rule.code]; patch({ measurements: rest }); }
         }} />
         {item ? <>
-          {item.state === 'KNOWN' ? <Input label={`Giá trị (${rule.unit})`} value={item.value} disabled={disabled} numeric change={value => change({ value })} /> :
-            <Input label="Lý do chưa đo" value={item.unknownReason} disabled={disabled} maxLength={500} change={unknownReason => change({ unknownReason })} />}
-          <Input label="Kích thước đo" value={item.dimension} disabled={disabled} maxLength={120} change={dimension => change({ dimension })} />
-          <Input label="Dụng cụ" value={item.instrument} disabled={disabled} maxLength={260} change={instrument => change({ instrument })} />
-          <Input label="Phương pháp" value={item.method} disabled={disabled} maxLength={260} change={method => change({ method })} />
+          {item.state === 'KNOWN' ? <Input label={`Giá trị (${rule.unit})`} value={item.value} error={itemErr?.value} disabled={disabled} numeric change={value => change({ value })} /> :
+            <Input label="Lý do chưa đo" value={item.unknownReason} error={itemErr?.unknownReason} disabled={disabled} maxLength={500} change={unknownReason => change({ unknownReason })} />}
+          <Input label="Kích thước đo" value={item.dimension} error={itemErr?.dimension} disabled={disabled} maxLength={120} change={dimension => change({ dimension })} />
+          <Input label="Dụng cụ" value={item.instrument} error={itemErr?.instrument} disabled={disabled} maxLength={260} change={instrument => change({ instrument })} />
+          <Input label="Phương pháp" value={item.method} error={itemErr?.method} disabled={disabled} maxLength={260} change={method => change({ method })} />
         </> : null}
       </View>;
     })}
@@ -275,12 +294,23 @@ function GrantFields({ grant, form, disabled, patch }: { grant: DiscoveryGrant; 
   </>;
 }
 
-function Input({ label, value, disabled, change, numeric, multiline, maxLength }: {
-  label: string; value: string; disabled: boolean; change: (value: string) => void; numeric?: boolean; multiline?: boolean; maxLength?: number;
+function Input({ label, value, disabled, change, numeric, signedNumeric, multiline, maxLength, error }: {
+  label: string; value: string; disabled: boolean; change: (value: string) => void; numeric?: boolean; signedNumeric?: boolean; multiline?: boolean; maxLength?: number; error?: string;
 }) {
-  return <View style={styles.control}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={change} maxLength={maxLength}
-    accessibilityLabel={label} editable={!disabled} keyboardType={numeric ? 'numbers-and-punctuation' : 'default'} multiline={multiline}
-    style={[styles.input, multiline && styles.multiline]} /></View>;
+  const [blockedHint, setBlockedHint] = useState<string>();
+  const handleChange = (next: string) => {
+    if (numeric) {
+      const ok = signedNumeric ? isAllowedSignedDecimalDraft(next) : isAllowedMeasurementDraft(next);
+      if (!ok) { setBlockedHint(signedNumeric ? 'Chỉ nhập chữ số, dấu trừ ở đầu và một dấu thập phân.' : MEASUREMENT_BLOCKED_CHAR_MESSAGE); return; }
+      if (blockedHint) setBlockedHint(undefined);
+    }
+    change(next);
+  };
+  const visibleError = blockedHint ?? error;
+  return <View style={styles.control}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={handleChange} maxLength={maxLength}
+    accessibilityLabel={label} editable={!disabled} keyboardType={numeric ? (signedNumeric ? 'numbers-and-punctuation' : 'decimal-pad') : 'default'} multiline={multiline}
+    style={[styles.input, multiline && styles.multiline, !!visibleError && styles.inputError]} />
+    {visibleError ? <Text accessibilityRole="alert" style={styles.errorText}>{visibleError}</Text> : null}</View>;
 }
 function Choices<T extends string | number | boolean | null>({ label, options, selected, change, disabled }: {
   label: string; options: { value: T; title: string; disabled?: boolean }[]; selected: T; change: (value: T) => void; disabled: boolean;
@@ -300,6 +330,8 @@ const styles = StyleSheet.create({
   control: { gap: spacing.xs }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   input: { ...type.bodyLg, color: colors.onSurface, backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1,
     borderRadius: radius.md, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  inputError: { borderColor: colors.error },
+  errorText: { ...type.caption, color: colors.error },
   multiline: { minHeight: 96, textAlignVertical: 'top' },
   choice: { backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
     paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center', maxWidth: '100%' },

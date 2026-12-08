@@ -444,6 +444,105 @@ function decimal(value: string) {
   return /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : NaN;
 }
 
+export type DiscoveryMeasurementFieldErrors = {
+  value?: string; unknownReason?: string; dimension?: string; instrument?: string; method?: string;
+};
+export type DiscoveryFieldErrors = {
+  description?: string;
+  observedAt?: string;
+  grant?: string;
+  scope: Partial<Record<'fromMeters' | 'toMeters' | 'offsetFromMeters' | 'offsetToMeters', string>>;
+  chainage?: string;
+  segmentConfirmed?: string;
+  measurements: Record<string, DiscoveryMeasurementFieldErrors>;
+};
+
+export function hasDiscoveryFieldErrors(errors: DiscoveryFieldErrors): boolean {
+  return !!(errors.description || errors.observedAt || errors.grant || errors.chainage || errors.segmentConfirmed ||
+    Object.values(errors.scope).some(Boolean) ||
+    Object.values(errors.measurements).some(item => Object.values(item).some(Boolean)));
+}
+
+/** Per-field validation mirroring buildDiscoveryBody without loosening or adding new BE rules. */
+export function validateDiscoveryForm(form: DiscoveryForm, grant?: DiscoveryGrant, now = Date.now()): DiscoveryFieldErrors {
+  const errors: DiscoveryFieldErrors = { scope: {}, measurements: {} };
+  const description = form.description.trim();
+  if (!description) errors.description = 'Nhập mô tả hư hỏng quan sát được.';
+  else if (description.length > 2000) errors.description = `Mô tả tối đa 2000 ký tự (đang ${description.length}).`;
+
+  const observedMs = Date.parse(form.observedAt);
+  if (!Number.isFinite(observedMs)) errors.observedAt = 'Chọn thời điểm quan sát hợp lệ.';
+  else if (observedMs > now) errors.observedAt = 'Thời điểm quan sát không được lớn hơn thời điểm hiện tại.';
+
+  if (!form.grantId) return errors;
+  if (!grant || grant.id !== form.grantId || grant.version !== form.grantVersion || grant.defectTypeCode !== form.defectTypeCode || !activeDiscoveryGrant(grant)) {
+    errors.grant = discoveryReason('field_observation_grant_not_active');
+    return errors;
+  }
+  if (grant.scope.slabId) {
+    errors.grant = discoveryReason('discovery_scope_invalid');
+    return errors;
+  }
+
+  const fromMeters = decimal(form.scope.fromMeters);
+  const toMeters = decimal(form.scope.toMeters);
+  const offsetFromMeters = decimal(form.scope.offsetFromMeters);
+  const offsetToMeters = decimal(form.scope.offsetToMeters);
+  const chainage = decimal(form.chainage);
+  const numMsg = 'Nhập số hợp lệ (có thể dùng dấu phẩy hoặc dấu chấm).';
+
+  if (!Number.isFinite(fromMeters)) errors.scope.fromMeters = numMsg;
+  else if (fromMeters < grant.scope.fromMeters || fromMeters > grant.scope.toMeters)
+    errors.scope.fromMeters = `Lý trình đầu phải trong quyền được cấp (${grant.scope.fromMeters}–${grant.scope.toMeters} m).`;
+
+  if (!Number.isFinite(toMeters)) errors.scope.toMeters = numMsg;
+  else if (toMeters < grant.scope.fromMeters || toMeters > grant.scope.toMeters)
+    errors.scope.toMeters = `Lý trình cuối phải trong quyền được cấp (${grant.scope.fromMeters}–${grant.scope.toMeters} m).`;
+
+  if (Number.isFinite(fromMeters) && Number.isFinite(toMeters) && fromMeters >= toMeters) {
+    errors.scope.fromMeters ??= 'Lý trình đầu phải nhỏ hơn lý trình cuối.';
+    errors.scope.toMeters ??= 'Lý trình cuối phải lớn hơn lý trình đầu.';
+  }
+
+  if (!Number.isFinite(offsetFromMeters)) errors.scope.offsetFromMeters = numMsg;
+  else if (offsetFromMeters < grant.scope.offsetFromMeters || offsetFromMeters > grant.scope.offsetToMeters)
+    errors.scope.offsetFromMeters = `Độ lệch đầu phải trong quyền được cấp (${grant.scope.offsetFromMeters}–${grant.scope.offsetToMeters} m).`;
+
+  if (!Number.isFinite(offsetToMeters)) errors.scope.offsetToMeters = numMsg;
+  else if (offsetToMeters < grant.scope.offsetFromMeters || offsetToMeters > grant.scope.offsetToMeters)
+    errors.scope.offsetToMeters = `Độ lệch cuối phải trong quyền được cấp (${grant.scope.offsetFromMeters}–${grant.scope.offsetToMeters} m).`;
+
+  if (Number.isFinite(offsetFromMeters) && Number.isFinite(offsetToMeters) && offsetFromMeters >= offsetToMeters) {
+    errors.scope.offsetFromMeters ??= 'Độ lệch đầu phải nhỏ hơn độ lệch cuối.';
+    errors.scope.offsetToMeters ??= 'Độ lệch cuối phải lớn hơn độ lệch đầu.';
+  }
+
+  if (!Number.isFinite(chainage)) errors.chainage = numMsg;
+  else if (Number.isFinite(fromMeters) && Number.isFinite(toMeters) && fromMeters < toMeters && (chainage < fromMeters || chainage > toMeters))
+    errors.chainage = `Lý trình quan sát phải nằm trong khoảng ${fromMeters}–${toMeters} m đã nhập.`;
+  else if (chainage < grant.scope.fromMeters || chainage > grant.scope.toMeters)
+    errors.chainage = `Lý trình quan sát phải trong quyền được cấp (${grant.scope.fromMeters}–${grant.scope.toMeters} m).`;
+
+  if (!form.segmentConfirmed) errors.segmentConfirmed = 'Xác nhận đã đối chiếu mốc đoạn tuyến tại hiện trường.';
+
+  for (const rule of grant.measurements) {
+    const item = form.measurements[rule.code];
+    if (!item) continue;
+    const itemErrors: DiscoveryMeasurementFieldErrors = {};
+    if (item.state === 'KNOWN') {
+      const value = decimal(item.value);
+      if (!Number.isFinite(value) || value < 0) itemErrors.value = 'Nhập số đo từ 0 trở lên.';
+    } else if (!item.unknownReason.trim()) {
+      itemErrors.unknownReason = 'Nhập lý do chưa đo.';
+    }
+    if (!item.dimension.trim()) itemErrors.dimension = 'Nhập kích thước đo.';
+    if (!item.instrument.trim()) itemErrors.instrument = 'Nhập dụng cụ đo.';
+    if (!item.method.trim()) itemErrors.method = 'Nhập phương pháp đo.';
+    if (Object.values(itemErrors).some(Boolean)) errors.measurements[rule.code] = itemErrors;
+  }
+  return errors;
+}
+
 export function buildDiscoveryBody(form: DiscoveryForm, grant?: DiscoveryGrant) {
   const description = form.description.trim();
   if (!description || description.length > 2000 || !DEFECT_TYPE_OPTIONS.some(item => item.code === form.defectTypeCode) ||
