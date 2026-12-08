@@ -427,6 +427,7 @@ export default function DroneUploadScreen() {
       code==='drone_upload_cancel_pending'?'Yêu cầu hủy chưa có kết quả. Đối soát hủy trước khi tiếp tục.':
       code==='drone_upload_verify_pending'?'Máy chủ đang xác minh tệp. Bấm tiếp tục để đọc lại, không tải lại tệp.':
       code==='drone_upload_assignment_changed'?'Trạng thái hoặc người thực hiện nhiệm vụ đã thay đổi. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':
+      code==='drone_file_name_invalid'?'Tên tệp không hợp lệ: tối đa 255 ký tự và không chứa đường dẫn hay ký tự đặc biệt (/ \\ : * ? " < > |). Đổi tên tệp trên thiết bị rồi chọn lại.':
       code==='recorded_at_invalid'?'Chọn ngày và giờ ghi hình để tiếp tục.':
       code==='drone_dataset_intent_not_dispatchable'?'Đã có yêu cầu nộp. Đọc lại trạng thái hoặc gửi lại yêu cầu đã lưu.':
       code==='operator_session_changed'?'Phiên đã thay đổi. Mở lại nhiệm vụ để tiếp tục.':

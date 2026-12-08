@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { openDroneTaskJournal, listDroneTaskCommands } from '../../api/droneTaskJournal';
+import { droneDeclineReasonMessage } from '../../utils/droneValidation';
 import { operatorTaskStatusLabel, operatorTaskDisplayCode } from '../../api/operator-task-view';
 import { useRouter } from 'expo-router';
 import { useOperatorReadScope } from '../../hooks/useOperatorReadScope';
@@ -100,9 +101,10 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
       </View>
       <Button appearance="warm" variant="secondary" title="Xem lệnh cần đối soát" onPress={() => onExpand?.()} />
     </Card> : !ready ? <Text style={typography.caption}>Đang khôi phục lịch sử yêu cầu…</Text> : null;
-  const disabledReason = busy ? 'Đang xử lý yêu cầu đã chọn. Vui lòng chờ.' : !ready ? 'Chưa đọc được lịch sử yêu cầu; thao tác gửi đang khóa.' : !saved && !canPrepare ? 'Cập nhật trạng thái để kiểm tra quyền nhận nhiệm vụ.' : !saved && operation === 'decline' && !reason.trim() ? 'Cần nhập lý do thực tế trước khi lưu yêu cầu từ chối.' : null;
+  const disabledReason = busy ? 'Đang xử lý yêu cầu đã chọn. Vui lòng chờ.' : !ready ? 'Chưa đọc được lịch sử yêu cầu; thao tác gửi đang khóa.' : !saved && !canPrepare ? 'Cập nhật trạng thái để kiểm tra quyền nhận nhiệm vụ.' : !saved && operation === 'decline' && !reason.trim() ? 'Cần nhập lý do thực tế trước khi lưu yêu cầu từ chối.' : !saved && operation === 'decline' && droneDeclineReasonMessage(reason) ? droneDeclineReasonMessage(reason) : null;
   const primaryStyle = { minHeight: 52, borderRadius: 12 };
-  const prepareDisabled = busy||!ready||!canPrepare||(operation==='decline'&&!reason.trim());
+  const prepareDisabled = busy||!ready||!canPrepare||(operation==='decline'&&!!droneDeclineReasonMessage(reason));
+  const reasonError = operation==='decline'&&reason.length>0 ? droneDeclineReasonMessage(reason) : null;
   return <Card style={{gap:spacing.md,marginTop:spacing.md,marginBottom:12,...operatorAppearance.card,borderColor:colors.border,...(presentation === 'premium' ? premiumPanelStyle : {})}}>
     <View style={{flexDirection:'row',alignItems:'center',gap:8}}><MaterialIcons name="assignment-turned-in" size={16} color={presentation === 'premium' ? colors.neutral : colors.brandGold} /><Text style={{...typography.titleMd,color:colors.neutral,flex:1}}>{(saved?.command.operation ?? operation)==='accept'?'Tiếp nhận nhiệm vụ':'Từ chối nhiệm vụ'}</Text></View>
     {!ready&&!error ? <Text>Đang khôi phục lịch sử yêu cầu…</Text> : null}
@@ -117,6 +119,7 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
       </>:null}
     </>:<>
       {operation==='decline'?<TextInput accessibilityLabel="Lý do từ chối" value={reason} editable={!busy&&ready} onChangeText={setReason} onFocus={()=>onReasonFocusChange?.(true)} onBlur={()=>onReasonFocusChange?.(false)} multiline placeholder="Nhập lý do thực tế" style={{...typography.bodyMd,minHeight:96,borderWidth:1,borderColor:colors.border,borderRadius:12,padding:16,color:colors.neutral,textAlignVertical:'top'}}/>:null}
+      {reasonError?<Text accessibilityRole="alert" testID="decline-reason-error" style={{...typography.caption,color:colors.error}}>{reasonError}</Text>:null}
       <View style={{alignItems:'stretch',gap:spacing.sm}}>
       {children ? <Pressable accessibilityRole="button" accessibilityLabel="Chuẩn bị tiếp nhận nhiệm vụ" accessibilityState={{disabled:busy||!ready||!canPrepare}} disabled={busy||!ready||!canPrepare} onPress={()=>void run('prepare')} style={{...primaryStyle,backgroundColor:prepareDisabled?colors.disabledBg:colors.primary,flexDirection:'row',gap:spacing.xs,alignItems:'center',justifyContent:'center',padding:12}}>
         <MaterialIcons name="assignment-turned-in" size={18} color={prepareDisabled?colors.disabledText:colors.onPrimary} />

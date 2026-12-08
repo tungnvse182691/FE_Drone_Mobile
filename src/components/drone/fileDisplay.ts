@@ -16,6 +16,7 @@ export function videoPreparationError(error: unknown): string {
   if (code === 'drone_file_storage_unavailable') return 'Chưa kiểm tra được dung lượng trống trên thiết bị. Tệp gốc vẫn được giữ; hãy thử lại.';
   if (['drone_file_cached_task_missing', 'drone_file_cached_task_invalid', 'drone_file_task_invalid'].includes(code)) return 'Chưa có đủ thông tin nhiệm vụ trên máy. Kết nối lại và mở nhiệm vụ trước khi thêm tệp. Tệp gốc vẫn được giữ.';
   if (code === 'drone_file_size_invalid') return 'Không đọc được kích thước tệp hoặc tệp vượt giới hạn. Chọn lại video MP4 trên thiết bị.';
+  if (code === 'drone_file_name_invalid') return 'Tên tệp không hợp lệ: tối đa 255 ký tự và không chứa đường dẫn hay ký tự đặc biệt (/ \\ : * ? " < > |). Đổi tên tệp trên thiết bị rồi chọn lại.';
   if (code === 'drone_file_invalid') return 'Chọn tệp video có đuôi .mp4.';
   if (code === 'drone_file_copy_incomplete') return 'Bản sao tệp chưa đầy đủ. Tệp gốc vẫn được giữ. Với video trên Drive, tải về thiết bị rồi chọn lại.';
   return 'Không lưu được tệp đầy đủ. Tệp gốc và lựa chọn trước vẫn được giữ. Kiểm tra dung lượng, kết nối Drive và quyền đọc rồi chọn lại video MP4.';

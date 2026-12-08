@@ -231,8 +231,10 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
     },
     preserve: async (kind: Kind, asset: {name: string; uri: string; size?: number}, onProgress?: (event:DronePreparationProgress)=>void) => {
       guard();
-      if (!['VIDEO','TELEMETRY'].includes(kind) || !/^(file|content):\/\//.test(asset.uri) ||
-        !asset.name || !(kind === 'VIDEO' ? /\.mp4$/i : /\.srt$/i).test(asset.name)) throw Error('drone_file_invalid');
+      if (!['VIDEO','TELEMETRY'].includes(kind) || !/^(file|content):\/\//.test(asset.uri)) throw Error('drone_file_invalid');
+      const trimmedName = typeof asset.name === 'string' ? asset.name.trim() : '';
+      if (!trimmedName || asset.name.length > 255 || trimmedName.length > 255 || trimmedName === '.' || trimmedName === '..' || /[\x00-\x1f<>:"/\\|?*]/.test(asset.name)) throw Error('drone_file_name_invalid');
+      if (!(kind === 'VIDEO' ? /\.mp4$/i : /\.srt$/i).test(trimmedName)) throw Error('drone_file_invalid');
       // UploadAdmissionPolicy at BE 01cc4725: per-file limits, not the dataset total.
       const maximum = kind === 'VIDEO' ? 8 * 1024 ** 3 : 10 * 1024 ** 2;
       if (asset.size !== undefined && (!Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maximum)) throw Error('drone_file_size_invalid');

@@ -55,6 +55,12 @@ function validateTask(task: SurveyTaskV2ResponseDto, actor: string, taskId: stri
       !['SURFACE','LEFT_EDGE','RIGHT_EDGE'].includes(s.targetBand) || !Array.isArray(s.segmentIds) || !s.segmentIds.length || !s.segmentIds.every(uuid))) throw Error('drone_task_source_invalid');
 }
 /** Separate immutable command and outcome rows. No background dispatch or deletion. */
+export const DRONE_DECLINE_REASON_MAX = 1000;
+export function droneDeclineReasonMessage(reason: string, reportEmpty = true): string | null {
+  const length = reason.trim().length;
+  if (length === 0) return reportEmpty ? 'Cần nhập lý do từ chối thực tế (không chỉ khoảng trắng).' : null;
+  return length > DRONE_DECLINE_REASON_MAX ? `Lý do tối đa ${DRONE_DECLINE_REASON_MAX} ký tự (đang ${length}). Hãy rút gọn, ứng dụng không tự cắt nội dung.` : null;
+}
 export async function openDroneTaskJournal(taskId: string) {
   const owner = identity();
   if (!owner || !uuid(taskId)) throw Error('drone_session_invalid');
@@ -111,6 +117,8 @@ export async function openDroneTaskJournal(taskId: string) {
     },
     prepare: (operation: Operation, reason = '') => exclusive(async () => {
       if (!['accept','decline'].includes(operation) || (operation === 'decline' && !reason.trim())) throw Error('drone_intent_invalid');
+      // BE SurveyAssignment.NormalizeOptional: 1..1000 after trim. Checked before any PREPARED row exists.
+      if (operation === 'decline' && droneDeclineReasonMessage(reason)) throw Error('drone_intent_invalid');
       if (await read()) throw Error('drone_previous_command_requires_review');
       const source = await getOperatorSurveyTaskDetailReal(taskId); guard();
       validateTask(source.data,owner.actor,taskId);

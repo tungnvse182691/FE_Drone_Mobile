@@ -107,6 +107,9 @@ function ensureStatus(status: string, allowed: string[]): void { if (!allowed.in
 const activeUploads = new Set<string>();
 /** Foreground multipart transfer; all commands are retained before sending. */
 export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: DroneUploadTransport = realDroneUploadTransport): Promise<DroneUploadIntent> {
+  const fileName = plan.file?.name;
+  const trimmedName = typeof fileName === 'string' ? fileName.trim() : '';
+  if (!trimmedName || fileName.length > 255 || trimmedName.length > 255 || trimmedName === '.' || trimmedName === '..' || /[\x00-\x1f<>:"/\\|?*]/.test(fileName)) throw Error('drone_file_name_invalid');
   if (!isDroneResourceId(plan.taskId) || !isDroneResourceId(plan.projectId) || plan.targetId !== plan.taskId || !text(plan.taskVersion) || !isDroneResourceId(plan.file.id) || !text(plan.file.uri) || !text(plan.file.name) || !Number.isSafeInteger(plan.file.sizeBytes) || plan.file.sizeBytes <= 0 || !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) || !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip') || (!plan.readRange && !plan.parts?.length)) throw Error('drone_upload_plan_invalid');
   const scope = operatorDatasetScope(); if (!scope) throw Error('operator_session_invalid');
   let invalid = false;
