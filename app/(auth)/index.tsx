@@ -157,11 +157,6 @@ export default function LoginScreen() {
               />
             </View>
             <Text style={styles.brandTitle}>BÊ TÔNG HOÀNG HẢI</Text>
-            <View style={styles.productName}>
-              <View style={styles.productRule} />
-              <Text style={styles.subtitle}>RoadGuard</Text>
-              <View style={styles.productRule} />
-            </View>
           </LoginMotionView>
 
           <LoginMotionView style={motion.form}>
@@ -324,13 +319,10 @@ const styles = StyleSheet.create({
     flexGrow: 1, width: '100%', maxWidth: 440, alignSelf: 'center',
     paddingHorizontal: 28, paddingTop: 0, paddingBottom: 12,
   },
-  header: { alignItems: 'center', gap: 8 },
+  header: { alignItems: 'center', gap: spacing.sm, paddingTop: spacing.sm },
   logoCircle: { width: 120, height: 120, alignItems: 'center', justifyContent: 'center' },
   logoImage: { width: 112, height: 112 },
   brandTitle: { ...typography.titleLg, fontSize: 24, lineHeight: 32, color: '#241D19', textAlign: 'center' },
-  subtitle: { ...typography.titleLg, fontSize: 22, lineHeight: 30, fontStyle: 'italic', color: '#9C3905', textAlign: 'center' },
-  productName: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, maxWidth: '100%' },
-  productRule: { width: 32, borderTopWidth: 1, borderColor: '#9C3905', flexShrink: 1 },
   loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
   cinematicForm: { paddingBottom: 0 },
   cardTitle: { ...typography.headlineLg, fontSize: 28, lineHeight: 36, color: '#FFF6ED', marginBottom: 8 },
