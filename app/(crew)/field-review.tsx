@@ -14,6 +14,10 @@ import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { CrewPressable, CrewContentTransition, useCrewReducedMotion } from '../../src/components/crew/CrewMotion';
 import { measurementDraftIssues, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
+import {
+  formatMeasurementDisplay, isAllowedMeasurementDraft, MEASUREMENT_BLOCKED_CHAR_MESSAGE,
+  measurementTextLimitMessage, parseMeasurementText,
+} from '../../src/utils/measurementInput';
 import { formatMeasurementPolicyRange, formatVietnamDateTime } from '../../src/utils/crew-field-presentation';
 import { CrewFastTrackMeasurementGuide, useFastTrackMeasurementPolicy, verifiedMeasurementPolicyRules } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
@@ -94,6 +98,22 @@ function FieldNotice({model,revision=0,expanded,onToggle}:{model:ReturnType<type
 export function fieldRequestIsCurrent(requestSequence: number, latestSequence: number): boolean { return requestSequence === latestSequence; }
 
 export function measurementValidationMessage(value: string): string | null {
+  const raw = value.trim();
+  if (!raw) return null;
+  if (/^[-−]/.test(raw)) return 'Nhập một số từ 0 trở lên.';
+  if (!/^(\d+[.,]?\d*|[.,]\d+)$/.test(raw)) return 'Nhập một số từ 0 trở lên, ví dụ 12,5.';
+  const [intPartRaw, fracRaw = ''] = raw.replace(',', '.').split('.');
+  const intPart = intPartRaw.replace(/^0+(?=\d)/, '') || '0';
+  const frac = fracRaw.replace(/0+$/, '');
+  if (fracRaw.length > 6 && frac.length > 6) return 'Tối đa 6 chữ số thập phân.';
+  if (intPart.replace(/^0+/, '').length > 13) return 'Giá trị vượt giới hạn 9.999.999.999.999,999999.';
+  const canonical = frac ? `${intPart}.${frac}` : intPart;
+  const num = Number(canonical);
+  if (!Number.isFinite(num) || num < 0) return 'Nhập một số từ 0 trở lên.';
+  if (String(num) !== canonical) return 'Giá trị có quá nhiều chữ số để gửi chính xác. Giảm số chữ số có nghĩa, ứng dụng không tự làm tròn.';
+  return null;
+}
+function chainageValidationMessage(value: string): string | null {
   const raw = value.trim();
   if (!raw) return null;
   const number = Number(raw.replace(',', '.'));
@@ -186,7 +206,7 @@ function SubmissionMeasurements({ submission, awaitingReview }: { submission: Fi
       {measurements.map((m, index) => <View key={m.sampleId} style={[styles.measurementResult, index > 0 && styles.measurementResultDivider]}>
         <Text style={styles.resultMeasureLabel}>{fieldMeasurementTitle(m.type)}</Text>
         <Text style={m.value == null ? styles.resultMeasureLabel : styles.resultMeasureValue}>
-          {m.value == null ? 'Chưa đo' : `${m.value} ${m.unit}`}
+          {formatMeasurementDisplay(m.value, m.unit)}
         </Text>
         {m.value == null && m.unknownReason ? <Text style={styles.muted}>{m.unknownReason}</Text> : null}
         <View style={styles.measurementMetadata}>
@@ -351,6 +371,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [editingSampleId,setEditingSampleId]=useState<string|null>(params.sampleId??null);
   const [showRecoveryDetail,setShowRecoveryDetail]=useState(false);
   const [rawValues,setRawValues]=useState<Record<string,string>>({});
+  const [inputHints,setInputHints]=useState<Record<string,string>>({});
   const [locationProof,setLocationProof]=useState<FieldPositionProofInput|null>(null);
   const [chainage,setChainage]=useState('');
   const [positionGeometry,setPositionGeometry]=useState<FieldTaskGeometry|null>(null);
@@ -574,7 +595,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const ordinaryMeasurementIssues=submitAttempted&&!fastTrack&&!visitObservation?measurementDraftIssues(measurements).filter(issue=>issue.invalid):[];
   const measurementFeedback=showMeasurementFeedback?measurementSubmitFeedback(measurements):ordinaryMeasurementIssues;
   const feedbackBySample=new Map(measurementFeedback.map(issue=>[issue.sampleId,issue.message]));
-  const invalidChainage=!!measurementValidationMessage(chainage);
+  const invalidChainage=!!chainageValidationMessage(chainage);
   const fieldSubmitIssue=(source:FieldDraft, firstMeasurementIssue?:DraftIssue):DraftIssue|undefined=>{
     if(firstMeasurementIssue)return firstMeasurementIssue;
     if(invalidChainage)return {section:'position',message:'Nhập lý trình quan sát hợp lệ.'};
@@ -662,7 +683,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       }
       if(action==='save'||action==='submit'||action==='camera') {
         if(saved.command)throw Error('field_command_pending');
-        if(!visitObservation&&Object.values(rawValues).some(v=>v.trim()!==''&&(!Number.isFinite(Number(v.replace(',','.')))||Number(v.replace(',','.'))<0)))throw Error('field_measurements_required');
+        if(!visitObservation&&Object.values(rawValues).some(v=>parseMeasurementText(v).kind==='error'))throw Error('field_measurement_limit_exceeded');
+        if(action==='submit'&&!visitObservation&&measurements.some(m=>measurementTextLimitMessage('instrument',m.instrument)||measurementTextLimitMessage('method',m.method)||measurementTextLimitMessage('unknownReason',m.unknownReason)||measurementTextLimitMessage('locationReason',m.locationReason)))throw Error('field_measurement_limit_exceeded');
         if(chainage.trim()!==''&&(!Number.isFinite(Number(chainage.replace(',','.')))||Number(chainage.replace(',','.'))<0))throw Error('field_measurements_required');
         const proof=locationProof?{...locationProof,observedChainageMeters:chainage.trim()===''?null:Number(chainage.replace(',','.'))}:null;
         newMainSampleId.current = null;
@@ -939,7 +961,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {!visitObservation?<>
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><MaterialIcons name="straighten" size={24} color={colors.primaryDark}/></View>
-          {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{m.value===null?'Chưa đo':`${m.value} ${m.unit}`}</Text></View>)}
+          {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{formatMeasurementDisplay(m.value,m.unit)}</Text></View>)}
           {showFastTrackRequirements ? requirements.filter(item => !measurements.some(m => m.type === item.code)).map(item =>
             <View key={item.code} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(item.code)}</Text><Text style={styles.resultValue}>Chưa đo</Text></View>
           ) : null}
@@ -995,26 +1017,28 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             return <View key={m.sampleId} pointerEvents={busy||frozen||taskReadOnly?'none':'auto'} style={[styles.measurementItem,{opacity:busy||frozen||taskReadOnly?0.6:1}]}>
             <CrewPressable style={({pressed})=>[styles.measurementToggle,editingSampleId===m.sampleId&&styles.measurementToggleOpen,pressed&&styles.refreshPressed]} accessibilityRole="button" accessibilityLabel={`Sửa ${fieldMeasurementTitle(m.type)}`} accessibilityState={{expanded:editingSampleId===m.sampleId,disabled:busy||frozen||taskReadOnly}} onPress={()=>setEditingSampleId(editingSampleId===m.sampleId?null:m.sampleId)}>
               <View style={styles.measurementHeading}><Text style={styles.measurementTitle}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.measurementKind}>{mainMeasurement?.type===m.type?'Bắt buộc':showFastTrackRequirements&&policyTemplates.some(({template})=>template.type===m.type)?'Tiêu chí sửa nhanh':'Bổ sung'}</Text></View>
-              <Text style={[styles.measurementValue,m.value===null&&styles.measurementUnknown]}>{m.value===null?'Chưa đo':`${m.value} ${m.unit}`}</Text>
+              <Text style={[styles.measurementValue,(m.value===null||!Number.isFinite(m.value))&&styles.measurementUnknown]}>{formatMeasurementDisplay(m.value,m.unit)}</Text>
               <MaterialIcons name={editingSampleId===m.sampleId?'expand-less':'expand-more'} size={24} color={colors.secondary}/>
             </CrewPressable>
             {editingSampleId===m.sampleId?<CrewContentTransition ready><View style={styles.measurementEditor}>
             <View style={styles.resultHeading}><Text style={[typography.labelLg,{flex:1}]}>{fieldMeasurementTitle(m.type)} · {m.unit}</Text>
               {!taskReadOnly&&mainMeasurement?.type!==m.type&&(!showFastTrackRequirements||!policyTemplates.some(({template})=>template.type===m.type))?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} disabled={busy||frozen} onPress={()=>{if(busy||frozen)return;setMeasurements(values=>values.filter(v=>v.sampleId!==m.sampleId));}}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
             </View>
-            {!taskReadOnly?<InputField appearance="warm" label="Giá trị đo thực" value={rawValues[m.sampleId]??(m.value===null?'':String(m.value))} keyboardType="decimal-pad" onChangeText={text=>{
-              if(busy||frozen)return;setRawValues(values=>({...values,[m.sampleId]:text}));
-              const normalized=text.trim().replace(',','.');const value=normalized===''?null:Number(normalized);
+            {!taskReadOnly?<InputField appearance="warm" label="Giá trị đo thực" value={rawValues[m.sampleId]??(m.value===null||!Number.isFinite(m.value)?'':String(m.value))} error={inputHints[m.sampleId]||measurementValidationMessage(rawValues[m.sampleId]??'')||undefined} keyboardType="decimal-pad" onChangeText={text=>{
+              if(busy||frozen)return;
+              if(!isAllowedMeasurementDraft(text)){setInputHints(hints=>({...hints,[m.sampleId]:MEASUREMENT_BLOCKED_CHAR_MESSAGE}));return;}
+              setInputHints(hints=>{if(!hints[m.sampleId])return hints;const next={...hints};delete next[m.sampleId];return next;});
+              setRawValues(values=>({...values,[m.sampleId]:text}));
+              const parsed=parseMeasurementText(text);const value=parsed.kind==='empty'?null:parsed.kind==='ok'?parsed.value:Number.NaN;
               update(i,{value,state:value===null?'UNKNOWN':'KNOWN',unknownReason:value===null?m.unknownReason||'Chưa đo tại hiện trường':null});}}/>:null}
             {units.length > 0 ? <View style={styles.unitRow}>{units.map(unit => <Button appearance="warm" style={[styles.unitButton,m.unit===unit&&styles.measurementUnitSelected]} key={unit} variant={m.unit===unit?'secondary':'text'} title={unit} icon={m.unit===unit?<MaterialIcons name="check" size={18} color={colors.primaryDark}/>:undefined} disabled={busy||frozen||(unitChangeBlocked&&m.unit!==unit)} onPress={()=>{if(!unitChangeBlocked&&m.unit!==unit)update(i,{unit});}}/>)}</View> : null}
             {unitChangeBlocked && units.length > 0 && m.dimension === 'LENGTH' ?
               <Text style={styles.muted}>Xóa giá trị hiện tại trước khi nhập lại bằng đơn vị khác.</Text> : null}
             {showMeasurements&&showFastTrackRequirements?<CrewFastTrackMeasurementGuide projectId={task.projectId} taskId={task.id} measurement={m} policy={measurementPolicy}/>:null}
-            {!taskReadOnly&&!showMeasurementFeedback&&measurementValidationMessage(rawValues[m.sampleId]??'')?<Text style={styles.errorText}>{measurementValidationMessage(rawValues[m.sampleId]??'')}</Text>:null}
-            {!taskReadOnly?<><InputField appearance="warm" label="Dụng cụ đo thực tế" value={m.instrument} onChangeText={instrument=>update(i,{instrument})}/><InputField appearance="warm" label="Phương pháp đo thực tế" value={m.method} onChangeText={method=>update(i,{method})}/></>:<Text style={styles.muted}>Giá trị máy chủ: {m.value == null ? 'Chưa có' : `${m.value} ${m.unit}`}</Text>}
+            {!taskReadOnly?<><InputField appearance="warm" label="Dụng cụ đo thực tế" value={m.instrument} error={measurementTextLimitMessage('instrument',m.instrument)??undefined} onChangeText={instrument=>update(i,{instrument})}/><InputField appearance="warm" label="Phương pháp đo thực tế" value={m.method} error={measurementTextLimitMessage('method',m.method)??undefined} onChangeText={method=>update(i,{method})}/></>:<Text style={styles.muted}>Giá trị máy chủ: {formatMeasurementDisplay(m.value, m.unit, 'Chưa có')}</Text>}
             {feedbackBySample.has(m.sampleId)?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{feedbackBySample.get(m.sampleId)}</Text>:null}
-            {!taskReadOnly&&m.value===null?<InputField appearance="warm" label="Lý do chưa đo" value={m.unknownReason??''} onChangeText={unknownReason=>update(i,{unknownReason})}/>:null}
-            {m.latitude==null||m.longitude==null?(taskReadOnly?<Text style={styles.muted}>Chưa có GPS quan sát{m.locationReason?` · ${m.locationReason}`:''}</Text>:<InputField appearance="warm" label="Lý do chưa có tọa độ quan sát" value={m.locationReason??''} onChangeText={locationReason=>update(i,{locationReason})}/>):<Text style={styles.muted}>GPS quan sát trong hồ sơ máy chủ: {m.latitude}, {m.longitude}</Text>}
+            {!taskReadOnly&&m.value===null?<InputField appearance="warm" label="Lý do chưa đo" value={m.unknownReason??''} error={measurementTextLimitMessage('unknownReason',m.unknownReason)??undefined} onChangeText={unknownReason=>update(i,{unknownReason})}/>:null}
+            {m.latitude==null||m.longitude==null?(taskReadOnly?<Text style={styles.muted}>Chưa có GPS quan sát{m.locationReason?` · ${m.locationReason}`:''}</Text>:<InputField appearance="warm" label="Lý do chưa có tọa độ quan sát" value={m.locationReason??''} error={measurementTextLimitMessage('locationReason',m.locationReason)??undefined} onChangeText={locationReason=>update(i,{locationReason})}/>):<Text style={styles.muted}>GPS quan sát trong hồ sơ máy chủ: {m.latitude}, {m.longitude}</Text>}
             <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} title="Xong số đo này" onPress={()=>{Keyboard.dismiss();setEditingSampleId(null);}}/>
             </View></CrewContentTransition>:null}
           </View>;})}
@@ -1045,12 +1069,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               <View accessibilityRole="radiogroup" style={styles.choiceRow}>{positionSources.choices.map(({value,label})=>{const selected=locationProof?.checklist===value;return <CrewPressable key={value} disabled={busy||frozen||taskReadOnly} accessibilityRole="radio" accessibilityState={{selected,disabled:busy||frozen||taskReadOnly}} style={({pressed})=>[styles.positionOption,selected&&styles.positionOptionSelected,pressed&&styles.refreshPressed]} onPress={()=>{if(verifiedTask&&!busy&&!frozen&&!taskReadOnly){setLocationProof(chooseCrewPosition(verifiedTask,value));setChainage('');}}}><MaterialIcons name={selected?"radio-button-checked":"radio-button-unchecked"} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{label}</Text></CrewPressable>;})}</View>
           {!locationProof?<View style={styles.positionHint}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={styles.positionHintText}>{positionSources.choices.length?'Chọn cách đối chiếu và bổ sung dấu mốc thực tế.':'Nhiệm vụ chưa có dữ liệu dấu mốc hợp lệ để đối chiếu vị trí.'}</Text></View>:null}
           {locationProof?.checklist==='ROUTE_CHAINAGE_MARKINGS_CONFIRMED'?<>
-            {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!frozen)setChainage(value);}}/>}
+            {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!frozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>}
           </>:null}
           {locationProof?.checklist==='SEGMENT_MARKINGS_CONFIRMED'?<>
             {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<>
               {positionSources.segments.map(segment=><Button appearance="warm" key={segment.id} variant="secondary" style={[styles.positionSegment,locationProof.observedSegmentId===segment.id&&styles.positionOptionSelected]} title={`${locationProof.observedSegmentId===segment.id?'✓ ':''}Phân đoạn ${segment.sequence} · ${segment.fromOffsetMeters}–${segment.toOffsetMeters} m`} disabled={busy||frozen} onPress={()=>{if(!busy&&!frozen)setLocationProof({...locationProof,observedSegmentId:segment.id});}}/>)}
-              <InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!frozen)setChainage(value);}}/>
+              <InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!frozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>
             </>}
           </>:null}
           {locationProof?.checklist==='SLAB_MARKINGS_CONFIRMED'?(taskReadOnly?<Text style={styles.muted}>Ký hiệu tấm: {locationProof.observedSlabId||'Chưa có'}</Text>:<InputField appearance="warm" label="Ký hiệu tấm đã đối chiếu thực tế" value={locationProof.observedSlabId??''} onChangeText={value=>{if(!busy&&!frozen)setLocationProof({...locationProof,observedSlabId:value});}}/>):null}

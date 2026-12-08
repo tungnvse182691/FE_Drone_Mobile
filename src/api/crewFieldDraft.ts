@@ -937,6 +937,17 @@ export function validateFieldMeasurements(draft: FieldDraft): void {
     (m.value === null ? m.state!=='UNKNOWN' || !m.unknownReason?.trim() : m.state!=='KNOWN' || !Number.isFinite(m.value) || m.value < 0) ||
     ((m.latitude == null || m.longitude == null) ? !m.locationReason?.trim() :
       !Number.isFinite(m.latitude) || !Number.isFinite(m.longitude) || Math.abs(m.latitude)>90 || Math.abs(m.longitude)>180))) throw new Error('field_measurements_required');
+  // BE limits (after trim) and decimal(19,6); refuse instead of truncating/rounding.
+  const badNumber = (v: number) => {
+    if (!Number.isFinite(v) || v < 0) return true;
+    const raw = String(v);
+    if (!/^\d+(?:\.\d+)?$/.test(raw)) return true;
+    const [ip, fp = ''] = raw.split('.');
+    return ip.replace(/^0+/, '').length > 13 || fp.replace(/0+$/, '').length > 6;
+  };
+  if (draft.measurements.some(m => m.instrument.trim().length > 150 || m.method.trim().length > 500 ||
+    (m.unknownReason ?? '').trim().length > 1000 || (m.locationReason ?? '').trim().length > 1000 ||
+    (m.value !== null && badNumber(m.value)))) throw new Error('field_measurement_limit_exceeded');
 }
 export function fieldVisitObservationAllowed(task:{mode?:unknown;purpose?:unknown}):boolean {
   return task.mode==='MEASURE_ONLY'&&['Verification','PreMeasurement'].includes(String(task.purpose??''));
@@ -1139,7 +1150,7 @@ export function fieldErrorMessage(error: unknown): string {
   if(repairMessages[message])return repairMessages[message];
   if(message==='field_visit_observation_invalid')return 'Bổ sung thời điểm, mô tả thực tế (tối đa 1000 ký tự) và phạm vi đã kiểm tra nếu không thấy lỗi (tối đa 500 ký tự). Chuyến kiểm tra không kèm số đo hoặc hồ sơ sửa chữa.';
   if(message==='field_visit_observation_not_allowed')return 'Nhiệm vụ này không cho phép gửi kết quả chuyến kiểm tra chưa đo. Tải lại trạng thái nhiệm vụ.';
-  const messages: Record<string,string>={field_previous_session_requires_reconciliation:'Có nháp thuộc phiên đăng nhập cũ. Đã khóa gửi lại để tránh ghi trùng; cần đối soát hồ sơ cũ.',field_session_changed:'Phiên đội sửa chữa đã thay đổi. Đã dừng thao tác.',field_verified_evidence_required:'Cần ảnh đã được máy chủ xác minh trước khi gửi.',field_measurements_required:'Nhập số đo hoặc lý do chưa đo, dụng cụ, phương pháp và lý do thiếu GPS.',field_verification_pending:'Máy chủ đang xác minh ảnh. Tải lại trạng thái; chưa được gửi hồ sơ.',field_command_rejected:'Lệnh đã bị từ chối. Xem lỗi, tải lại rồi xác nhận tạo nháp mới.',field_unknown_outcome_use_reconcile:'Kết quả lệnh cũ chưa xác định. Dùng đối soát hoặc gửi lại đúng lệnh đã lưu.',field_upload_cancel_pending:'Đang hủy hoặc đối soát phiên tải ảnh. Ảnh cục bộ vẫn được giữ.',field_upload_not_cancellable:'Phiên ảnh không còn ở trạng thái cho phép hủy. Đọc lại trạng thái máy chủ.',field_upload_session_missing:'Ảnh chưa có phiên tải để hủy.',field_cancel_receipt_invalid:'Biên nhận hủy không khớp phiên ảnh. Cần đối soát trước khi thao tác tiếp.'};
+  const messages: Record<string,string>={field_previous_session_requires_reconciliation:'Có nháp thuộc phiên đăng nhập cũ. Đã khóa gửi lại để tránh ghi trùng; cần đối soát hồ sơ cũ.',field_session_changed:'Phiên đội sửa chữa đã thay đổi. Đã dừng thao tác.',field_verified_evidence_required:'Cần ảnh đã được máy chủ xác minh trước khi gửi.',field_measurements_required:'Nhập số đo hoặc lý do chưa đo, dụng cụ, phương pháp và lý do thiếu GPS.',field_measurement_limit_exceeded:'Số đo hoặc nội dung vượt giới hạn: dụng cụ tối đa 150, phương pháp tối đa 500, lý do tối đa 1000 ký tự; số đo không âm, tối đa 6 chữ số thập phân. Hồ sơ chưa được ký hoặc gửi.',field_verification_pending:'Máy chủ đang xác minh ảnh. Tải lại trạng thái; chưa được gửi hồ sơ.',field_command_rejected:'Lệnh đã bị từ chối. Xem lỗi, tải lại rồi xác nhận tạo nháp mới.',field_unknown_outcome_use_reconcile:'Kết quả lệnh cũ chưa xác định. Dùng đối soát hoặc gửi lại đúng lệnh đã lưu.',field_upload_cancel_pending:'Đang hủy hoặc đối soát phiên tải ảnh. Ảnh cục bộ vẫn được giữ.',field_upload_not_cancellable:'Phiên ảnh không còn ở trạng thái cho phép hủy. Đọc lại trạng thái máy chủ.',field_upload_session_missing:'Ảnh chưa có phiên tải để hủy.',field_cancel_receipt_invalid:'Biên nhận hủy không khớp phiên ảnh. Cần đối soát trước khi thao tác tiếp.'};
   if (messages[message]) return messages[message];
   if (message && /[À-ỹ]/.test(message)) return message;
   const captureStage=(error as {fieldCaptureStage?:string})?.fieldCaptureStage;

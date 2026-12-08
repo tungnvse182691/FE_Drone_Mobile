@@ -230,6 +230,8 @@ export interface FieldCommandPort {
   read(): Promise<FieldCommandRecord | null>;
   write(record: FieldCommandRecord): Promise<void>;
 }
+/** BE FieldInspectionAssignment.End enforces 1..1000 after trim (nvarchar(1000)). */
+export const FIELD_ACTION_REASON_MAX = 1000;
 export function createFieldCommand(input: {
   task: FieldTaskViewFact; etag: string; actorId: string; scope: string; action: FieldCommandAction;
   reason: string; key: string; originId?: string; claimedAt?: string;
@@ -238,7 +240,7 @@ export function createFieldCommand(input: {
   const blocked = fieldCommandBlock(task, etag, actorId, action);
   if (blocked || !scope || !/^[\x21-\x7e]{1,150}$/.test(key)) throw new Error(blocked ?? 'field_command_invalid');
   const reason = input.reason.trim();
-  if (action !== 'start' && (!reason || reason.length > 2000)) throw new Error('Lý do phải có từ 1 đến 2000 ký tự.');
+  if (action !== 'start' && (!reason || reason.length > FIELD_ACTION_REASON_MAX)) throw new Error(`Lý do phải có từ 1 đến ${FIELD_ACTION_REASON_MAX} ký tự.`);
   if (action === 'start' && (!isCrewResourceId(input.originId) || !input.claimedAt || !Number.isFinite(Date.parse(input.claimedAt)))) throw new Error('field_origin_invalid');
   return { actorId, scope, projectId: task.projectId, taskId: task.id, assignmentId: task.assignmentId!, action, key, ifMatch: etag,
     body: action === 'start' ? { originId: input.originId!, claimedAt: input.claimedAt! } : { reason }, phase: 'pending' };

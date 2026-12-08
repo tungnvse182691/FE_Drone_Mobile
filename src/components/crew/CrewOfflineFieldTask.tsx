@@ -136,7 +136,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       const message=(error as Error)?.message;
       const code=message&&[
         'field_session_changed','field_draft_invalid','field_visit_observation_invalid','field_visit_observation_not_allowed',
-        'field_measurements_required','field_evidence_not_verified','offline_field_submission_source_not_supported',
+        'field_measurements_required','field_measurement_limit_exceeded','field_evidence_not_verified','offline_field_submission_source_not_supported',
         'offline_local_start_source_mismatch','offline_verified_field_start_required','offline_field_submission_not_available',
         'offline_current_snapshot_required','offline_snapshot_reconciliation_required','offline_registration_reconciliation_required',
         'offline_device_revocation_requires_online_check','offline_protocol_invalid_or_unproved','offline_key_mismatch',
@@ -147,6 +147,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       if(live.current&&sameQueueIdentity(identity))setNotice((error as Error)?.message==='field_evidence_not_verified'
         ?'Ảnh chưa đủ dữ liệu gốc để ký hoặc đang có lượt tải chưa xác định. Giữ nguyên nháp và kiểm tra trạng thái ảnh.'
         :(error as Error)?.message==='field_measurements_required'?'Nháp chưa có đủ số đo và thông tin đo đạc. Hoàn thiện hồ sơ đo kiểm trước khi ký.'
+        :(error as Error)?.message==='field_measurement_limit_exceeded'?'Số đo hoặc nội dung vượt giới hạn cho phép (dụng cụ tối đa 150, phương pháp 500, lý do 1000 ký tự; số đo tối đa 6 chữ số thập phân). Chưa ký hồ sơ.'
         :'Chưa ký được hồ sơ. Kiểm tra nháp, dữ liệu nhiệm vụ và biên nhận bắt đầu tại Đồng bộ; dữ liệu hiện có được giữ nguyên.');
     }finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
   };
