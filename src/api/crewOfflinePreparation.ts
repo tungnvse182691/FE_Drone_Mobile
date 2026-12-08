@@ -267,11 +267,23 @@ export async function inspectCrewOfflinePreparationState(
     const {capability: cap} = await inspectOfflineDevice(identity);
     crewReadGuard(identity);
     if (!cap.available) return {status:'UNAVAILABLE', reason:'MODULE_UNAVAILABLE', snapshot:null, editorReady:false};
-    if (cap.apiLevel < 31) return {status:'UNAVAILABLE', reason:'ANDROID_UNSUPPORTED', snapshot:null, editorReady:false};
+    if (
+      cap.securityProfile === 'UNAVAILABLE' ||
+      cap.reason === 'ANDROID_API_UNSUPPORTED' ||
+      (cap.securityProfile === undefined && cap.apiLevel < 28)
+    ) {
+      return {status:'UNAVAILABLE', reason:'ANDROID_UNSUPPORTED', snapshot:null, editorReady:false};
+    }
     requireOfflineNativeAcceptance(identity);
+    if (cap.keysetStatus === 'PARTIAL_OR_LOST' || cap.reason === 'KEY_LOSS_RECOVERY_REQUIRED') {
+      return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
+    }
     const levels = [cap.securityLevel.signing, cap.securityLevel.agreement];
-    missingKeys = levels.every(level => level === 'MISSING');
-    if ((!cap.signingUsable || !cap.agreementUsable) && !levels.every(level => level === 'MISSING')) {
+    missingKeys = cap.keysetStatus === 'MISSING' || levels.every(level => level === 'MISSING');
+    if (missingKeys && cap.canProvision === false) {
+      return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
+    }
+    if ((!cap.signingUsable || !cap.agreementUsable) && !missingKeys) {
       return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
     }
     crewReadGuard(identity);

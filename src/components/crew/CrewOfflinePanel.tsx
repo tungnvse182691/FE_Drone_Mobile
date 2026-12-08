@@ -13,7 +13,7 @@ import { inspectOfflineDevice, reconcileDeviceIntent } from '../../api/crewOffli
 import { dispatchOfflineIntent } from '../../api/crewOfflineWorkflow';
 import { reconcileSignedBatch, recoverSignedOrigins, reconcileStartIntent } from '../../offline/crewSignedSync';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
-import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor } from '../../../modules/roadguard-offline-crypto';
+import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed } from '../../../modules/roadguard-offline-crypto';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { sendSignedFieldIntent } from '../../offline/crewSignedSync';
 import { fieldErrorMessage } from '../../api/crewFieldDraft';
@@ -273,7 +273,12 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
     {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
-  const qaSigningAvailable = !!offlineQaNativeFor(identity.environment) && probe?.capability?.signingUsable === true && probe?.capability?.agreementUsable === true;
+  const qaLoopback = !!offlineQaNativeFor(identity.environment);
+  const qaWrapped = typeof offlineQaWrappedSoftwareAllowed === 'function' && offlineQaWrappedSoftwareAllowed(identity);
+  const qaSigningAvailable = (qaLoopback || qaWrapped) && (
+    (probe?.capability?.signingUsable === true && probe?.capability?.agreementUsable === true) ||
+    probe?.capability?.canProvision === true
+  );
   const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED && !qaSigningAvailable ? <CrewOfflineNotice
     title="Ký ngoại tuyến chưa khả dụng"
     summary="Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến. Bạn vẫn có thể lưu nháp trên thiết bị." /> : null;
@@ -304,6 +309,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
     {notices}{securityNotice}
     {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã xác minh thiết bị trong phạm vi đã kiểm tra.</Text> : null}
+    {!NATIVE_ACCEPTANCE_VERIFIED && qaWrapped ? <Text style={styles.description}>Chế độ kiểm thử trên máy ảo (khóa phần mềm được mã hóa).</Text> : null}
     <Button appearance="warm" title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
     <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
     {loaded && !error && !preparation.some(r => r.proof.kind !== 'snapshot') ? <Text style={styles.description}>Chưa có bản ghi đăng ký hoặc thu hồi trên thiết bị.</Text> : null}

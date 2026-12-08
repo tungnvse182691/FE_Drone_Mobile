@@ -12,7 +12,9 @@ test('preparation explains native capability without creating keys or dispatchin
  const capability={available:true,apiLevel:34,signingUsable:true,agreementUsable:true,securityLevel:{signing:'TRUSTED_ENVIRONMENT',agreement:'TRUSTED_ENVIRONMENT'}};
  for(const [cap,gate,reason] of [
   [{...capability,available:false,apiLevel:0},false,'MODULE_UNAVAILABLE'],
-  [{...capability,apiLevel:28},false,'ANDROID_UNSUPPORTED'],
+  [{...capability,apiLevel:27},false,'ANDROID_UNSUPPORTED'],
+  [{...capability,apiLevel:28,securityProfile:'UNAVAILABLE',reason:'ANDROID_API_UNSUPPORTED'},false,'ANDROID_UNSUPPORTED'],
+  [{...capability,apiLevel:28,securityProfile:'KEYSTORE_SIGN_WRAPPED_ECDH',keysetStatus:'PARTIAL_OR_LOST',signingUsable:false,agreementUsable:false,reason:'KEY_LOSS_RECOVERY_REQUIRED'},false,'KEY_UNAVAILABLE'],
   [capability,true,'NATIVE_ACCEPTANCE_PENDING'],
   [{...capability,signingUsable:false,securityLevel:{signing:'SOFTWARE',agreement:'TRUSTED_ENVIRONMENT'}},false,'KEY_UNAVAILABLE'],
  ]){

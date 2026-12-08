@@ -1,8 +1,20 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
+export type OfflineSecurityProfile =
+  | 'HARDWARE_PROTECTED'
+  | 'KEYSTORE_SIGN_WRAPPED_ECDH'
+  | 'WRAPPED_SOFTWARE'
+  | 'UNAVAILABLE';
+export type OfflineKeysetStatus = 'MISSING' | 'READY' | 'PARTIAL_OR_LOST';
+
 export interface NativeCapability {
   available: boolean; apiLevel: number; signingUsable: boolean; agreementUsable: boolean;
-  securityLevel: { signing: string; agreement: string }; reason: string;
+  securityLevel: { signing: string; agreement: string; wrapping?: string }; reason: string;
+  securityProfile?: OfflineSecurityProfile;
+  canProvision?: boolean;
+  existingKeysUsable?: boolean;
+  storageUsable?: boolean;
+  keysetStatus?: OfflineKeysetStatus;
 }
 export interface OfflineClockSample {
   milliseconds: number;
@@ -55,7 +67,57 @@ export function offlineQaNativeFor(environment:string) {
     sealPackage:(b:string,r:string)=>n.qaSealPackage?n.qaSealPackage(b,r):Promise.reject(Error('BLOCKED_NATIVE')),
     openPackage:(b:string,e:string,t:string)=>n.qaOpenPackage?n.qaOpenPackage(b,e,t):Promise.reject(Error('BLOCKED_NATIVE'))};
 }
-export const unavailableCapability: NativeCapability = { available:false,apiLevel:0,signingUsable:false,agreementUsable:false,
-  securityLevel:{signing:'UNKNOWN',agreement:'UNKNOWN'},reason:'BLOCKED_NATIVE_MODULE_UNAVAILABLE' };
+const UBUNTU_QA_HOSTS = ['roadguardsystem.tail79aea8.ts.net'];
+const UBUNTU_QA_CREW_ACCOUNTS = ['crew-kenh-dong-1@roadguard.example.test'];
+
+/**
+ * Explicit compatibility admission for debug-emulator WRAPPED_SOFTWARE against Ubuntu QA.
+ * Closed by default in release builds, non-emulators, other environments, and non-QA accounts.
+ * Separate from offlineQaNativeFor (Docker loopback sandbox only).
+ */
+export function offlineQaWrappedSoftwareAllowed(identity?: {
+  actor?: string;
+  role?: string;
+  environment?: string;
+  accountEmail?: string;
+}): boolean {
+  const n = native;
+  if (!n?.qaSoftwareEnabled) return false;
+  if (!identity || identity.role !== 'REPAIR_CREW' || !identity.actor) return false;
+  const email = typeof identity.accountEmail === 'string' ? identity.accountEmail.trim().toLowerCase() : '';
+  if (!UBUNTU_QA_CREW_ACCOUNTS.includes(email)) return false;
+  try {
+    const u = new URL(identity.environment ?? '');
+    if (
+      u.protocol !== 'https:' ||
+      !UBUNTU_QA_HOSTS.includes(u.hostname.toLowerCase()) ||
+      u.port !== '' ||
+      u.pathname !== '/api/v1' ||
+      u.username ||
+      u.password ||
+      u.search ||
+      u.hash
+    ) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+export const unavailableCapability: NativeCapability = {
+  available: false,
+  apiLevel: 0,
+  securityProfile: 'UNAVAILABLE',
+  canProvision: false,
+  existingKeysUsable: false,
+  signingUsable: false,
+  agreementUsable: false,
+  storageUsable: false,
+  keysetStatus: 'MISSING',
+  securityLevel: { signing: 'UNKNOWN', agreement: 'UNKNOWN', wrapping: 'UNKNOWN' },
+  reason: 'BLOCKED_NATIVE_MODULE_UNAVAILABLE',
+};
 /** Compile-time acceptance gate stays closed until device/.NET interop + restart/custody evidence exists. */
 export const NATIVE_ACCEPTANCE_VERIFIED = false;

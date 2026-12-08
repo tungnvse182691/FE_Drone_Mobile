@@ -3,7 +3,7 @@ import { crewReadGuard } from './crewSafetyWorkflow';
 import { isCrewResourceId, isRepairItemVersion, type CrewRepairTimeAssessment } from './crewApi';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
-import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor } from '../../modules/roadguard-offline-crypto';
+import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed } from '../../modules/roadguard-offline-crypto';
 
 export interface DeviceRegistration {
   id:string;projectId?:string;actorId:string;deviceId:string;revision:number;role:string;
@@ -73,7 +73,12 @@ export function validateBatch(v:OfflineBatchReceipt):void {
 }
 /** Production write gate. Logic tests cannot be substituted for Android custody/interop evidence. */
 export function requireOfflineNativeAcceptance(identity?:QueueIdentity):void {
-  if(!NATIVE_ACCEPTANCE_VERIFIED&&!(identity&&offlineQaNativeFor(identity.environment)))throw Error('BLOCKED_NATIVE');
+  if(NATIVE_ACCEPTANCE_VERIFIED)return;
+  const qaAllowed = !!identity && (
+    (typeof offlineQaNativeFor === 'function' && !!offlineQaNativeFor(identity.environment)) ||
+    (typeof offlineQaWrappedSoftwareAllowed === 'function' && offlineQaWrappedSoftwareAllowed(identity))
+  );
+  if(!qaAllowed)throw Error('BLOCKED_NATIVE');
 }
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */

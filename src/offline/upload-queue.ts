@@ -9,7 +9,7 @@ import { passwordSessionIdentity } from '../api/authApi';
 import { apiClient } from '../api/client';
 export type { OutboxItem };
 
-export interface QueueIdentity { actor:string; role:string; environment:string; scope:string; partition:string }
+export interface QueueIdentity { actor:string; role:string; environment:string; scope:string; partition:string; accountEmail?:string }
 /** Stable account partition; the live session is separately checked across every await. */
 export function currentQueueIdentity():QueueIdentity|null {
   const s=useAuthStore.getState(), scope=passwordSessionIdentity(s.token),environment=apiClient.defaults.baseURL??'';
@@ -17,7 +17,8 @@ export function currentQueueIdentity():QueueIdentity|null {
     !['AUTHENTICATED','REFRESHING'].includes(s.status)||!['REPAIR_CREW','DRONE_OPERATOR'].includes(s.user.role_code)||
     (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s.user.id)||s.user.id==='00000000-0000-0000-0000-000000000000')||!/^https?:\/\/[^@?#\s]+$/.test(environment))return null;
   const actor=s.user.id,role=s.user.role_code;
-  return {actor,role,environment,scope,partition:'h01:'+JSON.stringify([environment,actor,role])};
+  const accountEmail=typeof s.user.phone_or_email==='string'&&s.user.phone_or_email.trim()?s.user.phone_or_email.trim().toLowerCase():undefined;
+  return {actor,role,environment,scope,partition:'h01:'+JSON.stringify([environment,actor,role]),...(accountEmail?{accountEmail}:{})};
 }
 export function sameQueueIdentity(i:QueueIdentity,current=currentQueueIdentity()):boolean {
   return !!current&&(['actor','role','environment','scope','partition'] as const).every(k=>i[k]===current[k]);
