@@ -199,6 +199,7 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
               onLayout={(e: { nativeEvent: { layout: { height: number } } }) => {
                 collapsedHeaderHeightRef.current = e.nativeEvent.layout.height;
                 if (isCollapsedRef.current && translateY) {
+                  translateY.stopAnimation?.();
                   translateY.setValue(getCollapsedOffset());
                 }
               }}
@@ -257,7 +258,7 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
 }
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: terrain.header },
-  mapStage: { flex: 1, position: 'relative', backgroundColor: colors.background },
+  mapStage: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: colors.background },
   bottomSheet: {
     position: 'absolute',
     bottom: 0,
