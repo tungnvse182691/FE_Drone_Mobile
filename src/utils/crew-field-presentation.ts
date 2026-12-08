@@ -39,8 +39,24 @@ export function fieldTaskStatusLabel(status: string | null | undefined): string 
   return labels[status ?? ''] ?? 'Chưa xác định trạng thái';
 }
 
+/** Standard Vietnam display time (GMT+7): HH:mm · dd/MM/yyyy (GMT+7). */
+export function formatVietnamDateTime(value: string | null | undefined): string {
+  if (!value) return 'Chưa có thông tin';
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return 'Chưa có thông tin';
+  const vn = new Date(parsed + 7 * 60 * 60 * 1000);
+  const hh = String(vn.getUTCHours()).padStart(2, '0');
+  const mm = String(vn.getUTCMinutes()).padStart(2, '0');
+  const dd = String(vn.getUTCDate()).padStart(2, '0');
+  const mo = String(vn.getUTCMonth() + 1).padStart(2, '0');
+  const yyyy = vn.getUTCFullYear();
+  return `${hh}:${mm} · ${dd}/${mo}/${yyyy} (GMT+7)`;
+}
+
 export function fieldMissingReasonLabel(reason: string): string {
   const labels: Record<string, string> = {
+    DEFECT_NOT_OBSERVED: 'Ghi nhận không thấy lỗi tại hiện trường',
+    SITE_INACCESSIBLE: 'Ghi nhận không tiếp cận được vị trí',
     MEASUREMENT_MISSING: 'Chưa có số đo hiện trường',
     REQUIRED_MEASUREMENT_MISSING: 'Thiếu loại số đo bắt buộc',
     MEASUREMENT_VALUE_UNKNOWN: 'Giá trị số đo chưa xác định',

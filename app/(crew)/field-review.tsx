@@ -14,7 +14,7 @@ import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { CrewPressable, CrewContentTransition, useCrewReducedMotion } from '../../src/components/crew/CrewMotion';
 import { measurementDraftIssues, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
-import { formatMeasurementPolicyRange } from '../../src/utils/crew-field-presentation';
+import { formatMeasurementPolicyRange, formatVietnamDateTime } from '../../src/utils/crew-field-presentation';
 import { CrewFastTrackMeasurementGuide, useFastTrackMeasurementPolicy, verifiedMeasurementPolicyRules } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../src/constants/routes';
@@ -125,9 +125,16 @@ function SubmissionPosition({ proof }: { proof: FieldPositionProofInput | null |
   const chainage = proof?.observedChainageMeters;
   return <View style={styles.submissionSection}>
     <Text accessibilityRole="header" style={styles.submissionSectionTitle}>Vị trí đã khai</Text>
-    <Text style={styles.submissionFactValue}>{label}</Text>
-    {typeof chainage === 'number' && Number.isFinite(chainage) ?
-      <SubmissionFact label="Lý trình quan sát" value={`${chainage.toLocaleString('vi-VN', { maximumFractionDigits: 12 })} m`} /> : null}
+    <SubmissionFact label="Cách ghi nhận" value={label} />
+    {typeof chainage === 'number' && Number.isFinite(chainage) ? (
+      <View style={styles.chainageHighlight}>
+        <Text style={styles.submissionFactLabel}>Lý trình quan sát</Text>
+        <View style={styles.chainageValueRow}>
+          <Text style={styles.chainageValue}>{chainage.toLocaleString('vi-VN', { maximumFractionDigits: 12 })}</Text>
+          <Text style={styles.chainageUnit}>m</Text>
+        </View>
+      </View>
+    ) : null}
     {kind === 'GPS_CAPTURE' && Number.isFinite(proof?.latitude) && Number.isFinite(proof?.longitude) ?
       <SubmissionFact label="Tọa độ GPS" value={`${proof?.latitude}, ${proof?.longitude}`} /> : null}
   </View>;
@@ -136,16 +143,43 @@ function SubmissionPosition({ proof }: { proof: FieldPositionProofInput | null |
 function SubmissionMeasurements({ submission, awaitingReview }: { submission: FieldSubmissionViewFact; awaitingReview?: boolean }) {
   const visit = submission.visitObservation;
   const measurements = submission.measurements ?? [];
+  const visitOutcomeTitle = visit?.outcome === 'DEFECT_NOT_OBSERVED'
+    ? 'Không thấy lỗi tại hiện trường'
+    : visit?.outcome === 'SITE_INACCESSIBLE'
+      ? 'Không tiếp cận được vị trí'
+      : 'Kết quả chuyến kiểm tra chưa nhận diện';
+  const visitOutcomeIcon: keyof typeof MaterialIcons.glyphMap = visit?.outcome === 'DEFECT_NOT_OBSERVED'
+    ? 'fact-check'
+    : visit?.outcome === 'SITE_INACCESSIBLE'
+      ? 'location-off'
+      : 'info-outline';
+  const visitStatusNote = visit?.outcome === 'DEFECT_NOT_OBSERVED'
+    ? (awaitingReview
+      ? 'Đã ghi nhận không thấy lỗi tại hiện trường (không áp dụng số đo) — đang chờ PM đánh giá.'
+      : 'Đã ghi nhận không thấy lỗi tại hiện trường (không áp dụng số đo tại thời điểm nộp).')
+    : visit?.outcome === 'SITE_INACCESSIBLE'
+      ? (awaitingReview
+        ? 'Đã ghi nhận không tiếp cận được vị trí (chưa thể đo) — đang chờ PM đánh giá.'
+        : 'Đã ghi nhận không tiếp cận được vị trí tại thời điểm nộp.')
+      : (awaitingReview
+        ? 'Hồ sơ chưa có dữ liệu đo, đang chờ PM đánh giá.'
+        : 'Hồ sơ chưa có dữ liệu đo tại thời điểm nộp.');
   return <>
     {visit ? <View style={styles.submissionSection}>
       <Text accessibilityRole="header" style={styles.submissionSectionTitle}>Kết quả tại hiện trường</Text>
-      <Text style={styles.resultMeasureLabel}>{visit.outcome === 'DEFECT_NOT_OBSERVED' ? 'Không thấy lỗi tại hiện trường'
-        : visit.outcome === 'SITE_INACCESSIBLE' ? 'Không tiếp cận được vị trí' : 'Kết quả chuyến kiểm tra chưa nhận diện'}</Text>
-      <SubmissionFact label="Thời điểm ghi nhận" value={new Date(visit.occurredAt).toLocaleString('vi-VN', { timeZoneName: 'short' })} />
-      {visit.inspectedArea ? <SubmissionFact label="Phạm vi đã kiểm tra" value={visit.inspectedArea} /> : null}
-      <Text style={styles.submissionFactValue}>{visit.detail}</Text>
-      <Text style={styles.muted}>{awaitingReview ? 'Hồ sơ chưa đủ dữ liệu đo, đang chờ PM đánh giá.'
-        : 'Hồ sơ chưa đủ dữ liệu đo tại thời điểm nộp.'}</Text>
+      <View style={styles.visitOutcomeBanner}>
+        <MaterialIcons name={visitOutcomeIcon} size={20} color={colors.primaryDark} />
+        <Text style={styles.visitOutcomeText}>{visitOutcomeTitle}</Text>
+      </View>
+      <View style={styles.visitFactsBox}>
+        <SubmissionFact label="Thời điểm ghi nhận" value={formatVietnamDateTime(visit.occurredAt)} />
+        {visit.inspectedArea ? <SubmissionFact label="Phạm vi đã kiểm tra" value={visit.inspectedArea} /> : null}
+        <SubmissionFact label="Mô tả / Ghi chú hiện trường" value={visit.detail} />
+      </View>
+      <View style={styles.visitStatusNote}>
+        <MaterialIcons name="schedule" size={16} color={colors.secondary} />
+        <Text style={[styles.muted, styles.flex]}>{visitStatusNote}</Text>
+      </View>
     </View> : null}
     {measurements.length ? <View style={styles.submissionSection}>
       <Text accessibilityRole="header" style={styles.submissionSectionTitle}>Số đo hiện trường</Text>
@@ -171,6 +205,7 @@ function SubmittedEvidence({ submission, draft, busy, onOpen }: {
   onOpen: (fileId: string, checksum: string) => void;
 }) {
   const rows = fieldEvidenceForReadback(submission);
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, true>>({});
   return <View style={styles.submissionSection}>
     <View style={styles.resultHeading}>
       <Text accessibilityRole="header" style={styles.submissionSectionTitle}>Ảnh bằng chứng</Text>
@@ -179,12 +214,21 @@ function SubmittedEvidence({ submission, draft, busy, onOpen }: {
     {rows.map(({ declaration: evidence, fileId }, index) => {
       const local = fileId && draft?.captures.find(c => c.verified && c.id === evidence.captureOriginId &&
         c.upload?.fileId === fileId && c.checksum.toLowerCase() === evidence.checksumSha256.toLowerCase());
+      const showLocalThumb = Boolean(local && local.uri && !failedThumbs[evidence.captureOriginId]);
       const label = evidence.purpose === 'AFTER' ? 'Sau sửa chữa' : evidence.purpose === 'BEFORE' ? 'Hiện trạng' : 'Đo kiểm';
       const caption = `Ảnh ${index + 1} · ${label}`;
       const row = <>
         <View style={styles.submissionPhotoThumb}>
-          {local ? <Image source={{ uri: local.uri }} style={styles.photoImage} resizeMode="cover" /> :
-            <MaterialIcons name="image" size={24} color={colors.secondary} accessible={false} />}
+          {showLocalThumb && local ? (
+            <Image
+              source={{ uri: local.uri }}
+              style={styles.photoImage}
+              resizeMode="cover"
+              onError={() => setFailedThumbs(prev => prev[evidence.captureOriginId] ? prev : { ...prev, [evidence.captureOriginId]: true })}
+            />
+          ) : (
+            <MaterialIcons name="image" size={24} color={colors.secondary} accessible={false} />
+          )}
         </View>
         <View style={styles.flex}>
           <Text style={styles.resultMeasureLabel}>{caption}</Text>
@@ -881,7 +925,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             }}><MaterialIcons name={selected?'radio-button-checked':'radio-button-unchecked'} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{choice.label}</Text></CrewPressable>;})}
           </View>
           {visitObservation?<>
-            <Text style={styles.muted}>Thời điểm ghi nhận: {new Date(visitObservation.occurredAt).toLocaleString('vi-VN',{timeZoneName:'short'})}</Text>
+            <Text style={styles.muted}>Thời điểm ghi nhận: {formatVietnamDateTime(visitObservation.occurredAt)}</Text>
             <Button appearance="warm" variant="text" title="Ghi nhận lại thời điểm" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,occurredAt:new Date().toISOString()});}}/>
             {visitObservation.outcome==='DEFECT_NOT_OBSERVED'?<View><InputField appearance="warm" label="Phạm vi đã kiểm tra (bắt buộc)" value={visitObservation.inspectedArea??''} error={(visitObservation.inspectedArea?.length??0)>500?'Phạm vi tối đa 500 ký tự.':undefined} multiline onChangeText={inspectedArea=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,inspectedArea});}}/><Text style={styles.muted}>{(visitObservation.inspectedArea?.length??0).toLocaleString('vi-VN')}/500 ký tự</Text></View>:null}
             <View><InputField appearance="warm" label="Mô tả thực tế (bắt buộc)" value={visitObservation.detail} error={visitObservation.detail.length>1000?'Mô tả tối đa 1000 ký tự.':undefined} multiline onChangeText={detail=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,detail});}}/><Text style={styles.muted}>{visitObservation.detail.length.toLocaleString('vi-VN')}/1.000 ký tự</Text></View>
@@ -1135,6 +1179,14 @@ const styles = StyleSheet.create({
   submissionFact: {gap:spacing.xs / 2,flexGrow:1,flexShrink:1,minWidth:120},
   submissionFactLabel: {...typography.caption,color:colors.secondary},
   submissionFactValue: {...typography.labelLg,color:colors.neutral},
+  visitOutcomeBanner: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.md,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
+  visitOutcomeText: {...typography.titleMd,color:colors.primaryDark,flex:1},
+  visitFactsBox: {gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceWarm,borderWidth:1,borderColor:colors.border},
+  visitStatusNote: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+  chainageHighlight: {gap:spacing.xs / 2,paddingHorizontal:spacing.md,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
+  chainageValueRow: {flexDirection:'row',alignItems:'baseline',gap:spacing.xs},
+  chainageValue: {...typography.titleLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
+  chainageUnit: {...typography.titleMd,color:colors.secondary},
   measurementResult: {gap:spacing.xs,paddingVertical:spacing.sm},
   measurementResultDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:spacing.md},
   resultMeasureLabel: {...typography.labelLg,color:colors.neutral},
