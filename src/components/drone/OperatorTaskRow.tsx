@@ -18,6 +18,7 @@ export function operatorTaskVisual(status: string) {
   const key = status?.replace(/_/g, '').toUpperCase();
   if (['NEWASSIGNED', 'REASSIGNED', 'SUPPLEMENTREQUIRED', 'POSTPONED'].includes(key))
     return { rail: colors.warning, background: '#FEF3E2', ink: colors.primaryDark };
+  if (key === 'SUBMITTED') return { rail: colors.success, background: '#E9F7EC', ink: colors.success };
   if (key === 'COMPLETED') return { rail: colors.success, background: '#E9F7EC', ink: colors.secondary };
   if (['REJECTED', 'CANCELLED'].includes(key)) return { rail: colors.error, background: '#FDECEC', ink: colors.secondary };
   if (['ACCEPTED', 'INPROGRESS'].includes(key)) return { rail: colors.brandGold, background: '#FEF3E2', ink: colors.primaryDark };

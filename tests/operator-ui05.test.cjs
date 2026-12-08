@@ -44,6 +44,10 @@ test('UI05 shared row prioritizes real scope and status, retains exact navigatio
  let pressed=0;const t=fixture('Submitted');
  const s=screen('src/components/drone/OperatorTaskRow.tsx',{exportName:'OperatorTaskRow',props:{task:t,onPress:()=>pressed++},modules:{'../Card':{Card:'Card'},'../AnimatedPressable':{AnimatedPressable:'AnimatedPressable'}}});
  s.render();assert.match(text(s),/Mặt đường/);assert.match(text(s),/Đã nộp/);assert.match(text(s),/2 phân đoạn/);
+ const statusIcon=s.nodes().find(n=>n.type==='MaterialIcons'&&n.props.name==='task-alt');
+ assert.ok(statusIcon,'Submitted row uses task-alt icon matching filter');
+ assert.equal(statusIcon.props.color,'#2F9E44','Submitted icon uses warmColors.success');
+ assert.equal(s.nodes().find(n=>n.props.testID==='operator-status-dot').props.style.backgroundColor,'#2F9E44');
  assert.doesNotMatch(text(s),new RegExp(t.projectId+'|'+t.id+'|Nhiệm vụ hiện tại|Chi tiết'));
  const p=s.nodes().find(n=>n.type==='AnimatedPressable');p.props.onPress();assert.equal(pressed,1);
  assert.ok(p.props.style.minHeight>=48);assert.equal(s.nodes().find(n=>n.type==='Card').props.style.borderRadius,16);s.unmount();
