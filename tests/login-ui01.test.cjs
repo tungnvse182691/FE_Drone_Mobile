@@ -36,7 +36,7 @@ test('Cinematic Login keeps accessible native form, original branding and bounde
  const logo=s.nodes().find(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải');
  assert.equal(logo.props.style.width,112);assert.equal(logo.props.style.height,112);assert.equal(logo.props.resizeMode,'contain');
  assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('BÊ TÔNG HOÀNG HẢI')));
- assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('RoadGuard')));
+ assert.ok(!s.nodes().some(n=>n.type==='Text'&&String(n.props.children??'').includes('RoadGuard')));
  assert.equal(scroll.props.keyboardShouldPersistTaps,'handled');
  const email=s.nodes().find(n=>n.type==='InputField');assert.equal(email.props.autoCapitalize,'none');assert.equal(email.props.autoCorrect,false);
  const register=s.nodes().find(n=>n.props.accessibilityLabel==='Đăng ký tài khoản người phản ánh');assert.ok(flat(register.props.style({pressed:false})).minHeight>=48);

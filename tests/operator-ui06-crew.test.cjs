@@ -6,7 +6,7 @@ const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(
 for(const [status,rail,label] of [
  ['NEW_ASSIGNED','#F59E0B','Mới giao'],['Reassigned','#F59E0B','Được giao lại'],
  ['Accepted','#A94109','Đã nhận'],['IN_PROGRESS','#A94109','Đang thực hiện'],
- ['Submitted','#645B55','Đã nộp'],['COMPLETED','#2F9E44','Hoàn tất'],
+ ['Submitted','#2F9E44','Đã nộp'],['COMPLETED','#2F9E44','Hoàn tất'],
  ['SUPPLEMENT_REQUIRED','#F59E0B','Cần bổ sung'],['Rejected','#E5484D','Đã từ chối'],
  ['CANCELLED','#E5484D','Đã huỷ'],['POSTPONED','#F59E0B','Tạm hoãn'],['FUTURE','#645B55','Đang cập nhật']
 ])test('UI06 Operator row maps server status '+status+' to status dot and readable label',()=>{
