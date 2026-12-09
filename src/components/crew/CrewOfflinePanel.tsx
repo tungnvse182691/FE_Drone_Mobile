@@ -1,4 +1,5 @@
 import { displayCode } from '../../utils/display-code';
+import { DisplayCodeText } from '../DisplayCodeText';
 import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -35,7 +36,7 @@ function evidenceLabel(r: OfflineJournalRecord): string {
 function phaseLabel(r:OfflineJournalRecord):string {
   if(r.terminalItems?.length)return 'Cần xử lý';
   if(r.phase==='RECEIVED'&&pendingEvidence(r))return evidenceLabel(r);
-  return ({RECONCILED:'Đã xác nhận',RECEIVED:'Cần đối soát',UNKNOWN_OUTCOME:'Chưa rõ kết quả',IN_FLIGHT:'Đang xử lý',PREPARED:'Chờ gửi',CONFLICT:'Dữ liệu đã thay đổi',REJECTED:'Chưa được chấp nhận'} as Record<string,string>)[r.phase]??'Chưa xác nhận';
+  return ({RECONCILED:'Đã xác nhận',RECEIVED:'Cần đối soát',UNKNOWN_OUTCOME:'Chưa xác định kết quả',IN_FLIGHT:'Chưa xác định kết quả',PREPARED:'Đang chờ đồng bộ',CONFLICT:'Dữ liệu đã thay đổi',REJECTED:'Chưa được chấp nhận'} as Record<string,string>)[r.phase]??'Chưa xác nhận';
 }
 function terminalMessage(record: OfflineJournalRecord): string {
   const items = record.terminalItems ?? [];
@@ -98,12 +99,13 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
   const [expandedRecords, setExpandedRecords] = useState<string[]>([]);
   const [progress,setProgress]=useState('');
+  const [activeOperation,setActiveOperation]=useState<{id:string;stage:'sending'|'reconciling'}|null>(null);
   const sequence=useRef(0),running=useRef(false),refreshQueued=useRef(false);
   useEffect(()=>()=>{sequence.current++;},[]);
   const refresh=useCallback(async function readJournal(){
     if(!sameQueueIdentity(identity))return;
     if(running.current){refreshQueued.current=true;return;}
-    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);setProgress('');const n=++sequence.current;
     try {
       const j=await openOfflineJournal(identity),rows=await j.list();
       if(n!==sequence.current||!sameQueueIdentity(identity))return;
@@ -149,7 +151,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const recoverDevice=async(record:OfflineJournalRecord)=>{
     const taskId=recoveryTask(record);
     if(!taskId||running.current||!sameQueueIdentity(identity))return;
-    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);setProgress('');const n=++sequence.current;
     try{await recoverAndDownloadCrewOfflineTask(identity,record.projectId,taskId);}
     catch{if(n===sequence.current&&sameQueueIdentity(identity))setError({ title: 'Khôi phục nhiệm vụ', summary: 'Chưa khôi phục được dữ liệu nhiệm vụ. Cần kết nối mạng, đúng tài khoản và khóa thiết bị đã đăng ký; nhật ký gốc vẫn được giữ nguyên.' });}
     finally{
@@ -170,9 +172,8 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   };
   const reconcile=async(record:OfflineJournalRecord)=>{
     if(running.current||!sameQueueIdentity(identity)||(!sameQueueIdentity(record.identity,identity)&&!canRecoverSignedBatch(record)))return;
-    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);setProgress('');setActiveOperation({id:record.id,stage:'reconciling'});const n=++sequence.current;
     try {
-      setProgress('Đang đối soát kết quả…');
       if(record.proof.kind==='signed-field-batch'){
         if(record.phase==='RECEIVED')await reconcileSignedBatch(record,identity);else await recoverSignedOrigins(record,identity);
       }else if(record.proof.kind==='start-reconciliation')await reconcileStartIntent(record);
@@ -192,19 +193,22 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         const latest=rows.find(r=>r.id===record.id);
         setProgress(JSON.stringify(latest)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':latest?.phase==='RECONCILED'?'Máy chủ đã xác nhận đầy đủ gói đã gửi.':'Đã cập nhật kết quả từng thao tác; phần chưa xác nhận vẫn được giữ.');
       }
-    }catch(error){console.warn('[CrewOfflinePanel:reconcile] failed');if(n===sequence.current&&sameQueueIdentity(identity))setError({ title: 'Chưa xác nhận đầy đủ kết quả', summary: 'Lệnh, khóa và dữ liệu chờ vẫn được giữ.' });}
+    }catch(error){console.warn('[CrewOfflinePanel:reconcile] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');setError({ title: 'Chưa xác nhận đầy đủ kết quả', summary: 'Lệnh, khóa và dữ liệu chờ vẫn được giữ.' });}}
     finally {
       try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));}catch{/* Keep last view; partial checkpoints remain durable. */}
-      running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
+      running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setActiveOperation(null);setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
     }
   };
   if(!sameQueueIdentity(identity))return null;
   const send=async(record:OfflineJournalRecord)=>{
     if(running.current||!sameQueueIdentity(identity)||(!sameQueueIdentity(record.identity,identity)&&!canRecoverSignedBatch(record)))return;
-    running.current=true;setBusy(true);setError(null);const n=++sequence.current;
+    running.current=true;setBusy(true);setError(null);setProgress('');setActiveOperation({id:record.id,stage:'sending'});const n=++sequence.current;
     try{
       const result=await sendSignedFieldIntent(record,identity,stage=>{
-        if(n===sequence.current&&sameQueueIdentity(identity))setProgress(({upload_urls:'Đang cấp đường tải ảnh…',upload_put:'Đang tải ảnh…',upload_complete:'Đang xác nhận hoàn tất tải ảnh…',upload_verify:'Đang chờ máy chủ xác minh ảnh…',batch_receipt:'Đang gửi đúng gói đã ký…',reconcile:'Đang đối soát kết quả…'})[stage]);
+        if(n===sequence.current&&sameQueueIdentity(identity)){
+          setActiveOperation({id:record.id,stage:stage==='reconcile'?'reconciling':'sending'});
+          setProgress(({upload_urls:'Đang cấp đường tải ảnh…',upload_put:'Đang tải ảnh…',upload_complete:'Đang xác nhận hoàn tất tải ảnh…',upload_verify:'Đang chờ máy chủ xác minh ảnh…',batch_receipt:'Đang gửi đúng gói đã ký…',reconcile:''})[stage]);
+        }
       });
       if(n===sequence.current&&sameQueueIdentity(identity))setProgress(result.phase==='RECONCILED'?'Máy chủ đã xác nhận đầy đủ gói đã gửi.':JSON.stringify(result)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':'Đã cập nhật tiến độ; còn thao tác chờ xác nhận hoặc cần xử lý.');
       const rows=await (await openOfflineJournal(identity)).list();
@@ -212,7 +216,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     }catch(error){console.warn('[CrewOfflinePanel:send] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');const e=error as {response?:{status?:number;data?:{code?:unknown}};code?:string;uploadStage?:string;message?:string};setError({ title: 'Chưa hoàn tất gửi hồ sơ', summary: fieldErrorMessage({response:{status:e?.response?.status,data:{code:e?.response?.data?.code}},code:e?.code,uploadStage:e?.uploadStage,message:['field_verification_pending','field_upload_failed','field_assignment_changed','field_assignment_reassigned'].includes(e?.message??'')?e.message:undefined}) });}}
     finally{
       try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));}catch{/* Keep last view; durable journal remains authoritative. */}
-      running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
+      running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setActiveOperation(null);setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
     }
   };
   const preparation = records.filter(record => preparationKinds.has(String(record.proof.kind))).reverse();
@@ -231,10 +235,14 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const renderRecord = (r: OfflineJournalRecord, commonSnapshotNotice = false) => <View key={r.id} style={styles.record}>
     <View style={styles.recordTitle}>
       <Text style={styles.recordName}>{recordHeading(r, preparation)}</Text>
-      <Text style={styles.phase}>{r.proof.kind === 'snapshot' && r.phase === 'RECONCILED'
+      <View style={[styles.phaseBadge,r.phase==='RECONCILED'&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedBadge]}>
+      {r.phase==='RECONCILED'&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))?<MaterialIcons name="check-circle" size={16} color={colors.success} accessible={false}/>:null}
+      <Text accessibilityLiveRegion="polite" style={[styles.phase,r.phase==='RECONCILED'&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedText]}>{activeOperation?.id===r.id ? activeOperation.stage==='sending'?'Đang gửi dữ liệu':'Đang đối chiếu với máy chủ' : r.proof.kind === 'snapshot' && r.phase === 'RECONCILED'
         ? canOpenSnapshot(r) ? 'Đã tải' : 'Cần xác nhận lại'
-        : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói' : phaseLabel(r)}</Text>
+        : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói' : phaseLabel(r)}</Text></View>
     </View>
+    <DisplayCodeText value={r.id} label={`Mã thao tác: ${displayCode(r.id,{peers:records.map(record=>record.id)})}`} style={styles.description}/>
+    {activeOperation?.id===r.id&&activeOperation.stage==='reconciling'?<Text style={styles.description}>Đang kiểm tra biên nhận và kết quả từng thao tác. Hồ sơ chỉ được xác nhận sau khi đối chiếu đầy đủ với máy chủ.</Text>:null}
     {r.proof.kind === 'enrollment' ? <>
       {typeof (r.receipt as {registeredAt?: string})?.registeredAt === 'string' && Number.isFinite(Date.parse((r.receipt as {registeredAt: string}).registeredAt))
         ? <Text style={styles.description}>Đăng ký lúc {new Date((r.receipt as {registeredAt: string}).registeredAt).toLocaleString('vi-VN')}</Text> : null}
@@ -403,12 +411,15 @@ const styles = StyleSheet.create({
   recordName: { ...typography.labelLg, color: colors.neutral, flexGrow: 1, flexShrink: 1 },
   toggleLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
   stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor: colors.accentSubtle, padding:spacing.md, borderRadius:radius.lg },
-  stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs },
+  stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs, alignItems:'center' },
   value: { ...typography.titleLg, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.primaryDark },
-  label: { ...typography.caption, color: colors.secondary },
-  record: { gap: spacing.md, borderTopWidth:1, borderColor:colors.divider, paddingVertical:spacing.md },
+  label: { ...typography.caption, color: colors.secondary, textAlign:'center' },
+  record: { gap: spacing.sm, backgroundColor:colors.surfaceAlt, borderRadius:radius.lg, padding:spacing.md },
   recordTitle: { flexDirection:'row', flexWrap:'wrap', alignItems:'flex-start', justifyContent:'space-between', gap: spacing.sm },
-  phase: { ...typography.caption, color: colors.secondary, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, flexShrink: 1 },
+  phaseBadge: { flexDirection:'row', alignItems:'center', gap:spacing.xs, backgroundColor:colors.surface, borderWidth:1, borderColor:colors.border, borderRadius:radius.md, paddingHorizontal:spacing.sm, paddingVertical:spacing.xs, flexShrink:1, maxWidth:'100%' },
+  phase: { ...typography.caption, color: colors.secondary, flexShrink:1 },
+  confirmedBadge: { borderColor:colors.success, backgroundColor:colors.surface },
+  confirmedText: { ...typography.labelSm, color:colors.success },
   error: { color: colors.error },
   diagnosticToggle: { borderRadius:radius.md, paddingHorizontal:spacing.sm, backgroundColor:colors.surfaceAlt, flexDirection:'row', alignItems:'center', justifyContent:'space-between', minHeight:48 },
   diagnostics: { gap: spacing.xs, borderTopWidth:1, borderColor:colors.border, paddingTop:spacing.sm },

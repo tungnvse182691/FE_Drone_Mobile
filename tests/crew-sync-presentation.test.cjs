@@ -2,11 +2,40 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 const identity={actor:'crew',scope:'current',environment:'api',role:'REPAIR_CREW'};
-function panel(section,records=[],current=()=>true,options={}){return screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:{identity,section},modules:{
+function panel(section,records=[],current=()=>true,options={}){return screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:options.props??{identity,section},modules:{
  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{apiLevel:34,...options.capability}})},
  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>records}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment},
  '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false,offlineQaNativeFor:()=>options.qa?{}:null},
- }});}
+ ...options.modules}});}
+
+test('G03 reconciliation progress ends after failure and a fresh read cannot resurrect it',async()=>{
+ const gate=deferred(),record={id:'pending',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'RECEIVED',body:'{}'};
+ let calls=0;
+ const props={identity,section:'queue',refreshSignal:0};
+ const s=panel('queue',[record],()=>true,{props,modules:{'../../offline/crewSignedSync':{reconcileSignedBatch:()=>{calls++;return gate.promise;}}}});
+ // Operational rows are on the queue; refresh is supplied by the parent signal.
+ s.render();await s.flush();
+ s.press('Đối soát kết quả');s.render();
+ assert.match(texts(s),/Đang đối chiếu với máy chủ/);
+ assert.match(texts(s),/biên nhận|từng thao tác/);
+ s.press('Đối soát kết quả');assert.equal(calls,1);
+ gate.reject(Error('network unavailable'));await s.flush();
+ assert.doesNotMatch(texts(s),/Đang đối chiếu với máy chủ|Đang đối soát kết quả/);
+ props.refreshSignal=1;s.render();await s.flush();
+ assert.doesNotMatch(texts(s),/Đang đối chiếu với máy chủ|Đang đối soát kết quả/);
+ assert.match(texts(s),/Cần đối soát/);assert.equal(record.phase,'RECEIVED');s.unmount();
+});
+test('G03 queue distinguishes unresolved receipts and confirmed history with accessible real short identifiers',async()=>{
+ const records=['PREPARED','IN_FLIGHT','UNKNOWN_OUTCOME','RECEIVED','RECONCILED'].map((phase,i)=>({id:`12345678-000${i}-4000-8000-000000000000`,identity,projectId:'project',proof:{kind:'signed-field-batch'},phase,body:'{}'}));
+ const s=panel('queue',records);s.render();await s.flush();
+ const before=texts(s);assert.match(before,/Đang chờ đồng bộ/);assert.equal((before.match(/Chưa xác định kết quả/g)||[]).length,2);assert.match(before,/Cần đối soát/);
+ assert.equal((before.match(/^Đã xác nhận$/gm)||[]).length,1); // Only the aggregate label until history is expanded.
+ s.nodes().find(n=>n.props.accessibilityLabel==='Lịch sử đã xác nhận').props.onPress();s.render();assert.equal((texts(s).match(/^Đã xác nhận$/gm)||[]).length,2);
+ const ids=s.nodes().filter(n=>n.props.accessibilityHint==='Nhấn giữ để xem và sao chép mã đầy đủ');
+ assert.equal(ids.length,5);assert.equal(new Set(ids.map(n=>n.props.accessibilityLabel)).size,5);
+ assert.ok(ids.every(n=>typeof n.props.onLongPress==='function'));assert.ok(!texts(s).includes(records[0].id));
+ assert.deepEqual(records.map(r=>r.phase),['PREPARED','IN_FLIGHT','UNKNOWN_OUTCOME','RECEIVED','RECONCILED']);s.unmount();
+});
 test('QA acceptance notes are absent from mobile while unavailable-device warnings remain',async()=>{
  const s=panel('device',[],()=>true,{qa:true,capability:{signingUsable:true,agreementUsable:true}});s.render();await s.flush();
  assert.doesNotMatch(texts(s),/Có thể ký thử nghiệm|Chưa nghiệm thu cho thiết bị thật/);
