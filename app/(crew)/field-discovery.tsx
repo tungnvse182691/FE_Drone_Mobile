@@ -21,6 +21,8 @@ import {
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../src/constants/defect-types';
 import { isAllowedMeasurementDraft, isAllowedSignedDecimalDraft, MEASUREMENT_BLOCKED_CHAR_MESSAGE } from '../../src/utils/measurementInput';
 import { radius, spacing, warmColors as colors, warmTypography as type } from '../../src/design-tokens';
+import { displayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 
 import { CREW_FIELD_DISCOVERY as route } from '../../src/constants/routes';
 type Store = Awaited<ReturnType<typeof openDiscovery>>;
@@ -160,19 +162,11 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   const header = <AppHeader subtitle="Ghi nhận hư hỏng mới" showBack fallbackRoute="/(crew)/tasks" />;
   return <SafeAreaScreen appearance="crew" scroll keyboardAware header={header} contentContainerStyle={styles.screen}>
     {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
-    {remote ? <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.heading}>{discoveryStates[remote.state]}</Text>
-      {remote.defectId ? <Text selectable style={styles.body}>Mã hư hỏng: {remote.defectId}</Text> : null}
-      {remote.state === 'FAST_TRACK_READY' ? <Text style={styles.hint}>Cần có mạng để nhận nhiệm vụ, đánh giá và bắt đầu thi công.</Text> : null}
-      {remote.history.filter(entry => entry.kind === 'DECISION' && typeof entry.payload.reason === 'string').slice(-1).map(entry =>
-        <Text key={entry.id} style={styles.body}>{String(entry.payload.reason)}</Text>)}
-      {[...new Set(remote.reasonCodes.map(discoveryReason))].map(reason => <Text key={reason} style={styles.hint}>{reason}</Text>)}
-      {remote.state === 'FAST_TRACK_READY' && remote.repair ? <Button appearance="warm" variant="primary" title="Mở nhiệm vụ sửa nhanh" loading={busy}
-        onPress={() => void run(async (_store, _local, target, owner) => {
-          const params = await discoveryChild(owner, target, remote.id);
-          if (isCurrent()) router.push({ pathname: '/(crew)/wo-detail', params });
-        })} /> : null}
-    </View> : null}
+    {remote ? <DiscoveryResultCard remote={remote} busy={busy} onOpenFastTrack={() => void run(async (_store, _local, target, owner) => {
+      if (!remote.repair) return;
+      const params = await discoveryChild(owner, target, remote.id);
+      if (isCurrent()) router.push({ pathname: '/(crew)/wo-detail', params });
+    })} /> : null}
     {editable ? <>
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.heading}>Thông tin quan sát</Text>
@@ -232,16 +226,19 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
     </> : null}
     {pending ? <Button appearance="warm" variant="primary" title="Kiểm tra lại lần gửi" loading={busy} onPress={() => submit(true)} /> : null}
     <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.heading}>Ghi nhận của nhiệm vụ</Text>
-      {list.items.filter(item => item.id !== remote?.id).map(item => <Button appearance="warm" variant="secondary" key={item.id}
-        title={`${discoveryStates[item.state]} · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`} disabled={busy || dirty}
-        onPress={() => open(item.id)} />)}
+      <Text accessibilityRole="header" style={styles.heading}>Các ghi nhận khác của nhiệm vụ</Text>
+      {list.items.filter(item => item.id !== remote?.id).map(item => <View key={item.id} style={styles.recordCard}>
+        <DisplayCodeText value={item.id} label={displayCode(item.id, { prefix: 'GN', peers: list.items.map(record => record.id) })} style={styles.heading}/>
+        <Text style={styles.body}>{discoveryStates[item.state]}</Text>
+        <Text style={styles.hint}>{item.state === 'DRAFT' ? 'Nháp trên máy chủ · chưa gửi xem xét' : item.state === 'SUPPLEMENT_REQUIRED' ? 'Cần bổ sung theo yêu cầu quản lý' : 'Trạng thái từ máy chủ'} · {new Date(item.createdAt).toLocaleDateString('vi-VN')}</Text>
+        <Button appearance="warm" variant="secondary" title="Mở ghi nhận" disabled={busy || dirty} onPress={() => open(item.id)}/>
+      </View>)}
       {list.nextAfterId ? <Button appearance="warm" variant="text" title="Xem thêm ghi nhận" disabled={busy} onPress={() => void run(async (_runtime, _draft, target, owner) => {
         const page = await listDiscoveries(owner, target, list.nextAfterId!);
         if (isCurrent()) setList({ ...page, items: [...list.items, ...page.items.filter(item => !list.items.some(previous => previous.id === item.id))] });
       })} /> : null}
       {selection ? <Button appearance="warm" variant="text" title="Mở nháp ghi nhận khác" disabled={busy || dirty} onPress={() => open()} /> : null}
-      {!selection && remote && !discoveryEditable(remote.state) && discoveryParentOpen(task.detail?.status) ? <Button appearance="warm" variant="secondary"
+      {!selection && remote && !discoveryEditable(remote.state) && discoveryParentOpen(task.detail?.status) ? <Button appearance="warm" variant="primary"
         title="Ghi nhận hư hỏng khác" disabled={busy} onPress={() => void run(async (runtime, draft) => {
           const next = await runtime.startAnother(draft, remote);
           if (isCurrent()) { setLocal(next); setForm(next.form); setCaptures([]); setRemote(undefined); setDirty(false); }
@@ -268,6 +265,37 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
       </SafeAreaView>
     </Modal>
   </SafeAreaScreen>;
+}
+
+function DiscoveryResultCard({ remote, busy, onOpenFastTrack }: { remote: Discovery; busy: boolean; onOpenFastTrack: () => void }) {
+  const [reasonsOpen, setReasonsOpen] = useState(false);
+  const identity = `${remote.id}:${remote.state}`;
+  useEffect(() => { setReasonsOpen(false); }, [identity]);
+  const reasons = [...new Set(remote.reasonCodes.map(discoveryReason))];
+  const isPending = remote.state === 'PENDING_PM';
+  const isDraft = remote.state === 'DRAFT';
+  const isFastTrack = remote.state === 'FAST_TRACK_READY';
+  const tone = isPending ? { backgroundColor: colors.accentSubtle, borderColor: colors.primary, icon: 'hourglass-empty' as const } :
+    isDraft ? { backgroundColor: colors.surfaceAlt, borderColor: colors.border, icon: 'edit-note' as const } :
+    isFastTrack ? { backgroundColor: colors.surfaceWarm, borderColor: colors.success, icon: 'verified' as const } :
+    { backgroundColor: colors.surfaceAlt, borderColor: colors.border, icon: 'info-outline' as const };
+  return <View style={[styles.resultCard, { backgroundColor: tone.backgroundColor, borderColor: tone.borderColor }]}>
+    <View style={styles.resultHeader}>
+      <View style={[styles.resultIcon, { backgroundColor: tone.borderColor + '20' }]}><MaterialIcons name={tone.icon} size={22} color={tone.borderColor} /></View>
+      <View style={{ flex: 1, gap: 2 }}><Text accessibilityRole="header" style={styles.heading}>{discoveryStates[remote.state]}</Text>
+        <Text style={styles.hint}>{isPending ? 'Máy chủ đã nhận ghi nhận. Chưa đủ điều kiện sửa nhanh, đang chờ quản lý xem xét.' : isDraft ? 'Nháp trên máy chủ, chưa gửi quản lý xem xét.' : isFastTrack ? 'Ghi nhận đã đủ điều kiện để mở nhiệm vụ sửa nhanh.' : 'Trạng thái ghi nhận theo xác nhận của máy chủ.'}</Text></View>
+    </View>
+    {remote.defectId ? <DisplayCodeText value={remote.defectId} label={`Mã hư hỏng: ${displayCode(remote.defectId, { prefix: 'DEF' })}`} style={styles.body} /> : null}
+    {isFastTrack ? <Text style={styles.hint}>Cần có mạng để nhận nhiệm vụ, đánh giá và bắt đầu thi công.</Text> : null}
+    {remote.history.filter(entry => entry.kind === 'DECISION' && typeof entry.payload.reason === 'string').slice(-1).map(entry => <Text key={entry.id} style={styles.body}>{String(entry.payload.reason)}</Text>)}
+    {reasons.length ? <View style={styles.reasonDisclosure}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Vì sao chưa thể sửa nhanh?" accessibilityState={{ expanded: reasonsOpen }} onPress={() => setReasonsOpen(value => !value)} style={styles.reasonButton}>
+        <Text style={styles.body}>Vì sao chưa thể sửa nhanh?</Text><MaterialIcons name={reasonsOpen ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
+      </Pressable>
+      {reasonsOpen ? <View style={styles.reasonList}>{reasons.map(reason => <Text key={reason} style={styles.hint}>• {reason}</Text>)}</View> : null}
+    </View> : null}
+    {isFastTrack && remote.repair ? <Button appearance="warm" variant="primary" title="Mở nhiệm vụ sửa nhanh" loading={busy} onPress={onOpenFastTrack} /> : null}
+  </View>;
 }
 
 const boundLabels = { fromMeters: 'Lý trình đầu (m)', toMeters: 'Lý trình cuối (m)', offsetFromMeters: 'Độ lệch đầu (m)', offsetToMeters: 'Độ lệch cuối (m)' };
@@ -343,7 +371,8 @@ function Choices<T extends string | number | boolean | null>({ label, options, s
 }
 
 const styles = StyleSheet.create({
-  screen: { gap: spacing.lg }, section: { gap: spacing.sm }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
+  recordCard: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm },
+  screen: { gap: spacing.lg }, section: { gap: spacing.sm }, resultCard: { gap: spacing.sm, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md }, resultHeader: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }, resultIcon: { width: 40, height: 40, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' }, reasonDisclosure: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs }, reasonButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, reasonList: { gap: spacing.xs, paddingBottom: spacing.xs }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
   heading: { ...type.titleLg, color: colors.onSurface }, label: { ...type.labelLg, color: colors.onSurface },
   body: { ...type.bodyMd, color: colors.onSurface }, hint: { ...type.bodyMd, color: colors.secondary },
   control: { gap: spacing.xs }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
