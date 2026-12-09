@@ -1,6 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 const {DatabaseSync}=require('node:sqlite');
+const {harness:loadSource}=require('./helpers/roadfe-screen.cjs');
+const {signedFieldTaskSource}=loadSource().load('src/api/crewFieldTaskRecovery.ts');
 const identity={environment:'https://fixture.test',actor:'A',scope:JSON.stringify(['A','sid']),role:'REPAIR_CREW'};
 const field={environment:identity.environment,actor:'A',scope:identity.scope,projectId:'project',taskId:'task',captures:[{uri:'private'}],measurements:[{}],command:{key:'not-for-view'}};
 const fieldKey=d=>'t05b:'+JSON.stringify([d.environment,d.actor,d.projectId,d.taskId])+':'+JSON.stringify(d.scope);
@@ -18,6 +20,7 @@ function harness(){
    return journal.exports;
   }
   if(name==='../api/crewApi')return {validateCrewTaskDetail:(d,e,p,t,a)=>{if(d.id!==t||d.projectId!==p||d.assignedToUserId!==a||e!=='"'+d.version+'"')throw Error('bad_source');}};
+  if(name==='../api/crewFieldTaskRecovery')return {signedFieldTaskSource};
   if(name==='../api/crewFieldDraft')return {decodeFieldDraft:JSON.parse};
   const db={getAllAsync:async(sql,...args)=>{during();return disk.prepare(sql).all(...args);},
    getFirstAsync:async(sql,...args)=>{during();return disk.prepare(sql).get(...args);},
@@ -65,6 +68,28 @@ test('cold Crew inventories signed journals with exact ownership, without leakin
  const exposed=JSON.stringify(rows);for(const secret of ['private-command-key','privateEvidence','UNKNOWN_OUTCOME','/projects/fixture','proof','receipt'])assert.ok(!exposed.includes(secret));
  assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),before);
  assert.equal((await h.load({...owner,role:'REPORTER'},()=>true)).length,0);
+});
+test('cold Crew reads a saved FIELD accept/start/submission chain without touching the signed journal',async()=>{
+ const h=harness(), guid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+ const actor=guid(1),projectId=guid(2),taskId=guid(3),assignmentId=guid(4),snapshotId=guid(5),deviceId=guid(6);
+ const owner={...identity,actor,scope:JSON.stringify([actor,'sid'])};
+ const record={schema:1,id:guid(7),identity:{...owner,partition:'h01:'+JSON.stringify([owner.environment,actor,owner.role])},
+  projectId,path:`/projects/${projectId}/offline/sync`,key:'private-command-key',phase:'PREPARED',
+  proof:{kind:'signed-field-batch',deviceId,registrationId:guid(8)},
+  body:JSON.stringify({operations:['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION'].map((kind,index)=>({
+   kind,taskId,assignmentId,snapshotId,taskVersion:'fixture-version',originalActorId:actor,sourceDeviceId:deviceId,
+   originId:guid(10+index),effectId:guid(10+index),dependencies:index?[guid(9+index)]:[],
+  }))})};
+ const key='c10bc:'+JSON.stringify([owner.environment,actor,owner.role])+':'+record.id;
+ h.put(key,'C10BC_IMMUTABLE_COMMAND_V1',record);
+ const before=h.disk.prepare('SELECT * FROM local_draft').all();
+ const rows=await h.load(owner,()=>true);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].description,'Đã nhận và bắt đầu trên thiết bị. Chờ đồng bộ với máy chủ.');
+ assert.equal(rows[0].reference,record.id);
+ assert.doesNotMatch(JSON.stringify(rows),/private-command-key|FIELD_SUBMISSION|fixture-version/);
+ assert.equal((await h.load({...owner,scope:JSON.stringify([actor,'other'])},()=>true)).length,0);
+ assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft').all(),before);
 });
 test('cold Reporter reads its pending and archived command keys but never guests or a different session',async()=>{
  const h=harness();h.put(reporterKey(report),'reporter_pending_v1',report);

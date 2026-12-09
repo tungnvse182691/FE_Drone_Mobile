@@ -333,6 +333,22 @@ function partition(i:QueueIdentity):string {return 'c10bc:'+JSON.stringify([i.en
 export function sameOfflinePartition(a:QueueIdentity,b:QueueIdentity):boolean {
   return a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition;
 }
+const journalListeners = new Set<(owner: QueueIdentity) => void>();
+
+export function subscribeOfflineJournal(owner: QueueIdentity, onChange: () => void) {
+  const listener = (changed: QueueIdentity) => {
+    if (sameOfflinePartition(owner, changed) && sameQueueIdentity(owner)) onChange();
+  };
+  journalListeners.add(listener);
+  return () => { journalListeners.delete(listener); };
+}
+
+function publishQueueChange(record: OfflineJournalRecord) {
+  if (!['signed-field-batch','session-confirm','revocation'].includes(String(record.proof.kind))) return;
+  for (const listener of journalListeners) {
+    try { listener(record.identity); } catch { /* A view listener cannot roll back a durable write. */ }
+  }
+}
 /** Additive use of existing table. Never REPLACE, migrate, delete or adopt historical queues. */
 export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLiteDatabase,current= currentQueueIdentity) {
   const owner=JSON.parse(JSON.stringify(identity)) as QueueIdentity;
@@ -394,7 +410,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         if(!row||row.payload!==JSON.stringify(old))throw Error('offline_journal_cas_failed');
         const result=await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',JSON.stringify(next),new Date().toISOString(),prefix+old.id,rowKind(old),row.payload);
         guard();if(result.changes!==1)throw Error('offline_journal_cas_failed');
-      });guard();return next;
+      });guard();publishQueueChange(next);return next;
   };
   return {
     async list(){guard();return rows(db);},
@@ -418,7 +434,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         guard();if(!await canActOnRecord(tx,old))throw Error('offline_session_changed');
         const result=await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',JSON.stringify(next),new Date().toISOString(),prefix+old.id,KIND,JSON.stringify(old));
         guard();if(result.changes!==1)throw Error('offline_journal_cas_failed');
-      });guard();return next;
+      });guard();publishQueueChange(next);return next;
     },
     /** Append authenticated per-origin observations without ACKing the batch or changing its immutable bytes. */
     async checkpoint(old:OfflineJournalRecord,items:VerifiedOfflineItem[]):Promise<OfflineJournalRecord>{
@@ -435,7 +451,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         guard();if(!await canActOnRecord(tx,old))throw Error('offline_session_changed');
         const result=await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',JSON.stringify(next),new Date().toISOString(),prefix+old.id,KIND,JSON.stringify(old));
         guard();if(result.changes!==1)throw Error('offline_journal_cas_failed');
-      });guard();return next;
+      });guard();publishQueueChange(next);return next;
     },
     async prepare(intent:OfflineIntent,beforeInsert?:OfflinePrepareGuard):Promise<OfflineJournalRecord> {
       guard();const copy=immutable(intent);
@@ -558,7 +574,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         const assertAuthority=await beforeInsert?.(tx);guard();assertAuthority?.();
         const now=new Date().toISOString();
         await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',prefix+copy.id,KIND,JSON.stringify(result),now,now);guard();assertAuthority?.();
-      });guard();return result;
+      });guard();publishQueueChange(result);return result;
     },
     async confirmSession(intent:OfflineIntent,deviceReceipt:unknown):Promise<OfflineJournalRecord> {
       guard();const copy=immutable(intent);
@@ -595,7 +611,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         }else{
           await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',prefix+saved.id,KIND,JSON.stringify(saved),now,now);guard();
         }
-      });guard();return saved;
+      });guard();publishQueueChange(saved);return saved;
     },
     transition:(old:OfflineJournalRecord,phase:OfflinePhase,receipt?:unknown)=>transitionRecord(old,phase,receipt),
     // Dedicated recovery only; ordinary dispatch authority remains unchanged.

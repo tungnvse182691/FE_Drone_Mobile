@@ -53,13 +53,13 @@ export function crewSyncPayload(item: OutboxItem): Record<string, unknown> {
 
 export type CrewSyncSection = 'overview' | 'queue' | 'downloads' | 'drafts' | 'device' | 'legacy';
 const SECTION_TITLES: Record<CrewSyncSection, string> = { overview: 'Đồng bộ dữ liệu', queue: 'Hàng đợi & lịch sử', downloads: 'Bản tải & khôi phục', drafts: 'Hồ sơ trên thiết bị', device: 'Thiết bị & nhật ký', legacy: 'Hồ sơ cũ cần đối soát' };
-export default function CrewSyncScreen({ section = 'overview' }: { section?: CrewSyncSection }) {
+export default function CrewSyncScreen({ section = 'overview', recordId }: { section?: CrewSyncSection; recordId?: string }) {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
   if(!identity||identity.role!=='REPAIR_CREW')return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Đồng bộ" />}><View style={styles.sessionNotice}><MaterialIcons name="lock-outline" size={24} color={colors.secondary}/><Text style={styles.sessionText}>Cần phiên đội sửa chữa hợp lệ.</Text></View></SafeAreaScreen>;
-  return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} />;
+  return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} recordId={recordId} />;
 }
-function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueIdentity; section?: CrewSyncSection }) {
+function CrewSyncContent({ identity, section = 'overview', recordId }: { identity: QueueIdentity; section?: CrewSyncSection; recordId?: string }) {
   const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
@@ -130,7 +130,7 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
           </Pressable>
         </View>
 
-        {['overview', 'queue', 'downloads', 'device'].includes(section) ? <CrewOfflinePanel identity={identity} refreshSignal={panelRefreshSignal} section={section as 'overview' | 'queue' | 'downloads' | 'device'} /> : null}
+        {['overview', 'queue', 'downloads', 'device'].includes(section) ? <CrewOfflinePanel identity={identity} refreshSignal={panelRefreshSignal} section={section as 'overview' | 'queue' | 'downloads' | 'device'} recordId={recordId} /> : null}
         {section === 'overview' || section === 'drafts' ? <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} overview={section === 'overview'} /> : null}
         {section === 'legacy' || (section === 'overview' && outboxRows.length > 0) ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Hỗ trợ và khôi phục</Text>

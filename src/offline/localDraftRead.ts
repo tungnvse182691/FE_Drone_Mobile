@@ -1,5 +1,6 @@
 import { initDatabase, openDatabase } from './database';
 import { decodeOfflineJournalRecord } from '../api/crewOfflineJournal';
+import { signedFieldTaskSource } from '../api/crewFieldTaskRecovery';
 import { validateCrewTaskDetail } from '../api/crewApi';
 import { decodeFieldDraft } from '../api/crewFieldDraft';
 import type { FieldDraft } from '../api/crewFieldDraft';
@@ -143,8 +144,11 @@ export async function loadLocalDraftSummaries(identity: LocalDraftReadIdentity, 
           if (i.actor !== identity.actor || i.environment !== identity.environment || i.scope !== identity.scope ||
               i.role !== identity.role || i.partition !== 'h01:' + JSON.stringify([i.environment,i.actor,i.role]) ||
               row.id !== 'c10bc:' + JSON.stringify([i.environment,i.actor,i.role]) + ':' + command.id) continue;
+          const field = ['PREPARED', 'IN_FLIGHT', 'UNKNOWN_OUTCOME', 'RECEIVED'].includes(command.phase) &&
+            !command.terminalItems?.length && signedFieldTaskSource(command, i);
           result.push({key:row.id, reference:command.id, referenceLabel:'Lệnh đồng bộ', updatedAt:row.updated_at,
-            photoCount:0, measurementCount:0, description:'Nhật ký đồng bộ đã lưu', hasCommand:true});
+            photoCount:0, measurementCount:0, description:field && field.acceptedLocally
+              ? 'Đã nhận và bắt đầu trên thiết bị. Chờ đồng bộ với máy chủ.' : 'Nhật ký đồng bộ đã lưu', hasCommand:true});
           continue;
         }
         if (row.kind !== 'T05B_FIELD') {

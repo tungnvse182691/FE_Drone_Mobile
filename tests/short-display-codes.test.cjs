@@ -50,9 +50,12 @@ test('G02 offline headings are pure presentation of unchanged snapshot reference
  const source=fs.readFileSync('src/components/crew/CrewOfflinePanel.tsx','utf8');
  const ast=ts.createSourceFile('panel.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['snapshotCode','recordHeading'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
- const heading=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';recordHeading',{displayCode:api().displayCode});
+ const heading=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';recordHeading',{
+   displayCode:api().displayCode,isCrewResourceId:harness().load('src/api/crewApi.ts').isCrewResourceId,
+ });
  const rows=[a,b].map((id,index)=>({projectId:'p',proof:{kind:'snapshot'},body:'{}',receipt:{id:String(index),taskId:id,snapshot:{taskCode:'FIELD-'+id.replaceAll('-','')}}}));
  const before=JSON.stringify(rows);assert.notEqual(heading(rows[0],rows),heading(rows[1],rows));
- const command={projectId:'p',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{snapshotId:'0'}]})};
- assert.ok(heading(command,rows).includes(heading(rows[0],rows)));assert.equal(JSON.stringify(rows),before);
+ const command=taskId=>({projectId:'p',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId,snapshotId:'0'}]})});
+ assert.ok(heading(command(a),rows).includes(heading(rows[0],rows)));
+ assert.equal(heading(command(b),rows),'Hồ sơ hiện trường');assert.equal(JSON.stringify(rows),before);
 });

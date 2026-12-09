@@ -44,6 +44,8 @@ import { CrewOfflineFieldTask } from '../../src/components/crew/CrewOfflineField
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { openOfflineJournal, writeOnlineFieldJournal } from '../../src/api/crewOfflineJournal';
+import { fieldRecoveryDestination, fieldRecoveryForTask, fieldRecoverySummary, fieldRecoveryTitle, readCrewFieldTaskRecovery } from '../../src/api/crewFieldTaskRecovery';
+import { useCrewFieldTaskRecovery } from '../../src/hooks/useCrewFieldTaskRecovery';
 import { CrewFastTrackEligibility } from '../../src/components/crew/CrewFastTrackEligibility';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewTechnicalDetails } from '../../src/components/crew/CrewTechnicalDetails';
@@ -99,6 +101,8 @@ export default function CrewWoDetailScreen() {
  * server operation or signed authority; the editor rechecks its own guards. */
 function CrewLocalDraftContinuation({ task, refresh, refreshing }: { task: CrewTask; refresh: () => void; refreshing: boolean }) {
   const router = useRouter();
+  const recoveryView = useCrewFieldTaskRecovery(task.projectId, task.id);
+  const recovery = fieldRecoveryForTask(recoveryView?.items ?? [], task);
   const [state, setState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [opening, setOpening] = useState(false);
   const openingRef = useRef(false);
@@ -136,12 +140,13 @@ function CrewLocalDraftContinuation({ task, refresh, refreshing }: { task: CrewT
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ đã tải" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.md }}>
       <MaterialIcons name="cloud-off" size={28} color={colors.secondary} />
-      <Text style={[typography.titleLg, { color: colors.neutral }]}>Hồ sơ trên thiết bị</Text>
-      <Text style={[typography.bodyMd, { color: colors.secondary }]} accessibilityLiveRegion="polite">{state === 'loading' ? 'Đang kiểm tra nháp đã lưu…' : state === 'ready'
+      <Text style={[typography.titleLg, { color: colors.neutral }]}>{recovery ? fieldRecoveryTitle(recovery) : 'Hồ sơ trên thiết bị'}</Text>
+      <Text style={[typography.bodyMd, { color: colors.secondary }]} accessibilityLiveRegion="polite">{recovery ? fieldRecoverySummary(recovery) : state === 'loading' ? 'Đang kiểm tra nháp đã lưu…' : state === 'ready'
         ? 'Có thể tiếp tục nháp đã lưu. Kết nối mạng để xác minh trạng thái và gửi hồ sơ.'
         : 'Chưa có nháp phù hợp với dữ liệu nhiệm vụ hiện tại. Nháp cũ vẫn được giữ trong Đồng bộ.'}</Text>
-      {state === 'loading' ? <ActivityIndicator color={colors.secondary} /> : null}
-      {state === 'ready' ? <Button appearance="warm" variant="primary" title="Tiếp tục nháp trên thiết bị" loading={opening} disabled={opening} onPress={() => void open()} /> : null}
+      {!recovery && state === 'loading' ? <ActivityIndicator color={colors.secondary} /> : null}
+      {recovery && recovery.state !== 'acknowledged' ? <Button appearance="warm" variant="primary" title={recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc'} onPress={() => router.push(fieldRecoveryDestination(recovery))} /> : null}
+      {!recovery && state === 'ready' ? <Button appearance="warm" variant="primary" title="Tiếp tục nháp trên thiết bị" loading={opening} disabled={opening} onPress={() => void open()} /> : null}
       <Button appearance="warm" variant="secondary" title="Thử kết nối lại" loading={refreshing} disabled={refreshing || opening} onPress={refresh} />
     </Card>
   </SafeAreaScreen>;
@@ -205,6 +210,11 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
   const [notice, setNotice] = useState('');
   const scope = identity.scope;
   const actor = identity.user?.id ?? '';
+  const usesFieldRecovery = !['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode);
+  const recoveryView = useCrewFieldTaskRecovery(task.projectId, task.id, usesFieldRecovery);
+  const recovery = fieldRecoveryForTask(recoveryView?.items ?? [], fresh);
+  const checkingRecovery = usesFieldRecovery && !recoveryView;
+  const recoveryUnreadable = usesFieldRecovery && recoveryView?.failed;
   const claimScope = useMemo(() => lateClaimScope(task.projectId, task.id, fresh.detail?.assignmentId, fresh.detail?.repairContext),
     [task.projectId, task.id, fresh.detail?.assignmentId, fresh.detail?.repairContext]);
   const apply = useCallback((result: FieldCommandRecord) => {
@@ -234,7 +244,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
     return () => { live = false; };
   }, [actor, scope, task, apply]);
   const run = async (action?: FieldCommandAction, replay = false) => {
-    if ((!ready && !!action) || busy || !scope || currentCrewScope() !== scope) return;
+    if (((action || replay) && recovery) || (!ready && !!action) || busy || !scope || currentCrewScope() !== scope) return;
     setBusy(true);setNotice('');
     let phase: 'journal' | 'read' | 'reconcile' | 'send' | 'replay' = 'journal';
     try {
@@ -244,11 +254,21 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       if (currentCrewScope() !== scope) return;
       const unresolved = saved && !['confirmed','rejected'].includes(saved.phase);
       if (action && unresolved) throw new Error('field_command_pending');
-      if(action){
+      if((action || replay) && usesFieldRecovery){
         const owner=currentQueueIdentity();if(!owner)throw Error('crew_session_changed');
-        const offline=await (await openOfflineJournal(owner)).list();
-        if(offline.some(r=>r.projectId===task.projectId&&r.proof.fieldStartTaskId===task.id&&r.phase!=='RECONCILED'))throw Error('field_command_pending');
-        if(currentCrewScope()!==scope)return;
+        const progress=await readCrewFieldTaskRecovery(owner,{projectId:task.projectId,taskId:task.id});
+        if(!sameQueueIdentity(owner)||currentCrewScope()!==scope)return;
+        if(fieldRecoveryForTask(progress,fresh)){
+          setNotice('Nhiệm vụ đã có hồ sơ trên thiết bị. Mở mục Đồng bộ để kiểm tra trước khi thao tác.');
+          return;
+        }
+      } else if (action) {
+        const owner = currentQueueIdentity();
+        if (!owner) throw Error('crew_session_changed');
+        const offline = await (await openOfflineJournal(owner)).list();
+        if (offline.some(row => row.projectId === task.projectId && row.proof.fieldStartTaskId === task.id && row.phase !== 'RECONCILED'))
+          throw Error('field_command_pending');
+        if (currentCrewScope() !== scope || !sameQueueIdentity(owner)) return;
       }
       const command = action ? createFieldCommand({ task: fresh.detail!, etag: fresh.etag ?? '', actorId: actor, scope, action,
         reason: action === 'accept' ? 'Nhận nhiệm vụ hiện trường' : reason, key: newIdempotencyKey(),
@@ -304,11 +324,22 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         {fresh.wo_code ? <DisplayCodeText value={fresh.wo_code || fresh.id} style={styles.detailId} label={crewTaskDisplayCode(fresh)} /> : null}
         <Text style={styles.detailTitle}>{fresh.title || 'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.chips}>
-          <CrewTaskStatus status={fresh.status} label={crewStatusLabel(fresh.status)} />
+          <CrewTaskStatus status={fresh.status} label={recovery ? `Máy chủ · ${crewStatusLabel(fresh.status)}` : crewStatusLabel(fresh.status)} />
           <Chip variant="measure-only" label={crewModeLabel(fresh.rawMode)} uppercase={false} />
         </View>
       </Card>
-      {pending ? (
+      {recovery ? <Card style={[styles.card, styles.detailCard, styles.detailRecovery]}>
+        <Text accessibilityRole="header" style={styles.detailTasteHeading}>{fieldRecoveryTitle(recovery)}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.detailRecoveryBody}>{fieldRecoverySummary(recovery)}</Text>
+        {recovery.state === 'acknowledged' ? <Button appearance="warm" variant="secondary" title="Tải lại nhiệm vụ" loading={busy} disabled={busy} onPress={() => void run()} />
+          : <Button appearance="warm" variant="primary" title={recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc'} onPress={() => router.push(fieldRecoveryDestination(recovery))} />}
+      </Card> : checkingRecovery || recoveryUnreadable ? <Card style={[styles.card, styles.detailCard, styles.detailRecovery]}>
+        <Text accessibilityLiveRegion="polite" style={styles.detailRecoveryBody}>{checkingRecovery
+          ? 'Đang kiểm tra hồ sơ trên thiết bị…'
+          : 'Chưa đọc được hồ sơ trên thiết bị. Thử lại trước khi nhận, từ chối hoặc bắt đầu nhiệm vụ.'}</Text>
+        {checkingRecovery ? <ActivityIndicator color={colors.secondary} /> : recoveryView?.failed ?
+          <Button appearance="warm" variant="secondary" title="Thử lại" onPress={recoveryView.retry} /> : null}
+      </Card> : pending ? (
         <Card style={[styles.card, styles.detailCard, styles.detailRecovery]}>
           <View style={styles.detailRecoveryHeading}>
             <MaterialIcons name="schedule" size={20} color={colors.primaryDark} />
@@ -366,8 +397,8 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           </CrewPressable>
         </Card> : null}
         {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
-      <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
-        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/>
+      {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
       {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
       {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}

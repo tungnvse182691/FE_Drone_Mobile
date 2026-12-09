@@ -132,7 +132,9 @@ function uiHarness(options={}){
   if(n.endsWith('/utils/crew-task-location'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-task-location.ts');
   if(n.endsWith('/utils/crew-map-geometry'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-map-geometry.ts');
   if(n==='expo-router')return {useLocalSearchParams:()=>({}),useRouter:()=>({push(){throw Error('unexpected navigation');},replace(){throw Error('unexpected navigation');},back(){throw Error('unexpected navigation');}})};
-  if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',scope:scope()})};
+  if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',scope:scope()}),sameQueueIdentity:owner=>owner.scope===scope()};
+  if(n.endsWith('/hooks/useCrewFieldTaskRecovery'))return {useCrewFieldTaskRecovery:()=>({items:[],failed:false})};
+  if(n.endsWith('/api/crewFieldTaskRecovery'))return {fieldRecoveryForTask:()=>undefined,readCrewFieldTaskRecovery:async()=>[]};
   if(n.endsWith('/api/crewOfflineJournal'))return {openOfflineJournal:async()=>({list:async()=>[]}),writeOnlineFieldJournal:async(_db,r)=>{if(options.writeFailure)throw Error(options.writeFailure);journal.set(`t05a-field:${r.actorId}:${r.projectId}:${r.taskId}`,JSON.stringify(r));}};
   if(n==='react-native')return {StyleSheet:{create:o=>o},View:'View',Text:'Text',Platform:{select:o=>o.default}};
   if(n==='./tasks')return {...require('./helpers/crew-ui-labels.cjs'),CrewTaskBoundary:'Boundary',useCrewIdentity:()=>({scope:scope(),user:auth.user})};

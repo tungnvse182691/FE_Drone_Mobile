@@ -34,6 +34,8 @@ import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CREW_NOTIFICATIONS, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { crewTaskDisplayCode, displayCode } from '../../src/utils/display-code';
+import { fieldRecoveryDestination, fieldRecoveryForTask, fieldRecoverySummary, fieldRecoveryTitle } from '../../src/api/crewFieldTaskRecovery';
+import { useCrewFieldTaskRecovery } from '../../src/hooks/useCrewFieldTaskRecovery';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -393,6 +395,7 @@ export default function CrewTasksScreen() {
     mode: modeFilter === 'ALL' ? undefined : modeFilter,
     acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
   }, true);
+  const recoveryItems = useCrewFieldTaskRecovery()?.items ?? [];
   const asOf = inbox.query.data?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
@@ -404,6 +407,10 @@ export default function CrewTasksScreen() {
   // API037 has already applied the AND filters across the full server collection.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
   const groups = crewTasksDueGroups(list, Date.now(), segment);
+  const localOnly = segment === 'active' && modeFilter === 'ALL' && statusFilter === 'ALL' && acceptance === 'ALL' && !search.trim() &&
+    (inbox.query.isPending || inbox.query.fetchStatus === 'paused' || crewLocalReadUnavailable(inbox.query.error))
+    ? recoveryItems.filter(item => item.state !== 'acknowledged' && !list.some(task => task.id === item.taskId && task.projectId === item.projectId))
+    : [];
   const tabCount = (key: TaskSegment) => {
     const cached = inbox.enabled ? client.getQueryData?.<NonNullable<typeof inbox.query.data>>([
       ...crewInboxOptions(inbox.scope ?? '', undefined, {
@@ -466,6 +473,14 @@ export default function CrewTasksScreen() {
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
       {inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
+      {localOnly.map(item => <Card key={item.assignmentId} style={styles.inboxPanel}>
+        <Text style={typography.labelSm}>{item.taskCode ? crewTaskDisplayCode({ id: item.taskId, wo_code: item.taskCode })
+          : `Tham chiếu nhiệm vụ ${displayCode(item.taskId)}`}</Text>
+        <Text style={typography.titleMd}>{fieldRecoveryTitle(item)}</Text>
+        <Text style={typography.bodyMd}>{fieldRecoverySummary(item)}</Text>
+        <Button appearance="warm" variant="secondary" title={item.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc'}
+          onPress={() => router.push(fieldRecoveryDestination(item))} />
+      </Card>)}
       {inbox.query.isPending && inbox.enabled ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
@@ -474,18 +489,21 @@ export default function CrewTasksScreen() {
         : !list.length ? <EmptyState icon="check-circle" title="Không có công việc trong bộ lọc này" message="Chuyển sang bộ lọc khác để xem danh sách công việc." />
         : groups.map(group => <View key={group.label}>
           <View style={v2.groupHeading}><Text style={[typography.titleLg, v2.groupTitle]}>{group.label}</Text><Text style={[typography.bodyMd, v2.muted]}>{group.tasks.length} việc</Text></View>
-          {group.tasks.map(task => <View key={task.assignmentId} style={[v2.taskRow, { borderLeftColor: crewHomeModeTone(task.task_mode).border }]}>
+          {group.tasks.map(task => {
+            const recovery = fieldRecoveryForTask(recoveryItems, task);
+            return <View key={task.assignmentId} style={[v2.taskRow, { borderLeftColor: crewHomeModeTone(task.task_mode).border }]}>
             <View style={v2.taskIdentity}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Sao chép mã nhiệm vụ ${crewTaskDisplayCode(task, list)}`}
                 android_ripple={ripple} style={v2.copyCode} onPress={() => { Clipboard.setString(task.wo_code || task.id); AccessibilityInfo.announceForAccessibility('Đã sao chép mã nhiệm vụ'); }}>
                 <Text style={[typography.labelSm, v2.codeText]}>{crewTaskDisplayCode(task, list)}</Text>
               </Pressable>
-              <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : crewStatusLabel(task.status)} />
+              <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : recovery ? `Máy chủ · ${crewStatusLabel(task.status)}` : crewStatusLabel(task.status)} />
             </View>
             <CrewHomeTaskPressable accessibilityRole="button" accessibilityLabel={`Mở nhiệm vụ ${task.title || crewTaskDisplayCode(task, list)}`}
-              disabled={!crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !crewAssignmentCanOpen(task) }}
+              disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
-              onPress={() => crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}>
+              onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
+                : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}>
               <View style={v2.taskCardHeader}>
                 <View style={[v2.modeChip, { backgroundColor: crewHomeModeTone(task.task_mode).background }]}>
                   <Text style={[typography.labelSm, v2.modeChipText, { color: crewHomeModeTone(task.task_mode).foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>
@@ -496,17 +514,22 @@ export default function CrewTasksScreen() {
                 </View> : null}
               </View>
               <Text style={[typography.titleMd, v2.taskTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
+              {recovery ? <View>
+                <Text style={[typography.labelSm, v2.actionPromptText]}>{fieldRecoveryTitle(recovery)}</Text>
+                <Text style={[typography.caption, v2.muted]}>{fieldRecoverySummary(recovery)}</Text>
+              </View> : null}
               <View style={v2.locationRow}><Text style={[typography.bodyMd, v2.locationText]}>{crewTaskLocationLabel(task)}</Text></View>
               <View style={v2.taskMetadata}>
               {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối · {crewDateTime(task.rejectedAt)}. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
               {task.defect_type_code || task.batch_size > 1 || ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, task.batch_size > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}
               </View>
               <View style={v2.taskCardFooter}>
-                <View style={v2.footerLeftMeta}><Text style={[typography.caption, v2.acceptance]}>{task.isHistory ? `Đã từ chối · ${crewDateTime(task.rejectedAt)}` : task.acceptanceOutcome === 'ACCEPTED' ? `Đã nhận · ${crewDateTime(task.acceptedAt)}` : task.acceptanceOutcome === 'PENDING' ? 'Chờ tiếp nhận' : 'Chưa xác định kết quả tiếp nhận'}</Text>{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
-                <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>Chi tiết</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
+                <View style={v2.footerLeftMeta}>{!recovery ? <Text style={[typography.caption, v2.acceptance]}>{task.isHistory ? `Đã từ chối · ${crewDateTime(task.rejectedAt)}` : task.acceptanceOutcome === 'ACCEPTED' ? `Đã nhận · ${crewDateTime(task.acceptedAt)}` : task.acceptanceOutcome === 'PENDING' ? 'Chờ tiếp nhận' : 'Chưa xác định kết quả tiếp nhận'}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
+                <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>{recovery && recovery.state !== 'acknowledged' ? recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc' : 'Chi tiết'}</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
               </View>
             </CrewHomeTaskPressable>
-          </View>)}
+          </View>;
+          })}
         </View>)}
       {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
     </SafeAreaScreen>

@@ -1,18 +1,120 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
-const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
+const {screen,harness,deferred}=require('./helpers/roadfe-screen.cjs');
 const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 const identity={actor:'crew',scope:'current',environment:'api',role:'REPAIR_CREW'};
-function panel(section,records=[],current=()=>true,options={}){return screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:options.props??{identity,section},modules:{
+const registration={id:'34000000-0000-4000-8000-000000000000',deviceId:'35000000-0000-4000-8000-000000000000',
+ projectId:'32000000-0000-4000-8000-000000000000',actorId:identity.actor,role:'RepairCrew',revokedAt:null,signingPublicKey:'fixture-signing',encryptionPublicKey:'fixture-agreement'};
+const pendingField = {
+ schema:1,id:'36ca6f59-0000-4000-8000-000000000000',phase:'PREPARED',
+ identity:{...identity,scope:'previous'},projectId:'32000000-0000-4000-8000-000000000000',
+ path:'/projects/32000000-0000-4000-8000-000000000000/offline/sync',key:'immutable-key',
+ body:JSON.stringify({operations:[{kind:'FIELD_SUBMISSION',taskId:'33000000-0000-4000-8000-000000000000'}]}),
+ proof:{kind:'signed-field-batch',registrationId:'34000000-0000-4000-8000-000000000000',deviceId:'35000000-0000-4000-8000-000000000000'},
+};
+function panel(section,records=[],current=()=>true,options={}){
+ const partition=(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition;
+ const h=harness({modules:{
+  './crewOfflineJournal':{sameOfflinePartition:partition},
+  './crewSafetyWorkflow':{crewReadGuard:()=>{if(!current())throw Error('crew_session_changed');}},
+  './crewOfflinePreparation':options.modules?.['../../api/crewOfflinePreparation']??{},
+  './crewOfflineWorkflow':{...harness().load('src/api/crewOfflineWorkflow.ts'),readOfflineResource:options.readDevice??(async()=>registration)},
+ }});
+ return screen('src/components/crew/CrewOfflinePanel.tsx',{harness:h,exportName:'CrewOfflinePanel',props:options.props??{identity,section},timers:options.timers,modules:{
  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{apiLevel:34,...options.capability}})},
- '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>records}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment},
+ '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>records}),sameOfflinePartition:partition,
+  subscribeOfflineJournal:(_,listener)=>options.subscribe?.(listener)??(()=>{})},
+ '../../api/crewFieldTaskRecovery':harness().load('src/api/crewFieldTaskRecovery.ts'),
  '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false,offlineQaNativeFor:()=>options.qa?{}:null},
  ...options.modules}});}
 
+test('G05B hydrates the previous-session FIELD packet while checking rights, then enables only manual send',async()=>{
+ const gate=deferred(), calls=[], sent=[], rows=[pendingField];
+ const s=panel('queue',rows,()=>true,{modules:{
+  '../../api/crewOfflinePreparation':{reconcileDeviceSessionForProject:async (...args)=>{
+   calls.push(args);
+   await gate.promise;
+   rows.push({projectId:pendingField.projectId,identity,phase:'RECONCILED',proof:{kind:'session-confirm',
+    registrationId:pendingField.proof.registrationId,confirmedScope:identity.scope,snapshotIds:[]}});
+   return registration;
+  }},
+  '../../offline/crewSignedSync':{sendSignedFieldIntent:async (record,owner)=>{sent.push([record,owner]);return record;}},
+ }});
+ s.render();await s.flush();
+ assert.match(texts(s),/Đang chờ đồng bộ/);
+ assert.match(texts(s),/Đang kiểm tra quyền đồng bộ/);
+ assert.ok(s.nodes().some(n=>n.props.title==='Gửi gói đã ký'&&n.props.disabled&&n.props.loading));
+ assert.equal(calls.length,1);
+ assert.equal(sent.length,0);
+ gate.resolve();await s.flush();
+ assert.ok(s.nodes().some(n=>n.props.title==='Gửi gói đã ký'&&!n.props.disabled));
+ assert.equal(sent.length,0);
+ s.press('Gửi gói đã ký');s.press('Gửi gói đã ký');await s.flush();
+ assert.deepEqual(sent,[[pendingField,identity]]);
+ s.unmount();
+});
+
+test('G05B bounds device checks, retries when network returns and ignores a superseded session',async()=>{
+ const timers = new Map();
+ let seq=0, now=0, current=true, network=false;
+ const delays={setTimeout(fn,ms){timers.set(++seq,{fn,ms});return seq;},clearTimeout(id){timers.delete(id);}};
+ const tick=ms=>{const scheduled=[...timers].find(([,timer])=>timer.ms===ms);
+  assert.ok(scheduled,`expected ${ms} ms timer`);timers.delete(scheduled[0]);now+=ms;scheduled[1].fn();};
+ const finalCheck=deferred(),attempts=[];
+ const s=panel('queue',[{...pendingField,identity}],()=>current,{timers:delays,readDevice:async(...args)=>{
+  attempts.push([now,args[4]]);
+  if(attempts.length===1)return new Promise(()=>{});
+  if(!network)throw Object.assign(Error('network'),{code:'ERR_NETWORK'});
+  return finalCheck.promise;
+ }});
+ s.render();await s.flush();assert.match(texts(s),/Đang kiểm tra quyền đồng bộ/);
+ tick(8000);await s.flush();assert.equal(attempts[0][1].aborted,true);assert.match(texts(s),/quá thời gian/);
+ tick(5000);await s.flush();assert.match(texts(s),/Kết nối mạng để gửi hồ sơ/);
+ network=true;tick(10000);await s.flush();assert.match(texts(s),/Đang kiểm tra quyền đồng bộ/);
+ const send=s.nodes().find(n=>n.props.title==='Gửi gói đã ký');assert.equal(send.props.disabled,true);
+ current=false;finalCheck.resolve(registration);await s.flush();s.render();send.props.onPress();
+ assert.equal(s.nodes().length,0);assert.deepEqual(attempts.map(([time])=>time),[0,13000,23000]);
+ s.unmount();assert.equal(timers.size,0);
+});
+
+test('G05B FIELD refreshes only the scoped inbox and task after durable readback',async()=>{
+ const originId='36000000-0000-4000-8000-000000000000';
+ const snapshotId='37000000-0000-4000-8000-000000000000';
+ const op={kind:'FIELD_SUBMISSION',originId,effectId:originId,taskId:'33000000-0000-4000-8000-000000000000',
+  snapshotId,assignmentId:'38000000-0000-4000-8000-000000000000',taskVersion:'AAAAAAAAAAE=',
+  originalActorId:identity.actor,sourceDeviceId:registration.deviceId};
+ const record={...pendingField,identity,body:JSON.stringify({operations:[op]})};
+ const other={...record,id:'aaaaaaaa-0000-4000-8000-000000000000',phase:'RECONCILED'};
+ const snapshot={...record,id:'aaaaaaaa-0000-4000-8000-000000000001',phase:'RECONCILED',proof:{kind:'snapshot'},
+  receipt:{id:snapshotId,taskId:op.taskId,snapshot:{id:op.taskId}}};
+ const rows=[record,other,snapshot],invalidations=[];
+ const s=panel('queue',rows,()=>true,{props:{identity,section:'queue',recordId:record.id},modules:{
+  '@tanstack/react-query':{useQueryClient:()=>({invalidateQueries:request=>invalidations.push(request)})},
+  '../../offline/crewSignedSync':{sendSignedFieldIntent:async submitted=>{
+   assert.equal(submitted,record);
+   rows[0]={...submitted,phase:'RECONCILED',verifiedItems:[{...op,state:'COMMITTED',canonicalOriginId:originId,serverReceivedAt:'2026-12-10T02:00:00Z'}]};
+   return rows[0];
+  }},
+ }});
+ s.render();await s.flush();assert.match(texts(s),/Mã thao tác: 36CA6F59/);
+ assert.doesNotMatch(texts(s),/FIELD-33000000/);
+ s.press('Mở chi tiết nhiệm vụ');
+ assert.equal(s.nav[0].pathname,'/(crew)/wo-detail');
+ assert.equal(s.nav[0].params.id,op.taskId);
+ assert.equal(s.nav[0].params.projectId,record.projectId);
+ assert.equal(invalidations.length,0);s.press('Gửi gói đã ký');await s.flush();
+ assert.equal(invalidations.length,2);
+ assert.equal(invalidations[0].queryKey.join('/'),`crew-task/current/api/${record.projectId}/${op.taskId}`);
+ assert.equal(invalidations[1].predicate({queryKey:['crew-inbox','current',{},'api']}),true);
+ assert.equal(invalidations[1].predicate({queryKey:['crew-inbox','past',{},'api']}),false);
+ assert.equal(invalidations[1].predicate({queryKey:['crew-inbox','current',{},'other-api']}),false);
+ assert.equal(rows[0].body,record.body);assert.equal(rows[0].key,record.key);s.unmount();
+});
+
 test('NORMAL batch with durable ACK stays actionable until closeout is confirmed', async () => {
- const taskId = 'repair-task';
+ const taskId = '33000000-0000-4000-8000-000000000000';
  const body = JSON.stringify({ operations: ['REPAIR_ASSESSMENT', 'REPAIR_EXECUTION_START', 'REPAIR_EXECUTION_FINISH']
   .map(kind => ({ kind, taskId })) });
- const record = { id: 'acknowledged', identity, projectId: 'project', proof: { kind: 'signed-field-batch' }, phase: 'RECONCILED', body };
+ const record = { ...pendingField, id: 'acknowledged', identity, phase: 'RECONCILED', body };
  let closed = false;
  const attempts = [], invalidations = [];
  const s = panel('queue', [record], () => true, { modules: {
@@ -33,20 +135,20 @@ test('NORMAL batch with durable ACK stays actionable until closeout is confirmed
  assert.match(texts(s), /Chưa hoàn tất gửi hồ sơ/);
  assert.doesNotMatch(texts(s), /Máy chủ đã nhận hồ sơ sửa chữa/);
  s.press('Tiếp tục gửi hồ sơ'); await s.flush();
- assert.deepEqual(attempts, Array(2).fill([identity, 'project', taskId, record]));
+ assert.deepEqual(attempts, Array(2).fill([identity, record.projectId, taskId, record]));
  assert.equal(invalidations.length, 2);
- assert.equal(invalidations[1].join('/'), 'crew-task/current/api/project/repair-task');
+ assert.equal(invalidations[1].join('/'), `crew-task/current/api/${record.projectId}/${taskId}`);
  assert.match(texts(s), /Máy chủ đã nhận hồ sơ sửa chữa/);
  assert.ok(!s.nodes().some(n => n.props.title === 'Tiếp tục gửi hồ sơ'));
  s.unmount();
 });
 
 test('G03 reconciliation progress ends after failure and a fresh read cannot resurrect it',async()=>{
- const gate=deferred(),record={id:'pending',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'RECEIVED',body:'{}'};
+ const gate=deferred(),record={...pendingField,id:'pending',identity,phase:'RECEIVED'};
  let calls=0;
  const props={identity,section:'queue',refreshSignal:0};
  const s=panel('queue',[record],()=>true,{props,modules:{'../../offline/crewSignedSync':{reconcileSignedBatch:()=>{calls++;return gate.promise;}}}});
- // Operational rows are on the queue; refresh is supplied by the parent signal.
+// Operational rows are on the queue; refresh is supplied by the parent signal.
  s.render();await s.flush();
  s.press('Đối soát kết quả');s.render();
  assert.match(texts(s),/Đang đối chiếu với máy chủ/);

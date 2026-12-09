@@ -44,9 +44,9 @@ export function offlineProjectPath(projectId:string):string {
   return `/projects/${projectId}/offline`;
 }
 /** API-114/115/117/120/123/124/128. No public URLs and no privileged discovery fallback. */
-export async function readOfflineResource<T=unknown>(identity:QueueIdentity,projectId:string,kind:OfflineReadKind,id:string):Promise<T> {
+export async function readOfflineResource<T=unknown>(identity:QueueIdentity,projectId:string,kind:OfflineReadKind,id:string,signal?:AbortSignal):Promise<T> {
   crewReadGuard(identity);if(!reads.includes(kind)||!isCrewResourceId(id))throw Error('offline_resource_source_required');
-  const r=await apiClient.get<T>(`${offlineProjectPath(projectId)}/${kind}/${id}`);crewReadGuard(identity);return r.data;
+  const r=await apiClient.get<T>(`${offlineProjectPath(projectId)}/${kind}/${id}`,signal?{signal}:undefined);crewReadGuard(identity);return r.data;
 }
 export function validateDevice(v:DeviceRegistration,identity:QueueIdentity,registrationId:string,deviceId?:string):void {
   if(!v||v.id!==registrationId||!isCrewResourceId(v.deviceId)||v.actorId!==identity.actor||v.role!=='RepairCrew'||

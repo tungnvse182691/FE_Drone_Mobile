@@ -86,7 +86,7 @@ function screen(file, options = {}) {
   const factoryModules = {};
   let localMedia;
   const code=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8')+(options.expose?'\nexport { '+options.expose+' };':''),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
-  vm.runInNewContext(code,{module,exports:module.exports,React:react,Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,Uint8Array,require:name=>{
+  vm.runInNewContext(code,{module,exports:module.exports,React:react,Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,Uint8Array,...options.timers,require:name=>{
     if(options.moduleFactories?.[name])return factoryModules[name]??=(options.moduleFactories[name]({react,modules}));
     if(options.modules?.[name])return options.modules[name];
     if(modules[name])return modules[name];
@@ -133,6 +133,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewTechnicalDetails')||name==='./CrewTechnicalDetails')return{CrewTechnicalDetails:'CrewTechnicalDetails'};
     if(name.endsWith('/crew/CrewLateClaimPanel')||name==='./CrewLateClaimPanel')return{CrewLateClaimPanel:'CrewLateClaimPanel'};
     if(name.endsWith('/crew/CrewOfflineFieldTask'))return{CrewOfflineFieldTask:'CrewOfflineFieldTask'};
+    if(name.endsWith('/hooks/useCrewFieldTaskRecovery'))return{useCrewFieldTaskRecovery:()=>({items:[],failed:false})};
     // Photo metadata modal has its own behavior tests in crew-photo-gps.
     if(name.endsWith('/crew/CrewPhotoInfo'))return{CrewPhotoInfo:'CrewPhotoInfo'};
     if(name.endsWith('/components/Button')||name.endsWith('/components/reporter/Button'))return{Button:'Button'};

@@ -171,7 +171,7 @@ export function crewTaskFromWire(item: InspectionTaskResponseDto, detail = item.
     assignmentId: detail?.assignmentId ?? item.assignmentId, assignmentStatus: item.assignmentStatus,
     acceptanceOutcome: item.acceptanceOutcome, acceptedAt: item.acceptedAt, rejectedAt: item.rejectedAt, isHistory: item.isHistory,
     task_mode: (['MEASURE_ONLY','NORMAL','CONDITIONAL_FT','INSPECT_AND_REPAIR','INSPECT_ONLY'].includes(rawMode) ? rawMode : 'UNKNOWN') as CrewTask['task_mode'],
-    wo_code: item.taskCode ?? '', title: detail?.instructions?.split('\n')[0]?.trim() ?? '', defect_type_code: '', coordinates,
+    wo_code: detail?.taskCode ?? item.taskCode ?? '', title: detail?.instructions?.split('\n')[0]?.trim() ?? '', defect_type_code: '', coordinates,
     route_code: '', section_name: '', chainage: '', locality: '', due_label: detail?.dueAt ?? item.dueAt ?? '',
     due_urgency: 'normal', distance_label: '', defect_location: '', description: detail?.instructions ?? '',
     repair_method: '', safety_note: '', batch_size: item.defectIds.length, detail, etag,
@@ -648,6 +648,7 @@ export interface FieldTaskViewFact {
   defectTarget?: {longitude:number;latitude:number}|null;
   locationReferences?: FieldTaskLocationReferences | null;
   id: string;
+  taskCode?: string | null;
   projectId: string;
   defectId: string;
   surveyId: string | null;

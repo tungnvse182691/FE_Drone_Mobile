@@ -24,11 +24,12 @@ const uiModules={
  '../../src/api/crewApi':api,'expo-crypto':{randomUUID(){throw Error('no command expected');}},
  '../../src/offline/database':{openDatabase:()=>({getFirstAsync:async()=>null}),initDatabase:async()=>{},saveDraft:async()=>{throw Error('no write expected');}},
 };
-function detailScreen(t){const nav=[];const s=screen('app/(crew)/wo-detail.tsx',{expose:'CrewFieldActions',exportName:'CrewFieldActions',props:{task:t},modules:{...uiModules,
- './tasks':{...labels,CrewTaskBoundary:'Boundary',useCrewIdentity:()=>({scope:'fixture-scope',user:{id:actor},enabled:true})},
+function detailScreen(t, overrides={}, scope='fixture-scope'){const nav=[];const props={task:t};const s=screen('app/(crew)/wo-detail.tsx',{expose:'CrewFieldActions',exportName:'CrewFieldActions',props,modules:{...uiModules,
+ './tasks':{...labels,CrewTaskBoundary:'Boundary',useCrewIdentity:()=>({scope,user:{id:actor},enabled:true})},
  '../../src/api/authApi':{passwordSessionIdentity:()=>null},
  'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p)}),useFocusEffect:()=>{}},
- }});return {s,nav};}
+ ...overrides,
+ }});return {s,nav,props};}
 const textNodes=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).filter(v=>typeof v==='string'||typeof v==='number').join('')).join('\n');
 test('Crew Submitted detail renders instructions with null GPS, hidden technical IDs and no commands',async()=>{
  const {s}=detailScreen(task());s.render();await s.flush();assert.match(textNodes(s),/Thông tin nhiệm vụ|Đo kiểm vị trí được giao/);assert.doesNotMatch(textNodes(s),new RegExp(taskId));
@@ -42,6 +43,49 @@ test('Crew return-to-list control retains the original Crew route and does not i
  assert.equal(back.props.accessibilityRole,'button');
  assert.equal(back.props.accessibilityLabel,'Quay lại danh sách');
  back.props.onPress();assert.deepEqual(nav,['/(crew)/tasks']);assert.equal(s.h.calls.length,0);s.unmount();
+});
+
+test('G05B detail uses the task code returned by API-080 without deriving it from the task ID',()=>{
+ const source=task('NewAssigned');
+ const detail={...source.detail,taskCode:'FIELD-ABCDEF12000040008000000000000000'};
+ const adapted=api.crewTaskFromWire({id:taskId,projectId:project,crewId:actor,defectIds:[assignment]},detail,source.etag);
+ assert.equal(adapted.id,taskId);
+ assert.equal(adapted.wo_code,detail.taskCode);
+});
+
+test('G05B FIELD pending work hides online decisions and stale handlers read the journal before posting',async()=>{
+ const queueOwner={actor,scope:JSON.stringify([actor,'sid']),role:'REPAIR_CREW',environment:'https://fixture.invalid',partition:'fixture'};
+ const recordId='36ca6f59-0000-4000-8000-000000000000';
+ const item={projectId:project,taskId,assignmentId:assignment,state:'pending',acceptedLocally:true,recordId};
+ let records=[],view=[],reads=0,writes=0;
+ const reader=require('./helpers/roadfe-screen.cjs').harness().load('src/api/crewFieldTaskRecovery.ts');
+ const {s,nav,props}=detailScreen(task('NewAssigned'),{
+  '../../src/store/auth':{useAuthStore:{getState:()=>({token:'fixture-token',status:'AUTHENTICATED',user:{id:actor,role_code:'REPAIR_CREW'}})}},
+  '../../src/api/authApi':{passwordSessionIdentity:()=>queueOwner.scope},
+  '../../src/offline/upload-queue':{currentQueueIdentity:()=>queueOwner,sameQueueIdentity:()=>true},
+  '../../src/api/crewOfflineJournal':{writeOnlineFieldJournal:async()=>{writes++;}},
+  '../../src/api/crewFieldTaskRecovery':{...reader,readCrewFieldTaskRecovery:async()=>{reads++;return records;}},
+  '../../src/hooks/useCrewFieldTaskRecovery':{useCrewFieldTaskRecovery:()=>({items:view,failed:false})},
+ },queueOwner.scope);
+ s.render();await s.flush();
+ const accept=s.nodes().find(n=>n.props.title==='Nhận nhiệm vụ');
+ s.input('Lý do từ chối (1–1000 ký tự)','Lý do kiểm thử');
+ const reject=s.nodes().find(n=>n.props.title==='Từ chối nhiệm vụ');
+ assert.equal(accept.props.disabled,false);assert.equal(reject.props.disabled,false);
+ records=[item];
+ accept.props.onPress();await s.flush();
+ reject.props.onPress();await s.flush();
+ assert.equal(reads,2);assert.equal(writes,0);assert.match(textNodes(s),/đã có hồ sơ trên thiết bị/);
+ view=records;s.render();
+ assert.match(textNodes(s),/Đã nhận và bắt đầu trên thiết bị\nChờ đồng bộ với máy chủ/);
+ assert.ok(s.nodes().some(n=>n.type==='CrewTaskStatus'&&n.props.status==='NewAssigned'&&n.props.label.startsWith('Máy chủ')));
+ assert.ok(!s.nodes().some(n=>n.type==='InputField'||['Nhận nhiệm vụ','Từ chối nhiệm vụ'].includes(n.props.title)));
+ s.press('Mở gói trong hàng đợi');
+ assert.equal(nav[0].pathname,'/(crew)/sync-details');assert.equal(nav[0].params.recordId,recordId);
+ view=[{...item,state:'acknowledged'}];props.task=task('Submitted');s.render();await s.flush();
+ assert.doesNotMatch(textNodes(s),/Chờ đồng bộ với máy chủ|Đang cập nhật trạng thái máy chủ/);
+ assert.ok(s.nodes().some(n=>n.type==='CrewTaskStatus'&&n.props.status==='Submitted'&&!n.props.label.startsWith('Máy chủ')));
+ assert.equal(writes,0);s.unmount();
 });
 for(const [status,expected] of [[401,/đăng nhập/],[403,/quyền/],[409,/thay đổi/],[412,/thay đổi/]])test(`Crew read ${status} remains actionable without granting capability`,()=>{
  const label=pure('crewReadError');assert.match(label({response:{status}}),expected);

@@ -196,12 +196,14 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
 }
 
 /** Explicit online re-verification of an existing RECONCILED device registration after re-login. */
-export async function reconcileDeviceSessionForProject(identity:QueueIdentity,projectId:string,taskId:string,registrationOnly?:string):Promise<DeviceRegistration> {
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
+export async function reconcileDeviceSessionForProject(identity:QueueIdentity,projectId:string,taskId:string,registrationOnly?:string,signal?:AbortSignal,expectedDeviceId?:string):Promise<DeviceRegistration> {
+  const guard=()=>{if(signal?.aborted)throw Error('offline_recovery_cancelled');crewReadGuard(identity);};
+  requireOfflineNativeAcceptance(identity);guard();
   const native=crewOfflineNative(identity);
-  const probe=await inspectOfflineDevice(identity);crewReadGuard(identity);
+  const probe=await inspectOfflineDevice(identity);guard();
   if(!native||!probe.deviceId||!probe.capability.signingUsable||!probe.capability.agreementUsable)throw Error('BLOCKED_NATIVE');
-  const journal=await openOfflineJournal(identity),rows=await journal.list();crewReadGuard(identity);
+  if(expectedDeviceId!==undefined&&probe.deviceId!==expectedDeviceId)throw Error('offline_device_key_mismatch');
+  const journal=await openOfflineJournal(identity),rows=await journal.list();guard();
   const registrations=rows.filter(r=>r.projectId===projectId&&r.proof.kind==='enrollment');
   if(registrations.length!==1)throw Error('offline_registration_reconciliation_required');
   const enrollment=registrations[0];
@@ -209,13 +211,13 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
   const oldDevice=enrollment.receipt as DeviceRegistration;
   if(!oldDevice?.id||rows.some(r=>r.projectId===projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===oldDevice.id))throw Error('offline_device_revocation_requires_online_check');
   if(registrationOnly && oldDevice.id!==registrationOnly)throw Error('offline_registration_reconciliation_required');
-  const keys=await native.publicKeys(deviceBinding(identity,probe.deviceId));crewReadGuard(identity);
+  const keys=await native.publicKeys(deviceBinding(identity,probe.deviceId));guard();
   if(keys.signingPublicKey!==oldDevice.signingPublicKey||keys.encryptionPublicKey!==oldDevice.encryptionPublicKey)throw Error('offline_device_key_mismatch');
-  const actual=await readOfflineResource<DeviceRegistration>(identity,projectId,'devices',oldDevice.id);
+  const actual=await readOfflineResource<DeviceRegistration>(identity,projectId,'devices',oldDevice.id,signal);guard();
   validateDevice(actual,identity,oldDevice.id,probe.deviceId);
   if(actual.projectId!==projectId||actual.keyFingerprint!==oldDevice.keyFingerprint||
     actual.signingPublicKey!==keys.signingPublicKey||actual.encryptionPublicKey!==keys.encryptionPublicKey||actual.revokedAt!==null)throw Error('offline_device_key_mismatch');
-  const detail=await getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
+  const detail=await getFieldInspectionTaskDetailReal(projectId,taskId,signal);guard();
   validateCrewTaskDetail(detail.data,detail.etag,projectId,taskId,identity.actor);
   const taskSnapshots=registrationOnly?[]:rows.filter(r=>r.projectId===projectId&&r.proof.kind==='snapshot'&&
     (JSON.parse(r.body) as {taskId?:string;deviceRegistrationId?:string}).taskId===taskId&&
@@ -228,7 +230,7 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
   const head=reconciledSnapshots.at(-1);
   if(head&&head.id===taskSnapshots.at(-1)?.id&&head.identity.scope!==identity.scope){
     const snapReceipt=head.receipt as SourceSnapshot;
-    const snapActual=await readOfflineResource<SourceSnapshot>(identity,projectId,'snapshots',snapReceipt.id);
+    const snapActual=await readOfflineResource<SourceSnapshot>(identity,projectId,'snapshots',snapReceipt.id,signal);guard();
     validateSnapshot(snapActual,identity,{id:snapReceipt.id,taskId,assignmentId:String(head.proof.assignmentId),deviceRegistrationId:actual.id,taskVersion:String(head.proof.taskVersion)});
     if(detail.data.version===snapActual.taskVersion&&detail.data.assignmentId===snapActual.assignmentId&&
       detail.data.assignedToUserId===identity.actor&&['NewAssigned','Accepted','InProgress','SupplementRequired'].includes(detail.data.status??'')){
@@ -243,6 +245,7 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
     body:JSON.stringify({registrationId:actual.id,confirmedScope:identity.scope,snapshotIds:confirmedSnapshotIds,revokedSnapshotIds}),
     proof:{kind:'session-confirm',registrationId:actual.id,confirmedScope:identity.scope,snapshotIds:confirmedSnapshotIds,revokedSnapshotIds},
   },actual);
+  guard();
   return actual;
 }
 
