@@ -1,6 +1,5 @@
-import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
@@ -32,7 +31,7 @@ function offlinePreparationError(error: unknown): { status: 'ERROR' | 'NEEDS_CON
   ) {
     return {
       status: 'NEEDS_CONFIRMATION',
-      message: 'Cần kiểm tra lại dữ liệu đã lưu trên máy trước khi tiếp tục.',
+      message: 'Cần có mạng để xác nhận lại bản lưu trước khi tiếp tục.',
     };
   }
   if (status === 401 || msg === 'offline_session_changed' || msg === 'crew_session_invalid') {
@@ -45,7 +44,7 @@ function offlinePreparationError(error: unknown): { status: 'ERROR' | 'NEEDS_CON
     return { status: 'ERROR', message: 'Không tìm thấy dữ liệu nhiệm vụ trên máy chủ.' };
   }
   if (msg === 'offline_location_source_unavailable' || apiCode === 'offline_location_source_unavailable') {
-    return { status: 'ERROR', message: 'Nhiệm vụ chưa có dữ liệu tuyến đường để tải offline.' };
+    return { status: 'ERROR', message: 'Nhiệm vụ chưa có dữ liệu tuyến đường để tải về máy.' };
   }
   if (msg === 'repair_snapshot_source_unavailable' || apiCode === 'repair_snapshot_source_unavailable' || apiCode === 'repair_adapter_not_ready') {
     return { status: 'ERROR', message: 'Dữ liệu sửa chữa trên máy chủ chưa sẵn sàng.' };
@@ -54,10 +53,10 @@ function offlinePreparationError(error: unknown): { status: 'ERROR' | 'NEEDS_CON
     return { status: 'ERROR', message: 'Dữ liệu nhiệm vụ đã thay đổi. Hãy tải lại rồi thử lại.' };
   }
   if (msg === 'offline_assignment_not_active') {
-    return { status: 'ERROR', message: 'Trạng thái nhiệm vụ hiện tại không cho phép tải offline.' };
+    return { status: 'ERROR', message: 'Trạng thái nhiệm vụ hiện tại không cho phép tải về máy.' };
   }
   if (msg === 'BLOCKED_NATIVE' || msg === 'offline_device_key_mismatch') {
-    return { status: 'ERROR', message: 'Thiết bị chưa đáp ứng khóa bảo mật offline.' };
+    return { status: 'ERROR', message: 'Thiết bị chưa đủ điều kiện làm việc ngoại tuyến. Bản lưu vẫn được giữ.' };
   }
   if (!err?.response && (err?.code === 'ERR_NETWORK' || err?.code === 'ECONNABORTED' || /network|timeout/i.test(msg))) {
     return { status: 'ERROR', message: 'Không có kết nối mạng. Kiểm tra mạng rồi thử lại.' };
@@ -65,25 +64,26 @@ function offlinePreparationError(error: unknown): { status: 'ERROR' | 'NEEDS_CON
   return { status: 'ERROR', message: 'Chưa thể tải dữ liệu nhiệm vụ. Dữ liệu đã lưu vẫn được giữ.' };
 }
 
-function statusMeta(uiStatus: UiStatus): { label: string; cta: string; icon: keyof typeof MaterialIcons.glyphMap; tone: 'ready' | 'warn' | 'neutral' } {
+function statusMeta(uiStatus: UiStatus): { label: string; summary: string; cta: string; icon: keyof typeof MaterialIcons.glyphMap } {
   switch (uiStatus) {
     case 'READY':
-      return { label: 'Sẵn sàng offline', cta: 'Mở nhiệm vụ offline', icon: 'check-circle', tone: 'ready' };
+      // READY confirms the retained forms, not permission to start or finish repair.
+      return { label: 'Đã tải nhiệm vụ', summary: 'Có thể mở bản lưu. Quyền làm việc và thời hạn được kiểm tra tại từng bước thực hiện.', cta: 'Mở nhiệm vụ', icon: 'download-done' };
     case 'LOADING':
-      return { label: 'Đang chuẩn bị', cta: 'Đang chuẩn bị…', icon: 'sync', tone: 'warn' };
+      return { label: 'Đang tải nhiệm vụ', summary: 'Đang chuẩn bị dữ liệu trên thiết bị. Vui lòng chờ.', cta: 'Đang tải…', icon: 'sync' };
     case 'PARTIAL':
-      return { label: 'Đã lưu nhưng chưa đủ dữ liệu', cta: 'Cập nhật dữ liệu', icon: 'info', tone: 'warn' };
+      return { label: 'Chưa đủ dữ liệu ngoại tuyến', summary: 'Đã lưu một phần nhiệm vụ. Cập nhật để bổ sung biểu mẫu còn thiếu.', cta: 'Cập nhật nhiệm vụ', icon: 'info-outline' };
     case 'NEEDS_UPDATE':
-      return { label: 'Cần cập nhật', cta: 'Cập nhật dữ liệu', icon: 'update', tone: 'warn' };
+      return { label: 'Cần cập nhật nhiệm vụ', summary: 'Bản lưu cần được cập nhật trước khi tiếp tục làm việc.', cta: 'Cập nhật nhiệm vụ', icon: 'update' };
     case 'NEEDS_CONFIRMATION':
-      return { label: 'Cần xác nhận', cta: 'Kiểm tra và tiếp tục', icon: 'verified-user', tone: 'warn' };
+      return { label: 'Cần xác nhận lại', summary: 'Kiểm tra lại bản lưu và quyền của phiên đăng nhập hiện tại.', cta: 'Xác nhận lại', icon: 'verified-user' };
     case 'UNAVAILABLE':
-      return { label: 'Không thể tải', cta: 'Tải dữ liệu', icon: 'block', tone: 'neutral' };
+      return { label: 'Chưa đủ điều kiện ngoại tuyến', summary: 'Thiết bị hiện chưa thể chuẩn bị nhiệm vụ để làm việc ngoại tuyến.', cta: 'Tải nhiệm vụ', icon: 'cloud-off' };
     case 'ERROR':
-      return { label: 'Không thể tải', cta: 'Thử lại', icon: 'error-outline', tone: 'warn' };
+      return { label: 'Chưa tải được nhiệm vụ', summary: 'Bản lưu hiện có vẫn được giữ. Vui lòng thử lại.', cta: 'Thử lại', icon: 'error-outline' };
     case 'NOT_DOWNLOADED':
     default:
-      return { label: 'Chưa tải', cta: 'Tải dữ liệu', icon: 'cloud-download', tone: 'neutral' };
+      return { label: 'Chưa tải nhiệm vụ', summary: 'Tải nhiệm vụ trước khi đến nơi không có kết nối.', cta: 'Tải nhiệm vụ', icon: 'cloud-download' };
   }
 }
 
@@ -97,6 +97,8 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const [inspectionFailed, setInspectionFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorState, setErrorState] = useState<{ status: 'ERROR' | 'NEEDS_CONFIRMATION' | 'PARTIAL'; message: string } | null>(null);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [savedInfo, setSavedInfo] = useState<{ downloadedAt: string; taskVersion: string } | null>(null);
   const running = useRef(false);
   const mounted = useRef(true);
   const sequence = useRef(0);
@@ -110,6 +112,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(next.status);
         setReason(next.reason);
+        setSavedInfo(next.snapshot ? { downloadedAt: next.snapshot.downloadedAt, taskVersion: next.snapshot.taskVersion } : null);
         setInspectionFailed(false);
       }
     } catch {
@@ -134,14 +137,18 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   if (!identity || !sameQueueIdentity(identity)) return null;
 
   const uiStatus: UiStatus = busy || checking ? 'LOADING' : inspectionFailed ? 'ERROR' : errorState ? errorState.status : persistedStatus;
-  const meta = statusMeta(uiStatus);
+  const meta = checking && !busy
+    ? { label: 'Đang kiểm tra bản lưu', summary: 'Đang đọc dữ liệu đã lưu trên thiết bị.', cta: 'Đang kiểm tra…', icon: 'sync' as const }
+    : busy && persistedStatus === 'NEEDS_CONFIRMATION'
+      ? { label: 'Đang xác nhận lại', summary: 'Đang kiểm tra bản lưu với máy chủ. Vui lòng chờ.', cta: 'Đang xác nhận…', icon: 'sync' as const }
+      : statusMeta(uiStatus);
   const disabled = busy || checking || (persistedStatus === 'UNAVAILABLE' && !inspectionFailed);
   const unavailableNote = reason ? {
-    ANDROID_UNSUPPORTED:'Android hiện tại chưa hỗ trợ ký offline.',
-    MODULE_UNAVAILABLE:'Bản ứng dụng này chưa có tính năng ký offline.',
+    ANDROID_UNSUPPORTED:'Android hiện tại chưa hỗ trợ làm việc ngoại tuyến có xác thực.',
+    MODULE_UNAVAILABLE:'Bản ứng dụng này chưa hỗ trợ làm việc ngoại tuyến có xác thực.',
     NATIVE_ACCEPTANCE_PENDING:'Cần kết nối mạng để gửi hồ sơ.',
-    KEY_UNAVAILABLE:'Khóa bảo mật trên thiết bị chưa đáp ứng ký offline.',
-    DEVICE_REVOKED:'Đăng ký ký offline của thiết bị đã bị thu hồi.',
+    KEY_UNAVAILABLE:'Thiết bị chưa đủ điều kiện bảo mật để làm việc ngoại tuyến.',
+    DEVICE_REVOKED:'Quyền làm việc ngoại tuyến của thiết bị đã bị thu hồi.',
   }[reason] : '';
 
   const onPressCta = async () => {
@@ -161,8 +168,9 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(refreshed.status);
         setReason(refreshed.reason);
+        setSavedInfo(refreshed.snapshot ? { downloadedAt: refreshed.snapshot.downloadedAt, taskVersion: refreshed.snapshot.taskVersion } : null);
         if (!result.editorReady || refreshed.status === 'PARTIAL') {
-          setErrorState({ status: 'PARTIAL', message: 'Đã lưu dữ liệu ký nhưng chưa đủ biểu mẫu. Hãy cập nhật lại.' });
+          setErrorState({ status: 'PARTIAL', message: 'Đã lưu một phần nhiệm vụ nhưng chưa đủ biểu mẫu. Hãy cập nhật lại.' });
         }
       }
     } catch (error) {
@@ -178,34 +186,31 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
     }
   };
 
-  const badgeStyle = meta.tone === 'ready' ? styles.badgeReady : meta.tone === 'warn' ? styles.badgeWarn : styles.badgeNeutral;
-  const badgeTextStyle = meta.tone === 'ready' ? styles.badgeTextReady : meta.tone === 'warn' ? styles.badgeTextWarn : styles.badgeTextNeutral;
-  const iconColor = meta.tone === 'ready' ? colors.success : colors.brandGold;
-
   const signingUnavailable = !inspectionFailed && !errorState && persistedStatus === 'UNAVAILABLE' && !!unavailableNote;
   const localDraftOnly = signingUnavailable && !!onOpenLocalDraft;
-  const noticeTitle = inspectionFailed ? 'Chưa kiểm tra được dữ liệu offline'
-    : errorState?.status === 'ERROR' ? 'Chưa tải được dữ liệu offline' : meta.label;
-  const noticeSummary = inspectionFailed ? 'Thử kiểm tra lại. Bản lưu vẫn được giữ.' : errorState?.message;
+  const heading = inspectionFailed ? 'Chưa kiểm tra được bản lưu' : meta.label;
+  const summary = inspectionFailed ? 'Thử kiểm tra lại. Bản lưu vẫn được giữ.' : errorState?.message ?? (signingUnavailable ? unavailableNote : meta.summary);
+  const networkNote = uiStatus === 'READY' ? 'Cần có mạng để đồng bộ hồ sơ.'
+    : uiStatus === 'UNAVAILABLE' ? 'Cần kết nối mạng để gửi hồ sơ.'
+      : inspectionFailed || checking && !busy ? 'Kiểm tra bản lưu trên thiết bị không cần tải lại nhiệm vụ.'
+        : 'Cần có mạng để tải, cập nhật hoặc xác nhận lại nhiệm vụ.';
+  const downloadedAt = savedInfo && Number.isFinite(Date.parse(savedInfo.downloadedAt))
+    ? new Date(savedInfo.downloadedAt).toLocaleString('vi-VN') : null;
 
   return (
     <Card style={styles.card}>
       <View style={styles.header}>
-        <View style={[styles.iconBox, meta.tone === 'warn' && styles.iconBoxWarn]}>
-          <MaterialIcons name={localDraftOnly ? 'edit-note' : meta.icon} size={20} color={iconColor} accessible={false} />
+        <View style={styles.iconBox}>
+          <MaterialIcons name={localDraftOnly ? 'edit-note' : meta.icon} size={24} color={colors.brandGold} accessible={false} />
         </View>
         <View style={styles.titleWrap}>
-          <Text style={styles.title} accessibilityRole="header">
-            {localDraftOnly ? 'Lưu nháp trên máy' : 'Dữ liệu offline'}
-          </Text>
-          {signingUnavailable && !localDraftOnly ? <Text style={styles.description}>{unavailableNote}</Text> : null}
-          {!noticeSummary && !signingUnavailable ? <View style={[styles.badge, badgeStyle]}>
-            <Text style={[styles.badgeText, badgeTextStyle]}>{meta.label}</Text>
-          </View> : null}
+          <Text style={styles.eyebrow}>Làm việc ngoại tuyến</Text>
+          <Text style={styles.title} accessibilityRole="header" accessibilityLiveRegion="polite">{heading}</Text>
         </View>
       </View>
       {localDraftOnly ? (
         <View style={styles.capabilityList}>
+          <Text style={styles.description}>Lưu nháp trên máy</Text>
           <View style={styles.capabilityRow}>
             <MaterialIcons name="check-circle-outline" size={16} color={colors.success} accessible={false} />
             <Text style={styles.capabilityAvailable}>Lưu nháp số đo và ảnh trên máy.</Text>
@@ -214,44 +219,57 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
             <MaterialIcons name="cloud-off" size={16} color={colors.secondary} accessible={false} />
             <Text style={styles.capabilityUnavailable}>
               {reason === 'NATIVE_ACCEPTANCE_PENDING'
-                ? 'Chưa hỗ trợ ký offline · Cần kết nối mạng để gửi hồ sơ.'
+                ? 'Cần kết nối mạng để gửi hồ sơ.'
                 : `${unavailableNote} Cần kết nối mạng để gửi hồ sơ.`}
             </Text>
           </View>
         </View>
-      ) : null}
-      {noticeSummary ? <CrewOfflineNotice title={noticeTitle}
-        summary={noticeSummary}
-        tone={inspectionFailed || errorState?.status === 'ERROR' ? 'error' : 'info'} /> : null}
+      ) : <Text style={styles.description}>{summary}</Text>}
+      {!localDraftOnly ? <View style={styles.networkRow}>
+        <MaterialIcons name={uiStatus === 'READY' ? 'cloud-sync' : 'wifi'} size={18} color={colors.secondary} accessible={false} />
+        <Text style={styles.networkNote}>{networkNote}</Text>
+      </View> : null}
       <View style={styles.footer}>
         {persistedStatus === 'UNAVAILABLE' && onOpenLocalDraft && !inspectionFailed ?
           <Button appearance="warm" title="Mở hồ sơ để lưu nháp" variant="primary" disabled={busy || checking} onPress={() => {if (!busy && !checking && sameQueueIdentity(identity)) onOpenLocalDraft();}} /> :
           <Button appearance="warm" style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy || checking} onPress={() => void onPressCta()} />}
+      </View>
+      <View style={styles.details}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết chuẩn bị ngoại tuyến" accessibilityState={{ expanded: detailsExpanded }}
+          onPress={() => setDetailsExpanded(value => !value)} style={styles.detailsToggle}>
+          <Text style={styles.detailsLabel}>Chi tiết</Text>
+          <MaterialIcons name={detailsExpanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} accessible={false} />
+        </Pressable>
+        {detailsExpanded ? <View style={styles.detailsBody}>
+          {downloadedAt ? <Text style={styles.networkNote}>Đã tải: {downloadedAt}</Text> : null}
+          {savedInfo?.taskVersion ? <Text selectable style={styles.networkNote}>Phiên bản: {savedInfo.taskVersion}</Text> : null}
+          <Text style={styles.networkNote}>Bản tải về và quyền thực hiện là hai điều kiện riêng. Mỗi thao tác vẫn phải đáp ứng phân công, trạng thái và thời hạn được cấp.</Text>
+          <Text style={styles.networkNote}>Nếu quyền hết hiệu lực, cần có mạng để kiểm tra lại. Việc tải nhiệm vụ không gia hạn quyền.</Text>
+          <Text style={styles.networkNote}>Nháp và hồ sơ chờ đồng bộ vẫn được giữ khi tải lại hoặc kiểm tra bản lưu.</Text>
+        </View> : null}
       </View>
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  iconBox: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
-  iconBoxWarn: { backgroundColor: colors.surfaceWarm },
+  card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
+  header: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  iconBox: { width: 48, height: 48, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
   titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
-  title: { ...typography.titleMd, color: colors.secondary },
+  eyebrow: { ...typography.caption, color: colors.secondary },
+  title: { ...typography.titleMd, color: colors.neutral },
   description: { ...typography.bodyMd, color: colors.secondary },
   capabilityList: { gap: spacing.xs },
   capabilityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
   capabilityAvailable: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
   capabilityUnavailable: { ...typography.caption, color: colors.secondary, flex: 1 },
-  badge: { alignSelf: 'flex-start', paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.full },
-  badgeReady: { backgroundColor: '#E8F5E9' },
-  badgeWarn: { backgroundColor: colors.surfaceWarm, borderWidth: 1, borderColor: colors.border },
-  badgeNeutral: { backgroundColor: colors.background },
-  badgeText: { ...typography.labelSm },
-  badgeTextReady: { color: colors.success },
-  badgeTextWarn: { color: '#8A6D14' },
-  badgeTextNeutral: { color: colors.secondary },
+  networkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  networkNote: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
+  details: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  detailsToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  detailsLabel: { ...typography.labelLg, color: colors.secondary },
+  detailsBody: { gap: spacing.sm, paddingBottom: spacing.sm },
   footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   action: { width: '100%', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
   actionPressed: { backgroundColor: colors.border },

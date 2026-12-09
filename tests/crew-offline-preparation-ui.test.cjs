@@ -8,29 +8,32 @@ function fixture({initialStatus='NOT_DOWNLOADED',afterStatus='READY',editorReady
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>({actor:'crew'}),sameQueueIdentity:()=>current},
   '../../api/crewOfflinePreparation':{
-   inspectCrewOfflinePreparationState:async()=>{if(++reads<=inspectionErrors)throw Error('capability_probe_failed');return {status,reason,snapshot:status==='READY'||status==='PARTIAL'?{id:'snapshot'}:null,editorReady:status==='READY'};},
+   inspectCrewOfflinePreparationState:async()=>{if(++reads<=inspectionErrors)throw Error('capability_probe_failed');return {status,reason,snapshot:status==='READY'||status==='PARTIAL'?{id:'snapshot',downloadedAt:'2026-12-09T02:30:00Z',taskVersion:'test-version'}:null,editorReady:status==='READY'};},
    recoverAndDownloadCrewOfflineTask:async()=>{calls++;await pending.promise;if(error)throw error;status=afterStatus;return {snapshot:{id:'snapshot'},editorReady};},
   },
  }});s.render();
  return {s,pending,calls:()=>calls,reads:()=>reads,focus:()=>focus(),pushes:()=>pushes,button:()=>s.nodes().find(n=>n.type==='Button'),buttons:()=>s.nodes().filter(n=>n.type==='Button'),switch:()=>current=false,text:()=>JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children))};
 }
 test('Preparation never mutates on mount, locks double tap and transitions to READY with single CTA',async()=>{
- const h=fixture();await h.s.flush();assert.equal(h.calls(),0);assert.equal(h.buttons().length,1);assert.equal(h.button().props.title,'Tải dữ liệu');
- h.button().props.onPress();h.button().props.onPress();h.s.render();assert.equal(h.calls(),1);assert.equal(h.button().props.disabled,true);assert.match(h.text(),/Đang chuẩn bị/);
- h.pending.resolve();await h.s.flush();assert.equal(h.buttons().length,1);assert.match(h.text(),/Sẵn sàng offline/);assert.equal(h.button().props.title,'Mở nhiệm vụ offline');
- h.button().props.onPress();assert.equal(h.pushes()[0].params.offline,'1');h.s.unmount();
+ const h=fixture();await h.s.flush();assert.equal(h.calls(),0);assert.equal(h.buttons().length,1);assert.equal(h.button().props.title,'Tải nhiệm vụ');
+ assert.match(h.text(),/Cần có mạng/);
+ h.button().props.onPress();h.button().props.onPress();h.s.render();assert.equal(h.calls(),1);assert.equal(h.button().props.disabled,true);assert.match(h.text(),/Đang tải nhiệm vụ/);
+ h.pending.resolve();await h.s.flush();assert.equal(h.buttons().length,1);assert.match(h.text(),/Đã tải nhiệm vụ/);assert.equal(h.button().props.title,'Mở nhiệm vụ');
+ assert.doesNotMatch(h.text(),/Sẵn sàng (offline|ngoại tuyến)/);
+ assert.match(h.text(),/Quyền làm việc và thời hạn/);
+ h.button().props.onPress();assert.deepEqual(JSON.parse(JSON.stringify(h.pushes()[0])),{pathname:'/(crew)/wo-detail',params:{id:'task',projectId:'project',offline:'1'}});assert.equal(h.calls(),1);h.s.unmount();
 });
 test('Preparation does not claim ready when editorReady is false (PARTIAL state)',async()=>{
  const h=fixture({afterStatus:'PARTIAL',editorReady:false});await h.s.flush();h.button().props.onPress();h.pending.resolve();await h.s.flush();
- assert.match(h.text(),/Đã lưu nhưng chưa đủ dữ liệu/);assert.doesNotMatch(h.text(),/Sẵn sàng offline/);assert.equal(h.button().props.title,'Cập nhật dữ liệu');h.s.unmount();
+ assert.match(h.text(),/Chưa đủ dữ liệu ngoại tuyến/);assert.doesNotMatch(h.text(),/Sẵn sàng (offline|ngoại tuyến)/);assert.equal(h.button().props.title,'Cập nhật nhiệm vụ');h.s.unmount();
 });
 test('Preparation keeps single CTA on NEEDS_CONFIRMATION without showing two buttons',async()=>{
  const h=fixture({error:Error('offline_session_recovery_required')});await h.s.flush();h.button().props.onPress();h.pending.resolve();await h.s.flush();
- assert.equal(h.buttons().length,1);assert.equal(h.button().props.title,'Kiểm tra và tiếp tục');assert.match(h.text(),/Cần xác nhận/);h.s.unmount();
+ assert.equal(h.buttons().length,1);assert.equal(h.button().props.title,'Xác nhận lại');assert.match(h.text(),/Cần xác nhận/);h.s.unmount();
 });
 test('Preparation native gate disables action and reports unavailable',async()=>{
  const h=fixture({initialStatus:'UNAVAILABLE'});await h.s.flush();
- assert.equal(h.button().props.disabled,true);assert.match(h.text(),/Không thể tải/);assert.equal(h.calls(),0);h.s.unmount();
+ assert.equal(h.button().props.disabled,true);assert.match(h.text(),/Chưa đủ điều kiện ngoại tuyến/);assert.equal(h.calls(),0);h.s.unmount();
 });
 test('Preparation suppresses stale result after account switch',async()=>{
  const h=fixture();await h.s.flush();h.button().props.onPress();h.switch();h.pending.resolve();await h.s.flush();
@@ -53,7 +56,7 @@ test('capability inspection failure retries a read, and successful focus clears 
   assert.match(h.text(),/Chưa kiểm tra được/);assert.equal(h.button().props.disabled,false);
   if(retry==='button')h.button().props.onPress();else h.focus();
   await h.s.flush();assert.equal(h.calls(),0);assert.equal(h.reads(),2);
-  assert.doesNotMatch(h.text(),/Chưa kiểm tra được/);assert.equal(h.button().props.title,'Tải dữ liệu');h.s.unmount();
+  assert.doesNotMatch(h.text(),/Chưa kiểm tra được/);assert.equal(h.button().props.title,'Tải nhiệm vụ');h.s.unmount();
  }
 });
 
@@ -68,4 +71,45 @@ test('Release signing gate shows one plain-language draft section', async () => 
  assert.equal(h.button().props.title, 'Mở hồ sơ để lưu nháp');
  assert.equal(h.calls(), 0);
  h.s.unmount();
+});
+
+test('Preparation details are collapsed by default and only disclose retained metadata without mutation',async()=>{
+ const h=fixture({initialStatus:'READY'});await h.s.flush();
+ const details=()=>h.s.nodes().find(n=>n.props.accessibilityLabel==='Chi tiết chuẩn bị ngoại tuyến');
+ assert.equal(details().props.accessibilityState.expanded,false);
+ assert.doesNotMatch(h.text(),/test-version|Đã tải:|gia hạn quyền/);
+ const reads=h.reads();details().props.onPress();h.s.render();
+ assert.equal(details().props.accessibilityState.expanded,true);
+ assert.match(h.text(),/test-version/);assert.match(h.text(),/Đã tải:/);assert.match(h.text(),/không gia hạn quyền/);
+ assert.equal(h.calls(),0);assert.equal(h.reads(),reads);assert.equal(h.pushes().length,0);
+ details().props.onPress();h.s.render();assert.doesNotMatch(h.text(),/test-version/);h.s.unmount();
+});
+
+test('Preparation distinguishes download, update, confirmation and navigation without inventing expiry or execution permission',async()=>{
+ for(const [status,title,heading] of [
+  ['NOT_DOWNLOADED','Tải nhiệm vụ','Chưa tải nhiệm vụ'],
+  ['NEEDS_UPDATE','Cập nhật nhiệm vụ','Cần cập nhật nhiệm vụ'],
+  ['NEEDS_CONFIRMATION','Xác nhận lại','Cần xác nhận lại'],
+  ['READY','Mở nhiệm vụ','Đã tải nhiệm vụ'],
+ ]){
+  const h=fixture({initialStatus:status});await h.s.flush();
+  assert.equal(h.button().props.title,title);assert.ok(h.text().includes(heading));
+  assert.doesNotMatch(h.text(),/HYBRID|FULL_SIGNED|snapshot|authority|crypto|hash|journal|Sẵn sàng (offline|ngoại tuyến)|hết hiệu lực/);
+  assert.equal(h.calls(),0);assert.equal(h.pushes().length,0);h.s.unmount();
+ }
+});
+
+test('Preparation loading distinguishes read-only inspection and confirmation from task download',async()=>{
+ const h=fixture({initialStatus:'NEEDS_CONFIRMATION'});
+ assert.match(h.text(),/Đang kiểm tra bản lưu/);assert.equal(h.calls(),0);
+ await h.s.flush();h.button().props.onPress();h.s.render();
+ assert.match(h.text(),/Đang xác nhận lại/);assert.equal(h.button().props.disabled,true);
+ assert.equal(h.calls(),1);h.pending.resolve();await h.s.flush();h.s.unmount();
+});
+
+test('Preparation failure keeps retained data and does not expose raw transport errors',async()=>{
+ const h=fixture({error:Error('Request failed with status code 400 {"code":"private_error"}')});
+ await h.s.flush();h.button().props.onPress();h.pending.resolve();await h.s.flush();
+ assert.match(h.text(),/Dữ liệu đã lưu vẫn được giữ/);assert.equal(h.button().props.title,'Thử lại');
+ assert.doesNotMatch(h.text(),/Request failed|400|private_error|Sẵn sàng/);h.s.unmount();
 });
