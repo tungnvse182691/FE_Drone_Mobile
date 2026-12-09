@@ -352,24 +352,32 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       </Card>
       <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
       {fresh.detail?.assignmentId && (discoveryParentOpen(fresh.detail.status) || !!fresh.detail.firstStartOriginId) ?
-        <Button appearance="warm" variant="secondary" title={discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}
-          icon={<MaterialIcons name="add-location-alt" size={22} color={colors.brandGold} />}
-          onPress={() => router.push({ pathname: CREW_FIELD_DISCOVERY, params: { id: task.id, projectId: task.projectId } })} /> : null}
-        {task.detail?.fieldDiscoveryId ? <DiscoverySourceButton task={task.detail} /> : null}
+        <Card style={styles.detailDiscoveryCard}>
+          <CrewPressable accessibilityRole="button" accessibilityLabel={discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}
+            style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}
+            onPress={() => router.push({ pathname: CREW_FIELD_DISCOVERY, params: { id: task.id, projectId: task.projectId } })}>
+            <View style={styles.detailDiscoveryIcon}><MaterialIcons name="add-location-alt" size={24} color={colors.brandGold}/></View>
+            <View style={styles.detailUtilityCopy}>
+              <Text style={styles.detailDiscoveryTitle}>{discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}</Text>
+              <Text style={styles.hint}>{discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận phát hiện trong phạm vi nhiệm vụ.' : 'Tra cứu các ghi nhận của nhiệm vụ này.'}</Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>
+          </CrewPressable>
+        </Card> : null}
+        {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
       <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
         onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/>
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
+      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
+      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
+      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} /> : null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="folder-open" size={22} color={colors.brandGold}/></View>
           <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Khuyết tật thuộc nhiệm vụ</Text></View>
           <MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>
         </CrewPressable>
-      </Card>
-      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
-      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
-      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} /> : null}
-      <Card style={styles.detailUtilityCard}>
+        <View style={styles.detailUtilityDivider}/>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết kỹ thuật" accessibilityState={{ expanded: showTechnical }} onPress={() => setShowTechnical(v => !v)} style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="info-outline" size={22} color={colors.secondary}/></View>
           <View style={styles.flex}><Text style={styles.detailUtilityTitle}>Chi tiết kỹ thuật</Text></View><MaterialIcons name={showTechnical ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
@@ -547,13 +555,13 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const serverSubmitted=!!currentContext?.attempt?.attemptId&&!!currentContext.attempt.effectiveSubmissionId;
   const finalConfirmed=currentContext?.status==='Confirmed'&&currentContext.finalDecision?.result==='CONFIRMED';
   const pmAccepted=currentContext?.attempt?.review?.decision==='ACCEPT';
+  const needsSupplement=currentContext?.status==='CorrectionRequired'||currentContext?.attempt?.review?.decision==='SUPPLEMENT';
   const fastTrackTiming=currentContext?fastTrackTimeReadback(currentContext,task.id,task.detail?.assignmentId):null;
   const closeoutMessage=finalConfirmed?'Đã nghiệm thu. Hạng mục đã có xác nhận cuối từ người có thẩm quyền.':
+    needsSupplement?'PM yêu cầu bổ sung hồ sơ. Mở yêu cầu bổ sung để xem nội dung.':
     pmAccepted?(fastTrack?'PM đã chấp nhận hồ sơ. Đây chưa phải xác nhận đóng hạng mục.':'PM đã chấp nhận hồ sơ. Đang chờ xác nhận nghiệm thu cuối.'):
-    currentContext?.attempt?.review?.decision==='SUPPLEMENT'?'Quản lý yêu cầu bổ sung hồ sơ. Mở yêu cầu bổ sung để xem nội dung.':
     !currentContext?'Tải lại để xem kết quả đánh giá mới nhất.':
-    fastTrackTiming?.unverified?fastTrackTiming.message:
-    serverSubmitted||intake?'Đã tiếp nhận hồ sơ. Đang chờ quản lý đánh giá.':
+    serverSubmitted||intake?'Đang chờ PM đánh giá.':
     finished?'Đã kết thúc thi công. Cần gửi hồ sơ để quản lý đánh giá.':'Chưa kết thúc thi công.';
   const activeHistory=history.filter(c=>!c.rejectionResolved);
   const rejectedCommand=activeHistory.find(c=>c.phase==='REJECTED');
@@ -727,9 +735,9 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </>:null}
     {stage!=='progress'&&stage!=='overview'?<>
     <Card style={styles.repairWorkCard}>
-    <View style={styles.closeoutHeading}><View style={[styles.closeoutIcon,{backgroundColor:finalConfirmed||pmAccepted?"#E8F5E9":serverSubmitted||intake?"#FBF8EE":"#F8F9FA"}]}><MaterialIcons name={finalConfirmed||pmAccepted?"check-circle":serverSubmitted||intake?"upload-file":"construction"} size={24} color={finalConfirmed||pmAccepted?"#166534":serverSubmitted||intake?colors.brandGold:colors.secondary}/></View><Text style={[styles.progressTitle,styles.flex]}>{finalConfirmed?'Đã nghiệm thu':pmAccepted?'Hồ sơ đã được chấp nhận':serverSubmitted||intake?'Đã gửi hồ sơ':draft?.command?.phase==='confirmed'?'Gửi hồ sơ hoàn tất':draft?.repairClaim?'Hoàn thiện ảnh sau sửa':'Thêm ảnh sau sửa'}</Text></View>
-    {!fastTrackTiming?<Text style={styles.hint}>{closeoutMessage}</Text>:null}
-    {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
+    <View style={styles.closeoutHeading}><View style={[styles.closeoutIcon,{backgroundColor:colors.accentSubtle}]}><MaterialIcons name={finalConfirmed?'verified':needsSupplement?'edit-note':pmAccepted?'check-circle':serverSubmitted||intake?'upload-file':'construction'} size={24} color={needsSupplement?colors.error:finalConfirmed||pmAccepted?colors.success:colors.primaryDark}/></View><Text style={[styles.progressTitle,styles.flex]}>{finalConfirmed?'Đã nghiệm thu cuối':needsSupplement?'Cần bổ sung':pmAccepted?'PM đã đánh giá':serverSubmitted||intake?'Đã gửi hồ sơ':draft?.command?.phase==='confirmed'?'Gửi hồ sơ hoàn tất':draft?.repairClaim?'Hoàn thiện ảnh sau sửa':'Thêm ảnh sau sửa'}</Text></View>
+    <Text style={styles.hint}>{closeoutMessage}</Text>
+    {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback embedded context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
     {!finished?<Text style={styles.hint}>Ảnh sau sửa sẽ mở khi kết thúc thi công.</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
     </>:null}
@@ -841,7 +849,13 @@ const styles = StyleSheet.create({
   detailNavigatePressed: { backgroundColor: colors.border },
   detailLinkPressed: { backgroundColor: colors.divider },
   detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
-  detailUtilityRow: { minHeight: 80, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  detailUtilityRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm + spacing.xs },
+  detailUtilityCopy: {flex:1,minWidth:0,gap:spacing.xs},
+  detailDiscoveryCard: {marginBottom:spacing.md,padding:0,borderWidth:1,borderColor:colors.accentBorder,borderRadius:radius.lg,overflow:'hidden',backgroundColor:colors.surfaceWarm},
+  detailDiscoveryIcon: {width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+  detailDiscoveryTitle: {...typography.titleMd,color:colors.primaryDark},
+  detailSourceLink: {marginBottom:spacing.md,gap:spacing.sm},
+  detailUtilityDivider: {height:StyleSheet.hairlineWidth,backgroundColor:colors.border,marginHorizontal:spacing.md},
   detailUtilityIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
   detailUtilityTitle: { ...typography.titleMd, color: colors.secondary },
   detailTechnicalPanel: { borderWidth: 0, borderTopWidth: 1, borderTopColor: colors.border, borderRadius: 0, backgroundColor: colors.surfaceAlt },

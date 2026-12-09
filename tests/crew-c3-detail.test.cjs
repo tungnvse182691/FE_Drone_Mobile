@@ -39,6 +39,14 @@ test('C3 closeout distinguishes all three depression dimensions without treating
  for(const text of ['Chiều dài chỗ lõm: 2 m','Chiều rộng chỗ lõm: 50 cm','Độ sâu chỗ lõm: Có nước đọng'])assert.ok(result.includes(text),text);
 });
 const common={'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'}};
+test('G03 closeout gives a current supplement priority over submitted intake and embeds timing',async()=>{
+ const f=repairOverview({status:'CorrectionRequired',attempt:{attemptId:'attempt',effectiveSubmissionId:'submission',review:{decision:'SUPPLEMENT'}}},[],'closeout');
+ f.s.render();await f.s.flush();
+ const text=JSON.stringify(f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
+ assert.match(text,/Cần bổ sung/);assert.doesNotMatch(text,/Đã gửi hồ sơ/);
+ const timing=f.s.nodes().find(n=>n.type==='CrewRepairExecutionReadback');assert.equal(timing.props.embedded,true);
+ assert.equal(f.mutations,0);f.s.unmount();
+});
 function repairOverview(context,history=[],stage='overview',taskDetail={},draft=null){
  const identity={actor:'actor',scope:'scope',environment:'qa',projectId:'project',taskId:'task'};
  let mutations=0;const navigation=[];
@@ -99,7 +107,7 @@ test('C3 closeout reads submitted server attempt without a journal from another 
  const f=repairOverview({status:'Submitted',attempt:{attemptId:'attempt',effectiveSubmissionId:'submission',review:null}},[],'closeout');
  f.s.render();await f.s.flush();
  const text=JSON.stringify(f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
- assert.match(text,/Đã gửi hồ sơ/);assert.match(text,/Đang chờ quản lý đánh giá/);
+ assert.match(text,/Đã gửi hồ sơ/);assert.match(text,/Đang chờ PM đánh giá/);
  assert.doesNotMatch(text,/Chưa kết thúc thi công|0 ảnh đã xác minh|Chưa có số đo/);
  for(const title of ['Chụp ảnh sau sửa','Gửi hồ sơ hoàn tất'])assert.equal(f.s.nodes().some(n=>n.props.title===title),false);
  assert.equal(f.mutations,0);f.s.unmount();

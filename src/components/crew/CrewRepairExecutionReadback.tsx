@@ -25,8 +25,12 @@ const assessmentLabels: Record<string, string> = {
   SOURCE_INVALID: 'Nguồn đối chiếu giờ không hợp lệ.',
 };
 
-function EventTime({ title, event, strict = false, sourceKind }: {
-  title: string; event: CrewRepairEventTime; strict?: boolean; sourceKind?: string | null;
+function TimeRow({label,value}:{label:string;value:string}) {
+  return <View style={styles.timeRow}><Text style={styles.timeLabel}>{label}</Text><Text style={styles.timeValue}>{value}</Text></View>;
+}
+
+function EventTime({ title, event, strict = false, sourceKind, compact = false }: {
+  title: string; event: CrewRepairEventTime; strict?: boolean; sourceKind?: string | null; compact?: boolean;
 }) {
   const assessment = event.timeAssessment;
   const estimate = assessment?.status === 'CONSISTENT_UNDER_ASSUMPTIONS' ? assessment.estimatedAt : null;
@@ -45,6 +49,17 @@ function EventTime({ title, event, strict = false, sourceKind }: {
     : (validTime(event.verifiedOriginalAt)
       ? `Giờ gốc đã xác minh · ${crewHistoryTime(event.verifiedOriginalAt)}`
       : 'Giờ gốc chưa được xác minh.');
+  if (compact) return <View style={styles.compactEvent}>
+    <View style={styles.eventHeading}><MaterialIcons name={title === 'Bắt đầu thi công' ? 'play-circle-outline' : 'flag'} size={20} color={colors.primaryDark} accessible={false}/><Text style={styles.eventTitle}>{title}</Text></View>
+    <View style={styles.timeRows}>
+      {event.claimedAt ? <TimeRow label="Crew khai báo" value={crewHistoryTime(event.claimedAt)}/> : null}
+      {event.serverReceivedAt ? <TimeRow label="Máy chủ nhận" value={crewHistoryTime(event.serverReceivedAt)}/> : null}
+      {estimate ? <TimeRow label="Ước tính có điều kiện" value={crewHistoryTime(estimate)}/> : null}
+      {(strict ? isVerifiedOnline : validTime(event.verifiedOriginalAt)) ? <TimeRow label={strict ? 'Xác minh online' : 'Giờ gốc xác minh'} value={crewHistoryTime(event.verifiedOriginalAt)}/> : <Text style={styles.detail}>{verificationLine}</Text>}
+      {receiptStatus ? <Text style={styles.detail}>{receiptStatus}</Text> : null}
+      {!estimate && assessment ? <Text style={styles.detail}>{assessmentLabels[assessment.status] ?? 'Chưa có kết quả đối chiếu giờ.'}</Text> : null}
+    </View>
+  </View>;
   return <View style={styles.group}>
     <Text style={styles.eventTitle}>{title}</Text>
     {event.claimedAt ? <Text style={styles.detail}>{strict ? 'Giờ khai báo' : 'Crew khai báo'} · {crewHistoryTime(event.claimedAt)}</Text> : null}
@@ -61,12 +76,14 @@ export function CrewRepairExecutionReadback({
   taskId,
   assignmentId,
   variant = 'collapsible',
+  embedded = false,
   onOpenDetails,
 }: {
   context: CrewRepairContext;
   taskId: string;
   assignmentId?: string | null;
   variant?: 'collapsible' | 'summary' | 'detail';
+  embedded?: boolean;
   onOpenDetails?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -143,11 +160,14 @@ export function CrewRepairExecutionReadback({
     ] as [string, string][] : []),
   ].filter((row): row is [string, string] => !!row[1] && row[1] !== 'Chưa có dữ liệu');
 
-  return <View style={styles.section}>
-    {variant !== 'detail' ? <Text accessibilityRole="header" style={styles.title}>Thời gian và kết quả duyệt</Text> : null}
-    <Text style={styles.eventTitle}>{summary}</Text>
-    {reconciliationSummary ? <Text style={styles.detail}>{reconciliationSummary}</Text> : null}
-    {timeSummary ? <Text style={styles.detail}>{timeSummary}</Text> : null}
+  const timeLines = embedded && timeSummary === 'Các mốc thao tác đã xác minh online. Chưa xác minh thời gian thi công thực tế.'
+    ? ['Mốc thao tác đã xác minh online.', 'Chưa xác minh thời gian thi công thực tế.'] : timeSummary ? [timeSummary] : [];
+  return <View style={embedded ? styles.embedded : styles.section}>
+    {!embedded && variant !== 'detail' ? <Text accessibilityRole="header" style={styles.title}>Thời gian và kết quả duyệt</Text> : null}
+    {!embedded ? <Text style={styles.eventTitle}>{summary}</Text> : null}
+    {[...(reconciliationSummary ? [reconciliationSummary] : []), ...timeLines].map(line => embedded
+      ? <View key={line} style={styles.fact}><MaterialIcons name="schedule" size={18} color={colors.secondary} accessible={false}/><Text style={[styles.detail, styles.factText]}>{line}</Text></View>
+      : <Text key={line} style={styles.detail}>{line}</Text>)}
     {fastTrack && !timing.finish ? <Text style={styles.detail}>{fastTrack.window}</Text> : null}
     {variant === 'summary' && onOpenDetails ? (
       <CrewPressable style={styles.heading} accessibilityRole="button" accessibilityLabel="Xem chi tiết thời gian và đối chiếu" onPress={onOpenDetails}>
@@ -162,10 +182,11 @@ export function CrewRepairExecutionReadback({
       </CrewPressable>
     ) : null}
     {showDetailBody ? <View style={styles.content}>
+      {embedded && variant === 'detail' ? <Text style={styles.eventTitle}>{summary}</Text> : null}
       {timing.start || timing.finish ? <View style={styles.timelineBlock}>
         {variant === 'detail' ? <Text accessibilityRole="header" style={styles.subHeading}>Mốc thi công</Text> : null}
-        {timing.start ? <EventTime title="Bắt đầu thi công" event={timing.start} strict={!!fastTrack} sourceKind={reconciliation?.startSource} /> : null}
-        {timing.finish ? <EventTime title="Kết thúc thi công" event={timing.finish} strict={!!fastTrack} sourceKind={reconciliation?.finishSource} /> : null}
+        {timing.start ? <EventTime title="Bắt đầu thi công" event={timing.start} strict={!!fastTrack} sourceKind={reconciliation?.startSource} compact={embedded} /> : null}
+        {timing.finish ? <EventTime title="Kết thúc thi công" event={timing.finish} strict={!!fastTrack} sourceKind={reconciliation?.finishSource} compact={embedded} /> : null}
       </View> : null}
       {fastTrack ? <>
         {!reconciliationSummary && fastTrack.reconciliationMessage && fastTrack.reconciliationMessage !== fastTrackSummary
@@ -185,6 +206,9 @@ export function CrewRepairExecutionReadback({
 }
 
 const styles = StyleSheet.create({
+  embedded: { gap: spacing.sm },
+  fact: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  factText: { flex: 1, minWidth: 0 },
   section: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm, padding: spacing.md, gap: spacing.sm },
   heading: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, marginTop: spacing.xs, paddingTop: spacing.xs },
   title: { ...typography.titleMd, color: colors.neutral },
@@ -195,6 +219,12 @@ const styles = StyleSheet.create({
   timelineBlock: { gap: spacing.md },
   decisionBlock: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   group: { gap: spacing.xs, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.accentBorder },
+  compactEvent: { gap: spacing.sm },
+  eventHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  timeRows: { gap: spacing.sm },
+  timeRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.md, rowGap: spacing.xs },
+  timeLabel: { ...typography.caption, color: colors.secondary, flexGrow: 1, flexBasis: 100 },
+  timeValue: { ...typography.labelSm, color: colors.neutral, fontVariant: ['tabular-nums'] },
   eventTitle: { ...typography.labelLg, color: colors.neutral },
   detail: { ...typography.bodyMd, color: colors.secondary },
 });

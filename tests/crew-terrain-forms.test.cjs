@@ -12,6 +12,26 @@ function readback(context,assignmentId='assignment'){
 const timing=()=>({bindingId:'binding',taskId:'task',assignmentId:'assignment',finish:{claimedAt:'claimed',serverReceivedAt:'received',verifiedOriginalAt:null}});
 const ftTiming=()=>({...timing(),missingReasons:['FINISH_ORIGINAL_TIME_UNVERIFIED'],reconciliationAvailability:'NO_SUPPORTED_PROOF_SOURCE',fastTrack:{supportedWorkflow:'HYBRID',timeReadiness:'INCOMPLETE',windowState:'OPEN',originalVerifiedStart:'2026-12-06T00:00:00Z',executionExpiresAt:'2026-12-07T00:00:00Z',serverNow:'2026-12-06T12:00:00Z'}});
 const visible=s=>JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
+test('G03 embedded closeout keeps time facts visible and review/provenance collapsed without a second status card',()=>{
+ const s=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
+  exportName:'CrewRepairExecutionReadback',props:{context:{mode:'NORMAL',status:'Submitted',bindingId:'binding',executionTime:timing()},taskId:'task',assignmentId:'assignment',embedded:true},
+  modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
+ });s.render();
+ assert.match(visible(s),/Giờ gốc chưa xác minh/);assert.doesNotMatch(visible(s),/Thời gian và kết quả duyệt|Đã nộp hồ sơ/);
+ assert.equal(s.nodes().some(n=>n.props.rows),false);
+ s.nodes().find(n=>n.props.accessibilityRole==='button').props.onPress();s.render();
+ assert.doesNotMatch(visible(s),/Đã nộp hồ sơ/);assert.ok(s.nodes().some(n=>n.type?.name==='EventTime'&&n.props.compact));s.unmount();
+});
+
+test('G03 compact time rows retain declared, received and verified instants without claiming physical work verification',()=>{
+ const s=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
+  expose:'EventTime',exportName:'EventTime',props:{title:'Bắt đầu thi công',compact:true,strict:true,event:{claimedAt:'claimed',serverReceivedAt:'received',verifiedOriginalAt:'2026-12-04T02:21:00Z',timeProvenance:'VERIFIED_ONLINE'}},
+  modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
+ });s.render();
+ const rows=s.nodes().filter(n=>n.type?.name==='TimeRow').map(n=>[n.props.label,n.props.value]);
+ assert.deepEqual(rows,[['Crew khai báo','claimed'],['Máy chủ nhận','received'],['Xác minh online','2026-12-04T02:21:00Z']]);
+ assert.doesNotMatch(visible(s),/Giờ gốc xác minh|nghiệm thu/);s.unmount();
+});
 
 test('FastTrack durable sync never becomes verified time or acceptance',()=>{
   const t=ftTiming();t.finish={...t.finish,effectId:'00000000-0000-4000-8000-000000000001',originId:'00000000-0000-4000-8000-000000000002',originalActorId:'00000000-0000-4000-8000-000000000003',contentHash:'a'.repeat(64),timeProvenance:'UNCERTAIN',sync:{state:'COMMITTED',durableAcknowledgment:true}};
