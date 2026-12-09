@@ -202,13 +202,14 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const [detailRead, setDetailRead] = useState<{ key: string; online: boolean } | null>(null);
   const client = useQueryClient();
   const pathname = usePathname();
-  const params = useLocalSearchParams<{ id?: string; projectId?: string }>();
+  const params = useLocalSearchParams<{ id?: string; projectId?: string; local?: string; signed?: string }>();
+  const explicitLocal = localDraft && (params.local === '1' || params.signed === '1');
   const inbox = useCrewInbox();
   const id = typeof params.id === 'string' ? params.id : '';
   const item = inbox.tasks.find(t => t.id === id);
   const projectId = typeof params.projectId === 'string' ? params.projectId : item?.projectId ?? '';
   const validIds = isCrewResourceId(id) && isCrewResourceId(projectId);
-  const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id, localDraft];
+  const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id, localDraft, ...(explicitLocal ? [true] : [])];
   const detailReadKey = JSON.stringify(queryKey);
   const assertCurrent = () => {
     const current = useAuthStore.getState();
@@ -221,6 +222,14 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     queryKey, enabled: inbox.enabled && validIds, retry: false, gcTime: 30 * 60 * 1000,
     queryFn: async ({ signal }) => {
       assertCurrent();
+      if (explicitLocal) {
+        const owner = currentQueueIdentity();
+        if (!owner) throw Error('crew_editor_session_changed');
+        const saved = await readCrewEditorSource(owner, projectId, id);
+        assertCurrent();
+        setDetailRead({ key: detailReadKey, online: false });
+        return saved;
+      }
       try {
       const response = await getFieldInspectionTaskDetailReal(projectId, id, signal);
       assertCurrent();

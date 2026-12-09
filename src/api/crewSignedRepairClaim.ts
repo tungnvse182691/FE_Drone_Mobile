@@ -44,7 +44,7 @@ export async function readSignedRepairPredecessor(identity:QueueIdentity,project
       const receipt=(row.receipt as {items?:OfflineRecord[]})?.items?.find(v=>v.originId===op.originId&&v.effectId===effectId&&v.canonicalOriginId===op.originId&&v.kind===kind&&['COMMITTED','REPLAYED'].includes(String(v.state))&&v.durableAcknowledgment===true);
       if(!receipt){reason='receipt_missing';continue;}
       const outcome=receipt.outcome as OfflineRecord|undefined;
-      if(outcome?.id===effectId&&outcome.itemId===s.repair.itemId&&outcome.taskId===s.snapshot.taskId)matches.push({op,outcome,scope:row.identity.scope});
+      if(outcome?.id===effectId&&outcome.itemId===s.repair.itemId&&outcome.taskId===s.snapshot.taskId)matches.push({op,outcome,scope:row.identity.scope,operations:ops});
       else reason='outcome_mismatch';
     }
   }
@@ -78,8 +78,8 @@ export async function readCurrentSignedFastTrackStart(context: RepairIdentity, t
   return { executionStartId: String(start.op.effectId), firstStartId: task.firstStartOriginId! };
 }
 
-/** Signed custody stays in its own journal. SERVER_RECEIVED is a conservative
- * bound for NEW AFTER capture, never a verified historical finish timestamp. */
+/** Signed custody stays in its own journal. Legacy packets use SERVER_RECEIVED;
+ * a complete NORMAL chain retains its signed, unverified claimed finish time. */
 export async function readSignedRepairClaim(identity:QueueIdentity,projectId:string,taskId:string,task:FieldTaskViewFact) {
   const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
   const repair=validateRepairSnapshot(s.snapshot,identity),ctx=task.repairContext;
@@ -111,9 +111,26 @@ export async function readSignedRepairClaim(identity:QueueIdentity,projectId:str
     outcome?.id!==finish.op.effectId||outcome.itemId!==ctx.itemId||outcome.taskId!==taskId||outcome.executionStartId!==repair.currentExecutionStartId||
     outcome.serverReceivedAt!==finish.outcome.serverReceivedAt||outcome.verifiedOriginalAt!==null||outcome.timeProvenance!=='UNKNOWN'||
     typeof outcome.serverReceivedAt!=='string'||!Number.isFinite(Date.parse(outcome.serverReceivedAt)))throw Error('repair_finish_required');
+  let finishAt=outcome.serverReceivedAt,timeBasis:'SERVER_RECEIVED'|'SIGNED_CLAIMED'='SERVER_RECEIVED';
+  const ops=finish.operations;
+  // Only the new, complete NORMAL chain uses its immutable claimed finish as
+  // AFTER chronology. This is still uncertain time, never verified original UTC.
+  if(repair.mode==='Normal'&&ops?.length===3&&ops[0].kind==='REPAIR_ASSESSMENT'&&ops[1].kind==='REPAIR_EXECUTION_START'&&
+    ops[2].originId===finish.op.originId&&JSON.stringify(ops[1].dependencies)===JSON.stringify([ops[0].originId])&&
+    JSON.stringify(ops[2].dependencies)===JSON.stringify([ops[1].originId])) {
+    const assessment=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_ASSESSMENT',ops[0].effectId);
+    const start=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_START',repair.currentExecutionStartId);crewReadGuard(identity);
+    const startInput=(start.op.repair as OfflineRecord).start as OfflineRecord;
+    if(assessment.op.originId!==ops[0].originId||start.op.originId!==ops[1].originId||
+      ops.some(op=>op.snapshotId!==finish.op.snapshotId)||startInput.assessmentId!==assessment.op.effectId||
+      typeof input.claimedAt!=='string'||!Number.isFinite(Date.parse(input.claimedAt))||
+      typeof startInput.claimedAt!=='string'||!Number.isFinite(Date.parse(startInput.claimedAt))||
+      Date.parse(input.claimedAt)<Date.parse(String(startInput.claimedAt))||Date.parse(input.claimedAt)>Date.parse(outcome.serverReceivedAt))throw Error('repair_finish_required');
+    finishAt=input.claimedAt;timeBasis='SIGNED_CLAIMED';
+  }
   return {finishId:String(finish.op.effectId),executionStartId:String(repair.currentExecutionStartId),firstStartId:task.firstStartOriginId!,
-    finishAt:outcome.serverReceivedAt,packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId,assignmentId:task.assignmentId!,
-    itemVersion:String(repair.itemVersion),signedFinishOriginId:String(finish.op.originId),timeBasis:'SERVER_RECEIVED' as const};
+    finishAt,packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId,assignmentId:task.assignmentId!,
+    itemVersion:String(repair.itemVersion),signedFinishOriginId:String(finish.op.originId),timeBasis};
 }
 
 export async function readCurrentSignedRepairClaim(context:FieldContext,task:FieldTaskViewFact) {

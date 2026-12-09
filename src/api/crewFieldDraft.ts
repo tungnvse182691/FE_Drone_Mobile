@@ -53,6 +53,7 @@ export interface FieldDraft extends FieldContext {
   recoveredFrom?: { scope: string; recoveredAt: string };
   /** Physical local start, awaiting a single combined signed FIELD packet. */
   offlineStart?: {snapshotId:string;registrationId:string;deviceId:string;operations:import('./crewOfflineProtocol').OfflineRecord[]};
+  offlineRepair?: import('./crewNormalOfflineState').NormalOfflineProgress;
   captures: FieldCapture[]; measurements: crew.FieldMeasurementInput[];
   locationProof: crew.FieldPositionProofInput | null;
   visitObservation?: crew.FieldVisitObservation | null;
@@ -61,7 +62,7 @@ export interface FieldDraft extends FieldContext {
   result?: crew.FieldSubmissionViewFact;
   supplement?: { parentId: string; rootId: string; revision: number; contentHash: string;
     reviewId: string; attemptId: string };
-  repairClaim?: { signedFinishOriginId?: string; timeBasis?: 'SERVER_RECEIVED'; finishId: string; executionStartId: string; firstStartId: string; finishAt: string;
+  repairClaim?: { signedFinishOriginId?: string; timeBasis?: 'SERVER_RECEIVED'|'LOCAL_CLAIMED'|'SIGNED_CLAIMED'; finishId: string; executionStartId: string; firstStartId: string; finishAt: string;
     packageId: string; itemId: string; bindingId: string; assignmentId: string; itemVersion: string };
 }
 /** Editing permission only. Never changes the server DTO or permits dispatch. */
@@ -363,6 +364,7 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     try {
     const runtime = photoRuntime ?? await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
+    if(draft.offlineRepair&&purpose!=='AFTER')throw Error('normal_offline_assessment_frozen');
     if (runtime.observationBefore) {
       if (purpose !== 'BEFORE' || draft.captures.length >= 20) throw Error('field_observation_evidence_invalid');
       await guarded(context, runtime, runtime.observationBefore.assertLocalEditable);
@@ -380,7 +382,11 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
       if (reason) throw new Error(reason);
       if (purpose === 'AFTER' && detail.data.purpose !== 'PostRepair') throw new Error('Ảnh sau sửa chỉ hợp lệ với nhiệm vụ sau sửa chữa.');
       if (purpose==='AFTER'&&['NORMAL','CONDITIONAL_FT'].includes(detail.data.mode??'')) {
-        await verifyRepairClaim(draft,detail.data,runtime);
+        if(draft.offlineRepair&&draft.repairClaim?.timeBasis==='LOCAL_CLAIMED') {
+          const owner=runtime.authority??currentQueueIdentity();
+          if(!owner)throw Error('field_session_changed');
+          await guarded(context,runtime,()=>import('./crewNormalOfflineSource').then(m=>m.verifyNormalOfflineCapture(owner,draft,detail.data)));
+        }else await verifyRepairClaim(draft,detail.data,runtime);
         if(!camera||!postRepairCapture)throw Error('repair_after_camera_required');
       }
     }
@@ -434,7 +440,7 @@ async function claimSource(context: FieldContext,task: crew.FieldTaskViewFact,ru
   if(!history.length||onlineStartOnly) {
     const signed=await guarded(context,runtime,()=>runtime.signedRepairClaim?runtime.signedRepairClaim(task):
       import('./crewSignedRepairClaim').then(m=>m.readCurrentSignedRepairClaim(context,task)));
-    if(signed.itemVersion!==task.repairContext?.itemVersion||signed.timeBasis!=='SERVER_RECEIVED'||!crew.isCrewResourceId(signed.signedFinishOriginId))throw Error('repair_finish_required');
+    if(signed.itemVersion!==task.repairContext?.itemVersion||!['SERVER_RECEIVED','SIGNED_CLAIMED'].includes(signed.timeBasis??'')||!crew.isCrewResourceId(signed.signedFinishOriginId))throw Error('repair_finish_required');
     return signed;
   }
   const mixedStart=fastTrack&&!start&&finish?.operation==='finish'&&history.length===1
@@ -1140,6 +1146,11 @@ export function fieldErrorMessage(error: unknown): string {
   }
   if (message === 'field_upload_failed') return 'Máy chủ không xác minh được ảnh. Ảnh và phiên tải cũ được giữ; cần kiểm tra trước khi tạo lần tải khác.';
   const repairMessages: Record<string,string>={
+    normal_offline_source_changed:'Nguồn nhiệm vụ hoặc hồ sơ đã thay đổi. Các bước đã lưu được giữ nguyên; cần đối soát trước khi tiếp tục.',
+    normal_offline_not_available:'Nhiệm vụ chưa đủ điều kiện làm việc ngoại tuyến liên tục. Kiểm tra bản đã tải và phê duyệt phương án.',
+    normal_offline_step_invalid:'Bước này đã được lưu hoặc chưa đến lượt thực hiện. Mở lại tiến trình trên thiết bị.',
+    normal_offline_after_required:'Cần lưu kết thúc thi công và ảnh sau sửa hợp lệ trước khi ký hồ sơ.',
+    normal_offline_assessment_frozen:'Đánh giá đã được lưu. Giữ nguyên số đo và ảnh trước sửa; tiếp tục thi công từ Nhiệm vụ offline.',
     repair_finish_required:'Cần biên nhận kết thúc thi công đã đối soát đúng nhiệm vụ, liên kết phân công và phiên bản.',
     repair_claim_root_required:'Nhiệm vụ đã có lượt hồ sơ hiện trường trước đó; chưa thể dùng lượt đo kiểm hoặc bổ sung làm hồ sơ sửa chữa gốc. Cần đối soát với điều phối.',
     repair_claim_source_changed:'Nguồn thi công hoặc phiên bản đã thay đổi. Giữ nháp và đối soát trước khi gửi.',

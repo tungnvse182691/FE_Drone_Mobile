@@ -376,6 +376,20 @@ for(const [status,phase,expectFresh,expectReconcile] of [
  assert.equal(news,0);
  s.unmount();
 });
+test('Crew explicit local editor opens and saves measurements without waiting for HTTP',async()=>{
+ const h=harness(),c=h.identity;let requests=0,saves=0;
+ let draft={...c,captures:[],measurements:h.draft().measurements,locationProof:null};
+ const s=mount('app/(crew)/field-review.tsx',{expose:'CrewFieldReviewScreenContent',exportName:'CrewFieldReviewScreenContent',params:{local:'1',section:'measurements'},props:{task:{id:c.taskId,projectId:c.projectId,task_mode:'NORMAL',detail:h.task,etag:'"'+h.task.version+'"'}},modules:{
+  'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'./tasks':{useCrewIdentity:()=>({scope:c.scope,user:{id:c.actor}}),TASK_MODE_CHIP:{NORMAL:{label:'Theo kế hoạch'}}},
+  '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>{requests++;throw Error('HTTP must not be awaited for local work');}},
+  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>c,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,fieldErrorMessage:e=>e.message,measurementTemplate:()=>null,fieldDraftPending:()=>false,saveFieldMeasurements:async(_c,measurements,locationProof)=>{saves++;draft={...draft,measurements,locationProof};return draft;}},
+  '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
+ }});s.render();await s.flush();
+ assert.equal(requests,0);assert.ok(JSON.stringify(s.nodes()).includes('Đang làm việc với dữ liệu đã tải'));
+ s.press('Lưu nháp số đo');await s.flush();assert.equal(saves,1);assert.equal(requests,0);assert.equal(draft.measurements[0].value,2);
+ assert.ok(JSON.stringify(s.nodes()).includes('Đã lưu nháp cục bộ.'));s.unmount();
+});
+
 test('Crew FIELD refresh preserves local editor until GET fails, then fails closed without false empty state',async()=>{
  const h=harness(),c=h.identity;let requests=0,post=0,fail=false;
  const draft={...c,captures:[],measurements:[],locationProof:null};

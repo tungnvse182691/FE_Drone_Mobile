@@ -128,7 +128,7 @@ function CrewLocalDraftContinuation({ task, refresh, refreshing }: { task: CrewT
     try {
       const context = await read();
       if (current !== generation.current || JSON.stringify(currentFieldContext(task.projectId, task.id)) !== JSON.stringify(context)) return;
-      router.push({ pathname: CREW_FIELD_REVIEW, params: { id: task.id, projectId: task.projectId } });
+      router.push({ pathname: CREW_FIELD_REVIEW, params: { id: task.id, projectId: task.projectId, local: '1' } });
     } catch { if (current === generation.current) setState('unavailable'); }
     finally { openingRef.current = false; if (current === generation.current) setOpening(false); }
   };

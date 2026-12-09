@@ -44,7 +44,7 @@ export default function CrewViewfinderScreen() {
 function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const isFocused = useIsFocused();
-  const params = useLocalSearchParams<{ id?: string; mode?: string; supplement?: string; signed?: string }>();
+  const params = useLocalSearchParams<{ id?: string; mode?: string; supplement?: string; signed?: string; local?: string }>();
   const measureOnly = task.detail?.mode === 'MEASURE_ONLY';
   const initialMode: ViewfinderMode = measureOnly || params.mode === 'MEASUREMENT' ? 'measurement' : params.mode === 'AFTER' ? 'after' : 'before';
 
@@ -95,7 +95,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   };
   const renderedContext=currentFieldContext(task.projectId,task.id);
   const handleCapture = (photo: CameraCapturedPicture, metadata?: CaptureMetadata) => {if(matches(renderedContext))void savePhoto(photo.uri,'image/jpeg',true,metadata);};
-  const fieldHref = { pathname: '/(crew)/field-review' as const, params: { id: task.id, projectId: task.projectId, ...(params.supplement === '1' ? { supplement: '1' } : {}), ...(params.signed === '1' ? { signed: '1' } : {}) } };
+  const fieldHref = { pathname: '/(crew)/field-review' as const, params: { id: task.id, projectId: task.projectId, ...(params.supplement === '1' ? { supplement: '1' } : {}), ...(params.signed === '1' ? { signed: '1' } : {}), ...(params.local === '1' ? {local:'1'} : {}) } };
   const closeCamera = () => { if (router.canGoBack()) router.back(); else router.dismissTo(fieldHref); };
   if (block) return <SafeAreaView style={styles.blockedSafe}>
     <ScrollView contentContainerStyle={styles.blockedContent}>

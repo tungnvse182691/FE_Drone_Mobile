@@ -91,7 +91,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
         </View>):null}
       </>:null}
       <View style={styles.actions}>
-        <Button appearance="warm" style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId}});}}/>
+        <Button appearance="warm" style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId,local:'1'}});}}/>
         {versions===1?<Button appearance="warm" title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
       </View>
     </View>)}

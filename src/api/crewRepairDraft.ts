@@ -291,6 +291,11 @@ export async function openRepairJournal(identity: RepairIdentity,
           if (canonical(snapshot(identical)) !== canonical(record)) throw new Error('repair_unresolved_command');
           return;
         }
+        if(['assessment','start','finish'].includes(record.operation)){
+          const drafts=await transaction.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T05B_FIELD');guard();
+          if(drafts.some(row=>{const d=JSON.parse(row.payload);return d.actor===context.actor&&d.environment===context.environment&&
+            d.projectId===context.projectId&&d.taskId===context.taskId&&d.offlineRepair;}))throw Error('repair_signed_command_pending');
+        }
         // Same exclusive transaction as command INSERT: do not mix online and signed repair roots.
         const signedPrefix='c10bc:'+JSON.stringify([context.environment,context.actor,'REPAIR_CREW'])+':';
         const signed=await transaction.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=? AND substr(id,1,?)=?',

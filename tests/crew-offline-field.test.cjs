@@ -391,22 +391,23 @@ test('persisted local FIELD start explains the next step without a contradictory
  ui.unmount();
 });
 
-test('REPAIR snapshot exposes the assessed action and blocks duplicate taps while signing',async()=>{
+test('NORMAL snapshot saves an unsigned assessment once and then exposes local START',async()=>{
  const {screen,deferred}=require('./helpers/roadfe-screen.cjs'),f=repairFixture(),wait=deferred();let calls=0;
  const source={snapshot:{...f.h.snapshot,downloadedAt:'2026-11-25T00:00:00Z'},facts:{...f.h.snapshot.snapshot,status:'InProgress',repair:f.ctx}};
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},
   '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
-  '../../api/crewOfflineRepair':{prepareOfflineRepairAssessment:async(...args)=>{calls++;assert.equal(args[3],f.draft);return wait.promise;}},
+  '../../api/crewNormalOffline':{recordNormalOfflineStep:async(...args)=>{calls++;assert.deepEqual(args,[f.h.identity,f.h.project,f.h.task,'assessment']);return wait.promise;}},
   '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},'../../api/crewOfflinePreparation':{}
  }});
  ui.render();await ui.flush();assert.equal(calls,0);
- const first=ui.press('Ký đánh giá hiện trường');ui.press('Ký đánh giá hiện trường');await ui.flush();assert.equal(calls,1);
- wait.resolve({phase:'PREPARED',body:JSON.stringify({operations:[{kind:'REPAIR_ASSESSMENT',taskId:f.h.task}]})});await first;await ui.flush();
- assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Ký đánh giá hiện trường'));
- assert.ok(JSON.stringify(ui.nodes()).includes('Đã lưu gói ký trên thiết bị'));ui.unmount();
+ const first=ui.press('Lưu đánh giá trên thiết bị');ui.press('Lưu đánh giá trên thiết bị');await ui.flush();assert.equal(calls,1);
+ wait.resolve({...f.draft,offlineRepair:{operations:[{}]}});await first;await ui.flush();
+ assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Lưu đánh giá trên thiết bị'));
+ assert.ok(ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Bắt đầu thi công'));
+ assert.match(JSON.stringify(ui.nodes()),/chưa được máy chủ xác nhận/);ui.unmount();
 });
 
 for(const kind of ['FIELD','REPAIR'])test('signed '+kind+' preserves sealed local capture with null file and declared size',async()=>{
@@ -482,6 +483,26 @@ for(const fault of ['approval','already-signed','finished'])test('REPAIR screen 
  if(fault==='already-signed')rows=[{id:id(),projectId:f.h.project,phase:'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:f.h.task,snapshotId:f.h.snapshot.id,kind:'REPAIR_EXECUTION_START'}]})}];
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{'../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},'../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...f.h.snapshot,downloadedAt:'2026-11-26T00:00:00Z'},facts:{status:'InProgress',repair:f.ctx}})},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows})},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{}}});
  ui.render();await ui.flush();assert.equal(ui.nodes().some(n=>['Ký bắt đầu sửa chữa','Ký kết thúc sửa chữa'].includes(n.props?.title)),false);assert.match(JSON.stringify(ui.nodes()),fault==='approval'?/phê duyệt/:fault==='finished'?/không phải nghiệm thu/:/Tải phiên bản mới/);ui.unmount();
+});
+
+for(const fault of ['none','missing-assessment-ack','bad-start-time','finish-before-start'])test('NORMAL complete signed chain retains claimed AFTER chronology only after durable per-item readback: '+fault,async()=>{
+ const f=repairFixture(),assessmentId=id(),startId=id(),finishId=id();
+ Object.assign(f.ctx,{state:'InProgress',currentAssessmentId:assessmentId,currentExecutionStartId:startId,currentExecutionFinishId:finishId});
+ addReconciledRepair(f,'REPAIR_ASSESSMENT',assessmentId,{assessment:{fieldFirstStartId:f.origin}},{firstStartId:f.origin});
+ addReconciledRepair(f,'REPAIR_EXECUTION_START',startId,{start:{fieldFirstStartId:f.origin,assessmentId,claimedAt:'2026-11-26T08:00:00Z'}},{firstStartId:f.origin,assessmentId});
+ addReconciledRepair(f,'REPAIR_EXECUTION_FINISH',finishId,{finish:{executionStartId:startId,claimedAt:'2026-11-26T09:00:00Z'}},{executionStartId:startId,serverReceivedAt:'2026-11-26T10:00:00Z',verifiedOriginalAt:null,timeProvenance:'UNKNOWN'});
+ const records=f.h.rows.splice(-3),ops=records.map(r=>JSON.parse(r.body).operations[0]);
+ ops.forEach((op,i)=>{op.originId=op.effectId;op.dependencies=i?[ops[i-1].originId]:[];Object.assign(records[i].receipt.items[0],{originId:op.originId,canonicalOriginId:op.originId});Object.assign(records[i].verifiedItems[0],{originId:op.originId,canonicalOriginId:op.originId});});
+ if(fault==='bad-start-time')ops[1].repair.start.claimedAt='invalid';
+ if(fault==='finish-before-start')ops[2].repair.finish.claimedAt='2026-11-26T07:00:00Z';
+ const row={...records[0],body:JSON.stringify({operations:ops}),receipt:{items:records.flatMap(r=>r.receipt.items)},verifiedItems:records.flatMap(r=>r.verifiedItems)};
+ if(fault==='missing-assessment-ack')row.receipt.items[0].durableAcknowledgment=false;
+ f.h.rows.push(row);
+ const task={id:f.h.task,projectId:f.h.project,assignmentId:f.h.snapshot.assignmentId,assignedToUserId:f.h.identity.actor,firstStartOriginId:f.origin,purpose:'PostRepair',mode:'NORMAL',repairContext:{...f.ctx,mode:'NORMAL',status:'InProgress'}};
+ const bytes=row.body,pending=f.m.readSignedRepairClaim(f.h.identity,f.h.project,f.h.task,task);
+ if(fault==='none'){const claim=await pending;assert.equal(claim.finishAt,'2026-11-26T09:00:00Z');assert.equal(claim.timeBasis,'SIGNED_CLAIMED');assert.equal(claim.verifiedOriginalAt,undefined);}
+ else await assert.rejects(pending);
+ assert.equal(row.body,bytes);
 });
 
 test('signed finish continuation retains uncertain time and requires exact durable start/finish',async()=>{

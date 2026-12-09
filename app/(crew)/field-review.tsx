@@ -358,9 +358,10 @@ function FieldEvidenceScreen({header,children}:{header:React.ReactNode;children:
 }
 function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
-  const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;section?:string;sampleId?:string;validation?:string}>():{};
+  const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;local?:string;section?:string;sampleId?:string;validation?:string}>():{};
   const supplementMode=params.supplement==='1';
   const signedMode=params.signed==='1';
+  const explicitLocal=params.local==='1'||signedMode;
   const identity=useCrewIdentity();
   const [draft,setDraft]=useState<FieldDraft|null>(null);
   const [measurements,setMeasurements]=useState<FieldMeasurementInput[]>([]);
@@ -451,6 +452,19 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     setLocalRecoveryBlocked(!!localError);setLocalRecoveryError(localError);setHistoricalDraft(historical);
     if(localError){setDraft(null);setNotice(`Không thể dùng nháp của phiên này: ${localError} Dữ liệu cũ vẫn được giữ nguyên.`);}
     try {
+      if(explicitLocal&&!refresh) {
+        const snapshot=localSnapshot.current;
+        if(!snapshot||localError||revokedDraft)throw Error('crew_editor_source_missing');
+        validateCrewTaskDetail(snapshot.data,snapshot.etag,task.projectId,task.id,c.actor);
+        setDraft(saved);setLatest(null);setVerifiedTask(snapshot.data);setVerifiedEtag(snapshot.etag);setLocalOnly(true);
+        setPositionGeometry(null);setRepairRecovery(null);setAssignmentEnded(false);
+        setVisitObservation(saved?.visitObservation??null);setLocationProof(saved?.locationProof??null);
+        setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));setRawValues({});
+        const initial=measurementTemplate(snapshot.data.requiredMeasurementType,randomUUID());
+        newMainSampleId.current=saved?.measurements.length?null:initial?.sampleId??null;
+        setMeasurements(saved?.measurements.length?saved.measurements:initial?[initial]:[]);
+        return;
+      }
       const fresh=await getFieldInspectionTaskDetailReal(task.projectId,task.id);
       validateCrewTaskDetail(fresh.data,fresh.etag,task.projectId,task.id,c.actor);
       if(!isLatest())return;
@@ -523,7 +537,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       }else{setError(fieldErrorMessage(e));setNoticeDetail('Không đọc được trạng thái nhiệm vụ từ máy chủ.');}
     }}
     finally{if(isLatest())setLoading(false);}
-  },[loadRepairRecovery,task.id,task.projectId,identity.scope,signedMode]);
+  },[loadRepairRecovery,task.id,task.projectId,identity.scope,signedMode,explicitLocal]);
   useFocusEffect(useCallback(()=>{
     active.current=true;setBusy(busyRef.current);setCancelling(cancelRef.current);
     if(!busyRef.current){setBusyAction('');setUploadingCaptureId(null);}
@@ -542,6 +556,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const repairAccepted=repairContext?.attempt?.review?.decision==='ACCEPT';
   const linkedSubmission=!!latest?.id&&!!repairContext?.attempt?.attemptId&&repairContext.attempt.effectiveSubmissionId===latest.id;
   const frozen=!!draft?.command;
+  const measurementFrozen=frozen||!!draft?.offlineRepair;
+  const normalCaptureAvailable=!draft?.offlineRepair||draft.offlineRepair.operations.length===3;
   const visitAllowed=!!verifiedTask&&fieldVisitObservationAllowed(verifiedTask)&&!draft?.repairClaim&&!supplementMode;
   const positionSources=crewPositionSources(verifiedTask,positionGeometry);
   const positionInputError=crewPositionInputError(locationProof,chainage,positionSources.segments);
@@ -585,7 +601,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const measurementStatus = (type: string) => measurements.some(m =>
     m.type === type && m.state === 'KNOWN' && m.value !== null && Number.isFinite(m.value) && m.value >= 0);
   const addMeasurement = (type: number) => {
-    if(busy||frozen||taskReadOnly)return;
+    if(busy||measurementFrozen||taskReadOnly)return;
     const rule = policyTemplates.find(candidate => candidate.type === type)?.rule;
     const template = measurementTemplate(type, randomUUID(), rule?.unit);
     if(!template)return;
@@ -609,7 +625,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const submitIssue=submitAttempted&&!submitDisabled&&fastTrack&&draft?fieldSubmitIssue(draft,measurementFeedback[0]):undefined;
   const submitIssueSample=submitIssue?.sampleId?measurements.find(m=>m.sampleId===submitIssue.sampleId):undefined;
   const openSubmitIssue=(issue:DraftIssue)=>{
-    if(busy||cancelling||frozen||taskReadOnly)return;
+    if(busy||cancelling||measurementFrozen||taskReadOnly)return;
     if(issue.section==='measurements'){setEditingSampleId(issue.sampleId??null);setShowMeasurements(true);}
     else if(issue.section==='position')setShowPosition(true);
     else setShowEvidenceSection(true);
@@ -697,14 +713,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           if(!visitAllowed)throw Error('field_visit_observation_not_allowed');
           if(action==='submit')validateFieldVisitObservation(visitObservation);
         }
-        saved=await saveFieldMeasurements(c,visitObservation?[]:measurements,proof,visitObservation);
+        if(!saved.offlineRepair)saved=await saveFieldMeasurements(c,visitObservation?[]:measurements,proof,visitObservation);
         if(!current(c))return;
         if(action==='save'&&current(c)){setShowMeasurements(false);setShowPosition(false);setEditingSampleId(null);}
       }
       if(action==='camera') {
         if(current(c)){
           if(showEvidenceSection){returnToEvidence.current=c;setShowEvidenceSection(false);}
-          router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:verifiedTask?.mode==='MEASURE_ONLY'?'MEASUREMENT':saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{})}});
+          router.push({pathname:'/(crew)/viewfinder',params:{id:task.id,projectId:task.projectId,mode:verifiedTask?.mode==='MEASURE_ONLY'?'MEASUREMENT':saved.repairClaim?'AFTER':'BEFORE',...(supplementMode?{supplement:'1'}:{}),...(signedMode?{signed:'1'}:{}),...(explicitLocal?{local:'1'}:{})}});
         }
         return;
       }
@@ -831,7 +847,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           {!draft.captures.length?<Text style={styles.muted}>{latest?.evidence?.some(e=>e.fileId)?'Ảnh đã gửi được giữ lại. Thêm ảnh nếu cần.':'Chưa có ảnh hiện trường.'}</Text>:null}
           {evidenceModel.readOnly?<Text style={styles.muted}>Trạng thái {evidenceModel.statusLabel}: chỉ xem ảnh và kết quả đọc lại từ máy chủ.</Text>:null}
           {!evidenceModel.readOnly&&captureBlock?<Text style={styles.muted}>{captureBlock}</Text>:null}
-          {evidenceModel.canCapture&&!frozen?<View style={styles.addPhotoFooter}><Button appearance="warm" variant="secondary" icon={<MaterialIcons name="add-a-photo" size={20} color={colors.primaryDark}/>} title="Chụp / chọn ảnh" disabled={busy||cancelling} onPress={()=>void run('camera')}/></View>:null}
+          {evidenceModel.canCapture&&!frozen&&normalCaptureAvailable?<View style={styles.addPhotoFooter}><Button appearance="warm" variant="secondary" icon={<MaterialIcons name="add-a-photo" size={20} color={colors.primaryDark}/>} title="Chụp / chọn ảnh" disabled={busy||cancelling} onPress={()=>void run('camera')}/></View>:null}
           <View style={styles.localPhotoList}>{photoGroups.map(group=><View key={group.purpose} style={styles.photoGroup}>
             <View style={styles.photoGroupHeading} accessibilityRole="header" accessibilityLabel={`${group.title} · ${group.photos.length} ảnh`}>
               <MaterialIcons name={group.icon} size={20} color={colors.primaryDark}/>
@@ -846,7 +862,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
                 <View style={styles.photoCaption}><Text style={styles.photoStatus}>{feedback.label}{feedback.percent===null?'':` · ${feedback.percent}%`}</Text></View>
                 {feedback.percent!==null?<View style={styles.progressTrack} accessibilityRole="progressbar" accessibilityValue={{min:0,max:100,now:feedback.percent}}><View style={[styles.progressFill,{width:`${feedback.percent}%`}]}/></View>:null}
               </View>
-              {!c.upload&&!c.uploadAttempt&&!c.completed&&!c.verified&&!frozen&&!busy&&!cancelling?<CrewPressable accessibilityRole="button" accessibilityLabel={`Xóa ảnh cục bộ ${index+1}`} style={styles.removePhoto} onPress={()=>removeLocalCapture(c.id)}><View style={styles.removePhotoIcon}><MaterialIcons name="close" size={18} color={colors.neutral}/></View></CrewPressable>:null}
+              {!draft.offlineRepair&&!c.upload&&!c.uploadAttempt&&!c.completed&&!c.verified&&!frozen&&!busy&&!cancelling?<CrewPressable accessibilityRole="button" accessibilityLabel={`Xóa ảnh cục bộ ${index+1}`} style={styles.removePhoto} onPress={()=>removeLocalCapture(c.id)}><View style={styles.removePhotoIcon}><MaterialIcons name="close" size={18} color={colors.neutral}/></View></CrewPressable>:null}
             </View>
             <View style={styles.localPhotoDetails}>
               <Text style={styles.localPhotoTitle}>Ảnh {index+1}</Text>
@@ -982,12 +998,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </Text> : null}
           <Button appearance="warm" variant="secondary" style={styles.compactAction} title="Chỉnh số đo" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling){setShowMeasurements(true);setEditingSampleId(null);}}}/>
         </Card>
-        <Modal visible={showMeasurements} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>{if(!busy){if(frozen)setShowMeasurements(false);else void run('save');}}}>
+        <Modal visible={showMeasurements} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>{if(!busy){if(measurementFrozen)setShowMeasurements(false);else void run('save');}}}>
           <SafeAreaProvider>
-          <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader subtitle="Số đo hiện trường" showBack onBack={()=>{if(!busy){if(frozen)setShowMeasurements(false);else void run('save');}}}/>
+          <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader subtitle="Số đo hiện trường" showBack onBack={()=>{if(!busy){if(measurementFrozen)setShowMeasurements(false);else void run('save');}}}/>
             <View style={styles.measurementSaveBar}>
               <Text accessibilityLiveRegion="polite" style={styles.muted}>{measurementChanges?'Chưa lưu thay đổi':'Đã lưu trên thiết bị'}</Text>
-              <Button appearance="warm" variant="primary" title="Lưu nháp số đo" loading={busy&&busyAction==='save'} disabled={busy||cancelling||frozen} onPress={()=>void run('save')}/>
+              <Button appearance="warm" variant="primary" title="Lưu nháp số đo" loading={busy&&busyAction==='save'} disabled={busy||cancelling||measurementFrozen} onPress={()=>void run('save')}/>
             </View>
           </>}>
             <CrewContentTransition ready={showMeasurements}><View style={styles.measurementBody}>
@@ -1028,24 +1044,24 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             const units = m.dimension === 'LENGTH' ? ['mm','cm','m'] : rule?.unit === 'm²' && m.unit !== 'm²' ? ['m²'] : [];
             const unitChangeBlocked = m.value !== null || !!rawValues[m.sampleId]?.trim();
             const incomplete=measurementDraftIssues([m]).some(issue=>issue.invalid)||parseMeasurementText(rawValues[m.sampleId]??'').kind==='error';
-            return <View key={m.sampleId} pointerEvents={busy||frozen||taskReadOnly?'none':'auto'} style={[styles.measurementItem,{opacity:busy||frozen||taskReadOnly?0.6:1}]}>
-            <CrewPressable style={({pressed})=>[styles.measurementToggle,editingSampleId===m.sampleId&&styles.measurementToggleOpen,pressed&&styles.refreshPressed]} accessibilityRole="button" accessibilityLabel={`Sửa ${fieldMeasurementTitle(m.type)}`} accessibilityState={{expanded:editingSampleId===m.sampleId,disabled:busy||frozen||taskReadOnly}} onPress={()=>setEditingSampleId(editingSampleId===m.sampleId?null:m.sampleId)}>
+            return <View key={m.sampleId} pointerEvents={busy||measurementFrozen||taskReadOnly?'none':'auto'} style={[styles.measurementItem,{opacity:busy||measurementFrozen||taskReadOnly?0.6:1}]}>
+            <CrewPressable style={({pressed})=>[styles.measurementToggle,editingSampleId===m.sampleId&&styles.measurementToggleOpen,pressed&&styles.refreshPressed]} accessibilityRole="button" accessibilityLabel={`Sửa ${fieldMeasurementTitle(m.type)}`} accessibilityState={{expanded:editingSampleId===m.sampleId,disabled:busy||measurementFrozen||taskReadOnly}} onPress={()=>setEditingSampleId(editingSampleId===m.sampleId?null:m.sampleId)}>
               <View style={styles.measurementHeading}><Text style={styles.measurementTitle}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.measurementKind}>{mainMeasurement?.type===m.type?'Bắt buộc':showFastTrackRequirements&&policyTemplates.some(({template})=>template.type===m.type)?'Tiêu chí sửa nhanh':'Bổ sung'}</Text><Text style={[styles.measurementKind,{color:incomplete?colors.error:colors.secondary}]}>{incomplete?'Cần bổ sung':m.value===null?'Chưa đo · Đã khai lý do':'Đã đủ thông tin'}</Text></View>
               <Text style={[styles.measurementValue,(m.value===null||!Number.isFinite(m.value))&&styles.measurementUnknown]}>{formatMeasurementDisplay(m.value,m.unit)}</Text>
               <MaterialIcons name={editingSampleId===m.sampleId?'expand-less':'expand-more'} size={24} color={colors.secondary}/>
             </CrewPressable>
             {editingSampleId===m.sampleId?<CrewContentTransition ready><View style={styles.measurementEditor}>
             <View style={styles.resultHeading}><Text style={[typography.labelLg,{flex:1}]}>{fieldMeasurementTitle(m.type)} · {m.unit}</Text>
-              {!taskReadOnly&&mainMeasurement?.type!==m.type&&(!showFastTrackRequirements||!policyTemplates.some(({template})=>template.type===m.type))?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} disabled={busy||frozen} onPress={()=>{if(busy||frozen)return;setMeasurements(values=>values.filter(v=>v.sampleId!==m.sampleId));}}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
+              {!taskReadOnly&&mainMeasurement?.type!==m.type&&(!showFastTrackRequirements||!policyTemplates.some(({template})=>template.type===m.type))?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} disabled={busy||measurementFrozen} onPress={()=>{if(busy||measurementFrozen)return;setMeasurements(values=>values.filter(v=>v.sampleId!==m.sampleId));}}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
             </View>
             {!taskReadOnly?<InputField appearance="warm" label="Giá trị đo thực" value={rawValues[m.sampleId]??(m.value===null||!Number.isFinite(m.value)?'':String(m.value))} error={inputHints[m.sampleId]||measurementValidationMessage(rawValues[m.sampleId]??'')||undefined} keyboardType="decimal-pad" onChangeText={text=>{
-              if(busy||frozen)return;
+              if(busy||measurementFrozen)return;
               if(!isAllowedMeasurementDraft(text)){setInputHints(hints=>({...hints,[m.sampleId]:MEASUREMENT_BLOCKED_CHAR_MESSAGE}));return;}
               setInputHints(hints=>{if(!hints[m.sampleId])return hints;const next={...hints};delete next[m.sampleId];return next;});
               setRawValues(values=>({...values,[m.sampleId]:text}));
               const parsed=parseMeasurementText(text);const value=parsed.kind==='empty'?null:parsed.kind==='ok'?parsed.value:Number.NaN;
               update(i,{value,state:value===null?'UNKNOWN':'KNOWN',unknownReason:value===null?m.unknownReason||'Chưa đo tại hiện trường':null});}}/>:null}
-            {units.length > 0 ? <View style={styles.unitRow}>{units.map(unit => <Button appearance="warm" style={[styles.unitButton,m.unit===unit&&styles.measurementUnitSelected]} key={unit} variant={m.unit===unit?'secondary':'text'} title={unit} icon={m.unit===unit?<MaterialIcons name="check" size={18} color={colors.primaryDark}/>:undefined} disabled={busy||frozen||(unitChangeBlocked&&m.unit!==unit)} onPress={()=>{if(!unitChangeBlocked&&m.unit!==unit)update(i,{unit});}}/>)}</View> : null}
+            {units.length > 0 ? <View style={styles.unitRow}>{units.map(unit => <Button appearance="warm" style={[styles.unitButton,m.unit===unit&&styles.measurementUnitSelected]} key={unit} variant={m.unit===unit?'secondary':'text'} title={unit} icon={m.unit===unit?<MaterialIcons name="check" size={18} color={colors.primaryDark}/>:undefined} disabled={busy||measurementFrozen||(unitChangeBlocked&&m.unit!==unit)} onPress={()=>{if(!unitChangeBlocked&&m.unit!==unit)update(i,{unit});}}/>)}</View> : null}
             {unitChangeBlocked && units.length > 0 && m.dimension === 'LENGTH' ?
               <Text style={styles.muted}>Xóa giá trị hiện tại trước khi nhập lại bằng đơn vị khác.</Text> : null}
             {showMeasurements&&showFastTrackRequirements?<CrewFastTrackMeasurementGuide projectId={task.projectId} taskId={task.id} measurement={m} policy={measurementPolicy}/>:null}
@@ -1054,12 +1070,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             {!taskReadOnly&&m.value===null?<InputField appearance="warm" label="Lý do chưa đo" value={m.unknownReason??''} error={measurementTextLimitMessage('unknownReason',m.unknownReason)??undefined} onChangeText={unknownReason=>update(i,{unknownReason})}/>:null}
             {m.latitude==null||m.longitude==null?(taskReadOnly?<Text style={styles.muted}>Chưa có GPS quan sát{m.locationReason?` · ${m.locationReason}`:''}</Text>:<InputField appearance="warm" label="Lý do chưa có tọa độ quan sát" value={m.locationReason??''} error={measurementTextLimitMessage('locationReason',m.locationReason)??undefined} onChangeText={locationReason=>update(i,{locationReason})}/>):<Text style={styles.muted}>GPS quan sát trong hồ sơ máy chủ: {m.latitude}, {m.longitude}</Text>}
             {incomplete?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{measurementDraftIssues([m]).filter(issue=>issue.invalid).map(issue=>issue.message).join('\n')}</Text>:null}
-            <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} title="Xong số đo này" disabled={busy||frozen} onPress={()=>{Keyboard.dismiss();if(!incomplete)setEditingSampleId(null);}}/>
+            <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} title="Xong số đo này" disabled={busy||measurementFrozen} onPress={()=>{Keyboard.dismiss();if(!incomplete)setEditingSampleId(null);}}/>
             </View></CrewContentTransition>:null}
           </View>;})}
           {!taskReadOnly&&!showFastTrackRequirements?<View>
-            <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} icon={<MaterialIcons name={showMeasurementChoices?'expand-less':'add'} size={20} color={colors.primaryDark}/>} title={showMeasurementChoices?'Ẩn loại số đo':'Thêm số đo'} disabled={busy||frozen} onPress={()=>{if(!busy&&!frozen)setShowMeasurementChoices(v=>!v);}}/>
-            {showMeasurementChoices?<View style={styles.choiceRow}>{[1,2,3,4,5,6].map(type=>{const template=measurementTemplate(type,'choice');if(!template||measurements.some(m=>m.type===template.type))return null;return <Button appearance="warm" key={type} variant="secondary" title={fieldMeasurementTitle(template.type)} disabled={busy||frozen} onPress={()=>addMeasurement(type)}/>;})}</View>:null}
+            <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} icon={<MaterialIcons name={showMeasurementChoices?'expand-less':'add'} size={20} color={colors.primaryDark}/>} title={showMeasurementChoices?'Ẩn loại số đo':'Thêm số đo'} disabled={busy||measurementFrozen} onPress={()=>{if(!busy&&!measurementFrozen)setShowMeasurementChoices(v=>!v);}}/>
+            {showMeasurementChoices?<View style={styles.choiceRow}>{[1,2,3,4,5,6].map(type=>{const template=measurementTemplate(type,'choice');if(!template||measurements.some(m=>m.type===template.type))return null;return <Button appearance="warm" key={type} variant="secondary" title={fieldMeasurementTitle(template.type)} disabled={busy||measurementFrozen} onPress={()=>addMeasurement(type)}/>;})}</View>:null}
           </View>:null}
               {notice?<Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text>:null}
             </View></CrewContentTransition>
@@ -1075,25 +1091,25 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </View></View>
           <Button appearance="warm" variant="secondary" style={styles.compactAction} title={taskReadOnly?'Xem vị trí':'Chỉnh vị trí'} disabled={busy||cancelling} onPress={()=>{setNotice('');setShowErrorDetail(false);setShowPosition(true);}}/>
         </Card>
-        <Modal visible={showPosition} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>{if(!busy){if(frozen||taskReadOnly)setShowPosition(false);else void run('save');}}}>
+        <Modal visible={showPosition} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}>
           <SafeAreaProvider>
-          <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader subtitle="Vị trí quan sát" showBack onBack={()=>{if(!busy){if(frozen||taskReadOnly)setShowPosition(false);else void run('save');}}}/>}>
-            <CrewContentTransition ready={showPosition}><View style={styles.positionEditor} pointerEvents={busy||frozen?'none':'auto'}>
+          <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader subtitle="Vị trí quan sát" showBack onBack={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}/>}>
+            <CrewContentTransition ready={showPosition}><View style={styles.positionEditor} pointerEvents={busy||measurementFrozen?'none':'auto'}>
               <View style={styles.positionIntro}><Text style={styles.sectionTitle}>Đối chiếu vị trí thực tế</Text><Text style={styles.muted}>Chọn dấu mốc đã đối chiếu.</Text></View>
-              <View accessibilityRole="radiogroup" style={styles.choiceRow}>{positionSources.choices.map(({value,label})=>{const selected=locationProof?.checklist===value;return <CrewPressable key={value} disabled={busy||frozen||taskReadOnly} accessibilityRole="radio" accessibilityState={{selected,disabled:busy||frozen||taskReadOnly}} style={({pressed})=>[styles.positionOption,selected&&styles.positionOptionSelected,pressed&&styles.refreshPressed]} onPress={()=>{if(verifiedTask&&!busy&&!frozen&&!taskReadOnly){setLocationProof(chooseCrewPosition(verifiedTask,value));setChainage('');}}}><MaterialIcons name={selected?"radio-button-checked":"radio-button-unchecked"} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{label}</Text></CrewPressable>;})}</View>
+              <View accessibilityRole="radiogroup" style={styles.choiceRow}>{positionSources.choices.map(({value,label})=>{const selected=locationProof?.checklist===value;return <CrewPressable key={value} disabled={busy||measurementFrozen||taskReadOnly} accessibilityRole="radio" accessibilityState={{selected,disabled:busy||measurementFrozen||taskReadOnly}} style={({pressed})=>[styles.positionOption,selected&&styles.positionOptionSelected,pressed&&styles.refreshPressed]} onPress={()=>{if(verifiedTask&&!busy&&!measurementFrozen&&!taskReadOnly){setLocationProof(chooseCrewPosition(verifiedTask,value));setChainage('');}}}><MaterialIcons name={selected?"radio-button-checked":"radio-button-unchecked"} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{label}</Text></CrewPressable>;})}</View>
           {!locationProof?<View style={styles.positionHint}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={styles.positionHintText}>{positionSources.choices.length?'Chọn cách đối chiếu và bổ sung dấu mốc thực tế.':'Nhiệm vụ chưa có dữ liệu dấu mốc hợp lệ để đối chiếu vị trí.'}</Text></View>:null}
           {locationProof?.checklist==='ROUTE_CHAINAGE_MARKINGS_CONFIRMED'?<>
-            {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!frozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>}
+            {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!measurementFrozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>}
           </>:null}
           {locationProof?.checklist==='SEGMENT_MARKINGS_CONFIRMED'?<>
             {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<>
-              {positionSources.segments.map(segment=><Button appearance="warm" key={segment.id} variant="secondary" style={[styles.positionSegment,locationProof.observedSegmentId===segment.id&&styles.positionOptionSelected]} title={`${locationProof.observedSegmentId===segment.id?'✓ ':''}Phân đoạn ${segment.sequence} · ${segment.fromOffsetMeters}–${segment.toOffsetMeters} m`} disabled={busy||frozen} onPress={()=>{if(!busy&&!frozen)setLocationProof({...locationProof,observedSegmentId:segment.id});}}/>)}
-              <InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!frozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>
+              {positionSources.segments.map(segment=><Button appearance="warm" key={segment.id} variant="secondary" style={[styles.positionSegment,locationProof.observedSegmentId===segment.id&&styles.positionOptionSelected]} title={`${locationProof.observedSegmentId===segment.id?'✓ ':''}Phân đoạn ${segment.sequence} · ${segment.fromOffsetMeters}–${segment.toOffsetMeters} m`} disabled={busy||measurementFrozen} onPress={()=>{if(!busy&&!measurementFrozen)setLocationProof({...locationProof,observedSegmentId:segment.id});}}/>)}
+              <InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!measurementFrozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>
             </>}
           </>:null}
-          {locationProof?.checklist==='SLAB_MARKINGS_CONFIRMED'?(taskReadOnly?<Text style={styles.muted}>Ký hiệu tấm: {locationProof.observedSlabId||'Chưa có'}</Text>:<InputField appearance="warm" label="Ký hiệu tấm đã đối chiếu thực tế" value={locationProof.observedSlabId??''} onChangeText={value=>{if(!busy&&!frozen)setLocationProof({...locationProof,observedSlabId:value});}}/>):null}
+          {locationProof?.checklist==='SLAB_MARKINGS_CONFIRMED'?(taskReadOnly?<Text style={styles.muted}>Ký hiệu tấm: {locationProof.observedSlabId||'Chưa có'}</Text>:<InputField appearance="warm" label="Ký hiệu tấm đã đối chiếu thực tế" value={locationProof.observedSlabId??''} onChangeText={value=>{if(!busy&&!measurementFrozen)setLocationProof({...locationProof,observedSlabId:value});}}/>):null}
 
-              {!taskReadOnly?<Button appearance="warm" variant="primary" title="Lưu vị trí" loading={busy&&busyAction==='save'} disabled={busy||cancelling||frozen||!!positionInputError} onPress={()=>void run('save')}/>:null}
+              {!taskReadOnly?<Button appearance="warm" variant="primary" title="Lưu vị trí" loading={busy&&busyAction==='save'} disabled={busy||cancelling||measurementFrozen||!!positionInputError} onPress={()=>void run('save')}/>:null}
               {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
             </View></CrewContentTransition>
           </SafeAreaScreen>

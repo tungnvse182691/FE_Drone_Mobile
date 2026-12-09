@@ -5,7 +5,8 @@ import type { FieldCommandRecord } from './crewApi';
 import { saveDraft } from '../offline/database';
 import type { FieldContext, FieldDraft } from './crewFieldDraft';
 import { confirmedOnlineFastTrackStart, readRepairJournalRows } from './crewRepairDraft';
-import { signedRepairSnapshotMatches } from './crewOfflineProtocol';
+import { signedRepairSnapshotMatches, serializeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
+import { assertNormalOfflineTransition } from './crewNormalOfflineState';
 
 function containsSubmission(record:OfflineJournalRecord,projectId:string,taskId:string):boolean {
   return record.projectId===projectId&&record.proof.kind==='signed-field-batch'&&
@@ -97,6 +98,7 @@ function sameDraftSourceForTransport(prev:FieldDraft,next:FieldDraft):boolean {
     JSON.stringify(prev.supplement)!==JSON.stringify(next.supplement)||
     JSON.stringify(prev.repairClaim)!==JSON.stringify(next.repairClaim)||
     JSON.stringify(prev.offlineStart)!==JSON.stringify(next.offlineStart)||
+    JSON.stringify(prev.offlineRepair)!==JSON.stringify(next.offlineRepair)||
     prev.captures.length!==next.captures.length)return false;
   return prev.captures.every((a,i)=>{const b=next.captures[i];
     if(a.id!==b.id||a.uri!==b.uri||a.checksum!==b.checksum||a.mediaType!==b.mediaType||a.purpose!==b.purpose||
@@ -122,6 +124,19 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
     if(expectedPayload!==undefined){
       const previous=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,kind);
       if(previous?.payload!==expectedPayload)throw Error('offline_journal_cas_failed');
+    }
+    if(kind==='T05B_FIELD') {
+      const previous=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,kind);
+      const old=previous?JSON.parse(previous.payload):null;
+      if(old?.offlineRepair||draft.offlineRepair){
+        assertNormalOfflineTransition(old,draft);
+        const online=await readRepairJournalRows(tx,{actor:owner.actor,environment:owner.environment,scope:owner.scope,
+          projectId:draft.projectId,taskId:draft.taskId},()=>{if(!sameQueueIdentity(owner))throw Error('offline_session_changed');});
+        if(!old?.offlineRepair&&online.length)throw Error('repair_online_history_reconciliation_required');
+        const packets=(await (await openOfflineJournal(owner,tx)).list()).filter(r=>r.projectId===draft.projectId&&r.proof.kind==='signed-field-batch'&&
+          (JSON.parse(r.body).operations??[]).some((op:OfflineRecord)=>op.taskId===draft.taskId&&String(op.kind).startsWith('REPAIR_')));
+        if(packets.length&&(!old?.offlineRepair||old.offlineRepair.operations.length!==draft.offlineRepair!.operations.length))throw Error('repair_signed_command_pending');
+      }
     }
     await assertSignedFieldMediaPreserved(tx,draft);
     if(owner.scope!==draft.scope){
@@ -157,6 +172,11 @@ export async function writeOnlineFieldSubmissionDraft(db:SQLiteDatabase,id:strin
   await db.withExclusiveTransactionAsync(async tx=>{
     guard();const rows=await (await openOfflineJournal(owner!,tx)).list();guard();
     if(rows.some(r=>containsSubmission(r,draft.projectId,draft.taskId)))throw Error('field_submission_pending');
+    if(draft.offlineRepair){
+      const previous=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,'T05B_FIELD');
+      if(!previous)throw Error('offline_journal_cas_failed');
+      assertNormalOfflineTransition(JSON.parse(previous.payload),draft);
+    }
     await assertSignedFieldMediaPreserved(tx,draft);
     await saveDraft(tx,id,'T05B_FIELD',{...draft});guard();
   });guard();
@@ -399,6 +419,14 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
                 d.projectId===copy.projectId&&d.taskId===op.taskId;}))throw Error('repair_assessment_source_changed');
             }
             if(['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].includes(op.kind)){
+              const drafts=await tx.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T05B_FIELD');guard();
+              for(const row of drafts){
+                const d=JSON.parse(row.payload) as FieldDraft;
+                if(d.actor!==owner.actor||d.environment!==owner.environment||d.projectId!==copy.projectId||d.taskId!==op.taskId||!d.offlineRepair)continue;
+                const chain=d.offlineRepair.operations,actual=(JSON.parse(copy.body).operations as OfflineRecord[]).filter(v=>v.taskId===d.taskId);
+                if(d.scope!==owner.scope||chain.length!==3||actual.length!==3||!chain.every((v,i)=>serializeOfflineOperation(v)===serializeOfflineOperation(actual[i])))
+                  throw Error('normal_offline_source_changed');
+              }
               const operationKey=JSON.stringify([op.kind,op.taskId,op.repair?.resourceId]);
               if(repairOperations.has(operationKey))throw Error('repair_signed_command_pending');
               repairOperations.add(operationKey);

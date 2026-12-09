@@ -207,6 +207,17 @@ test('local continuation survives structurally shared query data and route remou
  const previous=continued;h.guard(false,true,fallback);assert.equal(continued,previous+1,'same cached reference still opens only local work');assert.equal(h.mounted,1);
  const remounted=screenHarness('wo-detail');remounted.guard(false,true,fallback);assert.equal(remounted.mounted,0,'remount waits for its own current online read');
 });
+test('explicit local task route reads validated storage before HTTP and fails closed when unavailable',async()=>{
+ for(const savedSource of [true,false]){
+  let reads=0;
+  const h=screenHarness('field-review',{params:{local:'1'},savedSource,read:async()=>{reads++;throw Error('HTTP must not block local editing');}});
+  h.guard(false,true,()=> 'LOCAL_DRAFT');
+  const request=h.configs.at(-1).queryFn({signal:new AbortController().signal});
+  if(savedSource)await request;else await assert.rejects(request,/no_valid_saved_source/);
+  assert.equal(reads,0);
+ }
+});
+
 test('local detail continuation verifies saved source and draft again before navigation, with no dispatch',async()=>{
  const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
  const context={actor:'crew',scope:'session',environment:'api',projectId:'project',taskId:'task'};
@@ -232,7 +243,7 @@ test('local detail continuation verifies saved source and draft again before nav
    if(scenario==='session')current=false;else s.unmount();pending.resolve({...context,captures:[],measurements:[],visitObservation:{kind:'SITE_INACCESSIBLE'}});
   }
   if(scenario==='unmount')await new Promise(resolve=>setImmediate(resolve));else await s.flush();
-  if(scenario==='valid'){assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(JSON.stringify(s.nav[0].params),JSON.stringify({id:'task',projectId:'project'}));}
+  if(scenario==='valid'){assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(JSON.stringify(s.nav[0].params),JSON.stringify({id:'task',projectId:'project',local:'1'}));}
   else assert.equal(s.nav.length,0);
   s.unmount();
  }
