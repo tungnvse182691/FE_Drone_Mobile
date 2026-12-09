@@ -1,8 +1,8 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
-function fixture({initialStatus='NOT_DOWNLOADED',afterStatus='READY',editorReady=true,error=null,reason,onOpenLocalDraft,inspectionErrors=0}={}){
+function fixture({initialStatus='NOT_DOWNLOADED',afterStatus='READY',editorReady=true,error=null,reason,onOpenLocalDraft,inspectionErrors=0,deemphasized=false}={}){
  const pending=deferred();let calls=0,current=true,status=initialStatus,pushes=[],reads=0,focus;
- const s=screen('src/components/crew/CrewOfflinePreparation.tsx',{exportName:'CrewOfflinePreparation',props:{projectId:'project',taskId:'task',onOpenLocalDraft},modules:{
+ const s=screen('src/components/crew/CrewOfflinePreparation.tsx',{exportName:'CrewOfflinePreparation',props:{projectId:'project',taskId:'task',onOpenLocalDraft,deemphasized},modules:{
   'expo-router':{useFocusEffect:cb=>{focus=cb;},useRouter:()=>({push:p=>pushes.push(p)})},
   '@expo/vector-icons':{MaterialIcons:'MaterialIcons'},
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},
@@ -18,9 +18,9 @@ test('Preparation never mutates on mount, locks double tap and transitions to RE
  const h=fixture();await h.s.flush();assert.equal(h.calls(),0);assert.equal(h.buttons().length,1);assert.equal(h.button().props.title,'Tải nhiệm vụ');
  assert.match(h.text(),/Cần có mạng/);
  h.button().props.onPress();h.button().props.onPress();h.s.render();assert.equal(h.calls(),1);assert.equal(h.button().props.disabled,true);assert.match(h.text(),/Đang tải nhiệm vụ/);
- h.pending.resolve();await h.s.flush();assert.equal(h.buttons().length,1);assert.match(h.text(),/Đã tải nhiệm vụ/);assert.equal(h.button().props.title,'Mở nhiệm vụ');
+ h.pending.resolve();await h.s.flush();assert.equal(h.buttons().length,1);assert.match(h.text(),/Đã có bản lưu/);assert.equal(h.button().props.title,'Mở nhiệm vụ');
  assert.doesNotMatch(h.text(),/Sẵn sàng (offline|ngoại tuyến)/);
- assert.match(h.text(),/Quyền làm việc và thời hạn/);
+ assert.doesNotMatch(h.text(),/gia hạn quyền|đủ điều kiện tác nghiệp/);
  h.button().props.onPress();assert.deepEqual(JSON.parse(JSON.stringify(h.pushes()[0])),{pathname:'/(crew)/wo-detail',params:{id:'task',projectId:'project',offline:'1'}});assert.equal(h.calls(),1);h.s.unmount();
 });
 test('Preparation does not claim ready when editorReady is false (PARTIAL state)',async()=>{
@@ -88,15 +88,24 @@ test('Preparation details are collapsed by default and only disclose retained me
 test('Preparation distinguishes download, update, confirmation and navigation without inventing expiry or execution permission',async()=>{
  for(const [status,title,heading] of [
   ['NOT_DOWNLOADED','Tải nhiệm vụ','Chưa tải nhiệm vụ'],
-  ['NEEDS_UPDATE','Cập nhật nhiệm vụ','Cần cập nhật nhiệm vụ'],
+  ['NEEDS_UPDATE','Cập nhật nhiệm vụ','Cần cập nhật'],
   ['NEEDS_CONFIRMATION','Xác nhận lại','Cần xác nhận lại'],
-  ['READY','Mở nhiệm vụ','Đã tải nhiệm vụ'],
+  ['READY','Mở nhiệm vụ','Đã có bản lưu'],
  ]){
   const h=fixture({initialStatus:status});await h.s.flush();
   assert.equal(h.button().props.title,title);assert.ok(h.text().includes(heading));
   assert.doesNotMatch(h.text(),/HYBRID|FULL_SIGNED|snapshot|authority|crypto|hash|journal|Sẵn sàng (offline|ngoại tuyến)|hết hiệu lực/);
   assert.equal(h.calls(),0);assert.equal(h.pushes().length,0);h.s.unmount();
  }
+});
+
+test('G05C submitted tasks keep offline download secondary and retain explicit recovery access',async()=>{
+ const h=fixture({deemphasized:true,initialStatus:'NEEDS_CONFIRMATION'});await h.s.flush();
+ assert.equal(h.buttons().length,0);assert.match(h.text(),/Cần xác nhận lại/);assert.equal(h.calls(),0);
+ const toggle=h.s.nodes().find(n=>n.props.accessibilityLabel==='Mở tùy chọn ngoại tuyến và khôi phục');
+ assert.equal(toggle.props.accessibilityState.expanded,false);toggle.props.onPress();h.s.render();
+ assert.equal(h.button().props.title,'Xác nhận lại');assert.equal(h.button().props.variant,'secondary');
+ h.button().props.onPress();assert.equal(h.calls(),1);h.pending.resolve();await h.s.flush();h.s.unmount();
 });
 
 test('Preparation loading distinguishes read-only inspection and confirmation from task download',async()=>{

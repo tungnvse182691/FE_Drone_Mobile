@@ -80,6 +80,36 @@ function chooseVisit(h,label){const choice=h.s.nodes().find(n=>n.props.accessibi
 const visitDetailLabel='Mô tả thực tế (bắt buộc)';
 const visitAreaLabel='Phạm vi đã kiểm tra (bắt buộc)';
 
+test('G05C visit fields show nearby required errors and preserve unfinished draft saving',async()=>{
+ const h=await mounted({purpose:'Verification',emptyCaptures:true,visitTest:true});chooseVisit(h,'Không thấy lỗi');
+ const field=label=>h.s.nodes().find(n=>n.type==='InputField'&&n.props.label===label);
+ assert.equal(field(visitAreaLabel).props.error,undefined);
+ assert.ok(field(visitAreaLabel).props.placeholder);assert.ok(field(visitDetailLabel).props.placeholder);
+ assert.equal(field(visitAreaLabel).props.containerStyle.marginBottom,0);
+ field(visitAreaLabel).props.onBlur();field(visitDetailLabel).props.onBlur();h.s.render();
+ assert.match(field(visitAreaLabel).props.error,/Nhập phạm vi/);assert.match(field(visitDetailLabel).props.error,/Nhập mô tả/);
+ h.s.press('Lưu kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.saved().visitObservation.detail,'');
+ assert.equal(h.s.nodes().find(n=>n.type==='SafeAreaScreen').props.keyboardAware,true);
+ h.s.input(visitAreaLabel,'x'.repeat(501));h.s.input(visitDetailLabel,'y'.repeat(1001));
+ assert.match(field(visitAreaLabel).props.error,/500/);assert.match(field(visitDetailLabel).props.error,/1000/);
+ h.s.unmount();
+});
+
+test('G05C local photo viewer preserves metadata and shows saved versus verification states',async()=>{
+ const captures=[{id:'local',purpose:'BEFORE',parts:[],size:3,uri:'file://before',capturedAt:'2026-12-01T01:02:03Z'},
+  {id:'checking',purpose:'AFTER',parts:[],size:3,uri:'file://after',completed:true,upload:{status:'VERIFYING'}},
+  {id:'verified',purpose:'AFTER',parts:[],size:3,uri:'file://verified',verified:true,upload:{status:'VERIFIED'}}];
+ const h=await mounted({section:'evidence',normal:true,captures});const before=h.saved();
+ const text=JSON.stringify(h.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
+ assert.match(text,/Đã lưu trên thiết bị/);assert.match(text,/Đang xác minh/);assert.match(text,/Đã xác minh/);
+ h.s.nodes().find(n=>n.props.accessibilityLabel==='Xem ảnh trên thiết bị 1').props.onPress();h.s.render();
+ assert.equal(h.s.nodes().find(n=>n.props.accessibilityLabel==='Ảnh bằng chứng trên thiết bị').props.source.uri,'file://before');
+ h.s.press('Đóng ảnh trên thiết bị');h.s.render();assert.deepEqual(h.saved(),before);
+ h.s.nodes().find(n=>n.props.accessibilityLabel==='Ảnh trên thiết bị 1').props.onError();h.s.render();
+ assert.equal(h.s.nodes().some(n=>n.props.accessibilityLabel==='Ảnh trên thiết bị 1'),false);
+ assert.deepEqual(h.saved(),before);h.s.unmount();
+});
+
 for(const [label,outcome] of [['Không thấy lỗi','DEFECT_NOT_OBSERVED'],['Không tiếp cận được','SITE_INACCESSIBLE']])test('FIELD visit screen saves actual '+outcome+' without invented measurements or evidence',async()=>{
  const h=await mounted({purpose:'Verification',emptyCaptures:true,visitTest:true});
  const before=Date.now();chooseVisit(h,label);
@@ -103,6 +133,8 @@ test('FIELD visit screen validates notes and inspected area before sending but p
  const h=await mounted({purpose:'PreMeasurement',emptyCaptures:true,visitTest:true});chooseVisit(h,'Không thấy lỗi');
  h.s.press('Lưu kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.saved().visitObservation.detail,'');
  h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),false);
+ assert.match(h.s.nodes().find(n=>n.props.label===visitAreaLabel).props.error,/Nhập phạm vi/);
+ assert.match(h.s.nodes().find(n=>n.props.label===visitDetailLabel).props.error,/Nhập mô tả/);
  h.s.input(visitDetailLabel,'Không thấy lỗi trong phạm vi quan sát');
  h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),false);
  h.s.input(visitAreaLabel,'x'.repeat(501));h.s.press('Gửi kết quả chuyến kiểm tra');await h.s.flush();assert.equal(h.submitted(),false);

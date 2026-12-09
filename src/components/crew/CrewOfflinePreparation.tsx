@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
@@ -68,27 +68,27 @@ function statusMeta(uiStatus: UiStatus): { label: string; summary: string; cta: 
   switch (uiStatus) {
     case 'READY':
       // READY confirms the retained forms, not permission to start or finish repair.
-      return { label: 'Đã tải nhiệm vụ', summary: 'Có thể mở bản lưu. Quyền làm việc và thời hạn được kiểm tra tại từng bước thực hiện.', cta: 'Mở nhiệm vụ', icon: 'download-done' };
+      return { label: 'Đã có bản lưu', summary: 'Mở bản lưu để tiếp tục khi không có mạng.', cta: 'Mở nhiệm vụ', icon: 'download-done' };
     case 'LOADING':
       return { label: 'Đang tải nhiệm vụ', summary: 'Đang chuẩn bị dữ liệu trên thiết bị. Vui lòng chờ.', cta: 'Đang tải…', icon: 'sync' };
     case 'PARTIAL':
-      return { label: 'Chưa đủ dữ liệu ngoại tuyến', summary: 'Đã lưu một phần nhiệm vụ. Cập nhật để bổ sung biểu mẫu còn thiếu.', cta: 'Cập nhật nhiệm vụ', icon: 'info-outline' };
+      return { label: 'Chưa đủ dữ liệu ngoại tuyến', summary: 'Cập nhật để bổ sung biểu mẫu còn thiếu.', cta: 'Cập nhật nhiệm vụ', icon: 'info-outline' };
     case 'NEEDS_UPDATE':
-      return { label: 'Cần cập nhật nhiệm vụ', summary: 'Bản lưu cần được cập nhật trước khi tiếp tục làm việc.', cta: 'Cập nhật nhiệm vụ', icon: 'update' };
+      return { label: 'Cần cập nhật', summary: 'Kết nối mạng để cập nhật bản lưu trước khi tác nghiệp.', cta: 'Cập nhật nhiệm vụ', icon: 'update' };
     case 'NEEDS_CONFIRMATION':
-      return { label: 'Cần xác nhận lại', summary: 'Kiểm tra lại bản lưu và quyền của phiên đăng nhập hiện tại.', cta: 'Xác nhận lại', icon: 'verified-user' };
+      return { label: 'Cần xác nhận lại', summary: 'Kết nối mạng để kiểm tra quyền sử dụng bản lưu.', cta: 'Xác nhận lại', icon: 'verified-user' };
     case 'UNAVAILABLE':
       return { label: 'Chưa đủ điều kiện ngoại tuyến', summary: 'Thiết bị hiện chưa thể chuẩn bị nhiệm vụ để làm việc ngoại tuyến.', cta: 'Tải nhiệm vụ', icon: 'cloud-off' };
     case 'ERROR':
       return { label: 'Chưa tải được nhiệm vụ', summary: 'Bản lưu hiện có vẫn được giữ. Vui lòng thử lại.', cta: 'Thử lại', icon: 'error-outline' };
     case 'NOT_DOWNLOADED':
     default:
-      return { label: 'Chưa tải nhiệm vụ', summary: 'Tải nhiệm vụ trước khi đến nơi không có kết nối.', cta: 'Tải nhiệm vụ', icon: 'cloud-download' };
+      return { label: 'Chưa tải nhiệm vụ', summary: 'Cần có mạng để tải nhiệm vụ trước khi đến hiện trường.', cta: 'Tải nhiệm vụ', icon: 'cloud-download' };
   }
 }
 
 /** User initiated, scoped to the assigned task. Reads persisted state on mount without mutation. */
-export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpenLocalDraft }: { projectId: string; taskId: string; serverVersion?: string; onOpenLocalDraft?: () => void }) {
+export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpenLocalDraft, deemphasized = false }: { projectId: string; taskId: string; serverVersion?: string; onOpenLocalDraft?: () => void; deemphasized?: boolean }) {
   const router = useRouter();
   const [identity] = useState(currentQueueIdentity);
   const [persistedStatus, setPersistedStatus] = useState<CrewOfflinePreparationStatus>('NOT_DOWNLOADED');
@@ -98,10 +98,12 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const [busy, setBusy] = useState(false);
   const [errorState, setErrorState] = useState<{ status: 'ERROR' | 'NEEDS_CONFIRMATION' | 'PARTIAL'; message: string } | null>(null);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [preparationExpanded, setPreparationExpanded] = useState(!deemphasized);
   const [savedInfo, setSavedInfo] = useState<{ downloadedAt: string; taskVersion: string } | null>(null);
   const running = useRef(false);
   const mounted = useRef(true);
   const sequence = useRef(0);
+  useEffect(() => { if (deemphasized) setPreparationExpanded(false); }, [deemphasized]);
 
   const readPersistedState = useCallback(async () => {
     if (!identity || !sameQueueIdentity(identity)) return;
@@ -201,13 +203,18 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
     <Card style={styles.card}>
       <View style={styles.header}>
         <View style={styles.iconBox}>
-          <MaterialIcons name={localDraftOnly ? 'edit-note' : meta.icon} size={24} color={colors.brandGold} accessible={false} />
+          {busy || checking ? <ActivityIndicator size="small" color={colors.brandGold}/> : <MaterialIcons name={localDraftOnly ? 'edit-note' : meta.icon} size={24} color={colors.brandGold} accessible={false} />}
         </View>
         <View style={styles.titleWrap}>
           <Text style={styles.eyebrow}>Làm việc ngoại tuyến</Text>
           <Text style={styles.title} accessibilityRole="header" accessibilityLiveRegion="polite">{heading}</Text>
         </View>
+        {deemphasized ? <Pressable accessibilityRole="button" accessibilityLabel={preparationExpanded ? 'Thu gọn tùy chọn ngoại tuyến' : 'Mở tùy chọn ngoại tuyến và khôi phục'} accessibilityState={{expanded: preparationExpanded}}
+          style={styles.expandToggle} onPress={() => setPreparationExpanded(value => !value)}>
+          <MaterialIcons name={preparationExpanded ? 'expand-less' : 'expand-more'} size={24} color={colors.secondary} accessible={false}/>
+        </Pressable> : null}
       </View>
+      {!deemphasized || preparationExpanded ? <>
       {localDraftOnly ? (
         <View style={styles.capabilityList}>
           <Text style={styles.description}>Lưu nháp trên máy</Text>
@@ -225,13 +232,9 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
           </View>
         </View>
       ) : <Text style={styles.description}>{summary}</Text>}
-      {!localDraftOnly ? <View style={styles.networkRow}>
-        <MaterialIcons name={uiStatus === 'READY' ? 'cloud-sync' : 'wifi'} size={18} color={colors.secondary} accessible={false} />
-        <Text style={styles.networkNote}>{networkNote}</Text>
-      </View> : null}
       <View style={styles.footer}>
         {persistedStatus === 'UNAVAILABLE' && onOpenLocalDraft && !inspectionFailed ?
-          <Button appearance="warm" title="Mở hồ sơ để lưu nháp" variant="primary" disabled={busy || checking} onPress={() => {if (!busy && !checking && sameQueueIdentity(identity)) onOpenLocalDraft();}} /> :
+          <Button appearance="warm" title="Mở hồ sơ để lưu nháp" variant="secondary" disabled={busy || checking} onPress={() => {if (!busy && !checking && sameQueueIdentity(identity)) onOpenLocalDraft();}} /> :
           <Button appearance="warm" style={styles.action} pressedStyle={styles.actionPressed} title={meta.cta} variant="secondary" disabled={disabled} loading={busy || checking} onPress={() => void onPressCta()} />}
       </View>
       <View style={styles.details}>
@@ -241,6 +244,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
           <MaterialIcons name={detailsExpanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} accessible={false} />
         </Pressable>
         {detailsExpanded ? <View style={styles.detailsBody}>
+          <Text style={styles.networkNote}>{networkNote}</Text>
           {downloadedAt ? <Text style={styles.networkNote}>Đã tải: {downloadedAt}</Text> : null}
           {savedInfo?.taskVersion ? <Text selectable style={styles.networkNote}>Phiên bản: {savedInfo.taskVersion}</Text> : null}
           <Text style={styles.networkNote}>Bản tải về và quyền thực hiện là hai điều kiện riêng. Mỗi thao tác vẫn phải đáp ứng phân công, trạng thái và thời hạn được cấp.</Text>
@@ -248,6 +252,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
           <Text style={styles.networkNote}>Nháp và hồ sơ chờ đồng bộ vẫn được giữ khi tải lại hoặc kiểm tra bản lưu.</Text>
         </View> : null}
       </View>
+      </> : null}
     </Card>
   );
 }
@@ -255,7 +260,8 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
 const styles = StyleSheet.create({
   card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  iconBox: { width: 48, height: 48, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
+  iconBox: { width: 40, height: 40, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
+  expandToggle: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
   eyebrow: { ...typography.caption, color: colors.secondary },
   title: { ...typography.titleMd, color: colors.neutral },

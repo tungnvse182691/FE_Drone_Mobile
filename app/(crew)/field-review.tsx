@@ -43,6 +43,7 @@ import {
   crewInstrumentLabel,
   fieldAwaitingRepairLink,
   fieldEvidenceActionModel,
+  fieldEvidenceStatus,
   fieldMeasurementTitle,
   fieldMissingReasonLabels,
   fieldNoticeModel,
@@ -366,12 +367,15 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [draft,setDraft]=useState<FieldDraft|null>(null);
   const [measurements,setMeasurements]=useState<FieldMeasurementInput[]>([]);
   const [visitObservation,setVisitObservation]=useState<FieldVisitObservation|null>(null);
+  const [visitTouched,setVisitTouched]=useState({area:false,detail:false});
   const newMainSampleId = useRef<string | null>(null);
   const [showMeasurementChoices,setShowMeasurementChoices]=useState(false);
   const [showMeasurements,setShowMeasurements]=useState(params.section==='measurements');
   const [showPosition,setShowPosition]=useState(params.section==='position');
   const [showEvidenceHelp,setShowEvidenceHelp]=useState(false);
   const [showEvidenceSection,setShowEvidenceSection]=useState(params.section==='evidence');
+  const [failedLocalPhotos,setFailedLocalPhotos]=useState<string[]>([]);
+  const [localPreview,setLocalPreview]=useState<string|null>(null);
   const returnToEvidence=useRef<ReturnType<typeof currentFieldContext>>(null);
   const [showAssessmentHelp,setShowAssessmentHelp]=useState(false);
   const [editingSampleId,setEditingSampleId]=useState<string|null>(params.sampleId??null);
@@ -544,7 +548,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     const evidenceContext=returnToEvidence.current;
     returnToEvidence.current=null;
     if(evidenceContext)setShowEvidenceSection(JSON.stringify(evidenceContext)===JSON.stringify(currentFieldContext(task.projectId,task.id)));
-    void load();return()=>{active.current=false;setShowEvidenceSection(false);};
+    void load();return()=>{active.current=false;setShowEvidenceSection(false);setLocalPreview(null);};
   },[load,task.projectId,task.id]));
   const block=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi lưu hoặc gửi hồ sơ.':!identity.user||!identity.scope||!verifiedTask||loading||!serverLoaded?'Kết nối mạng để xác minh trạng thái và gửi hồ sơ.':fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'submit');
   const captureBlock=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi thêm ảnh.':!identity.user||!identity.scope||!verifiedTask||loading?'Chưa xác minh trạng thái nhiệm vụ mới nhất từ máy chủ.':signedMode&&draft?.offlineStart&&localFieldStartAllowsCapture(draft,verifiedTask,identity.user.id)?null:fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'capture');
@@ -853,10 +857,16 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               <MaterialIcons name={group.icon} size={20} color={colors.primaryDark}/>
               <Text style={styles.photoGroupTitle}>{group.title}</Text><Text style={styles.muted}>{group.photos.length} ảnh</Text>
             </View>
-            {!group.photos.length?<Text style={styles.muted}>Chưa có ảnh {group.purpose==='BEFORE'?'trước':'sau'} sửa trong bản nháp này.</Text>:null}
-            {group.photos.map(({capture:c,index},groupIndex)=>{const feedback=fieldPhotoFeedback(c,uploadingCaptureId===c.id,transferProgress?.captureId===c.id?transferProgress.percent:undefined);return <View key={c.id} style={[styles.localPhotoItem,groupIndex>0&&styles.localPhotoDivider]}>
+            {!group.photos.length?<View style={styles.emptyPhotoGroup}><View style={styles.emptyPhotoThumb}><MaterialIcons name="add-photo-alternate" size={28} color={colors.secondary}/></View><Text style={[styles.muted,styles.flex]}>Chưa có ảnh {group.purpose==='BEFORE'?'trước':'sau'} sửa trong bản nháp này.</Text></View>:null}
+            {group.photos.map(({capture:c,index},groupIndex)=>{const feedback=fieldPhotoFeedback(c,uploadingCaptureId===c.id,transferProgress?.captureId===c.id?transferProgress.percent:undefined);
+            const evidenceStatus=fieldEvidenceStatus(c);
+            const statusLabel=feedback.busy?feedback.label:feedback.verified?'Đã xác minh':c.completed&&!c.cancelState&&c.upload?.status!=='FAILED'?'Đang xác minh':evidenceStatus.label;
+            const statusIcon=feedback.verified?'verified':c.cancelState||c.upload?.status==='FAILED'?'error-outline':feedback.busy?'cloud-upload':c.completed||c.upload?.status==='VERIFYING'?'hourglass-top':c.upload?'cloud-upload':'save-alt';
+            return <View key={c.id} style={[styles.localPhotoItem,groupIndex>0&&styles.localPhotoDivider]}>
             <View style={styles.localPhotoRow}>
-            <View style={[styles.photoFrame,styles.localPhotoFrame]}><Image source={{uri:c.uri}} style={styles.photoImage} resizeMode="cover"/>
+            <View style={[styles.photoFrame,styles.localPhotoFrame]}><CrewPressable accessibilityRole="button" accessibilityLabel={`Xem ảnh trên thiết bị ${index+1}`} style={styles.photoImage} onPress={()=>setLocalPreview(c.uri)}>
+              {failedLocalPhotos.includes(c.id)?<View style={styles.localPhotoPlaceholder}><MaterialIcons name="image-not-supported" size={28} color={colors.secondary}/><Text style={styles.visitCounter}>Không mở được ảnh</Text></View>:<Image accessibilityLabel={`Ảnh trên thiết bị ${index+1}`} source={{uri:c.uri}} style={styles.photoImage} resizeMode="cover" onError={()=>setFailedLocalPhotos(ids=>ids.includes(c.id)?ids:[...ids,c.id])}/>}
+            </CrewPressable>
               <View pointerEvents="none" style={[styles.photoOverlay,feedback.busy&&styles.photoOverlayBusy]} accessible accessibilityLabel={`Ảnh ${index+1}: ${feedback.label}${feedback.percent===null?'':` ${feedback.percent}%`}`} accessibilityState={{busy:feedback.busy}} accessibilityLiveRegion="polite">
                 {feedback.busy?(feedback.percent===null?<ActivityIndicator size="large" color={colors.surface}/>:<View style={styles.photoProgressRing} accessibilityRole="progressbar" accessibilityValue={{min:0,max:100,now:feedback.percent}}><View style={[styles.ringHalf,styles.ringRight]}><View style={[styles.ringArc,styles.arcRight,{transform:[{rotate:`${Math.min(feedback.percent,50)*3.6-135}deg`}]}]}/></View><View style={[styles.ringHalf,styles.ringLeft]}><View style={[styles.ringArc,styles.arcLeft,{transform:[{rotate:`${Math.max(0,feedback.percent-50)*3.6+45}deg`}]}]}/></View><Text style={styles.ringText}>{feedback.percent}%</Text></View>):feedback.verified?<View style={styles.verifiedBadge}><MaterialIcons name="check-circle" size={24} color={colors.success}/></View>:null}
                 <View style={styles.photoCaption}><Text style={styles.photoStatus}>{feedback.label}{feedback.percent===null?'':` · ${feedback.percent}%`}</Text></View>
@@ -866,6 +876,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             </View>
             <View style={styles.localPhotoDetails}>
               <Text style={styles.localPhotoTitle}>Ảnh {index+1}</Text>
+              <View style={styles.localPhotoStatus} accessibilityLiveRegion="polite"><MaterialIcons name={statusIcon} size={18} color={feedback.verified?colors.success:colors.secondary}/><Text style={[styles.muted,styles.flex]}>{statusLabel}</Text></View>
               <CrewPhotoInfo triggerVariant="inline" label={`Ảnh ${index+1} · ${c.purpose==='AFTER'?'Sau sửa chữa':c.purpose==='BEFORE'?'Hiện trạng trước sửa':'Đo kiểm'}`} coordinates={c.coordinates} capturedAt={c.capturedAt} localMetadata />
             </View>
             </View>
@@ -889,7 +900,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       </Card>
     </View>
   </SafeAreaScreen>;
-  return <SafeAreaScreen appearance="crew" scroll header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
+  return <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
     {showNotice||showRepairDecision||showLinkedSubmission?<FieldNotice model={noticeModel} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
   </>}>
     <View style={styles.content}>
@@ -964,21 +975,32 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       {draft&&(serverLoaded||localOnly)&&!localRecoveryBlocked?<>
         {!taskReadOnly&&!frozen?<>
         {visitAllowed?<Card style={styles.card}>
-          <Text style={typography.labelLg}>Kết quả tại hiện trường</Text>
+          <View style={styles.summaryHeader}><Text accessibilityRole="header" style={styles.sectionTitle}>Kết quả tại hiện trường</Text><MaterialIcons name="fact-check" size={24} color={colors.primaryDark}/></View>
+          <Text style={styles.muted}>Chọn kết quả phù hợp với thực tế quan sát.</Text>
           <View style={styles.choiceRow} accessibilityRole="radiogroup" accessibilityLabel="Kết quả tại hiện trường">
             {([{value:null,label:'Ghi số đo'},{value:'DEFECT_NOT_OBSERVED',label:'Không thấy lỗi'},{value:'SITE_INACCESSIBLE',label:'Không tiếp cận được'}] as const).map(choice=>{const selected=(visitObservation?.outcome??null)===choice.value;return <CrewPressable key={choice.value??'measure'} accessibilityRole="radio" accessibilityLabel={choice.label} accessibilityState={{selected,disabled:busy||cancelling}} style={({pressed})=>[styles.positionOption,selected&&styles.positionOptionSelected,pressed&&styles.refreshPressed]} disabled={busy||cancelling} onPress={()=>{
               if(busy||cancelling)return;
               setVisitObservation(choice.value?{outcome:choice.value,occurredAt:visitObservation?.occurredAt??new Date().toISOString(),detail:visitObservation?.detail??'',...(choice.value==='DEFECT_NOT_OBSERVED'?{inspectedArea:visitObservation?.inspectedArea??''}:{})}:null);
               setSubmitAttempted(false);
+              setVisitTouched({area:false,detail:false});
             }}><MaterialIcons name={selected?'radio-button-checked':'radio-button-unchecked'} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{choice.label}</Text></CrewPressable>;})}
           </View>
           {visitObservation?<>
-            <Text style={styles.muted}>Thời điểm ghi nhận: {formatVietnamDateTime(visitObservation.occurredAt)}</Text>
-            <Button appearance="warm" variant="text" title="Ghi nhận lại thời điểm" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,occurredAt:new Date().toISOString()});}}/>
-            {visitObservation.outcome==='DEFECT_NOT_OBSERVED'?<View><InputField appearance="warm" label="Phạm vi đã kiểm tra (bắt buộc)" value={visitObservation.inspectedArea??''} error={(visitObservation.inspectedArea?.length??0)>500?'Phạm vi tối đa 500 ký tự.':undefined} multiline onChangeText={inspectedArea=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,inspectedArea});}}/><Text style={styles.muted}>{(visitObservation.inspectedArea?.length??0).toLocaleString('vi-VN')}/500 ký tự</Text></View>:null}
-            <View><InputField appearance="warm" label="Mô tả thực tế (bắt buộc)" value={visitObservation.detail} error={visitObservation.detail.length>1000?'Mô tả tối đa 1000 ký tự.':undefined} multiline onChangeText={detail=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,detail});}}/><Text style={styles.muted}>{visitObservation.detail.length.toLocaleString('vi-VN')}/1.000 ký tự</Text></View>
-            <Text style={styles.muted}>Chỉ bổ sung ảnh, GPS thực tế. PM sẽ xem xét kết quả này.</Text>
-            <Button appearance="warm" variant="secondary" title="Lưu kết quả chuyến kiểm tra" disabled={busy||cancelling} onPress={()=>void run('save')}/>
+            <View style={styles.visitTimestamp}>
+              <MaterialIcons name="schedule" size={20} color={colors.secondary}/>
+              <View style={styles.flex}><Text style={styles.resultLabel}>Thời điểm ghi nhận</Text><Text style={styles.visitTimeValue}>{formatVietnamDateTime(visitObservation.occurredAt)}</Text></View>
+              <CrewPressable accessibilityRole="button" accessibilityLabel="Ghi nhận lại thời điểm" accessibilityState={{disabled:busy||cancelling}} disabled={busy||cancelling} style={({pressed})=>[styles.visitTimeAction,pressed&&styles.refreshPressed]} onPress={()=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,occurredAt:new Date().toISOString()});}}><MaterialIcons name="update" size={20} color={colors.primaryDark}/><Text style={styles.actionLabel}>Cập nhật</Text></CrewPressable>
+            </View>
+            {visitObservation.outcome==='DEFECT_NOT_OBSERVED'?<View style={styles.visitField}>
+              <InputField appearance="warm" containerStyle={styles.visitInput} label="Phạm vi đã kiểm tra (bắt buộc)" placeholder="Nêu đoạn đường, các tấm hoặc dấu mốc đã kiểm tra" value={visitObservation.inspectedArea??''} error={(visitObservation.inspectedArea?.length??0)>500?'Phạm vi tối đa 500 ký tự.':(visitTouched.area||submitAttempted)&&!visitObservation.inspectedArea?.trim()?'Nhập phạm vi đã kiểm tra trước khi gửi.':undefined} multiline numberOfLines={2} autoCapitalize="sentences" onBlur={()=>setVisitTouched(v=>({...v,area:true}))} onChangeText={inspectedArea=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,inspectedArea});}}/>
+              <Text style={[styles.visitCounter,(visitObservation.inspectedArea?.length??0)>500&&styles.errorText]}>{(visitObservation.inspectedArea?.length??0).toLocaleString('vi-VN')}/500 ký tự</Text>
+            </View>:null}
+            <View style={styles.visitField}>
+              <InputField appearance="warm" containerStyle={styles.visitInput} label="Mô tả thực tế (bắt buộc)" placeholder={visitObservation.outcome==='SITE_INACCESSIBLE'?'Nêu trở ngại và vị trí đã tiếp cận được':'Mô tả hiện trạng đã quan sát trong phạm vi kiểm tra'} value={visitObservation.detail} error={visitObservation.detail.length>1000?'Mô tả tối đa 1000 ký tự.':(visitTouched.detail||submitAttempted)&&!visitObservation.detail.trim()?'Nhập mô tả thực tế trước khi gửi.':undefined} multiline numberOfLines={3} autoCapitalize="sentences" onBlur={()=>setVisitTouched(v=>({...v,detail:true}))} onChangeText={detail=>{if(!busy&&!cancelling)setVisitObservation({...visitObservation,detail});}}/>
+              <Text style={[styles.visitCounter,visitObservation.detail.length>1000&&styles.errorText]}>{visitObservation.detail.length.toLocaleString('vi-VN')}/1.000 ký tự</Text>
+            </View>
+            <Button appearance="warm" variant="secondary" icon={<MaterialIcons name="save-alt" size={20} color={colors.primaryDark}/>} title="Lưu kết quả chuyến kiểm tra" loading={busy&&busyAction==='save'} disabled={busy||cancelling} onPress={()=>{Keyboard.dismiss();void run('save');}}/>
+            <Text style={styles.muted}>Lưu trên thiết bị. Gửi hồ sơ ở cuối màn khi đã kiểm tra đầy đủ.</Text>
           </>:null}
         </Card>:null}
         {!visitObservation?<>
@@ -1131,6 +1153,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               {evidenceCard}
             </ScrollView>
             {photoBatchActions}
+            <Modal visible={!!localPreview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setLocalPreview(null)}>
+              <View style={styles.previewBackdrop} accessibilityViewIsModal>
+                {localPreview?<Image accessibilityLabel="Ảnh bằng chứng trên thiết bị" source={{uri:localPreview}} style={styles.previewImage} resizeMode="contain"/>:null}
+                <Button appearance="warm" variant="secondary" title="Đóng ảnh trên thiết bị" style={styles.previewClose} onPress={()=>setLocalPreview(null)}/>
+              </View>
+            </Modal>
           </FieldEvidenceScreen></SafeAreaProvider>
         </Modal>:null}
         {block&&(!signedMode||localRecoveryBlocked)?<Text style={styles.muted}>{block}</Text>:null}
@@ -1140,7 +1168,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <Button appearance="warm" variant="primary" title="Mở theo dõi thi công" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>
         </Card>:null}
         {!signedMode&&!taskReadOnly&&!frozen&&!normalMeasurement?<View style={styles.submitActions}>
-          <Button appearance="warm" variant="primary" title={visitObservation?'Gửi kết quả chuyến kiểm tra':supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!visitObservation&&!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>void run('submit')}/>
+          <Button appearance="warm" variant="primary" title={visitObservation?'Gửi kết quả chuyến kiểm tra':supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!visitObservation&&!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>{if(visitObservation)setVisitTouched({area:true,detail:true});void run('submit');}}/>
           {submitIssue?<View>
             <Text style={styles.errorText} accessibilityLiveRegion="polite">{submitIssueSample?`${fieldMeasurementTitle(submitIssueSample.type)} · `:''}{submitIssue.message}</Text>
             <Button appearance="warm" variant="text" title={submitIssue.section==='measurements'?'Mở số đo':submitIssue.section==='position'?'Mở vị trí':'Mở ảnh bằng chứng'} onPress={()=>openSubmitIssue(submitIssue)}/>
@@ -1191,6 +1219,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 }
 
 const styles = StyleSheet.create({
+  visitTimestamp:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
+  visitTimeValue:{...typography.labelLg,color:colors.neutral},
+  visitTimeAction:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,borderRadius:radius.md},
+  visitField:{gap:spacing.xs,marginTop:spacing.sm},
+  visitInput:{marginBottom:0},
+  visitCounter:{...typography.caption,color:colors.secondary,textAlign:'right',fontVariant:['tabular-nums']},
   evidenceScroll:{flex:1},
   evidenceScrollContent:{padding:spacing.md},
   photoBatchActions:{gap:spacing.sm,padding:spacing.md,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},
@@ -1328,6 +1362,10 @@ const styles = StyleSheet.create({
   localPhotoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.sm },
   localPhotoFrame: { width: 112 },
   localPhotoDetails: { flex: 1, minWidth: 120, gap: spacing.xs },
+  localPhotoStatus: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
+  localPhotoPlaceholder: {flex:1,alignItems:'center',justifyContent:'center',gap:spacing.xs,padding:spacing.sm},
+  emptyPhotoGroup: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  emptyPhotoThumb: {width:112,aspectRatio:1,borderWidth:1,borderStyle:'dashed',borderColor:colors.border,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
   localPhotoTitle: { ...typography.titleMd, color: colors.neutral },
   addPhotoFooter: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
   photoFrame: {aspectRatio:1,borderRadius:radius.md,overflow:'hidden',backgroundColor:colors.surfaceAlt,borderWidth:1,borderColor:colors.border},

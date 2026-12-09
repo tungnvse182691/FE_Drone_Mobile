@@ -19,7 +19,10 @@ test('C3 FIELD review is state-specific and never granted by presentation when g
   assert.equal(model(state,()=>null,'missing first-start').fieldLabel,null);
  }
  for(const state of ['NewAssigned','Accepted','Rejected','Cancelled','unknown'])assert.equal(model(state,()=>null,null).fieldLabel,null);
- assert.match(model('Submitted',()=>null,null).summary,/chưa.*hoàn tất sửa chữa/i);
+ assert.match(model('Submitted',()=>null,null).summary,/Đã gửi hồ sơ đo kiểm/);
+ assert.doesNotMatch(model('Submitted',()=>null,null).summary,/sửa chữa|nghiệm thu/);
+ assert.match(model('Submitted',()=>null,null,'NORMAL').summary,/Đã nộp hồ sơ sửa chữa/);
+ assert.doesNotMatch(model('Submitted',()=>null,null,'NORMAL').summary,/đang đánh giá|nghiệm thu/);
  assert.match(model('SupplementRequired',()=>null,null).summary,/bổ sung/i);
  assert.match(model('unknown',()=>null,null).summary,/chưa.*xác nhận/i);
 });

@@ -181,14 +181,15 @@ function currentCrewActor(): string | null {
 }
 
 /** Presentation only: existing command/capability guards remain the authority. */
-export function crewDetailPresentation(status: string | null | undefined, commandBlock: (action: FieldCommandAction) => string | null, reviewBlock: string | null) {
+export function crewDetailPresentation(status: string | null | undefined, commandBlock: (action: FieldCommandAction) => string | null, reviewBlock: string | null, mode = 'FIELD') {
+  const repair = mode === 'NORMAL' || mode === 'CONDITIONAL_FT';
   const states: Record<string, { summary: string; commands: FieldCommandAction[]; fieldLabel?: string }> = {
     NewAssigned: { summary: 'Xem hướng dẫn trước khi nhận việc.', commands: ['accept', 'reject'] },
-    Accepted: { summary: 'Bạn đã nhận nhiệm vụ. Bắt đầu khi sẵn sàng đo kiểm tại hiện trường.', commands: ['start'] },
-    InProgress: { summary: 'Đang đo kiểm. Tiếp tục ghi nhận số đo và bằng chứng hiện trường.', commands: [], fieldLabel: 'Tác nghiệp hiện trường' },
-    Submitted: { summary: 'Đã gửi hồ sơ đo kiểm, chưa phải xác nhận hoàn tất sửa chữa. Xem hồ sơ và theo dõi phản hồi.', commands: [], fieldLabel: 'Xem hồ sơ đã gửi' },
+    Accepted: { summary: repair ? 'Bạn đã nhận nhiệm vụ. Xem phương án và điều kiện trước khi tác nghiệp.' : 'Bạn đã nhận nhiệm vụ. Bắt đầu khi sẵn sàng đo kiểm tại hiện trường.', commands: ['start'] },
+    InProgress: { summary: repair ? 'Tiếp tục theo các mốc sửa chữa và điều kiện hiện tại bên dưới.' : 'Đang đo kiểm. Tiếp tục ghi nhận số đo và bằng chứng hiện trường.', commands: [], fieldLabel: 'Tác nghiệp hiện trường' },
+    Submitted: { summary: repair ? 'Đã nộp hồ sơ sửa chữa. Theo dõi kết quả đánh giá từ quản lý.' : 'Đã gửi hồ sơ đo kiểm. Theo dõi kết quả đánh giá từ quản lý.', commands: [], fieldLabel: 'Xem hồ sơ đã gửi' },
     SupplementRequired: { summary: 'Nhiệm vụ cần bổ sung hồ sơ. Xem yêu cầu và kiểm tra điều kiện trước khi bổ sung.', commands: [], fieldLabel: 'Xem hồ sơ cần bổ sung' },
-    Completed: { summary: 'Nhiệm vụ đã hoàn thành. Xem hồ sơ và kết quả xử lý bên dưới.', commands: [], fieldLabel: 'Xem hồ sơ kết quả' },
+    Completed: { summary: repair ? 'Nhiệm vụ đã hoàn thành. Xem hồ sơ và kết quả xử lý bên dưới.' : 'Nhiệm vụ đo kiểm đã hoàn thành. Xem hồ sơ và kết quả đánh giá bên dưới.', commands: [], fieldLabel: 'Xem hồ sơ kết quả' },
     Rejected: { summary: 'Nhiệm vụ đã bị từ chối. Xem thông tin và lịch sử xử lý.', commands: [] },
     Cancelled: { summary: 'Nhiệm vụ đã hủy. Thông tin và lịch sử được giữ để tra cứu.', commands: [] },
   };
@@ -313,7 +314,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
   };
   const fieldBlock = !fresh.detail ? 'Chưa tải dữ liệu nhiệm vụ.' : fieldCapabilityBlock(fresh.detail,fresh.etag??'',actor,'review');
   const blocked = (action: FieldCommandAction) => !ready || busy || pending || !fresh.detail || !!fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action);
-  const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock);
+  const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock, fresh.rawMode);
   return (
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
       <CrewContentTransition ready={ready}>
@@ -348,7 +349,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           <Text accessibilityLiveRegion="polite" style={styles.detailRecoveryBody}>{notice || 'Lệnh đã lưu trên máy. Kiểm tra kết quả để tiếp tục.'}</Text>
           <View style={styles.detailRecoveryActions}>
             <CrewPressable accessibilityRole="button" accessibilityLabel="Kiểm tra kết quả" accessibilityState={{ disabled: busy, busy }} testID="crew-detail-refresh" disabled={busy} style={({ pressed }) => [styles.detailCheck, pressed && styles.detailCheckPressed]} onPress={() => void run()}>
-              {busy ? <ActivityIndicator size="small" color={colors.primaryDark} /> : null}
+              {busy ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <MaterialIcons name="refresh" size={22} color={colors.onPrimary} accessible={false}/>}
               <Text style={styles.detailCheckLabel}>{busy ? 'Đang xử lý…' : 'Kiểm tra kết quả'}</Text>
             </CrewPressable>
             {record?.phase === 'pending' ? <Button appearance="warm" variant="text" title="Gửi lại đúng lệnh cũ" disabled={busy || record.scope !== scope} pressedStyle={styles.detailRecoveryPressed} onPress={() => void run(undefined, true)} /> : null}
@@ -357,8 +358,8 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       ) : <Card style={[styles.card, styles.detailCard, styles.detailState]}>
         <View style={styles.sectionHeading}>
           <Text style={[styles.detailTasteHeading,styles.detailStateHeading,styles.flex]}>Tình trạng hiện tại</Text>
-          <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại / đối soát" accessibilityState={{disabled:busy,busy}} testID="crew-detail-refresh" disabled={busy} style={[styles.refreshButton,styles.detailRefresh]} onPress={()=>void run()}>
-            {busy?<ActivityIndicator size="small" color={colors.primaryDark}/>:<MaterialIcons name="refresh" size={24} color={colors.primaryDark}/>}
+          <CrewPressable accessibilityRole="button" accessibilityLabel={busy?'Đang tải lại và đối soát nhiệm vụ':'Tải lại và đối soát nhiệm vụ'} accessibilityState={{disabled:busy,busy}} testID="crew-detail-refresh" disabled={busy} style={[styles.refreshButton,styles.detailRefresh]} onPress={()=>void run()}>
+            {busy?<ActivityIndicator size="small" color={colors.primaryDark}/>:<MaterialIcons name="refresh" size={24} color={colors.primaryDark} accessible={false}/>}
           </CrewPressable>
         </View>
         <Text style={styles.detailStateBody}>{presentation.summary}</Text>
@@ -397,11 +398,12 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
           </CrewPressable>
         </Card> : null}
         {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
-      {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
-        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
       {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
       {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
+      {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+        deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
+        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
       {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} /> : null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>

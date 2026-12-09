@@ -77,6 +77,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   const primaryPhotoReady = !!draft?.captures.some(c=>c.purpose===(mode==='measurement'?'MEASUREMENT':'BEFORE'));
   const afterReady = !!draft?.captures.some(c=>c.purpose==='AFTER');
   const photoCount = draft?.captures.length??0;
+  const pendingPhotoCount = draft?.captures.filter(c=>!c.verified&&c.cancelState!=='CONFIRMED').length??0;
   const previewDate = new Date();
   const gpsText = coords ? `GPS ${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}` : locationStatus === 'locating' ? 'Đang lấy GPS…' : 'Chưa có GPS · Chọn Lấy lại GPS để thử lại';
   const savePhoto = async (uri: string, mediaType: string, camera: boolean, metadata?: CaptureMetadata) => {
@@ -89,7 +90,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
     try {
       const value=await captureFieldPhoto(context,uri,mode==='after'?'AFTER':mode==='measurement'?'MEASUREMENT':'BEFORE',mediaType,metadata?.coordinates??null,camera,normalAfter&&postRepairCapture,metadata?.capturedAt,{...context,data:task.detail!,etag:task.etag??''});
       if(!activeRef.current||!matches(context))return;
-      setDraft(value);setNotice(camera&&!metadata?.coordinates?'Đã lưu ảnh vào nháp, chưa lấy được GPS cho ảnh này. Xem trong Thông tin ảnh tại hồ sơ.':'Đã lưu ảnh vào nháp riêng của nhiệm vụ; chưa tải ảnh lên hoặc gửi hồ sơ.');
+      setDraft(value);setNotice(camera&&!metadata?.coordinates?'Ảnh vừa lưu chưa có GPS. Xem Thông tin ảnh trong hồ sơ.':'');
     } catch(error) {if(activeRef.current&&matches(context))setNotice(fieldErrorMessage(error));}
     finally {savingRef.current=false;if(activeRef.current&&matches(context))setBusy(false);}
   };
@@ -292,12 +293,15 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
       </View>
 
       <View style={styles.bottomSheet}>
-
-        <Button appearance="warm" variant="primary" title="Đo kiểm và hồ sơ hiện trường" disabled={busy || !ready} onPress={handleConfirm} />
-
-        <Text style={[typography.caption, styles.sheetHint]}>
-          {notice || 'Ảnh lưu vào nháp, chưa gửi. GPS được giữ theo ảnh gốc.'}
-        </Text>
+        <View style={styles.savedFeedback} accessibilityLiveRegion="polite" accessibilityState={{busy}}>
+          <View style={styles.savedIcon}><MaterialIcons name={busy?'save':photoCount?'photo-library':'add-a-photo'} size={24} color={colors.primaryDark}/></View>
+          <View style={styles.savedCopy}>
+            <Text style={styles.savedTitle}>{busy?'Đang lưu ảnh…':!ready?'Đang mở ảnh đã lưu…':photoCount?`Đã lưu ${photoCount} ảnh trên thiết bị`:'Chưa có ảnh trên thiết bị'}</Text>
+            <Text style={styles.sheetHint}>{pendingPhotoCount?`${pendingPhotoCount} ảnh chờ đồng bộ · Tiếp tục trong hồ sơ.`:photoCount?'Xem ảnh và trạng thái đồng bộ trong hồ sơ.':'Chụp ảnh để bổ sung hồ sơ hiện trường.'}</Text>
+          </View>
+        </View>
+        {notice?<Text accessibilityRole="alert" style={styles.sheetHint}>{notice}</Text>:null}
+        <Button appearance="warm" variant="primary" title="Quay về hồ sơ hiện trường" disabled={busy || !ready} onPress={handleConfirm} />
       </View>
     </SafeAreaView>
   );
@@ -552,8 +556,12 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   sheetHint: {
-    ...typography.caption,
+    ...typography.bodyMd,
     color: colors.secondary,
     textAlign: 'left',
   },
+  savedFeedback: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  savedIcon: {width:48,height:48,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+  savedCopy: {flex:1,gap:spacing.xs},
+  savedTitle: {...typography.labelLg,color:colors.neutral},
 });

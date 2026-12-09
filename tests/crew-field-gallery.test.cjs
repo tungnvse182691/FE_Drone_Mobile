@@ -17,7 +17,11 @@ test('Crew gallery reads the granted content URI and preserves it before the pic
  assert.equal(options.copyToCacheDirectory,false,'Expo Go shared DocumentPicker cache is outside the experience file sandbox');
  assert.equal(captured[1],'content://photos/qa');assert.equal(captured[5],false,'gallery must not invent camera provenance');
  const thumbs=s.nodes().find(n=>n.type==='ViewFinder').props;
- assert.ok(JSON.stringify(thumbs).includes('Đã lưu nháp'));s.unmount();
+ assert.ok(JSON.stringify(thumbs).includes('Đã lưu nháp'));
+ const savedText=JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
+ assert.match(savedText,/Đã lưu 1 ảnh trên thiết bị/);assert.match(savedText,/1 ảnh chờ đồng bộ/);
+ assert.ok(s.nodes().some(n=>n.type==='Button'&&n.props.title==='Quay về hồ sơ hiện trường'));
+ s.unmount();
 });
 
 test('MeasureOnly camera saves MEASUREMENT even when a stale BEFORE route is supplied',async()=>{

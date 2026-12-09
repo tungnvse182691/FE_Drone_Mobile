@@ -399,7 +399,7 @@ test('NORMAL snapshot saves an unsigned assessment once and then exposes local S
   '../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},
   '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewNormalOffline':{recordNormalOfflineStep:async(...args)=>{calls++;assert.deepEqual(args,[f.h.identity,f.h.project,f.h.task,'assessment']);return wait.promise;}},
-  '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft,signedCaptureReady:load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})).signedCaptureReady},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},'../../api/crewOfflinePreparation':{}
  }});
  ui.render();await ui.flush();assert.equal(calls,0);
