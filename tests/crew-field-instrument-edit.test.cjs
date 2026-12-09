@@ -7,6 +7,29 @@ vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T0
 
 function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(row,label);row.props.onPress();s.render();}
 
+test('G03 submitted evidence keeps verified thumbnail, authenticated viewer arguments and server metadata together',()=>{
+ const declaration={captureOriginId:'capture',purpose:'BEFORE',checksumSha256:'abc',coordinates:{latitude:10,longitude:106},capturedAt:'2026-12-09T01:00:00Z'};
+ const calls=[];
+ const s=screen('app/(crew)/field-review.tsx',{
+  expose:'SubmittedEvidence',exportName:'SubmittedEvidence',
+  props:{submission:{},busy:false,draft:{captures:[{id:'capture',verified:true,uri:'file:///verified-photo',checksum:'ABC',upload:{fileId:'file'}}]},onOpen:(...args)=>calls.push(args)},
+  modules:{'expo-crypto':{},'./tasks':{},
+   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
+   '../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
+   '../../src/api/crewFieldReadback':{fieldEvidenceForReadback:()=>[{declaration,fileId:'file'}]}},
+ });
+ s.render();
+ assert.equal(s.nodes().find(n=>n.type==='Image').props.source.uri,'file:///verified-photo');
+ const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem ảnh 1: Hiện trạng');
+ action.props.onPress();assert.deepEqual(calls,[['file','abc']]);
+ const metadata=s.nodes().find(n=>n.type==='CrewPhotoInfo');
+ assert.equal(metadata.props.coordinates,declaration.coordinates);assert.equal(metadata.props.serverMetadata,true);
+ s.nodes().find(n=>n.type==='Image').props.onError();s.render();
+ assert.equal(s.nodes().some(n=>n.type==='Image'),false,'failed local thumbnail must fall back without changing the server viewer');
+ assert.ok(s.nodes().some(n=>n.props.accessibilityLabel==='Xem ảnh 1: Hiện trạng'));
+ s.unmount();
+});
+
 // Executes the shipped screen hooks and handlers; native rendering is checked separately.
 async function mounted(instrument, command = null, initial = {}, status, submission, mode = 'MEASURE_ONLY', policyRules = [], restoredMeasurements, requiredMeasurementType = 4) {
   const context = {actor:'crew', scope:'session', environment:'test', projectId:'project', taskId:'task'};
@@ -48,6 +71,28 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
   if(status!=='Submitted'&&!command) {s.press('Chỉnh số đo');s.render();expand(s,`Sửa ${{DepressionDepth:'Độ sâu chỗ lõm'}[initial.type ?? (requiredMeasurementType === 1 ? 'DepressionDepth' : 'Area')]??'Diện tích hư hại'}`);s.render();}
   return {s,calls,saved:()=>saved,input:()=>s.nodes().find(n=>n.type==='InputField'&&n.props.label==='Dụng cụ đo thực tế')};
 }
+
+test('G03 measurement completion explains missing fields without saving or discarding a partial draft',async()=>{
+ const h=await mounted('',null,{method:'',value:0});
+ h.s.press('Xong số đo này');h.s.render();
+ assert.ok(h.input(),'incomplete editor remains open');
+ assert.match(h.input().props.error,/Nhập dụng cụ/);
+ assert.match(h.s.nodes().find(n=>n.props.label==='Phương pháp đo thực tế').props.error,/Nhập phương pháp/);
+ assert.equal(h.calls.length,0);
+ h.s.press('Lưu nháp số đo');await h.s.flush();
+ assert.equal(h.saved().measurements[0].value,0);
+ assert.equal(h.saved().measurements[0].instrument,'');
+ h.s.press('Chỉnh số đo');h.s.render();expand(h.s,'Sửa Diện tích hư hại');
+ h.s.input('Dụng cụ đo thực tế','Thước');h.s.input('Phương pháp đo thực tế','Đo trực tiếp');
+ assert.match(h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' '),/Chưa lưu thay đổi/);
+ h.s.press('Xong số đo này');h.s.render();
+ assert.equal(h.input(),undefined);assert.equal(h.calls.length,1,'Done never replaces durable save');
+ h.s.press('Lưu nháp số đo');await h.s.flush();
+ h.s.press('Chỉnh số đo');h.s.render();expand(h.s,'Sửa Diện tích hư hại');
+ assert.equal(h.input().props.value,'Thước');
+ assert.match(h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' '),/Đã lưu trên thiết bị/);
+ assert.equal(h.saved().command,null);h.s.unmount();
+});
 
 test('FIELD position editor has no unknown radio and keeps an unselected draft incomplete',async()=>{
  const h=await mounted('Thước');
@@ -225,7 +270,8 @@ for(const editor of ['measurements','position'])test('FIELD '+editor+' modal own
  const safe=provider.props.children.flat(Infinity).find(n=>n.type==='SafeAreaScreen');assert.ok(safe);assert.equal(safe.props.keyboardAware,true);assert.equal(safe.props.scroll,true);assert.equal(safe.props.appearance,'crew');
  for(const control of h.s.nodes().filter(n=>n.type==='Button'||n.type==='InputField'))assert.equal(control.props.appearance,'warm','deep editors keep the Crew controls appearance');
  const before=JSON.stringify(h.saved());const count=h.calls.length;
- await safe.props.header.props.onBack();await h.s.flush();
+ const header=typeof safe.props.header.props.onBack==='function'?safe.props.header:safe.props.header.props.children.flat(Infinity).find(n=>n.type==='AppHeader');
+ await header.props.onBack();await h.s.flush();
  assert.equal(h.calls.length,count+1);assert.equal(JSON.stringify(h.saved()),before,'layout must preserve stored measurements, proof and command');h.s.unmount();
 });
 

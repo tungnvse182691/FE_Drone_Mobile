@@ -49,6 +49,7 @@ test('Crew FIELD header stays outside scroll padding and measurement cards retai
  const safe=s.nodes().find(n=>n.type==='SafeAreaScreen');
  const headerChildren=[safe.props.header,...[safe.props.header.props.children].flat(Infinity)].filter(Boolean);
  assert.ok(headerChildren.some(n=>n.type==='AppHeader'),'branded header remains in the fixed header slot beside the compact notice');
- assert.ok(!s.nodes().some(n=>n.type==='AppHeader'),'header is not duplicated inside the scrolling content');
+ const contentNodes=n=>Array.isArray(n)?n.flatMap(contentNodes):n&&typeof n==='object'?[n,...contentNodes(n.props?.children)]:[];
+ assert.ok(!contentNodes(safe.props.children).some(n=>n.type==='AppHeader'),'header is not duplicated inside the scrolling content');
  assert.ok(styles('field-review').card.gap>0);s.unmount();
 });

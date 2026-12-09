@@ -66,7 +66,7 @@ function screen(file, options = {}) {
   };
   const reporter = h.load('src/store/reporter.ts');
   const uploads = h.load('src/store/uploads.ts');
-  const native = {Keyboard:{isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
+  const native = {Keyboard:{dismiss(){},isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
   for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
   const modules = {
@@ -149,7 +149,7 @@ function screen(file, options = {}) {
     if (typeof n !== 'object') return [];
     if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type)))
       return [n, ...walk(n.type(n.props))];
-    return [n, ...walk(n.props?.children)];
+    return [n, ...walk(n.type === 'SafeAreaScreen' ? n.props?.header : null), ...walk(n.props?.children)];
   };
   const nodes = () => walk(tree);
   const initialOtp = file.endsWith('/otp-verify.tsx') && !options.harness && !options.unconfirmedOtp && params.expiresAt ? seedOtp(params) : null;
