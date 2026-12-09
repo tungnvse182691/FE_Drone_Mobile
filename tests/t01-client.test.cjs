@@ -37,6 +37,25 @@ function harness(env = {}, platform = 'web') {
   return {...client,calls,events,timers,login,logout(){credentials={access:null,refresh:null};},get credentials(){return credentials;},ok,fail,record,until};
 }
 
+for(const outcome of ['success','failed-refresh','still-unauthorized'])test(`G01 notification auth_unauthorized ${outcome} is bounded and login can recover`,async()=>{
+ const h=harness();let refreshed=false,refreshes=0;
+ h.apiClient.defaults.adapter=async c=>{h.record(c);if(!refreshed||outcome==='still-unauthorized')throw h.fail(c,401,'auth_unauthorized');return h.ok(c);};
+ h.bareClient.defaults.adapter=async c=>{refreshes++;if(outcome==='failed-refresh')throw h.fail(c,401,'refresh_token_invalid');
+  refreshed=true;return {...h.ok(c),data:{accessToken:token('A','session-A',2),refreshToken:'fixture-rotated',user:{id:'A'}}};};
+ const result=await h.apiClient.get('/notifications?limit=25').catch(e=>e);
+ assert.equal(refreshes,1);assert.equal(h.timers.length,0);assert.equal(h.calls.length,outcome==='failed-refresh'?1:2);
+ if(outcome==='success')assert.equal(result.status,200);else assert.ok(result instanceof axios.AxiosError);
+ if(outcome==='failed-refresh')assert.ok(h.events.includes('logout'));
+ h.login('B','session-B');h.apiClient.defaults.adapter=async c=>{h.record(c);return h.ok(c);};
+ await h.apiClient.get('/notifications?limit=25');assert.equal(h.calls.at(-1).auth,`Bearer ${token('B','session-B')}`);
+});
+
+for(const [status,code] of [[403,'access_forbidden'],[422,'upload_validation_failed']])test(`G01 upload ${status} has no automatic refresh/retry`,async()=>{
+ const h=harness();h.apiClient.defaults.adapter=async c=>{h.record(c);throw h.fail(c,status,code);};
+ await assert.rejects(h.apiClient.post('/uploads',{fileName:'retained.jpg'},{headers:{'Idempotency-Key':'fixture-key'}}));
+ assert.equal(h.calls.length,1);assert.equal(h.timers.length,0);assert.deepEqual(h.events,[]);
+});
+
 for(const failure of [503,undefined]) test(`POST ${failure??'timeout'} cannot retry A as B during backoff`,async()=>{
   const h=harness();h.apiClient.defaults.adapter=async c=>{h.record(c);if(h.calls.length===1)throw h.fail(c,failure);return h.ok(c);};
   const result=h.apiClient.post('/reports',{description:'fixture'},{headers:{'Idempotency-Key':'fixture-key'}}).catch(e=>e);

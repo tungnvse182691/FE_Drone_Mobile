@@ -7,6 +7,7 @@ import { currentQueueIdentity, type QueueIdentity } from '../offline/upload-queu
 import type { RepairIdentity } from './crewRepairDraft';
 import { uuidv4 } from '../utils/uuid';
 import { DEFECT_TYPE_OPTIONS } from '../constants/defect-types';
+import { parseMeasurementText } from '../utils/measurementInput';
 
 export const discoveryStates = {
   DRAFT: 'Nháp ghi nhận', PENDING_PM: 'Chờ quản lý xem xét', SUPPLEMENT_REQUIRED: 'Cần bổ sung',
@@ -45,6 +46,50 @@ export function newDiscoveryForm(): DiscoveryForm {
     measurements: {}, stopConditions: {} };
 }
 export const emptyDiscoveryMeasurement: DiscoveryMeasurement = { state: 'UNKNOWN', value: '', unknownReason: '', dimension: '', instrument: '', method: '' };
+export const discoveryMeasurementTypes = ['DepressionDepth', 'SlabFaultingHeight', 'ShoulderErosionExtent', 'Area', 'DepressionLength', 'DepressionWidth'] as const;
+export function discoveryMeasurementDimension(code: string) {
+  return code === 'Area' ? 'AREA' : discoveryMeasurementTypes.some(type => type === code) ? 'LENGTH' : null;
+}
+export function discoveryMeasurementDimensionLabel(code: string) {
+  return code === 'Area' ? 'Diện tích' : discoveryMeasurementDimension(code) === 'LENGTH' ? 'Chiều dài' : 'Loại số đo chưa hợp lệ';
+}
+const discoveryTextLimits = { instrument: 260, method: 260, unknownReason: 500 } as const;
+class DiscoveryValidationError extends Error {
+  constructor(readonly code: string, readonly detail: string) { super(code); }
+}
+
+/** Device-clock preflight only. Server receive time remains authoritative. */
+function discoveryTimestamp(value: unknown): number {
+  if (typeof value !== 'string') return NaN;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match) return NaN;
+  const [, year, month, day, hour, minute, second] = match.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
+    hour < 24 && minute < 60 && second < 60 ? Date.parse(value) : NaN;
+}
+function discoveryCoordinatesValid(longitude: unknown, latitude: unknown) {
+  return longitude === null && latitude === null || typeof longitude === 'number' && Number.isFinite(longitude) &&
+    longitude >= -180 && longitude <= 180 && typeof latitude === 'number' && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90;
+}
+function discoveryCaptureMessage(photo: { capturedAt: string | null; longitude: number | null; latitude: number | null }, now: number): string | null {
+  if (photo.capturedAt !== null) {
+    const captured = discoveryTimestamp(photo.capturedAt);
+    if (!Number.isFinite(captured)) return 'Thời gian chụp ảnh chưa hợp lệ. Ảnh và nháp vẫn được giữ để kiểm tra.';
+    if (captured > now) return 'Thời gian chụp ảnh đang ở tương lai. Kiểm tra đồng hồ thiết bị và ảnh; ảnh và nháp vẫn được giữ.';
+  }
+  return discoveryCoordinatesValid(photo.longitude, photo.latitude) ? null : 'Tọa độ ảnh chưa hợp lệ. Cần đủ kinh độ và vĩ độ trong phạm vi hợp lệ; ảnh vẫn được giữ.';
+}
+export function discoveryEvidenceMessage(evidence: readonly DiscoveryPhoto[], now = Date.now()): string | null {
+  if (evidence.length > 20) return 'Mỗi ghi nhận tối đa 20 ảnh. Chọn lại ảnh cần gửi; nháp vẫn được giữ.';
+  for (const photo of evidence) {
+    if (!photo || !crew.isCrewResourceId(photo.fileId) || !/^[a-f0-9]{64}$/.test(photo.checksumSha256)) return 'Mã tệp hoặc mã kiểm tra ảnh chưa hợp lệ. Ảnh và nháp vẫn được giữ.';
+    const message = discoveryCaptureMessage(photo, now);
+    if (message) return message;
+  }
+  if (new Set(evidence.map(photo => photo.fileId.toLowerCase())).size !== evidence.length) return 'Danh sách ảnh bị trùng mã tệp. Kiểm tra lại ảnh đã chọn.';
+  return null;
+}
 export const discoveryEditable = (state: State) => state === 'DRAFT' || state === 'SUPPLEMENT_REQUIRED';
 export const discoveryParentOpen = (status: string | null | undefined) => status === 'InProgress' || status === 'SupplementRequired';
 export function activeDiscoveryGrant(grant: DiscoveryGrant, now = Date.now()) {
@@ -188,7 +233,7 @@ export function discoverySubmissionPhotos(remote: Discovery) {
   const evidence = previousSubmission(remote)?.evidence;
   if (!Array.isArray(evidence)) return [];
   const photos = evidence as DiscoveryPhoto[];
-  if (photos.length > 20 || photos.some(photo => !crew.isCrewResourceId(photo?.fileId) || !/^[a-f0-9]{64}$/.test(photo.checksumSha256)))
+  if (discoveryEvidenceMessage(photos, Infinity))
     throw Error('discovery_readback_invalid');
   return photos;
 }
@@ -334,7 +379,7 @@ export async function openDiscovery(identity: QueueIdentity, scope: DiscoverySco
       const code = discoveryErrorCode(error);
       // Only explicit command-level rejection releases the immutable intent. An
       // authority check may have hidden a previously committed server receipt.
-      if (['concurrency_conflict', 'validation_error', 'evidence_scope_mismatch', 'defect_type_invalid', 'invalid_state_transition', 'origin_content_conflict', 'idempotency_key_reused'].includes(code))
+      if (['concurrency_conflict', 'validation_error', 'field_observed_at_invalid', 'evidence_scope_mismatch', 'defect_type_invalid', 'invalid_state_transition', 'origin_content_conflict', 'idempotency_key_reused'].includes(code))
         await settle(command);
       throw error;
     }
@@ -367,6 +412,19 @@ export async function openDiscovery(identity: QueueIdentity, scope: DiscoverySco
       await assertLocalEditable();
       await assertParent(identity, scope, true);
       const body = buildDiscoveryBody(local.form, grant);
+      const history = await crew.getFieldTaskHistoryReal(scope.projectId, scope.taskId);
+      crewReadGuard(identity);
+      const assignment = history.assignments.find(item => item.id === scope.assignmentId && item.assignedToUserId === identity.actor);
+      if (!assignment) throw Error('discovery_assignment_changed');
+      if (Date.parse(body.observedAt) < Date.parse(assignment.assignedAt)) throw Error('field_observed_at_invalid');
+      const localPhotos = (await (await photos(local)).read())!;
+      if (localPhotos.captures.length > 20 || new Set(localPhotos.captures.map(photo => photo.id)).size !== localPhotos.captures.length)
+        throw new DiscoveryValidationError('field_observation_evidence_invalid', 'Mỗi ghi nhận tối đa 20 ảnh và không được trùng mã ảnh. Nháp vẫn được giữ.');
+      for (const capture of localPhotos.captures) {
+        const message = discoveryCaptureMessage({ capturedAt: capture.capturedAt, longitude: capture.coordinates?.longitude ?? null,
+          latitude: capture.coordinates?.latitude ?? null }, Date.now());
+        if (message) throw new DiscoveryValidationError('field_observation_evidence_invalid', message);
+      }
       if (grant) {
         const latest = (await listDiscoveryGrants(identity, scope)).find(item => item.id === grant.id);
         if (!latest || !activeDiscoveryGrant(latest) || latest.version !== grant.version) throw Error('field_observation_grant_not_active');
@@ -390,6 +448,8 @@ export async function openDiscovery(identity: QueueIdentity, scope: DiscoverySco
         if (!draft.captures[index].verified) draft = await uploadFieldCapture(draft, index, runtime);
       }
       const previous = head.state === 'SUPPLEMENT_REQUIRED' ? discoverySubmissionPhotos(head) : [];
+      const localFileIds = draft.captures.map(capture => capture.upload?.fileId);
+      if (new Set(localFileIds).size !== localFileIds.length) throw Error('field_observation_evidence_invalid');
       const evidenceById = new Map(previous.map(photo => [photo.fileId, photo]));
       for (const capture of draft.captures) {
         if (!capture.verified || capture.upload?.status !== 'VERIFIED') throw Error('field_observation_evidence_invalid');
@@ -398,7 +458,8 @@ export async function openDiscovery(identity: QueueIdentity, scope: DiscoverySco
           capturedAt: capture.capturedAt, longitude: capture.coordinates?.longitude ?? null, latitude: capture.coordinates?.latitude ?? null });
       }
       const evidence = [...evidenceById.values()];
-      if (!evidence.length || evidence.length > 20) throw Error('field_observation_evidence_invalid');
+      const evidenceMessage = discoveryEvidenceMessage(evidence);
+      if (evidenceMessage) throw new DiscoveryValidationError('field_observation_evidence_invalid', evidenceMessage);
       for (const photo of evidence) {
         const file = await crew.getCrewFileMetadata(photo.fileId);
         crewReadGuard(identity);
@@ -449,8 +510,11 @@ export type DiscoveryMeasurementFieldErrors = {
 };
 export type DiscoveryFieldErrors = {
   description?: string;
+  defectTypeCode?: string;
+  severity?: string;
   observedAt?: string;
   grant?: string;
+  measurementList?: string;
   scope: Partial<Record<'fromMeters' | 'toMeters' | 'offsetFromMeters' | 'offsetToMeters', string>>;
   chainage?: string;
   segmentConfirmed?: string;
@@ -458,24 +522,30 @@ export type DiscoveryFieldErrors = {
 };
 
 export function hasDiscoveryFieldErrors(errors: DiscoveryFieldErrors): boolean {
-  return !!(errors.description || errors.observedAt || errors.grant || errors.chainage || errors.segmentConfirmed ||
+  return !!(errors.description || errors.defectTypeCode || errors.severity || errors.observedAt || errors.grant || errors.measurementList || errors.chainage || errors.segmentConfirmed ||
     Object.values(errors.scope).some(Boolean) ||
     Object.values(errors.measurements).some(item => Object.values(item).some(Boolean)));
 }
 
-/** Per-field validation mirroring buildDiscoveryBody without loosening or adding new BE rules. */
+/** One preflight for UI and NEW submission construction, including restored drafts. Never used to rewrite a pending command. */
 export function validateDiscoveryForm(form: DiscoveryForm, grant?: DiscoveryGrant, now = Date.now()): DiscoveryFieldErrors {
   const errors: DiscoveryFieldErrors = { scope: {}, measurements: {} };
   const description = form.description.trim();
   if (!description) errors.description = 'Nhập mô tả hư hỏng quan sát được.';
   else if (description.length > 2000) errors.description = `Mô tả tối đa 2000 ký tự (đang ${description.length}).`;
 
-  const observedMs = Date.parse(form.observedAt);
+  if (!DEFECT_TYPE_OPTIONS.some(item => item.code === form.defectTypeCode)) errors.defectTypeCode = form.defectTypeCode
+    ? 'Loại hư hỏng này không còn khả dụng. Vui lòng kiểm tra và chọn lại.' : 'Chọn loại hư hỏng hợp lệ.';
+  if (![1, 2, 3, 4].includes(form.severity)) errors.severity = 'Chọn mức độ nghiêm trọng từ 1 đến 4.';
+  const observedMs = discoveryTimestamp(form.observedAt);
   if (!Number.isFinite(observedMs)) errors.observedAt = 'Chọn thời điểm quan sát hợp lệ.';
   else if (observedMs > now) errors.observedAt = 'Thời điểm quan sát không được lớn hơn thời điểm hiện tại.';
 
-  if (!form.grantId) return errors;
-  if (!grant || grant.id !== form.grantId || grant.version !== form.grantVersion || grant.defectTypeCode !== form.defectTypeCode || !activeDiscoveryGrant(grant)) {
+  if (!form.grantId) {
+    if (Object.keys(form.measurements).length) errors.measurementList = 'Nháp còn số đo thuộc quyền sửa nhanh trước. Chọn lại cách xử lý để kiểm tra số đo.';
+    return errors;
+  }
+  if (!grant || grant.id !== form.grantId || grant.version !== form.grantVersion || grant.defectTypeCode !== form.defectTypeCode || !activeDiscoveryGrant(grant, now)) {
     errors.grant = discoveryReason('field_observation_grant_not_active');
     return errors;
   }
@@ -517,7 +587,7 @@ export function validateDiscoveryForm(form: DiscoveryForm, grant?: DiscoveryGran
     errors.scope.offsetToMeters ??= 'Độ lệch cuối phải lớn hơn độ lệch đầu.';
   }
 
-  if (!Number.isFinite(chainage)) errors.chainage = numMsg;
+  if (!Number.isFinite(chainage) || chainage < 0) errors.chainage = 'Nhập lý trình quan sát hợp lệ từ 0 trở lên.';
   else if (Number.isFinite(fromMeters) && Number.isFinite(toMeters) && fromMeters < toMeters && (chainage < fromMeters || chainage > toMeters))
     errors.chainage = `Lý trình quan sát phải nằm trong khoảng ${fromMeters}–${toMeters} m đã nhập.`;
   else if (chainage < grant.scope.fromMeters || chainage > grant.scope.toMeters)
@@ -525,53 +595,70 @@ export function validateDiscoveryForm(form: DiscoveryForm, grant?: DiscoveryGran
 
   if (!form.segmentConfirmed) errors.segmentConfirmed = 'Xác nhận đã đối chiếu mốc đoạn tuyến tại hiện trường.';
 
+  if (grant.measurements.length > 100 || Object.keys(form.measurements).length > 100 ||
+      new Set(grant.measurements.map(rule => rule.code)).size !== grant.measurements.length ||
+      Object.keys(form.measurements).some(code => !grant.measurements.some(rule => rule.code === code)))
+    errors.measurementList = 'Danh sách số đo không hợp lệ: tối đa 100 số đo, không trùng loại và phải đúng bảng kiểm được cấp.';
+  if (grant.stopConditions.length > 100 || grant.stopConditions.some(code => !code.trim() || code.trim().length > 200) ||
+      Object.values(form.stopConditions).some(value => value !== null && typeof value !== 'boolean') ||
+      !grant.checklistVersion.trim() || grant.checklistVersion.trim().length > 200)
+    errors.grant = 'Bảng kiểm được cấp chưa hợp lệ. Tải lại quyền hoặc liên hệ người phụ trách.';
   for (const rule of grant.measurements) {
+    const dimension = discoveryMeasurementDimension(rule.code);
+    const unitValid = dimension === 'AREA' ? rule.unit === 'm²' : dimension === 'LENGTH' && ['mm', 'cm', 'm'].includes(rule.unit);
+    if (!dimension || !unitValid) errors.measurementList = 'Loại số đo hoặc đơn vị trong quyền được cấp chưa hợp lệ. Tải lại quyền hoặc liên hệ người phụ trách; ứng dụng không tự đổi đơn vị.';
     const item = form.measurements[rule.code];
     if (!item) continue;
     const itemErrors: DiscoveryMeasurementFieldErrors = {};
     if (item.state === 'KNOWN') {
-      const value = decimal(item.value);
-      if (!Number.isFinite(value) || value < 0) itemErrors.value = 'Nhập số đo từ 0 trở lên.';
-    } else if (!item.unknownReason.trim()) {
-      itemErrors.unknownReason = 'Nhập lý do chưa đo.';
+      const parsed = parseMeasurementText(item.value);
+      if (parsed.kind !== 'ok') itemErrors.value = parsed.kind === 'error' ? parsed.message : 'Nhập số đo từ 0 trở lên.';
+      if (item.unknownReason.trim()) itemErrors.unknownReason = 'Có số đo thì không gửi kèm lý do chưa đo. Chọn lại trạng thái số đo.';
+    } else if (item.state === 'UNKNOWN') {
+      if (item.value.trim()) itemErrors.value = 'Chưa đo thì giá trị phải để trống. Chọn lại trạng thái số đo.';
+      if (!item.unknownReason.trim()) itemErrors.unknownReason = 'Nhập lý do chưa đo.';
+    } else {
+      itemErrors.value = 'Chọn trạng thái có số đo hoặc chưa đo.';
     }
-    if (!item.dimension.trim()) itemErrors.dimension = 'Nhập kích thước đo.';
+    if (!dimension || item.dimension !== dimension) itemErrors.dimension = 'Chiều đo chưa khớp loại số đo. Chọn lại trạng thái số đo để xác định chiều đo.';
     if (!item.instrument.trim()) itemErrors.instrument = 'Nhập dụng cụ đo.';
     if (!item.method.trim()) itemErrors.method = 'Nhập phương pháp đo.';
+    for (const field of ['instrument', 'method', 'unknownReason'] as const) {
+      const length = item[field].trim().length;
+      const label = { instrument: 'Dụng cụ đo', method: 'Phương pháp đo', unknownReason: 'Lý do chưa đo' }[field];
+      if (length > discoveryTextLimits[field]) itemErrors[field] = `${label} tối đa ${discoveryTextLimits[field]} ký tự (đang ${length}).`;
+    }
     if (Object.values(itemErrors).some(Boolean)) errors.measurements[rule.code] = itemErrors;
   }
   return errors;
 }
 
 export function buildDiscoveryBody(form: DiscoveryForm, grant?: DiscoveryGrant) {
+  const errors = validateDiscoveryForm(form, grant);
+  if (errors.description || errors.defectTypeCode || errors.severity || errors.observedAt) throw Error('discovery_form_invalid');
+  if (errors.grant) throw Error('field_observation_grant_not_active');
+  if (errors.measurementList || Object.keys(errors.measurements).length) throw Error('discovery_measurement_invalid');
+  if (hasDiscoveryFieldErrors(errors)) throw Error('discovery_scope_invalid');
   const description = form.description.trim();
-  if (!description || description.length > 2000 || !DEFECT_TYPE_OPTIONS.some(item => item.code === form.defectTypeCode) ||
-      ![1, 2, 3, 4].includes(form.severity) || !Number.isFinite(Date.parse(form.observedAt)) || Date.parse(form.observedAt) > Date.now())
-    throw Error('discovery_form_invalid');
   const base = { description, defectTypeCode: form.defectTypeCode, severity: form.severity,
     observedAt: new Date(form.observedAt).toISOString() };
   if (!form.grantId) return base;
-  if (!grant || grant.id !== form.grantId || grant.version !== form.grantVersion || grant.defectTypeCode !== form.defectTypeCode || !activeDiscoveryGrant(grant))
-    throw Error('field_observation_grant_not_active');
+  // Validator has checked the selected grant and all editable values above.
+  if (!grant) throw Error('field_observation_grant_not_active');
   const { fromMeters, toMeters, offsetFromMeters, offsetToMeters } = form.scope;
   const scope = { ...grant.scope, fromMeters: decimal(fromMeters), toMeters: decimal(toMeters),
     offsetFromMeters: decimal(offsetFromMeters), offsetToMeters: decimal(offsetToMeters) };
   const chainage = decimal(form.chainage);
-  const fitsGrant = [scope.fromMeters, scope.toMeters, scope.offsetFromMeters, scope.offsetToMeters, chainage].every(Number.isFinite) &&
-    scope.fromMeters >= grant.scope.fromMeters && scope.toMeters <= grant.scope.toMeters && scope.fromMeters < scope.toMeters &&
-    scope.offsetFromMeters >= grant.scope.offsetFromMeters && scope.offsetToMeters <= grant.scope.offsetToMeters && scope.offsetFromMeters < scope.offsetToMeters &&
-    chainage >= scope.fromMeters && chainage <= scope.toMeters;
-  if (!fitsGrant || !form.segmentConfirmed || grant.scope.slabId) throw Error('discovery_scope_invalid');
   const measurements = grant.measurements.flatMap(rule => {
     const item = form.measurements[rule.code];
     if (!item) return [];
-    const value = item.state === 'KNOWN' ? decimal(item.value) : null;
-    if (!item.dimension.trim() || !item.instrument.trim() || !item.method.trim() ||
-        (value === null ? !item.unknownReason.trim() : !Number.isFinite(value) || value < 0)) throw Error('discovery_measurement_invalid');
+    const parsed = parseMeasurementText(item.value);
+    const value = item.state === 'KNOWN' && parsed.kind === 'ok' ? parsed.value : null;
     return [{ sampleId: uuidv4(), type: rule.code, dimension: item.dimension.trim(), unit: rule.unit,
       instrument: item.instrument.trim(), method: item.method.trim(), state: item.state, value,
       locationReason: 'Đối chiếu mốc đoạn tuyến', unknownReason: value === null ? item.unknownReason.trim() : null }];
   });
+  if (new Set(measurements.map(item => item.sampleId)).size !== measurements.length) throw Error('discovery_measurement_invalid');
   return { ...base, grantId: grant.id, checklistVersion: grant.checklistVersion, scope, measurements,
     locationProof: { kind: 'POSITION_CHECKLIST', checklist: 'SEGMENT_MARKINGS_CONFIRMED', observedSegmentId: grant.segmentId,
       observedRouteVersionId: grant.scope.routeVersionId, observedChainageMeters: chainage, longitude: null, latitude: null, observedSlabId: null },
@@ -587,7 +674,10 @@ const notices: Record<string, string> = {
   discovery_binding_changed: 'Liên kết nhiệm vụ sửa nhanh đã thay đổi. Tải lại ghi nhận để kiểm tra.',
   discovery_command_pending: 'Kết quả lần gửi trước chưa rõ. Kiểm tra lại lần gửi để tiếp tục.',
   discovery_readback_invalid: 'Chưa đối chiếu được kết quả ghi nhận từ máy chủ.',
-  field_observation_evidence_invalid: 'Cần ít nhất một ảnh hiện trường đã được máy chủ xác minh. Mỗi ghi nhận tối đa 20 ảnh.',
+  field_observation_evidence_invalid: 'Kiểm tra ảnh đã chọn: tối đa 20 ảnh, không trùng tệp và mọi ảnh gửi đi phải được máy chủ xác minh. Nháp và ảnh vẫn được giữ.',
+  field_observed_at_invalid: 'Thời điểm quan sát phải từ lúc được giao nhiệm vụ đến lúc máy chủ nhận. Kiểm tra thời gian và gửi lại; nháp vẫn được giữ.',
+  defect_type_invalid: 'Loại hư hỏng này không còn khả dụng. Vui lòng kiểm tra và chọn lại.',
+  validation_error: 'Máy chủ từ chối dữ liệu ghi nhận. Kiểm tra số đo, thời gian, mô tả và ảnh; nháp vẫn được giữ để sửa rồi gửi lại.',
   field_observation_grant_not_active: 'Quyền sửa nhanh đã thay đổi, hết hạn hoặc bị thu hồi. Tải lại quyền hoặc chuyển quản lý xem xét.',
   field_observation_parent_assignment_changed: 'Phân công nhiệm vụ nguồn đã thay đổi. Liên hệ người phụ trách.',
   field_observation_location_changed: 'Vị trí thi công đã thay đổi. Kiểm tra lại với người phụ trách.',
@@ -616,5 +706,9 @@ function discoveryErrorCode(error: unknown) {
   return failure?.response?.data?.code ?? failure?.message ?? '';
 }
 export function discoveryError(error: unknown) {
+  if (error instanceof DiscoveryValidationError) return error.detail;
   return notices[discoveryErrorCode(error)] ?? 'Chưa kết nối hoặc chưa đọc được ghi nhận. Thử lại khi có mạng.';
+}
+export function discoveryServerFieldErrors(error: unknown): Pick<DiscoveryFieldErrors, 'defectTypeCode'> {
+  return discoveryErrorCode(error) === 'defect_type_invalid' ? { defectTypeCode: notices.defect_type_invalid } : {};
 }

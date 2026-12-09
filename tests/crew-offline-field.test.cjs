@@ -534,18 +534,19 @@ test('HT06 keeps unknown measurements and unanswered stops distinct from negativ
  const {buildDiscoveryBody,newDiscoveryForm,emptyDiscoveryMeasurement}=load('src/api/crewFieldDiscovery.ts',{
   './client':{}, './crewSafetyWorkflow':{}, './crewFieldDraft':{}, '../offline/database':{}, '../offline/upload-queue':{},
   '../utils/uuid':{uuidv4:id}, '../constants/defect-types':{DEFECT_TYPE_OPTIONS:[{code:'POTH_DEEP'}]},
+  '../utils/measurementInput':load('src/utils/measurementInput.ts'),
  });
  const grant={id:id(),version:'v2',defectTypeCode:'POTH_DEEP',checklistVersion:'p1',segmentId:id(),
   startsAt:'2020-01-01',endsAt:'2099-01-01',scope:{routeVersionId:id(),fromMeters:0,toMeters:10,offsetFromMeters:0,offsetToMeters:3},
-  measurements:[{code:'Area',unit:'m2'}],stopConditions:['DANGER','WATER','TRAFFIC']};
- const form={...newDiscoveryForm(),description:'Defect',defectTypeCode:'POTH_DEEP',severity:3,observedAt:'2020-01-01',
+  measurements:[{code:'Area',unit:'m²'}],stopConditions:['DANGER','WATER','TRAFFIC']};
+ const form={...newDiscoveryForm(),description:'Defect',defectTypeCode:'POTH_DEEP',severity:3,observedAt:'2020-01-01T00:00:00Z',
   grantId:grant.id,grantVersion:grant.version,scope:{fromMeters:'1',toMeters:'5',offsetFromMeters:'0',offsetToMeters:'2'},
-  chainage:'2',segmentConfirmed:true,measurements:{Area:{...emptyDiscoveryMeasurement,dimension:'A',instrument:'Tape',method:'Manual',unknownReason:'Unavailable'}},
+  chainage:'2',segmentConfirmed:true,measurements:{Area:{...emptyDiscoveryMeasurement,dimension:'AREA',instrument:'Tape',method:'Manual',unknownReason:'Unavailable'}},
   stopConditions:{DANGER:false,WATER:true}};
  const body=buildDiscoveryBody(form,grant);
  assert.equal(body.measurements[0].state,'UNKNOWN');
  assert.equal(body.measurements[0].value,null);
- assert.equal(body.measurements[0].unit,'m2');
+ assert.equal(body.measurements[0].unit,'m²');
  assert.deepEqual({...body.stopConditions},{DANGER:false,WATER:true,TRAFFIC:null});
  assert.equal(body.locationProof.longitude,null);
  assert.throws(()=>buildDiscoveryBody(form,{...grant,version:'v3'}),/field_observation_grant_not_active/);

@@ -13,8 +13,8 @@ import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/uploa
 import { captureFieldPhoto, type FieldCapture } from '../../src/api/crewFieldDraft';
 import { isCrewResourceId } from '../../src/api/crewApi';
 import {
-  activeDiscoveryGrant, discoveryChild, discoveryEditable, discoveryError, discoveryParentOpen, discoveryReason,
-  discoveryStates, discoverySubmissionPhotos, emptyDiscoveryMeasurement, hasDiscoveryFieldErrors, listDiscoveries,
+  activeDiscoveryGrant, discoveryChild, discoveryEditable, discoveryError, discoveryParentOpen, discoveryReason, discoveryServerFieldErrors,
+  discoveryStates, discoveryMeasurementDimension, discoveryMeasurementDimensionLabel, emptyDiscoveryMeasurement, hasDiscoveryFieldErrors, listDiscoveries,
   listDiscoveryGrants, newDiscoveryForm, openDiscovery, readDiscovery, validateDiscoveryForm,
   type Discovery, type DiscoveryFieldErrors, type DiscoveryForm, type DiscoveryGrant, type DiscoveryScope,
 } from '../../src/api/crewFieldDiscovery';
@@ -45,6 +45,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   const [list, setList] = useState<ListPage>({ items: [], nextAfterId: null });
   const [captures, setCaptures] = useState<FieldCapture[]>([]);
   const [message, setMessage] = useState('');
+  const [serverDefectTypeError, setServerDefectTypeError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [camera, setCamera] = useState(false);
@@ -109,11 +110,17 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   const rawFieldErrors = validateDiscoveryForm(form, grant);
   const fieldErrors: DiscoveryFieldErrors = submitted ? rawFieldErrors : {
     description: form.description.trim().length > 2000 ? rawFieldErrors.description : undefined,
+    defectTypeCode: form.defectTypeCode ? rawFieldErrors.defectTypeCode : undefined,
     observedAt: rawFieldErrors.observedAt,
     scope: {},
     measurements: {},
   };
-  const patch = (values: Partial<DiscoveryForm>) => { edited.current = true; setForm(previous => ({ ...previous, ...values })); setDirty(true); setMessage(''); };
+  fieldErrors.defectTypeCode = serverDefectTypeError ?? fieldErrors.defectTypeCode;
+  const patch = (values: Partial<DiscoveryForm>) => {
+    edited.current = true;
+    if (values.defectTypeCode !== undefined && values.defectTypeCode !== form.defectTypeCode) setServerDefectTypeError(undefined);
+    setForm(previous => ({ ...previous, ...values })); setDirty(true); setMessage('');
+  };
   const open = (id?: string) => router.push({ pathname: route, params: { id: taskId, projectId, ...(id ? { observationId: id } : {}) } });
 
   async function run(action: (store: Store, local: Local, scope: DiscoveryScope, owner: NonNullable<typeof identity>) => Promise<void>) {
@@ -124,7 +131,9 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
     try { await action(store, { ...local, form }, scope, identity); }
     catch (error) {
       if (!isCurrent()) return;
-      setMessage(discoveryError(error));
+      const serverErrors = discoveryServerFieldErrors(error);
+      if (serverErrors.defectTypeCode) { setServerDefectTypeError(serverErrors.defectTypeCode); setMessage(''); }
+      else setMessage(discoveryError(error));
       try {
         const saved = await store.load();
         const command = await store.pending();
@@ -143,6 +152,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
       const result = retry ? await runtime.retry() : await runtime.submit(draft, grant);
       if (!isCurrent()) return;
       setLocal(result.local); setRemote(result.remote); setDirty(false); setSubmitted(false); setPending(false);
+      setServerDefectTypeError(undefined);
       const photos = await (await runtime.photos(result.local)).read();
       if (isCurrent()) setCaptures(photos?.captures ?? []);
     });
@@ -169,7 +179,9 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
         <Input label="Mô tả hư hỏng" value={form.description} multiline disabled={busy} error={fieldErrors.description} change={description => patch({ description })} />
         <Choices label="Loại hư hỏng" options={DEFECT_TYPE_OPTIONS.map(item => ({ value: item.code, title: item.label }))} selected={form.defectTypeCode} disabled={busy}
           change={defectTypeCode => patch({ defectTypeCode, grantId: null, grantVersion: null, measurements: {}, stopConditions: {}, segmentConfirmed: false, chainage: '', scope: newDiscoveryForm().scope })} />
+        {fieldErrors.defectTypeCode ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.defectTypeCode}</Text> : null}
         <Choices label="Mức độ nghiêm trọng" options={[1, 2, 3, 4].map(value => ({ value, title: String(value) }))} selected={form.severity} disabled={busy} change={severity => patch({ severity })} />
+        {fieldErrors.severity ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.severity}</Text> : null}
         <Text style={styles.label}>Thời điểm quan sát</Text>
         <RecordingDateTimeField subject="quan sát" value={formatRecordingLocalTime(new Date(form.observedAt))} disabled={busy}
           onChangeText={value => patch({ observedAt: new Date(value.replace(' ', 'T')).toISOString() })} />
@@ -177,6 +189,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
       </View>
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.heading}>Ảnh hiện trường</Text>
+        <Text style={styles.hint}>Có thể gửi khi chưa có ảnh để quản lý xem xét. Máy chủ xác nhận điều kiện sửa nhanh.</Text>
         <View style={styles.choices}>{captures.map((photo, index) => <View key={photo.id} style={styles.photo}>
           <Image accessibilityLabel={`Ảnh hiện trường ${index + 1}`} source={{ uri: photo.uri }} style={styles.thumbnail} />
           <Text style={styles.hint}>{photo.verified ? 'Đã xác minh' : 'Đã lưu trên máy'}{photo.coordinates ? ' · Có GPS' : ''}</Text>
@@ -208,8 +221,10 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
         </Text> : null}
         {grant ? <GrantFields grant={grant} form={form} errors={fieldErrors} disabled={busy} patch={patch} /> : null}
       </View> : null}
+      {fieldErrors.grant ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.grant}</Text> : null}
+      {fieldErrors.measurementList ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.measurementList}</Text> : null}
       <Button appearance="warm" variant="primary" title={remote?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi ghi nhận'} loading={busy}
-        disabled={!captures.length && !(remote?.state === 'SUPPLEMENT_REQUIRED' && discoverySubmissionPhotos(remote).length)} onPress={() => submit(false)} />
+        disabled={busy} onPress={() => submit(false)} />
       <Button appearance="warm" variant="secondary" title="Lưu nháp trên thiết bị" disabled={busy} onPress={() => void run(async (runtime, draft) => {
         await runtime.save(draft);
         if (isCurrent()) { setLocal(draft); setDirty(false); setMessage('Đã lưu nháp trên thiết bị.'); }
@@ -275,13 +290,17 @@ function GrantFields({ grant, form, errors, disabled, patch }: { grant: Discover
         <Choices label={`Số đo ${rule.code} (${rule.unit})`} disabled={disabled} selected={item?.state ?? ''} options={[
           { value: '', title: 'Để trống' }, { value: 'KNOWN', title: 'Có số đo' }, { value: 'UNKNOWN', title: 'Chưa đo' },
         ]} change={state => {
-          if (state === 'KNOWN' || state === 'UNKNOWN') change({ state });
+          if (state === 'KNOWN' || state === 'UNKNOWN') change({ state, dimension: discoveryMeasurementDimension(rule.code) ?? '',
+            ...(state === 'KNOWN' ? { unknownReason: '' } : { value: '' }) });
           else { const rest = { ...form.measurements }; delete rest[rule.code]; patch({ measurements: rest }); }
         }} />
         {item ? <>
           {item.state === 'KNOWN' ? <Input label={`Giá trị (${rule.unit})`} value={item.value} error={itemErr?.value} disabled={disabled} numeric change={value => change({ value })} /> :
             <Input label="Lý do chưa đo" value={item.unknownReason} error={itemErr?.unknownReason} disabled={disabled} maxLength={500} change={unknownReason => change({ unknownReason })} />}
-          <Input label="Kích thước đo" value={item.dimension} error={itemErr?.dimension} disabled={disabled} maxLength={120} change={dimension => change({ dimension })} />
+          {item.state === 'KNOWN' && itemErr?.unknownReason ? <Text accessibilityRole="alert" style={styles.errorText}>{itemErr.unknownReason}</Text> : null}
+          {item.state !== 'KNOWN' && itemErr?.value ? <Text accessibilityRole="alert" style={styles.errorText}>{itemErr.value}</Text> : null}
+          <Text style={styles.hint}>Chiều đo: {discoveryMeasurementDimensionLabel(rule.code)}</Text>
+          {itemErr?.dimension ? <Text accessibilityRole="alert" style={styles.errorText}>{itemErr.dimension}</Text> : null}
           <Input label="Dụng cụ" value={item.instrument} error={itemErr?.instrument} disabled={disabled} maxLength={260} change={instrument => change({ instrument })} />
           <Input label="Phương pháp" value={item.method} error={itemErr?.method} disabled={disabled} maxLength={260} change={method => change({ method })} />
         </> : null}

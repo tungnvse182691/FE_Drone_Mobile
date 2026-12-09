@@ -30,7 +30,7 @@ function fixture() {
   const rows = new Map();
   const posted = [];
   const receipts = new Map();
-  let current = identity, milliseconds = 100, boot = '7', fault;
+  let current = identity, milliseconds = 100, boot = '7', fault, clock;
   const db = {
     getFirstAsync: async (_sql, kind, length, prefix) =>
       [...rows.values()].reverse().find(row => row.kind === kind && row.id.slice(0, length) === prefix) ?? null,
@@ -43,9 +43,9 @@ function fixture() {
   };
   const deps = {
     '../../modules/roadguard-offline-crypto': { offlineNative: {
-      monotonicClockSample: async () => ({
+      monotonicClockSample: async () => { if (clock instanceof Error) throw clock; return clock ?? ({
         milliseconds: milliseconds += 100, continuityKind: boot === null ? 'UNAVAILABLE' : 'ANDROID_BOOT_COUNT', continuityValue: boot,
-      }),
+      }); },
     } },
     '../offline/database': { openDatabase: () => db, initDatabase: async () => {}, saveDraft: async (_db, id, kind, value) => {
       assert.ok(!rows.has(id));
@@ -61,6 +61,7 @@ function fixture() {
       const row = [...rows.values()].find(value => value.id.endsWith(key));
       assert.deepEqual(JSON.parse(row.payload).body, plain(body), 'request must already be durable');
       posted.push({ key, body: plain(body) });
+      if (fault === '400') throw Object.assign(Error('validation_error'), { response: { status: 400, data: { code: 'validation_error' } } });
       if (receipts.has(key)) return { status: 200, data: receipts.get(key) };
       const receipt = {
         ...body, id: randomUUID(), version: 'a'.repeat(64), schemaVersion: 1, projectId: project,
@@ -76,12 +77,61 @@ function fixture() {
     } } },
   };
   return { identity, project, device, posted, rows, load: () => loadAnchor(deps),
-    set boot(value) { boot = value; }, set fault(value) { fault = value; }, set current(value) { current = value; } };
+    set boot(value) { boot = value; }, set fault(value) { fault = value; }, set current(value) { current = value; }, set clock(value) { clock = value; } };
 }
 
 const prepare = (app, f) => app.prepareCrewTimeAnchor(f.identity, f.project, f.device);
 const observe = (app, f, registrationId = f.device.id, deviceId = f.device.deviceId, project = f.project, identity = f.identity) =>
   app.readCrewTimeObservation(identity, project, registrationId, deviceId);
+
+test('G01 negative/unavailable clocks create no POST or synthetic counter; zero and positive are valid', async () => {
+  for (const sample of [-1, NaN, Infinity, 1.5, null]) {
+    const f = fixture();
+    f.clock = sample === null ? Error('clock unavailable') : { milliseconds: sample, continuityKind: 'ANDROID_BOOT_COUNT', continuityValue: '7' };
+    await prepare(f.load(), f);
+    assert.equal(f.posted.length, 0); assert.equal(f.rows.size, 0);
+  }
+  for (const milliseconds of [0, 1, 10000]) {
+    const f = fixture(); f.clock = { milliseconds, continuityKind: 'ANDROID_BOOT_COUNT', continuityValue: '7' };
+    const app = f.load(); await prepare(app, f);
+    assert.equal(f.posted.length, 1); assert.equal(f.posted[0].body.requestSentMonotonicMilliseconds, milliseconds);
+    assert.equal((await observe(app, f)).anchorReceivedMonotonicMilliseconds, milliseconds);
+  }
+});
+
+test('G01 HTTP400 has no automatic retry and explicit recovery keeps the durable historical body/key', async () => {
+  const f = fixture(); f.fault = '400';
+  await assert.rejects(prepare(f.load(), f), /validation_error/);
+  assert.equal(f.posted.length, 1); assert.equal(f.rows.size, 1);
+  const saved = [...f.rows.values()][0].payload;
+  await assert.rejects(prepare(f.load(), f), /validation_error/);
+  assert.equal(f.posted.length, 2); assert.deepEqual(f.posted[0], f.posted[1]);
+  assert.equal([...f.rows.values()][0].payload, saved);
+});
+
+test('G01 NEW FIELD_ACCEPT reason uses trimmed 1..1000; old signed payload remains byte-readable through 2000', async () => {
+  const operation = reason => {
+    const originId=randomUUID();return {schemaVersion:1,originId,effectId:originId,kind:'FIELD_ACCEPT',originalActorId:randomUUID(),
+      sourceDeviceId:randomUUID(),snapshotId:randomUUID(),taskId:randomUUID(),assignmentId:randomUUID(),taskVersion:'AAAAAAAAB9E=',
+      dependencies:[],claimedFinishedAt:null,fieldStart:null,fieldSubmission:null,repair:null,
+      fieldAction:{reason,assignedToUserId:null,handover:null}};
+  };
+  for(const n of [0,1,1000,1001]){
+    const op=operation('  '+'x'.repeat(n)+'  '),before=JSON.stringify(op);
+    if(n===0||n===1001)assert.throws(()=>protocol.validateNewOfflineOperation(op),/field_action_reason_invalid/);
+    else protocol.validateNewOfflineOperation(op);
+    assert.equal(JSON.stringify(op),before,'validation never trims or rewrites canonical input');
+  }
+  for(const length of [1001,2000]){
+    const op=operation('x'.repeat(length));op.corePayloadHash=await protocol.fieldCoreHash(op,sha);
+    const descriptor=await protocol.describeOfflineOperation(op,sha);
+    const body=await protocol.canonicalOfflineAttached(randomUUID(),randomUUID(),[op],'historical-signature',sha);
+    const recovered=protocol.parseOfflineAttachedPreservingDecimals(body);
+    assert.equal(recovered.operations[0].fieldAction.reason.length,length);
+    assert.equal((await protocol.describeOfflineOperation(recovered.operations[0],sha)).envelopeHash,descriptor.envelopeHash);
+    assert.equal(await protocol.canonicalOfflineAttached(recovered.batchId,recovered.sourceDeviceRegistrationId,recovered.operations,recovered.signature,sha),body);
+  }
+});
 
 test('anchor is durable, reused across process restart, and scoped to account, device, registration, project and environment', async () => {
   const f = fixture(), app = f.load();

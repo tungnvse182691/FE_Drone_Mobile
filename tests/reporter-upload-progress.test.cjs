@@ -8,6 +8,19 @@ async function fixture(){
  await q.getState().hydrate();const id=await q.getState().enqueuePhoto({uriLocal:'cache://photo.jpg',fileName:'photo.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:crypto.createHash('sha256').update(Buffer.from([1,2,3])).digest('hex')});
  return {h,mod,q,id};
 }
+
+for(const [status,code] of [[403,'access_forbidden'],[422,'upload_validation_failed']])test(`G01 upload ${status} keeps persisted media and form without background retry`,async()=>{
+ const {h,mod,q,id}=await fixture();let calls=0;
+ const reporter=h.load('src/store/reporter.ts').useReporterStore;
+ await reporter.getState().savePendingDraft(cameraDraftFixture({description:'G01 giữ nháp',photos:[{uri:'cache://photo.jpg',fileName:'photo.jpg',mediaType:'image/jpeg',capturedAt:'2026-12-01T00:00:00Z'}],coords:null}));
+ const before=JSON.stringify(reporter.getState().pendingDraft);
+ mod.uploadTransport.createSession=async()=>{calls++;throw {response:{status,data:{code}}};};
+ await q.getState().advanceItem(id,'explicit');
+ const retained=q.getState().items.find(i=>i.id===id);
+ assert.ok(retained);assert.equal(retained.uriLocal,'cache://photo.jpg');assert.notEqual(retained.mediaState,'VERIFIED');
+ assert.equal(h.rows.has(id),true);assert.equal(JSON.stringify(reporter.getState().pendingDraft),before);
+ await q.getState().advanceAll('observe');assert.equal(calls,1);
+});
 test('live byte progress preserves acknowledged resume parts and waits for PUT receipt before 100%',async()=>{
  const {h,mod,q,id}=await fixture();const values=[];
  q.setState({items:q.getState().items.map(i=>({...i,mediaState:'UPLOADING',uploadId:'session',fileId:'file',partSizeBytes:2,partETags:{1:'first'}}))});

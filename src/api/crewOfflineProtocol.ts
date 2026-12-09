@@ -164,6 +164,13 @@ export async function repairCoreHash(operation:OfflineRecord,sha:Sha256):Promise
  return hash('{"schemaVersion":1,"kind":'+value('string',o.kind)+',"taskId":'+value('guid',o.taskId)+
   ',"itemId":'+value('guid',r.resourceId)+',"originalActorId":'+value('guid',o.originalActorId)+',"input":'+value(pair[1]==='start'?'repairStart':pair[1]==='finish'?'repairFinish':'assessment',r[pair[1]])+'}',sha);
 }
+/** NEW intents only. Historical descriptors and signed replay retain their original contract and bytes. */
+export function validateNewOfflineOperation(input:OfflineRecord):void {
+ if(input.kind==='FIELD_ACCEPT') {
+  const reason=record(input.fieldAction).reason;
+  if(typeof reason!=='string'||!reason.trim()||reason.trim().length>1000)throw Error('field_action_reason_invalid');
+ }
+}
 export async function describeOfflineOperation(input:OfflineRecord,sha:Sha256):Promise<OfflineRecord> {
  // Snapshot first, so asynchronous hashing cannot observe caller mutations.
  const snapshot=snapshotRecord(input);

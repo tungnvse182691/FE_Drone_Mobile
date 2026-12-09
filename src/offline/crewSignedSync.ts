@@ -3,7 +3,7 @@ import { crewReadGuard } from '../api/crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, validateCrewTaskDetail, type FieldSubmissionInput } from '../api/crewApi';
 import { validateFieldVisitReadback } from '../api/crewFieldReadback';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem, type OfflinePrepareGuard } from '../api/crewOfflineJournal';
-import { canonicalOfflineAttached, canonicalOfflineManifest, describeOfflineOperation, type OfflineRecord, type Sha256 } from '../api/crewOfflineProtocol';
+import { canonicalOfflineAttached, canonicalOfflineManifest, describeOfflineOperation, validateNewOfflineOperation, type OfflineRecord, type Sha256 } from '../api/crewOfflineProtocol';
 import { offlineP1363 } from '../api/crewOfflineCrypto';
 import { dispatchOfflineIntent, readOfflineResource, validateDevice, validateSnapshot, validateRepairSnapshot, validateBatch, offlineProjectPath, requireOfflineNativeAcceptance,
   type DeviceRegistration, type SourceSnapshot, type OfflineBatchReceipt, type OfflineItemReceipt } from '../api/crewOfflineWorkflow';
@@ -80,6 +80,7 @@ async function prepareSignedBatch(identity:QueueIdentity,projectId:string,regist
   if(!offlineNative||input.length<1||input.length>1000)throw Error('offline_batch_invalid');
   // Freeze caller input before the first await; lexical decimals remain strings in their wrapper.
   const operations=snapshotOperations(input);
+  operations.forEach(validateNewOfflineOperation);
   const probe=await inspectOfflineDevice(identity);crewReadGuard(identity);
   if(!probe.deviceId||!probe.capability.signingUsable||!probe.capability.agreementUsable)throw Error('BLOCKED_NATIVE');
   const local=await readLocalOfflineSources(identity,projectId,registrationId,probe.deviceId);crewReadGuard(identity);

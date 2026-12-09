@@ -73,6 +73,11 @@ test('C10BC signed FIELD preparation preserves negative zero, freezes source, jo
  '../api/crewOfflineWorkflow':{...h.w,readOfflineResource:async()=>{throw Error('API unreachable: preparation must remain local');}},
  '../../modules/roadguard-offline-crypto':{offlineNative:{publicKeys:async()=>({signingPublicKey:'sign',encryptionPublicKey:'enc'}),signManifest:async()=>{signs++;return 'synthetic-public-signature';},verifyManifest:async()=>true}},'../api/crewOfflineJournal':{openOfflineJournal:async()=>({prepare:async r=>{saved=r;return {...r,phase:'PREPARED'};}})},'../utils/uuid':{uuidv4:randomUUID}});
  const r=await module.prepareSignedFieldBatch(h.i,h.project,registration,[op],sha);assert.equal(r.phase,'PREPARED');assert.match(saved.body,/"longitude":-0/);assert.match(saved.body,/"latitude":10/);assert.equal(signs,1);assert.equal(h.calls.length,0);
+ for(const reason of ['', '  ', 'x'.repeat(1001)]){
+  const rejected={...op,kind:'FIELD_ACCEPT',fieldSubmission:null,fieldAction:{reason,assignedToUserId:null,handover:null}};
+  await assert.rejects(module.prepareSignedFieldBatch(h.i,h.project,registration,[rejected],sha),/field_action_reason_invalid/);
+  assert.equal(signs,1,'invalid NEW reason never reaches signer');
+ }
  op.originalActorId=randomUUID();await assert.rejects(module.prepareSignedFieldBatch(h.i,h.project,registration,[op],sha),/source/);assert.equal(signs,1);
 });
 

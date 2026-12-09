@@ -308,6 +308,7 @@ export function uploadFailureMessage(code: string | null, status: number | undef
   if (stage === 'upload_put' && status === 403) return 'Đường tải ảnh bị từ chối hoặc đã hết hạn. Ảnh vẫn được giữ; thử lại để kiểm tra đường tải mới.';
   if (status === 401) return 'Vui lòng đăng nhập lại để tiếp tục tải ảnh.';
   if (status === 403) return 'Tài khoản không có quyền tải ảnh này.';
+  if (status === 422 && code === 'upload_validation_failed') return 'Tệp ảnh chưa hợp lệ. Kiểm tra định dạng, dung lượng và thông tin tệp; ảnh và nháp vẫn được giữ để xử lý.';
   if (status === 412) return 'Phiên tải đã thay đổi. Cần kiểm tra phiên bản trước khi gửi lại.';
   if (status === 428) return 'Thiếu điều kiện gửi. Nháp được giữ nguyên.';
   if (status === 409) return 'Lần tải ảnh xung đột với dữ liệu máy chủ. Nháp và khóa lệnh được giữ nguyên.';

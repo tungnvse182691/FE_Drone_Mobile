@@ -31,6 +31,11 @@ function loadTs(relPath, mocks = {}) {
 }
 
 const measurementInput = loadTs('src/utils/measurementInput.ts');
+test('G01 upload rejection messages distinguish role and invalid file, including create stage',()=>{
+ const {uploadFailureMessage}=loadTs('src/api/uploads.ts',{'./client':{apiClient:{}}});
+ assert.match(uploadFailureMessage('access_forbidden',403,'upload_create'),/không có quyền/);
+ for(const stage of ['upload_create','upload_verify'])assert.match(uploadFailureMessage('upload_validation_failed',422,stage),/Tệp ảnh chưa hợp lệ.*ảnh và nháp vẫn được giữ/);
+});
 const droneValidation = loadTs('src/utils/droneValidation.ts');
 const crewApi = loadTs('src/api/crewApi.ts', {
   'expo-crypto': { randomUUID: () => '99999999-9999-4999-8999-999999999999' },
@@ -49,6 +54,26 @@ const discovery = loadTs('src/api/crewFieldDiscovery.ts', {
   './crewFieldDraft': { captureFieldPhoto: async () => {}, uploadFieldCapture: async () => {} },
   '../offline/database': { openDatabase: () => ({}), initDatabase: async () => {} },
   '../offline/upload-queue': { currentQueueIdentity: () => null, sameQueueIdentity: () => true },
+});
+test('G01 new discovery uses the verified BE catalog and preserves legacy drafts without mapping', () => {
+  const catalog = loadTs('src/constants/defect-types.ts');
+  const codes = ['ALLIGATOR_CRACK', 'LONGITUDINAL_CRACK', 'OBLIQUE_CRACK', 'POTHOLE', 'REPAIR_PATCH', 'TRANSVERSE_CRACK'];
+  assert.deepEqual(Array.from(catalog.DEFECT_TYPE_OPTIONS, item => item.code).sort(), codes);
+  const base = { ...discovery.newDiscoveryForm(), description: 'Hư hỏng quan sát tại hiện trường', severity: 2,
+    observedAt: '2026-01-01T00:00:00Z' };
+  for (const defectTypeCode of codes) {
+    const form = { ...base, defectTypeCode };
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(form)), false);
+    assert.equal(discovery.buildDiscoveryBody(form).defectTypeCode, defectTypeCode);
+    assert.notEqual(catalog.defectTypeLabel(defectTypeCode), defectTypeCode);
+  }
+  for (const defectTypeCode of ['POTH_DEEP', 'DEPR_POND', 'EDGE_BRK', 'SLAB_CRK', 'SHLD_EROS']) {
+    const form = { ...base, defectTypeCode }, before = JSON.stringify(form);
+    assert.match(discovery.validateDiscoveryForm(form).defectTypeCode, /không còn khả dụng.*chọn lại/);
+    assert.throws(() => discovery.buildDiscoveryBody(form), /discovery_form_invalid/);
+    assert.equal(JSON.stringify(form), before);
+    assert.notEqual(catalog.defectTypeLabel(defectTypeCode), defectTypeCode);
+  }
 });
 const droneDatasetWorkflow = loadTs('src/api/droneDatasetWorkflow.ts', {
   'expo-crypto': { randomUUID: () => '99999999-9999-4999-8999-999999999999' },
@@ -204,7 +229,7 @@ test('Group E: Field Discovery validateDiscoveryForm reports exact per-field err
   const grant = {
     id: '55555555-5555-4555-8555-555555555555',
     version: 'v1',
-    defectTypeCode: 'POTH_DEEP',
+    defectTypeCode: 'POTHOLE',
     segmentId: '66666666-6666-4666-8666-666666666666',
     checklistVersion: 'chk-1',
     startsAt: '2026-01-01T00:00:00Z',
@@ -217,7 +242,7 @@ test('Group E: Field Discovery validateDiscoveryForm reports exact per-field err
   const now = Date.parse('2026-12-08T12:00:00Z');
   const form = {
     description: '',
-    defectTypeCode: 'POTH_DEEP',
+    defectTypeCode: 'POTHOLE',
     severity: 2,
     observedAt: '2026-12-08T13:00:00Z', // future
     grantId: grant.id,
@@ -254,4 +279,91 @@ test('Group E: Field Discovery validateDiscoveryForm reports exact per-field err
   };
   const okErrs = discovery.validateDiscoveryForm(okForm, grant, now);
   assert.equal(discovery.hasDiscoveryFieldErrors(okErrs), false);
+});
+
+function discoveryFixture() {
+  const grant = { id: '55555555-5555-4555-8555-555555555555', version: 'v1', defectTypeCode: 'POTHOLE',
+    segmentId: '66666666-6666-4666-8666-666666666666', checklistVersion: 'chk-1',
+    startsAt: '2020-01-01T00:00:00Z', endsAt: '2099-01-01T00:00:00Z', revokedAt: null,
+    scope: { routeVersionId: '77777777-7777-4777-8777-777777777777', fromMeters: 0, toMeters: 100, offsetFromMeters: -2, offsetToMeters: 2, slabId: null },
+    measurements: [{ code: 'DepressionDepth', unit: 'cm' }], stopConditions: [] };
+  const measurement = { state: 'KNOWN', value: '0', unknownReason: '', dimension: 'LENGTH', instrument: 'Thước', method: 'Đo trực tiếp' };
+  const form = { ...discovery.newDiscoveryForm(), description: 'Hư hỏng mặt đường', defectTypeCode: 'POTHOLE', severity: 2,
+    observedAt: '2026-01-01T00:00:00Z', grantId: grant.id, grantVersion: grant.version,
+    scope: { fromMeters: '1', toMeters: '10', offsetFromMeters: '-1', offsetToMeters: '1' }, chainage: '5', segmentConfirmed: true,
+    measurements: { DepressionDepth: measurement } };
+  return { grant, form, measurement };
+}
+
+test('G01 shared discovery validator rejects invalid type/dimension/unit and malformed restored measurements', () => {
+  for (const [code, unit, dimension] of [['Unknown','cm','LENGTH'], ['1','cm','LENGTH'], ['Depth','cm','LENGTH'],
+    ['Area','mm','AREA'], ['Area','m2','AREA'], ['DepressionDepth','cm','AREA'], ['DepressionDepth','m²','LENGTH']]) {
+    const { grant, form, measurement } = discoveryFixture();
+    grant.measurements = [{ code, unit }]; form.measurements = { [code]: { ...measurement, dimension } };
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(form, grant)), true, `${code}/${unit}/${dimension}`);
+    assert.throws(() => discovery.buildDiscoveryBody(form, grant), /discovery_measurement_invalid/);
+  }
+  for (const code of ['DepressionDepth','SlabFaultingHeight','ShoulderErosionExtent','Area','DepressionLength','DepressionWidth']) {
+    const { grant, form, measurement } = discoveryFixture();
+    grant.measurements = [{ code, unit: code === 'Area' ? 'm²' : 'mm' }];
+    form.measurements = { [code]: { ...measurement, dimension: code === 'Area' ? 'AREA' : 'LENGTH', value: '12,5' } };
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(form, grant)), false);
+    const sent = discovery.buildDiscoveryBody(form, grant).measurements[0];
+    assert.equal(sent.type, code); assert.equal(sent.value, 12.5); assert.equal(sent.unit, grant.measurements[0].unit);
+  }
+  const { grant, form } = discoveryFixture();
+  grant.measurements[0].unit = 'm2'; form.measurements = {};
+  assert.throws(() => discovery.buildDiscoveryBody(form, grant), /discovery_measurement_invalid/, 'invalid grant must not be repaired or silently skipped');
+});
+
+test('G01 discovery raw numeric precision, state and dedicated text boundaries apply to both UI and builder', () => {
+  const reject = patch => {
+    const { form, grant, measurement } = discoveryFixture(); form.measurements.DepressionDepth = { ...measurement, ...patch };
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(form, grant)), true, JSON.stringify(patch));
+    assert.throws(() => discovery.buildDiscoveryBody(form, grant), /discovery_measurement_invalid/);
+  };
+  for (const value of ['', '-1', '1.1234567', '1e2', 'NaN', 'Infinity', '9999999999999.999999', '10000000000000', '1234567890123.123456']) reject({ value });
+  reject({ state: 'INVALID' }); reject({ unknownReason: 'Không được kèm số KNOWN' });
+  reject({ state: 'UNKNOWN', value: '', unknownReason: '' });
+  reject({ state: 'UNKNOWN', value: '0', unknownReason: 'Không đo' });
+  for (const [field, limit] of [['instrument',260], ['method',260], ['unknownReason',500]]) {
+    reject({ [field]: 'x'.repeat(limit + 1), ...(field === 'unknownReason' ? { state: 'UNKNOWN', value: '' } : {}) });
+    const { form, grant, measurement } = discoveryFixture();
+    form.measurements.DepressionDepth = { ...measurement, [field]: '  ' + 'x'.repeat(limit) + '  ', ...(field === 'unknownReason' ? { state: 'UNKNOWN', value: '' } : {}) };
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(form, grant)), false);
+    assert.equal(discovery.buildDiscoveryBody(form, grant).measurements[0][field].length, limit);
+  }
+  for (const value of ['0','1.123456','1,123456','9999999999999','1.1234560']) {
+    const { form, grant } = discoveryFixture(); form.measurements.DepressionDepth.value = value;
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(form, grant)), false);
+    assert.equal(discovery.buildDiscoveryBody(form, grant).measurements[0].value, Number(value.replace(',', '.')));
+  }
+});
+
+test('G01 discovery preflight enforces measurement count and common form fields', () => {
+  const { form, grant, measurement } = discoveryFixture();
+  grant.measurements = Array.from({ length: 101 }, () => ({ code: 'DepressionDepth', unit: 'cm' }));
+  assert.throws(() => discovery.buildDiscoveryBody(form, grant), /discovery_measurement_invalid/);
+  grant.measurements = [{ code: 'DepressionDepth', unit: 'cm' }];
+  for (const patch of [{ severity: 0 }, { defectTypeCode: 'Unknown' }, { description: 'x'.repeat(2001) },
+    { observedAt: '2099-01-01T00:00:00Z' }, { observedAt: '2026-02-30T00:00:00Z' }]) {
+    const bad = { ...form, ...patch, grantId: null, measurements: {} };
+    assert.equal(discovery.hasDiscoveryFieldErrors(discovery.validateDiscoveryForm(bad)), true);
+    assert.throws(() => discovery.buildDiscoveryBody(bad), /discovery_form_invalid/);
+  }
+  form.measurements.extra = measurement;
+  assert.throws(() => discovery.buildDiscoveryBody(form, grant), /discovery_measurement_invalid/);
+});
+
+test('G01 evidence preflight accepts null time/GPS and rejects future time, duplicates, checksum and coordinates', () => {
+  const photo = { fileId: '66666666-6666-4666-8666-666666666666', checksumSha256: 'a'.repeat(64), capturedAt: null, longitude: null, latitude: null };
+  assert.equal(discovery.discoveryEvidenceMessage([]), null);
+  assert.equal(discovery.discoveryEvidenceMessage([photo]), null);
+  assert.equal(discovery.discoveryEvidenceMessage([{ ...photo, capturedAt: '2026-01-01T00:00:00Z' }]), null);
+  for (const patch of [{ capturedAt: '2099-01-01T00:00:00Z' }, { capturedAt: 'bad' }, { capturedAt: '2026-02-30T00:00:00Z' },
+    { longitude: 181, latitude: 10 }, { longitude: 106, latitude: null }, { longitude: NaN, latitude: 10 },
+    { fileId: 'fake' }, { checksumSha256: 'A'.repeat(64) }]) assert.ok(discovery.discoveryEvidenceMessage([{ ...photo, ...patch }]));
+  assert.ok(discovery.discoveryEvidenceMessage([photo, photo]));
+  assert.ok(discovery.discoveryEvidenceMessage(Array.from({ length: 21 }, () => photo)));
+  assert.equal(discovery.discoverySubmissionPhotos({ state: 'PENDING_PM', history: [{ kind: 'SUBMISSION', payload: { evidence: [] } }] }).length, 0);
 });
