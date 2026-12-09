@@ -336,15 +336,28 @@ export interface CrewListQuery {
   acceptance?: 'PENDING' | 'ACCEPTED' | 'REJECTED'; search?: string; limit?: number;
 }
 /** Canonical query context. Rejected history cannot be filtered by current task facts. */
-export function crewListQuery(query: CrewListQuery = {}): CrewListQuery {
-  const q = { ...query, search: query.search?.trim() || undefined, limit: query.limit ?? 50 };
+function inspectCrewListQuery(query: CrewListQuery = {}): { filters: CrewListQuery; validationMessage: string | null } {
+  const q = { ...query, search: typeof query.search === 'string' ? query.search.trim() || undefined : undefined, limit: query.limit ?? 50 };
   if (q.acceptance === 'REJECTED') { delete q.mode; delete q.status; delete q.statusGroup; }
-  if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 100 || (q.search && (q.search.length > 100 || /[\x00-\x1f\x7f]/.test(q.search))) ||
+  // .NET char.IsControl also includes the C1 control range. Inspect, never throw
+  // while React builds options (including tab counts and restored input).
+  if ((query.search != null && typeof query.search !== 'string') ||
+      (q.search && (q.search.length > 100 || /[\x00-\x1f\x7f-\x9f]/.test(q.search)))) {
+    return { filters: q, validationMessage: 'Nhập mã tối đa 100 ký tự, không chứa ký tự xuống dòng hoặc ký tự điều khiển.' };
+  }
+  if (!Number.isInteger(q.limit) || q.limit < 1 || q.limit > 100 ||
       (q.mode && !['NORMAL','CONDITIONAL_FT','MEASURE_ONLY'].includes(q.mode)) ||
       (q.statusGroup && !['INCOMPLETE','COMPLETED','OTHER'].includes(q.statusGroup)) ||
       (q.status && !['NEWASSIGNED','ACCEPTED','REJECTED','INPROGRESS','SUPPLEMENTREQUIRED','SUBMITTED','COMPLETED','CANCELLED','UNKNOWN'].includes(q.status)) ||
-      (q.acceptance && !['PENDING','ACCEPTED','REJECTED'].includes(q.acceptance))) throw Error('crew_list_query_invalid');
-  return q;
+      (q.acceptance && !['PENDING','ACCEPTED','REJECTED'].includes(q.acceptance))) {
+    return { filters: q, validationMessage: 'Bộ lọc không còn hợp lệ. Chọn lại bộ lọc để tiếp tục.' };
+  }
+  return { filters: q, validationMessage: null };
+}
+export function crewListQuery(query: CrewListQuery = {}): CrewListQuery {
+  const result = inspectCrewListQuery(query);
+  if (result.validationMessage) throw Error('crew_list_query_invalid');
+  return result.filters;
 }
 export function validateCrewAssignment(item: InspectionTaskResponseDto, actorId: string): void {
   if (!isCrewResourceId(item.assignmentId)) throw Error('crew_assignment_invalid');
@@ -371,10 +384,13 @@ export function collectCrewAssignments(pages: Pick<InspectionTaskPageResponseDto
   return [...items.values()];
 }
 export function crewInboxOptions(scope: string, detailContext?: { actorId: string; assertCurrent: () => void }, query: CrewListQuery = {}) {
-  const filters = crewListQuery(query);
+  const { filters, validationMessage } = inspectCrewListQuery(query);
   return {
-    queryKey: ['crew-inbox', scope, filters], initialPageParam: null as string | null,
+    queryKey: ['crew-inbox', scope, validationMessage ? { invalid: query } : filters], initialPageParam: null as string | null,
+    enabled: !validationMessage, validationMessage,
     queryFn: async ({ pageParam, signal }: { pageParam: string | null; signal: AbortSignal }) => {
+      // Explicit refetch can run a disabled query: retain the boundary guard.
+      crewListQuery(query);
       detailContext?.assertCurrent();
       signal.throwIfAborted();
       const page = await searchCrewTaskIdentityPage(pageParam, filters.limit, signal, filters, detailContext);

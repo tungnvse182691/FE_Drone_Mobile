@@ -96,25 +96,26 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
     },
   }, filters);
   const queryKey = [...options.queryKey, environment];
-  const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled });
+  const inputValid = options.enabled !== false;
+  const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled && inputValid });
   const { refetch } = query;
   useFocusEffect(useCallback(() => {
-    if (!identity.enabled) return;
+    if (!identity.enabled || !inputValid) return;
     void refetch({ cancelRefetch: false });
     if (!recoverConnection) return;
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') void refetch({ cancelRefetch: false });
     });
     return () => listener.remove();
-  }, [identity.enabled, recoverConnection, refetch]));
+  }, [identity.enabled, inputValid, recoverConnection, refetch]));
   const awaitingNetwork = crewLocalReadUnavailable(query.error);
   useFocusEffect(useCallback(() => {
-    if (!identity.enabled || !recoverConnection || !awaitingNetwork) return;
+    if (!identity.enabled || !inputValid || !recoverConnection || !awaitingNetwork) return;
     const timer = setInterval(() => {
       if (AppState.currentState === 'active') void refetch({ cancelRefetch: false });
     }, 5000);
     return () => clearInterval(timer);
-  }, [identity.enabled, recoverConnection, awaitingNetwork, refetch]));
+  }, [identity.enabled, inputValid, recoverConnection, awaitingNetwork, refetch]));
   const items = new Map<string, CrewTask>();
   let foreign = false;
   const status = (query.error as { response?: { status?: number } })?.response?.status;
@@ -134,12 +135,13 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
       items.set(key, task);
     }
   }
-  const error = !identity.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : foreign ? 'Dữ liệu phân công không khớp tài khoản hiện tại.' : query.isError ? crewReadError(query.error) : null;
+  const validationMessage = options.validationMessage ?? null;
+  const error = !identity.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : validationMessage ?? (foreign ? 'Dữ liệu phân công không khớp tài khoản hiện tại.' : query.isError ? crewReadError(query.error) : null);
   const stale = !!(transient && !foreign && items.size && identity.enabled);
-  const refresh = () => status === 400
+  const refresh = () => !inputValid ? Promise.resolve() : status === 400
     ? client.resetQueries({ queryKey: [...options.queryKey, environment], exact: true })
     : query.refetch();
-  return { ...identity, environment, query, refresh, error, stale, tasks: (!identity.enabled || foreign || (query.isError && !transient)) ? [] : [...items.values()] };
+  return { ...identity, environment, query, refresh, error, validationMessage, stale, tasks: (!identity.enabled || !inputValid || foreign || (query.isError && !transient)) ? [] : [...items.values()] };
 }
 function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = false) {
   if (!inbox.stale && !inbox.error) return null;
@@ -456,7 +458,7 @@ export default function CrewTasksScreen() {
         <View style={v2.searchRow}>
           <View style={v2.searchField}>
             <MaterialIcons name="search" size={20} color={v2Palette.muted} />
-            <TextInput value={search} onChangeText={setSearch} maxLength={100} autoCapitalize="none"
+            <TextInput value={search} onChangeText={setSearch} autoCapitalize="none"
               accessibilityLabel="Tìm theo mã nhiệm vụ" placeholder="Tìm mã nhiệm vụ" placeholderTextColor={v2Palette.muted}
               style={[typography.bodyMd, v2.searchInput]} />
           </View>
@@ -470,6 +472,7 @@ export default function CrewTasksScreen() {
             {inbox.query.isFetching ? <ActivityIndicator color={v2Palette.navy} /> : <MaterialIcons name="refresh" size={24} color={v2Palette.navy} />}
           </Pressable>
         </View>
+        {inbox.validationMessage ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.error }]}>{inbox.validationMessage}</Text> : null}
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
       {inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
@@ -481,7 +484,7 @@ export default function CrewTasksScreen() {
         <Button appearance="warm" variant="secondary" title={item.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc'}
           onPress={() => router.push(fieldRecoveryDestination(item))} />
       </Card>)}
-      {inbox.query.isPending && inbox.enabled ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
+      {inbox.validationMessage ? null : inbox.query.isPending && inbox.enabled ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
         </View>)}

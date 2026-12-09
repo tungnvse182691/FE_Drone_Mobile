@@ -1,5 +1,32 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {harness}=require('./helpers/roadfe-screen.cjs');
+const {QueryClient,InfiniteQueryObserver,onlineManager}=require('@tanstack/react-query');
+test('invalid pasted/restored search never throws during options construction or sends HTTP, even on explicit retry',async()=>{
+ const h=harness();let requests=0;h.client.get=async()=>{requests++;return {data:{items:[],nextCursor:null}};};
+ const m=h.load('src/api/crewApi.ts');
+ for(const input of ['REPAIR-\nB5FC449D','FIELD-\u0000ADFBC1BD','x'.repeat(101),'FIELD-\u0085ABC']){
+  let o;assert.doesNotThrow(()=>{o=m.crewInboxOptions('s',undefined,{search:input});});
+  assert.equal(o.enabled,false);assert.ok(o.validationMessage);
+  await assert.rejects(()=>o.queryFn({pageParam:null,signal:new AbortController().signal}),/crew_list_query_invalid/);
+ }
+ assert.equal(requests,0);
+});
+test('actual query observer survives typing, filter switches, offline/reconnect, invalid restored search, paste and clear',async()=>{
+ const h=harness(),calls=[];h.client.get=async(_,{params})=>{calls.push(params);return {data:{items:[],nextCursor:null}};};
+ const m=h.load('src/api/crewApi.ts'),c=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});
+ const o=new InfiniteQueryObserver(c,m.crewInboxOptions('s')),off=o.subscribe(()=>{});
+ try{
+  for(const term of ['R','RE','REPAIR-','REPAIR-B5FC449D','REPAIR-b5fc449d000000000000000000000000','FIELD-','FIELD-ADFBC1BD','  FIELD-ADFBC1BD  ','','   ']){
+   o.setOptions(m.crewInboxOptions('s',undefined,{search:term,mode:'NORMAL',statusGroup:'INCOMPLETE'}));await o.refetch();
+   assert.equal(o.getCurrentResult().isError,false);assert.equal(calls.at(-1).search,term.trim()||undefined);
+  }
+  const before=calls.length;onlineManager.setOnline(false);
+  o.setOptions(m.crewInboxOptions('s',undefined,{search:'FIELD-\nA',mode:'MEASURE_ONLY'}));
+  onlineManager.setOnline(true);await new Promise(r=>setImmediate(r));assert.equal(calls.length,before);
+  o.setOptions(m.crewInboxOptions('s',undefined,{search:'FIELD-A',mode:'MEASURE_ONLY'}));await o.refetch();
+  assert.equal(calls.at(-1).mode,'MEASURE_ONLY');assert.equal(o.getCurrentResult().isError,false);
+ }finally{onlineManager.setOnline(true);off();c.clear();}
+});
 test('typing each ID prefix finds the task from the first character, including later pages',async()=>{
  const h=harness(),calls=[];
  const target={id:'60a04265-aaaa-4bbb-8ccc-123456789012',taskCode:'FIELD-1a6fd922'};
