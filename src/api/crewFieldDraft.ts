@@ -1006,7 +1006,7 @@ export function validateFieldVisitObservation(v:crew.FieldVisitObservation):void
     (v.outcome==='SITE_INACCESSIBLE'&&v.inspectedArea!=null))throw Error('field_visit_observation_invalid');
 }
 /** A new user intent only. Never replays an existing submission or skips VERIFIED readback. */
-export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,onProgress?: (draft: FieldDraft,captureId: string,transferPercent?: number) => void,onStage?: (stage:FieldUploadStage)=>void): Promise<FieldDraft> {
+export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,onProgress?: (draft: FieldDraft,captureId: string,transferPercent?: number) => void,onStage?: (stage:FieldUploadStage)=>void,onBeforeSubmit?:()=>void): Promise<FieldDraft> {
   assertFieldContext(draft,runtime);
   if(draft.command)throw Error('field_command_pending');
   validateFieldMeasurements(draft);
@@ -1020,6 +1020,7 @@ export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: Field
     draft=await uploadFieldCapture(draft,index,runtime,(updated,percent)=>onProgress?.(updated,capture.id,percent),onStage);
   }
   assertFieldContext(draft,runtime);
+  onBeforeSubmit?.();
   return submitFieldDraft(draft,runtime);
 }
 export async function submitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,replay=false): Promise<FieldDraft> {

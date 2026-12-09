@@ -1,27 +1,76 @@
 import { initDatabase, openDatabase } from '../offline/database';
 import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
-import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
+import { decodeOfflineJournalRecord, openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
 import { repairAssessmentMatchesDraft } from './crewRepairDraft';
 import type { FieldDraft } from './crewFieldDraft';
 import type { OfflineRecord } from './crewOfflineProtocol';
-import { isCrewResourceId, searchCrewTaskIdentityPage } from './crewApi';
+import { isCrewResourceId, validateCrewTaskDetail } from './crewApi';
 
 export interface CrewLocalDraftSummary {
   id:string; projectId:string; taskId:string; photos:number; verifiedPhotos:number;
-  measurements:number; currentSession:boolean; hasCommand:boolean; assessmentConfirmed?:boolean; updatedAt:string|null; taskCode?:string|null;
+  measurements:number; currentSession:boolean; hasCommand:boolean; assessmentConfirmed?:boolean; updatedAt:string|null; taskCode?:string|null; taskKind?:string|null;
 }
-/** Display-only identity lookup. Failure must not hide or modify a local draft. */
-export async function readCrewLocalTaskCode(identity:QueueIdentity,row:Pick<CrewLocalDraftSummary,'projectId'|'taskId'>,signal?:AbortSignal):Promise<string|null> {
+const localTaskKind = (mode: unknown): string | null => mode === 'MEASURE_ONLY' ? 'Chỉ đo kiểm' : mode === 'NORMAL'
+  ? 'Sửa chữa theo kế hoạch' : mode === 'CONDITIONAL_FT' ? 'Sửa chữa nhanh' : null;
+
+/** Display-only metadata from exact retained API-080/API-127 sources. Never grants authority. */
+export async function readRetainedCrewTaskPresentation(
+  identity: Pick<QueueIdentity,'actor'|'environment'|'scope'|'role'>,
+  row: Pick<CrewLocalDraftSummary,'projectId'|'taskId'>,
+  current: () => boolean,
+  db = openDatabase(),
+): Promise<{taskCode: string | null; taskKind: string | null}> {
+  const empty = {taskCode:null, taskKind:null};
+  if (identity.role !== 'REPAIR_CREW' || !current()) return empty;
+  let retained: {taskCode:string|null; taskKind:string|null} = empty;
   try {
-    if(identity.role!=='REPAIR_CREW'||!sameQueueIdentity(identity))return null;
-    const result=await searchCrewTaskIdentityPage(null,100,signal??new AbortController().signal,{search:row.taskId},{
-      actorId:identity.actor,
-      assertCurrent:()=>{if(!sameQueueIdentity(identity))throw Error('crew_session_changed');},
-    });
-    if(!sameQueueIdentity(identity)||signal?.aborted)return null;
-    const task=result.items.find(item=>item.id.toLowerCase()===row.taskId.toLowerCase()&&item.projectId.toLowerCase()===row.projectId.toLowerCase()&&item.crewId.toLowerCase()===identity.actor.toLowerCase());
-    return task?.taskCode?.trim()||null;
-  } catch {return null;}
+    const key = 'crew-editor:' + JSON.stringify([identity.environment,identity.actor,identity.scope,row.projectId,row.taskId]);
+    const source = await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',key,'CREW_FIELD_EDITOR_SOURCE_V1');
+    if (!current()) return empty;
+    if (source) {
+      const saved = JSON.parse(source.payload), i = saved.identity, task = saved.task;
+      if (i && i.actor === identity.actor && i.environment === identity.environment && i.scope === identity.scope &&
+          i.role === identity.role && i.partition === 'h01:' + JSON.stringify([i.environment,i.actor,i.role]) &&
+          task?.id === row.taskId && task.projectId === row.projectId && task.detail && task.etag) {
+        validateCrewTaskDetail(task.detail,task.etag,row.projectId,row.taskId,identity.actor);
+        if (!current()) return empty;
+        const code = task.detail.taskCode ?? task.wo_code;
+        retained = {taskCode:typeof code === 'string' && code.trim() ? code.trim() : null,taskKind:localTaskKind(task.detail.mode)};
+        if (retained.taskCode && retained.taskKind) return retained;
+      }
+    }
+  } catch { /* Legacy or corrupt metadata cannot hide the saved dossier. */ }
+  if (!current()) return empty;
+  try {
+    const sources = await db.getAllAsync<{id:string;payload:string}>(
+      'SELECT id,payload FROM local_draft WHERE kind=? ORDER BY rowid DESC','C10BC_IMMUTABLE_COMMAND_V1');
+    if (!current()) return empty;
+    for (const source of sources) {
+      try {
+        const record = decodeOfflineJournalRecord(source.payload), i = record.identity;
+        const partition = 'h01:' + JSON.stringify([identity.environment,identity.actor,identity.role]);
+        if (record.proof.kind !== 'snapshot' || record.phase !== 'RECONCILED' || record.projectId !== row.projectId ||
+            i.actor !== identity.actor || i.environment !== identity.environment || i.scope !== identity.scope ||
+            i.role !== identity.role || i.partition !== partition || source.id !== 'c10bc:' + JSON.stringify([i.environment,i.actor,i.role]) + ':' + record.id) continue;
+        const request = JSON.parse(record.body), receipt = record.receipt as OfflineRecord, facts = receipt?.snapshot as OfflineRecord;
+        if (request.taskId !== row.taskId || receipt?.taskId !== row.taskId || receipt.originalActorId !== identity.actor ||
+            !receipt.id || !request.deviceRegistrationId || receipt.deviceRegistrationId !== request.deviceRegistrationId ||
+            receipt.assignmentId !== record.proof.assignmentId || receipt.taskVersion !== record.proof.taskVersion || !facts ||
+            (facts.projectId != null && facts.projectId !== row.projectId) || (facts.taskId != null && facts.taskId !== row.taskId)) continue;
+        const code = typeof facts.taskCode === 'string' && facts.taskCode.trim() ? facts.taskCode.trim() : null;
+        const repair = facts.repair as OfflineRecord | undefined;
+        const mode = facts.taskMode ?? (repair?.mode === 'Normal' ? 'NORMAL' : repair?.mode === 'FastTrack' ? 'CONDITIONAL_FT' : null);
+        return {taskCode:retained.taskCode ?? code,taskKind:retained.taskKind ?? localTaskKind(mode)};
+      } catch { /* Unknown rows stay untouched and supply no metadata. */ }
+    }
+  } catch { /* Metadata remains optional for offline viewing. */ }
+  return current() ? retained : empty;
+}
+
+/** Local-only compatibility lookup. Missing legacy metadata stays unknown. */
+export async function readCrewLocalTaskCode(identity:QueueIdentity,row:Pick<CrewLocalDraftSummary,'projectId'|'taskId'>,signal?:AbortSignal):Promise<string|null> {
+  const result = await readRetainedCrewTaskPresentation(identity,row,()=>sameQueueIdentity(identity)&&!signal?.aborted);
+  return result.taskCode;
 }
 /** Presentation only: exact retained source plus per-origin receipt/checkpoint.
  * This does not authorize start/finish or equate an assessment with completed work. */
@@ -84,7 +133,8 @@ export async function readCrewLocalDrafts(identity:QueueIdentity):Promise<CrewLo
     if(!isCrewResourceId(d.projectId)||!isCrewResourceId(d.taskId)||typeof d.scope!=='string'||
       !Array.isArray(d.captures)||!Array.isArray(d.measurements))throw Error('field_draft_invalid');
     if(!d.captures.length&&!d.measurements.length&&!d.command)continue;
-    summaries.push({id:row.id,projectId:d.projectId,taskId:d.taskId,photos:d.captures.length,
+    const presentation=await readRetainedCrewTaskPresentation({...identity,scope:d.scope},d,()=>sameQueueIdentity(identity),db);guard();
+    summaries.push({...presentation,id:row.id,projectId:d.projectId,taskId:d.taskId,photos:d.captures.length,
       verifiedPhotos:d.captures.filter((c:{verified?:boolean})=>c.verified===true).length,
       measurements:d.measurements.length,currentSession:d.scope===identity.scope,hasCommand:!!d.command,
       assessmentConfirmed:confirmedAssessment(d,identity,journalRows),

@@ -108,9 +108,10 @@ export async function normalOfflineCloseoutConfirmed(identity: QueueIdentity, re
 }
 
 const closeoutLocks = new Set<string>();
+export type NormalDossierSyncStage = SignedSyncStage | 'closeout';
 /** Both manual entry points resume the same batch and immutable closeout commands. */
 export async function syncNormalOfflineDossier(identity: QueueIdentity, projectId: string, taskId: string,
-  selected?: OfflineJournalRecord, onStage?: (stage: SignedSyncStage) => void) {
+  selected?: OfflineJournalRecord, onStage?: (stage: NormalDossierSyncStage) => void) {
   const context = currentFieldContext(projectId, taskId);
   if (!context || context.scope !== identity.scope || context.actor !== identity.actor || context.environment !== identity.environment)
     throw Error('field_session_changed');
@@ -136,6 +137,7 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
     const synced = record.phase === 'RECONCILED' ? record : await sendSignedFieldIntent(record,identity,onStage);
     crewReadGuard(identity);
     if (synced.phase !== 'RECONCILED') return {record:synced,submitted:false};
+    onStage?.('closeout');
     const originalContext = {...context,scope:record.identity.scope};
     const runtime = await openFieldRuntime(originalContext,identity,synced);crewReadGuard(identity);
     let draft = await loadFieldDraft(originalContext,runtime);crewReadGuard(identity);
@@ -144,11 +146,13 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
     runtime.signedRepairClaim = signedRepairClaim;
     if (!draft.command) {
       draft = await prepareFieldRepairClaim(originalContext,runtime);crewReadGuard(identity);
-      draft = await uploadAndSubmitFieldDraft(draft,runtime,undefined,onStage);crewReadGuard(identity);
+      draft = await uploadAndSubmitFieldDraft(draft,runtime,undefined,onStage,()=>onStage?.('closeout'));crewReadGuard(identity);
     } else if (draft.command.phase !== 'confirmed') {
+      onStage?.('closeout');
       draft = await submitFieldDraft(draft,runtime,true);crewReadGuard(identity);
     }
     if (draft.command?.phase !== 'confirmed') return {record:synced,submitted:false};
+    onStage?.('closeout');
     const repair = currentRepairIdentity(projectId,taskId);
     if (!repair) throw Error('repair_session_changed');
     const repairOps = {...repairRuntime(repair),fieldDraft:async()=>draft,signedRepairClaim,normalOfflineDraftScope:draft.scope};

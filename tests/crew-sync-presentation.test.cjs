@@ -76,6 +76,50 @@ test('G05B bounds device checks, retries when network returns and ignores a supe
  s.unmount();assert.equal(timers.size,0);
 });
 
+test('G05C sync feedback follows real callbacks, blocks double taps and retries the identical packet',async()=>{
+ const record={...pendingField,identity},original=JSON.stringify(record),attempts=[];
+ let stage,gate=deferred();
+ const s=panel('queue',[record],()=>true,{modules:{'../../offline/crewSignedSync':{
+  sendSignedFieldIntent:async(r,owner,onStage)=>{attempts.push([r,owner]);stage=onStage;await gate.promise;return r;},
+ }}});
+ s.render();await s.flush();
+ const send=s.nodes().find(n=>n.props.title==='Gửi gói đã ký').props.onPress;
+ send();send();await s.flush();assert.equal(attempts.length,1);
+ for(const [value,label,button] of [
+  ['upload_urls','Đang chuẩn bị tải ảnh','Đang chuẩn bị tải ảnh…'],
+  ['upload_put','Đang tải ảnh bằng chứng','Đang tải ảnh…'],
+  ['upload_complete','Đang xác nhận ảnh đã tải','Đang xác nhận ảnh…'],
+  ['upload_verify','Đang chờ máy chủ xác minh ảnh','Đang xác minh ảnh…'],
+  ['batch_receipt','Đang gửi gói đã ký','Đang gửi…'],
+  ['reconcile','Đang đối soát biên nhận','Đang đối soát…'],
+ ]){
+  stage(value);s.render();assert.ok(texts(s).includes(label));
+  assert.ok(s.nodes().some(n=>n.type==='ActivityIndicator'&&n.props.accessibilityLabel==='Đang xử lý hồ sơ'));
+  assert.ok(s.nodes().some(n=>n.props.title===button&&n.props.loading&&n.props.disabled));
+  assert.doesNotMatch(texts(s),/\d+\s*%|Đã xác nhận đầy đủ/);
+ }
+ gate.reject(Error('field_verification_pending'));await s.flush();
+ assert.match(texts(s),/Chưa hoàn tất gửi hồ sơ/);
+ assert.ok(!s.nodes().some(n=>n.props.accessibilityLabel==='Đang xử lý hồ sơ'));
+ gate=deferred();s.press('Gửi gói đã ký');await s.flush();gate.resolve();await s.flush();
+ assert.deepEqual(attempts,[[record,identity],[record,identity]]);assert.equal(JSON.stringify(record),original);
+ s.unmount();
+});
+
+test('G05C NORMAL closeout has its own real loading state and does not claim a final review',async()=>{
+ const taskId='33000000-0000-4000-8000-000000000000',gate=deferred();let callback;
+ const record={...pendingField,identity,phase:'RECONCILED',body:JSON.stringify({operations:['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].map(kind=>({kind,taskId}))})};
+ const s=panel('queue',[record],()=>true,{modules:{'../../api/crewNormalOffline':{
+  normalOfflineCloseoutConfirmed:async()=>false,
+  syncNormalOfflineDossier:async(owner,project,task,selected,onStage)=>{callback=onStage;await gate.promise;return {record,submitted:false};},
+ }}});
+ s.render();await s.flush();s.press('Tiếp tục gửi hồ sơ');await s.flush();callback('closeout');s.render();
+ assert.match(texts(s),/Đang hoàn tất hồ sơ sửa chữa/);
+ assert.ok(s.nodes().some(n=>n.props.title==='Đang hoàn tất hồ sơ…'&&n.props.disabled&&n.props.loading));
+ assert.doesNotMatch(texts(s),/Đã nghiệm thu|Máy chủ đã nhận hồ sơ sửa chữa/);
+ gate.resolve();await s.flush();assert.match(texts(s),/Hồ sơ còn chờ gửi/);s.unmount();
+});
+
 test('G05B FIELD refreshes only the scoped inbox and task after durable readback',async()=>{
  const originId='36000000-0000-4000-8000-000000000000';
  const snapshotId='37000000-0000-4000-8000-000000000000';
@@ -95,7 +139,8 @@ test('G05B FIELD refreshes only the scoped inbox and task after durable readback
    return rows[0];
   }},
  }});
- s.render();await s.flush();assert.match(texts(s),/Mã thao tác: 36CA6F59/);
+ s.render();await s.flush();assert.doesNotMatch(texts(s),/Mã thao tác: 36CA6F59/);
+ s.nodes().find(n=>n.props.accessibilityLabel==='Chi tiết hồ sơ').props.onPress();s.render();assert.match(texts(s),/Mã thao tác: 36CA6F59/);
  assert.doesNotMatch(texts(s),/FIELD-33000000/);
  s.press('Mở chi tiết nhiệm vụ');
  assert.equal(s.nav[0].pathname,'/(crew)/wo-detail');
@@ -143,6 +188,20 @@ test('NORMAL batch with durable ACK stays actionable until closeout is confirmed
  s.unmount();
 });
 
+test('NORMAL queue reads retained task identity locally and opens the exact task without editing the signed packet',async()=>{
+ const source={taskId:'33000000-0000-4000-8000-000000000000',snapshotId:'37000000-0000-4000-8000-000000000000',
+  assignmentId:'38000000-0000-4000-8000-000000000000',originalActorId:identity.actor,sourceDeviceId:registration.deviceId};
+ const record={...pendingField,body:JSON.stringify({operations:['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].map(kind=>({...source,kind}))})};
+ const before=JSON.stringify(record),reads=[];
+ const s=panel('queue',[record],()=>true,{modules:{'../../api/crewLocalDrafts':{readRetainedCrewTaskPresentation:async(i,target,current)=>{
+  reads.push([i,target,current()]);return {taskCode:'REPAIR-b5fc449d000000000000000000000000',taskKind:'Sửa chữa theo kế hoạch'};
+ }}}});
+ s.render();await s.flush();assert.match(texts(s),/REPAIR-B5FC449D/);assert.match(texts(s),/Sửa chữa theo kế hoạch/);
+ assert.equal(reads[0][0].scope,record.identity.scope);assert.equal(reads[0][1].taskId,source.taskId);assert.equal(reads[0][2],true);
+ s.press('Mở chi tiết nhiệm vụ');assert.deepEqual(JSON.parse(JSON.stringify(s.nav[0])),{pathname:'/(crew)/wo-detail',params:{id:source.taskId,projectId:record.projectId}});
+ assert.equal(JSON.stringify(record),before);assert.doesNotMatch(texts(s),/Chỉnh số đo nháp/);s.unmount();
+});
+
 test('G03 reconciliation progress ends after failure and a fresh read cannot resurrect it',async()=>{
  const gate=deferred(),record={...pendingField,id:'pending',identity,phase:'RECEIVED'};
  let calls=0;
@@ -150,14 +209,15 @@ test('G03 reconciliation progress ends after failure and a fresh read cannot res
  const s=panel('queue',[record],()=>true,{props,modules:{'../../offline/crewSignedSync':{reconcileSignedBatch:()=>{calls++;return gate.promise;}}}});
 // Operational rows are on the queue; refresh is supplied by the parent signal.
  s.render();await s.flush();
- s.press('Đối soát kết quả');s.render();
- assert.match(texts(s),/Đang đối chiếu với máy chủ/);
+ const reconcile=s.nodes().find(n=>n.props.title==='Đối soát kết quả').props.onPress;
+ reconcile();s.render();
+ assert.match(texts(s),/Đang đối soát biên nhận/);
  assert.match(texts(s),/biên nhận|từng thao tác/);
- s.press('Đối soát kết quả');assert.equal(calls,1);
+ reconcile();assert.equal(calls,1);
  gate.reject(Error('network unavailable'));await s.flush();
- assert.doesNotMatch(texts(s),/Đang đối chiếu với máy chủ|Đang đối soát kết quả/);
+ assert.doesNotMatch(texts(s),/Đang đối soát biên nhận|Đang đối soát…/);
  props.refreshSignal=1;s.render();await s.flush();
- assert.doesNotMatch(texts(s),/Đang đối chiếu với máy chủ|Đang đối soát kết quả/);
+ assert.doesNotMatch(texts(s),/Đang đối soát biên nhận|Đang đối soát…/);
  assert.match(texts(s),/Cần đối soát/);assert.equal(record.phase,'RECEIVED');s.unmount();
 });
 test('G03 queue distinguishes unresolved receipts and confirmed history with accessible real short identifiers',async()=>{
@@ -166,6 +226,8 @@ test('G03 queue distinguishes unresolved receipts and confirmed history with acc
  const before=texts(s);assert.match(before,/Đang chờ đồng bộ/);assert.equal((before.match(/Chưa xác định kết quả/g)||[]).length,2);assert.match(before,/Cần đối soát/);
  assert.equal((before.match(/^Đã xác nhận$/gm)||[]).length,1); // Only the aggregate label until history is expanded.
  s.nodes().find(n=>n.props.accessibilityLabel==='Lịch sử đã xác nhận').props.onPress();s.render();assert.equal((texts(s).match(/^Đã xác nhận$/gm)||[]).length,2);
+ assert.equal(s.nodes().filter(n=>n.props.accessibilityHint==='Nhấn giữ để xem và sao chép mã đầy đủ').length,0);
+ for(const toggle of s.nodes().filter(n=>n.props.accessibilityLabel==='Chi tiết hồ sơ'))toggle.props.onPress();s.render();
  const ids=s.nodes().filter(n=>n.props.accessibilityHint==='Nhấn giữ để xem và sao chép mã đầy đủ');
  assert.equal(ids.length,5);assert.equal(new Set(ids.map(n=>n.props.accessibilityLabel)).size,5);
  assert.ok(ids.every(n=>typeof n.props.onLongPress==='function'));assert.ok(!texts(s).includes(records[0].id));
@@ -240,11 +302,11 @@ test('child route accepts only Crew presentation sections',()=>{
  }
 });
 test('each retained draft opens its own exact read-only presentation; current workflow route is unchanged',async()=>{
- const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678123412341234123456789abc',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
+ const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678123412341234123456789abc',taskKind:'Chỉ đo kiểm',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
  const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
   '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>rows,readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:rows[0],versions:2,hasCommand:false}]},
- }});s.render();await s.flush();assert.match(texts(s),/Hồ sơ đo kiểm/);assert.match(texts(s),/Mã nhiệm vụ: FIELD-12345678/);
+ }});s.render();await s.flush();assert.match(texts(s),/Chỉ đo kiểm/);assert.match(texts(s),/Mã nhiệm vụ: FIELD-12345678/);
  assert.equal(s.nodes().find(n=>n.props.value===rows[0].taskCode).props.value,rows[0].taskCode);
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem 2 bản lưu').props.onPress();s.render();
  for(let i=0;i<2;i++){s.press(`Xem bản lưu ${i+1}`);s.render();const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(preview.props.row.id,rows[i].id);preview.props.onClose();s.render();}

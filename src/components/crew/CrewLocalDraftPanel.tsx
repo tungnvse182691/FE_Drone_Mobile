@@ -7,7 +7,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { groupCrewLocalDrafts, readCrewLocalDrafts, readCrewLocalTaskCode, type CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
+import { groupCrewLocalDrafts, readCrewLocalDrafts, type CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { CREW_SYNC_DETAILS } from '../../constants/routes';
@@ -15,8 +15,7 @@ import { CrewDraftPreview } from './CrewDraftPreview';
 
 /** Keep the document kind separate from the task's display code. */
 export function crewDraftHeading(code?: string | null): string {
-  if (!code || /^(FIELD|REPAIR)-[a-f0-9-]{32,36}$/i.test(code)) return code?.startsWith('REPAIR-') ? 'Hồ sơ sửa chữa' : code?.startsWith('FIELD-') ? 'Hồ sơ đo kiểm' : 'Hồ sơ nhiệm vụ';
-  return code;
+  return code?.trim() || 'Hồ sơ nhiệm vụ';
 }
 
 export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{identity:QueueIdentity;refreshSignal?:number;overview?:boolean}) {
@@ -26,29 +25,20 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
   const [showVersions,setShowVersions]=useState<string[]>([]);
   const [preview,setPreview]=useState<CrewLocalDraftSummary|null>(null);
   const sequence=useRef(0);
-  const lookup=useRef<AbortController|null>(null);
-  useEffect(()=>()=>{sequence.current++;lookup.current?.abort();},[]);
+  useEffect(()=>()=>{sequence.current++;},[]);
   const refresh=useCallback(async()=>{
     const n=++sequence.current;
-    lookup.current?.abort();
-    const controller=new AbortController();lookup.current=controller;
     setLoading(true);
     try {
       const result=await readCrewLocalDrafts(identity);
       if(n!==sequence.current||!sameQueueIdentity(identity))return;
       setRows(result);setError('');setLoading(false);
-      const codes=new Map<string,string|null>();
-      // Sequential reads avoid a request burst when many historical drafts exist.
-      for(const {latest:row} of groupCrewLocalDrafts(result)) {
-        if(n!==sequence.current||!sameQueueIdentity(identity)||controller.signal.aborted)return;
-        codes.set(JSON.stringify([row.projectId,row.taskId]),row.taskCode || await readCrewLocalTaskCode(identity,row,controller.signal));
-      }
-      if(n===sequence.current&&sameQueueIdentity(identity))setRows(result.map(row=>({...row,taskCode:codes.get(JSON.stringify([row.projectId,row.taskId]))??null})));
+
     }
     catch {if(n===sequence.current&&sameQueueIdentity(identity))setError('Không đọc được danh sách nháp. Dữ liệu vẫn được giữ trên máy.');}
     finally {if(n===sequence.current&&sameQueueIdentity(identity))setLoading(false);}
   },[identity]);
-  useFocusEffect(useCallback(()=>{void refresh();return()=>{sequence.current++;lookup.current?.abort();};},[refresh]));
+  useFocusEffect(useCallback(()=>{void refresh();return()=>{sequence.current++;};},[refresh]));
   useEffect(()=>{if(refreshSignal>0)void refresh();},[refresh,refreshSignal]);
   if(!sameQueueIdentity(identity))return null;
   const groups=groupCrewLocalDrafts(rows),visible=expanded?groups:groups.slice(0,3);
@@ -70,8 +60,8 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
     {error?<Text accessibilityLiveRegion="polite" style={{color:colors.error}}>{error}</Text>:null}
     {!loading&&!error&&!rows.length?<Text style={[typography.bodyMd,{color:colors.secondary}]}>Chưa có hồ sơ lưu trên thiết bị.</Text>:null}
     {visible.map(({latest:row,versions,hasCommand})=><View key={JSON.stringify([row.projectId,row.taskId])} style={styles.draftRow}>
-      <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{crewDraftHeading(row.taskCode)}</Text></View>
-      {row.taskCode ? <DisplayCodeText value={row.taskCode} label={`Mã nhiệm vụ: ${displayCode(row.taskCode, { peers: rows.map(item => item.taskCode) })}`} style={styles.technicalCode}/> : null}
+      <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{row.taskKind ?? 'Hồ sơ nhiệm vụ'}</Text></View>
+      {row.taskCode ? <DisplayCodeText value={row.taskCode} label={`Mã nhiệm vụ: ${displayCode(row.taskCode, { peers: rows.map(item => item.taskCode) })}`} style={styles.technicalCode}/> : <Text style={styles.secondaryText}>Chưa lưu mã nhiệm vụ · Tham chiếu: {row.taskId}</Text>}
       <Text style={[typography.caption,styles.secondaryText]}>
         {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
       </Text>

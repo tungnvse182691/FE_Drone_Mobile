@@ -50,12 +50,15 @@ test('G02 offline headings are pure presentation of unchanged snapshot reference
  const source=fs.readFileSync('src/components/crew/CrewOfflinePanel.tsx','utf8');
  const ast=ts.createSourceFile('panel.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['snapshotCode','recordHeading'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
- const heading=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';recordHeading',{
-   displayCode:api().displayCode,isCrewResourceId:harness().load('src/api/crewApi.ts').isCrewResourceId,
+ const h=harness(), identity={actor:a,environment:'api',role:'REPAIR_CREW',scope:'s'};
+ const headingFn=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';recordHeading',{
+   displayCode:api().displayCode,crewOfflineTaskReference:h.load('src/utils/crew-offline-record-presentation.ts').crewOfflineTaskReference,
  });
- const rows=[a,b].map((id,index)=>({projectId:'p',proof:{kind:'snapshot'},body:'{}',receipt:{id:String(index),taskId:id,snapshot:{taskCode:'FIELD-'+id.replaceAll('-','')}}}));
+ const heading=(row,rows)=>headingFn(row,rows,identity);
+ const rows=[a,b].map(id=>({identity,projectId:a,phase:'RECONCILED',proof:{kind:'snapshot'},body:'{}',receipt:{id:a,taskId:id,assignmentId:a,originalActorId:a,deviceRegistrationId:a,snapshot:{id,projectId:a,taskCode:'FIELD-'+id.replaceAll('-','')}}}));
  const before=JSON.stringify(rows);assert.notEqual(heading(rows[0],rows),heading(rows[1],rows));
- const command=taskId=>({projectId:'p',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId,snapshotId:'0'}]})});
+ const command=taskId=>({identity,projectId:a,path:`/projects/${a}/offline/sync`,proof:{kind:'signed-field-batch',deviceId:a,registrationId:a},body:JSON.stringify({operations:[{kind:'FIELD_SUBMISSION',taskId,snapshotId:a,assignmentId:a,originalActorId:a,sourceDeviceId:a}]})});
  assert.ok(heading(command(a),rows).includes(heading(rows[0],rows)));
- assert.equal(heading(command(b),rows),'Hồ sơ hiện trường');assert.equal(JSON.stringify(rows),before);
+ assert.ok(heading(command(b),rows).includes(heading(rows[1],rows)));
+ assert.equal(heading({...command(b),identity:{...identity,actor:b}},rows),'Hồ sơ hiện trường');assert.equal(JSON.stringify(rows),before);
 });

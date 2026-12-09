@@ -1,16 +1,16 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-function harness(rows,afterRead=()=>{},detailRead=async()=>{throw Error('offline');},journalRows=[]) {
+function harness(rows,afterRead=()=>{},detailRead=async()=>{throw Error('offline');},journalRows=[],snapshotRows=[]) {
  const identity={actor:'actor',environment:'https://sandbox',scope:'session',role:'REPAIR_CREW',partition:'partition'};
  let current=identity,writes=0;
- const db={getAllAsync:async()=>{afterRead(()=>current=null);return rows;},runAsync:async()=>writes++};
+ const db={getAllAsync:async(sql,...args)=>{afterRead(()=>current=null);return args[0]==='C10BC_IMMUTABLE_COMMAND_V1'?snapshotRows:rows;},getFirstAsync:async(...args)=>{const result=await detailRead(...args);afterRead(()=>current=null);return result;},runAsync:async()=>writes++};
  const comparator={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewRepairDraft.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:comparator,exports:comparator.exports,require:()=>({})});
  const module={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewLocalDrafts.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module,exports:module.exports,require:n=>({
   '../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},
   '../offline/upload-queue':{sameQueueIdentity:i=>i===current},
   './crewRepairDraft':comparator.exports,
-  './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>journalRows}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition},
-  './crewApi':{isCrewResourceId:v=>['project','task'].includes(v),searchCrewTaskIdentityPage:detailRead},
+  './crewOfflineJournal':{decodeOfflineJournalRecord:JSON.parse,openOfflineJournal:async()=>({list:async()=>journalRows}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition},
+  './crewApi':{isCrewResourceId:v=>['project','task'].includes(v),validateCrewTaskDetail:(d,e,p,t,a)=>{if(d.id!==t||d.projectId!==p||d.assignedToUserId!==a||e!=='version')throw Error('invalid_detail');},searchCrewTaskIdentityPage:()=>{throw Error('HTTP must not run');}},
  }[n]),AbortController});
  return {identity,m:module.exports,writes:()=>writes};
 }
@@ -20,14 +20,27 @@ test('Crew local draft index exposes counts, never private paths or command payl
  assert.equal(rows[0].photos,2);assert.equal(rows[0].verifiedPhotos,1);assert.equal(rows[0].measurements,1);assert.equal(rows[0].currentSession,true);
  assert.ok(!JSON.stringify(rows).includes('private-file'));assert.equal(h.writes(),0);
 });
-test('Sync task code comes from the matching API037 task; offline or wrong identity gives no invented code',async()=>{
- const detail={id:'task',projectId:'project',crewId:'actor',taskCode:'REPAIR-real'};
- const h=harness([],undefined,async()=>({items:[detail]}));
- assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft), 'REPAIR-real');
- detail.id='wrong';assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);
- detail.id='task';detail.crewId='other';assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);
- const offline=harness([]);assert.equal(await offline.m.readCrewLocalTaskCode(offline.identity,draft),null);
+test('task metadata is read locally from exact retained identity/project/task, never HTTP or instructions',async()=>{
+ let saved,requested=[];
+ const h=harness([],undefined,async(...args)=>{requested.push(args);return saved&&{payload:JSON.stringify(saved)};});
+ h.identity.partition='h01:'+JSON.stringify([h.identity.environment,h.identity.actor,h.identity.role]);
+ saved={identity:{...h.identity},task:{id:'task',projectId:'project',wo_code:'local-code',etag:'version',detail:{id:'task',projectId:'project',assignedToUserId:'actor',taskCode:'FIELD-real',mode:'MEASURE_ONLY',instructions:'REPAIR-guessed'}}};
+ assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),'FIELD-real');
+ assert.equal((await h.m.readRetainedCrewTaskPresentation(h.identity,draft,()=>true)).taskKind,'Chỉ đo kiểm');
+ assert.equal(requested[0][1],'crew-editor:'+JSON.stringify([h.identity.environment,h.identity.actor,h.identity.scope,'project','task']));
+ for(const [mode,label] of [['NORMAL','Sửa chữa theo kế hoạch'],['CONDITIONAL_FT','Sửa chữa nhanh'],['UNKNOWN',null]]){
+  saved.task.detail.mode=mode;assert.equal((await h.m.readRetainedCrewTaskPresentation(h.identity,draft,()=>true)).taskKind,label);
+ }
+ for(const [key,value] of [['actor','other'],['environment','other'],['scope','other'],['partition','wrong'],['role','REPORTER']]){
+  const previous=saved.identity[key];saved.identity[key]=value;assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);saved.identity[key]=previous;
+ }
+ for(const key of ['id','projectId']){const previous=saved.task[key];saved.task[key]='wrong';assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);saved.task[key]=previous;}
+ saved.task.detail.assignedToUserId='other';assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);saved.task.detail.assignedToUserId='actor';
+ saved.task.detail.taskCode=null;saved.task.wo_code='';assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);
+ saved=null;assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft),null);
+ const aborted=new AbortController();aborted.abort();assert.equal(await h.m.readCrewLocalTaskCode(h.identity,draft,aborted.signal),null);assert.equal(h.writes(),0);
 });
+
 test('Crew local draft index excludes other actors/environments and marks historical session',async()=>{
  const h=harness([draft,{...draft,actor:'other'},{...draft,environment:'other'},{...draft,scope:'old'}].map((d,i)=>({id:String(i),payload:JSON.stringify(d)})));
  const rows=await h.m.readCrewLocalDrafts(h.identity);assert.equal(rows.length,2);assert.equal(rows[1].currentSession,false);
@@ -130,12 +143,28 @@ test('local assessment status matches actual serialized offline protocol operati
 test('local panel labels exact assessment, keeps newer unsent draft separate from old command history and full navigation ID',async()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs');
  const identity={actor:'actor',scope:'session',environment:'api'};
- const grouped=[{latest:{id:'confirmed',projectId:'project',taskId:'full-task-identifier',photos:1,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:true},versions:1,hasCommand:false},
- {latest:{id:'new',projectId:'project',taskId:'new-task-identifier',photos:2,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:false},versions:2,hasCommand:true}];
+ const grouped=[{latest:{id:'confirmed',projectId:'project',taskId:'full-task-identifier',photos:1,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:true,taskCode:'LONG-'.repeat(15),taskKind:'Chỉ đo kiểm'},versions:1,hasCommand:false},
+ {latest:{id:'new',projectId:'project',taskId:'new-task-identifier',photos:2,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:false,taskCode:'LONG-'.repeat(15),taskKind:'Sửa chữa theo kế hoạch'},versions:2,hasCommand:true}];
  const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>grouped.map(g=>g.latest),readCrewLocalTaskCode:async()=>('LONG-'.repeat(15)),groupCrewLocalDrafts:rows=>grouped.filter(g=>rows.some(r=>r.id===g.latest.id)).map(g=>({...g,latest:rows.find(r=>r.id===g.latest.id)}))}}});
  s.render();await s.flush();
  const value=s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
  assert.match(value,/Đánh giá trước sửa đã xác nhận/);assert.match(value,/Nháp chưa gửi/);assert.match(value,/Bản lưu cũ có lịch sử gửi/);assert.doesNotMatch(value,/Nhiệm vụ đã hoàn thành/);
- const codes=s.nodes().filter(n=>n.type==='Text'&&n.props.children.includes('LONG-'.repeat(15)));assert.equal(codes.length,2);assert.equal(codes[0].props.numberOfLines,undefined);
+ const codes=s.nodes().filter(n=>n.props.value==='LONG-'.repeat(15));assert.equal(codes.length,2);assert.match(value,/Chỉ đo kiểm/);assert.match(value,/Sửa chữa theo kế hoạch/);
  const buttons=s.nodes().filter(n=>n.props.title==='Mở hồ sơ');buttons[0].props.onPress();assert.equal(s.nav[0].params.id,'full-task-identifier');s.unmount();
+});
+
+
+test('snapshot-only local task labels require exact reconciled scope/project/task/device/assignment/version binding',async()=>{
+ const base=harness([]).identity;
+ const identity={...base,partition:'h01:'+JSON.stringify([base.environment,base.actor,base.role])};
+ const record={schema:1,id:'snapshot-command',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'snapshot',assignmentId:'assignment',taskVersion:'version'},body:JSON.stringify({taskId:'task',deviceRegistrationId:'registration'}),receipt:{id:'snapshot',taskId:'task',originalActorId:'actor',assignmentId:'assignment',taskVersion:'version',deviceRegistrationId:'registration',snapshot:{taskCode:'REAL-local',taskMode:'NORMAL'}}};
+ const stored={id:'c10bc:'+JSON.stringify([identity.environment,identity.actor,identity.role])+':'+record.id,payload:JSON.stringify(record)};
+ const sources=[stored],local=harness([],undefined,undefined,[],sources);
+ local.identity.partition=identity.partition;
+ const read=()=>local.m.readRetainedCrewTaskPresentation(local.identity,draft,()=>true);
+ assert.equal((await read()).taskCode,'REAL-local');assert.equal((await read()).taskKind,'Sửa chữa theo kế hoạch');
+ for(const change of [r=>r.identity.actor='other',r=>r.identity.environment='other',r=>r.identity.scope='other',r=>r.identity.partition='other',r=>r.identity.role='REPORTER',r=>r.projectId='other',r=>r.receipt.taskId='other',r=>r.receipt.originalActorId='other',r=>r.receipt.assignmentId='other',r=>r.receipt.taskVersion='other',r=>r.receipt.deviceRegistrationId='other',r=>r.phase='RECEIVED']){
+  const wrong=JSON.parse(JSON.stringify(record));change(wrong);stored.payload=JSON.stringify(wrong);assert.equal((await read()).taskCode,null);
+ }
+ stored.payload=JSON.stringify(record);stored.id='forged';assert.equal((await read()).taskCode,null);
 });

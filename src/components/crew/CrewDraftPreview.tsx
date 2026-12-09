@@ -3,6 +3,7 @@ import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaScreen } from '../SafeAreaScreen';
 import { AppHeader } from '../AppHeader';
+import { fieldMeasurementTitle } from '../../utils/crew-field-presentation';
 import { Button } from '../Button';
 import { openDatabase } from '../../offline/database';
 import { decodeFieldDraft } from '../../api/crewFieldDraft';
@@ -49,19 +50,21 @@ export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueId
     return () => { active = false; };
   }, [identity, row, revision]);
   if (!sameQueueIdentity(identity)) return null;
-  const titles: Record<string, string> = { Area: 'Diện tích hư hại', SlabFaultingHeight: 'Độ chênh tấm', ShoulderErosionExtent: 'Kích thước xói lở', DepressionDepth: 'Độ sâu chỗ lõm', DepressionLength: 'Chiều dài chỗ lõm', DepressionWidth: 'Chiều rộng chỗ lõm' };
+
   return <Modal visible animationType="none" onRequestClose={onClose}>
     <StatusBar style="light"/>
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết bản lưu" showBack onBack={onClose}/> }>
       <View style={styles.heading}>
-        <Text style={styles.title}>Bản lưu trên thiết bị</Text>
+        <Text style={styles.title}>{row.taskCode || 'Bản lưu trên thiết bị'}</Text>
+        <Text style={styles.caption}>{row.taskKind || 'Chưa có loại nhiệm vụ trong bản lưu'}</Text>
+        {!row.taskCode ? <Text style={styles.caption}>Chưa lưu mã nhiệm vụ · Tham chiếu: {row.taskId}</Text> : null}
         <Text style={styles.caption}>Nội dung bản lưu gốc · chỉ xem. Kết quả đồng bộ hiện hành nằm trong Hàng đợi & lịch sử.</Text>
         {row.updatedAt ? <Text style={styles.caption}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
       </View>
       {error ? <View style={styles.section}><Text style={styles.caption}>Không đọc được bản lưu này. Dữ liệu vẫn được giữ trên máy.</Text><Button appearance="warm" variant="secondary" title="Đọc lại bản lưu" onPress={() => setRevision(n => n + 1)}/></View> : !content ? <ActivityIndicator color={colors.brandGold} accessibilityLabel="Đang đọc bản lưu"/> : <>
         <View style={styles.section}><Text style={styles.subtitle}>Số đo · {content.measurements.length}</Text>
           {!content.measurements.length ? <Text style={styles.caption}>Chưa có số đo trong bản lưu này.</Text> : null}
-          {content.measurements.map((m, i) => <View key={i} style={styles.item}><Text style={styles.label}>{titles[m.type] ?? 'Số đo thực tế'}</Text><Text style={styles.caption}>{m.value === null ? 'Chưa đo' : `${m.value} ${m.unit}`}</Text></View>)}
+          {content.measurements.map((m, i) => <View key={i} style={styles.item}><Text style={styles.label}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.caption}>{m.value === null ? 'Chưa đo' : `${m.value} ${m.unit}`}</Text></View>)}
         </View>
         <View style={styles.section}><Text style={styles.subtitle}>Ảnh · {content.photos.length}</Text>
           {!content.photos.length ? <Text style={styles.caption}>Chưa có ảnh trong bản lưu này.</Text> : null}

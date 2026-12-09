@@ -19,6 +19,7 @@ function harness(){
     {module:journal,exports:journal.exports,require:()=>({}),Date});
    return journal.exports;
   }
+  if(name==='../api/crewLocalDrafts')return {readRetainedCrewTaskPresentation:async()=>({taskCode:null,taskKind:null})};
   if(name==='../api/crewApi')return {validateCrewTaskDetail:(d,e,p,t,a)=>{if(d.id!==t||d.projectId!==p||d.assignedToUserId!==a||e!=='"'+d.version+'"')throw Error('bad_source');}};
   if(name==='../api/crewFieldTaskRecovery')return {signedFieldTaskSource};
   if(name==='../api/crewFieldDraft')return {decodeFieldDraft:JSON.parse};
@@ -28,7 +29,7 @@ function harness(){
    withExclusiveTransactionAsync:async fn=>{disk.exec('BEGIN');try{await fn(db);disk.exec('COMMIT');}catch(e){disk.exec('ROLLBACK');throw e;}}};
   return {openDatabase:()=>db,initDatabase:async()=>{}};
  },Date});
- return {disk,load:mod.exports.loadLocalDraftSummaries,edit:mod.exports.openLocalCrewMeasurementDraft,save:mod.exports.saveLocalCrewMeasurementDraft,during:fn=>during=fn,
+ return {disk,load:mod.exports.loadLocalDraftSummaries,edit:mod.exports.openLocalCrewMeasurementDraft,save:mod.exports.saveLocalCrewMeasurementDraft,view:mod.exports.openLocalCrewSavedDraft,during:fn=>during=fn,
  put:(id,kind,d)=>disk.prepare('INSERT OR REPLACE INTO local_draft VALUES(?,?,?,?)').run(id,kind,JSON.stringify(d),'2026-11-24T00:00:00Z')};
 }
 test('cold Crew reads only exact-owned field drafts and exposes no dispatch payload or private file URI',async()=>{
@@ -167,4 +168,54 @@ test('cold local save rejects session changes and invalid values without partial
  const {h,key}=editableFixture(),edit=await h.edit(identity,key,()=>true);let active=true;h.during(()=>active=false);
  await assert.rejects(h.save(edit,['5'],()=>active),/local_session_changed/);
  assert.equal(JSON.parse(h.disk.prepare('SELECT payload FROM local_draft WHERE id=?').get(key).payload).measurements[0].value,2);
+});
+
+
+test('inventory edit action uses all reader guards and never offers offline/signed/old generation edits',async()=>{
+ const valid=editableFixture();assert.equal((await valid.h.load(identity,()=>true))[0].editable,true);
+ for(const patch of [{offlineRepair:{}},{offlineStart:{}},{visitObservation:{}},{command:{key:'frozen'}},{supplement:{}},{result:{}}]){
+  const {h,d,key}=editableFixture();h.put(key,'T05B_FIELD',{...d,...patch});
+  const before=h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all();
+  assert.equal((await h.load(identity,()=>true))[0].editable,false);
+  assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),before);
+ }
+ const {h,d,key}=editableFixture();h.put(key+':new','T05B_FIELD',d);
+ const rows=await h.load(identity,()=>true);assert.equal(rows.find(r=>r.key===key).editable,false);assert.equal(rows.find(r=>r.key===key+':new').editable,true);
+});
+
+test('local repair status reflects saved assessment, execution start and finish without implying server confirmation',async()=>{
+ const cases=[
+  {operations:[],expected:'Bản nháp trên thiết bị · Chưa gửi'},
+  {operations:[{kind:'UNKNOWN'}],expected:'Bản nháp trên thiết bị · Chưa gửi'},
+  {operations:[{kind:'REPAIR_ASSESSMENT'}],expected:'Đã lưu đánh giá trên thiết bị · Chưa gửi'},
+  {operations:[{kind:'REPAIR_ASSESSMENT'},{kind:'REPAIR_EXECUTION_START'}],expected:'Đã bắt đầu trên thiết bị · Chưa gửi'},
+  {operations:[{kind:'REPAIR_ASSESSMENT'},{kind:'REPAIR_EXECUTION_START'},{kind:'REPAIR_EXECUTION_FINISH'}],expected:'Đã lưu kết thúc thi công trên thiết bị · Chưa gửi'},
+ ];
+ for(const {operations,expected} of cases){
+  const {h,d,key}=editableFixture();h.put(key,'T05B_FIELD',{...d,offlineRepair:{operations}});
+  const before=h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),rows=await h.load(identity,()=>true);
+  assert.equal(rows[0].statusLabel,expected);assert.equal(rows[0].editable,false);
+  assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),before);
+  h.disk.close();
+ }
+ for(const [patch,expected] of [
+  [{offlineStart:{}},'Đã bắt đầu trên thiết bị · Chưa gửi'],
+  [{offlineRepair:{operations:[{kind:'REPAIR_EXECUTION_FINISH'}]},command:{key:'saved'}},'Có lệnh đã lưu · Cần đối soát khi kết nối lại'],
+  [{offlineRepair:{operations:[{kind:'REPAIR_EXECUTION_FINISH'}]},result:{}},'Có kết quả đã lưu · Xem hồ sơ để kiểm tra'],
+ ]){
+  const {h,d,key}=editableFixture();h.put(key,'T05B_FIELD',{...d,...patch});
+  assert.equal((await h.load(identity,()=>true))[0].statusLabel,expected);h.disk.close();
+ }
+});
+
+test('read-only viewer opens exact signed and old generation without exposing URI or crossing identity',async()=>{
+ const {h,d,key}=editableFixture();h.put(key,'T05B_FIELD',{...d,command:{key:'private-signed'},captures:[{uri:'private-vault'}]});
+ h.put(key+':new','T05B_FIELD',{...d,measurements:[{...d.measurements[0],value:9}]});
+ const before=h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),view=await h.view(identity,key,()=>true);
+ assert.equal(view.measurements[0].value,2);assert.equal(view.photoCount,1);
+ assert.doesNotMatch(JSON.stringify(view),/private-vault|private-signed|command/);
+ await assert.rejects(h.view({...identity,actor:'B'},key,()=>true));
+ await assert.rejects(h.view({...identity,scope:JSON.stringify(['A','other'])},key,()=>true));
+ let active=true;h.during(()=>active=false);await assert.rejects(h.view(identity,key,()=>active),/local_session_changed/);
+ assert.deepEqual(h.disk.prepare('SELECT * FROM local_draft ORDER BY id').all(),before);
 });

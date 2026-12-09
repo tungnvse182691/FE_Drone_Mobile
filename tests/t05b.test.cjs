@@ -149,6 +149,17 @@ test('T05B upload reports real stages without persisting progress or capabilitie
  const h=fieldHarness(),d=measured(h);d.captures[0]={...d.captures[0],upload:undefined,verified:false,createKey:'create',completeKey:'complete',parts:[]};const stages=[];
  await h.m.uploadFieldCapture(d,0,h.runtime,undefined,s=>stages.push(s));assert.deepEqual([...new Set(stages)],['upload_urls','upload_put','upload_complete','upload_verify']);assert.equal(JSON.stringify(h.stored()).includes('upload_urls'),false);
 });
+test('G05C submission feedback starts after real upload verification and before the submission request',async()=>{
+ const h=fieldHarness(),d=measured(h),stages=[];
+ d.captures[0]={...d.captures[0],upload:undefined,verified:false,createKey:'create',completeKey:'complete',parts:[]};
+ const submit=h.runtime.api.submitFieldTaskReal;
+ h.runtime.api.submitFieldTaskReal=async(...args)=>{assert.equal(stages.at(-1),'closeout');return submit(...args);};
+ await h.m.uploadAndSubmitFieldDraft(d,h.runtime,undefined,s=>stages.push(s),()=>{
+  assert.equal(h.stored().captures[0].verified,true);assert.ok(!h.calls.includes('submit'));stages.push('closeout');
+ });
+ assert.ok(stages.indexOf('upload_verify')<stages.indexOf('closeout'));assert.ok(h.calls.includes('submit'));
+ assert.equal(JSON.stringify(h.stored()).includes('closeout'),false);
+});
 const expiredPartReceipt=(uploadId,partNumbers,patch={})=>({response:{status:409,data:{code:'upload_part_urls_expired',uploadId,partNumbers,expiresAt:'2020-01-01T00:00:00.0000001+00:00',serverTime:'2020-01-01T00:00:00.0000002+00:00',renewalAllowed:true,sessionStatus:'UPLOADING',reason:'receipt_expired',...patch}}});
 test('T05B exact legacy issuance renews once, persists before POST and retains part/create/complete identities',async()=>{
  const {h,d}=renewalFixture(),keys=[];delete d.captures[0].partCommands[2].expiresAt;await h.runtime.write(d);
@@ -202,10 +213,10 @@ function ui(file,expose,states,extra={},canGoBack=true,routeParams={mode:'AFTER'
 }
 test('T05B detail actual FIELD handler reads first-start and navigates with true task/project despite missing GPS/WO',async()=>{const h=ui('app/(crew)/wo-detail.tsx','CrewFieldActions',[{...task(),detail:task(),etag:'"AAAAAAAAB9E="',coordinates:null},null,true,false,'','']);const b=h.nodes.find(n=>n.props.title==='Tác nghiệp hiện trường');assert.equal(b.props.disabled,false);b.props.onPress();await new Promise(r=>setTimeout(r,10));assert.equal(h.pushed[0].pathname,'/(crew)/field-review');assert.equal(h.pushed[0].params.projectId,project);assert.equal(h.pushed[0].params.id,taskId);});
 test('T05B detail FIELD entry stays locked for missing first-start',()=>{const t={...task(),firstStartOriginId:null};const h=ui('app/(crew)/wo-detail.tsx','CrewFieldActions',[{...t,detail:t,etag:'"AAAAAAAAB9E="'},null,true,false,'','']);assert.equal(h.nodes.some(n=>n.props.title==='Tác nghiệp hiện trường'),false);assert.equal(h.pushed.length,0);});
-test('T05B AFTER capture confirmation dismisses to FIELD review instead of pushing duplicate',()=>{const h=ui('app/(crew)/viewfinder.tsx','CrewViewfinderScreenContent',['after',false,'back',null,{captures:[]},false,'',true]);h.nodes.find(n=>n.props.title==='Đo kiểm và hồ sơ hiện trường').props.onPress();assert.equal(h.dismissed[0].pathname,'/(crew)/field-review');assert.equal(h.dismissed[0].params.projectId,project);assert.equal(h.pushed.length,0);});
+test('T05B AFTER capture confirmation dismisses to FIELD review instead of pushing duplicate',()=>{const h=ui('app/(crew)/viewfinder.tsx','CrewViewfinderScreenContent',['after',false,'back',null,{captures:[]},false,'',true]);h.nodes.find(n=>n.props.title==='Quay về hồ sơ hiện trường').props.onPress();assert.equal(h.dismissed[0].pathname,'/(crew)/field-review');assert.equal(h.dismissed[0].params.projectId,project);assert.equal(h.pushed.length,0);});
 test('T05B supplement camera confirmation preserves FIELD mode and returns to correction on Back',()=>{
  const h=ui('app/(crew)/viewfinder.tsx','CrewViewfinderScreenContent',['after',false,'back',null,{captures:[]},false,'',true],{},true,{mode:'AFTER',supplement:'1'});
- h.nodes.find(n=>n.props.title==='Đo kiểm và hồ sơ hiện trường').props.onPress();
+ h.nodes.find(n=>n.props.title==='Quay về hồ sơ hiện trường').props.onPress();
  assert.equal(h.dismissed[0].params.supplement,'1');
  const {StackRouter,StackActions}=require('../node_modules/expo-router/build/react-navigation/routers/StackRouter.js');
  const router=StackRouter({});const opts={routeGetIdList:{'field-review':crewFieldId()}};
@@ -277,7 +288,7 @@ test('T05B installed Expo router repeated camera dismissTo preserves normal/supp
   for(let n=0;n<4;n++){
    act(actions.push('viewfinder',params));
    const h=ui('app/(crew)/viewfinder.tsx','CrewViewfinderScreenContent',['after',false,'back',null,{captures:[]},false,'',true],{},true,{mode:'AFTER',...params});
-   h.nodes.find(node=>node.props.title==='Đo kiểm và hồ sơ hiện trường').props.onPress();
+   h.nodes.find(node=>node.props.title==='Quay về hồ sơ hiện trường').props.onPress();
    act(actions.popTo('field-review',h.dismissed[0].params));
    assert.equal(state.routes.length,2);assert.equal(state.routes[state.index].key,fieldKey);
    assert.equal(state.routes[state.index].params.supplement,supplement);

@@ -65,7 +65,7 @@ test('B4 sync keeps unavailable capabilities out of the overview and diagnostics
 
 test('Crew sync reads durable commands even when native inspection is unavailable',async()=>{
  let reads=0;const identity={actor:'A',scope:'S',environment:'E'};
- const records=[{id:'review',phase:'RECONCILED',proof:{kind:'review-request'}},{id:'safety',phase:'RECEIVED',proof:{kind:'safety',operation:'check'}}];
+ const records=[{id:'review',identity,phase:'RECONCILED',proof:{kind:'review-request'}},{id:'safety',identity,phase:'RECEIVED',proof:{kind:'safety',operation:'check'}}];
  const s=screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:{identity},modules:{'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflinePreparation':{},'../../api/crewApi':{},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>{throw Error('native unavailable');}},'../../offline/crewSignedSync':{},'../../api/crewOfflineJournal':{subscribeOfflineJournal:()=>()=>{},openOfflineJournal:async()=>({list:async()=>{reads++;return records;}})},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false,offlineQaNativeFor:()=>null},'../../offline/upload-queue':{sameQueueIdentity:()=>true}}});
  s.render();await s.flush();assert.equal(reads,1);assert.doesNotMatch(text(s),/Yêu cầu xem xét lại/);assert.match(text(s),/An toàn hiện trường/);
  s.nodes().find(n=>n.props?.accessibilityLabel==='Lịch sử đã xác nhận').props.onPress();s.render();

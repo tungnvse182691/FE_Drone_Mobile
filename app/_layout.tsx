@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import { ReactNode, useCallback, useEffect, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -79,6 +79,13 @@ function AuthGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [showWebOnlyToast, setShowWebOnlyToast] = useState(false);
   const [showLocalTasks, setShowLocalTasks] = useState(false);
+  const [retrying,setRetrying] = useState(false);
+  const restoreRunning = useRef(false);
+  const retryRestore = async () => {
+    if (restoreRunning.current) return;
+    restoreRunning.current = true; setRetrying(true);
+    try { await useAuthStore.getState().restoreRefreshToken(); } finally { restoreRunning.current = false; setRetrying(false); }
+  };
   const closeLocalTasks = useCallback(() => setShowLocalTasks(false), []);
 
   const isWebOnlyRole = !!user && !ROLE_HOMES[user.role_code];
@@ -109,15 +116,15 @@ function AuthGuard({ children }: { children: ReactNode }) {
           <ScrollView contentContainerStyle={styles.recoveryContent}>
           <View style={styles.logoBacking}><Image source={require('../assets/logo_hoanghai.png')} style={styles.loadingLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
           {authRestoreError ? <View style={styles.sessionRecovery}>
-            <MaterialIcons name="cloud-off" size={28} color={colors.secondary} style={styles.recoveryIcon} />
+            <MaterialIcons importantForAccessibility="no" name="cloud-off" size={32} color={colors.secondary} style={styles.recoveryIcon} />
             <Text accessibilityRole="header" style={styles.sessionTitle}>Chưa kết nối được phiên đăng nhập</Text>
-            <Text style={styles.sessionDescription}>Dữ liệu đang gửi vẫn được giữ trên máy. Kết nối lại để khôi phục phiên.</Text>
+            <Text style={styles.sessionDescription}>Hồ sơ đã lưu vẫn ở trên thiết bị. Kết nối mạng để tiếp tục đồng bộ.</Text>
             {user?.role_code === 'DRONE_OPERATOR' && !user.must_change_password ?
               <Button appearance="warm" variant="primary" title="Xem nhiệm vụ đã tải" onPress={() => setShowLocalTasks(true)} /> : null}
             {(user?.role_code === 'REPAIR_CREW' || user?.role_code === 'REPORTER') && !user.must_change_password ?
               <Button appearance="warm" variant="primary" title="Xem bản nháp đã lưu" onPress={() => setShowLocalTasks(true)} /> : null}
-            <Button appearance="warm" variant="secondary" title="Thử lại" onPress={() => { void useAuthStore.getState().restoreRefreshToken(); }} />
-            <Button appearance="warm" variant="text" title="Đến màn đăng nhập" onPress={() => {
+            <Button appearance="warm" variant="secondary" title={retrying ? "Đang kết nối lại…" : "Thử lại"} loading={retrying} disabled={retrying} onPress={() => { void retryRestore(); }} />
+            <Button appearance="warm" variant="text" title="Đến màn đăng nhập" disabled={retrying} onPress={() => {
               useAuthStore.getState().dismissAuthRestore();
               router.replace('/(auth)');
             }} />
@@ -161,7 +168,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   recoveryIcon: {alignSelf: 'center'},
-  sessionRecovery: {width: '100%', maxWidth: 400, gap: spacing.md},
+  sessionRecovery: {width: '100%', maxWidth: 400, gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border},
   sessionTitle: {...typography.titleLg, color: colors.neutral, textAlign: 'center'},
   sessionDescription: {...typography.bodyMd, color: colors.secondary, textAlign: 'center'},
 });

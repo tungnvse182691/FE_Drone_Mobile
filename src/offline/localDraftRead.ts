@@ -1,6 +1,7 @@
 import { initDatabase, openDatabase } from './database';
 import { decodeOfflineJournalRecord } from '../api/crewOfflineJournal';
 import { signedFieldTaskSource } from '../api/crewFieldTaskRecovery';
+import { readRetainedCrewTaskPresentation } from '../api/crewLocalDrafts';
 import { validateCrewTaskDetail } from '../api/crewApi';
 import { decodeFieldDraft } from '../api/crewFieldDraft';
 import type { FieldDraft } from '../api/crewFieldDraft';
@@ -22,6 +23,11 @@ export interface LocalDraftSummary {
   measurementCount: number;
   description: string | null;
   hasCommand: boolean;
+  editable?: boolean;
+  recordKind?: 'dossier' | 'technical';
+  taskCode?: string | null;
+  taskKind?: string | null;
+  statusLabel?: string;
 }
 
 /** This handle carries no authority to sign, upload, submit or open a role route. */
@@ -47,7 +53,7 @@ async function readEditableLocalDraft(db: ReturnType<typeof openDatabase>, ident
   const scoped = base + ':' + JSON.stringify(identity.scope);
   if (draft.actor !== identity.actor || draft.environment !== identity.environment || draft.scope !== identity.scope ||
     !draft.projectId || !draft.taskId || (key !== scoped && !key.startsWith(scoped + ':')) ||
-    draft.command || draft.result || draft.supplement || draft.repairClaim || draft.offlineStart || draft.visitObservation ||
+    draft.command || draft.result || draft.supplement || draft.repairClaim || draft.offlineStart || draft.visitObservation || draft.offlineRepair ||
     !draft.measurements.length || draft.measurements.some(m => m.state !== 'KNOWN' || typeof m.value !== 'number' ||
       !Number.isFinite(m.value) || m.value < 0 || !m.sampleId || !m.type || !m.unit)) throw Error('local_draft_read_only');
   const latest = await db.getFirstAsync<{id: string}>(
@@ -94,6 +100,25 @@ export async function openLocalCrewMeasurementDraft(identity: LocalDraftReadIden
   const handle: LocalCrewMeasurementDraft = {measurements: source.draft.measurements.map(m => ({type: m.type, unit: m.unit, value: m.value!}))};
   localEdits.set(handle, {identity: {...identity}, key, payload: source.payload, source: source.source});
   return handle;
+}
+
+/** Read-only exact generation. No media URI, signed body or authority escapes. */
+export async function openLocalCrewSavedDraft(identity: LocalDraftReadIdentity, key: string, current: () => boolean) {
+  const check = () => { if (!current()) throw Error('local_session_changed'); };
+  check();
+  const claims = JSON.parse(identity.scope);
+  if (identity.role !== 'REPAIR_CREW' || !identity.actor || !identity.environment || !Array.isArray(claims) ||
+      claims.length !== 2 || claims[0] !== identity.actor || typeof claims[1] !== 'string' || !claims[1]) throw Error('local_identity_invalid');
+  const db = openDatabase(); await initDatabase(db); check();
+  const row = await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',key,'T05B_FIELD'); check();
+  if (!row) throw Error('local_draft_unavailable');
+  const draft = decodeFieldDraft(row.payload);
+  const base = 't05b:' + JSON.stringify([identity.environment,identity.actor,draft.projectId,draft.taskId]);
+  const scoped = base + ':' + JSON.stringify(identity.scope);
+  if (draft.actor !== identity.actor || draft.environment !== identity.environment || draft.scope !== identity.scope ||
+      !draft.projectId || !draft.taskId || (key !== base && key !== scoped && !key.startsWith(scoped + ':'))) throw Error('local_draft_unavailable');
+  const presentation = await readRetainedCrewTaskPresentation(identity,draft,current,db); check();
+  return {...presentation,measurements:draft.measurements.map(m=>({type:m.type,unit:m.unit,value:m.value})),photoCount:draft.captures.length};
 }
 
 /** Exact-row CAS and exclusions run under the same lock used by signed journal insertion. */
@@ -146,7 +171,12 @@ export async function loadLocalDraftSummaries(identity: LocalDraftReadIdentity, 
               row.id !== 'c10bc:' + JSON.stringify([i.environment,i.actor,i.role]) + ':' + command.id) continue;
           const field = ['PREPARED', 'IN_FLIGHT', 'UNKNOWN_OUTCOME', 'RECEIVED'].includes(command.phase) &&
             !command.terminalItems?.length && signedFieldTaskSource(command, i);
-          result.push({key:row.id, reference:command.id, referenceLabel:'Lệnh đồng bộ', updatedAt:row.updated_at,
+          const operations = JSON.parse(command.body).operations;
+          const taskIds: string[] = Array.isArray(operations) ? [...new Set<string>(operations.filter((op: {taskId?:unknown;originalActorId?:unknown}) =>
+            typeof op?.taskId === 'string' && op.originalActorId === identity.actor).map((op:{taskId:string})=>op.taskId))] : [];
+          const presentation = taskIds.length === 1 ? await readRetainedCrewTaskPresentation(identity,{projectId:command.projectId,taskId:taskIds[0]},current,db) : {};
+          check();
+          result.push({...presentation,key:row.id, reference:command.id, referenceLabel:'Lệnh đồng bộ', recordKind:'technical', updatedAt:row.updated_at,
             photoCount:0, measurementCount:0, description:field && field.acceptedLocally
               ? 'Đã nhận và bắt đầu trên thiết bị. Chờ đồng bộ với máy chủ.' : 'Nhật ký đồng bộ đã lưu', hasCommand:true});
           continue;
@@ -163,7 +193,7 @@ export async function loadLocalDraftSummaries(identity: LocalDraftReadIdentity, 
                 !d.payload || typeof d.payload !== 'object' || Array.isArray(d.payload)) continue;
             const key = 't06a:' + JSON.stringify([i.environment,i.actor,i.projectId,i.taskId]) + ':' + JSON.stringify([i.scope,i.itemId,d.key]);
             if (row.id !== key) continue;
-            result.push({key:row.id, reference:i.taskId, updatedAt:row.updated_at,
+            result.push({...await readRetainedCrewTaskPresentation(identity,i,current,db),key:row.id, reference:i.taskId, recordKind:'technical', updatedAt:row.updated_at,
               photoCount:Array.isArray(d.payload.evidence) ? d.payload.evidence.length : 0,
               measurementCount:Array.isArray(d.payload.measurements) ? d.payload.measurements.length : 0,
               description:'Hồ sơ sửa chữa đã lưu', hasCommand:true});
@@ -171,7 +201,7 @@ export async function loadLocalDraftSummaries(identity: LocalDraftReadIdentity, 
             if (typeof d.requestId !== 'string' || !d.requestId || !['PENDING','CONFIRMED'].includes(d.phase) ||
                 !d.body || d.body.claimedDeviceAt !== null || Object.keys(d.body).length !== 1) continue;
             if (row.id !== 'h01ack:' + JSON.stringify([i.environment,i.actor,i.projectId,d.requestId])) continue;
-            result.push({key:row.id, reference:d.requestId, referenceLabel:'Yêu cầu tiếp nhận', updatedAt:row.updated_at,
+            result.push({key:row.id, reference:d.requestId, referenceLabel:'Yêu cầu tiếp nhận', recordKind:'technical', updatedAt:row.updated_at,
               photoCount:0, measurementCount:0, description:'Lệnh tiếp nhận đã lưu', hasCommand:true});
           }
           continue;
@@ -182,9 +212,17 @@ export async function loadLocalDraftSummaries(identity: LocalDraftReadIdentity, 
         const base = 't05b:' + JSON.stringify([d.environment, d.actor, d.projectId, d.taskId]);
         const scoped = base + ':' + JSON.stringify(d.scope);
         if (row.id !== base && row.id !== scoped && !row.id.startsWith(scoped + ':')) continue;
-        result.push({key: row.id, reference: d.taskId, updatedAt: row.updated_at,
+        let editable = false;
+        try { await readEditableLocalDraft(db,identity,row.id,current); editable = true; } catch { check(); }
+        const presentation = await readRetainedCrewTaskPresentation(identity,d,current,db); check();
+        const repairOperations = Array.isArray(d.offlineRepair?.operations) ? d.offlineRepair.operations : [];
+        const hasRepairOperation = (kind: string) => repairOperations.some((op: {kind?: unknown} | null) => op?.kind === kind);
+        const repairStatus = hasRepairOperation('REPAIR_EXECUTION_FINISH') ? 'Đã lưu kết thúc thi công trên thiết bị · Chưa gửi'
+          : hasRepairOperation('REPAIR_EXECUTION_START') ? 'Đã bắt đầu trên thiết bị · Chưa gửi'
+          : hasRepairOperation('REPAIR_ASSESSMENT') ? 'Đã lưu đánh giá trên thiết bị · Chưa gửi' : null;
+        result.push({...presentation,editable,recordKind:'dossier',key: row.id, reference: d.taskId, updatedAt: row.updated_at,
           photoCount: d.captures.length, measurementCount: d.measurements.length, description: null,
-          hasCommand: !!d.command});
+          hasCommand: !!d.command, statusLabel:d.command ? 'Có lệnh đã lưu · Cần đối soát khi kết nối lại' : d.result ? 'Có kết quả đã lưu · Xem hồ sơ để kiểm tra' : repairStatus ?? (d.offlineStart ? 'Đã bắt đầu trên thiết bị · Chưa gửi' : d.supplement ? 'Nháp bổ sung · Chưa gửi' : 'Bản nháp trên thiết bị · Chưa gửi')});
       } else {
         if (d.ownerId !== identity.actor || d.provenance?.environment !== identity.environment ||
             d.provenance?.session !== identity.scope || d.retired || typeof d.id !== 'string' || !d.id ||
