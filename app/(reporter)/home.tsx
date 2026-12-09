@@ -1,3 +1,5 @@
+import { reporterReportCode } from '../../src/api/report-display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
 import { startNewReporterForm } from '../../src/store/uploads';
@@ -186,6 +188,7 @@ export default function ReporterHomeScreen() {
               accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
             >
               <Card style={styles.reportCard}>
+                <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reports.map(item => item.id))} style={typography.caption} />
                 <View style={styles.reportHeader}>
                   <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>
                     {report.description}

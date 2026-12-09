@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React, { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -116,9 +118,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
       </View>
       <View style={styles.watermarkMeta}>
         <MaterialIcons name="description" size={13} color={terrain.onHeaderMuted} />
-        <Text style={[typography.caption, styles.watermarkMetaText]}>
-          {task.wo_code || `ID nhiệm vụ: ${task.id.slice(0,8)}`}
-        </Text>
+        <DisplayCodeText value={task.wo_code || task.id} label={crewTaskDisplayCode(task)} style={[typography.caption, styles.watermarkMetaText]} />
       </View>
       {task.defect_type_code ? <View style={styles.watermarkMeta}>
         <MaterialIcons name="info-outline" size={13} color={terrain.onHeaderMuted} />

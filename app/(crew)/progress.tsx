@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React from 'react';
 import {StyleSheet,Text,View} from 'react-native';
 import {useRouter} from 'expo-router';
@@ -14,7 +16,7 @@ export default function CrewRepairProgressScreen(){
  return <CrewTaskBoundary operational={false}>{task=><SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Theo dõi thi công" showBack onBack={()=>router.back()}/>}>
  <CrewContentTransition ready>
  <Card style={styles.summary}>
- <View style={styles.identity}><Text style={styles.code}>{task.wo_code||`ID nhiệm vụ: ${task.id.slice(0,8)}`}</Text></View>
+ <View style={styles.identity}><DisplayCodeText value={task.wo_code || task.id} style={styles.code} label={crewTaskDisplayCode(task)} /></View>
  <Text style={styles.title}>{task.title||'Nhiệm vụ hiện trường'}</Text>
  <View style={styles.location}><Text style={[styles.body,styles.flex]}>{[task.route_code,task.section_name,task.chainage].filter(Boolean).join(' • ')||'Chưa có thông tin tuyến đường'}</Text></View>
  <View style={styles.statusRow}><Text style={styles.caption}>Trạng thái nhiệm vụ</Text><CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)}/></View>

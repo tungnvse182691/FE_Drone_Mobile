@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewOfflineNotice } from '../../src/components/crew/CrewOfflineNotice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -860,7 +862,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <Text style={[typography.titleMd,styles.assignmentEndedTitle]} accessibilityRole="header" accessibilityLiveRegion="polite">{CREW_ASSIGNMENT_ENDED}</Text>
         </View>
         <Text style={styles.taskTitle}>{task.title||'Nhiệm vụ hiện trường'}</Text>
-        {task.wo_code?<Text style={styles.taskCode}>{task.wo_code}</Text>:null}
+        {task.wo_code?<DisplayCodeText value={task.wo_code || task.id} style={styles.taskCode} label={crewTaskDisplayCode(task)} />:null}
         <Text style={styles.recoveryCopy}>Lượt giao cũ đã đóng. Nháp và ảnh chưa gửi vẫn được giữ trên thiết bị.</Text>
         <Button appearance="warm" variant="secondary" title="Xem nháp đã lưu" onPress={()=>router.push({pathname:CREW_SYNC_DETAILS,params:{section:'drafts'}})}/>
       </Card>
@@ -871,7 +873,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   </>}>
     <View style={styles.content}>
       <Card style={[styles.card,styles.taskSummary]}>
-        {task.wo_code ? <View style={styles.identity}><Text style={styles.taskCode}>{task.wo_code}</Text></View> : null}
+        {task.wo_code ? <View style={styles.identity}><DisplayCodeText value={task.wo_code || task.id} style={styles.taskCode} label={crewTaskDisplayCode(task)} /></View> : null}
         <Text style={styles.taskTitle}>{task.title||'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.taskStatusRow}>
           <Text style={styles.resultLabel}>Trạng thái nhiệm vụ</Text>

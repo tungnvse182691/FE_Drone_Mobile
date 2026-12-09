@@ -131,7 +131,7 @@ export default function DroneHomeScreen() {
         />
       ) : (
         <View style={styles.taskList}>
-          {tasks.slice(0, 5).map(task => <OperatorTaskRow key={task.id} task={task}
+          {tasks.slice(0, 5).map(task => <OperatorTaskRow key={task.id} task={task} peerIds={tasks.map(item => item.id)}
             onPress={() => router.push({ pathname: '/(drone)/request-detail', params: { taskId: task.id, code: operatorTaskDisplayCode(task.id) } })} />)}
         </View>
       )}
@@ -140,8 +140,8 @@ export default function DroneHomeScreen() {
 }
 
 // Home-only presentation; shared task rows and every navigation callback stay unchanged.
-export function OperatorTaskRow({ task, onPress }: { task: SurveyTaskV2ResponseDto; onPress: () => void }) {
-  const code = operatorTaskDisplayCode(task.id);
+export function OperatorTaskRow({ task, onPress, peerIds = [] }: { task: SurveyTaskV2ResponseDto; onPress: () => void; peerIds?: readonly string[] }) {
+  const code = operatorTaskDisplayCode(task.id, null, peerIds);
   const label = operatorTaskStatusLabel(task.status);
   const visual = operatorTaskVisual(task.status);
   const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;

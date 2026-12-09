@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -42,7 +44,7 @@ function CrewExecutionTimelineContent({ task }: { task: CrewTask }) {
         <Card style={styles.summaryCard}>
           <View style={styles.headerRow}>
             <View style={styles.flex}>
-              {task.wo_code ? <Text selectable style={styles.taskCode}>{task.wo_code}</Text> : null}
+              {task.wo_code ? <DisplayCodeText value={task.wo_code || task.id} style={styles.taskCode} label={crewTaskDisplayCode(task)} /> : null}
               <Text style={styles.taskTitle}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
             </View>
             <CrewPressable

@@ -1,3 +1,5 @@
+import { reporterReportCode } from '../../src/api/report-display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback } from 'react';
@@ -88,6 +90,7 @@ export default function ReporterTrackScreen() {
               accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
             >
               <Card style={styles.reportCard}>
+                <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reports.map(item => item.id))} style={typography.caption} />
                 <View style={styles.reportHeader}>
                   <Text style={[typography.titleMd, styles.description]} numberOfLines={2}>
                     {report.description || 'Chưa có mô tả'}

@@ -1,3 +1,4 @@
+import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useEffect, useRef, useState } from 'react';
 
@@ -585,7 +586,7 @@ export default function DroneUploadScreen() {
   };
   return <SafeAreaScreen appearance="operator" scroll header={<ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.header}>
     <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={handleBack} android_ripple={{color:reporterTerrain.headerPressed}} style={[styles.iconButton,styles.headerBack]}><MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/></Pressable>
-    <View style={{flex:1,minWidth:0}}><Text style={[styles.heading,styles.headerTitle]}>Dữ liệu khảo sát</Text><Text style={[styles.caption,styles.headerCaption]}>{params.taskId?`Nhiệm vụ ${params.taskId.slice(0,8)}`:'Chọn nhiệm vụ để tiếp tục'}</Text></View>
+    <View style={{flex:1,minWidth:0}}><Text style={[styles.heading,styles.headerTitle]}>Dữ liệu khảo sát</Text><Text style={[styles.caption,styles.headerCaption]}>{params.taskId?`Nhiệm vụ ${operatorTaskDisplayCode(params.taskId)}`:'Chọn nhiệm vụ để tiếp tục'}</Text></View>
   </ImageBackground>}>
     {!submitting&&!received&&!datasetLocksDraft?<>
     {!params.taskId?<Button appearance="warm" title="Chọn nhiệm vụ từ máy chủ" variant="secondary" onPress={()=>router.push('/(drone)/requests')}/>:null}

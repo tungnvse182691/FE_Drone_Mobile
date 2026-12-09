@@ -1,3 +1,5 @@
+import { displayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
@@ -90,6 +92,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     },
   });
   const items = enabled && !feed.isError ? feed.data?.pages.flatMap(page => page.items) ?? [] : [];
+  const codePeers = items.map(item => typeof item.metadata?.taskCode === 'string' ? item.metadata.taskCode : null);
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
   const openingDenied = isCrewAssignmentEnded(opening.error);
@@ -123,7 +126,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
           </View>
           <View style={styles.rowContent}>
             <Text style={styles.title}>{presentation.title}</Text>
-            {taskCode && selected !== item.id ? <Text style={styles.taskCode} numberOfLines={1} ellipsizeMode="middle">{taskCode}</Text> : null}
+            {taskCode && selected !== item.id ? <Text style={styles.taskCode}>{displayCode(taskCode, {prefix: 'FIELD', peers: codePeers})}</Text> : null}
             <View style={styles.metaRow}>
               <Text style={styles.metadata}>{crewDateTime(item.occurredAt)}</Text>
               <View style={styles.readState}>
@@ -137,7 +140,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
         {active?.id !== item.id ? null : <View style={styles.detail}>
           {taskCode ? <View style={styles.taskReference}>
             <Text style={styles.metadata}>Mã nhiệm vụ</Text>
-            <Text selectable style={styles.taskCode}>{taskCode}</Text>
+            <DisplayCodeText value={taskCode} label={displayCode(taskCode, {prefix: 'FIELD', peers: codePeers})} style={styles.taskCode} />
           </View> : null}
           <Text style={styles.body}>{presentation.body}</Text>
           {detail.isPending || detail.isError ? <View style={styles.feedback}>

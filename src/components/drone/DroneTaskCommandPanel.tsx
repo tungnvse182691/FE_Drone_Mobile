@@ -163,12 +163,12 @@ export function DroneTaskRecoveryList() {
     const action=row.operation==='accept'?'Tiếp nhận':'Từ chối';
     const status=row.phase==='RECEIPT'?'Có kết quả máy chủ':row.phase==='PREPARED'?'Đã lưu, chưa gửi':'Chưa rõ kết quả';
     return <Pressable key={row.taskId} testID={`saved-task-${row.taskId}`} accessibilityRole="button"
-      accessibilityLabel={`Nhiệm vụ ${operatorTaskDisplayCode(row.taskId)}, ${action}, ${status}`}
+      accessibilityLabel={`Nhiệm vụ ${operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}, ${action}, ${status}`}
       onPress={()=>{if(scope.capture()())router.push(`/(drone)/request-detail?taskId=${encodeURIComponent(row.taskId)}`);}}
       style={({pressed})=>[recoveryStyles.row,pressed&&recoveryStyles.pressed]}>
       <View style={recoveryStyles.icon}><MaterialIcons name={row.operation==='accept'?'assignment-turned-in':'assignment-return'} size={22} color={colors.secondary}/></View>
       <View style={recoveryStyles.copy}>
-        <Text style={recoveryStyles.title}>{action} · {operatorTaskDisplayCode(row.taskId)}</Text>
+        <Text style={recoveryStyles.title}>{action} · {operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}</Text>
         <Text style={recoveryStyles.subtitle}>{status}</Text>
       </View>
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>

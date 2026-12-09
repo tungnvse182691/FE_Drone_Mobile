@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -40,7 +42,7 @@ export function CorrectionReadOnly({ task }: { task: CrewTask }) {
       <Text style={[styles.body,review.canSupplement&&styles.supplementReason]}>{review.message}</Text>
       <View style={styles.taskInfo}>
         <Text style={styles.hint}>Nhiệm vụ liên quan</Text>
-        <View style={styles.identity}><Text selectable style={styles.code}>{task.wo_code||`ID nhiệm vụ: ${task.id.slice(0,8)}`}</Text></View>
+        <View style={styles.identity}><DisplayCodeText value={task.wo_code || task.id} style={styles.code} label={crewTaskDisplayCode(task)} /></View>
         <Text style={styles.body}>{task.title||'Nhiệm vụ hiện trường'}</Text>
       </View>
       {review.canSupplement&&allowed?<Button appearance="warm" variant="primary" title="Gửi bổ sung" onPress={() => router.push({

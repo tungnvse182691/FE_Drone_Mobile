@@ -1,3 +1,4 @@
+import { displayCode } from '../../utils/display-code';
 import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -66,7 +67,8 @@ function recordHeading(record: OfflineJournalRecord, sources: OfflineJournalReco
     snapshot: 'Dữ liệu nhiệm vụ', revocation: 'Thu hồi thiết bị', safety: 'An toàn hiện trường',
     'review-request': 'Yêu cầu xem xét lại', 'handover-export': 'Gói bàn giao đã tạo', 'handover-import': 'Hồ sơ nhận bàn giao',
   } as Record<string, string>)[kind] ?? 'Thao tác đã lưu';
-  if (kind === 'snapshot') return snapshotCode(record) || base;
+  const short = (code: string) => displayCode(code, {prefix: 'FIELD', peers: sources.map(snapshotCode)});
+  if (kind === 'snapshot') return snapshotCode(record) ? short(snapshotCode(record)!) : base;
   try {
     type SourceReference = { snapshotId?: string; taskId?: string };
     const body = JSON.parse(record.body) as SourceReference & { operations?: SourceReference[] };
@@ -80,7 +82,7 @@ function recordHeading(record: OfflineJournalRecord, sources: OfflineJournalReco
       const code = source && snapshotCode(source);
       if (code) codes.add(code);
     }
-    return codes.size ? `${base} · ${[...codes].join(', ')}` : base;
+    return codes.size ? `${base} · ${[...codes].map(short).join(', ')}` : base;
   } catch { return base; }
 }
 const preparationKinds = new Set(['snapshot', 'enrollment', 'revocation']);

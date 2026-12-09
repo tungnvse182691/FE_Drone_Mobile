@@ -33,6 +33,7 @@ import { crewTaskLocationLabel, crewTaskWithCachedLocation } from '../../src/uti
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CREW_NOTIFICATIONS, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { crewTaskDisplayCode, displayCode } from '../../src/utils/display-code';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -333,12 +334,8 @@ export function crewTasksDueGroups(tasks: CrewTask[], now = Date.now(), segment:
   return groups.filter(group => group.tasks.length > 0);
 }
 
-export function crewTaskCodePreview(code: string): string {
-  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code)) return code.slice(0, 8) + '…';
-  const match = code.match(/^(.*-)([^-]+)$/);
-  const prefix = match?.[1] ?? '';
-  const value = match?.[2] ?? code;
-  return prefix + value.slice(0, 8) + (value.length > 8 ? '…' : '');
+export function crewTaskCodePreview(code: string, peers: readonly string[] = [], prefix = 'FIELD'): string {
+  return displayCode(code, { peers, prefix });
 }
 
 /** Counts describe loaded assignments in the same filter scope, not server totals. */
@@ -470,13 +467,13 @@ export default function CrewTasksScreen() {
           <View style={v2.groupHeading}><Text style={[typography.titleLg, v2.groupTitle]}>{group.label}</Text><Text style={[typography.bodyMd, v2.muted]}>{group.tasks.length} việc</Text></View>
           {group.tasks.map(task => <View key={task.assignmentId} style={[v2.taskRow, { borderLeftColor: crewHomeModeTone(task.task_mode).border }]}>
             <View style={v2.taskIdentity}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Sao chép mã nhiệm vụ ${crewTaskCodePreview(task.wo_code || task.id)}`}
+              <Pressable accessibilityRole="button" accessibilityLabel={`Sao chép mã nhiệm vụ ${crewTaskDisplayCode(task, list)}`}
                 android_ripple={ripple} style={v2.copyCode} onPress={() => { Clipboard.setString(task.wo_code || task.id); AccessibilityInfo.announceForAccessibility('Đã sao chép mã nhiệm vụ'); }}>
-                <Text style={[typography.labelSm, v2.codeText]}>{crewTaskCodePreview(task.wo_code || task.id)}</Text>
+                <Text style={[typography.labelSm, v2.codeText]}>{crewTaskDisplayCode(task, list)}</Text>
               </Pressable>
               <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : crewStatusLabel(task.status)} />
             </View>
-            <CrewHomeTaskPressable accessibilityRole="button" accessibilityLabel={`Mở nhiệm vụ ${task.title || crewTaskCodePreview(task.wo_code || task.id)}`}
+            <CrewHomeTaskPressable accessibilityRole="button" accessibilityLabel={`Mở nhiệm vụ ${task.title || crewTaskDisplayCode(task, list)}`}
               disabled={!crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
               onPress={() => crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}>

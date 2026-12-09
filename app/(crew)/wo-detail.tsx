@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { readCurrentSignedFastTrackStart, readCurrentSignedRepairClaim, readCurrentSignedRepairAssessment } from '../../src/api/crewSignedRepairClaim';
 import { fastTrackTimeReadback, fastTrackReason, measurementNames, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
@@ -298,7 +300,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
         <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>
       </CrewPressable>
       <Card style={[styles.card, styles.detailCard, styles.detailHero]}>
-        {fresh.wo_code ? <Text selectable style={styles.detailId}>{fresh.wo_code}</Text> : null}
+        {fresh.wo_code ? <DisplayCodeText value={fresh.wo_code || fresh.id} style={styles.detailId} label={crewTaskDisplayCode(fresh)} /> : null}
         <Text style={styles.detailTitle}>{fresh.title || 'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.chips}>
           <CrewTaskStatus status={fresh.status} label={crewStatusLabel(fresh.status)} />

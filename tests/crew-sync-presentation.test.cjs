@@ -76,11 +76,12 @@ test('child route accepts only Crew presentation sections',()=>{
  }
 });
 test('each retained draft opens its own exact read-only presentation; current workflow route is unchanged',async()=>{
- const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678-1234-1234-1234-123456789abc',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
+ const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678123412341234123456789abc',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
  const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
   '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>rows,readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:rows[0],versions:2,hasCommand:false}]},
- }});s.render();await s.flush();assert.match(texts(s),/Hồ sơ đo kiểm/);assert.match(texts(s),/Mã nguồn: FIELD-/);
+ }});s.render();await s.flush();assert.match(texts(s),/Hồ sơ đo kiểm/);assert.match(texts(s),/Mã nhiệm vụ: FIELD-12345678/);
+ assert.equal(s.nodes().find(n=>n.props.value===rows[0].taskCode).props.value,rows[0].taskCode);
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem 2 bản lưu').props.onPress();s.render();
  for(let i=0;i<2;i++){s.press(`Xem bản lưu ${i+1}`);s.render();const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(preview.props.row.id,rows[i].id);preview.props.onClose();s.render();}
  s.press('Mở hồ sơ');assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(s.nav[0].params.id,'task');s.unmount();

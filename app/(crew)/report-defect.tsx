@@ -1,3 +1,5 @@
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -28,7 +30,7 @@ function CrewReportDefectScreenContent({ task }: { task: CrewTask }) {
       <Card style={[styles.infoCard,styles.taskCard]}>
         <Text style={styles.fieldLabel}>Nhiệm vụ & vị trí</Text>
         <Text style={styles.taskTitle}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
-        <Text selectable style={styles.code}>{task.wo_code || `ID nhiệm vụ: ${task.id.slice(0,8)}`}</Text>
+        <DisplayCodeText value={task.wo_code || task.id} style={styles.code} label={crewTaskDisplayCode(task)} />
         <View style={styles.locationGroup}>
           <View style={styles.locationField}><Text style={styles.locationLabel}>Tuyến đường · lý trình</Text><Text style={styles.body}>{[task.route_code,task.section_name,task.chainage].filter(Boolean).join(' • ') || 'Chưa có thông tin tuyến đường'}</Text></View>
           <View style={styles.locationField}><Text style={styles.locationLabel}>Tọa độ nhiệm vụ</Text><Text selectable style={styles.body}>{task.coordinates ? `${task.coordinates.latitude.toFixed(6)}, ${task.coordinates.longitude.toFixed(6)}` : 'Chưa được cung cấp'}</Text></View>

@@ -6,7 +6,7 @@ function helper(name){
  const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name.text===name);
  assert.ok(fn,`${name} is exported for presentation tests`);
  const js=ts.transpileModule(fn.getText(ast).replace(/^export /,''),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
- return vm.runInNewContext(js+`;${name}`,{Date,Map,Intl});
+ return vm.runInNewContext(js+`;${name}`,{Date,Map,Intl,displayCode:require('./helpers/roadfe-screen.cjs').harness().load('src/utils/display-code.ts').displayCode});
 }
 test('deadline groups use Vietnam calendar boundaries and never drop later/invalid deadlines',()=>{
  const group=helper('crewTasksDueGroups');
@@ -17,12 +17,12 @@ test('deadline groups use Vietnam calendar boundaries and never drop later/inval
  assert.deepEqual(groups.flatMap(g=>g.tasks.map(t=>t.id)),tasks.map(t=>t.id));
  assert.equal(group([{due_label:'2026-11-22T18:00:00Z'}],now)[0].label,'Hôm nay');
 });
-test('code preview preserves prefix and original code case; only display is shortened',()=>{
+test('code preview preserves business codes and shortens only supported generated codes',()=>{
  const preview=helper('crewTaskCodePreview');
- assert.equal(preview('FIELD-1a6fd922e0ea47c4b2b9e9866371e07a'),'FIELD-1a6fd922…');
- assert.equal(preview('REPAIR-01234567890123456789'),'REPAIR-01234567…');
+ assert.equal(preview('FIELD-1a6fd922e0ea47c4b2b9e9866371e07a'),'FIELD-1A6FD922');
+ assert.equal(preview('REPAIR-01234567890123456789'),'REPAIR-01234567890123456789');
  assert.equal(preview('ABC-123'),'ABC-123');
- assert.equal(preview('60a04265-1234-4567-890a-123456789abc'),'60a04265…');
+ assert.equal(preview('60a04265-1234-4567-890a-123456789abc'),'FIELD-60A04265');
 });
 
 test('selected tab counts the displayed filtered assignments, never an older unfiltered cache',()=>{

@@ -1,3 +1,5 @@
+import { reporterReportCode } from '../../src/api/report-display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useState } from 'react';
@@ -83,6 +85,7 @@ export default function ReporterReportDetailScreen() {
             </Card> : null}
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
+              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={typography.caption} />
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
                 {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}

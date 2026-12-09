@@ -29,14 +29,16 @@ function fixture(file='track',patch={}){
  return {s,result,configs,actual,refreshes:()=>refreshes,more:()=>more};
 }
 
-test('own-report cards show bounded description, date, evidence count and routing only',()=>{
+test('own-report cards show short code, bounded description, date, evidence count and routing',()=>{
  const {s}=fixture();
  assert.match(text(s),/Nứt tấm bê tông gần cầu/);
  assert.match(text(s),/12\/11\/2026/);assert.match(text(s),/1 ảnh hiện trường/);
  assert.match(text(s),/Đã phân tuyến/);
  const description=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('Nứt tấm bê tông gần cầu'));
  assert.equal(description.props.numberOfLines,2);
- assert.doesNotMatch(text(s),/#HH-|89e9b452|%|hoàn thành|tiến độ/i);
+ assert.match(text(s),/#HH-89E9B452/);
+ assert.ok(!text(s).includes(id));
+ assert.doesNotMatch(text(s),/%|hoàn thành|tiến độ/i);
  assert.equal(s.nodes().filter(n=>n.type==='InputField'||n.type==='TextInput').length,0);s.unmount();
 });
 for(const [routingStatus,label] of [['ASSIGNED','Đã phân tuyến'],['UNASSIGNED','Chưa phân tuyến'],['FUTURE','Chưa có thông tin phân tuyến'],[undefined,'Chưa có thông tin phân tuyến']]){

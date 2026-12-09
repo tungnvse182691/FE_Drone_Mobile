@@ -36,11 +36,11 @@ export function DroneUploadRecoveryList() {
   const history = visible.filter(row=>row.cancelled || row.includedInDataset || row.status==='DATASET_CONFIRMED');
   const pending = visible.filter(row=>!history.includes(row));
   const renderRow = (row:Row) => <Pressable key={row.key} testID={`upload-recovery-${row.key}`} accessibilityRole="button"
-    accessibilityLabel={`${operatorTaskDisplayCode(row.taskId)}, ${statusLabel(row)}, mở hồ sơ`}
+    accessibilityLabel={`${operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}, ${statusLabel(row)}, mở hồ sơ`}
     onPress={()=>{if(scope.capture()())router.push(`/(drone)/upload?taskId=${encodeURIComponent(row.taskId)}`);}}
     style={({pressed})=>[styles.row,pressed&&styles.pressed]}>
     <MaterialIcons name={row.kind==='DRONE_DATASET_INTENT'?'folder-open':'video-library'} size={24} color={colors.secondary}/>
-    <View style={styles.copy}><Text style={styles.title}>{operatorTaskDisplayCode(row.taskId)}</Text>
+    <View style={styles.copy}><Text style={styles.title}>{operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}</Text>
       <Text style={styles.caption}>{statusLabel(row)}</Text>
       {row.partCount>0 && !row.cancelled ? <Text style={styles.caption}>{row.partCount} phần tải đã được lưu</Text>:null}
     </View><MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>

@@ -56,14 +56,14 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
       {error ? <Text style={styles.description}>Chưa đọc được bản lưu của tài khoản này. Dữ liệu vẫn được giữ trên máy.</Text> : null}
       {!loading && !error && !tasks.length ? <Text style={styles.description}>Chưa có nhiệm vụ đã tải cho phiên đăng nhập này.</Text> : null}
       {tasks.map(task => <Pressable key={task.id} accessibilityRole="button"
-        accessibilityLabel={`Mở nhiệm vụ ${operatorTaskDisplayCode(task.id)}, ${operatorSurveyTypeLabel(task.surveyType)}, ${operatorTaskStatusLabel(task.status)}`}
+        accessibilityLabel={`Mở nhiệm vụ ${operatorTaskDisplayCode(task.id, null, tasks.map(item => item.id))}, ${operatorSurveyTypeLabel(task.surveyType)}, ${operatorTaskStatusLabel(task.status)}`}
         onPress={()=>setSelected(task)} style={({pressed})=>[styles.taskRow,pressed&&styles.taskPressed]}>
         <View style={styles.taskHeading}>
           <Text style={styles.taskTitle}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
           <MaterialIcons name="chevron-right" size={22} color={colors.secondary} accessible={false}/>
         </View>
         <View style={styles.taskMetadata}>
-          <Text style={styles.taskCode}>Mã {operatorTaskDisplayCode(task.id)}</Text>
+          <Text style={styles.taskCode}>Mã {operatorTaskDisplayCode(task.id, null, tasks.map(item => item.id))}</Text>
           <Text style={styles.caption}>{task.segmentCount} đoạn khảo sát</Text>
         </View>
         <View style={styles.taskFooter}>

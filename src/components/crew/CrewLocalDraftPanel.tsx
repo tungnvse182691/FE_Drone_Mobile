@@ -1,3 +1,5 @@
+import { displayCode } from '../../utils/display-code';
+import { DisplayCodeText } from '../DisplayCodeText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
@@ -11,7 +13,7 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { CREW_SYNC_DETAILS } from '../../constants/routes';
 import { CrewDraftPreview } from './CrewDraftPreview';
 
-/** Technical fixture codes remain available as secondary, selectable metadata. */
+/** Keep the document kind separate from the task's display code. */
 export function crewDraftHeading(code?: string | null): string {
   if (!code || /^(FIELD|REPAIR)-[a-f0-9-]{32,36}$/i.test(code)) return code?.startsWith('REPAIR-') ? 'Hồ sơ sửa chữa' : code?.startsWith('FIELD-') ? 'Hồ sơ đo kiểm' : 'Hồ sơ nhiệm vụ';
   return code;
@@ -69,7 +71,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
     {!loading&&!error&&!rows.length?<Text style={[typography.bodyMd,{color:colors.secondary}]}>Chưa có hồ sơ lưu trên thiết bị.</Text>:null}
     {visible.map(({latest:row,versions,hasCommand})=><View key={JSON.stringify([row.projectId,row.taskId])} style={styles.draftRow}>
       <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{crewDraftHeading(row.taskCode)}</Text></View>
-      {row.taskCode && row.taskCode !== crewDraftHeading(row.taskCode) ? <Text selectable style={styles.technicalCode}>Mã nguồn: {row.taskCode}</Text> : null}
+      {row.taskCode ? <DisplayCodeText value={row.taskCode} label={`Mã nhiệm vụ: ${displayCode(row.taskCode, { peers: rows.map(item => item.taskCode) })}`} style={styles.technicalCode}/> : null}
       <Text style={[typography.caption,styles.secondaryText]}>
         {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
       </Text>

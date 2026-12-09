@@ -126,7 +126,7 @@ export default function DroneRequestsScreen() {
         />
       ) : (
         <View style={styles.listContainer}>
-          {filteredRequests.map(item => <OperatorTaskRow key={item.id} task={item}
+          {filteredRequests.map(item => <OperatorTaskRow key={item.id} task={item} peerIds={tasks.map(task => task.id)}
             onPress={() => router.push({ pathname: '/(drone)/request-detail', params: { taskId: item.id, code: operatorTaskDisplayCode(item.id) } })} />)}
         </View>
       )}

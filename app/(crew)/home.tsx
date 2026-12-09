@@ -12,7 +12,9 @@ import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography, crewCompact } from '../../src/design-tokens';
 import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
 import { useAuthStore } from '../../src/store/auth';
-import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime, crewTaskCodePreview } from './tasks';
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
+import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CREW_RECEIVING } from '../../src/constants/routes';
@@ -167,7 +169,7 @@ export default function CrewHomeScreen() {
               >
                 <Card style={[styles.taskCard, compact && { padding: crewCompact.inset }, { borderLeftWidth: 2, borderLeftColor: tone.border }]}>
                   <View style={styles.taskIdentity}>
-                    <Text accessibilityLabel={task.wo_code || task.id} style={[typography.labelSm, styles.woCodeText]}>{crewTaskCodePreview(task.wo_code || task.id)}</Text>
+                    <DisplayCodeText value={task.wo_code || task.id} style={[typography.labelSm, styles.woCodeText]} label={crewTaskDisplayCode(task, inbox.tasks)} />
                     <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
                   </View>
                   {/* Hàng 1: Chip chế độ + Hạn xử lý */}

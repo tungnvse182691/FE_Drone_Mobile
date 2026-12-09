@@ -1,4 +1,5 @@
 import type { SurveyTaskV2ResponseDto } from './droneApi';
+import { displayCode } from '../utils/display-code';
 
 /**
  * Lớp hiển thị cho nhiệm vụ khảo sát (O-03/O-04).
@@ -53,8 +54,8 @@ export function formatOperatorTaskDeadline(dueAt?: string | null): string | null
 }
 
 /** Display only; current DTO has no server task code. Never trust a route label as authority. */
-export function operatorTaskDisplayCode(taskId: string, _routeLabel?: string | null): string {
-  return taskId?.slice(0, 8) || 'Chưa có mã';
+export function operatorTaskDisplayCode(taskId?: string | null, _routeLabel?: string | null, peers: readonly string[] = []): string {
+  return displayCode(taskId, { peers, uppercase: false });
 }
 
 export interface TaskWithScopeLike {

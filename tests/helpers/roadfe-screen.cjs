@@ -88,6 +88,12 @@ function screen(file, options = {}) {
     if(options.moduleFactories?.[name])return factoryModules[name]??=(options.moduleFactories[name]({react,modules}));
     if(options.modules?.[name])return options.modules[name];
     if(modules[name])return modules[name];
+    if(name.endsWith('/DisplayCodeText')) {
+      const loaded={exports:{}};
+      const source=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../../src/components/DisplayCodeText.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText;
+      vm.runInNewContext(source,{module:loaded,exports:loaded.exports,React:react,require:n=>modules[n]});
+      return factoryModules[name]=loaded.exports;
+    }
     if(name.endsWith('/api/reporterLocalMedia'))return (localMedia??=(mediaRuntime=require('./reporter-media.cjs').mediaRuntime({autoSources:true})).load());
     if(name.endsWith('/store/reporter'))return reporter;
     if(name.endsWith('/store/uploads'))return uploads;
@@ -141,7 +147,7 @@ function screen(file, options = {}) {
     if (!n) return [];
     if (Array.isArray(n)) return n.flatMap(walk);
     if (typeof n !== 'object') return [];
-    if (Object.values(factoryModules).some(m => m.CrewOfflineNotice && m.CrewOfflineNotice === n.type))
+    if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type)))
       return [n, ...walk(n.type(n.props))];
     return [n, ...walk(n.props?.children)];
   };

@@ -11,6 +11,7 @@ import { formatOperatorTaskDeadline, operatorSurveyTypeLabel, operatorTaskDispla
 interface OperatorTaskRowProps {
   task: SurveyTaskV2ResponseDto;
   onPress: () => void;
+  peerIds?: readonly string[];
 }
 
 // Operator-only palette: unknown wire values remain neutral, never successful.
@@ -26,9 +27,9 @@ export function operatorTaskVisual(status: string) {
 }
 
 // Presentation only: status and scope remain sourced from the assigned task DTO.
-export function OperatorTaskRow({ task, onPress }: OperatorTaskRowProps) {
+export function OperatorTaskRow({ task, onPress, peerIds = [] }: OperatorTaskRowProps) {
   const label = operatorTaskStatusLabel(task.status);
-  const code = operatorTaskDisplayCode(task.id);
+  const code = operatorTaskDisplayCode(task.id, null, peerIds);
   const deadline = formatOperatorTaskDeadline(task.dueAt);
   const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
   const status = task.status?.toUpperCase();
