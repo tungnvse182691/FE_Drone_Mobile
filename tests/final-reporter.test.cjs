@@ -11,6 +11,7 @@ function harness(){
     if(name==='./client')return {apiClient:{get:async(...args)=>{calls.push(args);return respond(...args);}},bareClient:{get(){throw Error('anonymous_forbidden');}}};
     if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
     if(name==='./reporterOtp')return {};
+    if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
     throw Error(name);
   }});
   return {api:module.exports,calls,respond:fn=>respond=fn};

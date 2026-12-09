@@ -13,7 +13,7 @@ function load(relative, stubs={}) {
 }
 function apiHarness() {
   const calls=[];let status=204, failure=null;
-  const client=label=>({post:async(...args)=>{calls.push({label,args});if(failure)throw failure;return {status,data:null};}});
+  const client=label=>({defaults:{baseURL:'fixture-env'},post:async(...args)=>{calls.push({label,args});if(failure)throw failure;return {status,data:null};}});
   const api=load('src/api/authApi.ts',{'./client':{bareClient:client('bare'),apiClient:client('auth')},'../utils/uuid':{uuidv4:randomUUID}});
   return {api,calls,status:n=>{status=n;},fail:e=>{failure=e;}};
 }
@@ -62,12 +62,13 @@ function screenHarness(relative, initial, methods={}) {
   const hook=selector=>selector(auth);hook.getState=()=>auth;
   const react={createElement:(type,props,...children)=>({type,props:{...props,children}}),
     useState:initial=>{const i=index++;if(!(i in slots))slots[i]=initial;return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
-    useRef:initial=>{const i=index++;if(!(i in slots))slots[i]={current:initial};return slots[i];},useCallback:fn=>fn,useEffect:()=>{}};
+    useRef:initial=>{const i=index++;if(!(i in slots))slots[i]={current:initial};return slots[i];},useCallback:fn=>fn,useEffect:()=>{},useSyncExternalStore:(_,snapshot)=>snapshot()};
   const api={...apiHarness().api,changePasswordReal:async(...a)=>calls.push(['004',...a]),forcedChangePasswordReal:async(...a)=>calls.push(['005',...a]),requestPasswordRecoveryReal:async(...a)=>calls.push(['008',...a]),...methods};
   const native={Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',useWindowDimensions:()=>({width:411,height:891,fontScale:1})};
   const stubs={react,'react-native':native,'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},'@expo/vector-icons':{},
     'expo-router':{useRouter:()=>({replace:p=>navigations.push(p),back:()=>navigations.push('back'),canGoBack:()=>true}),useLocalSearchParams:()=>({}),useFocusEffect:()=>{}},
     '../../src/api/client':{bareClient:{defaults:{baseURL:'fixture-env'}}},
+    '../api/client':{bareClient:{defaults:{baseURL:'fixture-env'}}},
     '../../src/components/ReporterHeader':{ReporterHeader:'ReporterHeader'},
     '../../src/components/login/CinematicLoginField':{CinematicLoginField:'InputField'},
     '../../src/components/login/LoginMotion':{LoginMotionView:'View',useLoginMotion:()=>({background:{},brand:{},form:{}})},

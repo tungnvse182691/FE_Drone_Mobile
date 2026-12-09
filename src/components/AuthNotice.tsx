@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { radius, spacing, warmColors as colors, warmTypography as typography } from '../design-tokens';
+import { MaterialIcons } from '@expo/vector-icons';
 
 /** Keep support references available without making them the main instruction. */
-export function AuthNotice({ message }: { message: string }) {
+export function AuthNotice({ message, waiting = false }: { message: string; waiting?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const reference = /\s*Mã đối soát: ([A-Za-z0-9._:-]{1,80})\./.exec(message);
   return <View style={styles.notice}>
+    {waiting ? <MaterialIcons name="schedule" size={20} color={colors.accentText} accessibilityElementsHidden importantForAccessibility="no" /> : null}
     <Text accessibilityRole="alert" style={[typography.bodyMd, styles.text]}>{reference ? message.replace(reference[0], '') : message}</Text>
     {reference ? <>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }}

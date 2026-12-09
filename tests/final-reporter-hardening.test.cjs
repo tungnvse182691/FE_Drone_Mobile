@@ -98,7 +98,7 @@ test('resend confirmed after back resumes the newest generation without calling 
   await form.press(resumeTitle);
   const reopened = open(t, 'app/(auth)/otp-verify.tsx', { harness: form.h, params: form.nav.at(-1).params });
   await reopened.flush();
-  assert.ok(button(reopened, 'Gửi lại mã sau 123s'));
+  assert.ok(button(reopened, 'Gửi lại sau 123 giây'));
   assert.equal(form.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery().intent.expiresAt, newer.expiresAt);
   assert.deepEqual([registers, resends], [1, 1]);
 });
@@ -162,7 +162,7 @@ test('OTP resend uncertain retry keeps the key, updates expiry and clears the pr
   await s.press(resendTitle);
   await s.flush();
   assert.deepEqual(calls[0], calls[1]);
-  assert.ok(button(s, 'Gửi lại mã sau 123s'));
+  assert.ok(button(s, 'Gửi lại sau 123 giây'));
   assert.equal(otpInput(s).props.value, '');
   assert.match(ui(s), /Mã còn hiệu lực/);
 });
@@ -207,7 +207,7 @@ for (const action of ['verify', 'resend']) {
       await request;
       await s.flush();
       assert.equal(s.nav.length, 0);
-      assert.equal(Boolean(button(s, 'Gửi lại mã sau 123s')), action === 'resend' && changed === 'blur');
+      assert.equal(Boolean(button(s, 'Gửi lại sau 123 giây')), action === 'resend' && changed === 'blur');
       assert.equal(s.h.getAuth().user?.id, changed === 'login' ? 'other' : undefined);
     });
   }
@@ -247,7 +247,7 @@ test('foreground expires OTP, permits exact pending verify replay, and recovery 
   });
   await s.flush();
   assert.match(ui(s), /1:30/);
-  assert.ok(button(s, 'Gửi lại mã sau 10s'));
+  assert.ok(button(s, 'Gửi lại sau 10 giây'));
   enter(s);
   await s.press(verifyTitle);
   await s.flush();
@@ -311,7 +311,7 @@ test('429 from a fresh resend keeps current code usable and honors Retry-After',
   enter(s);
   await s.press(resendTitle);
   await s.flush();
-  assert.ok(button(s, 'Gửi lại mã sau 90s'));
+  assert.ok(button(s, 'Gửi lại sau 90 giây'));
   assert.equal(button(s, verifyTitle).props.disabled, false);
   assert.equal(otpInput(s).props.value, '123456');
 });

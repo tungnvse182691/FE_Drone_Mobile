@@ -7,12 +7,16 @@ import { AuthNotice } from './AuthNotice';
 import { useAuthStore } from '../store/auth';
 import { bareClient } from '../api/client';
 import { clearResetReporterSession, confirmReporterReset, REPORTER_RESET_ACK, reporterResetError, requestReporterReset } from '../api/reporterPasswordReset';
+import { captureAuthFailure } from '../api/authRateLimit';
+import { useAuthCooldown } from '../hooks/useAuthCooldown';
 
 /** Memory-only form. Unmount on dismissal, blur, role/session change. */
 export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }) {
   const [email, setEmail] = useState(''), [otp, setOtp] = useState(''), [password, setPassword] = useState('');
   const [requested, setRequested] = useState(false), [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false), [seconds, setSeconds] = useState(0), [invalid, setInvalid] = useState(false);
+  const [busy, setBusy] = useState(false), [invalid, setInvalid] = useState(false);
+  const cooldown = useAuthCooldown(['resetRequest','resetConfirm']);
+  const seconds = cooldown.seconds('resetRequest'), confirmSeconds = cooldown.seconds('resetConfirm');
   const [submitted, setSubmitted] = useState(false), [showPassword, setShowPassword] = useState(false);
   const emailRef = useRef<TextInputInstance>(null), otpRef = useRef<TextInputInstance>(null), passwordRef = useRef<TextInputInstance>(null);
   const emailError = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || email.trim().length > 254 ? 'Vui lòng nhập email hợp lệ.' : undefined;
@@ -29,20 +33,14 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
     });
     return () => { alive.current = false; unsubscribe(); };
   }, []);
-  useEffect(() => {
-    if (seconds <= 0) return;
-    const timer = setTimeout(() => setSeconds(s => Math.max(0, s - 1)), 1000);
-    return () => clearTimeout(timer);
-  }, [seconds]);
   const run = async (confirm: boolean) => {
-    if (lock.current || !valid() || (!confirm && seconds > 0)) return;
+    if (lock.current || !valid() || cooldown.blocked(confirm ? 'resetConfirm' : 'resetRequest')) return;
     setSubmitted(true);
     if (emailError || (confirm && (otpError || passwordError))) {
       (emailError ? emailRef : otpError ? otpRef : passwordRef).current?.focus();
       return;
     }
     lock.current = true; setBusy(true); setMessage('');
-    if (!confirm) setSeconds(60);
     try {
       if (confirm) await confirmReporterReset(email, otp, password);
       else await requestReporterReset(email);
@@ -59,9 +57,8 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
         setMessage(REPORTER_RESET_ACK);
       }
     } catch (error) {
+      captureAuthFailure(confirm ? 'resetConfirm' : 'resetRequest', environment.current, error);
       if (!valid()) return;
-      const status = (error as { response?: { status?: number } }).response?.status;
-      if (!confirm && status === 400) setSeconds(0);
       setMessage(reporterResetError(error, confirm ? 'confirm' : 'request'));
     }
     finally { lock.current = false; if (alive.current) setBusy(false); }
@@ -74,11 +71,11 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
       <InputField appearance="warm" inputRef={otpRef} error={submitted ? otpError : undefined} label="Mã đặt lại mật khẩu" value={otp} keyboardType="number-pad" autoCorrect={false} onChangeText={value => { if (!busy && !invalid) setOtp(value.replace(/[^0-9]/g, '').slice(0, 6)); }} />
       <InputField appearance="warm" inputRef={passwordRef} error={submitted ? passwordError : undefined} label="Mật khẩu mới" value={password} secureTextEntry={!showPassword} autoCorrect={false} onChangeText={value => { if (!busy && !invalid) setPassword(value); }}
         trailingAction={<Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onPress={() => setShowPassword(value => !value)} style={{ minWidth: 48, minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.sm }}><Text style={{ ...typography.labelLg, color: colors.accentText }}>{showPassword ? 'Ẩn' : 'Hiện'}</Text></Pressable>} />
-      <Button appearance="warm" variant="primary" title="Đổi mật khẩu" onPress={() => void run(true)} disabled={busy || invalid} loading={busy} />
+      <Button appearance="warm" variant="primary" title={confirmSeconds > 0 ? `Xác nhận sau ${confirmSeconds} giây` : 'Đổi mật khẩu'} onPress={() => void run(true)} disabled={busy || invalid || confirmSeconds > 0} loading={busy} />
       <Text style={typography.caption}>Dùng mã mới nhất trong email. Máy chủ quyết định thời hạn và giới hạn thử mã.</Text>
     </> : null}
-    {message ? <AuthNotice message={message} /> : null}
-    <Button appearance="warm" variant={requested ? 'secondary' : 'primary'} title={seconds > 0 ? `Gửi lại sau ${seconds}s` : requested ? 'Gửi mã mới' : 'Gửi mã OTP'} onPress={() => void run(false)} disabled={busy || invalid || seconds > 0} />
+    {message ? <AuthNotice message={message} waiting={seconds > 0 || confirmSeconds > 0} /> : null}
+    <Button appearance="warm" variant={requested ? 'secondary' : 'primary'} title={seconds > 0 ? `Gửi lại sau ${seconds} giây` : requested ? 'Gửi mã mới' : 'Gửi mã OTP'} onPress={() => void run(false)} disabled={busy || invalid || seconds > 0} />
     {requested ? <Button appearance="warm" variant="text" title="Đổi email" disabled={busy || invalid || seconds > 0} onPress={() => { setRequested(false); setSubmitted(false); setOtp(''); setPassword(''); setMessage(''); }} /> : null}
   </View>;
 }

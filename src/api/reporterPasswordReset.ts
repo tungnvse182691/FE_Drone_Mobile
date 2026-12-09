@@ -1,5 +1,6 @@
 import { bareClient } from './client';
 import { extractProblemCode } from './authApi';
+import { authRateLimit, authRateMessage, authRequest } from './authRateLimit';
 
 export const REPORTER_RESET_ACK = 'Nếu tài khoản đủ điều kiện, mã sẽ được gửi về email đã đăng ký.';
 // Explicitly omit ambient credentials, including same-origin Web cookies. No interceptors/retries.
@@ -12,15 +13,16 @@ const emailValue = (email: string) => {
   return value;
 };
 export async function requestReporterReset(email: string): Promise<void> {
-  const response = await bareClient.post('/auth/reporter/password-reset/request', { email: emailValue(email) }, anonymous());
+  const response = await authRequest('resetRequest', bareClient.defaults.baseURL, () => bareClient.post('/auth/reporter/password-reset/request', { email: emailValue(email) }, anonymous()));
   if (response.status !== 202) throw Error('reset_unexpected_status');
 }
 export async function confirmReporterReset(email: string, otp: string, newPassword: string): Promise<void> {
   if (!/^[0-9]{6}$/.test(otp) || !newPassword.trim() || newPassword.length > 1024) throw Error('reset_input_invalid');
-  const response = await bareClient.post('/auth/reporter/password-reset/confirm', { email: emailValue(email), otp, newPassword }, anonymous());
+  const response = await authRequest('resetConfirm', bareClient.defaults.baseURL, () => bareClient.post('/auth/reporter/password-reset/confirm', { email: emailValue(email), otp, newPassword }, anonymous()));
   if (response.status !== 204) throw Error('reset_unexpected_status');
 }
 export function reporterResetError(error: unknown, operation: 'request' | 'confirm' = 'confirm'): string {
+  if (authRateLimit(error)) return authRateMessage(operation === 'confirm' ? 'resetConfirm' : 'resetRequest');
   const status = (error as { response?: { status?: number } })?.response?.status;
   const code = extractProblemCode(error);
   if (operation === 'request') {

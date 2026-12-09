@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,6 +26,7 @@ import {
   type ConfirmedRegistration,
 } from '../../src/api/reporterRegistrationRecovery';
 import { AUTH_OTP_VERIFY } from '../../src/constants/routes';
+import { useAuthCooldown } from '../../src/hooks/useAuthCooldown';
 
 type ReporterTypeValue = 'CITIZEN' | 'INVESTOR_REPRESENTATIVE';
 
@@ -66,15 +66,9 @@ export default function ReporterRegisterScreen() {
   }, [refreshTime]));
 
   const live = recovery.kind === 'confirmed' && registrationIsLive(recovery);
-  const waitingToRetry = recovery.kind === 'unknown' && (recovery.retryAt ?? 0) > Date.now();
-  useEffect(() => {
-    if (!live && !waitingToRetry) return;
-    const timer = setInterval(refreshTime, 1000);
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') refreshTime();
-    });
-    return () => { clearInterval(timer); subscription.remove(); };
-  }, [live, waitingToRetry, refreshTime]);
+  const cooldown = useAuthCooldown(['register'], live ? recovery.intent.expiresAtMs : recovery.kind === 'unknown' ? recovery.retryAt ?? 0 : 0);
+  const registerWait = Math.max(cooldown.seconds('register'), recovery.kind === 'unknown' ? Math.max(0,Math.ceil(((recovery.retryAt ?? 0)-cooldown.now)/1000)) : 0);
+  const waitingToRetry = registerWait > 0;
 
   const loading = recovery.kind === 'registering';
   const consumed = recovery.kind === 'confirmed' && recovery.end === 'consumed';
@@ -98,7 +92,7 @@ export default function ReporterRegisterScreen() {
   };
 
   const handleRegister = async (retry: boolean) => {
-    if (!active.current || (!retry && !showForm)) return;
+    if (!active.current || getRegistrationRecovery().kind === 'registering' || cooldown.blocked('register') || (!retry && !showForm)) return;
     if (!retry && !canSubmit) {
       setSubmitted(true);
       (fieldErrors.name ? nameRef : fieldErrors.email ? emailRef : passwordRef).current?.focus();
@@ -108,9 +102,10 @@ export default function ReporterRegisterScreen() {
     const submitted = submitRegistration(registerReporterReal, retry ? undefined : {
       email: normalizedEmail, password, displayName: displayName.trim(), reporterType,
     });
-    setPassword('');
     setShowPassword(false);
     const session = await submitted;
+    const latest = getRegistrationRecovery();
+    if (active.current && generation.current === capturedGeneration && !('rateLimited' in latest && latest.rateLimited)) setPassword('');
     if (session && generation.current === capturedGeneration) openOtp(session);
   };
 
@@ -216,11 +211,11 @@ export default function ReporterRegisterScreen() {
             </>}
 
             {'notice' in recovery && recovery.notice ?
-              <AuthNotice message={recovery.notice} /> : null}
+              <AuthNotice message={recovery.notice} waiting={waitingToRetry} /> : null}
             {live && <Button appearance="warm" variant="primary" title="Tiếp tục xác thực" onPress={() => openOtp(recovery)} />}
-            {recovery.kind === 'unknown' && <Button appearance="warm" variant="primary" title="Kiểm tra lần đăng ký trước"
+            {recovery.kind === 'unknown' && <Button appearance="warm" variant="primary" title={waitingToRetry ? `Thử lại sau ${registerWait} giây` : 'Kiểm tra lần đăng ký trước'}
               disabled={waitingToRetry} onPress={() => handleRegister(true)} />}
-            {showForm && <Button appearance="warm" variant="primary" title={originalEmail ? 'Đăng ký lại' : 'Đăng ký và nhận mã xác thực'}
+            {showForm && <Button appearance="warm" variant="primary" disabled={waitingToRetry} title={waitingToRetry ? `Thử lại sau ${registerWait} giây` : originalEmail ? 'Đăng ký lại' : 'Đăng ký và nhận mã xác thực'}
               onPress={() => handleRegister(false)} />}
             {consumed && <Button appearance="warm" variant="secondary" title="Đăng ký tài khoản khác" onPress={() => endRegistrationOtp(recovery)} />}
 

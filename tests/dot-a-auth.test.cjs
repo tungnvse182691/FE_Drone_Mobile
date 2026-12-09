@@ -94,7 +94,7 @@ test('Reporter registration and resend require a valid 202 intent and verify req
   const calls = [];
   const intent = {intentId: '27f5ebcc-2cf4-4b77-8aea-724f1f950397', status: 'PENDING_VERIFICATION', resendAfterSeconds: 41, expiresAt: '2026-12-02T10:10:00.1234567+00:00'};
   let response = {status: 202, data: intent};
-  const h = harness({modules: {'./client': {bareClient: {post: async (...args) => { calls.push(args); return response; }}}}});
+  const h = harness({modules: {'./client': {bareClient: {defaults:{baseURL:'fixture-env'},post: async (...args) => { calls.push(args); return response; }}}}});
   const api = h.load('src/api/reporterApi.ts');
   const input = {email: ' Fixture@Example.test ', password: 'synthetic-value', displayName: ' A ', reporterType: 'CITIZEN'};
   assert.equal((await api.registerReporterReal(input, 'registration-key')).resendAfterSeconds, 41);

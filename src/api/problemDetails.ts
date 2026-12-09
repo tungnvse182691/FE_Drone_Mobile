@@ -13,6 +13,7 @@ export interface ParsedProblemDetails {
   detail: string | null;
   correlationId: string | null;
   fieldErrors?: Record<string, string[]>;
+  retryAfterSeconds?: number;
 }
 
 const EMPTY: ParsedProblemDetails = {
@@ -62,5 +63,6 @@ export function parseProblemDetails(data: unknown): ParsedProblemDetails {
     detail: readString(bag, 'detail'),
     correlationId: readString(bag, 'correlationId'),
     ...(fieldErrors ? { fieldErrors } : {}),
+    ...(typeof bag.retryAfterSeconds === 'number' ? { retryAfterSeconds: bag.retryAfterSeconds } : {}),
   };
 }

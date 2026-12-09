@@ -90,6 +90,18 @@ function screen(file, options = {}) {
     if(options.moduleFactories?.[name])return factoryModules[name]??=(options.moduleFactories[name]({react,modules}));
     if(options.modules?.[name])return options.modules[name];
     if(modules[name])return modules[name];
+    // Execute the shipped shared deadline hook with this screen's React/native clock boundaries.
+    if(name.endsWith('/hooks/useAuthCooldown')) {
+      const loaded={exports:{}};
+      const source=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../../src/hooks/useAuthCooldown.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
+      vm.runInNewContext(source,{module:loaded,exports:loaded.exports,Date,setInterval,clearInterval,...options.timers,require:n=>{
+        if(n==='react')return react;
+        if(n==='react-native')return options.modules?.[n]??factoryModules[n]??modules[n];
+        if(n==='../api/client')return{bareClient:h.client};
+        return h.load('src/api/authRateLimit.ts');
+      }});
+      return factoryModules[name]=loaded.exports;
+    }
     if(name.endsWith('/DisplayCodeText')) {
       const loaded={exports:{}};
       const source=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../../src/components/DisplayCodeText.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText;

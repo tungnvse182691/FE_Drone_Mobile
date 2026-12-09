@@ -3,6 +3,7 @@ import { uuidv4 } from '../utils/uuid';
 import { bareClient } from './client';
 import type { registerReporterReal } from './reporterApi';
 import { parseOtpExpiry, reporterOtpProblem } from './reporterOtp';
+import { authCooldownUntil, captureAuthFailure } from './authRateLimit';
 
 type Register = typeof registerReporterReal;
 export type RegistrationInput = Parameters<Register>[0];
@@ -17,9 +18,10 @@ export type ConfirmedRegistration = {
   now: () => number;
   end?: RegistrationEnd;
   notice?: string;
+  rateLimited?: boolean;
 };
 
-type Recovery = ConfirmedRegistration | { kind: 'idle'; notice?: string } |
+type Recovery = ConfirmedRegistration | { kind: 'idle'; notice?: string; rateLimited?: boolean } |
   { kind: 'registering' } | { kind: 'unknown'; notice: string; retryAt: number | null };
 
 const idle = { kind: 'idle' } as const;
@@ -81,7 +83,7 @@ export function registrationIsLive(session: ConfirmedRegistration) {
 
 export async function submitRegistration(register: Register, input?: RegistrationInput) {
   const current = getRegistrationRecovery();
-  if (!canRegister() || current.kind === 'registering') return;
+  if (!canRegister() || current.kind === 'registering' || authCooldownUntil('register', bareClient.defaults.baseURL) > Date.now()) return;
   if (input) {
     if (pending || (current.kind === 'confirmed' &&
         (current.end === 'consumed' || registrationIsLive(current) || input.email !== current.email))) return;
@@ -91,6 +93,7 @@ export async function submitRegistration(register: Register, input?: Registratio
   const command = pending ?? (input && { input: Object.freeze({ ...input }), key: uuidv4() });
   if (!command) return;
   pending = command;
+  const capturedEnvironment = bareClient.defaults.baseURL;
   publish({ kind: 'registering' });
   const isCurrent = () => getRegistrationRecovery().kind === 'registering' && pending === command;
   try {
@@ -101,13 +104,15 @@ export async function submitRegistration(register: Register, input?: Registratio
     publish(session);
     return session;
   } catch (error) {
+    captureAuthFailure('register', capturedEnvironment, error);
     if (!isCurrent()) return;
     const problem = reporterOtpProblem(error);
-    if (firstDispatch && (problem.kind === 'validation' || problem.kind === 'identity')) {
+    if (firstDispatch && (problem.kind === 'validation' || problem.kind === 'identity' || problem.kind === 'rate')) {
       pending = null;
-      publish(current.kind === 'confirmed' ? { ...current, notice: problem.message } : { kind: 'idle', notice: problem.message });
+      const rateLimited = problem.kind === 'rate';
+      publish(current.kind === 'confirmed' ? { ...current, notice: problem.message, rateLimited } : { kind: 'idle', notice: problem.message, rateLimited });
     } else {
-      publish({ kind: 'unknown', notice: problem.message, retryAt: problem.retryAt });
+      publish({ kind: 'unknown', notice: problem.message, retryAt: problem.kind === 'rate' ? authCooldownUntil('register', capturedEnvironment) : problem.retryAt });
     }
   }
 }

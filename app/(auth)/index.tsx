@@ -25,6 +25,8 @@ import { isReporterSession } from '../../src/api/uploads';
 import { buildUserFromActor, useAuthStore } from '../../src/store/auth';
 import { useReporterStore } from '../../src/store/reporter';
 import { bareClient } from '../../src/api/client';
+import { authRateLimit, authRateMessage, captureAuthFailure } from '../../src/api/authRateLimit';
+import { useAuthCooldown } from '../../src/hooks/useAuthCooldown';
 import {
   AUTH_REGISTER,
   REPORTER_HOME,
@@ -41,6 +43,8 @@ export default function LoginScreen() {
   const router = useRouter();
   const { passwordChanged } = useLocalSearchParams<{ passwordChanged?: string }>();
   const busy = useRef(false);
+  const cooldown = useAuthCooldown(['login']);
+  const loginWait = cooldown.seconds('login');
   const active = useRef(true);
   const generation = useRef(0);
   useFocusEffect(useCallback(() => {
@@ -63,11 +67,12 @@ export default function LoginScreen() {
   const [recoveryFlow, setRecoveryFlow] = useState<'choice' | 'reporter' | 'employee' | null>(null);
   const { height, fontScale } = useWindowDimensions();
   const motion = useLoginMotion(recoveryFlow !== null);
-  const isSubmitDisabled = !phoneOrEmail.trim() || !password.trim();
+  const isSubmitDisabled = !phoneOrEmail.trim() || !password.trim() || loginWait > 0;
 
   const handleLogin = async () => {
-    if (busy.current) return;
+    if (busy.current || cooldown.blocked('login')) return;
     busy.current = true;
+    const environment = bareClient.defaults.baseURL;
     const isCurrent = captureAttempt();
     setLoading(true);
     setShowPassword(false);
@@ -109,9 +114,14 @@ export default function LoginScreen() {
         router.replace(home as any);
       }
     } catch (err: unknown) {
+      captureAuthFailure('login', environment, err);
       if (!isCurrent()) return;
       const code = extractProblemCode(err);
-      if (code === 'auth_invalid_credentials') {
+      if (authRateLimit(err)) {
+        setError(authRateMessage('login'));
+      } else if ((err as { response?: { status?: number } })?.response?.status === 429) {
+        setError('Chưa thể đăng nhập lúc này. Vui lòng chờ rồi thử lại.');
+      } else if (code === 'auth_invalid_credentials') {
         setError('Sai tài khoản hoặc mật khẩu.');
       } else if (code === 'auth_account_locked' || code === 'auth_account_disabled') {
         setError('Tài khoản đã bị khoá. Vui lòng liên hệ quản trị viên.');
@@ -125,7 +135,7 @@ export default function LoginScreen() {
       }
     } finally {
       busy.current = false;
-      setLoading(false);
+      if (active.current) setLoading(false);
     }
   };
 
@@ -205,7 +215,7 @@ export default function LoginScreen() {
             <View testID="login-error-slot" style={[styles.errorSlot, { minHeight: Math.ceil(typography.caption.lineHeight * fontScale) + spacing.sm }]}>
             {error ? (
               <View style={styles.errorBox}>
-                <MaterialIcons name="error-outline" size={16} color="#FFB4A8" />
+                <MaterialIcons name={loginWait > 0 ? 'schedule' : 'error-outline'} size={16} color="#FFB4A8" />
                 <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.errorText]}>{error}</Text>
               </View>
             ) : null}
@@ -213,7 +223,7 @@ export default function LoginScreen() {
 
             <Button appearance="warm"
               variant="primary"
-              title="Đăng nhập"
+              title={loginWait > 0 ? `Thử lại sau ${loginWait} giây` : 'Đăng nhập'}
               onPress={handleLogin}
               loading={loading}
               disabled={isSubmitDisabled}

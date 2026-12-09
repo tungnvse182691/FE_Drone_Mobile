@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/Button';
@@ -17,6 +17,9 @@ import { isValidReporterOtp, isReporterSession } from '../../src/api/uploads';
 import { RoleCode } from '../../src/types/enums';
 import { AUTH_REGISTER, REPORTER_HOME } from '../../src/constants/routes';
 import { uuidv4 } from '../../src/utils/uuid';
+import { bareClient } from '../../src/api/client';
+import { captureAuthFailure } from '../../src/api/authRateLimit';
+import { useAuthCooldown } from '../../src/hooks/useAuthCooldown';
 
 const OTP_LENGTH = 6;
 const INVALID_WINDOW = 'Phiên này không còn thông tin xác thực. Nếu đã xác thực email, hãy đăng nhập. Nếu chưa, hãy đăng ký lại bằng email và mật khẩu ban đầu sau khi mã hết hạn.';
@@ -62,16 +65,16 @@ export default function OtpVerifyScreen() {
   const [attemptsExceeded, setAttemptsExceeded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
-  const [retryAt, setRetryAt] = useState(0);
-  const [verifyRetryAt, setVerifyRetryAt] = useState(0);
-  const [now, setNow] = useState(Date.now);
-  const clock = useRef({ wall: now, monotonic: globalThis.performance?.now() ?? 0, latest: now });
+  const clock = useRef({ wall: Date.now(), monotonic: globalThis.performance?.now() ?? 0, latest: Date.now() });
   const currentTime = useCallback(() => {
     const { wall, monotonic, latest } = clock.current;
     const time = Math.max(latest, session?.now() ?? Date.now(), wall + (globalThis.performance?.now() ?? 0) - monotonic);
     clock.current.latest = time;
     return time;
   }, [session]);
+  const cooldown = useAuthCooldown(['verify','resend'], !blocked ? window?.expiresAtMs ?? 0 : 0, currentTime);
+  const { now, refresh } = cooldown;
+  const verifyWait = cooldown.seconds('verify');
   const busy = useRef(false);
   const active = useRef(true);
   const generation = useRef(0);
@@ -80,9 +83,9 @@ export default function OtpVerifyScreen() {
   useFocusEffect(useCallback(() => {
     active.current = true;
     generation.current++;
-    setNow(currentTime());
+    refresh();
     return () => { active.current = false; generation.current++; };
-  }, [currentTime, intentId]));
+  }, [refresh, intentId]));
 
   const captureAttempt = () => {
     const capturedGeneration = generation.current;
@@ -94,27 +97,15 @@ export default function OtpVerifyScreen() {
     setCommand(retained);
     setCode(retained?.kind === 'verify' ? retained.code : '');
     setAttemptsExceeded(false);
-    setRetryAt(0);
-    setVerifyRetryAt(0);
     setError(null);
-    setNow(currentTime());
+    refresh();
     if (session && !session.end && getRegistrationRecovery() === session && useAuthStore.getState().status !== 'OTP_PENDING') beginOtp();
-  }, [session, commandScope, beginOtp, currentTime]);
+  }, [session, commandScope, beginOtp, refresh]);
 
   const expired = !!window && now >= window.expiresAtMs;
   const intentUnavailable = !window || expired || !!blocked;
   const retainedCommand = command?.scope === commandScope ? command : null;
   const replayVerify = retainedCommand?.kind === 'verify';
-  const ticking = !intentUnavailable || (expired && !blocked && replayVerify && verifyRetryAt > now);
-  useEffect(() => {
-    if (!ticking) return;
-    const update = () => setNow(currentTime());
-    const timer = setInterval(update, 1000);
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') update();
-    });
-    return () => { clearInterval(timer); subscription.remove(); };
-  }, [ticking, currentTime]);
 
   const updateCommand = (next: OtpCommand | null) => {
     if (next || pendingOtp?.scope === commandScope) pendingOtp = next;
@@ -124,14 +115,11 @@ export default function OtpVerifyScreen() {
   const onProblem = (err: unknown, request: OtpCommand, retrying: boolean) => {
     const time = Math.ceil(currentTime());
     const problem = reporterOtpProblem(err, time);
-    setNow(time);
+    refresh();
     setError(problem.message);
     if (problem.kind === 'rate') {
-      if (problem.retryAt !== null) {
-        if (request.kind === 'resend') setRetryAt(problem.retryAt);
-        else setVerifyRetryAt(problem.retryAt);
-      }
-      if (!retrying && request.kind === 'resend') updateCommand(null);
+      // A fresh 429 was rejected before processing. An earlier uncertain command still needs exact replay.
+      if (!retrying) updateCommand(null);
       return;
     }
     if (problem.kind === 'unknown' || problem.kind === 'delivery' || problem.kind === 'conflict') return;
@@ -149,9 +137,9 @@ export default function OtpVerifyScreen() {
 
   const handleVerify = async () => {
     const time = currentTime();
-    setNow(time);
+    refresh();
     if (busy.current || inFlightOtp?.scope === commandScope || !active.current || !session || !window ||
-        getRegistrationRecovery() !== session || blocked || retainedCommand?.kind === 'resend' || verifyRetryAt > time ||
+        getRegistrationRecovery() !== session || blocked || retainedCommand?.kind === 'resend' || cooldown.blocked('verify') ||
         (!replayVerify && (time >= window.expiresAtMs || attemptsExceeded))) return;
     const finalCode = replayVerify ? retainedCommand.code : code;
     if (!isValidReporterOtp(finalCode)) {
@@ -163,6 +151,7 @@ export default function OtpVerifyScreen() {
     setLoading(true);
     setError(null);
     const isCurrent = captureAttempt();
+    const environment = bareClient.defaults.baseURL;
     const request: OtpCommand = retainedCommand ?? { kind: 'verify', scope: commandScope, code: finalCode, key: uuidv4() };
     inFlightOtp = request;
     updateCommand(request);
@@ -196,26 +185,29 @@ export default function OtpVerifyScreen() {
       markVerified(sessionEmail);
       router.replace(REPORTER_HOME);
     } catch (err) {
+      captureAuthFailure('verify', environment, err);
+      if (!replayVerify && reporterOtpProblem(err).kind === 'rate' && pendingOtp === request) pendingOtp = null;
       if (isCurrent()) onProblem(err, request, replayVerify);
       else settleTerminalProblem(session, err);
     } finally {
       if (inFlightOtp === request) inFlightOtp = null;
       busy.current = false;
-      setLoading(false);
+      if (active.current) setLoading(false);
     }
   };
 
   const handleResend = async () => {
     const time = currentTime();
-    setNow(time);
+    refresh();
     if (busy.current || inFlightOtp?.scope === commandScope || !active.current || !session || !window ||
         getRegistrationRecovery() !== session || blocked || replayVerify || time >= window.expiresAtMs ||
-        time < Math.max(window.resendAtMs, retryAt)) return;
+        time < window.resendAtMs || cooldown.blocked('resend')) return;
 
     busy.current = true;
     setResending(true);
     setError(null);
     const isCurrent = captureAttempt();
+    const environment = bareClient.defaults.baseURL;
     const request: OtpCommand = retainedCommand ?? { kind: 'resend', scope: commandScope, key: uuidv4() };
     inFlightOtp = request;
     updateCommand(request);
@@ -228,17 +220,19 @@ export default function OtpVerifyScreen() {
       }
       if (focused && response.expiresAtMs > currentTime()) inputRef.current?.focus();
     } catch (err) {
+      captureAuthFailure('resend', environment, err);
+      if (!retainedCommand && reporterOtpProblem(err).kind === 'rate' && pendingOtp === request) pendingOtp = null;
       if (isCurrent()) onProblem(err, request, retainedCommand !== null);
       else settleTerminalProblem(session, err);
     } finally {
       if (inFlightOtp === request) inFlightOtp = null;
       busy.current = false;
-      setResending(false);
+      if (active.current) setResending(false);
     }
   };
 
   const expirySeconds = window ? Math.max(0, Math.ceil((window.expiresAtMs - now) / 1000)) : 0;
-  const cooldown = window ? Math.max(0, Math.ceil((Math.max(window.resendAtMs, retryAt) - now) / 1000)) : 0;
+  const resendWait = Math.max(cooldown.seconds('resend'), window ? Math.max(0,Math.ceil((window.resendAtMs - now)/1000)) : 0);
   const expiryLabel = `${Math.floor(expirySeconds / 60)}:${String(expirySeconds % 60).padStart(2, '0')}`;
   const notice = blocked ? session?.notice : expired ? [EXPIRED_WINDOW, error].filter(Boolean).join(' ') : error ?? (window ? null : INVALID_WINDOW);
   const reopenRegistration = () => router.replace({ pathname: AUTH_REGISTER, params: { otpRecovery: '1' } });
@@ -246,7 +240,7 @@ export default function OtpVerifyScreen() {
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <Image source={require('../../assets/logo_hoanghai_icon.png')} style={styles.logoImage} resizeMode="contain" />
@@ -259,11 +253,11 @@ export default function OtpVerifyScreen() {
             {!intentUnavailable && <Text style={[typography.caption, styles.subtitle]}>Mã còn hiệu lực {expiryLabel}</Text>}
           </View>
 
-          {notice ? <AuthNotice message={notice} /> : null}
+          {notice ? <AuthNotice message={notice} waiting={verifyWait > 0 || cooldown.seconds('resend') > 0} /> : null}
 
           {intentUnavailable ? <>
             {expired && !blocked && replayVerify &&
-              <Button appearance="warm" variant="primary" title="Kiểm tra yêu cầu xác thực trước" onPress={handleVerify} loading={loading} disabled={verifyRetryAt > now} />}
+              <Button appearance="warm" variant="primary" title={verifyWait > 0 ? `Thử lại sau ${verifyWait} giây` : 'Kiểm tra yêu cầu xác thực trước'} onPress={handleVerify} loading={loading} disabled={verifyWait > 0} />}
             {blocked !== 'consumed' &&
               <Button appearance="warm" variant="primary" title="Đăng ký lại" onPress={reopenRegistration} disabled={loading || resending} />}
             <Button appearance="warm" variant="secondary" title="Về màn đăng nhập" onPress={() => router.replace('/(auth)')} />
@@ -306,17 +300,17 @@ export default function OtpVerifyScreen() {
 
             <Button appearance="warm"
               variant="primary"
-              title={replayVerify ? 'Kiểm tra yêu cầu xác thực trước' : 'Xác nhận OTP'}
+              title={verifyWait > 0 ? `Thử lại sau ${verifyWait} giây` : replayVerify ? 'Kiểm tra yêu cầu xác thực trước' : 'Xác nhận OTP'}
               onPress={handleVerify}
               loading={loading}
-              disabled={!isValidReporterOtp(code) || loading || resending || attemptsExceeded || retainedCommand?.kind === 'resend' || verifyRetryAt > now}
+              disabled={!isValidReporterOtp(code) || loading || resending || attemptsExceeded || retainedCommand?.kind === 'resend' || verifyWait > 0}
             />
 
             <Button appearance="warm"
               variant="text"
-              title={cooldown > 0 ? `Gửi lại mã sau ${cooldown}s` : 'Gửi lại mã xác thực'}
+              title={resendWait > 0 ? `Gửi lại sau ${resendWait} giây` : 'Gửi lại mã xác thực'}
               onPress={handleResend}
-              disabled={cooldown > 0 || loading || replayVerify}
+              disabled={resendWait > 0 || loading || replayVerify}
               loading={resending}
             />
           </>}

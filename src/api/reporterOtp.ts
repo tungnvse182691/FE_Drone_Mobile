@@ -1,4 +1,5 @@
 import { parseProblemDetails } from './problemDetails';
+import { authRateLimit } from './authRateLimit';
 
 // DateTimeOffset can serialize seven fractional digits and uses +00:00 for UTC.
 export function parseOtpExpiry(value: unknown): number | null {
@@ -30,6 +31,7 @@ const OTP_PROBLEMS = {
   '410/registration_otp_expired': ['expired', 'Mã xác thực đã hết hạn. Hãy đăng ký lại bằng email và mật khẩu ban đầu.'],
   '429/registration_otp_attempts_exceeded': ['attempts', 'Đã quá giới hạn số lần xác thực. Hãy yêu cầu mã mới khi có thể gửi lại.'],
   '429/validation_error': ['rate', 'Đã có quá nhiều yêu cầu. Vui lòng chờ rồi thử lại.'],
+  '429/rate_limited': ['rate', 'Bạn đã gửi quá nhiều yêu cầu. Vui lòng chờ rồi thử lại. Dữ liệu đã nhập được giữ nguyên.'],
   '409/duplicate_request': ['conflict', 'Yêu cầu xung đột. Giữ nguyên nội dung để đối soát yêu cầu ban đầu.'],
   '409/identity_email_conflict': ['identity', 'Chưa thể hoàn tất yêu cầu với thông tin này. Vui lòng kiểm tra rồi thử lại.'],
   '503/internal_error': ['delivery', 'Dịch vụ gửi mã xác thực đang gián đoạn. Kết quả yêu cầu chưa được xác nhận.'],
@@ -45,15 +47,6 @@ export function reporterOtpProblem(error: unknown, now = Date.now()) {
   const reference = typeof correlationId === 'string' && /^[A-Za-z0-9._:-]{1,80}$/.test(correlationId)
     ? ` Mã đối soát: ${correlationId}.`
     : '';
-  const retryAfter = response?.headers?.['retry-after'];
-  const rawDate = response?.headers?.date;
-  const date = typeof rawDate === 'string' ? Date.parse(rawDate) : NaN;
-  const retryDate = typeof retryAfter === 'string' ? Date.parse(retryAfter) : NaN;
-  const seconds = /^\d+$/.test(String(retryAfter)) ? Number(retryAfter) : NaN;
-  let retryAt: number | null = null;
-  if (kind === 'rate') {
-    if (Number.isSafeInteger(seconds)) retryAt = now + seconds * 1000;
-    else if (Number.isFinite(retryDate)) retryAt = now + Math.max(0, retryDate - (Number.isFinite(date) ? date : now));
-  }
-  return { kind, message: message + reference, retryAt: Number.isSafeInteger(retryAt) ? retryAt : null };
+  const retryAt = kind === 'rate' ? authRateLimit(error, now, true)?.retryAt ?? null : null;
+  return { kind, message: message + reference, retryAt };
 }

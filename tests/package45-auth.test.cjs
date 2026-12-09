@@ -25,13 +25,13 @@ test('OTP new intent resets old code and uses the new server cooldown', async ()
   s.nodes().find(n=>n.props?.testID==='otp-input').props.onChangeText('123456'); s.render();
   Object.assign(params, otpParams({intentId:'second', cooldownSeconds:123})); await s.seedOtp(params); s.render(); await s.flush();
   assert.equal(s.nodes().find(n=>n.props?.testID==='otp-input').props.value,'');
-  assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại mã sau 123s'));
+  assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại sau 123 giây'));
   s.unmount();
 });
 test('OTP rate limit gives a cooldown and does not claim wrong OTP', async () => {
   const s=screen('app/(auth)/otp-verify.tsx',{api:{resendReporterOtpReal:async()=>{throw{response:{status:429,data:{code:'validation_error'},headers:{'retry-after':'90'}}};}}});
   s.render(); await s.flush(); await s.press('Gửi lại mã xác thực'); await s.flush();
-  assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại mã sau 90s'));
+  assert.ok(s.nodes().some(n=>n.props?.title==='Gửi lại sau 90 giây'));
   assert.match(JSON.stringify(s.nodes()),/quá nhiều yêu cầu/); s.unmount();
 });
 test('OTP verify maps the explicit attempt limit', async () => {
@@ -116,7 +116,7 @@ test('OTP resend cooldown recognizes elapsed time when Android resumes', async t
   });
   s.render();
   await s.flush();
-  assert.ok(s.nodes().some(n => n.props?.title === 'Gửi lại mã sau 60s'));
+  assert.ok(s.nodes().some(n => n.props?.title === 'Gửi lại sau 60 giây'));
   onAppState('background');
   t.mock.timers.setTime(161_000);
   onAppState('active');

@@ -2,9 +2,11 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 function load(respond=async()=>({status:202,data:''})) {
+ const rate=require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
  const calls=[],module={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/reporterPasswordReset.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module,exports:module.exports,require:n=>{
-  if(n==='./client')return {bareClient:{post:async(...a)=>{calls.push(a);return respond(...a);}}};
+  if(n==='./client')return {bareClient:{defaults:{baseURL:'https://fixture.test/api/v1'},post:async(...a)=>{calls.push(a);return respond(...a);}}};
+  if(n==='./authRateLimit')return rate;
   if(n==='./authApi')return {extractProblemCode:e=>e.response?.data?.code};
   throw Error(n);
  }});return {...module.exports,calls};
@@ -38,7 +40,8 @@ test('real Axios fetch adapter omits inherited credentials and cookies',async()=
  const axios=require('axios');let sent;
  const bareClient=axios.create({baseURL:'https://fixture.test/api/v1',headers:{Authorization:'fixture-secret',Cookie:'fixture-cookie','X-CSRF-TOKEN':'fixture-csrf','Idempotency-Key':'fixture-key'},env:{fetch:async request=>{sent=request;return new Response(null,{status:202});},Request,Response}});
  const mod={exports:{}};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/reporterPasswordReset.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>n==='./client'?{bareClient}:{extractProblemCode:()=>null}});
+ const rate=require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/reporterPasswordReset.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>n==='./client'?{bareClient}:n==='./authRateLimit'?rate:{extractProblemCode:()=>null}});
  await mod.exports.requestReporterReset('reporter@example.test');assert.equal(sent.credentials,'omit');
  for(const name of ['Authorization','Cookie','X-CSRF-TOKEN','Idempotency-Key'])assert.equal(sent.headers.has(name),false);
 });

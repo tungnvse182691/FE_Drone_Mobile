@@ -10,11 +10,13 @@ function resetFixture(api={}) {
  ui.render();ui.input('Email người phản ánh','reporter@example.test');
  return {...ui,completed:()=>completed};
 }
-test('Reporter request double tap is locked, cooldown blocks resend, no network auto retry',async()=>{
+test('Reporter request double tap is locked and network failure has no invented cooldown or auto retry',async t=>{
  const pending=deferred();let calls=0;
  const ui=resetFixture({requestReporterReset:()=>{calls++;return pending.promise;}});
+ t.after(()=>ui.unmount());
  ui.press('Gửi mã OTP');ui.press('Gửi mã OTP');assert.equal(calls,1);
- pending.reject(Error('network'));await ui.flush();ui.press('Gửi lại sau 60s');assert.equal(calls,1);ui.unmount();
+ pending.reject(Error('network'));await ui.flush();assert.equal(calls,1);
+ assert.equal(ui.nodes().find(n=>n.props.title==='Gửi mã OTP').props.disabled,false);ui.unmount();
 });
 test('Reporter password reset stays on email before 202 and after a request rejection', async () => {
   const request = deferred();

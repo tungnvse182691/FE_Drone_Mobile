@@ -93,7 +93,9 @@ for(const change of ['unmount','logout','environment'])test('C late Reporter rec
  if(change==='unmount')s.unmount();if(change==='logout')s.h.login();if(change==='environment')s.h.client.defaults.baseURL='other';d.resolve();await work;if(change!=='unmount')await s.flush();
  assert.doesNotMatch(JSON.stringify(s.nodes()),/Nếu tài khoản đủ điều kiện/);s.unmount();
 });
-test('C unknown Reporter recovery never automatically retries even on repeated tap',async()=>{
+test('C unknown Reporter recovery retries only on an explicit manual request',async t=>{
  let calls=0;const s=resetScreen(async()=>{calls++;throw Error('network');});await s.press('Gửi mã OTP');await s.flush();
- await s.press('Gửi lại sau 60s');assert.equal(calls,1);assert.match(JSON.stringify(s.nodes()),/Chưa xác nhận/);s.unmount();
+ t.after(()=>s.unmount());assert.equal(calls,1);
+ assert.match(JSON.stringify(s.nodes()),/Chưa xác nhận/);
+ await s.press('Gửi mã OTP');await s.flush();assert.equal(calls,2);s.unmount();
 });

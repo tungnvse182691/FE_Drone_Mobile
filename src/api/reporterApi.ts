@@ -31,6 +31,7 @@ import type {
 import type { TokenPair } from './client';
 import { parseProblemDetails } from './problemDetails';
 import { otpDeadlines, parseOtpExpiry } from './reporterOtp';
+import { authRequest } from './authRateLimit';
 import type { AxiosError, AxiosResponse } from 'axios';
 
 // ---------------------------------------------------------------------------
@@ -116,7 +117,7 @@ export async function registerReporterReal(
   idempotencyKey: string,
 ): Promise<TimedRegistrationIntent> {
   const sentAt = Date.now();
-  const response = await bareClient.post<RegistrationIntentResponseDto>(
+  const response = await authRequest('register', bareClient.defaults.baseURL, () => bareClient.post<RegistrationIntentResponseDto>(
     '/auth/reporter-registrations',
     {
       email: input.email.trim().toLowerCase(),
@@ -125,7 +126,7 @@ export async function registerReporterReal(
       reporterType: input.reporterType,
     },
     { headers: { 'Idempotency-Key': idempotencyKey } },
-  );
+  ));
   return readRegistrationIntent(response, sentAt);
 }
 
@@ -142,11 +143,11 @@ export async function resendReporterOtpReal(
   idempotencyKey: string,
 ): Promise<TimedRegistrationIntent> {
   const sentAt = Date.now();
-  const response = await bareClient.post<RegistrationIntentResponseDto>(
+  const response = await authRequest('resend', bareClient.defaults.baseURL, () => bareClient.post<RegistrationIntentResponseDto>(
     '/auth/reporter-registrations/resend',
     { intentId },
     { headers: { 'Idempotency-Key': idempotencyKey } },
-  );
+  ));
   return readRegistrationIntent(response, sentAt, intentId);
 }
 
@@ -163,11 +164,11 @@ export async function verifyReporterOtpReal(
   otp: string,
   idempotencyKey: string,
 ): Promise<VerifyOtpResult> {
-  const response = await bareClient.post<TokenPair>(
+  const response = await authRequest('verify', bareClient.defaults.baseURL, () => bareClient.post<TokenPair>(
     '/auth/reporter-registrations/verify',
     { intentId, otp: otp.trim() },
     { headers: { 'Idempotency-Key': idempotencyKey } },
-  );
+  ));
   if (response.status !== 200) throw new Error('reporter_verification_unexpected_status');
   // Response không có email. Caller lấy email từ ngữ cảnh đăng ký.
   return { tokens: response.data, email: '' };

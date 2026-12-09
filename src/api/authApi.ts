@@ -17,6 +17,7 @@ import type { AxiosError } from 'axios';
 import { bareClient, apiClient, type TokenPair, type ForcedPasswordChangeRequest } from './client';
 import { parseProblemDetails } from './problemDetails';
 import { uuidv4 } from '../utils/uuid';
+import { authRequest } from './authRateLimit';
 
 // ---------------------------------------------------------------------------
 // Request / Response shapes (wire types)
@@ -79,10 +80,10 @@ export async function loginReal(
   email: string,
   password: string,
 ): Promise<AuthTokenWire> {
-  const response = await bareClient.post<AuthTokenWire>(
+  const response = await authRequest('login', bareClient.defaults.baseURL, () => bareClient.post<AuthTokenWire>(
     '/auth/android/login',
     { email: email.trim().toLowerCase(), password },
-  );
+  ));
   return response.data;
 }
 
@@ -160,7 +161,7 @@ export async function forcedChangePasswordReal(body: ForcedPasswordChangeRequest
 
 /** API-008 acknowledges receipt only; it does not reset a password or promise email. */
 export async function requestPasswordRecoveryReal(email: string): Promise<void> {
-  const response = await bareClient.post('/auth/password-recovery-requests', { email: email.trim().toLowerCase() });
+  const response = await authRequest('recovery', bareClient.defaults.baseURL, () => bareClient.post('/auth/password-recovery-requests', { email: email.trim().toLowerCase() }));
   if (response.status !== 202) throw new Error('unexpected_recovery_status');
 }
 
