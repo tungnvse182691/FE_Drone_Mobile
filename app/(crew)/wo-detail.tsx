@@ -1,3 +1,4 @@
+import { normalExecutionFinished } from '../../src/api/crewNormalOfflineReadback';
 import { crewTaskDisplayCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { readCurrentSignedFastTrackStart, readCurrentSignedRepairClaim, readCurrentSignedRepairAssessment } from '../../src/api/crewSignedRepairClaim';
@@ -34,7 +35,7 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { CrewTaskFacts } from '../../src/components/crew/CrewTaskFacts';
 import { CrewRepairExecutionReadback } from '../../src/components/crew/CrewRepairExecutionReadback';
 import { readDelegatedDiscovery, discoveryError } from '../../src/api/crewFieldDiscovery';
-import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY } from '../../src/constants/routes';
+import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { discoveryParentOpen } from '../../src/api/crewFieldDiscovery';
 import { CrewOfflinePreparation } from '../../src/components/crew/CrewOfflinePreparation';
 import { CrewLateClaimPanel } from '../../src/components/crew/CrewLateClaimPanel';
@@ -548,6 +549,8 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const signedStartReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&signedStarted;
   const started=signedStartReady||history.some(c=>c.operation==='start'&&c.phase==='CONFIRMED');
   const finished=history.find(c=>c.operation==='finish'&&c.phase==='CONFIRMED')||(sameRepairIdentity(historyIdentity??{actor:'',scope:'',environment:'',projectId:'',taskId:''},live)&&signedFinished);
+  const finishedOnServer=!!task.detail&&!!live&&normalExecutionFinished(task.detail,live.actor);
+  const executionFinished=!!finished||finishedOnServer;
   const intake=history.find(c=>c.operation==='attempt'&&c.phase==='CONFIRMED');
   // Current API-080 decision takes precedence over historical intake readiness.
   const currentContext=result.status==='ready'?result.repairContext:null;
@@ -562,7 +565,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     pmAccepted?(fastTrack?'PM đã chấp nhận hồ sơ. Đây chưa phải xác nhận đóng hạng mục.':'PM đã chấp nhận hồ sơ. Đang chờ xác nhận nghiệm thu cuối.'):
     !currentContext?'Tải lại để xem kết quả đánh giá mới nhất.':
     serverSubmitted||intake?'Đang chờ PM đánh giá.':
-    finished?'Đã kết thúc thi công. Cần gửi hồ sơ để quản lý đánh giá.':'Chưa kết thúc thi công.';
+    executionFinished?'Đã kết thúc thi công. Cần gửi hồ sơ để quản lý đánh giá.':'Chưa kết thúc thi công.';
   const activeHistory=history.filter(c=>!c.rejectionResolved);
   const rejectedCommand=activeHistory.find(c=>c.phase==='REJECTED');
   const rejected=!!rejectedCommand;
@@ -577,7 +580,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const sourceReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&(delegated||!!draft?.measurements.length&&beforeEvidenceReady(draft));
   const assessmentDisabled=busy||!loaded||!!assessmentBlock||!!pending||rejected||activeHistory.some(c=>c.operation!=='assessment')||
     result.status!=='ready'||result.repairContext?.status!=='Assigned';
-  const showAssessmentSubmit=!signedAssessment&&(sourceReady||(fastTrack&&!!draft&&!!historyIdentity&&sameRepairIdentity(historyIdentity,live)))&&(!ready||assessmentChanged)&&!started&&!finished;
+  const showAssessmentSubmit=!signedAssessment&&(sourceReady||(fastTrack&&!!draft&&!!historyIdentity&&sameRepairIdentity(historyIdentity,live)))&&(!ready||assessmentChanged)&&!started&&!executionFinished;
   const assessmentIssue=!delegated&&fastTrack&&draft&&showAssessmentSubmit&&!assessmentDisabled&&assessmentAttempted&&sameRepairIdentity(assessmentAttempted,live)
     ?assessmentDraftIssue(draft):undefined;
   const issueSample=assessmentIssue?.sampleId?draft?.measurements.find(m=>m.sampleId===assessmentIssue.sampleId):undefined;
@@ -651,19 +654,19 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         {busy||result.status==='loading'?<ActivityIndicator size="small" color={colors.brandGold}/>:<MaterialIcons name="refresh" size={24} color={colors.brandGold}/>}</Pressable>
     </View>
     {supplementAllowed?<Button appearance="warm" variant="primary" title="Xem yêu cầu bổ sung" onPress={()=>router.push({pathname:'/(crew)/repair-correction',params:{id:task.id,projectId:task.projectId}})}/>:null}
-    {stage!=='overview'&&stage!=='closeout'?<Card style={[styles.repairStepCard,started&&!finished&&styles.repairActiveCard]}>
+    {stage!=='overview'&&stage!=='closeout'?<Card style={[styles.repairStepCard,started&&!executionFinished&&styles.repairActiveCard]}>
       <View style={styles.sectionHeading}>
-        <View style={styles.flex}><Text style={styles.hint}>Bước hiện tại</Text><Text style={styles.progressTitle}>{!loaded?'Đang đọc tiến trình…':finished?'Hồ sơ sau thi công':started?'Đang thi công':assessmentChanged?'Cần gửi lại đánh giá':ready?(task.detail?.mode==='CONDITIONAL_FT'?'Kiểm tra điều kiện sửa nhanh':'Sẵn sàng thi công'):incomplete?'Cần bổ sung đánh giá':sourceReady?'Đánh giá trước sửa':'Chuẩn bị số đo và ảnh'}</Text></View>
-        <MaterialIcons name={finished?'task-alt':started?'construction':'assignment'} size={22} color={started&&!finished?'#1D4ED8':colors.secondary}/>
+        <View style={styles.flex}><Text style={styles.hint}>Bước hiện tại</Text><Text style={styles.progressTitle}>{executionFinished?'Hồ sơ sau thi công':!loaded?'Đang đọc tiến trình…':started?'Đang thi công':assessmentChanged?'Cần gửi lại đánh giá':ready?(task.detail?.mode==='CONDITIONAL_FT'?'Kiểm tra điều kiện sửa nhanh':'Sẵn sàng thi công'):incomplete?'Cần bổ sung đánh giá':sourceReady?'Đánh giá trước sửa':'Chuẩn bị số đo và ảnh'}</Text></View>
+        <MaterialIcons name={executionFinished?'task-alt':started?'construction':'assignment'} size={22} color={started&&!executionFinished?'#1D4ED8':colors.secondary}/>
       </View>
-      <Text style={styles.hint}>{!loaded?'Chờ đối chiếu dữ liệu đã lưu.':finished?closeoutMessage:started?(fastTrack&&!delegated?'Khi sửa xong, ghi nhận kết thúc tại đây hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.'):assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':signedAssessment?'Đánh giá đã đồng bộ. Có thể bắt đầu khi có mạng hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':ready?(fastTrack?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':fastTrack?'Gửi đánh giá để máy chủ kiểm tra hồ sơ hiện trường.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
+      <Text style={styles.hint}>{executionFinished?closeoutMessage:!loaded?'Chờ đối chiếu dữ liệu đã lưu.':started?(fastTrack&&!delegated?'Khi sửa xong, ghi nhận kết thúc tại đây hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.'):assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':signedAssessment?'Đánh giá đã đồng bộ. Có thể bắt đầu khi có mạng hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':ready?(fastTrack?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':fastTrack?'Gửi đánh giá để máy chủ kiểm tra hồ sơ hiện trường.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
       <CrewPressable accessibilityRole="button" accessibilityLabel={showRepairSteps?'Thu gọn các bước':'Xem các bước'} accessibilityState={{expanded:showRepairSteps}} onPress={()=>setShowRepairSteps(v=>!v)} style={[styles.repairDisclosure,styles.progressDisclosure]}>
         <Text style={typography.labelLg}>{showRepairSteps?'Thu gọn các bước':'Xem các bước'}</Text><MaterialIcons name={showRepairSteps?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
       </CrewPressable>
       {showRepairSteps?[
-        {title:'Số đo và ảnh trước sửa',done:sourceReady||signedAssessment||!!assessment||!!started||!!finished,detail:delegated?'Dùng số đo và ảnh đã xác minh từ ghi nhận nguồn.':'Lưu số đo, tải ảnh trước sửa và chờ xác minh.'},
-        {title:'Đánh giá trước sửa',done:(ready&&!assessmentChanged)||!!started||!!finished,detail:assessment&&!ready?'Cần bổ sung theo kết quả đánh giá.':'Máy chủ kiểm tra điều kiện trước khi thi công.'},
-        {title:'Thi công',done:!!finished,detail:started&&!finished?'Đã bắt đầu. Bấm kết thúc khi sửa xong.':'Bắt đầu khi sẵn sàng, kết thúc khi đã sửa xong.'},
+        {title:'Số đo và ảnh trước sửa',done:sourceReady||signedAssessment||!!assessment||!!started||executionFinished,detail:delegated?'Dùng số đo và ảnh đã xác minh từ ghi nhận nguồn.':'Lưu số đo, tải ảnh trước sửa và chờ xác minh.'},
+        {title:'Đánh giá trước sửa',done:(ready&&!assessmentChanged)||!!started||executionFinished,detail:assessment&&!ready?'Cần bổ sung theo kết quả đánh giá.':'Máy chủ kiểm tra điều kiện trước khi thi công.'},
+        {title:'Thi công',done:executionFinished,detail:started&&!executionFinished?'Đã bắt đầu. Bấm kết thúc khi sửa xong.':'Bắt đầu khi sẵn sàng, kết thúc khi đã sửa xong.'},
         {title:'Ảnh sau và hồ sơ hoàn tất',done:!!intake,detail:'Chụp ảnh sau sửa rồi nộp hồ sơ cho quản lý.'},
       ].map((step,index)=><View key={step.title} style={styles.repairStepRow}>
         <View style={[styles.repairStepNumber,step.done&&styles.repairStepDone]}>
@@ -701,8 +704,8 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
     </CrewPressable>
     </>:null}
-    {assessmentBlock&&!started?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={[styles.hint,styles.flex]}>{assessmentBlock}</Text></View>:null}
-    {assessmentChanged&&!started&&!finished?<Text accessibilityRole="alert" style={styles.hint}>Số đo, ảnh hoặc vị trí đã thay đổi trong nháp. Đánh giá cũ chưa bao gồm thay đổi này; cần gửi lại để máy chủ kiểm tra trước khi thi công.</Text>:null}
+    {assessmentBlock&&!started&&!executionFinished?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={[styles.hint,styles.flex]}>{assessmentBlock}</Text></View>:null}
+    {assessmentChanged&&!started&&!executionFinished?<Text accessibilityRole="alert" style={styles.hint}>Số đo, ảnh hoặc vị trí đã thay đổi trong nháp. Đánh giá cũ chưa bao gồm thay đổi này; cần gửi lại để máy chủ kiểm tra trước khi thi công.</Text>:null}
     {assessmentIssue?<View style={styles.assessmentNotice}>
       <MaterialIcons name="error-outline" size={20} color={colors.error}/>
       <View style={[styles.flex,styles.assessmentNoticeContent]}>
@@ -719,7 +722,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     {stage!=='closeout'&&stage!=='overview'?<>
     {assessment&&!ready?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><View style={[styles.flex,{gap:spacing.sm}]}><Text style={typography.labelLg}>Đánh giá cần bổ sung</Text>{assessmentReasons.length?assessmentReasons.map(reason=><Text key={reason} style={styles.body}>{reason}</Text>):<Text style={styles.body}>Chưa có lý do cụ thể. Tải lại để kiểm tra.</Text>}<Button appearance="warm" variant="text" title="Mở hồ sơ để bổ sung" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/></View></View>:null}
     {fastTrack?<View style={styles.eligibilitySection}><CrewFastTrackEligibility key={JSON.stringify([task.projectId,task.id,result.itemVersion,assessment?.key,signedAssessmentId])} projectId={task.projectId} taskId={task.id}/><Text style={styles.hint}>Chỉ mở thi công khi máy chủ xác nhận đủ điều kiện.</Text></View>:null}
-    {ready&&!assessmentChanged&&!started&&!finished?<Button appearance="warm" variant="primary" title={hybrid?'Bắt đầu thi công khi có mạng':'Bắt đầu thi công'} disabled={busy||!loaded||(!draft&&!signedAssessment&&!delegated)||!ready||!!pending||rejected||!!started||activeHistory.some(c=>c.operation==='start')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('start')}/>:null}
+    {ready&&!assessmentChanged&&!started&&!executionFinished?<Button appearance="warm" variant="primary" title={hybrid?'Bắt đầu thi công khi có mạng':'Bắt đầu thi công'} disabled={busy||!loaded||(!draft&&!signedAssessment&&!delegated)||!ready||!!pending||rejected||!!started||activeHistory.some(c=>c.operation==='start')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('start')}/>:null}
     </>:null}
     {rejectedCommand?<View><Text>Thao tác bị từ chối. Cần đọc lại điều kiện hiện hành và xác nhận giải quyết lệnh cũ trước khi chuẩn bị lệnh mới. Lệnh chưa rõ kết quả không dùng cách này.</Text><Button appearance="warm" variant="secondary" title="Kiểm tra để chuẩn bị lại thao tác bị từ chối" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i)setConfirmation({identity:i,key:rejectedCommand.key,kind:'resolve'});}}/></View>:null}
     {pending?<><Text>Chưa xác nhận được kết quả. Chỉ đối soát/gửi lại đúng lệnh đã lưu.</Text><Button appearance="warm" variant="secondary" title="Đối soát / gửi lại lệnh đã lưu" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i&&pending)setConfirmation({identity:i,key:pending.key});}}/></>:null}
@@ -731,7 +734,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       <Button appearance="warm" variant="secondary" title="Hủy đối soát" disabled={busy} onPress={()=>setConfirmation(null)}/>
     </View>:null}
     {stage!=='closeout'&&stage!=='overview'?<>
-    {started&&!finished?<Button appearance="warm" variant="primary" title={fastTrack?'Kết thúc thi công khi có mạng':'Kết thúc thi công'} disabled={busy||!loaded||!started||!!finished||!!pending||rejected||activeHistory.some(c=>c.operation==='finish')||result.status!=='ready'||result.repairContext?.status!=='InProgress'} onPress={()=>void run('finish')}/>:null}
+    {started&&!executionFinished?<Button appearance="warm" variant="primary" title={fastTrack?'Kết thúc thi công khi có mạng':'Kết thúc thi công'} disabled={busy||!loaded||!started||executionFinished||!!pending||rejected||activeHistory.some(c=>c.operation==='finish')||result.status!=='ready'||result.repairContext?.status!=='InProgress'} onPress={()=>void run('finish')}/>:null}
     </>:null}
     {stage!=='progress'&&stage!=='overview'?<>
     <Card style={styles.repairWorkCard}>
@@ -739,8 +742,10 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     <Text style={styles.hint}>{closeoutMessage}</Text>
     {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback embedded context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
-    {!finished?<Text style={styles.hint}>Ảnh sau sửa sẽ mở khi kết thúc thi công.</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
+    {!finished?<Text style={styles.hint}>{finishedOnServer?'Các bước thi công đã được máy chủ xác nhận. Tiếp tục gửi hồ sơ tại mục Đồng bộ.':'Ảnh sau sửa sẽ mở khi kết thúc thi công.'}</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
     </>:null}
+    {finishedOnServer&&!finished&&!serverSubmitted?<Button appearance="warm" title="Mở hàng đợi đồng bộ" variant="primary" disabled={busy}
+      onPress={()=>router.push({pathname:CREW_SYNC_DETAILS,params:{section:'queue'}})}/>:null}
     {draft?.repairClaim&&!intake&&!serverSubmitted?<Button appearance="warm" variant={draft.command?.phase==='confirmed'?'text':'primary'} title="Mở ảnh và hồ sơ" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
     {finished&&draft?.command?.phase==='confirmed'&&draft.repairClaim&&!intake?<Button appearance="warm" variant="primary" title="Gửi hồ sơ hoàn tất" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||draft?.command?.phase!=='confirmed'||!draft?.repairClaim} onPress={()=>void run('attempt')}/>:null}
@@ -768,8 +773,8 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       </>:null}
       <Button appearance="warm" variant="secondary" icon={<MaterialIcons name="perm-media" size={20} color={colors.primaryDark}/>} title="Xem số đo và ảnh" disabled={busy||!task.detail?.firstStartOriginId} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>
     </View>:null}
-    {stage==='progress'&&finished?<Button appearance="warm" variant="secondary" title="Mở hồ sơ sau thi công" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
-    {stage==='closeout'&&!finished&&!serverSubmitted?<Button appearance="warm" style={styles.compactAction} variant="secondary" title="Xem các mốc thi công" onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>:null}
+    {stage==='progress'&&executionFinished?<Button appearance="warm" variant="secondary" title="Mở hồ sơ sau thi công" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
+    {stage==='closeout'&&!executionFinished&&!serverSubmitted?<Button appearance="warm" style={styles.compactAction} variant="secondary" title="Xem các mốc thi công" onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {notice&&notice!=='Đã lưu biên nhận máy chủ và đối chiếu hạng mục.'?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={[styles.hint,styles.flex]} accessibilityLiveRegion="polite">{notice}</Text></View>:null}
     </View>
     {result.repairContext ? <>

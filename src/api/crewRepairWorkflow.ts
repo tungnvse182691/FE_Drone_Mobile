@@ -207,7 +207,10 @@ async function attemptSource(i: RepairIdentity,r: RepairRuntime,task: api.FieldT
   const finishId=finish?.receipt?.data.id??signed?.finishId,executionStartId=finish?.payload.executionStartId??signed?.executionStartId;
   const itemVersion=finish?.receipt?.itemVersion??claim?.itemVersion;
   const afterBound=finish?.receipt?.data.verifiedOriginalAt??signed?.finishAt;
-  if(!sameRepairIdentity(sourceIdentity,draft)||!claim||!cmd||cmd.phase!=='confirmed'||(!finish?.receipt&&!signed)||
+  const exactNormalDraft = !finish && task.mode==='NORMAL' && !!draft.offlineRepair && !!signed &&
+    signed.timeBasis==='SIGNED_CLAIMED' && r.normalOfflineDraftScope===draft.scope &&
+    sameRepairIdentity({...sourceIdentity,scope:draft.scope},draft);
+  if((!sameRepairIdentity(sourceIdentity,draft)&&!exactNormalDraft)||!claim||!cmd||cmd.phase!=='confirmed'||(!finish?.receipt&&!signed)||
     cmd.assignmentId!==task.assignmentId||claim.assignmentId!==task.assignmentId||claim.bindingId!==ctx.bindingId||
     claim.packageId!==ctx.packageId||claim.itemId!==ctx.itemId||claim.itemVersion!==itemVersion||
     claim.finishId!==finishId||claim.executionStartId!==executionStartId||
@@ -238,7 +241,7 @@ export async function prepareRepairAttempt(i: RepairIdentity,r=repairRuntime(i))
   if(finish&&ctxVersion(task)!==finish.receipt!.itemVersion)throw Error('repair_reconciliation_pending');
   await firstStart(i,r,task);
   const payload=await attemptSource(i,r,task,finish);
-  if(!finish){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));if(draft.repairClaim?.itemVersion!==ctxVersion(task))throw Error('repair_reconciliation_pending');}
+  if(!finish&&!r.normalOfflineDraftScope){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));if(draft.repairClaim?.itemVersion!==ctxVersion(task))throw Error('repair_reconciliation_pending');}
   validateRepairInput('attempt',payload);
   return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'attempt',key:r.uuid(),itemVersion:ctxVersion(task),payload}));
 }
@@ -292,6 +295,14 @@ export async function prepareRepairSupplement(i: RepairIdentity, draft: FieldDra
 }
 function ctxVersion(task: api.FieldTaskViewFact) {return task.repairContext!.itemVersion;}
 const locks=new Set<string>();
+function normalAttemptReadback(record: RepairJournalRecord, task: api.FieldTaskViewFact) {
+  const ctx = task.repairContext, attempt = ctx?.attempt;
+  if (task.mode!=='NORMAL' || ctx?.mode!=='NORMAL' ||
+      !['Submitted','Reviewed','CorrectionRequired','Confirmed'].includes(ctx.status) ||
+      !attempt || attempt.attemptId!==record.receipt?.data.attemptId ||
+      attempt.effectiveSubmissionId!==record.payload.fieldSubmissionId)
+    throw Error('repair_reconciliation_pending');
+}
 /** Only explicit UI calls enter this dispatcher. No background/online listener sends commands. */
 export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRuntime(i)) {
   const lock=JSON.stringify([i.environment,i.actor,i.projectId,i.taskId]);
@@ -301,10 +312,16 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
     if(!c||!['assessment','start','finish','attempt','supplement'].includes(c.operation))throw Error('repair_operation_disabled');
     if(c.phase==='CONFIRMED') {
       await readRepairHistory(i,r);
+      if(c.operation==='attempt'&&r.normalOfflineDraftScope)normalAttemptReadback(c,(await fresh(i,r,c.identity)).data);
       return c;
     }
     const response=await fresh(i,r,c.identity),task=response.data;
     if(c.phase==='REJECTED')return c;
+    if(c.phase==='ACKNOWLEDGED'&&c.operation==='attempt'&&r.normalOfflineDraftScope){
+      validateRepairReceipt(c,c.receipt!.data,`"${c.receipt!.itemVersion}"`);
+      normalAttemptReadback(c,task);
+      return guarded(i,r,()=>j.transition(key,'CONFIRMED'));
+    }
     const first=['supplement'].includes(c.operation)?null:await firstStart(i,r,task);
     if(['assessment','start'].includes(c.operation)&&first!==c.payload.fieldFirstStartId)throw Error('repair_first_start_invalid');
     validateRepairInput(c.operation as 'assessment'|'start'|'finish'|'attempt'|'supplement',c.payload);
@@ -342,7 +359,7 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
       }else if(!signedAttempt&&!signedFinish&&start?.payload.fieldFirstStartId!==first)throw Error('repair_first_start_invalid');
       if(c.operation==='attempt') {
         const source=await attemptSource(i,r,task,previous??null,c.identity);
-        if(signedAttempt){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():sameRepairIdentity(i,c!.identity)?readRepairFieldDraft(i):readHistoricalFieldDraft(i,c!.identity.scope));if(draft.repairClaim?.itemVersion!==c.itemVersion)throw Error('repair_claim_source_changed');}
+        if(signedAttempt&&!r.normalOfflineDraftScope){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():sameRepairIdentity(i,c!.identity)?readRepairFieldDraft(i):readHistoricalFieldDraft(i,c!.identity.scope));if(draft.repairClaim?.itemVersion!==c.itemVersion)throw Error('repair_claim_source_changed');}
         if(Object.entries(source).some(([k,v])=>c!.payload[k]!==v))throw Error('repair_claim_source_changed');
       }
     } else if(c.operation==='supplement') {
@@ -406,7 +423,8 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
         const a=read.repairContext?.attempt;
         if(!a||a.attemptId!==c.receipt!.data.attemptId||a.effectiveSubmissionId!==c.payload.fieldSubmissionId||
           (a.review!==null&&a.review.decision!=='ACCEPT')) throw Error('repair_reconciliation_pending');
-      } else if(read.repairContext!.itemVersion!==c.receipt!.itemVersion || read.repairContext!.status!==(c.operation==='assessment'?'Assigned':c.operation==='attempt'?'Submitted':'InProgress'))throw Error('repair_reconciliation_pending');
+      } else if(c.operation==='attempt'&&r.normalOfflineDraftScope)normalAttemptReadback(c,read);
+      else if(read.repairContext!.itemVersion!==c.receipt!.itemVersion || read.repairContext!.status!==(c.operation==='assessment'?'Assigned':c.operation==='attempt'?'Submitted':'InProgress'))throw Error('repair_reconciliation_pending');
       c=await guarded(i,r,()=>j.transition(key,'CONFIRMED'));
     }
     return c;

@@ -8,12 +8,14 @@ function load(file,deps={}){
  const m={exports:{}};vm.runInNewContext(compiled.get(file),{module:m,exports:m.exports,Date,require:n=>{if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;
 }
 const protocol=load('src/api/crewOfflineProtocol.ts'),state=load('src/api/crewNormalOfflineState.ts');
+const batchValidation=load('src/api/crewOfflineJournal.ts',{'../offline/database':{},'../offline/upload-queue':{},'./crewRepairDraft':{},'./crewOfflineProtocol':protocol,'./crewNormalOfflineState':state});
 const api={isCrewResourceId:v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v)};
 const validators=load('src/api/crewRepairWorkflow.ts',new Proxy({'./crewFastTrackFeedback':load('src/api/crewFastTrackFeedback.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewApi':api,'./crewRepairHistory':{timestamp:v=>typeof v==='string'&&Number.isFinite(Date.parse(v))}},{has:()=>true,get:(o,k)=>o[k]??{}}));
 const field=load('src/api/crewFieldDraft.ts',new Proxy({'./crewFieldReadback':load('src/api/crewFieldReadback.ts',new Proxy({},{has:()=>true,get:()=>({})}))},{has:()=>true,get:(o,k)=>o[k]??{}}));
 function harness(){
  const identity={actor:id(),scope:'session',environment:'https://test.invalid',partition:'crew',role:'REPAIR_CREW'},project=id(),taskId=id(),device=id(),registration=id(),first=id();
  const context={actor:identity.actor,scope:identity.scope,environment:identity.environment,projectId:project,taskId};
+ const liveContext=()=>({...context,scope:identity.scope});
  const repair={mode:'Normal',state:'Assigned',packageId:id(),itemId:id(),bindingId:id(),itemVersion:'AAAAAAAAB9E=',originalCrewFirstStartId:first,approvedBy:id(),approvedPlanHash:'a'.repeat(64),proposalPlanHash:'a'.repeat(64),currentAssessmentId:null,currentExecutionStartId:null,currentExecutionFinishId:null};
  const snapshot={id:id(),contentHash:'b'.repeat(64),assignmentId:id(),taskVersion:'AAAAAAAAB9E=',taskId};
  const source={snapshot,repair,facts:{status:'InProgress',repair},deviceId:device,registrationId:registration};
@@ -29,22 +31,26 @@ function harness(){
   './crewSafetyWorkflow':{crewReadGuard:guard},
   './crewOfflineField':{discoveryRequiresOnlineStart:f=>!!f.delegated,readOfflineCrewTask:async()=>{onSource?.();guard();return source;}},
   './crewOfflineWorkflow':{validateRepairSnapshot:()=>repair},
-  './crewFieldDraft':{signedCaptureReady:field.signedCaptureReady,currentFieldContext:()=>context,openFieldRuntime:async()=>runtime,loadFieldDraft:loadDraft,
+  './crewFieldDraft':{signedCaptureReady:field.signedCaptureReady,currentFieldContext:liveContext,openFieldRuntime:async()=>runtime,loadFieldDraft:loadDraft,
+   readHistoricalFieldDraft:async(_ctx,scope)=>{assert.equal(stored.scope,scope);return copy(stored);},
    prepareFieldRepairClaim:async()=>{network++;const d=await runtime.read();d.repairClaim={...d.repairClaim,timeBasis:'SIGNED_CLAIMED'};await runtime.write(d);return d;},
-   uploadAndSubmitFieldDraft:async d=>{network++;d.command={key:id(),phase:'pending',body:{visitObservation:null}};await runtime.write(d);if(failUpload){failUpload=false;throw Error('network_lost');}d.command.phase='confirmed';await runtime.write(d);return d;},
-   reconcileFieldDraft:async(_ctx,replay,key)=>{network++;assert.equal(replay,true);assert.equal(key,stored.command.key);const d=await runtime.read();d.command.phase='confirmed';await runtime.write(d);return d;}},
-  './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment&&a.partition===b.partition},
-  './crewRepairWorkflow':{...validators,readRepairHistory:async()=>attempts,prepareRepairAttempt:async()=>{network++;const r={operation:'attempt',key:id(),phase:'PREPARED'};attempts.push(r);return r;},dispatchRepair:async(_identity,key)=>{network++;assert.equal(key,attempts[0].key);attempts[0].phase='CONFIRMED';return attempts[0];}},
-  './crewRepairDraft':{currentRepairIdentity:()=>({...context,...repair})},
+   uploadAndSubmitFieldDraft:async d=>{network++;if(failUpload==='verify'){failUpload=false;throw Error('field_verification_pending');}d.command={key:id(),phase:'pending',body:{visitObservation:null}};await runtime.write(d);if(failUpload){failUpload=false;throw Error('network_lost');}d.command.phase='confirmed';d.command.responseId=id();d.result={id:d.command.responseId,contentHash:'e'.repeat(64)};await runtime.write(d);return d;},
+   submitFieldDraft:async(d,_runtime,replay)=>{network++;assert.equal(replay,true);assert.equal(d.command.key,stored.command.key);d.command.phase='confirmed';d.command.responseId=id();d.result={id:d.command.responseId,contentHash:'e'.repeat(64)};await runtime.write(d);return d;}},
+  './crewOfflineJournal':{...batchValidation,openOfflineJournal:async()=>({list:async()=>rows})},
+  './crewRepairWorkflow':{...validators,repairRuntime:()=>({journal:async()=>({history:async()=>attempts})}),prepareRepairAttempt:async(i)=>{network++;const claim=stored.repairClaim;const r={operation:'attempt',key:id(),phase:'PREPARED',
+    identity:{...i,assignmentId:claim.assignmentId},payload:{fieldSubmissionId:stored.result.id,expectedContentHash:stored.result.contentHash,executionFinishId:claim.finishId}};attempts.push(r);return r;},dispatchRepair:async(_identity,key)=>{network++;assert.equal(key,attempts[0].key);attempts[0].phase='CONFIRMED';return attempts[0];}},
+  './crewRepairDraft':{currentRepairIdentity:()=>({...liveContext(),...repair}),openRepairJournal:async()=>({history:async()=>attempts})},
   './crewApi':api,'./crewEvidenceCoordinates':load('src/api/crewEvidenceCoordinates.ts'),
   './crewOfflineProtocol':protocol,'../offline/checksum':{generateChecksum:sha},'../utils/uuid':{uuidv4:id},
   './crewNormalOfflineState':state,
-  './crewOfflinePreparation':{recoverAndDownloadCrewOfflineTask:async()=>{network++;}},
+  './crewNormalOfflineReadback':{},
+  './crewOfflinePreparation':{reconcileDeviceSessionForProject:async(owner,p,t,reg)=>{network++;assert.equal(p,project);assert.equal(t,taskId);assert.equal(reg,registration);
+    rows.push({identity:copy(owner),projectId:project,phase:'RECONCILED',proof:{kind:'session-confirm',confirmedScope:owner.scope,registrationId:reg}});}},
   '../offline/crewSignedSync':{prepareSignedRepairBatch:async(_i,_p,_r,ops,_sha,_before,_server,check)=>{
     for(const op of ops){protocol.validateNewOfflineOperation(op);await protocol.describeOfflineOperation(op,sha);}
     const commit=await check({getAllAsync:async()=>[{payload:JSON.stringify(stored)}]});commit();
     const body=await protocol.canonicalOfflineAttached(id(),registration,ops,'signature',sha);
-    const row={id:id(),identity,projectId:project,phase:'PREPARED',key:id(),body,proof:{kind:'signed-field-batch'}};rows.push(row);signs++;return row;
+    const row={id:id(),identity:copy(identity),projectId:project,phase:'PREPARED',key:id(),body,proof:{kind:'signed-field-batch',registrationId:registration,deviceId:device,sourceBatchId:JSON.parse(body).batchId}};rows.push(row);signs++;return row;
    },sendSignedFieldIntent:async row=>{network++;row.phase=partial?'RECEIVED':'RECONCILED';return row;}},
  };
  deps['./crewNormalOfflineSource']=load('src/api/crewNormalOfflineSource.ts',deps);
@@ -106,6 +112,113 @@ test('NORMAL draft transactions survive SQLite reopen with frozen events, photos
  current={...current,scope:'other-session'};const changed=read();changed.measurements=[];await assert.rejects(write(changed));
  assert.equal(JSON.stringify(read()),JSON.stringify(after));
 }));
+
+test('NORMAL finish claim requires matching authoritative events and three durable ACKs with unverified original time',async()=>{
+ const h=harness();
+ await h.finish();
+ const record=await h.seal();
+ const p=h.draft.offlineRepair,[assessment,start,finish]=p.operations;
+ const forRepair={schemaVersion:1,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION',mode:'Normal',
+  crewId:h.identity.actor,taskId:h.taskId,assignmentId:h.snapshot.assignmentId,packageId:p.packageId,itemId:p.itemId,bindingId:p.bindingId};
+ const snapshot={...h.snapshot,originalActorId:h.identity.actor,deviceRegistrationId:p.registrationId,snapshot:{repair:forRepair}};
+ h.rows.push({identity:copy(h.identity),projectId:h.project,phase:'RECONCILED',proof:{kind:'snapshot'},receipt:snapshot});
+ const serverReceivedAt=new Date(Date.now()+1000).toISOString(),batchId=id();
+ const outcomes=[
+  {readiness:'READY',stage:'PRE_EXECUTION',firstStartId:p.firstStartId},
+  {assessmentId:assessment.effectId,firstStartId:p.firstStartId,claimedAt:start.repair.start.claimedAt},
+  {executionStartId:start.effectId,claimedAt:finish.repair.finish.claimedAt},
+ ];
+ record.phase='RECONCILED';
+ record.receipt={batchId,items:p.operations.map((op,index)=>({
+  originId:op.originId,effectId:op.effectId,canonicalOriginId:op.originId,kind:op.kind,state:'COMMITTED',
+  durableAcknowledgment:true,serverReceivedAt,
+  outcome:{...outcomes[index],id:op.effectId,taskId:h.taskId,itemId:p.itemId,serverReceivedAt,verifiedOriginalAt:null,timeProvenance:'UNKNOWN'},
+ }))};
+ record.verifiedItems=record.receipt.items.map(({originId,effectId,canonicalOriginId,kind,state,serverReceivedAt})=>
+  ({originId,effectId,canonicalOriginId,kind,state,serverReceivedAt,serverBatchId:batchId}));
+ const event=(op,index)=>({effectId:op.effectId,originId:op.originId,originalActorId:h.identity.actor,contentHash:op.corePayloadHash,
+  claimedAt:outcomes[index].claimedAt,serverReceivedAt,verifiedOriginalAt:null,timeProvenance:'UNCERTAIN',
+  sync:{state:'COMMITTED',durableAcknowledgment:true}});
+ const task={...h.task(),purpose:'PostRepair',repairContext:{...h.repair,mode:'NORMAL',itemVersion:'AAAAAAAAB9I=',
+  executionTime:{assignmentId:h.snapshot.assignmentId,taskId:h.taskId,bindingId:p.bindingId,start:event(start,1),finish:event(finish,2),
+   missingReasons:['START_ORIGINAL_TIME_UNVERIFIED','FINISH_ORIGINAL_TIME_UNVERIFIED']}}};
+ const readback=load('src/api/crewNormalOfflineReadback.ts',{
+  './crewApi':api,'./crewOfflineProtocol':protocol,
+  './crewNormalOfflineSource':{normalOfflineLocalClaim:()=>copy(h.draft.repairClaim)},
+  './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>h.rows}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment},
+  './crewOfflineWorkflow':{readOfflineResource:async(_owner,project,kind,origin)=>{
+   assert.equal(project,h.project);assert.equal(kind,'origins');assert.equal(origin,finish.originId);
+   return record.receipt.items[2];
+  }},'./crewSafetyWorkflow':{crewReadGuard:()=>{}},
+ });
+ assert.equal(readback.normalExecutionFinished(task,h.identity.actor),true);
+ const claim=await readback.readNormalOfflineFinishClaim(h.identity,record,h.draft,task);
+ assert.equal(claim.timeBasis,'SIGNED_CLAIMED');
+ assert.equal(claim.finishAt,finish.repair.finish.claimedAt);
+ assert.equal(claim.itemVersion,task.repairContext.itemVersion);
+ for(const invalid of [
+  {...task,assignmentId:id()},
+  {...task,repairContext:{...task.repairContext,bindingId:id()}},
+ ])await assert.rejects(readback.readNormalOfflineFinishClaim(h.identity,record,h.draft,invalid),/repair_finish_required/);
+ const partial={...record,verifiedItems:record.verifiedItems.slice(0,2)};
+ await assert.rejects(readback.readNormalOfflineFinishClaim(h.identity,partial,h.draft,task),/repair_finish_required/);
+});
+
+test('NORMAL closeout draft uses CAS and recovers ACK after SQLite reopen without rewriting the command',withTestFixture('normal-closeout',async temp=>{
+ const h=harness();
+ await h.finish();
+ const record={...await h.seal(),schema:1,phase:'RECONCILED',path:`/projects/${h.project}/offline/sync`,receipt:{}};
+ const oldContext={...h.draft};
+ const file=path.join(temp.directory(),'closeout.db');
+ let db=temp.openDatabase(file);
+ db.exec('CREATE TABLE local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
+ const port={getAllAsync:async(sql,...args)=>db.prepare(sql).all(...args),getFirstAsync:async(sql,...args)=>db.prepare(sql).get(...args),
+  withExclusiveTransactionAsync:async f=>{db.exec('BEGIN IMMEDIATE');try{await f(port);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}};
+ const saveDraft=async(_,key,kind,draft)=>db.prepare('INSERT INTO local_draft(id,kind,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload').run(key,kind,JSON.stringify(draft));
+ const storage={openDatabase:()=>port,initDatabase:async()=>{},saveDraft};
+ const owner={...h.identity,scope:JSON.stringify([h.identity.actor,'new-session'])};
+ const queue={'currentQueueIdentity':()=>owner,sameQueueIdentity:(a,b=owner)=>JSON.stringify(a)===JSON.stringify(b)};
+ const journal=load('src/api/crewOfflineJournal.ts',{'../offline/database':storage,'../offline/upload-queue':queue,
+  './crewRepairDraft':{},'./crewOfflineProtocol':protocol,'./crewNormalOfflineState':state});
+ const runtimeModule=load('src/api/crewFieldDraft.ts',new Proxy({
+  '../offline/database':storage,'../offline/upload-queue':queue,'./crewApi':api,'./crewOfflineJournal':journal,
+  '../store/auth':{useAuthStore:{getState:()=>({status:'AUTHENTICATED',user:{id:owner.actor,role_code:owner.role}})}},
+  './authApi':{passwordSessionIdentity:()=>owner.scope},'./client':{apiClient:{defaults:{baseURL:owner.environment}}},
+  './crewFieldReadback':load('src/api/crewFieldReadback.ts',new Proxy({},{has:()=>true,get:()=>({})})),
+ },{has:()=>true,get:(o,k)=>o[k]??{}}));
+ const prefix='c10bc:'+JSON.stringify([owner.environment,owner.actor,owner.role])+':',kind='C10BC_IMMUTABLE_COMMAND_V1';
+ const key='t05b:'+JSON.stringify([owner.environment,owner.actor,h.project,h.taskId]);
+ await saveDraft(port,key,'T05B_FIELD',h.draft);
+ await saveDraft(port,prefix+record.id,kind,record);
+ const registrationId=record.proof.registrationId;
+ const confirm={schema:1,id:id(),identity:owner,projectId:h.project,key:id(),body:'{}',phase:'RECONCILED',receipt:{},
+  path:`/projects/${h.project}/offline/devices/${registrationId}`,proof:{kind:'session-confirm',registrationId,confirmedScope:owner.scope,snapshotIds:[]}};
+ const open=()=>runtimeModule.openFieldRuntime(oldContext,owner,record);
+ const runtime=await open(),stale=await runtime.read(),draft=await runtime.read();
+ draft.repairClaim.timeBasis='SIGNED_CLAIMED';
+ await assert.rejects(runtime.write(draft),/offline_session_changed/);
+ await saveDraft(port,prefix+confirm.id,kind,confirm);
+ await runtime.write(draft);
+ stale.repairClaim.timeBasis='SIGNED_CLAIMED';
+ await assert.rejects(runtime.write(stale),/offline_journal_cas_failed/);
+ draft.command={key:id(),phase:'pending',assignmentId:h.snapshot.assignmentId,ifMatch:'"AAAAAAAAB9E="',
+  body:{captureType:'REPAIR_CLAIM',startOriginId:draft.offlineRepair.firstStartId,parentSubmissionId:null}};
+ await runtime.write(draft);
+ const bytes=()=>db.prepare('SELECT payload FROM local_draft WHERE id=?').get(key).payload;
+ const original=bytes(),racing=await runtime.read();
+ draft.command.phase='acknowledged';draft.command.responseId=id();
+ await runtime.write(draft);
+ racing.command.phase='acknowledged';racing.command.responseId=id();
+ await assert.rejects(runtime.write(racing),/offline_journal_cas_failed/);
+ db.close();db=temp.openDatabase(file);
+ const restarted=await open(),recovered=await restarted.read();
+ assert.deepEqual(copy(recovered.command),copy(draft.command));
+ recovered.command.phase='confirmed';recovered.result={id:recovered.command.responseId};
+ await restarted.write(recovered);
+ assert.equal((await (await open()).read()).command.phase,'confirmed');
+ assert.equal(bytes(),original);
+ assert.equal(db.prepare('SELECT payload FROM local_draft WHERE id=?').get(prefix+record.id).payload,JSON.stringify(record));
+}));
 test('NORMAL partial ACK stops BEFORE any AFTER submission or intake, retry reuses the immutable batch',async()=>{
  const h=harness();await h.finish();h.partial=true;const first=await h.sync(),body=first.record.body,key=first.record.key;
  assert.equal(first.submitted,false);assert.equal(h.draft.command,undefined);assert.equal(h.attempts.length,0);
@@ -116,4 +229,42 @@ test('NORMAL interrupted AFTER submission resumes its exact command and does not
  const h=harness();await h.finish();h.failUpload=true;await assert.rejects(h.sync(),/network_lost/);
  const key=h.draft.command.key,body=h.rows[0].body;assert.equal(h.attempts.length,0);
  assert.equal((await h.sync()).submitted,true);assert.equal(h.draft.command.key,key);assert.equal(h.rows[0].body,body);assert.equal(h.signs,1);assert.equal(h.attempts.length,1);
+});
+
+test('NORMAL queue recognizes an ACKed full chain after restart and resumes closeout without re-signing',async()=>{
+ const h=harness();await h.finish();const row=await h.seal();row.phase='RECONCILED';
+ const baseline=JSON.stringify(row);
+ assert.equal(state.normalOfflineBatchTaskId(row),h.taskId);
+ assert.equal(await h.module().normalOfflineCloseoutConfirmed(h.identity,row),false);
+ assert.equal((await h.module().syncNormalOfflineDossier(h.identity,h.project,h.taskId,row)).submitted,true);
+ assert.equal(await h.module().normalOfflineCloseoutConfirmed(h.identity,row),true);
+ assert.equal(JSON.stringify(row),baseline);
+ assert.equal(h.signs,1);assert.equal(h.attempts.length,1);
+});
+test('NORMAL queue excludes an assessment-only legacy packet',async()=>{
+ const h=harness();await h.finish();const row=await h.seal();
+ const body=JSON.parse(row.body);body.operations=body.operations.slice(0,1);
+ assert.equal(state.normalOfflineBatchTaskId({...row,body:JSON.stringify(body)}),null);
+});
+
+test('NORMAL restores the original batch scope across sessions, persists closeout and never re-signs',async()=>{
+ const h=harness();await h.finish();const row=await h.seal();row.phase='RECONCILED';
+ const baseline=JSON.stringify(row);
+ h.identity.scope='new-session';
+ h.failUpload='verify';
+ await assert.rejects(h.sync(),/field_verification_pending/);
+ assert.equal(h.draft.command,undefined);
+ assert.equal(h.rows.filter(r=>r.proof.kind==='session-confirm').length,1);
+ assert.equal(await h.module().normalOfflineCloseoutConfirmed(h.identity,row),false);
+ assert.equal((await h.sync()).submitted,true);
+ assert.equal(await h.module().normalOfflineCloseoutConfirmed(h.identity,row),true);
+ assert.equal(h.attempts.length,1);assert.equal(h.signs,1);
+ assert.equal(h.draft.scope,'session');assert.equal(JSON.stringify(row),baseline);
+});
+test('NORMAL refuses to reuse an attempt bound to another submission',async()=>{
+ const h=harness();await h.finish();assert.equal((await h.sync()).submitted,true);
+ h.attempts[0].payload.fieldSubmissionId=id();
+ assert.equal(await h.module().normalOfflineCloseoutConfirmed(h.identity,h.rows[0]),false);
+ await assert.rejects(h.sync(),/repair_claim_source_changed/);
+ assert.equal(h.attempts.length,1);assert.equal(h.signs,1);
 });

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -208,6 +209,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
             :'Chưa tạo được lệnh sửa chữa. Kiểm tra nháp, ảnh gốc đã lưu, bản dữ liệu mới và biên nhận ở Đồng bộ; dữ liệu cũ được giữ nguyên.');
     }finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
   };
+  const queryClient = useQueryClient();
   const normalAction=async(action:'assessment'|'start'|'finish'|'seal'|'sync')=>{
     if(running.current||!sameQueueIdentity(identity))return;
     running.current=true;setBusy(true);setNotice('');
@@ -225,7 +227,9 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         if(live.current&&sameQueueIdentity(identity)){setNormalDraft(result);setNotice('Đã lưu bước làm việc trên thiết bị, chưa được máy chủ xác nhận.');}
       }
     }catch(error){if(live.current&&sameQueueIdentity(identity))setNotice(fieldErrorMessage(error));}
-    finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
+    finally{
+      if(action==='sync'&&sameQueueIdentity(identity))void queryClient.invalidateQueries({queryKey:['crew-task',identity.scope,identity.environment,projectId,taskId]});
+      running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
   };
   const repair=source?.facts.repair as Record<string,unknown>|null|undefined;
   const claimScope=useMemo(() => lateClaimScope(projectId,taskId,source?.snapshot.assignmentId,repair),

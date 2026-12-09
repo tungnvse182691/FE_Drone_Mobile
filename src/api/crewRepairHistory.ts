@@ -10,6 +10,7 @@ export interface RepairRuntime {
   now: () => string;
   api: typeof api;
   journal: (identity: RepairIdentity) => ReturnType<typeof openRepairJournal>;
+  normalOfflineDraftScope?: string;
   fieldDraft?: () => Promise<FieldDraft>;
   signedRepairClaim?: (task:api.FieldTaskViewFact) => Promise<NonNullable<FieldDraft['repairClaim']>>;
   signedAssessment?: (task:api.FieldTaskViewFact) => Promise<SignedAssessmentSource>;

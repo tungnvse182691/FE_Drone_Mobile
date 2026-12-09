@@ -196,7 +196,7 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
 }
 
 /** Explicit online re-verification of an existing RECONCILED device registration after re-login. */
-export async function reconcileDeviceSessionForProject(identity:QueueIdentity,projectId:string,taskId:string):Promise<DeviceRegistration> {
+export async function reconcileDeviceSessionForProject(identity:QueueIdentity,projectId:string,taskId:string,registrationOnly?:string):Promise<DeviceRegistration> {
   requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
   const native=crewOfflineNative(identity);
   const probe=await inspectOfflineDevice(identity);crewReadGuard(identity);
@@ -208,6 +208,7 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
   if(enrollment.phase!=='RECONCILED'||!sameOfflinePartition(enrollment.identity,identity))throw Error('offline_registration_reconciliation_required');
   const oldDevice=enrollment.receipt as DeviceRegistration;
   if(!oldDevice?.id||rows.some(r=>r.projectId===projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===oldDevice.id))throw Error('offline_device_revocation_requires_online_check');
+  if(registrationOnly && oldDevice.id!==registrationOnly)throw Error('offline_registration_reconciliation_required');
   const keys=await native.publicKeys(deviceBinding(identity,probe.deviceId));crewReadGuard(identity);
   if(keys.signingPublicKey!==oldDevice.signingPublicKey||keys.encryptionPublicKey!==oldDevice.encryptionPublicKey)throw Error('offline_device_key_mismatch');
   const actual=await readOfflineResource<DeviceRegistration>(identity,projectId,'devices',oldDevice.id);
@@ -216,7 +217,7 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
     actual.signingPublicKey!==keys.signingPublicKey||actual.encryptionPublicKey!==keys.encryptionPublicKey||actual.revokedAt!==null)throw Error('offline_device_key_mismatch');
   const detail=await getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
   validateCrewTaskDetail(detail.data,detail.etag,projectId,taskId,identity.actor);
-  const taskSnapshots=rows.filter(r=>r.projectId===projectId&&r.proof.kind==='snapshot'&&
+  const taskSnapshots=registrationOnly?[]:rows.filter(r=>r.projectId===projectId&&r.proof.kind==='snapshot'&&
     (JSON.parse(r.body) as {taskId?:string;deviceRegistrationId?:string}).taskId===taskId&&
     (JSON.parse(r.body) as {deviceRegistrationId?:string}).deviceRegistrationId===actual.id);
   if(taskSnapshots.some(r=>!sameOfflinePartition(r.identity,identity)))throw Error('offline_snapshot_reconciliation_required');

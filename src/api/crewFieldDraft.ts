@@ -93,6 +93,7 @@ export interface FieldRuntime {
     assertUploadEditable: () => Promise<void>;
     observationId?: string;
   };
+  normalCloseout?: boolean;
   authority?: import('../offline/upload-queue').QueueIdentity;
 }
 export function newFieldDraft(context: FieldContext): FieldDraft {
@@ -138,7 +139,7 @@ export function currentFieldContext(projectId: string, taskId: string): FieldCon
 /** Separate session keys preserve every legacy FIELD row and its media/command. */
 // Preserve the caller's observed revision even when it opens another runtime.
 const revisions=new WeakMap<FieldDraft,string>();
-export async function openFieldRuntime(context: FieldContext, authority?: import('../offline/upload-queue').QueueIdentity): Promise<FieldRuntime> {
+export async function openFieldRuntime(context: FieldContext, authority?: import('../offline/upload-queue').QueueIdentity, normalBatch?: import('./crewOfflineJournal').OfflineJournalRecord): Promise<FieldRuntime> {
   const authContext: FieldContext = authority ? { actor: authority.actor, scope: authority.scope, environment: authority.environment, projectId: context.projectId, taskId: context.taskId } : context;
   if (!['actor', 'environment', 'projectId', 'taskId'].every(k => authContext[k as keyof FieldContext] === context[k as keyof FieldContext])) {
     throw Error('field_session_changed');
@@ -148,6 +149,7 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
   check();const db = openDatabase(); await initDatabase(db);check();
   const key = `t05b:${JSON.stringify([context.environment,context.actor,context.projectId,context.taskId])}`;
   const scoped=(scope:string)=>key+':'+JSON.stringify(scope);
+  const overlayRevisions = new WeakMap<FieldDraft,string | null>();
   const stored=async()=>{
     check();const rows=await db.getAllAsync<{id:string;payload:string}>(
       'SELECT id, payload FROM local_draft WHERE kind = ? AND (id = ? OR substr(id, 1, ?) = ?) ORDER BY rowid',
@@ -162,11 +164,12 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
     for(const original of drafts){
       const overlay=await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id = ? AND kind = ?',recoveryKey(original),'CREW_FIELD_RECOVERY');check();
       if(overlay){const record=JSON.parse(overlay.payload);if(record.source!==JSON.stringify(original))throw Error('field_draft_invalid');
-        const result=decodeFieldDraft(JSON.stringify(record.draft));validateRecovery(original,result);recovered.push(result);
+        const result=decodeFieldDraft(JSON.stringify(record.draft));validateRecovery(original,result);
+        revisions.set(result,revisions.get(original)!);overlayRevisions.set(result,overlay.payload);recovered.push(result);
       }else {
         const result=normalizeFieldOutcome(original);
         revisions.set(result,revisions.get(original)!);
-        recovered.push(result);
+        overlayRevisions.set(result,null);recovered.push(result);
       }
     }
     return recovered;
@@ -176,6 +179,11 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
     recoveryRead:async()=>{const drafts=await stored();check();const pending=drafts.filter(d=>fieldDraftPending(d)||fieldCancelPending(d));if(pending.length>1)throw Error('field_multiple_unresolved');return pending[0]??drafts.filter(d=>sameContext(d,context)).at(-1)??drafts.at(-1)??null;},
     read: async () => {
       const drafts=await stored();check();
+      if(normalBatch){
+        const sources=drafts.filter(d=>sameContext(d,context)&&d.offlineRepair);
+        if(sources.length!==1||drafts.some(d=>!sameContext(d,context)&&(d.command||fieldCancelPending(d))))throw Error('field_draft_invalid');
+        return sources[0];
+      }
       // Never hide another session's unresolved write behind a new empty draft.
       if(drafts.some(d=>!sameContext(d,context)&&(fieldDraftPending(d)||fieldCancelPending(d))))throw Error('field_previous_session_requires_reconciliation');
       const latest = drafts.filter(d=>sameContext(d,context)).at(-1)??drafts.at(-1)??null;
@@ -226,6 +234,20 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
         'T05B_FIELD',key,key.length+1,key+':');check();
       const row=rows.filter(r=>sameContext(decodeFieldDraft(r.payload),context)).at(-1);
       const source=row?decodeFieldDraft(row.payload):null;
+      if(normalBatch){
+        const revision=revisions.get(draft), expected=overlayRevisions.get(draft);
+        if(!row||!source||revision!==row.payload||expected===undefined)throw Error('offline_journal_cas_failed');
+        const overlay=source.command?{id:recoveryKey(source),expected}:undefined;
+        if(overlay){
+          const previous=expected?decodeFieldDraft(JSON.stringify(JSON.parse(expected).draft)):source;
+          validateRecovery(source,draft);validateFieldTransition(previous,draft);
+        }
+        const {writeNormalOfflineCloseoutDraft}=await import('./crewOfflineJournal');check();
+        await writeNormalOfflineCloseoutDraft(db,key,row.id,revision,draft,normalBatch,overlay);check();
+        if(overlay)overlayRevisions.set(draft,JSON.stringify({source:JSON.stringify(source),draft}));
+        else revisions.set(draft,JSON.stringify(draft));
+        return;
+      }
       if(source?.command&&draft.command?.key===source.command.key){
         validateRecovery(source,draft);
         const previous=(await stored()).find(d=>d.scope===source.scope&&d.command?.key===source.command!.key);check();
@@ -247,6 +269,7 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
     bytes: async uri => new Uint8Array(await new File(uri).arrayBuffer()), hash: sha256HexOfBytes,
     sealPhoto: photo => sealCrewPhoto(context,photo,()=>sameContext(authContext,current())),
     wait: () => new Promise(resolve => setTimeout(resolve,1000)), api: crew,
+    ...(normalBatch ? {normalCloseout:true} : {}),
     ...(authority ? { current: () => { check(); return context; }, authority } : {}),
   };
 }
@@ -431,6 +454,7 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
   });
 }
 async function claimSource(context: FieldContext,task: crew.FieldTaskViewFact,runtime: FieldRuntime) {
+  if(runtime.normalCloseout&&runtime.signedRepairClaim)return guarded(context,runtime,()=>runtime.signedRepairClaim!(task));
   const history=await guarded(context,runtime,async()=>runtime.repairHistory ? runtime.repairHistory() : readRepairHistory(context));
   const ctx=task.repairContext;
   const finish=history.at(-1),start=history.find(row=>row.operation==='start');
@@ -468,7 +492,8 @@ async function claimSource(context: FieldContext,task: crew.FieldTaskViewFact,ru
 async function verifyRepairClaim(draft: FieldDraft,task: crew.FieldTaskViewFact,runtime: FieldRuntime) {
   if(draft.supplement)return verifyFieldRepairSupplement(draft,task,runtime);
   const source=await claimSource(draft,task,runtime);
-  if(!draft.repairClaim||Object.entries(source).some(([key,value])=>draft.repairClaim![key as keyof typeof source]!==value))throw Error('repair_claim_source_changed');
+  if(!draft.repairClaim||Object.entries(source).some(([key,value])=>
+    !(runtime.normalCloseout && key==='itemVersion' && draft.command) && draft.repairClaim![key as keyof typeof source]!==value))throw Error('repair_claim_source_changed');
   return source;
 }
 /** Pinned review/attempt and physical finish remain separate from changing item rowversion. */
@@ -981,7 +1006,7 @@ export function validateFieldVisitObservation(v:crew.FieldVisitObservation):void
     (v.outcome==='SITE_INACCESSIBLE'&&v.inspectedArea!=null))throw Error('field_visit_observation_invalid');
 }
 /** A new user intent only. Never replays an existing submission or skips VERIFIED readback. */
-export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,onProgress?: (draft: FieldDraft,captureId: string,transferPercent?: number) => void): Promise<FieldDraft> {
+export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: FieldRuntime,onProgress?: (draft: FieldDraft,captureId: string,transferPercent?: number) => void,onStage?: (stage:FieldUploadStage)=>void): Promise<FieldDraft> {
   assertFieldContext(draft,runtime);
   if(draft.command)throw Error('field_command_pending');
   validateFieldMeasurements(draft);
@@ -992,7 +1017,7 @@ export async function uploadAndSubmitFieldDraft(draft: FieldDraft,runtime: Field
     const capture=draft.captures[index];
     if(capture.verified)continue;
     onProgress?.(JSON.parse(JSON.stringify(draft)) as FieldDraft,capture.id);
-    draft=await uploadFieldCapture(draft,index,runtime,(updated,percent)=>onProgress?.(updated,capture.id,percent));
+    draft=await uploadFieldCapture(draft,index,runtime,(updated,percent)=>onProgress?.(updated,capture.id,percent),onStage);
   }
   assertFieldContext(draft,runtime);
   return submitFieldDraft(draft,runtime);

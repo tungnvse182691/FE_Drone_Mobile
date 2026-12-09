@@ -1,3 +1,4 @@
+import type { OfflineJournalRecord } from './crewOfflineJournal';
 import type { FieldDraft, FieldCapture } from './crewFieldDraft';
 import type { OfflineRecord } from './crewOfflineProtocol';
 
@@ -8,6 +9,17 @@ export interface NormalOfflineProgress {
   assessmentDraft: string; operations: OfflineRecord[];
 }
 const kinds = ['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'];
+/** A legacy signed assessment, FIELD batch or FastTrack hybrid is not a full NORMAL dossier. */
+export function normalOfflineBatchTaskId(record: OfflineJournalRecord): string | null {
+  if (record.proof.kind !== 'signed-field-batch') return null;
+  const operations = JSON.parse(record.body).operations as OfflineRecord[];
+  const first = operations?.[0];
+  if (typeof first?.taskId !== 'string' || operations.length !== 3 ||
+      !kinds.every((kind,index) =>
+        operations[index]?.kind === kind && operations[index].taskId === first.taskId)) return null;
+  return first.taskId;
+}
+
 const keys = ['assessment','start','finish'];
 const same = (a:unknown,b:unknown) => JSON.stringify(a) === JSON.stringify(b);
 function fail():never { throw Error('normal_offline_source_changed'); }

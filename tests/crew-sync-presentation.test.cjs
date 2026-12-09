@@ -8,6 +8,39 @@ function panel(section,records=[],current=()=>true,options={}){return screen('sr
  '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false,offlineQaNativeFor:()=>options.qa?{}:null},
  ...options.modules}});}
 
+test('NORMAL batch with durable ACK stays actionable until closeout is confirmed', async () => {
+ const taskId = 'repair-task';
+ const body = JSON.stringify({ operations: ['REPAIR_ASSESSMENT', 'REPAIR_EXECUTION_START', 'REPAIR_EXECUTION_FINISH']
+  .map(kind => ({ kind, taskId })) });
+ const record = { id: 'acknowledged', identity, projectId: 'project', proof: { kind: 'signed-field-batch' }, phase: 'RECONCILED', body };
+ let closed = false;
+ const attempts = [], invalidations = [];
+ const s = panel('queue', [record], () => true, { modules: {
+  '@tanstack/react-query': { useQueryClient: () => ({ invalidateQueries: request => invalidations.push(request.queryKey) }) },
+  '../../api/crewNormalOffline': {
+   normalOfflineCloseoutConfirmed: async () => closed,
+   syncNormalOfflineDossier: async (owner, project, task, selected) => {
+    attempts.push([owner, project, task, selected]);
+    if (attempts.length === 1) throw Error('field_verification_pending');
+    closed = true;
+    return { record, submitted: true };
+   },
+  },
+ } });
+ s.render(); await s.flush();
+ assert.match(texts(s), /Máy chủ đã xác nhận các bước thi công/);
+ s.press('Tiếp tục gửi hồ sơ'); await s.flush();
+ assert.match(texts(s), /Chưa hoàn tất gửi hồ sơ/);
+ assert.doesNotMatch(texts(s), /Máy chủ đã nhận hồ sơ sửa chữa/);
+ s.press('Tiếp tục gửi hồ sơ'); await s.flush();
+ assert.deepEqual(attempts, Array(2).fill([identity, 'project', taskId, record]));
+ assert.equal(invalidations.length, 2);
+ assert.equal(invalidations[1].join('/'), 'crew-task/current/api/project/repair-task');
+ assert.match(texts(s), /Máy chủ đã nhận hồ sơ sửa chữa/);
+ assert.ok(!s.nodes().some(n => n.props.title === 'Tiếp tục gửi hồ sơ'));
+ s.unmount();
+});
+
 test('G03 reconciliation progress ends after failure and a fresh read cannot resurrect it',async()=>{
  const gate=deferred(),record={id:'pending',identity,projectId:'project',proof:{kind:'signed-field-batch'},phase:'RECEIVED',body:'{}'};
  let calls=0;

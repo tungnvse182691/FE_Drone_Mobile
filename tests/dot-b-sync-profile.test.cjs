@@ -23,14 +23,14 @@ test('Crew logout requires explicit confirmation; cancel and dismiss preserve th
 
 test('Crew reconcile reloads partial checkpoints after failure and gives unchanged-result feedback',async()=>{
  for(const fail of [true,false]){
- const identity={actor:'A',scope:'S',environment:'E'},record={id:'partial',identity,phase:'RECEIVED',proof:{kind:'signed-field-batch'},receipt:{items:[]}};let rows=[record],reads=0;
+ const identity={actor:'A',scope:'S',environment:'E'},record={id:'partial',identity,phase:'RECEIVED',proof:{kind:'signed-field-batch'},body:'{}',receipt:{items:[]}};let rows=[record],reads=0;
  const s=screen('src/components/crew/CrewOfflinePanel.tsx',{exportName:'CrewOfflinePanel',props:{identity},modules:{'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({})},'../../offline/crewSignedSync':{reconcileSignedBatch:async()=>{if(fail){rows=[{...record,terminalItems:[{originId:'x',state:'REJECTED'}]}];throw Error('private');}return record;}},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>{reads++;return rows;}})},'../../../modules/roadguard-offline-crypto':{offlineQaNativeFor:()=>null},'../../offline/upload-queue':{sameQueueIdentity:()=>true}}});
  s.render();await s.flush();s.press('Đối soát kết quả');await s.flush();assert.ok(reads>=2);assert.match(text(s),fail?/Cần xử lý/:/Chưa có kết quả mới/);assert.doesNotMatch(text(s),/private/);assert.equal(s.nodes().find(n=>n.props.title==='Đối soát kết quả').props.disabled,false);s.unmount();
  }
 });
 test('mixed terminal batch is actionable without a replay CTA; independent pending evidence remains visible',async()=>{
  const identity={actor:'A',scope:'S',environment:'E'},terminal={originId:'rejected',state:'REJECTED',code:'concurrency_conflict'};
- const record={id:'mixed',identity,phase:'RECEIVED',proof:{kind:'signed-field-batch'},terminalItems:[terminal],verifiedItems:[{originId:'committed'}],receipt:{items:[
+ const record={id:'mixed',identity,phase:'RECEIVED',proof:{kind:'signed-field-batch'},body:'{}',terminalItems:[terminal],verifiedItems:[{originId:'committed'}],receipt:{items:[
   {originId:'committed',state:'COMMITTED',durableAcknowledgment:true},
   {originId:'rejected',state:'PENDING_DEPENDENCY',code:'evidence_upload_required',durableAcknowledgment:false}]}};
  const f=functions('src/components/crew/CrewOfflinePanel.tsx',['pendingEvidence','phaseLabel','evidenceLabel']);

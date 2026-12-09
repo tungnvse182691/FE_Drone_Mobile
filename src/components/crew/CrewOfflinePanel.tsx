@@ -5,6 +5,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
+import { normalOfflineBatchTaskId } from '../../api/crewNormalOfflineState';
+import { normalOfflineCloseoutConfirmed, syncNormalOfflineDossier } from '../../api/crewNormalOffline';
 import { MaterialIcons } from '@expo/vector-icons';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { Card } from '../Card';
@@ -17,7 +20,7 @@ import { reconcileSignedBatch, recoverSignedOrigins, reconcileStartIntent } from
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
 import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed } from '../../../modules/roadguard-offline-crypto';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
-import { sendSignedFieldIntent } from '../../offline/crewSignedSync';
+import { sendSignedFieldIntent, type SignedSyncStage } from '../../offline/crewSignedSync';
 import { fieldErrorMessage } from '../../api/crewFieldDraft';
 import { CREW_SYNC_DETAILS } from '../../constants/routes';
 
@@ -95,6 +98,8 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const [showDiagnostics,setShowDiagnostics]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
   const [showPreparation, setShowPreparation] = useState(false);
+  const queryClient = useQueryClient();
+  const [closedDossiers,setClosedDossiers] = useState<Set<string>>(new Set());
   const [loaded, setLoaded] = useState(false);
   const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
   const [expandedRecords, setExpandedRecords] = useState<string[]>([]);
@@ -102,6 +107,15 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const [activeOperation,setActiveOperation]=useState<{id:string;stage:'sending'|'reconciling'}|null>(null);
   const sequence=useRef(0),running=useRef(false),refreshQueued=useRef(false);
   useEffect(()=>()=>{sequence.current++;},[]);
+  const applyRows=useCallback(async(rows:OfflineJournalRecord[],n:number)=>{
+    const visible = rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm');
+    const confirmed = await Promise.all(visible.filter(r=>r.phase==='RECONCILED'&&normalOfflineBatchTaskId(r))
+      .map(async r=>await normalOfflineCloseoutConfirmed(identity,r).catch(()=>false) ? r.id : null));
+    if(n===sequence.current&&sameQueueIdentity(identity)){
+      setClosedDossiers(new Set(confirmed.filter((id):id is string=>id!==null)));
+      setRecords(visible);
+    }
+  },[identity]);
   const refresh=useCallback(async function readJournal(){
     if(!sameQueueIdentity(identity))return;
     if(running.current){refreshQueued.current=true;return;}
@@ -114,7 +128,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       setConfirmedRegistrations(new Set(rows.filter(r=>r.proof.kind==='session-confirm'&&r.phase==='RECONCILED'&&sameQueueIdentity(r.identity,identity))
         .map(r=>String(r.proof.registrationId??'')).filter(Boolean)));
       setRevokedRegistrations(new Set(rows.filter(r=>r.proof.kind==='revocation').map(r=>String(r.proof.registrationId??'')).filter(Boolean)));
-      setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));
+      await applyRows(rows,n);
       // Native capability is diagnostic; it must not hide durable online commands.
       try {
         const p=await inspectOfflineDevice(identity);
@@ -128,7 +142,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         if(refreshQueued.current){refreshQueued.current=false;void readJournal();}
       }
     }
-  },[identity]);
+  },[identity,applyRows]);
   // Focus is the authoritative initial load. A positive signal is emitted by
   // the parent screen's refresh action and should refresh this panel once.
   useEffect(()=>{if(refreshSignal>0)void refresh();},[refresh,refreshSignal]);
@@ -160,7 +174,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
         try{
           const rows=await (await openOfflineJournal(identity)).list();
           if(n===sequence.current&&sameQueueIdentity(identity)){
-            setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));
+            await applyRows(rows,n);
             const confirmed=rows.filter(r=>r.proof.kind==='session-confirm'&&r.phase==='RECONCILED'&&sameQueueIdentity(r.identity,identity));
             setConfirmedSnapshots(new Set(confirmed.flatMap(r=>Array.isArray(r.proof.snapshotIds)?r.proof.snapshotIds.map(String):[])));
             setConfirmedRegistrations(new Set(confirmed.map(r=>String(r.proof.registrationId??'')).filter(Boolean)));
@@ -189,41 +203,47 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
       }else await reconcileDeviceIntent(record);
       const j=await openOfflineJournal(identity),rows=await j.list();
       if(n===sequence.current&&sameQueueIdentity(identity)){
-        setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));
+        await applyRows(rows,n);
         const latest=rows.find(r=>r.id===record.id);
-        setProgress(JSON.stringify(latest)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':latest?.phase==='RECONCILED'?'Máy chủ đã xác nhận đầy đủ gói đã gửi.':'Đã cập nhật kết quả từng thao tác; phần chưa xác nhận vẫn được giữ.');
+        setProgress(JSON.stringify(latest)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':latest?.phase==='RECONCILED'?(normalOfflineBatchTaskId(record)?'Máy chủ đã xác nhận các bước thi công. Kiểm tra trạng thái hồ sơ để tiếp tục.':'Máy chủ đã xác nhận đầy đủ gói đã gửi.'):'Đã cập nhật kết quả từng thao tác; phần chưa xác nhận vẫn được giữ.');
       }
     }catch(error){console.warn('[CrewOfflinePanel:reconcile] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');setError({ title: 'Chưa xác nhận đầy đủ kết quả', summary: 'Lệnh, khóa và dữ liệu chờ vẫn được giữ.' });}}
     finally {
-      try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));}catch{/* Keep last view; partial checkpoints remain durable. */}
+      try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))await applyRows(rows,n);}catch{/* Keep last view; partial checkpoints remain durable. */}
       running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setActiveOperation(null);setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
     }
   };
   if(!sameQueueIdentity(identity))return null;
   const send=async(record:OfflineJournalRecord)=>{
-    if(running.current||!sameQueueIdentity(identity)||(!sameQueueIdentity(record.identity,identity)&&!canRecoverSignedBatch(record)))return;
+    const taskId=normalOfflineBatchTaskId(record);
+    const recoverNormal=taskId&&sameOfflinePartition(record.identity,identity)&&!revokedRegistrations.has(String(record.proof.registrationId));
+    if(running.current||!sameQueueIdentity(identity)||(!recoverNormal&&!canRecoverSignedBatch(record)))return;
     running.current=true;setBusy(true);setError(null);setProgress('');setActiveOperation({id:record.id,stage:'sending'});const n=++sequence.current;
     try{
-      const result=await sendSignedFieldIntent(record,identity,stage=>{
+      const onStage=(stage:SignedSyncStage)=>{
         if(n===sequence.current&&sameQueueIdentity(identity)){
           setActiveOperation({id:record.id,stage:stage==='reconcile'?'reconciling':'sending'});
           setProgress(({upload_urls:'Đang cấp đường tải ảnh…',upload_put:'Đang tải ảnh…',upload_complete:'Đang xác nhận hoàn tất tải ảnh…',upload_verify:'Đang chờ máy chủ xác minh ảnh…',batch_receipt:'Đang gửi đúng gói đã ký…',reconcile:''})[stage]);
         }
-      });
-      if(n===sequence.current&&sameQueueIdentity(identity))setProgress(result.phase==='RECONCILED'?'Máy chủ đã xác nhận đầy đủ gói đã gửi.':JSON.stringify(result)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':'Đã cập nhật tiến độ; còn thao tác chờ xác nhận hoặc cần xử lý.');
-      const rows=await (await openOfflineJournal(identity)).list();
-      if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));
+      };
+      const dossier=taskId?await syncNormalOfflineDossier(identity,record.projectId,taskId,record,onStage):null;
+      const result=dossier?.record??await sendSignedFieldIntent(record,identity,onStage);
+      if(n===sequence.current&&sameQueueIdentity(identity))setProgress(dossier?.submitted?'Máy chủ đã nhận hồ sơ sửa chữa. Chờ người phụ trách đánh giá.':
+        result.phase==='RECONCILED'?(dossier?'Máy chủ đã xác nhận các bước thi công. Hồ sơ còn chờ gửi.':'Máy chủ đã xác nhận đầy đủ gói đã gửi.'):
+          'Đã cập nhật tiến độ; còn thao tác chờ xác nhận hoặc cần xử lý.');
     }catch(error){console.warn('[CrewOfflinePanel:send] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');const e=error as {response?:{status?:number;data?:{code?:unknown}};code?:string;uploadStage?:string;message?:string};setError({ title: 'Chưa hoàn tất gửi hồ sơ', summary: fieldErrorMessage({response:{status:e?.response?.status,data:{code:e?.response?.data?.code}},code:e?.code,uploadStage:e?.uploadStage,message:['field_verification_pending','field_upload_failed','field_assignment_changed','field_assignment_reassigned'].includes(e?.message??'')?e.message:undefined}) });}}
     finally{
-      try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))setRecords(rows.filter(r=>r.proof.kind!=='admission-upload'&&r.proof.kind!=='session-confirm'));}catch{/* Keep last view; durable journal remains authoritative. */}
+      if(taskId&&sameQueueIdentity(identity))void queryClient.invalidateQueries({queryKey:['crew-task',identity.scope,identity.environment,record.projectId,taskId]});
+      try{const rows=await (await openOfflineJournal(identity)).list();if(n===sequence.current&&sameQueueIdentity(identity))await applyRows(rows,n);}catch{/* Keep last view; durable journal remains authoritative. */}
       running.current=false;if(n===sequence.current&&sameQueueIdentity(identity)){setActiveOperation(null);setBusy(false);if(refreshQueued.current){refreshQueued.current=false;void refresh();}}
     }
   };
   const preparation = records.filter(record => preparationKinds.has(String(record.proof.kind))).reverse();
   const operational = records.filter(record => !preparationKinds.has(String(record.proof.kind)));
   const needsAttention = (record: OfflineJournalRecord) => record.terminalItems?.length || ['CONFLICT', 'REJECTED'].includes(record.phase);
-  const historyRecords = operational.filter(record => record.phase === 'RECONCILED' && !needsAttention(record)).reverse();
-  const activeRecords = operational.filter(record => record.phase !== 'RECONCILED' || needsAttention(record)).reverse();
+  const closeoutPending = (record: OfflineJournalRecord) => record.phase==='RECONCILED' && !!normalOfflineBatchTaskId(record) && !closedDossiers.has(record.id);
+  const historyRecords = operational.filter(record => record.phase === 'RECONCILED' && !closeoutPending(record) && !needsAttention(record)).reverse();
+  const activeRecords = operational.filter(record => record.phase !== 'RECONCILED' || closeoutPending(record) || needsAttention(record)).reverse();
   const confirmedCount = historyRecords.filter(record => record.proof.kind !== 'handover-export').length;
   const attention = activeRecords.filter(needsAttention).length;
   const waiting = activeRecords.length - attention;
@@ -235,11 +255,11 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
   const renderRecord = (r: OfflineJournalRecord, commonSnapshotNotice = false) => <View key={r.id} style={styles.record}>
     <View style={styles.recordTitle}>
       <Text style={styles.recordName}>{recordHeading(r, preparation)}</Text>
-      <View style={[styles.phaseBadge,r.phase==='RECONCILED'&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedBadge]}>
-      {r.phase==='RECONCILED'&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))?<MaterialIcons name="check-circle" size={16} color={colors.success} accessible={false}/>:null}
-      <Text accessibilityLiveRegion="polite" style={[styles.phase,r.phase==='RECONCILED'&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedText]}>{activeOperation?.id===r.id ? activeOperation.stage==='sending'?'Đang gửi dữ liệu':'Đang đối chiếu với máy chủ' : r.proof.kind === 'snapshot' && r.phase === 'RECONCILED'
+      <View style={[styles.phaseBadge,r.phase==='RECONCILED'&&!closeoutPending(r)&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedBadge]}>
+      {r.phase==='RECONCILED'&&!closeoutPending(r)&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))?<MaterialIcons name="check-circle" size={16} color={colors.success} accessible={false}/>:null}
+      <Text accessibilityLiveRegion="polite" style={[styles.phase,r.phase==='RECONCILED'&&!closeoutPending(r)&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedText]}>{activeOperation?.id===r.id ? activeOperation.stage==='sending'?'Đang gửi dữ liệu':'Đang đối chiếu với máy chủ' : r.proof.kind === 'snapshot' && r.phase === 'RECONCILED'
         ? canOpenSnapshot(r) ? 'Đã tải' : 'Cần xác nhận lại'
-        : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói' : phaseLabel(r)}</Text></View>
+        : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói' : closeoutPending(r)?'Chờ hoàn tất hồ sơ':phaseLabel(r)}</Text></View>
     </View>
     <DisplayCodeText value={r.id} label={`Mã thao tác: ${displayCode(r.id,{peers:records.map(record=>record.id)})}`} style={styles.description}/>
     {activeOperation?.id===r.id&&activeOperation.stage==='reconciling'?<Text style={styles.description}>Đang kiểm tra biên nhận và kết quả từng thao tác. Hồ sơ chỉ được xác nhận sau khi đối chiếu đầy đủ với máy chủ.</Text>:null}
@@ -268,6 +288,10 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all'}:{ide
     {r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' ? <Text style={styles.description}>Hồ sơ cũ được giữ trên thiết bị. Liên hệ người phụ trách để đối soát.</Text> : null}
+    {closeoutPending(r)?<Text style={styles.description}>Máy chủ đã xác nhận các bước thi công. Tiếp tục đồng bộ ảnh và hồ sơ sửa chữa.</Text>:null}
+    {normalOfflineBatchTaskId(r)&&sameOfflinePartition(r.identity,identity)&&!revokedRegistrations.has(String(r.proof.registrationId))&&
+      (closeoutPending(r)||(!canRecoverSignedBatch(r)&&['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT','RECEIVED'].includes(r.phase)))?
+      <Button appearance="warm" title={closeoutPending(r)?'Tiếp tục gửi hồ sơ':'Xác nhận phiên và đồng bộ'} variant="primary" disabled={busy} onPress={()=>void send(r)}/>:null}
     {canRecoverSignedBatch(r)&&(['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)||(r.phase==='RECEIVED'&&pendingEvidence(r)))?<Button appearance="warm" title={r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="primary" disabled={busy} onPress={()=>void send(r)}/>:null}
     {(sameQueueIdentity(r.identity,identity)||canRecoverSignedBatch(r))&&((r.phase==='RECEIVED'&&['signed-field-batch','start-reconciliation','enrollment','snapshot','revocation'].includes(String(r.proof.kind)))||(['UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase)&&['signed-field-batch','start-reconciliation','enrollment','snapshot'].includes(String(r.proof.kind))))?<Button appearance="warm" title="Đối soát kết quả" variant="secondary" disabled={busy} onPress={()=>void reconcile(r)}/>:null}
   </View>;

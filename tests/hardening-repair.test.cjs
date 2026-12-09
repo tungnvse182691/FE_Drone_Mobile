@@ -2,10 +2,10 @@ const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const prefix=fs.readFileSync('tests/t06b.test.cjs','utf8').split("test('T06B journal")[0];
-const {harness,ids,version,next}=new Function('require',prefix+';return {harness,ids,version,next}')(require);
+const {harness,ids,version,next,load}=new Function('require',prefix+';return {harness,ids,version,next,load}')(require);
 function relogin(h){h.switch();const i=h.runtime.current();h.runtime.journal=identity=>h.journal.openRepairJournal(identity, h.runtime.current);return i;}
 // Expose production journal through the existing SQLite harness, without replacing its implementation.
-function fixture(){const h=harness();const ts=require('typescript'),vm=require('node:vm'),module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewRepairDraft.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module,exports:module.exports,require:n=>({'./crewApi':h.api,'../offline/database':{openDatabase:()=>h.port,initDatabase:async()=>{}}}[n]??{})});h.journal=module.exports;return h;}
+function fixture(){const h=harness();const ts=require('typescript'),vm=require('node:vm'),module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewRepairDraft.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module,exports:module.exports,require:n=>({'./crewApi':h.api,'./crewOfflineProtocol':load('src/api/crewOfflineProtocol.ts'),'../offline/database':{openDatabase:()=>h.port,initDatabase:async()=>{}}}[n]??{})});h.journal=module.exports;return h;}
 for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])test('HARDEN recovery immutable original '+phase,async()=>{
  const h=fixture(),j=await h.runtime.journal(),c=await j.prepare(h.command());
  if(phase!=='PREPARED')await j.transition(c.key,'PENDING');
@@ -29,6 +29,57 @@ function diskFixture(temp, file){
  h.originals=()=>db.prepare('SELECT * FROM local_draft WHERE kind=?').all('T06A_REPAIR_COMMAND');
  h.reopen=()=>{db.close();db=temp.openDatabase(file);};h.close=()=>{db.close();h.raw.close();};return h;
 }
+
+test('NORMAL API157 recovery requires the exact attempt readback and never reposts an acknowledged command', withTestFixture('normal-attempt-readback', async temp => {
+ const h = diskFixture(temp, path.join(temp.root, 'attempt.db'));
+ try {
+  const j = await h.runtime.journal();
+  const submissionId = ids.upload, attemptId = ids.assessment;
+  const intent = h.command(), owner = { ...h.identity, role: 'REPAIR_CREW' };
+  const kind = 'REPAIR_EXECUTION_FINISH', registrationId = ids.first, deviceId = ids.sample;
+  const finish = { originId: ids.start, effectId: ids.start, kind, originalActorId: ids.actor, sourceDeviceId: deviceId,
+   taskId: ids.taskId, assignmentId: ids.assignmentId, taskVersion: version, snapshotId: ids.bindingId, repair: { resourceId: ids.itemId } };
+  const receipt = { originId: ids.start, effectId: ids.start, canonicalOriginId: ids.start, kind, state: 'COMMITTED',
+   durableAcknowledgment: true, outcome: { id: ids.start, itemId: ids.itemId, taskId: ids.taskId } };
+  const prefix = 'c10bc:' + JSON.stringify([owner.environment, owner.actor, owner.role]) + ':';
+  const put = (id, proof, data, body = {}, extra = {}) => h.port.runAsync('INSERT INTO local_draft VALUES (?, ?, ?, ?, ?)',
+   prefix + id, 'C10BC_IMMUTABLE_COMMAND_V1', JSON.stringify({ identity: owner, projectId: ids.projectId,
+    phase: 'RECONCILED', proof, receipt: data, body: JSON.stringify(body), ...extra }), '', '');
+  await put('enrollment', { kind: 'enrollment' }, { id: registrationId, deviceId, actorId: ids.actor, revokedAt: null });
+  await put('snapshot', { kind: 'snapshot' }, { id: finish.snapshotId, taskVersion: version, deviceRegistrationId: registrationId,
+   originalActorId: ids.actor, taskId: ids.taskId, assignmentId: ids.assignmentId, snapshot: { repair: {
+    schemaVersion: 1, executeAuthority: 'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION', crewId: ids.actor, taskId: ids.taskId,
+    assignmentId: ids.assignmentId, packageId: ids.packageId, itemId: ids.itemId, bindingId: ids.bindingId,
+   } } });
+  await put('batch', { kind: 'signed-field-batch', registrationId, deviceId, sourceBatchId: ids.capture },
+   { batchId: ids.capture, items: [receipt] }, { batchId: ids.capture, sourceDeviceRegistrationId: registrationId, operations: [finish] },
+   { verifiedItems: [{ ...receipt, serverBatchId: ids.capture }] });
+  const command = await j.prepare({ ...intent, operation: 'attempt', payload: {
+   fieldSubmissionId: submissionId, expectedContentHash: 'a'.repeat(64), executionFinishId: ids.start,
+  } });
+  await j.transition(command.key, 'PENDING');
+  await j.transition(command.key, 'ACKNOWLEDGED', { receipt: { itemVersion: next, data: {
+   attemptId, linkId: ids.capture, reviewClockId: ids.first, itemId: ids.itemId, submissionId,
+   intakeReadiness: 'READY', originalReviewDueAt: '2026-12-11T00:00:00Z',
+  } } });
+  const bytes = JSON.stringify(h.originals());
+  h.reopen();
+  const restored = relogin(h);
+  h.runtime.normalOfflineDraftScope = h.identity.scope;
+  let posts = 0;
+  h.runtime.api.submitRepairAttemptReal = async () => { posts++; throw Error('unexpected POST'); };
+  h.task.repairContext.status = 'Submitted';
+  h.task.repairContext.attempt = { attemptId, effectiveSubmissionId: ids.file, review: null };
+  await assert.rejects(h.workflow.dispatchRepair(restored, command.key, h.runtime), /repair_reconciliation_pending/);
+  assert.equal((await (await h.runtime.journal(restored)).historicalRead(command.key)).phase, 'ACKNOWLEDGED');
+  h.task.repairContext.attempt.effectiveSubmissionId = submissionId;
+  assert.equal((await h.workflow.dispatchRepair(restored, command.key, h.runtime)).phase, 'CONFIRMED');
+  assert.equal((await h.workflow.dispatchRepair(restored, command.key, h.runtime)).phase, 'CONFIRMED');
+  assert.equal(posts, 0);
+  assert.equal(JSON.stringify(h.originals()), bytes);
+ } finally { h.close(); }
+}));
+
 for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])test('HARDEN disk close/reopen and new sid preserves original '+phase,withTestFixture('harden02-repair', async temp => {
  const h=diskFixture(temp, path.join(temp.root,phase+'.db')),j=await h.runtime.journal(),c=await j.prepare(h.command());
  if(phase!=='PREPARED')await j.transition(c.key,'PENDING');

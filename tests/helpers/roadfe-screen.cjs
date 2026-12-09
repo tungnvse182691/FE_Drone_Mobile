@@ -69,7 +69,9 @@ function screen(file, options = {}) {
   const native = {Keyboard:{dismiss(){},isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
   for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
+  const queryClient = { invalidateQueries: async () => {} };
   const modules = {
+    '@tanstack/react-query': { useQueryClient: () => queryClient },
     react, 'react-native':{...native,AppState:{addEventListener:()=>({remove(){}})},useWindowDimensions:()=>({width:411,height:891,scale:1,fontScale:1})}, 'expo-status-bar':{StatusBar:'StatusBar'},
     'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p),setParams:p=>Object.assign(params,p)}),useLocalSearchParams:()=>params,
       useFocusEffect:fn=>react.useEffect(()=>{const cleanup=fn();focus.push(cleanup);return cleanup;},[fn])},

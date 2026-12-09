@@ -201,7 +201,9 @@ function screen(file,name,states,overrides={}){
  const React={createElement:(type,props,...children)=>({type,props:{...props,children}}),useState:v=>[mockedState(v),()=>{}],useRef:v=>({current:v}),useCallback:f=>f,useEffect:()=>{}};
  const identity={actor:ids.actor,scope:'session',projectId:ids.projectId,taskId:ids.taskId,environment:'fixture'};
  const draft={...identity,captures:[],measurements:[]};
- const deps={'../../src/utils/display-code':require('./helpers/roadfe-screen.cjs').harness().load('src/utils/display-code.ts'),react:React,'react-native':{StyleSheet:{create:v=>v}},'expo-status-bar':{StatusBar:'StatusBar'},'expo-router':{useRouter:()=>({push:v=>routes.push(v)}),useFocusEffect:f=>f(),useIsFocused:()=>true,useLocalSearchParams:()=>({mode:'AFTER'})},
+ const loader=require('./helpers/roadfe-screen.cjs').harness();
+ const deps={'../../src/utils/display-code':loader.load('src/utils/display-code.ts'),react:React,'react-native':{StyleSheet:{create:v=>v}},'expo-status-bar':{StatusBar:'StatusBar'},'expo-router':{useRouter:()=>({push:v=>routes.push(v)}),useFocusEffect:f=>f(),useIsFocused:()=>true,useLocalSearchParams:()=>({mode:'AFTER'})},
+ '../../src/api/crewNormalOfflineReadback':loader.load('src/api/crewNormalOfflineReadback.ts'),
  '../../src/design-tokens':require('./helpers/design-tokens.cjs'),'./tasks':{useCrewIdentity:()=>({user:{id:ids.actor},scope:'session'})},
  '../../src/api/crewApi':{repairExecutionBlock:()=>null,fieldCapabilityBlock:()=>null},
  '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:{status:'InProgress'},reload:async()=>{}})},

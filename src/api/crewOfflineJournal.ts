@@ -5,8 +5,28 @@ import type { FieldCommandRecord } from './crewApi';
 import { saveDraft } from '../offline/database';
 import type { FieldContext, FieldDraft } from './crewFieldDraft';
 import { confirmedOnlineFastTrackStart, readRepairJournalRows } from './crewRepairDraft';
-import { signedRepairSnapshotMatches, serializeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
-import { assertNormalOfflineTransition } from './crewNormalOfflineState';
+import { parseOfflineAttachedPreservingDecimals, signedRepairSnapshotMatches, serializeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
+import { assertNormalOfflineTransition, normalOfflineBatchTaskId, normalOfflineFinish } from './crewNormalOfflineState';
+
+export function sameOfflineOperations(actual:OfflineRecord[],expected:OfflineRecord[]) {
+  return Array.isArray(actual)&&actual.length===expected.length&&expected.every(op=>actual.some(v=>v.originId===op.originId&&serializeOfflineOperation(v)===serializeOfflineOperation(op)));
+}
+
+
+export function assertNormalOfflineBatch(record: OfflineJournalRecord, draft: FieldDraft, identity: QueueIdentity) {
+  const progress = draft.offlineRepair;
+  if (!progress || normalOfflineBatchTaskId(record) !== draft.taskId ||
+      record.projectId !== draft.projectId || record.identity.scope !== draft.scope ||
+      !sameOfflinePartition(record.identity, identity) ||
+      draft.actor !== identity.actor || draft.environment !== identity.environment ||
+      progress.registrationId !== record.proof.registrationId || progress.deviceId !== record.proof.deviceId ||
+      draft.supplement || draft.visitObservation) throw Error('normal_offline_source_changed');
+  const attached = parseOfflineAttachedPreservingDecimals(record.body);
+  if (attached.batchId !== record.proof.sourceBatchId || attached.sourceDeviceRegistrationId !== progress.registrationId ||
+      !sameOfflineOperations(attached.operations as OfflineRecord[], progress.operations) || !normalOfflineFinish(draft))
+    throw Error('normal_offline_source_changed');
+  return progress;
+}
 
 function containsSubmission(record:OfflineJournalRecord,projectId:string,taskId:string):boolean {
   return record.projectId===projectId&&record.proof.kind==='signed-field-batch'&&
@@ -180,6 +200,55 @@ export async function writeOnlineFieldSubmissionDraft(db:SQLiteDatabase,id:strin
     await assertSignedFieldMediaPreserved(tx,draft);
     await saveDraft(tx,id,'T05B_FIELD',{...draft});guard();
   });guard();
+}
+
+/** Preserve the old sid and command row while advancing its exact acknowledged NORMAL batch. */
+export async function writeNormalOfflineCloseoutDraft(db: SQLiteDatabase, resourceKey: string, id: string, sourcePayload: string,
+  draft: FieldDraft, batch: OfflineJournalRecord, overlay?: {id:string; expected:string | null}) {
+  const owner = currentQueueIdentity();
+  const guard = () => {
+    if (!owner || owner.role !== 'REPAIR_CREW' || owner.actor !== draft.actor || owner.environment !== draft.environment ||
+        !sameQueueIdentity(owner)) throw Error('offline_session_changed');
+    return owner;
+  };
+  await db.withExclusiveTransactionAsync(async tx => {
+    const identity = guard(), rows = await (await openOfflineJournal(identity,tx)).list();
+    const latest = rows.find(row => row.id === batch.id);
+    if (!latest || latest.phase !== 'RECONCILED' || latest.body !== batch.body || latest.key !== batch.key ||
+        rows.some(row => containsSubmission(row,draft.projectId,draft.taskId))) throw Error('field_submission_pending');
+    const progress = assertNormalOfflineBatch(latest,draft,identity);
+    if (rows.some(row => row.projectId === draft.projectId && row.proof.kind === 'revocation' &&
+      row.proof.registrationId === progress.registrationId)) throw Error('offline_device_revocation_requires_online_check');
+    const sources = await tx.getAllAsync<{id:string;payload:string}>(
+      'SELECT id,payload FROM local_draft WHERE kind=? AND (id=? OR substr(id,1,?)=?)',
+      'T05B_FIELD',resourceKey,resourceKey.length+1,resourceKey+':');
+    const previous = sources.find(row => row.id === id);
+    if (previous?.payload !== sourcePayload) throw Error('offline_journal_cas_failed');
+    if (sources.some(row => row.id !== id && JSON.parse(row.payload).command)) throw Error('field_submission_pending');
+    const source = JSON.parse(sourcePayload) as FieldDraft;
+    assertNormalOfflineTransition(source,draft);
+    const claim = draft.repairClaim, original = source.repairClaim, finish = progress.operations[2];
+    if (!claim || !original || claim.timeBasis !== 'SIGNED_CLAIMED' ||
+        claim.finishId !== finish.effectId || claim.signedFinishOriginId !== finish.originId ||
+        Object.entries(original).some(([key,value]) => key !== 'itemVersion' && key !== 'timeBasis' &&
+          claim[key as keyof typeof claim] !== value) ||
+        !sameDraftSourceForTransport(source,{...draft,repairClaim:original,command:source.command,result:source.result}))
+      throw Error('normal_offline_source_changed');
+    await assertSignedFieldMediaPreserved(tx,draft);guard();
+    if (overlay) {
+      const existing = await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',overlay.id,'CREW_FIELD_RECOVERY');
+      if ((existing?.payload ?? null) !== overlay.expected || !source.command || source.command.key !== draft.command?.key)
+        throw Error('offline_journal_cas_failed');
+      await saveDraft(tx,overlay.id,'CREW_FIELD_RECOVERY',{source:JSON.stringify(source),draft});
+    } else {
+      if (source.command || draft.command && (draft.command.phase !== 'pending' ||
+        draft.command.body.captureType !== 'REPAIR_CLAIM' || draft.command.body.startOriginId !== progress.firstStartId ||
+        draft.command.assignmentId !== progress.operations[0].assignmentId || draft.command.body.parentSubmissionId !== null))
+        throw Error('field_submission_pending');
+      await saveDraft(tx,id,'T05B_FIELD',{...draft});
+    }
+    guard();
+  });
 }
 
 /** Serialize online FIELD writes against offline preparation in the same DB.

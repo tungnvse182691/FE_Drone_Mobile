@@ -54,7 +54,9 @@ function repairOverview(context,history=[],stage='overview',taskDetail={},draft=
   '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:context,reload:async()=>{}})},
   '../../src/api/crewRepairDraft':{currentRepairIdentity:()=>identity,sameRepairIdentity:(a,b)=>a?.actor===b?.actor},
   '../../src/api/crewRepairWorkflow':{readRepairHistory:async()=>history,readRepairFieldDraft:async()=>draft,dispatchRepair:async()=>{mutations++;},repairErrorMessage:()=>''},
-  '../../src/api/crewFieldDraft':{},'expo-crypto':{},'../../src/offline/database':{},'../../src/api/authApi':{},'../../src/api/crewApi':{repairExecutionBlock:()=>null},
+  '../../src/api/crewFieldDraft':{},'expo-crypto':{},'../../src/offline/database':{},'../../src/api/authApi':{},'../../src/api/crewApi':{
+   repairExecutionBlock:()=>null,isCrewResourceId:id=>typeof id==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id),
+  },
   './tasks':{useCrewIdentity:()=>({scope:'scope',user:{id:'actor'}})},
  },moduleFactories:{'expo-router':({react})=>({useFocusEffect:fn=>react.useEffect(fn,[fn]),useRouter:()=>({push:value=>navigation.push(value)})})}});
  // Run the actual focus effect through the screen harness so persisted journal is loaded.
@@ -110,6 +112,26 @@ test('C3 closeout reads submitted server attempt without a journal from another 
  assert.match(text,/Đã gửi hồ sơ/);assert.match(text,/Đang chờ PM đánh giá/);
  assert.doesNotMatch(text,/Chưa kết thúc thi công|0 ảnh đã xác minh|Chưa có số đo/);
  for(const title of ['Chụp ảnh sau sửa','Gửi hồ sơ hoàn tất'])assert.equal(f.s.nodes().some(n=>n.props.title===title),false);
+ assert.equal(f.mutations,0);f.s.unmount();
+});
+
+test('G05A closeout uses bound FINISH readback and opens the queue without an online FINISH journal',async()=>{
+ const context={mode:'NORMAL',status:'InProgress',bindingId:'binding',executionTime:{
+  taskId:'task',assignmentId:'assignment',bindingId:'binding',finish:{
+   effectId:'00000000-0000-4000-8000-000000000001',originId:'00000000-0000-4000-8000-000000000002',
+   originalActorId:'actor',serverReceivedAt:'2026-12-09T17:18:00Z',verifiedOriginalAt:null,
+   sync:{state:'COMMITTED',durableAcknowledgment:true},
+  },
+ }};
+ const f=repairOverview(context,[],'closeout',{
+  id:'task',purpose:'PostRepair',assignmentId:'assignment',assignedToUserId:'actor',repairContext:context,
+ });
+ f.s.render();await f.s.flush();
+ const text=JSON.stringify(f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
+ assert.match(text,/Đã kết thúc thi công/);
+ assert.doesNotMatch(text,/Chưa kết thúc thi công|Ảnh sau sửa sẽ mở khi kết thúc thi công/);
+ await f.s.press('Mở hàng đợi đồng bộ');
+ assert.equal(f.navigation.at(-1).params.section,'queue');
  assert.equal(f.mutations,0);f.s.unmount();
 });
 

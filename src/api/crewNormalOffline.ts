@@ -2,17 +2,18 @@ import { readNormalOfflineSource as source, normalOfflinePin as pin, assertNorma
 export { verifyNormalOfflineCapture } from './crewNormalOfflineSource';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
-import { currentFieldContext, openFieldRuntime, loadFieldDraft, signedCaptureReady, prepareFieldRepairClaim, uploadAndSubmitFieldDraft, reconcileFieldDraft } from './crewFieldDraft';
-import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
-import { validateRepairInput, validateSignedRepairAssessment, prepareRepairAttempt, dispatchRepair, readRepairHistory } from './crewRepairWorkflow';
+import { currentFieldContext, openFieldRuntime, loadFieldDraft, signedCaptureReady, prepareFieldRepairClaim, uploadAndSubmitFieldDraft, submitFieldDraft, readHistoricalFieldDraft } from './crewFieldDraft';
+import { assertNormalOfflineBatch, openOfflineJournal, sameOfflineOperations, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
+import { validateRepairInput, validateSignedRepairAssessment, prepareRepairAttempt, dispatchRepair, repairRuntime } from './crewRepairWorkflow';
 import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
-import { repairCoreHash, serializeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
+import { repairCoreHash, parseOfflineAttachedPreservingDecimals, type OfflineRecord } from './crewOfflineProtocol';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
-import { prepareSignedRepairBatch, sendSignedFieldIntent } from '../offline/crewSignedSync';
-import { recoverAndDownloadCrewOfflineTask } from './crewOfflinePreparation';
-import { currentRepairIdentity } from './crewRepairDraft';
-import { normalOfflineFinish, validateNormalOfflineProgress } from './crewNormalOfflineState';
+import { prepareSignedRepairBatch, sendSignedFieldIntent, type SignedSyncStage } from '../offline/crewSignedSync';
+import { reconcileDeviceSessionForProject } from './crewOfflinePreparation';
+import { currentRepairIdentity, openRepairJournal, type RepairJournalRecord } from './crewRepairDraft';
+import { readNormalOfflineFinishClaim } from './crewNormalOfflineReadback';
+import { normalOfflineBatchTaskId, normalOfflineFinish, validateNormalOfflineProgress } from './crewNormalOfflineState';
 
 async function load(identity:QueueIdentity,projectId:string,taskId:string,allowSubmitted=false) {
   crewReadGuard(identity);
@@ -72,7 +73,7 @@ export async function sealNormalOfflineRepair(identity:QueueIdentity,projectId:s
   if(!p||!normalOfflineFinish(draft))throw Error('normal_offline_after_required');
   const rows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
   const existing=rows.find(row=>row.projectId===projectId&&row.proof.kind==='signed-field-batch'&&row.identity.scope===draft.scope&&sameOfflinePartition(row.identity,identity)&&
-    sameOperations(JSON.parse(row.body).operations,p.operations));
+    sameOfflineOperations(parseOfflineAttachedPreservingDecimals(row.body).operations as OfflineRecord[],p.operations));
   if(existing)return existing;
   if(!draft.captures.some(c=>c.purpose==='AFTER')||draft.captures.some(c=>!signedCaptureReady(c)))throw Error('normal_offline_after_required');
   const s=await source(identity,projectId,taskId);matches(p,s);
@@ -83,33 +84,79 @@ export async function sealNormalOfflineRepair(identity:QueueIdentity,projectId:s
     return ()=>crewReadGuard(identity);
   });
 }
-function sameOperations(actual:OfflineRecord[],expected:OfflineRecord[]) {
-  return Array.isArray(actual)&&actual.length===expected.length&&expected.every(op=>actual.some(v=>v.originId===op.originId&&serializeOfflineOperation(v)===serializeOfflineOperation(op)));
+function matchingAttempt(row: RepairJournalRecord, draft: Awaited<ReturnType<typeof loadFieldDraft>>): boolean {
+  const claim = draft.repairClaim, cmd = draft.command;
+  return !!claim && cmd?.phase === 'confirmed' && !!draft.result &&
+    row.operation === 'attempt' && row.identity.actor === draft.actor && row.identity.environment === draft.environment &&
+    row.identity.projectId === draft.projectId && row.identity.taskId === draft.taskId &&
+    row.identity.packageId === claim.packageId && row.identity.itemId === claim.itemId &&
+    row.identity.bindingId === claim.bindingId && row.identity.assignmentId === claim.assignmentId &&
+    row.payload.executionFinishId === claim.finishId && row.payload.fieldSubmissionId === cmd.responseId &&
+    row.payload.fieldSubmissionId === draft.result.id && row.payload.expectedContentHash === draft.result.contentHash;
 }
 
-/** Explicit online sync, reusing immutable batch/upload/FIELD/intake journals at every retry boundary. */
-export async function syncNormalOfflineDossier(identity:QueueIdentity,projectId:string,taskId:string) {
-  const context=currentFieldContext(projectId,taskId);
-  if(!context)throw Error('field_session_changed');
-  const record=await sealNormalOfflineRepair(identity,projectId,taskId);
-  const synced=await sendSignedFieldIntent(record,identity);crewReadGuard(identity);
-  if(synced.phase!=='RECONCILED')return {record:synced,submitted:false};
-  const runtime=await openFieldRuntime(context);
-  let draft=await loadFieldDraft(context,runtime);crewReadGuard(identity);
-  if(!draft.command) {
-    await recoverAndDownloadCrewOfflineTask(identity,projectId,taskId,undefined,true);crewReadGuard(identity);
-    draft=await prepareFieldRepairClaim(context,runtime);crewReadGuard(identity);
-    draft=await uploadAndSubmitFieldDraft(draft,runtime);crewReadGuard(identity);
-  } else if(draft.command.phase!=='confirmed') {
-    draft=await reconcileFieldDraft(context,true,draft.command.key);crewReadGuard(identity);
-  }
-  if(draft.command?.phase!=='confirmed')return {record:synced,submitted:false};
-  const repairIdentity=currentRepairIdentity(projectId,taskId);
-  if(!repairIdentity)throw Error('repair_session_changed');
-  const history=await readRepairHistory(repairIdentity);crewReadGuard(identity);
-  const prior=history.filter(row=>row.operation==='attempt').at(-1);
-  if(prior?.phase==='CONFIRMED')return {record:synced,submitted:true};
-  const attempt=prior??await prepareRepairAttempt(repairIdentity);crewReadGuard(identity);
-  const result=await dispatchRepair(repairIdentity,attempt.key);crewReadGuard(identity);
-  return {record:synced,submitted:result.phase==='CONFIRMED'};
+export async function normalOfflineCloseoutConfirmed(identity: QueueIdentity, record: OfflineJournalRecord) {
+  const taskId = normalOfflineBatchTaskId(record);
+  if (!taskId || record.phase !== 'RECONCILED') return false;
+  const context = currentFieldContext(record.projectId, taskId), repair = currentRepairIdentity(record.projectId, taskId);
+  if (!context || !repair) return false;
+  const draft = await readHistoricalFieldDraft(context, record.identity.scope);crewReadGuard(identity);
+  assertNormalOfflineBatch(record, draft, identity);
+  if (draft.command?.phase !== 'confirmed') return false;
+  const rows = await (await openRepairJournal(repair)).history();crewReadGuard(identity);
+  return rows.some(row => row.phase === 'CONFIRMED' && matchingAttempt(row, draft));
+}
+
+const closeoutLocks = new Set<string>();
+/** Both manual entry points resume the same batch and immutable closeout commands. */
+export async function syncNormalOfflineDossier(identity: QueueIdentity, projectId: string, taskId: string,
+  selected?: OfflineJournalRecord, onStage?: (stage: SignedSyncStage) => void) {
+  const context = currentFieldContext(projectId, taskId);
+  if (!context || context.scope !== identity.scope || context.actor !== identity.actor || context.environment !== identity.environment)
+    throw Error('field_session_changed');
+  const lock = JSON.stringify([identity.environment,identity.actor,projectId,taskId]);
+  if (closeoutLocks.has(lock)) throw Error('repair_busy');
+  closeoutLocks.add(lock);
+  try {
+    const journal = await openOfflineJournal(identity), rows = await journal.list();crewReadGuard(identity);
+    const candidates = rows.filter(row => row.projectId === projectId && sameOfflinePartition(row.identity,identity) &&
+      normalOfflineBatchTaskId(row) === taskId);
+    if (candidates.length > 1) throw Error('normal_offline_source_changed');
+    const existing = candidates[0];
+    if (selected && (!existing || selected.id !== existing.id || selected.body !== existing.body || selected.key !== existing.key))
+      throw Error('offline_batch_source_changed');
+    const record = existing ?? await sealNormalOfflineRepair(identity,projectId,taskId);
+    const original = await readHistoricalFieldDraft(context,record.identity.scope);crewReadGuard(identity);
+    const progress = assertNormalOfflineBatch(record,original,identity);
+    if (record.identity.scope !== identity.scope && !rows.some(row => row.projectId === projectId && row.phase === 'RECONCILED' &&
+      row.proof.kind === 'session-confirm' && sameOfflinePartition(row.identity,identity) && row.identity.scope === identity.scope &&
+      row.proof.confirmedScope === identity.scope && row.proof.registrationId === progress.registrationId)) {
+      await reconcileDeviceSessionForProject(identity,projectId,taskId,progress.registrationId);crewReadGuard(identity);
+    }
+    const synced = record.phase === 'RECONCILED' ? record : await sendSignedFieldIntent(record,identity,onStage);
+    crewReadGuard(identity);
+    if (synced.phase !== 'RECONCILED') return {record:synced,submitted:false};
+    const originalContext = {...context,scope:record.identity.scope};
+    const runtime = await openFieldRuntime(originalContext,identity,synced);crewReadGuard(identity);
+    let draft = await loadFieldDraft(originalContext,runtime);crewReadGuard(identity);
+    assertNormalOfflineBatch(synced,draft,identity);
+    const signedRepairClaim = (task: Parameters<typeof readNormalOfflineFinishClaim>[3]) => readNormalOfflineFinishClaim(identity,synced,draft,task);
+    runtime.signedRepairClaim = signedRepairClaim;
+    if (!draft.command) {
+      draft = await prepareFieldRepairClaim(originalContext,runtime);crewReadGuard(identity);
+      draft = await uploadAndSubmitFieldDraft(draft,runtime,undefined,onStage);crewReadGuard(identity);
+    } else if (draft.command.phase !== 'confirmed') {
+      draft = await submitFieldDraft(draft,runtime,true);crewReadGuard(identity);
+    }
+    if (draft.command?.phase !== 'confirmed') return {record:synced,submitted:false};
+    const repair = currentRepairIdentity(projectId,taskId);
+    if (!repair) throw Error('repair_session_changed');
+    const repairOps = {...repairRuntime(repair),fieldDraft:async()=>draft,signedRepairClaim,normalOfflineDraftScope:draft.scope};
+    const history = await (await repairOps.journal(repair)).history();crewReadGuard(identity);
+    const prior = history.filter(row => row.operation === 'attempt').at(-1);
+    if (prior && !matchingAttempt(prior,draft)) throw Error('repair_claim_source_changed');
+    const attempt = prior ?? await prepareRepairAttempt(repair,repairOps);crewReadGuard(identity);
+    const result = await dispatchRepair(repair,attempt.key,repairOps);crewReadGuard(identity);
+    return {record:synced,submitted:result.phase === 'CONFIRMED' && matchingAttempt(result,draft)};
+  } finally { closeoutLocks.delete(lock); }
 }
