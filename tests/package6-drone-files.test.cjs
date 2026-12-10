@@ -21,7 +21,7 @@ function fixture(temp, options={}){
  const vaults=new Map(),nativeCalls=[];
  const native=options.native?{
   prepareMediaKey:async()=>({available:true,securityLevel:'SOFTWARE'}),
-  sealMedia:async(binding,assetId,uri)=>{nativeCalls.push(['seal',assetId]);if(options.sealError)throw Error('seal_failed');const data=fs.readFileSync(fileURLToPath(uri));vaults.set(assetId,data);return {version:1,assetId,sizeBytes:data.length,checksumSha256:require('node:crypto').createHash('sha256').update(data).digest('hex')};},
+  sealMedia:async(binding,assetId,uri)=>{nativeCalls.push(['seal',assetId]);if(options.sealError)throw Error('seal_failed');const data=fs.readFileSync(fileURLToPath(uri));vaults.set(assetId,data);options.onSeal?.();return {version:1,assetId,sizeBytes:data.length,checksumSha256:require('node:crypto').createHash('sha256').update(data).digest('hex'),...options.sealMetadata};},
   readMediaRange:async(binding,assetId,offset,length)=>{nativeCalls.push(['read',length]);options.onRead?.();if(options.readError)throw Error('key_unavailable');return vaults.get(assetId).subarray(offset,offset+length).toString('base64');}
  }:null;
  deps['../../modules/roadguard-offline-crypto']={offlineNative:native};
@@ -104,7 +104,8 @@ test('Cold local recovery reselects and preserves bytes using only the secure ow
 test('Preparation reports actual stages; ready follows durable vault metadata and observer errors cannot alter custody',withTestFixture('drone-files',async temp=>{
  const f=fixture(temp,{native:true}),r=await f.api.openDroneLocalFiles(id(2)),events=[];let readyPayload;
  const saved=await r.preserve('VIDEO',f.asset,event=>{events.push(event);if(event.stage==='READY')readyPayload=JSON.parse(f.rows()[0].payload);});
- assert.deepEqual(events.map(e=>e.stage).filter((stage,i,stages)=>i===0||stage!==stages[i-1]),['CHECK','PROVENANCE','COPY','PUBLISH','HASH','SEAL','PERSIST','READY']);
+ // Native sealing now includes SHA-256, so there is no standalone HASH stage.
+ assert.deepEqual(events.map(e=>e.stage).filter((stage,i,stages)=>i===0||stage!==stages[i-1]),['CHECK','PROVENANCE','COPY','PUBLISH','SEAL','PERSIST','READY']);
  assert.ok(events.every(e=>e.elapsedMs>=0&&e.stageMs>=0&&e.name===f.asset.name&&e.size===4));
  assert.equal(saved.vault.checksumSha256,saved.checksumSha256);
  assert.deepEqual(readyPayload.vault,JSON.parse(JSON.stringify(saved.vault)));
@@ -278,6 +279,39 @@ test('Native Operator files seal before publication, prefer authenticated ranges
  const next=await f.api.openDroneLocalFiles(id(2));
  assert.equal((await next.list())[0].availability,'LOCAL_READY');
  assert.deepEqual(Array.from(await f.api.readDroneFileRange(saved,1,3)),[2,3,4]);next.close();
+}));
+
+test('New Operator video persists the checksum of the sealed bytes without a separate digest pass',withTestFixture('drone-files',async temp=>{
+ let separateDigests=0;
+ const f=fixture(temp,{native:true,configureFile:File=>{
+  File.prototype.digest=async function(){
+   separateDigests++;
+   return require('node:crypto').createHash('sha256').update(fs.readFileSync(fileURLToPath(this.uri))).digest('hex');
+  };
+ }}),r=await f.api.openDroneLocalFiles(id(2));
+ const saved=await r.preserve('VIDEO',f.asset);
+ const bytes=await f.api.readDroneFileRange(saved,0,saved.size);
+ assert.equal(separateDigests,0);
+ assert.equal(saved.checksumSha256,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+ assert.equal(JSON.parse(f.rows()[0].payload).vault.checksumSha256,saved.checksumSha256);
+ r.close();
+}));
+
+test('Native seal cannot publish a new video draft with invalid metadata or after a session change',withTestFixture('drone-files',async temp=>{
+ const options={native:true},f=fixture(temp,options),r=await f.api.openDroneLocalFiles(id(2));
+ for(const sealMetadata of [{sizeBytes:5},{checksumSha256:'invalid'},{version:2},{assetId:id(9)}]){
+  options.sealMetadata=sealMetadata;
+  await assert.rejects(r.preserve('VIDEO',f.asset),/media_source_changed/);
+ }
+ options.sealMetadata=undefined;options.onSeal=()=>f.change(id(1),'new-session');
+ await assert.rejects(r.preserve('VIDEO',f.asset),/session_changed/);
+ for(const {payload} of f.rows()){
+  const record=JSON.parse(payload);
+  assert.equal(record.checksumSha256,null);
+  assert.equal(record.vault,undefined);
+  assert.ok(fs.existsSync(fileURLToPath(record.uri)));
+ }
+ r.close();
 }));
 
 test('Native seal or vault read failure never silently downgrades to retained plaintext',withTestFixture('drone-files', async temp => {

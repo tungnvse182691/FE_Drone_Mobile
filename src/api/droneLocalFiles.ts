@@ -302,10 +302,20 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       report('PUBLISH');
       await partial.move(new File(record.uri)); guard();
       if (!new File(record.uri).exists || new File(record.uri).size !== size) throw Error('drone_file_copy_incomplete');
-      report('HASH');
-      const checksumSha256 = await hashFile(new File(record.uri), size, guard); guard();
-      report('SEAL');
-      const hashed = await sealFile({...record,checksumSha256},owner,guard);guard();
+      let hashed: DroneLocalFile;
+      if (kind === 'VIDEO' && offlineNative) {
+        // This path owns the newly published private copy. No upload or
+        // existing record has bound a checksum to these bytes yet.
+        report('SEAL');
+        requireStorage(size, false);
+        const vault = await mediaAccess(owner,guard).sealNewOperatorVideo(record.uri,size); guard();
+        hashed = {...record,checksumSha256:vault.checksumSha256,vault};
+      } else {
+        report('HASH');
+        const checksumSha256 = await hashFile(new File(record.uri), size, guard); guard();
+        report('SEAL');
+        hashed = await sealFile({...record,checksumSha256},owner,guard); guard();
+      }
       const nowHashed = new Date().toISOString();
       report('PERSIST');
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ?', JSON.stringify(hashed), nowHashed, prefix + key); guard();
