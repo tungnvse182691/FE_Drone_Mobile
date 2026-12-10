@@ -343,6 +343,7 @@ test('FIELD current linked attempt replaces historical binding warning and opens
  assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Lần gửi trước: Đã liên kết lượt sửa chữa'));
  const text=JSON.stringify(h.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
  assert.doesNotMatch(text,/Thông tin còn thiếu|Ảnh sau sửa chưa liên kết/);
+ assert.equal(h.s.nodes().some(n=>n.type==='CrewTechnicalDetails'),false);
  h.s.press('Xem hồ sơ hoàn tất');
  assert.equal(h.navigation.at(-1).pathname,'/(crew)/complete');
  assert.equal(h.navigation.at(-1).params.id,'task');
@@ -353,6 +354,7 @@ test('FIELD unrelated attempt cannot clear current submission binding warning',a
  const h=await mounted({previous:true,incomplete:true,repairContext:{status:'Submitted',attempt:{attemptId:'attempt',effectiveSubmissionId:'other',review:null}}});
  const banner=h.s.nodes()[0].props.header.props.children[1];
  assert.notEqual(banner?.props.model.title,'Đã nộp hồ sơ sửa chữa');
+ assert.ok(h.s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Lần gửi trước: Chờ liên kết lượt sửa chữa'));
  h.s.unmount();
 });
 

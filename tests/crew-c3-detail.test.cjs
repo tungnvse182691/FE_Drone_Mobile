@@ -48,6 +48,7 @@ test('G03 closeout gives a current supplement priority over submitted intake and
  const text=JSON.stringify(f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
  assert.match(text,/Cần bổ sung/);assert.doesNotMatch(text,/Đã gửi hồ sơ/);
  const timing=f.s.nodes().find(n=>n.type==='CrewRepairExecutionReadback');assert.equal(timing.props.embedded,true);
+ assert.equal(timing.props.showTechnicalDetails,false);
  assert.equal(f.mutations,0);f.s.unmount();
 });
 function repairOverview(context,history=[],stage='overview',taskDetail={},draft=null){

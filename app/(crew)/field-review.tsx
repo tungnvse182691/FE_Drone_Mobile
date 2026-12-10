@@ -73,8 +73,6 @@ export {
   fieldSubmissionSummary,
 } from '../../src/utils/crew-field-presentation';
 
-import { CrewTechnicalDetails } from '../../src/components/crew/CrewTechnicalDetails';
-
 function safeFieldErrorDetail(error: unknown): string {
   const status=(error as {response?:{status?:number}})?.response?.status;
   const stage=(error as {uploadStage?:unknown})?.uploadStage;
@@ -342,9 +340,6 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
         <SubmissionPosition proof={result.locationProof}/>
         <SubmittedEvidence submission={result} busy={opening} onOpen={(fileId, checksum) => void openPhoto(fileId, checksum)}/>
         <EarlierSubmissionLink task={task} parentId={result.parentId === result.id ? null : result.parentId}/>
-        {result.missingReasons?.length ? <CrewTechnicalDetails rows={[
-          ['Mã thông tin còn thiếu', [...new Set(result.missingReasons)].join(', ')],
-        ]}/> : null}
       </Card>:null}
     </View>
     <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
@@ -1084,9 +1079,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
         <SubmittedEvidence submission={latest} draft={draft} busy={busy} onOpen={(fileId,checksum)=>void run('download',fileId,checksum)}/>
         <EarlierSubmissionLink task={task} parentId={latest.parentId === latest.id ? null : latest.parentId}/>
-        {latest.missingReasons?.length ? <CrewTechnicalDetails rows={[
-          ['Mã thông tin còn thiếu', [...new Set(latest.missingReasons)].join(', ')],
-        ]}/> : null}
       </Card>:serverLoaded&&!loading?<Card style={styles.card}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Chưa có hồ sơ đã gửi.</Text></Card>:null}
       <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
         <View style={styles.previewBackdrop} accessibilityViewIsModal>

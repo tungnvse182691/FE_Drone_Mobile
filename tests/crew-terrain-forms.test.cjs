@@ -12,11 +12,11 @@ function readback(context,assignmentId='assignment'){
 const timing=()=>({bindingId:'binding',taskId:'task',assignmentId:'assignment',finish:{claimedAt:'claimed',serverReceivedAt:'received',verifiedOriginalAt:null}});
 const ftTiming=()=>({...timing(),missingReasons:['FINISH_ORIGINAL_TIME_UNVERIFIED'],reconciliationAvailability:'NO_SUPPORTED_PROOF_SOURCE',fastTrack:{supportedWorkflow:'HYBRID',timeReadiness:'INCOMPLETE',windowState:'OPEN',originalVerifiedStart:'2026-12-06T00:00:00Z',executionExpiresAt:'2026-12-07T00:00:00Z',serverNow:'2026-12-06T12:00:00Z'}});
 const visible=s=>JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
-test('NORMAL embedded closeout moves missing time diagnostics into technical details',()=>{
+test('NORMAL embedded closeout keeps event times without disclosing technical diagnostics',()=>{
  const executionTime=timing();
  executionTime.finish.timeAssessment={status:'METADATA_MISSING'};
  const s=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
-  exportName:'CrewRepairExecutionReadback',props:{context:{mode:'NORMAL',status:'Submitted',bindingId:'binding',executionTime},taskId:'task',assignmentId:'assignment',embedded:true},
+  exportName:'CrewRepairExecutionReadback',props:{context:{mode:'NORMAL',status:'Submitted',bindingId:'binding',executionTime},taskId:'task',assignmentId:'assignment',embedded:true,showTechnicalDetails:false},
   modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
  });s.render();
  assert.doesNotMatch(visible(s),/Giờ gốc chưa xác minh|Thời gian và kết quả duyệt|Đã nộp hồ sơ/);
@@ -24,9 +24,7 @@ test('NORMAL embedded closeout moves missing time diagnostics into technical det
  s.nodes().find(n=>n.props.accessibilityRole==='button').props.onPress();s.render();
  assert.doesNotMatch(visible(s),/Giờ gốc chưa xác minh|Đã nộp hồ sơ/);
  assert.ok(s.nodes().some(n=>n.type?.name==='EventTime'&&n.props.compact));
- const technical=s.nodes().find(n=>n.props.rows).props.rows;
- assert.ok(technical.some(([label,value])=>label==='Xác minh giờ gốc'&&value==='Giờ gốc chưa xác minh.'));
- assert.ok(technical.some(([label,value])=>label==='Kết thúc · đối chiếu giờ'&&value==='Hồ sơ chưa có dữ liệu đối chiếu giờ.'));
+ assert.equal(s.nodes().some(n=>n.type==='CrewTechnicalDetails'),false);
  s.unmount();
 });
 

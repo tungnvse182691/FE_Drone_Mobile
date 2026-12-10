@@ -78,6 +78,7 @@ export function CrewRepairExecutionReadback({
   assignmentId,
   variant = 'collapsible',
   embedded = false,
+  showTechnicalDetails = true,
   onOpenDetails,
 }: {
   context: CrewRepairContext;
@@ -85,6 +86,7 @@ export function CrewRepairExecutionReadback({
   assignmentId?: string | null;
   variant?: 'collapsible' | 'summary' | 'detail';
   embedded?: boolean;
+  showTechnicalDetails?: boolean;
   onOpenDetails?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -205,7 +207,7 @@ export function CrewRepairExecutionReadback({
         {pmDecisionLine ? <Text style={styles.detail}>{pmDecisionLine}</Text> : null}
         {finalDecisionLine ? <Text style={styles.detail}>{finalDecisionLine}</Text> : null}
       </View> : null}
-      {technicalRows.length ? <CrewTechnicalDetails rows={technicalRows} /> : null}
+      {showTechnicalDetails && technicalRows.length ? <CrewTechnicalDetails rows={technicalRows} /> : null}
     </View> : null}
   </View>;
 }

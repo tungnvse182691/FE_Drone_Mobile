@@ -801,7 +801,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     <Card style={styles.repairWorkCard}>
     <View style={styles.closeoutHeading}><View style={[styles.closeoutIcon,{backgroundColor:colors.accentSubtle}]}><MaterialIcons name={finalConfirmed?'verified':needsSupplement?'edit-note':pmAccepted?'check-circle':serverSubmitted||intake?'upload-file':'construction'} size={24} color={needsSupplement?colors.error:finalConfirmed||pmAccepted?colors.success:colors.primaryDark}/></View><Text style={[styles.progressTitle,styles.flex]}>{finalConfirmed?'Đã nghiệm thu cuối':needsSupplement?'Cần bổ sung':pmAccepted?'PM đã đánh giá':serverSubmitted||intake?'Đã gửi hồ sơ':draft?.command?.phase==='confirmed'?'Gửi hồ sơ hoàn tất':draft?.repairClaim?'Hoàn thiện ảnh sau sửa':'Thêm ảnh sau sửa'}</Text></View>
     <Text style={styles.hint}>{closeoutMessage}</Text>
-    {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback embedded context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
+    {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback embedded showTechnicalDetails={false} context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
     {!finished?<Text style={styles.hint}>{finishedOnServer?'Các bước thi công đã được máy chủ xác nhận. Tiếp tục gửi hồ sơ tại mục Đồng bộ.':'Ảnh sau sửa sẽ mở khi kết thúc thi công.'}</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
     </>:null}
