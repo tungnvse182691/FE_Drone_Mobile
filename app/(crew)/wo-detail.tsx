@@ -32,6 +32,9 @@ import { repairSupplementBlock, createFieldCommand, executeFieldCommand, fieldCo
   isConcurrencyConflict, isPreconditionRequired, newIdempotencyKey,
   type FieldCommandRecord, type FieldCommandAction, type CrewTask } from '../../src/api/crewApi';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { CrewChainageCard } from '../../src/components/crew/CrewChainageCard';
+import { compareCrewChainage, crewTaskChainage } from '../../src/utils/crew-chainage';
+import type { FieldPositionProofInput } from '../../src/api/crewApi';
 import { CrewTaskFacts } from '../../src/components/crew/CrewTaskFacts';
 import { CrewRepairExecutionReadback } from '../../src/components/crew/CrewRepairExecutionReadback';
 import { readDelegatedDiscovery, discoveryError } from '../../src/api/crewFieldDiscovery';
@@ -315,6 +318,8 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
   const fieldBlock = !fresh.detail ? 'Chưa tải dữ liệu nhiệm vụ.' : fieldCapabilityBlock(fresh.detail,fresh.etag??'',actor,'review');
   const blocked = (action: FieldCommandAction) => !ready || busy || pending || !fresh.detail || !!fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action);
   const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock, fresh.rawMode);
+  const chainage=crewTaskChainage(fresh.detail,ready&&!fresh.isHistory&&fresh.detail?.assignedToUserId===actor&&
+    fresh.detail?.id===task.id&&fresh.detail?.projectId===task.projectId&&fresh.etag===`"${fresh.detail?.version}"`);
   return (
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
       <CrewContentTransition ready={ready}>
@@ -323,7 +328,7 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
       </CrewPressable>
       <Card style={[styles.card, styles.detailCard, styles.detailHero]}>
         {fresh.wo_code ? <DisplayCodeText value={fresh.wo_code || fresh.id} style={styles.detailId} label={crewTaskDisplayCode(fresh)} /> : null}
-        <Text style={styles.detailTitle}>{fresh.title || 'Nhiệm vụ hiện trường'}</Text>
+        <Text style={styles.detailTitle}>{(chainage.reference?'':fresh.title) || 'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.chips}>
           <CrewTaskStatus status={fresh.status} label={recovery ? `Máy chủ · ${crewStatusLabel(fresh.status)}` : crewStatusLabel(fresh.status)} />
           <Chip variant="measure-only" label={crewModeLabel(fresh.rawMode)} uppercase={false} />
@@ -376,7 +381,8 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
       </Card>}
       <Card style={[styles.card, styles.detailCard]}>
         <View style={styles.detailSectionTitle}><View style={styles.detailAccent}/><Text style={[styles.detailTasteHeading,styles.flex]}>Thông tin nhiệm vụ</Text></View>
-        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{fresh.detail?.instructions || fresh.description || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
+        <CrewChainageCard view={chainage}/>
+        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{(fresh.detail?chainage.instructions:fresh.description) || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
         <View style={styles.detailDeadline}><Text style={styles.hint}>Thời hạn hoàn thành (giờ Việt Nam)</Text><Text style={styles.detailDeadlineValue}>{fresh.due_label ? crewDateTime(fresh.due_label) : 'Chưa có thời hạn'}</Text></View>
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{crewTaskLocationLabel(fresh)}</Text></View></View>
         {fresh.coordinates || crewLocationReferences(fresh.detail?.locationReferences).items.length > 0 ? <Button appearance="warm" variant="secondary" title="Xem bản đồ và vị trí nguồn" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
@@ -587,6 +593,16 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const intake=history.find(c=>c.operation==='attempt'&&c.phase==='CONFIRMED');
   // Current API-080 decision takes precedence over historical intake readiness.
   const currentContext=result.status==='ready'?result.repairContext:null;
+  const detail=task.detail;
+  const repairChainage=crewTaskChainage(detail,!!live&&!!detail&&!task.isHistory&&detail.assignedToUserId===live.actor&&
+    detail.projectId===task.projectId&&detail.id===task.id&&task.etag===`"${detail.version}"`&&!!currentContext&&
+    currentContext.itemId===detail.repairContext?.itemId&&currentContext.bindingId===detail.repairContext.bindingId);
+  const assessmentPosition=assessment&&currentContext&&detail?.assignmentId===assessment.identity.assignmentId&&
+    currentContext.packageId===assessment.identity.packageId&&currentContext.itemId===assessment.identity.itemId&&
+    currentContext.bindingId===assessment.identity.bindingId&&currentContext.itemVersion===assessment.receipt?.itemVersion&&
+    assessment.payload.fieldFirstStartId===detail.firstStartOriginId
+    ? assessment.payload.locationProof as FieldPositionProofInput | null : null;
+  const repairChainageComparison=compareCrewChainage(repairChainage,assessmentPosition,repairChainage.pin);
   // Server readback is available across devices; it does not grant mutation authority.
   const serverSubmitted=!!currentContext?.attempt?.attemptId&&!!currentContext.attempt.effectiveSubmissionId;
   const finalConfirmed=currentContext?.status==='Confirmed'&&currentContext.finalDecision?.result==='CONFIRMED';
@@ -725,6 +741,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     {result.status === 'error' ? <Text>Không xác nhận được ngữ cảnh sửa chữa. Vui lòng tải lại.</Text> : null}
     {result.status === 'ready' && !result.repairContext ? <Text>Chưa có hạng mục sửa chữa được liên kết hợp lệ với nhiệm vụ này. Các thao tác sửa chữa chưa khả dụng.</Text> : null}
     {stage!=='closeout'&&stage!=='overview'?<>
+    <CrewChainageCard view={repairChainage} comparison={!started&&!executionFinished?repairChainageComparison:null}/>
     {(!started||stage!=='progress'||showBeforeEvidence)?<>
     <CrewPressable accessibilityRole="button" accessibilityLabel="Số đo / ảnh hiện trường"
       accessibilityHint="Mở số đo, vị trí và ảnh của nhiệm vụ này"

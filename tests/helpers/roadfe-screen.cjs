@@ -140,6 +140,7 @@ function screen(file, options = {}) {
     // CrewMotion itself is exercised with a Reanimated mock in crew-home-motion.
     if(name.endsWith('/crew/CrewMotion')||name==='./CrewMotion')return{CrewPressable:'Pressable',CrewContentTransition:'CrewContentTransition',useCrewReducedMotion:()=>true};
     if(name.endsWith('/crew/CrewRepairFacts'))return{CrewRepairFacts:'CrewRepairFacts'};
+    if(name.endsWith('/CrewChainageCard'))return{CrewChainageCard:'CrewChainageCard',CrewChainageNotice:'CrewChainageNotice'};
     if(name.endsWith('/crew/CrewRepairExecutionReadback'))return{CrewRepairExecutionReadback:'CrewRepairExecutionReadback'};
     if (name.endsWith('/CrewOfflineNotice')) {
       const loaded = { exports: {} };

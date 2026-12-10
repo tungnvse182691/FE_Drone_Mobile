@@ -37,6 +37,7 @@ import { parseProblemDetails, type ParsedProblemDetails } from './problemDetails
 import type { CrewFieldTaskCard } from '../types/domain';
 import type { TaskMode } from '../types/enums';
 import type { CrewWgs84Line } from '../utils/crew-map-geometry';
+import { crewTaskChainage } from '../utils/crew-chainage';
 import { currentQueueIdentity, sameQueueIdentity } from '../offline/upload-queue';
 import { crewAssignmentEndRevision, isCrewAssignmentEnded, recordCrewAssignmentEnded } from './crewAssignmentAuthority';
 
@@ -161,6 +162,9 @@ export function fastTrackRepairBlock(
 }
 export function crewTaskFromWire(item: InspectionTaskResponseDto, detail = item.fieldTaskRead?.data, etag = item.fieldTaskRead?.etag): CrewTask {
   const rawMode = detail?.mode ?? item.mode ?? '';
+  const hasChainage = detail?.instructions?.startsWith('[') && crewTaskChainage(detail,
+    detail.id === item.id && detail.projectId === item.projectId && detail.assignedToUserId === item.crewId &&
+    etag === `"${detail.version}"`).reference;
   const target = detail?.defectTarget;
   const coordinates = target && typeof target.longitude === 'number' && Number.isFinite(target.longitude) && Math.abs(target.longitude) <= 180 &&
     typeof target.latitude === 'number' && Number.isFinite(target.latitude) && Math.abs(target.latitude) <= 90
@@ -171,7 +175,7 @@ export function crewTaskFromWire(item: InspectionTaskResponseDto, detail = item.
     assignmentId: detail?.assignmentId ?? item.assignmentId, assignmentStatus: item.assignmentStatus,
     acceptanceOutcome: item.acceptanceOutcome, acceptedAt: item.acceptedAt, rejectedAt: item.rejectedAt, isHistory: item.isHistory,
     task_mode: (['MEASURE_ONLY','NORMAL','CONDITIONAL_FT','INSPECT_AND_REPAIR','INSPECT_ONLY'].includes(rawMode) ? rawMode : 'UNKNOWN') as CrewTask['task_mode'],
-    wo_code: detail?.taskCode ?? item.taskCode ?? '', title: detail?.instructions?.split('\n')[0]?.trim() ?? '', defect_type_code: '', coordinates,
+    wo_code: detail?.taskCode ?? item.taskCode ?? '', title: hasChainage ? '' : detail?.instructions?.split('\n')[0]?.trim() ?? '', defect_type_code: '', coordinates,
     route_code: '', section_name: '', chainage: '', locality: '', due_label: detail?.dueAt ?? item.dueAt ?? '',
     due_urgency: 'normal', distance_label: '', defect_location: '', description: detail?.instructions ?? '',
     repair_method: '', safety_note: '', batch_size: item.defectIds.length, detail, etag,

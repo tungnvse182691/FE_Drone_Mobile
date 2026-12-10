@@ -38,6 +38,8 @@ import { prepareFieldRepairSupplement, reconcileFieldDraft, fieldVisitObservatio
 import { prepareRepairSupplement, dispatchRepair, readRepairHistory, repairRuntime, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
 import { currentRepairIdentity, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { CrewChainageCard } from '../../src/components/crew/CrewChainageCard';
+import { compareCrewChainage, crewTaskChainage, observedOffsetLabel } from '../../src/utils/crew-chainage';
 import { fieldEvidenceForReadback } from '../../src/api/crewFieldReadback';
 import {
   crewInstrumentLabel,
@@ -403,6 +405,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [inputHints,setInputHints]=useState<Record<string,string>>({});
   const [locationProof,setLocationProof]=useState<FieldPositionProofInput|null>(null);
   const [chainage,setChainage]=useState('');
+  const [observedSource,setObservedSource]=useState<string|null>(null);
   const [positionGeometry,setPositionGeometry]=useState<FieldTaskGeometry|null>(null);
   const [latest,setLatest]=useState<FieldSubmissionViewFact|null>(null);
   const [verifiedTask,setVerifiedTask]=useState<CrewTask['detail']|null>(null);
@@ -481,7 +484,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         validateCrewTaskDetail(snapshot.data,snapshot.etag,task.projectId,task.id,c.actor);
         setDraft(saved);setLatest(null);setVerifiedTask(snapshot.data);setVerifiedEtag(snapshot.etag);setLocalOnly(true);
         setPositionGeometry(null);setRepairRecovery(null);setAssignmentEnded(false);
-        setVisitObservation(saved?.visitObservation??null);setLocationProof(saved?.locationProof??null);
+        setVisitObservation(saved?.visitObservation??null);setLocationProof(saved?.locationProof??null);setObservedSource(null);
         setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));setRawValues({});
         const initial=measurementTemplate(snapshot.data.requiredMeasurementType,randomUUID());
         newMainSampleId.current=saved?.measurements.length?null:initial?.sampleId??null;
@@ -511,7 +514,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       }
       await loadRepairRecovery(c,saved?.result?.id);
       if(!isLatest())return;
-      if(!refresh&&!localError){setLocationProof(saved?.locationProof??null);setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));setRawValues({});}
+      if(!refresh&&!localError){setObservedSource(null);setLocationProof(saved?.locationProof??null);setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));setRawValues({});}
       const initial=measurementTemplate(fresh.data.requiredMeasurementType,randomUUID());
       const prior = previous?.measurements?.length ? previous.measurements : [];
       setPreviousMeasurements(prior);
@@ -548,6 +551,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           setDraft(saved);setLatest(null);setVerifiedTask(snapshot.data);setVerifiedEtag(snapshot.etag);setLocalOnly(true);
           setPositionGeometry(null);setRepairRecovery(null);
           if(!refresh){
+            setObservedSource(null);
             setVisitObservation(saved?.visitObservation??null);
             setLocationProof(saved?.locationProof??null);
             setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));
@@ -584,6 +588,18 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const visitAllowed=!!verifiedTask&&fieldVisitObservationAllowed(verifiedTask)&&!draft?.repairClaim&&!supplementMode;
   const positionSources=crewPositionSources(verifiedTask,positionGeometry);
   const positionInputError=crewPositionInputError(locationProof,chainage,positionSources.segments);
+  const pmChainage=crewTaskChainage(verifiedTask,!loading&&!localRecoveryBlocked&&!assignmentEnded&&
+    verifiedTask?.id===task.id&&verifiedTask?.projectId===task.projectId&&verifiedTask?.assignedToUserId===identity.user?.id&&
+    verifiedEtag===`"${verifiedTask?.version}"`);
+  const editorPin=pmChainage.pin&&identity.scope?JSON.stringify([identity.scope,pmChainage.pin]):null;
+  // A draft from a past binding is still shown by the existing editor. Only
+  // compare observations explicitly edited against this validated source.
+  const positionComparison=!positionInputError&&observedSource===editorPin&&locationProof&&chainage.trim()!==''
+    ?compareCrewChainage(pmChainage,{...locationProof,observedChainageMeters:Number(chainage.replace(',','.'))},
+      pmChainage.pin,positionSources.segments.map(s=>s.id)):null;
+  const editObservedOffset=(value:string)=>{
+    if(!busy&&!measurementFrozen&&isAllowedMeasurementDraft(value)){setObservedSource(editorPin);setChainage(value);}
+  };
   const normalMeasurement=(verifiedTask?.mode==='NORMAL'||verifiedTask?.mode==='CONDITIONAL_FT')&&!draft?.repairClaim&&!supplementMode;
   const repairMeasurement=verifiedTask?.mode==='NORMAL'||verifiedTask?.mode==='CONDITIONAL_FT';
   const photoUploadAvailable=repairMeasurement&&!supplementMode&&!signedMode&&serverLoaded&&!taskReadOnly&&!evidenceModel.readOnly&&!frozen;
@@ -1228,9 +1244,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </>:null}
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Vị trí quan sát</Text><MaterialIcons name="place" size={24} color={colors.primaryDark}/></View>
+          <CrewChainageCard view={pmChainage} comparison={positionComparison}/>
           <View style={styles.positionSummary}><MaterialIcons name={draft.locationProof?"location-on":"location-off"} size={22} color={colors.secondary}/><View style={styles.flex}>
             <Text style={typography.labelLg}>{positionSources.choices.find(c=>c.value===draft.locationProof?.checklist)?.label??'Chưa bổ sung vị trí'}</Text>
-            <Text style={styles.positionHintText}>{draft.locationProof?.observedChainageMeters!=null?`Lý trình ${draft.locationProof.observedChainageMeters} m`:draft.locationProof?.observedSlabId?`Ký hiệu tấm: ${draft.locationProof.observedSlabId}`:draft.locationProof?'Chưa có dấu mốc quan sát':visitObservation?'Không bắt buộc với kết quả chuyến kiểm tra':'Cần bổ sung vị trí hiện trường'}</Text>
+            <Text style={styles.positionHintText}>{draft.locationProof?.observedChainageMeters!=null?`Khoảng cách từ đầu tuyến: ${draft.locationProof.observedChainageMeters} m`:draft.locationProof?.observedSlabId?`Ký hiệu tấm: ${draft.locationProof.observedSlabId}`:draft.locationProof?'Chưa có dấu mốc quan sát':visitObservation?'Không bắt buộc với kết quả chuyến kiểm tra':'Cần bổ sung vị trí hiện trường'}</Text>
           </View></View>
           <Button appearance="warm" variant="secondary" style={styles.compactAction} title={taskReadOnly?'Xem vị trí':'Chỉnh vị trí'} disabled={busy||cancelling} onPress={()=>{setNotice('');setShowErrorDetail(false);setShowPosition(true);}}/>
         </Card>
@@ -1239,15 +1256,16 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader subtitle="Vị trí quan sát" showBack onBack={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}/>}>
             <CrewContentTransition ready={showPosition}><View style={styles.positionEditor} pointerEvents={busy||measurementFrozen?'none':'auto'}>
               <View style={styles.positionIntro}><Text style={styles.sectionTitle}>Đối chiếu vị trí thực tế</Text><Text style={styles.muted}>Chọn dấu mốc đã đối chiếu.</Text></View>
+              <CrewChainageCard view={pmChainage} comparison={positionComparison}/>
               <View accessibilityRole="radiogroup" style={styles.choiceRow}>{positionSources.choices.map(({value,label})=>{const selected=locationProof?.checklist===value;return <CrewPressable key={value} disabled={busy||measurementFrozen||taskReadOnly} accessibilityRole="radio" accessibilityState={{selected,disabled:busy||measurementFrozen||taskReadOnly}} style={({pressed})=>[styles.positionOption,selected&&styles.positionOptionSelected,pressed&&styles.refreshPressed]} onPress={()=>{if(verifiedTask&&!busy&&!measurementFrozen&&!taskReadOnly){setLocationProof(chooseCrewPosition(verifiedTask,value));setChainage('');}}}><MaterialIcons name={selected?"radio-button-checked":"radio-button-unchecked"} size={22} color={selected?colors.primaryDark:colors.secondary}/><Text style={[styles.positionChoiceLabel,selected&&styles.positionChoiceSelected]}>{label}</Text></CrewPressable>;})}</View>
           {!locationProof?<View style={styles.positionHint}><MaterialIcons name="info-outline" size={18} color={colors.secondary}/><Text style={styles.positionHintText}>{positionSources.choices.length?'Chọn cách đối chiếu và bổ sung dấu mốc thực tế.':'Nhiệm vụ chưa có dữ liệu dấu mốc hợp lệ để đối chiếu vị trí.'}</Text></View>:null}
           {locationProof?.checklist==='ROUTE_CHAINAGE_MARKINGS_CONFIRMED'?<>
-            {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!measurementFrozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>}
+            {taskReadOnly?<Text style={styles.muted}>{observedOffsetLabel}: {chainage||'Chưa có'}</Text>:<InputField appearance="warm" label={`${observedOffsetLabel} — bắt buộc`} error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={editObservedOffset}/>}
           </>:null}
           {locationProof?.checklist==='SEGMENT_MARKINGS_CONFIRMED'?<>
-            {taskReadOnly?<Text style={styles.muted}>Lý trình: {chainage||'Chưa có'} m</Text>:<>
+            {taskReadOnly?<Text style={styles.muted}>{observedOffsetLabel}: {chainage||'Chưa có'}</Text>:<>
               {positionSources.segments.map(segment=><Button appearance="warm" key={segment.id} variant="secondary" style={[styles.positionSegment,locationProof.observedSegmentId===segment.id&&styles.positionOptionSelected]} title={`${locationProof.observedSegmentId===segment.id?'✓ ':''}Phân đoạn ${segment.sequence} · ${segment.fromOffsetMeters}–${segment.toOffsetMeters} m`} disabled={busy||measurementFrozen} onPress={()=>{if(!busy&&!measurementFrozen)setLocationProof({...locationProof,observedSegmentId:segment.id});}}/>)}
-              <InputField appearance="warm" label="Lý trình quan sát thực tế (m) — bắt buộc" error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={value=>{if(!busy&&!measurementFrozen&&isAllowedMeasurementDraft(value))setChainage(value);}}/>
+              <InputField appearance="warm" label={`${observedOffsetLabel} — bắt buộc`} error={positionInputError??undefined} value={chainage} keyboardType="decimal-pad" onChangeText={editObservedOffset}/>
             </>}
           </>:null}
           {locationProof?.checklist==='SLAB_MARKINGS_CONFIRMED'?(taskReadOnly?<Text style={styles.muted}>Ký hiệu tấm: {locationProof.observedSlabId||'Chưa có'}</Text>:<InputField appearance="warm" label="Ký hiệu tấm đã đối chiếu thực tế" value={locationProof.observedSlabId??''} onChangeText={value=>{if(!busy&&!measurementFrozen)setLocationProof({...locationProof,observedSlabId:value});}}/>):null}

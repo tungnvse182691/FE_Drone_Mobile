@@ -200,6 +200,7 @@ function ui(file,expose,states,extra={},canGoBack=true,routeParams={mode:'AFTER'
  const module={exports:{}},crew=api();
  const loader=require('./helpers/roadfe-screen.cjs').harness();
  extra={'../../src/utils/display-code':loader.load('src/utils/display-code.ts'),
+  '../../src/utils/crew-chainage':loader.load('src/utils/crew-chainage.ts'),
   '../../src/utils/crew-task-location':loader.load('src/utils/crew-task-location.ts'),
   '../../src/api/crewFieldDiscovery':loader.load('src/api/crewFieldDiscovery.ts'),
   '../../src/api/crewLateClaim':loader.load('src/api/crewLateClaim.ts'),...extra};

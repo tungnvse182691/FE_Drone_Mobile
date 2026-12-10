@@ -26,6 +26,8 @@ import { recoverAndDownloadCrewOfflineTask, readOfflineFastTrackEligibility } fr
 import { assertNormalOfflineBatch, fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
 import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../constants/routes';
+import { CrewChainageCard, CrewChainageNotice } from './CrewChainageCard';
+import { compareCrewChainage, crewSnapshotAssessmentPosition, crewSnapshotChainage, crewSnapshotSegmentIds } from '../../utils/crew-chainage';
 
 async function readOfflineTaskForDisplay(identity: QueueIdentity, projectId: string, taskId: string) {
   const source = await readOfflineCrewTask(identity, projectId, taskId);
@@ -321,6 +323,11 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
   const fastTrackView=normalOfflinePresentation({step:fastTrackLocal?fastTrackLocal.operations.length+1:1,beforeReady:true,
     afterReady,phase:fastTrackPacket?.phase??null,operationsConfirmed:startConfirmed&&finishConfirmed,submitted:normalSubmitted});
   const fastTrackNeedsReview=!!fastTrackPacket?.terminalItems?.length;
+  const pmChainage=source&&source.snapshot.originalActorId===identity.actor
+    ?crewSnapshotChainage(source.snapshot,source.facts,projectId,taskId):null;
+  const positionOperation=normalDraft?.offlineRepair?.operations.find(op=>op.kind==='REPAIR_ASSESSMENT')??signedAssessment;
+  const pmComparison=pmChainage&&source&&repair?compareCrewChainage(pmChainage,
+    crewSnapshotAssessmentPosition(source.snapshot,repair.itemId,positionOperation),pmChainage.pin,crewSnapshotSegmentIds(source.facts)):null;
   const openSignedDraft=()=>router.push({pathname:CREW_FIELD_REVIEW,params:{id:taskId,projectId,signed:'1',local:'1'}});
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ offline" showBack fallbackRoute="/(crew)/sync"/>}>
     <Card style={styles.card}>
@@ -333,9 +340,10 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
           <Text style={styles.caption}>{repair?.mode==='Normal'?'Sửa chữa thông thường':repair?.mode==='FastTrack'?'Sửa nhanh':'Đo kiểm hiện trường'} · Bản lưu nhiệm vụ</Text>
         </View>
       </View>
+      {pmChainage?<CrewChainageCard view={pmChainage}/>:null}
       {!normalContinuity?<View style={styles.instructions}>
         <Text style={styles.instructionsLabel}>Hướng dẫn nhiệm vụ</Text>
-        <Text style={styles.instructionBody}>{typeof source?.facts.instructions==='string'?source.facts.instructions:source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.'}</Text>
+        <Text style={styles.instructionBody}>{pmChainage?.instructions || (source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.')}</Text>
       </View>:null}
       {!normalStep&&(!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair))?<View style={styles.snapshotFooter}>
         <Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>
@@ -382,6 +390,8 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         </View>:null}
         {!normalContinuity&&repair.currentExecutionFinishId!=null?<Text style={styles.callout}>Đã ghi nhận kết thúc thi công; đây không phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp hồ sơ riêng khi có nguồn hợp lệ.</Text>:null}
         <View style={styles.finalActions}>
+        {repair.currentExecutionStartId==null&&(!normalContinuity||normalView.action==='start')&&
+          (!fastTrackContinuity||fastTrackView.action==='start')?<CrewChainageNotice comparison={pmComparison}/>:null}
         {fastTrackContinuity?<View style={styles.section}>
           <Text accessibilityLiveRegion="polite" style={styles.taskStatus}>{expiry?'Mốc bắt đầu chưa được xác nhận':fastTrackNeedsReview?'Hồ sơ cần đối soát':fastTrackView.status}</Text>
           {fastTrackLocal?.fastTrack||fastTrackExpiry?<Text style={styles.caption}>Hạn bắt đầu theo quyền đã tải: {new Date(fastTrackLocal?.fastTrack?.windowEnd??fastTrackExpiry!).toLocaleString('vi-VN')}</Text>:null}
@@ -450,7 +460,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     </Card>
     {normalContinuity?<Card style={styles.card}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>Thông tin nhiệm vụ</Text>
-      <View style={styles.instructions}><Text style={styles.instructionsLabel}>Hướng dẫn</Text><Text style={styles.instructionBody}>{typeof source?.facts.instructions==='string'?source.facts.instructions:'Chưa có hướng dẫn trong bản đã tải.'}</Text></View>
+      <View style={styles.instructions}><Text style={styles.instructionsLabel}>Hướng dẫn</Text><Text style={styles.instructionBody}>{pmChainage?.instructions || 'Chưa có hướng dẫn trong bản đã tải.'}</Text></View>
       <View style={styles.instructions}><Text style={styles.instructionsLabel}>Phương án xử lý</Text><Text style={styles.body}>{typeof repair?.repairPlan==='string'&&repair.repairPlan.trim()?repair.repairPlan:'Chưa có phương án trong bản lưu.'}</Text></View>
       <Pressable accessibilityRole="button" accessibilityLabel="Thông tin bản lưu" accessibilityState={{expanded:showSavedDetails}} onPress={()=>setShowSavedDetails(value=>!value)} style={styles.detailsToggle}>
         <Text style={styles.instructionsLabel}>Thông tin bản lưu</Text><MaterialIcons name={showSavedDetails?'expand-less':'expand-more'} size={22} color={colors.secondary} accessible={false}/>

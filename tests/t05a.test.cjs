@@ -129,6 +129,7 @@ function uiHarness(options={}){
  const module={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('app/(crew)/wo-detail.tsx','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>{
   if(n==='react')return react;
+  if(n.endsWith('/utils/crew-chainage'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-chainage.ts');
   if(n.endsWith('/utils/crew-task-location'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-task-location.ts');
   if(n.endsWith('/utils/crew-map-geometry'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-map-geometry.ts');
   if(n==='expo-router')return {useLocalSearchParams:()=>({}),useRouter:()=>({push(){throw Error('unexpected navigation');},replace(){throw Error('unexpected navigation');},back(){throw Error('unexpected navigation');}})};
