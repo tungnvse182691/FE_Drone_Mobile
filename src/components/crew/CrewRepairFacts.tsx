@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
@@ -18,43 +19,59 @@ import type { ReviewResource } from '../../api/crewReviewRequest';
 export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:string}) {
   const [identity]=useState(currentQueueIdentity);
   const [facts,setFacts]=useState<Awaited<ReturnType<typeof readAssignedRepairFacts>>>(null);
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[expanded,setExpanded]=useState(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[expanded,setExpanded]=useState(true);
   const [loaded,setLoaded]=useState(false);
   const [installation,setInstallation]=useState<null|{projectId:string;packageId:string;itemId:string;measureId:string}>(null);
   const [check,setCheck]=useState<typeof installation>(null);
   const [ack,setAck]=useState<null|{resource:NonNullable<typeof installation>;warningId:string}>(null);
   const [review,setReview]=useState<ReviewResource|null>(null);
   const sequence=useRef(0);
-  React.useEffect(()=>()=>{sequence.current++;},[]);
-  const read=async()=>{
-    if(!identity||busy)return;
-    const n=++sequence.current;setBusy(true);setError('');setFacts(null);setLoaded(false);
+  const focused=useRef(false);
+  const read=useCallback(async()=>{
+    if(!identity||!focused.current)return;
+    const n=++sequence.current;setBusy(true);
     try {const result=await readAssignedRepairFacts(identity,projectId,taskId);crewReadGuard(identity);
-      if(n===sequence.current){setFacts(result);setLoaded(true);setExpanded(true);}}
+      if(n===sequence.current){setFacts(result);setError('');setLoaded(true);}}
     catch(e){if(n===sequence.current&&sameQueueIdentity(identity)){
       const status=(e as {response?:{status?:number}})?.response?.status;
+      setFacts(null);setLoaded(false);
       setError(status===403?'Bạn không còn phụ trách nội dung này.':status===404?'Hồ sơ không còn khả dụng.':'Chưa tải được hồ sơ. Vui lòng thử lại.');
     }}finally{if(n===sequence.current)setBusy(false);}
-  };
+  },[identity,projectId,taskId]);
+  useFocusEffect(useCallback(()=>{
+    focused.current=true;
+    void read();
+    return()=>{focused.current=false;sequence.current++;};
+  },[read]));
   try{if(!identity)return null;crewReadGuard(identity);}catch{return null;}
   const decision=facts?.context.finalDecision,requests=facts?.context.reviewRequests??[];
-  return <Card style={styles.card}>
+  const measureCount=facts?.measures.length??0;
+  const assignmentChanged=loaded&&!facts;
+  const summary=[
+    measureCount?`${measureCount} biện pháp an toàn`:null,
+    decision?'Quyết định cuối':null,
+    requests.length?`${requests.length} yêu cầu xem xét`:null,
+  ].filter(Boolean).join(' · ');
+  const showCard=!!(summary||error||assignmentChanged);
+  if(!showCard&&!installation&&!check&&!ack&&!review)return null;
+  return <>
+    {showCard?<Card style={styles.card}>
     <View style={styles.heading}><MaterialIcons name="verified-user" size={20} color={colors.brandGold}/><Text style={[styles.title,styles.flex]}>An toàn và kết quả sửa chữa</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Tải lại an toàn và kết quả" accessibilityState={{busy,disabled:busy}} disabled={busy} onPress={()=>void read()} style={styles.icon}>
         <MaterialIcons name="refresh" size={24} color={colors.secondary}/>
       </Pressable>
     </View>
-    {!loaded?<Button appearance="warm" style={styles.action} variant="secondary" title="Xem hồ sơ phụ trách" loading={busy} onPress={()=>void read()}/>:null}
-    {error?<Text accessibilityLiveRegion="polite" style={styles.notice}>{error}</Text>:null}
-    {loaded&&!facts?<Text style={styles.notice}>Phân công sửa chữa đã thay đổi. Tải lại nhiệm vụ để xem hồ sơ hiện hành.</Text>:null}
-    {facts?<>
+    {busy?<Text accessibilityLiveRegion="polite" style={styles.notice}>Đang tải lại hồ sơ…</Text>:null}
+    {!busy&&error?<Text accessibilityLiveRegion="polite" style={styles.notice}>{error}</Text>:null}
+    {!busy&&assignmentChanged?<Text style={styles.notice}>Phân công sửa chữa đã thay đổi. Tải lại nhiệm vụ để xem hồ sơ hiện hành.</Text>:null}
+    {!busy&&facts&&summary?<>
       <Pressable accessibilityRole="button" accessibilityState={{expanded}} onPress={()=>setExpanded(v=>!v)} style={styles.disclosure}>
-        <Text style={[typography.bodyMd,styles.flex]}>{facts.measures.length} biện pháp an toàn · {requests.length} yêu cầu xem xét</Text>
+        <Text style={[typography.bodyMd,styles.flex]}>{summary}</Text>
         <MaterialIcons name={expanded?'expand-less':'expand-more'} size={24} color={colors.secondary}/>
       </Pressable>
       {expanded?<View style={styles.group}>
-        <View style={styles.section}><Text style={typography.labelLg}>Biện pháp an toàn</Text>
-          {!facts.measures.length?<Text style={styles.hint}>Bạn chưa được giao biện pháp an toàn đang theo dõi.</Text>:facts.measures.map(({data:m},index)=><View key={m.id} style={styles.row}>
+        {measureCount?<View style={styles.section}><Text style={typography.labelLg}>Biện pháp an toàn</Text>
+          {facts.measures.map(({data:m},index)=><View key={m.id} style={styles.row}>
             <MaterialIcons name={m.installedAt?'verified-user':'shield'} size={22} color={colors.brandGold}/>
             <View style={styles.flex}><Text style={typography.labelLg}>Biện pháp {index+1} · {m.installedAt?'Đã lắp đặt':'Chưa lắp đặt'}</Text>
               {m.firstCheckDueAt?<Text style={styles.hint}>Hạn kiểm tra: {crewHistoryTime(m.firstCheckDueAt)}</Text>:null}
@@ -67,22 +84,23 @@ export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:stri
               </View>)}
             </View>
           </View>)}
-        </View>
-        <View style={styles.section}><Text style={typography.labelLg}>Quyết định cuối</Text>
-          <Text style={typography.bodyMd}>{decision?(decision.result==='CONFIRMED'?'Đã xác nhận kết quả':'Đã có quyết định từ quản lý'):'Chưa có quyết định cuối đang hiệu lực.'}</Text>
-          {decision?<Text style={styles.hint}>{crewHistoryTime(decision.at)}</Text>:null}
-          {decision?<Button appearance="warm" variant="secondary" title="Yêu cầu xem xét lại" onPress={()=>setReview({projectId,taskId,packageId:facts.context.packageId,itemId:facts.context.itemId})}/>:null}
-        </View>
+        </View>:null}
+        {decision?<View style={styles.section}><Text style={typography.labelLg}>Quyết định cuối</Text>
+          <Text style={typography.bodyMd}>{decision.result==='CONFIRMED'?'Đã xác nhận kết quả':'Đã có quyết định từ quản lý'}</Text>
+          <Text style={styles.hint}>{crewHistoryTime(decision.at)}</Text>
+          <Button appearance="warm" variant="secondary" title="Yêu cầu xem xét lại" onPress={()=>setReview({projectId,taskId,packageId:facts.context.packageId,itemId:facts.context.itemId})}/>
+        </View>:null}
         {requests.length?<View style={styles.section}><Text style={typography.labelLg}>Yêu cầu xem xét đã gửi</Text>{requests.map(r=><View key={r.requestId} style={styles.request}>
           <Text style={typography.bodyMd}>{r.reason}</Text><Text style={styles.hint}>{crewHistoryTime(r.at)}{decision&&r.decisionId!==decision.decisionId?' · Quyết định trước':''}</Text>
         </View>)}</View>:null}
       </View>:null}
     </>:null}
+    </Card>:null}
     {installation?<CrewSafetyInstallation identity={identity} resource={installation} onClose={()=>setInstallation(null)} onSaved={()=>void read()}/>:null}
     {check?<CrewSafetyCheck identity={identity} resource={check} taskId={taskId} onClose={()=>setCheck(null)} onSaved={()=>void read()}/>:null}
     {ack?<CrewSafetyAcknowledgement identity={identity} resource={ack.resource} warningId={ack.warningId} onClose={()=>setAck(null)} onSaved={()=>void read()}/>:null}
     {review?<CrewReviewRequest identity={identity} resource={review} onClose={()=>setReview(null)} onSaved={()=>void read()}/>:null}
-  </Card>;
+  </>;
 }
 const styles=StyleSheet.create({
   card:{gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},

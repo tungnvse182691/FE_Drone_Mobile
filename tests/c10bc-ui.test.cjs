@@ -32,10 +32,48 @@ test('C10BC mounted sync hides stale identity and ignores late probe after unmou
  h.unmount();active=false;resolve({deviceId:null,capability:{}});await wait();assert.equal(reads,1);assert.equal(h.render(),null);
 });
 
-test('Crew repair facts shows compact authoritative safety/decision readback and hides it after session change',async()=>{
- let active=true,reads=0;const identity={actor:'crew',scope:'A'},facts={context:{finalDecision:{decisionId:'new',result:'CONFIRMED',at:'2026-11-14T00:00:00Z'},reviewRequests:[{requestId:'request',decisionId:'old',reason:'Kiểm tra lại',at:'2026-11-13T00:00:00Z'}]},measures:[{data:{id:'measure',installedAt:null,firstCheckDueAt:null,checks:[],warnings:[],acknowledgements:[],eligibleEvidenceLinks:[]}}]};
- const h=mount('src/components/crew/CrewRepairFacts.tsx','CrewRepairFacts',{'../../api/crewSafetyWorkflow':{currentQueueIdentity:()=>identity,crewReadGuard:()=>{if(!active)throw Error('session');},readAssignedRepairFacts:async()=>{reads++;return facts;}},'../../offline/upload-queue':{sameQueueIdentity:()=>active},'./CrewTaskFacts':{crewHistoryTime:v=>v}},{projectId:'project',taskId:'task'});
- let tree=h.render();assert.equal(reads,0);h.nodes(tree).find(n=>n.props.title==='Xem hồ sơ phụ trách').props.onPress();await wait();tree=h.render();assert.equal(reads,1);assert.match(JSON.stringify(tree),/Đã xác nhận kết quả/);assert.match(JSON.stringify(tree),/Quyết định trước/);assert.match(JSON.stringify(tree),/Chưa lắp đặt/);active=false;assert.equal(h.render(),null);h.unmount();
+const repairDecision={decisionId:'new',result:'CONFIRMED',at:'2026-11-14T00:00:00Z'};
+const repairRequest={requestId:'request',decisionId:'old',reason:'Kiểm tra lại',at:'2026-11-13T00:00:00Z'};
+const repairMeasure={data:{id:'measure',installedAt:null,firstCheckDueAt:null,checks:[],warnings:[],acknowledgements:[],eligibleEvidenceLinks:[]}};
+const emptyRepairFacts={context:{finalDecision:null,reviewRequests:[]},measures:[]};
+function mountRepairFacts(read,isActive=()=>true){
+ const identity={actor:'crew',scope:'A'};
+ return mount('src/components/crew/CrewRepairFacts.tsx','CrewRepairFacts',{
+  '../../api/crewSafetyWorkflow':{currentQueueIdentity:()=>identity,crewReadGuard:()=>{if(!isActive())throw Error('session');},
+   readAssignedRepairFacts:(...args)=>{assert.deepEqual(args,[identity,'project','task']);return read();}},
+  '../../offline/upload-queue':{sameQueueIdentity:isActive},'./CrewTaskFacts':{crewHistoryTime:v=>v},
+ },{projectId:'project',taskId:'task'});
+}
+test('Crew repair facts reads on entry, renders authoritative data, and hides it after session change',async()=>{
+ let active=true,reads=0;
+ const h=mountRepairFacts(async()=>{reads++;return {context:{finalDecision:repairDecision,reviewRequests:[repairRequest]},measures:[repairMeasure]};},()=>active);
+ assert.equal(h.render(),null);await wait();
+ assert.equal(reads,1);
+ const tree=JSON.stringify(h.render());
+ assert.match(tree,/Đã xác nhận kết quả/);assert.match(tree,/Quyết định trước/);assert.match(tree,/Chưa lắp đặt/);
+ active=false;assert.equal(h.render(),null);h.unmount();
+});
+test('Crew repair facts hides the card when confirmed empty and shows each section independently',async()=>{
+ for(const [facts,present,absent] of [
+  [emptyRepairFacts,null,null],
+  [{...emptyRepairFacts,measures:[repairMeasure]},/Xác nhận lắp đặt/,/Quyết định cuối|yêu cầu xem xét/i],
+  [{...emptyRepairFacts,context:{...emptyRepairFacts.context,finalDecision:repairDecision}},/Đã xác nhận kết quả/,/biện pháp an toàn/i],
+  [{...emptyRepairFacts,context:{...emptyRepairFacts.context,reviewRequests:[repairRequest]}},/Kiểm tra lại/,/biện pháp an toàn|quyết định cuối/i],
+ ]){
+  const h=mountRepairFacts(async()=>facts);
+  h.render();await wait();const tree=h.render();
+  if(present){assert.match(JSON.stringify(tree),present);assert.doesNotMatch(JSON.stringify(tree),absent);}
+  else assert.equal(tree,null);
+  h.unmount();
+ }
+});
+test('Crew repair facts keeps a failed read retryable and hides after a successful empty retry',async()=>{
+ let reads=0;
+ const h=mountRepairFacts(async()=>{if(++reads===1)throw Error('offline');return emptyRepairFacts;});
+ h.render();await wait();const tree=h.render();
+ assert.match(JSON.stringify(tree),/Chưa tải được hồ sơ/);
+ h.nodes(tree).find(n=>n.props.accessibilityLabel==='Tải lại an toàn và kết quả').props.onPress();
+ await wait();assert.equal(reads,2);assert.equal(h.render(),null);h.unmount();
 });
 
 test('Crew dedicated map keeps explicit target when route unavailable and selects segments without joining gaps',async()=>{
