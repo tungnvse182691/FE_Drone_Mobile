@@ -156,7 +156,9 @@ const {screen:mount,deferred}=require('./helpers/roadfe-screen.cjs');
 const visitScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
 vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.visit=load('src/api/crewFieldDraft.ts');",visitScope);
 function normalScreen(stage,rows=[],extra={},mode,signedSource=async()=>{throw Error('no_signed_assessment');}){
- const h=harness();let current=h.identity,history=rows.map(row=>({...row,...(row.operation==='assessment'&&!row.payload?{payload:h.command().payload}:{})})),posts=0,resolutions=0;
+ const h=harness(),assessment=h.command();
+ let current=h.identity,history=rows.map(row=>row.operation==='assessment'
+   ?{identity:assessment.identity,payload:assessment.payload,...row}:row),posts=0,resolutions=0;
  const journal={repairAssessmentMatchesDraft:h.assessmentMatchesDraft,currentRepairIdentity:()=>current,sameRepairIdentity:(a,b)=>!!a&&!!b&&['actor','scope','environment','taskId','projectId'].every(k=>a[k]===b[k])};
  const detail=mode==='CONDITIONAL_FT'?{...h.task,mode,repairContext:{...h.task.repairContext,mode:'FAST_TRACK'}}:h.task;
  const s=mount('app/(crew)/wo-detail.tsx',{exportName:'NormalRepairBootstrap',props:{stage,task:{id:h.identity.taskId,projectId:h.identity.projectId,detail,etag:'"'+h.task.version+'"'}},modules:{

@@ -91,7 +91,7 @@ function screen(file, options = {}) {
     if(options.modules?.[name]) {
       if(name.endsWith('/api/crewOfflineJournal')) {
         const {sameOfflinePartition,fastTrackExpiryCheckpoint}=h.load('src/api/crewOfflineJournal.ts');
-        return {sameOfflinePartition,fastTrackExpiryCheckpoint,...options.modules[name]};
+        return {sameOfflinePartition,fastTrackExpiryCheckpoint,subscribeOfflineJournal:()=>()=>{},...options.modules[name]};
       }
       return options.modules[name];
     }

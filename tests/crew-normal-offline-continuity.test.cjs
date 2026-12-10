@@ -1,5 +1,6 @@
+const { p1Dependency } = require('./helpers/fast-track-p1.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-function load(){const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewNormalOfflineState.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:()=>({})});return module.exports;}
+function load(){const module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewNormalOfflineState.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module,exports:module.exports,require:name=>p1Dependency(name)??{}});return module.exports;}
 function fixture(){
  const draft={actor:'crew',scope:'session',environment:'env',projectId:'project',taskId:'task',measurements:[{value:1}],locationProof:null,captures:[{id:'before',purpose:'BEFORE',checksum:'abc',size:8,uri:'private',vault:{id:'vault'},localOnly:true}]};
  const base={schemaVersion:1,originalActorId:'crew',sourceDeviceId:'device',snapshotId:'snapshot',assignmentId:'assignment',taskId:'task',taskVersion:'version',corePayloadHash:'a'.repeat(64)};

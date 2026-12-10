@@ -12,6 +12,8 @@ import { uuidv4 } from '../utils/uuid';
 import { validateFieldMeasurements, fieldVisitObservationAllowed, signedCaptureReady, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from './crewFieldDraft';
 import { isCrewResourceId } from './crewApi';
 import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
+import { fastTrackP1Authority, hasFastTrackP1Snapshot, withinP1Execution } from './crewFastTrackP1Contract';
+import { readFastTrackP1Time } from './crewOfflineTimeAnchor';
 
 /** Explicit local mode: never invoked as a fallback from a forbidden HTTP read.
  * Reconciled snapshot is a preparation source, not current server permission.
@@ -64,7 +66,7 @@ export async function prepareOfflineFieldStart(identity:QueueIdentity,projectId:
   return prepareSignedFieldBatch(identity,projectId,source.registrationId,operations,generateChecksum);
 }
 
-async function buildFieldStart(identity:QueueIdentity,taskId:string,source:Awaited<ReturnType<typeof readOfflineFieldTask>>) {
+async function buildFieldStart(identity:QueueIdentity,taskId:string,source:Awaited<ReturnType<typeof readOfflineFieldTask>>,claimedAt=new Date().toISOString()) {
   const operations:OfflineRecord[]=[];
   const base=(kind:string):OfflineRecord=>{
     const originId=uuidv4();
@@ -78,7 +80,7 @@ async function buildFieldStart(identity:QueueIdentity,taskId:string,source:Await
     accept.corePayloadHash=await fieldCoreHash(accept,generateChecksum);crewReadGuard(identity);operations.push(accept);
   }
   const start=base('FIELD_START');start.dependencies=operations.map(o=>o.originId);
-  start.fieldStart={originId:start.originId,claimedAt:new Date().toISOString(),deviceId:source.deviceId,
+  start.fieldStart={originId:start.originId,claimedAt,deviceId:source.deviceId,
     monotonicMilliseconds:null,bootId:null,offlineProof:null};
   start.corePayloadHash=await fieldCoreHash(start,generateChecksum);crewReadGuard(identity);operations.push(start);
   return operations;
@@ -86,7 +88,10 @@ async function buildFieldStart(identity:QueueIdentity,taskId:string,source:Await
 
 /** Persist the actual start tap; sign one combined packet when the draft is ready. */
 export async function recordOfflineFieldStart(identity:QueueIdentity,projectId:string,taskId:string) {
-  const source=await readOfflineFieldTask(identity,projectId,taskId);crewReadGuard(identity);
+  const source=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+  const p1=hasFastTrackP1Snapshot(source.snapshot)?fastTrackP1Authority(source.snapshot,projectId,identity.actor):null;
+  if(discoveryRequiresOnlineStart(source.facts))throw Error('field_observation_online_start_required');
+  if(source.facts.repair!=null&&!p1)throw Error('offline_field_repair_source_not_supported');
   if(!['NewAssigned','Accepted'].includes(String(source.facts.status)))throw Error('offline_field_start_not_available');
   const rows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
   if(rows.some(r=>r.projectId===projectId&&r.proof.kind==='signed-field-batch'&&
@@ -96,11 +101,16 @@ export async function recordOfflineFieldStart(identity:QueueIdentity,projectId:s
   const runtime=await openFieldRuntime(context),draft=await loadFieldDraft(context,runtime);crewReadGuard(identity);
   if(draft.command||draft.result||draft.supplement||draft.repairClaim)throw Error('field_command_pending');
   if(draft.offlineStart){validateLocalStart(draft,source,identity);return draft;}
+  if(p1){
+    await readValidatedCrewEditorTask(identity,projectId,taskId,source.snapshot);crewReadGuard(identity);
+  }
+  const time=p1?await readFastTrackP1Time(identity,projectId,source.registrationId,source.deviceId):null;
+  if(p1&&(!time||!withinP1Execution(time.ms,p1)))throw Error('fast_track_offline_execution_expired');
   draft.offlineStart={snapshotId:source.snapshot.id,registrationId:source.registrationId,deviceId:source.deviceId,
-    operations:await buildFieldStart(identity,taskId,source)};
+    operations:await buildFieldStart(identity,taskId,source,time?.claimedAt),...(p1?{p1AuthorityId:p1.authorityId}:{})};
   await runtime.write(draft);crewReadGuard(identity);return draft;
 }
-function validateLocalStart(draft:FieldDraft,source:Awaited<ReturnType<typeof readOfflineFieldTask>>,identity:QueueIdentity) {
+export function validateLocalStart(draft:FieldDraft,source:Awaited<ReturnType<typeof readOfflineFieldTask>>,identity:QueueIdentity) {
   const local=draft.offlineStart,ops=local?.operations;
   if(!local||local.snapshotId!==source.snapshot.id||local.registrationId!==source.registrationId||local.deviceId!==source.deviceId||
     !ops||ops.length!==(source.facts.status==='NewAssigned'?2:1)||ops.at(-1)?.kind!=='FIELD_START'||

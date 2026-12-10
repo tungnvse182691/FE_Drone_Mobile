@@ -9,6 +9,7 @@ function mountCrewLayout(pathname){
     'expo-router':{Stack:'Stack',usePathname:()=>pathname},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},
     '../../src/components/BottomNav':{BottomNav:'BottomNav'},
+    '../../src/hooks/useFastTrackP1AutoSync':{useFastTrackP1AutoSync:()=>{}},
   }});
   s.render();
   const nav=s.nodes().find(n=>n.type==='BottomNav');

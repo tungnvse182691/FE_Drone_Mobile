@@ -3,7 +3,7 @@ export { verifyNormalOfflineCapture } from './crewNormalOfflineSource';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { currentFieldContext, openFieldRuntime, loadFieldDraft, signedCaptureReady, prepareFieldRepairClaim, uploadAndSubmitFieldDraft, submitFieldDraft, readHistoricalFieldDraft } from './crewFieldDraft';
-import { assertNormalOfflineBatch, openOfflineJournal, sameOfflineOperations, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
+import { assertNormalOfflineBatch, openOfflineJournal, publishQueueChange, sameOfflineOperations, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
 import { validateRepairInput, validateSignedRepairAssessment, prepareRepairAttempt, dispatchRepair, repairRuntime } from './crewRepairWorkflow';
 import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
 import { repairCoreHash, parseOfflineAttachedPreservingDecimals, type OfflineRecord } from './crewOfflineProtocol';
@@ -14,6 +14,7 @@ import { reconcileDeviceSessionForProject } from './crewOfflinePreparation';
 import { currentRepairIdentity, openRepairJournal, type RepairJournalRecord } from './crewRepairDraft';
 import { readNormalOfflineFinishClaim } from './crewNormalOfflineReadback';
 import { offlineRepairDossierTaskId, normalOfflineFinish, validateNormalOfflineProgress } from './crewNormalOfflineState';
+import { matchesFastTrackP1Attempt, readFastTrackP1AttemptSource } from './crewFastTrackP1Closeout';
 
 async function load(identity:QueueIdentity,projectId:string,taskId:string,allowSubmitted=false) {
   crewReadGuard(identity);
@@ -35,7 +36,7 @@ export async function recordNormalOfflineStep(identity:QueueIdentity,projectId:s
   const s=await source(identity,projectId,taskId);await noPacket(identity,projectId,taskId);
   const {runtime,draft}=await load(identity,projectId,taskId);crewReadGuard(identity);
   const p=draft.offlineRepair;
-  if(p?.fastTrack)throw Error('normal_offline_not_available');
+  if(p?.fastTrack||p?.fastTrackP1)throw Error('normal_offline_not_available');
   if(p){validateNormalOfflineProgress(p,draft);matches(p,s);}
   const index=step==='assessment'?0:step==='start'?1:2;
   if((p?.operations.length??0)!==index||index===0&&draft.repairClaim)throw Error('normal_offline_step_invalid');
@@ -71,7 +72,7 @@ export async function recordNormalOfflineStep(identity:QueueIdentity,projectId:s
 /** Seal exactly once after all physical events. Persistence guard shares the journal INSERT transaction. */
 export async function sealNormalOfflineRepair(identity:QueueIdentity,projectId:string,taskId:string) {
   const {draft}=await load(identity,projectId,taskId,true),p=draft.offlineRepair;
-  if(!p||!normalOfflineFinish(draft))throw Error('normal_offline_after_required');
+  if(!p||p.fastTrackP1||!normalOfflineFinish(draft))throw Error('normal_offline_after_required');
   const rows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
   const existing=rows.find(row=>row.projectId===projectId&&row.proof.kind==='signed-field-batch'&&row.identity.scope===draft.scope&&sameOfflinePartition(row.identity,identity)&&
     sameOfflineOperations(parseOfflineAttachedPreservingDecimals(row.body).operations as OfflineRecord[],p.operations));
@@ -102,7 +103,11 @@ export async function normalOfflineCloseoutConfirmed(identity: QueueIdentity, re
   const context = currentFieldContext(record.projectId, taskId), repair = currentRepairIdentity(record.projectId, taskId);
   if (!context || !repair) return false;
   const draft = await readHistoricalFieldDraft(context, record.identity.scope);crewReadGuard(identity);
-  assertNormalOfflineBatch(record, draft, identity);
+  const progress = assertNormalOfflineBatch(record, draft, identity);
+  if (progress.fastTrackP1) {
+    const rows = await (await openRepairJournal(repair)).history();crewReadGuard(identity);
+    return rows.some(row => row.phase === 'CONFIRMED' && matchesFastTrackP1Attempt(row,record,progress));
+  }
   if (draft.command?.phase !== 'confirmed') return false;
   const rows = await (await openRepairJournal(repair)).history();crewReadGuard(identity);
   return rows.some(row => row.phase === 'CONFIRMED' && matchingAttempt(row, draft));
@@ -139,6 +144,20 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
     crewReadGuard(identity);
     if (synced.phase !== 'RECONCILED') return {record:synced,submitted:false};
     onStage?.('closeout');
+    if (progress.fastTrackP1) {
+      const repair = currentRepairIdentity(projectId,taskId);
+      if (!repair) throw Error('repair_session_changed');
+      const repairOps = {...repairRuntime(repair),signedP1Attempt:
+        (task:Parameters<typeof readFastTrackP1AttemptSource>[3])=>readFastTrackP1AttemptSource(identity,synced,progress,task)};
+      const history = await (await repairOps.journal(repair)).history();crewReadGuard(identity);
+      const prior = history.filter(row=>row.operation==='attempt').at(-1);
+      if (prior && !matchesFastTrackP1Attempt(prior,synced,progress)) throw Error('repair_claim_source_changed');
+      const attempt = prior ?? await prepareRepairAttempt(repair,repairOps);crewReadGuard(identity);
+      const result = await dispatchRepair(repair,attempt.key,repairOps);crewReadGuard(identity);
+      const submitted=result.phase==='CONFIRMED'&&matchesFastTrackP1Attempt(result,synced,progress);
+      if(submitted)publishQueueChange(synced);
+      return {record:synced,submitted,closeoutPhase:result.phase};
+    }
     const originalContext = {...context,scope:record.identity.scope};
     const runtime = await openFieldRuntime(originalContext,identity,synced);crewReadGuard(identity);
     let draft = await loadFieldDraft(originalContext,runtime);crewReadGuard(identity);

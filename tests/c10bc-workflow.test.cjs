@@ -1,3 +1,4 @@
+const { p1Dependency } = require('./helpers/fast-track-p1.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),axios=require('axios'),{randomUUID}=require('node:crypto');
 const {ready,missing,bridge}=require('./helpers/crew-native-capability.cjs');
 test('admission continuation binds every source identity and signed capture without rewriting the batch',()=>{
@@ -14,7 +15,7 @@ test('admission continuation binds every source identity and signed capture with
  for(const status of ['CONFLICT','REJECTED','STALE_SNAPSHOT','invented'])assert.throws(()=>a.validateAdmissionSource(record,{...item,admission:{...admission,status}}),/admission/);
  assert.equal(record.body,before);
 });
-function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(n==='../api/crewFieldReadback'&&file==='src/offline/crewSignedSync.ts')return load('src/api/crewFieldReadback.ts',{});if(!(n in deps))throw Error('unmocked '+n);return deps[n];},Date,URL});return m.exports;}
+function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(n==='../api/crewFieldReadback'&&file==='src/offline/crewSignedSync.ts')return load('src/api/crewFieldReadback.ts',{});if(n==='../utils/crew-chainage')return load('src/utils/crew-chainage.ts',{});if(n in deps)return deps[n];const fallback=p1Dependency(n);if(fallback)return fallback;throw Error('unmocked '+n);},Date,URL});return m.exports;}
 const {isCrewResourceId}=load('src/api/crewApi.ts',{'axios':axios,'./client':{},'./problemDetails':{},'../offline/upload-queue':{},'./crewAssignmentAuthority':{}});
 const {discoveryRequiresOnlineStart}=load('src/api/crewOfflineField.ts',{
  './crewApi':{isCrewResourceId},'./crewEvidenceCoordinates':{},'./crewOfflineEditorStorage':{},'./crewSafetyWorkflow':{},

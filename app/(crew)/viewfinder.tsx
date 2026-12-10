@@ -62,6 +62,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
   const [postRepairCapture,setPostRepairCapture]=useState(false);
   const [cameraShooting, setCameraShooting] = useState(false);
   const [locationStatus, setLocationStatus] = useState<'locating' | 'ready' | 'unavailable'>('locating');
+  const p1AfterOnly=params.signed==='1'&&!!draft?.offlineRepair?.fastTrackP1&&!!draft.repairClaim;
   const normalAfter=mode==='after'&&(task.detail?.mode==='NORMAL'||task.detail?.mode==='CONDITIONAL_FT');
   const afterBlocked=normalAfter&&(!draft?.repairClaim||!postRepairCapture);
   const activeRef=useRef(false),savingRef=useRef(false),pickerRef=useRef(false),cameraShootingRef=useRef(false);
@@ -146,7 +147,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
         </Text>
       </View>
 
-      {task.detail?.purpose === 'PostRepair' ? (
+      {task.detail?.purpose === 'PostRepair' || p1AfterOnly ? (
         <View style={styles.thumb}>
           <MaterialIcons name="image" size={18} color={terrain.onHeaderMuted} />
           <View style={[styles.thumbCheck, afterReady ? styles.thumbCheckGold : styles.thumbCheckPending]}>
@@ -230,7 +231,7 @@ function CrewViewfinderScreenContent({ task }: { task: CrewTask }) {
         </CrewPressable>
 
         <View style={styles.modePills}>
-          {MODES.filter(item=>measureOnly?item.key==='measurement':item.key!=='after'||task.detail?.purpose==='PostRepair').map((item) => {
+          {MODES.filter(item=>p1AfterOnly?item.key==='after':measureOnly?item.key==='measurement':item.key!=='after'||task.detail?.purpose==='PostRepair').map((item) => {
             const active = item.key === mode;
             return (
               <CrewPressable

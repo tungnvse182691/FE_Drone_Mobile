@@ -52,7 +52,7 @@ export function signedCaptureReady(c:FieldCapture):boolean {
 export interface FieldDraft extends FieldContext {
   recoveredFrom?: { scope: string; recoveredAt: string };
   /** Physical local start, awaiting a single combined signed FIELD packet. */
-  offlineStart?: {snapshotId:string;registrationId:string;deviceId:string;operations:import('./crewOfflineProtocol').OfflineRecord[]};
+  offlineStart?: {snapshotId:string;registrationId:string;deviceId:string;p1AuthorityId?:string;operations:import('./crewOfflineProtocol').OfflineRecord[]};
   offlineRepair?: import('./crewNormalOfflineState').NormalOfflineProgress;
   captures: FieldCapture[]; measurements: crew.FieldMeasurementInput[];
   locationProof: crew.FieldPositionProofInput | null;
@@ -404,7 +404,8 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
       if(localTask)crew.validateCrewTaskDetail(detail.data,detail.etag,context.projectId,context.taskId,context.actor);
       const reason = localTask&&localFieldStartAllowsCapture(draft,detail.data,context.actor)?null:crew.fieldCapabilityBlock(detail.data,detail.etag,context.actor,'capture');
       if (reason) throw new Error(reason);
-      if (purpose === 'AFTER' && detail.data.purpose !== 'PostRepair') throw new Error('Ảnh sau sửa chỉ hợp lệ với nhiệm vụ sau sửa chữa.');
+      if (purpose === 'AFTER' && detail.data.purpose !== 'PostRepair' && !(localTask&&draft.offlineRepair?.fastTrackP1))
+        throw new Error('Ảnh sau sửa chỉ hợp lệ với nhiệm vụ sau sửa chữa.');
       if (purpose==='AFTER'&&['NORMAL','CONDITIONAL_FT'].includes(detail.data.mode??'')) {
         if(draft.offlineRepair&&draft.repairClaim?.timeBasis==='LOCAL_CLAIMED') {
           const owner=runtime.authority??currentQueueIdentity();

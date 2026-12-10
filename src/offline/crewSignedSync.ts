@@ -9,6 +9,7 @@ import { dispatchOfflineIntent, readOfflineResource, validateDevice, validateSna
   type DeviceRegistration, type SourceSnapshot, type OfflineBatchReceipt, type OfflineItemReceipt } from '../api/crewOfflineWorkflow';
 import { inspectOfflineDevice, deviceBinding, readLocalOfflineSources, crewOfflineNative } from '../api/crewOfflineDevice';
 import { uuidv4 } from '../utils/uuid';
+import { fastTrackP1Authority, hasFastTrackP1Snapshot, p1BatchParts } from '../api/crewFastTrackP1Contract';
 
 /** Explicit Sync action. Reload durable state; stale screen data never supplies
  * new bytes/key. After process death, inspect origins before exact replay.
@@ -101,12 +102,16 @@ export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string
 export function prepareSignedFieldBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256) {
   return prepareSignedBatch(identity,projectId,registrationId,input,sha,false);
 }
-async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard,fastTrackDossier=false) {
+export function prepareSignedFastTrackP1Batch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,persistenceGuard:OfflinePrepareGuard) {
+  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true,undefined,false,persistenceGuard,false,true);
+}
+async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard,fastTrackDossier=false,fastTrackP1=false) {
   const offlineNative=crewOfflineNative(identity);
   crewReadGuard(identity);
   if(!offlineNative||input.length<1||input.length>1000)throw Error('offline_batch_invalid');
   // Freeze caller input before the first await; lexical decimals remain strings in their wrapper.
   const operations=snapshotOperations(input);
+  if(fastTrackP1&&!p1BatchParts(operations))throw Error('fast_track_offline_batch_invalid');
   operations.forEach(validateNewOfflineOperation);
   const probe=await inspectOfflineDevice(identity);
   await requireOfflineNativeAcceptance(identity,probe.capability);crewReadGuard(identity);
@@ -118,11 +123,15 @@ async function prepareSignedBatch(identity:QueueIdentity,projectId:string,regist
   if(keys.signingPublicKey!==device.signingPublicKey||keys.encryptionPublicKey!==device.encryptionPublicKey)throw Error('offline_key_mismatch');
   const descriptors:OfflineRecord[]=[];
   for(const o of operations) {
-    if(!(repairMode?['FIELD_ACCEPT','FIELD_START','REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH']:['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION']).includes(String(o.kind))||o.originalActorId!==identity.actor||o.sourceDeviceId!==probe.deviceId)throw Error('offline_operation_source_invalid');
+    if(!(repairMode?['FIELD_ACCEPT','FIELD_START','REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH',...(fastTrackP1?['FIELD_SUBMISSION']:[])]:['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION']).includes(String(o.kind))||o.originalActorId!==identity.actor||o.sourceDeviceId!==probe.deviceId)throw Error('offline_operation_source_invalid');
     const snapshot=local.snapshots.find(s=>s.id===o.snapshotId);
     if(!snapshot)throw Error('offline_verified_snapshot_not_downloaded');
     validateSnapshot(snapshot,identity,{id:String(o.snapshotId),taskId:String(o.taskId),assignmentId:String(o.assignmentId),deviceRegistrationId:registrationId,taskVersion:String(o.taskVersion)});
-    if(repairMode)validateRepairSnapshot(snapshot,identity,(o.repair as OfflineRecord|null)?.resourceId);
+    if(repairMode) {
+      validateRepairSnapshot(snapshot,identity,(o.repair as OfflineRecord|null)?.resourceId);
+      if(hasFastTrackP1Snapshot(snapshot)!==fastTrackP1)throw Error('fast_track_offline_authority_invalid');
+      if(fastTrackP1)fastTrackP1Authority(snapshot,projectId,identity.actor);
+    }
     else if((snapshot.snapshot as OfflineRecord)?.repair!=null)throw Error('offline_repair_snapshot_source_required');
     descriptors.push(await describeOfflineOperation(o,sha));crewReadGuard(identity);
   }
@@ -136,6 +145,7 @@ async function prepareSignedBatch(identity:QueueIdentity,projectId:string,regist
   return journal.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/sync',key:uuidv4(),body,
     proof:{kind:'signed-field-batch',sourceBatchId:batchId,registrationId,deviceId:probe.deviceId,manifest,descriptors,
       ...(fastTrackDossier?{fastTrackDossier:true}:{}),
+      ...(fastTrackP1?{fastTrackP1:true}:{}),
       ...(serverAssessmentOnly?{serverAssessmentOnly:true}:{}),
       ...(operations.filter(o=>o.kind==='FIELD_START').length===1
         ?{fieldStartTaskId:operations.find(o=>o.kind==='FIELD_START')!.taskId}:{} )}},persistenceGuard);

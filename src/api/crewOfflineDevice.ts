@@ -1,6 +1,6 @@
 import { apiClient } from './client';
 import { crewReadGuard } from './crewSafetyWorkflow';
-import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail, isCrewResourceId } from './crewApi';
+import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, validateCrewTaskDetail, isCrewResourceId } from './crewApi';
 import { offlineP1363, offlineSigningPublicKey } from './crewOfflineCrypto';
 import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
@@ -87,11 +87,28 @@ export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:str
   validateCrewTaskDetail(t.data,t.etag,projectId,taskId,identity.actor);
   if(!isCrewResourceId(t.data.assignmentId)||!['NewAssigned','Accepted','InProgress','SupplementRequired'].includes(t.data.status??''))throw Error('offline_assignment_not_active');
   const j=await openOfflineJournal(identity);
+  const repair = t.data.repairContext;
+  let prepareFastTrackOffline = t.data.mode === 'CONDITIONAL_FT' && !t.data.fieldDiscoveryId &&
+    repair?.mode === 'FAST_TRACK' && repair.status === 'Assigned' && !repair.executionTime?.start &&
+    !repair.executionTime?.finish && !repair.attempt && ['NewAssigned','Accepted','InProgress'].includes(t.data.status ?? '') &&
+    !(await j.list()).some(row => row.projectId === projectId && row.proof.kind === 'signed-field-batch' &&
+      (JSON.parse(row.body).operations as {taskId?: string}[] | undefined)?.some(op => op.taskId === taskId));
+  crewReadGuard(identity);
+  // An online assessment leaves API080's repair status at Assigned. Preserve P0
+  // for that item; API146 is read only during online preparation, never at START.
+  if(prepareFastTrackOffline&&t.data.status==='InProgress'&&repair){
+    const {data:view,etag}=await getRepairEligibilityReal(projectId,repair.packageId,repair.itemId);
+    crewReadGuard(identity);
+    if(view.itemId!==repair.itemId||view.bindingId!==repair.bindingId||
+      !/^h4-eligibility-v1-[a-f0-9]{64}$/.test(view.version)||etag!==`"${view.version}"`||
+      (view.assessmentId!=null&&!isCrewResourceId(view.assessmentId)))throw Error('offline_fasttrack_authority_source_required');
+    prepareFastTrackOffline=view.assessmentId==null;
+  }
   // A predecessor requests a fresh server snapshot. RepairItem has its own
   // rowversion; an unchanged task version cannot prove repair facts are fresh.
   // Journal uniqueness serializes successors and refuses unresolved history.
   return j.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/snapshots',key:uuidv4(),
-    body:JSON.stringify({deviceRegistrationId:registrationId,taskId}),proof:{kind:'snapshot',assignmentId:t.data.assignmentId,taskVersion:t.data.version,
+    body:JSON.stringify({deviceRegistrationId:registrationId,taskId,...(prepareFastTrackOffline?{prepareFastTrackOffline:true}:{})}),proof:{kind:'snapshot',assignmentId:t.data.assignmentId,taskVersion:t.data.version,
       ...(previousSnapshotIntentId?{previousSnapshotIntentId}:{})}});
 }
 

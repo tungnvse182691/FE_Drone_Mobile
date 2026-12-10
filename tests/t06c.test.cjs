@@ -203,6 +203,7 @@ function screen(file,name,states,overrides={}){
  const draft={...identity,captures:[],measurements:[]};
  const loader=require('./helpers/roadfe-screen.cjs').harness();
  const deps={'../../src/utils/display-code':loader.load('src/utils/display-code.ts'),react:React,'react-native':{StyleSheet:{create:v=>v}},'expo-status-bar':{StatusBar:'StatusBar'},'expo-router':{useRouter:()=>({push:v=>routes.push(v)}),useFocusEffect:f=>f(),useIsFocused:()=>true,useLocalSearchParams:()=>({mode:'AFTER'})},
+ '../../src/utils/crew-chainage':loader.load('src/utils/crew-chainage.ts'),
  '../../src/api/crewNormalOfflineReadback':loader.load('src/api/crewNormalOfflineReadback.ts'),
  '../../src/design-tokens':require('./helpers/design-tokens.cjs'),'./tasks':{useCrewIdentity:()=>({user:{id:ids.actor},scope:'session'})},
  '../../src/api/crewApi':{repairExecutionBlock:()=>null,fieldCapabilityBlock:()=>null},

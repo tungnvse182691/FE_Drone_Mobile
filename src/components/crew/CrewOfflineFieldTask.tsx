@@ -23,11 +23,14 @@ import { normalOfflinePresentation } from '../../utils/crew-normal-offline-prese
 import { crewTaskDisplayCode } from '../../utils/display-code';
 import { DisplayCodeText } from '../DisplayCodeText';
 import { recoverAndDownloadCrewOfflineTask, readOfflineFastTrackEligibility } from '../../api/crewOfflinePreparation';
-import { assertNormalOfflineBatch, fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
+import { assertNormalOfflineBatch, fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, subscribeOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
+import type { OfflineBatchReceipt } from '../../api/crewOfflineWorkflow';
 import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../constants/routes';
 import { CrewChainageCard, CrewChainageNotice } from './CrewChainageCard';
 import { compareCrewChainage, crewSnapshotAssessmentPosition, crewSnapshotChainage, crewSnapshotSegmentIds } from '../../utils/crew-chainage';
+import { fastTrackP1Authority, hasFastTrackP1Snapshot } from '../../api/crewFastTrackP1Contract';
+import { recordFastTrackP1Step, sealFastTrackP1 } from '../../api/crewFastTrackP1';
 
 async function readOfflineTaskForDisplay(identity: QueueIdentity, projectId: string, taskId: string) {
   const source = await readOfflineCrewTask(identity, projectId, taskId);
@@ -80,10 +83,11 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         const loaded=await readOfflineTaskForDisplay(identity,projectId,taskId);
         const rows=await (await openOfflineJournal(identity)).list();
         const isFastTrack=(loaded.facts.repair as Record<string,unknown>|null)?.mode==='FastTrack';
+        const isP1=hasFastTrackP1Snapshot(loaded.snapshot);
         const repair=loaded.facts.repair as Record<string,unknown>|null;
-        const binding=isFastTrack&&loaded.facts.status==='InProgress'&&repair?.currentAssessmentId==null&&repair?.currentExecutionFinishId==null?offlineRepairStopConditionsBinding(identity,projectId,taskId,loaded.snapshot):null;
+        const binding=isFastTrack&&(isP1||loaded.facts.status==='InProgress')&&repair?.currentAssessmentId==null&&repair?.currentExecutionFinishId==null?offlineRepairStopConditionsBinding(identity,projectId,taskId,loaded.snapshot):null;
         const observations=binding?await readOfflineRepairStopConditions(identity,projectId,taskId,binding):null;
-        const fastTrack=isFastTrack
+        const fastTrack=isFastTrack&&!isP1
           ?await readOfflineFastTrackEligibility(identity,projectId,loaded.snapshot).catch(()=>null):null;
         const canFinish=isFastTrack&&repair?.currentExecutionStartId!=null&&repair?.currentExecutionFinishId==null
           ?await canPrepareOfflineRepairFinish(identity,projectId,taskId).catch(()=>false):false;
@@ -91,7 +95,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         const {record: selected,dossier}=selectTaskRecord(rows,identity,projectId,taskId);
         const normalLocal=repair?.mode==='Normal'&&(dossier||repair.currentAssessmentId==null&&repair.currentExecutionStartId==null);
         let draft: FieldDraft|null=null;
-        if(context&&isFastTrack&&dossier?.proof.fastTrackDossier===true){
+        if(context&&isFastTrack&&(dossier?.proof.fastTrackDossier===true||dossier?.proof.fastTrackP1===true)){
           try{
             draft=await readHistoricalFieldDraft(context,dossier.identity.scope);
             assertNormalOfflineBatch(dossier,draft,identity);
@@ -112,6 +116,22 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     })();
     return()=>{active=false;live.current=false;};
   },[identity,projectId,taskId]));
+  useFocusEffect(useCallback(() => {
+    let active = true, sequence = 0;
+    const update = async () => {
+      const current = ++sequence;
+      const rows = await (await openOfflineJournal(identity)).list();
+      const { dossier } = selectTaskRecord(rows, identity, projectId, taskId);
+      if (!dossier || dossier.proof.fastTrackP1 !== true) return;
+      const submitted = await normalOfflineCloseoutConfirmed(identity, dossier);
+      if (active && current === sequence && sameQueueIdentity(identity)) {
+        setRecord(dossier);
+        setNormalSubmitted(submitted);
+      }
+    };
+    const unsubscribe = subscribeOfflineJournal(identity, () => void update().catch(() => undefined));
+    return () => { active = false; unsubscribe(); };
+  }, [identity,projectId,taskId]));
   const prepare=async()=>{
     if(!identity||running.current||!sameQueueIdentity(identity))return;
     running.current=true;setBusy(true);setNotice('');
@@ -140,10 +160,11 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       const loaded=await readOfflineTaskForDisplay(identity,projectId,taskId);
       const rows=await (await openOfflineJournal(identity)).list();
       const isFastTrack=(loaded.facts.repair as Record<string,unknown>|null)?.mode==='FastTrack';
+      const isP1=hasFastTrackP1Snapshot(loaded.snapshot);
       const repair=loaded.facts.repair as Record<string,unknown>|null;
-      const binding=isFastTrack&&loaded.facts.status==='InProgress'&&repair?.currentAssessmentId==null&&repair?.currentExecutionFinishId==null?offlineRepairStopConditionsBinding(identity,projectId,taskId,loaded.snapshot):null;
+      const binding=isFastTrack&&(isP1||loaded.facts.status==='InProgress')&&repair?.currentAssessmentId==null&&repair?.currentExecutionFinishId==null?offlineRepairStopConditionsBinding(identity,projectId,taskId,loaded.snapshot):null;
       const observations=binding?await readOfflineRepairStopConditions(identity,projectId,taskId,binding):null;
-      const fastTrack=isFastTrack
+      const fastTrack=isFastTrack&&!isP1
         ?await readOfflineFastTrackEligibility(identity,projectId,loaded.snapshot).catch(()=>null):null;
       const canFinish=isFastTrack&&repair?.currentExecutionStartId!=null&&repair?.currentExecutionFinishId==null
         ?await canPrepareOfflineRepairFinish(identity,projectId,taskId).catch(()=>false):false;
@@ -248,6 +269,29 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     }finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
   };
   const queryClient = useQueryClient();
+  const p1Action=async(action:'assessment'|'start'|'finish'|'seal')=>{
+    if(running.current||!sameQueueIdentity(identity))return;
+    running.current=true;setBusy(true);setNotice('');
+    try {
+      if(action==='seal'){
+        const saved=await sealFastTrackP1(identity,projectId,taskId);
+        if(live.current&&sameQueueIdentity(identity))setRecord(saved);
+      }else {
+        const saved=await recordFastTrackP1Step(identity,projectId,taskId,action,stopSource??undefined);
+        if(live.current&&sameQueueIdentity(identity))setNormalDraft(saved);
+      }
+    }catch(error){
+      const code=(error as Error)?.message;
+      if(live.current&&sameQueueIdentity(identity))setNotice(repairDraftInputMessage(error)??(
+        code==='fast_track_offline_execution_expired'?'Đã hết hạn thi công. Dữ liệu đã lưu vẫn được giữ.':
+        code==='fast_track_offline_time_anchor_required'?'Không xác nhận được mốc thời gian để thực hiện bước này. Giữ nguyên hồ sơ để đối soát.':
+        code==='fast_track_offline_measurement_policy'?'Số đo chưa đúng đơn vị hoặc ngoài giới hạn cho phép. Kiểm tra lại trước khi thi công.':
+        code==='fast_track_offline_stop_conditions'?'Chỉ được thi công khi tất cả điều kiện dừng đã được xác nhận là Không.':
+        code==='fast_track_offline_position_required'?'Xác nhận vị trí thực tế theo nhiệm vụ trước khi thi công.':
+        code==='fast_track_offline_before_time_invalid'?'Ảnh trước sửa cần được chụp sau khi quyền thi công được cấp và trước khi bắt đầu sửa.':
+        fieldErrorMessage(error)));
+    }finally{running.current=false;if(live.current&&sameQueueIdentity(identity))setBusy(false);}
+  };
   const normalAction=async(action:'assessment'|'start'|'finish'|'seal'|'sync')=>{
     if(running.current||!sameQueueIdentity(identity))return;
     running.current=true;setBusy(true);setNotice('');
@@ -329,6 +373,16 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
   const pmComparison=pmChainage&&source&&repair?compareCrewChainage(pmChainage,
     crewSnapshotAssessmentPosition(source.snapshot,repair.itemId,positionOperation),pmChainage.pin,crewSnapshotSegmentIds(source.facts)):null;
   const openSignedDraft=()=>router.push({pathname:CREW_FIELD_REVIEW,params:{id:taskId,projectId,signed:'1',local:'1'}});
+  const p1=!!source&&hasFastTrackP1Snapshot(source.snapshot)||record?.proof.fastTrackP1===true;
+  let p1Authority=normalDraft?.offlineRepair?.fastTrackP1;
+  if(!p1Authority&&p1&&source){
+    try{p1Authority=fastTrackP1Authority(source.snapshot,projectId,identity.actor);}catch{/* Fail closed in the actions below. */}
+  }
+  const p1Started=localStarted||state==='InProgress';
+  const p1Packet=record?.proof.fastTrackP1===true?record:null;
+  const intake=(p1Packet?.receipt as OfflineBatchReceipt | undefined)?.fastTrackOfflineIntake;
+  const p1EvidenceDue=intake&&p1Authority&&intake.authorityId===p1Authority.authorityId&&intake.syncDueAt===p1Authority.syncDueAt&&
+    Date.parse(intake.evidenceDueAt)-Date.parse(intake.admittedAt)===86_400_000?intake.evidenceDueAt:null;
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ offline" showBack fallbackRoute="/(crew)/sync"/>}>
     <Card style={styles.card}>
       <View style={styles.headingRow}>
@@ -345,13 +399,44 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         <Text style={styles.instructionsLabel}>Hướng dẫn nhiệm vụ</Text>
         <Text style={styles.instructionBody}>{pmChainage?.instructions || (source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.')}</Text>
       </View>:null}
-      {!normalStep&&(!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair))?<View style={styles.snapshotFooter}>
+      {!normalStep&&!p1Packet&&!(p1&&localStarted)&&(!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair))?<View style={styles.snapshotFooter}>
         <Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>
       </View>:null}
     </Card>
     <Card style={styles.card}>
       <Text style={styles.sectionLabel}>{normalContinuity?'Tiến trình thực hiện':'Bước tiếp theo'}</Text>
-      {repair?<>
+      {p1?<>
+        <Text accessibilityLiveRegion="polite" style={styles.taskStatus}>{normalSubmitted?'Chờ PM duyệt':p1Packet?.terminalItems?.length?'Hồ sơ cần đối soát':p1Packet?.phase==='RECONCILED'?'Chờ hoàn tất nộp hồ sơ':p1Packet?.phase==='RECEIVED'?'Đang chờ máy chủ xác minh':p1Packet?'Chờ đồng bộ':normalStep>=3?'Đã kết thúc thi công trên thiết bị':normalStep===2?'Đang thi công':p1Started?'Đang làm việc trên thiết bị':'Sửa nhanh ngoại tuyến'}</Text>
+        {p1Authority?<View style={styles.instructions}>
+          <Text style={styles.caption}>Hạn thi công: {new Date(p1Authority.executionExpiresAt).toLocaleString('vi-VN')}</Text>
+          <Text style={styles.caption}>Hạn gửi hồ sơ: {new Date(p1Authority.syncDueAt).toLocaleString('vi-VN')}</Text>
+          {p1EvidenceDue&&!normalSubmitted?<Text style={styles.caption}>Hạn gửi ảnh: {new Date(p1EvidenceDue).toLocaleString('vi-VN')}</Text>:null}
+        </View>:null}
+        {p1Packet&&!normalSubmitted?<Button appearance="warm" variant="primary" title="Mở hồ sơ trong Đồng bộ" onPress={()=>router.push({pathname:CREW_SYNC_DETAILS,params:{section:'queue',recordId:p1Packet.id}})}/>:null}
+        {normalSubmitted?<Button appearance="warm" variant="primary" title="Xem hồ sơ đã nộp" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:taskId,projectId}})}/>:null}
+        {!p1Packet&&p1Authority&&!p1Started?<Button appearance="warm" variant="primary" title={state==='NewAssigned'?'Nhận và bắt đầu offline':'Bắt đầu offline'} disabled={busy||reading} loading={busy} onPress={()=>void prepare()}/>:null}
+        {!p1Packet&&p1Authority&&p1Started&&normalStep===0?<>
+          <Button appearance="warm" title="Mở vị trí, số đo và ảnh trước sửa" variant="secondary" disabled={busy||reading} onPress={openSignedDraft}/>
+          {stopSource&&stopCodes.length>0?<View style={styles.section}>
+            <Text style={styles.sectionTitle}>Điều kiện dừng thi công</Text>
+            {stopCodes.map(code=><View key={code} style={styles.stopItem}>
+              <Text style={styles.stopLabel}>{code==='DANGER'?'Nguy hiểm tại hiện trường':code}</Text>
+              <View style={styles.stopChoices}>{([{value:true,label:'Có'},{value:false,label:'Không'},{value:null,label:'Chưa rõ'}] as const).map(choice=>
+                <Button key={choice.label} appearance="warm" title={choice.label} variant={stopValues[code]===choice.value?'primary':'secondary'}
+                  style={styles.stopChoice} disabled={busy} onPress={()=>{setStopValues(values=>({...values,[code]:choice.value}));setStopsSaved(false);}}/>)}</View>
+            </View>)}
+            {stopsSaved?<Text style={styles.caption}>Đã lưu điều kiện dừng</Text>:<Button appearance="warm" title="Lưu điều kiện dừng" variant="secondary" disabled={busy||!allStopsAnswered} onPress={()=>void saveStops()}/>}
+          </View>:null}
+          <Button appearance="warm" variant="primary" title="Lưu đánh giá hiện trường" loading={busy} disabled={busy||reading||!beforeReady||!assessmentSupported||stopCodes.length>0&&!stopsSaved} onPress={()=>void p1Action('assessment')}/>
+        </>:null}
+        {!p1Packet&&p1Authority&&normalStep===1?<><CrewChainageNotice comparison={pmComparison}/><Button appearance="warm" variant="primary" title="Bắt đầu thi công" disabled={busy||reading} loading={busy} onPress={()=>void p1Action('start')}/></>:null}
+        {!p1Packet&&p1Authority&&normalStep===2?<Button appearance="warm" variant="primary" title="Kết thúc thi công" disabled={busy||reading} loading={busy} onPress={()=>void p1Action('finish')}/>:null}
+        {!p1Packet&&p1Authority&&normalStep===3?<>
+          <Button appearance="warm" title="Mở ảnh sau sửa" variant="secondary" disabled={busy||reading} onPress={openSignedDraft}/>
+          <Button appearance="warm" variant="primary" title="Ký và lưu hồ sơ" disabled={!afterReady||busy||reading} loading={busy} onPress={()=>void p1Action('seal')}/>
+        </>:null}
+        {!p1Authority&&!p1Packet?<Text style={styles.callout}>Chưa xác minh được quyền sửa nhanh của bản đã tải.</Text>:null}
+      </>:repair?<>
         {!normalContinuity?<View style={styles.facts}>
           <View style={styles.headingRow}><MaterialIcons name={repair.currentExecutionFinishId!=null?'fact-check':repair.state==='InProgress'?'construction':'assignment'} size={22} color={colors.brandGold} accessible={false}/><Text style={styles.taskStatus}>{repair.state==='Assigned'?'Đã phân công':repair.state==='InProgress'?'Đang thi công':'Chưa xác định'}</Text></View>
           <View style={styles.plan}>

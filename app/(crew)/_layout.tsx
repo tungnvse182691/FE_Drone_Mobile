@@ -7,6 +7,7 @@ import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
 import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { warmColors as colors } from '../../src/design-tokens';
+import { useFastTrackP1AutoSync } from '../../src/hooks/useFastTrackP1AutoSync';
 
 const CREW_TABS = [
   { icon: 'home', iconFamily: 'material' as const, label: 'Trang chủ', route: '/(crew)/home' },
@@ -37,6 +38,7 @@ const CREW_TABS = [
 ];
 
 export default function CrewLayout() {
+  useFastTrackP1AutoSync();
   const pathname = usePathname();
   const normalizedPath = pathname === '/' ? '' : pathname;
   const activeRoute = normalizedPath.startsWith('/(crew)')

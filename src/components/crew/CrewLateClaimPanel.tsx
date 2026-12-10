@@ -11,8 +11,8 @@ import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-qu
 import { captureFieldPhoto, uploadFieldCapture, type FieldCapture } from '../../api/crewFieldDraft';
 import {
   confirmLateClaimSources, createLateClaim, lateClaimEditable, lateClaimFailure, lateClaimLabels, lateClaimPhotoRuntime, listLateClaims,
-  pendingLateClaimCommand, readLateClaim, readLateClaimSources, replayLateClaim, reuseLateClaimAfter, submitLateClaim,
-  type LateClaim, type LateClaimScope, type LateClaimSummary, type RetainedLateClaimSource,
+  pendingLateClaimCommand, readLateClaim, readLateClaimP1After, readLateClaimSources, replayLateClaim, reuseLateClaimAfter, submitLateClaim,
+  type LateClaim, type LateClaimEvidence, type LateClaimScope, type LateClaimSummary, type RetainedLateClaimSource,
 } from '../../api/crewLateClaim';
 
 const entryLabels: Record<string, string> = {
@@ -68,6 +68,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
   const [draftUnavailable, setDraftUnavailable] = useState(false);
   const [stale, setStale] = useState(false);
   const [captures, setCaptures] = useState<FieldCapture[]>([]);
+  const [signedAfter, setSignedAfter] = useState<{ claimId: string; evidence: LateClaimEvidence[] } | null>(null);
   const [camera, setCamera] = useState(false);
   const [history, setHistory] = useState(false);
   const active = useRef(false);
@@ -188,13 +189,15 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
 
   if (offlineEntry && !opened && !hasLocalSource && !message && !pending) return null;
   const source = sources.find(item => item.startOriginId === claim?.startOriginId);
+  const p1 = source?.fastTrackP1 === true;
   const missingFinish = completed && !source?.finishOriginId;
   const writable = !pending && !storageUnavailable;
   const editable = !!claim && lateClaimEditable(claim.state) && !stale && !draftUnavailable && writable;
   const creating = !claim && !!start && sources.some(item => item.startOriginId === start) && writable;
   const latest = claim?.history.at(-1);
   const waitingPhotos = captures.some(photo => !photo.verified);
-  const evidence = captures.flatMap(photo => photo.verified && photo.upload?.status === 'VERIFIED' && photo.capturedAt ?
+  const evidence = p1 ? (signedAfter?.claimId === claim?.id ? signedAfter?.evidence ?? [] : []) :
+    captures.flatMap(photo => photo.verified && photo.upload?.status === 'VERIFIED' && photo.capturedAt ?
     [{ fileId: photo.upload.fileId, checksumSha256: photo.checksum, capturedAt: photo.capturedAt }] : []);
   const context = (identity: NonNullable<ReturnType<typeof currentQueueIdentity>>) => ({ actor: identity.actor,
     scope: identity.scope, environment: identity.environment, projectId: scope.projectId, taskId: scope.taskId });
@@ -250,6 +253,14 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
         <Text style={styles.body}>{source?.finishOriginId ? 'Có bản ký kết thúc đã lưu.' : 'Chưa có bản ký kết thúc đủ nguồn. Có thể gửi hồ sơ còn thiếu để quản lý xem xét.'}</Text>
         {source?.finishOriginId || completed ? <Button appearance="warm" variant={completed ? 'primary' : 'secondary'}
           title={completed ? 'Đã chọn: đã sửa xong' : 'Khai đã sửa xong'} disabled={busy} onPress={() => setCompleted(value => !value)} /> : null}
+        {p1 ? <>
+          {evidence.length ? <Text style={styles.body}>{evidence.length} ảnh sau sửa gốc đã xác minh.</Text> : null}
+          <Button appearance="warm" variant="secondary" title="Kiểm tra ảnh sau sửa từ hồ sơ gốc" disabled={busy}
+            onPress={() => void run(async (identity, current) => {
+              const verified = await readLateClaimP1After(identity, scope, claim.startOriginId);
+              if (current()) setSignedAfter({claimId:claim.id,evidence:verified});
+            })}/>
+        </> : <>
         {captures.length ? <Text style={styles.body}>{evidence.length}/{captures.length} ảnh sau sửa đã xác minh</Text> : null}
         {source?.finishOriginId && !captures.length && !tryNewPhoto ? <Button appearance="warm" variant="secondary" title="Dùng ảnh sau sửa đã lưu" disabled={busy}
           onPress={() => void run(async (identity, current) => {
@@ -292,12 +303,14 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
             }} /></View> : null}
           </SafeAreaView>
         </Modal>
+        </>}
       </View> : null}
       {creating || editable ? <View style={styles.section}>
         <Text style={styles.label}>Nội dung giải trình</Text>
         <TextInput style={styles.input} accessibilityLabel="Nội dung giải trình" placeholder="Ghi lý do và tình trạng thực tế" placeholderTextColor={colors.secondary}
           value={explanation} onChangeText={setExplanation} maxLength={2000} multiline editable={!busy} />
-        <Button appearance="warm" variant="primary" disabled={busy || !explanation.trim() || !!claim && (waitingPhotos || missingFinish)} loading={busy}
+        <Button appearance="warm" variant="primary" disabled={busy || !explanation.trim() ||
+          !!claim && (!source || missingFinish || (p1 ? !evidence.length : waitingPhotos))} loading={busy}
           title={creating ? 'Tạo nháp khai báo muộn' : claim?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi quản lý đánh giá'}
           onPress={() => void run(async (identity, current) => {
             const next = claim ? await submitLateClaim(identity, scope, claim, { explanation, evidence,

@@ -1,3 +1,4 @@
+const { p1Dependency } = require('./helpers/fast-track-p1.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -11,6 +12,7 @@ function loader(name) {
   return (deps = {}) => {
     const module = { exports: {} };
     runInNewContext(code, { module, exports: module.exports, require: key => {
+      if (p1Dependency(key)) return p1Dependency(key);
       assert.ok(key in deps, key);
       return deps[key];
     } });

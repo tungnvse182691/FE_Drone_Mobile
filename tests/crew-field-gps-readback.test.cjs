@@ -309,6 +309,7 @@ test('API-096 requests the selected revision and preserves its own proof and evi
     './problemDetails': {},
     '../offline/upload-queue': {},
     './crewAssignmentAuthority': {},
+    '../utils/crew-chainage': load('src/utils/crew-chainage.ts'),
   });
   for (const selected of [id(6), id(3), id(5), id(4)]) {
     const result = await api.getFieldSubmissionDetailReal(projectId, taskId, selected);

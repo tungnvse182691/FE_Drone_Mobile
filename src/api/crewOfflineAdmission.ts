@@ -57,6 +57,18 @@ function validateAdmissionRecord(record:OfflineJournalRecord,item:OfflineItemRec
   return {operation,admission:a,evidence};
 }
 
+const waitsForEvidence = (item: OfflineItemReceipt) => !item.durableAcknowledgment && item.state === 'PENDING_DEPENDENCY' &&
+  ['evidence_upload_required','evidence_verification_pending'].includes(item.code ?? '');
+function p1EvidencePredecessor(record: OfflineJournalRecord, item: OfflineItemReceipt) {
+  return record.proof.fastTrackP1 === true && !record.terminalItems?.length &&
+    ['REPAIR_ASSESSMENT', 'FIELD_SUBMISSION'].includes(item.kind) && item.code === 'dependency_not_committed' &&
+    ((record.receipt as {items?:OfflineItemReceipt[]})?.items ?? []).some(waitsForEvidence);
+}
+const pendingEvidenceItem=(record:OfflineJournalRecord,item:OfflineItemReceipt)=>!record.terminalItems?.some(t=>t.originId===item.originId)&&
+  !record.verifiedItems?.some(v=>v.originId===item.originId)&&!item.durableAcknowledgment&&item.state==='PENDING_DEPENDENCY'&&
+  (record.proof.fastTrackP1!==true||['REPAIR_ASSESSMENT','FIELD_SUBMISSION'].includes(item.kind))&&
+  (waitsForEvidence(item)||p1EvidencePredecessor(record,item));
+
 /** Called by the existing multipart uploader on every resume, before touching bytes.
  * A cached admission alone never permits upload continuation. */
 export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCapture,runtime:FieldRuntime) {
@@ -85,7 +97,7 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
     (declaration.sizeBytes!=null&&declaration.sizeBytes!==capture.size)||
     !['WAITING_UPLOAD','WAITING_VERIFICATION','WAITING_DEPENDENCY','READY'].includes(admission.status)||
     fresh.durableAcknowledgment||fresh.state!=='PENDING_DEPENDENCY'||
-    !['evidence_upload_required','evidence_verification_pending'].includes(fresh.code??''))return fail();
+    !(waitsForEvidence(fresh)||p1EvidencePredecessor(batch,fresh)))return fail();
   if(capture.upload&&(capture.upload.id!==remote.uploadId||capture.upload.fileId!==remote.fileId))return fail();
   const checkAssignment=batch.proof.kind==='signed-field-batch' ? async()=>{
     crewReadGuard(identity);
@@ -135,8 +147,7 @@ export async function resumeSignedEvidence(record:OfflineJournalRecord,authority
   }
   const receipt=record.receipt as {items:OfflineItemReceipt[]};
   for(const item of receipt.items){
-    if(record.terminalItems?.some(t=>t.originId===item.originId)||record.verifiedItems?.some(v=>v.originId===item.originId))continue;
-    if(item.durableAcknowledgment||item.state!=='PENDING_DEPENDENCY'||!['evidence_upload_required','evidence_verification_pending'].includes(item.code??''))continue;
+    if(!pendingEvidenceItem(record,item))continue;
     const fresh=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',item.originId);crewReadGuard(authority);
     if(fresh.durableAcknowledgment)continue;
     const {operation,admission,evidence}=(imported?validateImportedAdmissionSource:validateAdmissionSource)(record,fresh);

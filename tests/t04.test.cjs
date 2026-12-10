@@ -7,8 +7,11 @@ const wire=()=>({id,projectId:project,crewId:actor,mode:'MEASURE_ONLY',status:'A
 function harness(){
  const calls=[];let respond=async()=>({data:{items:[],nextCursor:null,asOf:'2026-10-28T00:00:00Z'},headers:{}});
  const module={exports:{}};
+ const chainage={exports:{}};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/utils/crew-chainage.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:chainage,exports:chainage.exports});
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/crewApi.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>{
   if(n==='./client')return {apiClient:{get:async(...a)=>{calls.push(a);return respond(...a);}}};
+  if(n==='../utils/crew-chainage')return chainage.exports;
   if(n==='axios')return require('axios');if(n==='../offline/upload-queue')return {currentQueueIdentity:()=>null};if(n.endsWith('crewAssignmentAuthority'))return {isCrewAssignmentEnded:()=>false};if(n==='./problemDetails')return {parseProblemDetails:()=>({})};throw Error(n);
  }});
  return {api:module.exports,calls,respond:f=>respond=f};

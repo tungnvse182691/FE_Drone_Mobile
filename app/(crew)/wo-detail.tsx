@@ -272,6 +272,17 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
         const offline = await (await openOfflineJournal(owner)).list();
         if (offline.some(row => row.projectId === task.projectId && row.proof.fieldStartTaskId === task.id && row.phase !== 'RECONCILED'))
           throw Error('field_command_pending');
+        if (task.rawMode === 'CONDITIONAL_FT' && ['accept','reject','start'].includes(action)) {
+          const context=currentFieldContext(task.projectId,task.id);
+          if(!context||context.scope!==owner.scope||context.actor!==owner.actor||context.environment!==owner.environment)
+            throw Error('field_session_changed');
+          const draft=await loadFieldDraft(context,await openFieldRuntime(context));
+          if(currentCrewScope()!==scope||!sameQueueIdentity(owner))return;
+          if(draft.offlineStart?.p1AuthorityId&&draft.offlineStart.operations.some(op=>op.assignmentId===fresh.detail?.assignmentId)){
+            setNotice('Đã bắt đầu trên thiết bị. Mở nhiệm vụ ngoại tuyến để tiếp tục.');
+            return;
+          }
+        }
         if (currentCrewScope() !== scope || !sameQueueIdentity(owner)) return;
       }
       const command = action ? createFieldCommand({ task: fresh.detail!, etag: fresh.etag ?? '', actorId: actor, scope, action,

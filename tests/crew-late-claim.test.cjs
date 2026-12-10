@@ -1,3 +1,4 @@
+const { p1Dependency } = require('./helpers/fast-track-p1.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -84,7 +85,8 @@ function fixture(t) {
   };
   const module = { exports: {} };
   runInNewContext(compiled, { module, exports: module.exports, require: key => {
-    assert.ok(key in deps, key);
+    if (p1Dependency(key)) return p1Dependency(key);
+      assert.ok(key in deps, key);
     return deps[key];
   } });
   return { api: module.exports, identity, scope, start, finish, row, snapshot, origins, claim, detail, response, state, now, sqlite };

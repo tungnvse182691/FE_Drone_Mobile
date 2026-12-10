@@ -6,6 +6,7 @@ import { apiClient } from './client';
 import { isCrewResourceId } from './crewApi';
 import { offlineProjectPath, type DeviceRegistration } from './crewOfflineWorkflow';
 import { crewReadGuard } from './crewSafetyWorkflow';
+import { p1Estimate } from './crewFastTrackP1Contract';
 
 interface AnchorRequest {
   deviceRegistrationId: string;
@@ -163,7 +164,7 @@ export async function prepareCrewTimeAnchor(identity: QueueIdentity, projectId: 
 }
 
 /** Call for a new event after validating current snapshot and registration authority. */
-export async function readCrewTimeObservation(identity: QueueIdentity, projectId: string, registrationId: string, deviceId: string) {
+async function readTimeSource(identity: QueueIdentity, projectId: string, registrationId: string, deviceId: string) {
   const event = await sampleClock();
   crewReadGuard(identity);
   if (!event) return null;
@@ -176,7 +177,7 @@ export async function readCrewTimeObservation(identity: QueueIdentity, projectId
   if (!row || !receipt || !received || !usable(row.exchange, event) ||
       receipt.projectId !== projectId || receipt.actorId !== identity.actor ||
       receipt.deviceRegistrationId !== registrationId || receipt.deviceId !== deviceId) return null;
-  return {
+  return { receipt, observation: {
     anchorId: receipt.id,
     anchorVersion: receipt.version,
     unit: receipt.unit,
@@ -185,5 +186,20 @@ export async function readCrewTimeObservation(identity: QueueIdentity, projectId
     continuityKind: event.continuityKind,
     continuityValue: event.continuityValue,
     originalExchangeObserved: true,
-  };
+  } };
+}
+
+export async function readCrewTimeObservation(identity: QueueIdentity, projectId: string, registrationId: string, deviceId: string) {
+  return (await readTimeSource(identity, projectId, registrationId, deviceId))?.observation ?? null;
+}
+
+/** The clock projection is a declared time under BE assumptions, never a verified physical time. */
+export async function readFastTrackP1Time(identity: QueueIdentity, projectId: string, registrationId: string, deviceId: string) {
+  const source = await readTimeSource(identity, projectId, registrationId, deviceId);
+  crewReadGuard(identity);
+  if (!source) return null;
+  const {receipt, observation} = source;
+  const ms = p1Estimate(receipt.serverObservedAt, receipt.serverIssuedAt, receipt.requestSentMonotonicMilliseconds,
+    observation.anchorReceivedMonotonicMilliseconds, observation.eventMonotonicMilliseconds);
+  return ms === null ? null : { observation, ms, claimedAt: new Date(ms).toISOString() };
 }

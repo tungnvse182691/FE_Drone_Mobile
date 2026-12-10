@@ -1,0 +1,10 @@
+# G09 — FastTrack Signed Offline P1
+
+- Phạm vi: Mobile Crew, nhiệm vụ FastTrack PM đã giao. Không thay contract, triển khai Backend/Web, hoặc thay dữ liệu đã ký.
+- Contract BE: `7b7d81545ec727ba8b37f5d651dee656de20a3c4`, `deploy/fe-handoff/FAST-TRACK-OFFLINE-P1.md`, `planning/development/FT-OFFLINE-P1.md` và `H5FtPolicySnapshotSqlTests.cs`. Đã đối chiếu source/fixture; không chạy test BE.
+- Chuẩn bị khi online: tải snapshot P1, kiểm actor/assignment/device/binding/policy/coverage, lưu nguồn cho editor và Time Anchor. API146 chỉ được đọc trong bước chuẩn bị khi cần phân biệt assessment đã có của P0; không gọi giữa các bước offline.
+- Ghi local: `[FIELD_ACCEPT → FIELD_START] → REPAIR_ASSESSMENT → REPAIR_EXECUTION_START → REPAIR_EXECUTION_FINISH → FIELD_SUBMISSION`. START/FINISH dùng Time Anchor. BEFORE thuộc assessment; AFTER thuộc submission. Lưu tiến độ và ký một lần qua journal hiện có; retry dùng lại batch, chữ ký và key gốc.
+- Đồng bộ: luồng P1 trong foreground gửi batch, tiếp tục đúng admission của BEFORE/AFTER, chờ VERIFIED, replay và đối soát ACK theo operation. API096 kiểm nguồn hồ sơ; API157 dùng repair journal và If-Match; API080 xác nhận hạng mục đã nộp trước khi hiển thị chờ PM. Late Claim nhận diện trường hợp P1 hết hạn đồng bộ theo contract.
+- Kiểm thử trọng điểm: phục hồi tiến độ local, thứ tự và nội dung batch, quyền/thời hạn, Time Anchor, hai admission ảnh, ACK chưa đầy đủ và bảo toàn các đường NORMAL/FIELD/P0. Full regression gộp với G10.
+- Kết quả: TypeScript PASS; targeted cuối 157/157 PASS; full regression 3.096/3.096 PASS trên 234 file test; `git diff --check` và `git diff --cached --check` PASS. TypeScript và full regression dùng phiên bản chuẩn bị commit của các file còn WIP; giữ nguyên WIP ngoài commit.
+- Android, HTTP Ubuntu và Web E2E: `NOT_RUN`. Owner nghiệm thu trên nhiệm vụ FastTrack được BE cấp quyền P1: tải khi online → ngắt mạng → nhận/bắt đầu nếu cần → BEFORE, số đo, START, FINISH, AFTER → ký và lưu → bật mạng, giữ app ở foreground → xác nhận Mobile/Web hiển thị chờ PM duyệt.

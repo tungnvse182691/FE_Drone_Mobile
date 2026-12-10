@@ -1,6 +1,7 @@
 import type { OfflineJournalRecord } from './crewOfflineJournal';
 import type { FieldDraft, FieldCapture } from './crewFieldDraft';
 import type { OfflineRecord } from './crewOfflineProtocol';
+import { p1BatchParts, sameP1Clock, withinP1Execution, type FastTrackP1Authority, type P1TimeObservation } from './crewFastTrackP1Contract';
 
 /** Unsigned physical events, not server state, execution permission, or receipts. */
 export interface NormalOfflineProgress {
@@ -10,6 +11,7 @@ export interface NormalOfflineProgress {
     assessmentId: string; authorizationId: string; policyRevisionId: string; policyContentHash: string;
     eligibilityVersion: string; windowStart: string; windowEnd: string;
   };
+  fastTrackP1?: FastTrackP1Authority;
   assessmentDraft: string; operations: OfflineRecord[];
 }
 const kinds = ['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'];
@@ -25,6 +27,10 @@ export function normalOfflineBatchTaskId(record: OfflineJournalRecord): string |
 }
 
 export function offlineRepairDossierTaskId(record: OfflineJournalRecord): string | null {
+  if (record.proof.kind === 'signed-field-batch' && record.proof.fastTrackP1 === true) {
+    const parts = p1BatchParts(JSON.parse(record.body).operations ?? []);
+    return typeof parts?.report.taskId === 'string' ? parts.report.taskId : null;
+  }
   if (record.proof.fastTrackDossier !== true) return normalOfflineBatchTaskId(record);
   if (record.proof.kind !== 'signed-field-batch') return null;
   const operations = JSON.parse(record.body).operations as OfflineRecord[];
@@ -46,6 +52,10 @@ export function validateNormalOfflineProgress(p:NormalOfflineProgress,d:FieldDra
   if(!same(frozen.measurements,d.measurements)||!same(frozen.locationProof,d.locationProof)||
     !same(frozen.captures.map(captureSource),d.captures.filter(c=>c.purpose!=='AFTER').map(captureSource)))fail();
   const fastTrack=p.fastTrack;
+  const p1=p.fastTrackP1;
+  if(p1&&fastTrack)fail();
+  if(p1&&d.offlineStart&&(d.offlineStart.p1AuthorityId!==p1.authorityId||
+    d.offlineStart.operations.at(-1)?.effectId!==p.firstStartId))fail();
   const offset=fastTrack?1:0;
   if (fastTrack && (!fastTrack.assessmentId||!fastTrack.authorizationId||!fastTrack.policyRevisionId||
     !/^[a-f0-9]{64}$/i.test(fastTrack.policyContentHash)||!/^h4-eligibility-v1-[a-f0-9]{64}$/.test(fastTrack.eligibilityVersion)||
@@ -55,23 +65,25 @@ export function validateNormalOfflineProgress(p:NormalOfflineProgress,d:FieldDra
   p.operations.forEach((op,position)=>{
     const index=position+offset;
     const repair=op.repair as OfflineRecord,input=repair?.[keys[index]] as OfflineRecord;
-    if(op.schemaVersion!==1||op.kind!==kinds[index]||!op.originId||ids.has(op.originId)||op.effectId!==op.originId||input?.originId!==op.originId||
+    if(op.schemaVersion!==(p1&&index>0?2:1)||op.kind!==kinds[index]||!op.originId||ids.has(op.originId)||op.effectId!==op.originId||input?.originId!==op.originId||
       input.deviceId!==p.deviceId||op.sourceDeviceId!==p.deviceId||op.originalActorId!==d.actor||op.taskId!==d.taskId||
       op.snapshotId!==p.snapshotId||op.assignmentId!==first.assignmentId||op.taskVersion!==first.taskVersion||
       repair.resourceId!==p.itemId||repair.action!==(index===0?'assessment':index===1?'execution-start':'execution-finish')||
       typeof op.corePayloadHash!=='string'||!/^[a-f0-9]{64}$/i.test(op.corePayloadHash)||
-      !same(op.dependencies,position?[p.operations[position-1].originId]:[]))fail();
+      !same(op.dependencies,position?[p.operations[position-1].originId]:p1&&d.offlineStart?[d.offlineStart.operations.at(-1)?.originId]:[]))fail();
     ids.add(op.originId);
     if(index<2&&input.fieldFirstStartId!==p.firstStartId)fail();
     if(index===1&&input.assessmentId!==(fastTrack?.assessmentId??first.originId))fail();
     if(index===2&&input.executionStartId!==p.operations[position-1].effectId)fail();
-    if(index>0&&(!Number.isFinite(Date.parse(String(input.claimedAt)))||Date.parse(String(input.claimedAt))>Date.now()))fail();
+    if(index>0&&(p1?!op.timeObservation||!withinP1Execution(Date.parse(String(input.claimedAt)),p1):
+      !Number.isFinite(Date.parse(String(input.claimedAt)))||Date.parse(String(input.claimedAt))>Date.now()))fail();
   });
   const start=(p.operations[1-offset]?.repair as OfflineRecord|undefined)?.start as OfflineRecord|undefined;
   const finish=(p.operations[2-offset]?.repair as OfflineRecord|undefined)?.finish as OfflineRecord|undefined;
   const startedAt=Date.parse(String(start?.claimedAt));
   if(fastTrack&&(startedAt<Date.parse(fastTrack.windowStart)||startedAt>=Date.parse(fastTrack.windowEnd)))fail();
   if(finish&&Date.parse(String(finish.claimedAt))<startedAt)fail();
+  if(p1&&finish&&!sameP1Clock(p.operations[1].timeObservation as P1TimeObservation,p.operations[2].timeObservation as P1TimeObservation))fail();
 }
 export function normalOfflineFinish(d:FieldDraft) {
   if(!d.offlineRepair)return null;
@@ -86,6 +98,7 @@ export function assertNormalOfflineTransition(previous:FieldDraft|null,next:Fiel
   validateNormalOfflineProgress(n,next);
   if(!p){if(n.operations.length!==1||next.command||next.result||next.supplement||next.repairClaim||next.captures.some(c=>c.purpose==='AFTER'))fail();return;}
   validateNormalOfflineProgress(p,previous!);
+  if(p.fastTrackP1&&!same(previous!.offlineStart,next.offlineStart))fail();
   const {operations:oldOps,...oldPin}=p,{operations:newOps,...newPin}=n;
   if(!same(oldPin,newPin)||newOps.length<oldOps.length||newOps.length>oldOps.length+1||
     oldOps.some((op,i)=>!same(op,newOps[i])))fail();

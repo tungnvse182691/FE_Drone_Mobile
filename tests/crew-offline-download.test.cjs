@@ -1,3 +1,4 @@
+const { p1Dependency } = require('./helpers/fast-track-p1.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm'),{randomUUID:id}=require('node:crypto');
 const {ready,missing,bridge}=require('./helpers/crew-native-capability.cjs');
 const loadCapabilityWorkflow=()=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflineWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>n.includes('offline-crypto')?bridge(id()):{}});return m.exports;};
@@ -7,7 +8,7 @@ function setup(){let active=true,rows=[],calls=[];const identity={actor:'actor',
  const guard=()=>{if(!active)throw Error('session_changed');};
  const prepare=async (kind,parent)=>{guard();calls.push('prepare:'+kind);const r={id:kind+':'+rows.length,identity,projectId:project,phase:'PREPARED',proof:{kind,...(parent?{previousSnapshotIntentId:parent}:{})},body:JSON.stringify(kind==='snapshot'?{taskId:task,deviceRegistrationId:'registration'}:{}),receipt:undefined};rows.push(r);return r;};
  const m={exports:{}};const deps={'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows}),sameOfflinePartition},'./crewOfflineDevice':{prepareDeviceEnrollment:()=>prepare('enrollment'),prepareDeviceSnapshot:(_i,_p,_t,_r,parent)=>prepare('snapshot',parent),reconcileDeviceIntent:async r=>{calls.push('GET:'+r.proof.kind);const next={...r,phase:'RECONCILED',receipt:r.proof.kind==='enrollment'?{id:'registration'}:{id:'snapshot',taskId:task}};rows=rows.map(x=>x.id===r.id?next:x);return next;}},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},dispatchOfflineIntent:async r=>{calls.push('POST:'+r.proof.kind);const next={...r,phase:'RECEIVED',receipt:{id:r.proof.kind==='enrollment'?'registration':'snapshot'}};rows=rows.map(x=>x.id===r.id?next:x);return next;}},'./crewApi':{getFieldInspectionTaskDetailReal:async()=>{throw Error('no editor fixture');}},'./crewOfflineEditorSource':{retainCrewEditorSource:async()=>{throw Error('unexpected save');}},'../utils/uuid':{uuidv4:id}};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]});
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)});
  return {run:(refresh=false)=>m.exports.downloadCrewOfflineTask(identity,project,task,refresh),recover:()=>m.exports.recoverAndDownloadCrewOfflineTask(identity,project,task),calls,get rows(){return rows;},setRows:v=>rows=v,switch:()=>active=false,identity};
 }
 test('preparation explains native capability without creating keys or dispatching',async()=>{
@@ -23,7 +24,7 @@ test('preparation explains native capability without creating keys or dispatchin
  ]){
   const m={exports:{}};let journalReads=0;
   const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({deviceId:'device',capability:cap})},'./crewOfflineJournal':{openOfflineJournal:async()=>{journalReads++;return{list:async()=>[]};}},'./crewOfflineWorkflow':{offlineNativeBlock}};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)??{}});
   const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
   assert.equal(result.status,'UNAVAILABLE');assert.equal(result.reason,reason);assert.equal(journalReads,0);
  }
@@ -41,7 +42,7 @@ test('read-only capability distinguishes fresh missing keys from lost registered
    './crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>{reads++;return {list:async()=>rows};}},
    './crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},
   };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)??{}});
   const inspect=()=>m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
   if(mode==='probe-error'||mode==='session-change'){await assert.rejects(inspect(),mode==='probe-error'?/native_probe_error/:/session_changed/);assert.equal(reads,0);}
   else {const result=await inspect();assert.equal(result.status,mode==='fresh'?'NOT_DOWNLOADED':'UNAVAILABLE');assert.equal(result.reason,mode==='fresh'?undefined:'KEY_LOST');assert.equal(JSON.stringify(rows),before);}
@@ -56,7 +57,7 @@ test('snapshot download retains only a matching API-080 editor source',async()=>
   const detail={id:'task',projectId:'project',assignedToUserId:'crew',assignmentId:'assignment',version:match?'version':'stale',mode:'NORMAL',status:'InProgress',defectId:'defect'};
   let saved=0;const m={exports:{}};
   const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[{id:'enrollment',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}},{id:'snapshot',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'snapshot'},body:JSON.stringify({taskId:'task',deviceRegistrationId:'registration'}),receipt:snapshot}]}),sameOfflinePartition},'./crewOfflineDevice':{},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},'./crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:detail,etag:'"version"'}),validateCrewTaskDetail:()=>{},crewTaskFromWire:(_item,data)=>({id:data.id,projectId:data.projectId,detail:data,etag:'"version"'})},'./crewOfflineEditorSource':{retainCrewEditorSource:async()=>{saved++;}},'../utils/uuid':{uuidv4:id}};
-  vm.runInNewContext(ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]});
+  vm.runInNewContext(ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)});
   assert.equal((await m.exports.downloadCrewOfflineTask(identity,'project','task')).id,'snapshot');
   assert.equal(saved,match?1:0);
  }
@@ -88,7 +89,7 @@ test('preparation marks a consumed signed snapshot for explicit refresh without 
   const batch={identity:mode==='foreign-environment'?{...identity,environment:'other'}:identity,projectId:'project',phase:mode==='pending'?'PREPARED':'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:mode==='other-task'?'other':'task',snapshotId:mode==='fresh'?'previous-snapshot':'snapshot',kind:'REPAIR_ASSESSMENT'}]})};
   const rows=[...base,batch],before=JSON.stringify(rows),m={exports:{}};
   const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:ready})},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)??{}});
   const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task','v1');
   assert.equal(result.status,mode==='consumed'?'NEEDS_UPDATE':'READY',mode);
   assert.equal(JSON.stringify(rows),before);
@@ -152,7 +153,7 @@ test('reconcileDeviceSessionForProject revalidates device and current snapshot v
    './crewOfflineEditorSource':{retainCrewEditorSource:async()=>{}},
    '../utils/uuid':{uuidv4:id},
   };
-  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n],JSON});
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n),JSON});
   return {api:m.exports,rows,confirms:()=>confirms,switchSession:()=>{active=false;}};
  };
  // 1. Valid same-actor new-sid confirms device & current snapshot, then download reuses without duplicate
@@ -192,7 +193,7 @@ test('integration: real SQLite journal + real prepareDeviceSnapshot + mocked tra
  const snapV1=makeSnap(id(),'v1'),snapV2=makeSnap(id(),'v2');
  const isUuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
  const sameQueue=(a,b=current)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.scope===b.scope&&a.partition===b.partition;
- const loadMod=(file,deps)=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n],Date,URL,JSON});return m.exports;};
+ const loadMod=(file,deps)=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n),Date,URL,JSON});return m.exports;};
  const journalMod=loadMod('src/api/crewOfflineJournal.ts',{'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{},saveDraft:async()=>{}},'../offline/upload-queue':{currentQueueIdentity:()=>current,sameQueueIdentity:sameQueue}});
  const deviceMod=loadMod('src/api/crewOfflineDevice.ts',{
   '../utils/uuid':{uuidv4:id},
@@ -287,7 +288,7 @@ function interruptedDeviceFixture(){
  const snapshot={id:snapshotId,taskId:task,assignmentId:assignment,originalActorId:old.actor,deviceRegistrationId:regId,taskVersion:'AAAAAAAAB9E=',assignmentHash:'a'.repeat(64),contentHash:'b'.repeat(64),snapshot:{id:task},downloadedAt:new Date().toISOString()};
  const same=(a,b=current)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.scope===b.scope&&a.partition===b.partition;
  const guard=i=>{if(!same(i))throw Error('offline_session_changed');};
- const load=(file,deps)=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n],Date,JSON});return m.exports;};
+ const load=(file,deps)=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n),Date,JSON});return m.exports;};
  const journal=load('src/api/crewOfflineJournal.ts',{'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../offline/upload-queue':{currentQueueIdentity:()=>current,sameQueueIdentity:same}});
  const client={get:async path=>{calls.push({method:'GET',path});if(onRead)await onRead();return {data:path.includes('/devices/')?device:snapshot};},post:async(path,body,config)=>{calls.push({method:'POST',path,body,config});if(onPost)await onPost();return {data:path.endsWith('/devices')?device:snapshot};}};
  const workflow=load('src/api/crewOfflineWorkflow.ts',{'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x),isRepairItemVersion:x=>x===snapshot.taskVersion},'./crewOfflineJournal':journal,'../../modules/roadguard-offline-crypto':{...bridge(deviceId),offlineNative:{...bridge(deviceId).offlineNative,publicKeys:async()=>keys}}});

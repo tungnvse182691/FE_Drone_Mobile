@@ -24,6 +24,17 @@ import { initDatabase, openDatabase } from '../offline/database';
  * required between these bounded operations; pending packets remain immutable. */
 async function source(identity:QueueIdentity,projectId:string,taskId:string) {
   const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+  if(hasFastTrackP1Snapshot(s.snapshot))throw Error('fast_track_offline_batch_invalid');
+  const repair=validateRepairSnapshot(s.snapshot,identity);
+  if(s.facts.status!=='InProgress'||repair.currentExecutionFinishId!=null)throw Error('offline_repair_not_available');
+  return {...s,repair};
+}
+async function stopSourceForTask(identity:QueueIdentity,projectId:string,taskId:string) {
+  const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+  if(hasFastTrackP1Snapshot(s.snapshot)){
+    fastTrackP1Authority(s.snapshot,projectId,identity.actor);
+    return {...s,repair:validateRepairSnapshot(s.snapshot,identity)};
+  }
   const repair=validateRepairSnapshot(s.snapshot,identity);
   if(s.facts.status!=='InProgress'||repair.currentExecutionFinishId!=null)throw Error('offline_repair_not_available');
   return {...s,repair};
@@ -66,12 +77,12 @@ function requireExpectedBinding(actual:string,expected:string|undefined) {
 }
 /** Saved observations are draft data, never execution authority or a signed receipt. */
 export async function readOfflineRepairStopConditions(identity:QueueIdentity,projectId:string,taskId:string,expectedBinding?:string):Promise<Record<string,boolean|null>|null> {
-  const s=await source(identity,projectId,taskId);crewReadGuard(identity);
+  const s=await stopSourceForTask(identity,projectId,taskId);crewReadGuard(identity);
   const expected=stopConditionsSource(identity,projectId,taskId,s);
   requireExpectedBinding(expected.binding,expectedBinding);
   const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
   const row=await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',expected.id,stopConditionsKind);crewReadGuard(identity);
-  const current=await source(identity,projectId,taskId);crewReadGuard(identity);
+  const current=await stopSourceForTask(identity,projectId,taskId);crewReadGuard(identity);
   if(stopConditionsSource(identity,projectId,taskId,current).binding!==expected.binding)throw Error('offline_fasttrack_assessment_source_required');
   if(!row)return null;
   let saved:{binding?:string;values?:unknown};
@@ -85,14 +96,14 @@ export async function readOfflineRepairStopConditions(identity:QueueIdentity,pro
 export async function saveOfflineRepairStopConditions(identity:QueueIdentity,projectId:string,taskId:string,values:Record<string,boolean|null>,expectedBinding?:string):Promise<void> {
   const observations=freezeStopConditions(values);
   if(!observations)throw Error('offline_fasttrack_assessment_source_required');
-  const s=await source(identity,projectId,taskId);crewReadGuard(identity);
+  const s=await stopSourceForTask(identity,projectId,taskId);crewReadGuard(identity);
   validateStopConditions(s.repair,observations);
   const expected=stopConditionsSource(identity,projectId,taskId,s);
   requireExpectedBinding(expected.binding,expectedBinding);
   const db=openDatabase();await initDatabase(db);crewReadGuard(identity);
   await db.withExclusiveTransactionAsync(async tx=>{
     crewReadGuard(identity);
-    const current=await source(identity,projectId,taskId);crewReadGuard(identity);
+    const current=await stopSourceForTask(identity,projectId,taskId);crewReadGuard(identity);
     if(stopConditionsSource(identity,projectId,taskId,current).binding!==expected.binding)throw Error('offline_fasttrack_assessment_source_required');
     validateStopConditions(current.repair,observations);
     const now=new Date().toISOString();
@@ -327,3 +338,4 @@ export async function prepareOfflineRepairFinish(identity:QueueIdentity,projectI
   const payload={originId:uuidv4(),executionStartId:s.repair.currentExecutionStartId,claimedAt:new Date().toISOString(),deviceId:s.deviceId,monotonicMilliseconds:null,bootId:null};
   validateRepairInput('finish',payload);return prepare(identity,projectId,s,'REPAIR_EXECUTION_FINISH','execution-finish','finish',payload);
 }
+import { fastTrackP1Authority, hasFastTrackP1Snapshot } from './crewFastTrackP1Contract';

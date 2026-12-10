@@ -2,6 +2,7 @@ import { apiClient } from './client';
 import { getCrewFileMetadata, getFieldInspectionTaskDetailReal, isCrewResourceId, isRepairItemVersion, validateCrewTaskDetail } from './crewApi';
 import { assertNormalOfflineBatch, fastTrackExpiryCode as expired, openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
 import { signedRepairSnapshotMatches, type OfflineRecord } from './crewOfflineProtocol';
+import { p1BatchParts } from './crewFastTrackP1Contract';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { readOfflineResource, validateBatch, type OfflineBatchReceipt, type OfflineItemReceipt } from './crewOfflineWorkflow';
 import { initDatabase, openDatabase, saveDraft } from '../offline/database';
@@ -46,13 +47,14 @@ export interface LateClaim extends LateClaimSummary, ClaimFacts {
   })[];
 }
 
-export interface RetainedLateClaimSource { startOriginId: string; finishOriginId: string | null }
+export interface RetainedLateClaimSource { startOriginId: string; finishOriginId: string | null; fastTrackP1?: true }
 interface SignedOperation {
   originId: string; effectId: string; kind: string; originalActorId: string; snapshotId: string;
   taskId: string; assignmentId: string; sourceDeviceId: string; dependencies: string[];
   repair?: { resourceId: string; finish?: { executionStartId?: string } };
 }
 const blockedDependency = 'dependency_not_committed';
+const p1Expired = 'fast_track_offline_sync_deadline_exceeded';
 
 export function lateClaimScope(projectId: string, taskId: string, assignmentId: unknown, repair: unknown): LateClaimScope | null {
   const r = repair as Partial<LateClaimScope> & { mode?: string } | null | undefined;
@@ -151,13 +153,23 @@ function retainedLateClaimOperations(rows: readonly OfflineJournalRecord[], scop
   }
   const result = [];
   for (const start of candidates.values()) {
-    if (ambiguous.has(start.operation.originId) || committed.has(start.operation.originId) || start.operation.kind !== 'REPAIR_EXECUTION_START' || start.receipt.state !== 'CONFLICT' || start.receipt.code !== expired) continue;
+    const p1 = start.row.proof.fastTrackP1 === true;
+    if (ambiguous.has(start.operation.originId) || committed.has(start.operation.originId) || start.operation.kind !== 'REPAIR_EXECUTION_START' || start.receipt.state !== 'CONFLICT' || start.receipt.code !== (p1 ? p1Expired : expired)) continue;
     const finishes = [...candidates.values()].filter(finish => {
       const op = finish.operation;
       return !ambiguous.has(op.originId) && !committed.has(op.originId) && op.kind === 'REPAIR_EXECUTION_FINISH' && finish.receipt.state === 'PENDING_DEPENDENCY' &&
+        (p1 ? finish.row.id === start.row.id : finish.row.proof.fastTrackP1 !== true) &&
         finish.receipt.code === blockedDependency && finish.row.proof.registrationId === start.row.proof.registrationId && op.sourceDeviceId === start.operation.sourceDeviceId &&
         op.repair?.finish?.executionStartId === start.operation.effectId && dependsOn(op, start.operation);
     });
+    if (p1) {
+      const parts = p1BatchParts(JSON.parse(start.row.body).operations ?? []);
+      const batch = start.row.receipt as OfflineBatchReceipt;
+      const report = parts && batch.items.find(item => item.originId === parts.report.originId && item.kind === 'FIELD_SUBMISSION');
+      if (!parts || parts.start.originId !== start.operation.originId || finishes.length !== 1 ||
+        parts.finish.originId !== finishes[0].operation.originId || report?.durableAcknowledgment !== false ||
+        report.state !== 'PENDING_DEPENDENCY' || report.code !== blockedDependency) continue;
+    }
     result.push({ start, finish: finishes.length === 1 ? finishes[0] : null });
   }
   return result;
@@ -166,6 +178,7 @@ function retainedLateClaimOperations(rows: readonly OfflineJournalRecord[], scop
 export function retainedLateClaimSources(rows: readonly OfflineJournalRecord[], scope: LateClaimScope, actor: string): RetainedLateClaimSource[] {
   return retainedLateClaimOperations(rows,scope,actor).map(({start,finish})=>({
     startOriginId:start.operation.originId,finishOriginId:finish?.operation.originId??null,
+    ...(start.row.proof.fastTrackP1===true ? {fastTrackP1:true as const} : {}),
   }));
 }
 
@@ -243,9 +256,31 @@ async function verifyRetainedOrigin(identity: QueueIdentity, scope: LateClaimSco
       admission.originId !== origin || admission.snapshotId !== source.operation.snapshotId ||
       admission.sourceDeviceRegistrationId !== source.row.proof.registrationId ||
       admission.sourceBatchId !== source.row.proof.sourceBatchId || admission.batchId !== batch.batchId ||
-      fact.state !== (finish ? 'PENDING_DEPENDENCY' : 'CONFLICT') || fact.code !== (finish ? blockedDependency : expired))
+      fact.state !== (finish ? 'PENDING_DEPENDENCY' : 'CONFLICT') ||
+      fact.code !== (finish ? blockedDependency : source.row.proof.fastTrackP1===true ? p1Expired : expired))
     throw Error('late_claim_source_invalid');
   return source;
+}
+
+/** P1 AFTER is owned by the original signed submission admission. */
+export async function readLateClaimP1After(identity: QueueIdentity, scope: LateClaimScope, startOriginId: string) {
+  const { row } = await verifyRetainedOrigin(identity, scope, startOriginId, false);
+  const parts = row.proof.fastTrackP1 === true && p1BatchParts(JSON.parse(row.body).operations ?? []);
+  if (!parts || typeof parts.report.originId !== 'string') throw Error('late_claim_source_invalid');
+  const fact = await readOfflineResource<OfflineItemReceipt>(identity, scope.projectId, 'origins', parts.report.originId);
+  crewReadGuard(identity);
+  if (fact.originId !== parts.report.originId || fact.kind !== 'FIELD_SUBMISSION' || fact.durableAcknowledgment !== false ||
+    fact.state !== 'PENDING_DEPENDENCY' || fact.code !== blockedDependency) throw Error('late_claim_source_invalid');
+  const { validateAdmissionSource } = await import('./crewOfflineAdmission');
+  const { admission, evidence } = validateAdmissionSource(row, fact);
+  if (!evidence.length || evidence.length > 100 || !evidence.every(e => e.purpose === 'AFTER' &&
+    e.fileId === null && e.attemptChecklist === 'POST_REPAIR_CAPTURE' && Number.isFinite(Date.parse(String(e.capturedAt)))))
+    throw Error('late_claim_evidence_invalid');
+  return evidence.map(e => {
+    const remote = admission.captures.find(c => c.captureOriginId === e.captureOriginId);
+    if (remote?.uploadStatus !== 'VERIFIED' || !isCrewResourceId(remote.fileId)) throw Error('evidence_pending');
+    return { fileId:remote.fileId!, checksumSha256:String(e.checksumSha256), capturedAt:String(e.capturedAt) };
+  });
 }
 
 interface CreateInput { startOriginId: string; explanation: string }
@@ -375,12 +410,18 @@ export async function submitLateClaim(identity: QueueIdentity, scope: LateClaimS
   const head = await readLateClaim(identity, scope, claim.id);
   if (head.version !== claim.version || head.startOriginId !== claim.startOriginId || !lateClaimEditable(head.state))
     throw Error('concurrency_conflict');
-  await verifyRetainedOrigin(identity, scope, head.startOriginId, false);
+  const source = await verifyRetainedOrigin(identity, scope, head.startOriginId, false);
+  const p1 = source.row.proof.fastTrackP1 === true;
   if (input.finishOriginId) {
     if (!(await readLateClaimSources(identity, scope)).some(s => s.startOriginId === head.startOriginId && s.finishOriginId === input.finishOriginId))
       throw Error('late_claim_source_invalid');
     await verifyRetainedOrigin(identity, scope, input.finishOriginId, true);
   }
+  const signedAfter = p1 ? await readLateClaimP1After(identity, scope, head.startOriginId) : null;
+  if (p1 && (!input.finishOriginId || !signedAfter ||
+    input.evidence.length !== signedAfter.length || !signedAfter.every(a => input.evidence.some(e =>
+      e.fileId === a.fileId && e.checksumSha256 === a.checksumSha256 && e.capturedAt === a.capturedAt))))
+    throw Error('late_claim_evidence_invalid');
   const evidence = new Map<string, LateClaimEvidence>();
   if (head.state === 'SUPPLEMENT_REQUIRED') {
     const prior = [...head.history].reverse().find(entry => entry.kind === 'SUBMITTED');
@@ -395,14 +436,16 @@ export async function submitLateClaim(identity: QueueIdentity, scope: LateClaimS
     evidence.set(photo.fileId, photo);
   }
   const newIds = new Set(input.evidence.map(entry => entry.fileId));
-  if ((!input.finishOriginId && input.claimedCompleted) || evidence.size > 30 || newIds.size !== input.evidence.length)
+  if ((!input.finishOriginId && input.claimedCompleted) || evidence.size > (p1 ? 100 : 30) || newIds.size !== input.evidence.length)
     throw Error('late_claim_evidence_invalid');
-  const draft = input.evidence.length ? await (await lateClaimPhotoRuntime(identity, scope, head)).read() : null;
+  const draft = !p1 && input.evidence.length ? await (await lateClaimPhotoRuntime(identity, scope, head)).read() : null;
   for (const entry of evidence.values()) {
     if (!isCrewResourceId(entry.fileId) || !/^[a-f0-9]{64}$/i.test(entry.checksumSha256) || !Number.isFinite(Date.parse(entry.capturedAt)))
       throw Error('late_claim_evidence_invalid');
     const capture = draft?.captures.find(c => c.upload?.fileId === entry.fileId);
-    if (newIds.has(entry.fileId) && (!capture?.verified || capture.upload?.status !== 'VERIFIED' ||
+    if (p1 && !signedAfter?.some(a => a.fileId === entry.fileId && a.checksumSha256 === entry.checksumSha256 &&
+        Date.parse(a.capturedAt) === Date.parse(entry.capturedAt))) throw Error('late_claim_evidence_invalid');
+    if (!p1 && newIds.has(entry.fileId) && (!capture?.verified || capture.upload?.status !== 'VERIFIED' ||
         capture.checksum !== entry.checksumSha256 || capture.capturedAt !== entry.capturedAt))
       throw Error('late_claim_evidence_invalid');
     const file = await getCrewFileMetadata(entry.fileId);
@@ -509,7 +552,8 @@ export async function lateClaimPhotoRuntime(identity: QueueIdentity, scope: Late
     const task = await assertLateClaimAssignment(identity, scope);
     if (task.purpose !== 'PostRepair' || task.mode !== 'CONDITIONAL_FT') throw Error('late_claim_after_not_allowed');
     // Recheck the signed admission before allowing the existing PostRepair upload workflow.
-    await verifyRetainedOrigin(identity, scope, current.startOriginId, false);
+    const source = await verifyRetainedOrigin(identity, scope, current.startOriginId, false);
+    if (source.row.proof.fastTrackP1 === true) throw Error('late_claim_evidence_invalid');
     if (await pendingLateClaimCommand(identity, scope)) throw Error('late_claim_command_pending');
   }
   return {

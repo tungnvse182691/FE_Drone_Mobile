@@ -27,7 +27,10 @@ export interface OfflineAdmissionReadback {
   grantId:string|null;status:string;captures:OfflineCaptureReadback[];
   timeAssessment?: CrewRepairTimeAssessment | null;
 }
-export interface OfflineBatchReceipt {batchId:string;items:OfflineItemReceipt[];localQueueInstruction:string}
+export interface OfflineBatchReceipt {
+  batchId:string;items:OfflineItemReceipt[];localQueueInstruction:string;
+  fastTrackOfflineIntake?: {authorityId:string;admittedAt:string;syncDueAt:string;evidenceDueAt:string}|null;
+}
 export interface OfflinePackageDetail {
   id:string;projectId:string;originalActorId:string;sourceDeviceRegistrationId:string;sourceBatchId:string;
   manifestHash:string;payloadHash:string;cipherPackageJson:string;signedManifestJson:string;sourceSignature:string;

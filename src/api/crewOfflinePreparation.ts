@@ -6,7 +6,8 @@ import { dispatchOfflineIntent, offlineNativeBlock, offlineProjectPath, readOffl
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, isCrewResourceId, crewTaskFromWire, validateCrewTaskDetail, type RepairEligibilityReadView } from './crewApi';
 import { retainCrewEditorSource, readCrewEditorSource } from './crewOfflineEditorSource';
 import { uuidv4 } from '../utils/uuid';
-import { prepareCrewTimeAnchor } from './crewOfflineTimeAnchor';
+import { prepareCrewTimeAnchor, readFastTrackP1Time } from './crewOfflineTimeAnchor';
+import { fastTrackP1Authority, hasFastTrackP1Snapshot, withinP1Execution } from './crewFastTrackP1Contract';
 import { initDatabase, openDatabase, saveDraft } from '../offline/database';
 
 const fastTrackProofKind = 'CREW_OFFLINE_FAST_TRACK_ELIGIBILITY';
@@ -112,7 +113,7 @@ export type CrewOfflinePreparationStatus =
 
 export interface CrewOfflinePreparationState {
   status: CrewOfflinePreparationStatus;
-  reason?: OfflineNativeBlock | 'DEVICE_REVOKED';
+  reason?: OfflineNativeBlock | 'DEVICE_REVOKED' | 'P1_TIME_ANCHOR' | 'P1_EXECUTION_EXPIRED' | 'P1_AUTHORITY_INVALID';
   snapshot: SourceSnapshot | null;
   editorReady: boolean;
 }
@@ -165,6 +166,8 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
     :head??await prepareDeviceSnapshot(identity,projectId,taskId,device.id);
   const downloaded=await finish(next);
   const snapshot=downloaded.receipt as SourceSnapshot;
+  if (JSON.parse(downloaded.body).prepareFastTrackOffline === true && !hasFastTrackP1Snapshot(snapshot))
+    throw Error('fast_track_offline_authority_invalid');
   // The editor needs fields absent from the signed snapshot. Keep the official
   // snapshot as signing authority and save API-080 only when both sources match.
   let editorReady=false;
@@ -181,7 +184,14 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
     }
   } catch { /* Snapshot remains usable for signed commands; editor source stays unavailable. */ }
   crewReadGuard(identity);
-  if ((snapshot.snapshot as { repair?: { mode?: string } })?.repair?.mode === 'FastTrack') {
+  if (hasFastTrackP1Snapshot(snapshot)) {
+    const authority=fastTrackP1Authority(snapshot,projectId,identity.actor);
+    validateDevice(device,identity,snapshot.deviceRegistrationId);
+    await prepareCrewTimeAnchor(identity,projectId,device);crewReadGuard(identity);
+    const clock=await readFastTrackP1Time(identity,projectId,device.id,device.deviceId);crewReadGuard(identity);
+    if(!clock)throw Error('fast_track_offline_time_anchor_required');
+    if(!withinP1Execution(clock.ms,authority))throw Error('fast_track_offline_execution_expired');
+  } else if ((snapshot.snapshot as { repair?: { mode?: string } })?.repair?.mode === 'FastTrack') {
     try { await retainOfflineFastTrackEligibility(identity,projectId,snapshot); }
     catch { /* Missing/current denial stays unavailable for signed FastTrack start. */ }
     crewReadGuard(identity);
@@ -340,6 +350,18 @@ export async function inspectCrewOfflinePreparationState(
   }
   if (signedSnapshotConsumed(rows, identity, projectId, taskId, snapshot.id)) {
     return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
+  }
+  if (hasFastTrackP1Snapshot(snapshot) || JSON.parse(head.body).prepareFastTrackOffline === true) {
+    let authority;
+    try { authority=fastTrackP1Authority(snapshot,projectId,identity.actor); }
+    catch { return {status:'UNAVAILABLE',reason:'P1_AUTHORITY_INVALID',snapshot,editorReady:false}; }
+    const device=reg?.receipt as DeviceRegistration|undefined;
+    const clock=device?.id===snapshot.deviceRegistrationId
+      ?await readFastTrackP1Time(identity,projectId,device.id,device.deviceId):null;
+    crewReadGuard(identity);
+    if(!clock)return {status:'NEEDS_UPDATE',reason:'P1_TIME_ANCHOR',snapshot,editorReady:false};
+    if(!withinP1Execution(clock.ms,authority))
+      return {status:'UNAVAILABLE',reason:'P1_EXECUTION_EXPIRED',snapshot,editorReady:false};
   }
   let editorReady = false;
   try {

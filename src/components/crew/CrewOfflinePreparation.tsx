@@ -155,6 +155,9 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
     KEY_UNAVAILABLE:'Thiết bị chưa đủ điều kiện bảo mật để làm việc ngoại tuyến.',
     KEY_LOST:'Không tìm thấy khóa ngoại tuyến đã dùng trước đây. Hồ sơ trên máy vẫn được giữ.',
     DEVICE_REVOKED:'Quyền làm việc ngoại tuyến của thiết bị đã bị thu hồi.',
+    P1_TIME_ANCHOR:'Cần kết nối để xác nhận lại thời gian làm việc của thiết bị.',
+    P1_EXECUTION_EXPIRED:'Đã hết hạn thi công. Hồ sơ đã lưu vẫn được giữ để đồng bộ hoặc đối soát.',
+    P1_AUTHORITY_INVALID:'Chưa xác minh được quyền sửa nhanh ngoại tuyến của nhiệm vụ này.',
   }[reason] : '';
 
   const onPressCta = async () => {

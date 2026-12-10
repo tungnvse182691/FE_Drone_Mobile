@@ -201,6 +201,10 @@ export async function prepareRepairFinish(i: RepairIdentity,r=repairRuntime(i)) 
 }
 /** Fresh API-096 readback is mandatory, including on exact replay of an unknown intake. */
 async function attemptSource(i: RepairIdentity,r: RepairRuntime,task: api.FieldTaskViewFact,finish: RepairJournalRecord|null,sourceIdentity:RepairIdentity=i) {
+  if (r.signedP1Attempt) {
+    if (finish) throw Error('repair_history_requires_reconciliation');
+    return guarded(i,r,()=>r.signedP1Attempt!(task));
+  }
   const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():sameRepairIdentity(i,sourceIdentity)?readRepairFieldDraft(i):readHistoricalFieldDraft(i,sourceIdentity.scope));
   const claim=draft.repairClaim,cmd=draft.command,ctx=task.repairContext!;
   const signed=!finish?await guarded(i,r,()=>r.signedRepairClaim?r.signedRepairClaim(task):
@@ -245,8 +249,8 @@ export async function prepareRepairAttempt(i: RepairIdentity,r=repairRuntime(i))
   const block=r.api.repairExecutionBlock(task,response.etag,i.actor,'attempt');if(block)throw Error(block);
   if(finish&&ctxVersion(task)!==finish.receipt!.itemVersion)throw Error('repair_reconciliation_pending');
   await firstStart(i,r,task);
-  const payload=await attemptSource(i,r,task,finish);
-  if(!finish&&!r.normalOfflineDraftScope){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));if(draft.repairClaim?.itemVersion!==ctxVersion(task))throw Error('repair_reconciliation_pending');}
+  const payload={...await attemptSource(i,r,task,finish)};
+  if(!finish&&!r.normalOfflineDraftScope&&!r.signedP1Attempt){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():readRepairFieldDraft(i));if(draft.repairClaim?.itemVersion!==ctxVersion(task))throw Error('repair_reconciliation_pending');}
   validateRepairInput('attempt',payload);
   return guarded(i,r,()=>j.prepare({identity:commandIdentity(i,task),operation:'attempt',key:r.uuid(),itemVersion:ctxVersion(task),payload}));
 }
@@ -318,12 +322,12 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
     if(!c||!['assessment','start','finish','attempt','supplement'].includes(c.operation))throw Error('repair_operation_disabled');
     if(c.phase==='CONFIRMED') {
       await readRepairHistory(i,r);
-      if(c.operation==='attempt'&&r.normalOfflineDraftScope)dossierAttemptReadback(c,(await fresh(i,r,c.identity)).data);
+      if(c.operation==='attempt'&&(r.normalOfflineDraftScope||r.signedP1Attempt))dossierAttemptReadback(c,(await fresh(i,r,c.identity)).data);
       return c;
     }
     const response=await fresh(i,r,c.identity),task=response.data;
     if(c.phase==='REJECTED')return c;
-    if(c.phase==='ACKNOWLEDGED'&&c.operation==='attempt'&&r.normalOfflineDraftScope){
+    if(c.phase==='ACKNOWLEDGED'&&c.operation==='attempt'&&(r.normalOfflineDraftScope||r.signedP1Attempt)){
       validateRepairReceipt(c,c.receipt!.data,`"${c.receipt!.itemVersion}"`);
       dossierAttemptReadback(c,task);
       return guarded(i,r,()=>j.transition(key,'CONFIRMED'));
@@ -365,7 +369,7 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
       }else if(!signedAttempt&&!signedFinish&&start?.payload.fieldFirstStartId!==first)throw Error('repair_first_start_invalid');
       if(c.operation==='attempt') {
         const source=await attemptSource(i,r,task,previous??null,c.identity);
-        if(signedAttempt&&!r.normalOfflineDraftScope){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():sameRepairIdentity(i,c!.identity)?readRepairFieldDraft(i):readHistoricalFieldDraft(i,c!.identity.scope));if(draft.repairClaim?.itemVersion!==c.itemVersion)throw Error('repair_claim_source_changed');}
+        if(signedAttempt&&!r.normalOfflineDraftScope&&!r.signedP1Attempt){const draft=await guarded(i,r,()=>r.fieldDraft?r.fieldDraft():sameRepairIdentity(i,c!.identity)?readRepairFieldDraft(i):readHistoricalFieldDraft(i,c!.identity.scope));if(draft.repairClaim?.itemVersion!==c.itemVersion)throw Error('repair_claim_source_changed');}
         if(Object.entries(source).some(([k,v])=>c!.payload[k]!==v))throw Error('repair_claim_source_changed');
       }
     } else if(c.operation==='supplement') {
@@ -429,7 +433,7 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
         const a=read.repairContext?.attempt;
         if(!a||a.attemptId!==c.receipt!.data.attemptId||a.effectiveSubmissionId!==c.payload.fieldSubmissionId||
           (a.review!==null&&a.review.decision!=='ACCEPT')) throw Error('repair_reconciliation_pending');
-      } else if(c.operation==='attempt'&&r.normalOfflineDraftScope)dossierAttemptReadback(c,read);
+      } else if(c.operation==='attempt'&&(r.normalOfflineDraftScope||r.signedP1Attempt))dossierAttemptReadback(c,read);
       else if(read.repairContext!.itemVersion!==c.receipt!.itemVersion || read.repairContext!.status!==(c.operation==='assessment'?'Assigned':c.operation==='attempt'?'Submitted':'InProgress'))throw Error('repair_reconciliation_pending');
       c=await guarded(i,r,()=>j.transition(key,'CONFIRMED'));
     }

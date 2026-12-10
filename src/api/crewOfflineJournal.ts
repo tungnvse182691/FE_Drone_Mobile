@@ -7,6 +7,7 @@ import type { FieldContext, FieldDraft } from './crewFieldDraft';
 import { confirmedOnlineFastTrackStart, readRepairJournalRows } from './crewRepairDraft';
 import { parseOfflineAttachedPreservingDecimals, signedRepairSnapshotMatches, serializeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
 import { assertNormalOfflineTransition, offlineRepairDossierTaskId, normalOfflineFinish } from './crewNormalOfflineState';
+import { p1BatchParts } from './crewFastTrackP1Contract';
 
 export function sameOfflineOperations(actual:OfflineRecord[],expected:OfflineRecord[]) {
   return Array.isArray(actual)&&actual.length===expected.length&&expected.every(op=>actual.some(v=>v.originId===op.originId&&serializeOfflineOperation(v)===serializeOfflineOperation(op)));
@@ -17,15 +18,28 @@ export function assertNormalOfflineBatch(record: OfflineJournalRecord, draft: Fi
   const progress = draft.offlineRepair;
   if (!progress || offlineRepairDossierTaskId(record) !== draft.taskId ||
       !!progress.fastTrack !== (record.proof.fastTrackDossier === true) ||
+      !!progress.fastTrackP1 !== (record.proof.fastTrackP1 === true) ||
       record.projectId !== draft.projectId || record.identity.scope !== draft.scope ||
       !sameOfflinePartition(record.identity, identity) ||
       draft.actor !== identity.actor || draft.environment !== identity.environment ||
       progress.registrationId !== record.proof.registrationId || progress.deviceId !== record.proof.deviceId ||
       draft.supplement || draft.visitObservation) throw Error('normal_offline_source_changed');
   const attached = parseOfflineAttachedPreservingDecimals(record.body);
+  const operations = attached.operations as OfflineRecord[];
+  const expected = progress.fastTrackP1 ? [...(draft.offlineStart?.operations ?? []), ...progress.operations] : progress.operations;
+  const signedProgress = progress.fastTrackP1 ? operations.slice(0,-1) : operations;
   if (attached.batchId !== record.proof.sourceBatchId || attached.sourceDeviceRegistrationId !== progress.registrationId ||
-      !sameOfflineOperations(attached.operations as OfflineRecord[], progress.operations) || !normalOfflineFinish(draft))
+      !sameOfflineOperations(signedProgress, expected) || !normalOfflineFinish(draft))
     throw Error('normal_offline_source_changed');
+  if (progress.fastTrackP1) {
+    const parts = p1BatchParts(operations);
+    const after = draft.captures.filter(c => c.purpose === 'AFTER');
+    const declared = parts?.submission.evidence as OfflineRecord[] | undefined;
+    if (!parts || !declared || declared.length !== after.length || declared.some(e => !after.some(c =>
+      c.id === e.captureOriginId && c.checksum === e.checksumSha256 && c.size === e.sizeBytes &&
+      Date.parse(c.capturedAt??'') === Date.parse(String(e.capturedAt)) && c.mediaType === e.mediaType && c.postRepairCapture)))
+      throw Error('normal_offline_source_changed');
+  }
   return progress;
 }
 
@@ -150,6 +164,20 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
     if(kind==='T05B_FIELD') {
       const previous=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,kind);
       const old=previous?JSON.parse(previous.payload):null;
+      if(old?.offlineStart?.p1AuthorityId&&JSON.stringify(old.offlineStart)!==JSON.stringify(draft.offlineStart))
+        throw Error('offline_local_start_source_mismatch');
+      if(draft.offlineStart?.p1AuthorityId||draft.offlineRepair?.fastTrackP1){
+        const pin=draft.offlineRepair??draft.offlineStart!;
+        const records=await (await openOfflineJournal(owner,tx)).list();
+        const head=records.filter(row=>row.projectId===draft.projectId&&row.proof.kind==='snapshot'&&JSON.parse(row.body).taskId===draft.taskId).at(-1);
+        if(owner.scope===draft.scope&&(head?.phase!=='RECONCILED'||(head.receipt as {id?:string})?.id!==pin.snapshotId||
+          records.some(row=>row.projectId===draft.projectId&&row.proof.kind==='revocation'&&row.proof.registrationId===pin.registrationId)))
+          throw Error('offline_current_snapshot_required');
+        const signed=records.some(r=>r.projectId===draft.projectId&&r.proof.fastTrackP1===true&&
+          (JSON.parse(r.body).operations as OfflineRecord[]).some(op=>op.taskId===draft.taskId));
+        if(signed&&(!old||old.captures.length!==draft.captures.length||JSON.stringify(old.repairClaim)!==JSON.stringify(draft.repairClaim)))
+          throw Error('field_signed_capture_locked');
+      }
       if(old?.offlineRepair||draft.offlineRepair){
         assertNormalOfflineTransition(old,draft);
         const online=await readRepairJournalRows(tx,{actor:owner.actor,environment:owner.environment,scope:owner.scope,
@@ -299,7 +327,7 @@ export interface OfflineJournalRecord extends OfflineIntent {
 export const fastTrackExpiryCode = 'fast_track_offline_authority_not_activated';
 export function fastTrackExpiryCheckpoint(record: OfflineJournalRecord) {
   const item = record.terminalItems?.[0];
-  if (record.phase !== 'RECEIVED' || record.proof.kind !== 'signed-field-batch' ||
+  if (record.phase !== 'RECEIVED' || record.proof.kind !== 'signed-field-batch' || record.proof.fastTrackP1 === true ||
       record.terminalItems?.length !== 1 || item?.kind !== 'REPAIR_EXECUTION_START' ||
       item.state !== 'CONFLICT' || item.code !== fastTrackExpiryCode ||
       (record.receipt as {batchId?:string})?.batchId !== item.serverBatchId ||
@@ -384,7 +412,7 @@ export function subscribeOfflineJournal(owner: QueueIdentity, onChange: () => vo
   return () => { journalListeners.delete(listener); };
 }
 
-function publishQueueChange(record: OfflineJournalRecord) {
+export function publishQueueChange(record: OfflineJournalRecord) {
   if (!['signed-field-batch','session-confirm','revocation'].includes(String(record.proof.kind))) return;
   for (const listener of journalListeners) {
     try { listener(record.identity); } catch { /* A view listener cannot roll back a durable write. */ }
@@ -547,6 +575,12 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
             JSON.parse(r.body).taskId===source.taskId&&JSON.parse(r.body).deviceRegistrationId===source.deviceRegistrationId);
           const previous=history.at(-1);
           if(previous){
+            if((previous.receipt as {snapshot?:{fastTrackOfflineAuthority?:unknown}})?.snapshot?.fastTrackOfflineAuthority){
+              const drafts=await tx.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T05B_FIELD');guard();
+              if(drafts.some(row=>{const d=JSON.parse(row.payload) as FieldDraft;return d.actor===owner.actor&&
+                d.environment===owner.environment&&d.projectId===copy.projectId&&d.taskId===source.taskId&&
+                (!!d.offlineStart?.p1AuthorityId||!!d.offlineRepair?.fastTrackP1);}))throw Error('fast_track_offline_progress_retained');
+            }
             const confirmedDevice=records.some(r=>r.projectId===copy.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&sameQueueIdentity(r.identity,owner)&&r.proof.registrationId===source.deviceRegistrationId);
             // Historical lineage only requires RECONCILED snapshots in the same partition once the device is confirmed for this session.
             if(history.some(r=>r.phase!=='RECONCILED'||(!sameQueueIdentity(r.identity,owner)&&!(sameOfflinePartition(r.identity,owner)&&confirmedDevice)))||
@@ -563,6 +597,8 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
           if(online){const command=JSON.parse(online.payload);if(!['confirmed','rejected'].includes(command.phase)||command.readbackStatus!==200)throw Error('offline_online_command_reconciliation_required');}
         }
         if(copy.proof.kind==='signed-field-batch'){
+          if(copy.proof.fastTrackP1===true&&!p1BatchParts(parseOfflineAttachedPreservingDecimals(copy.body).operations as OfflineRecord[]))
+            throw Error('fast_track_offline_batch_invalid');
           const repairOperations=new Set<string>();
           for(const op of JSON.parse(copy.body).operations??[]){
             // This bootstrap deliberately has no local assessment lineage. Check
@@ -581,8 +617,13 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
               for(const row of drafts){
                 const d=JSON.parse(row.payload) as FieldDraft;
                 if(d.actor!==owner.actor||d.environment!==owner.environment||d.projectId!==copy.projectId||d.taskId!==op.taskId||!d.offlineRepair)continue;
-                const chain=d.offlineRepair.operations,actual=(JSON.parse(copy.body).operations as OfflineRecord[]).filter(v=>v.taskId===d.taskId);
-                if(d.scope!==owner.scope||!normalOfflineFinish(d)||chain.length!==actual.length||!!d.offlineRepair.fastTrack!==(copy.proof.fastTrackDossier===true)||!chain.every((v,i)=>serializeOfflineOperation(v)===serializeOfflineOperation(actual[i])))
+                const chain=d.offlineRepair.operations,actual=(parseOfflineAttachedPreservingDecimals(copy.body).operations as OfflineRecord[]).filter(v=>v.taskId===d.taskId);
+                const p1=d.offlineRepair.fastTrackP1;
+                const retained=p1?[...(d.offlineStart?.operations??[]),...chain]:chain;
+                const signed=p1?actual.slice(0,-1):actual;
+                if(d.scope!==owner.scope||!normalOfflineFinish(d)||retained.length!==signed.length||
+                  !!p1!==(copy.proof.fastTrackP1===true)||!!d.offlineRepair.fastTrack!==(copy.proof.fastTrackDossier===true)||
+                  !retained.every((v,i)=>serializeOfflineOperation(v)===serializeOfflineOperation(signed[i])))
                   throw Error('normal_offline_source_changed');
               }
               const operationKey=JSON.stringify([op.kind,op.taskId,op.repair?.resourceId]);

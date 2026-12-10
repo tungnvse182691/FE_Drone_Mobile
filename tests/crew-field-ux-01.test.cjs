@@ -144,6 +144,7 @@ test('FIELD evidence capture persists camera and gallery provenance only for an 
     ...assignmentDeps,
     './client': { apiClient: { defaults: { baseURL: 'https://test.local' } } },
     './problemDetails': { parseProblemDetails: () => ({}) },
+    '../utils/crew-chainage': loadCommonJs('src/utils/crew-chainage.ts'),
   });
   const task = {
     id: taskId, projectId: project, assignedToUserId: actor, assignmentId: assignment,

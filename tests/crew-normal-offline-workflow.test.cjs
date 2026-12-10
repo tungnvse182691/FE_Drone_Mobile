@@ -1,3 +1,4 @@
+const { p1Dependency } = require('./helpers/fast-track-p1.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto');
 const {withTestFixture}=require('./helpers/test-fixture.cjs');
 const path=require('node:path');
@@ -5,7 +6,7 @@ const id=crypto.randomUUID,copy=v=>JSON.parse(JSON.stringify(v)),sha=async v=>cr
 const compiled=new Map();
 function load(file,deps={}){
  if(!compiled.has(file))compiled.set(file,ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
- const m={exports:{}};vm.runInNewContext(compiled.get(file),{module:m,exports:m.exports,Date,require:n=>{if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;
+ const m={exports:{}};vm.runInNewContext(compiled.get(file),{module:m,exports:m.exports,Date,require:n=>{if(n in deps)return deps[n];const fallback=p1Dependency(n);if(fallback)return fallback;throw Error('unmocked '+n);}});return m.exports;
 }
 const protocol=load('src/api/crewOfflineProtocol.ts'),state=load('src/api/crewNormalOfflineState.ts');
 const batchValidation=load('src/api/crewOfflineJournal.ts',{'../offline/database':{},'../offline/upload-queue':{},'./crewRepairDraft':{},'./crewOfflineProtocol':protocol,'./crewNormalOfflineState':state});
