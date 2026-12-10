@@ -1,5 +1,3 @@
-import { base64ToBytes, bytesToBase64 } from '../utils/base64';
-
 /** Local custody only. This identity never authorizes HTTP or signed sync. */
 export interface MediaVaultIdentity {
   actor: string;
@@ -35,6 +33,45 @@ const uuid = (value: unknown): value is string => typeof value === 'string' &&
 const hash = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const size = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 
+const base64Sextets = (() => {
+  const table = new Int8Array(128).fill(-1);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < alphabet.length; i++) table[alphabet.charCodeAt(i)] = i;
+  return table;
+})();
+
+/** Validate and decode one bounded native range without re-encoding plaintext. */
+function decodeNativeRange(encoded: unknown, length: number): Uint8Array {
+  const padding = (3 - length % 3) % 3;
+  if (typeof encoded !== 'string' || encoded.length !== Math.ceil(length / 3) * 4 ||
+      (padding !== 0 && !encoded.endsWith(padding === 1 ? '=' : '=='))) throw Error('media_bytes_invalid');
+
+  const end = encoded.length - padding;
+  const bytes = new Uint8Array(length);
+  let buffer = 0;
+  let bits = 0;
+  let written = 0;
+  for (let i = 0; i < end; i++) {
+    const sextet = base64Sextets[encoded.charCodeAt(i)] ?? -1;
+    if (sextet < 0) {
+      bytes.fill(0);
+      throw Error('media_bytes_invalid');
+    }
+    buffer = (buffer << 6) | sextet;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes[written++] = (buffer >> bits) & 0xff;
+    }
+  }
+  // Canonical Base64 requires zero unused bits in the final sextet.
+  if (written !== length || (buffer & ((1 << bits) - 1)) !== 0) {
+    bytes.fill(0);
+    throw Error('media_bytes_invalid');
+  }
+  return bytes;
+}
+
 /** Capture a session once. A new login needs a new accessor, even for the same actor.
  * Existing references remain account-bound, so a separately authorized new session
  * can reopen them after restart. There is no plaintext fallback or deletion API. */
@@ -63,11 +100,8 @@ export function openMediaVaultAccess(identity: MediaVaultIdentity, current: () =
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 ||
         length > CHUNK || offset > ref.sizeBytes - length) throw Error('media_range_invalid');
     const encoded = await ports.native.readMediaRange(binding,ref.assetId,offset,length); guard();
-    if (typeof encoded !== 'string' || encoded.length !== Math.ceil(length / 3) * 4 ||
-        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw Error('media_bytes_invalid');
-    const bytes = base64ToBytes(encoded);
+    const bytes = decodeNativeRange(encoded,length);
     try {
-      if (bytes.length !== length || bytesToBase64(bytes) !== encoded) throw Error('media_bytes_invalid');
       guard(); return bytes;
     } catch (error) { bytes.fill(0); throw error; }
   };

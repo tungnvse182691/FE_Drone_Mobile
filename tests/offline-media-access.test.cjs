@@ -78,6 +78,19 @@ test('rejects changed source, mismatched reference, malformed native base64, tru
  h.native.readMediaRange=async()=>{throw Error('MEDIA_KEY_RECOVERY_REQUIRED');};
  await assert.rejects(h.access.readRange(ref,0,3),/MEDIA_KEY_RECOVERY_REQUIRED/);
 });
+test('Operator range reads require canonical padding and preserve every decoded byte',async()=>{
+ const h=fixture('DRONE_OPERATOR');
+ const ref=await h.access.sealNewOperatorVideo('file:///owned/clip.mp4',h.data.length);
+ for(const [length,encoded] of [[1,'AB=='],[2,'AAB='],[1,'A==='],[1,'AA=A'],[2,'AAA'],[3,'AAA='],
+  [3,'AA_A'],[3,'AA-A'],[3,'AAéA'],[3,'AA\nA'],[4,'AAAAAB=='],[6,'AAAA!AAA']]){
+  h.native.readMediaRange=async()=>encoded;
+  await assert.rejects(h.access.readRange(ref,0,length),/media_bytes_invalid/,JSON.stringify(encoded));
+ }
+ for(const [expected,encoded] of [[[255],'/w=='],[[255,255],'//8='],[[251,255,255],'+///']]){
+  h.native.readMediaRange=async()=>encoded;
+  assert.deepEqual(Array.from(await h.access.readRange(ref,0,expected.length)),expected);
+ }
+});
 test('range and full-read budgets fail before native work; returned owner/reference objects cannot rebind the access',async()=>{
  const h=fixture(),ref=await h.access.seal('file:///owned/photo.jpg',{sizeBytes:h.data.length,checksumSha256:h.checksumSha256}),n=h.calls.length;
  for(const [offset,length] of [[-1,1],[0,0],[0,1048577],[h.data.length,1],[.1,1],[0,NaN]])await assert.rejects(h.access.readRange(ref,offset,length),/media_range_invalid/);
