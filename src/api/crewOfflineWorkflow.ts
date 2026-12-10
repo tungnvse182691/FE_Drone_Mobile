@@ -82,7 +82,8 @@ export function requireOfflineNativeAcceptance(identity?:QueueIdentity):void {
 }
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */
-export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>):Promise<OfflineJournalRecord> {
+export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>,
+  expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]}):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
   requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   const base=offlineProjectPath(record.projectId);
@@ -93,11 +94,17 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
   if(checkBeforeSend)await checkBeforeSend();
   crewReadGuard(authority);
   // CAS before transport makes concurrent taps fail closed; IN_FLIGHT after crash requires explicit reconciliation.
-  const pending=await journal.transition(record,'IN_FLIGHT');
+  const pending=expiryReplay
+    ? await journal.beginFastTrackExpiryReplay(record,expiryReplay.originId,expiryReplay.binding)
+    : await journal.transition(record,'IN_FLIGHT');
   try {
     crewReadGuard(authority);
     const r=await apiClient.post(record.path,record.body,{headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data]});
     crewReadGuard(authority);
+    if(pending.fastTrackExpiryHistory?.length){
+      validateBatch(r.data);
+      if(r.data.batchId!==pending.fastTrackExpiryHistory[0].serverBatchId)throw Error('offline_batch_readback_mismatch');
+    }
     return await journal.transition(pending,'RECEIVED',r.data);
   } catch(e) {
     // Even 4xx may be after a previous uncertain attempt. Never invent rejection or discard bytes.

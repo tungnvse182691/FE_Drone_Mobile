@@ -2,7 +2,7 @@ import type { QueueIdentity } from './upload-queue';
 import { crewReadGuard } from '../api/crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, getFieldSubmissionDetailReal, validateCrewTaskDetail, type FieldSubmissionInput } from '../api/crewApi';
 import { validateFieldVisitReadback } from '../api/crewFieldReadback';
-import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem, type OfflinePrepareGuard } from '../api/crewOfflineJournal';
+import { fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type VerifiedOfflineItem, type OfflinePrepareGuard } from '../api/crewOfflineJournal';
 import { canonicalOfflineAttached, canonicalOfflineManifest, describeOfflineOperation, validateNewOfflineOperation, type OfflineRecord, type Sha256 } from '../api/crewOfflineProtocol';
 import { offlineP1363 } from '../api/crewOfflineCrypto';
 import { dispatchOfflineIntent, readOfflineResource, validateDevice, validateSnapshot, validateRepairSnapshot, validateBatch, offlineProjectPath, requireOfflineNativeAcceptance,
@@ -15,7 +15,7 @@ import { uuidv4 } from '../utils/uuid';
  * new bytes/key. After process death, inspect origins before exact replay.
  */
 export type SignedSyncStage=import('../api/crewFieldDraft').FieldUploadStage|'batch_receipt'|'reconcile';
-export async function sendSignedFieldIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,onStage?:(stage:SignedSyncStage)=>void):Promise<OfflineJournalRecord> {
+export async function sendSignedFieldIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,onStage?:(stage:SignedSyncStage)=>void,recheckExpiry=false):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
   crewReadGuard(authority);
   if(record.proof.kind!=='signed-field-batch'||record.path!==offlineProjectPath(record.projectId)+'/sync')throw Error('offline_batch_source_required');
@@ -25,6 +25,33 @@ export async function sendSignedFieldIntent(record:OfflineJournalRecord,authorit
     JSON.stringify(current.proof)!==JSON.stringify(record.proof))throw Error('offline_batch_source_changed');
   crewReadGuard(authority);
   if(current.phase==='RECONCILED')return current;
+  if(recheckExpiry && current.phase==='RECEIVED'){
+    onStage?.('reconcile');
+    current=await reconcileSignedBatch(current,authority);crewReadGuard(authority);
+    if(current.phase==='RECONCILED')return current;
+    const checkpoint=fastTrackExpiryCheckpoint(current);
+    if(!checkpoint)throw Error('offline_terminal_batch_retained');
+    const original=current;
+    const start=sourceDescriptors(original).find(op=>op.originId===checkpoint.originId)!;
+    const actual=await readOfflineResource<OfflineItemReceipt>(authority,original.projectId,'origins',checkpoint.originId);
+    const admission=actual.admission;
+    if(!terminal(actual,start)||actual.state!==checkpoint.state||actual.code!==checkpoint.code||
+      !admission||
+      admission.originId!==start.originId||admission.projectId!==original.projectId||admission.batchId!==checkpoint.serverBatchId||
+      admission.sourceBatchId!==original.proof.sourceBatchId||admission.sourceDeviceRegistrationId!==original.proof.registrationId||
+      admission.taskId!==start.taskId||admission.assignmentId!==start.assignmentId||admission.snapshotId!==start.snapshotId||
+      admission.originalActorId!==authority.actor||admission.currentImporterId!==authority.actor||admission.grantId!==null)
+      throw Error('offline_origin_readback_mismatch');
+    const task=await getFieldInspectionTaskDetailReal(original.projectId,admission.taskId);crewReadGuard(authority);
+    validateCrewTaskDetail(task.data,task.etag,original.projectId,admission.taskId,authority.actor);
+    const ctx=task.data.repairContext;
+    if(task.data.mode!=='CONDITIONAL_FT'||ctx?.mode!=='FAST_TRACK'||ctx.status!=='Assigned'||
+      task.data.status!=='InProgress'||task.data.assignmentId!==admission.assignmentId)throw Error('field_assignment_changed');
+    const binding={taskId:admission.taskId,assignmentId:admission.assignmentId,packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId};
+    onStage?.('batch_receipt');
+    const received=await dispatchOfflineIntent(original,authority,()=>assertSignedAssignments(original,authority),{originId:checkpoint.originId,binding});
+    return continueReceivedBatch(received,authority,onStage);
+  }
   if(current.phase==='RECEIVED')return continueReceivedBatch(current,authority,onStage);
   if(['IN_FLIGHT','UNKNOWN_OUTCOME'].includes(current.phase)){
     onStage?.('reconcile');current=await recoverSignedOrigins(current,authority);crewReadGuard(authority);
@@ -150,6 +177,10 @@ export async function reconcileSignedBatch(record:OfflineJournalRecord,authority
       if(a.state!=='PENDING_DEPENDENCY'&&(a.state!==b.state||a.code!==b.code))throw Error('offline_batch_readback_mismatch');
       const origin=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',String(d.originId));crewReadGuard(authority);
       if(!terminal(origin,d)||origin.state!==b.state||origin.code!==b.code||origin.serverReceivedAt!==b.serverReceivedAt)throw Error('offline_origin_readback_mismatch');
+      const previousExpiry=fastTrackExpiryCheckpoint(next);
+      // A server replay can retain the same refusal with a fresh observation time.
+      // Keep the historical checkpoint after verifying the current batch and origin agree.
+      if(previousExpiry?.originId===origin.originId&&previousExpiry.code===origin.code&&previousExpiry.state===origin.state)continue;
       next=await journal.checkpointTerminal(next,{originId:origin.originId,kind:origin.kind,serverBatchId:received.batchId,
         state:origin.state as 'REJECTED'|'CONFLICT'|'STALE_SNAPSHOT',code:origin.code,serverReceivedAt:origin.serverReceivedAt});
       continue;

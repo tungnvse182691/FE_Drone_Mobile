@@ -13,7 +13,7 @@ import { prepareSignedRepairBatch, sendSignedFieldIntent, type SignedSyncStage }
 import { reconcileDeviceSessionForProject } from './crewOfflinePreparation';
 import { currentRepairIdentity, openRepairJournal, type RepairJournalRecord } from './crewRepairDraft';
 import { readNormalOfflineFinishClaim } from './crewNormalOfflineReadback';
-import { normalOfflineBatchTaskId, normalOfflineFinish, validateNormalOfflineProgress } from './crewNormalOfflineState';
+import { offlineRepairDossierTaskId, normalOfflineFinish, validateNormalOfflineProgress } from './crewNormalOfflineState';
 
 async function load(identity:QueueIdentity,projectId:string,taskId:string,allowSubmitted=false) {
   crewReadGuard(identity);
@@ -97,7 +97,7 @@ function matchingAttempt(row: RepairJournalRecord, draft: Awaited<ReturnType<typ
 }
 
 export async function normalOfflineCloseoutConfirmed(identity: QueueIdentity, record: OfflineJournalRecord) {
-  const taskId = normalOfflineBatchTaskId(record);
+  const taskId = offlineRepairDossierTaskId(record);
   if (!taskId || record.phase !== 'RECONCILED') return false;
   const context = currentFieldContext(record.projectId, taskId), repair = currentRepairIdentity(record.projectId, taskId);
   if (!context || !repair) return false;
@@ -112,7 +112,7 @@ const closeoutLocks = new Set<string>();
 export type NormalDossierSyncStage = SignedSyncStage | 'closeout';
 /** Both manual entry points resume the same batch and immutable closeout commands. */
 export async function syncNormalOfflineDossier(identity: QueueIdentity, projectId: string, taskId: string,
-  selected?: OfflineJournalRecord, onStage?: (stage: NormalDossierSyncStage) => void) {
+  selected?: OfflineJournalRecord, onStage?: (stage: NormalDossierSyncStage) => void, recheckExpiry = false) {
   const context = currentFieldContext(projectId, taskId);
   if (!context || context.scope !== identity.scope || context.actor !== identity.actor || context.environment !== identity.environment)
     throw Error('field_session_changed');
@@ -122,7 +122,7 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
   try {
     const journal = await openOfflineJournal(identity), rows = await journal.list();crewReadGuard(identity);
     const candidates = rows.filter(row => row.projectId === projectId && sameOfflinePartition(row.identity,identity) &&
-      normalOfflineBatchTaskId(row) === taskId);
+      offlineRepairDossierTaskId(row) === taskId);
     if (candidates.length > 1) throw Error('normal_offline_source_changed');
     const existing = candidates[0];
     if (selected && (!existing || selected.id !== existing.id || selected.body !== existing.body || selected.key !== existing.key))
@@ -135,7 +135,7 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
       row.proof.confirmedScope === identity.scope && row.proof.registrationId === progress.registrationId)) {
       await reconcileDeviceSessionForProject(identity,projectId,taskId,progress.registrationId);crewReadGuard(identity);
     }
-    const synced = record.phase === 'RECONCILED' ? record : await sendSignedFieldIntent(record,identity,onStage);
+    const synced = record.phase === 'RECONCILED' ? record : await sendSignedFieldIntent(record,identity,onStage,recheckExpiry);
     crewReadGuard(identity);
     if (synced.phase !== 'RECONCILED') return {record:synced,submitted:false};
     onStage?.('closeout');

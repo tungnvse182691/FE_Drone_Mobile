@@ -211,6 +211,43 @@ test('terminal signed observation survives reload, preserves positives and enfor
  h.switch();await assert.rejects(j.checkpointTerminal(r,item),/session/);h.raw.close();
 });
 
+test('explicit FastTrack expiry recheck requires pinned binding and retains exact signed bytes and history',withTestFixture('fast-track-recheck',async temp=>{
+ const h=fixture(temp.directory()+'/journal.db',file=>temp.openDatabase(file));
+ const j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),snapshotId=randomUUID(),device=randomUUID(),reg=randomUUID();
+ const binding=Object.fromEntries(['taskId','assignmentId','packageId','itemId','bindingId'].map(key=>[key,randomUUID()]));
+ const originId=randomUUID(),batchId=randomUUID(),assessmentId=randomUUID(),taskVersion='task-v1';
+ const start={...binding,taskVersion,snapshotId,sourceDeviceId:device,kind:'REPAIR_EXECUTION_START',originId,effectId:originId,
+  repair:{resourceId:binding.itemId}};
+ const assessment={kind:'REPAIR_ASSESSMENT',originId:assessmentId};
+ let snapshot=await j.prepare({...base,proof:{kind:'snapshot'},body:JSON.stringify({taskId:binding.taskId})});
+ snapshot=await j.transition(snapshot,'IN_FLIGHT');
+ snapshot=await j.transition(snapshot,'RECEIVED',{...binding,id:snapshotId,taskVersion,originalActorId:h.i.actor,deviceRegistrationId:reg,
+  snapshot:{repair:{...binding,mode:'FastTrack',crewId:h.i.actor,schemaVersion:1,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION'}}});
+ await j.transition(snapshot,'RECONCILED');
+ let row=await j.prepare({...base,id:randomUUID(),key:randomUUID(),path:`/projects/${base.projectId}/offline/sync`,
+  body:JSON.stringify({signature:'test-signature',operations:[assessment,start]}),
+  proof:{kind:'signed-field-batch',deviceId:device,registrationId:reg,descriptors:[assessment,start]}});
+ row=await j.transition(row,'IN_FLIGHT');row=await j.transition(row,'RECEIVED',{batchId});
+ row=await j.checkpoint(row,[{...assessment,state:'COMMITTED',effectId:assessmentId,canonicalOriginId:assessmentId,
+  serverBatchId:batchId,serverReceivedAt:new Date().toISOString()}]);
+ const refusal={originId,kind:start.kind,serverBatchId:batchId,state:'CONFLICT',
+  code:'fast_track_offline_authority_not_activated',serverReceivedAt:new Date().toISOString()};
+ row=await j.checkpointTerminal(row,refusal);
+ await assert.rejects(j.transition(row,'IN_FLIGHT'),/terminal/);
+ await assert.rejects(j.beginFastTrackExpiryReplay(row,originId,{...binding,bindingId:randomUUID()}),/source_changed/);
+ let pending=await j.beginFastTrackExpiryReplay(row,originId,binding);
+ await assert.rejects(j.beginFastTrackExpiryReplay(row,originId,binding),/cas/);
+ pending=await j.transition(pending,'UNKNOWN_OUTCOME');
+ h.restart();
+ const reloaded=(await (await h.m.openOfflineJournal(h.i,h.db)).list()).find(r=>r.id===row.id);
+ assert.equal(reloaded.phase,'UNKNOWN_OUTCOME');
+ assert.equal(reloaded.body,row.body);
+ assert.equal(reloaded.key,row.key);
+ assert.equal(JSON.stringify(reloaded.verifiedItems),JSON.stringify(row.verifiedItems));
+ assert.equal(JSON.stringify(reloaded.fastTrackExpiryHistory),JSON.stringify([refusal]));
+ assert.equal(reloaded.terminalItems,undefined);
+}));
+
 test('snapshot refresh appends a verified version lineage without rewriting historical bytes',async()=>{
  const h=fixture(),j=await h.m.openOfflineJournal(h.i,h.db),base=h.intent(),task=randomUUID();
  let old=await j.prepare({...base,body:JSON.stringify({taskId:task,deviceRegistrationId:randomUUID()}),proof:{kind:'snapshot',taskVersion:'v1'}});

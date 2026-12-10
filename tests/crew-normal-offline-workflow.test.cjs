@@ -113,33 +113,41 @@ test('NORMAL draft transactions survive SQLite reopen with frozen events, photos
  assert.equal(JSON.stringify(read()),JSON.stringify(after));
 }));
 
-test('NORMAL finish claim requires matching authoritative events and three durable ACKs with unverified original time',async()=>{
+for(const fastTrack of [false,true])test(`${fastTrack?'FastTrack FINISH received late':'NORMAL FINISH'} requires canonical events and durable ACKs with unverified original time`,async()=>{
  const h=harness();
  await h.finish();
  const record=await h.seal();
  const p=h.draft.offlineRepair,[assessment,start,finish]=p.operations;
- const forRepair={schemaVersion:1,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION',mode:'Normal',
+ if(fastTrack){
+  p.fastTrack={assessmentId:assessment.effectId,authorizationId:id(),policyRevisionId:id(),policyContentHash:'b'.repeat(64)};
+  p.operations=p.operations.slice(1);
+  record.proof.fastTrackDossier=true;
+ }
+ const forRepair={schemaVersion:1,executeAuthority:'REVALIDATE_CURRENT_SOURCE_AT_ADMISSION',mode:fastTrack?'FastTrack':'Normal',
+  ...(fastTrack?{currentAssessmentId:p.fastTrack.assessmentId,...p.fastTrack}:{}),
   crewId:h.identity.actor,taskId:h.taskId,assignmentId:h.snapshot.assignmentId,packageId:p.packageId,itemId:p.itemId,bindingId:p.bindingId};
  const snapshot={...h.snapshot,originalActorId:h.identity.actor,deviceRegistrationId:p.registrationId,snapshot:{repair:forRepair}};
  h.rows.push({identity:copy(h.identity),projectId:h.project,phase:'RECONCILED',proof:{kind:'snapshot'},receipt:snapshot});
  const serverReceivedAt=new Date(Date.now()+1000).toISOString(),batchId=id();
+ const receivedAt=index=>fastTrack&&index===2?new Date(Date.now()+3600000).toISOString():serverReceivedAt;
  const outcomes=[
   {readiness:'READY',stage:'PRE_EXECUTION',firstStartId:p.firstStartId},
   {assessmentId:assessment.effectId,firstStartId:p.firstStartId,claimedAt:start.repair.start.claimedAt},
   {executionStartId:start.effectId,claimedAt:finish.repair.finish.claimedAt},
  ];
  record.phase='RECONCILED';
- record.receipt={batchId,items:p.operations.map((op,index)=>({
+ record.receipt={batchId,items:p.operations.map((op,position)=>{
+  const index=position+(fastTrack?1:0);return {
   originId:op.originId,effectId:op.effectId,canonicalOriginId:op.originId,kind:op.kind,state:'COMMITTED',
-  durableAcknowledgment:true,serverReceivedAt,
-  outcome:{...outcomes[index],id:op.effectId,taskId:h.taskId,itemId:p.itemId,serverReceivedAt,verifiedOriginalAt:null,timeProvenance:'UNKNOWN'},
- }))};
+  durableAcknowledgment:true,serverReceivedAt:receivedAt(index),
+  outcome:{...outcomes[index],id:op.effectId,taskId:h.taskId,itemId:p.itemId,serverReceivedAt:receivedAt(index),verifiedOriginalAt:null,timeProvenance:'UNKNOWN'},
+ };})};
  record.verifiedItems=record.receipt.items.map(({originId,effectId,canonicalOriginId,kind,state,serverReceivedAt})=>
   ({originId,effectId,canonicalOriginId,kind,state,serverReceivedAt,serverBatchId:batchId}));
  const event=(op,index)=>({effectId:op.effectId,originId:op.originId,originalActorId:h.identity.actor,contentHash:op.corePayloadHash,
-  claimedAt:outcomes[index].claimedAt,serverReceivedAt,verifiedOriginalAt:null,timeProvenance:'UNCERTAIN',
+  claimedAt:outcomes[index].claimedAt,serverReceivedAt:receivedAt(index),verifiedOriginalAt:null,timeProvenance:'UNCERTAIN',
   sync:{state:'COMMITTED',durableAcknowledgment:true}});
- const task={...h.task(),purpose:'PostRepair',repairContext:{...h.repair,mode:'NORMAL',itemVersion:'AAAAAAAAB9I=',
+ const task={...h.task(),mode:fastTrack?'CONDITIONAL_FT':'NORMAL',purpose:'PostRepair',repairContext:{...h.repair,mode:fastTrack?'FAST_TRACK':'NORMAL',itemVersion:'AAAAAAAAB9I=',
   executionTime:{assignmentId:h.snapshot.assignmentId,taskId:h.taskId,bindingId:p.bindingId,start:event(start,1),finish:event(finish,2),
    missingReasons:['START_ORIGINAL_TIME_UNVERIFIED','FINISH_ORIGINAL_TIME_UNVERIFIED']}}};
  const readback=load('src/api/crewNormalOfflineReadback.ts',{
@@ -148,10 +156,10 @@ test('NORMAL finish claim requires matching authoritative events and three durab
   './crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>h.rows}),sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.environment===b.environment},
   './crewOfflineWorkflow':{readOfflineResource:async(_owner,project,kind,origin)=>{
    assert.equal(project,h.project);assert.equal(kind,'origins');assert.equal(origin,finish.originId);
-   return record.receipt.items[2];
+   return record.receipt.items.at(-1);
   }},'./crewSafetyWorkflow':{crewReadGuard:()=>{}},
  });
- assert.equal(readback.normalExecutionFinished(task,h.identity.actor),true);
+ assert.equal(readback.normalExecutionFinished(task,h.identity.actor,fastTrack),true);
  const claim=await readback.readNormalOfflineFinishClaim(h.identity,record,h.draft,task);
  assert.equal(claim.timeBasis,'SIGNED_CLAIMED');
  assert.equal(claim.finishAt,finish.repair.finish.claimedAt);
@@ -160,7 +168,7 @@ test('NORMAL finish claim requires matching authoritative events and three durab
   {...task,assignmentId:id()},
   {...task,repairContext:{...task.repairContext,bindingId:id()}},
  ])await assert.rejects(readback.readNormalOfflineFinishClaim(h.identity,record,h.draft,invalid),/repair_finish_required/);
- const partial={...record,verifiedItems:record.verifiedItems.slice(0,2)};
+ const partial={...record,verifiedItems:record.verifiedItems.filter(item=>item.originId!==start.originId)};
  await assert.rejects(readback.readNormalOfflineFinishClaim(h.identity,partial,h.draft,task),/repair_finish_required/);
 });
 

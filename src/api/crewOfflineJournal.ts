@@ -292,7 +292,20 @@ export interface OfflineIntent {
 }
 export interface VerifiedOfflineItem {originId:string;effectId:string;canonicalOriginId:string;kind:string;serverBatchId:string|null;state:string;serverReceivedAt:string}
 export interface TerminalOfflineItem {originId:string;kind:string;serverBatchId:string;state:'REJECTED'|'CONFLICT'|'STALE_SNAPSHOT';code:string|null;serverReceivedAt:string}
-export interface OfflineJournalRecord extends OfflineIntent {schema:1;phase:OfflinePhase;receipt?:unknown;verifiedItems?:VerifiedOfflineItem[];terminalItems?:TerminalOfflineItem[]}
+export interface OfflineJournalRecord extends OfflineIntent {
+  schema:1;phase:OfflinePhase;receipt?:unknown;verifiedItems?:VerifiedOfflineItem[];terminalItems?:TerminalOfflineItem[];
+  fastTrackExpiryHistory?:TerminalOfflineItem[];
+}
+export const fastTrackExpiryCode = 'fast_track_offline_authority_not_activated';
+export function fastTrackExpiryCheckpoint(record: OfflineJournalRecord) {
+  const item = record.terminalItems?.[0];
+  if (record.phase !== 'RECEIVED' || record.proof.kind !== 'signed-field-batch' ||
+      record.terminalItems?.length !== 1 || item?.kind !== 'REPAIR_EXECUTION_START' ||
+      item.state !== 'CONFLICT' || item.code !== fastTrackExpiryCode ||
+      (record.receipt as {batchId?:string})?.batchId !== item.serverBatchId ||
+      record.verifiedItems?.some(ack => ack.originId === item.originId)) return null;
+  return item;
+}
 /** New-intent admission only; exact replay never consumes refreshed authority. */
 export type OfflinePrepareGuard=(transaction:SQLiteDatabase)=>Promise<()=>void>;
 const KIND='C10BC_IMMUTABLE_COMMAND_V1';
@@ -344,7 +357,17 @@ export function decodeOfflineJournalRecord(payload:string):OfflineJournalRecord 
         !(i.code===null||typeof i.code==='string')||!Number.isFinite(Date.parse(i.serverReceivedAt))||
         !descriptors.some(d=>d.originId===i.originId&&d.kind===i.kind)||(r.verifiedItems??[]).some(v=>v.originId===i.originId)))throw Error('offline_terminal_checkpoint_invalid');
     safe(r.terminalItems);
-  }return r;
+  }
+  if (r.fastTrackExpiryHistory !== undefined) {
+    const descriptors=r.proof.descriptors as {originId:string;kind:string}[];
+    if (r.proof.kind!=='signed-field-batch'||!Array.isArray(descriptors)||!Array.isArray(r.fastTrackExpiryHistory)||
+        !r.fastTrackExpiryHistory.length||r.fastTrackExpiryHistory.some(i=>
+          !guid(i.originId)||!guid(i.serverBatchId)||i.kind!=='REPAIR_EXECUTION_START'||i.state!=='CONFLICT'||
+          i.code!==fastTrackExpiryCode||!Number.isFinite(Date.parse(i.serverReceivedAt))||
+          !descriptors.some(d=>d.originId===i.originId&&d.kind===i.kind))) throw Error('offline_terminal_checkpoint_invalid');
+    safe(r.fastTrackExpiryHistory);
+  }
+  return r;
 }
 const decode=decodeOfflineJournalRecord;
 function partition(i:QueueIdentity):string {return 'c10bc:'+JSON.stringify([i.environment,i.actor,i.role])+':';}
@@ -439,6 +462,38 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       const record=decode(row.payload);
       if(record.id!==id||rowKind(record)!==ARTIFACT_KIND||!sameOfflinePartition(record.identity,owner))throw Error('offline_owner_invalid');
       return record;
+    },
+    /** Explicit P0 recheck. Keep the prior refusal as history and leave all signed bytes and ACKs unchanged. */
+    async beginFastTrackExpiryReplay(old:OfflineJournalRecord,originId:string,binding:{
+      taskId:string;assignmentId:string;packageId:string;itemId:string;bindingId:string;
+    }):Promise<OfflineJournalRecord>{
+      guard();
+      const item=fastTrackExpiryCheckpoint(old);
+      const operations=JSON.parse(old.body).operations as OfflineRecord[];
+      const start=operations?.find(op=>op.originId===originId);
+      if(!item||item.originId!==originId||!start||!sameOfflinePartition(old.identity,owner)||
+        old.path!==`/projects/${old.projectId}/offline/sync`||start.kind!=='REPAIR_EXECUTION_START'||start.effectId!==originId||
+        start.sourceDeviceId!==old.proof.deviceId||(start.repair as OfflineRecord)?.resourceId!==binding.itemId)
+        throw Error('offline_terminal_batch_retained');
+      const history=old.fastTrackExpiryHistory??[];
+      const next=decode(JSON.stringify({...old,phase:'IN_FLIGHT',terminalItems:undefined,
+        fastTrackExpiryHistory:history.some(prior=>JSON.stringify(prior)===JSON.stringify(item))?history:[...history,item]}));
+      await db.withExclusiveTransactionAsync(async tx=>{
+        guard();
+        if(!await canActOnRecord(tx,old))throw Error('offline_session_changed');
+        const records=await rows(tx);
+        if(records.some(r=>r.projectId===old.projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===old.proof.registrationId))
+          throw Error('offline_device_revocation_requires_online_check');
+        const snapshot=records.find(r=>r.projectId===old.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='snapshot'&&
+          (r.receipt as OfflineRecord)?.id===start.snapshotId)?.receipt as OfflineRecord|undefined;
+        if((snapshot?.snapshot as {repair?:{mode?:string}})?.repair?.mode!=='FastTrack'||
+          !signedRepairSnapshotMatches(snapshot,start,old.proof.registrationId,{...binding,actor:owner.actor}))
+          throw Error('offline_batch_source_changed');
+        const result=await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',
+          JSON.stringify(next),new Date().toISOString(),prefix+old.id,KIND,JSON.stringify(old));
+        guard();if(result.changes!==1)throw Error('offline_journal_cas_failed');
+      });
+      guard();publishQueueChange(next);return next;
     },
     /** Only the signed-batch reconciler supplies authenticated batch + origin GET facts. */
     async checkpointTerminal(old:OfflineJournalRecord,item:TerminalOfflineItem):Promise<OfflineJournalRecord>{
