@@ -14,7 +14,9 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { useAuthStore } from '../../store/auth';
 import { discoveryRequiresOnlineStart, readOfflineCrewTask, recordOfflineFieldStart, prepareOfflineFieldSubmission } from '../../api/crewOfflineField';
+import { readValidatedCrewEditorTask } from '../../api/crewOfflineEditorStorage';
 import { canPrepareOfflineRepairFinish, prepareOfflineRepairAssessment, prepareOfflineRepairStart, prepareOfflineRepairFinish, offlineRepairStopConditionsBinding, readOfflineRepairStopConditions, saveOfflineRepairStopConditions, recordFastTrackOfflineStep } from '../../api/crewOfflineRepair';
+import { repairDraftInputMessage } from '../../api/crewRepairWorkflow';
 import { currentFieldContext, openFieldRuntime, loadFieldDraft, readHistoricalFieldDraft, signedCaptureReady, fieldErrorMessage, type FieldDraft } from '../../api/crewFieldDraft';
 import { recordNormalOfflineStep, sealNormalOfflineRepair, syncNormalOfflineDossier, normalOfflineCloseoutConfirmed } from '../../api/crewNormalOffline';
 import { normalOfflinePresentation } from '../../utils/crew-normal-offline-presentation';
@@ -24,6 +26,14 @@ import { recoverAndDownloadCrewOfflineTask, readOfflineFastTrackEligibility } fr
 import { assertNormalOfflineBatch, fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
 import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../constants/routes';
+
+async function readOfflineTaskForDisplay(identity: QueueIdentity, projectId: string, taskId: string) {
+  const source = await readOfflineCrewTask(identity, projectId, taskId);
+  // The snapshot can still be used when the optional saved task detail is unavailable.
+  const editorTask = await readValidatedCrewEditorTask(identity, projectId, taskId, source.snapshot).catch(() => null);
+  const taskCode = editorTask?.detail?.taskCode;
+  return { ...source, taskCode: typeof taskCode === 'string' ? taskCode.trim() : '' };
+}
 
 function selectTaskRecord(rows: OfflineJournalRecord[], identity: QueueIdentity, projectId: string, taskId: string) {
   const signed = rows.filter(row => row.projectId === projectId && row.proof.kind === 'signed-field-batch' &&
@@ -46,7 +56,7 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
 /** Remount all task state on a session/resource change; old async handlers keep their original guards. */
 function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:QueueIdentity;projectId:string;taskId:string}) {
   const router=useRouter();
-  const [source,setSource]=useState<Awaited<ReturnType<typeof readOfflineCrewTask>>|null>(null);
+  const [source,setSource]=useState<Awaited<ReturnType<typeof readOfflineTaskForDisplay>>|null>(null);
   const [localStarted,setLocalStarted]=useState(false);
   const [normalDraft,setNormalDraft]=useState<FieldDraft|null>(null);
   const [normalSubmitted,setNormalSubmitted]=useState(false);
@@ -65,7 +75,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     setReading(true);
     if(identity)void (async()=>{
       try {
-        const loaded=await readOfflineCrewTask(identity,projectId,taskId);
+        const loaded=await readOfflineTaskForDisplay(identity,projectId,taskId);
         const rows=await (await openOfflineJournal(identity)).list();
         const isFastTrack=(loaded.facts.repair as Record<string,unknown>|null)?.mode==='FastTrack';
         const repair=loaded.facts.repair as Record<string,unknown>|null;
@@ -125,7 +135,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     running.current=true;setBusy(true);setNotice('');
     try{
       await recoverAndDownloadCrewOfflineTask(identity,projectId,taskId,undefined,true);
-      const loaded=await readOfflineCrewTask(identity,projectId,taskId);
+      const loaded=await readOfflineTaskForDisplay(identity,projectId,taskId);
       const rows=await (await openOfflineJournal(identity)).list();
       const isFastTrack=(loaded.facts.repair as Record<string,unknown>|null)?.mode==='FastTrack';
       const repair=loaded.facts.repair as Record<string,unknown>|null;
@@ -201,6 +211,11 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       }
       if(live.current&&sameQueueIdentity(identity)){setRecord(saved);setNotice('Đã lưu gói ký trên thiết bị. Mở Đồng bộ để gửi và kiểm tra biên nhận máy chủ.');}
     }catch(error){
+      const inputMessage=repairDraftInputMessage(error);
+      if(inputMessage){
+        if(live.current&&sameQueueIdentity(identity))setNotice(inputMessage);
+        return;
+      }
       const msg=(error as Error)?.message;
       const rawStage=(error as {repairDiagStage?:string})?.repairDiagStage;
       const safeCode=msg&&[
@@ -312,7 +327,9 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       <View style={styles.headingRow}>
         <View style={styles.savedIcon}><MaterialIcons name="save-alt" size={24} color={colors.brandGold} accessible={false}/></View>
         <View style={styles.headingText}>
-          <DisplayCodeText value={taskId} label={crewTaskDisplayCode({id:taskId,rawMode:repair?.mode==='Normal'?'NORMAL':repair?.mode==='FastTrack'?'CONDITIONAL_FT':'FIELD'})} style={styles.title}/>
+          {source?.taskCode
+            ? <DisplayCodeText value={source.taskCode} label={crewTaskDisplayCode({id:taskId,wo_code:source.taskCode})} style={styles.title}/>
+            : <Text style={styles.title}>Nhiệm vụ</Text>}
           <Text style={styles.caption}>{repair?.mode==='Normal'?'Sửa chữa thông thường':repair?.mode==='FastTrack'?'Sửa nhanh':'Đo kiểm hiện trường'} · Bản lưu nhiệm vụ</Text>
         </View>
       </View>

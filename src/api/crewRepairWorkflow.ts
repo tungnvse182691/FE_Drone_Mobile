@@ -57,6 +57,10 @@ export function validateRepairInput(operation: 'assessment'|'start'|'finish'|'at
   validateRepairInputCore(operation,body,false);
 }
 class RepairDraftInputError extends Error {}
+export function repairDraftInputMessage(error: unknown): string | undefined {
+  return error instanceof RepairDraftInputError ? error.message : undefined;
+}
+
 function validateRepairInputCore(operation: 'assessment'|'start'|'finish'|'attempt'|'supplement',body: Record<string,unknown>,signed:boolean):void {
   if(operation==='attempt' || operation==='supplement') {
     if(!api.isCrewResourceId(body.fieldSubmissionId)||
@@ -464,7 +468,8 @@ export async function readRepairFieldDraft(i: RepairIdentity) {
   const runtime=await openFieldRuntime(i);return loadFieldDraft(i,runtime);
 }
 export function repairErrorMessage(e: unknown): string {
-  if(e instanceof RepairDraftInputError)return e.message;
+  const inputMessage=repairDraftInputMessage(e);
+  if(inputMessage)return inputMessage;
   if(e instanceof FastTrackStartBlockedError) {
     const handover=e.missingReasons.some(reason=>['ROAD_HANDOVER_MAPPING_UNKNOWN','EXECUTION_ROADNOTHANDEDOVER'].includes(reason));
     const coverage=e.missingReasons.includes('COVERAGE_MAPPING_UNKNOWN');

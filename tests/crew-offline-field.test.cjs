@@ -48,7 +48,7 @@ function repairFixture(readCrewTimeObservation = async () => null){
  const validator=load('src/api/crewRepairWorkflow.ts',new Proxy({'./crewFastTrackFeedback':load('src/api/crewFastTrackFeedback.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewApi':{isCrewResourceId:v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v)},'./crewRepairHistory':{timestamp:v=>typeof v==='string'&&Number.isFinite(Date.parse(v))}},{has:()=>true,get:(o,k)=>o[k]??{}}));
  const deps={'./crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>{throw Error('offline_fasttrack_authority_source_required');}},'./crewFieldDraft':{...load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})),currentFieldContext:()=>({...h.h.identity,projectId:h.h.project,taskId:h.h.task}),readHistoricalFieldDraft:async(_context,scope)=>{onHistory?.();if(h.draft.scope!==scope)throw Error('field_draft_invalid');return h.draft;}},'./crewOfflineField':{readOfflineCrewTask:async()=>({snapshot:h.h.snapshot,facts:{status:'InProgress',repair:ctx},registrationId:h.h.registration,deviceId:h.h.device})},'./crewOfflineWorkflow':{validateRepairSnapshot:()=>ctx,readOfflineResource:async(_i,_p,_k,origin)=>{const r=h.h.rows.find(r=>r.receipt?.items?.some(i=>i.originId===origin));return structuredClone(r?.receipt.items.find(i=>i.originId===origin));}},'./crewSafetyWorkflow':{crewReadGuard:()=>{if(!active)throw Error('session_changed');}},'./crewApi':{isCrewResourceId:v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v)},'./crewRepairWorkflow':validator,'./crewRepairDraft':load('src/api/crewRepairDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewOfflineJournal':{sameOfflinePartition:(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition,openOfflineJournal:async()=>({list:async()=>{onList?.();return h.h.rows;}})},'./crewOfflineProtocol':load('src/api/crewOfflineProtocol.ts'),'../offline/crewSignedSync':{prepareSignedRepairBatch:async(...args)=>{saved=args[3];return {phase:'PREPARED'};}},'../offline/checksum':{generateChecksum:sha},'../utils/uuid':{uuidv4:id}};
  const claims=load('src/api/crewSignedRepairClaim.ts',deps);const m={...load('src/api/crewOfflineRepair.ts',{...deps,'../offline/database':{},'./crewSignedRepairClaim':claims,'./crewNormalOfflineSource':{},'./crewNormalOfflineState':{},'./crewOfflineTimeAnchor':{readCrewTimeObservation}}),...claims};
- return {...h,ctx,m,switch:()=>active=false,onList:f=>onList=f,onHistory:f=>onHistory=f,get saved(){return saved;}};
+ return {...h,ctx,m,validator,switch:()=>active=false,onList:f=>onList=f,onHistory:f=>onHistory=f,get saved(){return saved;}};
 }
 test('signed REPAIR assessment freezes VERIFIED draft and preserves item identity',async()=>{
  const f=repairFixture();assert.equal(typeof f.m.prepareOfflineRepairAssessment,'function');
@@ -474,6 +474,75 @@ test('takeover REPAIR screen reaches start without adopting an old FIELD draft a
  ui.render();await ui.flush();assert.equal(draftReads,0);
  const pending=ui.press('Ký bắt đầu sửa chữa');ui.press('Ký bắt đầu sửa chữa');assert.equal(starts,1);assert.equal(args.length,3);
  wait.resolve({phase:'PREPARED',proof:{kind:'signed-field-batch'},body:'{}'});await pending;await ui.flush();assert.match(JSON.stringify(ui.nodes()),/Đã lưu gói ký/);ui.unmount();
+});
+
+test('offline assessment reports the shared field validation and preserves the draft',async()=>{
+ const {screen}=require('./helpers/roadfe-screen.cjs'),f=repairFixture(),{identity,project,task,snapshot}=f.h;
+ Object.assign(f.ctx,{mode:'FastTrack',policy:{stopConditions:[]}});
+ const measurements=[{...f.draft.measurements[0],type:'Area',dimension:'AREA',unit:'m²',method:'',instrument:''}];
+ const draft={...f.draft,measurements};
+ const originalDraft=structuredClone(draft);
+ let failure;
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity,projectId:project,taskId:task},modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{sameQueueIdentity:()=>true},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot,facts:{status:'InProgress',repair:f.ctx}})},
+  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
+  '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>null},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,signedCaptureReady:()=>true},
+  '../../api/crewRepairWorkflow':f.validator,
+  '../../api/crewOfflineRepair':{offlineRepairStopConditionsBinding:()=> 'local-binding',readOfflineRepairStopConditions:async()=>({}),
+   prepareOfflineRepairAssessment:async(_identity,_project,_task,input)=>{
+    assert.equal(input,draft);
+    if(failure)throw Error(failure);
+    f.validator.validateSignedRepairAssessment({originId:id(),fieldFirstStartId:id(),measurements:input.measurements});
+   }}
+ }});
+ ui.render();await ui.flush();
+ await ui.press('Ký đánh giá hiện trường');await ui.flush();
+ const message=()=>ui.nodes().find(n=>n.props?.accessibilityLiveRegion==='polite'&&typeof n.props.children?.[0]==='string')?.props.children[0];
+ assert.match(message()??'',/Diện tích hư hại: nhập phương pháp đo thực tế\./);
+ assert.match(message(),/Diện tích hư hại: nhập dụng cụ đo thực tế\./);
+ assert.match(message(),/Mở hồ sơ số đo để bổ sung\./);
+ assert.deepEqual(draft,originalDraft);
+ failure='repair_verified_evidence_required';
+ await ui.press('Ký đánh giá hiện trường');await ui.flush();
+ assert.match(message(),/Nháp chưa đủ số đo hoặc ảnh gốc hợp lệ/);
+ failure='unexpected_internal_error';
+ await ui.press('Ký đánh giá hiện trường');await ui.flush();
+ const fallback=JSON.stringify(ui.nodes());
+ assert.match(fallback,/Chưa tạo được lệnh sửa chữa/);
+ assert.doesNotMatch(fallback,/unexpected_internal_error|Đã lưu gói ký trên thiết bị/);
+ ui.unmount();
+});
+
+test('offline task displays the saved business code and drops it when refreshed cache cannot be validated',async()=>{
+ const {screen}=require('./helpers/roadfe-screen.cjs'),f=repairFixture(),{identity,project,task,snapshot}=f.h;
+ const taskCode='REPAIR-be28c19fca424a1cad990547b9acd2f3';
+ const refreshed={...snapshot,taskVersion:'new-version'};
+ let current=snapshot;
+ Object.assign(f.ctx,{mode:'FastTrack',currentAssessmentId:id()});
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity,projectId:project,taskId:task},modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{sameQueueIdentity:()=>true},
+  '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:current,facts:{status:'InProgress',repair:f.ctx,instructions:'Hướng dẫn QA'}})},
+  '../../api/crewOfflineEditorStorage':{readValidatedCrewEditorTask:async(owner,projectId,taskId,binding)=>{
+   assert.deepEqual([owner,projectId,taskId,binding],[identity,project,task,current]);
+   if(binding===refreshed)throw Error('crew_editor_snapshot_changed');
+   return {detail:{taskCode}};
+  }},
+  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
+  '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>null,recoverAndDownloadCrewOfflineTask:async()=>{current=refreshed;}},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>null},
+ }});
+ ui.render();await ui.flush();
+ const heading=()=>ui.nodes().find(n=>n.props?.label?.startsWith('REPAIR-'));
+ assert.equal(heading()?.props.label,'REPAIR-BE28C19F');
+ assert.equal(heading()?.props.value,taskCode);
+ await ui.press('Tải phiên bản mới');await ui.flush();
+ assert.equal(heading(),undefined);
+ assert.match(JSON.stringify(ui.nodes()),/Hướng dẫn QA/);
+ ui.unmount();
 });
 
 test('G07 FastTrack screen resumes local START and FINISH, then opens the saved packet in its queue', async () => {
