@@ -5,6 +5,8 @@ const fs=require('node:fs'),vm=require('node:vm');
 const templateScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
 vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.template=load('src/api/crewFieldDraft.ts').measurementTemplate;",templateScope);
 
+function backMeasurements(s){s.nodes().find(n=>n.type==='AppHeader'&&n.props.subtitle==='Số đo hiện trường').props.onBack();}
+
 function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(row,label);row.props.onPress();s.render();}
 
 test('G03 submitted evidence keeps verified thumbnail, authenticated viewer arguments and server metadata together',()=>{
@@ -72,31 +74,26 @@ async function mounted(instrument, command = null, initial = {}, status, submiss
   return {s,calls,saved:()=>saved,input:()=>s.nodes().find(n=>n.type==='InputField'&&n.props.label==='Dụng cụ đo thực tế')};
 }
 
-test('G03 measurement completion explains missing fields without saving or discarding a partial draft',async()=>{
+test('FIELD Done saves a partial draft without dismissing missing-field feedback',async()=>{
  const h=await mounted('',null,{method:'',value:0});
- h.s.press('Xong số đo này');h.s.render();
+ h.s.input('Giá trị đo thực','1');
+ h.s.press('Xong số đo này');await h.s.flush();
  assert.ok(h.input(),'incomplete editor remains open');
  assert.match(h.input().props.error,/Nhập dụng cụ/);
  assert.match(h.s.nodes().find(n=>n.props.label==='Phương pháp đo thực tế').props.error,/Nhập phương pháp/);
- assert.equal(h.calls.length,0);
- h.s.press('Lưu nháp số đo');await h.s.flush();
- assert.equal(h.saved().measurements[0].value,0);
+ assert.equal(h.saved().measurements[0].value,1);
  assert.equal(h.saved().measurements[0].instrument,'');
- h.s.press('Chỉnh số đo');h.s.render();expand(h.s,'Sửa Diện tích hư hại');
  h.s.input('Dụng cụ đo thực tế','Thước');h.s.input('Phương pháp đo thực tế','Đo trực tiếp');
- assert.match(h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' '),/Chưa lưu thay đổi/);
- h.s.press('Xong số đo này');h.s.render();
- assert.equal(h.input(),undefined);assert.equal(h.calls.length,1,'Done never replaces durable save');
- h.s.press('Lưu nháp số đo');await h.s.flush();
- h.s.press('Chỉnh số đo');h.s.render();expand(h.s,'Sửa Diện tích hư hại');
- assert.equal(h.input().props.value,'Thước');
- assert.match(h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' '),/Đã lưu trên thiết bị/);
+ h.s.press('Xong số đo này');await h.s.flush();
+ assert.equal(h.input(),undefined);assert.equal(h.saved().measurements[0].instrument,'Thước');
+ assert.equal(h.saved().measurements[0].method,'Đo trực tiếp');
+ assert.match(h.s.nodes().find(n=>n.props.testID==='measurement-save-state').props.children.join(''),/Đã lưu nháp/);
  assert.equal(h.saved().command,null);h.s.unmount();
 });
 
 test('FIELD position editor has no unknown radio and keeps an unselected draft incomplete',async()=>{
  const h=await mounted('Thước');
- h.s.press('Lưu nháp số đo');await h.s.flush();
+ backMeasurements(h.s);await h.s.flush();
  h.s.press('Chỉnh vị trí');h.s.render();
  const text=h.s.nodes().filter(n=>n.type==='Text').flatMap(n=>n.props.children).join(' ');
  assert.doesNotMatch(text,/Chưa xác định/);
@@ -123,7 +120,7 @@ test('FIELD Fast Track lists assigned rules and restores saved measurements', as
   assert.equal(h.s.nodes().some(node => node.props.accessibilityLabel === 'Bỏ Độ sâu chỗ lõm'), false);
   h.s.input('Giá trị đo thực', '4');
   assert.doesNotMatch(statuses(h.s), /Chưa nhập/);
-  h.s.press('Lưu nháp số đo');
+  backMeasurements(h.s);
   await h.s.flush();
   const measurements = h.saved().measurements;
   assert.deepEqual(measurements.map(({type, value, unit}) => [type, value, unit]), [
@@ -148,18 +145,18 @@ test('FIELD policy guidance appears only inside an open conditional Fast Track m
    assert.equal(guide()[0].props.measurement.value,23);
    h.s.input('Giá trị đo thực','2');assert.equal(guide()[0].props.measurement.value,2);
    expand(h.s,'Sửa Độ sâu chỗ lõm');assert.equal(guide().length,0);
-   h.s.press('Lưu nháp số đo');await h.s.flush();assert.equal(h.calls.at(-1).measurements[0].value,2);
+   backMeasurements(h.s);await h.s.flush();assert.equal(h.calls.at(-1).measurements[0].value,2);
   }
   h.s.unmount();
  }
 });
 
 for (const raw of ['RULER','Thước thép tại hiện trường','Backend custom instrument 42']) {
-  test(`FIELD input displays and saves original free text: ${raw}`,async()=>{
+  test(`FIELD restores original free text without rewriting the draft: ${raw}`,async()=>{
     const h=await mounted(raw);
     assert.equal(h.input().props.value,raw);
-    h.s.press('Lưu nháp số đo'); await h.s.flush();
-    assert.equal(h.calls.length,1); assert.equal(h.calls[0].measurements[0].instrument,raw);
+    backMeasurements(h.s); await h.s.flush();
+    assert.equal(h.calls.length,0); assert.equal(h.saved().measurements[0].instrument,raw);
     h.s.unmount();
   });
 }
@@ -168,24 +165,26 @@ test('FIELD actual onChangeText saves exactly what Crew types without translatio
   for(const text of ['Thước đo thép 2 m','RULER','  dụng cụ riêng / A-2  ']) {
     h.s.input('Dụng cụ đo thực tế',text);
     assert.equal(h.input().props.value,text);
-    h.s.press('Lưu nháp số đo'); await h.s.flush();
+    await h.s.flush();
     assert.equal(h.calls.at(-1).measurements[0].instrument,text);
-    h.s.press('Chỉnh số đo');h.s.render();expand(h.s,'Sửa Diện tích hư hại');h.s.render();
   }
   h.s.unmount();
 });
 
 test('FIELD adds optional length and width with unique samples and preserves the required area',async()=>{
  const h=await mounted('Thước');
- for(const label of ['Chiều dài chỗ lõm','Chiều rộng chỗ lõm']) {h.s.press('Thêm số đo');h.s.render();h.s.press(label);h.s.render();}
- h.s.press('Lưu nháp số đo');await h.s.flush();
+ for(const [label,type] of [['Chiều dài chỗ lõm','DepressionLength'],['Chiều rộng chỗ lõm','DepressionWidth']]) {
+  h.s.press('Thêm số đo');h.s.render();h.s.press(label);await h.s.flush();
+  assert.ok(h.saved().measurements.some(m=>m.type===type),'a new row persists before Done or Back');
+ }
+ backMeasurements(h.s);await h.s.flush();
  assert.deepEqual(h.calls.at(-1).measurements.map(m=>m.type),['Area','DepressionLength','DepressionWidth']);
  assert.equal(new Set(h.calls.at(-1).measurements.map(m=>m.sampleId)).size,3);
  assert.equal(h.s.nodes().some(n=>n.props.accessibilityLabel==='Bỏ Diện tích hư hại'),false);
  h.s.press('Chỉnh số đo');h.s.render();expand(h.s,'Sửa Chiều rộng chỗ lõm');h.s.render();
  const remove=h.s.nodes().find(n=>n.props.accessibilityLabel==='Bỏ Chiều rộng chỗ lõm');remove.props.onPress();
- h.s.render();h.s.press('Lưu nháp số đo');await h.s.flush();
- assert.deepEqual(h.calls.at(-1).measurements.map(m=>m.type),['Area','DepressionLength']);
+ await h.s.flush();
+ assert.deepEqual(h.saved().measurements.map(m=>m.type),['Area','DepressionLength']);
  h.s.unmount();
 });
 
@@ -246,7 +245,7 @@ test('FIELD length unit changes preserve saved quantities and require a new valu
   const unit=name=>h.s.nodes().find(n=>n.type==='Button'&&n.props.title===name);
   assert.equal(unit('mm').props.disabled,true);
   unit('mm').props.onPress();h.s.render();
-  h.s.press('Lưu nháp số đo');await h.s.flush();
+  backMeasurements(h.s);await h.s.flush();
   assert.equal(h.saved().measurements[0].unit,'cm');
   assert.equal(h.saved().measurements[0].value,4);
   h.s.press('Chỉnh số đo');h.s.render();
@@ -256,7 +255,7 @@ test('FIELD length unit changes preserve saved quantities and require a new valu
   h.s.press('mm');h.s.render();
   assert.equal(h.s.nodes().find(n=>n.props.label==='Giá trị đo thực').props.value,'');
   h.s.input('Giá trị đo thực','40');h.s.render();
-  h.s.press('Lưu nháp số đo');await h.s.flush();
+  backMeasurements(h.s);await h.s.flush();
   const m=h.calls.at(-1).measurements[0];
   assert.equal(m.unit,'mm');assert.equal(m.value,40);assert.equal(m.sampleId,'sample');
   h.s.unmount();
@@ -264,7 +263,7 @@ test('FIELD length unit changes preserve saved quantities and require a new valu
 
 for(const editor of ['measurements','position'])test('FIELD '+editor+' modal owns safe area without changing saved measurements or proof',async()=>{
  const h=await mounted('Thước hiện trường');
- if(editor==='position'){h.s.press('Lưu nháp số đo');await h.s.flush();h.s.press('Chỉnh vị trí');h.s.render();}
+ if(editor==='position'){backMeasurements(h.s);await h.s.flush();h.s.press('Chỉnh vị trí');h.s.render();}
  const modal=h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible===true&&!n.props.transparent);assert.ok(modal);assert.equal(modal.props.presentationStyle,'fullScreen');
  const provider=modal.props.children.flat(Infinity).find(n=>n.type==='SafeAreaProvider');assert.ok(provider,'native modal needs local safe area measurement');
  const safe=provider.props.children.flat(Infinity).find(n=>n.type==='SafeAreaScreen');assert.ok(safe);assert.equal(safe.props.keyboardAware,true);assert.equal(safe.props.scroll,true);assert.equal(safe.props.appearance,'crew');
@@ -272,7 +271,7 @@ for(const editor of ['measurements','position'])test('FIELD '+editor+' modal own
  const before=JSON.stringify(h.saved());const count=h.calls.length;
  const header=typeof safe.props.header.props.onBack==='function'?safe.props.header:safe.props.header.props.children.flat(Infinity).find(n=>n.type==='AppHeader');
  await header.props.onBack();await h.s.flush();
- assert.equal(h.calls.length,count+1);assert.equal(JSON.stringify(h.saved()),before,'layout must preserve stored measurements, proof and command');h.s.unmount();
+ assert.equal(h.calls.length,count+(editor==='position'?1:0));assert.equal(JSON.stringify(h.saved()),before,'layout must preserve stored measurements, proof and command');h.s.unmount();
 });
 
 for (const unit of ['mm', 'cm', 'm']) {
@@ -283,12 +282,23 @@ for (const unit of ['mm', 'cm', 'm']) {
     assert.ok(text.includes(`0–3 ${unit}`));
     assert.doesNotMatch(text, /Diện tích hư hại|Độ chênh tấm/);
     h.s.input('Giá trị đo thực', '1.2');
-    h.s.press('Lưu nháp số đo');
+    backMeasurements(h.s);
     await h.s.flush();
     assert.deepEqual(h.saved().measurements.map(({type,value,unit})=>[type,value,unit]), [['DepressionDepth',1.2,unit]]);
     h.s.unmount();
   });
 }
+
+test('FIELD late Fast Track policy updates the already auto-saved untouched placeholder',async()=>{
+  const rules=[];
+  const h=await mounted('',null,{},undefined,undefined,'CONDITIONAL_FT',rules,[],1);
+  h.s.input('Dụng cụ đo thực tế','Thước');await h.s.flush();
+  assert.equal(h.saved().measurements[0].unit,'cm');
+  rules.push({code:'DepressionDepth',unit:'mm',minimum:0,maximum:30});
+  h.s.render();await h.s.flush();
+  assert.deepEqual(h.saved().measurements.map(({value,unit,instrument})=>[value,unit,instrument]),[[null,'mm','Thước']]);
+  h.s.unmount();
+});
 
 test('FIELD Area-only policy keeps the API-080 depth requirement without assigning it a policy range', async () => {
   const rules = [{code:'Area', unit:'m²', minimum:0, maximum:3}];
@@ -300,7 +310,7 @@ test('FIELD Area-only policy keeps the API-080 depth requirement without assigni
   h.s.press('Nhập diện tích hư hại');
   h.s.render();
   h.s.input('Giá trị đo thực', '1');
-  h.s.press('Lưu nháp số đo');
+  backMeasurements(h.s);
   await h.s.flush();
   assert.deepEqual(h.saved().measurements.map(({type,value,unit})=>[type,value,unit]), [['DepressionDepth',null,'cm'],['Area',1,'m²']]);
   h.s.unmount();
@@ -311,7 +321,7 @@ test('FIELD Fast Track preserves a restored value in its original unit and guard
   const h = await mounted('Thước', null, {type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:23}, undefined, undefined, 'CONDITIONAL_FT', rules, undefined, 1);
   const button = () => h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='m');
   assert.equal(button().props.disabled,true);
-  h.s.press('Lưu nháp số đo');
+  backMeasurements(h.s);
   await h.s.flush();
   assert.equal(h.saved().measurements[0].unit,'cm');
   assert.equal(h.saved().measurements[0].value,23);
@@ -321,7 +331,7 @@ test('FIELD Fast Track preserves a restored value in its original unit and guard
   assert.equal(button().props.disabled,false);
   h.s.press('m');
   h.s.input('Giá trị đo thực','0.23');
-  h.s.press('Lưu nháp số đo');
+  backMeasurements(h.s);
   await h.s.flush();
   assert.equal(h.saved().measurements[0].unit,'m');
   assert.equal(h.saved().measurements[0].value,0.23);

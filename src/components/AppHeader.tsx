@@ -11,12 +11,13 @@ interface AppHeaderProps {
   subtitle: string;
   variant?: 'operatorCompact' | 'operatorHero' | 'crewHero';
   showBack?: boolean;
+  showProfile?: boolean;
   onBack?: () => void;
   onNotifications?: () => void;
   fallbackRoute?: string;
 }
 
-export function AppHeader({ subtitle, showBack = false, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
+export function AppHeader({ subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
   const router = useRouter();
   const role = useAuthStore((state) => state.role);
 
@@ -25,7 +26,7 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
   const compact = crew || operatorCompact;
   const { width, fontScale } = useWindowDimensions();
   const narrowCrew = (crew || operatorCompact) && crewAdaptiveLayout(width, fontScale).compact;
-  const actionWidth = (!compact || onNotifications) ? 104 : 48;
+  const actionWidth = (!compact || onNotifications ? 56 : 0) + (showProfile ? 48 : 0);
   const logoWidth = (crew || operatorCompact) ? (narrowCrew ? crewCompact.logo : 44) : operatorCompact ? 40 : 36;
   const textWidth = width - (narrowCrew ? crewCompact.inset : spacing.md) * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
   // Reserve readable brand space without reducing the user's text size.
@@ -76,16 +77,16 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
             <Text style={[warmTypography.bodyMd, styles.crewSubtitle, narrowCrew && crewCompact.headerText]}>{subtitle}</Text>
           </View>
         </View>
-        <View style={[styles.actionGroup, stackedHeader && styles.stackedActions]}>
+        {onNotifications||showProfile?<View style={[styles.actionGroup, stackedHeader && styles.stackedActions]}>
           {onNotifications ? <Pressable onPress={onNotifications} accessibilityRole="button" accessibilityLabel="Thông báo"
             style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
             <MaterialIcons name="notifications-none" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
           </Pressable> : null}
-          <Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel="Trang cá nhân"
+          {showProfile?<Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel="Trang cá nhân"
             style={({ pressed }) => [styles.crewAction, styles.crewAvatar, pressed && styles.crewPressed]}>
             <MaterialIcons name="person" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
-          </Pressable>
-        </View>
+          </Pressable>:null}
+        </View>:null}
       </View>
     </ImageBackground>
   );
@@ -121,14 +122,14 @@ export function AppHeader({ subtitle, showBack = false, onBack, onNotifications,
           <MaterialIcons name="notifications-none" size={20} color={colors.secondary} />
           {!compact ? <View style={styles.dot} /> : null}
         </Pressable> : null}
-        <Pressable
+        {showProfile?<Pressable
           style={({ pressed }) => [styles.avatar, compact && styles.compactAvatar, pressed && styles.actionPressed]}
           onPress={handleAvatarPress}
           accessibilityRole="button"
           accessibilityLabel="Trang cá nhân"
         >
           <MaterialIcons name="person" size={18} color={colors.primaryDark} />
-        </Pressable>
+        </Pressable>:null}
       </View>
     </View>
   );

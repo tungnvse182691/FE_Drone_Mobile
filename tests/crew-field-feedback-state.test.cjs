@@ -37,6 +37,7 @@ async function mounted(options={}){
  const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const navigation=[];
  let focus,cleanup,failSave=false,waitSave=null,submitted=false,detailReads=0,readError=null,uploads=0,currentContext=context;
+ const writes=[];
  let draft={repairClaim:options.repairClaim,measurements:[{sampleId:'sample',type:'DepressionDepth',dimension:'LENGTH',unit:'cm',value:5,state:'KNOWN',instrument:'Thước',method:'Đo trực tiếp',locationReason:'Chưa lấy được GPS'}],captures:options.captures??(options.emptyCaptures?[]:[{id:'photo',parts:[],size:3,uri:'file://photo'}]),command:null,...options.draft};
  const s=screen('app/(crew)/field-review.tsx',{
  expose:'CrewFieldReviewScreenContent,safeFieldErrorDetail',exportName:'CrewFieldReviewScreenContent',
@@ -48,7 +49,7 @@ async function mounted(options={}){
  './tasks':{useCrewIdentity:()=>({user:{id:'crew'},scope:'session'}),TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}}},
  '../../src/api/crewApi':{crewLocalReadUnavailable:e=>e?.code==='ERR_NETWORK'&&!e.response,fieldCapabilityBlock:(_t,_e,_a,action)=>action==='submit'?options.submitBlock??null:null,validateCrewTaskDetail(){},getFieldInspectionTaskDetailReal:async()=>{detailReads++;if(readError)throw readError;return {data:{status:options.completed?'Completed':submitted?'Submitted':options.previous?'SupplementRequired':'InProgress',mode:options.mode??(options.normal?'NORMAL':'MEASURE_ONLY'),purpose:options.purpose,repairContext:options.repairContext,requiredMeasurementType:1,latestSubmissionId:submitted?'receipt':options.previous?'parent':null},etag:'version'};},getFieldSubmissionDetailReal:async()=>({data:{id:submitted?'receipt':'parent',taskId:'task',visitObservation:draft.visitObservation,readiness:options.incomplete||draft.visitObservation?'INCOMPLETE':'READY',missingReasons:draft.visitObservation?[draft.visitObservation.outcome]:options.incomplete?['AFTER_ATTEMPT_BINDING_UNAVAILABLE']:[],measurements:draft.measurements,evidence:options.previous?[{fileId:'retained-file',captureOriginId:'old-photo',purpose:'MEASUREMENT'}]:[]}})},
  '../../src/api/crewFieldDraft':{fieldVisitObservationAllowed:visitScope.visit.fieldVisitObservationAllowed,validateFieldVisitObservation:visitScope.visit.validateFieldVisitObservation,currentFieldContext:()=>currentContext,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>structuredClone(draft),measurementTemplate:()=>draft.measurements[0],fieldDraftPending:d=>d.command?.phase==='pending',fieldErrorMessage:e=>e.message,
- saveFieldMeasurements:async(c,measurements,proof,visitObservation)=>{if(waitSave)await waitSave.promise;if(failSave)throw Error('Lưu chưa thành công');if(options.visitTest&&currentContext.scope===c.scope)draft={...draft,measurements:structuredClone(measurements),locationProof:proof,visitObservation:structuredClone(visitObservation)};return structuredClone(draft);},acknowledgeFieldResult:async()=>({...draft,command:null}),
+ saveFieldMeasurements:async(c,measurements,proof,visitObservation)=>{writes.push(structuredClone(measurements));if(waitSave)await waitSave.promise;if(failSave)throw Error('Lưu chưa thành công');if((options.visitTest||options.persistMeasurements)&&currentContext.scope===c.scope)draft={...draft,measurements:structuredClone(measurements),locationProof:proof,visitObservation:structuredClone(visitObservation)};return structuredClone(draft);},acknowledgeFieldResult:async()=>({...draft,command:null}),
  uploadFieldCapture:async(d,index,r,onProgress)=>{uploads++;draft.captures[index]={...draft.captures[index],upload:{id:'upload-'+index,status:'UPLOADING'}};onProgress?.(structuredClone(draft),37);await options.onUpload?.(index);draft.captures[index]={...draft.captures[index],verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};onProgress?.(structuredClone(draft));return structuredClone(draft);},
  cancelFieldUpload:async(d,index)=>{draft.captures[index]={...draft.captures[index],cancelState:'BLOCKED',verified:true,upload:{id:'upload-'+index,status:'VERIFIED',fileId:'verified-file-'+index}};return structuredClone(draft);},
  uploadAndSubmitFieldDraft:async(d,r,onProgress)=>{
@@ -63,11 +64,17 @@ async function mounted(options={}){
  },
  }});
  s.render();await s.flush();
- return {s,navigation,uploads:()=>uploads,submitted:()=>submitted,saved:()=>structuredClone(draft),switchSession:()=>currentContext={...context,scope:'new-session'},detailReads:()=>detailReads,blur:()=>{cleanup?.();s.render();},setReadError:e=>readError=e,focus:async()=>{cleanup=focus();await s.flush();},setFailure:v=>failSave=v,setWait:d=>waitSave=d,setCommand:c=>draft.command=c,
+ return {s,navigation,writes,uploads:()=>uploads,submitted:()=>submitted,saved:()=>structuredClone(draft),switchSession:()=>currentContext={...context,scope:'new-session'},detailReads:()=>detailReads,blur:()=>{cleanup?.();s.render();},setReadError:e=>readError=e,focus:async()=>{cleanup=focus();await s.flush();},setFailure:v=>failSave=v,setWait:d=>waitSave=d,setCommand:c=>draft.command=c,
  submit:()=>s.nodes().find(n=>n.type==='Button'&&n.props.title==='Gửi hồ sơ đo kiểm'),notice:()=>s.nodes().find(n=>typeof n.type==='function'&&n.type.name==='FieldNotice')};
 }
 
 function evidenceModal(h){return h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible&&n.props.presentationStyle==='fullScreen');}
+function measurementHeader(h){return h.s.nodes().find(n=>n.type==='AppHeader'&&n.props.subtitle==='Số đo hiện trường');}
+function measurementState(h){return h.s.nodes().find(n=>n.props.testID==='measurement-save-state')?.props.children.join('');}
+function editMeasurement(h){
+ h.s.press('Chỉnh số đo');h.s.render();
+ h.s.nodes().find(n=>n.props.accessibilityLabel==='Sửa Độ sâu chỗ lõm').props.onPress();h.s.render();
+}
 test('signed FIELD editor omits the online submit prerequisite while online editor retains it',async()=>{
  const submitBlock='Cần bắt đầu nhiệm vụ và đọc mốc bắt đầu đầu tiên từ máy chủ.';
  for(const signed of [true,false]){
@@ -146,7 +153,7 @@ test('FIELD visit screen restores the saved timestamp and notes and clears obser
  const h=await mounted({purpose:'Verification',visitTest:true,draft:{measurements:[],visitObservation}});
  assert.equal(h.s.nodes().find(n=>n.props.label===visitDetailLabel).props.value,visitObservation.detail);
  h.s.press('Lưu kết quả chuyến kiểm tra');await h.s.flush();assert.deepEqual(h.saved().visitObservation,visitObservation);
- chooseVisit(h,'Ghi số đo');h.s.press('Chỉnh số đo');h.s.render();h.s.press('Lưu nháp số đo');await h.s.flush();assert.equal(h.saved().visitObservation,null);h.s.unmount();
+ chooseVisit(h,'Ghi số đo');h.s.press('Chỉnh số đo');h.s.render();measurementHeader(h).props.onBack();await h.s.flush();assert.equal(h.saved().visitObservation,null);h.s.unmount();
 });
 
 for(const options of [{mode:'NORMAL',purpose:'Verification'},{mode:'CONDITIONAL_FT',purpose:'PreMeasurement'},{purpose:'PostRepair'},{purpose:'Verification',repairClaim:{itemId:'item'}},{purpose:'Verification',supplement:true}])test('FIELD visit choices stay absent outside authorized task '+JSON.stringify(options),async()=>{
@@ -217,15 +224,42 @@ test('FIELD measurement rows keep value beside the edit action and opt into keyb
  assert.ok(h.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Xong số đo này'));
  h.s.unmount();
 });
-test('FIELD saving measurements never shows submit spinner and success drops old error details',async()=>{
- const h=await mounted();h.s.press('Chỉnh số đo');h.s.render();
- h.setFailure(true);h.s.press('Lưu nháp số đo');await h.s.flush();assert.ok(h.notice());
- h.setFailure(false);const waiting=deferred();h.setWait(waiting);h.s.press('Lưu nháp số đo');await h.s.flush();
- assert.equal(h.submit().props.loading,false);assert.equal(h.submit().props.disabled,true);
- waiting.resolve();await h.s.flush();assert.equal(h.notice().props.model.detail,'');
- const revision=h.notice().props.revision;
- h.s.press('Chỉnh số đo');h.s.render();h.s.press('Lưu nháp số đo');await h.s.flush();
- assert.ok(h.notice().props.revision>revision,'a repeated result must be a new dismissible notification');h.s.unmount();
+test('FIELD Android Back waits for the newest autosave and coalesces queued edits',async()=>{
+ const h=await mounted({persistMeasurements:true});editMeasurement(h);
+ const first=deferred(),last=deferred();h.setWait(first);
+ h.s.input('Giá trị đo thực','6');await h.s.flush();
+ h.s.input('Giá trị đo thực','7');h.s.input('Giá trị đo thực','8');
+ evidenceModal(h).props.onRequestClose();await h.s.flush();
+ assert.deepEqual(h.writes.map(([m])=>m.value),[6]);
+ assert.match(measurementState(h),/Đang lưu/);
+ assert.ok(evidenceModal(h));assert.equal(h.submit().props.loading,false);
+ h.setWait(last);first.resolve();await h.s.flush();
+ assert.deepEqual(h.writes.map(([m])=>m.value),[6,8]);
+ assert.equal(h.saved().measurements[0].value,6);assert.ok(evidenceModal(h));
+ last.resolve();await h.s.flush();
+ assert.equal(h.saved().measurements[0].value,8);
+ assert.equal(evidenceModal(h),undefined);assert.equal(h.submitted(),false);h.s.unmount();
+});
+
+test('FIELD autosave failure keeps local edits open and retry saves them without submitting',async()=>{
+ const h=await mounted({persistMeasurements:true});editMeasurement(h);
+ h.setFailure(true);h.s.input('Giá trị đo thực','6');await h.s.flush();
+ measurementHeader(h).props.onBack();await h.s.flush();
+ assert.match(measurementState(h),/Chưa lưu được/);
+ assert.equal(h.saved().measurements[0].value,5);
+ assert.equal(h.s.nodes().find(n=>n.props.label==='Giá trị đo thực').props.value,'6');
+ h.setFailure(false);h.s.press('Thử lại');await h.s.flush();
+ assert.equal(h.saved().measurements[0].value,6);assert.match(measurementState(h),/Đã lưu nháp/);
+ measurementHeader(h).props.onBack();await h.s.flush();
+ assert.equal(evidenceModal(h),undefined);assert.equal(h.submitted(),false);h.s.unmount();
+});
+
+test('FIELD invalid quantity stays visible and cannot overwrite the saved measurement',async()=>{
+ const h=await mounted({persistMeasurements:true});editMeasurement(h);
+ h.s.input('Giá trị đo thực',',');measurementHeader(h).props.onBack();await h.s.flush();
+ assert.match(measurementState(h),/chưa hợp lệ/);
+ assert.equal(h.s.nodes().find(n=>n.props.label==='Giá trị đo thực').props.value,',');
+ assert.equal(h.writes.length,0);assert.equal(h.saved().measurements[0].value,5);h.s.unmount();
 });
 
 test('FIELD unit selection requires clearing the current quantity before entering a new unit',async()=>{
