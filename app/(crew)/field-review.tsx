@@ -1086,7 +1086,15 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <Button appearance="warm" variant="secondary" title="Đóng ảnh" style={styles.previewClose} onPress={()=>setPreview(null)}/>
         </View>
       </Modal>
-      {localOnly?<Card style={styles.card}><Text style={styles.sectionTitle}>Đang làm việc với dữ liệu đã tải</Text><Text style={styles.muted}>Chỉ lưu nháp trên máy. Kết nối mạng để xác minh trạng thái và gửi hồ sơ.</Text></Card>:null}
+      {localOnly ? (
+        <View style={styles.localSnapshotNotice}>
+          <MaterialIcons name="cloud-download" size={20} color={colors.primaryDark} accessible={false} />
+          <View style={styles.flex}>
+            <Text style={styles.localSnapshotTitle}>Đang dùng bản đã tải</Text>
+            <Text style={styles.localSnapshotHint}>Chỉ lưu nháp trên máy. Cần mạng để gửi hồ sơ.</Text>
+          </View>
+        </View>
+      ) : null}
       {draft&&(serverLoaded||localOnly)&&!localRecoveryBlocked?<>
         {!taskReadOnly&&!frozen?<>
         {visitAllowed?<Card style={styles.card}>
@@ -1455,6 +1463,17 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
   },
   priorCard: { marginBottom: spacing.md, gap: spacing.xs, backgroundColor: colors.surfaceAlt },
+  localSnapshotNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+    padding: spacing.sm + spacing.xs,
+    borderRadius: radius.md,
+    backgroundColor: colors.accentSubtle,
+  },
+  localSnapshotTitle: { ...typography.labelLg, color: colors.neutral },
+  localSnapshotHint: { ...typography.bodyMd, color: colors.secondary },
   missingList: { gap: spacing.xs },
   taskSummary: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,gap:spacing.md},
   compactAction: { alignSelf:'flex-start',maxWidth:'100%',minHeight:48,paddingVertical:spacing.xs,paddingHorizontal:12,backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder },

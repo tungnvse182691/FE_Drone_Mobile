@@ -392,7 +392,7 @@ test('Crew explicit local editor autosaves to SQLite and reopens offline with ex
  const edit=s=>{s.nodes().find(n=>n.props.accessibilityLabel==='Sửa Diện tích hư hại').props.onPress();s.render();};
  try {
   const s=open();s.render();await s.flush();
-  assert.equal(requests,0);assert.ok(JSON.stringify(s.nodes()).includes('Đang làm việc với dữ liệu đã tải'));
+  assert.equal(requests,0);assert.ok(JSON.stringify(s.nodes()).includes('Đang dùng bản đã tải'));
   edit(s);s.input('Giá trị đo thực','3');s.press('Xong số đo này');await s.flush();
   assert.equal(saves,1);
   assert.match(s.nodes().find(n=>n.props.testID==='measurement-save-state').props.children.join(''),/Đã lưu nháp/);
