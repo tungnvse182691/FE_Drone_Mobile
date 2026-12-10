@@ -22,6 +22,9 @@ import {
 } from '../../src/utils/measurementInput';
 import { formatMeasurementPolicyRange, formatVietnamDateTime } from '../../src/utils/crew-field-presentation';
 import { CrewFastTrackMeasurementGuide, useFastTrackMeasurementPolicy, verifiedMeasurementPolicyRules } from '../../src/components/crew/CrewFastTrackMeasurementGuide';
+import { fastTrackP1MeasurementProblem, fastTrackP1MeasurementRules, type FastTrackP1MeasurementRule } from '../../src/api/crewFastTrackP1Contract';
+import { readOfflineCrewTask } from '../../src/api/crewOfflineField';
+import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
@@ -362,16 +365,17 @@ type MeasurementSaveRequest = {
   invalid: boolean;
 };
 
-function MeasurementLocationField({ measurement, onChange }: {
+function MeasurementLocationField({ measurement, onChange, issue }: {
   measurement: FieldMeasurementInput;
   onChange: (locationReason: string) => void;
+  issue?: string;
 }) {
   const [focused, setFocused] = useState(false);
   const { latitude, longitude, locationReason } = measurement;
   if (latitude != null && longitude != null) {
-    return <Text style={styles.muted}>GPS quan sát trong hồ sơ máy chủ: {latitude}, {longitude}</Text>;
+    return <Text style={issue?styles.errorText:styles.muted}>{issue??`GPS quan sát trong hồ sơ máy chủ: ${latitude}, ${longitude}`}</Text>;
   }
-  const error = measurementTextLimitMessage('locationReason', locationReason);
+  const error = measurementTextLimitMessage('locationReason', locationReason)??issue;
   if (!focused && locationReason?.trim() && !error) return null;
   return <InputField appearance="warm" label="Lý do số đo chưa có GPS"
     value={locationReason ?? ''} error={error ?? undefined} onChangeText={onChange}
@@ -386,6 +390,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const explicitLocal=params.local==='1'||signedMode;
   const identity=useCrewIdentity();
   const [draft,setDraft]=useState<FieldDraft|null>(null);
+  const [offlineMeasurementRules,setOfflineMeasurementRules]=useState<FastTrackP1MeasurementRule[]|'unavailable'|null>(null);
   const [measurements,renderMeasurements]=useState<FieldMeasurementInput[]>([]);
   const measurementValues=useRef(measurements);
   const setMeasurements=(next:FieldMeasurementInput[]|((previous:FieldMeasurementInput[])=>FieldMeasurementInput[]))=>{
@@ -469,6 +474,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     const c=currentFieldContext(task.projectId,task.id);if(!c)return;
     const sequence=++loadSequence.current;
     setFieldSupplementReason(null);
+    setOfflineMeasurementRules(null);
     const isLatest=()=>current(c)&&fieldRequestIsCurrent(sequence,loadSequence.current);
     setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setResumableScope(null);
     if(!refresh){measurementPending.current=null;setMeasurementSaveState('idle');setDraft(null);setLatest(null);setPreview(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
@@ -489,15 +495,37 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     setLocalRecoveryBlocked(!!localError);setLocalRecoveryError(localError);setHistoricalDraft(historical);
     if(localError){setDraft(null);setNotice(`Không thể dùng nháp của phiên này: ${localError} Dữ liệu cũ vẫn được giữ nguyên.`);}
     try {
-      if(explicitLocal&&!refresh) {
+      const signedFastTrack=signedMode&&localSnapshot.current?.data.mode==='CONDITIONAL_FT';
+      if(explicitLocal&&(!refresh||signedFastTrack)) {
         const snapshot=localSnapshot.current;
         if(!snapshot||localError||revokedDraft)throw Error('crew_editor_source_missing');
         validateCrewTaskDetail(snapshot.data,snapshot.etag,task.projectId,task.id,c.actor);
+        let rules: FastTrackP1MeasurementRule[]|'unavailable'|null=null;
+        if(signedFastTrack&&!supplementMode){
+          const queueIdentity=currentQueueIdentity();
+          try {
+            if(!queueIdentity||queueIdentity.actor!==c.actor||queueIdentity.scope!==c.scope||queueIdentity.environment!==c.environment)
+              throw Error('crew_editor_session_changed');
+            const source=await readOfflineCrewTask(queueIdentity,task.projectId,task.id);
+            if(!isLatest()||!sameQueueIdentity(queueIdentity))return;
+            if(source.snapshot.taskVersion!==snapshot.data.version||source.snapshot.assignmentId!==snapshot.data.assignmentId)
+              throw Error('crew_editor_snapshot_changed');
+            rules=fastTrackP1MeasurementRules(source.snapshot,task.projectId,c.actor);
+          }catch{
+            if(!isLatest()||(queueIdentity&&!sameQueueIdentity(queueIdentity)))return;
+            rules='unavailable';
+          }
+        }
+        setOfflineMeasurementRules(rules);
         setDraft(saved);setLatest(null);setVerifiedTask(snapshot.data);setVerifiedEtag(snapshot.etag);setLocalOnly(true);
         setPositionGeometry(null);setRepairRecovery(null);setAssignmentEnded(false);
         setVisitObservation(saved?.visitObservation??null);setLocationProof(saved?.locationProof??null);setObservedSource(null);
         setChainage(saved?.locationProof?.observedChainageMeters==null?'':String(saved.locationProof.observedChainageMeters));setRawValues({});
-        const initial=measurementTemplate(snapshot.data.requiredMeasurementType,randomUUID());
+        const defaultSample=measurementTemplate(snapshot.data.requiredMeasurementType,randomUUID());
+        const preferredUnit=Array.isArray(rules)?rules.find(rule=>rule.code===defaultSample?.type)?.unit:undefined;
+        const initial=defaultSample&&preferredUnit
+          ? measurementTemplate(snapshot.data.requiredMeasurementType,defaultSample.sampleId,preferredUnit)
+          : defaultSample;
         newMainSampleId.current=saved?.measurements.length?null:initial?.sampleId??null;
         setMeasurements(saved?.measurements.length?saved.measurements:initial?[initial]:[]);
         return;
@@ -575,7 +603,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       }else{setError(fieldErrorMessage(e));setNoticeDetail('Không đọc được trạng thái nhiệm vụ từ máy chủ.');}
     }}
     finally{if(isLatest())setLoading(false);}
-  },[loadRepairRecovery,task.id,task.projectId,identity.scope,signedMode,explicitLocal]);
+  },[loadRepairRecovery,task.id,task.projectId,identity.scope,signedMode,explicitLocal,supplementMode]);
   useFocusEffect(useCallback(()=>{
     active.current=true;setBusy(busyRef.current);setCancelling(cancelRef.current);
     if(!busyRef.current){setBusyAction('');setUploadingCaptureId(null);}
@@ -620,12 +648,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const fastTrack=verifiedTask?.mode==='CONDITIONAL_FT';
   const requiredMeasurementType = verifiedTask?.requiredMeasurementType ?? 0;
   const mainMeasurement = requiredMeasurementType ? measurementTemplate(requiredMeasurementType, 'required') : null;
-  const showFastTrackRequirements = fastTrack && normalMeasurement && !taskReadOnly && !signedMode && !frozen;
+  const showFastTrackRequirements = fastTrack && normalMeasurement && !taskReadOnly && !frozen && (!signedMode||offlineMeasurementRules!==null);
   const measurementPolicy = useFastTrackMeasurementPolicy(
-    task.projectId, task.id, showFastTrackRequirements && !!draft && serverLoaded && !loading,
+    task.projectId, task.id, !signedMode && showFastTrackRequirements && !!draft && serverLoaded && !loading,
     verifiedTask?.version ?? undefined, repairContext?.bindingId, repairContext?.itemVersion,
   );
-  const policyRules = verifiedMeasurementPolicyRules(measurementPolicy.view);
+  const policyRules = signedMode
+    ? Array.isArray(offlineMeasurementRules)?offlineMeasurementRules:null
+    : verifiedMeasurementPolicyRules(measurementPolicy.view);
   const mainPolicyUnit = policyRules?.find(rule => rule.code === mainMeasurement?.type)?.unit;
   const newMainSample = measurements.find(value => value.sampleId === newMainSampleId.current)?.sampleId;
   const policyTemplates = policyRules ? [1,2,3,4,5,6].flatMap(type => {
@@ -639,6 +669,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     ...policyTemplates.filter(({template}) => template.type !== mainMeasurement?.type).map(({type,template}) =>
       ({type, code: template.type, label: 'Tiêu chí sửa nhanh'})),
   ];
+  const compactSignedMeasurements = signedMode && showFastTrackRequirements;
+  const missingSignedMeasurements = compactSignedMeasurements
+    ? requirements.filter(({code}) => !measurements.some(m => m.type === code))
+    : [];
+  const signedMeasurementCodes = compactSignedMeasurements ? Array.from(new Set([
+    ...requirements.map(({code}) => code),
+    ...measurements.map(({type}) => type),
+  ])) : [];
   const measurementStatus = (type: string) => measurements.some(m =>
     m.type === type && m.state === 'KNOWN' && m.value !== null && Number.isFinite(m.value) && m.value >= 0);
   const addMeasurement = (type: number) => {
@@ -935,6 +973,25 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     void queueMeasurementSave(setMeasurements(values=>values.filter(v=>v.sampleId!==sampleId)));
   };
   const mode=TASK_MODE_CHIP[task.task_mode];
+  const measurementSaveIssue=measurementSaveState==='failed'||measurementSaveState==='invalid';
+  const hasSavedMeasurements=measurementSaveState==='saved'||(measurementSaveState==='idle'&&!!draft?.measurements.length);
+  const measurementSaveIndicator=!measurementFrozen&&!taskReadOnly?<View style={[
+    styles.measurementSaveStatus,
+    compactSignedMeasurements&&styles.signedSaveStatus,
+    compactSignedMeasurements&&measurementSaveIssue&&styles.signedSaveIssue,
+  ]}>
+    {measurementSaveState==='saving'?<ActivityIndicator size="small" color={colors.primaryDark}/>:<MaterialIcons
+      accessible={false} name={measurementSaveIssue?'error-outline':hasSavedMeasurements?'check-circle-outline':'save-alt'}
+      size={16} color={measurementSaveIssue?colors.primaryDark:colors.secondary}/>}
+    <Text testID="measurement-save-state" accessibilityLiveRegion="polite" style={[
+      styles.measurementKind,compactSignedMeasurements?styles.signedSaveText:styles.flex,
+      measurementSaveIssue&&(compactSignedMeasurements?styles.signedMeasurementHintText:styles.errorText),
+    ]}>
+      {measurementSaveState==='saving'?'Đang lưu…':measurementSaveState==='failed'?'Chưa lưu được':measurementSaveState==='invalid'?
+        'Chưa lưu được. Kiểm tra mục chưa hợp lệ.':hasSavedMeasurements?'Đã lưu nháp.':'Tự lưu trên thiết bị'}
+    </Text>
+    {measurementSaveState==='failed'?<Button appearance="warm" variant="text" title="Thử lại" onPress={()=>void queueMeasurementSave()}/>:null}
+  </View>:null;
   const showNotice=!busy&&!loading&&(notice||draft?.result)&&!(localRecoveryBlocked&&notice===`Không thể dùng nháp của phiên này: ${localRecoveryError} Dữ liệu cũ vẫn được giữ nguyên.`);
   const historicalNotice=fieldNoticeModel(notice,draft?.result,noticeDetail);
   const showRepairDecision=serverLoaded&&!!latest&&(finalConfirmed||repairAccepted)&&(!notice||notice.startsWith('Đã đọc'));
@@ -1129,6 +1186,28 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {!visitObservation?<>
         <Card style={styles.card}>
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><MaterialIcons name="straighten" size={24} color={colors.primaryDark}/></View>
+          {compactSignedMeasurements ? <View>
+            {signedMeasurementCodes.map(code => {
+              const samples = measurements.filter(m => m.type === code);
+              const rule = policyTemplates.find(row => row.rule.code === code)?.rule;
+              const problem = rule ? fastTrackP1MeasurementProblem(rule,measurements) : null;
+              const hint = problem==='duplicate' ? 'Chỉ giữ một số đo' :
+                problem==='unit' ? `Cần nhập bằng ${rule?.unit}` :
+                problem==='range' ? 'Ngoài ngưỡng sửa nhanh' : null;
+              const value = samples.map(m => formatMeasurementDisplay(m.value,m.unit)).join(' · ') || 'Chưa đo';
+              return <View key={code} style={styles.signedMeasurementRow}>
+                <View style={styles.resultHeading}>
+                  <Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(code)}</Text>
+                  <Text style={styles.resultValue}>{value}</Text>
+                </View>
+                {rule ? <Text style={styles.measurementKind}>Ngưỡng sửa nhanh: {formatMeasurementPolicyRange(rule)}</Text> : null}
+                {hint ? <View style={styles.signedMeasurementHint}>
+                  <MaterialIcons accessible={false} name="error-outline" size={14} color={colors.primaryDark}/>
+                  <Text style={styles.signedMeasurementHintText}>{hint}</Text>
+                </View> : null}
+              </View>;
+            })}
+          </View> : <>
           {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{formatMeasurementDisplay(m.value,m.unit)}</Text></View>)}
           {showFastTrackRequirements ? requirements.filter(item => !measurements.some(m => m.type === item.code)).map(item =>
             <View key={item.code} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(item.code)}</Text><Text style={styles.resultValue}>Chưa đo</Text></View>
@@ -1138,8 +1217,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             {measurements.filter(m => m.type === rule.code && m.unit !== rule.unit).map(m =>
               <Text key={m.sampleId} style={styles.muted}>Số đo đang dùng {m.unit}. Mở Chỉnh số đo để đối chiếu.</Text>)}
           </View>) : null}
+          </>}
           {showFastTrackRequirements && !policyRules ? <Text style={styles.muted} accessibilityLiveRegion="polite">
-            {measurementPolicy.state === 'loading' ? 'Đang đọc tiêu chí đo sửa nhanh…' : 'Chưa đọc được đầy đủ tiêu chí đo sửa nhanh. Mở Chỉnh số đo để thử lại.'}
+            {signedMode?'Chưa đọc được tiêu chí sửa nhanh từ nhiệm vụ đã tải. Nháp vẫn được giữ.':measurementPolicy.state === 'loading' ? 'Đang đọc tiêu chí đo sửa nhanh…' : 'Chưa đọc được đầy đủ tiêu chí đo sửa nhanh. Mở Chỉnh số đo để thử lại.'}
           </Text> : null}
           <Button appearance="warm" variant="secondary" style={styles.compactAction} title="Chỉnh số đo" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling){setShowMeasurements(true);setEditingSampleId(null);}}}/>
         </Card>
@@ -1147,24 +1227,18 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <SafeAreaProvider>
           <SafeAreaScreen appearance="crew" scroll keyboardAware header={<>
                 <AppHeader subtitle="Số đo hiện trường" showBack showProfile={false} onBack={()=>void closeMeasurements()}/>
-                {!measurementFrozen&&!taskReadOnly?<View style={styles.measurementSaveStatus}>
-                  {measurementSaveState==='saving'?<ActivityIndicator size="small" color={colors.primaryDark}/>:<MaterialIcons
-                    name={measurementSaveState==='failed'||measurementSaveState==='invalid'?'error-outline':measurementSaveState==='saved'||(measurementSaveState==='idle'&&!!draft.measurements.length)?'check-circle-outline':'save-alt'}
-                    size={18} color={measurementSaveState==='failed'||measurementSaveState==='invalid'?colors.error:colors.secondary}/>}
-                  <Text testID="measurement-save-state" accessibilityLiveRegion="polite" style={[styles.measurementKind,styles.flex,(measurementSaveState==='failed'||measurementSaveState==='invalid')&&styles.errorText]}>
-                    {measurementSaveState==='saving'?'Đang lưu…':measurementSaveState==='failed'?'Chưa lưu được':measurementSaveState==='invalid'?
-                      'Chưa lưu được. Kiểm tra mục chưa hợp lệ.':measurementSaveState==='saved'||!!draft.measurements.length?'Đã lưu nháp.':'Tự lưu trên thiết bị'}
-                  </Text>
-                  {measurementSaveState==='failed'?<Button appearance="warm" variant="text" title="Thử lại" onPress={()=>void queueMeasurementSave()}/>:null}
-                </View>:null}
+                {!compactSignedMeasurements?measurementSaveIndicator:null}
           </>}>
             <CrewContentTransition ready={showMeasurements}><View style={styles.measurementBody}>
-              <View style={styles.measurementIntro}>
-                <Text accessibilityRole="header" style={styles.sectionTitle}>Danh sách số đo</Text>
-                <Text style={styles.muted}>Chọn một mục để nhập hoặc chỉnh sửa.</Text>
+              <View style={[styles.measurementIntro,compactSignedMeasurements&&styles.signedMeasurementIntro]}>
+                <Text accessibilityRole="header" style={compactSignedMeasurements?styles.signedMeasurementTitle:styles.sectionTitle}>Danh sách số đo</Text>
+                {compactSignedMeasurements?measurementSaveIndicator:<Text style={styles.muted}>Chọn một mục để nhập hoặc chỉnh sửa.</Text>}
               </View>
               {ordinaryMeasurementIssues.length ? <Text testID="measurement-submit-error" accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.errorText}>Chưa gửi được hồ sơ. Bổ sung số đo được đánh dấu bên dưới.</Text> : null}
-          {showFastTrackRequirements ? <View style={styles.measurementRequirements} accessibilityLiveRegion="polite">
+          {compactSignedMeasurements&&(unsupportedPolicyRules||!policyRules||!mainMeasurement)?<Text style={styles.muted} accessibilityLiveRegion="polite">
+            {unsupportedPolicyRules?'Một số tiêu chí đo chưa được ứng dụng hỗ trợ.':!policyRules?'Chưa đọc được tiêu chí sửa nhanh từ nhiệm vụ đã tải. Nháp vẫn được giữ.':'Chưa xác định loại đo chính từ nhiệm vụ.'}
+          </Text>:null}
+          {!compactSignedMeasurements&&showFastTrackRequirements ? <View style={styles.measurementRequirements} accessibilityLiveRegion="polite">
             <Text style={styles.sectionTitle}>Số đo cần thực hiện</Text>
             {requirements.map(({type,code}) => {
               const hasSample = measurements.some(m => m.type === code);
@@ -1187,57 +1261,103 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
             })}
             {!mainMeasurement ? <Text style={styles.muted}>Chưa xác định loại đo chính từ nhiệm vụ.</Text> : null}
             {!policyRules || unsupportedPolicyRules ? <Text style={styles.muted}>
-              {measurementPolicy.state === 'loading' ? 'Đang đọc tiêu chí đo sửa nhanh…' :
-                unsupportedPolicyRules ? 'Một số tiêu chí đo của nhiệm vụ chưa được ứng dụng hỗ trợ.' : 'Chưa xác minh được tiêu chí đo sửa nhanh của nhiệm vụ.'}
+              {unsupportedPolicyRules ? 'Một số tiêu chí đo của nhiệm vụ chưa được ứng dụng hỗ trợ.' :
+                measurementPolicy.state === 'loading' ? 'Đang đọc tiêu chí đo sửa nhanh…' : 'Chưa xác minh được tiêu chí đo sửa nhanh của nhiệm vụ.'}
             </Text> : null}
-            {!policyRules && measurementPolicy.state !== 'loading' ? <Button appearance="warm" variant="text" title="Đọc lại tiêu chí đo" onPress={() => void measurementPolicy.read()}/> : null}
+            {!signedMode && !policyRules && measurementPolicy.state !== 'loading' ? <Button appearance="warm" variant="text" title="Đọc lại tiêu chí đo" onPress={() => void measurementPolicy.read()}/> : null}
           </View> : null}
-          {!measurements.length?<Text style={styles.muted}>Chưa có loại đo được máy chủ hỗ trợ; chưa thể gửi hồ sơ.</Text>:null}
-          {measurements.map(m=>{
+          {!measurements.length&&!missingSignedMeasurements.length?<Text style={styles.muted}>Chưa có loại đo được máy chủ hỗ trợ; chưa thể gửi hồ sơ.</Text>:null}
+          <View style={compactSignedMeasurements&&(measurements.length>0||missingSignedMeasurements.length>0)?styles.signedMeasurementList:styles.measurementRows}>
+          {missingSignedMeasurements.map(({type,code},index)=>{
+            const rule=policyTemplates.find(row=>row.rule.code===code)?.rule;
+            const label=fieldMeasurementTitle(code);
+            const detail=`Bắt buộc${rule?` · Ngưỡng ${formatMeasurementPolicyRange(rule)}`:''}`;
+            const disabled=busy||cancelling||measurementFrozen;
+            return <CrewPressable key={code} style={({pressed})=>[
+              styles.measurementToggle,styles.signedMeasurementToggle,index>0&&styles.signedMeasurementDivider,pressed&&styles.refreshPressed,
+            ]} accessibilityRole="button" accessibilityLabel={`Nhập ${label.toLowerCase()}`} accessibilityHint={detail}
+              accessibilityState={{disabled}} disabled={disabled} onPress={()=>addMeasurement(type)}>
+              <View style={styles.signedMeasurementIcon}><MaterialIcons accessible={false} name={code==='Area'?'aspect-ratio':'straighten'} size={20} color={colors.primaryDark}/></View>
+              <View style={styles.signedMeasurementHeading}>
+                <Text style={styles.measurementTitle}>{label}</Text>
+                <Text style={styles.measurementKind}>{detail}</Text>
+              </View>
+              <View style={styles.signedMeasurementTrailing}>
+                <Text style={styles.signedMeasurementHintText}>Nhập số đo</Text>
+                <MaterialIcons accessible={false} name="add" size={20} color={colors.primaryDark}/>
+              </View>
+            </CrewPressable>;
+          })}
+          {measurements.map((m,index)=>{
             const rule = showFastTrackRequirements ? policyRules?.find(rule => rule.code === m.type) : undefined;
             const units = m.dimension === 'LENGTH' ? ['mm','cm','m'] : rule?.unit === 'm²' && m.unit !== 'm²' ? ['m²'] : [];
             const unitChangeBlocked = m.value !== null || !!rawValues[m.sampleId]?.trim();
-            const incomplete=measurementDraftIssues([m]).some(issue=>issue.invalid)||parseMeasurementText(rawValues[m.sampleId]??'').kind==='error';
+            const policyProblem=compactSignedMeasurements&&rule?fastTrackP1MeasurementProblem(rule,measurements):null;
+            const duplicate=policyProblem==='duplicate';
+            const issues=measurementDraftIssues([m]).filter(issue=>issue.invalid);
+            const issueFor=(field:DraftIssue['field'])=>compactSignedMeasurements?issues.find(issue=>issue.field===field)?.message:undefined;
+            const valueError=inputHints[m.sampleId]||measurementValidationMessage(rawValues[m.sampleId]??'')||issueFor('value')||
+              (policyProblem==='unknown'?'Nhập giá trị đo thực tế.':policyProblem==='range'?'Giá trị nằm ngoài ngưỡng sửa nhanh.':undefined);
+            const incomplete=!!policyProblem||issues.length>0||parseMeasurementText(rawValues[m.sampleId]??'').kind==='error';
             const mandatory=mainMeasurement?.type===m.type||showFastTrackRequirements&&policyTemplates.some(({template})=>template.type===m.type);
-            const completeLabel=incomplete?'Cần bổ sung':m.value===null?'Có lý do chưa đo':'Đủ thông tin';
+            const completeLabel=policyProblem==='unit'?`Cần nhập bằng ${rule?.unit}`:policyProblem==='range'?'Ngoài ngưỡng sửa nhanh':
+              duplicate?'Số đo bị trùng':incomplete?'Cần bổ sung':m.value===null?'Có lý do chưa đo':'Đủ thông tin';
             const valueLabel=formatMeasurementDisplay(m.value,m.unit);
             const locked=busy||cancelling||measurementFrozen||taskReadOnly;
-            return <View key={m.sampleId} style={styles.measurementItem}>
-            <CrewPressable style={({pressed})=>[styles.measurementToggle,editingSampleId===m.sampleId&&styles.measurementToggleOpen,pressed&&styles.refreshPressed]} accessibilityRole="button" accessibilityLabel={`Sửa ${fieldMeasurementTitle(m.type)}`} accessibilityHint={`${mandatory?'Bắt buộc':'Tùy chọn'}. ${valueLabel}. ${completeLabel}.`} accessibilityState={{expanded:editingSampleId===m.sampleId,disabled:locked}} disabled={locked} onPress={()=>setEditingSampleId(editingSampleId===m.sampleId?null:m.sampleId)}>
-              <View style={styles.measurementHeading}>
+            const expanded=editingSampleId===m.sampleId;
+            const detail=`${mandatory?'Bắt buộc':'Tùy chọn'}${compactSignedMeasurements&&rule?` · Ngưỡng ${formatMeasurementPolicyRange(rule)}`:''}`;
+            return <View key={m.sampleId} style={compactSignedMeasurements
+              ? (index>0||missingSignedMeasurements.length>0)&&styles.signedMeasurementDivider
+              : styles.measurementItem}>
+            <CrewPressable style={({pressed})=>[styles.measurementToggle,compactSignedMeasurements&&styles.signedMeasurementToggle,expanded&&styles.measurementToggleOpen,pressed&&styles.refreshPressed]} accessibilityRole="button" accessibilityLabel={`Sửa ${fieldMeasurementTitle(m.type)}`} accessibilityHint={`${detail}. ${valueLabel}. ${completeLabel}.`} accessibilityState={{expanded,disabled:locked}} disabled={locked} onPress={()=>setEditingSampleId(expanded?null:m.sampleId)}>
+              {compactSignedMeasurements?<View style={styles.signedMeasurementIcon}>
+                <MaterialIcons accessible={false} name={m.dimension==='AREA'?'aspect-ratio':'straighten'} size={20} color={colors.primaryDark}/>
+              </View>:null}
+              <View style={compactSignedMeasurements?styles.signedMeasurementHeading:styles.measurementHeading}>
                 <Text style={styles.measurementTitle}>{fieldMeasurementTitle(m.type)}</Text>
-                <Text style={styles.measurementKind}>{mandatory?'Bắt buộc':'Tùy chọn'}</Text>
-                <View style={styles.measurementStatus}>
-                  <MaterialIcons name={incomplete?'error-outline':'check-circle-outline'} size={16} color={incomplete?colors.error:colors.success}/>
-                  <Text style={[styles.measurementKind,styles.flex,incomplete&&styles.errorText]}>{completeLabel}</Text>
-                </View>
+                <Text style={styles.measurementKind}>{detail}</Text>
+                {(!compactSignedMeasurements||!expanded)?<View style={styles.measurementStatus}>
+                  <MaterialIcons accessible={false} name={incomplete?'error-outline':'check-circle-outline'} size={16} color={incomplete?(compactSignedMeasurements?colors.primaryDark:colors.error):colors.success}/>
+                  <Text style={[styles.measurementKind,styles.flex,incomplete&&(compactSignedMeasurements?styles.signedMeasurementHintText:styles.errorText)]}>{completeLabel}</Text>
+                </View>:null}
               </View>
-              <View style={styles.measurementValueGroup}>
+              <View style={compactSignedMeasurements?styles.signedMeasurementTrailing:styles.measurementValueGroup}>
                 <Text style={[styles.measurementValue,(m.value===null||!Number.isFinite(m.value))&&styles.measurementUnknown]}>{valueLabel}</Text>
-                {!locked?<MaterialIcons name={editingSampleId===m.sampleId?'expand-less':'expand-more'} size={24} color={colors.secondary}/>:null}
+                {!locked?<MaterialIcons accessible={false} name={expanded?'expand-less':'expand-more'} size={22} color={colors.secondary}/>:null}
               </View>
             </CrewPressable>
-            {editingSampleId===m.sampleId&&!locked?<CrewContentTransition ready><View style={styles.measurementEditor}>
-            <View style={styles.resultHeading}><Text style={[typography.labelLg,{flex:1}]}>{fieldMeasurementTitle(m.type)} · {m.unit}</Text>
-              {!mandatory?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} onPress={()=>removeMeasurement(m.sampleId)}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
-            </View>
-            {!taskReadOnly?<InputField appearance="warm" label="Giá trị đo thực" value={rawValues[m.sampleId]??(m.value===null||!Number.isFinite(m.value)?'':String(m.value))} error={inputHints[m.sampleId]||measurementValidationMessage(rawValues[m.sampleId]??'')||undefined} keyboardType="decimal-pad" onChangeText={text=>{
+            {expanded&&!locked?<CrewContentTransition ready><View style={styles.measurementEditor}>
+            {!compactSignedMeasurements||!mandatory||duplicate?<View style={styles.resultHeading}><Text style={[typography.labelLg,{flex:1}]}>{compactSignedMeasurements?'Bỏ số đo':`${fieldMeasurementTitle(m.type)} · ${m.unit}`}</Text>
+              {!mandatory||duplicate?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} onPress={()=>removeMeasurement(m.sampleId)}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
+            </View>:null}
+            {!taskReadOnly?<InputField appearance="warm" containerStyle={compactSignedMeasurements?styles.signedMeasurementInput:undefined} label="Giá trị đo thực" unit={compactSignedMeasurements?m.unit:undefined} value={rawValues[m.sampleId]??(m.value===null||!Number.isFinite(m.value)?'':String(m.value))} error={valueError} keyboardType="decimal-pad" onChangeText={text=>{
               if(busy||measurementFrozen)return;
               if(!isAllowedMeasurementDraft(text)){setInputHints(hints=>({...hints,[m.sampleId]:MEASUREMENT_BLOCKED_CHAR_MESSAGE}));return;}
               setInputHints(hints=>{if(!hints[m.sampleId])return hints;const next={...hints};delete next[m.sampleId];return next;});
               setRawValues(values=>({...values,[m.sampleId]:text}));
               const parsed=parseMeasurementText(text);const value=parsed.kind==='empty'?null:parsed.kind==='ok'?parsed.value:Number.NaN;
                update(m.sampleId,{value,state:value===null?'UNKNOWN':'KNOWN',unknownReason:value===null?m.unknownReason||'Chưa đo tại hiện trường':null});}}/>:null}
-             {units.length > 0 ? <View style={styles.unitRow}>{units.map(unit => <Button appearance="warm" style={[styles.unitButton,m.unit===unit&&styles.measurementUnitSelected]} key={unit} variant={m.unit===unit?'secondary':'text'} title={unit} icon={m.unit===unit?<MaterialIcons name="check" size={18} color={colors.primaryDark}/>:undefined} disabled={busy||measurementFrozen||(unitChangeBlocked&&m.unit!==unit)} onPress={()=>{if(!unitChangeBlocked&&m.unit!==unit)update(m.sampleId,{unit});}}/>)}</View> : null}
-            {unitChangeBlocked && units.length > 0 && m.dimension === 'LENGTH' ?
-              <Text style={styles.muted}>Xóa giá trị hiện tại trước khi nhập lại bằng đơn vị khác.</Text> : null}
-            {showMeasurements&&showFastTrackRequirements?<CrewFastTrackMeasurementGuide projectId={task.projectId} taskId={task.id} measurement={m} policy={measurementPolicy}/>:null}
-             <InputField appearance="warm" label="Dụng cụ đo thực tế" value={m.instrument} error={measurementTextLimitMessage('instrument',m.instrument)??(!m.instrument?.trim()?'Nhập dụng cụ đo thực tế.':undefined)} onChangeText={instrument=>update(m.sampleId,{instrument})}/>
-             <InputField appearance="warm" label="Phương pháp đo thực tế" value={m.method} error={measurementTextLimitMessage('method',m.method)??(!m.method?.trim()?'Nhập phương pháp đo thực tế.':undefined)} onChangeText={method=>update(m.sampleId,{method})}/>
+             {compactSignedMeasurements&&issueFor('unit')?<Text style={styles.errorText}>{issueFor('unit')}</Text>:null}
+             {compactSignedMeasurements&&duplicate?<Text style={styles.signedMeasurementHintText}>Chỉ giữ một số đo cho mục này.</Text>:null}
+             {units.length > 0 ? <View style={[styles.unitRow,compactSignedMeasurements&&styles.signedUnitRow]}>{units.map(unit => <Button appearance="warm" style={[styles.unitButton,compactSignedMeasurements&&styles.signedUnitButton,m.unit===unit&&styles.measurementUnitSelected]} key={unit} variant={m.unit===unit||compactSignedMeasurements?'secondary':'text'} title={unit} icon={m.unit===unit?<MaterialIcons accessible={false} name="check" size={18} color={colors.primaryDark}/>:undefined} disabled={busy||measurementFrozen||(unitChangeBlocked&&m.unit!==unit)} onPress={()=>{if(!unitChangeBlocked&&m.unit!==unit)update(m.sampleId,{unit});}}/>)}</View> : null}
+            {policyProblem==='unit'||(unitChangeBlocked&&units.length>0&&m.dimension==='LENGTH') ? (
+              <View style={styles.measurementUnitNotice}>
+                <MaterialIcons accessible={false} name={policyProblem==='unit'?'error-outline':'info-outline'} size={18} color={colors.primaryDark}/>
+                <View style={styles.flex}>
+                  {policyProblem==='unit'?<Text accessibilityLiveRegion="polite" style={styles.measurementUnitNoticeTitle}>{`Tiêu chí yêu cầu đơn vị ${rule?.unit}.`}</Text>:null}
+                  {unitChangeBlocked?<Text style={styles.measurementUnitNoticeText}>{compactSignedMeasurements
+                    ?'Xóa giá trị để đổi đơn vị.'
+                    :'Xóa giá trị hiện tại trước khi nhập lại bằng đơn vị khác.'}</Text>:null}
+                </View>
+              </View>
+            ):null}
+            {showMeasurements&&showFastTrackRequirements&&!signedMode?<CrewFastTrackMeasurementGuide projectId={task.projectId} taskId={task.id} measurement={m} policy={measurementPolicy}/>:null}
+             <InputField appearance="warm" containerStyle={compactSignedMeasurements?styles.signedMeasurementInput:undefined} label="Dụng cụ đo thực tế" value={m.instrument} error={measurementTextLimitMessage('instrument',m.instrument)??(!m.instrument?.trim()?'Nhập dụng cụ đo thực tế.':undefined)} onChangeText={instrument=>update(m.sampleId,{instrument})}/>
+             <InputField appearance="warm" containerStyle={compactSignedMeasurements?styles.signedMeasurementInput:undefined} label="Phương pháp đo thực tế" value={m.method} error={measurementTextLimitMessage('method',m.method)??(!m.method?.trim()?'Nhập phương pháp đo thực tế.':undefined)} onChangeText={method=>update(m.sampleId,{method})}/>
             {feedbackBySample.has(m.sampleId)?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{feedbackBySample.get(m.sampleId)}</Text>:null}
-             {m.value===null?<InputField appearance="warm" label="Lý do chưa đo" value={m.unknownReason??''} error={measurementTextLimitMessage('unknownReason',m.unknownReason)??undefined} onChangeText={unknownReason=>update(m.sampleId,{unknownReason})}/>:null}
-             <MeasurementLocationField measurement={m} onChange={locationReason=>update(m.sampleId,{locationReason})}/>
-            {incomplete?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{measurementDraftIssues([m]).filter(issue=>issue.invalid).map(issue=>issue.message).join('\n')}</Text>:null}
+             {m.value===null?<InputField appearance="warm" containerStyle={compactSignedMeasurements?styles.signedMeasurementInput:undefined} label="Lý do chưa đo" value={m.unknownReason??''} error={measurementTextLimitMessage('unknownReason',m.unknownReason)??issueFor('unknownReason')} onChangeText={unknownReason=>update(m.sampleId,{unknownReason})}/>:null}
+             <MeasurementLocationField measurement={m} issue={issueFor('location')} onChange={locationReason=>update(m.sampleId,{locationReason})}/>
+            {!compactSignedMeasurements&&issues.length?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{issues.map(issue=>issue.message).join('\n')}</Text>:null}
              <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} title="Xong số đo này" onPress={()=>{
                Keyboard.dismiss();
                const c=context(),sequence=loadSequence.current,values=measurementValues.current;
@@ -1248,7 +1368,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
              }}/>
             </View></CrewContentTransition>:null}
           </View>;})}
-          {!taskReadOnly&&!showFastTrackRequirements?<View>
+          </View>
+          {!taskReadOnly&&(!showFastTrackRequirements||offlineMeasurementRules==='unavailable')?<View>
             <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} icon={<MaterialIcons name={showMeasurementChoices?'expand-less':'add'} size={20} color={colors.primaryDark}/>} title={showMeasurementChoices?'Ẩn loại số đo':'Thêm số đo'} disabled={busy||measurementFrozen} onPress={()=>{if(!busy&&!measurementFrozen)setShowMeasurementChoices(v=>!v);}}/>
             {showMeasurementChoices?<View style={styles.choiceRow}>{[1,2,3,4,5,6].map(type=>{const template=measurementTemplate(type,'choice');if(!template||measurements.some(m=>m.type===template.type))return null;return <Button appearance="warm" key={type} variant="secondary" title={fieldMeasurementTitle(template.type)} disabled={busy||measurementFrozen} onPress={()=>addMeasurement(type)}/>;})}</View>:null}
           </View>:null}
@@ -1391,8 +1512,20 @@ const styles = StyleSheet.create({
   evidenceSummaryCopy:{flex:1,gap:spacing.xs},
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
   measurementBody: {gap:spacing.sm},
+  measurementRows: {gap:spacing.sm},
   measurementIntro: {gap:spacing.xs,marginBottom:spacing.xs},
   measurementSaveStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,minHeight:48,paddingHorizontal:spacing.screenMargin,backgroundColor:colors.surfaceWarm,borderBottomWidth:1,borderBottomColor:colors.border},
+  signedMeasurementIntro: {flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:spacing.sm,marginBottom:spacing.xs},
+  signedMeasurementTitle: {...typography.titleLg,color:colors.neutral,flexShrink:1},
+  signedSaveStatus: {minHeight:0,maxWidth:'100%',flexShrink:1,flexWrap:'wrap',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,borderBottomWidth:0,backgroundColor:colors.shell},
+  signedSaveIssue: {backgroundColor:colors.accentSubtle},
+  signedSaveText: {flexShrink:1},
+  signedMeasurementList: {backgroundColor:colors.surface,borderRadius:radius.xl,borderWidth:1,borderColor:colors.border,overflow:'hidden'},
+  signedMeasurementDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},
+  signedMeasurementToggle: {paddingHorizontal:spacing.sm+spacing.xs,paddingVertical:spacing.sm+spacing.xs,columnGap:spacing.sm,minHeight:72},
+  signedMeasurementIcon: {width:32,height:32,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+  signedMeasurementHeading: {flexBasis:120,flexGrow:1,flexShrink:1,gap:spacing.xs/2},
+  signedMeasurementTrailing: {flexDirection:'row',alignItems:'center',gap:spacing.xs,marginLeft:'auto',maxWidth:'100%',minHeight:24},
   measurementRequirements: {paddingHorizontal:spacing.sm,gap:spacing.md},
   measurementRequirement: {gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
   measurementHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:spacing.sm},
@@ -1402,6 +1535,10 @@ const styles = StyleSheet.create({
   measurementHeading: {flexGrow:1,flexShrink:1,flexBasis:150,gap:spacing.xs},
   measurementTitle: {...typography.labelLg,color:colors.neutral},
   measurementKind: {...typography.caption,color:colors.secondary},
+  signedMeasurementRow: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingVertical:spacing.sm,gap:spacing.xs},
+  signedMeasurementHint: {flexDirection:'row',alignItems:'center',gap:spacing.xs},
+  signedMeasurementHintText: {...typography.caption,color:colors.primaryDark,flexShrink:1},
+  signedMeasurementInput: {marginBottom:0},
   measurementToggle: {flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,padding:12,minHeight:72,backgroundColor:colors.surface},
   measurementToggleOpen: {backgroundColor:colors.accentSubtle},
   measurementValueGroup: {flexDirection:'row',alignItems:'center',gap:spacing.xs,marginLeft:'auto',maxWidth:'100%'},
@@ -1418,6 +1555,11 @@ const styles = StyleSheet.create({
   submitActions:{paddingTop:spacing.md,paddingBottom:spacing.sm,gap:spacing.sm},
   unitRow: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,marginBottom:spacing.sm},
   unitButton: {flexGrow:1,flexBasis:88},
+  signedUnitRow: {marginBottom:0},
+  signedUnitButton: {flexBasis:64,minHeight:48},
+  measurementUnitNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,paddingHorizontal:spacing.sm+spacing.xs,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+  measurementUnitNoticeTitle: {...typography.labelSm,color:colors.primaryDark},
+  measurementUnitNoticeText: {...typography.caption,color:colors.secondary},
   previewBackdrop: {flex:1,backgroundColor:'#111111',padding:spacing.lg,paddingVertical:spacing.xl,justifyContent:'center',gap:spacing.md},
   previewClose: {backgroundColor:colors.surface},
   previewImage: {width:'100%',flex:1},

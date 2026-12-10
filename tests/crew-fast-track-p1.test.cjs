@@ -93,6 +93,22 @@ test('P1 resumes a persisted prefix and seals one complete chain, with no server
   stops={unstable:true};
   await assert.rejects(mod('crewFastTrackP1').recordFastTrackP1Step(...args,'assessment'),/stop_conditions/);
   stops={unstable:false};
+  const valid=copy(stored);
+  for(const [measurements,problem] of [
+    [[], 'missing'],
+    [[valid.measurements[0], {...valid.measurements[0],sampleId:'duplicate'}], 'duplicate'],
+    [[{...valid.measurements[0],state:'UNKNOWN',value:null}], 'unknown'],
+    [[{...valid.measurements[0],unit:'cm',value:3}], 'unit'],
+    [[{...valid.measurements[0],value:30}], 'range'],
+  ]){
+    stored={...copy(valid),measurements};
+    const before=copy(stored);
+    await assert.rejects(mod('crewFastTrackP1').recordFastTrackP1Step(...args,'assessment'),error=>
+      error instanceof contract.FastTrackP1MeasurementError && error.message==='fast_track_offline_measurement_policy' &&
+      error.problem===problem && error.rule.code==='DepressionDepth' && error.rule.unit==='mm');
+    assert.deepEqual(stored,before,'a rejected assessment must not write an operation or change the draft');
+  }
+  stored=valid;
   await mod('crewFastTrackP1').recordFastTrackP1Step(...args,'assessment');
   minute=4;
   await mod('crewFastTrackP1').recordFastTrackP1Step(...args,'start');
@@ -135,6 +151,8 @@ test('P1 resumes a persisted prefix and seals one complete chain, with no server
 test('P1 authority pins assignment and device and does not extend the server window',()=>{
   const h=fixture(), read=()=>contract.fastTrackP1Authority(h.snapshot,h.projectId,h.identity.actor);
   assert.equal(read(),h.authority);
+  assert.equal(contract.fastTrackP1MeasurementRules(h.snapshot,h.projectId,h.identity.actor),h.repair.policy.measurements);
+  assert.throws(()=>contract.fastTrackP1MeasurementRules(h.snapshot,h.projectId,id()),/authority_invalid/);
   assert.equal(contract.withinP1Execution(Date.parse(at(59)),h.authority),true);
   assert.equal(contract.withinP1Execution(Date.parse(at(60)),h.authority),false);
   h.authority.deviceRegistrationId=id();

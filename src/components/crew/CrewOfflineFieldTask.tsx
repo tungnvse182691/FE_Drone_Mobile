@@ -29,8 +29,9 @@ import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../constants/routes';
 import { CrewChainageCard, CrewChainageNotice } from './CrewChainageCard';
 import { compareCrewChainage, crewSnapshotAssessmentPosition, crewSnapshotChainage, crewSnapshotSegmentIds } from '../../utils/crew-chainage';
-import { fastTrackP1Authority, hasFastTrackP1Snapshot } from '../../api/crewFastTrackP1Contract';
+import { FastTrackP1MeasurementError, fastTrackP1Authority, hasFastTrackP1Snapshot } from '../../api/crewFastTrackP1Contract';
 import { recordFastTrackP1Step, sealFastTrackP1 } from '../../api/crewFastTrackP1';
+import { fastTrackP1MeasurementMessage } from '../../utils/crew-field-presentation';
 
 async function readOfflineTaskForDisplay(identity: QueueIdentity, projectId: string, taskId: string) {
   const source = await readOfflineCrewTask(identity, projectId, taskId);
@@ -285,7 +286,9 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
       }
     }catch(error){
       const code=(error as Error)?.message;
-      if(live.current&&sameQueueIdentity(identity))setNotice(repairDraftInputMessage(error)??(
+      if(live.current&&sameQueueIdentity(identity))setNotice(error instanceof FastTrackP1MeasurementError
+        ? `${fastTrackP1MeasurementMessage(error.rule,error.problem)} Mở lại mục số đo để kiểm tra.`
+        : repairDraftInputMessage(error)??(
         code==='fast_track_offline_execution_expired'?'Đã hết hạn thi công. Dữ liệu đã lưu vẫn được giữ.':
         code==='fast_track_offline_time_anchor_required'?'Không xác nhận được mốc thời gian để thực hiện bước này. Giữ nguyên hồ sơ để đối soát.':
         code==='fast_track_offline_measurement_policy'?'Số đo chưa đúng đơn vị hoặc ngoài giới hạn cho phép. Kiểm tra lại trước khi thi công.':

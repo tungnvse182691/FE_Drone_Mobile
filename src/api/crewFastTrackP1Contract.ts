@@ -59,9 +59,12 @@ export function fastTrackP1Authority(snapshot: SourceSnapshot, projectId: string
   return a as unknown as FastTrackP1Authority;
 }
 
+export type FastTrackP1MeasurementRule = { code: string; unit: string; minimum: number; maximum: number };
+export type FastTrackP1MeasurementProblem = 'missing' | 'duplicate' | 'unknown' | 'unit' | 'range';
+
 function p1Policy(repair: OfflineRecord) {
   const policy = repair.policy as OfflineRecord | null;
-  const rules = policy?.measurements as { code: string; unit: string; minimum: number; maximum: number }[] | undefined;
+  const rules = policy?.measurements as FastTrackP1MeasurementRule[] | undefined;
   const codes = policy?.stopConditions as string[] | undefined;
   if (!Array.isArray(rules) || !rules.length || rules.some(r => !r || !text(r.code) || !text(r.unit) ||
     !Number.isFinite(r.minimum) || !Number.isFinite(r.maximum) || r.minimum < 0 || r.maximum < r.minimum) ||
@@ -70,16 +73,37 @@ function p1Policy(repair: OfflineRecord) {
   return { rules, codes };
 }
 
+/** Use only after the local reader has authenticated the downloaded snapshot. */
+export function fastTrackP1MeasurementRules(snapshot: SourceSnapshot, projectId: string, actor: string) {
+  if (!hasFastTrackP1Snapshot(snapshot)) return null;
+  fastTrackP1Authority(snapshot, projectId, actor);
+  return p1Policy((snapshot.snapshot as OfflineRecord).repair as OfflineRecord).rules;
+}
+
+export function fastTrackP1MeasurementProblem(rule: FastTrackP1MeasurementRule, measurements: FieldMeasurementInput[]): FastTrackP1MeasurementProblem | null {
+  const rows = measurements.filter(m => m.type === rule.code);
+  if (!rows.length) return 'missing';
+  if (rows.length > 1) return 'duplicate';
+  const [{ value, state, unit }] = rows;
+  if (state !== 'KNOWN' || typeof value !== 'number' || !Number.isFinite(value)) return 'unknown';
+  if (unit !== rule.unit) return 'unit';
+  return value < rule.minimum || value > rule.maximum ? 'range' : null;
+}
+
+export class FastTrackP1MeasurementError extends Error {
+  constructor(readonly rule: FastTrackP1MeasurementRule, readonly problem: FastTrackP1MeasurementProblem) {
+    super('fast_track_offline_measurement_policy');
+  }
+}
+
 export function assertFastTrackP1Inputs(facts: OfflineRecord, repair: OfflineRecord, measurements: FieldMeasurementInput[],
   position: FieldPositionProofInput | null | undefined, stops: Record<string, boolean | null> | undefined) {
   const { rules, codes } = p1Policy(repair);
   if (Object.keys(stops ?? {}).length !== codes.length || codes.some(c => !Object.prototype.hasOwnProperty.call(stops, c) || stops?.[c] !== false))
     throw Error('fast_track_offline_stop_conditions');
   for (const r of rules) {
-    const rows = measurements.filter(m => m.type === r.code);
-    const value = rows[0]?.value;
-    if (rows.length !== 1 || rows[0].state !== 'KNOWN' || rows[0].unit !== r.unit || typeof value !== 'number' ||
-      !Number.isFinite(value) || value < r.minimum || value > r.maximum) throw Error('fast_track_offline_measurement_policy');
+    const problem = fastTrackP1MeasurementProblem(r, measurements);
+    if (problem) throw new FastTrackP1MeasurementError(r, problem);
   }
   const offset = position?.observedChainageMeters;
   const geometry = facts.location as OfflineRecord | null;

@@ -6,27 +6,28 @@ export const measurementNames: Record<string,string> = {
   DepressionDepth:'Độ sâu chỗ lõm', DepressionLength:'Chiều dài chỗ lõm', DepressionWidth:'Chiều rộng chỗ lõm',
 };
 const measurementTypes = ['', 'DepressionDepth','SlabFaultingHeight','ShoulderErosionExtent','Area','DepressionLength','DepressionWidth'];
-export type DraftIssue = { section:'measurements'|'position'|'evidence'; message:string; sampleId?:string; invalid?:boolean };
+export type DraftIssue = { section:'measurements'|'position'|'evidence'; message:string; sampleId?:string; invalid?:boolean;
+  field?:'instrument'|'method'|'unit'|'unknownReason'|'value'|'location' };
 /** Local guidance only. UNKNOWN with an explicit reason remains a valid declaration. */
 export function measurementDraftIssues(measurements: readonly FieldMeasurementInput[]): DraftIssue[] {
   const issues:DraftIssue[]=[];
   if(!measurements.length)issues.push({section:'measurements',message:'Thêm số đo hiện trường.',invalid:true});
   for(const m of measurements){
     const name=measurementNames[m.type]??'Số đo thực tế';
-    const add=(message:string,invalid=false)=>issues.push({section:'measurements',sampleId:m.sampleId,message:`${name}: ${message}`,invalid});
-    if(!m.instrument?.trim())add('nhập dụng cụ đo thực tế.',true);
-    else if(m.instrument.trim().length>150)add(`dụng cụ đo tối đa 150 ký tự (đang ${m.instrument.trim().length}).`,true);
-    if(!m.method?.trim())add('nhập phương pháp đo thực tế.',true);
-    else if(m.method.trim().length>500)add(`phương pháp đo tối đa 500 ký tự (đang ${m.method.trim().length}).`,true);
+    const add=(field:DraftIssue['field'],message:string,invalid=false)=>issues.push({section:'measurements',sampleId:m.sampleId,message:`${name}: ${message}`,invalid,field});
+    if(!m.instrument?.trim())add('instrument','nhập dụng cụ đo thực tế.',true);
+    else if(m.instrument.trim().length>150)add('instrument',`dụng cụ đo tối đa 150 ký tự (đang ${m.instrument.trim().length}).`,true);
+    if(!m.method?.trim())add('method','nhập phương pháp đo thực tế.',true);
+    else if(m.method.trim().length>500)add('method',`phương pháp đo tối đa 500 ký tự (đang ${m.method.trim().length}).`,true);
     const unit=m.unit?.trim().toLowerCase();
     if(!unit||!m.dimension?.trim()||(measurementTypes.includes(m.type)&&(m.type==='Area'
       ?m.dimension!=='AREA'||unit!=='m²'
-      :m.dimension!=='LENGTH'||!['mm','cm','m'].includes(unit))))add('kiểm tra đơn vị và đại lượng đo.',true);
-    if(m.value===null){add('chưa xác định giá trị; giữ nguyên nếu chưa đo được.');if(m.state!=='UNKNOWN'||!m.unknownReason?.trim())add('ghi lý do chưa đo.',true);else if(m.unknownReason.trim().length>1000)add(`lý do chưa đo tối đa 1000 ký tự (đang ${m.unknownReason.trim().length}).`,true);}
-    else if(m.state!=='KNOWN'||!Number.isFinite(m.value)||m.value<0)add('nhập số thực tế từ 0 trở lên.',true);
-    else{const raw=String(m.value);const [ip,fp='']=raw.split('.');if(!/^\d+(?:\.\d+)?$/.test(raw)||ip.replace(/^0+/,'').length>13)add('giá trị vượt giới hạn 9.999.999.999.999,999999.',true);else if(fp.replace(/0+$/,'').length>6)add('tối đa 6 chữ số thập phân.',true);}
-    if(m.latitude==null||m.longitude==null){if(!m.locationReason?.trim())add('ghi lý do chưa có tọa độ quan sát.',true);else if(m.locationReason.trim().length>1000)add(`lý do chưa có tọa độ tối đa 1000 ký tự (đang ${m.locationReason.trim().length}).`,true);}
-    else if(!Number.isFinite(m.latitude)||!Number.isFinite(m.longitude)||Math.abs(m.latitude)>90||Math.abs(m.longitude)>180)add('tọa độ quan sát không hợp lệ.',true);
+      :m.dimension!=='LENGTH'||!['mm','cm','m'].includes(unit))))add('unit','kiểm tra đơn vị và đại lượng đo.',true);
+    if(m.value===null){add('value','chưa xác định giá trị; giữ nguyên nếu chưa đo được.');if(m.state!=='UNKNOWN'||!m.unknownReason?.trim())add('unknownReason','ghi lý do chưa đo.',true);else if(m.unknownReason.trim().length>1000)add('unknownReason',`lý do chưa đo tối đa 1000 ký tự (đang ${m.unknownReason.trim().length}).`,true);}
+    else if(m.state!=='KNOWN'||!Number.isFinite(m.value)||m.value<0)add('value','nhập số thực tế từ 0 trở lên.',true);
+    else{const raw=String(m.value);const [ip,fp='']=raw.split('.');if(!/^\d+(?:\.\d+)?$/.test(raw)||ip.replace(/^0+/,'').length>13)add('value','giá trị vượt giới hạn 9.999.999.999.999,999999.',true);else if(fp.replace(/0+$/,'').length>6)add('value','tối đa 6 chữ số thập phân.',true);}
+    if(m.latitude==null||m.longitude==null){if(!m.locationReason?.trim())add('location','ghi lý do chưa có tọa độ quan sát.',true);else if(m.locationReason.trim().length>1000)add('location',`lý do chưa có tọa độ tối đa 1000 ký tự (đang ${m.locationReason.trim().length}).`,true);}
+    else if(!Number.isFinite(m.latitude)||!Number.isFinite(m.longitude)||Math.abs(m.latitude)>90||Math.abs(m.longitude)>180)add('location','tọa độ quan sát không hợp lệ.',true);
   }
   return issues;
 }

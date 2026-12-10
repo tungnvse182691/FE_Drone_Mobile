@@ -1,8 +1,21 @@
 import type { FieldDraft } from '../api/crewFieldDraft';
+import type { FastTrackP1MeasurementProblem, FastTrackP1MeasurementRule } from '../api/crewFastTrackP1Contract';
 
 export function formatMeasurementPolicyRange(rule: { minimum: number; maximum: number; unit: string }): string {
   const format = (value: number) => String(value).replace('.', ',');
   return `${format(rule.minimum)}–${format(rule.maximum)} ${rule.unit}`;
+}
+
+export function fastTrackP1MeasurementMessage(rule: FastTrackP1MeasurementRule, problem: FastTrackP1MeasurementProblem) {
+  const title = fieldMeasurementTitle(rule.code);
+  const range = formatMeasurementPolicyRange(rule);
+  switch (problem) {
+    case 'missing':
+    case 'unknown': return `${title}: Nhập giá trị đo thực tế. Ngưỡng sửa nhanh: ${range}.`;
+    case 'duplicate': return `${title}: Chỉ giữ một số đo cho mục này.`;
+    case 'unit': return `${title}: Tiêu chí yêu cầu đơn vị ${rule.unit}. Kiểm tra và nhập lại số đo thực tế theo đơn vị này.`;
+    case 'range': return `${title}: Giá trị đo nằm ngoài ngưỡng sửa nhanh (${range}). Kiểm tra lại số đo thực tế.`;
+  }
 }
 
 export function fieldNoticeModel(notice: string, result?: FieldDraft['result'], detail='') {
