@@ -348,6 +348,54 @@ test('Operator corrects a retained warranty rejection with video only and preser
  s.unmount();
 });
 
+test('Operator shows the current upload instead of a cancelled session for the same clip',async()=>{
+ const file={...saved,taskId:id(2),projectId:id(3)};
+ const base={taskId:id(2),projectId:id(3),purpose:'SURVEY_VIDEO',body:{fileName:file.name},parts:[]};
+ const cancelled={...base,key:id(8),uploadId:id(9),status:'FAILED',cancelRequest:{phase:'CONFIRMED'},error:{code:'upload_cancelled'}};
+ const current={...base,key:id(10),uploadId:id(11),status:'PARTS_IN_PROGRESS',error:{code:'part_transport_unknown',storageCode:'AccessDenied',status:403}};
+ const s=drone('upload',{}, {params:{taskId:id(2),projectId:id(3)},modules:{
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async kind=>kind==='upload'?[cancelled,current]:[],close(){}})},
+ }});
+ s.render();await s.flush();
+ const nodes=JSON.stringify(s.nodes());
+ assert.doesNotMatch(nodes,/Đã hủy phiên tải lên|Phiên tải lên đã lưu|AccessDenied/);
+ assert.match(nodes,/Phiên tải lên hiện tại/);
+ assert.match(nodes,/Dịch vụ lưu tệp từ chối phần tải lên/);
+ s.unmount();
+});
+
+for(const [label,failure,expected] of [
+ ['connection lost',new TypeError('Network request failed'),/Kết nối bị gián đoạn.*Kiểm tra mạng/],
+ ['storage denied',Object.assign(Error('drone_storage_part_rejected'),{response:{status:403},storageCode:'AccessDenied'}),/Dịch vụ lưu tệp từ chối/],
+ ['API denied',Object.assign(Error('private backend diagnostics'),{response:{status:403}}),/không còn quyền nộp dữ liệu/],
+])test(`Operator explains ${label} without exposing diagnostics or submitting an unverified video`,async()=>{
+ const file={...saved,taskId:id(2),projectId:id(3)};
+ const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'version'};
+ let transfers=0,submissions=0;
+ const s=drone('upload',{
+  getOperatorSurveyTaskDetailReal:async()=>({data:task,etag:'"version"'}),
+  listEligibleOperatorDronesReal:async()=>({items:[{id:id(7)}],nextCursor:null}),
+ },{params:{taskId:id(2),projectId:id(3)},modules:{
+  '../../src/api/operatorUploadDraft':{openOperatorUploadDraft:async()=>({read:async()=>({videoKey:file.key,recordedAt:'2026-11-14 08:30'}),save:async()=>{},close(){}})},
+  '../../src/api/droneSelectionJournal':{openDroneSelectionJournal:async()=>({read:async()=>({droneId:id(7)}),close(){}})},
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async()=>[],close(){}})},
+  '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
+  '../../src/api/droneDatasetWorkflow':{
+   orchestrateDroneUpload:async()=>{transfers++;throw failure;},
+   submitDroneDataset:async()=>{submissions++;},
+  },
+ }});
+ s.render();await s.flush();
+ assert.equal(transfers,0);
+ await s.press('Nộp bộ dữ liệu 4K RGB');await s.flush();
+ const alerts=s.nodes().filter(n=>n.props.accessibilityRole==='alert').map(n=>n.props.children.join(''));
+ assert.equal(alerts.length,1);
+ assert.match(alerts[0],expected);
+ assert.doesNotMatch(alerts[0],/403|AccessDenied|Network request failed|private backend diagnostics/);
+ assert.equal(transfers,1);assert.equal(submissions,0);
+ s.unmount();
+});
+
 test('Operator preserves a confirmed dataset receipt when the readback is unavailable', async () => {
  const receipt={status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};
  let reads=0;

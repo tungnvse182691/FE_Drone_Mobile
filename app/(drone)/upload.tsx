@@ -48,6 +48,7 @@ export default function DroneUploadScreen() {
   const [rateSample, setRateSample] = useState<UploadRateSample | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const sending = useRef(false);
   const pauseRequested = useRef(false);
   const [pausePending, setPausePending] = useState(false);
@@ -100,7 +101,8 @@ export default function DroneUploadScreen() {
   const eligibleRequest = useRef(0);
   const [copying, setCopying] = useState(false);
   const [preparation, setPreparation] = useState<VideoPreparationState | null>(null);
-  const selectedUpload = videoFile ? uploadIntents.find(item => item.uploadId &&
+  const currentUploads = uploadIntents.filter(item => item.uploadId && item.status !== 'VERIFIED' && item.error?.code !== 'upload_cancelled');
+  const selectedUpload = videoFile ? currentUploads.find(item =>
     item.taskId === params.taskId && item.projectId === videoFile.projectId &&
     item.localFileId === videoFile.key && item.sizeBytes === videoFile.size &&
     item.checksumSha256 === videoFile.checksumSha256 && item.purpose === 'SURVEY_VIDEO' &&
@@ -416,16 +418,25 @@ export default function DroneUploadScreen() {
       if (isCurrent()) setTransferMessage('Máy chủ đã nhận bộ dữ liệu. Chưa đọc lại được kết quả.');
     }
   };
+  const storageFailureMessage = 'Dịch vụ lưu tệp từ chối phần tải lên. Thử tiếp tục gửi từ phiên hiện tại.';
   const submitFailure = (error: unknown) => {
-    const status = (error as { response?: { status?: number } })?.response?.status;
+    const failure = error as { message?: string; code?: string; response?: { status?: number } } | null;
+    const status = failure?.response?.status;
+    const code = failure?.message;
+    if (code === 'drone_storage_part_rejected') return storageFailureMessage;
+    if (failure?.code === 'ERR_NETWORK' || failure?.code === 'ECONNABORTED' || (error as Error | null)?.name === 'AbortError' ||
+        code === 'Network request failed' || code === 'Failed to fetch')
+      return 'Kết nối bị gián đoạn hoặc mất quá lâu để phản hồi. Kiểm tra mạng rồi thử lại. Video và tiến trình đã lưu vẫn được giữ.';
     if (status === 401) return 'Cần phiên đăng nhập hợp lệ. Sau khi khôi phục phiên, hãy gửi lại yêu cầu đã lưu.';
     if (status === 403) return 'Bạn không còn quyền nộp dữ liệu cho nhiệm vụ này.';
     if (status === 404) return 'Không tìm thấy nhiệm vụ hoặc bộ dữ liệu.';
     if (status === 409 || status === 412) return 'Trạng thái nhiệm vụ đã thay đổi hoặc có xung đột. Kiểm tra lại nhiệm vụ.';
     if (status === 422) return 'Máy chủ từ chối thông tin bộ dữ liệu. Kiểm tra lại nhiệm vụ và bản nháp.';
-    const code=(error as Error).message;
     return code==='drone_upload_paused'?'Đã dừng gửi. Tệp và các phần đã tải vẫn được giữ.':
-      code==='drone_upload_cancel_pending'?'Yêu cầu hủy chưa có kết quả. Đối soát hủy trước khi tiếp tục.':
+      code==='drone_upload_cancel_pending'?'Yêu cầu hủy chưa có kết quả. Chọn “Đối soát hủy” để kiểm tra trạng thái phiên.':
+      code==='drone_upload_intent_pending'?'Nhiệm vụ có phiên tải chưa hoàn tất. Dùng đúng video của phiên đó hoặc hủy phiên trước khi gửi video khác.':
+      code==='drone_upload_failed'||code==='drone_upload_state_FAILED'?'Phiên tải chưa hoàn tất. Video vẫn được giữ trên thiết bị. Kiểm tra phiên trong mục Đồng bộ.':
+      code==='drone_upload_metadata_mismatch'?'Máy chủ chưa xác nhận tệp khớp với video đã chọn. Bộ dữ liệu chưa được nộp.':
       code==='drone_upload_verify_pending'?'Máy chủ đang xác minh tệp. Bấm tiếp tục để đọc lại, không tải lại tệp.':
       code==='drone_upload_assignment_changed'?'Trạng thái hoặc người thực hiện nhiệm vụ đã thay đổi. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':
       code==='drone_file_name_invalid'?'Tên tệp không hợp lệ: tối đa 255 ký tự và không chứa đường dẫn hay ký tự đặc biệt (/ \\ : * ? " < > |). Đổi tên tệp trên thiết bị rồi chọn lại.':
@@ -495,16 +506,16 @@ export default function DroneUploadScreen() {
       {text:'Giữ phiên',style:'cancel'},
       {text:reconcile?'Đọc trạng thái':'Hủy tải lên',style:reconcile?'default':'destructive',onPress:()=>{void (async()=>{
         if(!isCurrent()||sending.current)return;
-        sending.current=true;setSubmitting(true);setSubmitError(null);setTransferPhase(null);setTransferMessage('Đang kiểm tra kết quả hủy…');
+        sending.current=true;setSubmitting(true);setCancelling(true);setSubmitError(null);setTransferPhase(null);setTransferMessage('Đang xử lý yêu cầu hủy…');
         try {
           await cancelOperatorUploadSession(intent.taskId,intent.uploadId!);
-          if(isCurrent())setTransferMessage('Máy chủ đã xác nhận hủy. Tệp gốc vẫn được giữ trên thiết bị.');
+          if(isCurrent())setTransferMessage(null);
         } catch(error) {
           if(isCurrent()) {
-            setTransferMessage('Tệp gốc vẫn được giữ trên thiết bị.');
-            setSubmitError((error as Error).message==='upload_not_cancellable'?'Máy chủ không cho hủy ở trạng thái hiện tại. Đọc lại nhiệm vụ trước khi tiếp tục.':'Chưa xác nhận được kết quả hủy. Bấm đối soát hủy để kiểm tra lại đúng phiên.');
+            setTransferMessage(null);
+            setSubmitError((error as Error).message==='upload_not_cancellable'?'Máy chủ không cho hủy ở trạng thái hiện tại. Hãy kiểm tra trạng thái phiên để tiếp tục.':'Chưa xác nhận được kết quả hủy. Chọn “Đối soát hủy” để kiểm tra lại đúng phiên.');
           }
-        } finally {sending.current=false;if(isCurrent()&&mounted.current){setSubmitting(false);await readDatasetIntent();}}
+        } finally {sending.current=false;if(mounted.current){setCancelling(false);if(isCurrent()){setSubmitting(false);await readDatasetIntent();}}}
       })();}},
     ]);
   };
@@ -630,11 +641,11 @@ export default function DroneUploadScreen() {
     {transferMessage||pendingDataset||verificationPending?<View testID="dataset-transfer-card" accessibilityLiveRegion="polite"><Card style={[styles.card,styles.transferCard,received&&styles.transferComplete]}>
       <View style={styles.row}>
         <View style={[styles.transferIcon,received&&styles.completeIcon]}><MaterialIcons name={received?'check-circle-outline':'cloud-upload'} size={28} color={received?colors.success:colors.primary}/></View>
-        <View style={styles.transferCopy}><Text style={styles.heading}>{datasetAccepted||received?'Đã gửi dữ liệu':verificationPending?'Chờ máy chủ xác minh':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
+        <View style={styles.transferCopy}><Text style={styles.heading}>{datasetAccepted||received?'Đã gửi dữ liệu':verificationPending?'Chờ máy chủ xác minh':cancelling?'Đang xử lý yêu cầu hủy':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
       </View>
       <View style={styles.transferStatus}>
         {submitting&&transferPhase!=='UPLOAD'?<ActivityIndicator size="small" color={colors.primary}/>:null}
-        <Text style={styles.noticeText}>{transferMessage??(verificationPending?verificationMessage:datasetAccepted?'Máy chủ đã nhận bộ dữ liệu. Đọc lại kết quả để kiểm tra trạng thái mới nhất.':datasetNeedsReconciliation?'Máy chủ đã từ chối yêu cầu. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':canCorrectWarranty?'Tệp và bản nháp đã lưu. Sửa thời gian ghi hình trước khi nộp lại.':'Đọc lại kết quả để kiểm tra trạng thái mới nhất.')}</Text>
+        <Text accessibilityRole={submitError&&transferMessage&&!submitting?'alert':undefined} style={styles.noticeText}>{(transferMessage&&!submitting?submitError:null)??transferMessage??(verificationPending?verificationMessage:datasetAccepted?'Máy chủ đã nhận bộ dữ liệu. Đọc lại kết quả để kiểm tra trạng thái mới nhất.':datasetNeedsReconciliation?'Máy chủ đã từ chối yêu cầu. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':canCorrectWarranty?'Tệp và bản nháp đã lưu. Sửa thời gian ghi hình trước khi nộp lại.':'Đọc lại kết quả để kiểm tra trạng thái mới nhất.')}</Text>
         {submitting&&transferPhase!==null?<Text style={styles.percentage}>{uploadProgress}%</Text>:null}
       </View>
       {submitting&&transferPhase!==null?<View accessibilityRole="progressbar" accessibilityLabel="Tiến trình tải tệp" accessibilityValue={{min:0,max:100,now:uploadProgress}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${uploadProgress}%`}]}/></View>:null}
@@ -644,18 +655,20 @@ export default function DroneUploadScreen() {
       {datasetAccepted?<Button appearance="warm" title="Đọc lại kết quả nộp" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReplay?<Button appearance="warm" title="Gửi lại đúng yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset(true)}/>:pendingDataset.status==='PREPARED'?<Button appearance="warm" title="Tiếp tục nộp yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReconciliation?<Button appearance="warm" title="Kiểm tra lại nhiệm vụ" variant="secondary" onPress={()=>void handleDatasetReconciliation()}/>:null}
     </View>:null}
     </Card></View>:null}
-    {!submitting&&!pendingDataset?uploadIntents.filter(item=>item.uploadId&&item.status!=='VERIFIED'&&!(verificationPending&&item===selectedUpload)).map(item=><Card key={item.key} style={styles.card}>
-      <Text style={styles.heading}>{item.error?.code==='upload_cancelled'?'Đã hủy phiên tải lên':item.cancelRequest?.phase==='UNKNOWN'?'Chưa xác nhận hủy':'Phiên tải lên đã lưu'}</Text>
+    {!submitting&&!pendingDataset?currentUploads.filter(item=>!(verificationPending&&item===selectedUpload)).map(item=><Card key={item.key} style={styles.card}>
+      <Text style={styles.heading}>{item.cancelRequest?.phase==='UNKNOWN'?'Chưa xác nhận hủy':item.status==='VERIFY_PENDING'?'Chờ máy chủ xác minh':item.status==='FAILED'||currentUploads.length>1?'Phiên tải lên cần kiểm tra':'Phiên tải lên hiện tại'}</Text>
       <Text numberOfLines={2} style={styles.caption}>{String(item.body.fileName??'Tệp khảo sát')}</Text>
-      <Text style={styles.caption}>{item.error?.code==='upload_cancelled'?'Tệp gốc vẫn ở thiết bị. Chọn lại tệp để bắt đầu một phiên mới.':`${item.parts.length} phần tệp đã tải. Tệp gốc vẫn ở thiết bị.`}</Text>
-      {item.error?.code!=='upload_cancelled'&&item.status!=='VERIFY_PENDING'?<Button appearance="warm" title={item.cancelRequest?.phase==='UNKNOWN'?'Đối soát hủy':'Hủy phiên tải lên'} variant="secondary" onPress={()=>handleCancelUpload(item)}/>:null}
+      <Text style={styles.caption}>{item.parts.length} phần tệp đã tải. Tệp gốc vẫn ở thiết bị.</Text>
+      {item.cancelRequest?.phase!=='UNKNOWN'&&item.error?.code==='part_transport_unknown'?<Text style={styles.caption}>{item.error.status===403?storageFailureMessage:'Lần tải trước bị gián đoạn. Bấm tiếp tục gửi để khôi phục tiến trình.'}</Text>:null}
+      {item.status!=='VERIFY_PENDING'||item.cancelRequest?.phase==='UNKNOWN'?<Button appearance="warm" title={item.cancelRequest?.phase==='UNKNOWN'?'Đối soát hủy':'Hủy phiên tải lên'} variant="secondary" onPress={()=>handleCancelUpload(item)}/>:null}
     </Card>):null}
+    {!submitting&&!pendingDataset&&!currentUploads.length&&uploadIntents.some(item=>item.status==='FAILED'&&item.cancelRequest?.phase==='CONFIRMED'&&item.error?.code==='upload_cancelled')?<Text style={styles.caption}>Phiên trước đã hủy. Có thể dùng lại video đã lưu để tải lên.</Text>:null}
     {!submitting?<>
     {!datasetLocksDraft?<>
       {submitRequirement?<View testID="dataset-submit-requirement" accessibilityLiveRegion="polite" style={styles.notice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={styles.noticeText}>{submitRequirement}</Text></View>:null}
       <Button appearance="warm" title={verificationPending?'Kiểm tra và tiếp tục nộp':'Nộp bộ dữ liệu 4K RGB'} variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
     </>:null}
-    {submitError?<Text accessibilityRole="alert" style={styles.error}>{submitError}</Text>:null}
+    {submitError&&!transferMessage?<Text accessibilityRole="alert" style={styles.error}>{submitError}</Text>:null}
     </>:null}
   </SafeAreaScreen>;
 }
