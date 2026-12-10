@@ -4,6 +4,7 @@ type NormalAction = 'before' | 'assessment' | 'start' | 'finish' | 'after' | 'se
 
 export const normalOfflineSyncProgress: Record<NormalDossierSyncStage | 'preparing', string> = {
   preparing: 'Đang kiểm tra hồ sơ đã lưu.',
+  upload_recover: 'Đang phục hồi lượt tải ảnh.',
   upload_urls: 'Đang chuẩn bị tải ảnh.',
   upload_put: 'Đang tải ảnh bằng chứng.',
   upload_complete: 'Đang xác nhận ảnh đã tải.',

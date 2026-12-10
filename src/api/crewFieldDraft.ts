@@ -697,7 +697,7 @@ export async function resumeUnsentFieldDraft(context: FieldContext, scope: strin
     return next;
   });
 }
-export type FieldUploadStage='upload_urls'|'upload_put'|'upload_complete'|'upload_verify';
+export type FieldUploadStage='upload_recover'|'upload_urls'|'upload_put'|'upload_complete'|'upload_verify';
 async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRuntime,controller: AbortController,onSession?: (draft: FieldDraft, transferPercent?: number) => void,onStage?: (stage:FieldUploadStage)=>void): Promise<FieldDraft> {
   assertFieldContext(draft,runtime);
   const c = draft.captures[index]; if (!c) throw new Error('field_capture_missing');
@@ -752,11 +752,34 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     c.uploadAttempt.stage = 'SESSION_CREATED';
     await persist(draft,runtime);
   }
+  const checkVerifiedFile=async(session:crew.CrewUploadSessionDto)=>{
+    const file=await guarded(draft,runtime,()=>runtime.api.getCrewFileMetadata(session.fileId));
+    checkCancel();
+    if(file.id!==session.fileId||file.status!=='VERIFIED'||file.checksumSha256!==c.checksum||
+      file.mediaType!==c.mediaType||file.sizeBytes!==c.size)throw Error('field_file_not_verified');
+  };
+  const replaceSession=async(trigger?:unknown)=>{
+    const next=await admission?.recover(trigger,checkCancel,()=>onStage?.('upload_recover'));
+    if(!next)return false;
+    checkCancel();
+    if(next.status==='VERIFIED')await checkVerifiedFile(next);
+    const completeKey=runtime.uuid();
+    if(!completeKey||completeKey===c.completeKey)throw Error('offline_evidence_restart_receipt_invalid');
+    c.upload=next;c.completeKey=completeKey;c.parts=[];
+    delete c.partCommands;delete c.retiredPartCommands;delete c.complete;delete c.completed;delete c.verified;
+    if(next.status==='VERIFIED')c.verified=true;
+    await persist(draft,runtime);checkCancel();
+    return true;
+  };
+  let partUrlFailure:unknown;
+  const continueSession=async()=>{
+  const bound=c.upload;
+  if(!bound)throw Error('field_upload_identity_invalid');
   onSession?.(JSON.parse(JSON.stringify(draft)) as FieldDraft);
   checkCancel();
-  let session = await guarded(draft,runtime,() => runtime.api.getCrewUploadSession(c.upload!.id));
+  let session = await guarded(draft,runtime,() => runtime.api.getCrewUploadSession(bound.id));
   checkCancel();
-  if (session.id !== c.upload.id || session.fileId !== c.upload.fileId) throw new Error('field_upload_identity_invalid');
+  if (session.id !== bound.id || session.fileId !== bound.fileId) throw new Error('field_upload_identity_invalid');
   if (!['VERIFYING','VERIFIED'].includes(session.status)) {
     if (session.status === 'FAILED') { c.upload=session; c.verified=false; await persist(draft,runtime); throw new Error('field_upload_failed'); }
     if (!Number.isSafeInteger(session.partSizeBytes) || session.partSizeBytes <= 0) throw new Error('field_part_size_invalid');
@@ -778,9 +801,9 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
           break;
         }catch(error){
           const proof=expiredPartUrlReceipt(error,session.id,issuance);
-          if(attempt!==0||!proof||c.complete)throw error;
+          if(attempt!==0||!proof||c.complete){partUrlFailure=error;throw error;}
           const latest=await guarded(draft,runtime,()=>runtime.api.getCrewUploadSession(session.id));checkCancel();
-          if(latest.id!==session.id||latest.fileId!==c.upload.fileId||latest.status!=='UPLOADING'||
+          if(latest.id!==session.id||latest.fileId!==bound.fileId||latest.status!=='UPLOADING'||
             !Number.isFinite(Date.parse(latest.expiresAt))||Date.parse(latest.expiresAt)<=Date.parse(proof.serverTime))throw error;
           c.retiredPartCommands??=[];c.retiredPartCommands.push({...issuance,status:409,proof});
           c.partCommands[part]={key:runtime.uuid(),partNumbers:[part]};await persist(draft,runtime);
@@ -839,20 +862,33 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
   onStage?.('upload_verify');
   for (let poll=0;poll<verificationPolls;poll++) {
     checkCancel();
-    session = await guarded(draft,runtime,() => runtime.api.getCrewUploadSession(c.upload!.id));
+    session = await guarded(draft,runtime,() => runtime.api.getCrewUploadSession(bound.id));
     checkCancel();
-    if (session.id !== c.upload.id || session.fileId !== c.upload.fileId) throw new Error('field_upload_identity_invalid');
+    if (session.id !== bound.id || session.fileId !== bound.fileId) throw new Error('field_upload_identity_invalid');
+    // Persist VERIFIED only with the validated file facts below. A crash (or a
+    // failed metadata GET) between those writes used to leave a signed draft
+    // in a state its cross-session transport guard could not retry.
+    if (session.status === 'VERIFIED') break;
     c.upload=session; await persist(draft,runtime);
     onSession?.(JSON.parse(JSON.stringify(draft)) as FieldDraft);
-    if (session.status === 'VERIFIED') break;
     if (session.status === 'FAILED') { c.upload=session; c.verified=false; await persist(draft,runtime); throw new Error('field_upload_failed'); }
     if (poll < verificationPolls-1) await guarded(draft,runtime,() => runtime.wait());
   }
   if (session.status !== 'VERIFIED') throw new Error('field_verification_pending');
-  const file = await guarded(draft,runtime,() => runtime.api.getCrewFileMetadata(session.fileId));
-  if (file.id !== session.fileId || file.status !== 'VERIFIED' || file.checksumSha256 !== c.checksum || file.mediaType !== c.mediaType || file.sizeBytes !== c.size) throw new Error('field_file_not_verified');
-  c.upload = session; c.verified = true; await persist(draft,runtime);
+  await checkVerifiedFile(session);
+  // Recover old signed drafts that already checkpointed the VERIFIED session
+  // on its own. Preserve those transport facts while confirming the file.
+  if (!admission || bound.status !== 'VERIFIED') c.upload = session;
+  c.verified = true; await persist(draft,runtime);
   onSession?.(JSON.parse(JSON.stringify(draft)) as FieldDraft); return draft;
+  };
+  const restarted=await replaceSession();
+  try{
+    return await continueSession();
+  }catch(error){
+    if(restarted||(error!==partUrlFailure&&(error as Error)?.message!=='field_upload_failed')||!await replaceSession(error))throw error;
+    return continueSession();
+  }
 }
 export async function uploadFieldCapture(draft: FieldDraft,index: number,runtime: FieldRuntime,onSession?: (draft: FieldDraft, transferPercent?: number) => void,onStage?: (stage:FieldUploadStage)=>void): Promise<FieldDraft> {
   const capture = draft.captures[index]; if (!capture) throw Error('field_capture_missing');

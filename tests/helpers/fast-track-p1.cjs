@@ -14,7 +14,7 @@ function load(file, resolve = name => { throw Error(`unmocked ${name}`); }) {
 const contract = load('src/api/crewFastTrackP1Contract.ts');
 const closeout = load('src/api/crewFastTrackP1Closeout.ts', name => {
   if (name === './crewFastTrackP1Contract') return contract;
-  if (name === './crewApi' || name === './crewSafetyWorkflow') return {};
+  if (['./crewApi','./crewSafetyWorkflow','./crewOfflineAdmission','./crewOfflineWorkflow'].includes(name)) return {};
   throw Error(`unmocked ${name}`);
 });
 

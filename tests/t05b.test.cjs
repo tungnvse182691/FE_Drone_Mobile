@@ -349,6 +349,72 @@ test('admission uses the shipped multipart uploader and resumes an interrupted p
  h.runtime.api.putCrewUploadPartBytes=async()=>{if(fail){fail=false;throw Error('lost part');}return {etag:'real-part-etag'};};
  const signed=batch.body;await assert.rejects(h.m.uploadFieldCapture(d,0,h.runtime),/lost part/);
  const reopened=h.stored();assert.equal(reopened.captures[0].upload.id,upload.id);assert.equal(creates,1);
- await h.m.uploadFieldCapture(reopened,0,h.runtime);assert.equal(creates,1);assert.equal(h.stored().captures[0].verified,true);
+ const readMetadata=h.runtime.api.getCrewFileMetadata;
+ h.runtime.api.getCrewFileMetadata=async()=>{throw Error('lost metadata response');};
+ await assert.rejects(h.m.uploadFieldCapture(reopened,0,h.runtime),/lost metadata response/);
+ const interrupted=h.stored();
+ assert.equal(interrupted.captures[0].upload.status,'UPLOADING','do not checkpoint VERIFIED without file facts');
+ assert.equal(interrupted.captures[0].verified,false);
+ // Simulate an old journal after a restart: session was persisted separately.
+ const legacy={...upload,status:'VERIFIED'};
+ interrupted.captures[0].upload=legacy;
+ const writes=h.runtime.write;
+ h.runtime.write=async next=>{
+  const capture=next.captures[0];
+  assert.equal(capture.verified,true,'signed recovery guard forbids writing a second intermediate checkpoint');
+  assert.deepEqual(capture.upload,legacy,'keep original verified transport facts');
+  return writes(next);
+ };
+ h.runtime.api.getCrewFileMetadata=readMetadata;
+ h.runtime.api.getCrewUploadSession=async()=>({...legacy,version:'new-readback-version'});
+ await h.m.uploadFieldCapture(interrupted,0,h.runtime);
+ assert.equal(creates,1);assert.equal(h.stored().captures[0].verified,true);
  assert.equal(batch.body,signed);assert.equal(JSON.parse(signed).operations[0].fieldSubmission.evidence[0].fileId,null);
+});
+
+test('signed photo restart uses fresh part commands and verifies original bytes on the replacement',async()=>{
+ const admissionModule={},h=fieldHarness({'./crewOfflineAdmission':admissionModule}),d=measured(h),c=d.captures[0];
+ const prior={id:randomUUID(),fileId:randomUUID(),status:'UPLOADING',partSizeBytes:2,version:'old-version'};
+ const next={...prior,id:randomUUID(),version:'new-version'};
+ const conflict={response:{status:409,data:{reason:'multipart_restart_required'}}};
+ Object.assign(c,{upload:prior,verified:false,localOnly:false,createKey:'old-create',completeKey:'old-complete',
+  parts:[{partNumber:1,etag:'old-part'}],partCommands:{2:{key:'old-part-key',partNumbers:[2]}},
+  complete:{version:'old-version',parts:[{partNumber:1,etag:'old-part'}]},completed:true,
+  offlineUpload:{batchIntentId:randomUUID(),originId:randomUUID(),admissionId:randomUUID(),createIntentId:randomUUID()}});
+ const mapping=JSON.stringify(c.offlineUpload),parts=[],uploaded=[],stages=[];
+ let restarts=0,completed=false;
+ admissionModule.admissionCaptureTransport=async()=>({
+  create:async()=>assert.fail('must not run initial create'),
+  recover:async(trigger,_check,onRecover)=>{
+   if(trigger===undefined)return null;
+   assert.equal(trigger,conflict);restarts++;onRecover();return next;
+  },
+ });
+ h.runtime.api.getCrewUploadSession=async id=>{
+  assert.ok([prior.id,next.id].includes(id));
+  return id===prior.id?prior:{...next,status:completed?'VERIFIED':'UPLOADING'};
+ };
+ h.runtime.api.requestCrewUploadPartUrls=async(id,ns,key)=>{
+  if(id===prior.id){assert.equal(key,'old-part-key');throw conflict;}
+  assert.equal(id,next.id);
+  assert.notEqual(key,'old-part-key');parts.push(...ns);
+  assert.equal(h.stored().captures[0].upload.id,next.id,'new session is durable before use');
+  return {parts:ns.map(partNumber=>({partNumber,url:'test'}))};
+ };
+ h.runtime.api.putCrewUploadPartBytes=async(_url,bytes)=>{uploaded.push(...bytes);return {etag:'new-part'};};
+ h.runtime.api.completeCrewUpload=async(id,parts,checksum,version,key)=>{
+  assert.equal(id,next.id);assert.equal(version,next.version);assert.equal(checksum,c.checksum);
+  assert.notEqual(key,'old-complete');assert.deepEqual(Array.from(parts,p=>p.etag),['new-part','new-part']);completed=true;
+ };
+ h.runtime.hash=async()=> 'b'.repeat(64);
+ await assert.rejects(h.m.uploadFieldCapture(d,0,h.runtime),/field_checksum_mismatch/);
+ assert.equal(restarts,0);
+ h.runtime.hash=async()=>c.checksum;
+ await h.m.uploadFieldCapture(d,0,h.runtime,undefined,stage=>stages.push(stage));
+ const saved=h.stored().captures[0];
+ assert.equal(restarts,1);assert.equal(saved.upload.fileId,prior.fileId);
+ assert.deepEqual(parts,[1,2]);assert.deepEqual(uploaded,[1,2,3]);assert.equal(saved.verified,true);
+ assert.equal(JSON.stringify(saved.offlineUpload),mapping);assert.equal(saved.createKey,'old-create');
+ assert.ok(stages.includes('upload_recover')&&stages.includes('upload_verify'));
+ assert.equal(h.calls.includes('submit'),false);
 });

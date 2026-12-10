@@ -1,8 +1,9 @@
-import { getFieldSubmissionDetailReal, type FieldTaskViewFact, type RepairAttemptSubmitInput } from './crewApi';
+import { getFieldSubmissionDetailReal, isCrewResourceId, type FieldTaskViewFact, type RepairAttemptSubmitInput } from './crewApi';
 import { p1BatchParts } from './crewFastTrackP1Contract';
+import { validateAdmissionSource } from './crewOfflineAdmission';
 import { type OfflineJournalRecord } from './crewOfflineJournal';
 import { type OfflineRecord } from './crewOfflineProtocol';
-import { type OfflineBatchReceipt } from './crewOfflineWorkflow';
+import { readOfflineResource, type OfflineBatchReceipt, type OfflineItemReceipt } from './crewOfflineWorkflow';
 import { type NormalOfflineProgress } from './crewNormalOfflineState';
 import { type RepairJournalRecord } from './crewRepairDraft';
 import { crewReadGuard } from './crewSafetyWorkflow';
@@ -49,14 +50,40 @@ export async function readFastTrackP1AttemptSource(identity: QueueIdentity, reco
     task.mode !== 'CONDITIONAL_FT' || task.firstStartOriginId !== p.firstStartId || task.latestSubmissionId !== payload.fieldSubmissionId ||
     ctx?.mode !== 'FAST_TRACK' || ctx.packageId !== p.packageId || ctx.itemId !== p.itemId || ctx.bindingId !== p.bindingId)
     throw Error('repair_claim_source_changed');
-  const { data } = await getFieldSubmissionDetailReal(record.projectId,task.id,payload.fieldSubmissionId);
+  const [{ data }, origin] = await Promise.all([
+    getFieldSubmissionDetailReal(record.projectId,task.id,payload.fieldSubmissionId),
+    readOfflineResource<OfflineItemReceipt>(identity,record.projectId,'origins',String(parts.report.originId)),
+  ]);
   crewReadGuard(identity);
+  const verified = record.verifiedItems?.find(ack => ack.originId === parts.report.originId && ack.kind === parts.report.kind);
+  const invalid = (): never => { throw Error('repair_claim_readback_invalid'); };
+  if (origin.originId !== parts.report.originId || origin.effectId !== payload.fieldSubmissionId ||
+      origin.kind !== parts.report.kind || !origin.durableAcknowledgment || !['COMMITTED','REPLAYED'].includes(origin.state) ||
+      !isCrewResourceId(origin.canonicalOriginId) || origin.canonicalOriginId !== verified?.canonicalOriginId ||
+      (origin.outcome as OfflineRecord | null)?.contentHash !== payload.expectedContentHash) return invalid();
+  const { admission } = validateAdmissionSource(record,origin);
   const after = parts.submission.evidence as OfflineRecord[];
+  const declarations = data.evidence;
+  const references = data.evidenceReferences;
+  // API096 keeps the signed declaration (fileId=null) intact and lists its
+  // resolved file separately. Only accept a link backed by this durable origin.
   if (data.id !== payload.fieldSubmissionId || data.taskId !== task.id || data.rootId !== data.id || data.parentId !== null ||
       data.contentHash !== payload.expectedContentHash || data.captureType !== 'REPAIR_CLAIM' || data.repaired !== true ||
-      !Array.isArray(after) || !after.length || !after.every(e => data.evidence?.some(a =>
-        a.captureOriginId === e.captureOriginId && !!a.fileId && a.purpose === 'AFTER' &&
-        a.checksumSha256 === e.checksumSha256 && a.attemptChecklist === 'POST_REPAIR_CAPTURE')))
-    throw Error('repair_claim_readback_invalid');
+      admission.status !== 'COMMITTED' || !Array.isArray(after) || !after.length ||
+      declarations?.length !== after.length || references?.length !== after.length ||
+      new Set(after.map(e => e.captureOriginId)).size !== after.length) return invalid();
+  for (const e of after) {
+    const a = declarations.find(d => d.captureOriginId === e.captureOriginId);
+    const ref = references.find(r => r.captureOriginId === e.captureOriginId);
+    const capture = admission.captures.find(c => c.captureOriginId === e.captureOriginId);
+    if (!a || a.fileId !== e.fileId || a.purpose !== 'AFTER' || e.purpose !== 'AFTER' ||
+        a.mediaType !== e.mediaType || a.checksumSha256 !== e.checksumSha256 ||
+        a.attemptChecklist !== 'POST_REPAIR_CAPTURE' || e.attemptChecklist !== 'POST_REPAIR_CAPTURE' ||
+        !capture || capture.uploadStatus !== 'VERIFIED' || capture.sizeBytes !== e.sizeBytes ||
+        !isCrewResourceId(capture.fileId) || !ref || ref.fileId !== capture.fileId ||
+        ref.checksumSha256 !== e.checksumSha256 || ref.offlineAdmissionId !== admission.id || ref.grantId !== null ||
+        ref.originalActorId !== identity.actor || ref.actualUploaderId !== identity.actor ||
+        ref.sourceDeviceId !== parts.report.sourceDeviceId || ref.sourceDeviceId !== record.proof.deviceId) return invalid();
+  }
   return payload;
 }

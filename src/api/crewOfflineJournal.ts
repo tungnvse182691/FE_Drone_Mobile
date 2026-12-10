@@ -3,7 +3,7 @@ import { openDatabase, initDatabase } from '../offline/database';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import type { FieldCommandRecord } from './crewApi';
 import { saveDraft } from '../offline/database';
-import type { FieldContext, FieldDraft } from './crewFieldDraft';
+import type { FieldCapture, FieldContext, FieldDraft } from './crewFieldDraft';
 import { confirmedOnlineFastTrackStart, readRepairJournalRows } from './crewRepairDraft';
 import { parseOfflineAttachedPreservingDecimals, signedRepairSnapshotMatches, serializeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
 import { assertNormalOfflineTransition, offlineRepairDossierTaskId, normalOfflineFinish } from './crewNormalOfflineState';
@@ -123,7 +123,7 @@ export async function assertSignedFieldMediaPreserved(db:SQLiteDatabase,draft:Fi
   if(!recoveryConfirmed||!sameQueueIdentity(owner))throw Error('offline_session_changed');
 }
 
-function sameDraftSourceForTransport(prev:FieldDraft,next:FieldDraft):boolean {
+function sameDraftSourceForTransport(prev:FieldDraft,next:FieldDraft,restarts:ReadonlySet<string>=new Set()):boolean {
   if(prev.actor!==next.actor||prev.scope!==next.scope||prev.environment!==next.environment||
     prev.projectId!==next.projectId||prev.taskId!==next.taskId||
     JSON.stringify(prev.measurements)!==JSON.stringify(next.measurements)||
@@ -138,9 +138,11 @@ function sameDraftSourceForTransport(prev:FieldDraft,next:FieldDraft):boolean {
   return prev.captures.every((a,i)=>{const b=next.captures[i];
     if(a.id!==b.id||a.uri!==b.uri||a.checksum!==b.checksum||a.mediaType!==b.mediaType||a.purpose!==b.purpose||
       a.size!==b.size||a.capturedAt!==b.capturedAt||JSON.stringify(a.coordinates)!==JSON.stringify(b.coordinates)||
-      JSON.stringify(a.vault)!==JSON.stringify(b.vault)||a.createKey!==b.createKey||a.completeKey!==b.completeKey||
+      JSON.stringify(a.vault)!==JSON.stringify(b.vault)||a.createKey!==b.createKey||
       a.postRepairCapture!==b.postRepairCapture||a.cancelState!==b.cancelState)return false;
     if(a.offlineUpload&&JSON.stringify(a.offlineUpload)!==JSON.stringify(b.offlineUpload))return false;
+    if(restarts.has(a.id))return true;
+    if(a.completeKey!==b.completeKey)return false;
     if((a.verified||a.upload?.status==='VERIFIED')&&(!b.verified||JSON.stringify(a.upload)!==JSON.stringify(b.upload)||a.completed!==b.completed))return false;
     if(a.completed&&!b.completed)return false;
     if(a.upload&&(!b.upload||b.upload.id!==a.upload.id||b.upload.fileId!==a.upload.fileId))return false;
@@ -148,6 +150,30 @@ function sameDraftSourceForTransport(prev:FieldDraft,next:FieldDraft):boolean {
     if(a.complete&&JSON.stringify(a.complete)!==JSON.stringify(b.complete))return false;
     return true;
   });
+}
+
+function confirmedTransportRestart(a:FieldCapture,b:FieldCapture,draft:FieldDraft,records:OfflineJournalRecord[]) {
+  const old=a.upload,next=b.upload,link=a.offlineUpload;
+  if(!old||!next||!link||a.verified||old.status==='VERIFIED'||old.id===next.id||old.fileId!==next.fileId||
+    !['BEFORE','AFTER'].includes(a.purpose)||Date.parse(old.expiresAt)!==Date.parse(next.expiresAt)||
+    !b.completeKey||a.completeKey===b.completeKey||b.localOnly!==false||b.parts.length||b.complete||b.completed||
+    b.partCommands||b.retiredPartCommands||!!b.verified!==(next.status==='VERIFIED')||
+    JSON.stringify(a.uploadAttempt)!==JSON.stringify(b.uploadAttempt))return false;
+  const parent=records.find(r=>r.id===link.batchIntentId&&r.projectId===draft.projectId&&
+    r.proof.kind==='signed-field-batch'&&r.phase==='RECEIVED'&&r.identity.scope===draft.scope);
+  return !!parent&&!records.some(r=>r.projectId===parent.projectId&&r.proof.kind==='revocation'&&
+    r.proof.registrationId===parent.proof.registrationId)&&records.some(r=>{
+      const {proof}=r;
+      if(r.projectId!==draft.projectId||r.path!=='/offline/uploads'||r.phase!=='RECEIVED'||proof.kind!=='admission-upload'||
+        proof.batchIntentId!==parent.id||proof.originId!==link.originId||proof.admissionId!==link.admissionId||
+        proof.captureOriginId!==a.id||proof.restartUploadId!==old.id||proof.restartFileId!==old.fileId||
+        proof.restartExpiresAt!==old.expiresAt)return false;
+      const body=JSON.parse(r.body),receipt=r.receipt as typeof next|undefined;
+      return body.restartUploadId===old.id&&body.admissionId===link.admissionId&&body.captureOriginId===a.id&&
+        body.upload?.projectId===draft.projectId&&body.upload?.targetId===draft.taskId&&body.upload?.purpose===a.purpose&&
+        body.upload?.sizeBytes===a.size&&body.upload?.mediaType===a.mediaType&&body.upload?.checksumSha256===a.checksum&&
+        receipt?.id===next.id&&receipt.fileId===old.fileId&&Date.parse(receipt.expiresAt)===Date.parse(old.expiresAt);
+    });
 }
 
 /** Serialize draft updates with signed journal insertion. */
@@ -161,9 +187,19 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
       if(previous?.payload!==expectedPayload)throw Error('offline_journal_cas_failed');
     }
     const recheck=await persistenceGuard?.(tx);
+    let previousField:FieldDraft|null=null;
+    const restarts=new Set<string>();
     if(kind==='T05B_FIELD') {
       const previous=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,kind);
-      const old=previous?JSON.parse(previous.payload):null;
+      const old:FieldDraft|null=previousField=previous?JSON.parse(previous.payload):null;
+      if(old){
+        const changed=old.captures.filter(a=>a.offlineUpload&&a.upload&&draft.captures.some(b=>b.id===a.id&&b.upload?.id!==a.upload?.id));
+        if(changed.length){
+          const records=await (await openOfflineJournal(owner,tx)).list();
+          for(const a of changed)if(confirmedTransportRestart(a,draft.captures.find(b=>b.id===a.id)!,draft,records))restarts.add(a.id);
+          if(changed.length!==restarts.size||!sameDraftSourceForTransport(old,draft,restarts))throw Error('field_signed_capture_locked');
+        }
+      }
       if(old?.offlineStart?.p1AuthorityId&&JSON.stringify(old.offlineStart)!==JSON.stringify(draft.offlineStart))
         throw Error('offline_local_start_source_mismatch');
       if(draft.offlineStart?.p1AuthorityId||draft.offlineRepair?.fastTrackP1){
@@ -206,7 +242,7 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
     if(owner.scope!==draft.scope){
       if(kind!=='T05B_FIELD')throw Error('offline_session_changed');
       const existing=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,kind);
-      if(!existing||!sameDraftSourceForTransport(JSON.parse(existing.payload) as FieldDraft,draft))throw Error('field_signed_capture_locked');
+      if(!existing||!previousField||!sameDraftSourceForTransport(previousField,draft,restarts))throw Error('field_signed_capture_locked');
       const res=await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',
         JSON.stringify(payload),new Date().toISOString(),id,kind,existing.payload);
       if(!sameQueueIdentity(owner))throw Error('offline_session_changed');
@@ -567,6 +603,9 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
           if(!crossAdmission&&immutableBytes(old)!==immutableBytes(copy))throw Error('offline_immutable_conflict');
           result=old;return;
         }
+        if(copy.proof.kind==='admission-upload'&&copy.proof.restartUploadId&&records.some(r=>r.projectId===copy.projectId&&
+          r.proof.kind==='admission-upload'&&r.proof.restartUploadId===copy.proof.restartUploadId))
+          throw Error('offline_journal_cas_failed');
         // Resource uniqueness is checked inside the SQLite transaction, across sessions.
         if(copy.proof.kind==='enrollment'&&records.some(r=>r.projectId===copy.projectId&&r.proof.kind==='enrollment'))throw Error('offline_existing_intent_reconciliation_required');
         if(copy.proof.kind==='snapshot'){

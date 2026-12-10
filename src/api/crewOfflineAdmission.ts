@@ -2,7 +2,7 @@ import type { OfflineJournalRecord } from './crewOfflineJournal';
 import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { currentQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
-import { dispatchOfflineIntent, readOfflineResource, type OfflineItemReceipt } from './crewOfflineWorkflow';
+import { dispatchOfflineIntent, readOfflineResource, type OfflineCaptureReadback, type OfflineItemReceipt } from './crewOfflineWorkflow';
 import { openFieldRuntime, uploadFieldCapture, assertFieldContext, type FieldDraft, type FieldCapture, type FieldRuntime } from './crewFieldDraft';
 import type { OfflineRecord } from './crewOfflineProtocol';
 import type { CrewUploadSessionDto } from './crewApi';
@@ -57,6 +57,20 @@ function validateAdmissionRecord(record:OfflineJournalRecord,item:OfflineItemRec
   return {operation,admission:a,evidence};
 }
 
+const restartRequired = 'multipart_restart_required';
+const isRestartable = (c:OfflineCaptureReadback) => c.uploadStatus==='FAILED'&&c.uploadFailureCode===restartRequired&&
+  ['BEFORE','AFTER'].includes(c.purpose)&&guid(c.uploadId)&&guid(c.fileId);
+const uploadProblem = (error:unknown) =>
+  (error as {response?:{status?:number;data?:{code?:string;reason?:string}}}|null)?.response;
+
+function assertUploadCanContinue(admission:ReturnType<typeof validateAdmissionSource>['admission'], evidence:OfflineRecord[]) {
+  const failed=admission.captures.filter(c=>c.uploadStatus==='FAILED');
+  // A NOT_CREATED sibling can mask a failed session in the admission's aggregate status.
+  if((admission.status==='UPLOAD_FAILED'&&!failed.length)||failed.some(c=>!isRestartable(c)||
+    !evidence.some(e=>e.captureOriginId===c.captureOriginId&&e.fileId===null)))
+    throw Object.assign(Error('offline_evidence_upload_failed'),{uploadIds:failed.map(c=>c.uploadId).filter(guid)});
+}
+
 const waitsForEvidence = (item: OfflineItemReceipt) => !item.durableAcknowledgment && item.state === 'PENDING_DEPENDENCY' &&
   ['evidence_upload_required','evidence_verification_pending'].includes(item.code ?? '');
 function p1EvidencePredecessor(record: OfflineJournalRecord, item: OfflineItemReceipt) {
@@ -69,6 +83,19 @@ const pendingEvidenceItem=(record:OfflineJournalRecord,item:OfflineItemReceipt)=
   (record.proof.fastTrackP1!==true||['REPAIR_ASSESSMENT','FIELD_SUBMISSION'].includes(item.kind))&&
   (waitsForEvidence(item)||p1EvidencePredecessor(record,item));
 
+/** Read-only check after explicit reconciliation; never creates a replacement upload. */
+export async function checkSignedEvidenceUploads(record:OfflineJournalRecord,authority:QueueIdentity) {
+  if(record.phase!=='RECEIVED'||record.proof.kind!=='signed-field-batch'||!sameOfflinePartition(record.identity,authority))return fail();
+  crewReadGuard(authority);
+  for(const item of (record.receipt as {items:OfflineItemReceipt[]}).items){
+    if(!pendingEvidenceItem(record,item))continue;
+    const fresh=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',item.originId);crewReadGuard(authority);
+    if(fresh.durableAcknowledgment)continue;
+    const {admission,evidence}=validateAdmissionSource(record,fresh);
+    assertUploadCanContinue(admission,evidence);
+  }
+}
+
 /** Called by the existing multipart uploader on every resume, before touching bytes.
  * A cached admission alone never permits upload continuation. */
 export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCapture,runtime:FieldRuntime) {
@@ -79,27 +106,38 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
   const journal=await openOfflineJournal(identity),rows=await journal.list();crewReadGuard(identity);
   const batch=rows.find(r=>r.id===mapping.batchIntentId);
   if(!batch||batch.projectId!==draft.projectId||!['signed-field-batch','handover-import'].includes(String(batch.proof.kind))||batch.phase!=='RECEIVED')return fail();
+  const direct=batch.proof.kind==='signed-field-batch';
   const validate=batch.proof.kind==='handover-import'?validateImportedAdmissionSource:validateAdmissionSource;
+  const revoked=rows.some(r=>r.projectId===batch.projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===batch.proof.registrationId);
+  if(direct&&revoked)return fail();
   if(identity.scope!==draft.scope){
     if(!sameOfflinePartition(batch.identity,identity))return fail();
     const regId=String(batch.proof.registrationId??'');
     const confirmed=rows.some(r=>r.projectId===batch.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&
       r.identity.scope===identity.scope&&r.proof.registrationId===regId);
-    const revoked=rows.some(r=>r.projectId===batch.projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===regId);
     if(!confirmed||revoked)return fail();
   }
-  const fresh=await readOfflineResource<OfflineItemReceipt>(identity,batch.projectId,'origins',mapping.originId);crewReadGuard(identity);
+  const readOrigin=async()=>{
+    const item=await readOfflineResource<OfflineItemReceipt>(identity,batch.projectId,'origins',mapping.originId);
+    crewReadGuard(identity);assertFieldContext(draft,runtime);return item;
+  };
+  const fresh=await readOrigin();
   const {operation,admission,evidence}=validate(batch,fresh);
+  if(batch.proof.kind==='handover-import'&&admission.status==='UPLOAD_FAILED')throw Error('field_upload_failed');
   const declaration=evidence.find(e=>e.captureOriginId===capture.id),remote=admission.captures.find(c=>c.captureOriginId===capture.id);
   if(!declaration||!remote||declaration.fileId!==null||admission.id!==mapping.admissionId||operation.taskId!==draft.taskId||
     capture.cancelState||capture.purpose!==declaration.purpose||capture.checksum!==declaration.checksumSha256||
     capture.mediaType!==declaration.mediaType||!Number.isSafeInteger(capture.size)||capture.size<=0||
     (declaration.sizeBytes!=null&&declaration.sizeBytes!==capture.size)||
-    !['WAITING_UPLOAD','WAITING_VERIFICATION','WAITING_DEPENDENCY','READY'].includes(admission.status)||
+    !['WAITING_UPLOAD','WAITING_VERIFICATION','WAITING_DEPENDENCY','READY','UPLOAD_FAILED'].includes(admission.status)||
     fresh.durableAcknowledgment||fresh.state!=='PENDING_DEPENDENCY'||
     !(waitsForEvidence(fresh)||p1EvidencePredecessor(batch,fresh)))return fail();
-  if(capture.upload&&(capture.upload.id!==remote.uploadId||capture.upload.fileId!==remote.fileId))return fail();
-  const checkAssignment=batch.proof.kind==='signed-field-batch' ? async()=>{
+  const storedRestart=direct&&capture.upload ? rows.find(r=>r.projectId===batch.projectId&&r.path==='/offline/uploads'&&
+    r.proof.kind==='admission-upload'&&r.proof.batchIntentId===batch.id&&r.proof.originId===mapping.originId&&
+    r.proof.admissionId===admission.id&&r.proof.captureOriginId===capture.id&&r.proof.restartUploadId===capture.upload!.id) : undefined;
+  if(capture.upload&&(capture.upload.fileId!==remote.fileId||(capture.upload.id!==remote.uploadId&&!storedRestart)))return fail();
+  if(direct)assertUploadCanContinue(admission,evidence);
+  const checkAssignment=direct ? async()=>{
     crewReadGuard(identity);
     const task=await runtime.api.getFieldInspectionTaskDetailReal(draft.projectId,draft.taskId);
     crewReadGuard(identity);assertFieldContext(draft,runtime);
@@ -107,8 +145,97 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
     if(task.data.assignmentId!==operation.assignmentId)throw Error('field_assignment_changed');
   } : undefined;
   if(checkAssignment)await checkAssignment();
-  const body=JSON.stringify({admissionId:admission.id,captureOriginId:capture.id,upload:{purpose:capture.purpose,projectId:draft.projectId,
-    targetId:draft.taskId,fileName:`${capture.id}.${capture.mediaType==='image/png'?'png':'jpg'}`,mediaType:capture.mediaType,sizeBytes:capture.size,checksumSha256:capture.checksum}});
+  const uploadInput={purpose:capture.purpose,projectId:draft.projectId,targetId:draft.taskId,
+    fileName:`${capture.id}.${capture.mediaType==='image/png'?'png':'jpg'}`,mediaType:capture.mediaType,sizeBytes:capture.size,checksumSha256:capture.checksum};
+  const source={admissionId:admission.id,captureOriginId:capture.id};
+  const body=JSON.stringify({...source,upload:uploadInput});
+  const recoveryPending=direct&&(!!storedRestart||isRestartable(remote));
+  const recover=async(trigger:unknown,checkCancel:()=>void,onRecover:()=>void):Promise<CrewUploadSessionDto|null>=>{
+    const problem=uploadProblem(trigger);
+    if(direct&&problem?.status===409&&problem.data?.code==='idempotency_key_reused'){
+      // This is a part-URL key conflict, not permission to create a session.
+      validate(batch,await readOrigin());checkCancel();
+      return null;
+    }
+    const partConflict=problem?.status===409&&problem.data?.reason===restartRequired;
+    if(!direct||!['BEFORE','AFTER'].includes(capture.purpose)||
+      (trigger===undefined?!recoveryPending:!partConflict&&(trigger as Error)?.message!=='field_upload_failed'))return null;
+    const old=capture.upload;
+    if(!old||capture.verified||old.status==='VERIFIED'||!guid(old.id)||!guid(old.fileId))return fail();
+    const expected=Date.parse(old.expiresAt);
+    if(!Number.isFinite(expected)||expected<=Date.now())throw Error('offline_evidence_restart_expired');
+    const readCurrent=async()=>{
+      const current=await readOrigin(), validated=validate(batch,current);
+      if(current.durableAcknowledgment||!pendingEvidenceItem(batch,current)||validated.admission.id!==admission.id)return fail();
+      const next=validated.admission.captures.find(c=>c.captureOriginId===capture.id);
+      if(!next||next.fileId!==old.fileId)return fail();
+      return next;
+    };
+    const current=trigger===undefined?remote:await readCurrent();checkCancel();
+    if(!storedRestart){
+      if(current.uploadId!==old.id||(!isRestartable(current)&&!partConflict))return null;
+      // Only admission or the authenticated part-URL response can authorize
+      // trying restart. A generic FAILED status alone is not sufficient.
+      const terminal=await runtime.api.getCrewUploadSession(old.id);
+      crewReadGuard(identity);assertFieldContext(draft,runtime);checkCancel();
+      if(terminal.id!==old.id||terminal.fileId!==old.fileId||terminal.status!=='FAILED'||Date.parse(terminal.expiresAt)!==expected)return fail();
+    }
+    onRecover();
+    const restartBody=JSON.stringify({...source,restartUploadId:old.id,upload:uploadInput});
+    const proof={kind:'admission-upload',batchIntentId:batch.id,originId:mapping.originId,admissionId:admission.id,
+      captureOriginId:capture.id,restartUploadId:old.id,restartFileId:old.fileId,restartExpiresAt:old.expiresAt};
+    if(storedRestart&&(storedRestart.body!==restartBody||storedRestart.proof.restartFileId!==old.fileId||
+      storedRestart.proof.restartExpiresAt!==old.expiresAt))return fail();
+    let intent=await journal.prepare({id:storedRestart?.id??uuidv4(),identity,projectId:draft.projectId,path:'/offline/uploads',
+      key:storedRestart?.key??uuidv4(),body:restartBody,proof});
+    const guard=async()=>{await checkAssignment!();checkCancel();
+      if(expected<=Date.now())throw Error('offline_evidence_restart_expired');};
+    const confirmedSession=async(next:OfflineCaptureReadback)=>{
+      if(!guid(next.uploadId)||next.uploadId===old.id||next.uploadStatus==='FAILED')return null;
+      const session=await runtime.api.getCrewUploadSession(next.uploadId);
+      crewReadGuard(identity);assertFieldContext(draft,runtime);checkCancel();
+      if(session.id!==next.uploadId||session.fileId!==old.fileId||Date.parse(session.expiresAt)!==expected||
+        !['PENDING','UPLOADING','VERIFYING','VERIFIED'].includes(session.status))return fail();
+      return session;
+    };
+    if(intent.phase==='CONFLICT')throw Error('offline_evidence_restart_unavailable');
+    if(intent.phase==='IN_FLIGHT')intent=await journal.transition(intent,'UNKNOWN_OUTCOME');
+    if(intent.phase!=='RECEIVED'){
+      try{intent=await dispatchOfflineIntent(intent,identity,guard);}
+      catch(error){
+        const response=uploadProblem(error);
+        const missing=response?.status===404&&response.data?.code==='upload_session_not_found';
+        const duplicate=response?.status===409&&response.data?.code==='duplicate_request';
+        if(!missing&&!duplicate)throw error;
+        const latest=(await journal.list()).find(row=>row.id===intent.id);
+        crewReadGuard(identity);checkCancel();
+        if(latest?.phase!=='UNKNOWN_OUTCOME')throw error;
+        let replacement:CrewUploadSessionDto|null=null;
+        try{
+          const read=await readCurrent();
+          if(missing)replacement=await confirmedSession(read);
+        }catch(readError){
+          const status=uploadProblem(readError)?.status;
+          if(status!==404&&status!==403)throw readError;
+        }
+        if(!replacement){
+          await journal.transition(latest,'CONFLICT',{status:response.status,code:response.data?.code});
+          throw Error(duplicate?'offline_evidence_restart_conflict':'offline_evidence_restart_unavailable');
+        }
+        intent=await journal.transition(latest,'RECEIVED',replacement);
+      }
+    }
+    const receipt=intent.receipt as CrewUploadSessionDto|undefined;
+    if(!receipt||!guid(receipt.id)||receipt.id===old.id||receipt.fileId!==old.fileId||Date.parse(receipt.expiresAt)!==expected)return fail();
+    const confirmed=await readCurrent();
+    if(confirmed.uploadId!==receipt.id)return fail();
+    await guard();
+    // Use a fresh session read for multipart version/status; the create receipt
+    // is kept separately as durable proof of the transport binding.
+    const replacement=await confirmedSession(confirmed);
+    if(!replacement)return fail();
+    return replacement;
+  };
   const intent=await journal.prepare({id:mapping.createIntentId,identity,projectId:draft.projectId,path:'/offline/uploads',key:capture.createKey,body,
     proof:{kind:'admission-upload',batchIntentId:batch.id,originId:operation.originId,captureOriginId:capture.id,admissionId:admission.id}});crewReadGuard(identity);
   // Recover a lost create response through the fresh mapping, without creating another session.
@@ -117,7 +244,7 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
     if(upload.id!==remote.uploadId||upload.fileId!==remote.fileId)return fail();
     capture.upload=upload;capture.localOnly=false;await runtime.write(draft);crewReadGuard(identity);
   }
-  return {checkAssignment,create:async():Promise<CrewUploadSessionDto>=>{
+  return {checkAssignment,recover,create:async():Promise<CrewUploadSessionDto>=>{
     crewReadGuard(identity);assertFieldContext(draft,runtime);
     if(capture.upload)return capture.upload;
     // RECEIVED contains the original create receipt; uncertain dispatch reuses its exact body/key.
@@ -151,6 +278,7 @@ export async function resumeSignedEvidence(record:OfflineJournalRecord,authority
     const fresh=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',item.originId);crewReadGuard(authority);
     if(fresh.durableAcknowledgment)continue;
     const {operation,admission,evidence}=(imported?validateImportedAdmissionSource:validateAdmissionSource)(record,fresh);
+    if(!imported)assertUploadCanContinue(admission,evidence);
     const context={actor:record.identity.actor,scope:record.identity.scope,environment:record.identity.environment,projectId:record.projectId,taskId:String(operation.taskId)};
     if(imported){
       for(const declaration of evidence){

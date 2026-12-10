@@ -43,12 +43,13 @@ test('G05B hydrates the previous-session FIELD packet while checking rights, the
   '../../offline/crewSignedSync':{sendSignedFieldIntent:async (record,owner)=>{sent.push([record,owner]);return record;}},
  }});
  s.render();await s.flush();
- assert.match(texts(s),/Đang chờ đồng bộ/);
  assert.match(texts(s),/Đang kiểm tra quyền đồng bộ/);
- assert.ok(s.nodes().some(n=>n.props.title==='Gửi gói đã ký'&&n.props.disabled&&n.props.loading));
+ assert.ok(s.nodes().some(n=>n.props.title==='Gửi gói đã ký'&&n.props.disabled));
+ assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator').length,1);
  assert.equal(calls.length,1);
  assert.equal(sent.length,0);
  gate.resolve();await s.flush();
+ assert.match(texts(s),/Đang chờ đồng bộ/);
  assert.ok(s.nodes().some(n=>n.props.title==='Gửi gói đã ký'&&!n.props.disabled));
  assert.equal(sent.length,0);
  s.press('Gửi gói đã ký');s.press('Gửi gói đã ký');await s.flush();
@@ -88,17 +89,18 @@ test('G05C sync feedback follows real callbacks, blocks double taps and retries 
  s.render();await s.flush();
  const send=s.nodes().find(n=>n.props.title==='Gửi gói đã ký').props.onPress;
  send();send();await s.flush();assert.equal(attempts.length,1);
- for(const [value,label,button] of [
-  ['upload_urls','Đang chuẩn bị tải ảnh','Đang chuẩn bị tải ảnh…'],
-  ['upload_put','Đang tải ảnh bằng chứng','Đang tải ảnh…'],
-  ['upload_complete','Đang xác nhận ảnh đã tải','Đang xác nhận ảnh…'],
-  ['upload_verify','Đang chờ máy chủ xác minh ảnh','Đang xác minh ảnh…'],
-  ['batch_receipt','Đang gửi gói đã ký','Đang gửi…'],
-  ['reconcile','Đang đối soát biên nhận','Đang đối soát…'],
+ for(const [value,label] of [
+  ['upload_urls','Đang chuẩn bị tải ảnh'],
+  ['upload_put','Đang tải ảnh bằng chứng'],
+  ['upload_complete','Đang xác nhận ảnh đã tải'],
+  ['upload_verify','Đang chờ máy chủ xác minh ảnh'],
+  ['batch_receipt','Đang gửi gói đã ký'],
+  ['reconcile','Đang đối soát biên nhận'],
  ]){
   stage(value);s.render();assert.ok(texts(s).includes(label));
   assert.ok(s.nodes().some(n=>n.type==='ActivityIndicator'&&n.props.accessibilityLabel==='Đang xử lý hồ sơ'));
-  assert.ok(s.nodes().some(n=>n.props.title===button&&n.props.loading&&n.props.disabled));
+  assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator'||n.props.loading).length,1);
+  assert.ok(s.nodes().some(n=>n.props.title==='Gửi gói đã ký'&&n.props.disabled));
   assert.doesNotMatch(texts(s),/\d+\s*%|Đã xác nhận đầy đủ/);
  }
  gate.reject(Error('field_verification_pending'));await s.flush();
@@ -118,9 +120,53 @@ test('G05C NORMAL closeout has its own real loading state and does not claim a f
  }}});
  s.render();await s.flush();s.press('Tiếp tục gửi hồ sơ');await s.flush();callback('closeout');s.render();
  assert.match(texts(s),/Đang hoàn tất hồ sơ sửa chữa/);
- assert.ok(s.nodes().some(n=>n.props.title==='Đang hoàn tất hồ sơ…'&&n.props.disabled&&n.props.loading));
+ assert.ok(s.nodes().some(n=>n.props.title==='Tiếp tục gửi hồ sơ'&&n.props.disabled));
+ assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator'||n.props.loading).length,1);
  assert.doesNotMatch(texts(s),/Đã nghiệm thu|Máy chủ đã nhận hồ sơ sửa chữa/);
  gate.resolve();await s.flush();assert.match(texts(s),/Hồ sơ còn chờ gửi/);s.unmount();
+});
+
+test('pending evidence shows one active status and identifies native failure without hiding retry',async()=>{
+ const record={...pendingField,identity,phase:'RECEIVED',receipt:{items:[{state:'PENDING_DEPENDENCY',code:'evidence_upload_required',durableAcknowledgment:false}]}};
+ const gate=deferred(),attempts=[];
+ const s=panel('queue',[record],()=>true,{modules:{'../../offline/crewSignedSync':{
+  sendSignedFieldIntent:async(r,owner,stage)=>{attempts.push([r,owner]);stage('reconcile');await gate.promise;return r;},
+ }}});
+ s.render();await s.flush();assert.match(texts(s),/Máy chủ còn chờ ảnh/);
+ s.press('Tiếp tục tải ảnh và đồng bộ');await s.flush();
+ assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator'||n.props.loading).length,1);
+ assert.doesNotMatch(texts(s),/Máy chủ còn chờ ảnh/);
+ assert.ok(s.nodes().some(n=>n.props.title==='Đối soát kết quả'&&n.props.disabled));
+ gate.reject(Object.assign(Error('BLOCKED_NATIVE'),{nativeBlock:'MODULE_UNAVAILABLE'}));await s.flush();
+ assert.match(texts(s),/Bản ứng dụng này chưa có chức năng ký ngoại tuyến/);
+ assert.doesNotMatch(texts(s),/BLOCKED_NATIVE|Máy chủ còn chờ ảnh/);
+ assert.ok(s.nodes().some(n=>n.props.title==='Tiếp tục tải ảnh và đồng bộ'&&!n.props.disabled));
+ assert.deepEqual(attempts,[[record,identity]]);
+ s.unmount();
+});
+
+test('failed signed evidence hides resend, keeps read-only reconciliation and shows the upload reference only in details',async()=>{
+ const record={...pendingField,identity,phase:'RECEIVED',receipt:{items:[{state:'PENDING_DEPENDENCY',code:'evidence_verification_pending',durableAcknowledgment:false}]}};
+ const uploadId='39000000-0000-4000-8000-000000000000';
+ const failed=Object.assign(Error('offline_evidence_upload_failed'),{uploadIds:[uploadId]});
+ let sends=0,reads=0,blocked=true;
+ const s=panel('queue',[record],()=>true,{modules:{
+  '../../offline/crewSignedSync':{sendSignedFieldIntent:async()=>{sends++;throw failed;},reconcileSignedBatch:async()=>record},
+  '../../api/crewOfflineAdmission':{checkSignedEvidenceUploads:async()=>{reads++;if(blocked)throw failed;}},
+ }});
+ s.render();await s.flush();s.press('Tiếp tục tải ảnh và đồng bộ');await s.flush();
+ assert.match(texts(s),/Phiên tải ảnh đã thất bại/);
+ assert.doesNotMatch(texts(s),new RegExp(uploadId));
+ assert.ok(!s.nodes().some(n=>n.props.title==='Tiếp tục tải ảnh và đồng bộ'));
+ s.nodes().find(n=>n.props.accessibilityLabel==='Chi tiết hồ sơ').props.onPress();s.render();
+ assert.doesNotMatch(texts(s),new RegExp(uploadId));
+ s.press('Đối soát kết quả');await s.flush();
+ assert.equal(sends,1);assert.equal(reads,1);assert.match(texts(s),/Phiên tải ảnh đã thất bại/);
+ blocked=false;s.press('Đối soát kết quả');await s.flush();
+ assert.equal(sends,1);assert.equal(reads,2);
+ assert.doesNotMatch(texts(s),/Phiên tải ảnh đã thất bại/);
+ assert.ok(s.nodes().some(n=>n.props.title==='Tiếp tục tải ảnh và đồng bộ'&&!n.props.disabled));
+ s.unmount();
 });
 
 test('G05B FIELD refreshes only the scoped inbox and task after durable readback',async()=>{

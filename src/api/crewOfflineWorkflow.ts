@@ -19,6 +19,7 @@ export interface OfflineItemReceipt {
 }
 export interface OfflineCaptureReadback {
   captureOriginId:string;fileId:string|null;uploadId:string|null;uploadStatus:string;
+  uploadFailureCode?:string|null;
   purpose:string;mediaType:string;checksumSha256:string;declaredSizeBytes:number|null;sizeBytes:number|null;
 }
 export interface OfflineAdmissionReadback {
@@ -122,7 +123,7 @@ export async function requireOfflineNativeAcceptance(identity:QueueIdentity,capa
   const cap=capability??(await inspectOfflineDevice(identity)).capability;
   crewReadGuard(identity);
   const reason=offlineNativeBlock(identity,cap,allowProvision);
-  if(reason)throw Error(reason==='KEY_LOST'?'KEY_LOSS_RECOVERY_REQUIRED':'BLOCKED_NATIVE');
+  if(reason)throw Object.assign(Error(reason==='KEY_LOST'?'KEY_LOSS_RECOVERY_REQUIRED':'BLOCKED_NATIVE'),{nativeBlock:reason});
 }
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */
@@ -145,6 +146,8 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
     crewReadGuard(authority);
     const r=await apiClient.post(record.path,record.body,{headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data]});
     crewReadGuard(authority);
+    if(record.proof.kind==='admission-upload'&&record.proof.restartUploadId&&r.status!==201)
+      throw Error('offline_evidence_restart_receipt_invalid');
     if(pending.fastTrackExpiryHistory?.length){
       validateBatch(r.data);
       if(r.data.batchId!==pending.fastTrackExpiryHistory[0].serverBatchId)throw Error('offline_batch_readback_mismatch');

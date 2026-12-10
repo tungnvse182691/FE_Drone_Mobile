@@ -64,6 +64,7 @@ test('P1 resumes a persisted prefix and seals one complete chain, with no server
   let saved, seals=0, minute=3, boot='2', stops={unstable:false};
   Object.assign(deps,{
     './crewFastTrackP1Contract':contract, './crewOfflineProtocol':protocol,'./crewApi':{},'./crewSafetyWorkflow':{crewReadGuard:()=>{}},
+    './crewOfflineAdmission':{},
     '../utils/uuid':{uuidv4:id}, '../offline/checksum':{generateChecksum:sha}, './crewEvidenceCoordinates':{crewEvidenceGpsFields:()=>({})},
     './crewOfflineWorkflow':{validateRepairSnapshot:()=>h.repair},
     './crewOfflineField':{readOfflineCrewTask:async()=>source, validateLocalStart:d=>d.offlineStart.operations},
@@ -138,7 +139,7 @@ test('P1 resumes a persisted prefix and seals one complete chain, with no server
   assert.deepEqual(parts.submission.measurements,parts.measurement.measurements);
 
   const closeout=mod('crewFastTrackP1Closeout');
-  const receiptItem={originId:parts.report.originId,kind:parts.report.kind,effectId:parts.report.effectId,
+  const receiptItem={originId:parts.report.originId,canonicalOriginId:parts.report.originId,kind:parts.report.kind,effectId:parts.report.effectId,
     durableAcknowledgment:true,outcome:{id:parts.report.effectId,contentHash:hex}};
   record.proof.kind='signed-field-batch';record.phase='RECONCILED';record.receipt={items:[receiptItem]};
   record.verifiedItems=[{...receiptItem,state:'COMMITTED'}];
@@ -146,6 +147,45 @@ test('P1 resumes a persisted prefix and seals one complete chain, with no server
   record.verifiedItems.push({originId:parts.finish.originId,kind:parts.finish.kind,effectId:parts.finish.effectId,state:'REPLAYED'});
   assert.deepEqual(copy(closeout.fastTrackP1AttemptPayload(record)),{fieldSubmissionId:parts.report.effectId,
     expectedContentHash:hex,executionFinishId:parts.finish.effectId});
+
+  // API096 returns the original signed declaration and the resolved binding separately.
+  const declaration=parts.submission.evidence[0];
+  const fileId=id(), admissionId=id(), serverBatchId=id();
+  record.receipt.batchId=serverBatchId;
+  const origin={...receiptItem,canonicalOriginId:parts.report.originId,state:'COMMITTED',
+    admission:{id:admissionId,projectId:h.projectId,batchId:serverBatchId,sourceBatchId:record.proof.sourceBatchId,
+      sourceDeviceRegistrationId:source.registrationId,originId:parts.report.originId,taskId:h.taskId,
+      assignmentId:h.authority.assignmentId,snapshotId:h.snapshot.id,originalActorId:h.identity.actor,
+      currentImporterId:h.identity.actor,grantId:null,status:'COMMITTED',captures:[{...declaration,
+        fileId,uploadId:id(),uploadStatus:'VERIFIED',declaredSizeBytes:declaration.sizeBytes}]}};
+  const detail={id:parts.report.effectId,taskId:h.taskId,rootId:parts.report.effectId,parentId:null,contentHash:hex,
+    captureType:'REPAIR_CLAIM',repaired:true,readiness:'INCOMPLETE',
+    missingReasons:['AFTER_ATTEMPT_BINDING_UNAVAILABLE','AFTER_CAPTURE_PROVENANCE_INSUFFICIENT'],
+    evidence:[declaration],evidenceReferences:[{captureOriginId:declaration.captureOriginId,fileId,
+      checksumSha256:declaration.checksumSha256,originalActorId:h.identity.actor,
+      actualUploaderId:h.identity.actor,sourceDeviceId:source.deviceId,offlineAdmissionId:admissionId,grantId:null}]};
+  deps['./crewApi'].getFieldSubmissionDetailReal=async()=>({data:detail});
+  deps['./crewApi'].isCrewResourceId=value=>typeof value==='string'&&/^[a-f0-9-]{36}$/.test(value);
+  deps['./crewOfflineWorkflow'].readOfflineResource=async(_identity,project,resource,originId)=>{
+    assert.deepEqual([project,resource,originId],[h.projectId,'origins',parts.report.originId]);
+    return origin;
+  };
+  Object.assign(deps,{'../offline/upload-queue':{},'../utils/uuid':{uuidv4:id}});
+  deps['./crewOfflineAdmission']=mod('crewOfflineAdmission');
+  const task={id:h.taskId,projectId:h.projectId,assignedToUserId:h.identity.actor,assignmentId:h.authority.assignmentId,
+    mode:'CONDITIONAL_FT',firstStartOriginId:start.originId,latestSubmissionId:parts.report.effectId,
+    repairContext:{mode:'FAST_TRACK',packageId:h.repair.packageId,itemId:h.repair.itemId,bindingId:h.repair.bindingId}};
+  const read=()=>mod('crewFastTrackP1Closeout').readFastTrackP1AttemptSource(h.identity,record,stored.offlineRepair,task);
+  assert.deepEqual(copy(await read()),copy(closeout.fastTrackP1AttemptPayload(record)));
+  const ref=detail.evidenceReferences[0];
+  for(const [key,bad] of Object.entries({captureOriginId:id(),fileId:id(),checksumSha256:'b'.repeat(64),
+    originalActorId:id(),actualUploaderId:id(),sourceDeviceId:id(),offlineAdmissionId:id(),grantId:id()})){
+    detail.evidenceReferences=[{...ref,[key]:bad}];
+    await assert.rejects(read,/repair_claim_readback_invalid/,key);
+  }
+  detail.evidenceReferences=[ref];
+  origin.admission.captures[0].uploadStatus='VERIFYING';
+  await assert.rejects(read,/repair_claim_readback_invalid/);
 });
 
 test('P1 authority pins assignment and device and does not extend the server window',()=>{
