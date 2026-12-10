@@ -17,12 +17,12 @@ export async function readNormalOfflineSource(identity:QueueIdentity,projectId:s
     throw Error('normal_offline_not_available');
   return {...s,repair:r};
 }
-export function normalOfflinePin(s:Awaited<ReturnType<typeof readNormalOfflineSource>>):Omit<NormalOfflineProgress,'schema'|'assessmentDraft'|'operations'> {
+export function normalOfflinePin(s:Awaited<ReturnType<typeof readOfflineCrewTask>>&{repair:Record<string,unknown>}):Omit<NormalOfflineProgress,'schema'|'assessmentDraft'|'operations'> {
   const r=s.repair;
   return {snapshotId:s.snapshot.id,snapshotHash:s.snapshot.contentHash,registrationId:s.registrationId,deviceId:s.deviceId,
     packageId:String(r.packageId),itemId:String(r.itemId),bindingId:String(r.bindingId),itemVersion:String(r.itemVersion),firstStartId:String(r.originalCrewFirstStartId)};
 }
-export function assertNormalOfflineSource(p:NormalOfflineProgress,s:Awaited<ReturnType<typeof readNormalOfflineSource>>) {
+export function assertNormalOfflineSource(p:NormalOfflineProgress,s:Parameters<typeof normalOfflinePin>[0]) {
   const actual=normalOfflinePin(s);
   if(Object.entries(actual).some(([k,v])=>p[k as keyof typeof actual]!==v))throw Error('normal_offline_source_changed');
 }
@@ -35,12 +35,28 @@ export function normalOfflineLocalClaim(draft:FieldDraft):NonNullable<FieldDraft
 }
 /** Local AFTER editing only. Submission still needs authenticated durable readback. */
 export async function verifyNormalOfflineCapture(identity:QueueIdentity,draft:FieldDraft,task:FieldTaskViewFact) {
-  const s=await readNormalOfflineSource(identity,draft.projectId,draft.taskId);crewReadGuard(identity);
   const p=draft.offlineRepair;
+  const s=p?.fastTrack?await readFastTrackDossierSource(identity,draft.projectId,draft.taskId,p):
+    await readNormalOfflineSource(identity,draft.projectId,draft.taskId);
+  crewReadGuard(identity);
   if(!p||draft.actor!==identity.actor||draft.scope!==identity.scope||draft.environment!==identity.environment||
-    task.id!==draft.taskId||task.projectId!==draft.projectId||task.assignedToUserId!==identity.actor||task.mode!=='NORMAL'||
+    task.id!==draft.taskId||task.projectId!==draft.projectId||task.assignedToUserId!==identity.actor||task.mode!==(p.fastTrack?'CONDITIONAL_FT':'NORMAL')||
     task.assignmentId!==s.snapshot.assignmentId||task.version!==s.snapshot.taskVersion||task.firstStartOriginId!==p.firstStartId||
     task.repairContext?.itemId!==p.itemId||task.repairContext.bindingId!==p.bindingId||task.repairContext.packageId!==p.packageId)throw Error('normal_offline_source_changed');
   assertNormalOfflineSource(p,s);validateNormalOfflineProgress(p,draft);
   if(JSON.stringify(draft.repairClaim)!==JSON.stringify(normalOfflineLocalClaim(draft)))throw Error('repair_claim_source_changed');
+}
+
+/** Snapshot and provenance are rechecked for later steps. The original window gates START. */
+export async function readFastTrackDossierSource(identity:QueueIdentity,projectId:string,taskId:string,p:NormalOfflineProgress) {
+  const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+  const repair=validateRepairSnapshot(s.snapshot,identity), proof=p.fastTrack;
+  if(!proof||discoveryRequiresOnlineStart(s.facts)||s.facts.status!=='InProgress'||repair.mode!=='FastTrack'||
+    repair.state!=='Assigned'||repair.currentExecutionStartId!=null||repair.currentExecutionFinishId!=null||
+    repair.currentAssessmentId!==proof.assessmentId||repair.authorizationId!==proof.authorizationId||
+    repair.policyRevisionId!==proof.policyRevisionId||repair.policyContentHash!==proof.policyContentHash||
+    (repair.policy as {isRevoked?:boolean}|null)?.isRevoked!==false)throw Error('normal_offline_source_changed');
+  const result={...s,repair};
+  assertNormalOfflineSource(p,result);
+  return result;
 }

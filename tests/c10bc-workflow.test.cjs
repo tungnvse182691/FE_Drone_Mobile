@@ -295,12 +295,25 @@ function fastTrackStartHarness(options={}){
   '../offline/checksum':{},'../utils/uuid':{uuidv4:randomUUID},'./crewOfflineTimeAnchor':{readCrewTimeObservation:async()=>{throw Error('FastTrack must not turn timing estimates into authority');}},
   './crewOfflinePreparation':{offlineFastTrackPersistenceGuard:async()=>async()=>()=>{},readOfflineFastTrackEligibility:async()=>{reads++;if(reads===deniedAt)throw Error('offline_fasttrack_authority_source_required');return {eligibility:f.data};}}
  };
+ const state=load('src/api/crewNormalOfflineState.ts',{});
+ deps['./crewNormalOfflineState']=state;
+ deps['./crewNormalOfflineSource']=load('src/api/crewNormalOfflineSource.ts',deps);
+ const deviceId=randomUUID();
+ const read=deps['./crewOfflineField'].readOfflineCrewTask;
+ deps['./crewOfflineField'].readOfflineCrewTask=async()=>({...await read(),deviceId});
+ const fieldRuntime={write:async(next,guard)=>{
+   const recheck=await guard?.({});recheck?.();
+   state.assertNormalOfflineTransition(draft.offlineRepair?draft:null,next);
+   Object.assign(draft,JSON.parse(JSON.stringify(next)));
+ }};
+ Object.assign(deps['./crewFieldDraft'],{signedCaptureReady:c=>c.verified,openFieldRuntime:async()=>fieldRuntime,
+   loadFieldDraft:async()=>JSON.parse(JSON.stringify(draft))});
  let row=null,onTransaction=null,onWrite=null;
  const storage={getAllAsync:async()=>{await options.onDraftRead?.();return options.localDraft?[{payload:JSON.stringify(draft)}]:[];},getFirstAsync:async()=>row,withExclusiveTransactionAsync:async fn=>{
   const before=row;try{if(onTransaction)onTransaction();await fn({runAsync:async(_sql,id,kind,payload)=>{row={id,kind,payload};if(onWrite)onWrite();}});}catch(error){row=before;throw error;}
  }};
  deps['../offline/database']={openDatabase:()=>storage,initDatabase:async()=>{}};
- return {...f,draft,assessment,app:load('src/api/crewOfflineRepair.ts',deps),get row(){return row;},storage,onTransaction:fn=>onTransaction=fn,onWrite:fn=>onWrite=fn,get saved(){return saved;},get reads(){return reads;},denyAt:n=>deniedAt=n,switch:()=>active=false};
+ return {...f,draft,assessment,app:load('src/api/crewOfflineRepair.ts',deps),reload:()=>load('src/api/crewOfflineRepair.ts',deps),get row(){return row;},storage,onTransaction:fn=>onTransaction=fn,onWrite:fn=>onWrite=fn,get saved(){return saved;},get reads(){return reads;},denyAt:n=>deniedAt=n,switch:()=>active=false};
 }
 test('stop observations persist exact explicit values and missing storage returns null',async()=>{
  const f=fastTrackStartHarness();f.repair.policy={stopConditions:['UNSTABLE','FLOOD','UNKNOWN']};
@@ -370,6 +383,30 @@ test('signed assessment with empty stop policy preserves omitted legacy field',a
  const f=fastTrackStartHarness();f.repair.currentAssessmentId=null;f.repair.policy={stopConditions:[]};
  await f.app.prepareOfflineRepairAssessment(f.h.i,f.h.project,f.snapshot.taskId,f.draft);
  assert.equal(Object.hasOwn(f.saved[3][0].repair.assessment,'stopConditions'),false);
+});
+test('FastTrack P0 restores local START and records FINISH without a server receipt',async()=>{
+ const f=fastTrackStartHarness();
+ f.repair.policy.isRevoked=false;
+ f.draft.locationProof=null;f.assessment.locationProof=null;
+ const before={id:randomUUID(),purpose:'BEFORE',size:100,checksum:'c'.repeat(64),mediaType:'image/jpeg',
+   capturedAt:new Date().toISOString(),verified:true,upload:{fileId:randomUUID(),status:'VERIFIED'}};
+ f.draft.captures.push(before);
+ f.assessment.evidence.push({captureOriginId:before.id,fileId:before.upload.fileId,purpose:before.purpose,
+   checksumSha256:before.checksum,mediaType:before.mediaType,capturedAt:before.capturedAt});
+ const args=[f.h.i,f.h.project,f.snapshot.taskId];
+ const a=await f.app.recordFastTrackOfflineStep(...args,'start');
+ assert.equal(a.offlineRepair.operations[0].repair.start.assessmentId,f.repair.currentAssessmentId);
+ assert.deepEqual(Array.from(a.offlineRepair.operations[0].dependencies),[]);
+ await assert.rejects(f.reload().recordFastTrackOfflineStep(...args,'start'));
+ const b=await f.reload().recordFastTrackOfflineStep(...args,'finish');
+ const [start,finish]=b.offlineRepair.operations;
+ assert.equal(start.originId,a.offlineRepair.operations[0].originId);
+ assert.equal(finish.effectId,finish.originId);
+ assert.equal(finish.repair.finish.executionStartId,start.effectId);
+ assert.deepEqual(Array.from(finish.dependencies),[start.originId]);
+ assert.equal(b.captures[0].id,before.id);
+ assert.equal(b.repairClaim.timeBasis,'LOCAL_CLAIMED');
+ assert.equal(f.saved,null);
 });
 test('signed FastTrack starts from exact eligible signed assessment without Normal approval or synthetic timing',async()=>{
  const f=fastTrackStartHarness();

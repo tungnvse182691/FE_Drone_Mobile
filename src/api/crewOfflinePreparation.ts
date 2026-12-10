@@ -82,10 +82,11 @@ export async function readOfflineFastTrackEligibility(identity:QueueIdentity,pro
 }
 
 /** Recheck proof under the journal's SQLite lock and revision after its final await. */
-export async function offlineFastTrackPersistenceGuard(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot):Promise<OfflinePrepareGuard> {
+export async function offlineFastTrackPersistenceGuard(identity:QueueIdentity,projectId:string,snapshot:SourceSnapshot,expectedProof?:FastTrackProof):Promise<OfflinePrepareGuard> {
   const {id,binding,repair}=fastTrackProofSource(identity,projectId,snapshot),revision=fastTrackProofRevisions.get(id);
   const proof=await readOfflineFastTrackEligibility(identity,projectId,snapshot);
   const expected=JSON.stringify(proof);
+  if(expectedProof&&JSON.stringify(expectedProof)!==expected)throw Error('offline_fasttrack_authority_source_required');
   const assertCurrent=()=>{
     crewReadGuard(identity);
     if(fastTrackProofRefreshes.has(id)||fastTrackProofRevisions.get(id)!==revision)throw Error('offline_fasttrack_authority_source_required');

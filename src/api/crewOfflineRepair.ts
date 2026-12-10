@@ -1,6 +1,6 @@
 import type { QueueIdentity } from '../offline/upload-queue';
 import { crewEvidenceGpsFields } from './crewEvidenceCoordinates';
-import { signedCaptureReady, currentFieldContext, readHistoricalFieldDraft, type FieldDraft } from './crewFieldDraft';
+import { signedCaptureReady, currentFieldContext, readHistoricalFieldDraft, openFieldRuntime, loadFieldDraft, type FieldDraft } from './crewFieldDraft';
 import { discoveryRequiresOnlineStart, readOfflineCrewTask } from './crewOfflineField';
 import { validateRepairSnapshot, type SourceSnapshot } from './crewOfflineWorkflow';
 import { readSignedRepairPredecessor as previous } from './crewSignedRepairClaim';
@@ -8,13 +8,15 @@ import { crewReadGuard } from './crewSafetyWorkflow';
 import { isCrewResourceId } from './crewApi';
 import { validateRepairInput, validateSignedRepairAssessment } from './crewRepairWorkflow';
 import { confirmedOnlineFastTrackStart, openRepairJournal, repairAssessmentMatchesDraft } from './crewRepairDraft';
-import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
+import { openOfflineJournal, sameOfflinePartition, type OfflinePrepareGuard } from './crewOfflineJournal';
 import { repairCoreHash, type OfflineRecord } from './crewOfflineProtocol';
 import { prepareSignedRepairBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
 import { uuidv4 } from '../utils/uuid';
 import { readCrewTimeObservation } from './crewOfflineTimeAnchor';
 import { readOfflineFastTrackEligibility, offlineFastTrackPersistenceGuard } from './crewOfflinePreparation';
+import { normalOfflinePin, normalOfflineLocalClaim, readFastTrackDossierSource } from './crewNormalOfflineSource';
+import { normalOfflineFinish, validateNormalOfflineProgress } from './crewNormalOfflineState';
 import { initDatabase, openDatabase } from '../offline/database';
 
 /** Physical events are explicit, independent actions. Never convert local online commands
@@ -168,7 +170,14 @@ export async function prepareOfflineRepairAssessment(identity:QueueIdentity,proj
   return prepare(identity,projectId,s,'REPAIR_ASSESSMENT','assessment','assessment',payload,
     s.repair.mode==='FastTrack'?stopConditionsSource(identity,projectId,taskId,s).binding:undefined);
 }
-export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input?:FieldDraft) {
+export function prepareOfflineRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input?:FieldDraft) {
+  return prepareRepairStart(identity,projectId,taskId,input);
+}
+
+type RecordLocalStart = (s:Source,payload:OfflineRecord,proof:Awaited<ReturnType<typeof readOfflineFastTrackEligibility>>,guard:OfflinePrepareGuard)=>Promise<FieldDraft>;
+function prepareRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input?:FieldDraft):ReturnType<typeof prepare>;
+function prepareRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input:FieldDraft,recordLocally:RecordLocalStart):Promise<FieldDraft>;
+async function prepareRepairStart(identity:QueueIdentity,projectId:string,taskId:string,input?:FieldDraft,recordLocally?:RecordLocalStart) {
   const supplied=input?freezeDraft(identity,projectId,taskId,input,true):null,s=await source(identity,projectId,taskId);crewReadGuard(identity);
   if(discoveryRequiresOnlineStart(s.facts))throw Error('field_observation_online_start_required');
   if(s.repair.state!=='Assigned'||s.repair.currentExecutionStartId!=null)throw Error('offline_repair_not_available');
@@ -185,6 +194,7 @@ export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId
   // Existing local lineage, including rejected/uncertain history, still requires
   // the complete receipt and draft checks below.
   if(s.repair.mode==='FastTrack'&&!hasSignedAssessment){
+    if(recordLocally)throw Error('offline_repair_predecessor_required');
     if(supplied)throw Error('repair_assessment_source_changed');
     const sourceGuard=async()=>{
       const currentRows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
@@ -232,10 +242,63 @@ export async function prepareOfflineRepairStart(identity:QueueIdentity,projectId
   if(!repairAssessmentMatchesDraft(s.repair.mode==='FastTrack'?{...comparable,stopConditions:undefined}:comparable,draft))throw failSource('draft_source_mismatch');
   const payload={originId:uuidv4(),fieldFirstStartId:s.repair.originalCrewFirstStartId,assessmentId:s.repair.currentAssessmentId,claimedAt:new Date().toISOString(),deviceId:s.deviceId,monotonicMilliseconds:null,bootId:null};
   // Re-read at the event boundary after draft/media awaits. Admission still checks current server time.
-  if(s.repair.mode==='FastTrack')await readOfflineFastTrackEligibility(identity,projectId,s.snapshot);
+  const proof=s.repair.mode==='FastTrack'?await readOfflineFastTrackEligibility(identity,projectId,s.snapshot):null;
   crewReadGuard(identity);
-  validateRepairInput('start',payload);return prepare(identity,projectId,s,'REPAIR_EXECUTION_START','execution-start','start',payload);
+  validateRepairInput('start',payload);
+  if(recordLocally){
+    if(!proof)throw Error('offline_fasttrack_authority_source_required');
+    const guard=await offlineFastTrackPersistenceGuard(identity,projectId,s.snapshot,proof);
+    crewReadGuard(identity);
+    return recordLocally(s,payload,proof,guard);
+  }
+  return prepare(identity,projectId,s,'REPAIR_EXECUTION_START','execution-start','start',payload);
 }
+async function fastTrackExecutionOperation(identity:QueueIdentity,s:Source,step:'start'|'finish',input:OfflineRecord,start?:OfflineRecord) {
+  const op:OfflineRecord={schemaVersion:1,originId:input.originId,effectId:input.originId,
+    kind:step==='start'?'REPAIR_EXECUTION_START':'REPAIR_EXECUTION_FINISH',originalActorId:identity.actor,sourceDeviceId:s.deviceId,
+    snapshotId:s.snapshot.id,taskId:s.snapshot.taskId,assignmentId:s.snapshot.assignmentId,taskVersion:s.snapshot.taskVersion,
+    dependencies:start?[start.originId]:[],claimedFinishedAt:step==='finish'?input.claimedAt:null,
+    fieldAction:null,fieldStart:null,fieldSubmission:null,
+    repair:{resourceId:s.repair.itemId,action:'execution-'+step,assessment:null,start:null,finish:null,[step]:input}};
+  op.corePayloadHash=await repairCoreHash(op,generateChecksum);crewReadGuard(identity);
+  return op;
+}
+
+/** A durable assessment and its retained API-146 proof are required before recording START. */
+export async function recordFastTrackOfflineStep(identity:QueueIdentity,projectId:string,taskId:string,step:'start'|'finish') {
+  crewReadGuard(identity);
+  const context=currentFieldContext(projectId,taskId);
+  if(!context||context.scope!==identity.scope||context.actor!==identity.actor||context.environment!==identity.environment)
+    throw Error('field_session_changed');
+  const runtime=await openFieldRuntime(context),draft=await loadFieldDraft(context,runtime);crewReadGuard(identity);
+  if(draft.command||draft.result||draft.supplement||draft.offlineStart||draft.visitObservation)throw Error('offline_repair_not_available');
+  if(step==='start'){
+    if(draft.offlineRepair||draft.repairClaim||!draft.captures.some(c=>c.purpose==='BEFORE')||
+      draft.captures.some(c=>c.purpose==='AFTER'||!signedCaptureReady(c)))throw Error('repair_field_source_invalid');
+    return prepareRepairStart(identity,projectId,taskId,draft,async(s,payload,{eligibility},guard)=>{
+      const op=await fastTrackExecutionOperation(identity,s,'start',payload);
+      draft.offlineRepair={schema:1,...normalOfflinePin(s),fastTrack:{
+        assessmentId:String(s.repair.currentAssessmentId),authorizationId:String(s.repair.authorizationId),
+        policyRevisionId:String(s.repair.policyRevisionId),policyContentHash:String(s.repair.policyContentHash),
+        eligibilityVersion:eligibility.version,windowStart:eligibility.originalVerifiedStart!,windowEnd:eligibility.executionExpiresAt!,
+      },assessmentDraft:JSON.stringify({measurements:draft.measurements,locationProof:draft.locationProof,captures:draft.captures}),operations:[op]};
+      await runtime.write(draft,guard);crewReadGuard(identity);
+      return draft;
+    });
+  }
+  const progress=draft.offlineRepair;
+  if(!progress?.fastTrack||normalOfflineFinish(draft)||draft.repairClaim)throw Error('offline_repair_not_available');
+  const s=await readFastTrackDossierSource(identity,projectId,taskId,progress);
+  const payload={originId:uuidv4(),executionStartId:progress.operations[0].effectId,claimedAt:new Date().toISOString(),
+    deviceId:progress.deviceId,monotonicMilliseconds:null,bootId:null};
+  validateRepairInput('finish',payload);
+  progress.operations.push(await fastTrackExecutionOperation(identity,s,'finish',payload,progress.operations[0]));
+  validateNormalOfflineProgress(progress,draft);
+  draft.repairClaim=normalOfflineLocalClaim(draft);
+  await runtime.write(draft);crewReadGuard(identity);
+  return draft;
+}
+
 async function offlineRepairFinishSource(identity:QueueIdentity,projectId:string,taskId:string) {
   const s=await source(identity,projectId,taskId);crewReadGuard(identity);
   if(s.repair.state!=='InProgress')throw Error('offline_repair_not_available');

@@ -68,13 +68,13 @@ function snapshotOperations(input:OfflineRecord[]):OfflineRecord[] {
 }
 
 /** No legacy queue/T06 journal conversion. FIELD remains an independently bounded capability. */
-export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard) {
-  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true,beforePersist,serverAssessmentOnly,persistenceGuard);
+export function prepareSignedRepairBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard,fastTrackDossier=false) {
+  return prepareSignedBatch(identity,projectId,registrationId,input,sha,true,beforePersist,serverAssessmentOnly,persistenceGuard,fastTrackDossier);
 }
 export function prepareSignedFieldBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256) {
   return prepareSignedBatch(identity,projectId,registrationId,input,sha,false);
 }
-async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard) {
+async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard,fastTrackDossier=false) {
   const offlineNative=crewOfflineNative(identity);
   requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
   if(!offlineNative||input.length<1||input.length>1000)throw Error('offline_batch_invalid');
@@ -107,6 +107,7 @@ async function prepareSignedBatch(identity:QueueIdentity,projectId:string,regist
   await beforePersist?.();crewReadGuard(identity);
   return journal.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/sync',key:uuidv4(),body,
     proof:{kind:'signed-field-batch',sourceBatchId:batchId,registrationId,deviceId:probe.deviceId,manifest,descriptors,
+      ...(fastTrackDossier?{fastTrackDossier:true}:{}),
       ...(serverAssessmentOnly?{serverAssessmentOnly:true}:{}),
       ...(operations.filter(o=>o.kind==='FIELD_START').length===1
         ?{fieldStartTaskId:operations.find(o=>o.kind==='FIELD_START')!.taskId}:{} )}},persistenceGuard);

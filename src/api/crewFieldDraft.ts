@@ -75,7 +75,7 @@ export function localFieldStartAllowsCapture(draft:FieldDraft|null,task:crew.Fie
 }
 export interface FieldRuntime {
   current: () => FieldContext | null;
-  read: () => Promise<FieldDraft | null>; write: (draft: FieldDraft) => Promise<void>;
+  read: () => Promise<FieldDraft | null>; write: (draft: FieldDraft, persistenceGuard?: import('./crewOfflineJournal').OfflinePrepareGuard) => Promise<void>;
   uuid: () => string; bytes: (uri: string) => Promise<Uint8Array>; hash: (bytes: Uint8Array) => Promise<string>;
   wait: () => Promise<void>; api: typeof crew;
   repairHistory?: () => Promise<RepairJournalRecord[]>;
@@ -226,7 +226,7 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
       check();
     },
     readSealedPhoto: capture => readCrewPhotoBytes(context, capture, () => sameContext(authContext,current())),
-    write: async draft=>{
+    write: async (draft,persistenceGuard)=>{
       check();if(!sameContext(draft,context))throw Error('field_session_changed');
       const {writeProtectedFieldDraft}=await import('./crewOfflineJournal');check();
       const rows=await db.getAllAsync<{id:string;payload:string}>(
@@ -263,7 +263,7 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
       }
       if(draft.command){const {writeOnlineFieldSubmissionDraft}=await import('./crewOfflineJournal');check();await writeOnlineFieldSubmissionDraft(db,target,draft);}
       else {
-        await writeProtectedFieldDraft(db,target,'T05B_FIELD',{...draft},draft,revisions.get(draft));
+        await writeProtectedFieldDraft(db,target,'T05B_FIELD',{...draft},draft,revisions.get(draft),persistenceGuard);
         revisions.set(draft,JSON.stringify(draft));
       }check();}, uuid: randomUUID,
     bytes: async uri => new Uint8Array(await new File(uri).arrayBuffer()), hash: sha256HexOfBytes,

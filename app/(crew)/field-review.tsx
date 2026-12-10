@@ -561,7 +561,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const linkedSubmission=!!latest?.id&&!!repairContext?.attempt?.attemptId&&repairContext.attempt.effectiveSubmissionId===latest.id;
   const frozen=!!draft?.command;
   const measurementFrozen=frozen||!!draft?.offlineRepair;
-  const normalCaptureAvailable=!draft?.offlineRepair||draft.offlineRepair.operations.length===3;
+  const normalCaptureAvailable=!draft?.offlineRepair||draft.offlineRepair.operations.length===(draft.offlineRepair.fastTrack?2:3);
   const visitAllowed=!!verifiedTask&&fieldVisitObservationAllowed(verifiedTask)&&!draft?.repairClaim&&!supplementMode;
   const positionSources=crewPositionSources(verifiedTask,positionGeometry);
   const positionInputError=crewPositionInputError(locationProof,chainage,positionSources.segments);

@@ -1,4 +1,4 @@
-import { readNormalOfflineSource as source, normalOfflinePin as pin, assertNormalOfflineSource as matches, normalOfflineLocalClaim as localClaim } from './crewNormalOfflineSource';
+import { readNormalOfflineSource as source, normalOfflinePin as pin, assertNormalOfflineSource as matches, normalOfflineLocalClaim as localClaim, readFastTrackDossierSource } from './crewNormalOfflineSource';
 export { verifyNormalOfflineCapture } from './crewNormalOfflineSource';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
@@ -35,6 +35,7 @@ export async function recordNormalOfflineStep(identity:QueueIdentity,projectId:s
   const s=await source(identity,projectId,taskId);await noPacket(identity,projectId,taskId);
   const {runtime,draft}=await load(identity,projectId,taskId);crewReadGuard(identity);
   const p=draft.offlineRepair;
+  if(p?.fastTrack)throw Error('normal_offline_not_available');
   if(p){validateNormalOfflineProgress(p,draft);matches(p,s);}
   const index=step==='assessment'?0:step==='start'?1:2;
   if((p?.operations.length??0)!==index||index===0&&draft.repairClaim)throw Error('normal_offline_step_invalid');
@@ -76,13 +77,13 @@ export async function sealNormalOfflineRepair(identity:QueueIdentity,projectId:s
     sameOfflineOperations(parseOfflineAttachedPreservingDecimals(row.body).operations as OfflineRecord[],p.operations));
   if(existing)return existing;
   if(!draft.captures.some(c=>c.purpose==='AFTER')||draft.captures.some(c=>!signedCaptureReady(c)))throw Error('normal_offline_after_required');
-  const s=await source(identity,projectId,taskId);matches(p,s);
+  const s=p.fastTrack?await readFastTrackDossierSource(identity,projectId,taskId,p):await source(identity,projectId,taskId);matches(p,s);
   const expected=JSON.stringify(draft);
   return prepareSignedRepairBatch(identity,projectId,p.registrationId,p.operations,generateChecksum,undefined,false,async tx=>{
     const current=await tx.getAllAsync<{payload:string}>('SELECT payload FROM local_draft WHERE kind=?','T05B_FIELD');crewReadGuard(identity);
     if(!current.some(row=>row.payload===expected))throw Error('offline_journal_cas_failed');
     return ()=>crewReadGuard(identity);
-  });
+  },!!p.fastTrack);
 }
 function matchingAttempt(row: RepairJournalRecord, draft: Awaited<ReturnType<typeof loadFieldDraft>>): boolean {
   const claim = draft.repairClaim, cmd = draft.command;
