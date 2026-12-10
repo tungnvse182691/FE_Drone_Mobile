@@ -1,4 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm'),{randomUUID:id}=require('node:crypto');
+const {ready,missing,bridge}=require('./helpers/crew-native-capability.cjs');
+const loadCapabilityWorkflow=()=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflineWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>n.includes('offline-crypto')?bridge(id()):{}});return m.exports;};
+const {offlineNativeBlock}=loadCapabilityWorkflow();
 const sameOfflinePartition=(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition;
 function setup(){let active=true,rows=[],calls=[];const identity={actor:'actor',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'},project='project',task='task';
  const guard=()=>{if(!active)throw Error('session_changed');};
@@ -9,17 +12,17 @@ function setup(){let active=true,rows=[],calls=[];const identity={actor:'actor',
 }
 test('preparation explains native capability without creating keys or dispatching',async()=>{
  const identity={actor:'crew',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'};
- const capability={available:true,apiLevel:34,signingUsable:true,agreementUsable:true,securityLevel:{signing:'TRUSTED_ENVIRONMENT',agreement:'TRUSTED_ENVIRONMENT'}};
- for(const [cap,gate,reason] of [
-  [{...capability,available:false,apiLevel:0},false,'MODULE_UNAVAILABLE'],
-  [{...capability,apiLevel:27},false,'ANDROID_UNSUPPORTED'],
-  [{...capability,apiLevel:28,securityProfile:'UNAVAILABLE',reason:'ANDROID_API_UNSUPPORTED'},false,'ANDROID_UNSUPPORTED'],
-  [{...capability,apiLevel:28,securityProfile:'KEYSTORE_SIGN_WRAPPED_ECDH',keysetStatus:'PARTIAL_OR_LOST',signingUsable:false,agreementUsable:false,reason:'KEY_LOSS_RECOVERY_REQUIRED'},false,'KEY_UNAVAILABLE'],
-  [capability,true,'NATIVE_ACCEPTANCE_PENDING'],
-  [{...capability,signingUsable:false,securityLevel:{signing:'SOFTWARE',agreement:'TRUSTED_ENVIRONMENT'}},false,'KEY_UNAVAILABLE'],
+ const capability=ready;
+ for(const [cap,reason] of [
+  [{...capability,available:false,apiLevel:0},'MODULE_UNAVAILABLE'],
+  [{...capability,apiLevel:27},'ANDROID_UNSUPPORTED'],
+  [{...capability,apiLevel:28,securityProfile:'UNAVAILABLE',reason:'ANDROID_API_UNSUPPORTED'},'ANDROID_UNSUPPORTED'],
+  [{...capability,apiLevel:28,securityProfile:'KEYSTORE_SIGN_WRAPPED_ECDH',keysetStatus:'PARTIAL_OR_LOST',signingUsable:false,agreementUsable:false,reason:'KEY_LOSS_RECOVERY_REQUIRED'},'KEY_LOST'],
+  [{...capability,securityProfile:'WRAPPED_SOFTWARE'},'NATIVE_ACCEPTANCE_PENDING'],
+  [{...capability,signingUsable:false,securityLevel:{signing:'SOFTWARE',agreement:'TRUSTED_ENVIRONMENT'}},'KEY_UNAVAILABLE'],
  ]){
   const m={exports:{}};let journalReads=0;
-  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({deviceId:'device',capability:cap})},'./crewOfflineJournal':{openOfflineJournal:async()=>{journalReads++;return{list:async()=>[]};}},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{if(gate)throw Error('BLOCKED_NATIVE');}}};
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({deviceId:'device',capability:cap})},'./crewOfflineJournal':{openOfflineJournal:async()=>{journalReads++;return{list:async()=>[]};}},'./crewOfflineWorkflow':{offlineNativeBlock}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
   const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
   assert.equal(result.status,'UNAVAILABLE');assert.equal(result.reason,reason);assert.equal(journalReads,0);
@@ -28,20 +31,20 @@ test('preparation explains native capability without creating keys or dispatchin
 
 test('read-only capability distinguishes fresh missing keys from lost registered keys and rejects stale sessions',async()=>{
  const identity={actor:'crew',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'};
- for(const mode of ['fresh','registered','probe-error','session-change']){
+ for(const mode of ['fresh','registered','registered-other-project','probe-error','session-change']){
   let active=true,reads=0;const m={exports:{}};
-  const rows=mode==='registered'?[{identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}}]:[];
+  const rows=mode.startsWith('registered')?[{identity,projectId:mode==='registered'?'project':'other-project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}}]:[];
   const before=JSON.stringify(rows);
   const deps={
    './crewSafetyWorkflow':{crewReadGuard:()=>{if(!active)throw Error('session_changed');}},
-   './crewOfflineDevice':{inspectOfflineDevice:async()=>{if(mode==='probe-error')throw Error('native_probe_error');if(mode==='session-change')active=false;return {capability:{available:true,apiLevel:34,signingUsable:false,agreementUsable:false,securityLevel:{signing:'MISSING',agreement:'MISSING'}}};}},
+   './crewOfflineDevice':{inspectOfflineDevice:async()=>{if(mode==='probe-error')throw Error('native_probe_error');if(mode==='session-change')active=false;return {capability:missing};}},
    './crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>{reads++;return {list:async()=>rows};}},
-   './crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},
+   './crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
   const inspect=()=>m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
   if(mode==='probe-error'||mode==='session-change'){await assert.rejects(inspect(),mode==='probe-error'?/native_probe_error/:/session_changed/);assert.equal(reads,0);}
-  else {const result=await inspect();assert.equal(result.status,mode==='fresh'?'NOT_DOWNLOADED':'UNAVAILABLE');assert.equal(result.reason,mode==='fresh'?undefined:'KEY_UNAVAILABLE');assert.equal(JSON.stringify(rows),before);}
+  else {const result=await inspect();assert.equal(result.status,mode==='fresh'?'NOT_DOWNLOADED':'UNAVAILABLE');assert.equal(result.reason,mode==='fresh'?undefined:'KEY_LOST');assert.equal(JSON.stringify(rows),before);}
  }
 });
 
@@ -52,7 +55,7 @@ test('snapshot download retains only a matching API-080 editor source',async()=>
   const snapshot={id:'snapshot',taskId:'task',assignmentId:'assignment',originalActorId:'crew',taskVersion:'version'};
   const detail={id:'task',projectId:'project',assignedToUserId:'crew',assignmentId:'assignment',version:match?'version':'stale',mode:'NORMAL',status:'InProgress',defectId:'defect'};
   let saved=0;const m={exports:{}};
-  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[{id:'enrollment',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}},{id:'snapshot',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'snapshot'},body:JSON.stringify({taskId:'task',deviceRegistrationId:'registration'}),receipt:snapshot}]}),sameOfflinePartition},'./crewOfflineDevice':{},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},'./crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:detail,etag:'"version"'}),validateCrewTaskDetail:()=>{},crewTaskFromWire:(_item,data)=>({id:data.id,projectId:data.projectId,detail:data,etag:'"version"'})},'./crewOfflineEditorSource':{retainCrewEditorSource:async()=>{saved++;}},'../utils/uuid':{uuidv4:id}};
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[{id:'enrollment',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}},{id:'snapshot',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'snapshot'},body:JSON.stringify({taskId:'task',deviceRegistrationId:'registration'}),receipt:snapshot}]}),sameOfflinePartition},'./crewOfflineDevice':{},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},'./crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:detail,etag:'"version"'}),validateCrewTaskDetail:()=>{},crewTaskFromWire:(_item,data)=>({id:data.id,projectId:data.projectId,detail:data,etag:'"version"'})},'./crewOfflineEditorSource':{retainCrewEditorSource:async()=>{saved++;}},'../utils/uuid':{uuidv4:id}};
   vm.runInNewContext(ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]});
   assert.equal((await m.exports.downloadCrewOfflineTask(identity,'project','task')).id,'snapshot');
   assert.equal(saved,match?1:0);
@@ -84,7 +87,7 @@ test('preparation marks a consumed signed snapshot for explicit refresh without 
  for(const mode of ['consumed','fresh','foreign-environment','other-task','pending']){
   const batch={identity:mode==='foreign-environment'?{...identity,environment:'other'}:identity,projectId:'project',phase:mode==='pending'?'PREPARED':'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:mode==='other-task'?'other':'task',snapshotId:mode==='fresh'?'previous-snapshot':'snapshot',kind:'REPAIR_ASSESSMENT'}]})};
   const rows=[...base,batch],before=JSON.stringify(rows),m={exports:{}};
-  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{available:true,apiLevel:34,signingUsable:true,agreementUsable:true,securityLevel:{signing:'TRUSTED_ENVIRONMENT',agreement:'TRUSTED_ENVIRONMENT'}}})},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{}},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:ready})},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{}});
   const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task','v1');
   assert.equal(result.status,mode==='consumed'?'NEEDS_UPDATE':'READY',mode);
@@ -197,7 +200,7 @@ test('integration: real SQLite journal + real prepareDeviceSnapshot + mocked tra
   './crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:{id:task,projectId:project,assignedToUserId:actor,assignmentId:assignment,version:taskVersion,mode:'NORMAL',status:'InProgress',defectId:id()},etag:`"${taskVersion}"`}),isCrewResourceId:isUuid,validateCrewTaskDetail:()=>{}},
   './crewSafetyWorkflow':{crewReadGuard:()=>{}},
   './crewOfflineWorkflow':{
-   crewOfflineNative:()=>({installationId:async()=>deviceId,capability:async()=>({signingUsable:true,agreementUsable:true}),createKeys:async()=>({signingUsable:true,agreementUsable:true}),publicKeys:async()=>({signingPublicKey:'pk-sign',encryptionPublicKey:'pk-enc'})}),
+   crewOfflineNative:()=>({installationId:async()=>deviceId,capability:async()=>({signingUsable:true,agreementUsable:true}),createKeys:async()=>({signingUsable:true,agreementUsable:true}),publicKeys:async()=>({signingPublicKey:'pk-sign',encryptionPublicKey:'pk-enc'}),signManifest:async()=>'test-signature',verifyManifest:async()=>true}),
    deviceBinding:()=>'bound',
    inspectOfflineDevice:async()=>({deviceId,capability:{signingUsable:true,agreementUsable:true}}),
    offlineProjectPath:p=>`/projects/${p}/offline`,
@@ -207,9 +210,9 @@ test('integration: real SQLite journal + real prepareDeviceSnapshot + mocked tra
    validateDevice:()=>{if(serverRevokedAt)throw Error('offline_device_invalid_or_revoked');},
    validateSnapshot:()=>{},
   },
-  './crewOfflineCrypto':{offlineSigningPublicKey:()=>{}},
+  './crewOfflineCrypto':{offlineSigningPublicKey:()=>{},offlineP1363:()=>{}},
   './crewOfflineJournal':journalMod,
-  '../../modules/roadguard-offline-crypto':{offlineQaNativeFor:()=>null,offlineNative:{installationId:async()=>deviceId,capability:async()=>({signingUsable:true,agreementUsable:true}),createKeys:async()=>({signingUsable:true,agreementUsable:true}),publicKeys:async()=>({signingPublicKey:'pk-sign',encryptionPublicKey:'pk-enc'})}},
+  '../../modules/roadguard-offline-crypto':{offlineQaNativeFor:()=>null,offlineNative:{installationId:async()=>deviceId,capability:async()=>({signingUsable:true,agreementUsable:true}),createKeys:async()=>({signingUsable:true,agreementUsable:true}),publicKeys:async()=>({signingPublicKey:'pk-sign',encryptionPublicKey:'pk-enc'}),signManifest:async()=>'test-signature',verifyManifest:async()=>true}},
  });
  const prepMod=loadMod('src/api/crewOfflinePreparation.ts',{
   '../utils/uuid':{uuidv4:id},
@@ -287,9 +290,9 @@ function interruptedDeviceFixture(){
  const load=(file,deps)=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n],Date,JSON});return m.exports;};
  const journal=load('src/api/crewOfflineJournal.ts',{'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../offline/upload-queue':{currentQueueIdentity:()=>current,sameQueueIdentity:same}});
  const client={get:async path=>{calls.push({method:'GET',path});if(onRead)await onRead();return {data:path.includes('/devices/')?device:snapshot};},post:async(path,body,config)=>{calls.push({method:'POST',path,body,config});if(onPost)await onPost();return {data:path.endsWith('/devices')?device:snapshot};}};
- const workflow=load('src/api/crewOfflineWorkflow.ts',{'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x),isRepairItemVersion:x=>x===snapshot.taskVersion},'./crewOfflineJournal':journal,'../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:true}});
+ const workflow=load('src/api/crewOfflineWorkflow.ts',{'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x),isRepairItemVersion:x=>x===snapshot.taskVersion},'./crewOfflineJournal':journal,'../../modules/roadguard-offline-crypto':{...bridge(deviceId),offlineNative:{...bridge(deviceId).offlineNative,publicKeys:async()=>keys}}});
  const taskApi={getFieldInspectionTaskDetailReal:async()=>({data:{id:task,projectId:project,assignedToUserId:old.actor,assignmentId:assignment,version:snapshot.taskVersion,status:'InProgress',mode:'INSPECT_AND_REPAIR',defectId:id()},etag:'etag'}),validateCrewTaskDetail:()=>{},crewTaskFromWire:(_r,d)=>({id:task,projectId:project,detail:d}),isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x)};
- const api=load('src/api/crewOfflineDevice.ts',{'../utils/uuid':{uuidv4:id},'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':taskApi,'./crewOfflineCrypto':{offlineSigningPublicKey:()=>{}},'./crewOfflineJournal':journal,'./crewOfflineWorkflow':workflow,'../../modules/roadguard-offline-crypto':{offlineNative:{installationId:async()=>deviceId,capability:async()=>({signingUsable:true,agreementUsable:true}),publicKeys:async()=>keys},offlineQaNativeFor:()=>null}});
+ const api=load('src/api/crewOfflineDevice.ts',{'../utils/uuid':{uuidv4:id},'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':taskApi,'./crewOfflineCrypto':{offlineSigningPublicKey:()=>{},offlineP1363:()=>{}},'./crewOfflineJournal':journal,'./crewOfflineWorkflow':workflow,'../../modules/roadguard-offline-crypto':{offlineNative:{installationId:async()=>deviceId,capability:async()=>({signingUsable:true,agreementUsable:true}),publicKeys:async()=>keys},offlineQaNativeFor:()=>null}});
  const preparation=load('src/api/crewOfflinePreparation.ts',{'./crewOfflineDevice':api,'./crewOfflineWorkflow':workflow,'./crewOfflineJournal':journal,'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':taskApi,'./crewOfflineEditorSource':{retainCrewEditorSource:async()=>{}},'../utils/uuid':{uuidv4:id}});
  const prepare=async(kind)=>{const j=await journal.openOfflineJournal(old);return j.prepare({id:id(),identity:old,projectId:project,path:`/projects/${project}/offline/${kind==='enrollment'?'devices':'snapshots'}`,key:id(),body:JSON.stringify(kind==='enrollment'?{deviceId,...keys}:{deviceRegistrationId:regId,taskId:task}),proof:{kind,taskId:task,assignmentId:assignment,taskVersion:snapshot.taskVersion}});};
  return {api,preparation,journal,workflow,old,owner,project,task,device,snapshot,prepare,calls,close:()=>raw.close(),set current(v){current=v;},set keys(v){keys=v;},set onPost(v){onPost=v;},set onRead(v){onRead=v;}};

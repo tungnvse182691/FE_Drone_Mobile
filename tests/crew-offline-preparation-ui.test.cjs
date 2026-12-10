@@ -61,11 +61,12 @@ test('capability inspection failure retries a read, and successful focus clears 
 });
 
 
-test('Release signing gate shows one plain-language draft section', async () => {
+test('Native signing unavailable stays distinct from a network failure', async () => {
  const h = fixture({initialStatus:'UNAVAILABLE',reason:'NATIVE_ACCEPTANCE_PENDING',onOpenLocalDraft:()=>{}});
  await h.s.flush();
  assert.match(h.text(), /Lưu nháp trên máy/);
- assert.match(h.text(), /Cần kết nối mạng để gửi hồ sơ/);
+ assert.match(h.text(), /chưa xác nhận được khả năng ký ngoại tuyến/);
+ assert.doesNotMatch(h.text(), /Cần kết nối mạng/);
  assert.doesNotMatch(h.text(), /nghiệm thu|bản phát hành|Ký ngoại tuyến chưa khả dụng/);
  assert.equal(h.buttons().length, 1);
  assert.equal(h.button().props.title, 'Mở hồ sơ để lưu nháp');

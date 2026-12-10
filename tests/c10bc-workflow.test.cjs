@@ -1,4 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),axios=require('axios'),{randomUUID}=require('node:crypto');
+const {ready,missing,bridge}=require('./helpers/crew-native-capability.cjs');
 test('admission continuation binds every source identity and signed capture without rewriting the batch',()=>{
  const a=load('src/api/crewOfflineAdmission.ts',new Proxy({},{has:()=>true,get:()=>({})}));
  const identity={actor:randomUUID()},origin=randomUUID(),capture=randomUUID(),source=randomUUID(),registration=randomUUID();
@@ -20,17 +21,36 @@ const {discoveryRequiresOnlineStart}=load('src/api/crewOfflineField.ts',{
  './crewOfflineDevice':{},'./crewOfflineWorkflow':{},'./crewOfflineJournal':{},'./crewOfflineProtocol':{},
  '../offline/crewSignedSync':{},'../offline/checksum':{},'../utils/uuid':{},'./crewFieldDraft':{},'./crewAssignmentAuthority':{},
 });
-function setup(native=true){const project=randomUUID(),actor=randomUUID(),scope='session-A';const i={actor,role:'REPAIR_CREW',scope,environment:'http://fixture/api/v1',partition:'fixture'};let current=i,calls=[],error=null,switchDuring=false;
+function setup(native=true){const project=randomUUID(),actor=randomUUID(),scope='session-A',device=randomUUID();const i={actor,role:'REPAIR_CREW',scope,environment:'http://fixture/api/v1',partition:'fixture'};let current=i,calls=[],error=null,switchDuring=false;
  const guard=x=>{if(x.actor!==current.actor||x.scope!==current.scope||x.role!=='REPAIR_CREW'||x.environment!==current.environment)throw Error('crew_session_changed');};
  const client=axios.create({baseURL:i.environment,adapter:async c=>{calls.push(c);if(switchDuring)current={...i,actor:randomUUID(),scope:'session-B'};if(error)throw error;return {status:200,data:{id:randomUUID()},headers:{},config:c};}});
  const phases=[];const journal={transition:async(r,p,receipt)=>{guard(r.identity);phases.push(p);return {...r,phase:p,...(receipt?{receipt}:{})};}};
  const api={isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x)&&!/^0+-0+-0+-0+-0+$/.test(x),isRepairItemVersion:x=>['AAAAAAAAB9E=','AAAAAAAAB9I='].includes(x)};
- const deps={'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':api,'./crewOfflineJournal':{openOfflineJournal:async()=>journal},'../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:native,offlineQaNativeFor:()=>null}};
+ const provider=bridge(device);
+ if(!native)provider.offlineNative=null;
+ const deps={'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':api,'./crewOfflineJournal':{openOfflineJournal:async()=>journal},'../../modules/roadguard-offline-crypto':provider};
  const w=load('src/api/crewOfflineWorkflow.ts',deps);
  const record={schema:1,phase:'PREPARED',id:randomUUID(),identity:i,projectId:project,path:`/projects/${project}/offline/devices`,key:randomUUID(),body:'{"deviceId":"synthetic-only"}',proof:{kind:'enrollment'}};
  return {w,i,project,record,phases,calls,deps,setError:e=>error=e,switchDuring:()=>switchDuring=true,switch:()=>current={...i,scope:'B'}};
 }
 test('C10BC native acceptance gate denies every POST before journal/network',async()=>{const h=setup(false);await assert.rejects(h.w.dispatchOfflineIntent(h.record),/BLOCKED_NATIVE/);assert.equal(h.calls.length,0);assert.equal(h.phases.length,0);});
+test('Android 9 admits only reported Keystore custody, permits fresh provisioning and blocks lost keys before POST',async()=>{
+ const h=setup(), provider=h.deps['../../modules/roadguard-offline-crypto'].offlineNative;
+ assert.equal(h.w.offlineNativeBlock(h.i,ready),null);
+ assert.equal(h.w.offlineNativeBlock(h.i,missing,true),null);
+ assert.equal(h.w.offlineNativeBlock(h.i,missing),'KEY_UNAVAILABLE');
+ assert.equal(h.w.offlineNativeBlock(h.i,{...ready,securityProfile:'WRAPPED_SOFTWARE'}),'NATIVE_ACCEPTANCE_PENDING');
+ assert.equal(h.w.offlineNativeBlock(h.i,{...ready,securityProfile:'HARDWARE_PROTECTED',apiLevel:34,
+  securityLevel:{signing:'STRONGBOX',agreement:'TRUSTED_ENVIRONMENT'}}),null);
+ for(const cap of [{...ready,keysetStatus:'PARTIAL_OR_LOST'},{...ready,securityLevel:{...ready.securityLevel,wrapping:'EXPORTABLE_INVALID'}},missing]){
+  provider.capability=async()=>cap;
+  await assert.rejects(h.w.dispatchOfflineIntent(h.record),/KEY_LOSS_RECOVERY_REQUIRED|BLOCKED_NATIVE/);
+ }
+ assert.deepEqual(h.calls,[]);assert.deepEqual(h.phases,[]);
+ provider.capability=async()=>{h.switch();return ready;};
+ await assert.rejects(h.w.dispatchOfflineIntent(h.record),/session_changed/);
+ assert.deepEqual(h.calls,[]);assert.deepEqual(h.phases,[]);
+});
 test('C10BC offline transport preserves exact bytes and key after UNKNOWN_OUTCOME',async()=>{const h=setup();h.setError(Error('timeout'));await assert.rejects(h.w.dispatchOfflineIntent(h.record),/timeout/);assert.deepEqual(h.phases,['IN_FLIGHT','UNKNOWN_OUTCOME']);h.setError(null);const r=await h.w.dispatchOfflineIntent({...h.record,phase:'UNKNOWN_OUTCOME'});assert.equal(r.phase,'RECEIVED');assert.equal(h.calls[0].data,h.calls[1].data);assert.equal(h.calls[0].headers.get('Idempotency-Key'),h.record.key);assert.equal(h.calls[1].headers.get('Idempotency-Key'),h.record.key);});
 
 test('FIELD sender reads latest durable row and rejects changed bytes or foreign kind before HTTP',async()=>{
@@ -69,7 +89,7 @@ test('C10BC signed FIELD preparation preserves negative zero, freezes source, jo
  const op={schemaVersion:1,originId:origin,effectId:origin,kind:'FIELD_SUBMISSION',originalActorId:h.i.actor,sourceDeviceId:device,snapshotId:snapshot,taskId:task,assignmentId:assignment,taskVersion:'AAAAAAAAB9E=',corePayloadHash:'0'.repeat(64),dependencies:[],claimedFinishedAt:null,fieldStart:null,repair:null,fieldAction:null,
  fieldSubmission:{originId:origin,startOriginId:randomUUID(),deviceId:device,captureType:'BEFORE',locationProof:{kind:'GPS',longitude:-0,latitude:10}}};
  op.corePayloadHash=await p.fieldCoreHash(op,sha);
- const module=load('src/offline/crewSignedSync.ts',{'../api/crewApi':{},'./upload-queue':{},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineProtocol':p,'../api/crewOfflineCrypto':{offlineP1363:()=>{}},'../api/crewOfflineDevice':{crewOfflineNative:()=>({publicKeys:async()=>({signingPublicKey:'sign',encryptionPublicKey:'enc'}),signManifest:async()=>{signs++;return 'synthetic-public-signature';},verifyManifest:async()=>true}),inspectOfflineDevice:async()=>{op.fieldSubmission.locationProof.latitude=99;return {deviceId:device,capability:{signingUsable:true,agreementUsable:true}};},deviceBinding:()=> 'bound',readLocalOfflineSources:async()=>({device:{id:registration,deviceId:device,actorId:h.i.actor,role:'RepairCrew',revokedAt:null,signingPublicKey:'sign',encryptionPublicKey:'enc'},snapshots:[{id:snapshot,taskId:task,assignmentId:assignment,originalActorId:h.i.actor,deviceRegistrationId:registration,taskVersion:'AAAAAAAAB9E=',assignmentHash:'a'.repeat(64),contentHash:'b'.repeat(64),snapshot:{source:'server'}}]})},
+ const module=load('src/offline/crewSignedSync.ts',{'../api/crewApi':{},'./upload-queue':{},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineProtocol':p,'../api/crewOfflineCrypto':{offlineP1363:()=>{}},'../api/crewOfflineDevice':{crewOfflineNative:()=>({publicKeys:async()=>({signingPublicKey:'sign',encryptionPublicKey:'enc'}),signManifest:async()=>{signs++;return 'synthetic-public-signature';},verifyManifest:async()=>true}),inspectOfflineDevice:async()=>{op.fieldSubmission.locationProof.latitude=99;return {deviceId:device,capability:ready};},deviceBinding:()=> 'bound',readLocalOfflineSources:async()=>({device:{id:registration,deviceId:device,actorId:h.i.actor,role:'RepairCrew',revokedAt:null,signingPublicKey:'sign',encryptionPublicKey:'enc'},snapshots:[{id:snapshot,taskId:task,assignmentId:assignment,originalActorId:h.i.actor,deviceRegistrationId:registration,taskVersion:'AAAAAAAAB9E=',assignmentHash:'a'.repeat(64),contentHash:'b'.repeat(64),snapshot:{source:'server'}}]})},
  '../api/crewOfflineWorkflow':{...h.w,readOfflineResource:async()=>{throw Error('API unreachable: preparation must remain local');}},
  '../../modules/roadguard-offline-crypto':{offlineNative:{publicKeys:async()=>({signingPublicKey:'sign',encryptionPublicKey:'enc'}),signManifest:async()=>{signs++;return 'synthetic-public-signature';},verifyManifest:async()=>true}},'../api/crewOfflineJournal':{openOfflineJournal:async()=>({prepare:async r=>{saved=r;return {...r,phase:'PREPARED'};}})},'../utils/uuid':{uuidv4:randomUUID}});
  const r=await module.prepareSignedFieldBatch(h.i,h.project,registration,[op],sha);assert.equal(r.phase,'PREPARED');assert.match(saved.body,/"longitude":-0/);assert.match(saved.body,/"latitude":10/);assert.equal(signs,1);assert.equal(h.calls.length,0);
@@ -89,7 +109,7 @@ test('REPAIR signer requires actual item version and binding, preserves typed ha
  const op={schemaVersion:1,originId:origin,effectId:origin,kind:'REPAIR_ASSESSMENT',originalActorId:h.i.actor,sourceDeviceId:device,snapshotId:snapshot.id,taskId:task,assignmentId:assignment,taskVersion:snapshot.taskVersion,dependencies:[],claimedFinishedAt:null,fieldStart:null,fieldSubmission:null,fieldAction:null,repair:{resourceId:item,action:'assessment',assessment:{originId:origin,fieldFirstStartId:randomUUID(),deviceId:device,measurements:[],evidence:[],locationProof:null}}};
  op.corePayloadHash=await p.repairCoreHash(op,sha);
  const native={publicKeys:async()=>({signingPublicKey:'sign',encryptionPublicKey:'enc'}),signManifest:async()=>{signs++;return 'test-only';},verifyManifest:async()=>true};
- const s=load('src/offline/crewSignedSync.ts',{'../api/crewApi':{},'../api/crewOfflineWorkflow':{...h.w},'../api/crewOfflineProtocol':p,'../api/crewOfflineCrypto':{offlineP1363:()=>{}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineDevice':{crewOfflineNative:()=>native,inspectOfflineDevice:async()=>({deviceId:device,capability:{signingUsable:true,agreementUsable:true}}),deviceBinding:()=> 'binding',readLocalOfflineSources:async()=>({device:{id:registration,deviceId:device,actorId:h.i.actor,role:'RepairCrew',revokedAt:null,signingPublicKey:'sign',encryptionPublicKey:'enc'},snapshots:[snapshot]})},'../api/crewOfflineJournal':{openOfflineJournal:async()=>({prepare:async r=>{saved=r;return {...r,phase:'PREPARED'};}})},'../../modules/roadguard-offline-crypto':{},'../utils/uuid':{uuidv4:randomUUID}});
+ const s=load('src/offline/crewSignedSync.ts',{'../api/crewApi':{},'../api/crewOfflineWorkflow':{...h.w},'../api/crewOfflineProtocol':p,'../api/crewOfflineCrypto':{offlineP1363:()=>{}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineDevice':{crewOfflineNative:()=>native,inspectOfflineDevice:async()=>({deviceId:device,capability:ready}),deviceBinding:()=> 'binding',readLocalOfflineSources:async()=>({device:{id:registration,deviceId:device,actorId:h.i.actor,role:'RepairCrew',revokedAt:null,signingPublicKey:'sign',encryptionPublicKey:'enc'},snapshots:[snapshot]})},'../api/crewOfflineJournal':{openOfflineJournal:async()=>({prepare:async r=>{saved=r;return {...r,phase:'PREPARED'};}})},'../../modules/roadguard-offline-crypto':{},'../utils/uuid':{uuidv4:randomUUID}});
  assert.equal(typeof s.prepareSignedRepairBatch,'function');
  await s.prepareSignedRepairBatch(h.i,h.project,registration,[op],sha);assert.equal(signs,1);assert.equal(JSON.parse(saved.body).operations[0].repair.resourceId,item);
  for(const change of [{itemVersion:'task-etag'},{taskId:randomUUID()},{assignmentId:randomUUID()},{crewId:randomUUID()},{itemId:randomUUID()},{bindingId:null},{executeAuthority:null}]){

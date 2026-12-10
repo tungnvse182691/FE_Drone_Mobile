@@ -2,7 +2,7 @@ import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type OfflinePrepareGuard } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, prepareDeviceEnrollment, prepareDeviceSnapshot, reconcileDeviceIntent, recoverInterruptedDeviceIntent } from './crewOfflineDevice';
-import { dispatchOfflineIntent, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, validateRepairSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
+import { dispatchOfflineIntent, offlineNativeBlock, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, validateRepairSnapshot, type DeviceRegistration, type SourceSnapshot, type OfflineNativeBlock } from './crewOfflineWorkflow';
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, isCrewResourceId, crewTaskFromWire, validateCrewTaskDetail, type RepairEligibilityReadView } from './crewApi';
 import { retainCrewEditorSource, readCrewEditorSource } from './crewOfflineEditorSource';
 import { uuidv4 } from '../utils/uuid';
@@ -112,7 +112,7 @@ export type CrewOfflinePreparationStatus =
 
 export interface CrewOfflinePreparationState {
   status: CrewOfflinePreparationStatus;
-  reason?: 'MODULE_UNAVAILABLE' | 'ANDROID_UNSUPPORTED' | 'NATIVE_ACCEPTANCE_PENDING' | 'KEY_UNAVAILABLE' | 'DEVICE_REVOKED';
+  reason?: OfflineNativeBlock | 'DEVICE_REVOKED';
   snapshot: SourceSnapshot | null;
   editorReady: boolean;
 }
@@ -130,7 +130,7 @@ export async function downloadCrewOfflineTask(identity:QueueIdentity,projectId:s
 }
 
 export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,projectId:string,taskId:string,refresh=false):Promise<OfflineTaskDownloadResult> {
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
+  await requireOfflineNativeAcceptance(identity,undefined,true);crewReadGuard(identity);
   const journal=await openOfflineJournal(identity);
   const owned=(r:OfflineJournalRecord)=>r.identity.actor===identity.actor&&r.identity.role===identity.role&&
     r.identity.environment===identity.environment&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition;
@@ -199,10 +199,11 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
 /** Explicit online re-verification of an existing RECONCILED device registration after re-login. */
 export async function reconcileDeviceSessionForProject(identity:QueueIdentity,projectId:string,taskId:string,registrationOnly?:string,signal?:AbortSignal,expectedDeviceId?:string):Promise<DeviceRegistration> {
   const guard=()=>{if(signal?.aborted)throw Error('offline_recovery_cancelled');crewReadGuard(identity);};
-  requireOfflineNativeAcceptance(identity);guard();
+  guard();
   const native=crewOfflineNative(identity);
   const probe=await inspectOfflineDevice(identity);guard();
-  if(!native||!probe.deviceId||!probe.capability.signingUsable||!probe.capability.agreementUsable)throw Error('BLOCKED_NATIVE');
+  await requireOfflineNativeAcceptance(identity,probe.capability);guard();
+  if(!native||!probe.deviceId)throw Error('BLOCKED_NATIVE');
   if(expectedDeviceId!==undefined&&probe.deviceId!==expectedDeviceId)throw Error('offline_device_key_mismatch');
   const journal=await openOfflineJournal(identity),rows=await journal.list();guard();
   const registrations=rows.filter(r=>r.projectId===projectId&&r.proof.kind==='enrollment');
@@ -271,27 +272,9 @@ export async function inspectCrewOfflinePreparationState(
     // unsupported hardware, and this inspection must never generate keys.
     const {capability: cap} = await inspectOfflineDevice(identity);
     crewReadGuard(identity);
-    if (!cap.available) return {status:'UNAVAILABLE', reason:'MODULE_UNAVAILABLE', snapshot:null, editorReady:false};
-    if (
-      cap.securityProfile === 'UNAVAILABLE' ||
-      cap.reason === 'ANDROID_API_UNSUPPORTED' ||
-      (cap.securityProfile === undefined && cap.apiLevel < 28)
-    ) {
-      return {status:'UNAVAILABLE', reason:'ANDROID_UNSUPPORTED', snapshot:null, editorReady:false};
-    }
-    requireOfflineNativeAcceptance(identity);
-    if (cap.keysetStatus === 'PARTIAL_OR_LOST' || cap.reason === 'KEY_LOSS_RECOVERY_REQUIRED') {
-      return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
-    }
-    const levels = [cap.securityLevel.signing, cap.securityLevel.agreement];
-    missingKeys = cap.keysetStatus === 'MISSING' || levels.every(level => level === 'MISSING');
-    if (missingKeys && cap.canProvision === false) {
-      return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
-    }
-    if ((!cap.signingUsable || !cap.agreementUsable) && !missingKeys) {
-      return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
-    }
-    crewReadGuard(identity);
+    const reason=offlineNativeBlock(identity,cap,true);
+    if(reason)return {status:'UNAVAILABLE',reason,snapshot:null,editorReady:false};
+    missingKeys=cap.keysetStatus==='MISSING';
   } catch (error) {
     crewReadGuard(identity);
     if ((error as Error)?.message === 'BLOCKED_NATIVE') {
@@ -305,6 +288,9 @@ export async function inspectCrewOfflinePreparationState(
   const journal = await openOfflineJournal(identity);
   const rows = await journal.list();
   crewReadGuard(identity);
+  if(missingKeys&&rows.some(r=>sameOfflinePartition(r.identity,identity)&&r.proof.kind==='enrollment')){
+    return {status:'UNAVAILABLE',reason:'KEY_LOST',snapshot:null,editorReady:false};
+  }
 
   const sessionConfirms = rows.filter(r => r.projectId === projectId && owned(r) && r.phase === 'RECONCILED' && r.proof.kind === 'session-confirm');
   const confirmedRegistrations = new Set(sessionConfirms.map(r => String(r.proof.registrationId)));
@@ -316,7 +302,6 @@ export async function inspectCrewOfflinePreparationState(
   }
   const reg = registrations[0];
   if (reg) {
-    if (missingKeys) return {status:'UNAVAILABLE', reason:'KEY_UNAVAILABLE', snapshot:null, editorReady:false};
     if (reg.phase !== 'RECONCILED') {
       return { status: 'NEEDS_CONFIRMATION', snapshot: null, editorReady: false };
     }
@@ -381,7 +366,7 @@ export async function recoverAndDownloadCrewOfflineTask(
   serverVersion?: string,
   forceRefresh = false,
 ): Promise<OfflineTaskDownloadResult> {
-  requireOfflineNativeAcceptance(identity);
+  await requireOfflineNativeAcceptance(identity,undefined,true);
   crewReadGuard(identity);
   const owned = (r: OfflineJournalRecord) =>
     r.identity.actor === identity.actor && r.identity.role === identity.role &&

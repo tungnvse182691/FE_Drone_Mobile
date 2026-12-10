@@ -9,7 +9,7 @@ test('production native bridge exposes no ECDH secret or derived-secret diagnost
  const bridge=fs.readFileSync('modules/roadguard-offline-crypto/index.ts','utf8');
  assert.doesNotMatch(kotlin,/AsyncFunction\("agreementProof"\)|generateSecret\(|javax\.crypto\.KeyAgreement/);
  assert.doesNotMatch(bridge,/agreementProof/);
- assert.match(bridge,/NATIVE_ACCEPTANCE_VERIFIED = false/);
+ assert.doesNotMatch(bridge,/NATIVE_ACCEPTANCE_VERIFIED/);
  const exports=[...kotlin.matchAll(/AsyncFunction\("([^"]+)"\)/g)].map(m=>m[1]);
  assert.deepEqual(exports,['monotonicClockSample','qaCapability','qaCreateKeys','qaPublicKeys','qaSignManifest','qaSealPackage','qaOpenPackage','prepareMediaKey','sealMedia','readMediaRange','capability','installationId','createKeys','publicKeys','signManifest','verifyManifest','sealPackage','openPackage']);
  const clockStart=kotlin.indexOf('AsyncFunction("monotonicClockSample")');

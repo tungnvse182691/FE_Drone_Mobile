@@ -55,7 +55,10 @@ function offlinePreparationError(error: unknown): { status: 'ERROR' | 'NEEDS_CON
   if (msg === 'offline_assignment_not_active') {
     return { status: 'ERROR', message: 'Trạng thái nhiệm vụ hiện tại không cho phép tải về máy.' };
   }
-  if (msg === 'BLOCKED_NATIVE' || msg === 'offline_device_key_mismatch') {
+  if (msg === 'KEY_LOSS_RECOVERY_REQUIRED' || msg === 'offline_device_key_mismatch') {
+    return { status: 'ERROR', message: 'Không tìm thấy khóa ngoại tuyến đã dùng cho nhiệm vụ. Bản lưu và hồ sơ chờ gửi vẫn được giữ.' };
+  }
+  if (msg === 'BLOCKED_NATIVE' || msg === 'offline_signature_self_verify_failed') {
     return { status: 'ERROR', message: 'Thiết bị chưa đủ điều kiện làm việc ngoại tuyến. Bản lưu vẫn được giữ.' };
   }
   if (!err?.response && (err?.code === 'ERR_NETWORK' || err?.code === 'ECONNABORTED' || /network|timeout/i.test(msg))) {
@@ -148,8 +151,9 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const unavailableNote = reason ? {
     ANDROID_UNSUPPORTED:'Android hiện tại chưa hỗ trợ làm việc ngoại tuyến có xác thực.',
     MODULE_UNAVAILABLE:'Bản ứng dụng này chưa hỗ trợ làm việc ngoại tuyến có xác thực.',
-    NATIVE_ACCEPTANCE_PENDING:'Cần kết nối mạng để gửi hồ sơ.',
+    NATIVE_ACCEPTANCE_PENDING:'Ứng dụng chưa xác nhận được khả năng ký ngoại tuyến của thiết bị.',
     KEY_UNAVAILABLE:'Thiết bị chưa đủ điều kiện bảo mật để làm việc ngoại tuyến.',
+    KEY_LOST:'Không tìm thấy khóa ngoại tuyến đã dùng trước đây. Hồ sơ trên máy vẫn được giữ.',
     DEVICE_REVOKED:'Quyền làm việc ngoại tuyến của thiết bị đã bị thu hồi.',
   }[reason] : '';
 
@@ -225,9 +229,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
           <View style={styles.capabilityRow}>
             <MaterialIcons name="cloud-off" size={16} color={colors.secondary} accessible={false} />
             <Text style={styles.capabilityUnavailable}>
-              {reason === 'NATIVE_ACCEPTANCE_PENDING'
-                ? 'Cần kết nối mạng để gửi hồ sơ.'
-                : `${unavailableNote} Cần kết nối mạng để gửi hồ sơ.`}
+              {unavailableNote || 'Thiết bị chưa thể ký hồ sơ ngoại tuyến.'}
             </Text>
           </View>
         </View>

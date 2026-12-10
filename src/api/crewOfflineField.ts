@@ -17,7 +17,7 @@ import { hasCrewAssignmentEnded } from './crewAssignmentAuthority';
  * Reconciled snapshot is a preparation source, not current server permission.
  */
 export async function readOfflineCrewTask(identity:QueueIdentity,projectId:string,taskId:string) {
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
+  crewReadGuard(identity);
   if(await hasCrewAssignmentEnded(identity,projectId,taskId))throw Error('field_assignment_reassigned');
   const j=await openOfflineJournal(identity),rows=await j.list();crewReadGuard(identity);
   const confirmedSnapshots=new Set(rows.filter(r=>r.projectId===projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition)
@@ -30,7 +30,8 @@ export async function readOfflineCrewTask(identity:QueueIdentity,projectId:strin
   if(registrations.length!==1)throw Error('offline_registration_reconciliation_required');
   const registrationId=(registrations[0].receipt as {id?:string})?.id;
   if(!registrationId)throw Error('offline_verified_device_not_downloaded');
-  const probe=await inspectOfflineDevice(identity);crewReadGuard(identity);
+  const probe=await inspectOfflineDevice(identity);
+  await requireOfflineNativeAcceptance(identity,probe.capability);crewReadGuard(identity);
   if(!probe.deviceId)throw Error('BLOCKED_NATIVE');
   const source=await readLocalOfflineSources(identity,projectId,registrationId,probe.deviceId);crewReadGuard(identity);
   const snapshots=source.snapshots.filter(s=>s.taskId===taskId);

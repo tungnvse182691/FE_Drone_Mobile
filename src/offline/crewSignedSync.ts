@@ -8,7 +8,6 @@ import { offlineP1363 } from '../api/crewOfflineCrypto';
 import { dispatchOfflineIntent, readOfflineResource, validateDevice, validateSnapshot, validateRepairSnapshot, validateBatch, offlineProjectPath, requireOfflineNativeAcceptance,
   type DeviceRegistration, type SourceSnapshot, type OfflineBatchReceipt, type OfflineItemReceipt } from '../api/crewOfflineWorkflow';
 import { inspectOfflineDevice, deviceBinding, readLocalOfflineSources, crewOfflineNative } from '../api/crewOfflineDevice';
-import { offlineNative } from '../../modules/roadguard-offline-crypto';
 import { uuidv4 } from '../utils/uuid';
 
 /** Explicit Sync action. Reload durable state; stale screen data never supplies
@@ -72,6 +71,7 @@ async function continueReceivedBatch(record:OfflineJournalRecord,authority:Queue
   const pending=items.filter(i=>!reconciled.terminalItems?.some(t=>t.originId===i.originId)&&!reconciled.verifiedItems?.some(v=>v.originId===i.originId)&&
     !i.durableAcknowledgment&&i.state==='PENDING_DEPENDENCY'&&['evidence_upload_required','evidence_verification_pending'].includes(i.code??''));
   if(!pending.length)return reconciled;
+  await requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   await (await import('../api/crewOfflineAdmission')).resumeSignedEvidence(reconciled,authority,onStage);crewReadGuard(authority);
   // Independent pending media may progress, but a mixed terminal packet is never POSTed blindly.
   if(reconciled.terminalItems?.length||items.some(i=>!i.durableAcknowledgment&&i.state!=='PENDING_DEPENDENCY'))return reconciled;
@@ -103,13 +103,14 @@ export function prepareSignedFieldBatch(identity:QueueIdentity,projectId:string,
 }
 async function prepareSignedBatch(identity:QueueIdentity,projectId:string,registrationId:string,input:OfflineRecord[],sha:Sha256,repairMode:boolean,beforePersist?:()=>Promise<void>,serverAssessmentOnly=false,persistenceGuard?:OfflinePrepareGuard,fastTrackDossier=false) {
   const offlineNative=crewOfflineNative(identity);
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
+  crewReadGuard(identity);
   if(!offlineNative||input.length<1||input.length>1000)throw Error('offline_batch_invalid');
   // Freeze caller input before the first await; lexical decimals remain strings in their wrapper.
   const operations=snapshotOperations(input);
   operations.forEach(validateNewOfflineOperation);
-  const probe=await inspectOfflineDevice(identity);crewReadGuard(identity);
-  if(!probe.deviceId||!probe.capability.signingUsable||!probe.capability.agreementUsable)throw Error('BLOCKED_NATIVE');
+  const probe=await inspectOfflineDevice(identity);
+  await requireOfflineNativeAcceptance(identity,probe.capability);crewReadGuard(identity);
+  if(!probe.deviceId)throw Error('BLOCKED_NATIVE');
   const local=await readLocalOfflineSources(identity,projectId,registrationId,probe.deviceId);crewReadGuard(identity);
   const device=local.device;
   validateDevice(device,identity,registrationId,probe.deviceId);
@@ -290,7 +291,7 @@ export async function recoverSignedOrigins(record:OfflineJournalRecord,authority
 }
 /** API129 uses the SERVER batch receipt and only an exact FIELD_START member. */
 export async function prepareStartReconciliation(record:OfflineJournalRecord,originId:string) {
-  requireOfflineNativeAcceptance(record.identity);crewReadGuard(record.identity);
+  await requireOfflineNativeAcceptance(record.identity);crewReadGuard(record.identity);
   const receipt=record.receipt as OfflineBatchReceipt;validateBatch(receipt);
   const descriptors=record.proof.descriptors as OfflineRecord[];
   if(record.path!==offlineProjectPath(record.projectId)+'/sync'||!['RECEIVED','RECONCILED'].includes(record.phase)||

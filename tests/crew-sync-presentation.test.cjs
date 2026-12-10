@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
 const {screen,harness,deferred}=require('./helpers/roadfe-screen.cjs');
+const {ready}=require('./helpers/crew-native-capability.cjs');
 const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 const identity={actor:'crew',scope:'current',environment:'api',role:'REPAIR_CREW'};
 const registration={id:'34000000-0000-4000-8000-000000000000',deviceId:'35000000-0000-4000-8000-000000000000',
@@ -13,18 +14,20 @@ const pendingField = {
 };
 function panel(section,records=[],current=()=>true,options={}){
  const partition=(a,b)=>a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition;
+ const workflow={...harness({modules:{'../../modules/roadguard-offline-crypto':{offlineQaNativeFor:()=>options.qa?{}:null,offlineQaWrappedSoftwareAllowed:()=>false}}}).load('src/api/crewOfflineWorkflow.ts'),readOfflineResource:options.readDevice??(async()=>registration)};
  const h=harness({modules:{
   './crewOfflineJournal':{sameOfflinePartition:partition},
   './crewSafetyWorkflow':{crewReadGuard:()=>{if(!current())throw Error('crew_session_changed');}},
   './crewOfflinePreparation':options.modules?.['../../api/crewOfflinePreparation']??{},
-  './crewOfflineWorkflow':{...harness().load('src/api/crewOfflineWorkflow.ts'),readOfflineResource:options.readDevice??(async()=>registration)},
+  './crewOfflineWorkflow':workflow,
  }});
  return screen('src/components/crew/CrewOfflinePanel.tsx',{harness:h,exportName:'CrewOfflinePanel',props:options.props??{identity,section},timers:options.timers,modules:{
  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../api/crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:{apiLevel:34,...options.capability}})},
+ '../../api/crewOfflineWorkflow':workflow,
  '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>records}),sameOfflinePartition:partition,
   subscribeOfflineJournal:(_,listener)=>options.subscribe?.(listener)??(()=>{})},
  '../../api/crewFieldTaskRecovery':harness().load('src/api/crewFieldTaskRecovery.ts'),
- '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{NATIVE_ACCEPTANCE_VERIFIED:false,offlineQaNativeFor:()=>options.qa?{}:null},
+ '../../offline/upload-queue':{sameQueueIdentity:(a,b)=>b?a.scope===b.scope:current()},'../../../modules/roadguard-offline-crypto':{offlineQaWrappedSoftwareAllowed:()=>false},
  ...options.modules}});}
 
 test('G05B hydrates the previous-session FIELD packet while checking rights, then enables only manual send',async()=>{
@@ -266,12 +269,14 @@ test('G03 queue distinguishes unresolved receipts and confirmed history with acc
  assert.deepEqual(records.map(r=>r.phase),['PREPARED','IN_FLIGHT','UNKNOWN_OUTCOME','RECEIVED','RECONCILED']);s.unmount();
 });
 test('QA acceptance notes are absent from mobile while unavailable-device warnings remain',async()=>{
- const s=panel('device',[],()=>true,{qa:true,capability:{signingUsable:true,agreementUsable:true}});s.render();await s.flush();
+ const s=panel('device',[],()=>true,{qa:true,capability:{...ready,securityProfile:'WRAPPED_SOFTWARE'}});s.render();await s.flush();
  assert.doesNotMatch(texts(s),/Có thể ký thử nghiệm|Chưa nghiệm thu cho thiết bị thật/);
  assert.ok(!s.nodes().some(n=>n.props.accessibilityLabel==='Chi tiết kỹ thuật'));
- assert.doesNotMatch(texts(s),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);s.unmount();
+ assert.doesNotMatch(texts(s),/Chưa xác nhận được khả năng ký ngoại tuyến/);s.unmount();
+ const physical=panel('device',[],()=>true,{capability:ready});physical.render();await physical.flush();
+ assert.doesNotMatch(texts(physical),/Ký ngoại tuyến chưa khả dụng|Chế độ kiểm thử/);physical.unmount();
  for(const options of [{qa:false,capability:{signingUsable:true,agreementUsable:true}},{qa:true},{qa:true,capability:{signingUsable:true,agreementUsable:false}}]){
-  const blocked=panel('device',[],()=>true,options);blocked.render();await blocked.flush();assert.doesNotMatch(texts(blocked),/Có thể ký thử nghiệm/);assert.match(texts(blocked),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);blocked.unmount();
+  const blocked=panel('device',[],()=>true,options);blocked.render();await blocked.flush();assert.doesNotMatch(texts(blocked),/Có thể ký thử nghiệm/);assert.match(texts(blocked),/Chưa xác nhận được khả năng ký ngoại tuyến/);blocked.unmount();
  }
 });
 test('mixed evidence rejection explains the server requirement without claiming confirmed submission or asking for fake evidence',async()=>{
@@ -311,7 +316,7 @@ test('overview routes to long sections without embedding diagnostics or historie
  for(const label of ['Xem hàng đợi','Bản tải & khôi phục','Thiết bị & nhật ký'])s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();
  assert.deepEqual(s.nav.map(n=>n.params.section),['queue','downloads','device']);
  const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem hàng đợi').props.onPress;current=false;action();assert.equal(s.nav.length,3);s.unmount();
- const qa=panel('overview',[],()=>true,{qa:true,capability:{signingUsable:true,agreementUsable:true}});qa.render();await qa.flush();
+ const qa=panel('overview',[],()=>true,{qa:true,capability:{...ready,securityProfile:'WRAPPED_SOFTWARE'}});qa.render();await qa.flush();
  assert.doesNotMatch(texts(qa),/Chưa đủ xác thực|ký thử nghiệm|Chưa nghiệm thu/);qa.unmount();
 });
 test('download grouping retains every timestamp and distinct recovery instructions, sharing only identical notice',async()=>{
@@ -323,8 +328,8 @@ test('download grouping retains every timestamp and distinct recovery instructio
  assert.equal((text.match(/Tải lúc /g)||[]).length,3);assert.match(text,/Dữ liệu nguồn đã thay đổi/);
  assert.equal((text.match(/^Cần xác nhận lại$/gm)||[]).length,3);assert.ok(!s.nodes().some(n=>n.props.title==='Mở dữ liệu nhiệm vụ'));s.unmount();
 });
-test('device details omit Android API metadata and retain the disabled native gate',async()=>{
- const s=panel('device');s.render();await s.flush();assert.doesNotMatch(texts(s),/Phiên bản Android|API 34/);assert.match(texts(s),/Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến/);
+test('device details omit Android API metadata and report unavailable native capability',async()=>{
+ const s=panel('device');s.render();await s.flush();assert.doesNotMatch(texts(s),/Phiên bản Android|API 34/);assert.match(texts(s),/Chưa xác nhận được khả năng ký ngoại tuyến/);
  assert.ok(s.nodes().some(n=>n.props.title==='Đọc lại nhật ký'));s.press('Đọc lại nhật ký');await s.flush();assert.match(texts(s),/Chưa có bản ghi/);s.unmount();
 });
 

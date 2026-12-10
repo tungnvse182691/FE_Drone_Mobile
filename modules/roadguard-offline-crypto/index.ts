@@ -119,5 +119,3 @@ export const unavailableCapability: NativeCapability = {
   securityLevel: { signing: 'UNKNOWN', agreement: 'UNKNOWN', wrapping: 'UNKNOWN' },
   reason: 'BLOCKED_NATIVE_MODULE_UNAVAILABLE',
 };
-/** Compile-time acceptance gate stays closed until device/.NET interop + restart/custody evidence exists. */
-export const NATIVE_ACCEPTANCE_VERIFIED = false;

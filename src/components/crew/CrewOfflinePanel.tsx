@@ -15,12 +15,12 @@ import { Button } from '../Button';
 import { isCrewResourceId } from '../../api/crewApi';
 import { recoverAndDownloadCrewOfflineTask } from '../../api/crewOfflinePreparation';
 import { inspectOfflineDevice, reconcileDeviceIntent } from '../../api/crewOfflineDevice';
-import { dispatchOfflineIntent } from '../../api/crewOfflineWorkflow';
+import { dispatchOfflineIntent, offlineNativeBlock } from '../../api/crewOfflineWorkflow';
 import { reconcileSignedBatch, recoverSignedOrigins, reconcileStartIntent } from '../../offline/crewSignedSync';
 import { fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, subscribeOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
 import { checkSignedQueueRecovery, recoveryRegistrationKey, retrySignedRecovery, signedRecoveryFailure, signedRecoveryTarget,
   type RecoveryFailure, type SignedRecoveryTarget } from '../../api/crewSyncRecovery';
-import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed } from '../../../modules/roadguard-offline-crypto';
+import { offlineQaWrappedSoftwareAllowed } from '../../../modules/roadguard-offline-crypto';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { sendSignedFieldIntent } from '../../offline/crewSignedSync';
 import { fieldErrorMessage } from '../../api/crewFieldDraft';
@@ -470,15 +470,13 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
     {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
-  const qaLoopback = !!offlineQaNativeFor(identity.environment);
-  const qaWrapped = typeof offlineQaWrappedSoftwareAllowed === 'function' && offlineQaWrappedSoftwareAllowed(identity);
-  const qaSigningAvailable = (qaLoopback || qaWrapped) && (
-    (probe?.capability?.signingUsable === true && probe?.capability?.agreementUsable === true) ||
-    probe?.capability?.canProvision === true
-  );
-  const securityNotice = !NATIVE_ACCEPTANCE_VERIFIED && !qaSigningAvailable ? <CrewOfflineNotice
+  const nativeBlock = probe?.capability ? offlineNativeBlock(identity,probe.capability,true) : 'MODULE_UNAVAILABLE';
+  const qaWrapped = probe?.capability?.securityProfile==='WRAPPED_SOFTWARE' && !nativeBlock && offlineQaWrappedSoftwareAllowed(identity);
+  const securityNotice = nativeBlock ? <CrewOfflineNotice
     title="Ký ngoại tuyến chưa khả dụng"
-    summary="Chưa đủ xác thực từ thiết bị để gửi ngoại tuyến. Bạn vẫn có thể lưu nháp trên thiết bị." /> : null;
+    summary={nativeBlock==='KEY_LOST'
+      ? 'Không tìm thấy khóa ngoại tuyến đã dùng trước đây. Hồ sơ trên máy vẫn được giữ.'
+      : 'Chưa xác nhận được khả năng ký ngoại tuyến trên thiết bị. Bạn vẫn có thể lưu nháp.'} /> : null;
   if (section === 'overview') return <>
     <View style={styles.overview}>
       <Text style={styles.overline}>HÀNG ĐỢI HỒ SƠ</Text>
@@ -505,8 +503,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
   if (section === 'device') return <View style={styles.panel}>
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
     {notices}{securityNotice}
-    {NATIVE_ACCEPTANCE_VERIFIED ? <Text style={styles.description}>Đã xác minh thiết bị trong phạm vi đã kiểm tra.</Text> : null}
-    {!NATIVE_ACCEPTANCE_VERIFIED && qaWrapped ? <Text style={styles.description}>Chế độ kiểm thử trên máy ảo (khóa phần mềm được mã hóa).</Text> : null}
+    {qaWrapped ? <Text style={styles.description}>Chế độ kiểm thử trên máy ảo (khóa phần mềm được mã hóa).</Text> : null}
     <Button appearance="warm" title={busy ? 'Đang đọc…' : 'Đọc lại nhật ký'} variant="text" style={styles.softAction} disabled={busy} onPress={() => void refresh()}/>
     <Text style={styles.sectionHeading}>Đăng ký & thu hồi</Text>
     {loaded && !error && !preparation.some(r => r.proof.kind !== 'snapshot') ? <Text style={styles.description}>Chưa có bản ghi đăng ký hoặc thu hồi trên thiết bị.</Text> : null}

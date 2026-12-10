@@ -3,7 +3,7 @@ import { crewReadGuard } from './crewSafetyWorkflow';
 import { isCrewResourceId, isRepairItemVersion, type CrewRepairTimeAssessment } from './crewApi';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
-import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed } from '../../modules/roadguard-offline-crypto';
+import { offlineNative, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed, unavailableCapability, type NativeCapability } from '../../modules/roadguard-offline-crypto';
 
 export interface DeviceRegistration {
   id:string;projectId?:string;actorId:string;deviceId:string;revision:number;role:string;
@@ -71,21 +71,62 @@ export function validateBatch(v:OfflineBatchReceipt):void {
     v.items.length===0||new Set(v.items.map(i=>i.originId)).size!==v.items.length||v.items.some(i=>!isCrewResourceId(i.originId)||typeof i.state!=='string'||
       typeof i.kind!=='string'||typeof i.durableAcknowledgment!=='boolean'||!Number.isFinite(Date.parse(i.serverReceivedAt))))throw Error('offline_batch_receipt_invalid');
 }
-/** Production write gate. Logic tests cannot be substituted for Android custody/interop evidence. */
-export function requireOfflineNativeAcceptance(identity?:QueueIdentity):void {
-  if(NATIVE_ACCEPTANCE_VERIFIED)return;
-  const qaAllowed = !!identity && (
-    (typeof offlineQaNativeFor === 'function' && !!offlineQaNativeFor(identity.environment)) ||
-    (typeof offlineQaWrappedSoftwareAllowed === 'function' && offlineQaWrappedSoftwareAllowed(identity))
-  );
-  if(!qaAllowed)throw Error('BLOCKED_NATIVE');
+export function deviceBinding(identity:QueueIdentity,deviceId:string):string {
+  if(!isCrewResourceId(deviceId))throw Error('offline_device_id_invalid');
+  return JSON.stringify([identity.actor,identity.environment,identity.role,deviceId]);
+}
+export function crewOfflineNative(identity:QueueIdentity) {
+  return offlineQaNativeFor(identity.environment)??offlineNative;
+}
+/** Does not provision keys or mutate the journal. */
+export async function inspectOfflineDevice(identity:QueueIdentity) {
+  crewReadGuard(identity);
+  const native=crewOfflineNative(identity);
+  if(!native)return {capability:unavailableCapability,deviceId:null};
+  const deviceId=await native.installationId();crewReadGuard(identity);
+  const capability=await native.capability(deviceBinding(identity,deviceId));crewReadGuard(identity);
+  return {deviceId,capability};
+}
+
+export type OfflineNativeBlock = 'MODULE_UNAVAILABLE' | 'ANDROID_UNSUPPORTED' | 'NATIVE_ACCEPTANCE_PENDING' | 'KEY_UNAVAILABLE' | 'KEY_LOST';
+const hardwareLevels = ['STRONGBOX','TRUSTED_ENVIRONMENT'];
+const keystoreLevels = [...hardwareLevels,'HARDWARE_UNSPECIFIED','SOFTWARE'];
+
+/** Capability is reported by the bound native provider, never inferred from OS version alone. */
+export function offlineNativeBlock(identity:QueueIdentity,cap:NativeCapability,allowProvision=false):OfflineNativeBlock|null {
+  if(cap?.available!==true)return 'MODULE_UNAVAILABLE';
+  if(!Number.isInteger(cap.apiLevel)||cap.apiLevel<28||cap.securityProfile==='UNAVAILABLE')return 'ANDROID_UNSUPPORTED';
+  if(cap.keysetStatus==='PARTIAL_OR_LOST'||cap.reason==='KEY_LOSS_RECOVERY_REQUIRED')return 'KEY_LOST';
+  const profile=cap.securityProfile;
+  const qa=profile==='WRAPPED_SOFTWARE' && (!!offlineQaNativeFor(identity.environment)||offlineQaWrappedSoftwareAllowed(identity));
+  const hardware=profile==='HARDWARE_PROTECTED'&&cap.apiLevel>=31;
+  const compatible=profile==='KEYSTORE_SIGN_WRAPPED_ECDH';
+  if(!hardware&&!compatible&&!qa)return 'NATIVE_ACCEPTANCE_PENDING';
+  const levels=cap.securityLevel;
+  if(!levels||cap.storageUsable!==true)return 'KEY_UNAVAILABLE';
+  if(cap.keysetStatus==='MISSING'){
+    return allowProvision&&cap.canProvision===true&&levels.signing==='MISSING'&&levels.agreement==='MISSING'&&
+      cap.existingKeysUsable===false&&cap.signingUsable===false&&cap.agreementUsable===false ? null : 'KEY_UNAVAILABLE';
+  }
+  if(cap.keysetStatus!=='READY'||cap.existingKeysUsable!==true||cap.signingUsable!==true||cap.agreementUsable!==true)return 'KEY_UNAVAILABLE';
+  if(hardware&&(!hardwareLevels.includes(levels.signing)||!hardwareLevels.includes(levels.agreement)))return 'KEY_UNAVAILABLE';
+  if(compatible&&(!keystoreLevels.includes(levels.signing)||!keystoreLevels.includes(levels.wrapping??'')||levels.agreement!=='SOFTWARE_WRAPPED_AES_GCM'))return 'KEY_UNAVAILABLE';
+  return null;
+}
+
+export async function requireOfflineNativeAcceptance(identity:QueueIdentity,capability?:NativeCapability,allowProvision=false):Promise<void> {
+  crewReadGuard(identity);
+  const cap=capability??(await inspectOfflineDevice(identity)).capability;
+  crewReadGuard(identity);
+  const reason=offlineNativeBlock(identity,cap,allowProvision);
+  if(reason)throw Error(reason==='KEY_LOST'?'KEY_LOSS_RECOVERY_REQUIRED':'BLOCKED_NATIVE');
 }
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */
 export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>,
   expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]}):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
-  requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
+  await requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   const base=offlineProjectPath(record.projectId);
   if(!(record.path==='/offline/uploads'&&record.proof.kind==='admission-upload')&&
     !['/devices','/snapshots','/sync','/starts/reconcile'].some(s=>record.path===base+s)&&

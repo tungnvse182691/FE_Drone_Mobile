@@ -1,29 +1,14 @@
 import { apiClient } from './client';
-import { offlineNative, offlineQaNativeFor, unavailableCapability } from '../../modules/roadguard-offline-crypto';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail, isCrewResourceId } from './crewApi';
-import { offlineSigningPublicKey } from './crewOfflineCrypto';
+import { offlineP1363, offlineSigningPublicKey } from './crewOfflineCrypto';
 import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
-import { offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
+import { crewOfflineNative, deviceBinding, inspectOfflineDevice, offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
 import type { DeviceRecoveryBinding, OfflineJournalRecord } from './crewOfflineJournal';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { uuidv4 } from '../utils/uuid';
 
-export function deviceBinding(identity:QueueIdentity,deviceId:string):string {
-  if(!isCrewResourceId(deviceId))throw Error('offline_device_id_invalid');
-  return JSON.stringify([identity.actor,identity.environment,identity.role,deviceId]);
-}
-export function crewOfflineNative(identity:QueueIdentity) {
-  return offlineQaNativeFor(identity.environment)??offlineNative;
-}
-/** Read-only probe. Never creates keys/registration/snapshot or deletes old aliases on logout. */
-export async function inspectOfflineDevice(identity:QueueIdentity) {
-  const offlineNative=crewOfflineNative(identity);
-  crewReadGuard(identity);if(!offlineNative)return {capability:unavailableCapability,deviceId:null};
-  const deviceId=await offlineNative.installationId();crewReadGuard(identity);
-  const capability=await offlineNative.capability(deviceBinding(identity,deviceId));crewReadGuard(identity);
-  return {deviceId,capability};
-}
+export { crewOfflineNative, deviceBinding, inspectOfflineDevice };
 /** Local preparation source, never an HTTP error fallback or permission to dispatch.
  * Only authenticated GET receipts persisted by reconcileDeviceIntent are admitted.
  * Session adoption and uncertain revocations require separate online recovery.
@@ -66,25 +51,34 @@ export async function readLocalOfflineSources(identity:QueueIdentity,projectId:s
 /** Explicit enrollment only. Existing journal (including old sessions) forbids silent regeneration after key loss. */
 export async function prepareDeviceEnrollment(identity:QueueIdentity,projectId:string,taskId:string) {
   const offlineNative=crewOfflineNative(identity);
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);if(!offlineNative)throw Error('BLOCKED_NATIVE');
+  const {deviceId,capability}=await inspectOfflineDevice(identity);
+  await requireOfflineNativeAcceptance(identity,capability,true);
+  crewReadGuard(identity);if(!deviceId||!offlineNative)throw Error('BLOCKED_NATIVE');
   const j=await openOfflineJournal(identity);
-  if((await j.list()).some(r=>r.projectId===projectId&&r.proof.kind==='enrollment'))throw Error('offline_existing_intent_reconciliation_required');
+  const rows=await j.list();crewReadGuard(identity);
+  if(rows.some(r=>r.projectId===projectId&&r.proof.kind==='enrollment'))throw Error('offline_existing_intent_reconciliation_required');
+  if(capability.keysetStatus==='MISSING'&&rows.some(r=>sameOfflinePartition(r.identity,identity)&&r.proof.kind==='enrollment'))
+    throw Error('KEY_LOSS_RECOVERY_REQUIRED');
   const detail=await getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
   validateCrewTaskDetail(detail.data,detail.etag,projectId,taskId,identity.actor);
   if(!isCrewResourceId(detail.data.assignmentId))throw Error('offline_assignment_required');
-  const deviceId=await offlineNative.installationId();crewReadGuard(identity);
-  const binding=deviceBinding(identity,deviceId),cap=await offlineNative.createKeys(binding);crewReadGuard(identity);
-  if(!cap.signingUsable||!cap.agreementUsable)throw Error('BLOCKED_NATIVE');
+  const binding=deviceBinding(identity,deviceId),cap=capability.keysetStatus==='MISSING'?await offlineNative.createKeys(binding):capability;
+  await requireOfflineNativeAcceptance(identity,cap);crewReadGuard(identity);
   const keys=await offlineNative.publicKeys(binding);crewReadGuard(identity);
   offlineSigningPublicKey(keys.signingPublicKey);offlineSigningPublicKey(keys.encryptionPublicKey);
+  const challenge=`roadguard.offline.enrollment.v1:${uuidv4()}`;
+  const signature=await offlineNative.signManifest(binding,challenge);crewReadGuard(identity);
+  offlineP1363(signature);
+  if(!await offlineNative.verifyManifest(keys.signingPublicKey,challenge,signature))throw Error('offline_signature_self_verify_failed');
+  crewReadGuard(identity);
   return j.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/devices',key:uuidv4(),
     body:JSON.stringify({deviceId,...keys}),proof:{kind:'enrollment',taskId,assignmentId:detail.data.assignmentId,taskVersion:detail.data.version}});
 }
 export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:string,taskId:string,registrationId:string,previousSnapshotIntentId?:string) {
   const offlineNative=crewOfflineNative(identity);
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
-  const probe=await inspectOfflineDevice(identity);crewReadGuard(identity);
-  if(!probe.deviceId||!probe.capability.signingUsable||!probe.capability.agreementUsable||!offlineNative)throw Error('BLOCKED_NATIVE');
+  const probe=await inspectOfflineDevice(identity);
+  await requireOfflineNativeAcceptance(identity,probe.capability);crewReadGuard(identity);
+  if(!probe.deviceId||!offlineNative)throw Error('BLOCKED_NATIVE');
   const device=await readOfflineResource<DeviceRegistration>(identity,projectId,'devices',registrationId);
   validateDevice(device,identity,registrationId,probe.deviceId);
   const keys=await offlineNative.publicKeys(deviceBinding(identity,probe.deviceId));crewReadGuard(identity);
@@ -103,7 +97,7 @@ export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:str
 
 /** API118 is an explicit command, never called by logout. Existing receipts/keys are preserved. */
 export async function prepareDeviceRevocation(identity:QueueIdentity,projectId:string,registrationId:string,reason:string) {
-  requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
+  await requireOfflineNativeAcceptance(identity);crewReadGuard(identity);
   if(typeof reason!=='string'||!reason.trim()||reason.length>2000)throw Error('offline_revocation_reason_required');
   const text=reason,device=await readOfflineResource<DeviceRegistration>(identity,projectId,'devices',registrationId);
   validateDevice(device,identity,registrationId);
@@ -155,10 +149,11 @@ async function reconcileDeviceReceipt(record:OfflineJournalRecord,authority:Queu
  * prove installation continuity; snapshot recovery additionally needs a confirmed
  * registration in this session. The generic dispatcher cannot adopt these rows. */
 export async function recoverInterruptedDeviceIntent(record:OfflineJournalRecord,authority:QueueIdentity) {
-  requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
+  crewReadGuard(authority);
   if(!sameOfflinePartition(record.identity,authority)||!['enrollment','snapshot'].includes(String(record.proof.kind)))throw Error('offline_session_recovery_required');
-  const native=crewOfflineNative(authority),probe=await inspectOfflineDevice(authority);crewReadGuard(authority);
-  if(!native||!probe.deviceId||!probe.capability.signingUsable||!probe.capability.agreementUsable)throw Error('BLOCKED_NATIVE');
+  const native=crewOfflineNative(authority),probe=await inspectOfflineDevice(authority);
+  await requireOfflineNativeAcceptance(authority,probe.capability);crewReadGuard(authority);
+  if(!native||!probe.deviceId)throw Error('BLOCKED_NATIVE');
   const keys=await native.publicKeys(deviceBinding(authority,probe.deviceId));crewReadGuard(authority);
   offlineSigningPublicKey(keys.signingPublicKey);offlineSigningPublicKey(keys.encryptionPublicKey);
   const binding:DeviceRecoveryBinding={deviceId:probe.deviceId,signingPublicKey:keys.signingPublicKey,encryptionPublicKey:keys.encryptionPublicKey};
