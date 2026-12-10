@@ -202,6 +202,38 @@ test('NORMAL queue reads retained task identity locally and opens the exact task
  assert.equal(JSON.stringify(record),before);assert.doesNotMatch(texts(s),/Chỉnh số đo nháp/);s.unmount();
 });
 
+test('G07 expiry recovery checks the device before replay and routes to the exact Late Claim task', async () => {
+ const taskId='33000000-0000-4000-8000-000000000000', batchId='server-batch';
+ const gate=deferred(), attempts=[];
+ const source={taskId,snapshotId:'37000000-0000-4000-8000-000000000000',
+  assignmentId:'38000000-0000-4000-8000-000000000000',originalActorId:identity.actor,sourceDeviceId:registration.deviceId};
+ const record={...pendingField,identity,phase:'RECEIVED',proof:{...pendingField.proof,fastTrackDossier:true},
+  body:JSON.stringify({operations:[{...source,kind:'REPAIR_EXECUTION_START',originId:'start'},
+   {...source,kind:'REPAIR_EXECUTION_FINISH',originId:'finish',dependencies:['start']}]}),
+  receipt:{batchId},terminalItems:[{originId:'start',kind:'REPAIR_EXECUTION_START',state:'CONFLICT',serverBatchId:batchId,
+   code:'fast_track_offline_authority_not_activated'}]};
+ const original=JSON.stringify(record);
+ const s=panel('queue',[record],()=>true,{readDevice:()=>gate.promise,modules:{
+  '../../api/crewNormalOffline':{syncNormalOfflineDossier:async (owner,project,task,packet,_,recheck)=>{
+   attempts.push([owner,project,task,packet,recheck]);return {record,submitted:false};
+  }},
+ }});
+ const recheck=()=>s.nodes().find(n=>n.props.title==='Kiểm tra lại gói đã ký');
+ s.render();await s.flush();
+ assert.equal(recheck().props.disabled,true);
+ s.press('Kiểm tra lại gói đã ký');assert.equal(attempts.length,0);
+ gate.resolve(registration);await s.flush();
+ assert.equal(recheck().props.disabled,false);
+ assert.ok(!s.nodes().some(n=>n.props.title==='Gửi gói đã ký'));
+ s.press('Kiểm tra lại gói đã ký');s.press('Kiểm tra lại gói đã ký');await s.flush();
+ assert.deepEqual(attempts,[[identity,record.projectId,taskId,record,true]]);
+ assert.equal(JSON.stringify(record),original);
+ s.press('Mở khai báo muộn');
+ assert.deepEqual(JSON.parse(JSON.stringify(s.nav.at(-1))),
+  {pathname:'/(crew)/wo-detail',params:{id:taskId,projectId:record.projectId,lateClaim:'1'}});
+ s.unmount();
+});
+
 test('G03 reconciliation progress ends after failure and a fresh read cannot resurrect it',async()=>{
  const gate=deferred(),record={...pendingField,id:'pending',identity,phase:'RECEIVED'};
  let calls=0;

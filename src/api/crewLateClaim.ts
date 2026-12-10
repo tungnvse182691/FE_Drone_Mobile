@@ -383,7 +383,7 @@ export async function submitLateClaim(identity: QueueIdentity, scope: LateClaimS
   }
   const evidence = new Map<string, LateClaimEvidence>();
   if (head.state === 'SUPPLEMENT_REQUIRED') {
-    const prior = head.history.findLast(entry => entry.kind === 'SUBMITTED');
+    const prior = [...head.history].reverse().find(entry => entry.kind === 'SUBMITTED');
     for (const photo of prior?.evidence ?? []) evidence.set(photo.fileId, {
       fileId: photo.fileId, checksumSha256: photo.checksumSha256, capturedAt: photo.claimedCapturedAt,
     });

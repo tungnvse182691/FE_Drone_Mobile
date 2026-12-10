@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -10,8 +10,8 @@ import { radius, spacing, warmColors as colors, warmTypography as typography } f
 import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-queue';
 import { captureFieldPhoto, uploadFieldCapture, type FieldCapture } from '../../api/crewFieldDraft';
 import {
-  createLateClaim, lateClaimEditable, lateClaimFailure, lateClaimLabels, lateClaimPhotoRuntime, listLateClaims,
-  pendingLateClaimCommand, readLateClaim, readLateClaimSources, replayLateClaim, submitLateClaim,
+  confirmLateClaimSources, createLateClaim, lateClaimEditable, lateClaimFailure, lateClaimLabels, lateClaimPhotoRuntime, listLateClaims,
+  pendingLateClaimCommand, readLateClaim, readLateClaimSources, replayLateClaim, reuseLateClaimAfter, submitLateClaim,
   type LateClaim, type LateClaimScope, type LateClaimSummary, type RetainedLateClaimSource,
 } from '../../api/crewLateClaim';
 
@@ -26,12 +26,13 @@ const missingLabels: Record<string, string> = {
   CURRENT_REPAIR_SOURCE_CONFLICT: 'Dữ liệu sửa chữa hiện tại đã thay đổi', ORIGINAL_COVERAGE_UNAVAILABLE: 'Chưa xác nhận được phạm vi phụ trách gốc',
 };
 function noticeFor(error: unknown) {
-  const { code, status, trace } = lateClaimFailure(error);
+  const { code, status } = lateClaimFailure(error);
   let message: string;
   switch (code) {
     case 'concurrency_conflict':
     case 'invalid_state_transition': message = 'Hồ sơ đã thay đổi. Tải lại chi tiết và đối chiếu trước khi gửi.'; break;
     case 'late_claim_source_invalid': message = 'Máy chủ chưa xác nhận được bản ký đã lưu cho hồ sơ này.'; break;
+    case 'late_claim_original_after_unavailable': message = 'Chưa tìm được ảnh gốc phù hợp trong hồ sơ đã lưu.'; break;
     case 'evidence_pending':
     case 'evidence_version_mismatch':
     case 'late_claim_evidence_invalid': message = 'Kiểm tra lại ảnh sau sửa và chờ máy chủ xác minh trước khi gửi.'; break;
@@ -44,14 +45,18 @@ function noticeFor(error: unknown) {
       status === 404 ? 'Máy chủ chưa cung cấp hồ sơ khai báo muộn cho nhiệm vụ này.' :
       'Chưa hoàn tất thao tác khai báo muộn. Kiểm tra kết nối và thử lại.';
   }
-  return trace ? `${message} Mã hỗ trợ ${trace}.` : message;
+  return message;
 }
 
-export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: LateClaimScope; offlineEntry?: boolean }) {
+export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = false, sourceRevision = 0 }: {
+  scope: LateClaimScope; offlineEntry?: boolean; openOnEntry?: boolean; sourceRevision?: number;
+}) {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [sources, setSources] = useState<RetainedLateClaimSource[]>([]);
+  const [hasLocalSource, setHasLocalSource] = useState(false);
+  const [tryNewPhoto, setTryNewPhoto] = useState(false);
   const [rows, setRows] = useState<LateClaimSummary[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [claim, setClaim] = useState<LateClaim | null>(null);
@@ -67,13 +72,14 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
   const [history, setHistory] = useState(false);
   const active = useRef(false);
   const running = useRef(false);
+  const openedOnEntry = useRef(false);
 
   useFocusEffect(useCallback(() => {
     active.current = true;
     const identity = currentQueueIdentity();
     let focused = true;
     setStorageUnavailable(true);
-    setSources([]);
+    setHasLocalSource(false);
     if (identity?.role === 'REPAIR_CREW') {
       void pendingLateClaimCommand(identity, scope).then(command => {
         if (focused && sameQueueIdentity(identity)) {
@@ -84,13 +90,13 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
         if (focused && sameQueueIdentity(identity)) setMessage('Chưa đọc được lệnh đã lưu trên thiết bị.');
       });
       void readLateClaimSources(identity, scope).then(result => {
-        if (focused && sameQueueIdentity(identity)) setSources(result);
+        if (focused && sameQueueIdentity(identity)) setHasLocalSource(result.length > 0);
       }).catch(() => {
         if (focused && sameQueueIdentity(identity)) setMessage('Chưa đọc được bản ký đã lưu trên thiết bị.');
       });
     }
     return () => { focused = false; active.current = false; setCamera(false); setBusy(false); };
-  }, [scope]));
+  }, [scope, sourceRevision]));
 
   async function run(action: (identity: NonNullable<ReturnType<typeof currentQueueIdentity>>, current: () => boolean) => Promise<void>) {
     const identity = currentQueueIdentity();
@@ -128,23 +134,35 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
   }
 
   function load(more = false) {
+    if (running.current) return;
     setOpened(true);
+    if (!more) setSources([]);
     void run(async (identity, current) => {
       const page = await listLateClaims(identity, scope, more ? cursor : null);
       if (!current()) return;
       setRows(previous => more ? [...(previous ?? []), ...page.items.filter(item => !previous?.some(row => row.id === item.id))] : page.items);
       setCursor(page.nextAfterId);
+      if (more) return;
       try {
-        const retained = await readLateClaimSources(identity, scope);
-        if (current()) setSources(retained);
+        const retained = await confirmLateClaimSources(identity, scope);
+        if (current()) {
+          setSources(retained);
+          if (!retained.length && hasLocalSource) setMessage('Máy chủ chưa xác nhận được bản ký đã lưu cho hồ sơ này.');
+        }
       } catch {
         if (current()) {
-          setSources([]);
-          setMessage('Chưa đọc được bản ký đã lưu trên thiết bị.');
+          setMessage('Chưa đối chiếu được bản ký đã lưu. Kiểm tra kết nối và thử lại.');
         }
       }
     });
   }
+
+  useEffect(() => {
+    if (openOnEntry && !openedOnEntry.current && active.current && !running.current) {
+      openedOnEntry.current = true;
+      load();
+    }
+  });
 
   async function show(next: LateClaim, identity: NonNullable<ReturnType<typeof currentQueueIdentity>>, current: () => boolean) {
     if (!current()) return;
@@ -152,10 +170,11 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
     setClaim(next);
     setRows(previous => previous ? [next, ...previous.filter(row => row.id !== next.id)] : [next]);
     setCaptures([]);
+    setTryNewPhoto(false);
     setStart(null);
     setStale(false);
-    setCompleted(false);
-    setExplanation('');
+    setCompleted(!![...next.history].reverse().find(entry=>entry.kind==='SUBMITTED')?.source.finishOriginId);
+    setExplanation(next.state==='DRAFT'?next.history[0]?.reason??'':'');
     setHistory(false);
     if (lateClaimEditable(next.state)) {
       const runtime = await lateClaimPhotoRuntime(identity, scope, next);
@@ -167,8 +186,9 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
     }
   }
 
-  if (offlineEntry && !opened && !sources.length && !message && !pending) return null;
+  if (offlineEntry && !opened && !hasLocalSource && !message && !pending) return null;
   const source = sources.find(item => item.startOriginId === claim?.startOriginId);
+  const missingFinish = completed && !source?.finishOriginId;
   const writable = !pending && !storageUnavailable;
   const editable = !!claim && lateClaimEditable(claim.state) && !stale && !draftUnavailable && writable;
   const creating = !claim && !!start && sources.some(item => item.startOriginId === start) && writable;
@@ -186,7 +206,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
     </View>
     {!opened ? <>
       {message ? <Text style={styles.notice}>{message}</Text> : null}
-      {sources.length > 0 ? <Text style={styles.body}>Bản ký bắt đầu đến máy chủ sau hạn. Mở hồ sơ để khai báo khi có mạng.</Text> : null}
+      {hasLocalSource ? <Text style={styles.body}>Máy chủ chưa xác nhận mốc bắt đầu trong thời hạn. Kết nối mạng để kiểm tra hồ sơ đã lưu.</Text> : null}
       <Button appearance="warm" variant="secondary" title="Mở hồ sơ khai báo muộn" onPress={() => load()} />
     </> : <>
       {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
@@ -202,7 +222,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
           onPress={() => void run(async (identity, current) => show(await readLateClaim(identity, scope, row.id), identity, current))} />)}
         {cursor ? <Button appearance="warm" variant="text" title="Tải thêm hồ sơ" disabled={busy} onPress={() => load(true)} /> : null}
         {rows && writable && sources.length > 0 ? <View style={styles.section}>
-          <Text style={styles.label}>Bản ký bắt đầu đến sau hạn</Text>
+          <Text style={styles.label}>Mốc bắt đầu chưa được xác nhận trong thời hạn</Text>
           {sources.map((item, index) => <Button key={item.startOriginId} appearance="warm" variant={start === item.startOriginId ? 'primary' : 'secondary'}
             title={sources.length === 1 ? 'Dùng bản ký đã lưu' : `Dùng bản ký đã lưu ${index + 1}`} disabled={busy}
             onPress={() => { setStart(item.startOriginId); setExplanation(''); }} />)}
@@ -213,7 +233,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
         {latest ? <View style={styles.section}>
           <Text style={styles.label}>{entryLabels[latest.kind] ?? 'Cập nhật hồ sơ'}</Text>
           <Text style={styles.body}>{latest.reason}</Text>
-          {latest.missingReasons.map(reason => <Text key={reason} style={styles.body}>• {missingLabels[reason] ?? 'Điều kiện máy chủ chưa đạt'}{!missingLabels[reason] ? ` (${reason})` : ''}</Text>)}
+          {latest.missingReasons.map(reason => <Text key={reason} style={styles.body}>• {missingLabels[reason] ?? 'Điều kiện máy chủ chưa đạt'}</Text>)}
         </View> : null}
         <Button appearance="warm" variant="text" title={history ? 'Thu gọn lịch sử' : 'Xem lịch sử hồ sơ'} onPress={() => setHistory(v => !v)} />
         {history ? claim.history.map(entry => <View key={entry.id} style={styles.section}>
@@ -228,10 +248,20 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
       {editable && claim ? <View style={styles.section}>
         <Text style={styles.label}>Kết quả khai báo</Text>
         <Text style={styles.body}>{source?.finishOriginId ? 'Có bản ký kết thúc đã lưu.' : 'Chưa có bản ký kết thúc đủ nguồn. Có thể gửi hồ sơ còn thiếu để quản lý xem xét.'}</Text>
-        {source?.finishOriginId ? <Button appearance="warm" variant={completed ? 'primary' : 'secondary'}
+        {source?.finishOriginId || completed ? <Button appearance="warm" variant={completed ? 'primary' : 'secondary'}
           title={completed ? 'Đã chọn: đã sửa xong' : 'Khai đã sửa xong'} disabled={busy} onPress={() => setCompleted(value => !value)} /> : null}
         {captures.length ? <Text style={styles.body}>{evidence.length}/{captures.length} ảnh sau sửa đã xác minh</Text> : null}
-        {captures.length < 30 ? <Button appearance="warm" variant="secondary" title="Chụp ảnh sau sửa" disabled={busy}
+        {source?.finishOriginId && !captures.length && !tryNewPhoto ? <Button appearance="warm" variant="secondary" title="Dùng ảnh sau sửa đã lưu" disabled={busy}
+          onPress={() => void run(async (identity, current) => {
+            try {
+              const saved = await reuseLateClaimAfter(identity, scope, claim);
+              if (current()) setCaptures(saved.captures);
+            } catch (error) {
+              if (current() && lateClaimFailure(error).code==='late_claim_original_after_unavailable') setTryNewPhoto(true);
+              throw error;
+            }
+          })} /> : null}
+        {captures.length < 30 && (!source?.finishOriginId || tryNewPhoto || captures.length>0) ? <Button appearance="warm" variant="secondary" title="Chụp ảnh sau sửa" disabled={busy}
           onPress={() => void run(async (identity, current) => {
             const runtime = await lateClaimPhotoRuntime(identity, scope, claim);
             await runtime.lateClaimAfter?.();
@@ -267,7 +297,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false }: { scope: Lat
         <Text style={styles.label}>Nội dung giải trình</Text>
         <TextInput style={styles.input} accessibilityLabel="Nội dung giải trình" placeholder="Ghi lý do và tình trạng thực tế" placeholderTextColor={colors.secondary}
           value={explanation} onChangeText={setExplanation} maxLength={2000} multiline editable={!busy} />
-        <Button appearance="warm" variant="primary" disabled={busy || !explanation.trim() || !!claim && waitingPhotos} loading={busy}
+        <Button appearance="warm" variant="primary" disabled={busy || !explanation.trim() || !!claim && (waitingPhotos || missingFinish)} loading={busy}
           title={creating ? 'Tạo nháp khai báo muộn' : claim?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi quản lý đánh giá'}
           onPress={() => void run(async (identity, current) => {
             const next = claim ? await submitLateClaim(identity, scope, claim, { explanation, evidence,

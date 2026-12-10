@@ -88,7 +88,13 @@ function screen(file, options = {}) {
   const code=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8')+(options.expose?'\nexport { '+options.expose+' };':''),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
   vm.runInNewContext(code,{module,exports:module.exports,React:react,Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,Uint8Array,...options.timers,require:name=>{
     if(options.moduleFactories?.[name])return factoryModules[name]??=(options.moduleFactories[name]({react,modules}));
-    if(options.modules?.[name])return options.modules[name];
+    if(options.modules?.[name]) {
+      if(name.endsWith('/api/crewOfflineJournal')) {
+        const {sameOfflinePartition,fastTrackExpiryCheckpoint}=h.load('src/api/crewOfflineJournal.ts');
+        return {sameOfflinePartition,fastTrackExpiryCheckpoint,...options.modules[name]};
+      }
+      return options.modules[name];
+    }
     if(modules[name])return modules[name];
     // Execute the shipped shared deadline hook with this screen's React/native clock boundaries.
     if(name.endsWith('/hooks/useAuthCooldown')) {

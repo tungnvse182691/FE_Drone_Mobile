@@ -91,10 +91,10 @@ export function crewRepairPlanLabel(value?: string | null): string {
 }
 
 export default function CrewWoDetailScreen() {
-  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string}>();
+  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
   return <CrewTaskBoundary operational={false} localDraft localDraftFallback={(task, refresh, refreshing) =>
-    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{task => <CrewFieldActions task={task} />}</CrewTaskBoundary>;
+    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{task => <CrewFieldActions task={task} openLateClaim={params.lateClaim==='1'} />}</CrewTaskBoundary>;
 }
 
 /** This transport-only route opens a validated existing draft. It grants no
@@ -199,7 +199,7 @@ export function crewDetailPresentation(status: string | null | undefined, comman
     fieldLabel: state?.fieldLabel && !reviewBlock ? state.fieldLabel : null };
 }
 
-function CrewFieldActions({ task }: { task: CrewTask }) {
+function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; openLateClaim?: boolean }) {
   const router = useRouter();
   const identity = useCrewIdentity();
   const [fresh, setFresh] = useState(task);
@@ -404,7 +404,7 @@ function CrewFieldActions({ task }: { task: CrewTask }) {
       {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
         deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
         onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
-      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} /> : null}
+      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} openOnEntry={openLateClaim} /> : null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="folder-open" size={22} color={colors.brandGold}/></View>

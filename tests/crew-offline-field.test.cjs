@@ -324,7 +324,7 @@ test('FastTrack stop observations require explicit choices and save before signi
   '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>source},
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>[]})},
   '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>null},
-  '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft},
+  '../../api/crewFieldDraft':{currentFieldContext:()=>f.draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>f.draft,signedCaptureReady:load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})).signedCaptureReady},
   '../../api/crewOfflineRepair':{
    offlineRepairStopConditionsBinding:()=>binding,readOfflineRepairStopConditions:async(...args)=>{assert.equal(args[3],binding);return null;},
    saveOfflineRepairStopConditions:async(...args)=>{saves++;assert.equal(args[4],binding);assert.deepEqual(JSON.parse(JSON.stringify(args[3])),{'DANGER':false,'Không tiếp cận được':null});},
@@ -355,7 +355,7 @@ test('FastTrack stop observations require explicit choices and save before signi
  assert.equal(button('Đã lưu điều kiện dừng'),undefined);assert.match(JSON.stringify(ui.nodes()),/Đã lưu điều kiện dừng/);
  await ui.press('Ký đánh giá hiện trường');await ui.flush();assert.equal(signs,1);
  assert.equal(button('Ký đánh giá hiện trường').props.loading,true);checkSignColors(true,true);
- signWait.resolve({phase:'PREPARED',body:'{}'});await ui.flush();ui.unmount();
+ signWait.resolve({phase:'PREPARED',proof:{kind:'signed-field-batch'},body:'{}'});await ui.flush();ui.unmount();
 });
 
 test('offline snapshot signs the persisted draft only after tap and retains one pending submission action',async()=>{
@@ -368,7 +368,7 @@ test('offline snapshot signs the persisted draft only after tap and retains one 
   '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>h.rows.slice(1)})},'../../api/crewOfflinePreparation':{}
  }});ui.render();await ui.flush();assert.equal(calls,0);assert.equal(read,1);
  const first=ui.press('Ký hồ sơ từ nháp đã lưu');ui.press('Ký hồ sơ từ nháp đã lưu');await ui.flush();assert.equal(calls,1);assert.equal(read,2);
- wait.resolve({phase:'PREPARED',body:JSON.stringify({operations:[{kind:'FIELD_SUBMISSION',taskId:h.task}]})});await first;await ui.flush();
+ wait.resolve({phase:'PREPARED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{kind:'FIELD_SUBMISSION',taskId:h.task}]})});await first;await ui.flush();
  assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Ký hồ sơ từ nháp đã lưu'));
  assert.ok(!ui.nodes().some(n=>n.type==='Button'&&n.props.title==='Mở Đồng bộ'));ui.unmount();
 });
@@ -473,14 +473,64 @@ test('takeover REPAIR screen reaches start without adopting an old FIELD draft a
  }});
  ui.render();await ui.flush();assert.equal(draftReads,0);
  const pending=ui.press('Ký bắt đầu sửa chữa');ui.press('Ký bắt đầu sửa chữa');assert.equal(starts,1);assert.equal(args.length,3);
- wait.resolve({phase:'PREPARED',body:'{}'});await pending;await ui.flush();assert.match(JSON.stringify(ui.nodes()),/Đã lưu gói ký/);ui.unmount();
+ wait.resolve({phase:'PREPARED',proof:{kind:'signed-field-batch'},body:'{}'});await pending;await ui.flush();assert.match(JSON.stringify(ui.nodes()),/Đã lưu gói ký/);ui.unmount();
+});
+
+test('G07 FastTrack screen resumes local START and FINISH, then opens the saved packet in its queue', async () => {
+ const {screen}=require('./helpers/roadfe-screen.cjs'), f=repairFixture(), {identity,project,task,snapshot}=f.h;
+ const assessmentId=id(), startId=id(), finishId=id();
+ Object.assign(f.ctx,{mode:'FastTrack',state:'Assigned',currentAssessmentId:assessmentId,currentExecutionStartId:null});
+ const assessment={...snapshot, id:id()};
+ const rows=[{identity,projectId:project,phase:'RECONCILED',proof:{kind:'signed-field-batch'},
+  verifiedItems:[{kind:'REPAIR_ASSESSMENT',originId:assessmentId,effectId:assessmentId,state:'COMMITTED'}],
+  body:JSON.stringify({operations:[{taskId:task,snapshotId:assessment.id,kind:'REPAIR_ASSESSMENT',originId:assessmentId}]})}];
+ const operations=[{kind:'REPAIR_EXECUTION_START',taskId:task,originId:startId,effectId:startId},
+  {kind:'REPAIR_EXECUTION_FINISH',taskId:task,originId:finishId,effectId:finishId,dependencies:[startId]}];
+ const packet={id:id(),identity,projectId:project,phase:'PREPARED',proof:{kind:'signed-field-batch',fastTrackDossier:true},
+  body:JSON.stringify({operations})};
+ let draft={...f.draft,captures:[{purpose:'BEFORE',verified:true,upload:{status:'VERIFIED',fileId:'before'}}]};
+ const calls=[],expiry=new Date(Date.now()+60_000).toISOString();
+ const mount=()=>{
+  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',
+   props:{identity,projectId:project,taskId:task},modules:{
+    '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+    '../../offline/upload-queue':{sameQueueIdentity:()=>true},
+    '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot,facts:{status:'InProgress',repair:f.ctx}})},
+    '../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows})},
+    '../../api/crewOfflinePreparation':{readOfflineFastTrackEligibility:async()=>({eligibility:{executionExpiresAt:expiry}})},
+    '../../api/crewFieldDraft':{currentFieldContext:()=>draft,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft,
+     signedCaptureReady:load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})).signedCaptureReady},
+    '../../api/crewOfflineRepair':{recordFastTrackOfflineStep:async (owner,p,t,step)=>{
+     calls.push([owner,p,t,step]);
+     draft={...draft,offlineRepair:{fastTrack:{windowEnd:expiry},operations:operations.slice(0,step==='start'?1:2)}};
+     return draft;
+    }},
+    '../../api/crewNormalOffline':{sealNormalOfflineRepair:async (...args)=>{calls.push([...args,'seal']);return packet;}},
+   }});
+  ui.render();return ui;
+ };
+ let ui=mount();await ui.flush();
+ ui.press('Bắt đầu thi công');await ui.flush();
+ assert.ok(ui.nodes().some(n=>n.props.title==='Kết thúc thi công'));ui.unmount();
+ ui=mount();await ui.flush();
+ ui.press('Kết thúc thi công');await ui.flush();
+ ui.press('Mở ảnh sau sửa');
+ assert.equal(ui.nav.at(-1).pathname,'/(crew)/field-review');
+ assert.equal(ui.nav.at(-1).params.signed,'1');ui.unmount();
+ draft={...draft,captures:[...draft.captures,{purpose:'AFTER',verified:true,upload:{status:'VERIFIED',fileId:'after'}}]};
+ ui=mount();await ui.flush();
+ ui.press('Ký và lưu hồ sơ');await ui.flush();ui.press('Mở hồ sơ trong Đồng bộ');
+ assert.equal(ui.nav.at(-1).params.recordId,packet.id);
+ assert.ok(!ui.nodes().some(n=>n.props.title==='Ký và lưu hồ sơ'));
+ assert.deepEqual(calls,[[identity,project,task,'start'],[identity,project,task,'finish'],[identity,project,task,'seal']]);
+ ui.unmount();
 });
 
 for(const fault of ['approval','already-signed','finished'])test('REPAIR screen explains locked lifecycle: '+fault,async()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs'),f=repairFixture();f.ctx.currentAssessmentId=id();let rows=[];
  if(fault==='approval')f.ctx.approvedBy=null;
  if(fault==='finished'){f.ctx.state='InProgress';f.ctx.currentExecutionStartId=id();f.ctx.currentExecutionFinishId=id();}
- if(fault==='already-signed')rows=[{id:id(),projectId:f.h.project,phase:'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:f.h.task,snapshotId:f.h.snapshot.id,kind:'REPAIR_EXECUTION_START'}]})}];
+ if(fault==='already-signed')rows=[{id:id(),identity:f.h.identity,projectId:f.h.project,phase:'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:f.h.task,snapshotId:f.h.snapshot.id,kind:'REPAIR_EXECUTION_START'}]})}];
  const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:f.h.identity,projectId:f.h.project,taskId:f.h.task},modules:{'../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},'../../offline/upload-queue':{currentQueueIdentity:()=>f.h.identity,sameQueueIdentity:()=>true},'../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot:{...f.h.snapshot,downloadedAt:'2026-11-26T00:00:00Z'},facts:{status:'InProgress',repair:f.ctx}})},'../../api/crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows})},'../../api/crewOfflinePreparation':{},'../../api/crewFieldDraft':{currentFieldContext:()=>null},'../../api/crewOfflineRepair':{}}});
  ui.render();await ui.flush();assert.equal(ui.nodes().some(n=>['Ký bắt đầu sửa chữa','Ký kết thúc sửa chữa'].includes(n.props?.title)),false);assert.match(JSON.stringify(ui.nodes()),fault==='approval'?/phê duyệt/:fault==='finished'?/không phải nghiệm thu/:/Tải phiên bản mới/);ui.unmount();
 });

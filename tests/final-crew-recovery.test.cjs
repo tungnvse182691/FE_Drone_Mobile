@@ -1,6 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),{randomUUID:id}=require('node:crypto');
 function load(file,deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??{},Date,URL});return m.exports;}
 const guid=x=>typeof x==='string'&&/^[a-f0-9-]{36}$/.test(x);
+const {fastTrackExpiryCheckpoint}=load('src/api/crewOfflineJournal.ts');
 function fixture(kind='FIELD_START'){const actor=id(),project=id(),origin=id(),effect=id(),canonical=id(),batch=id(),task=id(),snapshot=id(),assignment=id(),registration=id();
  const i={actor,role:'REPAIR_CREW',environment:'https://example.test/api/v1',scope:'A'},d={originId:origin,effectId:effect,kind,taskId:task,snapshotId:snapshot,assignmentId:assignment};
  const item={originId:origin,effectId:effect,kind:d.kind,canonicalOriginId:canonical,state:'COMMITTED',durableAcknowledgment:true,serverReceivedAt:'2026-10-28T00:00:00Z'};
@@ -9,7 +10,7 @@ function fixture(kind='FIELD_START'){const actor=id(),project=id(),origin=id(),e
  const phases=[],checkpoints=[],reads=[];let result=receipt,originResult=item;
  const journal={checkpoint:async(r,items)=>{checkpoints.push(items);return {...r,verifiedItems:[...(r.verifiedItems??[]),...items]};},checkpointTerminal:async(r,item)=>({...r,terminalItems:[...(r.terminalItems??[]),item]}),transition:async(r,phase,v)=>{phases.push(phase);return {...r,phase,receipt:v??r.receipt};}};
  const w=load('src/api/crewOfflineWorkflow.ts',{'./crewApi':{isCrewResourceId:guid,isRepairItemVersion:()=>true}});
- const deps={'../api/crewOfflineWorkflow':{...w,requireOfflineNativeAcceptance:()=>{},readOfflineResource:async(_i,_p,kind,resource)=>{reads.push({kind,resource});return kind==='batches'?result:originResult;}},'../api/crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:{assignmentId:assignment},etag:'fresh'}),validateCrewTaskDetail:()=>{}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineJournal':{openOfflineJournal:async()=>journal},'../utils/uuid':{uuidv4:id}};
+ const deps={'../api/crewOfflineWorkflow':{...w,requireOfflineNativeAcceptance:()=>{},readOfflineResource:async(_i,_p,kind,resource)=>{reads.push({kind,resource});return kind==='batches'?result:originResult;}},'../api/crewApi':{getFieldInspectionTaskDetailReal:async()=>({data:{assignmentId:assignment},etag:'fresh'}),validateCrewTaskDetail:()=>{}},'../api/crewSafetyWorkflow':{crewReadGuard:()=>{}},'../api/crewOfflineJournal':{fastTrackExpiryCheckpoint,openOfflineJournal:async()=>journal},'../utils/uuid':{uuidv4:id}};
  deps['../api/crewFieldReadback']=load('src/api/crewFieldReadback.ts');
  const s=load('src/offline/crewSignedSync.ts',deps);
  return {s,w,record,item,receipt,d,phases,checkpoints,reads,setBatch:v=>result=v,setOrigin:v=>originResult=v,deps};}

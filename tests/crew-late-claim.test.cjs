@@ -249,3 +249,53 @@ test('supplement keeps previously submitted verified evidence after local draft 
     [{fileId:photo.fileId,checksumSha256:photo.checksumSha256,capturedAt:f.now}]);
   assert.equal(f.state.posts[0].options.headers['If-Match'],`"${supplement.version}"`);
 });
+
+test('G07 Late Claim entry loads once, gates creation on confirmed sources and keeps them across pagination', async () => {
+  const { screen, deferred } = require('./helpers/roadfe-screen.cjs');
+  const identity = { actor: 'crew', role: 'REPAIR_CREW', environment: 'fixture', scope: 'session' };
+  const scope = { projectId: 'project', taskId: 'task' };
+  const source = { startOriginId: 'start', finishOriginId: 'finish' };
+  const confirmation = deferred(), pages = [], created = [];
+  let confirmations = 0;
+  const ui = screen('src/components/crew/CrewLateClaimPanel.tsx', {
+    exportName: 'CrewLateClaimPanel', props: { scope, openOnEntry: true },
+    modules: {
+      '../Button': { Button: 'Button' }, '../Card': { Card: 'Card' }, '../ViewFinder': { ViewFinder: 'ViewFinder' },
+      '../../offline/upload-queue': { currentQueueIdentity: () => identity, sameQueueIdentity: value => value === identity },
+      '../../api/crewFieldDraft': {},
+      '../../api/crewLateClaim': {
+        pendingLateClaimCommand: async () => null,
+        readLateClaimSources: async () => [source],
+        confirmLateClaimSources: () => { confirmations++; return confirmation.promise; },
+        listLateClaims: async (owner, target, cursor) => {
+          assert.equal(owner, identity);assert.equal(target, scope);pages.push(cursor);
+          return { items: [], nextAfterId: cursor ? null : 'next-page' };
+        },
+        createLateClaim: async (...args) => {
+          created.push(args);
+          return { id:'claim',startOriginId:source.startOriginId,state:'DRAFT',revision:1,
+            history:[{kind:'CREATED',reason:args[3],missingReasons:[]}] };
+        },
+        lateClaimEditable: state => state === 'DRAFT',
+        lateClaimLabels: { DRAFT:'Bản nháp khai báo muộn' },
+        lateClaimPhotoRuntime: async () => ({ read:async () => null }),
+      },
+    },
+  });
+  const button = title => ui.nodes().find(node => node.props.title === title);
+  ui.render();await ui.flush();
+  assert.deepEqual(pages,[null]);
+  assert.equal(button('Dùng bản ký đã lưu'),undefined);
+  assert.equal(button('Tạo nháp khai báo muộn'),undefined);
+  confirmation.resolve([source]);await ui.flush();
+  ui.press('Dùng bản ký đã lưu');await ui.flush();
+  ui.nodes().find(node=>node.type==='TextInput').props.onChangeText('Mô tả hiện trạng');await ui.flush();
+  ui.press('Tải thêm hồ sơ');await ui.flush();
+  assert.deepEqual(pages,[null,'next-page']);
+  assert.equal(confirmations,1);
+  assert.equal(button('Tạo nháp khai báo muộn').props.disabled,false);
+  ui.press('Tạo nháp khai báo muộn');await ui.flush();
+  assert.deepEqual(created,[[identity,scope,source.startOriginId,'Mô tả hiện trạng']]);
+  assert.equal(ui.nodes().find(node=>node.type==='TextInput').props.value,'Mô tả hiện trạng');
+  ui.unmount();
+});

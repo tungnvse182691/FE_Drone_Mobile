@@ -6,7 +6,7 @@ import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-nativ
 import { CrewPressable as Pressable } from './CrewMotion';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { normalOfflineBatchTaskId } from '../../api/crewNormalOfflineState';
+import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { normalOfflineCloseoutConfirmed, syncNormalOfflineDossier, type NormalDossierSyncStage } from '../../api/crewNormalOffline';
 import { MaterialIcons } from '@expo/vector-icons';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
@@ -17,7 +17,7 @@ import { recoverAndDownloadCrewOfflineTask } from '../../api/crewOfflinePreparat
 import { inspectOfflineDevice, reconcileDeviceIntent } from '../../api/crewOfflineDevice';
 import { dispatchOfflineIntent } from '../../api/crewOfflineWorkflow';
 import { reconcileSignedBatch, recoverSignedOrigins, reconcileStartIntent } from '../../offline/crewSignedSync';
-import { openOfflineJournal, sameOfflinePartition, subscribeOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
+import { fastTrackExpiryCheckpoint, openOfflineJournal, sameOfflinePartition, subscribeOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
 import { checkSignedQueueRecovery, recoveryRegistrationKey, retrySignedRecovery, signedRecoveryFailure, signedRecoveryTarget,
   type RecoveryFailure, type SignedRecoveryTarget } from '../../api/crewSyncRecovery';
 import { NATIVE_ACCEPTANCE_VERIFIED, offlineQaNativeFor, offlineQaWrappedSoftwareAllowed } from '../../../modules/roadguard-offline-crypto';
@@ -49,6 +49,10 @@ function phaseLabel(r:OfflineJournalRecord):string {
 }
 function terminalMessage(record: OfflineJournalRecord): string {
   const items = record.terminalItems ?? [];
+  if (fastTrackExpiryCheckpoint(record))
+    return 'Máy chủ chưa xác nhận mốc bắt đầu trong thời hạn. Mở khai báo muộn để kiểm tra hồ sơ đã lưu.';
+  if (items.some(item => item.code === 'fast_track_prerequisites_not_met'))
+    return 'Máy chủ xác nhận chưa đủ điều kiện sửa nhanh. Mở nhiệm vụ để kiểm tra điều kiện hiện tại.';
   if (items.some(item => item.state === 'STALE_SNAPSHOT' || item.code === 'concurrency_conflict'))
     return 'Dữ liệu nguồn đã thay đổi. Mở nhiệm vụ khi có mạng để kiểm tra phiên bản mới; giữ gói cũ để đối soát.';
   if (items.some(item => item.code === 'access_forbidden'))
@@ -141,7 +145,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
         {projectId:r.projectId,taskId:source.taskId},()=>n===sequence.current&&sameQueueIdentity(identity));
       return [r.id,metadata] as const;
     }));
-    const confirmed = await Promise.all(visible.filter(r=>r.phase==='RECONCILED'&&normalOfflineBatchTaskId(r))
+    const confirmed = await Promise.all(visible.filter(r=>r.phase==='RECONCILED'&&offlineRepairDossierTaskId(r))
       .map(async r=>await normalOfflineCloseoutConfirmed(identity,r).catch(()=>false) ? r.id : null));
     if(n===sequence.current&&sameQueueIdentity(identity)){
       const confirmedRows=rows.filter(r=>r.proof.kind==='session-confirm'&&r.phase==='RECONCILED'&&sameQueueIdentity(r.identity,identity));
@@ -195,11 +199,11 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     }).catch(()=>{if(active&&sameQueueIdentity(identity))setProbe(null);});
     return ()=>{active=false;};
   },[focused,journalReadable,identity,section,diagnosticRevision]);
-  const closeoutPending=(r:OfflineJournalRecord)=>r.phase==='RECONCILED'&&!!normalOfflineBatchTaskId(r)&&!closedDossiers.has(r.id);
+  const closeoutPending=(r:OfflineJournalRecord)=>r.phase==='RECONCILED'&&!!offlineRepairDossierTaskId(r)&&!closedDossiers.has(r.id);
   const revoked=(r:OfflineJournalRecord)=>revokedRegistrations.has(recoveryRegistrationKey(r.projectId,r.proof.registrationId));
   const jobs=new Map<string,{target:SignedRecoveryTarget; oldSession:boolean}>();
   if(section==='queue'||section==='all')for(const r of records){
-    if(!canSendSignedRecord(r)&&(!canReconcileRecord(r)||canReadSignedResult(r)))continue;
+    if(!canSendSignedRecord(r)&&!fastTrackExpiryCheckpoint(r)&&(!canReconcileRecord(r)||canReadSignedResult(r)))continue;
     const target=signedRecoveryTarget(r,identity);
     if(!target||revoked(r))continue;
     const key=JSON.stringify(target),prior=jobs.get(key);
@@ -256,7 +260,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       confirmedRegistrations.current.has(recoveryRegistrationKey(record.projectId,record.proof.registrationId)));
   }
   function canSendSignedRecord(record: OfflineJournalRecord) {
-    return record.proof.kind==='signed-field-batch'&&(closeoutPending(record)||
+    return record.proof.kind==='signed-field-batch'&&!fastTrackExpiryCheckpoint(record)&&(closeoutPending(record)||
       ['PREPARED','UNKNOWN_OUTCOME','IN_FLIGHT'].includes(record.phase)||(record.phase==='RECEIVED'&&pendingEvidence(record)));
   }
   function canReconcileRecord(record: OfflineJournalRecord) {
@@ -318,7 +322,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       if(n===sequence.current&&sameQueueIdentity(identity)){
         await applyRows(rows,n);
         const latest=rows.find(r=>r.id===record.id);
-        setProgress(JSON.stringify(latest)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':latest?.phase==='RECONCILED'?(normalOfflineBatchTaskId(record)?'Máy chủ đã xác nhận các bước thi công. Kiểm tra trạng thái hồ sơ để tiếp tục.':'Máy chủ đã xác nhận đầy đủ gói đã gửi.'):'Đã cập nhật kết quả từng thao tác; phần chưa xác nhận vẫn được giữ.');
+        setProgress(JSON.stringify(latest)===JSON.stringify(record)?'Chưa có kết quả mới. Dữ liệu và lệnh cũ được giữ để đối soát.':latest?.phase==='RECONCILED'?(offlineRepairDossierTaskId(record)?'Máy chủ đã xác nhận các bước thi công. Kiểm tra trạng thái hồ sơ để tiếp tục.':'Máy chủ đã xác nhận đầy đủ gói đã gửi.'):'Đã cập nhật kết quả từng thao tác; phần chưa xác nhận vẫn được giữ.');
       }
     }catch(error){console.warn('[CrewOfflinePanel:reconcile] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');setError({ title: 'Chưa xác nhận đầy đủ kết quả', summary: 'Lệnh, khóa và dữ liệu chờ vẫn được giữ.' });}}
     finally {
@@ -327,9 +331,10 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     }
   };
   if(!sameQueueIdentity(identity))return null;
-  const send=async(record:OfflineJournalRecord)=>{
-    const taskId=normalOfflineBatchTaskId(record);
-    if(running.current||!sameQueueIdentity(identity)||!canSendSignedRecord(record)||!canRecoverSignedBatch(record))return;
+  const send=async(record:OfflineJournalRecord,recheckExpiry=false)=>{
+    const taskId=offlineRepairDossierTaskId(record);
+    if(running.current||!sameQueueIdentity(identity)||!canRecoverSignedBatch(record)||
+      !(recheckExpiry?fastTrackExpiryCheckpoint(record):canSendSignedRecord(record)))return;
     running.current=true;setBusy(true);setError(null);setProgress('');setActiveOperation({id:record.id,stage:'preparing'});const n=++sequence.current;
     try{
       const onStage=(stage:NormalDossierSyncStage)=>{
@@ -337,10 +342,11 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
           setActiveOperation({id:record.id,stage});
         }
       };
-      const dossier=taskId?await syncNormalOfflineDossier(identity,record.projectId,taskId,record,onStage):null;
-      const result=dossier?.record??await sendSignedFieldIntent(record,identity,onStage);
+      const dossier=taskId?await syncNormalOfflineDossier(identity,record.projectId,taskId,record,onStage,recheckExpiry):null;
+      const result=dossier?.record??await sendSignedFieldIntent(record,identity,onStage,recheckExpiry);
       if(n===sequence.current&&sameQueueIdentity(identity))setProgress(dossier?.submitted?'Máy chủ đã nhận hồ sơ sửa chữa. Chờ người phụ trách đánh giá.':
         result.phase==='RECONCILED'?(dossier?'Máy chủ đã xác nhận các bước thi công. Hồ sơ còn chờ gửi.':'Máy chủ đã xác nhận đầy đủ gói đã gửi.'):
+          fastTrackExpiryCheckpoint(result)?'Mốc bắt đầu chưa được xác nhận trong thời hạn. Kiểm tra hồ sơ khai báo muộn.':
           'Đã cập nhật tiến độ; còn thao tác chờ xác nhận hoặc cần xử lý.');
     }catch(error){console.warn('[CrewOfflinePanel:send] failed');if(n===sequence.current&&sameQueueIdentity(identity)){setProgress('');const e=error as {response?:{status?:number;data?:{code?:unknown}};code?:string;uploadStage?:string;message?:string};setError({ title: 'Chưa hoàn tất gửi hồ sơ', summary: fieldErrorMessage({response:{status:e?.response?.status,data:{code:e?.response?.data?.code}},code:e?.code,uploadStage:e?.uploadStage,message:['field_verification_pending','field_upload_failed','field_assignment_changed','field_assignment_reassigned'].includes(e?.message??'')?e.message:undefined}) });}}
     finally{
@@ -373,7 +379,8 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     const canSend = canSendSignedRecord(r);
     const canReconcile = canReconcileRecord(r);
     const canReadResult = canReconcile && canReadSignedResult(r);
-    const status = signed&&(canSend||(canReconcile&&!canReadResult))?signedStatus(r):'ready';
+    const expiry=fastTrackExpiryCheckpoint(r);
+    const status = signed&&(canSend||expiry||(canReconcile&&!canReadResult))?signedStatus(r):'ready';
     const signedReady=canRecoverSignedBatch(r);
     const activeStage=activeOperation?.id===r.id?activeOperation.stage:null;
     const sending=!!activeStage;
@@ -385,12 +392,13 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       {r.phase==='RECONCILED'&&!closeoutPending(r)&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))?<MaterialIcons name="check-circle" size={16} color={colors.success} accessible={false}/>:null}
       <Text accessibilityLiveRegion="polite" style={[styles.phase,r.phase==='RECONCILED'&&!closeoutPending(r)&&!r.terminalItems?.length&&!['snapshot','handover-export'].includes(String(r.proof.kind))&&styles.confirmedText]}>{activeStage ? syncStageButton[activeStage] : r.proof.kind === 'snapshot' && r.phase === 'RECONCILED'
         ? canOpenSnapshot(r) ? 'Đã tải' : 'Cần xác nhận lại'
-        : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói' : closeoutPending(r)?'Chờ hoàn tất hồ sơ':phaseLabel(r)}</Text></View>
+        : r.proof.kind === 'handover-export' && r.phase === 'RECONCILED' ? 'Đã lưu gói'
+          : expiry?'Kiểm tra khai báo muộn':closeoutPending(r)?'Chờ hoàn tất hồ sơ':closedDossiers.has(r.id)?'Đã nộp hồ sơ':phaseLabel(r)}</Text></View>
     </View>
     {taskReference ? <Text style={styles.description}>{metadata?.taskKind ?? taskReference.label}</Text> : null}
     {r.verifiedItems?.length && Number.isFinite(Date.parse(r.verifiedItems[r.verifiedItems.length - 1].serverReceivedAt)) ? <Text style={styles.description}>Máy chủ xác nhận lúc {new Date(r.verifiedItems[r.verifiedItems.length - 1].serverReceivedAt).toLocaleString('vi-VN')}</Text> : null}
-    {taskId ? <Button appearance="warm" title="Mở chi tiết nhiệm vụ" variant="text" disabled={busy} onPress={() => {
-      if (sameQueueIdentity(identity)) router.push({pathname:'/(crew)/wo-detail',params:{id:taskId,projectId:r.projectId}});
+    {taskId ? <Button appearance="warm" title={expiry?'Mở khai báo muộn':'Mở chi tiết nhiệm vụ'} variant={expiry?'primary':'text'} disabled={busy} onPress={() => {
+      if (sameQueueIdentity(identity)) router.push({pathname:'/(crew)/wo-detail',params:{id:taskId,projectId:r.projectId,...(expiry?{lateClaim:'1'}:{})}});
     }} /> : null}
     {signed ? <>
       <Pressable accessibilityRole="button" accessibilityLabel="Chi tiết hồ sơ" accessibilityState={{expanded:expandedRecords.includes(r.id)}} style={styles.diagnosticToggle}
@@ -401,7 +409,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
         {dossier ? <>
           <Text style={styles.description}>Nội dung gói đã ký · chỉ xem</Text>
           {dossier.measurements.map((m,index)=><Text key={index} style={styles.description}>{fieldMeasurementTitle(m.type)}: {m.value===null?'Chưa xác định':`${m.value} ${m.unit}`}</Text>)}
-          <Text style={styles.description}>{dossier.evidenceCount} ảnh khai báo trong gói.{normalOfflineBatchTaskId(r)?' Ảnh sau sửa được lưu trong hồ sơ hoàn tất riêng.':''}</Text>
+          <Text style={styles.description}>{dossier.evidenceCount} ảnh khai báo trong gói.{offlineRepairDossierTaskId(r)?' Ảnh sau sửa được lưu trong hồ sơ hoàn tất riêng.':''}</Text>
         </> : null}
         <DisplayCodeText value={r.id} label={`Mã thao tác: ${displayCode(r.id,{peers:records.map(record=>record.id)})}`} style={styles.description}/>
         {taskId ? <Text selectable style={styles.description}>Tham chiếu nhiệm vụ: {taskId}</Text> : null}
@@ -432,6 +440,9 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     {recoveryTask(r)?<Button appearance="warm" title="Khôi phục dữ liệu từ lần đăng nhập trước" variant="secondary" disabled={busy} onPress={()=>void recoverDevice(r)}/>:null}
     {!sameQueueIdentity(r.identity,identity)&&sameOfflinePartition(r.identity,identity)&&['enrollment','snapshot'].includes(String(r.proof.kind))&&r.phase!=='RECONCILED'&&!recoveryTask(r)?<Text style={styles.description}>Mở nhiệm vụ gốc khi có mạng để xác nhận lại dữ liệu.</Text>:null}
     {r.terminalItems?.length?<Text style={styles.description}>{terminalMessage(r)}</Text>:null}
+    {r.phase==='RECEIVED'&&!!r.verifiedItems?.length?<Text style={styles.description}>
+      Máy chủ đã xác nhận {r.verifiedItems.length} thao tác. Các bước còn lại đang được đối soát.
+    </Text>:null}
     {r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' ? <Text style={styles.description}>Hồ sơ cũ được giữ trên thiết bị. Liên hệ người phụ trách để đối soát.</Text> : null}
@@ -439,6 +450,8 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     {status!=='ready'?<View style={styles.progressRow}>{status==='checking'?<ActivityIndicator color={colors.brandGold} accessibilityLabel="Đang kiểm tra quyền đồng bộ"/>:null}<Text accessibilityLiveRegion="polite" style={styles.progressText}>{recoveryMessage[status]}</Text></View>:null}
     {canSend?<Button appearance="warm" title={activeStage?syncStageButton[activeStage]:closeoutPending(r)?'Tiếp tục gửi hồ sơ':r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="primary"
       disabled={busy||!signedReady} loading={status==='checking'||sending||reconciling} onPress={()=>void send(r)}/>:null}
+    {expiry?<Button appearance="warm" title="Kiểm tra lại gói đã ký" variant="text"
+      disabled={busy||!signedReady} onPress={()=>void send(r,true)}/>:null}
     {canReconcile&&(signed||sameQueueIdentity(r.identity,identity))?<Button appearance="warm" title={reconciling?'Đang đối soát…':'Đối soát kết quả'} variant="secondary"
       disabled={busy||(signed&&!canReadResult&&!signedReady)} loading={reconciling||(!canSend&&status==='checking')} onPress={()=>void reconcile(r)}/>:null}
     {status!=='ready'&&status!=='checking'&&status!=='forbidden'&&!revoked(r)&&signedRecoveryTarget(r,identity)?

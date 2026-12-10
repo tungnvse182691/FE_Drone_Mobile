@@ -15,7 +15,7 @@ function normalScreen({after=false,packet=null,submitted=false}={}) {
  const operations=['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].map((kind,index)=>({kind,taskId:'task',originId:`origin-${index}`,effectId:`origin-${index}`}));
  const draft={measurements:[{}],captures:[{purpose:'BEFORE',verified:true,upload:{status:'VERIFIED',fileId:'before'}}],offlineRepair:{operations}};
  if(after)draft.captures.push({purpose:'AFTER',verified:true,upload:{status:'VERIFIED',fileId:'after'}});
- let seals=0,syncs=0;const wait=deferred(),record=packet??{projectId:'project',phase:'PREPARED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations})};
+ let seals=0,syncs=0;const wait=deferred(),record=packet??{identity,projectId:'project',phase:'PREPARED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations})};
  const s=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity,projectId:'project',taskId:'task'},modules:{
   '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>identity,sameQueueIdentity:()=>true},

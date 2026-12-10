@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
-const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
+const {screen,deferred,harness}=require('./helpers/roadfe-screen.cjs');
 function functions(file,names,context={}){const source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);const code=names.map(name=>source.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).getText().replace(/^export /,'')).join('\n');return vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';({'+names.join(',')+'})',context);}
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).filter(v=>typeof v==='string'||typeof v==='number').join('')).join('\n');
 const common={'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Toast':{Toast:'Toast'},'../../src/components/Chip':{Chip:'Chip'},'../../src/components/crew/CrewTaskFacts':{CrewTaskFacts:'CrewTaskFacts'}};
@@ -33,7 +33,8 @@ test('mixed terminal batch is actionable without a replay CTA; independent pendi
  const record={id:'mixed',identity,phase:'RECEIVED',proof:{kind:'signed-field-batch'},body:'{}',terminalItems:[terminal],verifiedItems:[{originId:'committed'}],receipt:{items:[
   {originId:'committed',state:'COMMITTED',durableAcknowledgment:true},
   {originId:'rejected',state:'PENDING_DEPENDENCY',code:'evidence_upload_required',durableAcknowledgment:false}]}};
- const f=functions('src/components/crew/CrewOfflinePanel.tsx',['pendingEvidence','phaseLabel','evidenceLabel']);
+ const {fastTrackExpiryCheckpoint}=harness().load('src/api/crewOfflineJournal.ts');
+ const f=functions('src/components/crew/CrewOfflinePanel.tsx',['pendingEvidence','phaseLabel','evidenceLabel'],{fastTrackExpiryCheckpoint});
  assert.equal(f.phaseLabel(record),'Cần xử lý');assert.equal(f.pendingEvidence(record),false);
  record.receipt.items.push({originId:'independent',state:'PENDING_DEPENDENCY',code:'evidence_verification_pending',durableAcknowledgment:false});
  assert.equal(f.pendingEvidence(record),true);record.receipt.items.pop();
