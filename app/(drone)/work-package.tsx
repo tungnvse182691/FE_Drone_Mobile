@@ -12,7 +12,6 @@ import { Chip } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 import { operatorAppearance } from '../../src/components/drone/appearance';
-import { operatorMapSegments } from '../../src/api/operatorMapGeometry';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
 /**
@@ -107,13 +106,13 @@ export default function DroneWorkPackageScreen() {
     const accessSourceLabel = accessPoint
       ? ACCESS_POINT_SOURCE_LABEL[accessPoint.source]
       : undefined;
-    const segments = workPackage.geometryRefs.flatMap(entry => {
-      const source = geometries.find(value => value.route.routeVersionId === entry.routeVersionId && value.segmentSet.id === entry.segmentSetId);
-      return source ? operatorMapSegments(entry, source) : [];
+    const geometryGroups = workPackage.geometryRefs.map(ref => {
+      const geometry = geometries.find(entry => entry.route.routeVersionId === ref.routeVersionId && entry.segmentSet.id === ref.segmentSetId);
+      const pinnedIds = new Set(ref.segmentIds);
+      const segments = geometry?.segmentSet.segments.filter(segment => pinnedIds.has(segment.id)) ?? [];
+      return { ref, geometry, segments };
     });
-    const selected = segments[0];
-    const ref = workPackage.geometryRefs.find(entry => entry.segmentIds.includes(selected?.id ?? '')) ?? workPackage.geometryRefs[0];
-    const geometry = geometries.find(entry => entry.route.routeVersionId === ref?.routeVersionId && entry.segmentSet.id === ref?.segmentSetId);
+    const loadedSegmentCount = geometryGroups.reduce((count, group) => count + group.segments.length, 0);
 
     return (
       <>
@@ -134,7 +133,7 @@ export default function DroneWorkPackageScreen() {
           </View>
           <View style={styles.infoRow}>
             <Text style={[typography.bodyMd, styles.infoLabel]}>Phân đoạn đã tải</Text>
-            <Text testID="displayed-segment-count" style={[typography.bodyMd, styles.infoValue]}>{`${segments.length}`}</Text>
+            <Text testID="displayed-segment-count" style={[typography.bodyMd, styles.infoValue]}>{`${loadedSegmentCount}`}</Text>
           </View>
         </Card>
 
@@ -191,44 +190,47 @@ export default function DroneWorkPackageScreen() {
           )}
         </Card>
 
-        {geometry ? (
+        {geometryGroups.some(group => group.geometry) ? (
           <Card style={styles.card}>
             <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Gói hình học tuyến</Text></View>
             <Text style={styles.groupLabel}>Phân đoạn đã ghim</Text>
-            <View style={styles.chipRow}>
-              <Chip variant="status-pending" label={cachedAt ? "Phiên bản đã lưu" : geometry.route.isCurrent ? "Bản hiện hành" : "Phiên bản đã ghim"} uppercase={false} />
-            </View>
-            <Text style={[typography.caption, styles.noticeText]}>Phiên bản tuyến: {geometry.route.versionNo}</Text>
-            {geometry.segmentSet.segments.filter(segment => ref?.segmentIds.includes(segment.id)).map(segment => (
-              <View key={segment.id} style={styles.segmentCard}>
-                <AnimatedPressable android_ripple={{color:colors.accentSoft}} pressedScale={0.99} accessibilityRole="button" accessibilityLabel={`Chi tiết phân đoạn ${segment.sequence ?? ''}`} accessibilityState={{expanded:expandedSegments.includes(segment.id)}} onPress={()=>setExpandedSegments(ids=>ids.includes(segment.id)?ids.filter(id=>id!==segment.id):[...ids,segment.id])} style={styles.segmentToggle}>
-                  <View style={{flex:1,gap:4}}><Text style={typography.titleMd}>{segment.sequence == null ? 'Phân đoạn chưa có mã' : `Phân đoạn ${segment.sequence}`}</Text>
-                    <Text style={styles.guidanceNote}>{optionalMeters(segment.fromOffsetMeters)} → {optionalMeters(segment.toOffsetMeters)}</Text></View>
-                  <MaterialIcons name={expandedSegments.includes(segment.id)?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
-                </AnimatedPressable>
-                {expandedSegments.includes(segment.id)?<View style={styles.segmentDetails}>
-                  <Text style={styles.guidanceNote}>Trạm đầu: {optionalMeters(segment.startStationMeters)}</Text>
-                  <Text style={styles.guidanceNote}>Trạm cuối: {optionalMeters(segment.endStationMeters)}</Text>
-                  <Text style={styles.guidanceNote}>Chiều dài: {optionalMeters(segment.lengthMeters)}</Text>
-                </View>:null}
+            {geometryGroups.map(({ ref, geometry, segments }, index) => geometry ? (
+              <View key={`${ref.routeVersionId}:${ref.segmentSetId}`}>
+                {geometryGroups.length > 1 ? (
+                  <Text style={styles.groupLabel} accessibilityRole="header">Bộ phân đoạn {index + 1}</Text>
+                ) : null}
+                <View style={styles.chipRow}>
+                  <Chip variant="status-pending" label={cachedAt ? "Phiên bản đã lưu" : geometry.route.isCurrent ? "Bản hiện hành" : "Phiên bản đã ghim"} uppercase={false} />
+                </View>
+                <Text style={[typography.caption, styles.noticeText]}>Phiên bản tuyến: {geometry.route.versionNo}</Text>
+                {segments.map(segment => (
+                  <View key={segment.id} style={styles.segmentCard}>
+                    <AnimatedPressable android_ripple={{color:colors.accentSoft}} pressedScale={0.99} accessibilityRole="button" accessibilityLabel={`Chi tiết phân đoạn ${segment.sequence ?? ''}`} accessibilityState={{expanded:expandedSegments.includes(segment.id)}} onPress={()=>setExpandedSegments(ids=>ids.includes(segment.id)?ids.filter(id=>id!==segment.id):[...ids,segment.id])} style={styles.segmentToggle}>
+                      <View style={{flex:1,gap:4}}><Text style={typography.titleMd}>{segment.sequence == null ? 'Phân đoạn chưa có mã' : `Phân đoạn ${segment.sequence}`}</Text>
+                        <Text style={styles.guidanceNote}>{optionalMeters(segment.fromOffsetMeters)} → {optionalMeters(segment.toOffsetMeters)}</Text></View>
+                      <MaterialIcons name={expandedSegments.includes(segment.id)?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
+                    </AnimatedPressable>
+                    {expandedSegments.includes(segment.id)?<View style={styles.segmentDetails}>
+                      <Text style={styles.guidanceNote}>Trạm đầu: {optionalMeters(segment.startStationMeters)}</Text>
+                      <Text style={styles.guidanceNote}>Trạm cuối: {optionalMeters(segment.endStationMeters)}</Text>
+                      <Text style={styles.guidanceNote}>Chiều dài: {optionalMeters(segment.lengthMeters)}</Text>
+                    </View>:null}
+                  </View>
+                ))}
+                <View style={styles.infoRow}>
+                  <Text style={[typography.caption, styles.infoLabel]}>Hiệu lực từ</Text>
+                  <Text style={[typography.bodyMd, styles.infoValue]}>{formatDateTime(geometry.route.effectiveFrom)}</Text>
+                </View>
+                <View style={styles.metrics}>
+                  <View style={styles.metric}><Text style={styles.guidanceNote}>Rộng khảo sát</Text><Text style={styles.metricValue}>{optionalMeters(geometry.route.surveyWidthMeters)}</Text></View>
+                  <View style={styles.metric}><Text style={styles.guidanceNote}>Dài tuyến</Text><Text style={styles.metricValue}>{optionalMeters(geometry.route.lengthMeters)}</Text></View>
+                </View>
+                <View style={styles.infoRow}>
+                  <Text style={[typography.caption, styles.infoLabel]}>Thông tin tuyến</Text>
+                  <Text style={[typography.bodyMd, styles.infoValue]}>{metadataStatusLabel(geometry.route.metadataStatus)}</Text>
+                </View>
               </View>
-            ))}
-            <View style={styles.infoRow}>
-              <Text style={[typography.caption, styles.infoLabel]}>Hiệu lực từ</Text>
-              <Text style={[typography.bodyMd, styles.infoValue]}>
-                {formatDateTime(geometry.route.effectiveFrom)}
-              </Text>
-            </View>
-            <View style={styles.metrics}>
-              <View style={styles.metric}><Text style={styles.guidanceNote}>Rộng khảo sát</Text><Text style={styles.metricValue}>{optionalMeters(geometry.route.surveyWidthMeters)}</Text></View>
-              <View style={styles.metric}><Text style={styles.guidanceNote}>Dài tuyến</Text><Text style={styles.metricValue}>{optionalMeters(geometry.route.lengthMeters)}</Text></View>
-            </View>
-            <View style={styles.infoRow}>
-              <Text style={[typography.caption, styles.infoLabel]}>Thông tin tuyến</Text>
-              <Text style={[typography.bodyMd, styles.infoValue]}>
-                {metadataStatusLabel(geometry.route.metadataStatus)}
-              </Text>
-            </View>
+            ) : null)}
           </Card>
         ) : null}
 
@@ -244,10 +246,6 @@ export default function DroneWorkPackageScreen() {
                 <Text style={styles.technicalLabel}>Phiên bản phạm vi</Text>
                 <Text selectable style={styles.technicalValue}>{workPackage.scopeVersion ?? '—'}</Text>
               </View>
-              {geometry ? <View style={styles.technicalRow}>
-                <Text style={styles.technicalLabel}>Phiên bản hình học</Text>
-                <Text selectable style={styles.technicalValue}>{geometry.route.versionNo}</Text>
-              </View> : null}
             </View>
             <AnimatedPressable accessibilityRole="button" accessibilityLabel="Xem mã đầy đủ"
               accessibilityState={{ expanded: fullTechnicalIds }}
@@ -256,8 +254,12 @@ export default function DroneWorkPackageScreen() {
               <Text style={styles.technicalLink}>{fullTechnicalIds ? 'Thu gọn mã' : 'Xem mã đầy đủ'}</Text>
             </AnimatedPressable>
             {fullTechnicalIds ? <Text style={styles.technicalHint}>Nhấn giữ mã đầy đủ để chọn và sao chép.</Text> : null}
-            {workPackage.geometryRefs.map((entry) => <View key={`${entry.routeVersionId}:${entry.segmentSetId}`} style={styles.technicalGroup}>
-              <Text style={styles.technicalGroupTitle}>{entry.routeVersionId === ref?.routeVersionId && entry.segmentSetId === ref?.segmentSetId ? 'Bộ hình học đang xem' : 'Bộ hình học đã ghim'}</Text>
+            {geometryGroups.map(({ ref: entry, geometry }) => <View key={`${entry.routeVersionId}:${entry.segmentSetId}`} style={styles.technicalGroup}>
+              <Text style={styles.technicalGroupTitle}>{geometry ? 'Bộ hình học đang xem' : 'Bộ hình học đã ghim'}</Text>
+              {geometry ? <View style={styles.technicalRow}>
+                <Text style={styles.technicalLabel}>Phiên bản hình học</Text>
+                <Text selectable style={styles.technicalValue}>{geometry.route.versionNo}</Text>
+              </View> : null}
               <View style={styles.technicalRow}>
                 <Text style={styles.technicalLabel}>Tuyến</Text>
                 <Text selectable={fullTechnicalIds} style={styles.technicalValue}>{fullTechnicalIds ? entry.routeVersionId : compactTechnicalId(entry.routeVersionId)}</Text>

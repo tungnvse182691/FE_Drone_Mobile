@@ -97,3 +97,36 @@ test('UI03 multi-ref package counts only displayed pinned geometry and identifie
  s.render();await s.flush();assert.match(JSON.stringify(s.nodes().find(n=>n.props?.testID==='displayed-segment-count')),/"1"/);
  assert.doesNotMatch(text(s),/Gói hình học 1\/2/);assert.match(text(s),/Phiên bản tuyến: 7/);assert.match(text(s),/Phân đoạn 3/);assert.doesNotMatch(text(s),/Trạm đầu:/);s.nodes().find(n=>n.props.accessibilityLabel==='Chi tiết phân đoạn 3').props.onPress();await s.flush();assert.match(text(s),/Trạm đầu: Chưa có dữ liệu/);assert.doesNotMatch(text(s),/OUTSIDE/);assert.equal(queries.length,2);assert.equal(queries[0].routeVersionId,ref.routeVersionId);assert.equal(queries[1].routeVersionId,other.routeVersionId);assert.match(text(s),/Chưa đọc được hình học đã ghim/);s.unmount();
 });
+
+test('Operator can read the assigned segments in every pinned geometry set', async () => {
+ const refs = [
+  {routeVersionId:id(4),segmentSetId:id(5),segmentIds:[id(6)]},
+  {routeVersionId:id(4),segmentSetId:id(8),segmentIds:[id(9)]},
+ ];
+ const s = drone('work-package', {
+  getOperatorWorkPackageReal:async()=>({data:{task,geometryRefs:refs}}),
+  getOperatorGeometryPackageReal:async(projectId,{routeVersionId,segmentSetId})=>{
+   const second = segmentSetId === refs[1].segmentSetId;
+   return {data:{projectId,route:{routeVersionId,versionNo:7,isCurrent:true},segmentSet:{
+    id:segmentSetId,routeVersionId,segments:[
+     {id:second?id(9):id(6),sequence:second?8:3,startStationMeters:second?950:10},
+     {id:id(12),sequence:99},
+    ],
+   }}};
+  },
+ }, {params:{taskId:task.id}});
+ try {
+  s.render();
+  await s.flush();
+  assert.match(text(s), /Phân đoạn 3/);
+  assert.match(text(s), /Phân đoạn 8/);
+  assert.doesNotMatch(text(s), /Phân đoạn 99/);
+  assert.match(JSON.stringify(s.nodes().find(n=>n.props?.testID==='displayed-segment-count')), /"2"/);
+  const secondSegment = s.nodes().find(n=>n.props?.accessibilityLabel==='Chi tiết phân đoạn 8');
+  assert.ok(secondSegment);
+  secondSegment.props.onPress();
+  await s.flush();
+  assert.match(text(s), /Trạm đầu: 950 m/);
+  assert.doesNotMatch(text(s), /Trạm đầu: 10 m/);
+ } finally { s.unmount(); }
+});
