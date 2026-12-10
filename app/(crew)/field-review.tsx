@@ -367,6 +367,22 @@ type MeasurementSaveRequest = {
   invalid: boolean;
 };
 
+function MeasurementLocationField({ measurement, onChange }: {
+  measurement: FieldMeasurementInput;
+  onChange: (locationReason: string) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const { latitude, longitude, locationReason } = measurement;
+  if (latitude != null && longitude != null) {
+    return <Text style={styles.muted}>GPS quan sát trong hồ sơ máy chủ: {latitude}, {longitude}</Text>;
+  }
+  const error = measurementTextLimitMessage('locationReason', locationReason);
+  if (!focused && locationReason?.trim() && !error) return null;
+  return <InputField appearance="warm" label="Lý do số đo chưa có GPS"
+    value={locationReason ?? ''} error={error ?? undefined} onChangeText={onChange}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}/>;
+}
+
 function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;local?:string;section?:string;sampleId?:string;validation?:string}>():{};
@@ -1220,7 +1236,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
              <InputField appearance="warm" label="Phương pháp đo thực tế" value={m.method} error={measurementTextLimitMessage('method',m.method)??(!m.method?.trim()?'Nhập phương pháp đo thực tế.':undefined)} onChangeText={method=>update(m.sampleId,{method})}/>
             {feedbackBySample.has(m.sampleId)?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{feedbackBySample.get(m.sampleId)}</Text>:null}
              {m.value===null?<InputField appearance="warm" label="Lý do chưa đo" value={m.unknownReason??''} error={measurementTextLimitMessage('unknownReason',m.unknownReason)??undefined} onChangeText={unknownReason=>update(m.sampleId,{unknownReason})}/>:null}
-             {m.latitude==null||m.longitude==null?<InputField appearance="warm" label="Lý do chưa có tọa độ quan sát" value={m.locationReason??''} error={measurementTextLimitMessage('locationReason',m.locationReason)??undefined} onChangeText={locationReason=>update(m.sampleId,{locationReason})}/>:<Text style={styles.muted}>GPS quan sát trong hồ sơ máy chủ: {m.latitude}, {m.longitude}</Text>}
+             <MeasurementLocationField measurement={m} onChange={locationReason=>update(m.sampleId,{locationReason})}/>
             {incomplete?<Text accessibilityLiveRegion="polite" style={styles.errorText}>{measurementDraftIssues([m]).filter(issue=>issue.invalid).map(issue=>issue.message).join('\n')}</Text>:null}
              <Button appearance="warm" variant="secondary" style={styles.measurementSecondary} title="Xong số đo này" onPress={()=>{
                Keyboard.dismiss();
