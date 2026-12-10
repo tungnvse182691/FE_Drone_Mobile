@@ -43,11 +43,23 @@ for(const [name,error,message] of [['403',{response:{status:403}},'không có qu
   getOperatorSurveyTaskDetailReal:async()=>{details++;return {data:task(1),etag:'"v1"'};},
   getOperatorWorkPackageReal:async()=>{works++;if(bad)throw error;return {data:{accessPoint:null}};},
  });f.s.render();await f.s.flush();assert.match(text(f.s),new RegExp(message));assert.doesNotMatch(text(f.s),/Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này./);
- bad=false;f.s.press('Thử lại gói công việc');await f.s.flush();assert.equal(details,1);assert.equal(works,2);assert.match(text(f.s),/Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này./);f.s.unmount();
+ bad=false;f.s.press('Thử lại gói công việc');await f.s.flush();assert.equal(details,1);assert.equal(works,2);assert.doesNotMatch(text(f.s),/Điểm tiếp cận|Dẫn đường bằng Google Maps/);f.s.unmount();
 });
-for(const [name,point,expected] of [['null',null,'Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.'],['valid',{point:{latitude:10,longitude:106}},'Dẫn đường bằng Google Maps'],['invalid',{point:{latitude:91,longitude:106}},'Tọa độ điểm tiếp cận không hợp lệ']])test('W1-03 point '+name,async()=>{
- const f=drone('app/(drone)/request-detail.tsx',{getOperatorSurveyTaskDetailReal:async()=>({data:task(1),etag:'"v1"'}),getOperatorWorkPackageReal:async()=>({data:{accessPoint:point}})});
- f.s.render();await f.s.flush();assert.match(text(f.s),new RegExp(expected));if(name!=='valid')assert.doesNotMatch(text(f.s),/Dẫn đường bằng Google Maps/);f.s.unmount();
+for(const [name,point,expected] of [['null',null,null],['missing',undefined,null],['valid',{point:{latitude:10,longitude:106}},'Dẫn đường bằng Google Maps'],['invalid',{point:{latitude:91,longitude:106}},'Tọa độ điểm tiếp cận không hợp lệ']])test('W1-03 point '+name,async()=>{
+ const opened=[];
+ const f=drone('app/(drone)/request-detail.tsx',{
+  getOperatorSurveyTaskDetailReal:async()=>({data:task(1),etag:'"v1"'}),
+  getOperatorWorkPackageReal:async()=>({data:point===undefined?{}:{accessPoint:point}}),
+ },{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],Linking:{openURL:async url=>opened.push(url)}})}});
+ f.s.render();await f.s.flush();
+ if(expected)assert.match(text(f.s),new RegExp(expected));
+ else assert.doesNotMatch(text(f.s),/Điểm tiếp cận|Máy chủ chưa cung cấp/);
+ if(name==='valid'){
+  const maps=f.s.nodes().find(n=>n.type==='AnimatedPressable'&&JSON.stringify(n.props.children).includes('Dẫn đường bằng Google Maps'));
+  assert.ok(maps);maps.props.onPress();
+  assert.deepEqual(opened,['https://www.google.com/maps/dir/?api=1&destination=10,106']);
+ }else assert.doesNotMatch(text(f.s),/Dẫn đường bằng Google Maps/);
+ f.s.unmount();
 });
 test('W1-03 late WP after session switch cannot render or enable Maps',async()=>{
  const d=deferred(),f=drone('app/(drone)/request-detail.tsx',{getOperatorSurveyTaskDetailReal:async()=>({data:task(1),etag:'"v1"'}),getOperatorWorkPackageReal:()=>d.promise});

@@ -15,10 +15,10 @@ export function operatorVideoGuard(scope: string) {
   const close = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) invalid = true; });
   return { check, close };
 }
-async function readTask(taskId: string, projectId: string, check: () => void) {
+async function readTask(taskId: string, projectId: string, check: () => void, signal?: AbortSignal) {
   check();
   if (!isDroneResourceId(taskId) || !isDroneResourceId(projectId)) throw Error('operator_video_task_invalid');
-  const task = await getOperatorSurveyTaskDetailReal(taskId); check();
+  const task = await getOperatorSurveyTaskDetailReal(taskId, signal); check();
   if (task.data.id !== taskId || task.data.projectId !== projectId || task.data.operatorId !== useAuthStore.getState().user?.id ||
       !task.data.version || task.etag !== `"${task.data.version}"`) throw Error('operator_video_assignment_changed');
   return task.data;
@@ -67,18 +67,19 @@ export async function readOperatorAssessment(scope: string, taskId: string, proj
     return a;
   } finally { guard.close(); }
 }
-export async function readOperatorVideos(scope: string, taskId: string, projectId: string, datasetId: string) {
+export async function readOperatorVideos(scope: string, taskId: string, projectId: string, datasetId: string, signal?: AbortSignal) {
   const guard = operatorVideoGuard(scope);
+  const check = () => { guard.check(); if (signal?.aborted) throw Error('operator_video_cancelled'); };
   try {
-    await readTask(taskId, projectId, guard.check);
+    await readTask(taskId, projectId, check, signal);
     if (!isDroneResourceId(datasetId)) throw Error('operator_video_dataset_invalid');
-    const response = await apiClient.get<DatasetDetailViewDto>(`/datasets/${encodeURIComponent(datasetId)}`); guard.check();
+    const response = await apiClient.get<DatasetDetailViewDto>(`/datasets/${encodeURIComponent(datasetId)}`, signal ? { signal } : undefined); check();
     const dataset = response.data;
     if (!dataset || dataset.id !== datasetId || dataset.surveyTaskId !== taskId || dataset.projectId !== projectId || !Array.isArray(dataset.sourceFiles)) throw Error('operator_video_source_mismatch');
     const videos = dataset.sourceFiles.filter(source => source.purpose === 'SURVEY_VIDEO');
     if (videos.some(source => !isDroneResourceId(source.fileId) || !Number.isSafeInteger(source.sizeBytes) || source.sizeBytes <= 0 || source.mediaType !== 'video/mp4') ||
         new Set(videos.map(source => source.fileId)).size !== videos.length) throw Error('operator_video_source_invalid');
-    await readTask(taskId, projectId, guard.check);
+    await readTask(taskId, projectId, check, signal);
     return { dataset, videos };
   } finally { guard.close(); }
 }

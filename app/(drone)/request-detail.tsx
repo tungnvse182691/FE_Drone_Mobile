@@ -251,7 +251,7 @@ export default function DroneRequestDetailScreen() {
             }} /> : null}
         </Card> : null}
 
-        <Card style={styles.accessPointCard}>
+        {workLoading || workError || workPackage?.accessPoint != null ? <Card style={styles.accessPointCard}>
           <View style={styles.accessPointHeader}>
             <View style={styles.accessPointHeaderLeft}>
               <Text style={[typography.titleMd, styles.accessPointHeaderTitle]}>
@@ -296,11 +296,11 @@ export default function DroneRequestDetailScreen() {
           ) : (
             <View style={styles.accessPointBody}>
               <Text style={[typography.caption, styles.accessPointDesc]}>
-                {workPackage?.accessPoint ? 'Tọa độ điểm tiếp cận không hợp lệ. Không thể mở dẫn đường; vui lòng liên hệ PM.' : 'Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.'}
+                Tọa độ điểm tiếp cận không hợp lệ. Không thể mở dẫn đường; vui lòng liên hệ PM.
               </Text>
             </View>
           )}
-        </Card>
+        </Card> : null}
 
         <View style={styles.actionContainer}>
           {active ? <Button appearance="warm" variant="primary" title="Gửi dữ liệu khảo sát" textStyle={styles.actionButtonText} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}

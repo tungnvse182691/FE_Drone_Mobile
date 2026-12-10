@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, ImageBackground, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, ImageBackground, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -10,7 +10,7 @@ import { useAuthStore } from '../../store/auth';
 import { operatorDatasetScope } from '../../api/droneDatasetWorkflow';
 import { listOperatorVideos, operatorVideoError, readOperatorVideos, readOperatorAssessment, operatorProcessingText, type OperatorDatasetPage, type OperatorVideoSource } from '../../api/operatorVideoReadback';
 import type { SurveyAssessmentView } from '../../api/droneApi';
-import { downloadOperatorVideo, type OperatorVideoLease } from '../../api/operatorVideoCache';
+import { openOperatorVideo, type OperatorVideoLease } from '../../api/operatorVideoCache';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../design-tokens';
@@ -22,11 +22,41 @@ export function OperatorSubmittedVideos({ taskId, projectId }: { taskId: string;
   const scope = operatorDatasetScope();
   return scope ? <SubmittedVideos key={JSON.stringify([scope, taskId, projectId])} scope={scope} taskId={taskId} projectId={projectId} /> : null;
 }
+
+function VideoLoadingRow({ percent, onCancel }: { percent: number | null; onCancel: () => void }) {
+  const fill = useRef<Animated.Value | null>(null);
+  if (fill.current === null) fill.current = new Animated.Value(0);
+  const progress = fill.current;
+  useEffect(() => {
+    if (percent === null) { progress.setValue(0); return; }
+    const animation = Animated.timing(progress, { toValue: percent / 100, duration: 160, useNativeDriver: true, isInteraction: false });
+    animation.start();
+    return () => animation.stop();
+  }, [percent, progress]);
+  return <View style={styles.previewLoadingRow}>
+    <View accessibilityRole="progressbar" accessibilityLabel={percent === null ? 'Đang mở video' : 'Đang tải video'}
+      accessibilityValue={percent === null ? { text: 'Đang tải' } : { min: 0, max: 100, now: percent }}
+      style={styles.previewLoadingContent}>
+      <View style={styles.previewLoadingLabel}>
+        {percent === null ? <ActivityIndicator size="small" color={colors.accentText} /> : null}
+        <Text style={[typography.caption, styles.previewLoadingText]}>{percent === null ? 'Đang mở video…' : `Đang tải · ${percent}%`}</Text>
+      </View>
+      <View style={styles.previewTrack}>
+        {percent !== null ? <Animated.View style={[styles.previewFill, { transform: [{ scaleX: progress }] }]} /> : null}
+      </View>
+    </View>
+    <Pressable accessibilityRole="button" accessibilityLabel="Hủy mở video" onPress={onCancel} style={styles.previewCancel}>
+      <MaterialIcons name="close" size={20} color={colors.accentText} />
+    </Pressable>
+  </View>;
+}
+
 function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: string; projectId: string }) {
   const [page, setPage] = useState<OperatorDatasetPage | null>(null), [error, setError] = useState('');
   const [selected, setSelected] = useState<{ id: string; videos: OperatorVideoSource[]; telemetryStatus: string } | null>(null);
   const [assessment, setAssessment] = useState<SurveyAssessmentView | null>(null);
-  const [preview, setPreview] = useState<OperatorVideoLease | null>(null), [progress, setProgress] = useState(0), [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<OperatorVideoLease | null>(null), [progress, setProgress] = useState<number | null>(null), [busy, setBusy] = useState(false);
+  const [openingFileId, setOpeningFileId] = useState<string | null>(null);
   const [previewInfo, setPreviewInfo] = useState<{ fileId: string; title: string; sizeText: string } | null>(null);
   const [previewMeta, setPreviewMeta] = useState<VideoPreviewMetadata | null>(null);
   const [immersive, setImmersive] = useState(false);
@@ -61,7 +91,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   };
   useFocusEffect(useCallback(() => {
     alive.current = !sessionInvalid.current;
-    const invalidate = () => { serial.current++; stopPreview(); setPage(null); setSelected(null); setAssessment(null); setBusy(false); };
+    const invalidate = () => { serial.current++; stopPreview(); setPage(null); setSelected(null); setAssessment(null); setOpeningFileId(null); setBusy(false); };
     const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) { sessionInvalid.current = true; alive.current = false; invalidate(); } });
     const app = AppState.addEventListener('change', state => { if (state !== 'active') { alive.current = false; invalidate(); } else { alive.current = !sessionInvalid.current; } });
     return () => { alive.current = false; invalidate(); unsubscribe(); app.remove(); };
@@ -92,35 +122,45 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   });
   const play = (fileId: string) => run(async current => {
     if (!selected || Platform.OS === 'web') { setError('Chức năng phát video hiện dành cho ứng dụng Android/iPhone.'); return; }
-    await stopPreview();
-    if (!current()) return;
-    setProgress(0);
+    const cleanupPreview = stopPreview();
     const controller = new AbortController(); abort.current = controller;
-    const next = await downloadOperatorVideo(scope, taskId, projectId, selected.id, fileId, controller.signal, percent => { if (current()) setProgress(percent); });
-    if (!current()) { await next.dispose(); return; }
-    const index = selected.videos.findIndex(file => file.fileId === fileId);
-    const file = selected.videos[index];
-    setPreviewInfo({
-      fileId,
-      title: file ? `Video ${index + 1}` : 'Video đã gửi',
-      sizeText: file ? formatVideoBytes(file.sizeBytes) : '',
-    });
-    setPreviewMeta(null);
-    setOrientationError('');
-    lease.current = next; setPreview(next);
+    setOpeningFileId(fileId); setProgress(null);
+    try {
+      await cleanupPreview;
+      if (!current() || controller.signal.aborted) return;
+      const next = await openOperatorVideo(scope, taskId, projectId, selected.id, fileId, controller.signal, percent => {
+        if (current() && !controller.signal.aborted) setProgress(percent);
+      });
+      if (!current() || controller.signal.aborted) { await next.dispose(); return; }
+      const index = selected.videos.findIndex(file => file.fileId === fileId);
+      const file = selected.videos[index];
+      setPreviewInfo({
+        fileId,
+        title: file ? `Video ${index + 1}` : 'Video đã gửi',
+        sizeText: file ? formatVideoBytes(file.sizeBytes) : '',
+      });
+      setPreviewMeta(null);
+      setOrientationError('');
+      lease.current = next; setPreview(next);
+    } catch (e) {
+      if (current() && !controller.signal.aborted) setError(operatorVideoError(e));
+    } finally {
+      if (abort.current === controller) abort.current = null;
+      if (current()) setOpeningFileId(null);
+    }
   });
-  // A local preview is not an offline authorization grant. Periodically recheck the server;
-  // network loss/denial closes it. Fresh open always downloads through Bearer authorization.
+  // Recheck authority for buffered playback as well as the temporary-file fallback.
   useFocusEffect(useCallback(() => {
     if (!preview || !selected) return;
     let stopped = false, reading = false;
+    const controller = new AbortController();
     const timer = setInterval(() => {
       if (reading) return; reading = true;
-      void readOperatorVideos(scope, taskId, projectId, selected.id).catch(e => {
+      void readOperatorVideos(scope, taskId, projectId, selected.id, controller.signal).catch(e => {
         if (!stopped && active()) { stopPreview(); setSelected(null); setPage(null); setAssessment(null); setError(operatorVideoError(e)); }
       }).finally(() => { reading = false; });
     }, 30000);
-    return () => { stopped = true; clearInterval(timer); };
+    return () => { stopped = true; clearInterval(timer); controller.abort(); };
   }, [scope, taskId, projectId, preview, selected]));
   return <Card style={styles.section}>
     <View style={styles.sectionHeading}><MaterialIcons name="video-library" size={22} color={colors.secondary}/><Text style={[typography.titleMd, styles.sectionTitle]}>Video đã gửi</Text>
@@ -144,10 +184,12 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     </View> : null}
     {page?.nextCursor ? <Button appearance="warm" variant="secondary" title="Xem thêm lần nộp" disabled={busy} onPress={() => void load(true)} /> : null}
     {selected ? <View style={styles.fileList}>
-      {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) => <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />)}
+      {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) =>
+        openingFileId === file.fileId
+          ? <VideoLoadingRow key={file.fileId} percent={progress} onCancel={() => abort.current?.abort()} />
+          : <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />)}
     </View> : null}
-    {busy && abort.current ? <View style={{ gap: spacing.sm }}><Text>Đang tải bản xem tạm: {progress}%</Text><Button appearance="warm" title="Hủy tải bản xem" variant="secondary" onPress={() => abort.current?.abort()} /></View> : null}
-    {preview ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => void stopPreview()}>
+    {preview ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => immersive ? setImmersive(false) : void stopPreview()}>
       <StatusBar style="light" />
       <SafeAreaProvider>
       <SafeAreaView style={[styles.viewer, immersive && { backgroundColor: '#000000' }]}>
@@ -218,13 +260,13 @@ const styles = StyleSheet.create({
   viewerBack: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: reporterTerrain.headerPressed, overflow: 'hidden' },
   viewerHeading: { flex: 1, minWidth: 0, gap: spacing.xs },
   viewerTitle: { color: reporterTerrain.onHeader, lineHeight: 24 },
-  viewerBody: { flex: 1, backgroundColor: '#000000' },
+  viewerBody: { flex: 1, backgroundColor: reporterTerrain.header },
   viewerMetaBar: { backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.xs },
   viewerMetaTitle: { color: colors.neutral, fontVariant: ['tabular-nums'] },
   viewerMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   viewerMetaChip: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: radius.md, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border },
   viewerMetaChipText: { color: colors.secondary, fontVariant: ['tabular-nums'] },
-  videoFrame: { flex: 1, position: 'relative', minHeight: 0, backgroundColor: '#000000' },
+  videoFrame: { flex: 1, position: 'relative', minHeight: 0 },
   viewerExpand: { position: 'absolute', top: 4, right: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, overflow: 'hidden' },
   viewerExpandSurface: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.48)' },
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
@@ -233,6 +275,13 @@ const styles = StyleSheet.create({
   selectedSubmission: { borderColor: colors.accentText },
   fileList: { gap: spacing.sm, paddingHorizontal: spacing.sm, paddingBottom: spacing.sm },
   videoAction: { alignItems: 'flex-start', borderRadius: 12 },
+  previewLoadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 50, paddingLeft: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.background },
+  previewLoadingContent: { flex: 1, gap: spacing.xs, paddingVertical: spacing.xs },
+  previewLoadingLabel: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  previewLoadingText: { color: colors.secondary, flexShrink: 1, fontVariant: ['tabular-nums'] },
+  previewTrack: { height: 4, backgroundColor: colors.border, borderRadius: radius.full, overflow: 'hidden' },
+  previewFill: { width: '100%', height: '100%', backgroundColor: colors.accentText, transformOrigin: 'left center' },
+  previewCancel: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   section: { gap: 12, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 16 },
   title: { color: colors.neutral },
   readAction: { alignSelf: 'flex-start', minHeight: 48, maxWidth: '100%', borderRadius: 12 },

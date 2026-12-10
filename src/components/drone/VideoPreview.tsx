@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { OperatorVideoLease } from '../../api/operatorVideoCache';
 import { radius, spacing, warmTypography as typography, warmColors } from '../../design-tokens';
 
@@ -23,7 +23,7 @@ export type VideoPreviewMetadata = {
   height?: number;
 };
 
-/** One immutable, authorized local file per mount. Native controls handle play/seek; mute and fullscreen stay lightweight. */
+/** Keep the same native player across layout and fullscreen changes. */
 export function VideoPreview({
   lease,
   expanded = false,
@@ -37,7 +37,10 @@ export function VideoPreview({
   onMetadata?: (meta: VideoPreviewMetadata) => void;
   onRetry?: () => void;
 }) {
-  const player = useVideoPlayer({ uri: lease.videoUri }, instance => {
+  const source: VideoSource = lease.streamHeaders
+    ? { uri: lease.videoUri, headers: lease.streamHeaders, contentType: 'progressive', useCaching: false }
+    : { uri: lease.videoUri };
+  const player = useVideoPlayer(source, instance => {
     instance.loop = false;
     instance.timeUpdateEventInterval = 0.5;
     instance.staysActiveInBackground = false;
@@ -49,8 +52,11 @@ export function VideoPreview({
   const progress = useEvent(player, 'timeUpdate');
   const duration = loaded?.duration ?? player.duration;
   const currentTime = progress?.currentTime ?? player.currentTime;
+  const trackSize = player.videoTrack?.size ?? loaded?.availableVideoTracks?.[0]?.size;
+  const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [firstFrame, setFirstFrame] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
+  const [nativeFailure, setNativeFailure] = useState(false);
   const wasReady = useRef(false);
 
   useEffect(() => lease.attachPlayer(() => {
@@ -62,7 +68,6 @@ export function VideoPreview({
 
   useEffect(() => {
     if (!onMetadata) return;
-    const trackSize = loaded?.availableVideoTracks?.[0]?.size;
     if ((typeof duration === 'number' && Number.isFinite(duration) && duration > 0) || (trackSize?.width && trackSize?.height)) {
       onMetadata({
         durationSeconds: typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0,
@@ -70,34 +75,51 @@ export function VideoPreview({
         height: trackSize?.height,
       });
     }
-  }, [duration, loaded, onMetadata]);
+  }, [duration, trackSize?.width, trackSize?.height, onMetadata]);
 
   useEffect(() => {
     if (status === 'readyToPlay') wasReady.current = true;
     // Seeking can temporarily re-enter loading, including at the end of a file.
     // That is not an initial decoder failure for an already playable source.
-    if (wasReady.current || status === 'error') return;
+    if (wasReady.current || nativeFailure || timedOut || status === 'error') return;
     const timer = setTimeout(() => setTimedOut(true), 20000);
     return () => clearTimeout(timer);
-  }, [status]);
+  }, [nativeFailure, status, timedOut]);
   useEffect(() => {
-    if (status === 'error' || timedOut) player.pause();
-  }, [player, status, timedOut]);
+    if (status === 'error' || error) setNativeFailure(true);
+  }, [status, error]);
+  useEffect(() => {
+    if (nativeFailure || timedOut) {
+      player.pause();
+      player.replace(null, true);
+    }
+  }, [player, nativeFailure, timedOut]);
 
   const toggleMute = () => {
     player.muted = !muted;
   };
 
-  const failed = status === 'error' || Boolean(error) || timedOut;
+  const failed = nativeFailure || status === 'error' || Boolean(error) || timedOut;
   const fillsViewport = expanded || immersive;
-  return <View style={[styles.container, fillsViewport && styles.viewportContainer]}>
+  const ratio = trackSize && trackSize.width > 0 && trackSize.height > 0 ? trackSize.width / trackSize.height : undefined;
+  // Expo's track size may be encoded dimensions before rotation. Allow both
+  // orientations and let the native player apply rotation and contain fitting.
+  const longSideRatio = ratio ? Math.max(ratio, 1 / ratio) : undefined;
+  const fitted = viewport && longSideRatio ? {
+    width: Math.min(viewport.width, viewport.height * longSideRatio),
+    height: Math.min(viewport.height, viewport.width * longSideRatio),
+  } : null;
+  const loadingText = lease.streamHeaders ? 'Đang mở video…' : 'Đang chuẩn bị phát video…';
+  return <View style={[styles.container, fillsViewport && styles.viewportContainer, immersive && styles.immersive]}
+    onLayout={fillsViewport ? ({ nativeEvent: { layout: { width, height } } }) => {
+      if (width > 0 && height > 0) setViewport(previous => previous?.width === width && previous.height === height ? previous : { width, height });
+    } : undefined}>
     {failed ? (
       <View style={[styles.errorContainer, fillsViewport && styles.errorCentered]}>
         <View style={styles.errorCard}>
           <MaterialIcons name="error-outline" size={28} color={warmColors.error} />
           <Text accessibilityRole="alert" style={[typography.bodyMd, styles.errorText]}>
-            {timedOut ? 'Video đã tải nhưng thiết bị chưa đọc được dữ liệu để phát.' : 'Video đã tải nhưng trình phát của thiết bị không giải mã được tệp. Định dạng có thể không được hỗ trợ hoặc tệp không hợp lệ.'}
-            {' Thử mở lại; nếu vẫn lỗi, cần bản xem H.264 tương thích với thiết bị.'}
+            {timedOut ? 'Video phản hồi quá lâu. Kiểm tra kết nối rồi thử lại.' : 'Thiết bị chưa phát được video. Kiểm tra kết nối và thử lại; nếu vẫn lỗi, thiết bị có thể không hỗ trợ định dạng video.'}
           </Text>
           {onRetry ? (
             <Pressable
@@ -115,7 +137,7 @@ export function VideoPreview({
     ) : <>
       <VideoView
         player={player}
-        style={fillsViewport ? styles.viewportVideo : styles.inlineVideo}
+        style={fillsViewport ? fitted ?? styles.viewportVideo : styles.inlineVideo}
         contentFit="contain"
         nativeControls
         fullscreenOptions={{ enable: !expanded }}
@@ -139,14 +161,14 @@ export function VideoPreview({
           <View pointerEvents="none" style={styles.loadingOverlay}>
             <ActivityIndicator size="small" color={warmColors.onPrimary} />
             <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.loadingOverlayText]}>
-              Đã tải tệp · Đang kiểm tra khả năng phát trên thiết bị…
+              {loadingText}
             </Text>
           </View>
         ) : (
           <Text accessibilityLiveRegion="polite" style={typography.caption}>
             {status === 'readyToPlay'
               ? `${isPlaying ? 'Đang phát' : 'Đã sẵn sàng · Nhấn phát trên video'} · ${formatVideoDuration(currentTime)} / ${formatVideoDuration(duration)}${firstFrame ? ' · Đã hiển thị hình' : ''}`
-              : 'Đã tải tệp · Đang kiểm tra khả năng phát trên thiết bị…'}
+              : loadingText}
           </Text>
         )
       ) : null}
@@ -156,8 +178,9 @@ export function VideoPreview({
 
 const styles = StyleSheet.create({
   container: { gap: spacing.sm },
-  viewportContainer: { flex: 1, gap: 0, backgroundColor: '#000000', position: 'relative' },
-  viewportVideo: { flex: 1, width: '100%', minHeight: 160, backgroundColor: '#000000' },
+  viewportContainer: { flex: 1, gap: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
+  immersive: { backgroundColor: '#000000' },
+  viewportVideo: { flex: 1, width: '100%' },
   inlineVideo: { height: 240, backgroundColor: '#000000' },
   muteButton: { position: 'absolute', top: 4, left: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, overflow: 'hidden' },
   muteSurface: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.48)' },

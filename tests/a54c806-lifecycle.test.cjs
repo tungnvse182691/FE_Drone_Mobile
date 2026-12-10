@@ -55,6 +55,7 @@ function cacheFixture({status=200,size=5,denyAfter=false,freeBytes=16*1024**3}={
  const mod={exports:{}};
  const deps={
   'expo-crypto':{randomUUID:()=> 'preview-fixture'},
+  'expo/fetch':{fetch:()=>{throw Error('Range probe is not part of this fixture');}},
   '../store/auth':{useAuthStore:{getState:()=>({token:'fixture-bearer'}),subscribe:()=>()=>{}}},
   './client':{apiClient:{defaults:{baseURL:'https://fixture.test/api/v1'}}},
   './operatorVideoReadback':{operatorVideoGuard:()=>({check(){},close(){}}),readOperatorVideos:async()=>{if(denyAfter&&++reads===2)throw {response:{status:403}};return {videos:[file]};}},

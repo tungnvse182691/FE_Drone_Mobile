@@ -362,8 +362,9 @@ export async function listOperatorSurveyTasksReal(
  */
 export async function getOperatorSurveyTaskDetailReal(
   taskId: string,
+  signal?: AbortSignal,
 ): Promise<SurveyTaskDetailWithEtag> {
-  const res = await apiClient.get<SurveyTaskV2ResponseDto>(`/survey-tasks/${encodeURIComponent(taskId)}`);
+  const res = await apiClient.get<SurveyTaskV2ResponseDto>(`/survey-tasks/${encodeURIComponent(taskId)}`, signal ? { signal } : undefined);
   return {
     data: res.data,
     etag: extractEtagFromResponse(res),

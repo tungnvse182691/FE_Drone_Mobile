@@ -7,6 +7,17 @@ function cacheFixture(options={}) {
   const mod={exports:{}};
   const deps={
     'expo-crypto':{randomUUID:()=> 'test-preview'},
+    'expo/fetch':{fetch:async (uri,init)=>{
+      events.push(['probe',uri,init]);
+      await options.duringProbe?.(init.signal);
+      const status=options.probeStatus??206;
+      const headers=new Map([['content-type','video/mp4'],['content-range',options.contentRange??`bytes 0-0/${file.sizeBytes}`],['content-length',String(status===206?1:file.sizeBytes)]]);
+      let consumed=false;
+      return {status,headers,body:{getReader:()=>({
+        read:async()=>{events.push(['probe-read']);if(consumed)return {done:true};consumed=true;return {done:false,value:new Uint8Array(options.probeBytes??1)};},
+        releaseLock(){}
+      })}};
+    }},
     '../store/auth':{useAuthStore:{getState:()=>({token:'secret-test-bearer'}),subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);}}},
     './client':{apiClient:{defaults:{baseURL:'http://192.168.1.2:18181/api/v1'}}},
     './operatorVideoReadback':{operatorVideoGuard:()=>({check(){if(!valid)throw Error('session changed');},close(){}}),readOperatorVideos:async()=>{
@@ -26,9 +37,44 @@ function cacheFixture(options={}) {
     },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/operatorVideoCache.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,
-    {module:mod,exports:mod.exports,setTimeout,clearTimeout,require:n=>deps[n]});
-  return {events,listeners,api:mod.exports,open:signal=>mod.exports.downloadOperatorVideo('scope','task','project','dataset',file.fileId,signal??new AbortController().signal,()=>{})};
+    {module:mod,exports:mod.exports,setTimeout,clearTimeout,AbortController,require:n=>deps[n]});
+  const call=(method,signal,onProgress=()=>{})=>mod.exports[method]('scope','task','project','dataset',file.fileId,signal??new AbortController().signal,onProgress);
+  return {events,listeners,api:mod.exports,open:signal=>call('downloadOperatorVideo',signal),play:(signal,onProgress)=>call('openOperatorVideo',signal,onProgress)};
 }
+
+test('verified byte range opens a Bearer progressive source with no disk writes and detaches once',async()=>{
+  const h=cacheFixture({size:19*1024**2}),lease=await h.play();
+  const probe=h.events[0];
+  assert.equal(probe[2].headers.Range,'bytes=0-0');assert.equal(probe[2].redirect,'error');
+  assert.equal(lease.videoUri,probe[1]);assert.equal(lease.streamHeaders.Authorization,'Bearer secret-test-bearer');
+  assert.ok(!lease.videoUri.includes('secret-test-bearer'));
+  const stop=lease.attachPlayer(()=>h.events.push(['detach']));await lease.dispose();stop();await lease.dispose();
+  assert.deepEqual(h.events.map(e=>e[0]),['probe','probe-read','probe-read','detach']);assert.equal(h.listeners.size,0);
+});
+
+test('server ignoring Range cancels the probe body, falls back once and reports unknown transfer size without a fake percentage',async()=>{
+  const h=cacheFixture({probeStatus:200,expected:-1}),progress=[],lease=await h.play(undefined,p=>progress.push(p));
+  assert.ok(h.events[0][2].signal.aborted);assert.ok(!h.events.some(e=>e[0]==='probe-read'));
+  assert.equal(h.events.filter(e=>e[0]==='download').length,1);
+  assert.deepEqual(progress,[null,100]);
+  assert.match(lease.videoUri,/^file:/);await lease.dispose();
+});
+
+test('access denied, malformed range and oversized probe body never start playback or fallback',async()=>{
+  for(const opts of [{probeStatus:401},{probeStatus:403},{probeStatus:416},{contentRange:'bytes 0-0/100'},{probeBytes:2}]){
+    const h=cacheFixture(opts);
+    await assert.rejects(h.play());
+    assert.ok(!h.events.some(e=>e[0]==='download'));assert.equal(h.listeners.size,0);
+  }
+});
+
+test('cancel during probe aborts the request, keeps disk untouched and allows retry',async()=>{
+  const controller=new AbortController();let first=true;
+  const h=cacheFixture({duringProbe:signal=>{if(first){first=false;controller.abort();assert.ok(signal.aborted);}}});
+  await assert.rejects(h.play(controller.signal));
+  assert.deepEqual(h.events.map(e=>e[0]),['probe']);
+  const lease=await h.play();await lease.dispose();
+});
 
 test('local video lease detaches native player before deleting its cache, disposal is idempotent',async()=>{
   const h=cacheFixture(),lease=await h.open();
@@ -101,9 +147,9 @@ function previewFixture(props={}) {
   const callbacks={},calls=[];let detach;
   const player={status:'loading',playing:false,duration:0,currentTime:0,
     pause:()=>calls.push('pause'),replace:source=>calls.push(['replace',source])};
-  const lease={videoUri:'file:///private/preview/video.mp4',attachPlayer:f=>{detach=f;return()=>{f();detach=undefined;};}};
+  const lease=props.lease??{videoUri:'file:///private/preview/video.mp4',attachPlayer:f=>{detach=f;return()=>{f();detach=undefined;};}};
   const ui=screen('src/components/drone/VideoPreview.tsx',{exportName:'VideoPreview',props:{lease,...props},modules:{
-    'expo-video':{VideoView:'VideoView',useVideoPlayer:(source,setup,options)=>{assert.equal(source.uri,lease.videoUri);assert.equal(options?.seekBackwardIncrement,5);assert.equal(options?.seekForwardIncrement,5);setup(player);return player;}},
+    'expo-video':{VideoView:'VideoView',useVideoPlayer:(source,setup,options)=>{assert.equal(source.uri,lease.videoUri);if(lease.streamHeaders){assert.equal(source.headers,lease.streamHeaders);assert.equal(source.contentType,'progressive');assert.equal(source.useCaching,false);}assert.equal(options?.seekBackwardIncrement,5);assert.equal(options?.seekForwardIncrement,5);setup(player);return player;}},
   },moduleFactories:{expo:({react})=>({useEvent:(instance,name,initial)=>{
     const [value,setValue]=react.useState(initial??null);
     react.useEffect(()=>{callbacks[name]=setValue;return()=>delete callbacks[name];},[name]);
@@ -155,6 +201,25 @@ test('default dedicated viewer fills available viewport with contain scaling for
  const mute=ui.nodes().find(n=>n.props.accessibilityLabel==='Tắt âm thanh');assert.ok(mute,'dedicated viewer exposes mute toggle without duplicating native controls');
  mute.props.onPress();assert.equal(ui.player.muted,true);
  ui.unmount();
+});
+
+test('native streaming viewer preserves the full frame for landscape, portrait and 4:3 tracks across viewport sizes',async()=>{
+ const ui=previewFixture({expanded:true,lease:{videoUri:'https://fixture.test/content',streamHeaders:{Authorization:'Bearer fixture'},attachPlayer:()=>()=>{}}});
+ const layout=()=>ui.nodes().find(n=>n.props.onLayout).props.onLayout;
+ const video=()=>ui.nodes().find(n=>n.type==='VideoView');
+ try {
+  for(const [width,height] of [[1920,1080],[1080,1920],[1200,900]]){
+   await ui.emit('sourceLoad',{availableVideoTracks:[{size:{width,height}}]});
+   for(const [w,h] of [[360,600],[640,320]]){
+    layout()({nativeEvent:{layout:{width:w,height:h}}});await ui.flush();
+    const {style,contentFit}=video().props;
+    assert.equal(contentFit,'contain');
+    assert.ok(style.width<=w&&style.height<=h);
+    const full=Math.min(w/width,h/height);
+    assert.ok(style.width+0.01>=width*full&&style.height+0.01>=height*full);
+   }
+  }
+ } finally { ui.unmount(); }
 });
 
 test('dedicated viewer keeps loading, metadata reporting, and error retry without duplicating ready native controls',async()=>{

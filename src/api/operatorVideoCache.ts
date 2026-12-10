@@ -1,5 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { randomUUID } from 'expo-crypto';
+import { fetch } from 'expo/fetch';
 import { useAuthStore } from '../store/auth';
 import { apiClient } from './client';
 import { operatorVideoGuard, readOperatorVideos } from './operatorVideoReadback';
@@ -8,14 +9,94 @@ const STORAGE_RESERVE_BYTES = 64 * 1024 * 1024;
 let occupied = false;
 export type OperatorVideoLease = {
   videoUri: string;
+  /** In-memory only. The source is the configured API, never a public object URL. */
+  streamHeaders?: Record<string, string>;
   /** Stop and detach the native source synchronously, before cache deletion. */
   attachPlayer: (detach: () => void) => () => void;
   dispose: () => Promise<void>;
 };
 
+function videoContentSource(fileId: string) {
+  const base = apiClient.defaults.baseURL, token = useAuthStore.getState().token;
+  if (!base || !/^https?:\/\/[^@?#\s]+$/.test(base) || !token) throw Error('operator_video_transport_invalid');
+  return { uri: `${base.replace(/\/$/, '')}/files/${encodeURIComponent(fileId)}/content`, headers: { Authorization: `Bearer ${token}` } };
+}
+
+async function verifyProbeByte(response: Awaited<ReturnType<typeof fetch>>) {
+  const reader = response.body?.getReader();
+  if (!reader) throw Error('operator_video_range_invalid');
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 1) throw Error('operator_video_range_invalid');
+    }
+    if (bytes !== 1) throw Error('operator_video_range_invalid');
+  } finally { reader.releaseLock(); }
+}
+
+/** Verify the deployed endpoint and exact authorized MP4 before handing it to the native player. */
+export async function openOperatorVideo(scope: string, taskId: string, projectId: string, datasetId: string, fileId: string,
+  signal: AbortSignal, onProgress: (percent: number | null) => void): Promise<OperatorVideoLease> {
+  const guard = operatorVideoGuard(scope);
+  const probe = new AbortController();
+  const cancelProbe = () => probe.abort();
+  signal.addEventListener('abort', cancelProbe);
+  const unsubscribe = useAuthStore.subscribe(() => { try { guard.check(); } catch { cancelProbe(); } });
+  const check = () => { guard.check(); if (signal.aborted) throw Error('operator_video_cancelled'); };
+  try {
+    check();
+    const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, signal); check();
+    const file = detail.videos.find(source => source.fileId === fileId);
+    if (!file) throw Error('operator_video_source_mismatch');
+    const source = videoContentSource(fileId);
+    const timeout = setTimeout(cancelProbe, 10000);
+    try {
+      const response = await fetch(source.uri, {
+        headers: { ...source.headers, Range: 'bytes=0-0' },
+        credentials: 'omit', redirect: 'error', signal: probe.signal,
+      });
+      check();
+      const mime = response.headers.get('content-type')?.split(';')[0].trim();
+      if (response.status !== 200 && response.status !== 206) throw { response: { status: response.status } };
+      if (mime !== 'video/mp4') throw Error('operator_video_bytes_invalid');
+      if (response.status === 206) {
+        if (response.headers.get('content-range') !== `bytes 0-0/${file.sizeBytes}` ||
+            response.headers.get('content-length') !== '1') throw Error('operator_video_range_invalid');
+        await verifyProbeByte(response);
+        check();
+        let detachPlayer: (() => void) | undefined, disposed = false;
+        return {
+          videoUri: source.uri, streamHeaders: source.headers,
+          attachPlayer(detach) {
+            if (disposed || detachPlayer) throw Error('operator_video_lease_unavailable');
+            const stop = () => { if (detachPlayer === stop) { detachPlayer = undefined; detach(); } };
+            detachPlayer = stop;
+            return stop;
+          },
+          async dispose() { disposed = true; detachPlayer?.(); },
+        };
+      }
+      // Old deployments may ignore Range. Abort the body before using the existing verified download.
+      if (response.headers.get('content-length') !== String(file.sizeBytes)) throw Error('operator_video_bytes_invalid');
+    } finally {
+      clearTimeout(timeout);
+      cancelProbe();
+    }
+    check();
+    return await downloadOperatorVideo(scope, taskId, projectId, datasetId, fileId, signal, onProgress);
+  } finally {
+    signal.removeEventListener('abort', cancelProbe);
+    unsubscribe();
+    guard.close();
+  }
+}
+
 /** One preview only; dedicated disposable cache never references upload/draft/source directories. */
 export async function downloadOperatorVideo(scope: string, taskId: string, projectId: string, datasetId: string, fileId: string,
-  signal: AbortSignal, onProgress: (percent: number) => void): Promise<OperatorVideoLease> {
+  signal: AbortSignal, onProgress: (percent: number | null) => void): Promise<OperatorVideoLease> {
   if (occupied) throw Error('operator_video_busy');
   occupied = true;
   let directory: string | null = null, transfer: ReturnType<typeof FileSystem.createDownloadResumable> | undefined;
@@ -48,11 +129,11 @@ export async function downloadOperatorVideo(scope: string, taskId: string, proje
   let timeout = setTimeout(cancel, 180000), lastBytesWritten = 0;
   try {
     guard = operatorVideoGuard(scope); check();
-    const detail = await readOperatorVideos(scope, taskId, projectId, datasetId); check();
+    const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, signal); check();
     const file = detail.videos.find(source => source.fileId === fileId);
     if (!file) throw Error('operator_video_source_mismatch');
-    const base = apiClient.defaults.baseURL, token = useAuthStore.getState().token;
-    if (!base || !/^https?:\/\/[^@?#\s]+$/.test(base) || !token || !FileSystem.cacheDirectory) throw Error('operator_video_transport_invalid');
+    const source = videoContentSource(fileId);
+    if (!FileSystem.cacheDirectory) throw Error('operator_video_transport_invalid');
     const root = `${FileSystem.cacheDirectory}roadguard-operator-video-preview-v1/`;
     // Remove leftovers from a terminated app. This namespace contains previews only.
     await FileSystem.deleteAsync(root, { idempotent: true }); check();
@@ -61,14 +142,19 @@ export async function downloadOperatorVideo(scope: string, taskId: string, proje
     directory = `${root}${randomUUID()}/`;
     await FileSystem.makeDirectoryAsync(directory, { intermediates: true }); check();
     const videoUri = `${directory}video.mp4`;
-    transfer = FileSystem.createDownloadResumable(`${base.replace(/\/$/, '')}/files/${encodeURIComponent(fileId)}/content`, videoUri,
-      { headers: { Authorization: `Bearer ${token}` }, cache: false }, progress => {
+    transfer = FileSystem.createDownloadResumable(source.uri, videoUri,
+      { headers: source.headers, cache: false }, progress => {
         if (progress.totalBytesWritten > file.sizeBytes || progress.totalBytesExpectedToWrite > file.sizeBytes) { cancel(); return; }
         if (progress.totalBytesWritten > lastBytesWritten) {
           lastBytesWritten = progress.totalBytesWritten;
           clearTimeout(timeout); timeout = setTimeout(cancel, 180000);
         }
-        try { check(); onProgress(Math.min(99, Math.floor(progress.totalBytesWritten * 100 / file.sizeBytes))); } catch { cancel(); }
+        try {
+          check();
+          onProgress(progress.totalBytesExpectedToWrite === file.sizeBytes && progress.totalBytesWritten >= 0
+            ? Math.floor(progress.totalBytesWritten * 100 / file.sizeBytes)
+            : null);
+        } catch { cancel(); }
       });
     const response = await transfer.downloadAsync(); check();
     if (!response || response.status !== 200) throw { response: { status: response?.status } };
@@ -76,7 +162,7 @@ export async function downloadOperatorVideo(scope: string, taskId: string, proje
     const info = await FileSystem.getInfoAsync(videoUri); check();
     if (mime !== 'video/mp4' || !info.exists || info.isDirectory || info.size !== file.sizeBytes) throw Error('operator_video_bytes_invalid');
     // Recheck server authority after the potentially long transfer, before any playback.
-    const current = await readOperatorVideos(scope, taskId, projectId, datasetId); check();
+    const current = await readOperatorVideos(scope, taskId, projectId, datasetId, signal); check();
     const currentFile = current.videos.find(source => source.fileId === fileId);
     if (!currentFile || currentFile.sizeBytes !== file.sizeBytes || currentFile.checksumSha256 !== file.checksumSha256) throw Error('operator_video_source_changed');
     check(); onProgress(100);

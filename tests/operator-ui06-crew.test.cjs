@@ -20,7 +20,7 @@ for(const [status,rail,label] of [
 test('UI06 Detail keeps raw identities and versions in expanded technical content only',async()=>{
  const s=drone('request-detail',{getOperatorSurveyTaskDetailReal:async()=>({data:task,etag:'"v1"'}),getOperatorWorkPackageReal:async()=>({data:{task,geometryRefs:[],scopeVersion:'raw-scope-version',accessPoint:null}})},{params:{taskId:task.id}});
  s.render();await s.flush();assert.doesNotMatch(text(s),/raw-scope-version/);assert.ok(!text(s).includes(task.id));
- assert.match(text(s),/Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này\./);
+ assert.doesNotMatch(text(s),/Điểm tiếp cận|Dẫn đường bằng Google Maps/);
  s.nodes().find(n=>n.props.accessibilityLabel==='Thông tin kỹ thuật').props.onPress();await s.flush();
  assert.ok(text(s).includes(`${task.id.slice(0,8)}…${task.id.slice(-8)}`));assert.match(text(s),/raw-scope-version/);
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem mã máy chủ đầy đủ').props.onPress();await s.flush();
