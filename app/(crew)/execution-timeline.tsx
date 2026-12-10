@@ -79,6 +79,7 @@ function CrewExecutionTimelineContent({ task }: { task: CrewTask }) {
         ) : currentContext?.executionTime ? (
           <CrewRepairExecutionReadback
             variant="detail"
+            showTechnicalDetails={false}
             context={currentContext}
             taskId={task.id}
             assignmentId={task.detail?.assignmentId}

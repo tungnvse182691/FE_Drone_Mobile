@@ -133,7 +133,6 @@ export function CrewRepairExecutionReadback({
     : reconciliation?.status === 'FINISH_RECEIVED_AFTER_WINDOW' ? 'Máy chủ nhận mốc kết thúc ngoài hạn.'
     : reconciliation?.status === 'START_ADMISSION_OUTSIDE_WINDOW' ? 'Máy chủ nhận mốc bắt đầu ngoài hạn.' : null;
 
-  const showDetailBody = variant === 'detail' || (variant === 'collapsible' && expanded);
   const pmDecisionLine = fastTrackDecision ? `PM chấp nhận theo chứng cứ · ${crewHistoryTime(fastTrackDecision.reviewedAt)}`
     : evidenceAccepted ? `PM chấp nhận theo chứng cứ · ${crewHistoryTime(decision.reviewedAt)}`
     : (fastTrack ? reviewed : review?.decision === 'ACCEPT') ? 'PM đã chấp nhận hồ sơ.'
@@ -167,6 +166,15 @@ export function CrewRepairExecutionReadback({
     ] as [string, string][] : []),
   ].filter((row): row is [string, string] => !!row[1] && row[1] !== 'Chưa có dữ liệu');
 
+  const extraReconciliation = !reconciliationSummary && fastTrack?.reconciliationMessage !== fastTrackSummary
+    ? fastTrack?.reconciliationMessage : null;
+  const reviewBlocks = fastTrack?.reviewBlocks.filter(message => message !== fastTrackSummary) ?? [];
+  const showTechnicalRows = showTechnicalDetails && technicalRows.length > 0;
+  const hasDetailContent = (embedded && variant === 'detail') || timing.start || timing.finish ||
+    extraReconciliation || reviewBlocks.length || fastTrack?.signedSynced ||
+    pmDecisionLine || finalDecisionLine || showTechnicalRows;
+  const showDetailBody = (variant === 'detail' || (variant === 'collapsible' && expanded)) && !!hasDetailContent;
+
   const timeLines = showMissingTimeInDetails ? [] : embedded && timeSummary === 'Các mốc thao tác đã xác minh online. Chưa xác minh thời gian thi công thực tế.'
     ? ['Mốc thao tác đã xác minh online.', 'Chưa xác minh thời gian thi công thực tế.'] : timeSummary ? [timeSummary] : [];
   return <View style={embedded ? styles.embedded : styles.section}>
@@ -196,9 +204,8 @@ export function CrewRepairExecutionReadback({
         {timing.finish ? <EventTime title="Kết thúc thi công" event={timing.finish} strict={!!fastTrack} sourceKind={reconciliation?.finishSource} compact={embedded} /> : null}
       </View> : null}
       {fastTrack ? <>
-        {!reconciliationSummary && fastTrack.reconciliationMessage && fastTrack.reconciliationMessage !== fastTrackSummary
-          ? <Text style={styles.detail}>{fastTrack.reconciliationMessage}</Text> : null}
-        {fastTrack.reviewBlocks.filter(message => message !== fastTrackSummary).map(message =>
+        {extraReconciliation ? <Text style={styles.detail}>{extraReconciliation}</Text> : null}
+        {reviewBlocks.map(message =>
           <Text key={message} style={styles.detail}>{message}</Text>)}
         {fastTrack.signedSynced ? <Text style={styles.detail}>Máy chủ đã xác nhận thao tác ký.</Text> : null}
       </> : null}
@@ -207,7 +214,7 @@ export function CrewRepairExecutionReadback({
         {pmDecisionLine ? <Text style={styles.detail}>{pmDecisionLine}</Text> : null}
         {finalDecisionLine ? <Text style={styles.detail}>{finalDecisionLine}</Text> : null}
       </View> : null}
-      {showTechnicalDetails && technicalRows.length ? <CrewTechnicalDetails rows={technicalRows} /> : null}
+      {showTechnicalRows ? <CrewTechnicalDetails rows={technicalRows} /> : null}
     </View> : null}
   </View>;
 }
