@@ -382,7 +382,7 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
       <Card style={[styles.card, styles.detailCard]}>
         <View style={styles.detailSectionTitle}><View style={styles.detailAccent}/><Text style={[styles.detailTasteHeading,styles.flex]}>Thông tin nhiệm vụ</Text></View>
         <CrewChainageCard view={chainage}/>
-        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{(fresh.detail?chainage.instructions:fresh.description) || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
+        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{(fresh.detail?.instructions?.trim() ? chainage.instructions : fresh.description) || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
         <View style={styles.detailDeadline}><Text style={styles.hint}>Thời hạn hoàn thành (giờ Việt Nam)</Text><Text style={styles.detailDeadlineValue}>{fresh.due_label ? crewDateTime(fresh.due_label) : 'Chưa có thời hạn'}</Text></View>
         <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{crewTaskLocationLabel(fresh)}</Text></View></View>
         {fresh.coordinates || crewLocationReferences(fresh.detail?.locationReferences).items.length > 0 ? <Button appearance="warm" variant="secondary" title="Xem bản đồ và vị trí nguồn" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
