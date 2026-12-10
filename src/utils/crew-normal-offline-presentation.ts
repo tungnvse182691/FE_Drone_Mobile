@@ -1,4 +1,17 @@
+import type { NormalDossierSyncStage } from '../api/crewNormalOffline';
+
 type NormalAction = 'before' | 'assessment' | 'start' | 'finish' | 'after' | 'seal' | 'sync';
+
+export const normalOfflineSyncProgress: Record<NormalDossierSyncStage | 'preparing', string> = {
+  preparing: 'Đang kiểm tra hồ sơ đã lưu.',
+  upload_urls: 'Đang chuẩn bị tải ảnh.',
+  upload_put: 'Đang tải ảnh bằng chứng.',
+  upload_complete: 'Đang xác nhận ảnh đã tải.',
+  upload_verify: 'Đang chờ máy chủ xác minh ảnh.',
+  batch_receipt: 'Đang gửi gói đã ký.',
+  reconcile: 'Đang đối soát biên nhận.',
+  closeout: 'Đang hoàn tất nộp hồ sơ sửa chữa.',
+};
 
 /** Presentation only. Existing workflow handlers validate authority and evidence. */
 export function normalOfflinePresentation(input: {
@@ -16,7 +29,9 @@ export function normalOfflinePresentation(input: {
     after: {title:'Mở ảnh sau sửa',status:'Đã kết thúc trên thiết bị',summary:'Bổ sung ảnh sau sửa để chuẩn bị ký hồ sơ.'},
     seal: {title:'Ký và lưu hồ sơ',status:'Sẵn sàng ký hồ sơ',summary:'Ảnh đã có trong bản lưu. Ký để giữ nguyên hồ sơ trước khi đồng bộ.'},
     sync: {title:'Đồng bộ hồ sơ khi có mạng',status:phase === 'REJECTED' ? 'Hồ sơ cần xử lý' : operationsConfirmed ? 'Cần nộp hồ sơ sửa chữa' : 'Đã ký · Chờ đồng bộ',
-      summary:operationsConfirmed ? 'Các mốc thi công đã được xác nhận. Tiếp tục đồng bộ ảnh và nộp hồ sơ sửa chữa.' : 'Hồ sơ đã ký được giữ nguyên. Kết nối mạng để gửi và đối soát kết quả.'},
+      summary:phase === 'REJECTED' ? 'Hồ sơ đã ký vẫn được giữ. Mở Đồng bộ để kiểm tra kết quả.' : operationsConfirmed
+        ? 'Các mốc thi công đã được xác nhận. Khi có mạng, tiếp tục gửi ảnh và nộp hồ sơ tại đây.'
+        : 'Hồ sơ đã ký được giữ trên thiết bị. Khi có mạng, có thể gửi ngay tại đây.'},
   };
   const current = action ? content[action] : {title:'',status:'Đã nộp hồ sơ sửa chữa',summary:'Theo dõi kết quả đánh giá từ quản lý. Hồ sơ đã nộp chưa phải kết quả nghiệm thu.'};
   const activeIndex = action === 'before' || action === 'assessment' ? 0 : action === 'start' ? 1 : action === 'finish' ? 2 : action === 'after' ? 3 : action === 'seal' ? 4 : 5;

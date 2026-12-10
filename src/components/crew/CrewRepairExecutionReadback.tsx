@@ -55,9 +55,10 @@ function EventTime({ title, event, strict = false, sourceKind, compact = false }
       {event.claimedAt ? <TimeRow label="Crew khai báo" value={crewHistoryTime(event.claimedAt)}/> : null}
       {event.serverReceivedAt ? <TimeRow label="Máy chủ nhận" value={crewHistoryTime(event.serverReceivedAt)}/> : null}
       {estimate ? <TimeRow label="Ước tính có điều kiện" value={crewHistoryTime(estimate)}/> : null}
-      {(strict ? isVerifiedOnline : validTime(event.verifiedOriginalAt)) ? <TimeRow label={strict ? 'Xác minh online' : 'Giờ gốc xác minh'} value={crewHistoryTime(event.verifiedOriginalAt)}/> : <Text style={styles.detail}>{verificationLine}</Text>}
+      {(strict ? isVerifiedOnline : validTime(event.verifiedOriginalAt)) ? <TimeRow label={strict ? 'Xác minh online' : 'Giờ gốc xác minh'} value={crewHistoryTime(event.verifiedOriginalAt)}/> : strict ? <Text style={styles.detail}>{verificationLine}</Text> : null}
       {receiptStatus ? <Text style={styles.detail}>{receiptStatus}</Text> : null}
-      {!estimate && assessment ? <Text style={styles.detail}>{assessmentLabels[assessment.status] ?? 'Chưa có kết quả đối chiếu giờ.'}</Text> : null}
+      {!estimate && assessment && (strict || assessment.status !== 'METADATA_MISSING')
+        ? <Text style={styles.detail}>{assessmentLabels[assessment.status] ?? 'Chưa có kết quả đối chiếu giờ.'}</Text> : null}
     </View>
   </View>;
   return <View style={styles.group}>
@@ -109,6 +110,8 @@ export function CrewRepairExecutionReadback({
 
   const events = [timing.start, timing.finish].filter(event => !!event);
   const hasUnverifiedEvent = events.some(event => fastTrack ? !verifiedOnlineEvent(event) : !validTime(event.verifiedOriginalAt));
+  const showMissingTimeInDetails = embedded && !fastTrack && hasUnverifiedEvent && events.every(event =>
+    validTime(event.verifiedOriginalAt) || !event.timeAssessment || event.timeAssessment.status === 'METADATA_MISSING');
   let timeSummary: string | null = null;
   if (hasUnverifiedEvent) {
     timeSummary = fastTrack ? 'Giờ thi công gốc chưa được xác minh.' : 'Giờ gốc chưa xác minh.';
@@ -145,6 +148,7 @@ export function CrewRepairExecutionReadback({
     ['Đối chiếu thời gian', reconciliation?.status ?? ''],
     ['Nguồn mốc bắt đầu', reconciliation?.startSource ?? ''],
     ['Nguồn mốc kết thúc', reconciliation?.finishSource ?? ''],
+    ['Xác minh giờ gốc', showMissingTimeInDetails ? timeSummary ?? '' : ''],
     ['Mã thông tin còn thiếu', [...new Set([...(timing.missingReasons ?? []), ...(fastTrack?.reasons ?? [])])].join(', ')],
     ...(timing.attempt ? [
       ['Lượt nộp', timing.attempt.attemptId], ['Hồ sơ hiệu lực', timing.attempt.effectiveSubmissionId],
@@ -156,11 +160,12 @@ export function CrewRepairExecutionReadback({
       [title + ' · hiệu lực', event.effectId ?? ''], [title + ' · nguồn', event.originId ?? ''],
       [title + ' · người thực hiện', event.originalActorId ?? ''], [title + ' · hash', event.contentHash ?? ''],
       [title + ' · nguồn giờ', event.timeProvenance ?? ''],
+      [title + ' · đối chiếu giờ', embedded && !fastTrack && event.timeAssessment?.status === 'METADATA_MISSING' ? assessmentLabels.METADATA_MISSING : ''],
       [title + ' · đồng bộ', event.sync ? `${event.sync.state ?? 'Chưa có biên nhận ký'} / ${event.sync.durableAcknowledgment === true ? 'durable' : 'chưa xác nhận'}` : ''],
     ] as [string, string][] : []),
   ].filter((row): row is [string, string] => !!row[1] && row[1] !== 'Chưa có dữ liệu');
 
-  const timeLines = embedded && timeSummary === 'Các mốc thao tác đã xác minh online. Chưa xác minh thời gian thi công thực tế.'
+  const timeLines = showMissingTimeInDetails ? [] : embedded && timeSummary === 'Các mốc thao tác đã xác minh online. Chưa xác minh thời gian thi công thực tế.'
     ? ['Mốc thao tác đã xác minh online.', 'Chưa xác minh thời gian thi công thực tế.'] : timeSummary ? [timeSummary] : [];
   return <View style={embedded ? styles.embedded : styles.section}>
     {!embedded && variant !== 'detail' ? <Text accessibilityRole="header" style={styles.title}>Thời gian và kết quả duyệt</Text> : null}

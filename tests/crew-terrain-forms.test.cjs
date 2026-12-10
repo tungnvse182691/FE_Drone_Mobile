@@ -12,15 +12,32 @@ function readback(context,assignmentId='assignment'){
 const timing=()=>({bindingId:'binding',taskId:'task',assignmentId:'assignment',finish:{claimedAt:'claimed',serverReceivedAt:'received',verifiedOriginalAt:null}});
 const ftTiming=()=>({...timing(),missingReasons:['FINISH_ORIGINAL_TIME_UNVERIFIED'],reconciliationAvailability:'NO_SUPPORTED_PROOF_SOURCE',fastTrack:{supportedWorkflow:'HYBRID',timeReadiness:'INCOMPLETE',windowState:'OPEN',originalVerifiedStart:'2026-12-06T00:00:00Z',executionExpiresAt:'2026-12-07T00:00:00Z',serverNow:'2026-12-06T12:00:00Z'}});
 const visible=s=>JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
-test('G03 embedded closeout keeps time facts visible and review/provenance collapsed without a second status card',()=>{
+test('NORMAL embedded closeout moves missing time diagnostics into technical details',()=>{
+ const executionTime=timing();
+ executionTime.finish.timeAssessment={status:'METADATA_MISSING'};
  const s=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
-  exportName:'CrewRepairExecutionReadback',props:{context:{mode:'NORMAL',status:'Submitted',bindingId:'binding',executionTime:timing()},taskId:'task',assignmentId:'assignment',embedded:true},
+  exportName:'CrewRepairExecutionReadback',props:{context:{mode:'NORMAL',status:'Submitted',bindingId:'binding',executionTime},taskId:'task',assignmentId:'assignment',embedded:true},
   modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
  });s.render();
- assert.match(visible(s),/Giờ gốc chưa xác minh/);assert.doesNotMatch(visible(s),/Thời gian và kết quả duyệt|Đã nộp hồ sơ/);
+ assert.doesNotMatch(visible(s),/Giờ gốc chưa xác minh|Thời gian và kết quả duyệt|Đã nộp hồ sơ/);
  assert.equal(s.nodes().some(n=>n.props.rows),false);
  s.nodes().find(n=>n.props.accessibilityRole==='button').props.onPress();s.render();
- assert.doesNotMatch(visible(s),/Đã nộp hồ sơ/);assert.ok(s.nodes().some(n=>n.type?.name==='EventTime'&&n.props.compact));s.unmount();
+ assert.doesNotMatch(visible(s),/Giờ gốc chưa xác minh|Đã nộp hồ sơ/);
+ assert.ok(s.nodes().some(n=>n.type?.name==='EventTime'&&n.props.compact));
+ const technical=s.nodes().find(n=>n.props.rows).props.rows;
+ assert.ok(technical.some(([label,value])=>label==='Xác minh giờ gốc'&&value==='Giờ gốc chưa xác minh.'));
+ assert.ok(technical.some(([label,value])=>label==='Kết thúc · đối chiếu giờ'&&value==='Hồ sơ chưa có dữ liệu đối chiếu giờ.'));
+ s.unmount();
+});
+
+test('NORMAL compact event shows declared and received hours without repeating missing diagnostics',()=>{
+ const s=screen('src/components/crew/CrewRepairExecutionReadback.tsx',{
+  expose:'EventTime',exportName:'EventTime',props:{title:'Kết thúc thi công',compact:true,event:{...timing().finish,timeAssessment:{status:'METADATA_MISSING'}}},
+  modules:{'./CrewTaskFacts':{crewHistoryTime:value=>value}},
+ });s.render();
+ const rows=s.nodes().filter(n=>n.type?.name==='TimeRow').map(n=>[n.props.label,n.props.value]);
+ assert.deepEqual(rows,[['Crew khai báo','claimed'],['Máy chủ nhận','received']]);
+ assert.doesNotMatch(visible(s),/Giờ gốc chưa|Hồ sơ chưa có dữ liệu đối chiếu giờ/);s.unmount();
 });
 
 test('G03 compact time rows retain declared, received and verified instants without claiming physical work verification',()=>{
