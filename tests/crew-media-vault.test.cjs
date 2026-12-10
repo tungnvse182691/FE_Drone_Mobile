@@ -5,8 +5,8 @@ const actor='72f84201-a001-4000-8000-000000000008';
 const bytes=Uint8Array.from([255,216,255,224,1,2,255,217]);
 const checksum=createHash('sha256').update(bytes).digest('hex');
 function fixture(){
- const state={failSeal:false,failRead:false,onRead:null,plainReads:0},vaults=new Map(),files=new Map([['file:///camera.jpg',bytes]]),rows=new Map();
- class File{constructor(parent,name){this.uri=name===undefined?parent:`${parent.uri}/${name}`;}async arrayBuffer(){state.plainReads++;return files.get(this.uri).slice().buffer;}write(value){files.set(this.uri,value.slice());}bytesSync(){return files.get(this.uri);}move(target){files.set(target.uri,files.get(this.uri));files.delete(this.uri);this.uri=target.uri;}}
+ const state={failSeal:false,failRead:false,onRead:null,plainReads:0,syncReads:0,copies:0},vaults=new Map(),files=new Map([['file:///camera.jpg',bytes]]),rows=new Map();
+ class File{constructor(parent,name){this.uri=name===undefined?parent:`${parent.uri}/${name}`;}get exists(){return files.has(this.uri);}delete(){files.delete(this.uri);}async arrayBuffer(){state.plainReads++;return files.get(this.uri).slice().buffer;}write(value){files.set(this.uri,value.slice());}bytesSync(){state.syncReads++;return files.get(this.uri);}async copy(target){state.copies++;files.set(target.uri,files.get(this.uri).slice());}move(target){files.set(target.uri,files.get(this.uri));files.delete(this.uri);this.uri=target.uri;}}
  const h=harness({rows,db:{async withExclusiveTransactionAsync(f){await f(this);},getAllAsync:async(sql,kind)=>[...rows.entries()].filter(([id,r])=>!kind||(kind==='T05B_FIELD'?id.startsWith('t05b:'):r.kind===kind)).map(([id,r])=>({id,...r})),getFirstAsync:async(sql,id)=>rows.get(id)??null},modules:{
   'expo-crypto':{randomUUID,CryptoDigestAlgorithm:{SHA256:'sha256'},digest:async(_,input)=>Uint8Array.from(createHash('sha256').update(input).digest()).buffer},
   'expo-file-system':{File,Directory:class{constructor(parent,name){this.uri=`${parent.uri}/${name}`;}create(){}},Paths:{document:{uri:'file:///documents'}}},
@@ -49,9 +49,15 @@ test('Crew capture persists the sealed reference before exposing a photo and ret
  const snapshot={...f.context,data:task,etag:'"AAAAAAAAB9E="'},coords={latitude:10.5,longitude:106.25},time='2026-11-25T00:00:00Z';
  const draft=await field.captureFieldPhoto(f.context,'file:///camera.jpg','BEFORE','image/jpeg',coords,true,false,time,snapshot);
  assert.equal(draft.captures[0].vault.role,'REPAIR_CREW');assert.deepEqual(draft.captures[0].coordinates,coords);assert.equal(draft.captures[0].capturedAt,time);
+ assert.deepEqual([f.state.copies,f.state.plainReads,f.state.syncReads],[1,1,0]);
+ assert.deepEqual(f.files.get('file:///camera.jpg'),bytes);assert.equal(draft.captures[0].checksum,checksum);
  const restored=await field.loadFieldDraft(f.context,await field.openFieldRuntime(f.context));assert.deepEqual(restored.captures[0].vault,draft.captures[0].vault);
  const previous=JSON.stringify(restored);f.state.failSeal=true;
  await assert.rejects(field.captureFieldPhoto(f.context,'file:///camera.jpg','BEFORE','image/jpeg',coords,true,false,time,snapshot),/seal_failed/);
+ assert.equal(JSON.stringify(await field.loadFieldDraft(f.context,await field.openFieldRuntime(f.context))),previous);
+ const invalidUri='file:///invalid-camera.jpg';f.files.set(invalidUri,Uint8Array.from([1,2,3]));
+ await assert.rejects(field.captureFieldPhoto(f.context,invalidUri,'BEFORE','image/jpeg',coords,true,false,time,snapshot),/không phải JPEG hoặc PNG/);
+ assert.ok(f.files.has(invalidUri));assert.ok([...f.files.keys()].every(uri=>!uri.endsWith('.tmp')));
  assert.equal(JSON.stringify(await field.loadFieldDraft(f.context,await field.openFieldRuntime(f.context))),previous);
  f.state.failSeal=false;
  const runtime=await field.openFieldRuntime(f.context),capture=restored.captures[0],uploadId=randomUUID(),fileId=randomUUID(),puts=[];

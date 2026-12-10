@@ -374,7 +374,7 @@ export async function startNewFieldSessionDraft(context: FieldContext): Promise<
     return next;
   });
 }
-/** Native bytes closed by arrayBuffer; hash durable temp, rename, then commit its URI in SQLite. */
+/** Stage the photo locally, hash the staged bytes, then commit its URI in SQLite. */
 export async function captureFieldPhoto(context: FieldContext, uri: string, purpose: FieldCapture['purpose'],
   mediaType: string, coordinates: Coords | null, camera: boolean, postRepairCapture=false, capturedAt?: string,
   localTask?: FieldContext & {data:crew.FieldTaskViewFact;etag:string},
@@ -384,6 +384,7 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
   if (captureTime !== null && (!Number.isFinite(Date.parse(captureTime)) || Date.parse(captureTime) > Date.now())) throw new Error('Thời gian chụp ảnh không hợp lệ.');
   return exclusive(context, async () => {
     let captureStage='read_draft';
+    let cameraTemp: File | undefined;
     try {
     const runtime = photoRuntime ?? await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
@@ -413,8 +414,21 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
         if(!camera||!postRepairCapture)throw Error('repair_after_camera_required');
       }
     }
+    const id = runtime.uuid(), directory = new Directory(Paths.document,'crew-field');
+    const temp = new File(directory,`${id}.tmp`);
+    const cameraFile = camera && uri.startsWith('file:///') ? new File(uri) : undefined;
+    if (cameraFile) {
+      captureStage='write_photo';
+      await guarded(context,runtime,async () => {
+        directory.create({ idempotent: true, intermediates: true });
+        // Keep the original capture and avoid reading and writing the whole
+        // image through JavaScript just to stage it for validation and hashing.
+        await cameraFile.copy(temp);
+        cameraTemp = new File(temp.uri);
+      });
+    }
     captureStage='read_photo';
-    const bytes = await guarded(context,runtime,() => runtime.bytes(uri));
+    const bytes = await guarded(context,runtime,() => runtime.bytes(cameraFile ? temp.uri : uri));
     if (!bytes.length) throw new Error('Ảnh đã chọn không có dữ liệu. Vui lòng tải ảnh gốc về thiết bị rồi chọn lại.');
     if (bytes.length > 20 * 1024 * 1024) {
       const sizeMB = (bytes.length / 1000000).toFixed(2).replace('.', ',');
@@ -427,13 +441,13 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     // DocumentPicker can return its generic fallback when the extension is
     // unknown. This is not a contradictory image type; retain the sniffed type.
     if (mediaType && mediaType !== 'application/octet-stream' && mediaType !== actualType) throw new Error(`Loại file do thiết bị cung cấp không khớp nội dung ảnh ${isJpeg ? 'JPEG' : 'PNG'}. Vui lòng xuất lại ảnh JPEG/PNG rồi chọn lại.`);
-    captureStage='write_photo';
-    const id = runtime.uuid(), directory = new Directory(Paths.document,'crew-field');
-    directory.create({ idempotent: true, intermediates: true });
-    const temp = new File(directory,`${id}.tmp`);
-    await guarded(context,runtime,() => temp.write(bytes));
+    if (!cameraFile) {
+      captureStage='write_photo';
+      directory.create({ idempotent: true, intermediates: true });
+      await guarded(context,runtime,() => temp.write(bytes));
+    }
     captureStage='hash_photo';
-    const checksum = await guarded(context,runtime,() => runtime.hash(new Uint8Array(temp.bytesSync())));
+    const checksum = await guarded(context,runtime,() => runtime.hash(cameraFile ? bytes : new Uint8Array(temp.bytesSync())));
     const file = new File(directory,`${id}.${isJpeg ? 'jpg' : 'png'}`);
     captureStage='move_photo';
     await guarded(context,runtime,async () => { await temp.move(file); });
@@ -448,6 +462,8 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     captureStage='save_draft';
     await persist(draft,runtime); return draft;
     } catch(error) {
+      // This points only at the temporary copy, even if the move updated temp.uri.
+      try { if (cameraTemp?.exists) cameraTemp.delete(); } catch { /* Keep the original draft error. */ }
       if(typeof error==='object'&&error!==null&&Object.isExtensible(error))Object.assign(error,{fieldCaptureStage:captureStage});
       throw error;
     }
