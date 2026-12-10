@@ -23,8 +23,7 @@ export function CrewChainageCard({ view, comparison }: { view: CrewChainageView;
       {r.segment!=null?<Text style={styles.fact}>Phân đoạn tham khảo: {r.segment}</Text>:null}
     </>:<>
       {r.frame!=='OFFSET'?<Text style={styles.fact}>{r.frame==='STATION'?'Phạm vi lý trình':'Phạm vi dọc gốc'}: {range(r.original)}</Text>:null}
-      {r.offset?<Text style={styles.fact}>Khoảng cách dọc từ đầu tuyến: {range(r.offset)}</Text>:
-        <Text style={styles.fact}>Chưa đủ căn cứ đối chiếu khoảng cách từ đầu tuyến.</Text>}
+      {r.offset?<Text style={styles.fact}>Khoảng cách dọc từ đầu tuyến: {range(r.offset)}</Text>:null}
       <Text style={styles.fact}>Phạm vi ngang: {range(r.lateral)}</Text>
     </>}
     <CrewChainageNotice comparison={comparison}/>
