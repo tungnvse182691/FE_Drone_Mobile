@@ -12,6 +12,12 @@ function fixture(temp, options={}){
  const docs=pathToFileURL(root+path.sep).href;
  class File {constructor(...parts){this.uri=parts.map(p=>p.uri??p).join('/').replace(/([^:])\/{2,}/g,'$1/');this.uri=new URL(this.uri).href;}get exists(){return fs.existsSync(fileURLToPath(this.uri));}get size(){return this.uri.endsWith('/source.mp4')&&sourceSize!==undefined?sourceSize:this.exists?fs.statSync(fileURLToPath(this.uri)).size:0;}async copy(to){await copy(fileURLToPath(this.uri),fileURLToPath(to.uri));}async move(to){fs.renameSync(fileURLToPath(this.uri),fileURLToPath(to.uri));this.uri=to.uri;}open(){const bytes=fs.readFileSync(fileURLToPath(this.uri));let offset=0;return {get offset(){return offset;},set offset(v){offset=v;},readBytes:async length=>{const chunk=Uint8Array.from(bytes.subarray(offset,offset+Math.min(length,2)));offset+=chunk.length;return chunk;},close(){}};}readableStream(){const bytes=fs.readFileSync(fileURLToPath(this.uri));let offset=0;return new ReadableStream({pull(controller){if(offset>=bytes.length){controller.close();return;}const end=Math.min(offset+2,bytes.length);controller.enqueue(Uint8Array.from(bytes.subarray(offset,end)));offset=end;}});}}
  class Directory extends File {create(){fs.mkdirSync(fileURLToPath(this.uri),{recursive:true});}}
+ const watchers=new Map(),appListeners=new Set();
+ let appState='active';
+ if(options.watch!==false)File.prototype.watch=function(callback){
+  const uri=this.uri;watchers.set(uri,callback);
+  return {remove:()=>{if(watchers.get(uri)===callback)watchers.delete(uri);}};
+ };
  Object.defineProperties(File.prototype,{
   modificationTime:{configurable:true,get(){return this.exists?fs.statSync(fileURLToPath(this.uri)).mtimeMs:null;}},
   creationTime:{configurable:true,get(){return this.exists?fs.statSync(fileURLToPath(this.uri)).birthtimeMs:null;}},
@@ -19,6 +25,7 @@ function fixture(temp, options={}){
  const task={id:id(2),projectId:id(3),operatorId:actor,version:'AAAAAAAAAAE='};
  if(options.configureFile)options.configureFile(File);
  const deps={'expo-file-system':{File,Directory,Paths:{document:{uri:docs},get availableDiskSpace(){return typeof options.diskSpace==='function'?options.diskSpace():options.diskSpace??4*1024**3;}}},'expo-crypto':{randomUUID},'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../store/auth':{useAuthStore:{getState:()=>({token:sid,status:'AUTHENTICATED',user:{id:actor,role_code:'DRONE_OPERATOR'}}),subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);}}},'./authApi':{passwordSessionIdentity:()=>JSON.stringify([actor,sid])},'./client':{apiClient:{defaults:{get baseURL(){return env;}}}},'./droneApi':{getOperatorSurveyTaskDetailReal:async()=>{if(offline)throw {request:{}};return {data:task,etag:`"${task.version}"`};}}};
+ deps['react-native']={AppState:{get currentState(){return appState;},addEventListener:(_,fn)=>{appListeners.add(fn);return {remove:()=>appListeners.delete(fn)};}}};
  const cached={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/operatorOfflineCache.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:cached,exports:cached.exports,require:n=>n==='../hooks/useOperatorReadScope'?{operatorReadScope:()=>JSON.stringify([env,actor,sid])}:deps[n],Date});
  deps['./operatorOfflineCache']=cached.exports;
@@ -50,6 +57,8 @@ function fixture(temp, options={}){
   return legacy;
  };
  return {nativeCalls,vaults,api:mod.exports,reopen,task,source,seedLegacyVideo,replaceDraft,offline:()=>offline=true,asset:{name:'flight.mp4',uri:pathToFileURL(source).href,size:4},rows:()=>disk.prepare('SELECT * FROM local_draft').all(),copy:f=>copy=f,change:(a=actor,s=sid,e=env)=>{actor=a;sid=s;env=e;listeners.forEach(f=>f());},listeners,sourceSize:n=>sourceSize=n,
+  notifyFileChange:uri=>watchers.get(uri)?.({type:'modified'}),watchers,
+  appState:state=>{appState=state;appListeners.forEach(fn=>fn(state));},
   cold:()=>{offline=true;localUser={id:actor,role_code:'DRONE_OPERATOR'};},cacheLocal:()=>{const scope=localScope(),resource=`task:${task.id}`;disk.prepare('INSERT OR REPLACE INTO task_cache VALUES (?,?,?,?)').run(JSON.stringify(['operator_read_v1',scope,resource]),'operator_read_v1',JSON.stringify({schema:1,scope,resource,value:{data:task}}),new Date().toISOString());}};
 }
 async function readRange(fixture,file,offset,length){
@@ -375,7 +384,7 @@ test('Encrypted file reference cannot change owner, checksum or size independent
 }));
 
 test('A restored private video with an equal-size replacement is blocked without changing its checksum',withTestFixture('drone-files',async temp=>{
- const f=fixture(temp,{native:true,configureFile(File){
+ const f=fixture(temp,{native:true,watch:false,configureFile(File){
   // Simulate metadata that survives replacement or lacks useful precision.
   Object.defineProperties(File.prototype,{
    modificationTime:{value:1000},
@@ -394,6 +403,55 @@ test('A restored private video with an equal-size replacement is blocked without
  assert.equal(f.rows()[0].payload,persisted);
  assert.deepEqual(f.nativeCalls,[]);
  r.close();
+}));
+
+test('Private rehash and multipart share only live monitored proof for the same identity',withTestFixture('drone-files',async temp=>{
+ let hashes=0;
+ const f=fixture(temp,{configureFile(File){
+  Object.defineProperties(File.prototype,{modificationTime:{value:1000},creationTime:{value:1000}});
+  File.prototype.digest=async function(){
+   hashes++;
+   return require('node:crypto').createHash('sha256').update(fs.readFileSync(fileURLToPath(this.uri))).digest('hex');
+  };
+ }});
+ let r=await f.api.openDroneLocalFiles(id(2));
+ const saved=await r.preserve('VIDEO',f.asset);
+ assert.equal(hashes,1);
+ // Restore uses freshly read objects for the same persisted record.
+ await r.rehash(saved.key);
+ await readRange(f,(await r.list())[0],0,4);
+ assert.equal(hashes,1);
+
+ r.close();f.change(id(1),'B');assert.equal(f.watchers.size,0);
+ r=await f.api.openDroneLocalFiles(id(2));
+ const restored=await r.rehash(saved.key);
+ assert.equal(hashes,2);
+ const read=await f.api.openDroneFileReader(restored);
+ assert.equal(hashes,2);
+ assert.deepEqual(Array.from(await read(0,4)),[1,2,3,4]);
+ fs.writeFileSync(fileURLToPath(restored.uri),Buffer.from([4,3,2,1]));
+ f.notifyFileChange(restored.uri);
+ await assert.rejects(read(0,4),/content_changed/);
+ await assert.rejects(f.api.openDroneFileReader(restored),/content_changed/);
+ assert.equal(hashes,3);
+ assert.equal(f.watchers.size,0);
+ assert.equal(JSON.parse(f.rows()[0].payload).checksumSha256,saved.checksumSha256);
+ r.close();
+}));
+
+test('Loss of foreground or watcher forces strong revalidation even with identical file metadata',withTestFixture('drone-files',async temp=>{
+ for(const watch of [true,false]){
+  const f=fixture(temp,{watch,configureFile(File){
+   Object.defineProperties(File.prototype,{modificationTime:{value:1000},creationTime:{value:1000}});
+  }});
+  const r=await f.api.openDroneLocalFiles(id(2)),saved=await r.preserve('VIDEO',f.asset);
+  f.appState('background');
+  assert.equal(f.watchers.size,0);
+  fs.writeFileSync(fileURLToPath(saved.uri),Buffer.from([4,3,2,1]));
+  f.appState('active');
+  await assert.rejects(f.api.openDroneFileReader(saved),/content_changed/);
+  r.close();
+ }
 }));
 
 test('Fresh private video fits without vault space; a read detects a changed or missing file before transport',withTestFixture('drone-files',async temp=>{

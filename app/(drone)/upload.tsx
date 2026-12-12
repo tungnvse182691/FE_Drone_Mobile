@@ -107,6 +107,12 @@ export default function DroneUploadScreen() {
     item.localFileId === videoFile.key && item.sizeBytes === videoFile.size &&
     item.checksumSha256 === videoFile.checksumSha256 && item.purpose === 'SURVEY_VIDEO' &&
     !item.cancelRequest) : undefined;
+  const retainedVerification = videoFile ? uploadIntents.find(item =>
+    item.uploadId && ['VERIFY_PENDING', 'VERIFIED'].includes(item.status) &&
+    item.taskId === params.taskId && item.projectId === videoFile.projectId &&
+    item.localFileId === videoFile.key && item.localUri === videoFile.uri &&
+    item.sizeBytes === videoFile.size && item.checksumSha256 === videoFile.checksumSha256 &&
+    item.purpose === 'SURVEY_VIDEO' && item.cancelRequest?.phase !== 'UNKNOWN') : undefined;
   const verificationPending = !received && !datasetAccepted && !submitError &&
     (transferPhase === 'VERIFY' || selectedUpload?.status === 'VERIFY_PENDING');
   const verificationMessage = 'Tệp đã tải lên. Máy chủ đang xác minh; bấm kiểm tra để tiếp tục nộp khi tệp hợp lệ.';
@@ -439,6 +445,7 @@ export default function DroneUploadScreen() {
       code==='drone_upload_metadata_mismatch'?'Máy chủ chưa xác nhận tệp khớp với video đã chọn. Bộ dữ liệu chưa được nộp.':
       code==='drone_upload_verify_pending'?'Máy chủ đang xác minh tệp. Bấm tiếp tục để đọc lại, không tải lại tệp.':
       code==='drone_upload_assignment_changed'?'Trạng thái hoặc người thực hiện nhiệm vụ đã thay đổi. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':
+      code==='drone_file_proof_expired'?'Cần kiểm tra lại bản sao video. Bấm tiếp tục gửi để xác minh tệp và dùng lại các phần đã tải.':
       code==='drone_file_content_changed'||code==='drone_file_size_changed'?'Bản sao video bị thiếu hoặc đã thay đổi. Phiên tải và các phần đã xác nhận vẫn được giữ. Kiểm tra tệp trước khi tiếp tục.':
       code==='drone_file_name_invalid'?'Tên tệp không hợp lệ: tối đa 255 ký tự và không chứa đường dẫn hay ký tự đặc biệt (/ \\ : * ? " < > |). Đổi tên tệp trên thiết bị rồi chọn lại.':
       code==='recorded_at_invalid'?'Chọn ngày và giờ ghi hình để tiếp tục.':
@@ -462,34 +469,40 @@ export default function DroneUploadScreen() {
         await draft.save({recordedAt,videoKey:videoFile.key,...legacyDraft.current});
         guard();
       } finally { draft.close(); }
-      const transfer = async (file: DroneLocalFile) => {
-        const current=await getOperatorSurveyTaskDetailReal(params.taskId!);guard();
-        if(current.data.projectId!==file.projectId||file.taskId!==params.taskId||!file.checksumSha256)throw Error('drone_file_task_invalid');
-        let attempts=0;
-        const timing: { completeAcknowledgedAt?: number } = {};
-        if(file.kind!=='VIDEO')throw Error('drone_file_invalid');
-        const fileLabel='video';
-        const awaitingVerification = selectedUpload?.status === 'VERIFY_PENDING';
-        setRateSample(null);setTransferPhase(awaitingVerification?'VERIFY':'UPLOAD');setTransferMessage(awaitingVerification?verificationMessage:`Đang tải ${fileLabel}…`);setUploadProgress(awaitingVerification?100:0);
-        while(true) {
-          try {
-            const intent=await orchestrateDroneUpload({taskId:params.taskId!,projectId:current.data.projectId,targetId:params.taskId!,taskVersion:current.data.version,
-              file:{id:file.key,uri:file.uri,name:file.name,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},
-              openReader:()=>openDroneFileReader(file),timing,shouldPause:()=>pauseRequested.current,onProgress:(sent,total)=>{if(isCurrent()&&mounted.current){setUploadProgress(Math.floor(sent*100/total));const now=uploadRateNow();setRateSample(previous=>uploadRateSample(previous,sent,total,now));}}});
-            guard();setVerifiedFiles(previous=>[...new Set([...previous,file.key])]);setUploadProgress(100);setTransferPhase(null);setTransferMessage(`Máy chủ đã xác minh ${fileLabel}`);return intent.fileId!;
-          } catch(error) {
-            guard();if((error as Error).message!=='drone_upload_verify_pending'||++attempts>=20)throw error;
-            setTransferPhase('VERIFY');setUploadProgress(100);setTransferMessage(`Đã tải ${fileLabel} · Đang chờ máy chủ xác minh`);await new Promise(resolve=>setTimeout(resolve,1000));guard();
-          }
-        }
+      const initialTask = retainedVerification ? null : await getOperatorSurveyTaskDetailReal(params.taskId);
+      guard();
+      if (videoFile.taskId !== params.taskId || videoFile.kind !== 'VIDEO' ||
+          (initialTask && initialTask.data.projectId !== videoFile.projectId)) throw Error('drone_file_task_invalid');
+      const showVerification = () => {
+        guard();setRateSample(null);setTransferPhase('VERIFY');setUploadProgress(100);
+        setTransferMessage('Đã tải video · Đang chờ máy chủ xác minh');
       };
-      const videoId=await transfer(videoFile);guard();if(pauseRequested.current)throw Error('drone_upload_paused');
+      if (retainedVerification || selectedUpload?.status === 'VERIFY_PENDING') showVerification();
+      else {
+        setRateSample(null);setTransferPhase('UPLOAD');setUploadProgress(0);setTransferMessage('Đang tải video…');
+      }
+      const upload = await orchestrateDroneUpload({
+        taskId:params.taskId,projectId:videoFile.projectId,targetId:params.taskId,
+        taskVersion:initialTask?.data.version ?? videoFile.taskVersion,
+        file:{id:videoFile.key,uri:videoFile.uri,name:videoFile.name,sizeBytes:videoFile.size,checksumSha256:videoFile.checksumSha256,purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},
+        ...(retainedVerification ? {resumeVerificationKey:retainedVerification.key} : {openReader:()=>openDroneFileReader(videoFile)}),
+        timing:{},shouldPause:()=>pauseRequested.current||!isCurrent()||!mounted.current,
+        onVerificationPending:showVerification,onProgress:(sent,total)=>{
+          if(isCurrent()&&mounted.current){setUploadProgress(Math.floor(sent*100/total));const now=uploadRateNow();setRateSample(previous=>uploadRateSample(previous,sent,total,now));}
+        },
+      });
+      guard();if(pauseRequested.current)throw Error('drone_upload_paused');
+      const videoId = upload.fileId!;
+      setVerifiedFiles(previous=>[...new Set([...previous,videoFile.key])]);setUploadProgress(100);setTransferPhase(null);setTransferMessage('Máy chủ đã xác minh video');
       const current=await getOperatorSurveyTaskDetailReal(params.taskId);guard();
-      if(current.data.operatorId!==useAuthStore.getState().user?.id||!['ACCEPTED','IN_PROGRESS'].includes(current.data.status)||current.data.projectId!==videoFile.projectId)throw Error('drone_upload_assignment_changed');
+      if(current.data.id!==params.taskId||current.data.operatorId!==useAuthStore.getState().user?.id||
+          !['ACCEPTED','IN_PROGRESS'].includes(current.data.status)||current.data.projectId!==videoFile.projectId||
+          !current.data.version||current.etag!==`"${current.data.version}"`)throw Error('drone_upload_assignment_changed');
       // Selection remains server rooted; refresh every page before submission.
       let cursor: string|null=null,eligible=false,pages=0;
       do {const page=await listEligibleOperatorDronesReal(params.taskId,cursor,100);guard();eligible=page.items.some(item=>item.id===selectedDroneId);cursor=page.nextCursor;pages++;}while(!eligible&&cursor&&pages<20);
       if(!eligible)throw Error('drone_device_unavailable');
+      if(pauseRequested.current)throw Error('drone_upload_paused');
       const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:[],deviceId:selectedDroneId,recordedAt:recordedDate.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:null,timeOffsetMilliseconds:0}]}};
       setTransferPhase(null);setTransferMessage('Đang nộp bộ dữ liệu…');
       const result=await submitDroneDataset(plan);guard();setPendingDataset(result);await confirmDataset(result,isCurrent);

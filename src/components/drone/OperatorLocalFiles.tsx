@@ -35,8 +35,11 @@ export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:st
     try{
       let file:DroneLocalFile;
       if(key){
-        if(!files.some(file=>file.key===key&&file.kind==='VIDEO'))return;
-        file=await store.rehash(key);
+        const saved=files.find(file=>file.key===key&&file.kind==='VIDEO');
+        if(!saved||!['LOCAL_READY','LOCAL_UNHASHED'].includes(saved.availability))return;
+        // Saving a draft only retains its key. A restored ready video is
+        // verified when opening its reader, before any multipart write.
+        file=saved.availability==='LOCAL_UNHASHED'?await store.rehash(key):saved;
       }
       else{
         // Match the online picker: preserve() immediately copies the granted URI

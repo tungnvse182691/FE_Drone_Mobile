@@ -7,10 +7,8 @@ async function useSaved(s){await showFiles(s);return s.nodes().find(n=>n.props.a
 const saved={key:id(8),kind:'VIDEO',name:'retained.mp4',size:4,uri:'file:///private/retained.mp4',availability:'LOCAL_READY',checksumSha256:'a'.repeat(64)};
 
 test('Verification wait ends as information and resumes the same upload before dataset submission',async()=>{
- const originalSet=global.setTimeout;
- global.setTimeout=(fn,ms,...args)=>originalSet(fn,ms===1000?0:ms,...args);
  const file={...saved,taskId:id(2),projectId:id(3)};
- const intent={taskId:id(2),projectId:id(3),localFileId:file.key,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',uploadId:id(10),status:'VERIFY_PENDING',parts:[{}],body:{fileName:file.name}};
+ const intent={key:id(20),taskId:id(2),projectId:id(3),localFileId:file.key,localUri:file.uri,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',uploadId:id(10),status:'VERIFY_PENDING',parts:[{}],body:{fileName:file.name}};
  let verified=false,polls=0,submits=0;
  const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',scope:[],version:'version'};
  const s=drone('upload',{
@@ -22,7 +20,10 @@ test('Verification wait ends as information and resumes the same upload before d
   '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async kind=>kind==='upload'?[intent]:[],close(){}})},
   '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
   '../../src/api/droneDatasetWorkflow':{
-   orchestrateDroneUpload:async plan=>{polls++;assert.equal(plan.file.id,file.key);if(!verified)throw Error('drone_upload_verify_pending');return {fileId:id(8)};},
+   orchestrateDroneUpload:async plan=>{
+    polls++;assert.equal(plan.file.id,file.key);assert.equal(plan.resumeVerificationKey,intent.key);assert.equal(plan.openReader,undefined);
+    if(!verified)throw Error('drone_upload_verify_pending');return {fileId:id(8)};
+   },
    submitDroneDataset:async()=>{submits++;return {status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};},
    operatorDatasetScope:()=> 'owner',readOperatorDatasetReadback:async()=>({dataset:{surveyTaskId:id(2)}}),
   },
@@ -32,16 +33,13 @@ test('Verification wait ends as information and resumes the same upload before d
   assert.match(JSON.stringify(s.nodes()),/Chờ máy chủ xác minh/);
   assert.ok(!s.nodes().some(n=>n.type==='VideoPreparationStatus'),'local READY must not claim the completed upload is still unsent');
   await s.press('Kiểm tra và tiếp tục nộp');await s.flush();
-  for(let i=0;i<200&&!s.nodes().some(n=>n.type==='Button'&&n.props.title==='Kiểm tra và tiếp tục nộp');i++){
-   await new Promise(resolve=>originalSet(resolve,1));await s.flush();
-  }
-  assert.equal(polls,20);assert.equal(submits,0);
+  assert.equal(polls,1);assert.equal(submits,0);
   assert.ok(!s.nodes().some(n=>n.props.accessibilityRole==='alert'));
   assert.ok(!s.nodes().some(n=>n.type==='UploadTransferRate'));
   assert.doesNotMatch(JSON.stringify(s.nodes()),/Cần tiếp tục gửi/);
   verified=true;await s.press('Kiểm tra và tiếp tục nộp');await s.flush();
   assert.equal(submits,1);assert.match(JSON.stringify(s.nodes()),/Đã gửi dữ liệu/);
- }finally{s.unmount();global.setTimeout=originalSet;}
+ }finally{s.unmount();}
 });
 
 test('Operator recovers an older interrupted upload whose draft never saved the video selection',async()=>{
@@ -127,7 +125,7 @@ test('Operator verification polls retain completed byte progress without restart
   '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async()=>[],close(){}})},
   '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
   '../../src/api/droneDatasetWorkflow':{
-   orchestrateDroneUpload:async plan=>{polls++;if(polls===1){plan.onProgress(4,4);throw Error('drone_upload_verify_pending');}await pending.promise;return {fileId:id(8)};},
+   orchestrateDroneUpload:async plan=>{polls++;plan.onProgress(4,4);plan.onVerificationPending();await pending.promise;return {fileId:id(8)};},
    submitDroneDataset:async()=>({status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}}),
    operatorDatasetScope:()=> 'owner',
    readOperatorDatasetReadback:async()=>({dataset:{surveyTaskId:id(2)}}),
@@ -141,8 +139,7 @@ test('Operator verification polls retain completed byte progress without restart
   assert.equal(progress()?.props.accessibilityValue.now,100,'verification retains the completed upload bar');
   assert.match(JSON.stringify(s.nodes()),/Đã tải video/);
   assert.ok(!s.nodes().some(n=>n.type==='UploadTransferRate'),'server verification must not display an upload speed');
-  await new Promise(resolve=>setTimeout(resolve,1100));await s.flush();
-  assert.equal(polls,2);assert.equal(progress()?.props.accessibilityValue.now,100);
+  assert.equal(polls,1);assert.equal(progress()?.props.accessibilityValue.now,100);
   assert.doesNotMatch(JSON.stringify(s.nodes()),/Đang tải video/);
   assert.match(JSON.stringify(s.nodes()),/Đang chờ máy chủ xác minh/);
  } finally {pending.resolve();await s.flush();s.unmount();}

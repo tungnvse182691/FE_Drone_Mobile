@@ -317,12 +317,12 @@ class UploadFixtureDate extends Date {
  constructor(...args){super(...(args.length ? args : ['2026-11-05T00:00:00Z']));}
  static now(){return Date.parse('2026-11-05T00:00:00Z');}
 }
-function loadUploadWorkflow(journalFactory, api={}, auth){
+function loadUploadWorkflow(journalFactory, api={}, auth, wait=(fn)=>queueMicrotask(fn)){
  const deps={'../store/auth':{useAuthStore:auth??{getState:()=>({token:'sid',status:'AUTHENTICATED',user:{id:id(1),role_code:'DRONE_OPERATOR'}}),subscribe:()=>()=>{}}},'./authApi':{passwordSessionIdentity:()=>JSON.stringify([id(1),'sid'])},'./client':{apiClient:{defaults:{baseURL:'https://fixture.test'}}},'./droneTaskJournal':{openDroneUploadJournal:journalFactory},'./droneApi':{createOperatorUploadSessionReal:()=>{},getOperatorUploadSessionReal:()=>{},getOperatorUploadPartUrlsReal:()=>{},putUploadPartBytesDirect:()=>{},completeOperatorUploadReal:()=>{},getOperatorFileMetadataReal:()=>{},getOperatorDatasetReal:()=>{},getOperatorDatasetCoverageReal:()=>{},getOperatorSurveyTaskDetailReal:()=>{},...api}};
  const renewal={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/uploadPartUrlRenewal.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:renewal,exports:renewal.exports,Date:UploadFixtureDate});
  deps['./uploadPartUrlRenewal']=renewal.exports;
- const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneDatasetWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date:UploadFixtureDate,Set,Map,JSON});return mod.exports;
+ const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneDatasetWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date:UploadFixtureDate,Set,Map,JSON,setTimeout:wait});return mod.exports;
 }
 test('Drone upload orchestration persists before transport and distinguishes complete from verified',async()=>{
  const updates=[],intent={key:id(20),status:'PREPARED',uploadId:null,fileId:null,version:null,ifMatch:null};let prepared=false;
@@ -351,7 +351,7 @@ function uploadScenario(initial={}) {
  const session=()=>({id:id(41),fileId:id(42),status:phase,partSizeBytes:2,version:v,expiresAt:'2026-11-20T00:00:00Z'});
  const transport={readTask:async()=>({data:{id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'AAAAAAAAAAE='},etag:'"AAAAAAAAAAE="'}),
  createSession:async(body,key)=>{calls.push(['create',key,body]);return session();},getSession:async()=>{calls.push(['get']);return session();},
- getPartUrls:async(uploadId,numbers)=>{v='AAAAAAAAAAM=';calls.push(['urls',numbers]);return {parts:numbers.map(partNumber=>({partNumber,url:'https://storage.example/part'+partNumber,expiresAt:'2026-11-20T00:00:00Z'}))};},
+ getPartUrls:async(uploadId,numbers)=>{v='AAAAAAAAAAM=';phase='UPLOADING';calls.push(['urls',numbers]);return {parts:numbers.map(partNumber=>({partNumber,url:'https://storage.example/part'+partNumber,expiresAt:'2026-11-20T00:00:00Z'}))};},
  putPart:async(url,bytes)=>{calls.push(['put',Array.from(bytes)]);return 'etag-'+bytes[0];},
  complete:async(uploadId,body,version,key)=>{calls.push(['complete',body,version,key]);assert.equal(version,v);assert.ok(intent.completeRequest,'command durable before POST');phase='VERIFIED';return session();},
  getMetadata:async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:'video/mp4',sizeBytes:5})};
@@ -367,11 +367,64 @@ for(const purpose of ['SURVEY_VIDEO','TELEMETRY']) test(`Operator ${purpose} ver
  f.transport.getMetadata=async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:f.plan.file.mediaType,sizeBytes:5});
  f.set('VERIFYING');
  await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_verify_pending/);
- const restarted=loadUploadWorkflow(async()=>({prepare:async()=>({...f.intent}),update:async(k,p)=>{Object.assign(f.intent,p);return {...f.intent};},close(){}}));
+ Object.assign(f.intent,{projectId:f.plan.projectId,localFileId:f.plan.file.id,localUri:f.plan.file.uri,sizeBytes:f.plan.file.sizeBytes,
+  checksumSha256:f.plan.file.checksumSha256,purpose,mimeType:f.plan.file.mediaType,body:{targetId:f.plan.targetId,projectId:f.plan.projectId,
+   fileName:f.plan.file.name,sizeBytes:f.plan.file.sizeBytes,checksumSha256:f.plan.file.checksumSha256,mediaType:f.plan.file.mediaType}});
+ const restarted=loadUploadWorkflow(async()=>({read:async()=>[f.intent],prepare:async()=>assert.fail('status-only resume'),update:async(k,p)=>{Object.assign(f.intent,p);return {...f.intent};},close(){}}));
+ f.plan.resumeVerificationKey=f.intent.key;
+ f.transport.readTask=async()=>assert.fail('upload session endpoint independently authorizes reads');
  await assert.rejects(restarted.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_verify_pending/);
  f.set('VERIFIED');assert.equal((await restarted.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
  assert.equal(f.calls.filter(c=>['create','urls','put','complete'].includes(c[0])).length,0);
  assert.equal(f.intent.uploadId,id(41));assert.equal(f.intent.key,id(40));
+});
+
+test('Slow Operator verification has bounded backoff, one open and one Complete',async()=>{
+ const f=uploadScenario();
+ const delays=[];
+ let opens=0, prepares=0, waiting=0, taskReads=0, metadataReads=0;
+ const workflow=loadUploadWorkflow(async()=>{
+  opens++;
+  return {prepare:async()=>{prepares++;return {...f.intent};},update:async(k,p)=>{Object.assign(f.intent,p);return {...f.intent};},close(){}};
+ },{},undefined,(fn,delay)=>{delays.push(delay);queueMicrotask(fn);});
+ const readTask=f.transport.readTask,metadata=f.transport.getMetadata,complete=f.transport.complete;
+ f.transport.readTask=async()=>{taskReads++;return readTask();};
+ f.transport.getMetadata=async()=>{metadataReads++;return metadata();};
+ f.transport.complete=async(...args)=>{await complete(...args);f.set('VERIFYING');};
+ f.plan.onVerificationPending=()=>{waiting++;};
+ await assert.rejects(workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_verify_pending/);
+ assert.equal(f.intent.status,'VERIFY_PENDING');
+ assert.deepEqual([opens,prepares,waiting,taskReads,metadataReads],[1,1,1,4,0]);
+ assert.deepEqual(delays,[1000,2000,4000,...Array(7).fill(8000)]);
+ assert.equal(f.calls.filter(([operation])=>operation==='get').length,13);
+ assert.equal(f.calls.filter(([operation])=>operation==='complete').length,1);
+ assert.equal(f.calls.filter(([operation])=>operation==='put').length,3);
+});
+
+for(const stop of ['pause','logout','reassignment','terminal','unexpected']) test(`Operator stops status polling after ${stop} without replay`,async()=>{
+ const f=uploadScenario({uploadId:id(41),fileId:id(42),status:'VERIFY_PENDING',completeRequest:{version:'AAAAAAAAAAI=',parts:[],checksumSha256:'a'.repeat(64)}});
+ const listeners=new Set(),state={token:'sid',status:'AUTHENTICATED',user:{id:id(1),role_code:'DRONE_OPERATOR'}};
+ const auth={getState:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
+ let paused=false,reads=0;
+ const workflow=loadUploadWorkflow(async()=>({prepare:async()=>({...f.intent}),update:async(k,p)=>{Object.assign(f.intent,p);return {...f.intent};},close(){}}),
+  {},auth,(fn)=>{if(stop==='pause')paused=true;queueMicrotask(fn);});
+ f.set(stop==='terminal'?'FAILED':stop==='unexpected'?'UPLOADING':'VERIFYING');
+ const get=f.transport.getSession;
+ const forbidden={response:{status:403}};
+ f.transport.getSession=async()=>{
+  reads++;
+  if(reads===2&&stop==='reassignment')throw forbidden;
+  if(reads===2&&stop==='logout'){state.status='ANONYMOUS';listeners.forEach(fn=>fn());}
+  return get();
+ };
+ f.transport.getMetadata=async()=>assert.fail('no verified file');
+ const expected={pause:/drone_upload_paused/,logout:/operator_session_changed/,reassignment:error=>error===forbidden,
+  terminal:/drone_upload_failed/,unexpected:/drone_upload_completion_requires_review/};
+ await assert.rejects(workflow.orchestrateDroneUpload({...f.plan,shouldPause:()=>paused},f.transport),expected[stop]);
+ assert.equal(reads,['logout','reassignment'].includes(stop)?2:1);
+ assert.equal(f.calls.filter(([operation])=>operation!=='get').length,0);
+ assert.equal(f.intent.status,stop==='terminal'?'FAILED':'VERIFY_PENDING');
+ assert.equal(listeners.size,0);
 });
 
 test('Operator refuses a verified upload with a different checksum from the file metadata',async()=>{
@@ -494,6 +547,26 @@ test('Operator lost completion already verified is read back without another wri
  const before=f.calls.filter(c=>['create','urls','put'].includes(c[0])).length;
  assert.equal((await f.workflow.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
  assert.equal(f.calls.filter(c=>['create','urls','put'].includes(c[0])).length,before);
+});
+test('Lost Complete and a later GET network failure preserve the same verification session',async()=>{
+ const f=uploadScenario(),get=f.transport.getSession;
+ let completeCalls=0;
+ f.transport.complete=async()=>{
+  completeCalls++;f.set('VERIFYING');throw Error('lost response');
+ };
+ await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/lost response/);
+ assert.equal(f.intent.status,'COMPLETE_UNKNOWN');
+ const command=JSON.stringify(f.intent.completeRequest);
+ let checks=0;
+ f.transport.getSession=async()=>{if(++checks===2)throw Error('network');return get();};
+ await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/network/);
+ assert.equal(f.intent.status,'VERIFY_PENDING');
+ assert.equal(f.intent.uploadId,id(41));
+ f.set('VERIFIED');
+ assert.equal((await f.workflow.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.equal(completeCalls,1);
+ assert.equal(JSON.stringify(f.intent.completeRequest),command);
+ assert.equal(f.calls.filter(([operation])=>operation==='put').length,3);
 });
 test('Operator verified video does not block preparing a separate telemetry upload',withTestFixture('drone-journal', async temp => {
  const f=fixture(temp),r=await f.api.openDroneUploadJournal(id(2));

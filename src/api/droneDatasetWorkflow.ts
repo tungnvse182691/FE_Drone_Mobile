@@ -1,7 +1,7 @@
 import { useAuthStore } from '../store/auth';
 import { apiClient } from './client';
 import { passwordSessionIdentity } from './authApi';
-import { cancelOperatorUploadReal, completeOperatorUploadReal, createOperatorUploadSessionReal, getOperatorUploadPartUrlsReal, getOperatorUploadSessionReal, getOperatorFileMetadataReal, putUploadPartBytesDirect, getOperatorDatasetReal, getOperatorDatasetCoverageReal, getOperatorSurveyTaskDetailReal, submitOperatorDatasetReal, type BandScopeDto, type UploadSessionResponseDto, type UploadPartUrlsResponseDto, type FileMetadataResponseDto, type SubmitDatasetRequestDto } from './droneApi';
+import { cancelOperatorUploadReal, completeOperatorUploadReal, createOperatorUploadSessionReal, getOperatorUploadPartUrlsReal, getOperatorUploadSessionReal, getOperatorFileMetadataReal, putUploadPartBytesDirect, getOperatorDatasetReal, getOperatorDatasetCoverageReal, getOperatorSurveyTaskDetailReal, submitOperatorDatasetReal, type BandScopeDto, type UploadSessionResponseDto, type SubmitDatasetRequestDto } from './droneApi';
 import { openDroneUploadJournal, type DroneUploadIntent, type DroneUploadIntentError } from './droneTaskJournal';
 import { expiredPartUrlReceipt, sameUploadPartNumbers, type PartUrlIssuance } from './uploadPartUrlRenewal';
 
@@ -94,6 +94,8 @@ export type DroneUploadPlan = {
   readRange?: (offset: number, length: number) => Promise<Uint8Array>;
   openReader?: () => Promise<NonNullable<DroneUploadPlan['readRange']>>;
   onProgress?: (sent: number, total: number) => void;
+  resumeVerificationKey?: string;
+  onVerificationPending?: () => void;
   timing?: { completeAcknowledgedAt?: number };
   shouldPause?: () => boolean;
 };
@@ -108,12 +110,18 @@ function ensureStatus(status: string, allowed: string[]): void { if (!allowed.in
 
 const activeUploads = new Set<string>();
 const uploadClock = () => typeof performance === 'undefined' ? Date.now() : performance.now();
+const verificationDelaysMs = [0, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000];
 /** Foreground multipart transfer; all commands are retained before sending. */
 export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: DroneUploadTransport = realDroneUploadTransport): Promise<DroneUploadIntent> {
   const fileName = plan.file?.name;
   const trimmedName = typeof fileName === 'string' ? fileName.trim() : '';
   if (!trimmedName || fileName.length > 255 || trimmedName.length > 255 || trimmedName === '.' || trimmedName === '..' || /[\x00-\x1f<>:"/\\|?*]/.test(fileName)) throw Error('drone_file_name_invalid');
-  if (!isDroneResourceId(plan.taskId) || !isDroneResourceId(plan.projectId) || plan.targetId !== plan.taskId || !text(plan.taskVersion) || !isDroneResourceId(plan.file.id) || !text(plan.file.uri) || !text(plan.file.name) || !Number.isSafeInteger(plan.file.sizeBytes) || plan.file.sizeBytes <= 0 || !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) || !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip') || (!plan.openReader && !plan.readRange && !plan.parts?.length)) throw Error('drone_upload_plan_invalid');
+  const resumingVerification = plan.resumeVerificationKey !== undefined;
+  if (!isDroneResourceId(plan.taskId) || !isDroneResourceId(plan.projectId) || plan.targetId !== plan.taskId ||
+      (resumingVerification ? !isDroneResourceId(plan.resumeVerificationKey) : !text(plan.taskVersion) || (!plan.openReader && !plan.readRange && !plan.parts?.length)) ||
+      !isDroneResourceId(plan.file.id) || !text(plan.file.uri) || !Number.isSafeInteger(plan.file.sizeBytes) || plan.file.sizeBytes <= 0 ||
+      !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) ||
+      !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip')) throw Error('drone_upload_plan_invalid');
   const scope = operatorDatasetScope(); if (!scope) throw Error('operator_session_invalid');
   let invalid = false;
   const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) invalid = true; });
@@ -130,16 +138,67 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
           task.projectId !== plan.projectId || !['ACCEPTED', 'IN_PROGRESS'].includes(task.status) ||
           task.version !== plan.taskVersion || current.etag !== `"${plan.taskVersion}"`) throw Error('drone_upload_assignment_changed');
     };
-    await requireTaskAuthority();
+    if (plan.resumeVerificationKey === undefined) await requireTaskAuthority();
     journal = await openDroneUploadJournal(plan.taskId); guard();
     const body = { projectId: plan.projectId, targetId: plan.targetId, fileName: plan.file.name, mediaType: plan.file.mediaType, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256 };
-    let intent = await journal.prepare({ kind: 'upload', projectId: plan.projectId, localFileId: plan.file.id, localUri: plan.file.uri, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256, purpose: plan.file.purpose, mimeType: plan.file.mediaType, version: plan.taskVersion, ifMatch: `"${plan.taskVersion}"`, body }); guard();
+    let intent: DroneUploadIntent;
+    if (plan.resumeVerificationKey !== undefined) {
+      const retained = (await journal.read('upload')).find(item => item.key === plan.resumeVerificationKey);
+      guard();
+      if (!retained || !['VERIFY_PENDING', 'VERIFIED'].includes(retained.status) ||
+          retained.localFileId !== plan.file.id || retained.localUri !== plan.file.uri ||
+          retained.projectId !== plan.projectId || retained.sizeBytes !== plan.file.sizeBytes ||
+          retained.checksumSha256 !== plan.file.checksumSha256 || retained.purpose !== plan.file.purpose ||
+          retained.mimeType !== plan.file.mediaType || Object.entries(body).some(([key, value]) => retained.body[key] !== value)) {
+        throw Error('drone_upload_verification_intent_changed');
+      }
+      intent = retained;
+    } else {
+      intent = await journal.prepare({ kind: 'upload', projectId: plan.projectId, localFileId: plan.file.id, localUri: plan.file.uri, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256, purpose: plan.file.purpose, mimeType: plan.file.mediaType, version: plan.taskVersion, ifMatch: `"${plan.taskVersion}"`, body });
+      guard();
+    }
     if (intent.cancelRequest?.phase === 'UNKNOWN') throw Error('drone_upload_cancel_pending');
     const pause = () => { guard(); if (plan.shouldPause?.()) throw Error('drone_upload_paused'); };
     pause();
     const recoverStorageFailure = intent.status === 'FAILED' && intent.error?.code === 'part_transport_unknown' && intent.error.status === 403 && !!intent.uploadId && !intent.completeRequest;
     if (!recoverStorageFailure) ensureStatus(intent.status, ['PREPARED','SESSION_CREATED','PARTS_IN_PROGRESS','COMPLETE_UNKNOWN','VERIFY_PENDING','VERIFIED']);
     const update = async (patch: Parameters<NonNullable<typeof journal>['update']>[1]) => { guard(); intent = await journal!.update(intent.key, patch); guard(); return intent; };
+    const readSession = async () => {
+      pause();
+      if (!isDroneResourceId(intent.uploadId) || !isDroneResourceId(intent.fileId)) throw Error('drone_upload_session_invalid');
+      const value = await transport.getSession(intent.uploadId); pause();
+      if (value.id !== intent.uploadId || value.fileId !== intent.fileId || !text(value.version)) throw Error('drone_upload_session_invalid');
+      if (value.status === 'FAILED') { await update({status:'FAILED',error:{code:value.failureCode ?? 'upload_failed'}}); throw Error('drone_upload_failed'); }
+      return value;
+    };
+    const awaitVerified = async (first?: UploadSessionResponseDto) => {
+      if (intent.status !== 'VERIFY_PENDING' && intent.status !== 'VERIFIED') {
+        await update({status:'VERIFY_PENDING'});
+      }
+      for (const delay of verificationDelaysMs) {
+        pause();
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        pause();
+        const session = first ?? await readSession();
+        first = undefined;
+        if (session.status === 'VERIFIED') {
+          const metadata = await transport.getMetadata(session.fileId); pause();
+          if (metadata.id!==session.fileId || metadata.status!=='VERIFIED' || metadata.checksumSha256!==plan.file.checksumSha256 || metadata.sizeBytes!==plan.file.sizeBytes || metadata.mediaType!==plan.file.mediaType) throw Error('drone_upload_metadata_mismatch');
+          if (typeof __DEV__ !== 'undefined' && __DEV__ && plan.timing?.completeAcknowledgedAt !== undefined) {
+            console.info('[OperatorTransfer]', JSON.stringify({ completeToVerifiedMs: uploadClock() - plan.timing.completeAcknowledgedAt }));
+          }
+          const verified = await update({status:'VERIFIED',receipt:{uploadId:session.id,fileId:metadata.id,status:metadata.status,checksumSha256:metadata.checksumSha256},error:null});
+          pause();
+          return verified;
+        }
+        if (session.status !== 'VERIFYING') throw Error('drone_upload_completion_requires_review');
+        if (delay === 0) plan.onVerificationPending?.();
+      }
+      throw Error('drone_upload_verify_pending');
+    };
+    // An acknowledged Complete is a read-only recovery path even if it
+    // retains the original Complete command for historical reconciliation.
+    if (intent.status === 'VERIFY_PENDING' || intent.status === 'VERIFIED') return await awaitVerified();
     let readRange = plan.readRange;
     const openReader = async () => {
       if (plan.openReader && !readRange) {
@@ -148,8 +207,15 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       }
     };
     const complete = async (command: NonNullable<typeof intent.completeRequest>) => {
-      guard();
-      await transport.complete(intent.uploadId!, {parts:command.parts,checksumSha256:command.checksumSha256}, command.version, intent.key);
+      pause();
+      try {
+        await transport.complete(intent.uploadId!, {parts:command.parts,checksumSha256:command.checksumSha256}, command.version, intent.key);
+      } catch (error) {
+        guard();
+        const status = uploadErrorStatus(error);
+        await update({status:status === 401 || isUncertain(error)?'COMPLETE_UNKNOWN':'FAILED',error:{status,code:'complete_transport_unknown'}});
+        throw error;
+      }
       guard();
       if (plan.timing) plan.timing.completeAcknowledgedAt ??= uploadClock();
       await update({status:'VERIFY_PENDING'});
@@ -163,25 +229,19 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         await update({ status: 'SESSION_CREATED', uploadId: created.id, fileId: created.fileId, version: created.version, ifMatch: `"${created.version}"`, error: null });
       } catch (error) { guard(); await update({ status: isUncertain(error) ? 'COMPLETE_UNKNOWN' : 'FAILED', error: { status: uploadErrorStatus(error), code: isUncertain(error) ? 'transport_unknown' : 'upload_session_rejected' } }); throw error; }
     }
-    const readSession = async () => {
-      const value = await transport.getSession(intent.uploadId!); guard();
-      if (value.id !== intent.uploadId || value.fileId !== intent.fileId || !text(value.version)) throw Error('drone_upload_session_invalid');
-      if (value.status === 'FAILED') { await update({status:'FAILED',error:{code:value.failureCode ?? 'upload_failed'}}); throw Error('drone_upload_failed'); }
-      return value;
-    };
     let session = await readSession();
     if (recoverStorageFailure) {
       if (session.status !== 'UPLOADING') throw Error('drone_upload_completion_requires_review');
       await update({status:'PARTS_IN_PROGRESS',error:null});
     }
     // A completion was prepared before POST: never upload its bytes again.
-    if (!['VERIFIED','VERIFYING'].includes(session.status) && intent.completeRequest) {
-      const command = intent.completeRequest;
-      try { await complete(command); }
-      catch (error) { guard(); await update({status:isUncertain(error)?'COMPLETE_UNKNOWN':'FAILED',error:{status:uploadErrorStatus(error),code:'complete_transport_unknown'}}); throw error; }
-      session = await readSession();
-    } else if (!['VERIFIED','VERIFYING'].includes(session.status)) {
-      if (intent.status === 'VERIFY_PENDING' || intent.status === 'VERIFIED' || (intent.status === 'COMPLETE_UNKNOWN' && intent.error?.code === 'complete_transport_unknown')) throw Error('drone_upload_completion_requires_review');
+    if (session.status === 'VERIFIED' || session.status === 'VERIFYING') return await awaitVerified(session);
+    if (intent.completeRequest) {
+      if (session.status !== 'UPLOADING') throw Error('drone_upload_completion_requires_review');
+      await complete(intent.completeRequest);
+      return await awaitVerified();
+    } else {
+      if (intent.status === 'COMPLETE_UNKNOWN' && intent.error?.code === 'complete_transport_unknown') throw Error('drone_upload_completion_requires_review');
       const partSize = session.partSizeBytes;
       if (!Number.isSafeInteger(partSize) || partSize <= 0 || partSize > 64 * 1024 ** 2) throw Error('drone_upload_part_size_invalid');
       const count = Math.ceil(plan.file.sizeBytes / partSize);
@@ -271,17 +331,9 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       session=await readSession();
       const completeRequest={version:session.version,parts:uploaded.map(({partNumber,etag})=>({partNumber,etag})),checksumSha256:plan.file.checksumSha256};
       await update({status:'COMPLETE_UNKNOWN',completeRequest,version:session.version,ifMatch:`"${session.version}"`});
-      try { await complete(completeRequest); }
-      catch(error) { guard(); await update({status:isUncertain(error)?'COMPLETE_UNKNOWN':'FAILED',error:{status:uploadErrorStatus(error),code:'complete_transport_unknown'}}); throw error; }
-      session=await readSession();
+      await complete(completeRequest);
+      return await awaitVerified();
     }
-    if (session.status!=='VERIFIED') { await update({status:'VERIFY_PENDING'}); throw Error('drone_upload_verify_pending'); }
-    const metadata=await transport.getMetadata(intent.fileId!); guard();
-    if (metadata.id!==intent.fileId || metadata.status!=='VERIFIED' || metadata.checksumSha256!==plan.file.checksumSha256 || metadata.sizeBytes!==plan.file.sizeBytes || metadata.mediaType!==plan.file.mediaType) throw Error('drone_upload_metadata_mismatch');
-    if (typeof __DEV__ !== 'undefined' && __DEV__ && plan.timing?.completeAcknowledgedAt !== undefined) {
-      console.info('[OperatorTransfer]', JSON.stringify({ completeToVerifiedMs: uploadClock() - plan.timing.completeAcknowledgedAt }));
-    }
-    return await update({status:'VERIFIED',receipt:{uploadId:session.id,fileId:metadata.id,status:metadata.status,checksumSha256:metadata.checksumSha256},error:null});
   } finally { journal?.close(); unsubscribe(); activeUploads.delete(lock); }
 }
 

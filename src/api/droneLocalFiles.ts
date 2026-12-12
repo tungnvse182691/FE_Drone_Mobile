@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
+import { AppState } from 'react-native';
 import { openDatabase, initDatabase } from '../offline/database';
 import { useAuthStore } from '../store/auth';
 import { passwordSessionIdentity } from './authApi';
@@ -45,10 +46,55 @@ function assertStoragePolicy(file: DroneLocalFile) {
   }
 }
 
-// A private path is written once and only by preserve(). Reuse the proof for
-// that exact object in this process and session while its file metadata agrees.
-// Restored rows must prove their bytes again, even if size and timestamps match.
-const preparedVideos = new WeakMap<DroneLocalFile, { uri: string; size: number; stamp: string; checksum: string }>();
+type FileOwner = {actor: string; environment: string; session: string};
+type VideoProof = {
+  key: string;
+  stamp: string;
+  checksum: string | null;
+  changed: boolean;
+  close: () => void;
+};
+// The Operator flow selects one video. Keep one live watcher, never a persisted
+// verification result. Size and timestamps alone cannot prove unchanged bytes.
+let videoProof: VideoProof | undefined;
+const proofKey = (file: DroneLocalFile, owner: FileOwner) => JSON.stringify([
+  owner.actor, owner.environment, owner.session, file.actor, file.environment,
+  file.session, file.key, file.taskId, file.projectId, file.taskVersion, file.name,
+  file.uri, file.partialUri, file.size, file.kind, file.storagePolicy,
+]);
+function startVideoProof(file: DroneLocalFile, source: File, stamp: string | null, owner: FileOwner) {
+  const current = identity();
+  if (file.storagePolicy !== PRIVATE_PLAINTEXT || stamp === null || typeof source.watch !== 'function' ||
+      AppState.currentState !== 'active' || current?.actor !== owner.actor ||
+      current.environment !== owner.environment || current.session !== owner.session) return undefined;
+  videoProof?.close();
+  let watch: ReturnType<File['watch']> | undefined;
+  let appState: ReturnType<typeof AppState.addEventListener> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  const proof: VideoProof = {
+    key: proofKey(file, owner), stamp, checksum: null, changed: false,
+    close: () => {
+      if (videoProof === proof) videoProof = undefined;
+      watch?.remove();
+      appState?.remove();
+      unsubscribe?.();
+    },
+  };
+  videoProof = proof;
+  try {
+    watch = source.watch(() => { proof.changed = true; proof.close(); }, { debounce: 0 });
+    appState = AppState.addEventListener('change', state => { if (state !== 'active') proof.close(); });
+    unsubscribe = useAuthStore.subscribe(() => {
+      const live = identity();
+      if (live?.actor !== owner.actor || live.environment !== owner.environment || live.session !== owner.session) proof.close();
+    });
+    return proof;
+  } catch {
+    proof.close();
+    // Older native binaries can lack a working watcher. Verify bytes on use.
+    return undefined;
+  }
+}
 function fileStamp(source: File): string | null {
   try {
     const { modificationTime, creationTime } = source;
@@ -131,9 +177,25 @@ async function hashVideo(source: File, size: number, stamp: string | null, guard
   return checksum;
 }
 
-async function verifyVideo(file: DroneLocalFile, source: File, stamp: string | null, guard: () => void) {
+async function hashLocalSource(file: DroneLocalFile, source: File, stamp: string | null, owner: FileOwner, guard: () => void) {
+  guard();
   assertSource(source, file.size, stamp);
-  if (await hashVideo(source, file.size, stamp, guard) !== file.checksumSha256) throw Error('drone_file_content_changed');
+  if (file.checksumSha256 && AppState.currentState === 'active' && videoProof &&
+      stamp === videoProof.stamp && videoProof.checksum === file.checksumSha256 &&
+      videoProof.key === proofKey(file, owner)) return {checksum: file.checksumSha256, proof: videoProof};
+  const proof = startVideoProof(file, source, stamp, owner);
+  try {
+    const checksum = await hashVideo(source, file.size, stamp, guard);
+    if ((file.checksumSha256 && checksum !== file.checksumSha256) || proof?.changed) throw Error('drone_file_content_changed');
+    if (proof && videoProof === proof) {
+      proof.checksum = checksum;
+      return {checksum, proof};
+    }
+    return {checksum};
+  } catch (error) {
+    proof?.close();
+    throw error;
+  }
 }
 /** Storage custody only. This never restores task/version or upload authority. */
 function mediaAccess(owner: {actor:string;environment:string;session:string}, guard:()=>void) {
@@ -161,7 +223,6 @@ async function sealFile(file:DroneLocalFile,owner:{actor:string;environment:stri
 }
 /** Verify the upload source once, then read only the requested multipart ranges. */
 export async function openDroneFileReader(file: DroneLocalFile) {
-  const proof = preparedVideos.get(file);
   file = { ...file, ...(file.vault !== undefined ? { vault: { ...file.vault } } : {}) };
   assertStoragePolicy(file);
   const owner=identity();
@@ -173,16 +234,15 @@ export async function openDroneFileReader(file: DroneLocalFile) {
   const source = new File(file.uri);
   const stamp = vault === null && file.kind === 'VIDEO' ? fileStamp(source) : null;
   const ownerIsCurrent = () => JSON.stringify(identity()) === JSON.stringify(owner);
-  await withSession(async guard => {
+  const proof = await withSession(async guard => {
     if (vault || file.kind !== 'VIDEO') return;
-    // The stat check covers the in-process copy; after restore, require SHA-256.
-    if (stamp !== null && proof?.uri === file.uri && proof.size === file.size && proof.stamp === stamp &&
-        proof.checksum === file.checksumSha256 && file.session === owner.session) {
-      assertSource(source, file.size, stamp);
-    } else {
-      await verifyVideo(file, source, stamp, guard);
-    }
+    return (await hashLocalSource(file, source, stamp, owner, guard)).proof;
   });
+  const assertReaderSource = () => {
+    assertSource(source, file.size, stamp);
+    if (proof?.changed) throw Error('drone_file_content_changed');
+    if (proof && videoProof !== proof) throw Error('drone_file_proof_expired');
+  };
 
   async function withSession<T>(run: (guard: () => void) => Promise<T>): Promise<T> {
     let invalid = false;
@@ -204,7 +264,7 @@ export async function openDroneFileReader(file: DroneLocalFile) {
           try { guard(); result.set(chunk, read); } finally { chunk.fill(0); }
         }
       } else {
-        assertSource(source, file.size, stamp);
+        assertReaderSource();
         handle = source.open();
         handle.offset = offset;
         let read = 0;
@@ -217,7 +277,7 @@ export async function openDroneFileReader(file: DroneLocalFile) {
           result.set(chunk, read);
           read += chunk.byteLength;
         }
-        assertSource(source, file.size, stamp);
+        assertReaderSource();
       }
       guard();
       return result;
@@ -307,10 +367,10 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const source = new File(record.uri);
       const stamp = record.kind === 'VIDEO' ? fileStamp(source) : null;
       if (record.checksumSha256 && record.kind === 'VIDEO') {
-        await verifyVideo(record, source, stamp, guard); guard();
+        await hashLocalSource(record, source, stamp, owner, guard); guard();
       }
       if (record.checksumSha256 && (record.storagePolicy === PRIVATE_PLAINTEXT || !offlineNative)) return record;
-      const checksumSha256 = record.checksumSha256 ?? await hashVideo(source, record.size, stamp, guard); guard();
+      const checksumSha256 = record.checksumSha256 ?? (await hashLocalSource(record, source, stamp, owner, guard)).checksum; guard();
       const hashed = await sealFile({...record,checksumSha256},owner,guard);guard();
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ?', JSON.stringify(hashed), new Date().toISOString(), prefix + key, KIND); guard();
       return hashed;
@@ -394,7 +454,7 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       if (!published.exists || published.size !== size) throw Error('drone_file_copy_incomplete');
       const stamp = kind === 'VIDEO' ? fileStamp(published) : null;
       report('HASH');
-      const checksumSha256 = await hashVideo(published, size, stamp, guard); guard();
+      const {checksum: checksumSha256} = await hashLocalSource(record, published, stamp, owner, guard); guard();
       let hashed: DroneLocalFile = {...record,checksumSha256};
       if (kind === 'TELEMETRY') {
         report('SEAL');
@@ -403,7 +463,6 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const nowHashed = new Date().toISOString();
       report('PERSIST');
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ?', JSON.stringify(hashed), nowHashed, prefix + key); guard();
-      if (stamp !== null) preparedVideos.set(hashed, { uri: hashed.uri, size, stamp, checksum: checksumSha256 });
       report('READY');
       return hashed;
     },
