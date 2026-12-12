@@ -20,7 +20,7 @@ import { warmColors as colors, radius, spacing, warmTypography as typography, re
 import { cancelOperatorUploadSession, orchestrateDroneUpload, operatorDatasetScope, readOperatorDatasetReadback, reconcileDroneDataset, submitDroneDataset, replayDroneDataset, type DroneDatasetPlan } from '../../src/api/droneDatasetWorkflow';
 import { openDroneUploadJournal, type DroneUploadIntent } from '../../src/api/droneTaskJournal';
 import { getOperatorSurveyTaskDetailReal, listEligibleOperatorDronesReal, type EligibleDroneDto } from '../../src/api/droneApi';
-import { openDroneLocalFiles, readDroneFileRange, type DroneLocalFile } from '../../src/api/droneLocalFiles';
+import { openDroneFileReader, openDroneLocalFiles, type DroneLocalFile } from '../../src/api/droneLocalFiles';
 import { openDroneSelectionJournal } from '../../src/api/droneSelectionJournal';
 import { openOperatorUploadDraft } from '../../src/api/operatorUploadDraft';
 import { useAuthStore } from '../../src/store/auth';
@@ -439,6 +439,7 @@ export default function DroneUploadScreen() {
       code==='drone_upload_metadata_mismatch'?'Máy chủ chưa xác nhận tệp khớp với video đã chọn. Bộ dữ liệu chưa được nộp.':
       code==='drone_upload_verify_pending'?'Máy chủ đang xác minh tệp. Bấm tiếp tục để đọc lại, không tải lại tệp.':
       code==='drone_upload_assignment_changed'?'Trạng thái hoặc người thực hiện nhiệm vụ đã thay đổi. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':
+      code==='drone_file_content_changed'||code==='drone_file_size_changed'?'Bản sao video bị thiếu hoặc đã thay đổi. Phiên tải và các phần đã xác nhận vẫn được giữ. Kiểm tra tệp trước khi tiếp tục.':
       code==='drone_file_name_invalid'?'Tên tệp không hợp lệ: tối đa 255 ký tự và không chứa đường dẫn hay ký tự đặc biệt (/ \\ : * ? " < > |). Đổi tên tệp trên thiết bị rồi chọn lại.':
       code==='recorded_at_invalid'?'Chọn ngày và giờ ghi hình để tiếp tục.':
       code==='drone_dataset_intent_not_dispatchable'?'Đã có yêu cầu nộp. Đọc lại trạng thái hoặc gửi lại yêu cầu đã lưu.':
@@ -465,6 +466,7 @@ export default function DroneUploadScreen() {
         const current=await getOperatorSurveyTaskDetailReal(params.taskId!);guard();
         if(current.data.projectId!==file.projectId||file.taskId!==params.taskId||!file.checksumSha256)throw Error('drone_file_task_invalid');
         let attempts=0;
+        const timing: { completeAcknowledgedAt?: number } = {};
         if(file.kind!=='VIDEO')throw Error('drone_file_invalid');
         const fileLabel='video';
         const awaitingVerification = selectedUpload?.status === 'VERIFY_PENDING';
@@ -473,7 +475,7 @@ export default function DroneUploadScreen() {
           try {
             const intent=await orchestrateDroneUpload({taskId:params.taskId!,projectId:current.data.projectId,targetId:params.taskId!,taskVersion:current.data.version,
               file:{id:file.key,uri:file.uri,name:file.name,sizeBytes:file.size,checksumSha256:file.checksumSha256,purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},
-              readRange:(offset,length)=>readDroneFileRange(file,offset,length),shouldPause:()=>pauseRequested.current,onProgress:(sent,total)=>{if(isCurrent()&&mounted.current){setUploadProgress(Math.floor(sent*100/total));const now=uploadRateNow();setRateSample(previous=>uploadRateSample(previous,sent,total,now));}}});
+              openReader:()=>openDroneFileReader(file),timing,shouldPause:()=>pauseRequested.current,onProgress:(sent,total)=>{if(isCurrent()&&mounted.current){setUploadProgress(Math.floor(sent*100/total));const now=uploadRateNow();setRateSample(previous=>uploadRateSample(previous,sent,total,now));}}});
             guard();setVerifiedFiles(previous=>[...new Set([...previous,file.key])]);setUploadProgress(100);setTransferPhase(null);setTransferMessage(`Máy chủ đã xác minh ${fileLabel}`);return intent.fileId!;
           } catch(error) {
             guard();if((error as Error).message!=='drone_upload_verify_pending'||++attempts>=20)throw error;

@@ -362,6 +362,8 @@ function uploadScenario(initial={}) {
 for(const purpose of ['SURVEY_VIDEO','TELEMETRY']) test(`Operator ${purpose} verification survives workflow restart without writes`,async()=>{
  const f=uploadScenario({uploadId:id(41),fileId:id(42),status:'VERIFY_PENDING'});
  if(purpose==='TELEMETRY')Object.assign(f.plan.file,{purpose,mediaType:'application/x-subrip',name:'qa.srt'});
+  delete f.plan.readRange;
+  f.plan.openReader=async()=>{assert.fail('verification does not need the local video');};
  f.transport.getMetadata=async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:f.plan.file.mediaType,sizeBytes:5});
  f.set('VERIFYING');
  await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_verify_pending/);
@@ -370,6 +372,16 @@ for(const purpose of ['SURVEY_VIDEO','TELEMETRY']) test(`Operator ${purpose} ver
  f.set('VERIFIED');assert.equal((await restarted.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
  assert.equal(f.calls.filter(c=>['create','urls','put','complete'].includes(c[0])).length,0);
  assert.equal(f.intent.uploadId,id(41));assert.equal(f.intent.key,id(40));
+});
+
+test('Operator refuses a verified upload with a different checksum from the file metadata',async()=>{
+ const f=uploadScenario({uploadId:id(41),fileId:id(42),status:'VERIFY_PENDING'});
+ f.set('VERIFIED');
+ f.transport.getMetadata=async()=>({id:id(42),status:'VERIFIED',checksumSha256:'b'.repeat(64),mediaType:'video/mp4',sizeBytes:5});
+ await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_metadata_mismatch/);
+ assert.equal(f.intent.status,'VERIFY_PENDING');
+ assert.equal(f.intent.receipt,undefined);
+ assert.deepEqual(f.calls,[['get']]);
 });
 
 for(const status of [401,403,409,412])test(`Operator part HTTP ${status} retains identity and confirmed parts`,async()=>{
@@ -427,6 +439,30 @@ test('Operator resumes storage 403 with the same upload and retained part receip
  assert.equal(f.calls.filter(c=>c[0]==='create').length,0);
  assert.deepEqual(f.calls.filter(c=>c[0]==='put').map(c=>c[1]),[[3,4],[5]]);
  assert.equal(f.calls.find(c=>c[0]==='complete')[1].parts.length,3);
+});
+
+test('Operator verifies the private source before resuming and reads only the missing parts',async()=>{
+ const receipts=[{partNumber:1,sizeBytes:2,etag:'etag-1'}];
+ const f=uploadScenario({status:'PARTS_IN_PROGRESS',uploadId:id(41),fileId:id(42),parts:receipts});
+ f.set('UPLOADING');
+ const readRange=f.plan.readRange;
+ delete f.plan.readRange;
+ let valid=false,opened=0;
+ const ranges=[];
+ f.plan.openReader=async()=>{
+  opened++;
+  if(!valid)throw Error('drone_file_content_changed');
+  return async(offset,length)=>{ranges.push([offset,length]);return readRange(offset,length);};
+ };
+ await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/content_changed/);
+ assert.deepEqual(f.intent.parts,receipts);
+ assert.equal(f.calls.filter(c=>['create','urls','put','complete'].includes(c[0])).length,0);
+ valid=true;
+ assert.equal((await f.workflow.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.equal(opened,2);
+ assert.deepEqual(ranges,[[2,2],[4,1]]);
+ assert.equal(f.intent.parts[0].etag,'etag-1');
+ assert.equal(f.intent.uploadId,id(41));
 });
 
 test('Operator persists URL admission before POST and renews an expired admission with a new key',async()=>{

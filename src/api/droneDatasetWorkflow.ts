@@ -92,7 +92,9 @@ export type DroneUploadPlan = {
   taskId: string; projectId: string; targetId: string; file: { id: string; uri: string; name: string; sizeBytes: number; checksumSha256: string; purpose: 'SURVEY_VIDEO'|'TELEMETRY'; mediaType: 'video/mp4'|'application/x-subrip' };
   taskVersion: string; parts?: DroneUploadPartInput[];
   readRange?: (offset: number, length: number) => Promise<Uint8Array>;
+  openReader?: () => Promise<NonNullable<DroneUploadPlan['readRange']>>;
   onProgress?: (sent: number, total: number) => void;
+  timing?: { completeAcknowledgedAt?: number };
   shouldPause?: () => boolean;
 };
 const realDroneUploadTransport: DroneUploadTransport = { readTask: getOperatorSurveyTaskDetailReal, createSession: createOperatorUploadSessionReal, getSession: getOperatorUploadSessionReal, getPartUrls: getOperatorUploadPartUrlsReal, putPart: putUploadPartBytesDirect, complete: completeOperatorUploadReal, getMetadata: getOperatorFileMetadataReal };
@@ -105,12 +107,13 @@ const isUncertain = (error: unknown) => uploadErrorStatus(error) === undefined |
 function ensureStatus(status: string, allowed: string[]): void { if (!allowed.includes(status)) throw Error(`drone_upload_state_${status}`); }
 
 const activeUploads = new Set<string>();
+const uploadClock = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 /** Foreground multipart transfer; all commands are retained before sending. */
 export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: DroneUploadTransport = realDroneUploadTransport): Promise<DroneUploadIntent> {
   const fileName = plan.file?.name;
   const trimmedName = typeof fileName === 'string' ? fileName.trim() : '';
   if (!trimmedName || fileName.length > 255 || trimmedName.length > 255 || trimmedName === '.' || trimmedName === '..' || /[\x00-\x1f<>:"/\\|?*]/.test(fileName)) throw Error('drone_file_name_invalid');
-  if (!isDroneResourceId(plan.taskId) || !isDroneResourceId(plan.projectId) || plan.targetId !== plan.taskId || !text(plan.taskVersion) || !isDroneResourceId(plan.file.id) || !text(plan.file.uri) || !text(plan.file.name) || !Number.isSafeInteger(plan.file.sizeBytes) || plan.file.sizeBytes <= 0 || !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) || !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip') || (!plan.readRange && !plan.parts?.length)) throw Error('drone_upload_plan_invalid');
+  if (!isDroneResourceId(plan.taskId) || !isDroneResourceId(plan.projectId) || plan.targetId !== plan.taskId || !text(plan.taskVersion) || !isDroneResourceId(plan.file.id) || !text(plan.file.uri) || !text(plan.file.name) || !Number.isSafeInteger(plan.file.sizeBytes) || plan.file.sizeBytes <= 0 || !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) || !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip') || (!plan.openReader && !plan.readRange && !plan.parts?.length)) throw Error('drone_upload_plan_invalid');
   const scope = operatorDatasetScope(); if (!scope) throw Error('operator_session_invalid');
   let invalid = false;
   const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) invalid = true; });
@@ -137,8 +140,23 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     const recoverStorageFailure = intent.status === 'FAILED' && intent.error?.code === 'part_transport_unknown' && intent.error.status === 403 && !!intent.uploadId && !intent.completeRequest;
     if (!recoverStorageFailure) ensureStatus(intent.status, ['PREPARED','SESSION_CREATED','PARTS_IN_PROGRESS','COMPLETE_UNKNOWN','VERIFY_PENDING','VERIFIED']);
     const update = async (patch: Parameters<NonNullable<typeof journal>['update']>[1]) => { guard(); intent = await journal!.update(intent.key, patch); guard(); return intent; };
+    let readRange = plan.readRange;
+    const openReader = async () => {
+      if (plan.openReader && !readRange) {
+        readRange = await plan.openReader();
+        pause();
+      }
+    };
+    const complete = async (command: NonNullable<typeof intent.completeRequest>) => {
+      guard();
+      await transport.complete(intent.uploadId!, {parts:command.parts,checksumSha256:command.checksumSha256}, command.version, intent.key);
+      guard();
+      if (plan.timing) plan.timing.completeAcknowledgedAt ??= uploadClock();
+      await update({status:'VERIFY_PENDING'});
+    };
     // A lost create can be recovered only by replaying its original key/body.
     if (!intent.uploadId) {
+      await openReader();
       try {
         const created = await transport.createSession({ purpose: plan.file.purpose, ...body }, intent.key); guard();
         if (!isDroneResourceId(created.id) || !isDroneResourceId(created.fileId) || !text(created.version) || created.status === 'FAILED') throw Error('drone_upload_session_invalid');
@@ -159,7 +177,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     // A completion was prepared before POST: never upload its bytes again.
     if (!['VERIFIED','VERIFYING'].includes(session.status) && intent.completeRequest) {
       const command = intent.completeRequest;
-      try { guard(); await transport.complete(intent.uploadId!, {parts:command.parts,checksumSha256:command.checksumSha256}, command.version, intent.key); guard(); await update({status:'VERIFY_PENDING'}); }
+      try { await complete(command); }
       catch (error) { guard(); await update({status:isUncertain(error)?'COMPLETE_UNKNOWN':'FAILED',error:{status:uploadErrorStatus(error),code:'complete_transport_unknown'}}); throw error; }
       session = await readSession();
     } else if (!['VERIFIED','VERIFYING'].includes(session.status)) {
@@ -171,8 +189,8 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       const parts: DroneUploadPartInput[] = Array.from({length:count}, (_,i) => {
         const offset=i*partSize, sizeBytes=Math.min(partSize,plan.file.sizeBytes-offset);
         const given=plan.parts?.find(p=>p.partNumber===i+1);
-        if (!plan.readRange && (!given || given.sizeBytes!==sizeBytes)) throw Error('drone_upload_parts_invalid');
-        return {partNumber:i+1,sizeBytes,read:()=>plan.readRange ? plan.readRange(offset,sizeBytes) : given!.read()};
+        if (!plan.openReader && !readRange && (!given || given.sizeBytes!==sizeBytes)) throw Error('drone_upload_parts_invalid');
+        return {partNumber:i+1,sizeBytes,read:()=>readRange ? readRange(offset,sizeBytes) : given!.read()};
       });
       // URL admission can initialize multipart storage and advance its version.
       let byNumber = new Map<number, {partNumber:number;url:string;expiresAt:string}>();
@@ -217,11 +235,16 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       };
       const uploaded: typeof intent.parts = [...(intent.parts ?? [])];
       if (new Set(uploaded.map(p=>p.partNumber)).size !== uploaded.length || uploaded.some(p=>parts[p.partNumber-1]?.sizeBytes !== p.sizeBytes || !text(p.etag))) throw Error('drone_upload_part_receipt_invalid');
-      if (uploaded.length < parts.length) await admit();
+      if (uploaded.length < parts.length) {
+        await openReader();
+        await admit();
+      }
       plan.onProgress?.(uploaded.reduce((n,p)=>n+p.sizeBytes,0),plan.file.sizeBytes);
       for (const part of parts) {
         pause(); if (uploaded.some(p=>p.partNumber===part.partNumber)) continue;
+        const readStarted = uploadClock();
         const bytes=await part.read(); guard();
+        const readMs = uploadClock() - readStarted;
         pause();
         if (bytes.byteLength!==part.sizeBytes) throw Error('drone_upload_part_size_changed');
         if (Date.parse(intent.partUrlRequest!.expiresAt!) <= Date.now()) await admit();
@@ -231,10 +254,16 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         const url=byNumber.get(part.partNumber);
         if (!url || !/^https?:\/\//.test(url.url) || Date.parse(url.expiresAt)<=Date.now()) throw Error('drone_upload_part_url_invalid');
         try {
+          const putStarted = uploadClock();
           const etag=await transport.putPart(url.url,bytes,plan.file.mediaType); guard();
+          const putMs = uploadClock() - putStarted;
           if (!text(etag)) throw Error('drone_upload_part_etag_missing');
           uploaded.push({partNumber:part.partNumber,sizeBytes:part.sizeBytes,etag});
           await update({status:'PARTS_IN_PROGRESS',parts:[...uploaded]});
+          if (typeof __DEV__ !== 'undefined' && __DEV__) {
+            console.info('[OperatorTransfer]', JSON.stringify({ partNumber: part.partNumber, bytes: part.sizeBytes, readMs, putMs,
+              putMiBPerSec: putMs > 0 ? part.sizeBytes / 1024 ** 2 / (putMs / 1000) : null }));
+          }
           plan.onProgress?.(uploaded.reduce((n,p)=>n+p.sizeBytes,0),plan.file.sizeBytes);
         } catch(error) { guard(); await update({status:isUncertain(error)||uploadErrorStatus(error)===403?'COMPLETE_UNKNOWN':'FAILED',error:{status:uploadErrorStatus(error),code:'part_transport_unknown',storageCode:safeStorageCode(error)}}); throw error; }
       }
@@ -242,13 +271,16 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       session=await readSession();
       const completeRequest={version:session.version,parts:uploaded.map(({partNumber,etag})=>({partNumber,etag})),checksumSha256:plan.file.checksumSha256};
       await update({status:'COMPLETE_UNKNOWN',completeRequest,version:session.version,ifMatch:`"${session.version}"`});
-      try { guard(); await transport.complete(intent.uploadId!,{parts:completeRequest.parts,checksumSha256:completeRequest.checksumSha256},completeRequest.version,intent.key); guard(); await update({status:'VERIFY_PENDING'}); }
+      try { await complete(completeRequest); }
       catch(error) { guard(); await update({status:isUncertain(error)?'COMPLETE_UNKNOWN':'FAILED',error:{status:uploadErrorStatus(error),code:'complete_transport_unknown'}}); throw error; }
       session=await readSession();
     }
     if (session.status!=='VERIFIED') { await update({status:'VERIFY_PENDING'}); throw Error('drone_upload_verify_pending'); }
     const metadata=await transport.getMetadata(intent.fileId!); guard();
     if (metadata.id!==intent.fileId || metadata.status!=='VERIFIED' || metadata.checksumSha256!==plan.file.checksumSha256 || metadata.sizeBytes!==plan.file.sizeBytes || metadata.mediaType!==plan.file.mediaType) throw Error('drone_upload_metadata_mismatch');
+    if (typeof __DEV__ !== 'undefined' && __DEV__ && plan.timing?.completeAcknowledgedAt !== undefined) {
+      console.info('[OperatorTransfer]', JSON.stringify({ completeToVerifiedMs: uploadClock() - plan.timing.completeAcknowledgedAt }));
+    }
     return await update({status:'VERIFIED',receipt:{uploadId:session.id,fileId:metadata.id,status:metadata.status,checksumSha256:metadata.checksumSha256},error:null});
   } finally { journal?.close(); unsubscribe(); activeUploads.delete(lock); }
 }
