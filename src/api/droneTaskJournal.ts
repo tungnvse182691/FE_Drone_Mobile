@@ -275,6 +275,11 @@ export async function openDroneUploadJournal(taskId: string) {
       assertJournalSafe(input.body); assertJournalSafe({ localFileId: input.localFileId, localUri: input.localUri, sizeBytes: input.sizeBytes, checksumSha256: input.checksumSha256, purpose: input.purpose, mimeType: input.mimeType });
       const body = clone(input.body); const existing = (await readRows()).filter(item => item.kind === kind);
       const same = existing.find(item => JSON.stringify(item.body) === JSON.stringify(body) && item.localFileId === input.localFileId && !(input.kind === 'upload' && item.cancelRequest?.phase === 'CONFIRMED' && item.error?.code === 'upload_cancelled'));
+      if (input.kind === 'upload' && input.purpose === 'TELEMETRY' &&
+          (!same || same.purpose !== input.purpose || same.mimeType !== input.mimeType || same.projectId !== input.projectId ||
+            same.localUri !== input.localUri || same.sizeBytes !== input.sizeBytes || same.checksumSha256 !== input.checksumSha256)) {
+        throw Error('drone_telemetry_new_upload_disabled');
+      }
       if (same) return clone(same);
       if (input.kind === 'dataset') {
         const recordedAt = typeof body.recordedAt === 'string' ? Date.parse(body.recordedAt) : NaN;

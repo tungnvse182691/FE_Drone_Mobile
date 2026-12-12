@@ -78,7 +78,7 @@ export async function readOperatorDatasetReadback(scope: string, datasetId: stri
   } finally { unsubscribe(); }
 }
 
-export type DroneUploadPartInput = { partNumber: number; sizeBytes: number; read: () => Promise<Uint8Array> };
+type ReadUploadRange = (offset: number, length: number) => Promise<Uint8Array>;
 export type DroneUploadTransport = {
   readTask: typeof getOperatorSurveyTaskDetailReal;
   createSession: typeof createOperatorUploadSessionReal;
@@ -90,16 +90,22 @@ export type DroneUploadTransport = {
 };
 export type DroneUploadPlan = {
   taskId: string; projectId: string; targetId: string; file: { id: string; uri: string; name: string; sizeBytes: number; checksumSha256: string; purpose: 'SURVEY_VIDEO'|'TELEMETRY'; mediaType: 'video/mp4'|'application/x-subrip' };
-  taskVersion: string; parts?: DroneUploadPartInput[];
-  readRange?: (offset: number, length: number) => Promise<Uint8Array>;
-  openReader?: () => Promise<NonNullable<DroneUploadPlan['readRange']>>;
+  openReader?: () => Promise<ReadUploadRange>;
   onProgress?: (sent: number, total: number) => void;
   resumeVerificationKey?: string;
   onVerificationPending?: () => void;
   timing?: { completeAcknowledgedAt?: number };
   shouldPause?: () => boolean;
 };
-const realDroneUploadTransport: DroneUploadTransport = { readTask: getOperatorSurveyTaskDetailReal, createSession: createOperatorUploadSessionReal, getSession: getOperatorUploadSessionReal, getPartUrls: getOperatorUploadPartUrlsReal, putPart: putUploadPartBytesDirect, complete: completeOperatorUploadReal, getMetadata: getOperatorFileMetadataReal };
+const realDroneUploadTransport: DroneUploadTransport = {
+  readTask: taskId => getOperatorSurveyTaskDetailReal(taskId, undefined, { requireFreshEtag: true }),
+  createSession: createOperatorUploadSessionReal,
+  getSession: getOperatorUploadSessionReal,
+  getPartUrls: getOperatorUploadPartUrlsReal,
+  putPart: putUploadPartBytesDirect,
+  complete: completeOperatorUploadReal,
+  getMetadata: getOperatorFileMetadataReal,
+};
 const uploadErrorStatus = (error: unknown): number | undefined => typeof error === 'object' && error !== null && 'response' in error && typeof (error as { response?: { status?: unknown } }).response?.status === 'number' ? (error as { response: { status: number } }).response.status : undefined;
 function safeStorageCode(error: unknown): string {
   const code = typeof error === 'object' && error !== null && 'storageCode' in error ? error.storageCode : undefined;
@@ -118,7 +124,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
   if (!trimmedName || fileName.length > 255 || trimmedName.length > 255 || trimmedName === '.' || trimmedName === '..' || /[\x00-\x1f<>:"/\\|?*]/.test(fileName)) throw Error('drone_file_name_invalid');
   const resumingVerification = plan.resumeVerificationKey !== undefined;
   if (!isDroneResourceId(plan.taskId) || !isDroneResourceId(plan.projectId) || plan.targetId !== plan.taskId ||
-      (resumingVerification ? !isDroneResourceId(plan.resumeVerificationKey) : !text(plan.taskVersion) || (!plan.openReader && !plan.readRange && !plan.parts?.length)) ||
+      (resumingVerification ? !isDroneResourceId(plan.resumeVerificationKey) : typeof plan.openReader !== 'function') ||
       !isDroneResourceId(plan.file.id) || !text(plan.file.uri) || !Number.isSafeInteger(plan.file.sizeBytes) || plan.file.sizeBytes <= 0 ||
       !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) ||
       !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip')) throw Error('drone_upload_plan_invalid');
@@ -131,18 +137,20 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
   activeUploads.add(lock);
   let journal: Awaited<ReturnType<typeof openDroneUploadJournal>> | undefined;
   try {
-    const requireTaskAuthority = async () => {
+    const requireTaskAuthority = async (expectedVersion?: string) => {
       const current = await transport.readTask(plan.taskId); guard();
       const task = current.data;
       if (task?.id !== plan.taskId || task.operatorId !== useAuthStore.getState().user?.id ||
           task.projectId !== plan.projectId || !['ACCEPTED', 'IN_PROGRESS'].includes(task.status) ||
-          task.version !== plan.taskVersion || current.etag !== `"${plan.taskVersion}"`) throw Error('drone_upload_assignment_changed');
+          !/^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(task.version) || current.etag !== `"${task.version}"` ||
+          (expectedVersion !== undefined && task.version !== expectedVersion)) throw Error('drone_upload_assignment_changed');
+      return { version: task.version, ifMatch: current.etag };
     };
-    if (plan.resumeVerificationKey === undefined) await requireTaskAuthority();
+    const taskAuthority = resumingVerification ? null : await requireTaskAuthority();
     journal = await openDroneUploadJournal(plan.taskId); guard();
     const body = { projectId: plan.projectId, targetId: plan.targetId, fileName: plan.file.name, mediaType: plan.file.mediaType, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256 };
     let intent: DroneUploadIntent;
-    if (plan.resumeVerificationKey !== undefined) {
+    if (!taskAuthority) {
       const retained = (await journal.read('upload')).find(item => item.key === plan.resumeVerificationKey);
       guard();
       if (!retained || !['VERIFY_PENDING', 'VERIFIED'].includes(retained.status) ||
@@ -154,7 +162,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       }
       intent = retained;
     } else {
-      intent = await journal.prepare({ kind: 'upload', projectId: plan.projectId, localFileId: plan.file.id, localUri: plan.file.uri, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256, purpose: plan.file.purpose, mimeType: plan.file.mediaType, version: plan.taskVersion, ifMatch: `"${plan.taskVersion}"`, body });
+      intent = await journal.prepare({ kind: 'upload', projectId: plan.projectId, localFileId: plan.file.id, localUri: plan.file.uri, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256, purpose: plan.file.purpose, mimeType: plan.file.mediaType, ...taskAuthority, body });
       guard();
     }
     if (intent.cancelRequest?.phase === 'UNKNOWN') throw Error('drone_upload_cancel_pending');
@@ -199,12 +207,16 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     // An acknowledged Complete is a read-only recovery path even if it
     // retains the original Complete command for historical reconciliation.
     if (intent.status === 'VERIFY_PENDING' || intent.status === 'VERIFIED') return await awaitVerified();
-    let readRange = plan.readRange;
+    if (!taskAuthority) throw Error('drone_upload_verification_intent_changed');
+    let readRange: ReadUploadRange | undefined;
     const openReader = async () => {
-      if (plan.openReader && !readRange) {
+      pause();
+      if (!readRange) {
+        if (!plan.openReader) throw Error('drone_upload_plan_invalid');
         readRange = await plan.openReader();
         pause();
       }
+      return readRange;
     };
     const complete = async (command: NonNullable<typeof intent.completeRequest>) => {
       pause();
@@ -246,11 +258,9 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       if (!Number.isSafeInteger(partSize) || partSize <= 0 || partSize > 64 * 1024 ** 2) throw Error('drone_upload_part_size_invalid');
       const count = Math.ceil(plan.file.sizeBytes / partSize);
       if (count > 10000) throw Error('drone_upload_parts_invalid');
-      const parts: DroneUploadPartInput[] = Array.from({length:count}, (_,i) => {
-        const offset=i*partSize, sizeBytes=Math.min(partSize,plan.file.sizeBytes-offset);
-        const given=plan.parts?.find(p=>p.partNumber===i+1);
-        if (!plan.openReader && !readRange && (!given || given.sizeBytes!==sizeBytes)) throw Error('drone_upload_parts_invalid');
-        return {partNumber:i+1,sizeBytes,read:()=>readRange ? readRange(offset,sizeBytes) : given!.read()};
+      const parts = Array.from({length:count}, (_,i) => {
+        const offset = i * partSize;
+        return { partNumber: i + 1, offset, sizeBytes: Math.min(partSize, plan.file.sizeBytes - offset) };
       });
       // URL admission can initialize multipart storage and advance its version.
       let byNumber = new Map<number, {partNumber:number;url:string;expiresAt:string}>();
@@ -295,21 +305,20 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       };
       const uploaded: typeof intent.parts = [...(intent.parts ?? [])];
       if (new Set(uploaded.map(p=>p.partNumber)).size !== uploaded.length || uploaded.some(p=>parts[p.partNumber-1]?.sizeBytes !== p.sizeBytes || !text(p.etag))) throw Error('drone_upload_part_receipt_invalid');
-      if (uploaded.length < parts.length) {
-        await openReader();
-        await admit();
-      }
+      const readPartRange = uploaded.length < parts.length ? await openReader() : undefined;
+      if (readPartRange) await admit();
       plan.onProgress?.(uploaded.reduce((n,p)=>n+p.sizeBytes,0),plan.file.sizeBytes);
       for (const part of parts) {
         pause(); if (uploaded.some(p=>p.partNumber===part.partNumber)) continue;
         const readStarted = uploadClock();
-        const bytes=await part.read(); guard();
+        if (!readPartRange) throw Error('drone_upload_plan_invalid');
+        const bytes = await readPartRange(part.offset, part.sizeBytes); guard();
         const readMs = uploadClock() - readStarted;
         pause();
         if (bytes.byteLength!==part.sizeBytes) throw Error('drone_upload_part_size_changed');
         if (Date.parse(intent.partUrlRequest!.expiresAt!) <= Date.now()) await admit();
         // The presigned storage URL cannot re-check a reassigned or cancelled task.
-        await requireTaskAuthority();
+        await requireTaskAuthority(taskAuthority.version);
         pause();
         const url=byNumber.get(part.partNumber);
         if (!url || !/^https?:\/\//.test(url.url) || Date.parse(url.expiresAt)<=Date.now()) throw Error('drone_upload_part_url_invalid');

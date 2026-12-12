@@ -37,6 +37,27 @@ test('G01 upload rejection messages distinguish role and invalid file, including
  for(const stage of ['upload_create','upload_verify'])assert.match(uploadFailureMessage('upload_validation_failed',422,stage),/Tệp ảnh chưa hợp lệ.*ảnh và nháp vẫn được giữ/);
 });
 const droneValidation = loadTs('src/utils/droneValidation.ts');
+test('Operator authority GET revalidates the task and requires the actual ETag header', async () => {
+  const taskId = '22222222-2222-4222-8222-222222222222';
+  const version = 'AAAAAAAAAAE=';
+  const requests = [];
+  let headers = {};
+  const api = loadTs('src/api/droneApi.ts', {
+    './client': { apiClient: { get: async (path, config) => {
+      requests.push({ path, config });
+      return { headers, data: { version } };
+    } } },
+  });
+  assert.equal((await api.getOperatorSurveyTaskDetailReal(taskId)).etag, `"${version}"`);
+  const readForWrite = () => api.getOperatorSurveyTaskDetailReal(taskId, undefined, { requireFreshEtag: true });
+  assert.equal((await readForWrite()).etag, '""');
+  assert.equal(requests[1].path, `/survey-tasks/${taskId}`);
+  assert.equal(requests[1].config.headers['Cache-Control'], 'no-cache, no-store');
+  headers = { etag: `W/"${version}"` };
+  assert.equal((await readForWrite()).etag, `W/"${version}"`);
+  headers = { etag: `"${version}"` };
+  assert.equal((await readForWrite()).etag, `"${version}"`);
+});
 const crewApi = loadTs('src/api/crewApi.ts', {
   'expo-crypto': { randomUUID: () => '99999999-9999-4999-8999-999999999999' },
   './client': { apiClient: { defaults: { baseURL: 'https://qa.example.test/api/v1' } }, getAccessToken: () => 'tok' },
@@ -209,7 +230,6 @@ test('Group D: Operator upload fileName enforces 1..255 chars and rejects path t
     taskId: '22222222-2222-4222-8222-222222222222',
     projectId: '33333333-3333-4333-8333-333333333333',
     targetId: '22222222-2222-4222-8222-222222222222',
-    taskVersion: 'AAAAAAAAAQA=',
     file: {
       id: '44444444-4444-4444-8444-444444444444',
       uri: 'content://com.android.providers.downloads/document/raw%3A%2Fstorage%2Femulated%2F0%2FDJI_0162.MP4',
@@ -219,7 +239,7 @@ test('Group D: Operator upload fileName enforces 1..255 chars and rejects path t
       purpose: 'SURVEY_VIDEO',
       mediaType: 'video/mp4',
     },
-    readRange: async () => new Uint8Array(1),
+    openReader: async () => async () => new Uint8Array(1),
   };
   await assert.rejects(() => droneDatasetWorkflow.orchestrateDroneUpload(basePlan), /drone_file_name_invalid/);
   await assert.rejects(() => droneDatasetWorkflow.orchestrateDroneUpload({ ...basePlan, file: { ...basePlan.file, name: 'a'.repeat(252) + '.mp4' } }), /drone_file_name_invalid/);

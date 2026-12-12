@@ -243,18 +243,18 @@ test('Operator restores a hashed local file without mislabelling it missing',asy
 
 test('Operator one press transfers verified video then submits and reads the dataset receipt',async()=>{
  const file={...saved,taskId:id(2),projectId:id(3),availability:'LOCAL_READY',checksumSha256:'a'.repeat(64)};
- const calls=[],pending=deferred(),preflight=deferred();let receipt=null,holdPreflight=false;
+ const calls=[],pending=deferred(),preflight=deferred();let receipt=null,taskReads=0,submitReadOptions;
  const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',scope:[{routeVersionId:id(5)}],version:'version'};
  const s=drone('upload',{
-  getOperatorSurveyTaskDetailReal:async()=>{if(holdPreflight)await preflight.promise;return {data:task,etag:'"version"'};},
+  getOperatorSurveyTaskDetailReal:async(_taskId,_signal,options)=>{taskReads++;submitReadOptions=options;return {data:task,etag:'"version"'};},
   listEligibleOperatorDronesReal:async()=>({items:[{id:id(7),serialNo:'QA'}],nextCursor:null}),
  },{params:{taskId:id(2),projectId:id(3)},modules:{
   '../../src/api/droneSelectionJournal':{openDroneSelectionJournal:async()=>({read:async()=>({droneId:id(7)}),close(){}})},
   '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async()=>receipt?[receipt]:[],close(){}})},
-  '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}})},
+  '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}}),openDroneFileReader:async()=>()=>assert.fail('this fixture only checks progress')},
   '../../src/api/droneDatasetWorkflow':{
    operatorDatasetScope:()=> 'owner',
-   orchestrateDroneUpload:async plan=>{calls.push(['transfer',plan]);await pending.promise;return {fileId:id(8)};},
+   orchestrateDroneUpload:async plan=>{await preflight.promise;calls.push(['transfer',plan]);await plan.openReader();await pending.promise;return {fileId:id(8)};},
    submitDroneDataset:async plan=>{calls.push(['submit',plan]);return receipt={status:'DATASET_CONFIRMED',receipt:{datasetId:id(9)}};},
    readOperatorDatasetReadback:async(owner,datasetId)=>{calls.push(['read',owner,datasetId]);return {dataset:{surveyTaskId:id(2)}};},
   }
@@ -262,7 +262,8 @@ test('Operator one press transfers verified video then submits and reads the dat
  s.render();await s.flush();await useSaved(s);await s.flush();
  s.nodes().find(n=>n.type==='RecordingDateTimeField').props.onChangeText('2026-11-14 08:30');await s.flush();
  const send=()=>s.nodes().find(n=>n.props.title==='Nộp bộ dữ liệu 4K RGB'||n.props.title==='Đang gửi dữ liệu…');
- assert.equal(send().props.disabled,false);holdPreflight=true;const submit=send().props.onPress;submit();await s.flush();
+ assert.equal(send().props.disabled,false);const readsBeforeClick=taskReads,submit=send().props.onPress;submit();await s.flush();
+ assert.equal(taskReads,readsBeforeClick,'the screen leaves initial task authority to the transfer');
  assert.ok(s.nodes().some(n=>n.props.testID==='dataset-transfer-card'),'preflight must not leave a blank screen');
  assert.match(JSON.stringify(s.nodes()),/Đang chuẩn bị gửi/);
  assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator').length,1);
@@ -280,6 +281,8 @@ test('Operator one press transfers verified video then submits and reads the dat
  assert.ok(s.nodes().some(n=>n.props.accessibilityLiveRegion==='polite'));
  assert.ok(!s.nodes().some(n=>n.props.accessibilityRole==='status'),'unsupported Android role must not return');
  pending.resolve();await s.flush();
+ assert.equal(taskReads,readsBeforeClick+1,'the screen retains its final task read before submit');
+ assert.equal(submitReadOptions?.requireFreshEtag,true);
  assert.ok(!s.nodes().some(n=>n.type==='UploadTransferRate'),'completed transfer releases the speed display');
  assert.deepEqual(calls.map(c=>c[0]),['transfer','submit','read']);
  assert.deepEqual(Array.from(calls[1][1].payload.videoFileIds),[id(8)]);assert.equal(calls[1][1].payload.deviceId,id(7));

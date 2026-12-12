@@ -278,11 +278,12 @@ export function formatStrongIfMatch(version: string): string {
   return `"${clean}"`;
 }
 
-export function extractEtagFromResponse(response: AxiosResponse): string {
+export function extractEtagFromResponse(response: AxiosResponse, requireHeader = false): string {
   const raw = response.headers?.etag || response.headers?.ETag;
   if (typeof raw === 'string' && raw.trim().length > 0) {
     return raw.trim();
   }
+  if (requireHeader) return '""';
   const bodyVersion = (response.data as { version?: string })?.version;
   if (typeof bodyVersion === 'string' && bodyVersion.trim().length > 0) {
     return formatStrongIfMatch(bodyVersion);
@@ -363,11 +364,13 @@ export async function listOperatorSurveyTasksReal(
 export async function getOperatorSurveyTaskDetailReal(
   taskId: string,
   signal?: AbortSignal,
+  { requireFreshEtag = false } = {},
 ): Promise<SurveyTaskDetailWithEtag> {
-  const res = await apiClient.get<SurveyTaskV2ResponseDto>(`/survey-tasks/${encodeURIComponent(taskId)}`, signal ? { signal } : undefined);
+  const config = requireFreshEtag ? { signal, headers: { 'Cache-Control': 'no-cache, no-store' } } : signal ? { signal } : undefined;
+  const res = await apiClient.get<SurveyTaskV2ResponseDto>(`/survey-tasks/${encodeURIComponent(taskId)}`, config);
   return {
     data: res.data,
-    etag: extractEtagFromResponse(res),
+    etag: extractEtagFromResponse(res, requireFreshEtag),
   };
 }
 
@@ -546,7 +549,7 @@ export async function getOperatorGeometryPackageReal(
 
 /**
  * API-233: POST /api/v1/uploads
- * Tạo phiên tải lên cho Drone Operator (purpose: SURVEY_VIDEO hoặc TELEMETRY).
+ * Mở phiên video cho Drone Operator, hoặc phát lại Create của journal telemetry cũ.
  */
 export async function createOperatorUploadSessionReal(
   payload: {
