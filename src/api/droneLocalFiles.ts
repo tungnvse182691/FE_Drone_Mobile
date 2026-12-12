@@ -1,6 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
-import { AppState } from 'react-native';
 import { openDatabase, initDatabase } from '../offline/database';
 import { useAuthStore } from '../store/auth';
 import { passwordSessionIdentity } from './authApi';
@@ -12,7 +11,7 @@ import { openMediaVaultAccess, type MediaVaultReference } from '../offline/media
 
 type Kind = 'VIDEO' | 'TELEMETRY';
 const PRIVATE_PLAINTEXT = 'PRIVATE_PLAINTEXT_V1';
-export type DronePreparationStage = 'CHECK' | 'PROVENANCE' | 'COPY' | 'PUBLISH' | 'HASH' | 'SEAL' | 'PERSIST' | 'READY';
+export type DronePreparationStage = 'CHECK' | 'PROVENANCE' | 'COPY' | 'PUBLISH' | 'HASH' | 'PERSIST' | 'READY';
 export type DronePreparationProgress = {stage:DronePreparationStage;name:string;size:number;elapsedMs:number;stageMs:number;
   source?:'DEVICE'|'PROVIDER';copyBytes?:number};
 export type DroneLocalFile = { schema: 1; key: string; actor: string; environment: string; session: string;
@@ -23,9 +22,8 @@ const uuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}
 const version = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(v);
 const clock = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 
-function requireStorage(size: number, copyPending: boolean, vaultPending: boolean): void {
-  const vaultBytes = vaultPending ? size + 28 + 28 * Math.max(1, Math.ceil(size / (64 * 1024))) : 0;
-  const requiredBytes = (copyPending ? size : 0) + vaultBytes + 64 * 1024 ** 2;
+function requireStorage(bytesToWrite: number): void {
+  const requiredBytes = bytesToWrite + 64 * 1024 ** 2;
   const availableBytes = Paths.availableDiskSpace;
   if (!Number.isFinite(availableBytes) || availableBytes < 0) throw Error('drone_file_storage_unavailable');
   if (availableBytes < requiredBytes) throw Object.assign(Error('drone_file_storage_low'), { requiredBytes, availableBytes });
@@ -46,55 +44,6 @@ function assertStoragePolicy(file: DroneLocalFile) {
   }
 }
 
-type FileOwner = {actor: string; environment: string; session: string};
-type VideoProof = {
-  key: string;
-  stamp: string;
-  checksum: string | null;
-  changed: boolean;
-  close: () => void;
-};
-// The Operator flow selects one video. Keep one live watcher, never a persisted
-// verification result. Size and timestamps alone cannot prove unchanged bytes.
-let videoProof: VideoProof | undefined;
-const proofKey = (file: DroneLocalFile, owner: FileOwner) => JSON.stringify([
-  owner.actor, owner.environment, owner.session, file.actor, file.environment,
-  file.session, file.key, file.taskId, file.projectId, file.taskVersion, file.name,
-  file.uri, file.partialUri, file.size, file.kind, file.storagePolicy,
-]);
-function startVideoProof(file: DroneLocalFile, source: File, stamp: string | null, owner: FileOwner) {
-  const current = identity();
-  if (file.storagePolicy !== PRIVATE_PLAINTEXT || stamp === null || typeof source.watch !== 'function' ||
-      AppState.currentState !== 'active' || current?.actor !== owner.actor ||
-      current.environment !== owner.environment || current.session !== owner.session) return undefined;
-  videoProof?.close();
-  let watch: ReturnType<File['watch']> | undefined;
-  let appState: ReturnType<typeof AppState.addEventListener> | undefined;
-  let unsubscribe: (() => void) | undefined;
-  const proof: VideoProof = {
-    key: proofKey(file, owner), stamp, checksum: null, changed: false,
-    close: () => {
-      if (videoProof === proof) videoProof = undefined;
-      watch?.remove();
-      appState?.remove();
-      unsubscribe?.();
-    },
-  };
-  videoProof = proof;
-  try {
-    watch = source.watch(() => { proof.changed = true; proof.close(); }, { debounce: 0 });
-    appState = AppState.addEventListener('change', state => { if (state !== 'active') proof.close(); });
-    unsubscribe = useAuthStore.subscribe(() => {
-      const live = identity();
-      if (live?.actor !== owner.actor || live.environment !== owner.environment || live.session !== owner.session) proof.close();
-    });
-    return proof;
-  } catch {
-    proof.close();
-    // Older native binaries can lack a working watcher. Verify bytes on use.
-    return undefined;
-  }
-}
 function fileStamp(source: File): string | null {
   try {
     const { modificationTime, creationTime } = source;
@@ -171,31 +120,13 @@ async function hashFile(file: File, expectedSize: number, guard: () => void): Pr
   return hash.digest();
 }
 
-async function hashVideo(source: File, size: number, stamp: string | null, guard: () => void) {
-  const checksum = await hashFile(source, size, guard);
-  assertSource(source, size, stamp);
-  return checksum;
-}
-
-async function hashLocalSource(file: DroneLocalFile, source: File, stamp: string | null, owner: FileOwner, guard: () => void) {
+async function hashLocalSource(file: DroneLocalFile, source: File, stamp: string | null, guard: () => void) {
   guard();
   assertSource(source, file.size, stamp);
-  if (file.checksumSha256 && AppState.currentState === 'active' && videoProof &&
-      stamp === videoProof.stamp && videoProof.checksum === file.checksumSha256 &&
-      videoProof.key === proofKey(file, owner)) return {checksum: file.checksumSha256, proof: videoProof};
-  const proof = startVideoProof(file, source, stamp, owner);
-  try {
-    const checksum = await hashVideo(source, file.size, stamp, guard);
-    if ((file.checksumSha256 && checksum !== file.checksumSha256) || proof?.changed) throw Error('drone_file_content_changed');
-    if (proof && videoProof === proof) {
-      proof.checksum = checksum;
-      return {checksum, proof};
-    }
-    return {checksum};
-  } catch (error) {
-    proof?.close();
-    throw error;
-  }
+  const checksum = await hashFile(source, file.size, guard);
+  assertSource(source, file.size, stamp);
+  if (file.checksumSha256 && checksum !== file.checksumSha256) throw Error('drone_file_content_changed');
+  return checksum;
 }
 /** Storage custody only. This never restores task/version or upload authority. */
 function mediaAccess(owner: {actor:string;environment:string;session:string}, guard:()=>void) {
@@ -217,7 +148,7 @@ async function sealFile(file:DroneLocalFile,owner:{actor:string;environment:stri
   // A present provider must succeed; an encryption error never falls back.
   if (!offlineNative) return file;
   if (!file.checksumSha256) throw Error('drone_file_unhashed');
-  requireStorage(file.size, false, true);
+  requireStorage(file.size + 28 + 28 * Math.max(1, Math.ceil(file.size / (64 * 1024))));
   const vault=await mediaAccess(owner,guard).seal(file.uri,{sizeBytes:file.size,checksumSha256:file.checksumSha256});guard();
   return {...file,vault};
 }
@@ -232,17 +163,10 @@ export async function openDroneFileReader(file: DroneLocalFile) {
   }
   const vault = file.vault === undefined ? null : checkedVault(file);
   const source = new File(file.uri);
-  const stamp = vault === null && file.kind === 'VIDEO' ? fileStamp(source) : null;
+  const stamp = vault === null ? fileStamp(source) : null;
   const ownerIsCurrent = () => JSON.stringify(identity()) === JSON.stringify(owner);
-  const proof = await withSession(async guard => {
-    if (vault || file.kind !== 'VIDEO') return;
-    return (await hashLocalSource(file, source, stamp, owner, guard)).proof;
-  });
-  const assertReaderSource = () => {
-    assertSource(source, file.size, stamp);
-    if (proof?.changed) throw Error('drone_file_content_changed');
-    if (proof && videoProof !== proof) throw Error('drone_file_proof_expired');
-  };
+  // Watch events and file timestamps cannot prove byte continuity across operations.
+  if (!vault) await withSession(guard => hashLocalSource(file, source, stamp, guard));
 
   async function withSession<T>(run: (guard: () => void) => Promise<T>): Promise<T> {
     let invalid = false;
@@ -264,7 +188,7 @@ export async function openDroneFileReader(file: DroneLocalFile) {
           try { guard(); result.set(chunk, read); } finally { chunk.fill(0); }
         }
       } else {
-        assertReaderSource();
+        assertSource(source, file.size, stamp);
         handle = source.open();
         handle.offset = offset;
         let read = 0;
@@ -277,7 +201,7 @@ export async function openDroneFileReader(file: DroneLocalFile) {
           result.set(chunk, read);
           read += chunk.byteLength;
         }
-        assertReaderSource();
+        assertSource(source, file.size, stamp);
       }
       guard();
       return result;
@@ -365,35 +289,30 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const { availability: _availability, ...record } = saved;
       if (record.vault !== undefined) return record;
       const source = new File(record.uri);
-      const stamp = record.kind === 'VIDEO' ? fileStamp(source) : null;
-      if (record.checksumSha256 && record.kind === 'VIDEO') {
-        await hashLocalSource(record, source, stamp, owner, guard); guard();
-      }
+      const checksumSha256 = await hashLocalSource(record, source, fileStamp(source), guard); guard();
       if (record.checksumSha256 && (record.storagePolicy === PRIVATE_PLAINTEXT || !offlineNative)) return record;
-      const checksumSha256 = record.checksumSha256 ?? (await hashLocalSource(record, source, stamp, owner, guard)).checksum; guard();
       const hashed = await sealFile({...record,checksumSha256},owner,guard);guard();
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ?', JSON.stringify(hashed), new Date().toISOString(), prefix + key, KIND); guard();
       return hashed;
     },
-    preserve: async (kind: Kind, asset: {name: string; uri: string; size?: number}, onProgress?: (event:DronePreparationProgress)=>void) => {
+    preserve: async (kind: 'VIDEO', asset: {name: string; uri: string; size?: number}, onProgress?: (event:DronePreparationProgress)=>void) => {
       guard();
-      if (!['VIDEO','TELEMETRY'].includes(kind) || !/^(file|content):\/\//.test(asset.uri)) throw Error('drone_file_invalid');
+      if (kind !== 'VIDEO' || !/^(file|content):\/\//.test(asset.uri)) throw Error('drone_file_invalid');
       const trimmedName = typeof asset.name === 'string' ? asset.name.trim() : '';
       if (!trimmedName || asset.name.length > 255 || trimmedName.length > 255 || trimmedName === '.' || trimmedName === '..' || /[\x00-\x1f<>:"/\\|?*]/.test(asset.name)) throw Error('drone_file_name_invalid');
-      if (!(kind === 'VIDEO' ? /\.mp4$/i : /\.srt$/i).test(trimmedName)) throw Error('drone_file_invalid');
+      if (!/\.mp4$/i.test(trimmedName)) throw Error('drone_file_invalid');
       // UploadAdmissionPolicy at BE 01cc4725: per-file limits, not the dataset total.
-      const maximum = kind === 'VIDEO' ? 8 * 1024 ** 3 : 10 * 1024 ** 2;
-      const vaultPending = kind === 'TELEMETRY' && !!offlineNative;
+      const maximum = 8 * 1024 ** 3;
       if (asset.size !== undefined && (!Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > maximum)) throw Error('drone_file_size_invalid');
       // Reject low space before opening Drive. A content provider's exists()
       // opens a stream and size can read the entire remote file as a fallback.
       // Reuse picker metadata, then validate the actual private copy below.
-      if (asset.size !== undefined) requireStorage(asset.size, true, vaultPending);
+      if (asset.size !== undefined) requireStorage(asset.size);
       const provider = asset.uri.startsWith('content:');
       const source = new File(asset.uri), size = provider && asset.size !== undefined ? asset.size : source.size;
       if ((!provider && !source.exists) || !Number.isSafeInteger(size) || size <= 0 || size > maximum ||
         (asset.size !== undefined && asset.size !== size)) throw Error('drone_file_size_invalid');
-      requireStorage(size, true, vaultPending);
+      requireStorage(size);
       const started=clock();let previous=started,previousStage:DronePreparationStage|null=null;
       const notify=(stage:DronePreparationStage,elapsedMs:number,stageMs:number,copyBytes?:number)=>{
         try{onProgress?.({stage,name:asset.name,size,elapsedMs,stageMs,source:asset.uri.startsWith('content:')?'PROVIDER':'DEVICE',...(copyBytes===undefined?{}:{copyBytes})});}catch{/* Presentation cannot change storage custody. */}
@@ -401,7 +320,7 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const report=(stage:DronePreparationStage,copyBytes?:number)=>{
         guard();const now=clock(),elapsedMs=now-started,stageMs=now-previous;
         // Development-only, aggregate timings. Never log file names, URIs or identity.
-        if(typeof __DEV__!=='undefined'&&__DEV__)console.info('[OperatorPreparation]',JSON.stringify({completed:previousStage,next:stage,stageMs,elapsedMs,size,nativeDigest:typeof source.digest==='function',vault:vaultPending}));
+        if(typeof __DEV__!=='undefined'&&__DEV__)console.info('[OperatorPreparation]',JSON.stringify({completed:previousStage,next:stage,stageMs,elapsedMs,size,nativeDigest:typeof source.digest==='function'}));
         previous=now;previousStage=stage;
         notify(stage,elapsedMs,stageMs,copyBytes);
       };
@@ -411,17 +330,17 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       const current = await sourceTask(); guard();
       const t = current.data;
       if (t.id !== taskId || t.operatorId !== owner.actor || !uuid(t.projectId) || !version(t.version) || (!current.cachedAt && current.etag !== `"${t.version}"`)) throw Error('drone_file_task_invalid');
-      requireStorage(size, true, vaultPending);
+      requireStorage(size);
       sourceDirectory().create({ idempotent: true, intermediates: true }); guard();
       const key = randomUUID();
       const record: DroneLocalFile = {schema:1,key,...owner,taskId,projectId:t.projectId,taskVersion:t.version,kind,name:asset.name,size,...sourcePaths(key,kind),checksumSha256:null,
-        ...(kind === 'VIDEO' ? {storagePolicy:PRIVATE_PLAINTEXT} : {})};
+        storagePolicy:PRIVATE_PLAINTEXT};
       const now = new Date().toISOString();
       report('PROVENANCE');
       // Persist provenance and destination before copying. Failed/late copies remain discoverable.
       await db.runAsync('INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',prefix+key,KIND,JSON.stringify(record),now,now); guard();
       const partial = new File(record.partialUri);
-      const selectedStamp = kind === 'VIDEO' && !provider ? fileStamp(source) : null;
+      const selectedStamp = provider ? null : fileStamp(source);
       report('COPY',0);
       // Observe only our private destination. The provider may wait before
       // creating it; no bytes, percentage or completion are inferred from time.
@@ -452,14 +371,10 @@ async function openFileStore(taskId:string,owner:{actor:string;session:string;en
       await partial.move(new File(record.uri)); guard();
       const published = new File(record.uri);
       if (!published.exists || published.size !== size) throw Error('drone_file_copy_incomplete');
-      const stamp = kind === 'VIDEO' ? fileStamp(published) : null;
+      const stamp = fileStamp(published);
       report('HASH');
-      const {checksum: checksumSha256} = await hashLocalSource(record, published, stamp, owner, guard); guard();
-      let hashed: DroneLocalFile = {...record,checksumSha256};
-      if (kind === 'TELEMETRY') {
-        report('SEAL');
-        hashed = await sealFile(hashed,owner,guard); guard();
-      }
+      const checksumSha256 = await hashLocalSource(record, published, stamp, guard); guard();
+      const hashed: DroneLocalFile = {...record,checksumSha256};
       const nowHashed = new Date().toISOString();
       report('PERSIST');
       await db.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ?', JSON.stringify(hashed), nowHashed, prefix + key); guard();

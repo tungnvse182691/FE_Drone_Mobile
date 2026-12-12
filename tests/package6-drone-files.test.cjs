@@ -56,8 +56,18 @@ function fixture(temp, options={}){
   replaceDraft(legacy);
   return legacy;
  };
- return {nativeCalls,vaults,api:mod.exports,reopen,task,source,seedLegacyVideo,replaceDraft,offline:()=>offline=true,asset:{name:'flight.mp4',uri:pathToFileURL(source).href,size:4},rows:()=>disk.prepare('SELECT * FROM local_draft').all(),copy:f=>copy=f,change:(a=actor,s=sid,e=env)=>{actor=a;sid=s;env=e;listeners.forEach(f=>f());},listeners,sourceSize:n=>sourceSize=n,
-  notifyFileChange:uri=>watchers.get(uri)?.({type:'modified'}),watchers,
+ const seedLegacyTelemetry=(bytes=Buffer.from('1\n00:00:00,000 --> 00:00:01,000\nGPS\n'))=>{
+  const key=randomUUID(),directory=path.join(root,'drone-sources-v1'),file=path.join(directory,key+'.srt');
+  fs.mkdirSync(directory,{recursive:true});fs.writeFileSync(file,bytes);
+  const record={schema:1,key,actor,environment:env,session:JSON.stringify([actor,sid]),taskId:task.id,projectId:task.projectId,taskVersion:task.version,
+   kind:'TELEMETRY',name:'flight.srt',size:bytes.length,uri:pathToFileURL(file).href,partialUri:pathToFileURL(path.join(directory,key+'.partial')).href,checksumSha256:null};
+  const rowId='drone-source-v1:'+JSON.stringify([env,actor,task.id])+':'+key;
+  const now=new Date().toISOString();
+  disk.prepare('INSERT INTO local_draft VALUES (?,?,?,?,?)').run(rowId,'DRONE_LOCAL_SOURCE',JSON.stringify(record),now,now);
+  return record;
+ };
+ return {nativeCalls,vaults,api:mod.exports,reopen,task,source,seedLegacyVideo,seedLegacyTelemetry,replaceDraft,offline:()=>offline=true,asset:{name:'flight.mp4',uri:pathToFileURL(source).href,size:4},rows:()=>disk.prepare('SELECT * FROM local_draft').all(),copy:f=>copy=f,change:(a=actor,s=sid,e=env)=>{actor=a;sid=s;env=e;listeners.forEach(f=>f());},listeners,sourceSize:n=>sourceSize=n,
+  watchers,
   appState:state=>{appState=state;appListeners.forEach(fn=>fn(state));},
   cold:()=>{offline=true;localUser={id:actor,role_code:'DRONE_OPERATOR'};},cacheLocal:()=>{const scope=localScope(),resource=`task:${task.id}`;disk.prepare('INSERT OR REPLACE INTO task_cache VALUES (?,?,?,?)').run(JSON.stringify(['operator_read_v1',scope,resource]),'operator_read_v1',JSON.stringify({schema:1,scope,resource,value:{data:task}}),new Date().toISOString());}};
 }
@@ -112,13 +122,19 @@ for(const copiedSize of [4,2,5])test('Cloud metadata avoids reopening the provid
  assert.equal(providerProbes,0);assert.equal(copies,1);assert.equal(f.rows().length,1);r.close();
 }));
 
-test('Telemetry reserves vault space and checks again before sealing if free space drops during copy',withTestFixture('drone-files',async temp=>{
- let free=1024**3;
- const f=fixture(temp,{native:true,diskSpace:()=>free}),r=await f.api.openDroneLocalFiles(id(2)),events=[];
- f.copy(async(from,to)=>{fs.copyFileSync(from,to);free=1;});
- await assert.rejects(r.preserve('TELEMETRY',{...f.asset,name:'flight.srt'},event=>events.push(event.stage)),/drone_file_storage_low/);
- assert.equal(f.rows().length,1);assert.equal(f.nativeCalls.length,0);assert.ok(!events.includes('READY'));
- assert.ok(fs.existsSync(fileURLToPath(JSON.parse(f.rows()[0].payload).uri)),'keep complete source for recovery');r.close();
+test('Only MP4 can be newly preserved and legacy telemetry still checks free space before sealing',withTestFixture('drone-files',async temp=>{
+ let free=64*1024**2;
+ const f=fixture(temp,{native:true,diskSpace:()=>free}),r=await f.api.openDroneLocalFiles(id(2));
+ const asset={...f.asset,name:'flight.srt'};
+ await assert.rejects(r.preserve('TELEMETRY',asset),/drone_file_invalid/);
+ await assert.rejects(r.preserve('VIDEO',asset),/drone_file_invalid/);
+ assert.equal(f.rows().length,0);
+ const retained=f.seedLegacyTelemetry();
+ const original=f.rows()[0].payload;
+ free+=retained.size+55;
+ await assert.rejects(r.rehash(retained.key),/drone_file_storage_low/);
+ assert.equal(f.rows()[0].payload,original);assert.equal(f.nativeCalls.length,0);
+ assert.ok(fs.existsSync(fileURLToPath(retained.uri)),'keep complete source for recovery');r.close();
 }));
 
 test('Cold local recovery reselects and preserves bytes using only the secure owner cache',withTestFixture('drone-files', async temp => {
@@ -204,7 +220,12 @@ test('Drone rejects wrong task ownership, unsafe URI and invalid/changed source 
  assert.equal(f.rows().length,0);f.task.operatorId=id(8);await assert.rejects(r.preserve('VIDEO',f.asset));assert.equal(f.rows().length,0);r.close();
 }));
 
-test('Drone local preservation rejects files above pinned per-purpose BE limits before writing metadata',withTestFixture('drone-files', async temp => {for(const [kind,name,size] of [['VIDEO','large.mp4',8*1024**3+1],['TELEMETRY','large.srt',10*1024**2+1]]){const f=fixture(temp),r=await f.api.openDroneLocalFiles(id(2));f.sourceSize(size);let copied=0;f.copy(async()=>{copied++;throw Error('must not copy');});await assert.rejects(r.preserve(kind,{...f.asset,name,size}));assert.equal(f.rows().length,0);assert.equal(copied,0);r.close();}}));
+test('Drone local preservation rejects MP4 above the BE limit before writing metadata',withTestFixture('drone-files', async temp => {
+ const f=fixture(temp),r=await f.api.openDroneLocalFiles(id(2)),size=8*1024**3+1;
+ f.sourceSize(size);f.copy(async()=>assert.fail('must not copy'));
+ await assert.rejects(r.preserve('VIDEO',{...f.asset,size}),/drone_file_size_invalid/);
+ assert.equal(f.rows().length,0);r.close();
+}));
 test('Drone stream hashing matches SHA-256 vector across an odd final chunk',withTestFixture('drone-files', async temp => {
  const f=fixture(temp);fs.writeFileSync(f.source,Buffer.from('abc'));const r=await f.api.openDroneLocalFiles(id(2));
  const saved=await r.preserve('VIDEO',{...f.asset,size:3});
@@ -276,7 +297,9 @@ test('Operator multipart range reads also bound each native call to 256 KiB',wit
  };};}});
  const bytes=Buffer.alloc(700003);for(let i=0;i<bytes.length;i++)bytes[i]=i%251;fs.writeFileSync(f.source,bytes);
  const r=await f.api.openDroneLocalFiles(id(2)),saved=await r.preserve('VIDEO',{...f.asset,size:bytes.length});reads=0;
- assert.deepEqual(Buffer.from(await readRange(f,saved,13,600000)),bytes.subarray(13,600013));assert.equal(reads,3);r.close();
+ const read=await f.api.openDroneFileReader(saved);assert.equal(reads,3);
+ reads=0;
+ assert.deepEqual(Buffer.from(await read(13,600000)),bytes.subarray(13,600013));assert.equal(reads,3);r.close();
 }));
 
 test('Operator resumes checksum from retained bytes after restart without another copy',withTestFixture('drone-files', async temp => {
@@ -309,7 +332,7 @@ test('A historical video vault uses authenticated ranges and survives source los
  assert.deepEqual(Array.from(await readRange(f,saved,1,3)),[2,3,4]);next.close();
 }));
 
-test('New Operator video hashes the private copy once and uses plaintext multipart ranges',withTestFixture('drone-files',async temp=>{
+test('New Operator video hashes at custody and before transfer, then reads plaintext ranges',withTestFixture('drone-files',async temp=>{
  let separateDigests=0;
  const f=fixture(temp,{native:true,configureFile:File=>{
   File.prototype.digest=async function(){
@@ -318,8 +341,11 @@ test('New Operator video hashes the private copy once and uses plaintext multipa
   };
  }}),r=await f.api.openDroneLocalFiles(id(2));
  const saved=await r.preserve('VIDEO',f.asset);
- const bytes=await readRange(f,saved,0,saved.size);
  assert.equal(separateDigests,1);
+ const read=await f.api.openDroneFileReader(saved);
+ assert.equal(separateDigests,2);
+ const bytes=Buffer.concat([Buffer.from(await read(0,2)),Buffer.from(await read(2,2))]);
+ assert.equal(separateDigests,2);
  assert.deepEqual(Buffer.from(bytes),fs.readFileSync(f.source));
  assert.equal(saved.checksumSha256,require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
  assert.equal(JSON.parse(f.rows()[0].payload).storagePolicy,'PRIVATE_PLAINTEXT_V1');
@@ -327,22 +353,32 @@ test('New Operator video hashes the private copy once and uses plaintext multipa
  r.close();
 }));
 
-test('Telemetry seal cannot publish invalid metadata or a result from a superseded session',withTestFixture('drone-files',async temp=>{
+test('Rehash of retained telemetry cannot publish invalid vault metadata or a result from a superseded session',withTestFixture('drone-files',async temp=>{
  const options={native:true},f=fixture(temp,options),r=await f.api.openDroneLocalFiles(id(2));
- const asset={...f.asset,name:'flight.srt'};
- for(const sealMetadata of [{sizeBytes:5},{checksumSha256:'invalid'},{version:2},{assetId:id(9)}]){
+ const record=f.seedLegacyTelemetry();
+ for(const sealMetadata of [{sizeBytes:record.size+1},{checksumSha256:'invalid'},{version:2},{assetId:id(9)}]){
   options.sealMetadata=sealMetadata;
-  await assert.rejects(r.preserve('TELEMETRY',asset),/media_source_changed/);
+  await assert.rejects(r.rehash(record.key),/media_source_changed/);
  }
  options.sealMetadata=undefined;options.onSeal=()=>f.change(id(1),'new-session');
- await assert.rejects(r.preserve('TELEMETRY',asset),/session_changed/);
- for(const {payload} of f.rows()){
-  const record=JSON.parse(payload);
-  assert.equal(record.checksumSha256,null);
-  assert.equal(record.vault,undefined);
-  assert.ok(fs.existsSync(fileURLToPath(record.uri)));
- }
+ await assert.rejects(r.rehash(record.key),/session_changed/);
+ assert.deepEqual(JSON.parse(f.rows()[0].payload),record);
+ assert.ok(fs.existsSync(fileURLToPath(record.uri)));
  r.close();
+}));
+
+test('A retained SRT can be restored and its AES bytes read after the plaintext is absent',withTestFixture('drone-files',async temp=>{
+ const f=fixture(temp,{native:true}),record=f.seedLegacyTelemetry(),bytes=fs.readFileSync(fileURLToPath(record.uri));
+ let r=await f.api.openDroneLocalFiles(id(2));
+ const sealed=await r.rehash(record.key);
+ assert.equal(sealed.key,record.key);assert.equal(sealed.uri,record.uri);assert.ok(sealed.vault);
+ fs.unlinkSync(fileURLToPath(record.uri));r.close();f.reopen();f.change(id(1),'B');
+ r=await f.api.openDroneLocalFiles(id(2));
+ const [restored]=await r.list();
+ assert.equal(restored.availability,'LOCAL_READY');assert.equal(restored.kind,'TELEMETRY');
+ assert.deepEqual(Buffer.from(await readRange(f,restored,0,restored.size)),bytes);
+ assert.equal((await r.rehash(restored.key)).vault.assetId,sealed.vault.assetId);
+ assert.equal(f.nativeCalls.filter(([operation])=>operation==='seal').length,1);r.close();
 }));
 
 test('A missing or corrupt legacy vault fails closed even with the original plaintext present',withTestFixture('drone-files', async temp => {
@@ -405,48 +441,26 @@ test('A restored private video with an equal-size replacement is blocked without
  r.close();
 }));
 
-test('Private rehash and multipart share only live monitored proof for the same identity',withTestFixture('drone-files',async temp=>{
- let hashes=0;
+test('A silent same-size and same-timestamp rewrite fails SHA-256 before transfer',withTestFixture('drone-files',async temp=>{
  const f=fixture(temp,{configureFile(File){
   Object.defineProperties(File.prototype,{modificationTime:{value:1000},creationTime:{value:1000}});
-  File.prototype.digest=async function(){
-   hashes++;
-   return require('node:crypto').createHash('sha256').update(fs.readFileSync(fileURLToPath(this.uri))).digest('hex');
-  };
  }});
- let r=await f.api.openDroneLocalFiles(id(2));
- const saved=await r.preserve('VIDEO',f.asset);
- assert.equal(hashes,1);
- // Restore uses freshly read objects for the same persisted record.
- await r.rehash(saved.key);
- await readRange(f,(await r.list())[0],0,4);
- assert.equal(hashes,1);
-
- r.close();f.change(id(1),'B');assert.equal(f.watchers.size,0);
- r=await f.api.openDroneLocalFiles(id(2));
- const restored=await r.rehash(saved.key);
- assert.equal(hashes,2);
- const read=await f.api.openDroneFileReader(restored);
- assert.equal(hashes,2);
- assert.deepEqual(Array.from(await read(0,4)),[1,2,3,4]);
- fs.writeFileSync(fileURLToPath(restored.uri),Buffer.from([4,3,2,1]));
- f.notifyFileChange(restored.uri);
- await assert.rejects(read(0,4),/content_changed/);
- await assert.rejects(f.api.openDroneFileReader(restored),/content_changed/);
- assert.equal(hashes,3);
- assert.equal(f.watchers.size,0);
- assert.equal(JSON.parse(f.rows()[0].payload).checksumSha256,saved.checksumSha256);
+ const r=await f.api.openDroneLocalFiles(id(2)),saved=await r.preserve('VIDEO',f.asset);
+ const original=f.rows()[0].payload;
+ fs.writeFileSync(fileURLToPath(saved.uri),Buffer.from([4,3,2,1]));
+ // No watch event was delivered before the upload opens its reader.
+ await assert.rejects(f.api.openDroneFileReader(saved),/content_changed/);
+ assert.equal(f.watchers.size,0);assert.equal(f.rows()[0].payload,original);
  r.close();
 }));
 
-test('Loss of foreground or watcher forces strong revalidation even with identical file metadata',withTestFixture('drone-files',async temp=>{
+test('Opening a reader after returning to foreground checks bytes with or without watch support',withTestFixture('drone-files',async temp=>{
  for(const watch of [true,false]){
   const f=fixture(temp,{watch,configureFile(File){
    Object.defineProperties(File.prototype,{modificationTime:{value:1000},creationTime:{value:1000}});
   }});
   const r=await f.api.openDroneLocalFiles(id(2)),saved=await r.preserve('VIDEO',f.asset);
   f.appState('background');
-  assert.equal(f.watchers.size,0);
   fs.writeFileSync(fileURLToPath(saved.uri),Buffer.from([4,3,2,1]));
   f.appState('active');
   await assert.rejects(f.api.openDroneFileReader(saved),/content_changed/);
@@ -469,7 +483,7 @@ test('Fresh private video fits without vault space; a read detects a changed or 
  r.close();
 }));
 
-test('In-process checksum proof cannot move to another private file with the same stat metadata',withTestFixture('drone-files',async temp=>{
+test('A retained SHA-256 does not authorize different bytes under another private file key',withTestFixture('drone-files',async temp=>{
  const f=fixture(temp,{configureFile(File){
   Object.defineProperties(File.prototype,{modificationTime:{value:1000},creationTime:{value:1000}});
  }});

@@ -13,13 +13,13 @@ export type VideoPreparationState = Omit<Partial<DronePreparationProgress>, 'sta
 const labels: Record<VideoPreparationState['stage'], string> = {
   PICK:'Đang chọn video', OPEN:'Đang mở tệp đã chọn', CHECK:'Đang kiểm tra thông tin tệp',
   PROVENANCE:'Đang lưu thông tin tệp', COPY:'Đang sao lưu video', PUBLISH:'Đang kiểm tra bản sao',
-  HASH:'Đang kiểm tra tính toàn vẹn', SEAL:'Đang bảo vệ tệp trên thiết bị',
+  HASH:'Đang kiểm tra tính toàn vẹn',
   PERSIST:'Đang lưu kết quả bảo vệ', READY:'Đã lưu trên thiết bị',
   RESTORE:'Đang đọc và kiểm tra tệp đã lưu', ERROR:'Chưa chuẩn bị được video',
   WAIT:'Đang kết thúc thao tác trước',
 };
 
-/** Only observed copy bytes have a percentage; hash/seal remain indeterminate. */
+/** Only observed copy bytes have a percentage. */
 export function PreparationBar({percent}:{percent?:number}={}) {
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);

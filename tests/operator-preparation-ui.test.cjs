@@ -39,7 +39,7 @@ test('Online picker explains storage failure and retains the existing selection'
  }finally{s.unmount();}
 });
 test('Video preparation describes actual stages and local ready without invented overall percentage',async()=>{
- for(const [stage,expected] of [['PICK','Đang chọn video'],['COPY','Đang sao lưu video'],['HASH','Đang kiểm tra tính toàn vẹn'],['SEAL','Đang bảo vệ tệp trên thiết bị'],['READY','Đã lưu trên thiết bị'],['ERROR','Chưa chuẩn bị được video']]){
+ for(const [stage,expected] of [['PICK','Đang chọn video'],['COPY','Đang sao lưu video'],['HASH','Đang kiểm tra tính toàn vẹn'],['PERSIST','Đang lưu kết quả bảo vệ'],['READY','Đã lưu trên thiết bị'],['ERROR','Chưa chuẩn bị được video']]){
   const s=screen(component,{exportName:'VideoPreparationStatus',props:{state:{stage,name:'long-field-flight.mp4',size:51449564,error:'Tệp gốc vẫn được giữ.'}},modules:{'react-native-reanimated':{useReducedMotion:()=>true}}});
   s.render();await s.flush();assert.match(text(s),new RegExp(expected));assert.match(text(s),/51,4 MB/);
   assert.doesNotMatch(text(s),/%|100|còn lại/);assert.ok(s.nodes().some(n=>n.props.numberOfLines===2));
@@ -64,8 +64,8 @@ test('Preparation groups measured copy bytes and percent without duplicate size 
   const s=screen(component,{exportName:'VideoPreparationStatus',props:{state:{stage:'COPY',size:100,copyBytes}},modules:{'react-native-reanimated':{useReducedMotion:()=>true}}});
   s.render();await s.flush();assert.doesNotMatch(text(s),/%/);s.unmount();
  }
- const seal=screen(component,{exportName:'VideoPreparationStatus',props:{state:{stage:'SEAL',size:100,copyBytes:100}},modules:{'react-native-reanimated':{useReducedMotion:()=>true}}});
- seal.render();await seal.flush();assert.match(text(seal),/Đang bảo vệ tệp trên thiết bị/);assert.doesNotMatch(text(seal),/Bước 6\/7|%/);seal.unmount();
+ const persist=screen(component,{exportName:'VideoPreparationStatus',props:{state:{stage:'PERSIST',size:100,copyBytes:100}},modules:{'react-native-reanimated':{useReducedMotion:()=>true}}});
+ persist.render();await persist.flush();assert.match(text(persist),/Đang lưu kết quả bảo vệ/);assert.doesNotMatch(text(persist),/Bước 6\/7|%/);persist.unmount();
 });
 
 for(const mode of ['ready','cancel','error','logout','unmount'])test('Upload preparation finishes safely: '+mode,async()=>{
@@ -81,8 +81,8 @@ for(const mode of ['ready','cancel','error','logout','unmount'])test('Upload pre
  if(mode==='cancel'){
   await first;await s.flush();assert.equal(copies,0);assert.ok(!s.nodes().some(n=>n.type==='VideoPreparationStatus'));s.unmount();return;
  }
- observe({stage:'SEAL',name:file.name,size:4,elapsedMs:10,stageMs:5});await s.flush();
- assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'SEAL');
+ observe({stage:'PERSIST',name:file.name,size:4,elapsedMs:10,stageMs:5});await s.flush();
+ assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'PERSIST');
  assert.equal(s.nodes().find(n=>n.type==='Button'&&n.props.title==='Nộp bộ dữ liệu 4K RGB').props.disabled,true);
  assert.doesNotMatch(text(s),/Đang sao lưu tệp, vui lòng chờ/);
  await choose();assert.equal(copies,1);
@@ -141,8 +141,8 @@ test('Cold picker shows real progress, prevents double pick, and retains old sel
   './VideoPreparationStatus':{VideoPreparationStatus:'VideoPreparationStatus'},'../Button':{Button:'Button'},
  }});
  s.render();await s.flush();const first=s.press('Thêm video MP4');await s.flush();
- progress({stage:'SEAL',name:'flight.mp4',size:4,elapsedMs:20,stageMs:5});await s.flush();
- assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'SEAL');
+ progress({stage:'PERSIST',name:'flight.mp4',size:4,elapsedMs:20,stageMs:5});await s.flush();
+ assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'PERSIST');
  await s.press('Thêm video MP4');assert.equal(calls,1);
  d.reject(Error('disk full'));await first;await s.flush();
  assert.equal(s.nodes().find(n=>n.type==='VideoPreparationStatus').props.state.stage,'ERROR');assert.equal(selected.length,0);
