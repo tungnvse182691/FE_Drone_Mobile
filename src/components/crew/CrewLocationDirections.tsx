@@ -8,7 +8,8 @@ import { CrewPressable } from './CrewMotion';
 import { crewReadGuard, currentQueueIdentity } from '../../api/crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail, type FieldTaskViewFact } from '../../api/crewApi';
 import { crewLocationReferences, crewLocationReferenceVersion, crewTaskLocationMarkers } from '../../utils/crew-task-location';
-import { radius, spacing, warmColors as colors, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 
 interface Props {
   projectId: string;
@@ -21,6 +22,7 @@ interface Props {
 
 /** Navigation is display-only. Revalidate the exact selected point against current Crew authority. */
 export function CrewLocationDirections({ projectId, taskId, assignmentId, etag, target, references }: Props) {
+  const { colors, styles } = useStyles();
   const [identity] = useState(currentQueueIdentity);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -98,13 +100,16 @@ export function CrewLocationDirections({ projectId, taskId, assignmentId, etag, 
   </View>;
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.sm },
-  heading: { ...typography.titleMd, color: colors.neutral },
-  option: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm },
-  selected: { backgroundColor: colors.accentSubtle, borderColor: colors.accentBorder },
-  copy: { flex: 1, gap: spacing.xs },
-  label: { ...typography.labelLg, color: colors.neutral },
-  hint: { ...typography.bodyMd, color: colors.secondary },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    section: { gap: spacing.sm },
+    heading: { ...typography.titleMd, color: colors.neutral },
+    option: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+      borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: spacing.sm },
+    selected: { backgroundColor: colors.accentSubtle, borderColor: colors.accentBorder },
+    copy: { flex: 1, gap: spacing.xs },
+    label: { ...typography.labelLg, color: colors.neutral },
+    hint: { ...typography.bodyMd, color: colors.secondary },
+  });
+  return { colors, styles };
 });

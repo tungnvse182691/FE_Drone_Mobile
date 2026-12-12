@@ -4,7 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
 import { InputField } from '../InputField';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { readReviewSource, prepareReviewRequest, dispatchReviewRequest, reconcileReviewRequest, type ReviewResource } from '../../api/crewReviewRequest';
 import { crewReadGuard } from '../../api/crewSafetyWorkflow';
 import { openOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
@@ -12,6 +13,7 @@ import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queu
 import { crewHistoryTime } from './CrewTaskFacts';
 
 export function CrewReviewRequest({identity,resource,onClose,onSaved}:{identity:QueueIdentity;resource:ReviewResource;onClose:()=>void;onSaved:()=>void}) {
+  const { colors, styles } = useStyles();
   const [decision,setDecision]=useState<Awaited<ReturnType<typeof readReviewSource>>['context']['finalDecision']>(null);
   const [reason,setReason]=useState(''),[busy,setBusy]=useState(true),[blocked,setBlocked]=useState(false),[done,setDone]=useState(false),[message,setMessage]=useState('');
   const [pending,setPending]=useState<OfflineJournalRecord|null>(null);
@@ -69,4 +71,8 @@ export function CrewReviewRequest({identity,resource,onClose,onSaved}:{identity:
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 }
-const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.background},flex:{flex:1,minWidth:0},text:{color:colors.neutral},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface,borderBottomWidth:1,borderColor:colors.border},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,gap:spacing.md},heading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md}});
+
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({screen:{flex:1,backgroundColor:colors.background},flex:{flex:1,minWidth:0},text:{color:colors.neutral},header:{flexDirection:'row',alignItems:'center',padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface,borderBottomWidth:1,borderColor:colors.border},body:{padding:spacing.md},card:{padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,gap:spacing.md},heading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},hint:{...typography.bodyMd,color:colors.secondary},notice:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md}});
+  return { colors, styles };
+});

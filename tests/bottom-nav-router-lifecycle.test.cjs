@@ -28,21 +28,22 @@ test('Crew profile sync row keeps navigating after global bridge cleanup',()=>{
 // A previous root's cleanup may unbind Expo Router's process-wide bridge while
 // the current React tree still has a valid routing queue. Do not use that
 // bridge from a mounted tab handler. Android recreation is verified separately.
-test('mounted bottom tabs use the current tree router when global bridge is unbound',()=>{
-  for(const custom of [false,true]) {
-    const pushed=[],delegated=[];
+test('mounted bottom tabs use the current root, reuse a child tab route and skip duplicate root taps',()=>{
+  for (const custom of [false,true]) for (const atRoot of [false,true]) {
+    const navigated=[],delegated=[];
     const s=screen('src/components/BottomNav.tsx',{exportName:'BottomNav',props:{
-      tabs:[{icon:'home',label:'Trang chủ',route:'/(crew)/home'}],activeRoute:'/(crew)/home',
+      tabs:[{icon:'home',label:'Trang chủ',route:'/(crew)/home',activeRoutes:['/(crew)/home','/(crew)/tasks']}],
+      activeRoute:atRoot?'/(crew)/home':'/(crew)/tasks',
       ...(custom?{onNavigate:r=>delegated.push(r)}:{}),
     },modules:{'expo-router':{
-      router:{push(){throw Error('The imperative router is unavailable before the first render has finished.');}},
-      useRouter:()=>({push:r=>pushed.push(r)}),
+      router:{navigate(){throw Error('Global router is unavailable');}},
+      useRouter:()=>({navigate:r=>navigated.push(r)}),
     }}});
     s.render();
     const tab=s.nodes().find(n=>n.props.accessibilityRole==='tab');
     assert.equal(tab.props.accessibilityState.selected,true);
     tab.props.onPress();
-    assert.deepEqual(pushed,custom?[]:['/(crew)/home']);
+    assert.deepEqual(navigated,custom||atRoot?[]:['/(crew)/home']);
     assert.deepEqual(delegated,custom?['/(crew)/home']:[]);
     s.unmount();
   }

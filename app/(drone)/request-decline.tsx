@@ -1,11 +1,12 @@
+import { RoadGuardHeader } from '../../src/components/AppHeader';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ImageBackground, ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Card } from '../../src/components/Card';
-import { operatorAppearance } from '../../src/components/drone/appearance';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
 import { Chip } from '../../src/components/Chip';
 import { Button } from '../../src/components/Button';
 import { EmptyState } from '../../src/components/EmptyState';
@@ -27,7 +28,7 @@ import {
   operatorTaskCanRespond,
 } from '../../src/api/operator-task-view';
 import { DroneTaskCommandPanel } from '../../src/components/drone/DroneTaskCommandPanel';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { radius, spacing } from '../../src/design-tokens';
 
 /**
  * O-04 — Từ chối nhiệm vụ khảo sát (API-230).
@@ -66,6 +67,7 @@ function operatorErrorMessage(error: unknown): string {
 }
 
 export default function DroneRequestDeclineScreen() {
+  const { colors, typography, styles } = useOperatorStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ code?: string; taskId?: string }>();
   const target = params.taskId || params.code || '';
@@ -225,18 +227,7 @@ export default function DroneRequestDeclineScreen() {
         scrollRef={scrollRef}
         onScrollLayout={revealReason}
         header={
-          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              accessibilityLabel="Quay lại"
-              hitSlop={8}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            >
-              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
-            </Pressable>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Từ chối nhiệm vụ</Text>
-          </ImageBackground>
+          <RoadGuardHeader title="Từ chối nhiệm vụ" onBack={() => router.back()} />
         }
       >
         {renderBody()}
@@ -251,7 +242,7 @@ export default function DroneRequestDeclineScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ theme, colors, typography, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   screen: {
     flex: 1,
   },
@@ -286,7 +277,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     padding: spacing.sm,
     borderRadius: radius.md,
-    backgroundColor: '#FEF3E2',
+    backgroundColor: theme.tones.warning.background,
     marginTop: spacing.sm,
   },
   warnText: {
@@ -396,35 +387,5 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.surface,
     marginTop: spacing.xs,
-  },
-  topBar: {
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.sm,
-    backgroundColor: reporterTerrain.header,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  topBarTitle: {
-    flex: 1, minWidth: 0,
-    ...typography.bodyLg,
-    fontFamily: 'Roboto-Medium',
-    flexShrink: 1,
-    color: reporterTerrain.onHeader,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: reporterTerrain.headerPressed,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });

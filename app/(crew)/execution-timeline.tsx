@@ -13,7 +13,8 @@ import { CrewTaskBoundary } from './tasks';
 import { useRepairBootstrap } from '../../src/hooks/useRepairBootstrap';
 import type { CrewTask } from '../../src/api/crewApi';
 import { CREW_WO_DETAIL } from '../../src/constants/routes';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 
 export default function CrewExecutionTimelineScreen() {
   return (
@@ -24,6 +25,7 @@ export default function CrewExecutionTimelineScreen() {
 }
 
 function CrewExecutionTimelineContent({ task }: { task: CrewTask }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const result = useRepairBootstrap(task.id, { projectId: task.projectId });
   const loading = result.status === 'loading';
@@ -95,40 +97,43 @@ function CrewExecutionTimelineContent({ task }: { task: CrewTask }) {
   );
 }
 
-const styles = StyleSheet.create({
-  content: { gap: spacing.md, paddingBottom: spacing.xl },
-  summaryCard: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surfaceWarm,
-    padding: spacing.md,
-  },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  flex: { flex: 1, minWidth: 0, gap: spacing.xs },
-  taskCode: { ...typography.labelSm, color: colors.secondary },
-  taskTitle: { ...typography.titleMd, color: colors.neutral },
-  refreshButton: {
-    minWidth: 48,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.md,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  refreshPressed: { backgroundColor: colors.border },
-  disabled: { opacity: 0.5 },
-  stateCard: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  sectionTitle: { ...typography.titleMd, color: colors.neutral },
-  muted: { ...typography.bodyMd, color: colors.secondary },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    content: { gap: spacing.md, paddingBottom: spacing.xl },
+    summaryCard: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.lg,
+      backgroundColor: colors.surfaceWarm,
+      padding: spacing.md,
+    },
+    headerRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    flex: { flex: 1, minWidth: 0, gap: spacing.xs },
+    taskCode: { ...typography.labelSm, color: colors.secondary },
+    taskTitle: { ...typography.titleMd, color: colors.neutral },
+    refreshButton: {
+      minWidth: 48,
+      minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.md,
+      backgroundColor: colors.accentSoft,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    refreshPressed: { backgroundColor: colors.border },
+    disabled: { opacity: 0.5 },
+    stateCard: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.lg,
+      backgroundColor: colors.surface,
+      padding: spacing.md,
+      gap: spacing.xs,
+    },
+    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    sectionTitle: { ...typography.titleMd, color: colors.neutral },
+    muted: { ...typography.bodyMd, color: colors.secondary },
+  });
+  return { colors, styles };
 });

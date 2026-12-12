@@ -1,10 +1,11 @@
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAuthStore } from '../../store/auth';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { CrewContentTransition } from '../crew/CrewMotion';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing } from '../../design-tokens';
 import { isDroneResourceId, operatorDatasetScope, readOperatorDatasetReadback } from '../../api/droneDatasetWorkflow';
 
 const label = (value: string) => ({ PASS: 'Đạt', FAIL: 'Chưa đạt', UNKNOWN: 'Chưa xác định',
@@ -20,6 +21,7 @@ export function DroneDatasetReadbackPanel({ compact = false, onInputFocusChange 
   return scope ? <DatasetContent key={scope} scope={scope} compact={compact} onInputFocusChange={onInputFocusChange} /> : null;
 }
 function DatasetContent({ scope, compact = false, onInputFocusChange }: PanelProps & { scope: string }) {
+  const { colors, typography, styles } = useOperatorStyles(createStyles);
   const [datasetId, setDatasetId] = useState('');
   const [result, setResult] = useState<Readback | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +69,7 @@ function DatasetContent({ scope, compact = false, onInputFocusChange }: PanelPro
     </CrewContentTransition> : null}
   </Card>;
 }
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({
   card: { padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
   title: { ...typography.bodyLg, fontFamily: 'Roboto-Medium', color: colors.neutral },
   caption: { color: colors.secondary },

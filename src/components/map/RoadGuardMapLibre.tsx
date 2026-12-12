@@ -3,7 +3,8 @@ import { View, StyleSheet, Text, Pressable, StyleProp, ViewStyle } from 'react-n
 import { WebView } from 'react-native-webview';
 import { mapMarkers, mapCoordinate, mapScriptJson, mapBridge, mapDocument } from './mapWebViewSafety';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, warmColors, radius, spacing, typography } from '../../design-tokens';
+import { radius, spacing, typography, type RoadGuardTheme } from '../../design-tokens';
+import { useRoadGuardTheme } from '../../hooks/useRoadGuardTheme';
 
 export interface MapMarker {
   id: string;
@@ -48,6 +49,9 @@ export function RoadGuardMapLibre({
   fitPadding,
   appearance = 'default',
 }: RoadGuardMapProps) {
+  const theme = useRoadGuardTheme();
+  const { colors, map: mapTheme } = theme;
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const webViewRef = useRef<WebView>(null);
   const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
   const [loadError, setLoadError] = useState(false);
@@ -79,14 +83,14 @@ export function RoadGuardMapLibre({
     webViewRef.current?.injectJavaScript(`window.setFitPadding && window.setFitPadding(${p.top}, ${p.bottom}, ${p.left}, ${p.right}); true;`);
   }, [effectivePadding]);
 
-  const validMarkers=mapMarkers(markers);
+  const validMarkers = useMemo(() => mapMarkers(markers), [markers]);
+  const markersJson = useMemo(() => mapScriptJson(validMarkers), [validMarkers]);
+  const routeJson = useMemo(() => mapScriptJson(Array.isArray(routeCoordinates) ? routeCoordinates.filter(mapCoordinate) : []), [routeCoordinates]);
+  const [centerLng, centerLat] = mapCoordinate(center) ? center : [106.5722, 10.7411];
+  const markerDetailsEnabled = typeof onMarkerPress === 'function';
+
   // Generate HTML for MapLibre GL JS (Official WebGL Engine)
   const mapHtml = useMemo(() => {
-    const markersJson = mapScriptJson(validMarkers);
-    const routeJson = mapScriptJson(Array.isArray(routeCoordinates)?routeCoordinates.filter(mapCoordinate):[]);
-    const centerLng = mapCoordinate(center)?center[0]:106.5722;
-    const centerLat = mapCoordinate(center)?center[1]:10.7411;
-
     return `
 <!DOCTYPE html>
 <html>
@@ -97,7 +101,7 @@ export function RoadGuardMapLibre({
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <style>
-    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #F8F9FA; font-family: -apple-system, Roboto, sans-serif; }
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: ${mapTheme.background}; font-family: -apple-system, Roboto, sans-serif; }
     .custom-defect-container {
       cursor: pointer;
       display: flex;
@@ -163,28 +167,32 @@ export function RoadGuardMapLibre({
       0% { transform: scale(0.6); opacity: 1; }
       100% { transform: scale(1.4); opacity: 0; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      .vehicle-pulse { animation: none; }
+    }
     .maplibregl-popup-content {
       border-radius: 12px;
       padding: 10px;
-      border: 1px solid #E2E5E9;
+      background: ${colors.surface};
+      border: 1px solid ${colors.border};
       box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     }
     .popup-title {
       font-weight: 700;
-      color: #1A1D20;
+      color: ${colors.onSurface};
       font-size: 13px;
       margin-bottom: 2px;
     }
     .popup-sub {
-      color: #555F71;
+      color: ${colors.muted};
       font-size: 11px;
     }
     .popup-btn {
       display: inline-block;
       margin-top: 6px;
       padding: 5px 12px;
-      background: #C9A227;
-      color: #fff;
+      background: ${colors.primary};
+      color: ${colors.onPrimary};
       border-radius: 6px;
       font-size: 11px;
       font-weight: 600;
@@ -307,7 +315,7 @@ export function RoadGuardMapLibre({
             type: 'line',
             source: 'route-source',
             layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: { 'line-color': '${appearance === 'operator' ? warmColors.primaryDark : '#8C6D1F'}', 'line-width': 8, 'line-opacity': 0.6 }
+            paint: { 'line-color': '${mapTheme.label}', 'line-width': 8, 'line-opacity': 0.6 }
           });
 
           // Route core (vibrant primary gold)
@@ -316,7 +324,7 @@ export function RoadGuardMapLibre({
             type: 'line',
             source: 'route-source',
             layout: { 'line-join': 'round', 'line-cap': 'round' },
-            paint: { 'line-color': '${appearance === 'operator' ? warmColors.primary : '#C9A227'}', 'line-width': 5, 'line-opacity': 1.0 }
+            paint: { 'line-color': '${colors.accentStrong}', 'line-width': 5, 'line-opacity': 1.0 }
           });
         }
 
@@ -335,7 +343,7 @@ export function RoadGuardMapLibre({
           } else {
             container.className='custom-defect-container';
             var pin=node('div','custom-defect-pin');
-            if(m.type==='survey')pin.style.background='${appearance === 'operator' ? warmColors.primary : '#C9A227'}';
+            if(m.type==='survey')pin.style.background='${colors.primary}';
             pin.appendChild(node('div','custom-defect-icon',m.type==='survey'?'↗':'!'));
             container.appendChild(pin);
             container.appendChild(node('div','custom-defect-label',m.label||m.title||'Vị trí lỗi'));
@@ -347,7 +355,7 @@ export function RoadGuardMapLibre({
           button.addEventListener('click',function(){
             if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:'MARKER_CLICK',id:m.id}));
           });
-          if (${typeof onMarkerPress === 'function'}) popupContent.appendChild(button);
+          if (${markerDetailsEnabled}) popupContent.appendChild(button);
           var popup=new maplibregl.Popup({offset:25,closeButton:false}).setDOMContent(popupContent);
 
           new maplibregl.Marker({ element: container, anchor: m.type === 'vehicle' ? 'center' : 'bottom' })
@@ -414,7 +422,8 @@ export function RoadGuardMapLibre({
 </body>
 </html>
     `;
-  }, [center, zoom, markers, routeCoordinates, interactive, onMarkerPress, fitTo, appearance]);
+  }, [centerLng, centerLat, zoom, markersJson, routeJson, interactive, markerDetailsEnabled, fitTo, appearance, colors, mapTheme]);
+  const source = useMemo(() => ({ html: mapHtml, baseUrl: 'about:blank' }), [mapHtml]);
 
   // Handle message from WebView (e.g. marker click)
   const handleMessage = (event: {nativeEvent:{data:string;url:string}}) => {
@@ -450,7 +459,7 @@ export function RoadGuardMapLibre({
           javaScriptCanOpenWindowsAutomatically={false}
           allowFileAccess={false}
           mixedContentMode="never"
-          source={{ html: mapHtml, baseUrl: 'about:blank' }}
+          source={source}
           style={styles.webview}
           onMessage={handleMessage}
           onLoadEnd={() => {
@@ -501,7 +510,7 @@ export function RoadGuardMapLibre({
               <MaterialIcons
                 name={layerType === 'satellite' ? 'map' : 'public'}
                 size={18}
-                color={layerType === 'satellite' ? (appearance === 'operator' ? warmColors.primary : colors.primary) : colors.neutral}
+                color={layerType === 'satellite' ? colors.primary : colors.neutral}
               />
             </Pressable>
 
@@ -529,7 +538,7 @@ export function RoadGuardMapLibre({
               onPress={() => webViewRef.current?.injectJavaScript('window.recenter && window.recenter(); true;')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
-              <MaterialIcons name="my-location" size={18} color={appearance === 'operator' ? warmColors.primary : colors.primary} />
+              <MaterialIcons name="my-location" size={18} color={colors.primary} />
             </Pressable>
 
             <View style={styles.divider} />
@@ -571,14 +580,14 @@ export function RoadGuardMapLibre({
 
       {/* Brand Badge */}
       <View style={styles.brandBadge}>
-        <MaterialIcons name="navigation" size={12} color={appearance === 'operator' ? warmColors.primary : colors.primary} />
+        <MaterialIcons name="navigation" size={12} color={colors.primary} />
         <Text style={[typography.labelSm, styles.brandBadgeText]}>MapLibre &bull; Ho&agrave;ng Hải GIS</Text>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, map: mapTheme }: RoadGuardTheme) => StyleSheet.create({
   container: {
     backgroundColor: colors.surfaceAlt,
     borderRadius: radius.lg,
@@ -654,7 +663,7 @@ const styles = StyleSheet.create({
   // Offline Schematic Fallback Styles
   offlineContainer: {
     flex: 1,
-    backgroundColor: '#EEF2F6',
+    backgroundColor: mapTheme.background,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.md,
@@ -663,7 +672,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: spacing.sm,
     right: spacing.sm,
-    backgroundColor: warmColors.surfaceWarm,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.warning,
     paddingHorizontal: spacing.sm,

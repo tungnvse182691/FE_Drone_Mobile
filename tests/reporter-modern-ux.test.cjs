@@ -28,12 +28,21 @@ for(const scenario of ['empty','description-only','photo-only','too-long'])test(
  assert.equal(dispatch,0);assert.equal(s.h.calls.length,0);assert.equal(s.nav.length,0);s.unmount();
 });
 
-test('Reporter header keeps the logo and uses the compact typography of other screens',()=>{
- const s=screen('src/components/ReporterHeader.tsx',{exportName:'ReporterHeader',props:{title:'Gửi phản ánh'}});s.render();
- assert.ok(s.nodes().some(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải'));
- const title=s.nodes().find(n=>n.type==='Text'&&n.props.accessibilityRole==='header');
- const brand=s.nodes().find(n=>n.type==='Text'&&JSON.stringify(n.props.children).includes('BÊ TÔNG HOÀNG HẢI'));
- assert.equal(flatten(title.props.style).fontSize,20);assert.equal(flatten(brand.props.style).fontSize,12);s.unmount();
+test('Reporter shares the V4 brand mark, wordmark and one scalable title',()=>{
+ const s=screen('src/components/ReporterHeader.tsx',{exportName:'ReporterHeader',props:{title:'Gửi phản ánh'}});
+ s.render();
+ const theme=s.h.load('src/design-tokens.ts').getRoadGuardTheme();
+ const mark=s.nodes().find(n=>n.props.testID==='reporter-logo-backing');
+ assert.equal(flatten(mark.props.style).backgroundColor,theme.header.mark);
+ assert.ok(s.nodes().some(n=>n.type==='MaterialIcons'&&n.props.name==='map'&&n.props.color===theme.header.onMark));
+ const titles=s.nodes().filter(n=>n.type==='Text'&&n.props.accessibilityRole==='header');
+ assert.equal(titles.length,1);
+ assert.equal(titles[0].props.children[0],'Gửi phản ánh');
+ assert.equal(flatten(titles[0].props.style).fontSize,theme.typography.headlineLg.fontSize);
+ assert.equal(titles[0].props.numberOfLines,undefined);
+ assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('RoadGuard')));
+ assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('HOÀNG HẢI')));
+ s.unmount();
 });
 
 test('photo remove has a small white badge inside the image with a separate 48dp touch target',async()=>{

@@ -9,7 +9,8 @@ import { BottomNav, NavTab } from '../../src/components/BottomNav';
 import { useAuthStore } from '../../src/store/auth';
 import { isReporterSession } from '../../src/api/uploads';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { warmColors as colors, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import {
   PUBLIC_ROUTE_GROUP,
   REPORTER_ACCOUNT,
@@ -50,6 +51,7 @@ const TABS: NavTab[] = [
 ];
 
 export default function ReporterLayout() {
+  const { colors } = useRoadGuardTheme();
   const pathname = usePathname();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -67,6 +69,7 @@ export default function ReporterLayout() {
     return () => { show.remove(); hide.remove(); useReporterKeyboard.getState().setOpening(false); };
   }, []);
   const navigate = (route: string) => {
+    if (activeRoute === route) return;
     if (route === REPORTER_REPORT) startNewReporterForm();
     const session = useAuthStore.getState();
     if ((route === REPORTER_UPLOADS || route === REPORTER_TRACK) && !isReporterSession(session)) {
@@ -86,7 +89,7 @@ export default function ReporterLayout() {
         ]);
       return;
     }
-    router.push(route);
+    router.navigate(route);
   };
   // usePathname omits route groups in normal navigation. Match the group
   // segment exactly when supplied; tab selection uses complete routes only.
@@ -95,7 +98,7 @@ export default function ReporterLayout() {
     ? segments : [PUBLIC_ROUTE_GROUP, ...segments]).join('/')}`;
 
   return (
-    <View style={styles.container} onLayout={({ nativeEvent: { layout } }) => {
+    <View style={[styles.container, { backgroundColor: colors.canvas }]} onLayout={({ nativeEvent: { layout } }) => {
       setViewport(previous => {
         const height = previous.width === layout.width ? Math.max(previous.height, layout.height) : layout.height;
         return previous.width === layout.width && previous.height === height ? previous : { width: layout.width, height };
@@ -103,22 +106,22 @@ export default function ReporterLayout() {
     }}>
       <View style={[styles.stackArea, { marginBottom: !keyboardVisible && !keyboardOpening ? navigationHeight : 0 }]}>
         <StatusBar style="light" />
-        <Stack screenOptions={{ headerShown: false }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }} />
       </View>
       {/* Keep the dock at the unresized bottom. Android clips it immediately
           when the IME resizes the window, even before JS receives focus/show. */}
       {!leaving && !keyboardVisible && !keyboardOpening ? <View testID="reporter-navigation-dock" pointerEvents="box-none"
         style={[styles.navigationDock, { height: viewport.height || '100%' }]}>
         <Dock
-          {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.surface } } : { edges: ['bottom'] as const })}
+          {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.surface } } : { edges: ['bottom'] as const, style: { backgroundColor: colors.surface } })}
           onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}
         >
         <BottomNav tabs={TABS} activeRoute={activeRoute} onNavigate={navigate} appearance="reporter" activeColor={colors.brandGold} />
         </Dock>
       </View> : null}
-      {leaving ? <View testID="reporter-logout-transition" style={styles.logoutTransition} accessibilityLiveRegion="polite">
+      {leaving ? <View testID="reporter-logout-transition" style={[styles.logoutTransition, { backgroundColor: colors.canvas }]} accessibilityLiveRegion="polite">
         <ActivityIndicator color={colors.brandGold} />
-        <Text style={typography.bodyMd}>Đang đăng xuất…</Text>
+        <Text style={[typography.bodyMd, { color: colors.onSurface }]}>Đang đăng xuất…</Text>
       </View> : null}
     </View>
   );
@@ -141,7 +144,6 @@ const styles = StyleSheet.create({
   },
   logoutTransition: {
     position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
-    backgroundColor: colors.surfaceAlt,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,

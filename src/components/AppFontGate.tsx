@@ -3,7 +3,8 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'rea
 import { isLoaded, useFonts } from 'expo-font';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Roboto_400Regular, Roboto_500Medium, Roboto_700Bold } from '@expo-google-fonts/roboto';
-import { colors } from '../design-tokens';
+import { radius, spacing } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 
 let sansationFont: number | null = null;
 try {
@@ -27,6 +28,7 @@ export function AppFontGate({ children }: { children: ReactNode }) {
 }
 
 export function FontLoadAttempt({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
+  const { colors } = useRoadGuardTheme();
   const [fontsLoaded, fontError] = useFonts(APP_FONTS);
   const [timedOut, setTimedOut] = useState(false);
   const iconLoaded = isLoaded(MaterialIcons.getFontFamily());
@@ -48,23 +50,23 @@ export function FontLoadAttempt({ children, onRetry }: { children: ReactNode; on
   }, [ready, failed, iconLoaded]);
 
   if (ready) return children;
-  return <View style={styles.loading} accessibilityLiveRegion="polite" testID="app-font-gate">
+  return <View style={[styles.loading, { backgroundColor: colors.canvas }]} accessibilityLiveRegion="polite" testID="app-font-gate">
     <Image source={require('../../assets/logo_hoanghai.png')} style={styles.logo} resizeMode="contain" />
     {failed ? <>
-      <Text style={styles.message}>Chưa tải được phông chữ và biểu tượng. Kiểm tra kết nối rồi thử lại.</Text>
+      <Text style={[styles.message, { color: colors.muted }]}>Chưa tải được phông chữ và biểu tượng. Kiểm tra kết nối rồi thử lại.</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Thử lại tải phông chữ và biểu tượng"
-        onPress={onRetry} style={styles.retry}>
-        <Text style={styles.retryText}>Thử lại</Text>
+        onPress={onRetry} style={[styles.retry, { backgroundColor: colors.primary }]}>
+        <Text style={[styles.retryText, { color: colors.onPrimary }]}>Thử lại</Text>
       </Pressable>
     </> : <ActivityIndicator size="large" color={colors.primary} />}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, backgroundColor: '#FFFFFF', padding: 24 },
-  logo: { width: 220, height: 120 },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, padding: spacing.lg },
+  logo: { width: 148, height: 80 },
   // System font and a text-only retry remain usable if custom fonts fail.
-  message: { color: colors.secondary, fontSize: 16, textAlign: 'center', maxWidth: 360 },
-  retry: { minHeight: 48, minWidth: 120, padding: 14, borderRadius: 12, backgroundColor: colors.primary, alignItems: 'center' },
-  retryText: { color: colors.secondary, fontSize: 16, fontWeight: '600' },
+  message: { fontSize: 16, textAlign: 'center', maxWidth: 360 },
+  retry: { minHeight: 48, minWidth: 120, padding: 14, borderRadius: radius.md, alignItems: 'center' },
+  retryText: { fontSize: 16, fontWeight: '600' },
 });

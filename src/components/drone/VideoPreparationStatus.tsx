@@ -1,9 +1,10 @@
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import type { DronePreparationProgress, DronePreparationStage } from '../../api/droneLocalFiles';
-import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
+import { spacing } from '../../design-tokens';
 import { formatVideoBytes } from './fileDisplay';
 
 export type VideoPreparationState = Omit<Partial<DronePreparationProgress>, 'stage'> & {
@@ -21,6 +22,7 @@ const labels: Record<VideoPreparationState['stage'], string> = {
 
 /** Only observed copy bytes have a percentage; hash/seal remain indeterminate. */
 export function PreparationBar({percent}:{percent?:number}={}) {
+  const { styles } = useOperatorStyles(createStyles);
   const reduced = useReducedMotion();
   const [width, setWidth] = useState(0);
   const position = useSharedValue(0);
@@ -36,6 +38,7 @@ export function PreparationBar({percent}:{percent?:number}={}) {
 }
 
 export function VideoPreparationStatus({state}:{state:VideoPreparationState}) {
+  const { colors, styles } = useOperatorStyles(createStyles);
   const ready=state.stage==='READY',failed=state.stage==='ERROR';
   const size=state.size===undefined?null:formatVideoBytes(state.size);
   const {size:totalBytes,copyBytes}=state;
@@ -63,7 +66,7 @@ export function VideoPreparationStatus({state}:{state:VideoPreparationState}) {
       </Text>:null}
   </View>;
 }
-const styles=StyleSheet.create({
+const createStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({
   container:{gap:spacing.sm,padding:spacing.md,borderRadius:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceAlt},
   failed:{borderColor:colors.error},row:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   copy:{flex:1,minWidth:0,gap:spacing.xs},name:{...typography.labelLg,color:colors.neutral},

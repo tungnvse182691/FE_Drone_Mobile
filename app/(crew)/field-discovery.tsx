@@ -20,7 +20,8 @@ import {
 } from '../../src/api/crewFieldDiscovery';
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../src/constants/defect-types';
 import { isAllowedMeasurementDraft, isAllowedSignedDecimalDraft, MEASUREMENT_BLOCKED_CHAR_MESSAGE } from '../../src/utils/measurementInput';
-import { radius, spacing, warmColors as colors, warmTypography as type } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as type } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { displayCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 
@@ -36,6 +37,7 @@ export default function DiscoveryScreen() {
 }
 
 function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: string }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const identity = currentQueueIdentity();
   const taskId = task.id, projectId = task.projectId, assignmentId = task.detail?.assignmentId;
@@ -268,6 +270,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
 }
 
 function DiscoveryResultCard({ remote, busy, onOpenFastTrack }: { remote: Discovery; busy: boolean; onOpenFastTrack: () => void }) {
+  const { colors, styles } = useStyles();
   const [reasonsOpen, setReasonsOpen] = useState(false);
   const identity = `${remote.id}:${remote.state}`;
   useEffect(() => { setReasonsOpen(false); }, [identity]);
@@ -301,6 +304,7 @@ function DiscoveryResultCard({ remote, busy, onOpenFastTrack }: { remote: Discov
 const boundLabels = { fromMeters: 'Lý trình đầu (m)', toMeters: 'Lý trình cuối (m)', offsetFromMeters: 'Độ lệch đầu (m)', offsetToMeters: 'Độ lệch cuối (m)' };
 const checkOptions = [{ value: true, title: 'Có' }, { value: false, title: 'Không' }, { value: null, title: 'Chưa rõ' }];
 function GrantFields({ grant, form, errors, disabled, patch }: { grant: DiscoveryGrant; form: DiscoveryForm; errors: DiscoveryFieldErrors; disabled: boolean; patch: (value: Partial<DiscoveryForm>) => void }) {
+  const { styles } = useStyles();
   return <>
     <Text style={styles.hint}>Phạm vi được cấp: {grant.scope.fromMeters}–{grant.scope.toMeters} m · Độ lệch {grant.scope.offsetFromMeters}–{grant.scope.offsetToMeters} m</Text>
     {(Object.keys(boundLabels) as (keyof typeof boundLabels)[]).map(key => <Input key={key} label={boundLabels[key]} value={form.scope[key]} error={errors.scope[key]} numeric signedNumeric={key === 'offsetFromMeters' || key === 'offsetToMeters'} disabled={disabled}
@@ -344,6 +348,7 @@ function GrantFields({ grant, form, errors, disabled, patch }: { grant: Discover
 function Input({ label, value, disabled, change, numeric, signedNumeric, multiline, maxLength, error }: {
   label: string; value: string; disabled: boolean; change: (value: string) => void; numeric?: boolean; signedNumeric?: boolean; multiline?: boolean; maxLength?: number; error?: string;
 }) {
+  const { styles } = useStyles();
   const [blockedHint, setBlockedHint] = useState<string>();
   const handleChange = (next: string) => {
     if (numeric) {
@@ -362,6 +367,7 @@ function Input({ label, value, disabled, change, numeric, signedNumeric, multili
 function Choices<T extends string | number | boolean | null>({ label, options, selected, change, disabled }: {
   label: string; options: { value: T; title: string; disabled?: boolean }[]; selected: T; change: (value: T) => void; disabled: boolean;
 }) {
+  const { styles } = useStyles();
   return <View style={styles.control}><Text style={styles.label}>{label}</Text><View style={styles.choices}>
     {options.map(item => <Pressable key={String(item.value)} accessibilityRole="radio" accessibilityState={{ checked: selected === item.value, disabled: disabled || item.disabled }}
       disabled={disabled || item.disabled} onPress={() => change(item.value)} style={[styles.choice, selected === item.value && styles.chosen]}>
@@ -370,21 +376,24 @@ function Choices<T extends string | number | boolean | null>({ label, options, s
   </View></View>;
 }
 
-const styles = StyleSheet.create({
-  recordCard: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm },
-  screen: { gap: spacing.lg }, section: { gap: spacing.sm }, resultCard: { gap: spacing.sm, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md }, resultHeader: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }, resultIcon: { width: 40, height: 40, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' }, reasonDisclosure: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs }, reasonButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, reasonList: { gap: spacing.xs, paddingBottom: spacing.xs }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
-  heading: { ...type.titleLg, color: colors.onSurface }, label: { ...type.labelLg, color: colors.onSurface },
-  body: { ...type.bodyMd, color: colors.onSurface }, hint: { ...type.bodyMd, color: colors.secondary },
-  control: { gap: spacing.xs }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  input: { ...type.bodyLg, color: colors.onSurface, backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1,
-    borderRadius: radius.md, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  inputError: { borderColor: colors.error },
-  errorText: { ...type.caption, color: colors.error },
-  multiline: { minHeight: 96, textAlignVertical: 'top' },
-  choice: { backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
-    paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center', maxWidth: '100%' },
-  chosen: { backgroundColor: colors.accentSubtle, borderColor: colors.accentText }, chosenText: { ...type.labelLg, color: colors.accentText },
-  notice: { ...type.bodyMd, color: colors.accentText, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md },
-  photo: { gap: spacing.xs }, thumbnail: { width: 104, height: 78, borderRadius: radius.md, backgroundColor: colors.surfaceHover },
-  camera: { flex: 1, backgroundColor: colors.background }, preview: { flex: 1 },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    recordCard: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm },
+    screen: { gap: spacing.lg }, section: { gap: spacing.sm }, resultCard: { gap: spacing.sm, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md }, resultHeader: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }, resultIcon: { width: 40, height: 40, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' }, reasonDisclosure: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs }, reasonButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, reasonList: { gap: spacing.xs, paddingBottom: spacing.xs }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
+    heading: { ...type.titleLg, color: colors.onSurface }, label: { ...type.labelLg, color: colors.onSurface },
+    body: { ...type.bodyMd, color: colors.onSurface }, hint: { ...type.bodyMd, color: colors.secondary },
+    control: { gap: spacing.xs }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    input: { ...type.bodyLg, color: colors.onSurface, backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1,
+      borderRadius: radius.md, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+    inputError: { borderColor: colors.error },
+    errorText: { ...type.caption, color: colors.error },
+    multiline: { minHeight: 96, textAlignVertical: 'top' },
+    choice: { backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
+      paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center', maxWidth: '100%' },
+    chosen: { backgroundColor: colors.accentSubtle, borderColor: colors.accentText }, chosenText: { ...type.labelLg, color: colors.accentText },
+    notice: { ...type.bodyMd, color: colors.accentText, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md },
+    photo: { gap: spacing.xs }, thumbnail: { width: 104, height: 78, borderRadius: radius.md, backgroundColor: colors.surfaceHover },
+    camera: { flex: 1, backgroundColor: colors.background }, preview: { flex: 1 },
+  });
+  return { colors, styles };
 });

@@ -1,19 +1,20 @@
 import { reporterReportCode } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
-import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
+import { getReporterAppearance, reporterListStyles } from '../../src/components/reporter/appearance';
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
 import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { Card } from '../../src/components/Card';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -22,6 +23,11 @@ import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_PROFILE, REPORTER_REPORT, REPORTER_TRACK, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
 
 export default function ReporterHomeScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, header, isDark, tones } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
+  const { width, fontScale } = useWindowDimensions();
+  const compactRows = width / Math.max(fontScale, 1) < 350;
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
@@ -32,6 +38,7 @@ export default function ReporterHomeScreen() {
   const { refetch } = query;
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
   const reports = enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : [];
+  const reportIds = reports.map(report => report.id);
   const activeEmail = enabled ? user?.phone_or_email : null;
 
   const recoveryScope = useReporterDraftScope();
@@ -68,37 +75,25 @@ export default function ReporterHomeScreen() {
 
   return (
     <ProviderInsetScreens>
-    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
-      <ImageBackground source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover" style={styles.hero}>
-        <ReporterHeader title="Cổng phản ánh dân sinh" variant="hero" rightAction={
-          <Pressable onPress={() => router.push(REPORTER_PROFILE)}
-            style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
-            accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
-            <MaterialIcons name="person" size={28} color={reporterTerrain.onHeader} />
-          </Pressable>
-        } />
-        <View style={styles.heroContent}>
-          <Text accessibilityRole="header" style={styles.heroTitle}>Cổng phản ánh{'\n'}dân sinh</Text>
-        <ActionCard
-          icon="add-circle"
-          primary
-          title="Gửi phản ánh"
-          description="Ảnh hiện trường · Mô tả · Vị trí"
-          onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
-          testID="reporter-action-report"
-        />
-        </View>
-      </ImageBackground>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll} header={
+      <ReporterHeader title="Cổng phản ánh dân sinh" rightAction={
+        <Pressable onPress={() => router.push(REPORTER_PROFILE)}
+          style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
+          accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
+          <MaterialIcons name="person-outline" size={22} color={header.accent} />
+        </Pressable>
+      } />
+    }>
       <View style={styles.homeBody}>
-      <View style={styles.actions}>
-        <ActionCard
-          icon="search"
-          title="Phản ánh của tôi"
-          description="Xem cập nhật và bổ sung thông tin"
-          onPress={() => router.push(REPORTER_TRACK)}
-          testID="reporter-action-track"
-        />
-      </View>
+        <View style={styles.actions}>
+          <ActionCard icon="add-circle" primary title="Gửi phản ánh"
+            description="Ảnh hiện trường · Mô tả · Vị trí"
+            onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
+            testID="reporter-action-report" />
+          <ActionCard icon="search" title="Phản ánh của tôi"
+            onPress={() => router.push(REPORTER_TRACK)}
+            testID="reporter-action-track" />
+        </View>
 
       {enabled && history?.scope === recoveryScope.key && history.rows.length ? <Card style={styles.recoveryCard}>
         {history.rows.length > 1 ? <Pressable testID="reporter-recovery-toggle" accessibilityRole="button"
@@ -174,41 +169,38 @@ export default function ReporterHomeScreen() {
           </View>
         </Card>
       ) : (
-        <View style={styles.reportList}>
-          {reports.map((report) => (
-            <AnimatedPressable
+        reports.length > 0 ? <View style={styles.list}>
+          {reports.map((report, index) => {
+            const routing = report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến'
+              : report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : 'Chưa có thông tin phân tuyến';
+            return <AnimatedPressable
               key={report.id}
-              onPress={() =>
-                router.push({
-                  pathname: REPORTER_REPORT_DETAIL,
-                  params: { reportId: report.id },
-                })
-              }
+              style={styles.reportTouch}
+              onPress={() => router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })}
               accessibilityRole="button"
               accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
             >
-              <Card style={styles.reportCard}>
-                <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reports.map(item => item.id))} style={typography.caption} />
-                <View style={styles.reportHeader}>
-                  <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>
-                    {report.description}
-                  </Text>
-                  <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
+              {index > 0 ? <View style={styles.rowDivider} /> : null}
+              <View style={[styles.reportRow, compactRows && styles.compactRow]}>
+                <View style={styles.reportGlyph}>
+                  <MaterialIcons name="description" size={20} color={tones.accent.foreground} accessible={false} />
                 </View>
-                <View style={styles.routingChip}>
-                  <Text style={[typography.caption, styles.reportDate]}>{report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : 'Chưa có thông tin phân tuyến'}</Text>
+                <View style={styles.reportCopy}>
+                  <Text numberOfLines={compactRows ? undefined : 2} style={[typography.labelLg, styles.reportDescription]}>{report.description}</Text>
+                  <View style={styles.reportFooter}>
+                    <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportDate]} />
+                    <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
+                  </View>
+                  <Text style={[typography.caption, styles.reportDate]}>{report.evidence.length} ảnh hiện trường</Text>
                 </View>
-                <View style={styles.reportFooter}>
-                  <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
-                  <MaterialIcons name="photo-library" size={12} color={colors.secondary} />
-                  <Text style={[typography.caption, styles.reportDate]}>
-                    {report.evidence.length} ảnh hiện trường
-                  </Text>
+                <View style={[styles.reportTail, compactRows && styles.compactTail]}>
+                  <Text style={[typography.caption, styles.routingValue]}>{routing}</Text>
+                  <MaterialIcons name="chevron-right" size={18} color={colors.secondary} accessible={false} />
                 </View>
-              </Card>
-            </AnimatedPressable>
-          ))}
-        </View>
+              </View>
+            </AnimatedPressable>;
+          })}
+        </View> : null
       )}
       {enabled && query.hasNextPage ? <Button appearance="warm" variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
       </View>
@@ -221,12 +213,14 @@ interface ActionCardProps {
   icon: 'add-circle' | 'search';
   primary?: boolean;
   title: string;
-  description: string;
+  description?: string;
   onPress: () => void;
   testID?: string;
 }
 
 function ActionCard({ icon, title, description, onPress, testID, primary }: ActionCardProps) {
+  const { colors, isDark } = useRoadGuardTheme();
+  const styles = isDark ? darkStyles : lightStyles;
   return (
     <AnimatedPressable
       onPress={onPress}
@@ -241,7 +235,7 @@ function ActionCard({ icon, title, description, onPress, testID, primary }: Acti
         </View>
         <View style={styles.actionText}>
           <Text style={[typography.titleMd, styles.actionTitle, primary && styles.primaryActionText]}>{title}</Text>
-          <Text style={[typography.bodyMd, styles.actionDescription, primary && styles.primaryActionText]}>{description}</Text>
+          {description ? <Text style={[typography.caption, styles.actionDescription, primary && styles.primaryActionText]}>{description}</Text> : null}
         </View>
         <MaterialIcons name="chevron-right" size={22} color={primary ? colors.onPrimary : colors.secondary} />
       </Card>
@@ -263,119 +257,99 @@ function formatDate(iso: string) {
   });
 }
 
-const styles = StyleSheet.create({
-  homeScroll: { backgroundColor: reporterTerrain.header, padding: 0, paddingBottom: 0, flexGrow: 1 },
-  hero: { backgroundColor: reporterTerrain.header },
-  heroContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg, gap: spacing.lg },
-  heroTitle: { ...typography.headlineLg, fontSize: 32, lineHeight: 42, color: reporterTerrain.onHeader, paddingTop: spacing.md, paddingBottom: spacing.lg },
-  homeBody: { flexGrow: 1, backgroundColor: colors.background, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.lg },
-  profileBtn: {
-    width: 48,
-    minHeight: 48,
-    backgroundColor: colors.primary,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileBtnPressed: {
-    opacity: 0.7,
-    backgroundColor: reporterTerrain.headerPressed,
-  },
-  actions: {
-    gap: spacing.md,
-    marginBottom: spacing.lg,
-  },
-  primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
-  actionWrapper: {
-    borderRadius: radius.xl,
-    overflow: 'hidden',
-  },
-  actionPressed: {
-    opacity: 0.85,
-  },
-  actionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    ...reporterCard,
-  },
-  actionIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    backgroundColor: reporterAppearance.pressed,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryActionText: { color: colors.onPrimary },
-  primaryActionIcon: { backgroundColor: colors.primaryDark },
-  actionText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  actionTitle: {
-    color: colors.onSurface,
-  },
-  actionDescription: {
-    color: colors.secondary,
-  },
-  sectionTitle: {
-    ...typography.titleLg,
-    color: colors.onSurface,
-    flex: 1,
-  },
-  pressed: { backgroundColor: reporterAppearance.pressed },
-  recoveryCard: { ...reporterCard, padding: spacing.sm, marginBottom: spacing.md },
-  recoveryHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, minHeight: 56, borderRadius: radius.md },
-  recoveryText: { flex: 1, minWidth: 0 },
-  recoveryTitle: { color: colors.onSurface, fontFamily: 'Roboto-Medium' },
-  recoveryCopy: { color: colors.secondary },
-  recoveryDetails: { paddingHorizontal: spacing.sm, gap: spacing.sm, paddingBottom: spacing.sm },
-  recoveryItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
-  recoveryResult: { backgroundColor: reporterAppearance.pressed, borderRadius: radius.md, padding: spacing.sm },
-  refreshButton: { width: 48, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
-  hintCard: {
-    ...reporterCard,
-    backgroundColor: colors.surfaceAlt,
-  },
-  hintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  hintText: {
-    flex: 1,
-    color: colors.secondary,
-  },
-  reportList: {
-    gap: spacing.md,
-  },
-  reportCard: {
-    gap: spacing.sm,
-    ...reporterCard,
-  },
-  reportHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  reportDescription: { fontFamily: 'Roboto-Bold', flex: 1, color: colors.neutral },
-  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
-  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
-  reportFooter: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing.sm,
-    columnGap: spacing.sm,
-    flexWrap: 'wrap',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  reportDate: {
-    color: colors.secondary,
-  },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header, tones } = theme;
+  const reporterAppearance = getReporterAppearance(theme);
+  const reporterCard = reporterAppearance.card;
+  return StyleSheet.create({
+    homeScroll: { backgroundColor: colors.background, padding: 0, paddingBottom: 0, flexGrow: 1 },
+    homeBody: { flexGrow: 1, backgroundColor: colors.background, paddingHorizontal: spacing.screenMargin, paddingTop: spacing.sm, paddingBottom: spacing.lg },
+    profileBtn: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
+    profileBtnPressed: { backgroundColor: header.pressed },
+    actions: { gap: spacing.sm, marginBottom: spacing.md },
+    primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
+    actionWrapper: {
+      borderRadius: radius.lg,
+      overflow: 'hidden',
+    },
+    actionPressed: {
+      opacity: 0.85,
+    },
+    actionCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 64,
+      padding: spacing.sm + spacing.xs,
+      gap: spacing.sm + spacing.xs,
+      ...reporterCard,
+    },
+    actionIcon: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.full,
+      backgroundColor: tones.accent.background,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryActionText: { color: colors.onPrimary },
+    primaryActionIcon: { backgroundColor: colors.overlay },
+    actionText: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    actionTitle: {
+      color: colors.onSurface,
+    },
+    actionDescription: {
+      color: colors.secondary,
+    },
+    sectionTitle: {
+      ...typography.titleLg,
+      color: colors.onSurface,
+      flex: 1,
+    },
+    pressed: { backgroundColor: reporterAppearance.pressed },
+    recoveryCard: { ...reporterCard, padding: spacing.sm, marginBottom: spacing.md },
+    recoveryHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, minHeight: 56, borderRadius: radius.md },
+    recoveryText: { flex: 1, minWidth: 0 },
+    recoveryTitle: { color: colors.onSurface, fontFamily: 'Roboto-Medium' },
+    recoveryCopy: { color: colors.secondary },
+    recoveryDetails: { paddingHorizontal: spacing.sm, gap: spacing.sm, paddingBottom: spacing.sm },
+    recoveryItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
+    recoveryResult: { backgroundColor: reporterAppearance.pressed, borderRadius: radius.md, padding: spacing.sm },
+    refreshButton: { width: 48, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
+    sectionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+    hintCard: {
+      ...reporterCard,
+      backgroundColor: colors.surfaceAlt,
+    },
+    hintRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    hintText: {
+      flex: 1,
+      color: colors.secondary,
+    },
+    ...reporterListStyles(theme),
+    reportTail: { width: '33%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2 },
+    routingValue: { color: colors.neutral, flexShrink: 1, textAlign: 'right', fontFamily: 'Roboto-Medium' },
+    reportDescription: { color: colors.neutral },
+    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+    reportFooter: {
+      columnGap: spacing.xs + 2,
+      flexWrap: 'wrap',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    reportDate: {
+      color: colors.secondary,
+    },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

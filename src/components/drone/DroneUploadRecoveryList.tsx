@@ -6,8 +6,8 @@ import { listDroneUploadRecovery } from '../../api/droneTaskJournal';
 import { operatorTaskDisplayCode } from '../../api/operator-task-view';
 import { useOperatorReadScope } from '../../hooks/useOperatorReadScope';
 import { Card } from '../Card';
-import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
-import { operatorAppearance } from './appearance';
+import { spacing } from '../../design-tokens';
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 
 type Row = Awaited<ReturnType<typeof listDroneUploadRecovery>>[number];
 const statusLabel = (row: Row) => row.cancelUnknown ? 'Cần đối soát yêu cầu hủy' : row.cancelled ? 'Máy chủ đã xác nhận hủy' : row.includedInDataset ? 'Tệp thuộc hồ sơ đã nộp' : row.transportInterrupted ? 'Truyền tệp gián đoạn · Các phần đã tải được giữ' : ({
@@ -19,6 +19,7 @@ const statusLabel = (row: Row) => row.cancelUnknown ? 'Cần đối soát yêu c
 
 /** Read-only discovery. All transfer and reconciliation stays in the guarded upload workflow. */
 export function DroneUploadRecoveryList() {
+  const { colors, appearance: operatorAppearance, styles } = useOperatorStyles(createStyles);
   const scope = useOperatorReadScope('upload-recovery'), router = useRouter();
   const [rows,setRows] = useState<Row[]>([]), [dataScope,setDataScope] = useState<string|null>(null);
   const [busy,setBusy] = useState(false), [error,setError] = useState(false), [expanded,setExpanded] = useState(false);
@@ -33,14 +34,15 @@ export function DroneUploadRecoveryList() {
   useEffect(()=>{setRows([]);setDataScope(null);setExpanded(false);setBusy(false);setError(false);lock.current=false;void load();},[scope.key]);
   if (!scope.key) return null;
   const visible = dataScope === scope.key ? rows : [];
+  const peerIds = visible.map(item => item.taskId);
   const history = visible.filter(row=>row.cancelled || row.includedInDataset || row.status==='DATASET_CONFIRMED');
   const pending = visible.filter(row=>!history.includes(row));
   const renderRow = (row:Row) => <Pressable key={row.key} testID={`upload-recovery-${row.key}`} accessibilityRole="button"
-    accessibilityLabel={`${operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}, ${statusLabel(row)}, mở hồ sơ`}
+    accessibilityLabel={`${operatorTaskDisplayCode(row.taskId, null, peerIds)}, ${statusLabel(row)}, mở hồ sơ`}
     onPress={()=>{if(scope.capture()())router.push(`/(drone)/upload?taskId=${encodeURIComponent(row.taskId)}`);}}
     style={({pressed})=>[styles.row,pressed&&styles.pressed]}>
     <MaterialIcons name={row.kind==='DRONE_DATASET_INTENT'?'folder-open':'video-library'} size={24} color={colors.secondary}/>
-    <View style={styles.copy}><Text style={styles.title}>{operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}</Text>
+    <View style={styles.copy}><Text style={styles.title}>{operatorTaskDisplayCode(row.taskId, null, peerIds)}</Text>
       <Text style={styles.caption}>{statusLabel(row)}</Text>
       {row.partCount>0 && !row.cancelled ? <Text style={styles.caption}>{row.partCount} phần tải đã được lưu</Text>:null}
     </View><MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
@@ -60,7 +62,7 @@ export function DroneUploadRecoveryList() {
     {error?<Text accessibilityRole="alert" style={styles.caption}>Không đọc được hồ sơ tải lên. Dữ liệu vẫn được giữ; hãy thử đọc lại.</Text>:null}
   </Card>;
 }
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   heading:{flexDirection:'row',alignItems:'center',gap:12}, headingText:{...typography.titleMd,color:colors.neutral,flex:1},
   refresh:{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center',borderRadius:12,backgroundColor:colors.accentSoft,borderWidth:1,borderColor:colors.border},
   row:{minHeight:76,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:12,borderBottomWidth:1,borderBottomColor:colors.border},

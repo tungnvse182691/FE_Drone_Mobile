@@ -2,10 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Animated, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { uploadedRatio, type UploadQueueItem } from '../../store/uploads';
-import { warmColors as colors, radius, warmTypography as typography } from '../../design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, warmTypography as typography } from '../../design-tokens';
+import { useRoadGuardTheme } from '../../hooks/useRoadGuardTheme';
 
 /** Presentation only: confirmed parts measure transfer, never server verification. */
 export function PhotoUploadStatus({ item, index, active = false, progressPercent }: { item?: UploadQueueItem; index: number; active?: boolean; progressPercent?: number }) {
+  const { colors, header, isDark } = useRoadGuardTheme();
+  const styles = isDark ? darkStyles : lightStyles;
   const [reduceMotion, setReduceMotion] = useState(true);
   const fade = useRef(new Animated.Value(1)).current;
   useEffect(() => {
@@ -47,7 +50,7 @@ export function PhotoUploadStatus({ item, index, active = false, progressPercent
     style={[styles.overlay, busy && styles.busy]}>
     <Animated.View style={[styles.content, { opacity: fade }]}>
       {busy ? <View style={styles.indicator}>
-        {percent === undefined ? <ActivityIndicator size="small" color={colors.surface} animating={!reduceMotion} hidesWhenStopped={false} /> :
+        {percent === undefined ? <ActivityIndicator size="small" color={header.text} animating={!reduceMotion} hidesWhenStopped={false} /> :
           <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: percent }} style={styles.ring}>
             <View style={[styles.half, styles.rightHalf]}><View style={[styles.arc, styles.rightArc, { transform: [{ rotate: `${Math.min(percent, 50) * 3.6 - 135}deg` }] }]} /></View>
             <View style={[styles.half, styles.leftHalf]}><View style={[styles.arc, styles.leftArc, { transform: [{ rotate: `${Math.max(0, percent - 50) * 3.6 + 45}deg` }] }]} /></View>
@@ -59,22 +62,28 @@ export function PhotoUploadStatus({ item, index, active = false, progressPercent
     </Animated.View>
   </View>;
 }
-const styles = StyleSheet.create({
-  overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: 'transparent' },
-  busy: { backgroundColor: 'rgba(0,0,0,0.18)' },
-  content: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  indicator: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: 'rgba(26,29,32,0.72)', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  ring: { width: 36, height: 36, borderRadius: 18, borderWidth: 3, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
-  half: { position: 'absolute', top: -3, width: 18, height: 36, overflow: 'hidden' },
-  rightHalf: { right: -3 },
-  leftHalf: { left: -3 },
-  arc: { position: 'absolute', width: 36, height: 36, borderRadius: 18, borderWidth: 3, borderColor: 'transparent', borderTopColor: colors.surface, borderRightColor: colors.surface },
-  rightArc: { right: 0 },
-  leftArc: { left: 0 },
-  percent: { color: colors.surface, fontSize: 12, lineHeight: 18 },
-  badge: { position: 'absolute', left: 4, top: 4, borderRadius: radius.full, backgroundColor: colors.surface, padding: 1 },
-  caption: { position: 'absolute', bottom: 4, left: 3, right: 3, borderRadius: radius.sm, backgroundColor: 'rgba(26,29,32,0.82)', paddingVertical: 2 },
-  failureCaption: { backgroundColor: colors.surface },
-  failureLabel: { color: colors.secondary },
-  label: { color: colors.surface, textAlign: 'center', fontSize: 12, lineHeight: 18 },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header } = theme;
+  return StyleSheet.create({
+    overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: 'transparent' },
+    busy: { backgroundColor: 'rgba(0,0,0,0.18)' },
+    content: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    indicator: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: header.background, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+    ring: { width: 36, height: 36, borderRadius: 18, borderWidth: 3, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center', justifyContent: 'center' },
+    half: { position: 'absolute', top: -3, width: 18, height: 36, overflow: 'hidden' },
+    rightHalf: { right: -3 },
+    leftHalf: { left: -3 },
+    arc: { position: 'absolute', width: 36, height: 36, borderRadius: 18, borderWidth: 3, borderColor: 'transparent', borderTopColor: header.mark, borderRightColor: header.mark },
+    rightArc: { right: 0 },
+    leftArc: { left: 0 },
+    percent: { color: header.text, fontSize: 12, lineHeight: 18 },
+    badge: { position: 'absolute', left: 4, top: 4, borderRadius: radius.full, backgroundColor: colors.surface, padding: 1 },
+    caption: { position: 'absolute', bottom: 4, left: 3, right: 3, borderRadius: radius.sm, backgroundColor: header.background, paddingVertical: 2 },
+    failureCaption: { backgroundColor: colors.surface },
+    failureLabel: { color: colors.secondary },
+    label: { color: header.text, textAlign: 'center', fontSize: 12, lineHeight: 18 },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

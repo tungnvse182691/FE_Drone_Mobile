@@ -1,17 +1,18 @@
+import { RoadGuardHeader } from '../../src/components/AppHeader';
 import { useOperatorWorkPackage } from '../../src/hooks/useOperatorWorkPackage';
 import { DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import React, { useState } from 'react';
-import { ImageBackground, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Card } from '../../src/components/Card';
 import { Chip } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
-import { operatorAppearance } from '../../src/components/drone/appearance';
+import { radius, spacing } from '../../src/design-tokens';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
 /**
@@ -71,6 +72,7 @@ function compactTechnicalId(value: string): string {
 }
 
 export default function DroneWorkPackageScreen() {
+  const { colors, typography, styles } = useOperatorStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ code?: string; taskId?: string }>();
   const target = params.taskId || params.code || '';
@@ -291,18 +293,7 @@ export default function DroneWorkPackageScreen() {
       <SafeAreaScreen appearance="operator"
         scroll
         header={
-          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              accessibilityLabel="Quay lại"
-              hitSlop={8}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            >
-              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
-            </Pressable>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Gói công việc</Text>
-          </ImageBackground>
+          <RoadGuardHeader title="Gói công việc" onBack={() => router.back()} />
         }
       >
         {renderBody()}
@@ -311,7 +302,7 @@ export default function DroneWorkPackageScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   technicalDetails: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 8, paddingTop: 16 },
   technicalVersions: { backgroundColor: colors.shell, borderRadius: 10, padding: 12, gap: 12 },
   technicalRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 4 },
@@ -344,7 +335,7 @@ const styles = StyleSheet.create({
   taskCode: { ...typography.bodyMd, fontFamily:'Roboto-Medium', fontVariant:['tabular-nums'], color:colors.neutral, backgroundColor:colors.shell, paddingHorizontal:10, paddingVertical:6, borderRadius:8 },
   groupLabel: { ...typography.labelSm, color: colors.secondary, marginTop: 16, marginBottom: 4 },
   divider: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 12 },
-  emptyEvidence: { minHeight: 150, borderStyle: 'dashed', borderWidth: 1, borderColor: colors.border, borderRadius: 12, alignItems: 'center', justifyContent: 'center', padding: 16, gap: 12, backgroundColor: colors.surfaceAlt, marginTop: 16 },
+  emptyEvidence: { minHeight: 68, borderStyle: 'dashed', borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', padding: spacing.cardPadding, gap: spacing.sm, backgroundColor: colors.surfaceAlt, marginTop: 12 },
   screen: {
     flex: 1,
   },
@@ -373,7 +364,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   mapCard: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, backgroundColor:colors.shell, marginBottom:12 },
-  card: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, marginBottom:12 },
+  card: { ...operatorAppearance.card, borderColor: colors.border, marginBottom: 12, padding: spacing.cardPadding },
   scopeCard: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, marginBottom:12 },
   scopeTitle: {
     color: colors.neutral,
@@ -407,38 +398,11 @@ const styles = StyleSheet.create({
   infoValue: {
     color:colors.neutral, flexGrow:1, flexBasis:160, flexShrink:1, fontFamily:'Roboto-Medium', textAlign:'right',
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.sm,
-    backgroundColor: reporterTerrain.header,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  topBarTitle: {
-    flex: 1, minWidth: 0,
-    color: reporterTerrain.onHeader,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: reporterTerrain.headerPressed,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
   technicalToggle: {
     minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });

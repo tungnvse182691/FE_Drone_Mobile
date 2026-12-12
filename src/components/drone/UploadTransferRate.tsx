@@ -1,10 +1,12 @@
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import React, { useEffect, useState } from 'react';
 import { AppState, StyleSheet, Text } from 'react-native';
-import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
+
 import { uploadBytesPerSecond, uploadRateNow, type UploadRateSample } from './uploadRate';
 
 /** Mounted only during upload; do not show network speed for local preparation or verification. */
 export function UploadTransferRate({sample}:{sample:UploadRateSample | null}) {
+  const { styles } = useOperatorStyles(createStyles);
   const [now, setNow] = useState(uploadRateNow);
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -21,4 +23,4 @@ export function UploadTransferRate({sample}:{sample:UploadRateSample | null}) {
     : rate >= 1_000 ? `${(rate/1_000).toFixed(1).replace('.',',')} KB/s` : `${rate.toFixed(0)} B/s`;
   return <Text testID="upload-transfer-rate" style={styles.rate}>Tốc độ tải TB · {value}</Text>;
 }
-const styles = StyleSheet.create({rate:{...typography.bodyMd,color:colors.secondary,fontVariant:['tabular-nums']}});
+const createStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({rate:{...typography.bodyMd,color:colors.secondary,fontVariant:['tabular-nums']}});

@@ -5,7 +5,8 @@ import { CrewPressable as Pressable } from './CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { crewReadGuard, currentQueueIdentity, readAssignedRepairFacts } from '../../api/crewSafetyWorkflow';
 import { sameQueueIdentity } from '../../offline/upload-queue';
 import { crewHistoryTime } from './CrewTaskFacts';
@@ -17,6 +18,7 @@ import type { ReviewResource } from '../../api/crewReviewRequest';
 
 /** Current assigned Crew read projection. Mutations use separate durable command flows. */
 export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:string}) {
+  const { colors, styles } = useStyles();
   const [identity]=useState(currentQueueIdentity);
   const [facts,setFacts]=useState<Awaited<ReturnType<typeof readAssignedRepairFacts>>>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[expanded,setExpanded]=useState(true);
@@ -61,19 +63,19 @@ export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:stri
         <MaterialIcons name="refresh" size={24} color={colors.secondary}/>
       </Pressable>
     </View>
-    {busy?<Text accessibilityLiveRegion="polite" style={styles.notice}>Đang tải lại hồ sơ…</Text>:null}
-    {!busy&&error?<Text accessibilityLiveRegion="polite" style={styles.notice}>{error}</Text>:null}
-    {!busy&&assignmentChanged?<Text style={styles.notice}>Phân công sửa chữa đã thay đổi. Tải lại nhiệm vụ để xem hồ sơ hiện hành.</Text>:null}
+    {busy?<Text accessibilityLiveRegion="polite" style={[{ color: colors.onSurface }, styles.notice]}>Đang tải lại hồ sơ…</Text>:null}
+    {!busy&&error?<Text accessibilityLiveRegion="polite" style={[{ color: colors.onSurface }, styles.notice]}>{error}</Text>:null}
+    {!busy&&assignmentChanged?<Text style={[{ color: colors.onSurface }, styles.notice]}>Phân công sửa chữa đã thay đổi. Tải lại nhiệm vụ để xem hồ sơ hiện hành.</Text>:null}
     {!busy&&facts&&summary?<>
       <Pressable accessibilityRole="button" accessibilityState={{expanded}} onPress={()=>setExpanded(v=>!v)} style={styles.disclosure}>
-        <Text style={[typography.bodyMd,styles.flex]}>{summary}</Text>
+        <Text style={[{ color: colors.onSurface }, typography.bodyMd,styles.flex]}>{summary}</Text>
         <MaterialIcons name={expanded?'expand-less':'expand-more'} size={24} color={colors.secondary}/>
       </Pressable>
       {expanded?<View style={styles.group}>
-        {measureCount?<View style={styles.section}><Text style={typography.labelLg}>Biện pháp an toàn</Text>
+        {measureCount?<View style={styles.section}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Biện pháp an toàn</Text>
           {facts.measures.map(({data:m},index)=><View key={m.id} style={styles.row}>
             <MaterialIcons name={m.installedAt?'verified-user':'shield'} size={22} color={colors.brandGold}/>
-            <View style={styles.flex}><Text style={typography.labelLg}>Biện pháp {index+1} · {m.installedAt?'Đã lắp đặt':'Chưa lắp đặt'}</Text>
+            <View style={styles.flex}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Biện pháp {index+1} · {m.installedAt?'Đã lắp đặt':'Chưa lắp đặt'}</Text>
               {m.firstCheckDueAt?<Text style={styles.hint}>Hạn kiểm tra: {crewHistoryTime(m.firstCheckDueAt)}</Text>:null}
               <Text style={styles.hint}>{m.checks.length} lần kiểm tra · {new Set((m.eligibleEvidenceLinks??[]).map(l=>l.fileId)).size} ảnh đủ điều kiện</Text>
               {!m.installedAt?<Button appearance="warm" style={styles.action} variant="secondary" title="Xác nhận lắp đặt" onPress={()=>setInstallation({projectId,packageId:facts.context.packageId,itemId:facts.context.itemId,measureId:m.id})}/>:null}
@@ -85,13 +87,13 @@ export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:stri
             </View>
           </View>)}
         </View>:null}
-        {decision?<View style={styles.section}><Text style={typography.labelLg}>Quyết định cuối</Text>
-          <Text style={typography.bodyMd}>{decision.result==='CONFIRMED'?'Đã xác nhận kết quả':'Đã có quyết định từ quản lý'}</Text>
+        {decision?<View style={styles.section}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Quyết định cuối</Text>
+          <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>{decision.result==='CONFIRMED'?'Đã xác nhận kết quả':'Đã có quyết định từ quản lý'}</Text>
           <Text style={styles.hint}>{crewHistoryTime(decision.at)}</Text>
           <Button appearance="warm" variant="secondary" title="Yêu cầu xem xét lại" onPress={()=>setReview({projectId,taskId,packageId:facts.context.packageId,itemId:facts.context.itemId})}/>
         </View>:null}
-        {requests.length?<View style={styles.section}><Text style={typography.labelLg}>Yêu cầu xem xét đã gửi</Text>{requests.map(r=><View key={r.requestId} style={styles.request}>
-          <Text style={typography.bodyMd}>{r.reason}</Text><Text style={styles.hint}>{crewHistoryTime(r.at)}{decision&&r.decisionId!==decision.decisionId?' · Quyết định trước':''}</Text>
+        {requests.length?<View style={styles.section}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Yêu cầu xem xét đã gửi</Text>{requests.map(r=><View key={r.requestId} style={styles.request}>
+          <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>{r.reason}</Text><Text style={styles.hint}>{crewHistoryTime(r.at)}{decision&&r.decisionId!==decision.decisionId?' · Quyết định trước':''}</Text>
         </View>)}</View>:null}
       </View>:null}
     </>:null}
@@ -102,16 +104,20 @@ export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:stri
     {review?<CrewReviewRequest identity={identity} resource={review} onClose={()=>setReview(null)} onSaved={()=>void read()}/>:null}
   </>;
 }
-const styles=StyleSheet.create({
-  card:{gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
-  title:{...typography.titleMd,color:colors.neutral},
-  flex:{flex:1,minWidth:0},heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  icon:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',backgroundColor:colors.accentSubtle,borderRadius:radius.md,borderWidth:1,borderColor:colors.accentBorder},
-  action:{alignSelf:'flex-start',maxWidth:'100%',marginTop:spacing.sm,backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
-  disclosure:{minHeight:48,paddingHorizontal:spacing.sm,flexDirection:'row',alignItems:'center',gap:spacing.sm,backgroundColor:colors.accentSubtle,borderRadius:radius.md,borderWidth:1,borderColor:colors.accentBorder},
-  group:{gap:spacing.md},section:{gap:spacing.sm,paddingTop:spacing.md,borderTopWidth:1,borderTopColor:colors.border},
-  row:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,paddingVertical:spacing.xs},
-  hint:{...typography.caption,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
-  warning:{...typography.labelLg,color:colors.error},request:{gap:spacing.xs,paddingVertical:spacing.sm,paddingLeft:spacing.sm,borderLeftWidth:2,borderLeftColor:colors.accentBorder},
-  warningCard:{padding:spacing.sm,gap:spacing.sm,borderRadius:radius.md,borderWidth:1,borderColor:'#F1C8C4',backgroundColor:'#FFF5F4'},
+
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    card:{gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
+    title:{...typography.titleMd,color:colors.neutral},
+    flex:{flex:1,minWidth:0},heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    icon:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',backgroundColor:colors.accentSubtle,borderRadius:radius.md,borderWidth:1,borderColor:colors.accentBorder},
+    action:{alignSelf:'flex-start',maxWidth:'100%',marginTop:spacing.sm,backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
+    disclosure:{minHeight:48,paddingHorizontal:spacing.sm,flexDirection:'row',alignItems:'center',gap:spacing.sm,backgroundColor:colors.accentSubtle,borderRadius:radius.md,borderWidth:1,borderColor:colors.accentBorder},
+    group:{gap:spacing.md},section:{gap:spacing.sm,paddingTop:spacing.md,borderTopWidth:1,borderTopColor:colors.border},
+    row:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,paddingVertical:spacing.xs},
+    hint:{...typography.caption,color:colors.secondary},notice:{...typography.bodyMd,padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
+    warning:{...typography.labelLg,color:colors.error},request:{gap:spacing.xs,paddingVertical:spacing.sm,paddingLeft:spacing.sm,borderLeftWidth:2,borderLeftColor:colors.accentBorder},
+    warningCard:{padding:spacing.sm,gap:spacing.sm,borderRadius:radius.md,borderWidth:1,borderColor:'#F1C8C4',backgroundColor:'#FFF5F4'},
+  });
+  return { colors, styles };
 });

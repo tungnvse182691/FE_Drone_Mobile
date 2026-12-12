@@ -1,13 +1,14 @@
+import { RoadGuardHeader } from '../../src/components/AppHeader';
 import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useEffect, useRef, useState } from 'react';
 
-import { ImageBackground, ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
-import { operatorAppearance } from '../../src/components/drone/appearance';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
 import { RecordingDateTimeField } from '../../src/components/drone/RecordingDateTimeField';
 import { VideoPreparationStatus, type VideoPreparationState } from '../../src/components/drone/VideoPreparationStatus';
 import { UploadTransferRate } from '../../src/components/drone/UploadTransferRate';
@@ -16,7 +17,7 @@ import { formatVideoBytes, videoPreparationError } from '../../src/components/dr
 import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { radius, spacing } from '../../src/design-tokens';
 import { cancelOperatorUploadSession, orchestrateDroneUpload, operatorDatasetScope, readOperatorDatasetReadback, reconcileDroneDataset, submitDroneDataset, replayDroneDataset, type DroneDatasetPlan } from '../../src/api/droneDatasetWorkflow';
 import { openDroneUploadJournal, type DroneUploadIntent } from '../../src/api/droneTaskJournal';
 import { getOperatorSurveyTaskDetailReal, listEligibleOperatorDronesReal, type EligibleDroneDto } from '../../src/api/droneApi';
@@ -39,6 +40,7 @@ function warrantyDateLabel(value: string): string {
 }
 
 export default function DroneUploadScreen() {
+  const { colors, typography, appearance: operatorAppearance, styles } = useOperatorStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ code?: string; taskId?: string; projectId?: string }>();
   const scope = useOperatorReadScope(params.taskId ?? '');
@@ -597,10 +599,8 @@ export default function DroneUploadScreen() {
       </View></View>:!preparation?<Text style={styles.caption}>Chọn video từ thiết bị để bắt đầu.</Text>:null}
     </Card>;
   };
-  return <SafeAreaScreen appearance="operator" scroll header={<ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.header}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={handleBack} android_ripple={{color:reporterTerrain.headerPressed}} style={[styles.iconButton,styles.headerBack]}><MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/></Pressable>
-    <View style={{flex:1,minWidth:0}}><Text style={[styles.heading,styles.headerTitle]}>Dữ liệu khảo sát</Text><Text style={[styles.caption,styles.headerCaption]}>{params.taskId?`Nhiệm vụ ${operatorTaskDisplayCode(params.taskId)}`:'Chọn nhiệm vụ để tiếp tục'}</Text></View>
-  </ImageBackground>}>
+  return <SafeAreaScreen appearance="operator" scroll header={<RoadGuardHeader title="Dữ liệu khảo sát" onBack={handleBack} />}>
+    {params.taskId ? <Text style={styles.taskCaption}>Nhiệm vụ {operatorTaskDisplayCode(params.taskId)}</Text> : null}
     {!submitting&&!received&&!datasetLocksDraft?<>
     {!params.taskId?<Button appearance="warm" title="Chọn nhiệm vụ từ máy chủ" variant="secondary" onPress={()=>router.push('/(drone)/requests')}/>:null}
     <Card style={styles.card}>
@@ -674,14 +674,11 @@ export default function DroneUploadScreen() {
     </>:null}
   </SafeAreaScreen>;
 }
-const styles=StyleSheet.create({
+const createStyles = ({ colors, typography, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   input:{...typography.bodyMd,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:14,color:colors.secondary,minHeight:52},
   progressTrack:{height:5,borderRadius:4,backgroundColor:colors.border,overflow:'hidden'},
   progressFill:{height:5,backgroundColor:colors.primary},
-  header:{flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:spacing.screenMargin,paddingVertical:8,backgroundColor:reporterTerrain.header,borderBottomWidth:1,borderBottomColor:colors.border},
-  headerTitle:{color:reporterTerrain.onHeader},
-  headerCaption:{color:reporterTerrain.onHeaderMuted},
-  headerBack:{backgroundColor:reporterTerrain.headerPressed,borderColor:reporterTerrain.headerPressed},
+  taskCaption:{...typography.caption,color:colors.muted,marginBottom:spacing.sm},
   card:{...operatorAppearance.card,borderColor:colors.border,marginBottom:16,gap:12},
   row:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:10},
   heading:{...typography.titleMd,fontFamily:'Roboto-Medium',color:colors.neutral,flex:1,minWidth:0},

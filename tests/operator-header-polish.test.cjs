@@ -14,25 +14,27 @@ function header(role, props = {}, router = {}) {
   return s;
 }
 
-test('premium header sizing is isolated to Operator compact; Crew and Reporter keep their presentation', () => {
-  for (const [role, variant, size, brandSize, subtitleSize] of [
-    ['DRONE_OPERATOR', 'operatorCompact', '100%', 14, 14],
-    ['DRONE_OPERATOR', undefined, 36, 16, 12],
-    ['REPAIR_CREW', 'operatorCompact', '100%', 14, 14],
-    ['REPORTER', 'operatorCompact', 36, 16, 12],
+test('V4 masthead and scalable page title are shared across the Mobile roles', () => {
+  for (const [role, variant] of [
+    ['DRONE_OPERATOR', 'operatorCompact'], ['DRONE_OPERATOR', undefined],
+    ['REPAIR_CREW', 'operatorCompact'], ['REPORTER', 'operatorCompact'],
   ]) {
     const s = header(role, { variant });
     try {
-      const logo = s.nodes().find(n => n.type === 'Image');
-      assert.equal(flatten(logo.props.style).width, size);
-      assert.equal(flatten(logo.props.style).height, size);
-      const brand = s.nodes().find(n => n.type === 'Text' && n.props.children?.includes((role === 'REPAIR_CREW' || (role === 'DRONE_OPERATOR' && variant === 'operatorCompact')) ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'));
-      const subtitle = s.nodes().find(n => n.type === 'Text' && n.props.children?.includes('Nhiệm vụ khảo sát'));
-      assert.equal(flatten(brand.props.style).fontFamily, (role === 'REPAIR_CREW' || (role === 'DRONE_OPERATOR' && variant === 'operatorCompact')) ? 'Roboto-Medium' : 'Sansation');
-      assert.equal(flatten(brand.props.style).fontSize, brandSize);
-      assert.equal(flatten(subtitle.props.style).fontSize, subtitleSize);
+      const nodes = s.nodes();
+      const theme = s.h.load('src/design-tokens.ts').getRoadGuardTheme();
+      const mark = nodes.find(n => n.type === 'View' && flatten(n.props.style).backgroundColor === theme.header.mark);
+      assert.equal(flatten(mark.props.style).width, 34);
+      assert.equal(flatten(mark.props.style).height, 34);
+      const brand = nodes.find(n => n.type === 'Text' && n.props.children.includes('HOÀNG HẢI'));
+      assert.equal(flatten(brand.props.style).fontFamily, 'Roboto-Medium');
+      assert.equal(flatten(brand.props.style).color, theme.header.accent);
       assert.notEqual(brand.props.allowFontScaling, false);
-      assert.equal(subtitle.props.numberOfLines, undefined);
+      const subtitles = nodes.filter(n => n.type === 'Text' && n.props.accessibilityRole === 'header');
+      assert.equal(subtitles.length, 1);
+      assert.equal(subtitles[0].props.children[0], 'Nhiệm vụ khảo sát');
+      assert.equal(flatten(subtitles[0].props.style).fontSize, theme.typography.headlineLg.fontSize);
+      assert.equal(subtitles[0].props.numberOfLines, undefined);
     } finally { s.unmount(); }
   }
 });

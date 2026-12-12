@@ -1,17 +1,17 @@
 import { reporterReportCode } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
-import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
+import { getReporterAppearance, reporterListStyles } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { Card } from '../../src/components/Card';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -24,6 +24,12 @@ import { publishedRepairProgress } from '../../src/api/reporterProgress';
 const LOAD_ERROR = 'Không tải được danh sách phản ánh. Vui lòng thử lại.';
 
 export default function ReporterTrackScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, header, isDark, tones } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
+  const { width, fontScale } = useWindowDimensions();
+  const compactRows = width / Math.max(fontScale, 1) < 350;
+  const reporterAppearance = getReporterAppearance(theme);
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
@@ -34,6 +40,7 @@ export default function ReporterTrackScreen() {
   const { refetch } = query;
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
   const reports = enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : [];
+  const reportIds = reports.map(report => report.id);
   const loading = enabled && query.isFetching && !query.isFetchingNextPage;
   const error = query.isError && enabled ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
   const load = () => { if (enabled) void query.refetch(); };
@@ -44,7 +51,7 @@ export default function ReporterTrackScreen() {
         <Pressable testID="refresh-reports" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
           accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
           onPress={load} style={styles.refreshButton}>
-          {loading ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
+          {loading ? <ActivityIndicator size="small" color={header.text} /> : <MaterialIcons name="refresh" size={24} color={header.text} />}
         </Pressable>
       } />
       <ScrollView
@@ -64,7 +71,7 @@ export default function ReporterTrackScreen() {
           <ActivityIndicator size="small" color={colors.brandGold} />
           <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text>
         </View> : null}
-        {!enabled ? <Text>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
+        {!enabled ? <Text style={[typography.bodyMd, styles.metaText]}>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
         {enabled && !query.isPending && !error && reports.length === 0 ? (
           <EmptyState
             icon="inbox"
@@ -75,53 +82,50 @@ export default function ReporterTrackScreen() {
           />
         ) : null}
 
-        <View style={styles.list}>
-          {reports.map((report) => {
+        {reports.length > 0 ? <View style={styles.list}>
+          {reports.map((report, index) => {
             const progress = publishedRepairProgress(report.repairProgress);
-            return (
-            <AnimatedPressable
+            const routing = report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến'
+              : report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : 'Chưa có thông tin phân tuyến';
+            const progressTone = progress ? (progress.tone === 'success' ? tones.success : progress.tone === 'secondary' ? tones.neutral : tones.info) : null;
+            return <AnimatedPressable
               key={report.id}
               style={styles.reportTouch}
               android_ripple={{ color: reporterAppearance.pressed, foreground: true }}
-              onPress={() =>
-                router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })
-              }
+              onPress={() => router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })}
               accessibilityRole="button"
               accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
             >
-              <Card style={styles.reportCard}>
-                <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reports.map(item => item.id))} style={typography.caption} />
-                <View style={styles.reportHeader}>
-                  <Text style={[typography.titleMd, styles.description]} numberOfLines={2}>
+              {index > 0 ? <View style={styles.rowDivider} /> : null}
+              <View style={[styles.reportRow, compactRows && styles.compactRow]}>
+                <View style={styles.reportGlyph}>
+                  <MaterialIcons name="description" size={20} color={tones.accent.foreground} accessible={false} />
+                </View>
+                <View style={styles.reportCopy}>
+                  <Text style={[typography.labelLg, styles.description]} numberOfLines={compactRows ? undefined : 2}>
                     {report.description || 'Chưa có mô tả'}
                   </Text>
-                  <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+                  <View style={styles.metaRow}>
+                    <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.metaText]} />
+                    <Text style={[typography.caption, styles.metaText]}>{formatDate(report.createdAt)}</Text>
+                  </View>
+                  <View style={styles.metaRow}>
+                    <Text style={[typography.caption, styles.metaText]}>{report.evidence.length} ảnh hiện trường</Text>
+                    {report.supplements.length > 0 ? <Text style={[typography.caption, styles.metaText]}>· {report.supplements.length} bổ sung</Text> : null}
+                  </View>
+                  {progress && progressTone ? <View testID="repair-progress" style={[styles.progressChip, { backgroundColor: progressTone.background }]}>
+                    <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={15} color={progressTone.foreground} accessible={false} />
+                    <Text style={[typography.caption, { color: progressTone.foreground, flexShrink: 1 }]}>{progress.label}</Text>
+                  </View> : null}
                 </View>
-                <View style={styles.routingChip}>
-                  <Text style={[typography.caption, styles.metaText]}>
-                    {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
-                  </Text>
+                <View style={[styles.reportTail, compactRows && styles.compactTail]}>
+                  <Text style={[typography.caption, styles.routingValue]}>{routing}</Text>
+                  <MaterialIcons name="chevron-right" size={18} color={colors.secondary} accessible={false} />
                 </View>
-                {progress ? <View testID="repair-progress" style={[styles.progressChip, { borderColor: colors[progress.tone] }]}>
-                  <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={16} color={colors[progress.tone]} />
-                  <Text style={[typography.caption, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
-                </View> : null}
-                <View style={styles.metaRow}>
-                  <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
-                  <MaterialIcons name="photo-library" size={14} color={colors.secondary} />
-                  <Text style={[typography.caption, styles.metaText]}>
-                    {report.evidence.length} ảnh hiện trường
-                  </Text>
-                  {report.supplements.length > 0 ? (
-                    <Text style={[typography.caption, styles.metaText]}>
-                      · {report.supplements.length} bổ sung
-                    </Text>
-                  ) : null}
-                </View>
-              </Card>
-            </AnimatedPressable>
-          );})}
-        </View>
+              </View>
+            </AnimatedPressable>;
+          })}
+        </View> : null}
         {enabled && query.hasNextPage ? <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
       </ScrollView>
     </SafeAreaView>
@@ -142,28 +146,24 @@ function formatDate(iso: string) {
   });
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: reporterTerrain.header },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.sm },
-  refreshButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
-  progressChip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%' },
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
-  error: { color: colors.error, flex: 1 },
-  list: { gap: spacing.md, marginTop: spacing.sm },
-  reportTouch: { borderRadius: radius.xl, overflow: 'hidden' },
-  reportCard: {
-    gap: spacing.sm,
-    ...reporterCard,
-  },
-  reportHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  reportDate: { color: colors.secondary, marginRight: spacing.xs },
-  description: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Bold' },
-  loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
-  metaRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
-  metaText: { color: colors.secondary },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header, tones } = theme;
+  return StyleSheet.create({
+    safe: { flex: 1, backgroundColor: header.background },
+    content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.sm },
+    refreshButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+    ...reporterListStyles(theme),
+    reportTail: { width: '33%', flexShrink: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2 },
+    routingValue: { color: colors.neutral, flexShrink: 1, textAlign: 'right', fontFamily: 'Roboto-Medium' },
+    progressChip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderRadius: radius.sm, paddingHorizontal: spacing.xs + 2, paddingVertical: 2, maxWidth: '100%' },
+    errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: tones.danger.background, borderRadius: radius.md, padding: spacing.sm + spacing.xs },
+    error: { color: colors.error, flex: 1 },
+    description: { color: colors.neutral },
+    loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+    metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
+    metaText: { color: colors.secondary },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

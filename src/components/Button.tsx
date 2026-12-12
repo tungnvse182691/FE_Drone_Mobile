@@ -1,10 +1,11 @@
 import React, { type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
-import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
+import { radius, spacing, typography } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 
 type ButtonVariant = 'primary' | 'secondary' | 'text';
 
-interface ButtonProps {
+export interface ButtonProps {
   appearance?: 'default' | 'warm';
   variant: ButtonVariant;
   onPress: () => void;
@@ -17,20 +18,22 @@ interface ButtonProps {
   pressedStyle?: StyleProp<ViewStyle>;
   disabledStyle?: StyleProp<ViewStyle>;
   disabledTextStyle?: StyleProp<TextStyle>;
+  progressPercent?: number;
+  progressAccessibilityLabel?: string;
 }
 
-const baseButtonStyle = {
-  borderRadius: radius.md,
-  justifyContent: 'center' as const,
-  alignItems: 'center' as const,
-  paddingVertical: 12,
-  paddingHorizontal: spacing.md,
-  minHeight: 48,
-};
-
-export function Button({ appearance = 'default', variant, onPress, disabled, loading = false, title, icon, style, textStyle, pressedStyle, disabledStyle, disabledTextStyle }: ButtonProps) {
+export function Button({ variant, onPress, disabled, loading = false, title, icon, style, textStyle, pressedStyle,
+  disabledStyle, disabledTextStyle, progressPercent, progressAccessibilityLabel }: ButtonProps) {
+  const { colors } = useRoadGuardTheme();
   const explicitlyDisabled = !!disabled;
   const isDisabled = explicitlyDisabled || !!loading;
+  const isPrimary = variant === 'primary';
+  const isSecondary = variant === 'secondary';
+  const foreground = isPrimary ? colors.onPrimary : isSecondary ? colors.onSurface : colors.accentText;
+  const indicatorColor = explicitlyDisabled ? colors.disabledText : foreground;
+  const progress = progressPercent !== undefined && Number.isFinite(progressPercent)
+    ? Math.max(0, Math.min(100, Math.floor(progressPercent)))
+    : undefined;
 
   return (
     <Pressable
@@ -41,13 +44,11 @@ export function Button({ appearance = 'default', variant, onPress, disabled, loa
       accessibilityState={{ disabled: isDisabled, busy: loading }}
       style={({ pressed }) => [
         styles.base,
-        variant === 'primary' && [styles.primary, pressed && !isDisabled && styles.primaryPressed],
-        variant === 'secondary' && [styles.secondary, pressed && !isDisabled && styles.secondaryPressed],
-        variant === 'text' && styles.text,
-        appearance === 'warm' && warmStyles[variant],
-        appearance === 'warm' && pressed && !isDisabled && (variant === 'primary' ? warmStyles.primaryPressed : warmStyles.pressed),
+        isPrimary && { backgroundColor: pressed && !isDisabled ? colors.primaryDark : colors.primary },
+        isSecondary && [styles.outline, { backgroundColor: colors.surface, borderColor: colors.border }],
+        pressed && !isDisabled && !isPrimary && { backgroundColor: colors.surfaceHover },
         explicitlyDisabled && styles.disabled,
-        appearance === 'warm' && explicitlyDisabled && warmStyles.disabled,
+        explicitlyDisabled && { backgroundColor: colors.disabledBg, borderColor: colors.border },
         explicitlyDisabled && disabledStyle,
         style,
         pressed && !isDisabled && pressedStyle,
@@ -55,61 +56,39 @@ export function Button({ appearance = 'default', variant, onPress, disabled, loa
     >
       <View style={styles.content}>
         {icon ? <View style={styles.icon}>{icon}</View> : null}
-        <Text
-          style={[
-            typography.labelLg,
-            styles.label,
-            variant === 'primary' && styles.primaryText,
-            variant === 'secondary' && styles.secondaryText,
-            variant === 'text' && styles.textLabel,
-            appearance === 'warm' && [warmTypography.labelLg, { color: variant === 'primary' ? warmColors.onPrimary : warmColors.accentText }],
-            textStyle,
-            explicitlyDisabled && styles.disabledText,
-            appearance === 'warm' && explicitlyDisabled && { color: warmColors.disabledText },
-            explicitlyDisabled && disabledTextStyle,
-          ]}
-        >
-          {title}
-        </Text>
-        {loading ? <ActivityIndicator size="small" color={appearance === 'warm' ? (variant === 'primary' ? warmColors.onPrimary : warmColors.accentText) : (variant === 'primary' ? colors.neutral : colors.secondary)} /> : null}
+        <Text style={[
+          typography.labelLg,
+          styles.label,
+          { color: foreground },
+          textStyle,
+          explicitlyDisabled && styles.disabledText,
+          explicitlyDisabled && { color: colors.disabledText },
+          explicitlyDisabled && disabledTextStyle,
+        ]}>{title}</Text>
+        {loading && progress === undefined ? <ActivityIndicator size="small" color={indicatorColor} /> : null}
       </View>
+      {loading && progress !== undefined ? (
+        <View accessibilityRole="progressbar" accessibilityLabel={progressAccessibilityLabel ?? title}
+          accessibilityValue={{ min: 0, max: 100, now: progress }} style={styles.progress}>
+          <View style={[styles.track, { backgroundColor: indicatorColor + '35' }]}>
+            <View style={[styles.progressFill, { backgroundColor: indicatorColor, width: `${progress}%` }]} />
+          </View>
+          <Text style={[typography.labelSm, { color: indicatorColor }]}>{progress}%</Text>
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  base: baseButtonStyle,
-  content: {
-    maxWidth: '100%',
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-  },
-  icon: {
-    flexShrink: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: { flexShrink: 1, textAlign: 'center' },
-  primary: { backgroundColor: colors.primary },
-  primaryPressed: { backgroundColor: colors.primaryDark },
-  primaryText: { color: colors.onPrimary },
-  secondary: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.secondary },
-  secondaryPressed: { backgroundColor: colors.surfaceAlt },
-  secondaryText: { color: colors.neutral },
-  text: { backgroundColor: 'transparent' },
-  textLabel: { color: colors.secondary },
-  disabled: { opacity: 0.5 },
-  disabledText: { color: colors.secondary },
-});
-
-const warmStyles = StyleSheet.create({
-  primary: { backgroundColor: warmColors.primary, borderRadius: radius.lg },
-  secondary: { backgroundColor: warmColors.surface, borderColor: warmColors.accentBorder, borderRadius: radius.lg },
-  text: { backgroundColor: 'transparent' },
-  primaryPressed: { backgroundColor: warmColors.primaryDark },
-  pressed: { backgroundColor: warmColors.surfaceHover },
-  disabled: { opacity: 1, backgroundColor: warmColors.disabledBg, borderColor: warmColors.border },
+  base: { minHeight: 49, borderRadius: radius.md, justifyContent: 'center', alignItems: 'center', paddingVertical: 10, paddingHorizontal: spacing.md, gap: spacing.xs },
+  outline: { borderWidth: 1 },
+  content: { maxWidth: '100%', minWidth: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  icon: { flexShrink: 0, alignItems: 'center', justifyContent: 'center' },
+  label: { flexShrink: 1, textAlign: 'center', fontFamily: 'Roboto-Bold' },
+  disabled: { borderWidth: 1 },
+  disabledText: { fontFamily: 'Roboto-Medium' },
+  progress: { width: '100%', maxWidth: 270, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  track: { flex: 1, height: 5, borderRadius: radius.full, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: radius.full },
 });

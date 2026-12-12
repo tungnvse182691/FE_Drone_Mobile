@@ -1,9 +1,10 @@
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import React, { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
-import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
+
 
 const pad = (n: number) => String(n).padStart(2, '0');
 function parse(value: string): Date | null {
@@ -21,6 +22,7 @@ export function formatRecordingLocalTime(date: Date) {
 export function RecordingDateTimeField({value,onChangeText,disabled=false,error,subject='ghi hình'}: {
   value: string; onChangeText: (value: string) => void; disabled?: boolean; error?: string | null; subject?: string;
 }) {
+  const { theme, colors, styles } = useOperatorStyles(createStyles);
   const insets = useSafeAreaInsets();
   const [mode,setMode] = useState<'date'|'time'|null>(null);
   const [temp,setTemp] = useState(new Date());
@@ -44,7 +46,7 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error,
   };
   const nativePicker = mode && !disabled ? <DateTimePicker testID="recording-native-picker" value={temp} mode={mode}
     display={mode==='time'?'spinner':Platform.OS==='ios'?'inline':'calendar'}
-    locale="vi-VN" is24Hour themeVariant="light" textColor={colors.neutral} accentColor={colors.secondary}
+    locale="vi-VN" is24Hour themeVariant={theme.isDark ? "dark" : "light"} textColor={colors.neutral} accentColor={colors.secondary}
     onDismiss={()=>setMode(null)} onValueChange={(_,date)=>{
       if(!active.current || latest.current.disabled)return;
       const next=merge(date);
@@ -83,7 +85,7 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error,
     </Modal>:null}
   </View>;
 }
-const styles=StyleSheet.create({
+const createStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({
   container:{gap:8},fields:{flexDirection:'row',flexWrap:'wrap',gap:12},
   invalid:{borderColor:colors.error},
   errorRow:{flexDirection:'row',alignItems:'flex-start',gap:8},

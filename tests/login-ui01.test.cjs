@@ -19,29 +19,29 @@ test('Login password visibility preserves input and conceals again before dispat
  const recovery=s.nodes().find(n=>n.type==='Button'&&n.props.title==='Quên mật khẩu?');
  assert.equal(recovery.props.disabled,true);
  assert.equal(flat(recovery.props.disabledStyle).backgroundColor,'transparent');
- assert.equal(flat(recovery.props.disabledTextStyle).color,'#CEC2B9');
+ assert.equal(flat(recovery.props.disabledTextStyle).color,'#665D55');
  pending.resolve({});await login;await s.flush();s.unmount();
 });
 
-test('Cinematic Login keeps accessible native form, original branding and bounded scrolling',()=>{
+test('V4 Login keeps an accessible native form, the shared branding and bounded scrolling',()=>{
  const s=screen('app/(auth)/index.tsx');s.render();
  const errorSlot=s.nodes().find(n=>n.props.testID==='login-error-slot');
  assert.ok(errorSlot);assert.ok(flat(errorSlot.props.style).minHeight>=18);
- assert.equal(flat(s.nodes()[0].props.style).backgroundColor,'#241D19');
+ assert.equal(flat(s.nodes()[0].props.style).backgroundColor,'#EFECE6');
  const heading=s.nodes().find(n=>n.type==='Text'&&n.props.accessibilityRole==='header'&&n.props.children.includes('Đăng nhập'));
- assert.ok(heading);assert.equal(flat(heading.props.style).color,'#FFF6ED');
+ assert.ok(heading);assert.equal(flat(heading.props.style).color,'#171310');
  const scroll=s.nodes().find(n=>n.type==='ScrollView');const st=flat(scroll.props.contentContainerStyle);
  assert.equal(st.maxWidth,440);assert.equal(st.height,undefined);assert.equal(st.flexGrow,1);
  assert.equal(s.nodes().find(n=>n.type==='KeyboardAvoidingView').props.behavior,'height');
- const logo=s.nodes().find(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải');
- assert.equal(logo.props.style.width,112);assert.equal(logo.props.style.height,112);assert.equal(logo.props.resizeMode,'contain');
- assert.ok(s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('BÊ TÔNG HOÀNG HẢI')));
- assert.ok(!s.nodes().some(n=>n.type==='Text'&&String(n.props.children??'').includes('RoadGuard')));
+ const masthead=s.nodes().find(n=>n.type==='AppHeader');
+ assert.ok(masthead);assert.equal(masthead.props.showProfile,false);
+ assert.equal(masthead.props.subtitle,'');
+ assert.equal(s.nodes().filter(n=>n.props.accessibilityRole==='header'&&String(n.props.children)==='Đăng nhập').length,1);
  assert.equal(scroll.props.keyboardShouldPersistTaps,'handled');
  const email=s.nodes().find(n=>n.type==='InputField');assert.equal(email.props.autoCapitalize,'none');assert.equal(email.props.autoCorrect,false);
  const register=s.nodes().find(n=>n.props.accessibilityLabel==='Đăng ký tài khoản người phản ánh');assert.ok(flat(register.props.style({pressed:false})).minHeight>=48);
  const submit=s.nodes().find(n=>n.type==='Button'&&n.props.title==='Đăng nhập');assert.equal(submit.props.disabled,true);
- assert.ok(flat(submit.props.style).minHeight>=48);assert.equal(flat(submit.props.style).backgroundColor,'#AD450B');
+ assert.ok(flat(submit.props.style).minHeight>=48);assert.equal(flat(submit.props.style).backgroundColor,'#EFECE6');
  s.unmount();
 });
 
@@ -53,9 +53,10 @@ test('LOGIN-UI-01 Reporter recovery opens and closes without an auth request',as
  assert.ok(!s.nodes().some(n=>n.type==='ReporterPasswordReset'));s.unmount();
 });
 
-test('LOGIN-UI-01 recovery owns an opaque screen and avoids double Android keyboard resizing',async()=>{
+test('LOGIN-UI-01 recovery uses a dimmed modal sheet and avoids double Android keyboard resizing',async()=>{
  const s=screen('app/(auth)/index.tsx');s.render();await s.press('Quên mật khẩu?');s.render();
- const modal=s.nodes().find(n=>n.type==='Modal');assert.notEqual(modal.props.transparent,true);
+ const modal=s.nodes().find(n=>n.type==='Modal');assert.equal(modal.props.transparent,true);
+ assert.equal(modal.props.presentationStyle,'overFullScreen');
  assert.equal(modal.props.statusBarTranslucent,true);
  const descendants=n=>!n?[]:Array.isArray(n)?n.flatMap(descendants):typeof n==='object'?[n,...descendants(n.props?.children)]:[];
  assert.equal(descendants(modal).find(n=>n.type==='KeyboardAvoidingView').props.behavior,undefined);

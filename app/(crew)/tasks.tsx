@@ -5,6 +5,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
+import { GroupedObjectList } from '../../src/components/ObjectRow';
 import { Chip, type ChipVariant } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
 import { FAB } from '../../src/components/FAB';
@@ -24,8 +25,8 @@ import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
-import { warmColors as colors, radius, spacing, warmTypography as typography, crewCompact } from '../../src/design-tokens';
-import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
+import { radius, spacing, warmTypography as typography, crewCompact } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
@@ -143,7 +144,7 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
     : query.refetch();
   return { ...identity, environment, query, refresh, error, validationMessage, stale, tasks: (!identity.enabled || !inputValid || foreign || (query.isError && !transient)) ? [] : [...items.values()] };
 }
-function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = false) {
+function renderCrewInboxNotice({ colors, styles }: Pick<ReturnType<typeof useStyles>, 'colors' | 'styles'>, inbox: ReturnType<typeof useCrewInbox>, retry = false) {
   if (!inbox.stale && !inbox.error) return null;
   return <View style={styles.inboxNotice}>
     <View style={styles.inboxNoticeMessage}>
@@ -161,6 +162,7 @@ function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = f
   </View>;
 }
 export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: ReturnType<typeof useCrewInbox>; presentation?: 'default' | 'tasks' | 'home' }) {
+  const { colors, styles } = useStyles();
   const tasksPresentation = presentation === 'tasks';
   const homePresentation = presentation === 'home';
   if (homePresentation && !inbox.stale && !inbox.error && !inbox.query.isPending && inbox.tasks.length > 0 && !inbox.query.hasNextPage) return null;
@@ -177,17 +179,17 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
         onPress={() => { void inbox.refresh(); }}>
         {inbox.query.isFetching ? <ActivityIndicator color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
       </CrewPressable>
-    </View> : inbox.query.isPending && inbox.enabled ? <Text style={typography.bodyMd}>Đang tải nhiệm vụ…</Text> : null}
+    </View> : inbox.query.isPending && inbox.enabled ? <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>Đang tải nhiệm vụ…</Text> : null}
     <View style={[styles.inboxBody, tasksPresentation && styles.tasksInboxBody, homePresentation && styles.homeInboxBody]}>
-    {renderCrewInboxNotice(inbox, homePresentation)}
-    {!inbox.error && !inbox.query.isPending && !inbox.tasks.length ? <Text style={typography.bodyMd}>Chưa có nhiệm vụ được giao.</Text> : null}
+    {renderCrewInboxNotice({ colors, styles }, inbox, homePresentation)}
+    {!inbox.error && !inbox.query.isPending && !inbox.tasks.length ? <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>Chưa có nhiệm vụ được giao.</Text> : null}
     <View style={styles.inboxFooter}>
     {!homePresentation && inbox.query.data?.pages[0]?.asOf ? <View style={styles.inboxTimestamp}>
       <Text style={[typography.caption, styles.inboxTimestampText]}>Đã tải lúc: {crewDateTime(inbox.query.data.pages[0].asOf)} (giờ Việt Nam)</Text>
     </View> : null}
     {inbox.query.hasNextPage && !inbox.error ? <View style={[styles.inboxMore, homePresentation && styles.homeInboxMore]}>
       <Button appearance="warm" variant="secondary" title="Tải thêm" icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />}
-        pressedStyle={{ backgroundColor: '#F3ECD6' }}
+        pressedStyle={{ backgroundColor: colors.accentSoft }}
         style={[styles.inboxMoreButton, tasksPresentation && styles.tasksInboxMoreButton, homePresentation && styles.homeInboxMoreButton]}
         loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} />
     </View> : null}
@@ -200,6 +202,7 @@ type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftF
   { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
 function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
 export function CrewTaskBoundary(props: TaskBoundaryProps) {
+  const { colors } = useStyles();
   const router = useRouter();
   const operational = props.operational !== false;
   const localDraft = props.operational === false && props.localDraft === true;
@@ -363,10 +366,10 @@ const ACCEPTANCE_FILTERS = [
 ] as const;
 
 export default function CrewTasksScreen() {
+  const { colors, tones, styles, v2, v2Palette } = useStyles();
   const router = useRouter();
   const { width, fontScale } = useWindowDimensions();
   const textWidth = width / Math.max(1, fontScale);
-  const compact = crewAdaptiveLayout(width, fontScale).compact;
   const wrapTabs = textWidth < 380;
   const stackTabs = textWidth < 290;
   const [segment, setSegment] = useState<TaskSegment>('active');
@@ -401,10 +404,10 @@ export default function CrewTasksScreen() {
   const asOf = inbox.query.data?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
-  const segments: { key: TaskSegment; label: string; icon: 'list' | 'check-circle-outline' | 'layers'; tone: string; background: string }[] = [
-    { key: 'active', label: 'Chưa hoàn thành', icon: 'list', tone: colors.primaryDark, background: colors.accentSoft },
-    { key: 'done', label: 'Hoàn thành', icon: 'check-circle-outline', tone: colors.success, background: `${colors.success}0D` },
-    { key: 'other', label: 'Khác', icon: 'layers', tone: colors.neutral, background: colors.surfaceWarm },
+  const segments: { key: TaskSegment; label: string }[] = [
+    { key: 'active', label: 'Chưa hoàn thành' },
+    { key: 'done', label: 'Hoàn thành' },
+    { key: 'other', label: 'Khác' },
   ];
   // API037 has already applied the AND filters across the full server collection.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
@@ -431,7 +434,7 @@ export default function CrewTasksScreen() {
     return crewTaskTabCount(key, segment, list, cached ? [...assignments.values()] : undefined,
       inbox.enabled && !inbox.query.isPending && search.trim() === debouncedSearch);
   };
-  const ripple = { color: '#1A1D2020' };
+  const ripple = { color: colors.accentSoft };
 
   return <View style={styles.screen}>
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
@@ -444,13 +447,10 @@ export default function CrewTasksScreen() {
 
             return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
               accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
-              android_ripple={ripple} style={[v2.tab, item.key === 'active' && v2.tabPrimary, { backgroundColor: item.background }, compact && v2.compactTab, wide && v2.tabWide, selected && v2.tabActive]}
+              android_ripple={ripple} style={[v2.tab, item.key === 'active' && v2.tabPrimary, wide && v2.tabWide, selected && v2.tabActive]}
               onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
-              <View style={v2.tabCountRow}>
-                <MaterialIcons name={item.icon} size={compact ? 21 : 23} color={item.tone} importantForAccessibility="no" />
-                <Text style={[typography.titleLg, v2.tabCount, compact && crewCompact.metric, { color: item.tone }]}>{count}</Text>
-              </View>
-              <Text style={[typography.bodyMd, v2.tabText, compact && crewCompact.text, selected && v2.tabTextActive]}>{item.label}</Text>
+              <Text style={[typography.labelSm, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
+              <Text style={[typography.labelSm, v2.tabCount, selected && v2.tabTextActive]}>{count}</Text>
             </Pressable>;
           })}
         </View>
@@ -475,12 +475,12 @@ export default function CrewTasksScreen() {
         {inbox.validationMessage ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.error }]}>{inbox.validationMessage}</Text> : null}
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
-      {inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
+      {inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice({ colors, styles }, inbox) : null}
       {localOnly.map(item => <Card key={item.assignmentId} style={styles.inboxPanel}>
-        <Text style={typography.labelSm}>{item.taskCode ? crewTaskDisplayCode({ id: item.taskId, wo_code: item.taskCode })
+        <Text style={[{ color: colors.onSurface }, typography.labelSm]}>{item.taskCode ? crewTaskDisplayCode({ id: item.taskId, wo_code: item.taskCode })
           : `Tham chiếu nhiệm vụ ${displayCode(item.taskId)}`}</Text>
-        <Text style={typography.titleMd}>{fieldRecoveryTitle(item)}</Text>
-        <Text style={typography.bodyMd}>{fieldRecoverySummary(item)}</Text>
+        <Text style={[{ color: colors.onSurface }, typography.titleMd]}>{fieldRecoveryTitle(item)}</Text>
+        <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>{fieldRecoverySummary(item)}</Text>
         <Button appearance="warm" variant="secondary" title={item.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc'}
           onPress={() => router.push(fieldRecoveryDestination(item))} />
       </Card>)}
@@ -492,9 +492,13 @@ export default function CrewTasksScreen() {
         : !list.length ? <EmptyState icon="check-circle" title="Không có công việc trong bộ lọc này" message="Chuyển sang bộ lọc khác để xem danh sách công việc." />
         : groups.map(group => <View key={group.label}>
           <View style={v2.groupHeading}><Text style={[typography.titleLg, v2.groupTitle]}>{group.label}</Text><Text style={[typography.bodyMd, v2.muted]}>{group.tasks.length} việc</Text></View>
-          {group.tasks.map(task => {
+          <GroupedObjectList>
+          {group.tasks.map((task, index) => {
             const recovery = fieldRecoveryForTask(recoveryItems, task);
-            return <View key={task.assignmentId} style={[v2.taskRow, { borderLeftColor: crewHomeModeTone(task.task_mode).border }]}>
+            const glyph = crewHomeModeTone(task.task_mode).icon;
+            const tone = task.task_mode === 'MEASURE_ONLY' || task.task_mode === 'INSPECT_ONLY' ? tones.info
+              : task.task_mode === 'NORMAL' ? tones.neutral : tones.accent;
+            return <View key={task.assignmentId} style={[v2.taskRow, index > 0 && v2.rowDivider]}>
             <View style={v2.taskIdentity}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Sao chép mã nhiệm vụ ${crewTaskDisplayCode(task, list)}`}
                 android_ripple={ripple} style={v2.copyCode} onPress={() => { Clipboard.setString(task.wo_code || task.id); AccessibilityInfo.announceForAccessibility('Đã sao chép mã nhiệm vụ'); }}>
@@ -504,19 +508,19 @@ export default function CrewTasksScreen() {
             </View>
             <CrewHomeTaskPressable accessibilityRole="button" accessibilityLabel={`Mở nhiệm vụ ${task.title || crewTaskDisplayCode(task, list)}`}
               disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
-              android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
+              android_ripple={{ color: colors.overlay, foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
               onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
                 : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}>
+              <View style={[v2.taskGlyph, { backgroundColor: tone.background }]}><MaterialIcons name={glyph} size={19} color={tone.foreground} /></View>
+              <View style={v2.taskCopy}>
+              <Text style={[typography.labelLg, v2.taskTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
               <View style={v2.taskCardHeader}>
-                <View style={[v2.modeChip, { backgroundColor: crewHomeModeTone(task.task_mode).background }]}>
-                  <Text style={[typography.labelSm, v2.modeChipText, { color: crewHomeModeTone(task.task_mode).foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>
-                </View>
+                <Text style={[typography.labelSm, v2.modeChipText, { color: tone.foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>
                 {task.due_label && task.due_label !== '—' ? <View style={v2.dueWrap}>
                   <MaterialIcons name={task.due_urgency === 'urgent' ? 'alarm' : 'access-time'} size={13} color={task.due_urgency === 'urgent' ? colors.error : colors.secondary} />
                   <Text style={[typography.caption, v2.dueText, task.due_urgency === 'urgent' && v2.dueTextUrgent]}>{crewDateTime(task.due_label)}</Text>
                 </View> : null}
               </View>
-              <Text style={[typography.titleMd, v2.taskTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
               {recovery ? <View>
                 <Text style={[typography.labelSm, v2.actionPromptText]}>{fieldRecoveryTitle(recovery)}</Text>
                 <Text style={[typography.caption, v2.muted]}>{fieldRecoverySummary(recovery)}</Text>
@@ -528,11 +532,13 @@ export default function CrewTasksScreen() {
               </View>
               <View style={v2.taskCardFooter}>
                 <View style={v2.footerLeftMeta}>{!recovery ? <Text style={[typography.caption, v2.acceptance]}>{task.isHistory ? `Đã từ chối · ${crewDateTime(task.rejectedAt)}` : task.acceptanceOutcome === 'ACCEPTED' ? `Đã nhận · ${crewDateTime(task.acceptedAt)}` : task.acceptanceOutcome === 'PENDING' ? 'Chờ tiếp nhận' : 'Chưa xác định kết quả tiếp nhận'}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
-                <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>{recovery && recovery.state !== 'acknowledged' ? recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc' : 'Chi tiết'}</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
+                <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>{recovery && recovery.state !== 'acknowledged' ? recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc' : ''}</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
+              </View>
               </View>
             </CrewHomeTaskPressable>
           </View>;
           })}
+          </GroupedObjectList>
         </View>)}
       {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
     </SafeAreaScreen>
@@ -543,7 +549,6 @@ export default function CrewTasksScreen() {
           <View style={v2.handle} />
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={v2.sheetContent}>
             <Text style={[typography.titleLg, v2.groupTitle]}>Bộ lọc</Text>
-            <Text style={[typography.bodyMd, v2.muted]}>Chọn xong danh sách tự cập nhật ngay.</Text>
             <Text style={[typography.titleMd, v2.filterHeading]}>Tiếp nhận</Text>
             <View style={v2.chips}>{ACCEPTANCE_FILTERS.map(item => {
               // One UI choice; keep acceptance and task status distinct on the wire.
@@ -575,142 +580,145 @@ export default function CrewTasksScreen() {
   </View>;
 }
 
-// Approved v2 palette; local token debt only, no shared token changes.
-const v2Palette = { navy: colors.neutral, muted: colors.secondary, quiet: colors.muted };
-const v2 = StyleSheet.create({
-  compactTab: { padding: spacing.sm, minHeight: 80 },
-  summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
-  controls: { paddingBottom: spacing.xs },
-  tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
-  tabsWrap: { flexWrap: 'wrap' },
-  tab: {
-    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 88,
-    gap: spacing.xs, padding: spacing.sm + spacing.xs,
-    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg,
-    backgroundColor: colors.surface, overflow: 'hidden',
-  },
-  tabWide: { flexBasis: '100%', minHeight: 0 },
-  tabPrimary: { flex: 1.4 },
-  tabActive: { borderColor: colors.primary },
-  tabCountRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  tabText: { color: v2Palette.muted, lineHeight: 20 },
-  tabTextActive: { color: v2Palette.navy },
-  tabCount: { fontVariant: ['tabular-nums'], fontSize: 26, lineHeight: 34, color: v2Palette.navy, flexShrink: 1 },
-  searchRow: { flexDirection: 'row', gap: 8, paddingTop: 12 },
-  searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 10 },
-  iconButton: { width: 48, height: 48, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  groupHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 16, paddingBottom: 16 },
-  groupTitle: { color: v2Palette.navy, flexShrink: 1 },
-  muted: { color: v2Palette.muted },
-  notice: { color: v2Palette.muted, marginVertical: 8 },
-  taskRow: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 2, borderRadius: radius.lg, marginBottom: 12, overflow: 'hidden' },
-  taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingHorizontal: spacing.cardPadding, paddingTop: spacing.cardPadding, marginBottom: 12 },
-  codeText: { color: v2Palette.navy, fontSize: 12, lineHeight: 18, fontFamily: 'Roboto-Medium', flexShrink: 1 },
-  taskBody: { minHeight: 48, paddingHorizontal: spacing.cardPadding, paddingBottom: spacing.cardPadding, borderRadius: radius.lg, overflow: 'hidden' },
-  taskPressed: { opacity: 0.92 },
-  taskCardHeader: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  modeChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 3, paddingHorizontal: 8, borderRadius: radius.full, maxWidth: '100%', flexShrink: 1 },
-  modeChipText: { letterSpacing: 0.2, fontSize: 12, lineHeight: 18, flexShrink: 1 },
-  dueWrap: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
-  dueText: { color: colors.secondary, flexShrink: 1 },
-  dueTextUrgent: { color: colors.error, fontFamily: 'Roboto-Medium' },
-  acceptance: { color: v2Palette.muted, flexShrink: 1, lineHeight: 18 },
-  taskTitle: { color: colors.neutral, fontSize: 16, lineHeight: 22, marginBottom: 6, fontFamily: 'Roboto-Medium', fontWeight: '400' },
-  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: spacing.sm },
-  locationText: { color: colors.secondary, flex: 1, fontSize: 13 },
-  taskMetadata: { gap: spacing.xs, marginBottom: spacing.sm },
-  taskCardFooter: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.surfaceAlt },
-  footerLeftMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', flexShrink: 1 },
-  actionPrompt: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  actionPromptText: { color: colors.secondary, fontSize: 12 },
-  copyCode: { minHeight: 48, maxWidth: '100%', justifyContent: 'center' },
-  skeletonRow: { paddingVertical: 20, borderTopWidth: 1, borderTopColor: colors.border, gap: 14 },
-  skeletonLine: { height: 16, borderRadius: 4, backgroundColor: '#D8DEE3' },
-  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#1A1D2080' },
-  sheet: { maxHeight: '90%', backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 12 },
-  handle: { width: 42, height: 5, borderRadius: 3, backgroundColor: colors.border, alignSelf: 'center', marginBottom: 16 },
-  sheetContent: { paddingHorizontal: 20, gap: 6, paddingBottom: 16 },
-  filterHeading: { color: v2Palette.navy, marginTop: 14, marginBottom: 4, fontSize: 14, lineHeight: 20 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, minHeight: 48, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
-  chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  chipText: { color: v2Palette.navy, flexShrink: 1, lineHeight: 22, textAlign: 'center' },
-  chipTextSelected: { color: colors.surface },
-  sheetActions: { flexDirection: 'row', gap: 12, paddingHorizontal: 20 },
-  sheetButton: { flex: 1, minHeight: 48, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', padding: 12, overflow: 'hidden' },
-  resetButton: { borderWidth: 1, borderColor: colors.border },
-  applyButton: { backgroundColor: colors.primary },
-});
 
-const styles = StyleSheet.create({
-  homeInboxPanel: { backgroundColor: 'transparent', borderWidth: 0, padding: 0, elevation: 0, shadowOpacity: 0 },
-  homeInboxBody: { paddingHorizontal: 0, paddingVertical: 0 },
-  homeInboxMore: { width: '100%', marginLeft: 0, marginTop: spacing.sm },
-  homeInboxMoreButton: { width: '100%' },
-  inboxPanel: {
-    padding: 0,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-  },
-  inboxHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    backgroundColor: colors.background,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  // Opt-in surface for Tasks; Home and task boundaries retain the default inbox.
-  tasksInboxPanel: {
-    borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent',
-    borderBottomWidth: 1, borderBottomColor: colors.border,
-  },
-  tasksInboxHeader: {
-    paddingHorizontal: 0, paddingTop: 0, paddingBottom: 12,
-    backgroundColor: 'transparent', borderBottomWidth: 0,
-  },
-  tasksInboxRefresh: { borderColor: colors.border },
-  tasksInboxBody: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 16 },
-  tasksInboxMoreButton: { borderColor: colors.border },
-  inboxIcon: {
-    width: 32, height: 32,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  inboxHeading: { flex: 1, minWidth: 0, gap: 2 },
-  inboxTitle: { color: colors.neutral, fontSize: 16, lineHeight: 24 },
-  inboxSubtitle: { color: colors.secondary, lineHeight: 18 },
-  inboxRefresh: {
-    width: 48, height: 48,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: colors.border,
-    borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
-  },
-  inboxNotice: { backgroundColor: colors.accentSubtle, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
-  inboxNoticeMessage: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
-  inboxNoticeText: { color: colors.secondary, flexShrink: 1 },
-  inboxRetry: { minHeight: 48, minWidth: 48, alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
-  inboxBody: { paddingHorizontal: 12, paddingVertical: 8, gap: spacing.sm },
-  inboxFooter: {
-    flexDirection: 'row', flexWrap: 'wrap',
-    alignItems: 'center', gap: 12,
-  },
-  inboxTimestamp: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    flexBasis: 152, flexGrow: 1, flexShrink: 1,
-  },
-  inboxTimestampText: { flex: 1, color: colors.secondary, lineHeight: 18 },
-  inboxMore: { maxWidth: '100%', marginLeft: 'auto' },
-  inboxMoreButton: {
-    minWidth: 112, minHeight: 48,
-    borderWidth: 1, borderColor: colors.border,
-    borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
-    paddingHorizontal: 12,
-  },
-  screen: { flex: 1, backgroundColor: colors.surfaceAlt },
-  listMore: { paddingVertical: 16 },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const v2Palette = { navy: colors.neutral, muted: colors.secondary, quiet: colors.muted };
+
+  const v2 = StyleSheet.create({
+    summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
+    controls: { paddingBottom: spacing.xs },
+    tabs: { flexDirection: 'row', alignItems: 'stretch', gap: 3, padding: 3, backgroundColor: colors.surfaceWarm, borderRadius: radius.md },
+    tabsWrap: { flexWrap: 'wrap' },
+    tab: {
+      flex: 1, flexShrink: 1, minWidth: 0, minHeight: 48,
+      flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center',
+      gap: spacing.xs, padding: 6, borderRadius: radius.md, overflow: 'hidden',
+    },
+    tabWide: { flexBasis: '100%' },
+    tabPrimary: { flex: 1.4 },
+    tabActive: { backgroundColor: colors.accentSoft },
+    tabText: { color: v2Palette.muted, lineHeight: 20 },
+    tabTextActive: { color: colors.accentText },
+    tabCount: { fontVariant: ['tabular-nums'], color: v2Palette.navy },
+    searchRow: { flexDirection: 'row', gap: 8, paddingTop: 12 },
+    searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+    searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 10 },
+    iconButton: { width: 48, height: 48, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+    groupHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 16, paddingBottom: 16 },
+    groupTitle: { color: v2Palette.navy, flexShrink: 1 },
+    muted: { color: v2Palette.muted },
+    notice: { color: v2Palette.muted, marginVertical: 8 },
+    taskRow: { backgroundColor: colors.surface },
+    rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+    taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingHorizontal: 12 },
+    codeText: { color: v2Palette.navy, fontSize: 12, lineHeight: 18, fontFamily: 'Roboto-Medium', flexShrink: 1 },
+    taskBody: { minHeight: 68, paddingHorizontal: 12, paddingBottom: 10, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+    taskCopy: { flex: 1, minWidth: 0, gap: 3 },
+    taskGlyph: { width: 40, height: 40, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+    taskPressed: { backgroundColor: colors.surfaceHover },
+    taskCardHeader: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center' },
+    modeChipText: { letterSpacing: 0.2, fontSize: 12, lineHeight: 18, flexShrink: 1 },
+    dueWrap: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
+    dueText: { color: colors.secondary, flexShrink: 1 },
+    dueTextUrgent: { color: colors.error, fontFamily: 'Roboto-Medium' },
+    acceptance: { color: v2Palette.muted, flexShrink: 1, lineHeight: 18 },
+    taskTitle: { color: colors.onSurface },
+    locationRow: { flexDirection: 'row', alignItems: 'center' },
+    locationText: { color: colors.secondary, flex: 1, fontSize: 13 },
+    taskMetadata: { gap: spacing.xs },
+    taskCardFooter: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between' },
+    footerLeftMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', flexShrink: 1 },
+    actionPrompt: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    actionPromptText: { color: colors.secondary, fontSize: 12 },
+    copyCode: { minHeight: 48, maxWidth: '100%', justifyContent: 'center' },
+    skeletonRow: { paddingVertical: 20, borderTopWidth: 1, borderTopColor: colors.border, gap: 14 },
+    skeletonLine: { height: 16, borderRadius: 4, backgroundColor: colors.border },
+    modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
+    sheet: { maxHeight: '90%', backgroundColor: colors.surface, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, paddingTop: 12 },
+    handle: { width: 42, height: 5, borderRadius: 3, backgroundColor: colors.border, alignSelf: 'center', marginBottom: 16 },
+    sheetContent: { paddingHorizontal: 20, gap: 6, paddingBottom: 16 },
+    filterHeading: { color: v2Palette.navy, marginTop: 14, marginBottom: 4, fontSize: 14, lineHeight: 20 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, minHeight: 48, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
+    chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+    chipText: { color: v2Palette.navy, flexShrink: 1, lineHeight: 22, textAlign: 'center' },
+    chipTextSelected: { color: colors.onPrimary },
+    sheetActions: { flexDirection: 'row', gap: 12, paddingHorizontal: 20 },
+    sheetButton: { flex: 1, minHeight: 48, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', padding: 12, overflow: 'hidden' },
+    resetButton: { borderWidth: 1, borderColor: colors.border },
+    applyButton: { backgroundColor: colors.primary },
+  });
+
+  const styles = StyleSheet.create({
+    homeInboxPanel: { backgroundColor: 'transparent', borderWidth: 0, padding: 0, elevation: 0, shadowOpacity: 0 },
+    homeInboxBody: { paddingHorizontal: 0, paddingVertical: 0 },
+    homeInboxMore: { width: '100%', marginLeft: 0, marginTop: spacing.sm },
+    homeInboxMoreButton: { width: '100%' },
+    inboxPanel: {
+      padding: 0,
+      marginBottom: spacing.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      overflow: 'hidden',
+    },
+    inboxHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+      backgroundColor: colors.background,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+    // Opt-in surface for Tasks; Home and task boundaries retain the default inbox.
+    tasksInboxPanel: {
+      borderWidth: 0, borderRadius: 0, backgroundColor: 'transparent',
+      borderBottomWidth: 1, borderBottomColor: colors.border,
+    },
+    tasksInboxHeader: {
+      paddingHorizontal: 0, paddingTop: 0, paddingBottom: 12,
+      backgroundColor: 'transparent', borderBottomWidth: 0,
+    },
+    tasksInboxRefresh: { borderColor: colors.border },
+    tasksInboxBody: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 16 },
+    tasksInboxMoreButton: { borderColor: colors.border },
+    inboxIcon: {
+      width: 32, height: 32,
+      alignItems: 'center', justifyContent: 'center',
+    },
+    inboxHeading: { flex: 1, minWidth: 0, gap: 2 },
+    inboxTitle: { color: colors.neutral, fontSize: 16, lineHeight: 24 },
+    inboxSubtitle: { color: colors.secondary, lineHeight: 18 },
+    inboxRefresh: {
+      width: 48, height: 48,
+      alignItems: 'center', justifyContent: 'center',
+      borderWidth: 1, borderColor: colors.border,
+      borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
+    },
+    inboxNotice: { backgroundColor: colors.accentSubtle, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 8, gap: 4 },
+    inboxNoticeMessage: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+    inboxNoticeText: { color: colors.secondary, flexShrink: 1 },
+    inboxRetry: { minHeight: 48, minWidth: 48, alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8 },
+    inboxBody: { paddingHorizontal: 12, paddingVertical: 8, gap: spacing.sm },
+    inboxFooter: {
+      flexDirection: 'row', flexWrap: 'wrap',
+      alignItems: 'center', gap: 12,
+    },
+    inboxTimestamp: {
+      flexDirection: 'row', alignItems: 'center', gap: 6,
+      flexBasis: 152, flexGrow: 1, flexShrink: 1,
+    },
+    inboxTimestampText: { flex: 1, color: colors.secondary, lineHeight: 18 },
+    inboxMore: { maxWidth: '100%', marginLeft: 'auto' },
+    inboxMoreButton: {
+      minWidth: 112, minHeight: 48,
+      borderWidth: 1, borderColor: colors.border,
+      borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
+      paddingHorizontal: 12,
+    },
+    screen: { flex: 1, backgroundColor: colors.surfaceAlt },
+    listMore: { paddingVertical: 16 },
+  });
+  return { colors, tones, v2Palette, v2, styles };
 });

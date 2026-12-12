@@ -9,7 +9,8 @@ import { Card } from '../Card';
 import { Button } from '../Button';
 import { groupCrewLocalDrafts, readCrewLocalDrafts, type CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { CREW_SYNC_DETAILS } from '../../constants/routes';
 import { CrewDraftPreview } from './CrewDraftPreview';
 
@@ -19,6 +20,7 @@ export function crewDraftHeading(code?: string | null): string {
 }
 
 export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{identity:QueueIdentity;refreshSignal?:number;overview?:boolean}) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const [rows,setRows]=useState<CrewLocalDraftSummary[]>([]),[error,setError]=useState('');
   const [loading,setLoading]=useState(false),[expanded,setExpanded]=useState(false);
@@ -67,7 +69,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
       </Text>
       {row.updatedAt ? <Text style={[typography.caption,styles.secondaryText]}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
       <Text style={[typography.bodyMd,styles.stateText]}>{row.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':row.hasCommand?'Có lịch sử gửi · mở hồ sơ để xem kết quả':row.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
-      {hasCommand&&!row.hasCommand?<Text style={typography.caption}>Bản lưu cũ có lịch sử gửi</Text>:null}
+      {hasCommand&&!row.hasCommand?<Text style={[{ color: colors.onSurface }, typography.caption]}>Bản lưu cũ có lịch sử gửi</Text>:null}
       {versions>1?<>
         <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${versions} bản lưu`} accessibilityState={{expanded:showVersions.includes(row.id)}} style={styles.versionsButton} onPress={()=>setShowVersions(keys=>keys.includes(row.id)?keys.filter(key=>key!==row.id):[...keys,row.id])}>
           <Text style={styles.taskTitle}>{versions} bản lưu được giữ trên máy</Text><MaterialIcons name={showVersions.includes(row.id)?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
@@ -99,28 +101,31 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
   </Card>;
 }
 
-const styles=StyleSheet.create({
-  panel:{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
-  overview:{flexDirection:'row',alignItems:'center',gap:spacing.md,backgroundColor:colors.surface,padding:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,marginBottom:spacing.lg,minHeight:80},
-  overviewIcon:{width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  overviewBody:{flex:1,minWidth:0,gap:spacing.xs},
-  draftHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  technicalCode:{...typography.caption,color:colors.secondary},
-  versionsButton:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,minHeight:48},
-  version:{padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,gap:spacing.xs},
-  loadingNotice:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
-  loadingText:{color:colors.secondary,flex:1,lineHeight:18},
-  draftRow:{gap:spacing.sm,borderTopWidth:1,borderColor:colors.divider,paddingTop:spacing.md,paddingBottom:spacing.md},
-  secondaryText:{...typography.caption,color:colors.secondary,lineHeight:18},
-  actions:{flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,alignItems:'center'},
-  stateText:{color:colors.secondary},
-  expandButton:{
-    alignSelf:'center',minHeight:48,marginTop:spacing.sm,paddingVertical:12,paddingHorizontal:spacing.md,
-    flexDirection:'row',alignItems:'center',justifyContent:'center',gap:spacing.sm,
-    borderRadius:radius.lg,backgroundColor:colors.accentSubtle,
-  },
-  expandButtonPressed:{backgroundColor:colors.accentSoft},
-  taskTitle:{...typography.labelLg,color:colors.neutral},
-  openButton:{alignSelf:'flex-start',minHeight:48,maxWidth:'100%',paddingHorizontal:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
-  expandLabel:{...typography.labelLg,color:colors.secondary,flexShrink:1,textAlign:'center'},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    panel:{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
+    overview:{flexDirection:'row',alignItems:'center',gap:spacing.md,backgroundColor:colors.surface,padding:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,marginBottom:spacing.lg,minHeight:80},
+    overviewIcon:{width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+    overviewBody:{flex:1,minWidth:0,gap:spacing.xs},
+    draftHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    technicalCode:{...typography.caption,color:colors.secondary},
+    versionsButton:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,minHeight:48},
+    version:{padding:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,gap:spacing.xs},
+    loadingNotice:{flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+    loadingText:{color:colors.secondary,flex:1,lineHeight:18},
+    draftRow:{gap:spacing.sm,borderTopWidth:1,borderColor:colors.divider,paddingTop:spacing.md,paddingBottom:spacing.md},
+    secondaryText:{...typography.caption,color:colors.secondary,lineHeight:18},
+    actions:{flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,alignItems:'center'},
+    stateText:{color:colors.secondary},
+    expandButton:{
+      alignSelf:'center',minHeight:48,marginTop:spacing.sm,paddingVertical:12,paddingHorizontal:spacing.md,
+      flexDirection:'row',alignItems:'center',justifyContent:'center',gap:spacing.sm,
+      borderRadius:radius.lg,backgroundColor:colors.accentSubtle,
+    },
+    expandButtonPressed:{backgroundColor:colors.accentSoft},
+    taskTitle:{...typography.labelLg,color:colors.neutral},
+    openButton:{alignSelf:'flex-start',minHeight:48,maxWidth:'100%',paddingHorizontal:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+    expandLabel:{...typography.labelLg,color:colors.secondary,flexShrink:1,textAlign:'center'},
+  });
+  return { colors, styles };
 });

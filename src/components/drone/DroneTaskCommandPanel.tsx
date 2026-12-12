@@ -8,10 +8,9 @@ import { useRouter } from 'expo-router';
 import { useOperatorReadScope } from '../../hooks/useOperatorReadScope';
 import { Button } from '../Button';
 import { Card } from '../Card';
-import { operatorAppearance } from './appearance';
-import { warmTypography as typography, spacing, warmColors as colors } from '../../design-tokens';
+import { useOperatorStyles, type OperatorPalette } from './appearance';
+import { spacing } from '../../design-tokens';
 
-const premiumPanelStyle = { borderRadius: 16, borderColor: colors.border, marginTop: 0, gap: 12 };
 
 type Runtime = Awaited<ReturnType<typeof openDroneTaskJournal>>;
 type Saved = Awaited<ReturnType<Runtime['read']>>;
@@ -23,6 +22,7 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
   children?: React.ReactNode;
   presentation?: 'premium';
 }) {
+  const { colors, typography, appearance: operatorAppearance, styles: commandStyles } = useOperatorStyles(createCommandStyles);
   const scope = useOperatorReadScope(taskId);
   const [runtime,setRuntime] = useState<Runtime | null>(null), [saved,setSaved] = useState<Saved>(null);
   const [ready,setReady] = useState(false), [busy,setBusy] = useState(false), [reason,setReason] = useState('');
@@ -94,7 +94,7 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
   // A failed assignment read is not a pending command. Only a real unresolved
   // row or an unreadable journal needs the collapsed recovery notice.
   if (collapsed) return (saved && saved.phase !== 'RECEIPT') || (error && !ready) ?
-    <Card style={{...operatorAppearance.card,gap:spacing.sm,marginBottom:spacing.md,...(presentation === 'premium' ? premiumPanelStyle : {})}}>
+    <Card style={{...operatorAppearance.card,gap:spacing.sm,marginBottom:spacing.md,...(presentation === 'premium' ? commandStyles.premiumPanel : {})}}>
       <View accessibilityRole="alert" testID="command-recovery-notice">
         <Text style={typography.titleMd}>{saved?.phase === 'PREPARED' ? 'Đã lưu lệnh, chưa gửi' : saved && saved.phase !== 'RECEIPT' ? 'Chưa rõ kết quả lệnh đã gửi' : 'Cần kiểm tra lịch sử yêu cầu'}</Text>
         <Text style={typography.bodyMd}>{error ?? 'Lệnh gốc vẫn được giữ. Mở để kiểm tra; ứng dụng không tự gửi lại.'}</Text>
@@ -105,7 +105,7 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
   const primaryStyle = { minHeight: 52, borderRadius: 12 };
   const prepareDisabled = busy||!ready||!canPrepare||(operation==='decline'&&!!droneDeclineReasonMessage(reason));
   const reasonError = operation==='decline'&&reason.length>0 ? droneDeclineReasonMessage(reason) : null;
-  return <Card style={{gap:spacing.md,marginTop:spacing.md,marginBottom:12,...operatorAppearance.card,borderColor:colors.border,...(presentation === 'premium' ? premiumPanelStyle : {})}}>
+  return <Card style={{gap:spacing.md,marginTop:spacing.md,marginBottom:12,...operatorAppearance.card,borderColor:colors.border,...(presentation === 'premium' ? commandStyles.premiumPanel : {})}}>
     <View style={{flexDirection:'row',alignItems:'center',gap:8}}><MaterialIcons name="assignment-turned-in" size={16} color={presentation === 'premium' ? colors.neutral : colors.brandGold} /><Text style={{...typography.titleMd,color:colors.neutral,flex:1}}>{(saved?.command.operation ?? operation)==='accept'?'Tiếp nhận nhiệm vụ':'Từ chối nhiệm vụ'}</Text></View>
     {!ready&&!error ? <Text>Đang khôi phục lịch sử yêu cầu…</Text> : null}
     {saved ? <>
@@ -141,6 +141,7 @@ export function DroneTaskCommandPanel({taskId, operation, collapsed = false, onE
 }
 
 export function DroneTaskRecoveryList() {
+  const { colors, typography, appearance: operatorAppearance, styles: recoveryStyles } = useOperatorStyles(createRecoveryStyles);
   const scope = useOperatorReadScope('task-command-history'), router = useRouter();
   const [rows,setRows] = useState<Awaited<ReturnType<typeof listDroneTaskCommands>>>([]);
   const [dataScope,setDataScope] = useState<string | null>(null), [error,setError] = useState(false);
@@ -157,18 +158,19 @@ export function DroneTaskRecoveryList() {
   useEffect(() => { setRows([]);setDataScope(null);setError(false);setHistoryExpanded(false);lock.current=false;void load(); },[scope.key]);
   if (!scope.key) return null;
   const visible = dataScope===scope.key ? rows : [];
+  const peerIds = visible.map(item => item.taskId);
   const pending = visible.filter(row=>row.phase!=='RECEIPT');
   const history = visible.filter(row=>row.phase==='RECEIPT');
   const renderRow = (row: typeof rows[number]) => {
     const action=row.operation==='accept'?'Tiếp nhận':'Từ chối';
     const status=row.phase==='RECEIPT'?'Có kết quả máy chủ':row.phase==='PREPARED'?'Đã lưu, chưa gửi':'Chưa rõ kết quả';
     return <Pressable key={row.taskId} testID={`saved-task-${row.taskId}`} accessibilityRole="button"
-      accessibilityLabel={`Nhiệm vụ ${operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}, ${action}, ${status}`}
+      accessibilityLabel={`Nhiệm vụ ${operatorTaskDisplayCode(row.taskId, null, peerIds)}, ${action}, ${status}`}
       onPress={()=>{if(scope.capture()())router.push(`/(drone)/request-detail?taskId=${encodeURIComponent(row.taskId)}`);}}
       style={({pressed})=>[recoveryStyles.row,pressed&&recoveryStyles.pressed]}>
       <View style={recoveryStyles.icon}><MaterialIcons name={row.operation==='accept'?'assignment-turned-in':'assignment-return'} size={22} color={colors.secondary}/></View>
       <View style={recoveryStyles.copy}>
-        <Text style={recoveryStyles.title}>{action} · {operatorTaskDisplayCode(row.taskId, null, visible.map(item => item.taskId))}</Text>
+        <Text style={recoveryStyles.title}>{action} · {operatorTaskDisplayCode(row.taskId, null, peerIds)}</Text>
         <Text style={recoveryStyles.subtitle}>{status}</Text>
       </View>
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
@@ -197,7 +199,7 @@ export function DroneTaskRecoveryList() {
   </Card>;
 }
 
-const recoveryStyles = StyleSheet.create({
+const createRecoveryStyles = ({ colors, typography, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   row: {minHeight:72,flexDirection:'row',alignItems:'center',gap:12,paddingVertical:12,paddingHorizontal:4,borderBottomWidth:1,borderBottomColor:colors.border},
   icon: {width:40,height:40,borderRadius:10,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
   copy: {flex:1,minWidth:0,gap:4},
@@ -208,7 +210,8 @@ const recoveryStyles = StyleSheet.create({
   pressed: {backgroundColor:operatorAppearance.pressed},
 });
 
-const commandStyles=StyleSheet.create({
+const createCommandStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({
+  premiumPanel: { borderRadius: 14, borderColor: colors.border, marginTop: 0, gap: spacing.sm },
   status:{flexDirection:'row',alignItems:'center',gap:12,padding:14,borderRadius:12,backgroundColor:colors.surfaceAlt},
   caption:{...typography.caption,color:colors.secondary,lineHeight:19},
   footer:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',borderTopWidth:1,borderTopColor:colors.border},

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from './Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 import { useAuthStore } from '../store/auth';
 import { loadLocalOperatorTasks, loadLocalOperatorWork, type LocalOperatorTask, type LocalOperatorWork } from '../offline/operatorLocalTasks';
 import { openLocalOperatorUploadDraft, type OperatorUploadDraft } from '../api/operatorUploadDraft';
@@ -13,6 +14,9 @@ import { RecordingDateTimeField } from './drone/RecordingDateTimeField';
 
 /** Local reading/editing only: no role routes, API calls or command dispatch. */
 export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
+  const theme = useRoadGuardTheme();
+  const { colors, header } = theme;
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const owner = useAuthStore(s => s.user);
   const [tasks, setTasks] = useState<LocalOperatorTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,7 +49,7 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
   return <SafeAreaView style={styles.root}>
     <View style={styles.toolbar}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại kết nối" onPress={onClose} style={styles.backButton}>
-        <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/>
+        <MaterialIcons name="arrow-back" size={24} color={header.text}/>
       </Pressable>
       <View style={styles.toolbarTitle}><Text style={styles.title}>Nhiệm vụ đã tải</Text><Text style={[styles.caption, styles.headerCaption]}>Bản lưu trên thiết bị</Text></View>
       {!loading&&!error?<View style={styles.countBadge} accessibilityLabel={`${tasks.length} nhiệm vụ đã tải`}><Text style={styles.count}>{tasks.length}</Text></View>:null}
@@ -73,12 +77,15 @@ export function OperatorLocalTasks({ onClose }: { onClose: () => void }) {
       </Pressable>)}
     </ScrollView>
     <View style={styles.saveBar}><Button appearance="warm" variant="primary" title="Quay lại kết nối" onPress={onClose}
-      icon={<MaterialIcons name="wifi" size={20} color={colors.surface} accessible={false}/>}
+      icon={<MaterialIcons name="wifi" size={20} color={colors.onPrimary} accessible={false}/>}
       style={styles.connectionButton}/></View>
   </SafeAreaView>;
 }
 
 function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()=>void}) {
+  const theme = useRoadGuardTheme();
+  const { colors, header } = theme;
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [work,setWork]=useState<LocalOperatorWork|null>(null);
   const [draft,setDraft]=useState<OperatorUploadDraft>({recordedAt:'',timeOffset:'',videoKey:null,telemetryKey:null});
   const [runtime,setRuntime]=useState<Awaited<ReturnType<typeof openLocalOperatorUploadDraft>>|null>(null);
@@ -128,7 +135,7 @@ function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()
   return <SafeAreaView style={styles.root}>
     <View style={styles.toolbar}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại nhiệm vụ đã tải" disabled={saving} onPress={back} style={styles.backButton}>
-        <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/>
+        <MaterialIcons name="arrow-back" size={24} color={header.text}/>
       </Pressable>
       <View style={styles.toolbarTitle}>
         <Text style={styles.title}>Nháp khảo sát</Text>
@@ -169,8 +176,8 @@ function OperatorLocalTaskDetail({task,onBack}:{task:LocalOperatorTask;onBack:()
   </SafeAreaView>;
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, width: '100%', backgroundColor: reporterTerrain.header },
+const createStyles = ({ colors, header }: RoadGuardTheme) => StyleSheet.create({
+  root: { flex: 1, width: '100%', backgroundColor: header.background },
   description: { ...typography.bodyMd, color: colors.secondary },
   caption: { ...typography.caption, color: colors.secondary },
   countBadge:{minWidth:40,minHeight:40,padding:spacing.sm,alignItems:'center',justifyContent:'center',borderRadius:radius.lg,backgroundColor:colors.surfaceAlt,marginRight:spacing.sm},
@@ -186,11 +193,11 @@ const styles = StyleSheet.create({
   statusText:{...typography.caption,fontFamily:typography.labelLg.fontFamily,color:colors.secondary},
   cachedAt:{...typography.caption,color:colors.secondary,flexShrink:1},
   body:{flex:1,backgroundColor:colors.background},
-  toolbar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:reporterTerrain.headerPressed,backgroundColor:reporterTerrain.header},
+  toolbar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:header.border,backgroundColor:header.background},
   backButton:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},
   toolbarTitle:{flex:1,minWidth:0,gap:spacing.xs},
-  title:{...typography.titleLg,color:reporterTerrain.onHeader},
-  headerCaption:{color:reporterTerrain.onHeaderMuted},
+  title:{...typography.titleLg,color:header.text},
+  headerCaption:{color:header.muted},
   offlineBadge:{flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.surfaceAlt,borderRadius:radius.full},
   detailContent:{padding:spacing.md,gap:spacing.md,flexGrow:1,backgroundColor:colors.background},
   notice:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.md},

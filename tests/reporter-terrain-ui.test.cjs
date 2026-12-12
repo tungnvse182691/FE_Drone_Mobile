@@ -7,7 +7,7 @@ const flatten = value => Array.isArray(value)
 // Layout acceptance lives in Pixel screenshots. These tests protect header
 // navigation and accessibility while the responsive presentation changes.
 for (const [width, fontScale] of [[320, 1.3], [360, 1.15], [360, 1.3], [390, 1], [411, 1], [430, 1]]) {
-  test(`Terrain header preserves back/action and scalable text at ${width}dp/${fontScale}`, () => {
+  test(`V4 Reporter header preserves back/action and scalable text at ${width}dp/${fontScale}`, () => {
     let back = 0;
     const action = { type: 'Pressable', props: { testID: 'screen-owned-action', children: [] } };
     const s = screen('src/components/ReporterHeader.tsx', {
@@ -23,7 +23,7 @@ for (const [width, fontScale] of [[320, 1.3], [360, 1.15], [360, 1.3], [390, 1],
     s.render();
     const button = s.nodes().find(n => n.props.testID === 'reporter-header-back');
     assert.equal(button.props.accessibilityLabel, 'Quay lại');
-    assert.ok(flatten(button.props.style).minHeight >= 48);
+    assert.ok(flatten(button.props.style({ pressed: false })).minHeight >= 48);
     button.props.onPress();
     assert.equal(back, 1);
     assert.ok(s.nodes().some(n => n.props.testID === 'screen-owned-action'));
@@ -31,28 +31,28 @@ for (const [width, fontScale] of [[320, 1.3], [360, 1.15], [360, 1.3], [390, 1],
     assert.equal(title.props.children[0], 'Bổ sung thông tin phản ánh');
     assert.equal(title.props.allowFontScaling, undefined);
     assert.equal(title.props.numberOfLines, undefined, 'long titles can wrap instead of losing words');
-    const logo = s.nodes().find(n => n.type === 'Image');
-    assert.equal(logo.props.resizeMode, 'contain');
-    assert.equal(flatten(logo.props.style).backgroundColor, undefined, 'official transparent logo has no dark frame');
-    assert.equal(flatten(logo.props.style).tintColor, undefined, 'official logo keeps its original colors');
-    const backing = flatten(s.nodes().find(n => n.props.testID === 'reporter-logo-backing').props.style);
-    const tokens = s.h.load('src/design-tokens.ts');
-    assert.equal(backing.backgroundColor, tokens.warmColors.shell);
-    assert.equal(backing.borderRadius, tokens.radius.lg);
-    assert.equal(backing.padding, 3);
-    assert.equal(backing.width, width < tokens.crewCompact.breakpoint ? tokens.crewCompact.logo : 44);
-    assert.equal(backing.height, backing.width);
+    const mark = s.nodes().find(n => n.props.testID === 'reporter-logo-backing');
+    const backing = flatten(mark.props.style);
+    const theme = s.h.load('src/design-tokens.ts').getRoadGuardTheme();
+    const markSize = width / Math.max(1, fontScale) <= 360 ? 28 : 34;
+    assert.equal(backing.backgroundColor, theme.header.mark);
+    assert.equal(backing.borderRadius, 9);
+    assert.equal(backing.width, markSize);
+    assert.equal(backing.height, markSize);
+    assert.ok(s.nodes().some(n => n.type === 'MaterialIcons' && n.props.name === 'map' && n.props.color === theme.header.onMark));
+    assert.ok(s.nodes().some(n => n.type === 'Text' && n.props.children.includes('HOÀNG HẢI')));
     s.unmount();
   });
 }
 
-test('Terrain hero leaves the page headline to Home, without duplicating the title', () => {
+test('V4 masthead-only variant leaves the page headline to its caller', () => {
   const s = screen('src/components/ReporterHeader.tsx', {
     exportName: 'ReporterHeader', props: { title: 'Cổng phản ánh dân sinh', variant: 'hero' },
   });
   s.render();
   assert.equal(s.nodes().filter(n => n.props.accessibilityRole === 'header').length, 0);
-  assert.ok(s.nodes().some(n => n.type === 'Image' && n.props.accessibilityLabel === 'Logo Bê tông Hoàng Hải'));
+  assert.ok(s.nodes().some(n => n.type === 'Text' && n.props.children.includes('RoadGuard')));
+  assert.ok(s.nodes().some(n => n.props.testID === 'reporter-logo-backing'));
   s.unmount();
 });
 

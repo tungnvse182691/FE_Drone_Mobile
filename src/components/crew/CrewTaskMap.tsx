@@ -5,7 +5,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { CREW_WO_DETAIL } from '../../constants/routes';
 import { MaterialIcons } from '@expo/vector-icons';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain as terrain } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { readAssignedFieldFacts, currentQueueIdentity, crewReadGuard } from '../../api/crewSafetyWorkflow';
 import { sameQueueIdentity } from '../../offline/upload-queue';
 import { crewDefectCoordinates, crewRouteCoordinates } from '../../utils/crew-map-geometry';
@@ -15,6 +16,7 @@ import { CrewLocationDirections } from './CrewLocationDirections';
 
 /** Read-only assigned task map. Source geometry and current assignment remain server authority. */
 export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: string }) {
+  const { colors, styles, terrain } = useStyles();
   const router = useRouter();
   const { width, fontScale, height } = useWindowDimensions();
   const compactActions = width / fontScale < 360;
@@ -256,65 +258,70 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
     </>}
   </SafeAreaView>;
 }
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: terrain.header },
-  mapStage: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: colors.background },
-  bottomSheet: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderTopWidth: 1,
-    borderColor: colors.border,
-    zIndex: 30,
-  },
-  dragHeader: {
-    minHeight: 60,
-    paddingHorizontal: spacing.md,
-    paddingTop: 2,
-    paddingBottom: spacing.xs,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: colors.surfaceWarm,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-  },
-  handleBar: { width: '100%', alignItems: 'center', paddingVertical: 6 },
-  handle: { width: 44, height: 5, borderRadius: radius.full, backgroundColor: colors.border },
-  collapsedSummaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4, gap: spacing.sm },
-  collapsedLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minWidth: 0 },
-  collapsedRight: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  collapsedHint: { ...typography.caption, color: colors.secondary },
-  expandedHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: 4 },
-  togglePill: { width: 32, height: 32, borderRadius: radius.full, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  directions: { flexGrow: 0, backgroundColor: colors.surface },
-  directionsContent: { paddingHorizontal: 12, paddingVertical: 10 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: terrain.header },
-  iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  logoFrame: { width: 32, height: 32, padding: 3, backgroundColor: colors.shell, borderRadius: 8 },
-  logo: { width: '100%', height: '100%' },
-  title: { flex: 1, minWidth: 0, gap: 4 },
-  headerHeading: { ...typography.titleMd, color: terrain.onHeader },
-  headerHint: { ...typography.caption, color: terrain.onHeaderMuted },
-  headerAction: { ...typography.labelLg, color: terrain.onHeader },
-  heading: { ...typography.titleMd, color: colors.neutral },
-  body: { ...typography.bodyMd, color: colors.secondary },
-  refresh: { minHeight: 48, minWidth: 48, paddingHorizontal: 8, paddingVertical: 10, gap: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: terrain.headerPressed },
-  actionLabel: { ...typography.labelLg, color: colors.secondary },
-  activeLabel: { color: colors.accentText },
-  pressed: { backgroundColor: terrain.headerPressed },
-  disabled: { opacity: 0.5 },
-  canvas: { flex: 1 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.background },
-  statePanel: { width: '100%', maxWidth: 420, padding: 16, gap: 12, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
-  stateCopy: { gap: 8 },
-  selector: { borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surfaceWarm },
-  choices: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
-  choice: { minHeight: 48, minWidth: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface },
-  active: { borderColor: colors.accentBorder, backgroundColor: colors.accentSoft },
-  sourceLabel: { ...typography.labelLg, color: colors.neutral },
-  hint: { ...typography.caption, color: colors.secondary },
+
+const useStyles = createCrewStyles(({ colors, tones, header }) => {
+  const terrain = { header: header.background, onHeader: header.text, onHeaderMuted: header.muted, headerPressed: header.pressed };
+  const styles = StyleSheet.create({
+    screen: { flex: 1, backgroundColor: terrain.header },
+    mapStage: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: colors.background },
+    bottomSheet: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      zIndex: 30,
+    },
+    dragHeader: {
+      minHeight: 60,
+      paddingHorizontal: spacing.md,
+      paddingTop: 2,
+      paddingBottom: spacing.xs,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      backgroundColor: colors.surfaceWarm,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+    },
+    handleBar: { width: '100%', alignItems: 'center', paddingVertical: 6 },
+    handle: { width: 44, height: 5, borderRadius: radius.full, backgroundColor: colors.border },
+    collapsedSummaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4, gap: spacing.sm },
+    collapsedLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minWidth: 0 },
+    collapsedRight: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
+    collapsedHint: { ...typography.caption, color: colors.secondary },
+    expandedHeaderRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingVertical: 4 },
+    togglePill: { width: 32, height: 32, borderRadius: radius.full, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+    directions: { flexGrow: 0, backgroundColor: colors.surface },
+    directionsContent: { paddingHorizontal: 12, paddingVertical: 10 },
+    header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: terrain.header },
+    iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+    logoFrame: { width: 32, height: 32, padding: 3, backgroundColor: colors.shell, borderRadius: 8 },
+    logo: { width: '100%', height: '100%' },
+    title: { flex: 1, minWidth: 0, gap: 4 },
+    headerHeading: { ...typography.titleMd, color: terrain.onHeader },
+    headerHint: { ...typography.caption, color: terrain.onHeaderMuted },
+    headerAction: { ...typography.labelLg, color: terrain.onHeader },
+    heading: { ...typography.titleMd, color: colors.neutral },
+    body: { ...typography.bodyMd, color: colors.secondary },
+    refresh: { minHeight: 48, minWidth: 48, paddingHorizontal: 8, paddingVertical: 10, gap: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: terrain.headerPressed },
+    actionLabel: { ...typography.labelLg, color: colors.secondary },
+    activeLabel: { color: colors.accentText },
+    pressed: { backgroundColor: terrain.headerPressed },
+    disabled: { opacity: 0.5 },
+    canvas: { flex: 1 },
+    center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.background },
+    statePanel: { width: '100%', maxWidth: 420, padding: 16, gap: 12, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
+    stateCopy: { gap: 8 },
+    selector: { borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surfaceWarm },
+    choices: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
+    choice: { minHeight: 48, minWidth: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface },
+    active: { borderColor: colors.accentBorder, backgroundColor: colors.accentSoft },
+    sourceLabel: { ...typography.labelLg, color: colors.neutral },
+    hint: { ...typography.caption, color: colors.secondary },
+  });
+  return { colors, terrain, styles };
 });

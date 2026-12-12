@@ -40,7 +40,8 @@ import { prepareFieldRepairSupplement, reconcileFieldDraft, fieldVisitObservatio
   type FieldDraft } from '../../src/api/crewFieldDraft';
 import { prepareRepairSupplement, dispatchRepair, readRepairHistory, repairRuntime, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
 import { currentRepairIdentity, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { CrewChainageCard } from '../../src/components/crew/CrewChainageCard';
 import { compareCrewChainage, crewTaskChainage, observedOffsetLabel } from '../../src/utils/crew-chainage';
 import { fieldEvidenceForReadback } from '../../src/api/crewFieldReadback';
@@ -85,6 +86,7 @@ function safeFieldErrorDetail(error: unknown): string {
 }
 
 function FieldNotice({model,revision=0,expanded,onToggle}:{model:ReturnType<typeof fieldNoticeModel>;revision?:number;expanded:boolean;onToggle:()=>void}) {
+  const { styles } = useStyles();
   const identity=JSON.stringify([revision,model]);
   const [dismissedIdentity,setDismissedIdentity]=useState<string|null>(null);
   const swipe=useMemo(()=>PanResponder.create({
@@ -136,6 +138,7 @@ export default function CrewFieldReviewScreen() {
 }
 
 function SubmissionFact({ label, value }: { label: string; value: string }) {
+  const { styles } = useStyles();
   return <View style={styles.submissionFact}>
     <Text style={styles.submissionFactLabel}>{label}</Text>
     <Text style={styles.submissionFactValue}>{value}</Text>
@@ -143,6 +146,7 @@ function SubmissionFact({ label, value }: { label: string; value: string }) {
 }
 
 function SubmissionPosition({ proof }: { proof: FieldPositionProofInput | null | undefined }) {
+  const { styles } = useStyles();
   const kind = proof?.kind;
   const label = proof == null ? 'Hồ sơ chưa khai vị trí'
     : kind === 'UNKNOWN' ? 'Đã khai chưa xác định được vị trí'
@@ -167,6 +171,7 @@ function SubmissionPosition({ proof }: { proof: FieldPositionProofInput | null |
 }
 
 function SubmissionMeasurements({ submission, awaitingReview }: { submission: FieldSubmissionViewFact; awaitingReview?: boolean }) {
+  const { colors, styles } = useStyles();
   const visit = submission.visitObservation;
   const measurements = submission.measurements ?? [];
   const visitOutcomeTitle = visit?.outcome === 'DEFECT_NOT_OBSERVED'
@@ -230,6 +235,7 @@ function SubmittedEvidence({ submission, draft, busy, onOpen }: {
   submission: FieldSubmissionViewFact; draft?: FieldDraft | null; busy: boolean;
   onOpen: (fileId: string, checksum: string) => void;
 }) {
+  const { colors, styles } = useStyles();
   const rows = fieldEvidenceForReadback(submission);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, true>>({});
   return <View style={styles.submissionSection}>
@@ -283,6 +289,7 @@ function EarlierSubmissionLink({ task, parentId }: { task: CrewTask; parentId: s
 }
 
 function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submissionId: string | string[] }) {
+  const { colors, styles } = useStyles();
   const [result, setResult] = useState<FieldSubmissionViewFact | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -336,8 +343,7 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
         <Button appearance="warm" variant="secondary" title="Tải lại hồ sơ" disabled={loading || opening} onPress={()=>void load()}/></Card>:null}
       {result?<Card style={styles.card}>
         <View style={styles.resultHeading}>
-          <Text accessibilityRole="header" style={styles.submissionTitle}>Hồ sơ đã gửi</Text>
-          <Text style={styles.submissionRevision}>Lần nộp {result.revision}</Text>
+          <Text accessibilityRole="header" style={styles.submissionRevision}>Lần nộp {result.revision}</Text>
         </View>
         <SubmissionMeasurements submission={result}/>
         <SubmissionPosition proof={result.locationProof}/>
@@ -370,6 +376,7 @@ function MeasurementLocationField({ measurement, onChange, issue }: {
   onChange: (locationReason: string) => void;
   issue?: string;
 }) {
+  const { styles } = useStyles();
   const [focused, setFocused] = useState(false);
   const { latitude, longitude, locationReason } = measurement;
   if (latitude != null && longitude != null) {
@@ -383,6 +390,7 @@ function MeasurementLocationField({ measurement, onChange, issue }: {
 }
 
 function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{supplement?:string;signed?:string;local?:string;section?:string;sampleId?:string;validation?:string}>():{};
   const supplementMode=params.supplement==='1';
@@ -1133,7 +1141,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         <SubmissionMeasurements submission={latest}
           awaitingReview={verifiedTask?.status === 'Submitted' && !linkedSubmission && !finalConfirmed && !repairAccepted} />
         <SubmissionPosition proof={latest.locationProof}/>
-        {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
+        {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
         <SubmittedEvidence submission={latest} draft={draft} busy={busy} onOpen={(fileId,checksum)=>void run('download',fileId,checksum)}/>
         <EarlierSubmissionLink task={task} parentId={latest.parentId === latest.id ? null : latest.parentId}/>
       </Card>:serverLoaded&&!loading?<Card style={styles.card}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Chưa có hồ sơ đã gửi.</Text></Card>:null}
@@ -1197,7 +1205,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               const value = samples.map(m => formatMeasurementDisplay(m.value,m.unit)).join(' · ') || 'Chưa đo';
               return <View key={code} style={styles.signedMeasurementRow}>
                 <View style={styles.resultHeading}>
-                  <Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(code)}</Text>
+                  <Text style={[{ color: colors.onSurface }, typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(code)}</Text>
                   <Text style={styles.resultValue}>{value}</Text>
                 </View>
                 {rule ? <Text style={styles.measurementKind}>Ngưỡng sửa nhanh: {formatMeasurementPolicyRange(rule)}</Text> : null}
@@ -1208,9 +1216,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               </View>;
             })}
           </View> : <>
-          {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{formatMeasurementDisplay(m.value,m.unit)}</Text></View>)}
+          {measurements.map(m=><View key={m.sampleId} style={styles.resultHeading}><Text style={[{ color: colors.onSurface }, typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(m.type)}</Text><Text style={styles.resultValue}>{formatMeasurementDisplay(m.value,m.unit)}</Text></View>)}
           {showFastTrackRequirements ? requirements.filter(item => !measurements.some(m => m.type === item.code)).map(item =>
-            <View key={item.code} style={styles.resultHeading}><Text style={[typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(item.code)}</Text><Text style={styles.resultValue}>Chưa đo</Text></View>
+            <View key={item.code} style={styles.resultHeading}><Text style={[{ color: colors.onSurface }, typography.bodyMd,styles.flex]}>{fieldMeasurementTitle(item.code)}</Text><Text style={styles.resultValue}>Chưa đo</Text></View>
           ) : null}
           {showFastTrackRequirements ? policyTemplates.map(({rule}) => <View key={rule.code}>
             <Text style={styles.muted}>{fieldMeasurementTitle(rule.code)} · Ngưỡng sửa nhanh: {formatMeasurementPolicyRange(rule)}</Text>
@@ -1327,7 +1335,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
               </View>
             </CrewPressable>
             {expanded&&!locked?<CrewContentTransition ready><View style={styles.measurementEditor}>
-            {!compactSignedMeasurements||!mandatory||duplicate?<View style={styles.resultHeading}><Text style={[typography.labelLg,{flex:1}]}>{compactSignedMeasurements?'Bỏ số đo':`${fieldMeasurementTitle(m.type)} · ${m.unit}`}</Text>
+            {!compactSignedMeasurements||!mandatory||duplicate?<View style={styles.resultHeading}><Text style={[{ color: colors.onSurface }, typography.labelLg,{flex:1}]}>{compactSignedMeasurements?'Bỏ số đo':`${fieldMeasurementTitle(m.type)} · ${m.unit}`}</Text>
               {!mandatory||duplicate?<Pressable style={styles.removeMeasurement} accessibilityRole="button" accessibilityLabel={`Bỏ ${fieldMeasurementTitle(m.type)}`} onPress={()=>removeMeasurement(m.sampleId)}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable>:null}
             </View>:null}
             {!taskReadOnly?<InputField appearance="warm" containerStyle={compactSignedMeasurements?styles.signedMeasurementInput:undefined} label="Giá trị đo thực" unit={compactSignedMeasurements?m.unit:undefined} value={rawValues[m.sampleId]??(m.value===null||!Number.isFinite(m.value)?'':String(m.value))} error={valueError} keyboardType="decimal-pad" onChangeText={text=>{
@@ -1383,7 +1391,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Vị trí quan sát</Text><MaterialIcons name="place" size={24} color={colors.primaryDark}/></View>
           <CrewChainageCard view={pmChainage} comparison={positionComparison}/>
           <View style={styles.positionSummary}><MaterialIcons name={draft.locationProof?"location-on":"location-off"} size={22} color={colors.secondary}/><View style={styles.flex}>
-            <Text style={typography.labelLg}>{positionSources.choices.find(c=>c.value===draft.locationProof?.checklist)?.label??'Chưa bổ sung vị trí'}</Text>
+            <Text style={[{ color: colors.onSurface }, typography.labelLg]}>{positionSources.choices.find(c=>c.value===draft.locationProof?.checklist)?.label??'Chưa bổ sung vị trí'}</Text>
             <Text style={styles.positionHintText}>{draft.locationProof?.observedChainageMeters!=null?`Khoảng cách từ đầu tuyến: ${draft.locationProof.observedChainageMeters} m`:draft.locationProof?.observedSlabId?`Ký hiệu tấm: ${draft.locationProof.observedSlabId}`:draft.locationProof?'Chưa có dấu mốc quan sát':visitObservation?'Không bắt buộc với kết quả chuyến kiểm tra':'Cần bổ sung vị trí hiện trường'}</Text>
           </View></View>
           <Button appearance="warm" variant="secondary" style={styles.compactAction} title={taskReadOnly?'Xem vị trí':'Chỉnh vị trí'} disabled={busy||cancelling} onPress={()=>{setNotice('');setShowErrorDetail(false);setShowPosition(true);}}/>
@@ -1452,7 +1460,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </View>:null}
         </>:null}
         {fieldDraftPending(draft)?<Card style={styles.card}>
-          <View style={styles.summaryHeader}><Text style={typography.labelLg}>{replayConfirmed?'Xác nhận gửi lại':'Kiểm tra lần gửi'}</Text><MaterialIcons name="sync" size={20} color={colors.secondary}/></View>
+          <View style={styles.summaryHeader}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>{replayConfirmed?'Xác nhận gửi lại':'Kiểm tra lần gửi'}</Text><MaterialIcons name="sync" size={20} color={colors.secondary}/></View>
           {replayConfirmed?<>
             <Text accessibilityRole="alert" style={styles.muted}>Giữ nguyên hồ sơ đã lưu. Nếu máy chủ chưa nhận, thao tác này sẽ gửi hồ sơ.</Text>
             <Button appearance="warm" variant="primary" title="Xác nhận gửi lại" loading={busy&&busyAction==='replay'} disabled={busy} onPress={()=>void run('replay')}/>
@@ -1494,288 +1502,291 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   </SafeAreaScreen>;
 }
 
-const styles = StyleSheet.create({
-  visitTimestamp:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
-  visitTimeValue:{...typography.labelLg,color:colors.neutral},
-  visitTimeAction:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,borderRadius:radius.md},
-  visitField:{gap:spacing.xs,marginTop:spacing.sm},
-  visitInput:{marginBottom:0},
-  visitCounter:{...typography.caption,color:colors.secondary,textAlign:'right',fontVariant:['tabular-nums']},
-  evidenceScroll:{flex:1},
-  evidenceScrollContent:{padding:spacing.md},
-  photoBatchActions:{gap:spacing.sm,padding:spacing.md,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},
-  photoGroup:{gap:spacing.sm},
-  photoGroupHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
-  photoGroupTitle:{...typography.titleMd,color:colors.neutral,flex:1},
-  evidenceSummary:{minHeight:80,flexDirection:'row',alignItems:'center',backgroundColor:colors.surface},
-  evidenceSummaryIcon:{width:48,height:48,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  evidenceSummaryCopy:{flex:1,gap:spacing.xs},
-  measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
-  measurementBody: {gap:spacing.sm},
-  measurementRows: {gap:spacing.sm},
-  measurementIntro: {gap:spacing.xs,marginBottom:spacing.xs},
-  measurementSaveStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,minHeight:48,paddingHorizontal:spacing.screenMargin,backgroundColor:colors.surfaceWarm,borderBottomWidth:1,borderBottomColor:colors.border},
-  signedMeasurementIntro: {flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:spacing.sm,marginBottom:spacing.xs},
-  signedMeasurementTitle: {...typography.titleLg,color:colors.neutral,flexShrink:1},
-  signedSaveStatus: {minHeight:0,maxWidth:'100%',flexShrink:1,flexWrap:'wrap',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,borderBottomWidth:0,backgroundColor:colors.shell},
-  signedSaveIssue: {backgroundColor:colors.accentSubtle},
-  signedSaveText: {flexShrink:1},
-  signedMeasurementList: {backgroundColor:colors.surface,borderRadius:radius.xl,borderWidth:1,borderColor:colors.border,overflow:'hidden'},
-  signedMeasurementDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},
-  signedMeasurementToggle: {paddingHorizontal:spacing.sm+spacing.xs,paddingVertical:spacing.sm+spacing.xs,columnGap:spacing.sm,minHeight:72},
-  signedMeasurementIcon: {width:32,height:32,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  signedMeasurementHeading: {flexBasis:120,flexGrow:1,flexShrink:1,gap:spacing.xs/2},
-  signedMeasurementTrailing: {flexDirection:'row',alignItems:'center',gap:spacing.xs,marginLeft:'auto',maxWidth:'100%',minHeight:24},
-  measurementRequirements: {paddingHorizontal:spacing.sm,gap:spacing.md},
-  measurementRequirement: {gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
-  measurementHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:spacing.sm},
-  measurementRequirementTitle: {flexGrow:1,flexShrink:1,flexBasis:140},
-  measurementStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,flexShrink:1},
-  measurementRange: {...typography.caption,color:colors.secondary,flexShrink:1},
-  measurementHeading: {flexGrow:1,flexShrink:1,flexBasis:150,gap:spacing.xs},
-  measurementTitle: {...typography.labelLg,color:colors.neutral},
-  measurementKind: {...typography.caption,color:colors.secondary},
-  signedMeasurementRow: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingVertical:spacing.sm,gap:spacing.xs},
-  signedMeasurementHint: {flexDirection:'row',alignItems:'center',gap:spacing.xs},
-  signedMeasurementHintText: {...typography.caption,color:colors.primaryDark,flexShrink:1},
-  signedMeasurementInput: {marginBottom:0},
-  measurementToggle: {flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,padding:12,minHeight:72,backgroundColor:colors.surface},
-  measurementToggleOpen: {backgroundColor:colors.accentSubtle},
-  measurementValueGroup: {flexDirection:'row',alignItems:'center',gap:spacing.xs,marginLeft:'auto',maxWidth:'100%'},
-  measurementValue: {...typography.titleLg,color:colors.primaryDark,flexShrink:1,fontVariant:['tabular-nums']},
-  measurementUnknown: {...typography.bodyMd},
-  measurementSecondary: {backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
-  measurementUnitSelected: {backgroundColor:colors.accentSoft,borderColor:colors.primaryDark},
-  measurementEditor: {padding:spacing.md,borderTopWidth:1,borderColor:colors.border,gap:spacing.sm,backgroundColor:colors.surfaceWarm},
-  recoveryCard: {gap:spacing.sm},
-  recoveryHeading: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  recoveryCopy: {...typography.bodyMd,color:colors.secondary},
-  assignmentEndedTitle: {flex:1,color:colors.neutral},
-  recoveryActions: {flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-end',gap:spacing.sm,marginTop:spacing.sm},
-  submitActions:{paddingTop:spacing.md,paddingBottom:spacing.sm,gap:spacing.sm},
-  unitRow: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,marginBottom:spacing.sm},
-  unitButton: {flexGrow:1,flexBasis:88},
-  signedUnitRow: {marginBottom:0},
-  signedUnitButton: {flexBasis:64,minHeight:48},
-  measurementUnitNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,paddingHorizontal:spacing.sm+spacing.xs,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
-  measurementUnitNoticeTitle: {...typography.labelSm,color:colors.primaryDark},
-  measurementUnitNoticeText: {...typography.caption,color:colors.secondary},
-  previewBackdrop: {flex:1,backgroundColor:'#111111',padding:spacing.lg,paddingVertical:spacing.xl,justifyContent:'center',gap:spacing.md},
-  previewClose: {backgroundColor:colors.surface},
-  previewImage: {width:'100%',flex:1},
-  submissionTitle: {...typography.titleLg,color:colors.neutral},
-  submissionSection: {gap:spacing.sm,marginTop:spacing.sm,paddingTop:spacing.md,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.border},
-  submissionSectionTitle: {...typography.titleMd,color:colors.neutral,flexShrink:1},
-  submissionRevision: {...typography.labelSm,color:colors.secondary,backgroundColor:colors.shell,borderRadius:radius.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs},
-  submissionFact: {gap:spacing.xs / 2,flexGrow:1,flexShrink:1,minWidth:120},
-  submissionFactLabel: {...typography.caption,color:colors.secondary},
-  submissionFactValue: {...typography.labelLg,color:colors.neutral},
-  visitOutcomeBanner: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.md,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
-  visitOutcomeText: {...typography.titleMd,color:colors.primaryDark,flex:1},
-  visitFactsBox: {gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceWarm,borderWidth:1,borderColor:colors.border},
-  visitStatusNote: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
-  chainageHighlight: {gap:spacing.xs / 2,paddingHorizontal:spacing.md,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
-  chainageValueRow: {flexDirection:'row',alignItems:'baseline',gap:spacing.xs},
-  chainageValue: {...typography.titleLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
-  chainageUnit: {...typography.titleMd,color:colors.secondary},
-  measurementResult: {gap:spacing.xs,paddingVertical:spacing.sm},
-  measurementResultDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:spacing.md},
-  resultMeasureLabel: {...typography.labelLg,color:colors.neutral},
-  resultMeasureValue: {...typography.headlineLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
-  measurementMetadata: {flexDirection:'row',flexWrap:'wrap',gap:spacing.md,marginTop:spacing.xs},
-  resultHeading: {flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,flexWrap:'wrap'},
-  resultValue: {...typography.titleMd,color:colors.neutral,flexShrink:1,fontVariant:['tabular-nums']},
-  resultLabel: {...typography.bodyMd,color:colors.secondary,minWidth:96,flexShrink:1},
-  submissionPhotoItem: {backgroundColor:colors.surfaceAlt,borderRadius:radius.lg,overflow:'hidden',marginTop:spacing.sm},
-  submissionPhoto: {flexDirection:'row',minHeight:88,alignItems:'center',gap:spacing.md,padding:spacing.sm + spacing.xs},
-  submissionPhotoOrdinal: {...typography.caption,color:colors.secondary},
-  submissionPhotoMetadata: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingHorizontal:spacing.sm + spacing.xs},
-  submissionPhotoThumb: {width:64,height:64,borderRadius:radius.md,overflow:'hidden',alignItems:'center',justifyContent:'center',backgroundColor:colors.shell},
-  removeMeasurement: {width:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
-  noticeContainer: {marginHorizontal:spacing.screenMargin,marginVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surface,overflow:'hidden'},
-  content: {
-    paddingBottom: spacing.xl,
-  },
-  card: {
-    marginBottom: 12,
-    padding: spacing.md,
-    gap: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-  },
-  priorCard: { marginBottom: spacing.md, gap: spacing.xs, backgroundColor: colors.surfaceAlt },
-  localSnapshotNotice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-    marginBottom: spacing.sm,
-    padding: spacing.sm + spacing.xs,
-    borderRadius: radius.md,
-    backgroundColor: colors.accentSubtle,
-  },
-  localSnapshotTitle: { ...typography.labelLg, color: colors.neutral },
-  localSnapshotHint: { ...typography.bodyMd, color: colors.secondary },
-  missingList: { gap: spacing.xs },
-  taskSummary: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,gap:spacing.md},
-  compactAction: { alignSelf:'flex-start',maxWidth:'100%',minHeight:48,paddingVertical:spacing.xs,paddingHorizontal:12,backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder },
-  refreshAction: { minHeight:48, flexDirection:'row', gap:spacing.xs, paddingHorizontal:12, paddingVertical:spacing.xs, borderRadius:radius.md, alignItems:'center', justifyContent:'center', backgroundColor:colors.surface, borderWidth:1, borderColor:colors.border },
-  identity: {alignSelf:'flex-start',maxWidth:'100%',backgroundColor:colors.shell,borderRadius:radius.md,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs},
-  taskCode: {...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
-  taskTitle: {...typography.titleMd,color:colors.neutral},
-  taskStatusRow: {flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
-  actionLabel: {...typography.labelLg,color:colors.primaryDark},
-  loadingRow: {flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
-  refreshPressed: { backgroundColor: colors.accentSoft },
-  actionRow: { flexDirection: 'row', gap: spacing.sm },
-  actionButton: { flex: 1 },
-  helpHeading: {flexDirection:"row",alignItems:"center",gap:spacing.sm},
-  helpTitle: {...typography.labelLg,lineHeight:20,color:colors.neutral,flex:1},
-  helpToggle: {minWidth:48,minHeight:48,alignItems:"center",justifyContent:"center",borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
-  summaryHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  summaryTitle: {
-    flex: 1,
-    color: colors.neutral,
-  },
-  summaryMeta: {
-    color: colors.secondary,
-    marginTop: spacing.xs,
-  },
-  sectionTitle: {
-    ...typography.titleMd,
-    color: colors.neutral,
-  },
-  readinessRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  missingBox: {
-    marginTop: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.accentSubtle,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.warning,
-    gap: spacing.sm,
-  },
-  evidenceActions: { gap: spacing.xs },
-  localPhotoList: { gap: spacing.md },
-  localPhotoItem: { gap: spacing.sm },
-  localPhotoDivider: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md },
-  localPhotoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.sm },
-  localPhotoFrame: { width: 112 },
-  localPhotoDetails: { flex: 1, minWidth: 120, gap: spacing.xs },
-  localPhotoStatus: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
-  localPhotoPlaceholder: {flex:1,alignItems:'center',justifyContent:'center',gap:spacing.xs,padding:spacing.sm},
-  emptyPhotoGroup: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  emptyPhotoThumb: {width:112,aspectRatio:1,borderWidth:1,borderStyle:'dashed',borderColor:colors.border,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
-  localPhotoTitle: { ...typography.titleMd, color: colors.neutral },
-  addPhotoFooter: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
-  photoFrame: {aspectRatio:1,borderRadius:radius.md,overflow:'hidden',backgroundColor:colors.surfaceAlt,borderWidth:1,borderColor:colors.border},
-  photoImage: {width:'100%',height:'100%'},
-  photoOverlay: {position:'absolute',top:0,left:0,right:0,bottom:0,alignItems:'center',justifyContent:'center'},
-  photoOverlayBusy: {backgroundColor:'rgba(0,0,0,0.25)'},
-  photoCaption: {position:'absolute',bottom:0,left:0,right:0,paddingVertical:6,paddingHorizontal:4,backgroundColor:'rgba(26,29,32,0.78)'},
-  photoStatus: {...typography.caption,color:colors.surface,textAlign:'center'},
-  verifiedBadge: {position:'absolute',top:6,left:6,backgroundColor:colors.surface,borderRadius:radius.full,padding:2},
-  progressTrack: {position:'absolute',bottom:0,left:0,right:0,height:3,backgroundColor:'rgba(255,255,255,0.3)'},
-  progressFill: {height:3,backgroundColor:colors.primary},
-  removePhoto: {position:'absolute',right:0,top:0,width:48,height:48,borderRadius:radius.full,alignItems:'center',justifyContent:'center',overflow:'hidden'},
-  removePhotoIcon: {width:28,height:28,borderRadius:radius.full,backgroundColor:colors.surface,alignItems:'center',justifyContent:'center'},
-  errorPanel: { marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.error, gap: spacing.xs },
-  successPanel: { marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.success, gap: spacing.xs },
-  pendingPanel: { marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.warning, gap: spacing.xs },
-  noticeMessage: { color: colors.neutral },
-  errorHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  errorTitle: { ...typography.labelLg, color: colors.neutral },
-  errorMessage: { ...typography.bodyMd, color: colors.neutral },
-  detailToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, alignSelf: 'flex-start', minHeight: 48, paddingHorizontal:spacing.sm, borderRadius:radius.md, backgroundColor:colors.accentSubtle },
-  detailLabel: { ...typography.labelLg, color: colors.secondary },
-  modalBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing.md },
-  confirmModal: { backgroundColor: colors.surfaceWarm, borderWidth:1,borderColor:colors.border,borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
-  modalActions: { flexDirection: 'row', flexWrap:'wrap', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.sm },
-  missingRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 2,
-  },
-  missingText: {
-    flex: 1,
-    color: colors.secondary,
-  },
-  muted: {
-    ...typography.bodyMd,
-    color: colors.secondary,
-  },
-  centerText: {
-    textAlign: 'center',
-  },
-  choiceRow: {
-    flexDirection: 'column',
-    gap: spacing.sm,
-    marginTop: spacing.xs,
-  },
-  photoProgressRing: {width:56,height:56,borderRadius:28,borderWidth:3,borderColor:'rgba(255,255,255,0.3)',backgroundColor:'rgba(26,29,32,0.72)',alignItems:'center',justifyContent:'center'},
-  ringHalf: {position:'absolute',top:-3,width:28,height:56,overflow:'hidden'},
-  ringRight: {right:-3}, ringLeft: {left:-3},
-  ringArc: {position:'absolute',width:56,height:56,borderRadius:28,borderWidth:3,borderColor:'transparent',borderTopColor:colors.surface,borderRightColor:colors.surface},
-  arcRight: {right:0}, arcLeft: {left:0},
-  ringText: {...typography.labelSm,color:colors.surface},
-  positionEditor: {gap:spacing.md,paddingBottom:spacing.lg},
-  positionIntro: {backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder,borderRadius:radius.lg,padding:spacing.md,gap:spacing.sm},
-  positionOption: {minHeight:52,flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface},
-  positionOptionSelected: {backgroundColor:colors.accentSoft,borderColor:colors.primaryDark},
-  positionSegment: {minHeight:48,backgroundColor:colors.surface,borderColor:colors.border,paddingHorizontal:12},
-  positionChoiceLabel: {...typography.bodyMd,lineHeight:21,color:colors.secondary,flex:1},
-  positionChoiceSelected: {...typography.labelLg,color:colors.neutral},
-  positionSummary: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
-  positionHint: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs,padding:spacing.sm,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
-  positionHintText: {...typography.caption,color:colors.secondary,flexShrink:1},
-  choiceOption: {
-    minHeight: 48,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    justifyContent: 'center',
-  },
-  choiceOptionSelected: {
-    borderColor: colors.primary,
-    backgroundColor: colors.surfaceAlt,
-  },
-  choiceText: {
-    color: colors.secondary,
-    textAlign: 'center',
-  },
-  choiceTextSelected: {
-    color: colors.neutral,
-    ...typography.labelLg,
-    textAlign: 'center',
-  },
-  evidenceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  evidenceText: {
-    flex: 1,
-    color: colors.secondary,
-  },
-  errorText: {
-    ...typography.caption,
-    color: colors.error,
-  },
-  flex: {
-    flex: 1,
-    minWidth: 0,
-  },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    visitTimestamp:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
+    visitTimeValue:{...typography.labelLg,color:colors.neutral},
+    visitTimeAction:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,borderRadius:radius.md},
+    visitField:{gap:spacing.xs,marginTop:spacing.sm},
+    visitInput:{marginBottom:0},
+    visitCounter:{...typography.caption,color:colors.secondary,textAlign:'right',fontVariant:['tabular-nums']},
+    evidenceScroll:{flex:1},
+    evidenceScrollContent:{padding:spacing.md},
+    photoBatchActions:{gap:spacing.sm,padding:spacing.md,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface},
+    photoGroup:{gap:spacing.sm},
+    photoGroupHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
+    photoGroupTitle:{...typography.titleMd,color:colors.neutral,flex:1},
+    evidenceSummary:{minHeight:80,flexDirection:'row',alignItems:'center',backgroundColor:colors.surface},
+    evidenceSummaryIcon:{width:48,height:48,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+    evidenceSummaryCopy:{flex:1,gap:spacing.xs},
+    measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
+    measurementBody: {gap:spacing.sm},
+    measurementRows: {gap:spacing.sm},
+    measurementIntro: {gap:spacing.xs,marginBottom:spacing.xs},
+    measurementSaveStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,minHeight:48,paddingHorizontal:spacing.screenMargin,backgroundColor:colors.surfaceWarm,borderBottomWidth:1,borderBottomColor:colors.border},
+    signedMeasurementIntro: {flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:spacing.sm,marginBottom:spacing.xs},
+    signedMeasurementTitle: {...typography.titleLg,color:colors.neutral,flexShrink:1},
+    signedSaveStatus: {minHeight:0,maxWidth:'100%',flexShrink:1,flexWrap:'wrap',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,borderBottomWidth:0,backgroundColor:colors.shell},
+    signedSaveIssue: {backgroundColor:colors.accentSubtle},
+    signedSaveText: {flexShrink:1},
+    signedMeasurementList: {backgroundColor:colors.surface,borderRadius:radius.xl,borderWidth:1,borderColor:colors.border,overflow:'hidden'},
+    signedMeasurementDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},
+    signedMeasurementToggle: {paddingHorizontal:spacing.sm+spacing.xs,paddingVertical:spacing.sm+spacing.xs,columnGap:spacing.sm,minHeight:72},
+    signedMeasurementIcon: {width:32,height:32,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+    signedMeasurementHeading: {flexBasis:120,flexGrow:1,flexShrink:1,gap:spacing.xs/2},
+    signedMeasurementTrailing: {flexDirection:'row',alignItems:'center',gap:spacing.xs,marginLeft:'auto',maxWidth:'100%',minHeight:24},
+    measurementRequirements: {paddingHorizontal:spacing.sm,gap:spacing.md},
+    measurementRequirement: {gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+    measurementHeadingRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:spacing.sm},
+    measurementRequirementTitle: {flexGrow:1,flexShrink:1,flexBasis:140},
+    measurementStatus: {flexDirection:'row',alignItems:'center',gap:spacing.xs,flexShrink:1},
+    measurementRange: {...typography.caption,color:colors.secondary,flexShrink:1},
+    measurementHeading: {flexGrow:1,flexShrink:1,flexBasis:150,gap:spacing.xs},
+    measurementTitle: {...typography.labelLg,color:colors.neutral},
+    measurementKind: {...typography.caption,color:colors.secondary},
+    signedMeasurementRow: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingVertical:spacing.sm,gap:spacing.xs},
+    signedMeasurementHint: {flexDirection:'row',alignItems:'center',gap:spacing.xs},
+    signedMeasurementHintText: {...typography.caption,color:colors.primaryDark,flexShrink:1},
+    signedMeasurementInput: {marginBottom:0},
+    measurementToggle: {flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,padding:12,minHeight:72,backgroundColor:colors.surface},
+    measurementToggleOpen: {backgroundColor:colors.accentSubtle},
+    measurementValueGroup: {flexDirection:'row',alignItems:'center',gap:spacing.xs,marginLeft:'auto',maxWidth:'100%'},
+    measurementValue: {...typography.titleLg,color:colors.primaryDark,flexShrink:1,fontVariant:['tabular-nums']},
+    measurementUnknown: {...typography.bodyMd},
+    measurementSecondary: {backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
+    measurementUnitSelected: {backgroundColor:colors.accentSoft,borderColor:colors.primaryDark},
+    measurementEditor: {padding:spacing.md,borderTopWidth:1,borderColor:colors.border,gap:spacing.sm,backgroundColor:colors.surfaceWarm},
+    recoveryCard: {gap:spacing.sm},
+    recoveryHeading: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    recoveryCopy: {...typography.bodyMd,color:colors.secondary},
+    assignmentEndedTitle: {flex:1,color:colors.neutral},
+    recoveryActions: {flexDirection:'row',flexWrap:'wrap',justifyContent:'flex-end',gap:spacing.sm,marginTop:spacing.sm},
+    submitActions:{paddingTop:spacing.md,paddingBottom:spacing.sm,gap:spacing.sm},
+    unitRow: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,marginBottom:spacing.sm},
+    unitButton: {flexGrow:1,flexBasis:88},
+    signedUnitRow: {marginBottom:0},
+    signedUnitButton: {flexBasis:64,minHeight:48},
+    measurementUnitNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,paddingHorizontal:spacing.sm+spacing.xs,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+    measurementUnitNoticeTitle: {...typography.labelSm,color:colors.primaryDark},
+    measurementUnitNoticeText: {...typography.caption,color:colors.secondary},
+    previewBackdrop: {flex:1,backgroundColor:'#111111',padding:spacing.lg,paddingVertical:spacing.xl,justifyContent:'center',gap:spacing.md},
+    previewClose: {backgroundColor:colors.surface},
+    previewImage: {width:'100%',flex:1},
+    submissionTitle: {...typography.titleLg,color:colors.neutral},
+    submissionSection: {gap:spacing.sm,marginTop:spacing.sm,paddingTop:spacing.md,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.border},
+    submissionSectionTitle: {...typography.titleMd,color:colors.neutral,flexShrink:1},
+    submissionRevision: {...typography.labelSm,color:colors.secondary,backgroundColor:colors.shell,borderRadius:radius.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs},
+    submissionFact: {gap:spacing.xs / 2,flexGrow:1,flexShrink:1,minWidth:120},
+    submissionFactLabel: {...typography.caption,color:colors.secondary},
+    submissionFactValue: {...typography.labelLg,color:colors.neutral},
+    visitOutcomeBanner: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.md,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
+    visitOutcomeText: {...typography.titleMd,color:colors.primaryDark,flex:1},
+    visitFactsBox: {gap:spacing.sm,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.surfaceWarm,borderWidth:1,borderColor:colors.border},
+    visitStatusNote: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+    chainageHighlight: {gap:spacing.xs / 2,paddingHorizontal:spacing.md,paddingVertical:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
+    chainageValueRow: {flexDirection:'row',alignItems:'baseline',gap:spacing.xs},
+    chainageValue: {...typography.titleLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
+    chainageUnit: {...typography.titleMd,color:colors.secondary},
+    measurementResult: {gap:spacing.xs,paddingVertical:spacing.sm},
+    measurementResultDivider: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingTop:spacing.md},
+    resultMeasureLabel: {...typography.labelLg,color:colors.neutral},
+    resultMeasureValue: {...typography.headlineLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
+    measurementMetadata: {flexDirection:'row',flexWrap:'wrap',gap:spacing.md,marginTop:spacing.xs},
+    resultHeading: {flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,flexWrap:'wrap'},
+    resultValue: {...typography.titleMd,color:colors.neutral,flexShrink:1,fontVariant:['tabular-nums']},
+    resultLabel: {...typography.bodyMd,color:colors.secondary,minWidth:96,flexShrink:1},
+    submissionPhotoItem: {backgroundColor:colors.surfaceAlt,borderRadius:radius.lg,overflow:'hidden',marginTop:spacing.sm},
+    submissionPhoto: {flexDirection:'row',minHeight:88,alignItems:'center',gap:spacing.md,padding:spacing.sm + spacing.xs},
+    submissionPhotoOrdinal: {...typography.caption,color:colors.secondary},
+    submissionPhotoMetadata: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingHorizontal:spacing.sm + spacing.xs},
+    submissionPhotoThumb: {width:64,height:64,borderRadius:radius.md,overflow:'hidden',alignItems:'center',justifyContent:'center',backgroundColor:colors.shell},
+    removeMeasurement: {width:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+    noticeContainer: {marginHorizontal:spacing.screenMargin,marginVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surface,overflow:'hidden'},
+    content: {
+      paddingBottom: spacing.xl,
+    },
+    card: {
+      marginBottom: 12,
+      padding: spacing.md,
+      gap: spacing.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.lg,
+    },
+    priorCard: { marginBottom: spacing.md, gap: spacing.xs, backgroundColor: colors.surfaceAlt },
+    localSnapshotNotice: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.sm,
+      marginBottom: spacing.sm,
+      padding: spacing.sm + spacing.xs,
+      borderRadius: radius.md,
+      backgroundColor: colors.accentSubtle,
+    },
+    localSnapshotTitle: { ...typography.labelLg, color: colors.neutral },
+    localSnapshotHint: { ...typography.bodyMd, color: colors.secondary },
+    missingList: { gap: spacing.xs },
+    taskSummary: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,gap:spacing.md},
+    compactAction: { alignSelf:'flex-start',maxWidth:'100%',minHeight:48,paddingVertical:spacing.xs,paddingHorizontal:12,backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder },
+    refreshAction: { minHeight:48, flexDirection:'row', gap:spacing.xs, paddingHorizontal:12, paddingVertical:spacing.xs, borderRadius:radius.md, alignItems:'center', justifyContent:'center', backgroundColor:colors.surface, borderWidth:1, borderColor:colors.border },
+    identity: {alignSelf:'flex-start',maxWidth:'100%',backgroundColor:colors.shell,borderRadius:radius.md,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs},
+    taskCode: {...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
+    taskTitle: {...typography.titleMd,color:colors.neutral},
+    taskStatusRow: {flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+    actionLabel: {...typography.labelLg,color:colors.primaryDark},
+    loadingRow: {flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
+    refreshPressed: { backgroundColor: colors.accentSoft },
+    actionRow: { flexDirection: 'row', gap: spacing.sm },
+    actionButton: { flex: 1 },
+    helpHeading: {flexDirection:"row",alignItems:"center",gap:spacing.sm},
+    helpTitle: {...typography.labelLg,lineHeight:20,color:colors.neutral,flex:1},
+    helpToggle: {minWidth:48,minHeight:48,alignItems:"center",justifyContent:"center",borderRadius:radius.md,backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder},
+    summaryHeader: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    summaryTitle: {
+      flex: 1,
+      color: colors.neutral,
+    },
+    summaryMeta: {
+      color: colors.secondary,
+      marginTop: spacing.xs,
+    },
+    sectionTitle: {
+      ...typography.titleMd,
+      color: colors.neutral,
+    },
+    readinessRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    missingBox: {
+      marginTop: spacing.sm,
+      padding: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: colors.accentSubtle,
+      borderLeftWidth: 3,
+      borderLeftColor: colors.warning,
+      gap: spacing.sm,
+    },
+    evidenceActions: { gap: spacing.xs },
+    localPhotoList: { gap: spacing.md },
+    localPhotoItem: { gap: spacing.sm },
+    localPhotoDivider: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.md },
+    localPhotoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.sm },
+    localPhotoFrame: { width: 112 },
+    localPhotoDetails: { flex: 1, minWidth: 120, gap: spacing.xs },
+    localPhotoStatus: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
+    localPhotoPlaceholder: {flex:1,alignItems:'center',justifyContent:'center',gap:spacing.xs,padding:spacing.sm},
+    emptyPhotoGroup: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    emptyPhotoThumb: {width:112,aspectRatio:1,borderWidth:1,borderStyle:'dashed',borderColor:colors.border,borderRadius:radius.md,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
+    localPhotoTitle: { ...typography.titleMd, color: colors.neutral },
+    addPhotoFooter: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
+    photoFrame: {aspectRatio:1,borderRadius:radius.md,overflow:'hidden',backgroundColor:colors.surfaceAlt,borderWidth:1,borderColor:colors.border},
+    photoImage: {width:'100%',height:'100%'},
+    photoOverlay: {position:'absolute',top:0,left:0,right:0,bottom:0,alignItems:'center',justifyContent:'center'},
+    photoOverlayBusy: {backgroundColor:'rgba(0,0,0,0.25)'},
+    photoCaption: {position:'absolute',bottom:0,left:0,right:0,paddingVertical:6,paddingHorizontal:4,backgroundColor:'rgba(26,29,32,0.78)'},
+    photoStatus: {...typography.caption,color:colors.surface,textAlign:'center'},
+    verifiedBadge: {position:'absolute',top:6,left:6,backgroundColor:colors.surface,borderRadius:radius.full,padding:2},
+    progressTrack: {position:'absolute',bottom:0,left:0,right:0,height:3,backgroundColor:'rgba(255,255,255,0.3)'},
+    progressFill: {height:3,backgroundColor:colors.primary},
+    removePhoto: {position:'absolute',right:0,top:0,width:48,height:48,borderRadius:radius.full,alignItems:'center',justifyContent:'center',overflow:'hidden'},
+    removePhotoIcon: {width:28,height:28,borderRadius:radius.full,backgroundColor:colors.surface,alignItems:'center',justifyContent:'center'},
+    errorPanel: { marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.error, gap: spacing.xs },
+    successPanel: { marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.success, gap: spacing.xs },
+    pendingPanel: { marginBottom: spacing.md, borderLeftWidth: 3, borderLeftColor: colors.warning, gap: spacing.xs },
+    noticeMessage: { color: colors.neutral },
+    errorHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    errorTitle: { ...typography.labelLg, color: colors.neutral },
+    errorMessage: { ...typography.bodyMd, color: colors.neutral },
+    detailToggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, alignSelf: 'flex-start', minHeight: 48, paddingHorizontal:spacing.sm, borderRadius:radius.md, backgroundColor:colors.accentSubtle },
+    detailLabel: { ...typography.labelLg, color: colors.secondary },
+    modalBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: spacing.md },
+    confirmModal: { backgroundColor: colors.surfaceWarm, borderWidth:1,borderColor:colors.border,borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
+    modalActions: { flexDirection: 'row', flexWrap:'wrap', justifyContent: 'flex-end', gap: spacing.sm, marginTop: spacing.sm },
+    missingRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 2,
+    },
+    missingText: {
+      flex: 1,
+      color: colors.secondary,
+    },
+    muted: {
+      ...typography.bodyMd,
+      color: colors.secondary,
+    },
+    centerText: {
+      textAlign: 'center',
+    },
+    choiceRow: {
+      flexDirection: 'column',
+      gap: spacing.sm,
+      marginTop: spacing.xs,
+    },
+    photoProgressRing: {width:56,height:56,borderRadius:28,borderWidth:3,borderColor:'rgba(255,255,255,0.3)',backgroundColor:'rgba(26,29,32,0.72)',alignItems:'center',justifyContent:'center'},
+    ringHalf: {position:'absolute',top:-3,width:28,height:56,overflow:'hidden'},
+    ringRight: {right:-3}, ringLeft: {left:-3},
+    ringArc: {position:'absolute',width:56,height:56,borderRadius:28,borderWidth:3,borderColor:'transparent',borderTopColor:colors.surface,borderRightColor:colors.surface},
+    arcRight: {right:0}, arcLeft: {left:0},
+    ringText: {...typography.labelSm,color:colors.surface},
+    positionEditor: {gap:spacing.md,paddingBottom:spacing.lg},
+    positionIntro: {backgroundColor:colors.accentSubtle,borderWidth:1,borderColor:colors.accentBorder,borderRadius:radius.lg,padding:spacing.md,gap:spacing.sm},
+    positionOption: {minHeight:52,flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface},
+    positionOptionSelected: {backgroundColor:colors.accentSoft,borderColor:colors.primaryDark},
+    positionSegment: {minHeight:48,backgroundColor:colors.surface,borderColor:colors.border,paddingHorizontal:12},
+    positionChoiceLabel: {...typography.bodyMd,lineHeight:21,color:colors.secondary,flex:1},
+    positionChoiceSelected: {...typography.labelLg,color:colors.neutral},
+    positionSummary: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
+    positionHint: {flexDirection:'row',alignItems:'flex-start',gap:spacing.xs,padding:spacing.sm,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+    positionHintText: {...typography.caption,color:colors.secondary,flexShrink:1},
+    choiceOption: {
+      minHeight: 48,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      justifyContent: 'center',
+    },
+    choiceOptionSelected: {
+      borderColor: colors.primary,
+      backgroundColor: colors.surfaceAlt,
+    },
+    choiceText: {
+      color: colors.secondary,
+      textAlign: 'center',
+    },
+    choiceTextSelected: {
+      color: colors.neutral,
+      ...typography.labelLg,
+      textAlign: 'center',
+    },
+    evidenceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginBottom: spacing.sm,
+    },
+    evidenceText: {
+      flex: 1,
+      color: colors.secondary,
+    },
+    errorText: {
+      ...typography.caption,
+      color: colors.error,
+    },
+    flex: {
+      flex: 1,
+      minWidth: 0,
+    },
+  });
+  return { colors, styles };
 });

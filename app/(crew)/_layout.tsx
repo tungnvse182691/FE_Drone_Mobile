@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
 import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
-import { warmColors as colors } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { useFastTrackP1AutoSync } from '../../src/hooks/useFastTrackP1AutoSync';
 
 const CREW_TABS = [
@@ -38,6 +38,7 @@ const CREW_TABS = [
 ];
 
 export default function CrewLayout() {
+  const { colors } = useRoadGuardTheme();
   useFastTrackP1AutoSync();
   const pathname = usePathname();
   const normalizedPath = pathname === '/' ? '' : pathname;
@@ -50,14 +51,14 @@ export default function CrewLayout() {
       <StatusBar style="light" />
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
-          <Stack screenOptions={{ headerShown: false }}>
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }}>
             <Stack.Screen name="field-discovery" dangerouslySingular={(_name, params) => params?.projectId && params?.id
               ? `${params.projectId}:${params.id}:${params.observationId ?? 'new'}` : undefined} />
             <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id
               ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
           </Stack>
         </View>
-        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.surfaceWarm }}>
+        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.surface }}>
           <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew"
             activeColor={colors.primary} />
         </SafeAreaView>

@@ -1,10 +1,11 @@
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { OperatorVideoLease } from '../../api/operatorVideoCache';
-import { radius, spacing, warmTypography as typography, warmColors } from '../../design-tokens';
+import { radius, spacing } from '../../design-tokens';
 
 export const formatVideoDuration = (seconds: number) => {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
@@ -37,12 +38,12 @@ export function VideoPreview({
   onMetadata?: (meta: VideoPreviewMetadata) => void;
   onRetry?: () => void;
 }) {
+  const { colors, terrain, typography, styles } = useOperatorStyles(createStyles);
   const source: VideoSource = lease.streamHeaders
     ? { uri: lease.videoUri, headers: lease.streamHeaders, contentType: 'progressive', useCaching: false }
     : { uri: lease.videoUri };
   const player = useVideoPlayer(source, instance => {
     instance.loop = false;
-    instance.timeUpdateEventInterval = 0.5;
     instance.staysActiveInBackground = false;
   }, { seekBackwardIncrement: 5, seekForwardIncrement: 5 });
   const { status, error } = useEvent(player, 'statusChange', { status: player.status });
@@ -58,6 +59,12 @@ export function VideoPreview({
   const [timedOut, setTimedOut] = useState(false);
   const [nativeFailure, setNativeFailure] = useState(false);
   const wasReady = useRef(false);
+  const fillsViewport = expanded || immersive;
+
+  useEffect(() => {
+    // The full-screen viewer relies on native controls. Only the inline caption needs JS time updates.
+    player.timeUpdateEventInterval = fillsViewport ? 0 : 0.5;
+  }, [player, fillsViewport]);
 
   useEffect(() => lease.attachPlayer(() => {
     player.pause();
@@ -100,7 +107,6 @@ export function VideoPreview({
   };
 
   const failed = nativeFailure || status === 'error' || Boolean(error) || timedOut;
-  const fillsViewport = expanded || immersive;
   const ratio = trackSize && trackSize.width > 0 && trackSize.height > 0 ? trackSize.width / trackSize.height : undefined;
   // Expo's track size may be encoded dimensions before rotation. Allow both
   // orientations and let the native player apply rotation and contain fitting.
@@ -117,7 +123,7 @@ export function VideoPreview({
     {failed ? (
       <View style={[styles.errorContainer, fillsViewport && styles.errorCentered]}>
         <View style={styles.errorCard}>
-          <MaterialIcons name="error-outline" size={28} color={warmColors.error} />
+          <MaterialIcons name="error-outline" size={28} color={colors.error} />
           <Text accessibilityRole="alert" style={[typography.bodyMd, styles.errorText]}>
             {timedOut ? 'Video phản hồi quá lâu. Kiểm tra kết nối rồi thử lại.' : 'Thiết bị chưa phát được video. Kiểm tra kết nối và thử lại; nếu vẫn lỗi, thiết bị có thể không hỗ trợ định dạng video.'}
           </Text>
@@ -128,7 +134,7 @@ export function VideoPreview({
               onPress={onRetry}
               style={({ pressed }) => [styles.retryButton, pressed && styles.retryButtonPressed]}
             >
-              <MaterialIcons name="refresh" size={20} color={warmColors.onPrimary} />
+              <MaterialIcons name="refresh" size={20} color={colors.onPrimary} />
               <Text style={[typography.labelLg, styles.retryButtonText]}>Thử lại</Text>
             </Pressable>
           ) : null}
@@ -159,7 +165,7 @@ export function VideoPreview({
       {!immersive && (!expanded || status !== 'readyToPlay') ? (
         expanded ? (
           <View pointerEvents="none" style={styles.loadingOverlay}>
-            <ActivityIndicator size="small" color={warmColors.onPrimary} />
+            <ActivityIndicator size="small" color={terrain.onHeader} />
             <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.loadingOverlayText]}>
               {loadingText}
             </Text>
@@ -176,7 +182,7 @@ export function VideoPreview({
   </View>;
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, terrain }: OperatorPalette) => StyleSheet.create({
   container: { gap: spacing.sm },
   viewportContainer: { flex: 1, gap: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
   immersive: { backgroundColor: '#000000' },
@@ -185,12 +191,12 @@ const styles = StyleSheet.create({
   muteButton: { position: 'absolute', top: 4, left: 4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, overflow: 'hidden' },
   muteSurface: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: 'rgba(0,0,0,0.48)' },
   loadingOverlay: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.lg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radius.full, backgroundColor: 'rgba(20,15,12,0.78)' },
-  loadingOverlayText: { color: warmColors.onPrimary, flexShrink: 1 },
+  loadingOverlayText: { color: terrain.onHeader, flexShrink: 1 },
   errorContainer: { padding: spacing.md },
   errorCentered: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#120E0C' },
-  errorCard: { width: '100%', maxWidth: 420, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: warmColors.surface, borderWidth: 1, borderColor: warmColors.border, alignItems: 'center', gap: spacing.md },
-  errorText: { color: warmColors.neutral, textAlign: 'center' },
-  retryButton: { minHeight: 48, paddingHorizontal: spacing.lg, borderRadius: radius.md, backgroundColor: warmColors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
+  errorCard: { width: '100%', maxWidth: 420, padding: spacing.lg, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', gap: spacing.md },
+  errorText: { color: colors.neutral, textAlign: 'center' },
+  retryButton: { minHeight: 48, paddingHorizontal: spacing.lg, borderRadius: radius.md, backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.xs },
   retryButtonPressed: { opacity: 0.85 },
-  retryButtonText: { color: warmColors.onPrimary },
+  retryButtonText: { color: colors.onPrimary },
 });

@@ -1,8 +1,9 @@
+import { RoadGuardHeader } from '../../src/components/AppHeader';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { useAuthStore } from '../../src/store/auth';
 import React, { useCallback, useRef, useState } from 'react';
-import { ImageBackground, ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -11,8 +12,8 @@ import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
 import { EmptyState } from '../../src/components/EmptyState';
 import { DRONE_REQUEST_DECLINE, DRONE_WORK_PACKAGE, DRONE_UPLOAD, DRONE_REQUESTS } from '../../src/constants/routes';
-import { operatorAppearance } from '../../src/components/drone/appearance';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
+import { radius, spacing } from '../../src/design-tokens';
 import {
   getOperatorSurveyTaskDetailReal,
   getOperatorWorkPackageReal,
@@ -56,6 +57,7 @@ function operatorErrorMessage(error: unknown): string {
 }
 
 export default function DroneRequestDetailScreen() {
+  const { theme, colors, typography, terrain: reporterTerrain, appearance: operatorAppearance, styles } = useOperatorStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ code?: string; taskId?: string }>();
   const target = params.taskId || params.code || '';
@@ -196,18 +198,16 @@ export default function DroneRequestDetailScreen() {
     const warning = attention || status === 'POSTPONED';
     const active = ['ACCEPTED', 'INPROGRESS'].includes(status);
     const failure = ['REJECTED', 'CANCELLED'].includes(status);
-    const semantic = warning ? colors.warning : status === 'COMPLETED' ? colors.success : failure ? colors.error : active ? colors.brandGold : colors.secondary;
-    const pastel = warning || active ? '#FEF3E2' : status === 'COMPLETED' ? '#E9F7EC' : failure ? '#FDECEC' : colors.surfaceAlt;
+    const semantic = theme.tones[warning ? 'warning' : status === 'COMPLETED' ? 'success' : failure ? 'danger' : active ? 'accent' : status === 'SUBMITTED' ? 'info' : 'neutral'];
     return (
       <>
         {cachedAt || workCachedAt ? <Card style={styles.scopeCard}><Text style={typography.bodyMd}>{operatorCachedNotice(cachedAt ?? workCachedAt)}</Text></Card> : null}
         <Card style={styles.heroCard}>
           <View style={styles.headerTitleRow}>
             <Text style={[typography.caption, styles.codeLabel]}>Mã {displayCode}</Text>
-          <View style={[styles.statusChip, { backgroundColor: pastel }]}>
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: semantic }} />
-            <MaterialIcons name={failure || warning ? 'error-outline' : status === 'COMPLETED' ? 'check-circle-outline' : 'schedule'} size={16} color={warning || active ? colors.primaryDark : colors.secondary} />
-            <Text style={[typography.caption, { color: warning || active ? colors.primaryDark : colors.secondary }]}>{operatorTaskStatusLabel(task.status)}</Text>
+          <View style={[styles.statusChip, { backgroundColor: semantic.background }]}>
+            <MaterialIcons name={failure || warning ? 'error-outline' : status === 'COMPLETED' ? 'check-circle-outline' : 'schedule'} size={16} color={semantic.foreground} accessible={false} />
+            <Text style={[typography.caption, { color: semantic.foreground }]}>{operatorTaskStatusLabel(task.status)}</Text>
           </View>
           </View>
           <Text style={[typography.titleLg, styles.heroTitle]}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
@@ -287,7 +287,7 @@ export default function DroneRequestDetailScreen() {
                 onPress={handleOpenGoogleMaps}
                 accessibilityRole="button"
               >
-                <MaterialIcons name="near-me" size={18} color="#526170" />
+                <MaterialIcons name="near-me" size={18} color={colors.secondary} />
                 <Text style={[typography.labelLg, styles.navMapButtonText]}>
                   Dẫn đường bằng Google Maps
                 </Text>
@@ -359,25 +359,10 @@ export default function DroneRequestDetailScreen() {
     <SafeAreaScreen appearance="operator"
       scroll
       header={
-        <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-          <Pressable
-            style={styles.circleIconButton}
-            onPress={handleBack}
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-          >
-            <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
-          </Pressable>
-
-          <View style={styles.topBarCenter}>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Chi tiết nhiệm vụ</Text>
-          </View>
-
-          <Pressable style={styles.circleIconButton} accessibilityRole="button" accessibilityLabel="Làm mới chi tiết nhiệm vụ"
+        <RoadGuardHeader title="Chi tiết nhiệm vụ" onBack={handleBack} rightAction={<Pressable style={styles.circleIconButton} accessibilityRole="button" accessibilityLabel="Làm mới chi tiết nhiệm vụ"
             disabled={loading} accessibilityState={{ busy: loading, disabled: loading }} onPress={() => void loadTask()}>
             {loading ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={22} color={reporterTerrain.onHeader} />}
-          </Pressable>
-        </ImageBackground>
+          </Pressable>} />
       }
     >
       {renderBody()}
@@ -402,7 +387,7 @@ export default function DroneRequestDetailScreen() {
 }
 
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography, terrain: reporterTerrain, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   overviewScope: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 },
   scopeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   scopeCell: { flexGrow: 1, flexBasis: 120, minWidth: 0, gap: 4 },
@@ -412,11 +397,8 @@ const styles = StyleSheet.create({
   disclosureLabel: { ...typography.bodyMd, color: colors.secondary, flex: 1, lineHeight: 21 },
   loading: { alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xl, gap: spacing.sm },
   loadingText: { color: colors.secondary },
-  topBar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.screenMargin, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: reporterTerrain.header },
   circleIconButton: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: reporterTerrain.headerPressed, borderWidth: 1, borderColor: reporterTerrain.headerPressed, alignItems: 'center', justifyContent: 'center' },
-  topBarCenter: { flex: 1, minWidth: 0, alignItems: 'center' },
-  topBarTitle: { color: reporterTerrain.onHeader },
-  heroCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, padding: 16 },
+  heroCard: { ...operatorAppearance.card, borderColor: colors.border, marginBottom: 12, padding: spacing.cardPadding, gap: spacing.sm },
   headerTitleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   overline: { ...typography.labelSm, color: colors.brandGold, flex: 1, lineHeight: 18 },
   statusChip: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6 },
@@ -425,12 +407,12 @@ const styles = StyleSheet.create({
   infoText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
   medium: { fontFamily: 'Roboto-Medium', color: colors.neutral },
   divider: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 4 },
-  heroTitle: { ...typography.titleMd, fontSize: 18, lineHeight: 26, color: colors.neutral, marginTop: 12, marginBottom: 16 },
+  heroTitle: { ...typography.titleLg, color: colors.neutral },
   codeLabel: { color: colors.neutral, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'], backgroundColor: colors.shell, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5, overflow: 'hidden', lineHeight: 18 },
   sectionTitle: { color: colors.neutral, marginBottom: spacing.sm },
   supplementText: { color: colors.secondary, marginVertical: spacing.sm },
   scopeCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12 },
-  accessPointCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, padding: 16 },
+  accessPointCard: { ...operatorAppearance.card, borderColor: colors.border, marginBottom: 12, padding: spacing.cardPadding },
   accessPointHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.xs },
   accessPointHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 },
   accessPointHeaderTitle: { flex: 1, color: colors.neutral, lineHeight: 24 },

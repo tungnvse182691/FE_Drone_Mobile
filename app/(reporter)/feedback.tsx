@@ -6,10 +6,14 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { Card } from '../../src/components/Card';
-import { warmColors as colors, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { REPORTER_HOME, REPORTER_TRACK } from '../../src/constants/routes';
 
 export default function ReporterFeedbackScreen() {
+  const theme = useRoadGuardTheme();
+  const { isDark, tones } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
 
   return (
@@ -17,7 +21,7 @@ export default function ReporterFeedbackScreen() {
       <ReporterHeader title="Đánh giá phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)} />
       <View style={styles.centered}>
         <Card style={styles.card}>
-          <MaterialIcons name="construction" size={48} color={colors.brandGold} />
+          <View style={styles.glyph}><MaterialIcons name="rate-review" size={22} color={tones.info.foreground} accessible={false} /></View>
           <Text style={[typography.titleMd, styles.title]}>Đánh giá chưa khả dụng</Text>
           <Text style={[typography.bodyMd, styles.body]}>
             Hệ thống chưa mở chức năng đánh giá chất lượng xử lý cho người dân. Vui lòng quay lại sau.
@@ -29,10 +33,17 @@ export default function ReporterFeedbackScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.surfaceAlt },
-  centered: { flex: 1, justifyContent: 'center', padding: spacing.screenMargin },
-  card: { alignItems: 'center', gap: spacing.md },
-  title: { color: colors.onSurface, textAlign: 'center' },
-  body: { color: colors.secondary, textAlign: 'center' },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header, tones } = theme;
+  return StyleSheet.create({
+    safe: { flex: 1, backgroundColor: header.background },
+    centered: { flex: 1, backgroundColor: colors.canvas, padding: spacing.screenMargin },
+    card: { alignItems: 'flex-start', padding: spacing.cardPadding, gap: spacing.sm + spacing.xs, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    glyph: { width: 40, height: 40, borderRadius: 20, backgroundColor: tones.info.background, alignItems: 'center', justifyContent: 'center' },
+    title: { color: colors.onSurface },
+    body: { color: colors.secondary },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

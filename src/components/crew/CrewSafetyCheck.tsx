@@ -5,7 +5,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
 import { CrewContentTransition, CrewPressable } from './CrewMotion';
 import { InputField } from '../InputField';
-import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
+import { warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { crewReadGuard, readSafetyMeasure, type RepairSafetyResource, type SafetyCommand } from '../../api/crewSafetyWorkflow';
 import { prepareSafetyIntent, dispatchSafetyIntent, reconcileSafetyIntent } from '../../api/crewSafetyDraft';
 import { openOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
@@ -21,6 +22,7 @@ const results:{value:CheckResult;label:string;icon:'verified-user'|'build'|'warn
 ];
 /** Private previews stay in memory; only server-discovered links can be selected. */
 export function CrewSafetyCheck({identity,resource,taskId,onClose,onSaved}:{identity:QueueIdentity;resource:RepairSafetyResource;taskId:string;onClose:()=>void;onSaved:()=>void}) {
+  const { colors, styles } = useStyles();
   const [result,setResult]=useState<CheckResult|null>(null),[findings,setFindings]=useState('');
   const [links,setLinks]=useState<{evidenceLinkId:string;fileId:string}[]>([]),[selected,setSelected]=useState<string[]>([]);
   const [previews,setPreviews]=useState<Record<string,string>>({}),[previewBusy,setPreviewBusy]=useState<string|null>(null);
@@ -86,7 +88,7 @@ export function CrewSafetyCheck({identity,resource,taskId,onClose,onSaved}:{iden
         {!pending&&!done?<>
           <View style={styles.card}><Text style={styles.sectionTitle}>Kết quả hiện trường</Text>
             {results.map(option=><CrewPressable key={option.value} accessibilityRole="radio" accessibilityState={{checked:result===option.value,disabled:!editable}} disabled={!editable} onPress={()=>setResult(option.value)} style={[styles.option,result===option.value&&styles.selected]}>
-              <MaterialIcons name={option.icon} size={24} color={option.color}/><Text style={[typography.labelLg,styles.flex]}>{option.label}</Text><MaterialIcons name={result===option.value?'radio-button-checked':'radio-button-unchecked'} size={24} color={colors.secondary}/>
+              <MaterialIcons name={option.icon} size={24} color={option.color}/><Text style={[{ color: colors.onSurface }, typography.labelLg,styles.flex]}>{option.label}</Text><MaterialIcons name={result===option.value?'radio-button-checked':'radio-button-unchecked'} size={24} color={colors.secondary}/>
             </CrewPressable>)}
             <InputField appearance="warm" label="Ghi nhận hiện trường" multiline value={findings} onChangeText={value=>{if(editable)setFindings(value);}} placeholder="Tình trạng biện pháp tại thời điểm kiểm tra"/>
           </View>
@@ -96,7 +98,7 @@ export function CrewSafetyCheck({identity,resource,taskId,onClose,onSaved}:{iden
               <View style={styles.grid}>{links.map((link,index)=><View key={link.fileId} style={styles.photo}>
                 <CrewPressable accessibilityRole="button" accessibilityLabel={`Xem ảnh ${index+1}`} disabled={!editable||previewBusy!==null} onPress={()=>void preview(link.fileId)} style={styles.preview}>
                   {previews[link.fileId]?<Image source={{uri:previews[link.fileId]}} style={styles.image}/>:<MaterialIcons name="image" size={36} color={colors.secondary}/>}
-                  <Text style={styles.photoLabel}>{previewBusy===link.fileId?'Đang tải…':`Ảnh ${index+1}`}</Text>
+                  <Text style={[{ color: colors.onSurface }, styles.photoLabel]}>{previewBusy===link.fileId?'Đang tải…':`Ảnh ${index+1}`}</Text>
                 </CrewPressable>
                 <CrewPressable accessibilityRole="checkbox" accessibilityLabel={`Chọn ảnh ${index+1}`} accessibilityState={{checked:selected.includes(link.evidenceLinkId),disabled:!editable}} disabled={!editable} onPress={()=>setSelected(old=>old.includes(link.evidenceLinkId)?old.filter(id=>id!==link.evidenceLinkId):old.length<20?[...old,link.evidenceLinkId]:old)} style={styles.choose}>
                   <MaterialIcons name={selected.includes(link.evidenceLinkId)?'check-box':'check-box-outline-blank'} color={colors.brandGold} size={24}/><Text style={styles.chooseLabel}>Chọn ảnh</Text>
@@ -117,24 +119,28 @@ export function CrewSafetyCheck({identity,resource,taskId,onClose,onSaved}:{iden
     </KeyboardAvoidingView></SafeAreaView>
   </Modal>;
 }
-const styles=StyleSheet.create({
-  screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},
-  header:{flexDirection:'row',alignItems:'center',paddingHorizontal:16,paddingVertical:8,gap:8,backgroundColor:colors.surface,borderBottomWidth:1,borderBottomColor:colors.border},
-  title:{...typography.bodyLg,color:colors.neutral,lineHeight:22},
-  body:{padding:16},sections:{gap:12},
-  close:{alignSelf:'flex-start',minHeight:48,backgroundColor:colors.surfaceWarm,borderColor:colors.border,paddingHorizontal:12},
-  card:{padding:12,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surface,gap:8},
-  sectionTitle:{...typography.labelLg,color:colors.secondary,lineHeight:20},
-  hint:{...typography.bodyMd,color:colors.secondary},
-  feedback:{backgroundColor:colors.surfaceWarm,borderColor:colors.border},
-  loading:{flexDirection:'row',alignItems:'center',gap:8,padding:12,backgroundColor:colors.surfaceWarm,borderRadius:10},
-  notice:{...typography.bodyMd,color:colors.secondary,paddingVertical:8,borderTopWidth:1,borderTopColor:colors.border},
-  option:{flexDirection:'row',alignItems:'center',minHeight:48,gap:8,paddingHorizontal:12,paddingVertical:10,borderRadius:10,borderWidth:1,borderColor:colors.border,overflow:'hidden'},
-  selected:{backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
-  grid:{flexDirection:'row',flexWrap:'wrap',gap:8},photo:{width:'47%',borderWidth:1,borderColor:colors.border,borderRadius:10,overflow:'hidden'},
-  preview:{aspectRatio:4/3,minHeight:48,alignItems:'center',justifyContent:'center',backgroundColor:colors.surfaceAlt},
-  image:{position:'absolute',top:0,left:0,right:0,bottom:0},
-  photoLabel:{position:'absolute',bottom:8,left:8,backgroundColor:colors.surface,padding:4,borderRadius:4,...typography.caption},
-  choose:{flexDirection:'row',alignItems:'center',justifyContent:'center',minHeight:48,gap:4,paddingHorizontal:8,paddingVertical:8,backgroundColor:colors.surfaceWarm},
-  chooseLabel:{...typography.labelLg,flexShrink:1,minWidth:0,color:colors.neutral},
+
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    screen:{flex:1,backgroundColor:colors.surfaceAlt},flex:{flex:1,minWidth:0},
+    header:{flexDirection:'row',alignItems:'center',paddingHorizontal:16,paddingVertical:8,gap:8,backgroundColor:colors.surface,borderBottomWidth:1,borderBottomColor:colors.border},
+    title:{...typography.bodyLg,color:colors.neutral,lineHeight:22},
+    body:{padding:16},sections:{gap:12},
+    close:{alignSelf:'flex-start',minHeight:48,backgroundColor:colors.surfaceWarm,borderColor:colors.border,paddingHorizontal:12},
+    card:{padding:12,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surface,gap:8},
+    sectionTitle:{...typography.labelLg,color:colors.secondary,lineHeight:20},
+    hint:{...typography.bodyMd,color:colors.secondary},
+    feedback:{backgroundColor:colors.surfaceWarm,borderColor:colors.border},
+    loading:{flexDirection:'row',alignItems:'center',gap:8,padding:12,backgroundColor:colors.surfaceWarm,borderRadius:10},
+    notice:{...typography.bodyMd,color:colors.secondary,paddingVertical:8,borderTopWidth:1,borderTopColor:colors.border},
+    option:{flexDirection:'row',alignItems:'center',minHeight:48,gap:8,paddingHorizontal:12,paddingVertical:10,borderRadius:10,borderWidth:1,borderColor:colors.border,overflow:'hidden'},
+    selected:{backgroundColor:colors.accentSubtle,borderColor:colors.accentBorder},
+    grid:{flexDirection:'row',flexWrap:'wrap',gap:8},photo:{width:'47%',borderWidth:1,borderColor:colors.border,borderRadius:10,overflow:'hidden'},
+    preview:{aspectRatio:4/3,minHeight:48,alignItems:'center',justifyContent:'center',backgroundColor:colors.surfaceAlt},
+    image:{position:'absolute',top:0,left:0,right:0,bottom:0},
+    photoLabel:{position:'absolute',bottom:8,left:8,backgroundColor:colors.surface,padding:4,borderRadius:4,...typography.caption},
+    choose:{flexDirection:'row',alignItems:'center',justifyContent:'center',minHeight:48,gap:4,paddingHorizontal:8,paddingVertical:8,backgroundColor:colors.surfaceWarm},
+    chooseLabel:{...typography.labelLg,flexShrink:1,minWidth:0,color:colors.neutral},
+  });
+  return { colors, styles };
 });

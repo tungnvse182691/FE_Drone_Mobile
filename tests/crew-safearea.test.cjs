@@ -7,7 +7,7 @@ const {screen} = require('./helpers/roadfe-screen.cjs');
 function mount({scoped = true, os = 'android', insets = {top: 41.43, left: 3, right: 7, bottom: 24}} = {}) {
   const state = {insets};
   const s = screen('src/components/SafeAreaScreen.tsx', {
-    exportName: 'SafeAreaScreen', props: {header: 'HEADER', children: 'BODY', scroll: true},
+    exportName: 'SafeAreaScreen', props: {header: 'HEADER', children: 'BODY', scroll: true, appearance: 'crew'},
     moduleFactories: {
       react: ({react}) => ({...react, createContext: value => ({defaultValue: value, Provider: 'InsetScope'}), useContext: () => scoped}),
       'react-native': ({modules}) => ({...modules['react-native'], Platform: {OS: os}}),
@@ -22,7 +22,9 @@ const flat = style => Object.assign({}, ...[style].flat(Infinity).filter(Boolean
 test('Crew Android header receives provider insets in its first layout, with no second native top inset', () => {
   const {s, root} = mount();
   assert.equal(root().type, 'View');
-  assert.deepEqual({...flat(root().props.style)}, {flex: 1, backgroundColor: '#F8F9FA', paddingTop: 41.43, paddingLeft: 3, paddingRight: 7});
+  const theme=s.h.load('src/design-tokens.ts').getRoadGuardTheme();
+  assert.deepEqual({...flat(root().props.style)}, {flex: 1, backgroundColor: theme.header.background, paddingTop: 41.43, paddingLeft: 3, paddingRight: 7});
+  assert.equal(flat(s.nodes().find(n=>n.type==='ScrollView').props.style).backgroundColor,theme.colors.canvas);
   assert.ok(!s.nodes().some(n => n.type === 'SafeAreaView'));
   assert.equal(root().props.children[0], 'HEADER');
   assert.equal(flat(root().props.style).paddingBottom, undefined, 'bottom inset remains owned by the dock');

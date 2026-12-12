@@ -12,7 +12,7 @@ test('UI05 Home compact summary counts loaded statuses, removes email and duplic
  s.render();await s.flush();
  assert.match(text(s),/Đã tải/);assert.match(text(s),/Đã nộp/);
  for(const [name,count] of [['loaded',3],['ongoing',2],['submitted',1]]) {
-  const n=s.nodes().find(n=>n.props.testID===`operator-kpi-${name}`);assert.ok(n);assert.equal(n.props.children[0],count);assert.equal(Object.assign({},...n.props.style.flat(Infinity).filter(Boolean)).fontSize,26);
+  const n=s.nodes().find(n=>n.props.testID===`operator-kpi-${name}`);assert.ok(n);assert.equal(n.props.children[0],count);assert.equal(Object.assign({},...[n.props.style].flat(Infinity).filter(Boolean)).fontSize,s.h.load('src/design-tokens.ts').typography.titleMd.fontSize);
  }
  assert.doesNotMatch(text(s),/@|nhiệm vụ trong danh sách đã tải/);
  assert.ok(!s.nodes().some(n=>n.type==='AnimatedPressable'&&/Đồng bộ|Nhiệm vụ"/.test(JSON.stringify(n.props.children))));
@@ -46,22 +46,32 @@ test('UI05 shared row prioritizes real scope and status, retains exact navigatio
  s.render();assert.match(text(s),/Mặt đường/);assert.match(text(s),/Đã nộp/);assert.match(text(s),/2 phân đoạn/);
  const statusIcon=s.nodes().find(n=>n.type==='MaterialIcons'&&n.props.name==='task-alt');
  assert.ok(statusIcon,'Submitted row uses task-alt icon matching filter');
- assert.equal(statusIcon.props.color,'#2F9E44','Submitted icon uses warmColors.success');
- assert.equal(s.nodes().find(n=>n.props.testID==='operator-status-dot').props.style.backgroundColor,'#2F9E44');
+ const theme=s.h.load('src/design-tokens.ts').getRoadGuardTheme();
+ const tone=theme.tones.info;
+ assert.equal(statusIcon.props.color,tone.foreground,'Submitted data has the V4 informational tone');
+ assert.ok(s.nodes().some(n=>n.type==='View'&&Object.assign({},...[n.props.style].flat(Infinity).filter(Boolean)).backgroundColor===tone.background));
  assert.doesNotMatch(text(s),new RegExp(t.projectId+'|'+t.id+'|Nhiệm vụ hiện tại|Chi tiết'));
- const p=s.nodes().find(n=>n.type==='AnimatedPressable');p.props.onPress();assert.equal(pressed,1);
- assert.ok(p.props.style.minHeight>=48);assert.equal(s.nodes().find(n=>n.type==='Card').props.style.borderRadius,16);s.unmount();
+ const p=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityRole==='button');p.props.onPress();assert.equal(pressed,1);
+ const row=Object.assign({},...p.props.style({pressed:false}).flat(Infinity).filter(Boolean));
+ assert.ok(row.minHeight>=68);assert.equal(row.borderLeftWidth,undefined);s.unmount();
 });
 test('UI05 shared row handles unknown enums without invented scope, deadline or priority',()=>{
  const s=screen('src/components/drone/OperatorTaskRow.tsx',{exportName:'OperatorTaskRow',props:{task:{...task,status:'FUTURE',scope:[{targetBand:'FUTURE',segmentIds:[]}]},onPress(){}},modules:{'../Card':{Card:'Card'},'../AnimatedPressable':{AnimatedPressable:'AnimatedPressable'}}});
  s.render();assert.match(text(s),/Chưa xác định/);assert.match(text(s),/Đang cập nhật/);assert.doesNotMatch(text(s),/ĐH\.05|Ưu tiên|Hạn|Hiện tại/);s.unmount();
 });
-test('UI05 header removes fabricated notifications only in Operator compact variant',()=>{
+test('UI05 V4 masthead exposes only supplied notification actions and keeps the profile control',()=>{
  for(const variant of [undefined,'operatorCompact']){
-  const s=screen('src/components/AppHeader.tsx',{exportName:'AppHeader',props:{subtitle:'Trang chủ',variant},modules:{'expo-router':{useRouter:()=>({push(){}})}}});
-  s.h.login('DRONE_OPERATOR',id(1));s.h.changeAuth({...s.h.getAuth(),role:'DRONE_OPERATOR'});s.render();
-  assert.equal(s.nodes().some(n=>n.props.accessibilityLabel==='Thông báo'),!variant);
-  if(variant){const p=s.nodes().find(n=>n.props.accessibilityLabel==='Trang cá nhân');assert.ok(p.props.style({pressed:false}).some(v=>v?.width>=48));}
-  s.unmount();
+  for(const hasNotifications of [false,true]) {
+   let tapped=0;
+   const s=screen('src/components/AppHeader.tsx',{exportName:'AppHeader',props:{subtitle:'Trang chủ',variant,
+    onNotifications:hasNotifications?()=>tapped++:undefined},modules:{'expo-router':{useRouter:()=>({push(){}})}}});
+   s.h.login('DRONE_OPERATOR',id(1));s.h.changeAuth({...s.h.getAuth(),role:'DRONE_OPERATOR'});s.render();
+   const notifications=s.nodes().find(n=>n.props.accessibilityLabel==='Thông báo');
+   assert.equal(!!notifications,hasNotifications);
+   if(notifications) { notifications.props.onPress();assert.equal(tapped,1); }
+   const profile=s.nodes().find(n=>n.props.accessibilityLabel==='Trang cá nhân');
+   assert.ok(profile.props.style({pressed:false}).some(v=>v?.width>=48));
+   s.unmount();
+  }
  }
 });

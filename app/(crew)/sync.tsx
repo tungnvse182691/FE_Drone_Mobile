@@ -12,7 +12,8 @@ import { initDatabase, openDatabase } from '../../src/offline/database';
 import { decodeOutboxPayload, currentQueueIdentity, sameQueueIdentity, createQueueReader, type QueueIdentity, type OutboxItem } from '../../src/offline/upload-queue';
 import { isLegacyRepairQueueEntry } from '../../src/api/crewApi';
 import { useAuthStore } from '../../src/store/auth';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { CrewOfflinePanel } from '../../src/components/crew/CrewOfflinePanel';
 import { CrewLocalDraftPanel } from '../../src/components/crew/CrewLocalDraftPanel';
 import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
@@ -54,12 +55,14 @@ export function crewSyncPayload(item: OutboxItem): Record<string, unknown> {
 export type CrewSyncSection = 'overview' | 'queue' | 'downloads' | 'drafts' | 'device' | 'legacy';
 const SECTION_TITLES: Record<CrewSyncSection, string> = { overview: 'Đồng bộ dữ liệu', queue: 'Hàng đợi & lịch sử', downloads: 'Bản tải & khôi phục', drafts: 'Hồ sơ trên thiết bị', device: 'Thiết bị & nhật ký', legacy: 'Hồ sơ cũ cần đối soát' };
 export default function CrewSyncScreen({ section = 'overview', recordId }: { section?: CrewSyncSection; recordId?: string }) {
+  const { colors, styles } = useStyles();
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
   if(!identity||identity.role!=='REPAIR_CREW')return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Đồng bộ" />}><View style={styles.sessionNotice}><MaterialIcons name="lock-outline" size={24} color={colors.secondary}/><Text style={styles.sessionText}>Cần phiên đội sửa chữa hợp lệ.</Text></View></SafeAreaScreen>;
   return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} recordId={recordId} />;
 }
 function CrewSyncContent({ identity, section = 'overview', recordId }: { identity: QueueIdentity; section?: CrewSyncSection; recordId?: string }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
@@ -158,20 +161,23 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
   );
 }
 
-const styles = StyleSheet.create({
-  sessionNotice: { padding: spacing.md, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
-  sessionText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
-  titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
-  titleGroup: { flexGrow: 1, flexBasis: 170, flexShrink: 1, gap: spacing.xs },
-  pageTitle: { ...typography.titleLg, color: colors.neutral },
-  refresh: { minWidth: 48, minHeight: 48, flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  support: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },
-  supportIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle },
-  sectionTitle: { ...typography.titleMd, color: colors.neutral },
-  supportRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
-  rowBody: { flex: 1 },
-  label: { ...typography.labelLg, color: colors.neutral },
-  caption: { ...typography.caption, color: colors.secondary },
-  legacyList: { gap: spacing.md },
-  legacyItem: { gap: spacing.sm, borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.md },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    sessionNotice: { padding: spacing.md, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+    sessionText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
+    titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
+    titleGroup: { flexGrow: 1, flexBasis: 170, flexShrink: 1, gap: spacing.xs },
+    pageTitle: { ...typography.titleLg, color: colors.neutral },
+    refresh: { minWidth: 48, minHeight: 48, flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+    support: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },
+    supportIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle },
+    sectionTitle: { ...typography.titleMd, color: colors.neutral },
+    supportRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
+    rowBody: { flex: 1 },
+    label: { ...typography.labelLg, color: colors.neutral },
+    caption: { ...typography.caption, color: colors.secondary },
+    legacyList: { gap: spacing.md },
+    legacyItem: { gap: spacing.sm, borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.md },
+  });
+  return { colors, styles };
 });

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore, useMemo } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -15,7 +15,10 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
 import { AuthNotice } from '../../src/components/AuthNotice';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
+import { AppHeader } from '../../src/components/AppHeader';
+import { StatusBar } from 'expo-status-bar';
 import { registerReporterReal } from '../../src/api/reporterApi';
 import {
   endRegistrationOtp,
@@ -42,6 +45,8 @@ const REPORTER_TYPES: { value: ReporterTypeValue; label: string; hint: string }[
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ReporterRegisterScreen() {
+  const { colors, header } = useRoadGuardTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { otpRecovery } = useLocalSearchParams<{ otpRecovery?: string }>();
   const recovery = useSyncExternalStore(subscribeRegistrationRecovery, getRegistrationRecovery, getRegistrationRecovery);
@@ -110,7 +115,10 @@ export default function ReporterRegisterScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: header.background }]} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
+      <AppHeader subtitle="" showProfile={false} />
+      <SafeAreaView edges={["bottom"]} style={styles.safe}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -129,7 +137,7 @@ export default function ReporterRegisterScreen() {
             >
               <MaterialIcons name="arrow-back" size={20} color={colors.secondary} />
             </Pressable>
-            <Text style={[typography.titleMd, styles.headerTitle]}>Đăng ký người phản ánh</Text>
+            <Text accessibilityRole="header" style={[typography.headlineLg, styles.headerTitle]}>Đăng ký người phản ánh</Text>
           </View>
 
           <View style={styles.card}>
@@ -151,7 +159,7 @@ export default function ReporterRegisterScreen() {
               placeholder="Nguyễn Văn Dân"
               autoCapitalize="words"
             />
-            {originalEmail ? <Text style={typography.bodyMd}>Email đã nhập: {originalEmail}</Text> : <InputField appearance="warm"
+            {originalEmail ? <Text style={[typography.bodyMd, { color: colors.neutral }]}>Email đã nhập: {originalEmail}</Text> : <InputField appearance="warm"
               inputRef={emailRef} error={submitted ? fieldErrors.email : undefined}
               label="Email"
               value={email}
@@ -232,11 +240,12 @@ export default function ReporterRegisterScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
   passwordToggle: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   safe: {
     flex: 1,
@@ -249,7 +258,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     width: '100%', maxWidth: 480, alignSelf: 'center',
     paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.lg,
+    paddingVertical: spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
@@ -269,7 +278,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     flex: 1,
     marginLeft: spacing.sm,
-    color: colors.secondary,
+    color: colors.neutral,
   },
   card: {
     backgroundColor: colors.surface,
@@ -301,7 +310,7 @@ const styles = StyleSheet.create({
   },
   typeCardActive: {
     borderColor: colors.primary,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.accentSoft,
   },
   typeText: {
     flex: 1,

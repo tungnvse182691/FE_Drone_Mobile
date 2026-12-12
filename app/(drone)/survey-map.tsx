@@ -1,5 +1,7 @@
+import { RoadGuardHeader } from '../../src/components/AppHeader';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
 import React, { useState } from 'react';
-import { ImageBackground, ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -8,11 +10,12 @@ import { operatorMapSegments } from '../../src/api/operatorMapGeometry';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
 /** Focused MapLibre view. API-225 pins remain the authority for API-104 reads. */
 export default function DroneSurveyMapScreen() {
+  const { colors, typography, terrain: reporterTerrain, styles } = useOperatorStyles(createStyles);
   const router = useRouter();
   const params = useLocalSearchParams<{ taskId?: string; code?: string }>();
   const target = params.taskId || params.code || '';
@@ -31,15 +34,9 @@ export default function DroneSurveyMapScreen() {
   const center = coordinates[0] ?? access;
 
   return <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.screen}>
-    <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.header}>
-      <AnimatedPressable android_ripple={{color:colors.accentSoft}} accessibilityRole="button" accessibilityLabel="Quay lại gói công việc" onPress={() => router.back()} style={styles.iconButton}>
-        <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader} />
-      </AnimatedPressable>
-      <Text style={[typography.titleMd, styles.title, { color: reporterTerrain.onHeader }]}>Bản đồ khảo sát</Text>
-      <AnimatedPressable android_ripple={{color:colors.accentSoft}} accessibilityRole="button" accessibilityLabel="Tải lại bản đồ" disabled={loading} onPress={() => void reload()} style={styles.iconButton}>
+    <RoadGuardHeader title="Bản đồ khảo sát" onBack={() => router.back()} rightAction={<AnimatedPressable android_ripple={{color:colors.accentSoft}} accessibilityRole="button" accessibilityLabel="Tải lại bản đồ" disabled={loading} onPress={() => void reload()} style={styles.iconButton}>
         <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />
-      </AnimatedPressable>
-    </ImageBackground>
+      </AnimatedPressable>} />
     {loading ? <View style={styles.center}><ActivityIndicator color={colors.primary} /><Text style={styles.notice}>Đang đọc bản đồ khảo sát…</Text></View>
       : error || !workPackage ? <View style={styles.center}><EmptyState icon="map" title="Chưa tải được bản đồ" message={error ?? 'Vui lòng thử lại.'} actionLabel="Tải lại" onAction={() => void reload()} /></View>
         : <>
@@ -73,9 +70,8 @@ export default function DroneSurveyMapScreen() {
   </SafeAreaView>;
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography, terrain: reporterTerrain }: OperatorPalette) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: reporterTerrain.header },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 8, gap: 8, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: reporterTerrain.header },
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: reporterTerrain.headerPressed, overflow: 'hidden' },
   title: { flex:1, color:colors.neutral, fontFamily:'Roboto-Medium', lineHeight:24 },
   center: { backgroundColor:colors.background, flex:1, alignItems:'center', justifyContent:'center', padding:20, gap:12 },
@@ -84,7 +80,7 @@ const styles = StyleSheet.create({
   segmentList: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
   segment: { minHeight: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius:12, overflow:'hidden' },
   segmentLabel: { color:colors.neutral, paddingVertical:10, fontVariant:['tabular-nums'] },
-  activeLabel: { color:'#FFFFFF' },
+  activeLabel: { color: colors.onPrimary },
   activeSegment: { backgroundColor:colors.primary, borderColor:colors.primary },
   footer: { backgroundColor: colors.background, padding: 16, gap: 8, borderTopWidth: 1, borderTopColor: colors.border },
   legend: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, padding: 12, borderRadius: 12, backgroundColor:colors.shell, borderWidth:1, borderColor:colors.border },

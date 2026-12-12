@@ -1,7 +1,8 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { radius, spacing, warmColors as colors, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 
 interface Props {
   title: string;
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function CrewOfflineNotice({ title, summary, tone = 'info', detail, expanded, onToggle, onDismiss, children }: Props) {
+  const { colors, styles } = useStyles();
   const icon = tone === 'error' ? 'error-outline' : tone === 'success' ? 'check-circle' : 'info-outline';
   const color = tone === 'error' ? colors.error : tone === 'success' ? colors.success : colors.primaryDark;
   return <View style={[styles.notice, tone === 'info' && styles.attention]}>
@@ -37,13 +39,16 @@ export function CrewOfflineNotice({ title, summary, tone = 'info', detail, expan
   </View>;
 }
 
-const styles = StyleSheet.create({
-  notice: { backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.sm + spacing.xs, gap: spacing.sm },
-  attention: { backgroundColor: colors.accentSubtle },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  copy: { flex: 1, minWidth: 0, gap: spacing.xs },
-  title: { ...typography.labelLg, color: colors.neutral },
-  body: { ...typography.bodyMd, color: colors.secondary },
-  detail: { paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
-  control: { minWidth: 48, minHeight: 48, marginVertical: -spacing.xs, alignItems: 'center', justifyContent: 'center' },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    notice: { backgroundColor: colors.surfaceAlt, borderRadius: radius.md, padding: spacing.sm + spacing.xs, gap: spacing.sm },
+    attention: { backgroundColor: colors.accentSubtle },
+    row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    copy: { flex: 1, minWidth: 0, gap: spacing.xs },
+    title: { ...typography.labelLg, color: colors.neutral },
+    body: { ...typography.bodyMd, color: colors.secondary },
+    detail: { paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+    control: { minWidth: 48, minHeight: 48, marginVertical: -spacing.xs, alignItems: 'center', justifyContent: 'center' },
+  });
+  return { colors, styles };
 });

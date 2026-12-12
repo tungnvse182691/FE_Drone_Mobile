@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import type { CrewRepairContext, CrewRepairEventTime } from '../../api/crewApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { CrewPressable } from './CrewMotion';
 import { crewHistoryTime } from './CrewTaskFacts';
 import { CrewTechnicalDetails } from './CrewTechnicalDetails';
@@ -26,12 +27,14 @@ const assessmentLabels: Record<string, string> = {
 };
 
 function TimeRow({label,value}:{label:string;value:string}) {
+  const { styles } = useStyles();
   return <View style={styles.timeRow}><Text style={styles.timeLabel}>{label}</Text><Text style={styles.timeValue}>{value}</Text></View>;
 }
 
 function EventTime({ title, event, strict = false, sourceKind, compact = false }: {
   title: string; event: CrewRepairEventTime; strict?: boolean; sourceKind?: string | null; compact?: boolean;
 }) {
+  const { colors, styles } = useStyles();
   const assessment = event.timeAssessment;
   const estimate = assessment?.status === 'CONSISTENT_UNDER_ASSUMPTIONS' ? assessment.estimatedAt : null;
   const isVerifiedOnline = verifiedOnlineEvent(event);
@@ -89,6 +92,7 @@ export function CrewRepairExecutionReadback({
   showTechnicalDetails?: boolean;
   onOpenDetails?: () => void;
 }) {
+  const { colors, styles } = useStyles();
   const [expanded, setExpanded] = useState(false);
   const timing = context.executionTime;
   const fastTrack = fastTrackTimeReadback(context, taskId, assignmentId);
@@ -219,26 +223,29 @@ export function CrewRepairExecutionReadback({
   </View>;
 }
 
-const styles = StyleSheet.create({
-  embedded: { gap: spacing.sm },
-  fact: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  factText: { flex: 1, minWidth: 0 },
-  section: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm, padding: spacing.md, gap: spacing.sm },
-  heading: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, marginTop: spacing.xs, paddingTop: spacing.xs },
-  title: { ...typography.titleMd, color: colors.neutral },
-  subHeading: { ...typography.titleMd, color: colors.neutral },
-  toggle: { ...typography.labelLg, flex: 1, color: colors.secondary },
-  detailLink: { ...typography.labelLg, flex: 1, color: colors.primaryDark },
-  content: { gap: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
-  timelineBlock: { gap: spacing.md },
-  decisionBlock: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  group: { gap: spacing.xs, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.accentBorder },
-  compactEvent: { gap: spacing.sm },
-  eventHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  timeRows: { gap: spacing.sm },
-  timeRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.md, rowGap: spacing.xs },
-  timeLabel: { ...typography.caption, color: colors.secondary, flexGrow: 1, flexBasis: 100 },
-  timeValue: { ...typography.labelSm, color: colors.neutral, fontVariant: ['tabular-nums'] },
-  eventTitle: { ...typography.labelLg, color: colors.neutral },
-  detail: { ...typography.bodyMd, color: colors.secondary },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    embedded: { gap: spacing.sm },
+    fact: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    factText: { flex: 1, minWidth: 0 },
+    section: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm, padding: spacing.md, gap: spacing.sm },
+    heading: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, marginTop: spacing.xs, paddingTop: spacing.xs },
+    title: { ...typography.titleMd, color: colors.neutral },
+    subHeading: { ...typography.titleMd, color: colors.neutral },
+    toggle: { ...typography.labelLg, flex: 1, color: colors.secondary },
+    detailLink: { ...typography.labelLg, flex: 1, color: colors.primaryDark },
+    content: { gap: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
+    timelineBlock: { gap: spacing.md },
+    decisionBlock: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+    group: { gap: spacing.xs, paddingLeft: spacing.sm, borderLeftWidth: 2, borderLeftColor: colors.accentBorder },
+    compactEvent: { gap: spacing.sm },
+    eventHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    timeRows: { gap: spacing.sm },
+    timeRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: spacing.md, rowGap: spacing.xs },
+    timeLabel: { ...typography.caption, color: colors.secondary, flexGrow: 1, flexBasis: 100 },
+    timeValue: { ...typography.labelSm, color: colors.neutral, fontVariant: ['tabular-nums'] },
+    eventTitle: { ...typography.labelLg, color: colors.neutral },
+    detail: { ...typography.bodyMd, color: colors.secondary },
+  });
+  return { colors, styles };
 });

@@ -10,7 +10,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { Card } from '../../src/components/Card';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -22,6 +23,9 @@ import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence }
 const LOAD_ERROR = 'Không tải được chi tiết phản ánh. Vui lòng thử lại.';
 
 export default function ReporterReportDetailScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, header, isDark, tones } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
   const params = useLocalSearchParams<{ reportId?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
@@ -46,6 +50,7 @@ export default function ReporterReportDetailScreen() {
   const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
   const loading = enabled && query.isFetching;
   const progress = publishedRepairProgress(report?.repairProgress);
+  const progressTone = progress ? (progress.tone === 'success' ? tones.success : progress.tone === 'secondary' ? tones.neutral : tones.info) : null;
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
   const load = () => { if (enabled) void query.refetch(); };
 
@@ -56,17 +61,17 @@ export default function ReporterReportDetailScreen() {
           <Pressable testID="refresh-report" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
             accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
             onPress={load} style={styles.iconButton}>
-            {loading ? <ActivityIndicator color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
+            {loading ? <ActivityIndicator color={header.text} /> : <MaterialIcons name="refresh" size={24} color={header.text} />}
           </Pressable>
         }
       />
       <ScrollView
-        style={{ backgroundColor: colors.background }}
+        style={{ backgroundColor: colors.canvas }}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         showsVerticalScrollIndicator={false}
       >
-        {enabled && query.isPending ? <Text>Đang tải phản ánh…</Text> : null}
+        {enabled && query.isPending ? <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text> : null}
         {error ? (
           <View style={styles.errorRow}>
             <MaterialIcons name="error-outline" size={16} color={colors.error} />
@@ -76,16 +81,18 @@ export default function ReporterReportDetailScreen() {
 
         {report ? (
           <>
-            {progress ? <Card style={styles.card}>
+            {progress && progressTone ? <Card style={[styles.card, styles.currentProgress]}>
               <View testID="repair-progress" style={styles.metaRow}>
-                <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={22} color={colors[progress.tone]} />
-                <Text accessibilityRole="header" style={[typography.titleMd, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
+                <View style={[styles.timelineGlyph, { backgroundColor: progressTone.background }]}>
+                  <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={19} color={progressTone.foreground} accessible={false} />
+                </View>
+                <Text accessibilityRole="header" style={[typography.titleMd, { color: progressTone.foreground, flexShrink: 1 }]}>{progress.label}</Text>
               </View>
               <Text style={[typography.caption, styles.metaText]}>Công bố lúc {formatDate(progress.publishedAt)}</Text>
             </Card> : null}
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
-              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={typography.caption} />
+              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.metaText]} />
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
                 {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
@@ -116,7 +123,7 @@ export default function ReporterReportDetailScreen() {
                 </Text>
                 {report.supplements.map((item) => (
                   <View key={item.id} style={styles.evidenceRow}>
-                    <MaterialIcons name="note-add" size={16} color={colors.secondary} />
+                    <View style={styles.timelineGlyph}><MaterialIcons name="note-add" size={18} color={tones.info.foreground} accessible={false} /></View>
                     <View style={styles.evidenceText}>
                       <ExpandableDescription value={item.description} />
                       <Text style={[typography.caption, styles.metaText]}>
@@ -134,7 +141,7 @@ export default function ReporterReportDetailScreen() {
                 <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Cập nhật từ Ban quản lý dự án</Text>
                 {report.publicUpdates.map((update) => (
                   <View key={update.id} style={styles.evidenceRow}>
-                    <MaterialIcons name="campaign" size={16} color={colors.secondary} />
+                    <View style={styles.timelineGlyph}><MaterialIcons name="campaign" size={18} color={tones.info.foreground} accessible={false} /></View>
                     <View style={styles.evidenceText}>
                       <ExpandableDescription value={update.summary} />
                       <Text style={[typography.caption, styles.metaText]}>
@@ -171,6 +178,8 @@ export default function ReporterReportDetailScreen() {
 }
 
 function ExpandableDescription({ value }: { value: string | null | undefined }) {
+  const { colors, isDark } = useRoadGuardTheme();
+  const styles = isDark ? darkStyles : lightStyles;
   const [expanded, setExpanded] = useState(false);
   const [overflow, setOverflow] = useState(false);
   return <View style={styles.descriptionBlock}>
@@ -197,6 +206,8 @@ function EvidenceMetadata({ item, index }: { item: ReporterEvidence; index: numb
 }
 
 function EvidenceGallery({ items, scope, reportId }: { items: ReporterEvidence[]; scope: string; reportId: string }) {
+  const { isDark } = useRoadGuardTheme();
+  const styles = isDark ? darkStyles : lightStyles;
   if (!items.length) return null;
   return <View style={styles.evidenceGrid}>{items.map((item, index) => (
     <View key={item.id} testID="evidence-cell" style={styles.evidenceCell}>
@@ -211,6 +222,8 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
   scope: string; reportId: string; evidenceId: string;
   publication?: { id: string; report: OwnReportDto };
 }) {
+  const { colors, header, isDark } = useRoadGuardTheme();
+  const styles = isDark ? darkStyles : lightStyles;
   const [requested, setRequested] = useState(false);
   const [imageError, setImageError] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
@@ -249,7 +262,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
           <View testID="evidence-viewer-toolbar" style={styles.viewerToolbar}>
             <Pressable testID="close-evidence-viewer" accessibilityRole="button" accessibilityLabel="Quay lại chi tiết phản ánh"
               onPress={() => setExpanded(false)} style={styles.viewerBack}>
-              <MaterialIcons name="arrow-back" size={24} color={colors.onSurface} />
+              <MaterialIcons name="arrow-back" size={24} color={header.text} />
               <Text style={[typography.labelLg, styles.viewerBackLabel]}>Quay lại</Text>
             </Pressable>
             <Text style={[typography.bodyMd, styles.viewerTitle]} numberOfLines={1}>Ảnh hiện trường</Text>
@@ -278,35 +291,43 @@ function formatDate(iso: string) {
   });
 }
 
-const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: reporterTerrain.header },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.md },
-  iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  error: { color: colors.error, flex: 1 },
-  card: { backgroundColor: colors.surfaceWarm, gap: spacing.md, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
-  status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  metaText: { color: colors.secondary, flex: 1 },
-  descriptionBlock: { minWidth: 0, flexShrink: 1 },
-  description: { color: colors.onSurface, flexShrink: 1 },
-  textButton: { minHeight: 48, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  link: { color: colors.secondary },
-  evidenceGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
-  evidenceCell: { width: '48%', minWidth: 0, gap: spacing.xs },
-  photoLabel: { color: colors.neutral },
-  sectionTitle: { color: colors.onSurface, ...typography.titleLg, paddingBottom: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.border },
-  evidenceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  evidenceText: { flex: 1, gap: 2 },
-  previewFrame: { minHeight: 120, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
-  previewImage: { width: '100%', height: 120 },
-  previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
-  previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },
-  imageModal: { flex: 1, backgroundColor: colors.surface },
-  viewerToolbar: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
-  viewerBack: { minHeight: 48, minWidth: 48, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.md },
-  viewerBackLabel: { color: colors.onSurface },
-  viewerTitle: { flex: 1, color: colors.secondary },
-  viewerCanvas: { flex: 1, minHeight: 0, backgroundColor: colors.surfaceAlt },
-  fullImage: { flex: 1, minHeight: 0, width: '100%' },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header, tones } = theme;
+  return StyleSheet.create({
+    safe: { flex: 1, backgroundColor: header.background },
+    content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.sm + spacing.xs },
+    iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
+    errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    error: { color: colors.error, flex: 1 },
+    card: { backgroundColor: colors.surfaceWarm, gap: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border },
+    currentProgress: { gap: spacing.xs },
+    timelineGlyph: { width: 32, height: 32, flexShrink: 0, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: tones.info.background },
+    status: { color: colors.accentText, alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
+    metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    metaText: { color: colors.secondary, flex: 1 },
+    descriptionBlock: { minWidth: 0, flexShrink: 1 },
+    description: { color: colors.onSurface, flexShrink: 1 },
+    textButton: { minHeight: 48, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    link: { color: colors.secondary },
+    evidenceGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.md },
+    evidenceCell: { width: '48%', minWidth: 0, gap: spacing.xs },
+    photoLabel: { color: colors.neutral },
+    sectionTitle: { ...typography.titleMd, color: colors.onSurface },
+    evidenceRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    evidenceText: { flex: 1, minWidth: 0, gap: spacing.xs, paddingBottom: spacing.sm },
+    previewFrame: { minHeight: 120, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
+    previewImage: { width: '100%', height: 120 },
+    previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
+    previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },
+    imageModal: { flex: 1, backgroundColor: header.background },
+    viewerToolbar: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: header.border },
+    viewerBack: { minHeight: 48, minWidth: 48, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.md },
+    viewerBackLabel: { color: header.text },
+    viewerTitle: { flex: 1, color: header.muted },
+    viewerCanvas: { flex: 1, minHeight: 0, backgroundColor: header.background },
+    fullImage: { flex: 1, minHeight: 0, width: '100%' },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

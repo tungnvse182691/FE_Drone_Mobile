@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import type { FieldMeasurementInput, RepairEligibilityReadView } from '../../api/crewApi';
 import { formatMeasurementPolicyRange } from '../../utils/crew-field-presentation';
 import { readAssignedFastTrackEligibility } from '../../api/crewFastTrackEligibility';
@@ -94,6 +95,7 @@ export function CrewFastTrackMeasurementGuide(props: Props) {
 }
 
 function MeasurementPolicyRead({identity, projectId, taskId, measurement, policy}: Props & {identity: QueueIdentity}) {
+  const { colors, styles } = useStyles();
   const ownPolicy = useFastTrackMeasurementPolicy(projectId, taskId, !policy && sameQueueIdentity(identity));
   const {view, state, read} = policy ?? ownPolicy;
   const [expanded, setExpanded] = useState(false);
@@ -114,16 +116,19 @@ function MeasurementPolicyRead({identity, projectId, taskId, measurement, policy
   </View>;
 }
 
-const styles = StyleSheet.create({
-  panel:{paddingHorizontal:spacing.sm,borderRadius:radius.lg,borderWidth:1,borderColor:colors.accentBorder,backgroundColor:colors.accentSubtle},
-  heading:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,minHeight:48,paddingVertical:spacing.sm},
-  details:{gap:spacing.sm,paddingBottom:spacing.sm},
-  title:{...typography.labelLg,color:colors.primaryDark,flexGrow:1,flexShrink:1,flexBasis:120},
-  content:{gap:spacing.xs,paddingBottom:spacing.sm},
-  range:{...typography.labelLg,color:colors.primaryDark,flexShrink:1},
-  message:{...typography.bodyMd,color:colors.secondary},
-  caption:{...typography.caption,color:colors.secondary},
-  retry:{minHeight:48,flexDirection:'row',alignItems:'center',alignSelf:'flex-start',maxWidth:'100%',gap:spacing.sm,paddingHorizontal:spacing.sm,borderRadius:radius.md},
-  retryText:{...typography.labelLg,color:colors.primaryDark,flexShrink:1},
-  pressed:{backgroundColor:colors.accentSoft},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    panel:{paddingHorizontal:spacing.sm,borderRadius:radius.lg,borderWidth:1,borderColor:colors.accentBorder,backgroundColor:colors.accentSubtle},
+    heading:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,minHeight:48,paddingVertical:spacing.sm},
+    details:{gap:spacing.sm,paddingBottom:spacing.sm},
+    title:{...typography.labelLg,color:colors.primaryDark,flexGrow:1,flexShrink:1,flexBasis:120},
+    content:{gap:spacing.xs,paddingBottom:spacing.sm},
+    range:{...typography.labelLg,color:colors.primaryDark,flexShrink:1},
+    message:{...typography.bodyMd,color:colors.secondary},
+    caption:{...typography.caption,color:colors.secondary},
+    retry:{minHeight:48,flexDirection:'row',alignItems:'center',alignSelf:'flex-start',maxWidth:'100%',gap:spacing.sm,paddingHorizontal:spacing.sm,borderRadius:radius.md},
+    retryText:{...typography.labelLg,color:colors.primaryDark,flexShrink:1},
+    pressed:{backgroundColor:colors.accentSoft},
+  });
+  return { colors, styles };
 });

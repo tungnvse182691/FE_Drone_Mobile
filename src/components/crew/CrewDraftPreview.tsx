@@ -9,7 +9,8 @@ import { openDatabase } from '../../offline/database';
 import { decodeFieldDraft } from '../../api/crewFieldDraft';
 import type { CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 
 /** Exact retained row, read-only. Never selects a different generation, restores,
  * reads media bytes or interprets a stored command as its current outcome. */
@@ -38,6 +39,7 @@ export async function readCrewDraftPresentation(identity: QueueIdentity, row: Cr
 }
 
 export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueIdentity; row: CrewLocalDraftSummary; onClose: () => void }) {
+  const { colors, styles } = useStyles();
   const [content, setContent] = useState<Awaited<ReturnType<typeof readCrewDraftPresentation>> | null>(null);
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -75,12 +77,15 @@ export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueId
   </Modal>;
 }
 
-const styles = StyleSheet.create({
-  heading: { padding: spacing.md, gap: spacing.sm, borderRadius: radius.lg, borderWidth:1,borderColor:colors.accentBorder,backgroundColor: colors.accentSubtle, marginBottom: spacing.md },
-  section: { backgroundColor: colors.surfaceWarm, borderWidth:1,borderColor:colors.border,padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
-  title: { ...typography.titleLg, color: colors.neutral },
-  subtitle: { ...typography.titleMd, color: colors.neutral },
-  label: { ...typography.labelLg, color: colors.neutral },
-  caption: { ...typography.bodyMd, color: colors.secondary },
-  item: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderColor: colors.border },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    heading: { padding: spacing.md, gap: spacing.sm, borderRadius: radius.lg, borderWidth:1,borderColor:colors.accentBorder,backgroundColor: colors.accentSubtle, marginBottom: spacing.md },
+    section: { backgroundColor: colors.surfaceWarm, borderWidth:1,borderColor:colors.border,padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
+    title: { ...typography.titleLg, color: colors.neutral },
+    subtitle: { ...typography.titleMd, color: colors.neutral },
+    label: { ...typography.labelLg, color: colors.neutral },
+    caption: { ...typography.bodyMd, color: colors.secondary },
+    item: { gap: spacing.xs, paddingTop: spacing.sm, borderTopWidth: 1, borderColor: colors.border },
+  });
+  return { colors, styles };
 });

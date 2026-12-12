@@ -1,6 +1,5 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, useMemo } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -15,7 +14,10 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
+import { AppHeader } from '../../src/components/AppHeader';
+import { StatusBar } from 'expo-status-bar';
 import {
   changePasswordReal, forcedChangePasswordReal, passwordValidationMessage,
   passwordFailureMessage, passwordSessionIdentity, preparePasswordAttempt, type PasswordAttempt,
@@ -23,6 +25,8 @@ import {
 import { useAuthStore } from '../../src/store/auth';
 
 export default function ForceChangePasswordScreen() {
+  const { colors, header } = useRoadGuardTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -102,32 +106,16 @@ export default function ForceChangePasswordScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={isForced ? ['top', 'left', 'right', 'bottom'] : ['left', 'right', 'bottom']}>
-      {!isForced && (
-        <SafeAreaView edges={['top']} style={styles.header}>
-          <Pressable
-            style={styles.backButton}
-            onPress={() => router.back()}
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-          >
-            <MaterialIcons name="arrow-back" size={24} color={colors.neutral} />
-          </Pressable>
-        </SafeAreaView>
-      )}
-
+    <SafeAreaView style={[styles.safe, { backgroundColor: header.background }]} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
+      <AppHeader subtitle="" showProfile={false} showBack={!isForced} onBack={() => router.back()} />
+      <SafeAreaView edges={["bottom"]} style={styles.safe}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Image
-            source={require('../../assets/logo_hoanghai_icon.png')}
-            style={styles.logoImage}
-            resizeMode="contain"
-          />
-          <Text style={[typography.titleMd, styles.brand]}>BÊ TÔNG HOÀNG HẢI</Text>
-          <Text style={[typography.headlineLg, styles.title]}>Đổi mật khẩu</Text>
+          <Text accessibilityRole="header" style={[typography.headlineLg, styles.title]}>Đổi mật khẩu</Text>
           <Text style={[typography.caption, styles.subtitle]}>
             {isForced
               ? 'Bạn phải đổi mật khẩu trước khi sử dụng ứng dụng'
@@ -199,11 +187,12 @@ export default function ForceChangePasswordScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.surfaceAlt,
@@ -211,42 +200,19 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  header: {
-    minHeight: 56,
-    // SafeAreaView adds the top inset to this padding (once, in this header).
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.screenMargin,
-  },
-  backButton: {
-    minWidth: 48,
-    minHeight: 48,
-    alignSelf: 'flex-start',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   container: {
     flexGrow: 1,
     width: '100%', maxWidth: 480, alignSelf: 'center',
     padding: spacing.screenMargin,
   },
-  logoImage: {
-    width: 80,
-    height: 80,
-    alignSelf: 'center',
-    marginBottom: spacing.sm,
-  },
-  brand: {
-    color: colors.brandGold,
-    textAlign: 'center',
-  },
   title: {
     color: colors.neutral,
-    textAlign: 'center',
+    textAlign: 'left',
     marginTop: spacing.sm,
   },
   subtitle: {
     color: colors.secondary,
-    textAlign: 'center',
+    textAlign: 'left',
     marginTop: spacing.xs,
     marginBottom: spacing.lg,
   },

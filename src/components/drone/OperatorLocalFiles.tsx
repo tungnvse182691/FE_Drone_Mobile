@@ -1,3 +1,4 @@
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -7,10 +8,11 @@ import { useAuthStore } from '../../store/auth';
 import { Button } from '../Button';
 import { VideoPreparationStatus, type VideoPreparationState } from './VideoPreparationStatus';
 import { formatVideoBytes, videoPreparationError } from './fileDisplay';
-import { warmColors as colors, spacing, warmTypography as typography } from '../../design-tokens';
+import { spacing } from '../../design-tokens';
 
 /** Local bytes only. Selecting a file never dispatches an upload. */
 export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:string;selectedVideoKey?:string|null;onSelect:(file:DroneLocalFile)=>void}) {
+  const { colors, styles } = useOperatorStyles(createStyles);
   const runtime=useRef<Awaited<ReturnType<typeof openLocalDroneFiles>>|null>(null);
   const active=useRef(false),lock=useRef(false);
   const [files,setFiles]=useState<Awaited<ReturnType<NonNullable<typeof runtime.current>['list']>>>([]);
@@ -84,7 +86,7 @@ export function OperatorLocalFiles({taskId,selectedVideoKey,onSelect}:{taskId:st
   </View>;
 }
 
-const styles=StyleSheet.create({
+const createStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({
   container:{gap:spacing.sm},
   file:{flexDirection:'row',alignItems:'center',gap:spacing.sm,minHeight:72,padding:spacing.sm,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surface},
   selected:{borderColor:colors.success},

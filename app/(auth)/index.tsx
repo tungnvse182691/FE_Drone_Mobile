@@ -1,6 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  Image,
   Modal,
   KeyboardAvoidingView,
   Platform,
@@ -15,11 +14,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { Button } from '../../src/components/Button';
-import { CinematicLoginField as InputField } from '../../src/components/login/CinematicLoginField';
+import { InputField } from '../../src/components/InputField';
+import { AppHeader } from '../../src/components/AppHeader';
 import { LoginMotionView, useLoginMotion } from '../../src/components/login/LoginMotion';
 import { StatusBar } from 'expo-status-bar';
 import { ReporterPasswordReset } from '../../src/components/ReporterPasswordReset';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { loginReal, extractProblemCode } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { buildUserFromActor, useAuthStore } from '../../src/store/auth';
@@ -65,7 +66,9 @@ export default function LoginScreen() {
   };
 
   const [recoveryFlow, setRecoveryFlow] = useState<'choice' | 'reporter' | 'employee' | null>(null);
-  const { height, fontScale } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
+  const { colors, header } = useRoadGuardTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const motion = useLoginMotion(recoveryFlow !== null);
   const isSubmitDisabled = !phoneOrEmail.trim() || !password.trim() || loginWait > 0;
 
@@ -140,13 +143,12 @@ export default function LoginScreen() {
   };
 
   return (
-    <View style={styles.cinematicSafe}>
+    <View style={styles.screen}>
       <StatusBar style="light" />
-      <LoginMotionView pointerEvents="none" accessible={false} style={[StyleSheet.absoluteFill, motion.background]}>
-        <Image source={require('../../assets/login/cinematic-road.jpg')} style={styles.background} resizeMode="cover" />
-        <Image source={require('../../assets/login/cinematic-scrim.png')} style={styles.scrim} resizeMode="stretch" />
-      </LoginMotionView>
-      <SafeAreaView style={styles.flex}>
+      <SafeAreaView edges={['top', 'left', 'right']} style={{ backgroundColor: header.background }}>
+        <AppHeader subtitle="" showProfile={false} />
+      </SafeAreaView>
+      <SafeAreaView edges={['left', 'right', 'bottom']} style={styles.flex}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -156,21 +158,8 @@ export default function LoginScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Brand asset and form hierarchy; authentication flow stays unchanged. */}
-          <LoginMotionView style={[styles.header, { minHeight: Math.min(350, Math.max(230, height * 0.38)) }, motion.brand]}>
-            <View style={styles.logoCircle}>
-              <Image
-                source={require('../../assets/logo_hoanghai.png')}
-                style={styles.logoImage}
-                accessibilityLabel="Logo Bê tông Hoàng Hải"
-                resizeMode="contain"
-              />
-            </View>
-            <Text style={styles.brandTitle}>BÊ TÔNG HOÀNG HẢI</Text>
-          </LoginMotionView>
-
           <LoginMotionView style={motion.form}>
-          <View style={styles.cinematicForm}>
+          <View style={styles.loginCard}>
             {passwordChanged === '1' ? (
               <Text style={[typography.caption, styles.pendingNoticeText]}>Đã đổi mật khẩu. Vui lòng đăng nhập lại bằng mật khẩu mới.</Text>
             ) : null}
@@ -207,7 +196,7 @@ export default function LoginScreen() {
                   onPress={() => setShowPassword(visible => !visible)}
                   style={({ pressed }) => [styles.passwordToggle, pressed && styles.reporterCardPressed]}
                 >
-                  <MaterialIcons name={showPassword ? 'visibility-off' : 'visibility'} size={24} color="#FFF6ED" />
+                  <MaterialIcons name={showPassword ? 'visibility-off' : 'visibility'} size={24} color={colors.secondary} />
                 </Pressable>
               }
             />
@@ -215,7 +204,7 @@ export default function LoginScreen() {
             <View testID="login-error-slot" style={[styles.errorSlot, { minHeight: Math.ceil(typography.caption.lineHeight * fontScale) + spacing.sm }]}>
             {error ? (
               <View style={styles.errorBox}>
-                <MaterialIcons name={loginWait > 0 ? 'schedule' : 'error-outline'} size={16} color="#FFB4A8" />
+                <MaterialIcons name={loginWait > 0 ? 'schedule' : 'error-outline'} size={16} color={colors.error} />
                 <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.errorText]}>{error}</Text>
               </View>
             ) : null}
@@ -247,14 +236,14 @@ export default function LoginScreen() {
               accessibilityLabel="Mở cổng phản ánh dân sinh"
             >
               <View style={styles.reporterIconCircle}>
-                <MaterialIcons name="campaign" size={24} color={colors.primary} />
+                <MaterialIcons name="campaign" size={24} color={colors.accentText} />
               </View>
               <View style={styles.reporterCardText}>
                 <Text style={[typography.titleMd, styles.reporterCardTitle]}>
                   Cổng phản ánh dân sinh
                 </Text>
               </View>
-              <MaterialIcons name="chevron-right" size={22} color="#FFB676" />
+              <MaterialIcons name="chevron-right" size={22} color={colors.accentText} />
             </Pressable>
 
             <Pressable
@@ -272,19 +261,20 @@ export default function LoginScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
       </SafeAreaView>
-      <Modal visible={recoveryFlow !== null} statusBarTranslucent animationType="fade" onRequestClose={() => setRecoveryFlow(null)}>
-        <SafeAreaView style={styles.safe}>
-          <StatusBar style="dark" />
-          <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Modal visible={recoveryFlow !== null} transparent presentationStyle="overFullScreen" statusBarTranslucent navigationBarTranslucent animationType="fade" onRequestClose={() => setRecoveryFlow(null)}>
+        <KeyboardAvoidingView style={styles.sheetBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <StatusBar style="light" />
+          <SafeAreaView edges={['bottom', 'left', 'right']} accessibilityViewIsModal style={styles.sheet}>
           <ScrollView contentContainerStyle={styles.recoveryContent} keyboardShouldPersistTaps="handled">
-          <View style={[styles.loginCard, styles.recoveryCard]}>
-            <Text style={typography.titleMd}>Quên mật khẩu</Text>
+          <View style={styles.recoveryCard}>
+            <View style={styles.sheetHandle} accessible={false} />
+            <Text accessibilityRole="header" style={[typography.titleLg, styles.heading]}>Quên mật khẩu</Text>
             {recoveryFlow === 'choice' && <>
-              <Text style={typography.bodyMd}>Bạn đang dùng loại tài khoản nào?</Text>
+              <Text style={[typography.bodyMd, styles.heading]}>Bạn đang dùng loại tài khoản nào?</Text>
               <Button appearance="warm" variant="secondary" title="Người phản ánh" onPress={() => setRecoveryFlow('reporter')} />
               <Button appearance="warm" variant="secondary" title="Nhân viên" onPress={() => setRecoveryFlow('employee')} />
             </>}
-            {recoveryFlow === 'employee' && <Text style={typography.bodyMd}>
+            {recoveryFlow === 'employee' && <Text style={[typography.bodyMd, styles.heading]}>
               Nhân viên hãy liên hệ quản trị viên hoặc giám sát viên phụ trách để được đặt lại mật khẩu.
             </Text>}
             {recoveryFlow === 'reporter' && <ReporterPasswordReset onComplete={() => {
@@ -296,64 +286,44 @@ export default function LoginScreen() {
             <Button appearance="warm" variant="secondary" title="Đóng" onPress={() => setRecoveryFlow(null)} />
           </View>
           </ScrollView>
-          </KeyboardAvoidingView>
-        </SafeAreaView>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  flex: { flex: 1 },
+  heading: { color: colors.neutral },
   passwordToggle: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
-  safe: {
-    flex: 1,
-    backgroundColor: colors.surfaceAlt,
-    position: 'relative',
-  },
-  flex: {
-    flex: 1,
-  },
-  recoveryContent: {
-    flexGrow: 1,
-    width: '100%',
-    maxWidth: 440,
-    alignSelf: 'center',
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.lg,
-  },
-  recoveryCard: { gap: spacing.sm },
-  cinematicSafe: { flex: 1, backgroundColor: '#241D19' },
-  background: { width: '100%', height: '68%' },
-  scrim: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
-  scrollContent: {
-    flexGrow: 1, width: '100%', maxWidth: 440, alignSelf: 'center',
-    paddingHorizontal: 28, paddingTop: 0, paddingBottom: 12,
-  },
-  header: { alignItems: 'center', gap: spacing.sm, paddingTop: spacing.sm },
-  logoCircle: { width: 120, height: 120, alignItems: 'center', justifyContent: 'center' },
-  logoImage: { width: 112, height: 112 },
-  brandTitle: { ...typography.titleLg, fontSize: 24, lineHeight: 32, color: '#241D19', textAlign: 'center' },
+  scrollContent: { flexGrow: 1, width: '100%', maxWidth: 440, alignSelf: 'center', padding: spacing.screenMargin },
   loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
-  cinematicForm: { paddingBottom: 0 },
-  cardTitle: { ...typography.headlineLg, fontSize: 28, lineHeight: 36, color: '#FFF6ED', marginBottom: 8 },
-  pendingNoticeText: { color: '#FFD7AD', flexShrink: 1, marginBottom: spacing.sm },
+  cardTitle: { ...typography.headlineLg, color: colors.neutral, marginBottom: spacing.md },
+  pendingNoticeText: { color: colors.success, flexShrink: 1, marginBottom: spacing.sm },
   errorSlot: { paddingBottom: spacing.sm },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  errorText: { color: '#FFB4A8', flex: 1 },
-  submitButton: { minHeight: 52, borderRadius: radius.lg, width: '100%', backgroundColor: colors.primary },
-  submitDisabled: { backgroundColor: '#AD450B', borderColor: '#B6A08D' },
-  submitText: { ...typography.titleLg, color: '#FFF6ED' },
-  submitDisabledText: { color: '#E8D6C6' },
-  actionPressed: { opacity: 0.8, transform: [{ scale: 0.99 }], backgroundColor: '#4B3628' },
-  linkText: { ...typography.titleMd, color: '#FFB676' },
+  errorText: { color: colors.error, flex: 1 },
+  submitButton: { minHeight: 49, borderRadius: radius.md, width: '100%', backgroundColor: colors.primary },
+  submitDisabled: { backgroundColor: colors.disabledBg, borderColor: colors.border },
+  submitText: { ...typography.labelLg, color: colors.onPrimary },
+  submitDisabledText: { color: colors.disabledText },
+  actionPressed: { opacity: 0.84 },
+  linkText: { color: colors.accentText },
   linkDisabled: { backgroundColor: 'transparent', borderColor: 'transparent' },
-  linkDisabledText: { color: '#CEC2B9' },
-  reporterSection: { gap: 4, borderTopWidth: 1, borderColor: '#9D826C', paddingTop: 12 },
-  reporterCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8 },
-  reporterCardPressed: { opacity: 0.8, backgroundColor: '#4B3628' },
-  reporterIconCircle: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: '#FEE9D5', alignItems: 'center', justifyContent: 'center' },
+  linkDisabledText: { color: colors.disabledText },
+  reporterSection: { marginTop: spacing.sm, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: radius.lg },
+  reporterCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, padding: 12 },
+  reporterCardPressed: { backgroundColor: colors.accentSoft },
+  reporterIconCircle: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   reporterCardText: { flex: 1, minWidth: 0 },
-  reporterCardTitle: { ...typography.titleMd, fontSize: 18, lineHeight: 26, color: '#FFF6ED' },
-  registerLink: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingVertical: spacing.sm },
-  registerLinkText: { ...typography.labelLg, color: '#FFB676', textAlign: 'center' },
+  reporterCardTitle: { ...typography.titleMd, color: colors.neutral },
+  registerLink: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingVertical: spacing.sm, borderTopWidth: 1, borderColor: colors.divider },
+  registerLinkText: { ...typography.labelLg, color: colors.accentText, textAlign: 'center' },
+  sheetBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
+  sheet: { maxHeight: '92%', backgroundColor: colors.surface, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl },
+  sheetHandle: { alignSelf: 'center', width: 35, height: 4, borderRadius: radius.full, backgroundColor: colors.border },
+  recoveryContent: { width: '100%', maxWidth: 480, alignSelf: 'center', padding: spacing.screenMargin },
+  recoveryCard: { gap: spacing.sm },
 });

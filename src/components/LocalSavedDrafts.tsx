@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from './Button';
 import { InputField } from './InputField';
 import { fieldMeasurementTitle } from '../utils/crew-field-presentation';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 import { useAuthStore } from '../store/auth';
 import { loadLocalDraftSummaries, openLocalCrewSavedDraft, openLocalCrewMeasurementDraft, saveLocalCrewMeasurementDraft, type LocalCrewMeasurementDraft, type LocalDraftReadIdentity, type LocalDraftSummary } from '../offline/localDraftRead';
 
 /** Isolated local drafts. Does not mount role routes, sign or dispatch commands. */
 export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentity['role']; onClose: () => void}) {
+  const { colors } = useRoadGuardTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const owner = useAuthStore(state => state.user);
   const [rows, setRows] = useState<LocalDraftSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -123,7 +126,7 @@ export function LocalSavedDrafts({ role, onClose }: {role: LocalDraftReadIdentit
   </SafeAreaView>;
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
   root: {flex: 1, width: '100%', backgroundColor: colors.surfaceAlt},
   editor: {flex: 1},
   header: {padding: spacing.md, paddingBottom: spacing.sm, gap: spacing.sm},

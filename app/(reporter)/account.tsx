@@ -1,4 +1,4 @@
-import { reporterCard } from '../../src/components/reporter/appearance';
+import { getReporterAppearance } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -7,7 +7,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { useAuthStore } from '../../src/store/auth';
 import { RoleCode } from '../../src/types/enums';
 import { isReporterSession } from '../../src/api/uploads';
@@ -27,6 +28,9 @@ const ROLE_LABELS: Record<RoleCode, string> = {
 };
 
 export default function ReporterAccountScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, isDark } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore((state) => state.token);
@@ -49,7 +53,7 @@ export default function ReporterAccountScreen() {
   if (!reporterSession) return (
     <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Tài khoản" />}>
       <View style={styles.card}>
-        <Text style={typography.labelLg}>Khách</Text>
+        <Text style={[typography.labelLg, styles.name]}>Khách</Text>
         <Text style={[typography.caption, styles.sectionText]}>
           Đăng nhập để sử dụng hồ sơ phản ánh và các chức năng bảo mật tài khoản.
         </Text>
@@ -107,37 +111,45 @@ export default function ReporterAccountScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    padding: spacing.cardPadding,
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
-    ...reporterCard,
-  },
-  identityCard: { ...reporterCard, backgroundColor: colors.surfaceWarm, padding: spacing.md },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  identityText: { flex: 1, minWidth: 0, gap: 2 },
-  name: { ...typography.titleLg, color: colors.neutral },
-  meta: { color: colors.secondary },
-  divider: { height: 1, backgroundColor: colors.border },
-  infoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  infoLabel: { color: colors.secondary },
-  infoValue: { color: colors.neutral },
-  sectionTitle: { ...typography.titleLg, color: colors.neutral, marginBottom: spacing.sm },
-  sectionText: { color: colors.secondary },
-  actionGroup: { ...reporterCard, overflow: 'hidden', marginBottom: spacing.lg },
-  actionRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  actionIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { ...typography.bodyLg, color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
-  actionDivider: { height: 1, backgroundColor: colors.border, marginLeft: 64 },
-  logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: `${colors.error}0D`, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
-  logoutLabel: { color: colors.error },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors } = theme;
+  const reporterAppearance = getReporterAppearance(theme);
+  const reporterCard = reporterAppearance.card;
+  return StyleSheet.create({
+    card: {
+      padding: spacing.cardPadding,
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+      ...reporterCard,
+    },
+    identityCard: { ...reporterCard, backgroundColor: colors.surfaceWarm, padding: spacing.md },
+    identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    avatar: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.full,
+      backgroundColor: colors.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    identityText: { flex: 1, minWidth: 0, gap: 2 },
+    name: { ...typography.titleLg, color: colors.neutral },
+    meta: { color: colors.secondary },
+    divider: { height: 1, backgroundColor: colors.border },
+    infoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+    infoLabel: { color: colors.secondary },
+    infoValue: { color: colors.neutral },
+    sectionTitle: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.sm },
+    sectionText: { color: colors.secondary },
+    actionGroup: { ...reporterCard, overflow: 'hidden', marginBottom: spacing.lg },
+    actionRow: { minHeight: 68, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    actionIcon: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+    actionLabel: { ...typography.bodyMd, color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
+    actionDivider: { height: 1, backgroundColor: colors.border, marginLeft: 64 },
+    logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: `${colors.error}0D`, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
+    logoutLabel: { color: colors.error },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

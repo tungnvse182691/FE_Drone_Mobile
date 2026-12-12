@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { warmColors } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import React from 'react';
 import { Stack, useNavigation, usePathname } from 'expo-router';
 import { Keyboard, StyleSheet, View } from 'react-native';
@@ -19,7 +19,6 @@ const DRONE_TABS = [
       '/(drone)/request-detail',
       '/(drone)/request-decline',
       '/(drone)/work-package',
-      '/(drone)/request',
       '/(drone)/log',
     ],
   },
@@ -34,6 +33,7 @@ const DRONE_TABS = [
 ];
 
 export default function DroneLayout() {
+  const { colors } = useRoadGuardTheme();
   const navigation = useNavigation();
   const navigateOperatorTab = React.useCallback((route: string) => {
     // In a layout this navigation belongs to the parent. Read its current child
@@ -60,7 +60,7 @@ export default function DroneLayout() {
   const focusedMap = activeRoute === '/(drone)/survey-map';
 
   return (
-    <View style={styles.container} onLayout={({ nativeEvent: { layout } }) => {
+    <View style={[styles.container, { backgroundColor: colors.canvas }]} onLayout={({ nativeEvent: { layout } }) => {
       setViewport(previous => {
         // Preserve the full viewport during an IME resize, but not the small
         // system-bar correction Android delivers after a cold start.
@@ -72,12 +72,12 @@ export default function DroneLayout() {
     }}>
       <StatusBar style="light" />
       <View style={[styles.stackArea, { marginBottom: keyboardVisible || focusedMap ? 0 : navigationHeight }]}>
-        <Stack screenOptions={{ headerShown: false }} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }} />
       </View>
       {!keyboardVisible && !focusedMap ? <View testID="operator-navigation-dock" pointerEvents="box-none"
         style={[styles.navigationDock, { height: viewport.height || '100%' }]}>
-        <SafeAreaView edges={['bottom']} onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}>
-          <BottomNav tabs={DRONE_TABS} activeRoute={activeRoute} appearance="crew" activeColor={warmColors.primary} onNavigate={navigateOperatorTab} />
+        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.surface }} onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}>
+          <BottomNav tabs={DRONE_TABS} activeRoute={activeRoute} appearance="crew" activeColor={colors.primary} onNavigate={navigateOperatorTab} />
         </SafeAreaView>
       </View> : null}
     </View>

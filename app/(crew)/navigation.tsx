@@ -9,7 +9,8 @@ import { Chip } from '../../src/components/Chip';
 import { TASK_MODE_CHIP } from './tasks';
 import { CrewTaskBoundary } from './tasks';
 import type { CrewTask } from '../../src/api/crewApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain as terrain } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewLocationDirections } from '../../src/components/crew/CrewLocationDirections';
@@ -19,6 +20,7 @@ export default function CrewNavigationScreen() {
   return <CrewTaskBoundary operational={false}>{task => <CrewNavigationScreenContent task={task} />}</CrewTaskBoundary>;
 }
 function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
+  const { colors, styles, terrain } = useStyles();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
   const modeChip = TASK_MODE_CHIP[task.task_mode];
@@ -241,199 +243,203 @@ function CrewNavigationScreenContent({ task }: { task: CrewTask }) {
   );
 }
 
-const styles = StyleSheet.create({
-  missingMap: { flex: 1, justifyContent: 'center', padding: spacing.lg, paddingBottom: 300 },
-  emptyContent: { padding: spacing.lg, gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
-  emptyIcon: { width: 48, height: 48, justifyContent: 'center', alignItems: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.xs },
-  emptyTitle: { ...typography.titleMd, color: colors.neutral },
-  emptyMessage: { ...typography.bodyMd, color: colors.secondary },
-  container: {
-    flex: 1,
-    backgroundColor: colors.surfaceAlt,
-    position: 'relative',
-  },
-  map: {
-    flex: 1,
-  },
-  topHeader: {
-    position: 'absolute',
-    top: spacing.sm,
-    left: spacing.md,
-    right: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    zIndex: 20,
-  },
-  floatingBack: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.full,
-    backgroundColor: terrain.header,
-    borderWidth: 1,
-    borderColor: terrain.header,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gpsBadge: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm + 4,
-    paddingVertical: 7,
-    borderRadius: radius.full,
-    backgroundColor: colors.surfaceWarm,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  gpsDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-    backgroundColor: colors.success,
-  },
-  gpsText: {
-    flexShrink: 1,
-    color: colors.neutral,
-  },
-  pressed: {
-    backgroundColor: terrain.headerPressed,
-  },
-  bottomSheet: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
-    borderTopWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-    paddingTop: 2,
-    paddingBottom: spacing.lg,
-    gap: spacing.sm,
-    zIndex: 30,
-  },
-  dragHeader: {
-    minHeight: 64,
-    paddingBottom: 2,
-  },
-  handleBar: {
-    width: '100%',
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  handle: {
-    width: 44,
-    height: 5,
-    borderRadius: radius.full,
-    backgroundColor: colors.border,
-  },
-  collapsedSummaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-    gap: spacing.sm,
-  },
-  collapsedLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  collapsedTitle: {
-    flexShrink: 1,
-    color: colors.neutral,
-    fontWeight: '700',
-  },
-  collapsedRight: {
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  collapsedHint: {
-    color: colors.secondary,
-  },
-  distanceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  distanceInfo: {
-    flex: 1,
-  },
-  distanceValue: {
-    ...typography.titleMd,
-    color: colors.neutral,
-  },
-  distanceHint: {
-    color: colors.secondary,
-  },
-  roadTag: {
-    color: colors.secondary,
-    marginTop: 4,
-  },
-  tagRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: 6,
-  },
-  headerRightControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  navCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  togglePill: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addressBar: {
-    gap: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingVertical: spacing.md,
-  },
-  sheetContent: { gap: spacing.sm, paddingBottom: spacing.xs },
-  addressLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    flexShrink: 1,
-  },
-  addressText: {
-    color: colors.secondary,
-    flexShrink: 1,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    paddingTop: spacing.xs,
-  },
-  actionItem: {
-    flex: 1,
-    minWidth: 144,
-  },
+const useStyles = createCrewStyles(({ colors, tones, header }) => {
+  const terrain = { header: header.background, onHeader: header.text, onHeaderMuted: header.muted, headerPressed: header.pressed };
+  const styles = StyleSheet.create({
+    missingMap: { flex: 1, justifyContent: 'center', padding: spacing.lg, paddingBottom: 300 },
+    emptyContent: { padding: spacing.lg, gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+    emptyIcon: { width: 48, height: 48, justifyContent: 'center', alignItems: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.xs },
+    emptyTitle: { ...typography.titleMd, color: colors.neutral },
+    emptyMessage: { ...typography.bodyMd, color: colors.secondary },
+    container: {
+      flex: 1,
+      backgroundColor: colors.surfaceAlt,
+      position: 'relative',
+    },
+    map: {
+      flex: 1,
+    },
+    topHeader: {
+      position: 'absolute',
+      top: spacing.sm,
+      left: spacing.md,
+      right: spacing.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      zIndex: 20,
+    },
+    floatingBack: {
+      width: 48,
+      height: 48,
+      borderRadius: radius.full,
+      backgroundColor: terrain.header,
+      borderWidth: 1,
+      borderColor: terrain.header,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    gpsBadge: {
+      flexShrink: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.sm + 4,
+      paddingVertical: 7,
+      borderRadius: radius.full,
+      backgroundColor: colors.surfaceWarm,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    gpsDot: {
+      width: 8,
+      height: 8,
+      borderRadius: radius.full,
+      backgroundColor: colors.success,
+    },
+    gpsText: {
+      flexShrink: 1,
+      color: colors.neutral,
+    },
+    pressed: {
+      backgroundColor: terrain.headerPressed,
+    },
+    bottomSheet: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: radius.lg,
+      borderTopRightRadius: radius.lg,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+      paddingTop: 2,
+      paddingBottom: spacing.lg,
+      gap: spacing.sm,
+      zIndex: 30,
+    },
+    dragHeader: {
+      minHeight: 64,
+      paddingBottom: 2,
+    },
+    handleBar: {
+      width: '100%',
+      alignItems: 'center',
+      paddingVertical: 6,
+    },
+    handle: {
+      width: 44,
+      height: 5,
+      borderRadius: radius.full,
+      backgroundColor: colors.border,
+    },
+    collapsedSummaryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: 6,
+      gap: spacing.sm,
+    },
+    collapsedLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    collapsedTitle: {
+      flexShrink: 1,
+      color: colors.neutral,
+      fontWeight: '700',
+    },
+    collapsedRight: {
+      flexShrink: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    collapsedHint: {
+      color: colors.secondary,
+    },
+    distanceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    distanceInfo: {
+      flex: 1,
+    },
+    distanceValue: {
+      ...typography.titleMd,
+      color: colors.neutral,
+    },
+    distanceHint: {
+      color: colors.secondary,
+    },
+    roadTag: {
+      color: colors.secondary,
+      marginTop: 4,
+    },
+    tagRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: spacing.sm,
+      marginTop: 6,
+    },
+    headerRightControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    navCircle: {
+      width: 38,
+      height: 38,
+      borderRadius: radius.md,
+      backgroundColor: colors.surfaceAlt,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    togglePill: {
+      width: 32,
+      height: 32,
+      borderRadius: radius.full,
+      backgroundColor: colors.surfaceAlt,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    addressBar: {
+      gap: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      paddingVertical: spacing.md,
+    },
+    sheetContent: { gap: spacing.sm, paddingBottom: spacing.xs },
+    addressLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      flexShrink: 1,
+    },
+    addressText: {
+      color: colors.secondary,
+      flexShrink: 1,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      paddingTop: spacing.xs,
+    },
+    actionItem: {
+      flex: 1,
+      minWidth: 144,
+    },
+  });
+  return { colors, terrain, styles };
 });

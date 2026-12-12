@@ -73,7 +73,8 @@ function runtime(initial = [false, null], iconLoaded = false) {
     'expo-font': { useFonts: map => { registered = map; return fontResult; }, isLoaded: family => family === 'material' && nativeLoaded },
     '@expo/vector-icons': { MaterialIcons: { font: { material: 404 }, getFontFamily: () => 'material' } },
     '@expo-google-fonts/roboto': { Roboto_400Regular: 1, Roboto_500Medium: 2, Roboto_700Bold: 3 },
-    '../design-tokens': { colors: { primary: '#C9A227', secondary: '#333' } },
+    '../design-tokens': require('./helpers/design-tokens.cjs'),
+    '../hooks/useRoadGuardTheme': { useRoadGuardTheme: () => require('./helpers/design-tokens.cjs').roadGuardThemes.light },
   };
   const module = { exports: {} };
   const code = ts.transpileModule(fs.readFileSync('src/components/AppFontGate.tsx', 'utf8'), {

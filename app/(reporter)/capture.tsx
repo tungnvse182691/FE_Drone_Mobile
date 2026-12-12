@@ -8,7 +8,8 @@ import { preserveReporterPhoto, reporterPhotoFailureMessage } from '../../src/ap
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import {
   locationSourceFor,
   normalizePhotoMediaType,
@@ -42,6 +43,9 @@ function formatBytes(size: number): string {
 }
 
 export default function ReporterCaptureScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, isDark } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const partitionId = `reporter-${user?.id ?? 'guest'}`;
@@ -108,7 +112,7 @@ export default function ReporterCaptureScreen() {
   };
 
   if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Ảnh hiện trường" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
-    <Text>{hydrateFailed ? 'Chưa tải được hàng đợi. Ảnh và dữ liệu tải lên vẫn được giữ.' : 'Đang tải hàng đợi của phiên hiện tại...'}</Text>
+    <Text style={[typography.bodyMd, styles.loadingText]}>{hydrateFailed ? 'Chưa tải được hàng đợi. Ảnh và dữ liệu tải lên vẫn được giữ.' : 'Đang tải hàng đợi của phiên hiện tại...'}</Text>
     {hydrateFailed ? <Button variant="primary" title="Thử tải lại" onPress={() => setHydrateAttempt(value => value + 1)} /> : null}
     <Button title="Về trang chủ" variant="secondary" onPress={() => router.replace('/(reporter)/home')} />
   </SafeAreaScreen>;
@@ -123,9 +127,9 @@ export default function ReporterCaptureScreen() {
         Ảnh được lưu trong phiên ({items.length})
       </Text>
       <View style={styles.grid}>
-        {items.map((item) => (
+        {items.map((item, index) => (
           <View key={item.id} style={styles.thumbWrapper}>
-            <Image source={{ uri: item.uriLocal }} style={styles.thumb} />
+            <Image source={{ uri: item.uriLocal }} style={styles.thumb} accessibilityLabel={`Ảnh ${index + 1}`} />
           </View>
         ))}
         {(
@@ -135,6 +139,7 @@ export default function ReporterCaptureScreen() {
             style={({ pressed }) => [styles.addTile, pressed && styles.pressed]}
             accessibilityRole="button"
             accessibilityLabel="Chụp ảnh hiện trường"
+            accessibilityState={{ disabled: busy, busy }}
             testID="capture-take-photo"
           >
             <MaterialIcons name="photo-camera" size={24} color={colors.brandGold} />
@@ -142,15 +147,15 @@ export default function ReporterCaptureScreen() {
           </Pressable>
         )}
       </View>
-      <Text style={typography.caption} testID="capture-retention-notice">{UPLOAD_RETENTION_NOTICE}</Text>
+      <Text style={[typography.caption, styles.retention]} testID="capture-retention-notice">{UPLOAD_RETENTION_NOTICE}</Text>
 
       {!hydrated ? (
         <Text style={[typography.caption, styles.loadingText]}>Đang tải hàng đợi ảnh...</Text>
       ) : null}
 
-      <View style={styles.list}>
+      <View style={items.length > 0 ? styles.list : styles.emptyList}>
         {items.map((item, index) => (
-          <View key={`row-${item.id}`} style={styles.row}>
+          <View key={`row-${item.id}`} style={[styles.row, index > 0 && styles.rowDivider]}>
             <View style={styles.rowHeader}>
               <Text style={[typography.labelLg, styles.rowTitle]} numberOfLines={1}>
                 Ảnh {index + 1}
@@ -197,65 +202,73 @@ export default function ReporterCaptureScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
-  locationCard: {
-    backgroundColor: colors.surface,
-    padding: spacing.cardPadding,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.lg,
-  },
-  locationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  locationText: { color: colors.secondary, flex: 1 },
-  retry: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48, paddingHorizontal: spacing.sm },
-  retryText: { color: colors.brandGold },
-  pressed: { opacity: 0.85 },
-  label: { color: colors.secondary, marginBottom: spacing.sm },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.lg },
-  thumbWrapper: { position: 'relative' },
-  thumb: { width: 88, height: 88, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
-  thumbRemove: {
-    position: 'absolute',
-    top: -6,
-    right: -6,
-    width: 24,
-    height: 24,
-    borderRadius: radius.full,
-    backgroundColor: colors.error,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addTile: {
-    width: 88,
-    height: 88,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colors.brandGold,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  addText: { color: colors.brandGold },
-  loadingText: { color: colors.secondary, marginBottom: spacing.sm },
-  list: { gap: spacing.sm, marginBottom: spacing.lg },
-  row: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.cardPadding,
-    gap: spacing.xs,
-  },
-  rowHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  rowTitle: { color: colors.neutral, flex: 1 },
-  rowSize: { color: colors.secondary },
-  stateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  stateVerified: { color: colors.success },
-  stateFailed: { color: colors.error, flex: 1 },
-  statePending: { color: colors.info },
-  emptyText: { color: colors.secondary },
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
-  errorText: { color: colors.error, flex: 1 },
-  footer: { gap: spacing.sm },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors } = theme;
+  return StyleSheet.create({
+    subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.md },
+    locationCard: {
+      backgroundColor: colors.surface,
+      padding: spacing.cardPadding,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: spacing.lg,
+    },
+    locationRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    locationText: { color: colors.secondary, flex: 1 },
+    retry: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 48, paddingHorizontal: spacing.sm },
+    retryText: { color: colors.brandGold },
+    pressed: { opacity: 0.85 },
+    label: { color: colors.secondary, marginBottom: spacing.sm },
+    grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.lg },
+    thumbWrapper: { position: 'relative' },
+    thumb: { width: 88, height: 88, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+    thumbRemove: {
+      position: 'absolute',
+      top: -6,
+      right: -6,
+      width: 24,
+      height: 24,
+      borderRadius: radius.full,
+      backgroundColor: colors.error,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    addTile: {
+      width: 88,
+      backgroundColor: colors.accentSoft,
+      height: 88,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderStyle: 'dashed',
+      borderColor: colors.brandGold,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 2,
+    },
+    addText: { color: colors.brandGold },
+    loadingText: { color: colors.secondary, marginBottom: spacing.sm },
+    list: { marginBottom: spacing.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.lg, overflow: 'hidden' },
+    emptyList: { marginBottom: spacing.md },
+    rowDivider: { borderTopWidth: 1, borderTopColor: colors.divider },
+    retention: { color: colors.muted, marginBottom: spacing.md },
+    row: {
+      padding: spacing.cardPadding,
+      gap: spacing.xs,
+    },
+    rowHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    rowTitle: { color: colors.neutral, flex: 1 },
+    rowSize: { color: colors.secondary },
+    stateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    stateVerified: { color: colors.success },
+    stateFailed: { color: colors.error, flex: 1 },
+    statePending: { color: colors.info },
+    emptyText: { color: colors.secondary },
+    errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
+    errorText: { color: colors.error, flex: 1 },
+    footer: { gap: spacing.sm },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

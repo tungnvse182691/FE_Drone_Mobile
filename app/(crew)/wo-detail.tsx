@@ -31,7 +31,8 @@ import { repairSupplementBlock, createFieldCommand, executeFieldCommand, fieldCo
   fastTrackRepairBlock, isRepairItemVersion,
   isConcurrencyConflict, isPreconditionRequired, newIdempotencyKey,
   type FieldCommandRecord, type FieldCommandAction, type CrewTask } from '../../src/api/crewApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { CrewChainageCard } from '../../src/components/crew/CrewChainageCard';
 import { compareCrewChainage, crewTaskChainage } from '../../src/utils/crew-chainage';
 import type { FieldPositionProofInput } from '../../src/api/crewApi';
@@ -103,6 +104,7 @@ export default function CrewWoDetailScreen() {
 /** This transport-only route opens a validated existing draft. It grants no
  * server operation or signed authority; the editor rechecks its own guards. */
 function CrewLocalDraftContinuation({ task, refresh, refreshing }: { task: CrewTask; refresh: () => void; refreshing: boolean }) {
+  const { colors } = useStyles();
   const router = useRouter();
   const recoveryView = useCrewFieldTaskRecovery(task.projectId, task.id);
   const recovery = fieldRecoveryForTask(recoveryView?.items ?? [], task);
@@ -203,6 +205,7 @@ export function crewDetailPresentation(status: string | null | undefined, comman
 }
 
 function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; openLateClaim?: boolean }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const identity = useCrewIdentity();
   const [fresh, setFresh] = useState(task);
@@ -448,10 +451,11 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
 
 /** Read-only D/E capability status. Never derive repair admission from task state. */
 export function RepairContractStatus({ task }: { task: CrewTask }) {
+  const { colors } = useStyles();
   const router = useRouter();
   return <View style={{ gap: spacing.sm }}>
     {task.detail?.mode === 'CONDITIONAL_FT' ? FastTrackRepairSummary({ task }) : null}
-    <Text>Hồ sơ sửa chữa chỉ được bổ sung khi có yêu cầu phù hợp từ người quản lý.</Text>
+    <Text style={{ color: colors.onSurface }}>Hồ sơ sửa chữa chỉ được bổ sung khi có yêu cầu phù hợp từ người quản lý.</Text>
     <Button appearance="warm" variant="secondary" title="Kiểm tra yêu cầu bổ sung sửa chữa" onPress={() => router.push({
       pathname: '/(crew)/repair-correction', params: { id: task.id, projectId: task.projectId },
     })} />
@@ -460,6 +464,7 @@ export function RepairContractStatus({ task }: { task: CrewTask }) {
 
 /** Validate the supplied FastTrack context before mounting the explicit repair workflow. */
 export function FastTrackRepairSummary({ task }: { task: CrewTask }) {
+  const { colors } = useStyles();
   const detail = task.detail;
   if (detail?.mode !== 'CONDITIONAL_FT') return null;
   const ctx = detail.repairContext;
@@ -467,21 +472,21 @@ export function FastTrackRepairSummary({ task }: { task: CrewTask }) {
     typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) &&
     isRepairItemVersion(ctx.itemVersion) && !!ctx.repairPlan?.trim() && !!ctx.checklistVersion?.trim();
   if (!ctx) return <>
-    <Text style={typography.titleMd}>Sửa nhanh chưa sẵn sàng</Text>
-    <Text>Chưa có ngữ cảnh sửa chữa nhanh hiện hành được máy chủ cung cấp cho nhiệm vụ này.</Text>
-    <Text>Chưa có đủ thông tin phân công hạng mục để kiểm tra điều kiện sửa nhanh.</Text>
-    <Text>Chỉ có thể thi công khi hệ thống xác nhận đủ điều kiện và quyền xử lý.</Text>
+    <Text style={[{ color: colors.onSurface }, typography.titleMd]}>Sửa nhanh chưa sẵn sàng</Text>
+    <Text style={{ color: colors.onSurface }}>Chưa có ngữ cảnh sửa chữa nhanh hiện hành được máy chủ cung cấp cho nhiệm vụ này.</Text>
+    <Text style={{ color: colors.onSurface }}>Chưa có đủ thông tin phân công hạng mục để kiểm tra điều kiện sửa nhanh.</Text>
+    <Text style={{ color: colors.onSurface }}>Chỉ có thể thi công khi hệ thống xác nhận đủ điều kiện và quyền xử lý.</Text>
     <Button appearance="warm" variant="secondary" title="Thi công sửa chữa nhanh" disabled onPress={() => {}} />
   </>;
   if (!valid) return <>
-    <Text style={typography.titleMd}>Sửa nhanh chưa sẵn sàng</Text>
-    <Text>Ngữ cảnh sửa chữa nhanh từ máy chủ không hợp lệ; chưa thể hiển thị như nguồn tác nghiệp.</Text>
-    <Text>Chưa có đủ thông tin phân công hạng mục để kiểm tra điều kiện sửa nhanh.</Text>
-    <Text>Chỉ có thể thi công khi hệ thống xác nhận đủ điều kiện và quyền xử lý.</Text>
+    <Text style={[{ color: colors.onSurface }, typography.titleMd]}>Sửa nhanh chưa sẵn sàng</Text>
+    <Text style={{ color: colors.onSurface }}>Ngữ cảnh sửa chữa nhanh từ máy chủ không hợp lệ; chưa thể hiển thị như nguồn tác nghiệp.</Text>
+    <Text style={{ color: colors.onSurface }}>Chưa có đủ thông tin phân công hạng mục để kiểm tra điều kiện sửa nhanh.</Text>
+    <Text style={{ color: colors.onSurface }}>Chỉ có thể thi công khi hệ thống xác nhận đủ điều kiện và quyền xử lý.</Text>
     <Button appearance="warm" variant="secondary" title="Thi công sửa chữa nhanh" disabled onPress={() => {}} />
   </>;
   return <>
-    <Text style={typography.titleMd}>Sửa chữa nhanh, có điều kiện</Text>
+    <Text style={[{ color: colors.onSurface }, typography.titleMd]}>Sửa chữa nhanh, có điều kiện</Text>
     <NormalRepairBootstrap task={task} stage="overview" />
   </>;
 }
@@ -498,6 +503,7 @@ function beforeEvidenceReady(draft: FieldDraft) {
 }
 
 function DiscoverySourceButton({ task }: { task: NonNullable<CrewTask['detail']> }) {
+  const { styles } = useStyles();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -530,6 +536,7 @@ function assessmentDraftIssue(draft: FieldDraft): DraftIssue|undefined {
 
 /** Explicit online repair commands. Legacy repair content remains unmounted. */
 export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; stage?:'all'|'progress'|'closeout'|'overview' }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const result = useRepairBootstrap(task.id, { projectId: task.projectId });
   const identity=useCrewIdentity();
@@ -705,8 +712,8 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         ...(Array.isArray(c.receipt.data.missingReasons) && c.receipt.data.missingReasons.length
           ? [['Mã thông tin còn thiếu', c.receipt.data.missingReasons.join(', ')] as const] : []),
       ]}/> : null}
-      {c.phase==='REJECTED'&&c.rejectionResolved?<Text>Đã giải quyết bằng chứng từ chối; lệnh gốc được giữ trong lịch sử.</Text>:null}
-      {c.phase==='REJECTED'&&!c.rejectionResolved?<Text>Máy chủ đã từ chối thao tác. Lịch sử được giữ nguyên; cần kiểm tra quyền và điều kiện trước khi tiếp tục.</Text>:null}
+      {c.phase==='REJECTED'&&c.rejectionResolved?<Text style={{ color: colors.onSurface }}>Đã giải quyết bằng chứng từ chối; lệnh gốc được giữ trong lịch sử.</Text>:null}
+      {c.phase==='REJECTED'&&!c.rejectionResolved?<Text style={{ color: colors.onSurface }}>Máy chủ đã từ chối thao tác. Lịch sử được giữ nguyên; cần kiểm tra quyền và điều kiện trước khi tiếp tục.</Text>:null}
     </Card>);
   return <View style={{ gap: spacing.sm }}>
     <View style={styles.sectionHeading}><Text style={[styles.detailHeading,styles.flex]}>{stage==='closeout'?'Hồ sơ sau thi công':stage==='progress'?'Các mốc thi công':fastTrack?'Sửa chữa nhanh':'Sửa chữa theo kế hoạch'}</Text>
@@ -721,7 +728,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       </View>
       <Text style={styles.hint}>{executionFinished?closeoutMessage:!loaded?'Chờ đối chiếu dữ liệu đã lưu.':started?(fastTrack&&!delegated?'Khi sửa xong, ghi nhận kết thúc tại đây hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':'Chỉ kết thúc khi công việc tại hiện trường đã hoàn tất.'):assessmentChanged?'Nháp đã thay đổi. Gửi lại đánh giá để máy chủ kiểm tra số đo, ảnh và vị trí mới.':signedAssessment?'Đánh giá đã đồng bộ. Có thể bắt đầu khi có mạng hoặc ký ở Nhiệm vụ offline nếu bản lưu đủ điều kiện.':ready?(fastTrack?'Đã có đánh giá. Kiểm tra điều kiện bên dưới; chỉ bắt đầu khi máy chủ xác nhận đủ điều kiện.':'Đánh giá đã đủ thông tin. Có thể bắt đầu khi sẵn sàng tại hiện trường.'):incomplete?'Bổ sung mục còn thiếu rồi gửi đánh giá lại.':fastTrack?'Gửi đánh giá để máy chủ kiểm tra hồ sơ hiện trường.':sourceReady?'Số đo và ảnh đã sẵn sàng để gửi đánh giá.':'Lưu số đo và tải ảnh trước sửa để tiếp tục.'}</Text>
       <CrewPressable accessibilityRole="button" accessibilityLabel={showRepairSteps?'Thu gọn các bước':'Xem các bước'} accessibilityState={{expanded:showRepairSteps}} onPress={()=>setShowRepairSteps(v=>!v)} style={[styles.repairDisclosure,styles.progressDisclosure]}>
-        <Text style={typography.labelLg}>{showRepairSteps?'Thu gọn các bước':'Xem các bước'}</Text><MaterialIcons name={showRepairSteps?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
+        <Text style={[{ color: colors.onSurface }, typography.labelLg]}>{showRepairSteps?'Thu gọn các bước':'Xem các bước'}</Text><MaterialIcons name={showRepairSteps?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
       </CrewPressable>
       {showRepairSteps?[
         {title:'Số đo và ảnh trước sửa',done:sourceReady||signedAssessment||!!assessment||!!started||executionFinished,detail:delegated?'Dùng số đo và ảnh đã xác minh từ ghi nhận nguồn.':'Lưu số đo, tải ảnh trước sửa và chờ xác minh.'},
@@ -732,11 +739,11 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         <View style={[styles.repairStepNumber,step.done&&styles.repairStepDone]}>
           {step.done?<MaterialIcons name="check" size={18} color={colors.surface}/>:<Text style={styles.hint}>{index+1}</Text>}
         </View>
-        <View style={styles.flex}><Text style={typography.labelLg}>{step.title}{step.done?' · Đã xong':''}</Text><Text style={styles.hint}>{step.detail}</Text></View>
+        <View style={styles.flex}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>{step.title}{step.done?' · Đã xong':''}</Text><Text style={styles.hint}>{step.detail}</Text></View>
       </View>):null}
     </Card>:null}
     <View style={stage==='progress'?styles.progressWork:undefined}>
-    {stage==='progress'&&started?<Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ trước sửa" accessibilityState={{expanded:showBeforeEvidence}} style={styles.repairDisclosure} onPress={()=>setShowBeforeEvidence(v=>!v)}><MaterialIcons name="fact-check" size={22} color={colors.secondary}/><Text style={[typography.labelLg,styles.flex]}>Hồ sơ trước sửa</Text><MaterialIcons name={showBeforeEvidence?'expand-less':'expand-more'} size={22} color={colors.secondary}/></Pressable>:stage==='progress'?<Text style={styles.detailHeading}>Hồ sơ trước sửa</Text>:null}
+    {stage==='progress'&&started?<Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ trước sửa" accessibilityState={{expanded:showBeforeEvidence}} style={styles.repairDisclosure} onPress={()=>setShowBeforeEvidence(v=>!v)}><MaterialIcons name="fact-check" size={22} color={colors.secondary}/><Text style={[{ color: colors.onSurface }, typography.labelLg,styles.flex]}>Hồ sơ trước sửa</Text><MaterialIcons name={showBeforeEvidence?'expand-less':'expand-more'} size={22} color={colors.secondary}/></Pressable>:stage==='progress'?<Text style={styles.detailHeading}>Hồ sơ trước sửa</Text>:null}
     {stage==='overview' && result.repairContext ? <>
       <View style={styles.overviewLinks}>
         {([
@@ -748,9 +755,9 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
         </CrewPressable>)}
       </View>
     </> : null}
-    {result.status === 'loading' ? <Text>Đang đọc ngữ cảnh từ máy chủ…</Text> : null}
-    {result.status === 'error' ? <Text>Không xác nhận được ngữ cảnh sửa chữa. Vui lòng tải lại.</Text> : null}
-    {result.status === 'ready' && !result.repairContext ? <Text>Chưa có hạng mục sửa chữa được liên kết hợp lệ với nhiệm vụ này. Các thao tác sửa chữa chưa khả dụng.</Text> : null}
+    {result.status === 'loading' ? <Text style={{ color: colors.onSurface }}>Đang đọc ngữ cảnh từ máy chủ…</Text> : null}
+    {result.status === 'error' ? <Text style={{ color: colors.onSurface }}>Không xác nhận được ngữ cảnh sửa chữa. Vui lòng tải lại.</Text> : null}
+    {result.status === 'ready' && !result.repairContext ? <Text style={{ color: colors.onSurface }}>Chưa có hạng mục sửa chữa được liên kết hợp lệ với nhiệm vụ này. Các thao tác sửa chữa chưa khả dụng.</Text> : null}
     {stage!=='closeout'&&stage!=='overview'?<>
     <CrewChainageCard view={repairChainage} comparison={!started&&!executionFinished?repairChainageComparison:null}/>
     {(!started||stage!=='progress'||showBeforeEvidence)?<>
@@ -781,15 +788,15 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     </>:null}
     {renderHistory(history.filter(c=>c.phase!=='CONFIRMED'),false)}
     {stage!=='closeout'&&stage!=='overview'?<>
-    {assessment&&!ready?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><View style={[styles.flex,{gap:spacing.sm}]}><Text style={typography.labelLg}>Đánh giá cần bổ sung</Text>{assessmentReasons.length?assessmentReasons.map(reason=><Text key={reason} style={styles.body}>{reason}</Text>):<Text style={styles.body}>Chưa có lý do cụ thể. Tải lại để kiểm tra.</Text>}<Button appearance="warm" variant="text" title="Mở hồ sơ để bổ sung" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/></View></View>:null}
+    {assessment&&!ready?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><View style={[styles.flex,{gap:spacing.sm}]}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Đánh giá cần bổ sung</Text>{assessmentReasons.length?assessmentReasons.map(reason=><Text key={reason} style={styles.body}>{reason}</Text>):<Text style={styles.body}>Chưa có lý do cụ thể. Tải lại để kiểm tra.</Text>}<Button appearance="warm" variant="text" title="Mở hồ sơ để bổ sung" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/></View></View>:null}
     {fastTrack?<View style={styles.eligibilitySection}><CrewFastTrackEligibility key={JSON.stringify([task.projectId,task.id,result.itemVersion,assessment?.key,signedAssessmentId])} projectId={task.projectId} taskId={task.id}/><Text style={styles.hint}>Chỉ mở thi công khi máy chủ xác nhận đủ điều kiện.</Text></View>:null}
     {ready&&!assessmentChanged&&!started&&!executionFinished?<Button appearance="warm" variant="primary" title={hybrid?'Bắt đầu thi công khi có mạng':'Bắt đầu thi công'} disabled={busy||!loaded||(!draft&&!signedAssessment&&!delegated)||!ready||!!pending||rejected||!!started||activeHistory.some(c=>c.operation==='start')||result.status!=='ready'||result.repairContext?.status!=='Assigned'} onPress={()=>void run('start')}/>:null}
     </>:null}
-    {rejectedCommand?<View><Text>Thao tác bị từ chối. Cần đọc lại điều kiện hiện hành và xác nhận giải quyết lệnh cũ trước khi chuẩn bị lệnh mới. Lệnh chưa rõ kết quả không dùng cách này.</Text><Button appearance="warm" variant="secondary" title="Kiểm tra để chuẩn bị lại thao tác bị từ chối" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i)setConfirmation({identity:i,key:rejectedCommand.key,kind:'resolve'});}}/></View>:null}
-    {pending?<><Text>Chưa xác nhận được kết quả. Chỉ đối soát/gửi lại đúng lệnh đã lưu.</Text><Button appearance="warm" variant="secondary" title="Đối soát / gửi lại lệnh đã lưu" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i&&pending)setConfirmation({identity:i,key:pending.key});}}/></>:null}
+    {rejectedCommand?<View><Text style={{ color: colors.onSurface }}>Thao tác bị từ chối. Cần đọc lại điều kiện hiện hành và xác nhận giải quyết lệnh cũ trước khi chuẩn bị lệnh mới. Lệnh chưa rõ kết quả không dùng cách này.</Text><Button appearance="warm" variant="secondary" title="Kiểm tra để chuẩn bị lại thao tác bị từ chối" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i)setConfirmation({identity:i,key:rejectedCommand.key,kind:'resolve'});}}/></View>:null}
+    {pending?<><Text style={{ color: colors.onSurface }}>Chưa xác nhận được kết quả. Chỉ đối soát/gửi lại đúng lệnh đã lưu.</Text><Button appearance="warm" variant="secondary" title="Đối soát / gửi lại lệnh đã lưu" disabled={busy||!loaded} onPress={()=>{const i=currentRepairIdentity(task.projectId,task.id);if(i&&pending)setConfirmation({identity:i,key:pending.key});}}/></>:null}
     {confirmation&&sameRepairIdentity(confirmation.identity,live)?<View>
-      {confirmation.kind==='resolve'?<><Text accessibilityRole="alert">Xác nhận kiểm tra bằng chứng từ chối ở lần gửi đầu, quyền, liên kết và phiên bản hiện tại. Thao tác này không gửi lệnh sửa chữa; lịch sử cũ được giữ nguyên.</Text><Button appearance="warm" variant="secondary" title="Xác nhận giải quyết lệnh bị từ chối" disabled={busy||!loaded} onPress={()=>void run('resolve')}/></>:<>
-      <Text accessibilityRole="alert">Đối soát có thể gửi lại đúng lệnh đã lưu. Nếu máy chủ chưa ghi lệnh, thao tác này có thể thực thi lần đầu. Nội dung, khóa chống trùng và phiên bản gốc được giữ nguyên.</Text>
+      {confirmation.kind==='resolve'?<><Text style={{ color: colors.onSurface }} accessibilityRole="alert">Xác nhận kiểm tra bằng chứng từ chối ở lần gửi đầu, quyền, liên kết và phiên bản hiện tại. Thao tác này không gửi lệnh sửa chữa; lịch sử cũ được giữ nguyên.</Text><Button appearance="warm" variant="secondary" title="Xác nhận giải quyết lệnh bị từ chối" disabled={busy||!loaded} onPress={()=>void run('resolve')}/></>:<>
+      <Text style={{ color: colors.onSurface }} accessibilityRole="alert">Đối soát có thể gửi lại đúng lệnh đã lưu. Nếu máy chủ chưa ghi lệnh, thao tác này có thể thực thi lần đầu. Nội dung, khóa chống trùng và phiên bản gốc được giữ nguyên.</Text>
       <Button appearance="warm" variant="secondary" title="Xác nhận đối soát lệnh gốc" disabled={busy||!loaded} onPress={()=>void run('replay')}/>
       </>}
       <Button appearance="warm" variant="secondary" title="Hủy đối soát" disabled={busy} onPress={()=>setConfirmation(null)}/>
@@ -818,7 +825,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
       onOpenDetails={stage==='overview'?()=>router.push({pathname:CREW_EXECUTION_TIMELINE,params:{id:task.id,projectId:task.projectId}}):undefined}
       context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {stage==='closeout'?<View style={styles.repairWorkCard}>
-      <View style={styles.closeoutHeading}><Text style={[typography.titleMd,styles.flex]}>Số đo và ảnh</Text><View style={styles.closeoutStorage}><MaterialIcons name={serverSubmitted?'cloud-done':'save'} size={16} color={colors.secondary}/><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Trên máy'}</Text></View></View>
+      <View style={styles.closeoutHeading}><Text style={[{ color: colors.onSurface }, typography.titleMd,styles.flex]}>Số đo và ảnh</Text><View style={styles.closeoutStorage}><MaterialIcons name={serverSubmitted?'cloud-done':'save'} size={16} color={colors.secondary}/><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Trên máy'}</Text></View></View>
       {!serverSubmitted?<>
         <View style={styles.closeoutStats}>{[
           {label:'Số đo',name:'Số đo',icon:'straighten' as const,value:draft?.measurements.length??0,detail:'mục trong bản lưu'},
@@ -839,14 +846,14 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
     {notice&&notice!=='Đã lưu biên nhận máy chủ và đối chiếu hạng mục.'?<View style={styles.repairNotice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={[styles.hint,styles.flex]} accessibilityLiveRegion="polite">{notice}</Text></View>:null}
     </View>
     {result.repairContext ? <>
-      {stage==='overview'?<View style={styles.overviewPlan}><Text style={typography.labelLg}>Phương án xử lý</Text><Text style={styles.body}>{crewRepairPlanLabel(result.repairContext.repairPlan)}</Text></View>:null}
+      {stage==='overview'?<View style={styles.overviewPlan}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Phương án xử lý</Text><Text style={styles.body}>{crewRepairPlanLabel(result.repairContext.repairPlan)}</Text></View>:null}
       <Button appearance="warm" style={styles.repairTechnicalLink} variant="text" icon={<MaterialIcons name={showRepairTechnical?'expand-less':'history'} size={20} color={colors.secondary}/>} title={showRepairTechnical?'Thu gọn thông tin':stage==='closeout'?'Phương án và lịch sử':'Xem lịch sử và thông tin kỹ thuật'} onPress={()=>setShowRepairTechnical(v=>!v)}/>
       {showRepairTechnical ? <View style={styles.technicalPanel}>
-        {stage!=='overview'?<View style={styles.repairPlan}><Text style={typography.labelLg}>Phương án xử lý</Text><Text style={styles.body}>{crewRepairPlanLabel(result.repairContext.repairPlan)}</Text></View>:null}
+        {stage!=='overview'?<View style={styles.repairPlan}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Phương án xử lý</Text><Text style={styles.body}>{crewRepairPlanLabel(result.repairContext.repairPlan)}</Text></View>:null}
         {renderHistory(history,true)}
         {notice==='Đã lưu biên nhận máy chủ và đối chiếu hạng mục.'?<Text style={styles.hint} accessibilityLiveRegion="polite">{notice}</Text>:null}
-        <View style={styles.technicalHeading}><MaterialIcons name="link" size={20} color="#1D4ED8"/><Text style={typography.labelLg}>Thông tin liên kết</Text></View>
-        <View style={styles.technicalStatus}><MaterialIcons name="info-outline" size={18} color="#1D4ED8"/><Text style={styles.technicalStatusText}>{({Assigned:'Đã phân công',InProgress:'Đang thi công',Confirmed:'Đã xác nhận'} as Record<string,string>)[result.repairContext.status]??'Đã đọc trạng thái từ máy chủ'}</Text></View>
+        <View style={styles.technicalHeading}><MaterialIcons name="link" size={20} color={colors.info}/><Text style={[{ color: colors.onSurface }, typography.labelLg]}>Thông tin liên kết</Text></View>
+        <View style={styles.technicalStatus}><MaterialIcons name="info-outline" size={18} color={colors.info}/><Text style={styles.technicalStatusText}>{({Assigned:'Đã phân công',InProgress:'Đang thi công',Confirmed:'Đã xác nhận'} as Record<string,string>)[result.repairContext.status]??'Đã đọc trạng thái từ máy chủ'}</Text></View>
         <CrewTechnicalDetails rows={[
           ['Hạng mục',result.repairContext.itemId],
           ['Liên kết phân công',result.repairContext.bindingId],
@@ -862,6 +869,7 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
 
 /** Read-only summary of the already scoped FIELD source; never a readiness gate. */
 export function RepairFieldSummary({draft}:{draft:FieldDraft|null}) {
+  const { styles } = useStyles();
   const before=draft?.captures.filter(c=>c.purpose==='BEFORE'&&c.verified&&c.upload?.fileId).length??0;
   const after=draft?.captures.filter(c=>c.purpose==='AFTER'&&c.verified&&c.upload?.fileId).length??0;
   return <View style={{gap:spacing.sm}}>
@@ -877,109 +885,112 @@ export function RepairFieldSummary({draft}:{draft:FieldDraft|null}) {
   </View>;
 }
 
-const styles = StyleSheet.create({
-  fieldEvidenceLink: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
-  fieldEvidenceIcon: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  fieldEvidenceTitle: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
-  fieldEvidenceHint: { ...typography.caption, color: colors.secondary, marginTop: spacing.xs },
-  fieldEvidenceDisabled: { opacity: 0.5 },
-  detailCard: { borderColor: colors.border, borderRadius: radius.lg, marginBottom: 16, gap: 16, padding: 16 },
-  detailHero: { backgroundColor: colors.surface, gap: 12 },
-  detailTitle: { ...typography.titleLg, lineHeight: 28, color: colors.neutral },
-  detailHeading: { ...typography.labelLg, fontSize: 14, lineHeight: 21, color: colors.neutral },
-  detailTasteHeading: { ...typography.titleMd, lineHeight: 24, color: colors.neutral },
-  detailId: { ...typography.labelLg, lineHeight: 21, color: colors.secondary },
-  detailState: { backgroundColor: colors.surfaceWarm, borderColor: colors.border },
-  detailStateHeading: { color: colors.neutral },
-  detailStateBody: { ...typography.bodyMd, lineHeight: 23, color: colors.neutral },
-  detailStateHint: { ...typography.caption, lineHeight: 19, color: colors.secondary },
-  detailRecovery: { backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.primary, gap: spacing.sm },
-  detailRecoveryHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  detailRecoveryBody: { ...typography.bodyMd, color: colors.secondary },
-  detailRecoveryActions: { gap: spacing.xs, marginTop: spacing.xs },
-  detailCheck: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.primary, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
-  detailCheckPressed: { opacity: 0.85 },
-  detailCheckLabel: { ...typography.labelLg, color: colors.onPrimary, flexShrink: 1, textAlign: 'center' },
-  detailRecoveryPressed: { backgroundColor: colors.surfaceAlt },
-  detailPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
-  detailPrimaryDisabled: { backgroundColor: colors.disabledBg, borderColor: colors.border, opacity: 1 },
-  detailPrimaryDisabledText: { color: colors.disabledText },
-  detailSecondary: { backgroundColor: colors.background, borderColor: colors.border },
-  detailSecondarySurface: { backgroundColor: colors.surface, padding: 12, borderRadius: radius.md },
-  detailRefresh: { backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.border },
-  detailSectionTitle: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  detailAccent: { width: 3, height: 18, borderRadius: 2, backgroundColor: colors.primary },
-  detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 },
-  detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: colors.neutral },
-  detailNavigate: { minHeight: 52, backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold, borderRadius: radius.lg },
-  detailNavigatePressed: { backgroundColor: colors.border },
-  detailLinkPressed: { backgroundColor: colors.divider },
-  detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
-  detailUtilityRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm + spacing.xs },
-  detailUtilityCopy: {flex:1,minWidth:0,gap:spacing.xs},
-  detailDiscoveryCard: {marginBottom:spacing.md,padding:0,borderWidth:1,borderColor:colors.accentBorder,borderRadius:radius.lg,overflow:'hidden',backgroundColor:colors.surfaceWarm},
-  detailDiscoveryIcon: {width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  detailDiscoveryTitle: {...typography.titleMd,color:colors.primaryDark},
-  detailSourceLink: {marginBottom:spacing.md,gap:spacing.sm},
-  detailUtilityDivider: {height:StyleSheet.hairlineWidth,backgroundColor:colors.border,marginHorizontal:spacing.md},
-  detailUtilityIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
-  detailUtilityTitle: { ...typography.titleMd, color: colors.secondary },
-  detailTechnicalPanel: { borderWidth: 0, borderTopWidth: 1, borderTopColor: colors.border, borderRadius: 0, backgroundColor: colors.surfaceAlt },
-  overviewLinks: { gap: spacing.sm },
-  overviewLink: { minHeight: 48, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surfaceWarm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
-  overviewPlan: { gap: spacing.xs, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
-  repairActiveCard: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,borderLeftColor:colors.primary,borderLeftWidth:3},
-  closeoutHeading: {flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:spacing.sm},
-  closeoutIcon: {padding:spacing.xs,borderRadius:radius.md},
-  closeoutStorage: {flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
-  closeoutStats: {flexDirection:'row',gap:spacing.sm},
-  closeoutStat: {flex:1,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:radius.md,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceWarm,alignItems:'center'},
-  closeoutStatValue: {flexDirection:'row',alignItems:'center',justifyContent:'center',flexWrap:'wrap',gap:spacing.sm},
-  closeoutCount: {...typography.headlineLg,color:colors.neutral,fontVariant:['tabular-nums']},
-  closeoutStatLabel: {...typography.labelLg,color:colors.secondary,textAlign:'center'},
-  evidenceCounts: {gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
-  repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
-  repairNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.sm},
-  assessmentNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.md},
-  assessmentNoticeContent: {gap:spacing.xs},
-  assessmentFixAction: {alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm},
-  eligibilitySection: {gap:spacing.sm,paddingTop:spacing.md,borderTopWidth:1,borderTopColor:colors.border},
-  compactAction: {alignSelf:"flex-start",maxWidth:"100%",backgroundColor:"#FBF8EE"},
-  repairTechnicalLink: {borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
-  repairStepCard: {gap:12, borderWidth:1, borderColor:colors.border, backgroundColor:colors.background, padding:16, marginBottom:4},
-  progressTitle: {...typography.labelLg,lineHeight:21,color:colors.neutral,fontVariant:['tabular-nums']},
-  progressDisclosure: {paddingHorizontal:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface,borderRadius:radius.md},
-  progressWork: {padding:16,gap:12,backgroundColor:colors.surface,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border},
-  repairDisclosure: {minHeight:48, flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:spacing.sm},
-  repairStepRow: {flexDirection:'row', gap:12, alignItems:'flex-start', paddingVertical:8},
-  repairStepNumber: {width:24,height:24,borderRadius:6,backgroundColor:colors.divider,alignItems:'center',justifyContent:'center'},
-  repairStepDone: {backgroundColor:colors.success},
-  repairStats: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,paddingVertical:spacing.xs},
-  repairStat: {flexGrow:1,flexBasis:120,minWidth:0,padding:spacing.sm,gap:spacing.xs,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
-  statHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  repairPlan: {gap:spacing.sm,padding:spacing.md,marginTop:spacing.md,borderWidth:1,borderColor:colors.border},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    fieldEvidenceLink: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md },
+    fieldEvidenceIcon: { width: 40, height: 40, borderRadius: radius.sm, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+    fieldEvidenceTitle: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
+    fieldEvidenceHint: { ...typography.caption, color: colors.secondary, marginTop: spacing.xs },
+    fieldEvidenceDisabled: { opacity: 0.5 },
+    detailCard: { borderColor: colors.border, borderRadius: radius.lg, marginBottom: 16, gap: 16, padding: 16 },
+    detailHero: { backgroundColor: colors.surface, gap: 12 },
+    detailTitle: { ...typography.titleLg, lineHeight: 28, color: colors.neutral },
+    detailHeading: { ...typography.labelLg, fontSize: 14, lineHeight: 21, color: colors.neutral },
+    detailTasteHeading: { ...typography.titleMd, lineHeight: 24, color: colors.neutral },
+    detailId: { ...typography.labelLg, lineHeight: 21, color: colors.secondary },
+    detailState: { backgroundColor: colors.surfaceWarm, borderColor: colors.border },
+    detailStateHeading: { color: colors.neutral },
+    detailStateBody: { ...typography.bodyMd, lineHeight: 23, color: colors.neutral },
+    detailStateHint: { ...typography.caption, lineHeight: 19, color: colors.secondary },
+    detailRecovery: { backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.primary, gap: spacing.sm },
+    detailRecoveryHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    detailRecoveryBody: { ...typography.bodyMd, color: colors.secondary },
+    detailRecoveryActions: { gap: spacing.xs, marginTop: spacing.xs },
+    detailCheck: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.primary, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+    detailCheckPressed: { opacity: 0.85 },
+    detailCheckLabel: { ...typography.labelLg, color: colors.onPrimary, flexShrink: 1, textAlign: 'center' },
+    detailRecoveryPressed: { backgroundColor: colors.surfaceAlt },
+    detailPrimary: { backgroundColor: colors.primary, borderColor: colors.primary },
+    detailPrimaryDisabled: { backgroundColor: colors.disabledBg, borderColor: colors.border, opacity: 1 },
+    detailPrimaryDisabledText: { color: colors.disabledText },
+    detailSecondary: { backgroundColor: colors.background, borderColor: colors.border },
+    detailSecondarySurface: { backgroundColor: colors.surface, padding: 12, borderRadius: radius.md },
+    detailRefresh: { backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.border },
+    detailSectionTitle: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    detailAccent: { width: 3, height: 18, borderRadius: 2, backgroundColor: colors.primary },
+    detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 },
+    detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: colors.neutral },
+    detailNavigate: { minHeight: 52, backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold, borderRadius: radius.lg },
+    detailNavigatePressed: { backgroundColor: colors.border },
+    detailLinkPressed: { backgroundColor: colors.divider },
+    detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
+    detailUtilityRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm + spacing.xs },
+    detailUtilityCopy: {flex:1,minWidth:0,gap:spacing.xs},
+    detailDiscoveryCard: {marginBottom:spacing.md,padding:0,borderWidth:1,borderColor:colors.accentBorder,borderRadius:radius.lg,overflow:'hidden',backgroundColor:colors.surfaceWarm},
+    detailDiscoveryIcon: {width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+    detailDiscoveryTitle: {...typography.titleMd,color:colors.primaryDark},
+    detailSourceLink: {marginBottom:spacing.md,gap:spacing.sm},
+    detailUtilityDivider: {height:StyleSheet.hairlineWidth,backgroundColor:colors.border,marginHorizontal:spacing.md},
+    detailUtilityIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+    detailUtilityTitle: { ...typography.titleMd, color: colors.secondary },
+    detailTechnicalPanel: { borderWidth: 0, borderTopWidth: 1, borderTopColor: colors.border, borderRadius: 0, backgroundColor: colors.surfaceAlt },
+    overviewLinks: { gap: spacing.sm },
+    overviewLink: { minHeight: 48, padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.surfaceWarm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+    overviewPlan: { gap: spacing.xs, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+    repairActiveCard: {backgroundColor:colors.surfaceWarm,borderColor:colors.border,borderLeftColor:colors.primary,borderLeftWidth:3},
+    closeoutHeading: {flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:spacing.sm},
+    closeoutIcon: {padding:spacing.xs,borderRadius:radius.md},
+    closeoutStorage: {flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
+    closeoutStats: {flexDirection:'row',gap:spacing.sm},
+    closeoutStat: {flex:1,minWidth:0,gap:spacing.xs,padding:spacing.sm,borderRadius:radius.md,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceWarm,alignItems:'center'},
+    closeoutStatValue: {flexDirection:'row',alignItems:'center',justifyContent:'center',flexWrap:'wrap',gap:spacing.sm},
+    closeoutCount: {...typography.headlineLg,color:colors.neutral,fontVariant:['tabular-nums']},
+    closeoutStatLabel: {...typography.labelLg,color:colors.secondary,textAlign:'center'},
+    evidenceCounts: {gap:spacing.xs,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+    repairWorkCard: {backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,padding:16,gap:12,marginBottom:spacing.md},
+    repairNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.sm},
+    assessmentNotice: {flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,padding:spacing.md},
+    assessmentNoticeContent: {gap:spacing.xs},
+    assessmentFixAction: {alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm},
+    eligibilitySection: {gap:spacing.sm,paddingTop:spacing.md,borderTopWidth:1,borderTopColor:colors.border},
+    compactAction: {alignSelf:"flex-start",maxWidth:"100%",backgroundColor:"#FBF8EE"},
+    repairTechnicalLink: {borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
+    repairStepCard: {gap:12, borderWidth:1, borderColor:colors.border, backgroundColor:colors.background, padding:16, marginBottom:4},
+    progressTitle: {...typography.labelLg,lineHeight:21,color:colors.neutral,fontVariant:['tabular-nums']},
+    progressDisclosure: {paddingHorizontal:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface,borderRadius:radius.md},
+    progressWork: {padding:16,gap:12,backgroundColor:colors.surface,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border},
+    repairDisclosure: {minHeight:48, flexDirection:'row', alignItems:'center', justifyContent:'space-between', gap:spacing.sm},
+    repairStepRow: {flexDirection:'row', gap:12, alignItems:'flex-start', paddingVertical:8},
+    repairStepNumber: {width:24,height:24,borderRadius:6,backgroundColor:colors.divider,alignItems:'center',justifyContent:'center'},
+    repairStepDone: {backgroundColor:colors.success},
+    repairStats: {flexDirection:'row',flexWrap:'wrap',gap:spacing.sm,paddingVertical:spacing.xs},
+    repairStat: {flexGrow:1,flexBasis:120,minWidth:0,padding:spacing.sm,gap:spacing.xs,backgroundColor:colors.surfaceAlt,borderRadius:radius.md},
+    statHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    repairPlan: {gap:spacing.sm,padding:spacing.md,marginTop:spacing.md,borderWidth:1,borderColor:colors.border},
 
-  backRow: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: colors.surfaceWarm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
-  backLabel: { ...typography.labelLg, lineHeight: 21, color: colors.primaryDark, flexShrink: 1 },
-  topBar: { padding: spacing.md },
-  card: { marginBottom: spacing.md, gap: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
-  hero: { backgroundColor: colors.surfaceWarm },
-  sectionHeading: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  refreshButton: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.accentSoft },
-  iconBox: { padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
-  flex: { flex: 1, minWidth: 0 },
-  eyebrow: { ...typography.labelSm, color: colors.secondary, marginBottom: spacing.xs },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  body: { ...typography.bodyMd, color: colors.neutral },
-  hint: { ...typography.caption, color: colors.secondary },
-  factRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
-  taskActionCard: { marginBottom: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
-  linkGroup:{borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,overflow:'hidden'},
-  linkRow:{minHeight:56,padding:spacing.md,flexDirection:'row',alignItems:'center',gap:spacing.sm,backgroundColor:colors.surfaceWarm},
-  linkPressed:{backgroundColor:colors.accentSoft},
-  planPanel:{gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,marginTop:spacing.sm},
-  technicalPanel:{padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface,borderWidth:1,borderColor:'#D8E4F7',borderRadius:radius.lg},
-  technicalHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingBottom:spacing.xs},
-  technicalStatus:{flexDirection:'row',alignItems:'center',gap:spacing.xs,padding:spacing.sm,backgroundColor:'#EAF2FF',borderRadius:radius.md},
-  technicalStatusText:{...typography.labelSm,color:'#1D4ED8',flexShrink:1},
+    backRow: { alignSelf: 'flex-start', maxWidth: '100%', minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: colors.surfaceWarm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
+    backLabel: { ...typography.labelLg, lineHeight: 21, color: colors.primaryDark, flexShrink: 1 },
+    topBar: { padding: spacing.md },
+    card: { marginBottom: spacing.md, gap: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+    hero: { backgroundColor: colors.surfaceWarm },
+    sectionHeading: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    refreshButton: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, backgroundColor: colors.accentSoft },
+    iconBox: { padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+    flex: { flex: 1, minWidth: 0 },
+    eyebrow: { ...typography.labelSm, color: colors.secondary, marginBottom: spacing.xs },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    body: { ...typography.bodyMd, color: colors.neutral },
+    hint: { ...typography.caption, color: colors.secondary },
+    factRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
+    taskActionCard: { marginBottom: spacing.md, gap: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
+    linkGroup:{borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,overflow:'hidden'},
+    linkRow:{minHeight:56,padding:spacing.md,flexDirection:'row',alignItems:'center',gap:spacing.sm,backgroundColor:colors.surfaceWarm},
+    linkPressed:{backgroundColor:colors.accentSoft},
+    planPanel:{gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,marginTop:spacing.sm},
+    technicalPanel:{padding:spacing.md,gap:spacing.sm,backgroundColor:colors.surface,borderWidth:1,borderColor:'#D8E4F7',borderRadius:radius.lg},
+    technicalHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingBottom:spacing.xs},
+    technicalStatus:{flexDirection:'row',alignItems:'center',gap:spacing.xs,padding:spacing.sm,backgroundColor:'#EAF2FF',borderRadius:radius.md},
+    technicalStatusText:{...typography.labelSm,color:colors.info,flexShrink:1},
+  });
+  return { colors, styles };
 });

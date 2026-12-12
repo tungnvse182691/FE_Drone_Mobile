@@ -1,7 +1,8 @@
 import React, { ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, warmColors, reporterTerrain } from '../design-tokens';
+import { spacing } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 
 interface SafeAreaScreenProps {
@@ -23,6 +24,8 @@ export function ProviderInsetScreens({ children }: { children: ReactNode }) {
 }
 
 export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
+  const { colors, header: headerTheme } = useRoadGuardTheme();
+  const brandedArea = appearance === 'reporter' || appearance === 'crew' || appearance === 'operator';
   const providerInsets = React.useContext(ProviderInsetsContext);
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
@@ -34,7 +37,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
   const Container = useProviderPadding ? View : SafeAreaView;
   const screen = (
     <Container
-      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: reporterTerrain.header }, useProviderPadding && {
+      style={[styles.safeArea, { backgroundColor: brandedArea ? headerTheme.background : colors.canvas }, useProviderPadding && {
         paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,
@@ -46,8 +49,8 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
         <ScrollView
           ref={scrollRef}
           onLayout={onScrollLayout}
-          style={[styles.scroll, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: warmColors.background }]}
-          contentContainerStyle={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, styles.scrollContent, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { paddingBottom: spacing.lg }, contentContainerStyle]}
+          style={[styles.scroll, { backgroundColor: colors.canvas }]}
+          contentContainerStyle={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, styles.scrollContent, brandedArea && { paddingBottom: spacing.lg }, contentContainerStyle]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets={keyboardAware}
@@ -56,7 +59,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
           {children}
         </ScrollView>
       ) : (
-        <View style={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
+        <View style={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, { backgroundColor: colors.canvas }, contentContainerStyle]}>{children}</View>
       )}
     </Container>
   );
@@ -72,7 +75,6 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   safeArea: {
     flex: 1,
-    backgroundColor: colors.surfaceAlt,
   },
   content: {
     padding: spacing.screenMargin,

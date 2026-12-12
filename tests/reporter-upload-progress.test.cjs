@@ -52,7 +52,9 @@ test('Reporter aggregates concurrent photo bytes and keeps verification separate
 test('Reporter loading button renders a determinate circle instead of an endless spinner',()=>{
  const s=screen('src/components/reporter/Button.tsx',{exportName:'Button',props:{variant:'primary',title:'Đang tải ảnh 45%',onPress(){},loading:true,progressPercent:45}});s.render();
  assert.ok(!s.nodes().some(n=>n.type==='ActivityIndicator'));
- assert.equal(s.nodes().find(n=>n.props.accessibilityRole==='progressbar').props.accessibilityValue.now,45);s.unmount();
+ const progress=s.nodes().find(n=>n.props.accessibilityRole==='progressbar');
+ assert.equal(progress.props.accessibilityLabel,'Tiến độ tải ảnh');
+ assert.equal(progress.props.accessibilityValue.now,45);s.unmount();
 });
 for(const code of ['ERR_NETWORK','submission_paused'])test('one explicit retry recovers '+code+' and waits for server verification without duplicate uploads',async()=>{
  let time=0;const real=harness().load('src/store/reporterVerification.ts');

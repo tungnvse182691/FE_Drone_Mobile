@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View, type TextInputInstance } from 'react-native';
 import { Button } from './Button';
 import { InputField } from './InputField';
-import { warmTypography as typography, warmColors as colors, spacing } from '../design-tokens';
+import { warmTypography as typography, spacing } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 import { AuthNotice } from './AuthNotice';
 import { useAuthStore } from '../store/auth';
 import { bareClient } from '../api/client';
@@ -12,6 +13,7 @@ import { useAuthCooldown } from '../hooks/useAuthCooldown';
 
 /** Memory-only form. Unmount on dismissal, blur, role/session change. */
 export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }) {
+  const { colors } = useRoadGuardTheme();
   const [email, setEmail] = useState(''), [otp, setOtp] = useState(''), [password, setPassword] = useState('');
   const [requested, setRequested] = useState(false), [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false), [invalid, setInvalid] = useState(false);

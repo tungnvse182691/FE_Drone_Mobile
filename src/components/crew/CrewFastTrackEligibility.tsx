@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { readAssignedFastTrackEligibility } from '../../api/crewFastTrackEligibility';
 import { fastTrackReason } from '../../api/crewFastTrackFeedback';
@@ -13,6 +14,7 @@ export function CrewFastTrackEligibility({projectId,taskId}:{projectId:string;ta
   return <EligibilityRead key={JSON.stringify([identity,projectId,taskId])} identity={identity} projectId={projectId} taskId={taskId} />;
 }
 function EligibilityRead({identity,projectId,taskId}:{identity:QueueIdentity;projectId:string;taskId:string}) {
+  const { colors, styles } = useStyles();
   const stamp=JSON.stringify(identity);
   const sequence=useRef(0),inFlight=useRef(false);
   const [busy,setBusy]=useState(false),[technical,setTechnical]=useState(false),[error,setError]=useState('');
@@ -50,14 +52,18 @@ function EligibilityRead({identity,projectId,taskId}:{identity:QueueIdentity;pro
     </View>:null}
   </View>;
 }
-const styles=StyleSheet.create({
-  label:{...typography.labelLg,color:colors.neutral},
-  group:{gap:spacing.sm},
-  result:{gap:spacing.sm,padding:spacing.md,borderRadius:radius.lg,backgroundColor:colors.surfaceAlt},
-  heading:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm},
-  flex:{flex:1,minWidth:0},
-  warning:{backgroundColor:'#FFFBEB',borderLeftWidth:3,borderLeftColor:'#D97706'},
-  success:{backgroundColor:'#F0FDF4',borderLeftWidth:3,borderLeftColor:'#16A34A'},
-  disclosure:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,minHeight:48,paddingVertical:spacing.sm},
-  hint:{...typography.bodyMd,color:colors.secondary,flexShrink:1},
+
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    label:{...typography.labelLg,color:colors.neutral},
+    group:{gap:spacing.sm},
+    result:{gap:spacing.sm,padding:spacing.md,borderRadius:radius.lg,backgroundColor:colors.surfaceAlt},
+    heading:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm},
+    flex:{flex:1,minWidth:0},
+    warning:{backgroundColor:'#FFFBEB',borderLeftWidth:3,borderLeftColor:colors.warning},
+    success:{backgroundColor:'#F0FDF4',borderLeftWidth:3,borderLeftColor:'#16A34A'},
+    disclosure:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,minHeight:48,paddingVertical:spacing.sm},
+    hint:{...typography.bodyMd,color:colors.secondary,flexShrink:1},
+  });
+  return { colors, styles };
 });

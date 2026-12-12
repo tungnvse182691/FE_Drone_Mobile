@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/Button';
 import { AuthNotice } from '../../src/components/AuthNotice';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
+import { AppHeader } from '../../src/components/AppHeader';
+import { StatusBar } from 'expo-status-bar';
 import {
   verifyReporterOtpReal,
   resendReporterOtpReal,
@@ -45,6 +48,8 @@ function settleTerminalProblem(session: ConfirmedRegistration, error: unknown) {
 }
 
 export default function OtpVerifyScreen() {
+  const { colors, header } = useRoadGuardTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { intentId } = useLocalSearchParams<{ intentId?: string }>();
   const recovery = useSyncExternalStore(subscribeRegistrationRecovery, getRegistrationRecovery, getRegistrationRecovery);
@@ -237,15 +242,17 @@ export default function OtpVerifyScreen() {
   const notice = blocked ? session?.notice : expired ? [EXPIRED_WINDOW, error].filter(Boolean).join(' ') : error ?? (window ? null : INVALID_WINDOW);
   const reopenRegistration = () => router.replace({ pathname: AUTH_REGISTER, params: { otpRecovery: '1' } });
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={[styles.safe, { backgroundColor: header.background }]} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
+      <AppHeader subtitle="" showProfile={false} />
+      <SafeAreaView edges={["bottom"]} style={styles.safe}>
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-          <Image source={require('../../assets/logo_hoanghai_icon.png')} style={styles.logoImage} resizeMode="contain" />
           <View style={styles.titleBlock}>
-            <Text style={[typography.titleLg, styles.title]}>Xác thực phản ánh dân sinh</Text>
+            <Text accessibilityRole="header" style={[typography.headlineLg, styles.title]}>Xác thực email</Text>
             <Text style={[typography.caption, styles.subtitle]}>
               {intentUnavailable ? 'Kiểm tra trạng thái phiên xác thực bên dưới.' :
                 `Kiểm tra email ${email || 'của bạn'} để lấy mã xác thực 6 số.`}
@@ -322,11 +329,12 @@ export default function OtpVerifyScreen() {
           />
         </ScrollView>
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: colors.surfaceAlt,
@@ -336,30 +344,23 @@ const styles = StyleSheet.create({
   },
   container: {
     flexGrow: 1,
-    justifyContent: 'center',
     width: '100%', maxWidth: 480, alignSelf: 'center',
     gap: spacing.md,
     paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.xl,
-  },
-  logoImage: {
-    width: 88,
-    height: 88,
-    alignSelf: 'center',
+    paddingVertical: spacing.md,
   },
   titleBlock: {
-    alignItems: 'center',
     marginTop: spacing.sm,
     marginBottom: spacing.sm,
   },
   title: {
-    color: colors.brandGold,
-    textAlign: 'center',
+    color: colors.neutral,
+    textAlign: 'left',
   },
   subtitle: {
     color: colors.secondary,
-    textAlign: 'center',
-    marginTop: spacing.md,
+    textAlign: 'left',
+    marginTop: spacing.xs,
   },
   otpField: {
     marginBottom: spacing.sm,

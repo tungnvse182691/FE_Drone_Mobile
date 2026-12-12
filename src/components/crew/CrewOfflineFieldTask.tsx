@@ -10,7 +10,8 @@ import { CrewLateClaimPanel } from './CrewLateClaimPanel';
 import { lateClaimScope } from '../../api/crewLateClaim';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { useAuthStore } from '../../store/auth';
 import { discoveryRequiresOnlineStart, readOfflineCrewTask, recordOfflineFieldStart, prepareOfflineFieldSubmission } from '../../api/crewOfflineField';
@@ -51,6 +52,7 @@ function selectTaskRecord(rows: OfflineJournalRecord[], identity: QueueIdentity,
 
 /** Explicit snapshot screen, separate from online permission/error handling. */
 export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId:string}) {
+  const { styles } = useStyles();
   const identityKey=useSyncExternalStore(useAuthStore.subscribe,()=>JSON.stringify(currentQueueIdentity()));
   const identity=useMemo(()=>JSON.parse(identityKey) as QueueIdentity|null,[identityKey]);
   if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Nhiệm vụ offline" showBack fallbackRoute="/(crew)/sync"/>}>
@@ -61,6 +63,7 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
 
 /** Remount all task state on a session/resource change; old async handlers keep their original guards. */
 function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:QueueIdentity;projectId:string;taskId:string}) {
+  const { colors, styles } = useStyles();
   const router=useRouter();
   const [source,setSource]=useState<Awaited<ReturnType<typeof readOfflineTaskForDisplay>>|null>(null);
   const [localStarted,setLocalStarted]=useState(false);
@@ -584,48 +587,52 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     </Card>:null}
   </SafeAreaScreen>;
 }
-const styles=StyleSheet.create({
-  card:{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
-  title:{...typography.titleMd,color:colors.neutral},
-  body:{...typography.bodyMd,color:colors.secondary},
-  instructionBody:{...typography.bodyMd,color:colors.neutral},
-  caption:{...typography.caption,color:colors.secondary},
-  headingRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  headingText:{flex:1,gap:spacing.xs},
-  savedIcon:{width:40,height:40,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
-  instructions:{gap:spacing.xs},
-  instructionsLabel:{...typography.labelLg,color:colors.secondary},
-  detailsToggle:{minHeight:48,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},
-  snapshotFooter:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
-  localStatus:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
-  nextStep:{gap:spacing.xs},
-  actions:{gap:spacing.sm,marginTop:spacing.sm},
-  pressed:{backgroundColor:colors.surfaceAlt},
-  facts:{gap:spacing.md},
-  plan:{gap:spacing.sm},
-  sectionLabel:{...typography.titleMd,color:colors.neutral},
-  taskStatus:{...typography.titleLg,color:colors.neutral,flex:1},
-  section:{gap:spacing.md,marginTop:spacing.sm,borderTopWidth:1,borderTopColor:colors.divider,paddingTop:spacing.lg},
-  sectionHeading:{gap:spacing.xs},
-  sectionTitle:{...typography.titleMd,color:colors.neutral},
-  savedConfirmation:{flexDirection:'row',alignItems:'center',gap:spacing.xs},
-  executionSteps:{gap:spacing.md},
-  hybridRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  stepMarker:{width:24,height:24,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
-  stepCurrent:{backgroundColor:colors.primary},
-  stepCurrentText:{color:colors.onPrimary},
-  stepText:{...typography.bodyMd,color:colors.secondary,flex:1},
-  timelineTitle:{...typography.bodyMd,color:colors.secondary},
-  stepActiveText:{...typography.labelLg,color:colors.neutral},
-  status:{...typography.labelLg,color:colors.neutral},
-  callout:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle,gap:spacing.sm},
-  refreshAction:{borderWidth:1,borderColor:colors.border},
-  secondaryAction:{borderColor:colors.border},
-  loadingAction:{backgroundColor:colors.primary},
-  loadingActionText:{color:colors.onPrimary},
-  finalActions:{gap:spacing.sm,marginTop:spacing.sm},
-  stopItem:{gap:spacing.sm},
-  stopLabel:{...typography.bodyMd,color:colors.neutral},
-  stopChoices:{flexDirection:'row',flexWrap:'wrap',gap:spacing.xs},
-  stopChoice:{minHeight:48,minWidth:48,paddingVertical:spacing.sm,paddingHorizontal:spacing.sm,flexGrow:1,flexBasis:'auto'},
+
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    card:{gap:spacing.md,marginBottom:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
+    title:{...typography.titleMd,color:colors.neutral},
+    body:{...typography.bodyMd,color:colors.secondary},
+    instructionBody:{...typography.bodyMd,color:colors.neutral},
+    caption:{...typography.caption,color:colors.secondary},
+    headingRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    headingText:{flex:1,gap:spacing.xs},
+    savedIcon:{width:40,height:40,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
+    instructions:{gap:spacing.xs},
+    instructionsLabel:{...typography.labelLg,color:colors.secondary},
+    detailsToggle:{minHeight:48,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border},
+    snapshotFooter:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm},
+    localStatus:{flexDirection:'row',alignItems:'flex-start',gap:spacing.sm,padding:spacing.sm,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+    nextStep:{gap:spacing.xs},
+    actions:{gap:spacing.sm,marginTop:spacing.sm},
+    pressed:{backgroundColor:colors.surfaceAlt},
+    facts:{gap:spacing.md},
+    plan:{gap:spacing.sm},
+    sectionLabel:{...typography.titleMd,color:colors.neutral},
+    taskStatus:{...typography.titleLg,color:colors.neutral,flex:1},
+    section:{gap:spacing.md,marginTop:spacing.sm,borderTopWidth:1,borderTopColor:colors.divider,paddingTop:spacing.lg},
+    sectionHeading:{gap:spacing.xs},
+    sectionTitle:{...typography.titleMd,color:colors.neutral},
+    savedConfirmation:{flexDirection:'row',alignItems:'center',gap:spacing.xs},
+    executionSteps:{gap:spacing.md},
+    hybridRow:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    stepMarker:{width:24,height:24,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,alignItems:'center',justifyContent:'center'},
+    stepCurrent:{backgroundColor:colors.primary},
+    stepCurrentText:{color:colors.onPrimary},
+    stepText:{...typography.bodyMd,color:colors.secondary,flex:1},
+    timelineTitle:{...typography.bodyMd,color:colors.secondary},
+    stepActiveText:{...typography.labelLg,color:colors.neutral},
+    status:{...typography.labelLg,color:colors.neutral},
+    callout:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle,gap:spacing.sm},
+    refreshAction:{borderWidth:1,borderColor:colors.border},
+    secondaryAction:{borderColor:colors.border},
+    loadingAction:{backgroundColor:colors.primary},
+    loadingActionText:{color:colors.onPrimary},
+    finalActions:{gap:spacing.sm,marginTop:spacing.sm},
+    stopItem:{gap:spacing.sm},
+    stopLabel:{...typography.bodyMd,color:colors.neutral},
+    stopChoices:{flexDirection:'row',flexWrap:'wrap',gap:spacing.xs},
+    stopChoice:{minHeight:48,minWidth:48,paddingVertical:spacing.sm,paddingHorizontal:spacing.sm,flexGrow:1,flexBasis:'auto'},
+  });
+  return { colors, styles };
 });

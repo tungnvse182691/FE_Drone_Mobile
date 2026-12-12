@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, AppState, ImageBackground, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -13,8 +13,8 @@ import type { SurveyAssessmentView } from '../../api/droneApi';
 import { openOperatorVideo, type OperatorVideoLease } from '../../api/operatorVideoCache';
 import { Button } from '../Button';
 import { Card } from '../Card';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../design-tokens';
-import { operatorAppearance } from './appearance';
+import { radius, spacing } from '../../design-tokens';
+import { useOperatorStyles, type OperatorPalette } from './appearance';
 import { formatVideoBytes } from './fileDisplay';
 
 export function OperatorSubmittedVideos({ taskId, projectId }: { taskId: string; projectId: string }) {
@@ -24,6 +24,7 @@ export function OperatorSubmittedVideos({ taskId, projectId }: { taskId: string;
 }
 
 function VideoLoadingRow({ percent, onCancel }: { percent: number | null; onCancel: () => void }) {
+  const { colors, typography, styles } = useOperatorStyles(createStyles);
   const fill = useRef<Animated.Value | null>(null);
   if (fill.current === null) fill.current = new Animated.Value(0);
   const progress = fill.current;
@@ -52,6 +53,7 @@ function VideoLoadingRow({ percent, onCancel }: { percent: number | null; onCanc
 }
 
 function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: string; projectId: string }) {
+  const { colors, typography, terrain: reporterTerrain, appearance: operatorAppearance, styles } = useOperatorStyles(createStyles);
   const [page, setPage] = useState<OperatorDatasetPage | null>(null), [error, setError] = useState('');
   const [selected, setSelected] = useState<{ id: string; videos: OperatorVideoSource[]; telemetryStatus: string } | null>(null);
   const [assessment, setAssessment] = useState<SurveyAssessmentView | null>(null);
@@ -193,7 +195,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
       <StatusBar style="light" />
       <SafeAreaProvider>
       <SafeAreaView style={[styles.viewer, immersive && { backgroundColor: '#000000' }]}>
-        <ImageBackground source={require('../../../assets/reporter/terrain-header.png')} style={[styles.viewerHeader, immersive && styles.viewerDarkHeader]} imageStyle={{ opacity: immersive ? 0 : 0.32 }}>
+        <View style={[styles.viewerHeader, immersive && styles.viewerDarkHeader]}>
           <Pressable accessibilityRole="button" accessibilityLabel="Đóng video, quay lại chi tiết nhiệm vụ"
             onPress={() => void stopPreview()} android_ripple={{ color: operatorAppearance.border }}
             style={({ pressed }) => [styles.viewerBack, immersive && styles.viewerDarkButton, pressed && { opacity: 0.7 }]}>
@@ -204,7 +206,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
             <Text accessibilityRole="header" style={[typography.titleMd, styles.viewerTitle]}>Xem video</Text>
             </> : null}
           </View>
-        </ImageBackground>
+        </View>
         <View style={[styles.viewerBody, immersive && { backgroundColor: '#000000' }]} >
         {orientationError ? <Text accessibilityRole="alert" style={[typography.bodyMd, { padding: spacing.md, color: reporterTerrain.onHeader, backgroundColor: '#1E1612' }]}>{orientationError}</Text> : null}
         <View testID="operator-video-frame" style={styles.videoFrame}>
@@ -252,7 +254,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   </Card>;
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, terrain: reporterTerrain }: OperatorPalette) => StyleSheet.create({
   viewer: { flex: 1, backgroundColor: reporterTerrain.header },
   viewerHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: reporterTerrain.header, borderBottomWidth: 1, borderBottomColor: reporterTerrain.headerPressed },
   viewerDarkHeader: { backgroundColor: '#000000', borderBottomWidth: 0, paddingVertical: spacing.xs },

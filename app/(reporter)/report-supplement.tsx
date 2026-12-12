@@ -24,7 +24,8 @@ import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { useUploadsStore, reporterContext } from '../../src/store/uploads';
 import { InputField } from '../../src/components/InputField';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import {
   getOwnReportReal,
   type OwnReportDto,
@@ -58,6 +59,9 @@ function formatTime(iso: string) {
 }
 
 export default function ReporterReportSupplementScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, isDark, header } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
   const params = useLocalSearchParams<{ reportId?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
@@ -306,17 +310,16 @@ export default function ReporterReportSupplementScreen() {
 
   const busy = phase === 'loading' || phase === 'submitting';
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text style={[typography.bodyMd, styles.busyText]}>Đang tải dữ liệu của phiên hiện tại…</Text></SafeAreaScreen>;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
     <SafeAreaScreen appearance="reporter" scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
-      <Text style={[typography.caption, styles.subtitle]}>Thêm mô tả và ảnh hiện trường cho phản ánh này.</Text>
       {phase === 'failed' ? <Button title="Thử tải lại" variant="secondary" onPress={() => void loadReport()} /> : null}
 
       {phase === 'failed' && pendingDraft && pendingDraft.targetReportId !== reportId ? (
         <View>
-          <Text style={typography.caption}>Bạn có lệnh gửi khác cần kiểm tra. Hãy mở lại lệnh để tiếp tục.</Text>
+          <Text style={[typography.caption, styles.cardMeta]}>Bạn có lệnh gửi khác cần kiểm tra. Hãy mở lại lệnh để tiếp tục.</Text>
           <Button variant="secondary" title="Mở lệnh đang gửi" onPress={() => router.replace('/(reporter)/report')} />
         </View>
       ) : null}
@@ -436,7 +439,7 @@ export default function ReporterReportSupplementScreen() {
             {photos.length < MAX_PHOTOS ? (
               <Pressable
                 onPress={() => void handleOpenCam()}
-                style={({ pressed }) => [styles.photoAdd, pressed && styles.photoAddPressed]}
+                style={({ pressed }) => [styles.photoAdd, photos.length === 0 && styles.primaryPhotoTile, pressed && styles.photoAddPressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Chụp ảnh hiện trường"
                 testID="add-photo"
@@ -518,7 +521,7 @@ export default function ReporterReportSupplementScreen() {
               accessibilityRole="button"
               accessibilityLabel="Đóng camera"
             >
-              <MaterialIcons name="close" size={24} color={colors.onPrimary} />
+              <MaterialIcons name="close" size={24} color={header.text} />
             </Pressable>
             <Text style={[typography.titleMd, styles.cameraTitle]}>
               Ảnh {photos.length + 1}/{MAX_PHOTOS}
@@ -534,12 +537,13 @@ export default function ReporterReportSupplementScreen() {
             <Pressable
               onPress={() => void handleCapture()}
               disabled={!cameraReady || preparingPhoto !== null}
-              style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed]}
+              style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed, (!cameraReady || preparingPhoto !== null) && styles.shutterDisabled]}
               accessibilityRole="button"
               accessibilityLabel="Chụp ảnh"
+              accessibilityState={{ disabled: !cameraReady || preparingPhoto !== null }}
               testID="camera-shutter"
             >
-              <MaterialIcons name="camera" size={28} color={colors.neutral} />
+              <MaterialIcons name="camera" size={28} color={header.onMark} />
             </Pressable>
           </View>
           </SafeAreaView>
@@ -550,103 +554,110 @@ export default function ReporterReportSupplementScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.md },
-  card: {
-    backgroundColor: colors.surfaceWarm,
-    borderRadius: radius.xl,
-    padding: spacing.cardPadding,
-    gap: spacing.xs,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  cardTitle: { color: colors.neutral, flex: 1 },
-  cardText: { color: colors.secondary },
-  cardMeta: { color: colors.secondary },
-  frozenContent: { gap: spacing.sm },
-  frozenNote: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingTop: spacing.sm },
-  frozenNoteText: { color: colors.secondary, flex: 1 },
-  conflictCard: {
-    backgroundColor: '#FFF8E6',
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.warning,
-    padding: spacing.cardPadding,
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  conflictHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  conflictTitle: { color: colors.neutral, flex: 1 },
-  conflictText: { color: colors.secondary },
-  conflictActions: { gap: spacing.sm },
-  detailsButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  sectionLabel: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  emptyPhotoGrid: { marginBottom: 0 },
-  photoWrapper: { width: '48%', minWidth: 120 },
-  photoFrame: { position: 'relative', aspectRatio: 1.15, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
-  photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  photo: { width: '100%', height: '100%', borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
-  photoRemove: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    width: 48,
-    height: 48,
-    alignItems: 'flex-end',
-    justifyContent: 'flex-start',
-    padding: 4,
-  },
-  photoRemoveBadge: { width: 24, height: 24, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  photoAdd: {
-    flexGrow: 1,
-    flexBasis: 120,
-    minHeight: 48,
-    padding: spacing.sm,
-    flexDirection: 'row',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.secondary },
-  doneWrapper: { marginTop: spacing.md },
-  noticeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
-  noticeText: { color: colors.info, flex: 1 },
-  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.md },
-  errorText: { color: colors.error, flex: 1 },
-  busyText: { color: colors.secondary, marginTop: spacing.sm },
-  cameraModal: { flex: 1, backgroundColor: colors.neutral },
-  cameraControls: { flex: 1 },
-  cameraTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.md,
-    backgroundColor: 'rgba(26, 29, 32, 0.7)',
-  },
-  cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  cameraTitle: { color: colors.onPrimary },
-  cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: 'rgba(36,29,25,0.8)' },
-  cameraProcessingText: { color: colors.onPrimary, textAlign: 'center' },
-  cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
-  shutter: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    borderWidth: 4,
-    borderColor: colors.brandGold,
-    backgroundColor: colors.brandGold,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shutterPressed: { opacity: 0.8 },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header, tones } = theme;
+  return StyleSheet.create({
+    card: {
+      backgroundColor: colors.surfaceWarm,
+      borderRadius: radius.lg,
+      padding: spacing.cardPadding,
+      gap: spacing.xs,
+      marginBottom: spacing.sm + spacing.xs,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    cardTitle: { color: colors.neutral, flex: 1 },
+    cardText: { color: colors.secondary },
+    cardMeta: { color: colors.secondary },
+    frozenContent: { gap: spacing.sm },
+    frozenNote: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingTop: spacing.sm },
+    frozenNoteText: { color: colors.secondary, flex: 1 },
+    conflictCard: {
+      backgroundColor: tones.warning.background,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.warning,
+      padding: spacing.cardPadding,
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+    },
+    conflictHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    conflictTitle: { color: colors.neutral, flex: 1 },
+    conflictText: { color: colors.secondary },
+    conflictActions: { gap: spacing.sm },
+    detailsButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    sectionLabel: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.xs },
+    photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+    emptyPhotoGrid: { marginBottom: 0 },
+    photoWrapper: { width: '48%', minWidth: 120 },
+    photoFrame: { position: 'relative', aspectRatio: 1.15, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
+    photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    photo: { width: '100%', height: '100%', borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+    photoRemove: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      width: 48,
+      height: 48,
+      alignItems: 'flex-end',
+      justifyContent: 'flex-start',
+      padding: 4,
+    },
+    photoRemoveBadge: { width: 24, height: 24, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+    photoAdd: {
+      flexGrow: 1,
+      flexBasis: 120,
+      minHeight: 48,
+      padding: spacing.sm,
+      flexDirection: 'row',
+      borderRadius: radius.md,
+      borderWidth: 1,
+      backgroundColor: colors.surfaceAlt,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 2,
+    },
+    primaryPhotoTile: { minHeight: 112, flexDirection: 'column', borderStyle: 'dashed' },
+    photoAddPressed: { backgroundColor: colors.surfaceHover },
+    photoAddText: { color: colors.accentText },
+    doneWrapper: { marginTop: spacing.md },
+    noticeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
+    noticeText: { color: colors.info, flex: 1 },
+    errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.md },
+    errorText: { color: colors.error, flex: 1 },
+    busyText: { color: colors.secondary, marginTop: spacing.sm },
+    cameraModal: { flex: 1, backgroundColor: header.background },
+    cameraControls: { flex: 1 },
+    cameraTopBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.xs,
+      backgroundColor: header.background,
+    },
+    cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+    cameraTitle: { color: header.text },
+    cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: header.background },
+    cameraProcessingText: { color: header.text, textAlign: 'center' },
+    cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
+    shutter: {
+      width: 64,
+      height: 64,
+      borderRadius: radius.full,
+      borderWidth: 4,
+      borderColor: colors.brandGold,
+      backgroundColor: header.mark,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    shutterDisabled: { opacity: 0.5 },
+    shutterPressed: { opacity: 0.8 },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

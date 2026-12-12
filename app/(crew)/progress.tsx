@@ -10,8 +10,10 @@ import {NormalRepairPanel} from '../../src/components/crew/NormalRepairPanel';
 import {CrewTaskStatus} from '../../src/components/CrewTaskStatus';
 import {CrewContentTransition} from '../../src/components/crew/CrewMotion';
 import {CrewTaskBoundary,crewStatusLabel} from './tasks';
-import {warmColors as colors,radius,spacing,warmTypography as typography} from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 export default function CrewRepairProgressScreen(){
+  const { styles } = useStyles();
   const router = useRouter();
  return <CrewTaskBoundary operational={false}>{task=><SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Theo dõi thi công" showBack onBack={()=>router.back()}/>}>
  <CrewContentTransition ready>
@@ -26,14 +28,17 @@ export default function CrewRepairProgressScreen(){
  </SafeAreaScreen>}</CrewTaskBoundary>;
 }
 
-const styles=StyleSheet.create({
- summary:{borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,gap:spacing.md,padding:spacing.md,marginBottom:spacing.md,backgroundColor:colors.surfaceWarm},
- identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
- code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
- title:{...typography.titleMd,color:colors.neutral},
- location:{flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
- flex:{flex:1,minWidth:0},
- statusRow:{borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm,flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm},
- caption:{...typography.caption,color:colors.secondary},
- body:{...typography.bodyMd,color:colors.secondary},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+   summary:{borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,gap:spacing.md,padding:spacing.md,marginBottom:spacing.md,backgroundColor:colors.surfaceWarm},
+   identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
+   code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
+   title:{...typography.titleMd,color:colors.neutral},
+   location:{flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
+   flex:{flex:1,minWidth:0},
+   statusRow:{borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.sm,flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm},
+   caption:{...typography.caption,color:colors.secondary},
+   body:{...typography.bodyMd,color:colors.secondary},
+  });
+  return { colors, styles };
 });

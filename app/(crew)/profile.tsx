@@ -8,26 +8,10 @@ import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { useCrewInbox } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
 
-const PERFORMANCE_STATS = [
-  {
-    value: '',
-    label: 'Hoàn thành',
-    color: colors.brandGold,
-  },
-  {
-    value: '',
-    label: 'Chưa hoàn thành',
-    color: colors.secondary,
-  },
-  {
-    value: '',
-    label: 'Đã tải',
-    color: colors.neutral,
-  },
-];
 
 const SETTINGS_ROWS = [
   {
@@ -61,6 +45,7 @@ function normalizeName(raw: string | undefined, fallback: string): string {
 }
 
 export default function CrewProfileScreen() {
+  const { PERFORMANCE_STATS, colors, isDark, styles } = useStyles();
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
@@ -112,7 +97,6 @@ export default function CrewProfileScreen() {
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ" />}>
       <CrewContentTransition ready>
       <View style={styles.profileHeader}>
-        <Text style={styles.eyebrow}>TÀI KHOẢN HOÀNG HẢI</Text>
         <View style={styles.identityRow}>
           <View style={styles.avatar} accessibilityLabel="Biểu tượng tài khoản">
             <MaterialIcons name="person" size={32} color={colors.primaryDark} />
@@ -135,8 +119,8 @@ export default function CrewProfileScreen() {
             {inbox.query.isFetching ? <ActivityIndicator size="small" color={colors.secondary} /> : <MaterialIcons name="refresh" size={22} color={colors.secondary} />}
           </CrewPressable></View>
         {inbox.error ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.secondary }]}>{inbox.error}</Text> :
-          inbox.query.isPending && inbox.enabled ? <Text style={typography.bodyMd}>Đang tải thống kê…</Text> :
-          !inbox.tasks.length ? <Text style={typography.bodyMd}>Chưa có nhiệm vụ được giao.</Text> : null}
+          inbox.query.isPending && inbox.enabled ? <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>Đang tải thống kê…</Text> :
+          !inbox.tasks.length ? <Text style={[{ color: colors.onSurface }, typography.bodyMd]}>Chưa có nhiệm vụ được giao.</Text> : null}
         <View style={styles.statsRow}>
           {PERFORMANCE_STATS.map((stat, idx) => (
             <React.Fragment key={stat.label}>
@@ -180,10 +164,10 @@ export default function CrewProfileScreen() {
         </View>
       </View>)}
         <View style={styles.appearanceRow}>
-          <View style={styles.appearanceIcon}><MaterialIcons name="light-mode" size={28} color={colors.accentText} /></View>
+          <View style={styles.appearanceIcon}><MaterialIcons name={isDark ? "dark-mode" : "light-mode"} size={20} color={colors.accentText} /></View>
           <View style={styles.rowText}>
-            <Text style={[typography.bodyMd, styles.rowLabel]}>Giao diện: Tương phản cao ngoài trời</Text>
-            <Text style={[typography.caption, styles.rowSubtitle]}>Cố định chế độ sáng</Text>
+            <Text style={[typography.bodyMd, styles.rowLabel]}>Giao diện</Text>
+            <Text style={[typography.caption, styles.rowSubtitle]}>{isDark ? "Tối" : "Sáng"} · Theo thiết bị</Text>
           </View>
         </View>
 
@@ -195,144 +179,154 @@ export default function CrewProfileScreen() {
         <MaterialIcons name="logout" size={18} color={colors.error} />
         <Text style={[typography.labelLg, styles.logoutText]}>Đăng xuất</Text>
       </CrewPressable>
-
-      <Text style={[typography.caption, styles.footer]}>
-        RoadGuard • Bê tông Hoàng Hải
-      </Text>
       </CrewContentTransition>
     </SafeAreaScreen>
   );
 }
 
-const styles = StyleSheet.create({
-  eyebrow: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1, marginBottom: spacing.md },
-  settingsGroup: { marginBottom: spacing.lg, gap: spacing.sm },
-  groupTitle: { ...typography.titleMd, color: colors.neutral },
-  appearanceRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.lg },
-  appearanceIcon: { paddingRight: spacing.md, borderRightWidth: 1, borderColor: colors.accentBorder },
-  profileHeader: {
-    padding: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: colors.shell,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.lg,
-  },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  identityText: { flex: 1, minWidth: 0, gap: spacing.xs },
-  accountDetails: { marginTop: spacing.md, gap: spacing.sm },
-  avatar: {
-    width: 64,
-    height: 64,
-    flexShrink: 0,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  name: {
-    color: colors.neutral,
-  },
-  meta: {
-    color: colors.secondary,
-  },
-  email: {
-    color: colors.neutral,
-  },
-  roleText: {
-    ...typography.bodyMd,
-    color: colors.secondary,
-  },
-  statsCard: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    marginBottom: spacing.lg,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  statsHeading: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.sm, gap: spacing.sm },
-  statsHeadingText: { flex: 1, gap: 2 },
-  statsTitle: { color: colors.neutral },
-  statsCaption: { color: colors.secondary, marginTop: spacing.sm },
-  refreshButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
-  statCol: {
-    flex: 1,
-    minWidth: 72,
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xs,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surfaceWarm,
-  },
-  completedStat: { backgroundColor: colors.accentSubtle },
-  statLabel: {
-    color: colors.secondary,
-    marginTop: spacing.xs,
-    textAlign: 'center',
-    ...typography.caption,
-  },
-  statNumber: { fontSize: 32, lineHeight: 40, color: colors.secondary, fontVariant: ['tabular-nums'] },
-  settingsCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: spacing.md,
-  },
-  settingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSubtle, borderRadius: radius.lg },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.md,
-    minHeight: 64,
-    borderRadius: radius.md,
-  },
-  rowBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: colors.divider,
-  },
-  rowPressed: {
-    backgroundColor: colors.surfaceAlt,
-  },
-  rowText: {
-    flex: 1,
-  },
-  rowLabel: {
-    color: colors.neutral,
-  },
-  rowSubtitle: {
-    color: colors.secondary,
-    marginTop: 2,
-  },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    minHeight: 48,
-    paddingVertical: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.error,
-  },
-  logoutPressed: {
-    backgroundColor: `${colors.error}1A`,
-  },
-  logoutText: {
-    color: colors.error,
-  },
-  footer: {
-    color: colors.secondary,
-    textAlign: 'center',
-    marginTop: spacing.md,
-    marginBottom: spacing.md,
-  },
+const useStyles = createCrewStyles(({ colors, isDark }) => {
+  const PERFORMANCE_STATS = [
+    {
+      value: '',
+      label: 'Hoàn thành',
+      color: colors.brandGold,
+    },
+    {
+      value: '',
+      label: 'Chưa hoàn thành',
+      color: colors.secondary,
+    },
+    {
+      value: '',
+      label: 'Đã tải',
+      color: colors.neutral,
+    },
+  ];
+
+  const styles = StyleSheet.create({
+    settingsGroup: { marginBottom: spacing.lg, gap: spacing.sm },
+    groupTitle: { ...typography.titleMd, color: colors.neutral },
+    appearanceRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.lg },
+    appearanceIcon: { paddingRight: spacing.md, borderRightWidth: 1, borderColor: colors.accentBorder },
+    profileHeader: {
+      padding: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: colors.shell,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: spacing.lg,
+    },
+    identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    identityText: { flex: 1, minWidth: 0, gap: spacing.xs },
+    accountDetails: { marginTop: spacing.md, gap: spacing.sm },
+    avatar: {
+      width: 64,
+      height: 64,
+      flexShrink: 0,
+      borderRadius: radius.full,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    name: {
+      color: colors.neutral,
+    },
+    meta: {
+      color: colors.secondary,
+    },
+    email: {
+      color: colors.neutral,
+    },
+    roleText: {
+      ...typography.bodyMd,
+      color: colors.secondary,
+    },
+    statsCard: {
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      marginBottom: spacing.lg,
+    },
+    statsRow: {
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+    },
+    statsHeading: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.sm, gap: spacing.sm },
+    statsHeadingText: { flex: 1, gap: 2 },
+    statsTitle: { color: colors.neutral },
+    statsCaption: { color: colors.secondary, marginTop: spacing.sm },
+    refreshButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
+    statCol: {
+      flex: 1,
+      minWidth: 72,
+      alignItems: 'center',
+      paddingVertical: spacing.md,
+      paddingHorizontal: spacing.xs,
+      borderRadius: radius.lg,
+      backgroundColor: colors.surfaceWarm,
+    },
+    completedStat: { backgroundColor: colors.accentSubtle },
+    statLabel: {
+      color: colors.secondary,
+      marginTop: spacing.xs,
+      textAlign: 'center',
+      ...typography.caption,
+    },
+    statNumber: { fontSize: 32, lineHeight: 40, color: colors.secondary, fontVariant: ['tabular-nums'] },
+    settingsCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingHorizontal: spacing.md,
+    },
+    settingIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentSubtle, borderRadius: radius.lg },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.md,
+      minHeight: 64,
+      borderRadius: radius.md,
+    },
+    rowBorder: {
+      borderBottomWidth: 1,
+      borderBottomColor: colors.divider,
+    },
+    rowPressed: {
+      backgroundColor: colors.surfaceAlt,
+    },
+    rowText: {
+      flex: 1,
+    },
+    rowLabel: {
+      color: colors.neutral,
+    },
+    rowSubtitle: {
+      color: colors.secondary,
+      marginTop: 2,
+    },
+    logoutBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      minHeight: 48,
+      paddingVertical: spacing.md,
+      borderRadius: radius.lg,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.error,
+    },
+    logoutPressed: {
+      backgroundColor: `${colors.error}1A`,
+    },
+    logoutText: {
+      color: colors.error,
+    },
+  });
+  return { colors, isDark, PERFORMANCE_STATS, styles };
 });

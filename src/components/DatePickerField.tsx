@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { radius, roadGuardThemes, spacing, typography, type RoadGuardTheme } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 
 export interface DatePickerFieldProps {
   label?: string;
@@ -57,6 +58,8 @@ export function DatePickerField({
   minDate,
   maxDate,
 }: DatePickerFieldProps) {
+  const { colors, isDark } = useRoadGuardTheme();
+  const styles = isDark ? darkStyles : lightStyles;
   const [showPicker, setShowPicker] = useState(false);
   const [iosTempDate, setIosTempDate] = useState<Date>(new Date());
 
@@ -138,6 +141,8 @@ export function DatePickerField({
           pressed && styles.boxPressed,
         ]}
         accessibilityRole="button"
+        accessibilityLabel={label ?? placeholder}
+        accessibilityHint={error}
       >
         <MaterialIcons name="calendar-today" size={18} color={colors.secondary} style={styles.icon} />
         <Text
@@ -205,7 +210,7 @@ export function DatePickerField({
   );
 }
 
-const styles = StyleSheet.create({
+const dateStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
   container: {
     marginBottom: spacing.md,
   },
@@ -216,7 +221,7 @@ const styles = StyleSheet.create({
   box: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
@@ -246,13 +251,13 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    backgroundColor: colors.overlay,
     justifyContent: 'flex-end',
   },
   iosPickerContainer: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.lg,
-    borderTopRightRadius: radius.lg,
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
     paddingBottom: 32,
   },
   iosHeader: {
@@ -264,3 +269,6 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
 });
+
+const lightStyles = dateStyles(roadGuardThemes.light.colors);
+const darkStyles = dateStyles(roadGuardThemes.dark.colors);

@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -7,7 +7,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { AppFontGate } from '../src/components/AppFontGate';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../src/design-tokens';
+import { radius, spacing, warmTypography as typography, type RoadGuardTheme } from '../src/design-tokens';
+import { useRoadGuardTheme } from '../src/hooks/useRoadGuardTheme';
 import { Button } from '../src/components/Button';
 import { OperatorLocalTasks } from '../src/components/OperatorLocalTasks';
 import { LocalSavedDrafts } from '../src/components/LocalSavedDrafts';
@@ -28,15 +29,16 @@ const queryClient = new QueryClient();
 const fontScreenLayout = ({ children }: { children: ReactNode }) => <AppFontGate>{children}</AppFontGate>;
 
 export default function RootLayout() {
+  const { colors, isDark } = useRoadGuardTheme();
   useEffect(() => {
     void useAuthStore.getState().restoreRefreshToken();
   }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <AuthGuard>
-        <Stack screenOptions={{ headerShown: false }} screenLayout={fontScreenLayout} />
+        <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }} screenLayout={fontScreenLayout} />
       </AuthGuard>
     </QueryClientProvider>
   );
@@ -69,6 +71,8 @@ export function authGuardDestination(session: MobileSession, segments: string[],
 }
 
 function AuthGuard({ children }: { children: ReactNode }) {
+  const { colors } = useRoadGuardTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const authReady = useAuthStore((state) => state.authReady);
   const authRestoreError = useAuthStore((state) => state.authRestoreError);
   const user = useAuthStore((state) => state.user);
@@ -137,7 +141,7 @@ function AuthGuard({ children }: { children: ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: RoadGuardTheme['colors']) => StyleSheet.create({
   guardRoot: {
     flex: 1,
   },
@@ -163,7 +167,7 @@ const styles = StyleSheet.create({
     maxWidth: 216,
     padding: spacing.sm,
     borderRadius: radius.lg,
-    backgroundColor: colors.shell,
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },

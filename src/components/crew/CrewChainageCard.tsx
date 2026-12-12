@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { radius, spacing, warmColors as colors, warmTypography as type } from '../../design-tokens';
+import { radius, spacing, warmTypography as type } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import type { CrewChainageComparison, CrewChainageView } from '../../utils/crew-chainage';
 
 function display(value: number) {
@@ -9,6 +10,7 @@ function display(value: number) {
 }
 
 export function CrewChainageCard({ view, comparison }: { view: CrewChainageView; comparison?: CrewChainageComparison | null }) {
+  const { colors, styles } = useStyles();
   const r = view.reference;
   if (!r) return null;
   const range = ([a,b]: [number,number]) => `${display(a)} – ${display(b)}`;
@@ -31,6 +33,7 @@ export function CrewChainageCard({ view, comparison }: { view: CrewChainageView;
 }
 
 export function CrewChainageNotice({comparison}: {comparison: CrewChainageComparison | null | undefined}) {
+  const { styles } = useStyles();
   if (!comparison) return null;
   return <Text accessibilityLiveRegion="polite" style={[styles.notice,comparison.kind==='outside'&&styles.outside]}>
     {comparison.kind==='inside'?'Vị trí khai báo nằm trong phạm vi dọc được giao.':
@@ -39,11 +42,14 @@ export function CrewChainageNotice({comparison}: {comparison: CrewChainageCompar
   </Text>;
 }
 
-const styles=StyleSheet.create({
-  card:{gap:spacing.xs,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
-  header:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  title:{...type.labelLg,color:colors.primaryDark,flex:1},
-  fact:{...type.bodyMd,color:colors.secondary},
-  notice:{...type.bodyMd,color:colors.primaryDark,marginTop:spacing.xs},
-  outside:{color:colors.error},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    card:{gap:spacing.xs,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
+    header:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    title:{...type.labelLg,color:colors.primaryDark,flex:1},
+    fact:{...type.bodyMd,color:colors.secondary},
+    notice:{...type.bodyMd,color:colors.primaryDark,marginTop:spacing.xs},
+    outside:{color:colors.error},
+  });
+  return { colors, styles };
 });

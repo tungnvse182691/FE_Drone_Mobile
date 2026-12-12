@@ -6,7 +6,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { ViewFinder } from '../ViewFinder';
-import { radius, spacing, warmColors as colors, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-queue';
 import { captureFieldPhoto, uploadFieldCapture, type FieldCapture } from '../../api/crewFieldDraft';
 import {
@@ -51,6 +52,7 @@ function noticeFor(error: unknown) {
 export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = false, sourceRevision = 0 }: {
   scope: LateClaimScope; offlineEntry?: boolean; openOnEntry?: boolean; sourceRevision?: number;
 }) {
+  const { colors, styles } = useStyles();
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -323,17 +325,20 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
   </Card>;
 }
 
-const styles = StyleSheet.create({
-  card: { gap: spacing.md, backgroundColor: colors.surface },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  title: { ...typography.titleMd, color: colors.neutral, flex: 1 },
-  status: { ...typography.titleMd, color: colors.neutral },
-  label: { ...typography.labelLg, color: colors.neutral },
-  body: { ...typography.bodyMd, color: colors.secondary },
-  notice: { ...typography.bodyMd, color: colors.neutral },
-  section: { gap: spacing.sm, paddingTop: spacing.sm },
-  input: { ...typography.bodyMd, color: colors.neutral, borderColor: colors.border, borderWidth: 1,
-    borderRadius: radius.md, minHeight: 88, padding: spacing.sm, textAlignVertical: 'top' },
-  camera: { flex: 1, gap: spacing.sm, backgroundColor: colors.surface, padding: spacing.sm },
-  preview: { flex: 1 },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    card: { gap: spacing.md, backgroundColor: colors.surface },
+    heading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    title: { ...typography.titleMd, color: colors.neutral, flex: 1 },
+    status: { ...typography.titleMd, color: colors.neutral },
+    label: { ...typography.labelLg, color: colors.neutral },
+    body: { ...typography.bodyMd, color: colors.secondary },
+    notice: { ...typography.bodyMd, color: colors.neutral },
+    section: { gap: spacing.sm, paddingTop: spacing.sm },
+    input: { ...typography.bodyMd, color: colors.neutral, borderColor: colors.border, borderWidth: 1,
+      borderRadius: radius.md, minHeight: 88, padding: spacing.sm, textAlignVertical: 'top' },
+    camera: { flex: 1, gap: spacing.sm, backgroundColor: colors.surface, padding: spacing.sm },
+    preview: { flex: 1 },
+  });
+  return { colors, styles };
 });

@@ -4,7 +4,8 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-queue';
 import {
   inspectCrewOfflinePreparationState,
@@ -92,6 +93,7 @@ function statusMeta(uiStatus: UiStatus): { label: string; summary: string; cta: 
 
 /** User initiated, scoped to the assigned task. Reads persisted state on mount without mutation. */
 export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpenLocalDraft, deemphasized = false }: { projectId: string; taskId: string; serverVersion?: string; onOpenLocalDraft?: () => void; deemphasized?: boolean }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const [identity] = useState(currentQueueIdentity);
   const [persistedStatus, setPersistedStatus] = useState<CrewOfflinePreparationStatus>('NOT_DOWNLOADED');
@@ -262,26 +264,29 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   );
 }
 
-const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  iconBox: { width: 40, height: 40, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
-  expandToggle: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
-  eyebrow: { ...typography.caption, color: colors.secondary },
-  title: { ...typography.titleMd, color: colors.neutral },
-  description: { ...typography.bodyMd, color: colors.secondary },
-  capabilityList: { gap: spacing.xs },
-  capabilityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
-  capabilityAvailable: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
-  capabilityUnavailable: { ...typography.caption, color: colors.secondary, flex: 1 },
-  networkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  networkNote: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
-  details: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  detailsToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  detailsLabel: { ...typography.labelLg, color: colors.secondary },
-  detailsBody: { gap: spacing.sm, paddingBottom: spacing.sm },
-  footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  action: { width: '100%', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
-  actionPressed: { backgroundColor: colors.border },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    card: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.xl, gap: spacing.md, marginBottom: spacing.md, padding: spacing.md },
+    header: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    iconBox: { width: 40, height: 40, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
+    expandToggle: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+    titleWrap: { flex: 1, minWidth: 0, gap: spacing.xs },
+    eyebrow: { ...typography.caption, color: colors.secondary },
+    title: { ...typography.titleMd, color: colors.neutral },
+    description: { ...typography.bodyMd, color: colors.secondary },
+    capabilityList: { gap: spacing.xs },
+    capabilityRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
+    capabilityAvailable: { ...typography.bodyMd, color: colors.neutral, flex: 1 },
+    capabilityUnavailable: { ...typography.caption, color: colors.secondary, flex: 1 },
+    networkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+    networkNote: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
+    details: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+    detailsToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+    detailsLabel: { ...typography.labelLg, color: colors.secondary },
+    detailsBody: { gap: spacing.sm, paddingBottom: spacing.sm },
+    footer: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    action: { width: '100%', borderColor: colors.brandGold, backgroundColor: colors.surfaceAlt },
+    actionPressed: { backgroundColor: colors.border },
+  });
+  return { colors, styles };
 });

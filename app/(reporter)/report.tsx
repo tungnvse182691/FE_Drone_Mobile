@@ -23,7 +23,8 @@ import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisib
 import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -47,6 +48,9 @@ interface Coords {
 }
 
 export default function ReporterReportScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, isDark, header } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
@@ -385,12 +389,12 @@ export default function ReporterReportScreen() {
                   setCameraOpen(true);
                 }}
                 disabled={!permission?.granted}
-                style={({ pressed }) => [styles.photoAdd, pressed && styles.photoAddPressed]}
+                style={({ pressed }) => [styles.photoAdd, photos.length === 0 && styles.primaryPhotoTile, pressed && styles.photoAddPressed]}
                 accessibilityRole="button"
                 accessibilityLabel="Chụp ảnh hiện trường"
                 testID="add-photo"
               >
-                <MaterialIcons name="photo-camera" size={24} color={colors.secondary} />
+                <MaterialIcons name="photo-camera" size={24} color={colors.accentText} />
                 <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
               </Pressable>
             ) : null}
@@ -445,7 +449,7 @@ export default function ReporterReportScreen() {
             {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
             {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
           </View>
-          {draftLocked && !submitting && !submitError ? <Text style={typography.caption}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
+          {draftLocked && !submitting && !submitError ? <Text style={[typography.caption, styles.muted]}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
 
           {submitError ? (
             <View style={styles.errorRow}>
@@ -480,7 +484,7 @@ export default function ReporterReportScreen() {
               accessibilityRole="button"
               accessibilityLabel="Đóng camera"
             >
-              <MaterialIcons name="close" size={24} color={colors.onPrimary} />
+              <MaterialIcons name="close" size={24} color={header.text} />
             </Pressable>
             <Text style={[typography.titleMd, styles.cameraTitle]}>
               Ảnh {photos.length + 1}/{MAX_PHOTOS}
@@ -496,12 +500,13 @@ export default function ReporterReportScreen() {
             <Pressable
               onPress={handleCapture}
               disabled={!cameraReady || preparingPhoto !== null}
-              style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed]}
+              style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed, (!cameraReady || preparingPhoto !== null) && styles.shutterDisabled]}
               accessibilityRole="button"
               accessibilityLabel="Chụp ảnh"
+              accessibilityState={{ disabled: !cameraReady || preparingPhoto !== null }}
               testID="camera-shutter"
             >
-              <MaterialIcons name="camera" size={28} color={colors.neutral} />
+              <MaterialIcons name="camera" size={28} color={header.onMark} />
             </Pressable>
           </View>
           </SafeAreaView>
@@ -511,159 +516,167 @@ export default function ReporterReportScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  recoveryScroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    padding: spacing.screenMargin,
-    paddingBottom: spacing.xl,
-  },
-  recoveryCard: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  recoveryIconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recoverySpinner: {
-    marginVertical: spacing.xs,
-  },
-  recoveryTextGroup: {
-    alignItems: 'center',
-    gap: spacing.xs,
-    width: '100%',
-  },
-  recoveryTitle: {
-    color: colors.neutral,
-    textAlign: 'center',
-  },
-  recoveryMessage: {
-    color: colors.secondary,
-    textAlign: 'center',
-    lineHeight: 21,
-  },
-  recoveryActions: {
-    width: '100%',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  recoveryButton: {
-    minHeight: 48,
-    width: '100%',
-  },
-  safe: { flex: 1, backgroundColor: reporterTerrain.header },
-  flex: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.md },
-  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: radius.xl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
-  statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  statusLinkLabel: { flex: 1 },
-  photoActionsDisabled: { opacity: 0.45 },
-  sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.sm },
-  muted: { color: colors.secondary },
-  reuseSection: { marginBottom: 0 },
-  reuseToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  candidateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
-  candidatePhoto: { width: 56, height: 56, borderRadius: radius.md },
-  candidateAction: { flex: 1 },
-  submitButton: { minHeight: 52, borderRadius: radius.lg },
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
-  label: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral },
-  chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
-  chip: {
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-  },
-  chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  chipPressed: { opacity: 0.85 },
-  chipText: { color: colors.secondary },
-  chipTextSelected: { color: colors.onPrimary },
-  gpsCard: {
-    gap: spacing.xs,
-  },
-  gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  gpsText: { color: colors.secondary, flex: 1 },
-  gpsRetry: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: spacing.sm },
-  gpsRetryText: { color: colors.brandGold },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  emptyPhotoGrid: { marginBottom: 0 },
-  photoWrapper: { width: '48%', minWidth: 120 },
-  photoFrame: { position: 'relative', aspectRatio: 1.15, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
-  photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  photo: { width: '100%', height: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
-  photoRemove: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    width: 48,
-    height: 48,
-    alignItems: 'flex-end',
-    justifyContent: 'flex-start',
-    padding: 4,
-  },
-  photoRemoveBadge: { width: 24, height: 24, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  photoAdd: {
-    flexGrow: 1,
-    flexBasis: 120,
-    minHeight: 48,
-    padding: spacing.sm,
-    flexDirection: 'row',
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-  },
-  photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.secondary },
-  permissionRow: { gap: spacing.sm, marginBottom: spacing.md },
-  errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
-  error: { color: colors.error, flexShrink: 1 },
-  submitWrapper: { gap: spacing.sm, marginTop: spacing.sm },
-  submitHint: { color: colors.secondary, textAlign: 'center' },
-  fieldHint: { color: colors.secondary },
-  descriptionField: { marginBottom: 0 },
-  counter: { color: colors.secondary, textAlign: 'right', marginTop: spacing.xs },
-  cameraModal: { flex: 1, backgroundColor: colors.neutral },
-  cameraControls: { flex: 1 },
-  cameraTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.md,
-    backgroundColor: 'rgba(26, 29, 32, 0.7)',
-  },
-  cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  cameraTitle: { color: colors.onPrimary },
-  cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: 'rgba(36,29,25,0.8)' },
-  cameraProcessingText: { color: colors.onPrimary, textAlign: 'center' },
-  cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
-  shutter: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shutterPressed: { backgroundColor: colors.primaryDark },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, header } = theme;
+  return StyleSheet.create({
+    recoveryScroll: {
+      flexGrow: 1,
+      justifyContent: 'center',
+      padding: spacing.screenMargin,
+      paddingBottom: spacing.xl,
+    },
+    recoveryCard: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: spacing.cardPadding,
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    recoveryIconCircle: {
+      width: 56,
+      height: 56,
+      borderRadius: radius.full,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    recoverySpinner: {
+      marginVertical: spacing.xs,
+    },
+    recoveryTextGroup: {
+      alignItems: 'center',
+      gap: spacing.xs,
+      width: '100%',
+    },
+    recoveryTitle: {
+      color: colors.neutral,
+      textAlign: 'center',
+    },
+    recoveryMessage: {
+      color: colors.secondary,
+      textAlign: 'center',
+      lineHeight: 21,
+    },
+    recoveryActions: {
+      width: '100%',
+      gap: spacing.sm,
+      marginTop: spacing.sm,
+    },
+    recoveryButton: {
+      minHeight: 48,
+      width: '100%',
+    },
+    safe: { flex: 1, backgroundColor: header.background },
+    flex: { flex: 1, backgroundColor: colors.background },
+    content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.sm + spacing.xs },
+    formSection: { backgroundColor: colors.surfaceWarm, borderRadius: radius.lg, padding: spacing.cardPadding, borderWidth: 1, borderColor: colors.border },
+    statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    statusLinkLabel: { flex: 1 },
+    photoActionsDisabled: { opacity: 0.45 },
+    sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.sm },
+    muted: { color: colors.secondary },
+    reuseSection: { marginBottom: 0 },
+    reuseToggle: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    candidateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+    candidatePhoto: { width: 56, height: 56, borderRadius: radius.md },
+    candidateAction: { flex: 1 },
+    submitButton: { minHeight: 49, borderRadius: radius.md },
+    subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
+    label: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral },
+    chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
+    chip: {
+      borderRadius: radius.full,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+    },
+    chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+    chipPressed: { opacity: 0.85 },
+    chipText: { color: colors.secondary },
+    chipTextSelected: { color: colors.onPrimary },
+    gpsCard: {
+      gap: spacing.xs,
+    },
+    gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    gpsText: { color: colors.secondary, flex: 1 },
+    gpsRetry: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: spacing.sm },
+    gpsRetryText: { color: colors.brandGold },
+    photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+    emptyPhotoGrid: { marginBottom: 0 },
+    photoWrapper: { width: '48%', minWidth: 120 },
+    photoFrame: { position: 'relative', aspectRatio: 1.15, borderRadius: radius.lg, overflow: 'hidden', backgroundColor: colors.surfaceAlt },
+    photoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    photo: { width: '100%', height: '100%', borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
+    photoRemove: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      width: 48,
+      height: 48,
+      alignItems: 'flex-end',
+      justifyContent: 'flex-start',
+      padding: 4,
+    },
+    photoRemoveBadge: { width: 24, height: 24, borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+    photoAdd: {
+      flexGrow: 1,
+      flexBasis: 120,
+      minHeight: 48,
+      padding: spacing.sm,
+      flexDirection: 'row',
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      backgroundColor: colors.surfaceAlt,
+      borderColor: colors.border,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+    },
+    primaryPhotoTile: { minHeight: 112, flexDirection: 'column', borderStyle: 'dashed' },
+    photoAddPressed: { backgroundColor: colors.surfaceHover },
+    photoAddText: { color: colors.accentText },
+    permissionRow: { gap: spacing.sm, marginBottom: spacing.md },
+    errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
+    error: { color: colors.error, flexShrink: 1 },
+    submitWrapper: { gap: spacing.sm, marginTop: spacing.sm },
+    submitHint: { color: colors.secondary, textAlign: 'center' },
+    fieldHint: { color: colors.secondary },
+    descriptionField: { marginBottom: 0 },
+    counter: { color: colors.secondary, textAlign: 'right', marginTop: spacing.xs },
+    cameraModal: { flex: 1, backgroundColor: header.background },
+    cameraControls: { flex: 1 },
+    cameraTopBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.xs,
+      backgroundColor: header.background,
+    },
+    cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+    cameraTitle: { color: header.text },
+    cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: header.background },
+    cameraProcessingText: { color: header.text, textAlign: 'center' },
+    cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
+    shutter: {
+      width: 64,
+      height: 64,
+      borderRadius: radius.full,
+      backgroundColor: header.mark,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    shutterDisabled: { opacity: 0.5 },
+    shutterPressed: { backgroundColor: colors.accentStrong },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

@@ -48,11 +48,12 @@ test('Operator selection rejects other role routes and undeclared targets',()=>{
  for(const path of ['/(crew)/tasks','/(reporter)/home','/(drone)/request-detail','/requests'])assert.equal(load().operatorTabAction(initial(),path),null);
  assert.equal(load().operatorTabAction({...initial(),routeNames:['home']},'/(drone)/sync'),null);
 });
-test('Only Operator layout overrides BottomNav default',()=>{
+test('Operator layout keeps its own stack behavior alongside shared tab reuse',()=>{
  const layout=fs.readFileSync('app/(drone)/_layout.tsx','utf8');
  assert.match(layout,/onNavigate=\{navigateOperatorTab\}/);
  const shared=fs.readFileSync('src/components/BottomNav.tsx','utf8');
- assert.match(shared,/onNavigate\s*\?\s*onNavigate\(tab.route\)\s*:\s*router.push\(tab.route\)/);
+ assert.match(shared,/if \(onNavigate\) onNavigate\(tab.route\)/);
+ assert.match(shared,/activeRoute !== tab.route\) router.navigate\(tab.route\)/);
 });
 test('Mounted Operator dock reads the latest child state and dispatches only to that navigator',()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs');

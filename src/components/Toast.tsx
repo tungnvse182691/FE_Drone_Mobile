@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import React, { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { radius, spacing, typography, type RoadGuardTone } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 
 type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -10,43 +11,24 @@ interface ToastProps {
   duration?: number;
 }
 
-const typeColors: Record<ToastType, string> = {
-  success: colors.success,
-  error: colors.error,
-  warning: colors.warning,
-  info: colors.info,
-};
+const toastTone: Record<ToastType, RoadGuardTone> = { success: 'success', error: 'danger', warning: 'warning', info: 'info' };
 
 export function Toast({ type, message, duration = 3000 }: ToastProps) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(-16)).current;
+  const { header, tones } = useRoadGuardTheme();
+  const [visible, setVisible] = useState(true);
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: true }),
-      Animated.timing(translateY, { toValue: 0, duration: 200, useNativeDriver: true }),
-    ]).start();
-
-    const timer = setTimeout(() => {
-      Animated.parallel([
-        Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }),
-        Animated.timing(translateY, { toValue: -16, duration: 200, useNativeDriver: true }),
-      ]).start();
-    }, duration);
-
+    setVisible(true);
+    const timer = setTimeout(() => setVisible(false), duration);
     return () => clearTimeout(timer);
-  }, [duration, opacity, translateY]);
+  }, [type, message, duration]);
 
+  if (!visible) return null;
   return (
-    <Animated.View
-      style={[
-        styles.toast,
-        { borderLeftColor: typeColors[type], opacity, transform: [{ translateY }] },
-      ]}
-    >
-      <View style={[styles.dot, { backgroundColor: typeColors[type] }]} />
-      <Text style={[typography.bodyMd, styles.message]}>{message}</Text>
-    </Animated.View>
+    <View style={[styles.toast, { backgroundColor: header.background, borderColor: header.border }]} accessibilityLiveRegion="polite">
+      <View style={[styles.dot, { backgroundColor: tones[toastTone[type]].background }]} />
+      <Text style={[typography.bodyMd, styles.message, { color: header.text }]}>{message}</Text>
+    </View>
   );
 }
 
@@ -59,22 +41,12 @@ const styles = StyleSheet.create({
     zIndex: 100,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderLeftWidth: 3,
-    paddingVertical: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 12,
     paddingHorizontal: spacing.md,
+    gap: spacing.sm,
   },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-    marginRight: spacing.sm,
-  },
-  message: {
-    color: colors.onSurface,
-    flex: 1,
-  },
+  dot: { width: 8, height: 8, borderRadius: radius.full },
+  message: { flex: 1 },
 });

@@ -1,47 +1,42 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, radius, spacing, typography } from '../design-tokens';
+import { radius, spacing, typography, type RoadGuardTone } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 import { SyncStatus } from '../types/enums';
 
 interface StatusBadgeProps {
   status: SyncStatus;
 }
 
-const statusColors: Record<SyncStatus, string> = {
-  [SyncStatus.LOCAL]: colors.secondary,
-  [SyncStatus.QUEUED]: colors.info,
-  [SyncStatus.UPLOADING]: colors.info,
-  [SyncStatus.SERVER_CONFIRMED]: colors.success,
-  [SyncStatus.INVALID]: colors.error,
+const statusTone: Record<SyncStatus, RoadGuardTone> = {
+  [SyncStatus.LOCAL]: 'neutral',
+  [SyncStatus.QUEUED]: 'info',
+  [SyncStatus.UPLOADING]: 'info',
+  [SyncStatus.SERVER_CONFIRMED]: 'success',
+  [SyncStatus.INVALID]: 'danger',
+};
+
+const statusLabel: Record<SyncStatus, string> = {
+  [SyncStatus.LOCAL]: 'Trên thiết bị',
+  [SyncStatus.QUEUED]: 'Trong hàng đợi',
+  [SyncStatus.UPLOADING]: 'Đang tải lên',
+  [SyncStatus.SERVER_CONFIRMED]: 'Máy chủ đã xác nhận',
+  [SyncStatus.INVALID]: 'Không hợp lệ',
 };
 
 export function StatusBadge({ status }: StatusBadgeProps) {
-  const color = statusColors[status];
+  const { tones } = useRoadGuardTheme();
+  const { foreground, background } = tones[statusTone[status]];
 
   return (
-    <View style={styles.badge}>
-      <View style={[styles.dot, { backgroundColor: color }]} />
-      <Text style={[typography.labelSm, { color }]}>{status}</Text>
+    <View style={[styles.badge, { backgroundColor: background }]}>
+      <View style={[styles.dot, { backgroundColor: foreground }]} />
+      <Text style={[typography.labelSm, { color: foreground }]}>{statusLabel[status]}</Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  badge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: spacing.xs,
-    backgroundColor: colors.surface,
-    borderRadius: radius.full,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-  },
-  dot: {
-    width: 6,
-    height: 6,
-    borderRadius: radius.full,
-  },
+  badge: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: spacing.xs, borderRadius: radius.sm, paddingVertical: 4, paddingHorizontal: 9 },
+  dot: { width: 6, height: 6, borderRadius: radius.full },
 });

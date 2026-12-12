@@ -9,7 +9,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { normalOfflineCloseoutConfirmed, syncNormalOfflineDossier, type NormalDossierSyncStage } from '../../api/crewNormalOffline';
 import { MaterialIcons } from '@expo/vector-icons';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { Card } from '../Card';
 import { Button } from '../Button';
 import { isCrewResourceId } from '../../api/crewApi';
@@ -109,6 +110,7 @@ const recoveryMessage: Record<Exclude<RecoveryStatus,'ready'>,string> = {
 };
 /** Real Crew sync route, actor/session keyed by parent. Read never changes pending/legacy state. */
 export function CrewOfflinePanel({identity, refreshSignal=0, section='all', recordId}:{identity:QueueIdentity; refreshSignal?: number; section?: CrewOfflineSection; recordId?: string}) {
+  const { colors, styles } = useStyles();
   const router=useRouter();
   const [probe,setProbe]=useState<Awaited<ReturnType<typeof inspectOfflineDevice>>|null>(null);
   const [records,setRecords]=useState<OfflineJournalRecord[]>([]),[confirmedSnapshots,setConfirmedSnapshots]=useState<Set<string>>(new Set()),[revokedRegistrations,setRevokedRegistrations]=useState<Set<string>>(new Set()),[error,setError]=useState<{ title: string; summary: string; recordId?: string } | null>(null),[busy,setBusy]=useState(false);
@@ -605,50 +607,53 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
   </>;
 }
 
-const styles = StyleSheet.create({
-  progressRow: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  progressText: {...typography.bodyMd,color:colors.secondary,flex:1},
-  overview: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.lg },
-  overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
-  summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
-  summaryCount: { flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, gap: spacing.xs },
-  summaryLabel: { ...typography.labelLg, color: colors.neutral },
-  largeValue: { ...typography.headlineLg, fontFamily: typography.titleLg.fontFamily, fontSize: 48, lineHeight: 56, color: colors.primaryDark, fontVariant: ['tabular-nums'] },
-  primaryLink: { minHeight: 48, maxWidth: '100%', flexShrink: 1, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  primaryLinkText: { ...typography.labelLg, color: colors.surface, flexShrink: 1 },
-  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.md },
-  metric: { flex: 1, minWidth: 80, gap: spacing.xs },
-  metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },
-  sectionHeading: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
-  linkGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
-  linkDivider: { height: 1, backgroundColor: colors.divider },
-  link: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
-  linkIcon: { width: 44, height: 44, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
-  linkBody: { flex: 1, gap: spacing.xs, minWidth: 0 },
-  intro: { ...typography.bodyMd, color: colors.secondary, marginBottom: spacing.md },
-  emptyDownloads: {padding:spacing.lg,gap:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.lg,marginBottom:spacing.md},
-  versionGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
-  panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
-  softAction: { backgroundColor: colors.accentSubtle, alignSelf: 'flex-start', maxWidth: '100%' },
-  groupNotice: { ...typography.caption, color: colors.primaryDark, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
-  description: { ...typography.caption, color: colors.secondary },
-  title: { ...typography.titleMd, color: colors.neutral },
-  recordName: { ...typography.labelLg, color: colors.neutral, flexGrow: 1, flexShrink: 1 },
-  toggleLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
-  stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor: colors.accentSubtle, padding:spacing.md, borderRadius:radius.lg },
-  stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs, alignItems:'center' },
-  value: { ...typography.titleLg, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.primaryDark },
-  label: { ...typography.caption, color: colors.secondary, textAlign:'center' },
-  record: { gap: spacing.sm, backgroundColor:colors.surfaceAlt, borderRadius:radius.lg, padding:spacing.md },
-  recordTitle: { flexDirection:'row', flexWrap:'wrap', alignItems:'flex-start', justifyContent:'space-between', gap: spacing.sm },
-  recordHeading: { flexGrow:1, flexShrink:1, gap:spacing.xs },
-  phaseBadge: { flexDirection:'row', alignItems:'center', gap:spacing.xs, backgroundColor:colors.surface, borderWidth:1, borderColor:colors.border, borderRadius:radius.md, paddingHorizontal:spacing.sm, paddingVertical:spacing.xs, flexShrink:1, maxWidth:'100%' },
-  phase: { ...typography.caption, color: colors.secondary, flexShrink:1 },
-  confirmedBadge: { borderColor:colors.success, backgroundColor:colors.surface },
-  confirmedText: { ...typography.labelSm, color:colors.success },
-  error: { color: colors.error },
-  diagnosticToggle: { borderRadius:radius.md, paddingHorizontal:spacing.sm, backgroundColor:colors.surfaceAlt, flexDirection:'row', alignItems:'center', justifyContent:'space-between', minHeight:48 },
-  diagnostics: { gap: spacing.xs, borderTopWidth:1, borderColor:colors.border, paddingTop:spacing.sm },
-  readButton: { alignSelf:'flex-start', minHeight:48, paddingHorizontal:spacing.md, borderWidth:1, borderColor:colors.accentBorder, borderRadius:radius.lg, justifyContent:'center' },
-  readLabel: { ...typography.labelLg, color: colors.secondary },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    progressRow: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    progressText: {...typography.bodyMd,color:colors.secondary,flex:1},
+    overview: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.lg },
+    overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
+    summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
+    summaryCount: { flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, gap: spacing.xs },
+    summaryLabel: { ...typography.labelLg, color: colors.neutral },
+    largeValue: { ...typography.headlineLg, fontFamily: typography.titleLg.fontFamily, fontSize: 48, lineHeight: 56, color: colors.primaryDark, fontVariant: ['tabular-nums'] },
+    primaryLink: { minHeight: 48, maxWidth: '100%', flexShrink: 1, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    primaryLinkText: { ...typography.labelLg, color: colors.surface, flexShrink: 1 },
+    summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.md },
+    metric: { flex: 1, minWidth: 80, gap: spacing.xs },
+    metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },
+    sectionHeading: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
+    linkGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+    linkDivider: { height: 1, backgroundColor: colors.divider },
+    link: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
+    linkIcon: { width: 44, height: 44, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, alignItems: 'center', justifyContent: 'center' },
+    linkBody: { flex: 1, gap: spacing.xs, minWidth: 0 },
+    intro: { ...typography.bodyMd, color: colors.secondary, marginBottom: spacing.md },
+    emptyDownloads: {padding:spacing.lg,gap:spacing.sm,backgroundColor:colors.surface,borderRadius:radius.lg,marginBottom:spacing.md},
+    versionGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },
+    panel: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.md },
+    softAction: { backgroundColor: colors.accentSubtle, alignSelf: 'flex-start', maxWidth: '100%' },
+    groupNotice: { ...typography.caption, color: colors.primaryDark, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.sm },
+    description: { ...typography.caption, color: colors.secondary },
+    title: { ...typography.titleMd, color: colors.neutral },
+    recordName: { ...typography.labelLg, color: colors.neutral, flexGrow: 1, flexShrink: 1 },
+    toggleLabel: { ...typography.labelLg, color: colors.neutral, flexShrink: 1 },
+    stateRow: { flexDirection:'row', flexWrap:'wrap', gap:spacing.md, backgroundColor: colors.accentSubtle, padding:spacing.md, borderRadius:radius.lg },
+    stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs, alignItems:'center' },
+    value: { ...typography.titleLg, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.primaryDark },
+    label: { ...typography.caption, color: colors.secondary, textAlign:'center' },
+    record: { gap: spacing.sm, backgroundColor:colors.surfaceAlt, borderRadius:radius.lg, padding:spacing.md },
+    recordTitle: { flexDirection:'row', flexWrap:'wrap', alignItems:'flex-start', justifyContent:'space-between', gap: spacing.sm },
+    recordHeading: { flexGrow:1, flexShrink:1, gap:spacing.xs },
+    phaseBadge: { flexDirection:'row', alignItems:'center', gap:spacing.xs, backgroundColor:colors.surface, borderWidth:1, borderColor:colors.border, borderRadius:radius.md, paddingHorizontal:spacing.sm, paddingVertical:spacing.xs, flexShrink:1, maxWidth:'100%' },
+    phase: { ...typography.caption, color: colors.secondary, flexShrink:1 },
+    confirmedBadge: { borderColor:colors.success, backgroundColor:colors.surface },
+    confirmedText: { ...typography.labelSm, color:colors.success },
+    error: { color: colors.error },
+    diagnosticToggle: { borderRadius:radius.md, paddingHorizontal:spacing.sm, backgroundColor:colors.surfaceAlt, flexDirection:'row', alignItems:'center', justifyContent:'space-between', minHeight:48 },
+    diagnostics: { gap: spacing.xs, borderTopWidth:1, borderColor:colors.border, paddingTop:spacing.sm },
+    readButton: { alignSelf:'flex-start', minHeight:48, paddingHorizontal:spacing.md, borderWidth:1, borderColor:colors.accentBorder, borderRadius:radius.lg, justifyContent:'center' },
+    readLabel: { ...typography.labelLg, color: colors.secondary },
+  });
+  return { colors, styles };
 });

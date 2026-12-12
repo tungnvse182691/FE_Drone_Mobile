@@ -10,7 +10,8 @@ import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/Button';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { repairSupplementBlock, type CrewRepairAttempt, type CrewTask } from '../../src/api/crewApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { CrewTaskBoundary,useCrewIdentity } from './tasks';
 
 import { currentRepairIdentity, sameRepairIdentity, type RepairJournalRecord, type RepairIdentity } from '../../src/api/crewRepairDraft';
@@ -24,6 +25,7 @@ export default function CrewRepairCorrectionScreen() {
 }
 
 export function CorrectionReadOnly({ task }: { task: CrewTask }) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const identity=useCrewIdentity();
   const allowed=task.detail?.repairContext?.attempt?.review?.decision==='SUPPLEMENT'&&!!identity.user&&!!identity.scope&&!repairSupplementBlock(task.detail,task.etag??'',identity.user.id);
@@ -67,6 +69,7 @@ export function CorrectionReadOnly({ task }: { task: CrewTask }) {
 
 /** Entry point for an already durable API-159 command; it never creates or sends a new command. */
 export function CrewRepairRecoveryEntry({task}:{task:CrewTask}) {
+  const { styles } = useStyles();
   const router = useRouter();
   const identity=useCrewIdentity(),live=currentRepairIdentity(task.projectId,task.id);
   const [recovery,setRecovery]=useState<RepairJournalRecord|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -132,6 +135,7 @@ export function repairReviewPresentation(attempt: CrewRepairAttempt | null | und
 
 /** Local receipts checked against current API-080 authority; never represents a PM decision feed. */
 export function CrewRepairReceiptHistory({task}:{task:CrewTask}) {
+  const { styles } = useStyles();
   const identity=useCrewIdentity(),live=currentRepairIdentity(task.projectId,task.id);
   const [saved,setSaved]=useState<{identity:RepairIdentity;rows:RepairJournalRecord[]}|null>(null);
   const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -159,25 +163,28 @@ export function CrewRepairReceiptHistory({task}:{task:CrewTask}) {
   </View>;
 }
 
-const styles=StyleSheet.create({
-  summary:{padding:spacing.md,gap:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
-  badge:{flexDirection:'row',alignItems:'center',alignSelf:'flex-start',maxWidth:'100%',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md},
-  badgeLabel:{...typography.bodyMd,color:colors.secondary,flexShrink:1},
-  title:{...typography.titleLg,color:colors.neutral},
-  sectionTitle:{...typography.titleMd,color:colors.neutral},
-  body:{...typography.bodyMd,lineHeight:21,color:colors.neutral},hint:{...typography.caption,color:colors.secondary},
-  supplementReason:{padding:spacing.md,backgroundColor:colors.accentSubtle,borderLeftWidth:3,borderLeftColor:colors.warning,borderRadius:radius.md},
-  error:{...typography.bodyMd,color:colors.error},
-  recovery:{gap:spacing.sm,padding:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceWarm},
-  taskInfo:{gap:spacing.sm,paddingTop:12,borderTopWidth:1,borderTopColor:colors.border},
-  identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
-  code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
-  history:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg},
-  disclosure:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,overflow:'hidden'},
-  pressed:{backgroundColor:colors.shell},
-  historyContent:{padding:spacing.md,gap:spacing.md},
-  compactAction:{alignSelf:'flex-start',maxWidth:'100%'},
-  technical:{gap:spacing.sm,paddingBottom:12,borderBottomWidth:1,borderBottomColor:colors.border},
-  receipt:{gap:spacing.xs,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
-  receiptLabel:{...typography.labelLg,color:colors.neutral},flex:{flex:1,minWidth:0},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    summary:{padding:spacing.md,gap:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
+    badge:{flexDirection:'row',alignItems:'center',alignSelf:'flex-start',maxWidth:'100%',gap:spacing.xs,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:radius.md},
+    badgeLabel:{...typography.bodyMd,color:colors.secondary,flexShrink:1},
+    title:{...typography.titleLg,color:colors.neutral},
+    sectionTitle:{...typography.titleMd,color:colors.neutral},
+    body:{...typography.bodyMd,lineHeight:21,color:colors.neutral},hint:{...typography.caption,color:colors.secondary},
+    supplementReason:{padding:spacing.md,backgroundColor:colors.accentSubtle,borderLeftWidth:3,borderLeftColor:colors.warning,borderRadius:radius.md},
+    error:{...typography.bodyMd,color:colors.error},
+    recovery:{gap:spacing.sm,padding:spacing.md,borderRadius:radius.lg,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surfaceWarm},
+    taskInfo:{gap:spacing.sm,paddingTop:12,borderTopWidth:1,borderTopColor:colors.border},
+    identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
+    code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
+    history:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg},
+    disclosure:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,padding:spacing.md,backgroundColor:colors.surfaceWarm,borderRadius:radius.lg,overflow:'hidden'},
+    pressed:{backgroundColor:colors.shell},
+    historyContent:{padding:spacing.md,gap:spacing.md},
+    compactAction:{alignSelf:'flex-start',maxWidth:'100%'},
+    technical:{gap:spacing.sm,paddingBottom:12,borderBottomWidth:1,borderBottomColor:colors.border},
+    receipt:{gap:spacing.xs,paddingVertical:spacing.sm,borderTopWidth:1,borderTopColor:colors.border},
+    receiptLabel:{...typography.labelLg,color:colors.neutral},flex:{flex:1,minWidth:0},
+  });
+  return { colors, styles };
 });

@@ -14,7 +14,8 @@ import { useAuthStore } from '../../src/store/auth';
 import { currentReceivingIdentity, sameReceivingIdentity, type ReceivingIdentity } from '../../src/api/crewReceivingDraft';
 import { discoverReceivingProjects, listReceiving, readReceiving, readReceivingTask, acknowledgeReceiving, type ReceivingView as BusinessDutyView } from '../../src/api/crewReceivingWorkflow';
 import type { CrewProject, FieldTaskViewFact } from '../../src/api/crewApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 
 export function kindLabel(kind: string | null): string {
   switch (kind) {
@@ -129,12 +130,14 @@ export function canAcknowledgeReceiving(request: Pick<BusinessDutyView, 'acknowl
 }
 
 export default function CrewReceivingScreen() {
+  const { colors } = useStyles();
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
   const identity=currentReceivingIdentity();
-  if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}><Text>Cần phiên đăng nhập đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
+  if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}><Text style={{ color: colors.onSurface }}>Cần phiên đăng nhập đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
   return <ReceivingProjects key={JSON.stringify(identity)} identity={identity} />;
 }
 function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
+  const { colors, styles } = useStyles();
   const [projects,setProjects]=useState<CrewProject[]>([]), [cursor,setCursor]=useState<string|null>(null);
   const [selected,setSelected]=useState<string|null>(null),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(false);
   const selectedRef=useRef<string|null>(null);
@@ -163,22 +166,23 @@ function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
     </Pressable>
     {showHelp?<Text style={[typography.caption,styles.helpText]}>Chỉ hiển thị yêu cầu trong các dự án mà máy chủ xác nhận quyền hiện tại. Danh sách có thể chưa bao phủ tất cả dự án của bạn.</Text>:null}
     <View style={styles.projectHeader}>
-      <Text style={typography.labelLg}>Dự án</Text>
+      <Text style={[{ color: colors.onSurface }, typography.labelLg]}>Dự án</Text>
       {showHelp || error || !projects.length ? <Button appearance="warm" variant="text" title="Cập nhật dự án" loading={loading} onPress={()=>void load(false)} style={styles.compactButton} /> : null}
     </View>
     {projects.map(p=>selected===p.projectId&&projects.length===1?
-      <View key={p.projectId} style={styles.projectSelected}><MaterialIcons name="check-circle" size={18} color={colors.success}/><View style={styles.projectText}><Text style={typography.labelLg}>{p.projectCode}</Text><Text style={typography.caption}>{p.name}</Text></View></View>:
+      <View key={p.projectId} style={styles.projectSelected}><MaterialIcons name="check-circle" size={18} color={colors.success}/><View style={styles.projectText}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>{p.projectCode}</Text><Text style={[{ color: colors.onSurface }, typography.caption]}>{p.name}</Text></View></View>:
       <Pressable key={p.projectId} accessibilityRole="button" accessibilityState={{selected:selected===p.projectId}} onPress={()=>setSelected(p.projectId)} style={({pressed})=>[styles.projectOption,pressed&&styles.pressed]}>
-        <MaterialIcons name={selected===p.projectId?'radio-button-checked':'radio-button-unchecked'} size={18} color={selected===p.projectId?colors.brandGold:colors.secondary}/><View style={styles.projectText}><Text style={typography.labelLg}>{p.projectCode}</Text><Text style={typography.caption}>{p.name}</Text></View>
+        <MaterialIcons name={selected===p.projectId?'radio-button-checked':'radio-button-unchecked'} size={18} color={selected===p.projectId?colors.brandGold:colors.secondary}/><View style={styles.projectText}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>{p.projectCode}</Text><Text style={[{ color: colors.onSurface }, typography.caption]}>{p.name}</Text></View>
       </Pressable>)}
-    {error?<Text accessibilityRole="alert">{error}</Text>:null}
-    {!loading&&!error&&!projects.length?<Text>Không có dự án trong phạm vi được máy chủ trả về.</Text>:null}
+    {error?<Text style={{ color: colors.onSurface }} accessibilityRole="alert">{error}</Text>:null}
+    {!loading&&!error&&!projects.length?<Text style={{ color: colors.onSurface }}>Không có dự án trong phạm vi được máy chủ trả về.</Text>:null}
     {cursor?<Button appearance="warm" variant="secondary" title="Thêm dự án" disabled={loading} onPress={()=>void load(true)} />:null}
     {selected?<ReceivingRequests key={selected} identity={{...identity,projectId:selected}} />:null}
     </CrewContentTransition>
   </SafeAreaScreen>;
 }
 function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
+  const { colors, styles } = useStyles();
   const [step, setStep] = useState<'list' | 'detail'>('list');
   const [items, setItems] = useState<BusinessDutyView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -372,10 +376,10 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
 
   return (
     <View style={styles.screen}>
-      {step==='detail'?<Pressable disabled={acking} onPress={()=>{sequence.current++;setStep('list');setSelected(null);setFeedback(null);}} accessibilityRole="button" accessibilityLabel="Quay lại danh sách" style={{minHeight:48,justifyContent:'center'}}><Text style={typography.labelLg}>← Danh sách yêu cầu</Text></Pressable>:null}
+      {step==='detail'?<Pressable disabled={acking} onPress={()=>{sequence.current++;setStep('list');setSelected(null);setFeedback(null);}} accessibilityRole="button" accessibilityLabel="Quay lại danh sách" style={{minHeight:48,justifyContent:'center'}}><Text style={[{ color: colors.onSurface }, typography.labelLg]}>← Danh sách yêu cầu</Text></Pressable>:null}
       {step === 'list' ? <>
         <View style={styles.listHeader}>
-          <Text style={typography.labelLg}>Danh sách yêu cầu</Text>
+          <Text style={[{ color: colors.onSurface }, typography.labelLg]}>Danh sách yêu cầu</Text>
           {!listError ? <Button appearance="warm" variant="text" title="Làm mới yêu cầu" loading={loading} disabled={loading||acking} onPress={()=>void loadList()} style={styles.compactButton} /> : null}
         </View>
         {renderFeedback()}
@@ -386,204 +390,207 @@ function ReceivingRequests({identity}:{identity:ReceivingIdentity}) {
   );
 }
 
-const styles = StyleSheet.create({
-  requestId: { ...typography.labelSm, color: colors.neutral, backgroundColor: colors.divider, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, lineHeight: 18, flexShrink: 1 },
-  screen: {
-    flex: 1,
-  },
-  feedback: {
-    marginTop: spacing.md,
-    padding: spacing.md,
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderLeftWidth: 3,
-  },
-  feedbackText: { ...typography.bodyMd, color: colors.onSurface },
-  loading: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: spacing.xl,
-    gap: spacing.sm,
-  },
-  loadingText: {
-    color: colors.secondary,
-  },
-  list: {
-    paddingBottom: spacing.lg,
-  },
-  rowCard: {
-    marginBottom: spacing.sm,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  rowHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  rowTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    flexShrink: 1,
-  },
-  rowTitle: {
-    color: colors.neutral,
-    fontSize: 16,
-    lineHeight: 24,
-    flexShrink: 1,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginTop: spacing.sm,
-  },
-  metaText: {
-    color: colors.secondary,
-    flexShrink: 1,
-  },
-  detailCard: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  detailTitle: {
-    color: colors.neutral,
-    fontSize: 16,
-    lineHeight: 24,
-    flexShrink: 1,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    marginTop: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  infoLabel: {
-    color: colors.secondary,
-    flexShrink: 0,
-    minWidth: 112,
-  },
-  infoValue: {
-    color: colors.neutral,
-    fontSize: 14,
-    lineHeight: 21,
-    flexShrink: 1,
-    textAlign: 'left',
-    flexBasis: 190,
-    flexGrow: 1,
-  },
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.xs,
-    marginTop: spacing.md,
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    backgroundColor: colors.accentSubtle,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  noticeText: {
-    color: colors.secondary,
-    flex: 1,
-  },
-  ackButton: {
-    marginTop: spacing.lg,
-  },
-  helpToggle: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  helpLabel: {
-    ...typography.labelLg,
-    color: colors.secondary,
-    flexShrink: 1,
-  },
-  helpText: {
-    color: colors.secondary,
-    marginBottom: spacing.sm,
-  },
-  projectOption: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    marginBottom: spacing.sm,
-  },
-  projectSelected: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.sm,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    marginBottom: spacing.sm,
-  },
-  projectText: { flex: 1, gap: spacing.xs },
-  projectHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.xs,
-    marginBottom: spacing.xs,
-  },
-  listHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm,
-  },
-  compactButton: {
-    minHeight: 48,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: colors.accentSubtle,
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  topBarTitle: {
-    color: colors.neutral,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: colors.background,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles = StyleSheet.create({
+    requestId: { ...typography.labelSm, color: colors.neutral, backgroundColor: colors.divider, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4, lineHeight: 18, flexShrink: 1 },
+    screen: {
+      flex: 1,
+    },
+    feedback: {
+      marginTop: spacing.md,
+      padding: spacing.md,
+      backgroundColor: colors.surfaceAlt,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderLeftWidth: 3,
+    },
+    feedbackText: { ...typography.bodyMd, color: colors.onSurface },
+    loading: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: spacing.xl,
+      gap: spacing.sm,
+    },
+    loadingText: {
+      color: colors.secondary,
+    },
+    list: {
+      paddingBottom: spacing.lg,
+    },
+    rowCard: {
+      marginBottom: spacing.sm,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    rowHeader: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    rowTitleWrap: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      flexShrink: 1,
+    },
+    rowTitle: {
+      color: colors.neutral,
+      fontSize: 16,
+      lineHeight: 24,
+      flexShrink: 1,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginTop: spacing.sm,
+    },
+    metaText: {
+      color: colors.secondary,
+      flexShrink: 1,
+    },
+    detailCard: {
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    detailTitle: {
+      color: colors.neutral,
+      fontSize: 16,
+      lineHeight: 24,
+      flexShrink: 1,
+    },
+    infoRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'flex-start',
+      justifyContent: 'space-between',
+      gap: spacing.md,
+      marginTop: spacing.sm,
+      paddingTop: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+    },
+    infoLabel: {
+      color: colors.secondary,
+      flexShrink: 0,
+      minWidth: 112,
+    },
+    infoValue: {
+      color: colors.neutral,
+      fontSize: 14,
+      lineHeight: 21,
+      flexShrink: 1,
+      textAlign: 'left',
+      flexBasis: 190,
+      flexGrow: 1,
+    },
+    notice: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.xs,
+      marginTop: spacing.md,
+      padding: spacing.sm,
+      borderRadius: radius.md,
+      backgroundColor: colors.accentSubtle,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    noticeText: {
+      color: colors.secondary,
+      flex: 1,
+    },
+    ackButton: {
+      marginTop: spacing.lg,
+    },
+    helpToggle: {
+      minHeight: 48,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+    },
+    helpLabel: {
+      ...typography.labelLg,
+      color: colors.secondary,
+      flexShrink: 1,
+    },
+    helpText: {
+      color: colors.secondary,
+      marginBottom: spacing.sm,
+    },
+    projectOption: {
+      minHeight: 56,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      marginBottom: spacing.sm,
+    },
+    projectSelected: {
+      minHeight: 56,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.sm,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: radius.md,
+      marginBottom: spacing.sm,
+    },
+    projectText: { flex: 1, gap: spacing.xs },
+    projectHeader: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginTop: spacing.xs,
+      marginBottom: spacing.xs,
+    },
+    listHeader: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.sm,
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.sm,
+    },
+    compactButton: {
+      minHeight: 48,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: colors.accentSubtle,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    topBarTitle: {
+      color: colors.neutral,
+    },
+    backButton: {
+      width: 48,
+      height: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: radius.full,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    pressed: {
+      opacity: 0.7,
+    },
+  });
+  return { colors, styles };
 });

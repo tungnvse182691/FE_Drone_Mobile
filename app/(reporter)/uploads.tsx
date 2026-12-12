@@ -5,14 +5,14 @@ import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Button } from '../../src/components/reporter/Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { roadGuardThemes, type RoadGuardTheme, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { useRoadGuardTheme } from '../../src/hooks/useRoadGuardTheme';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import {
   isTerminalMediaState,
   uploadedRatio,
   useUploadsStore,
   reporterContext,
-  type UploadMediaState,
   type UploadQueueItem,
 } from '../../src/store/uploads';
 import { useAuthStore } from '../../src/store/auth';
@@ -23,20 +23,10 @@ import {
 
 
 
-function stateColor(state: UploadMediaState): string {
-  if (state === 'VERIFIED') {
-    return colors.success;
-  }
-  if (state === 'FAILED') {
-    return colors.error;
-  }
-  if (state === 'VERIFYING' || state === 'COMPLETE_REQUESTED') {
-    return colors.info;
-  }
-  return colors.warning;
-}
-
 export default function ReporterUploadsScreen() {
+  const theme = useRoadGuardTheme();
+  const { colors, isDark } = theme;
+  const styles = isDark ? darkStyles : lightStyles;
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const partitionId = `reporter-${user?.id ?? 'guest'}`;
@@ -106,7 +96,7 @@ export default function ReporterUploadsScreen() {
               styles.progressFill,
               {
                 width: `${ratio}%`,
-                backgroundColor: stateColor(item.mediaState),
+                backgroundColor: colors.accent,
               },
             ]}
           />
@@ -156,7 +146,7 @@ export default function ReporterUploadsScreen() {
   if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
     <View style={styles.card}>
       {!hydrateFailed ? <ActivityIndicator color={colors.neutral} /> : null}
-      <Text style={typography.labelLg}>{hydrateFailed ? 'Chưa tải được hàng đợi' : 'Đang đọc trạng thái ảnh'}</Text>
+      <Text style={[typography.labelLg, styles.gateTitle]}>{hydrateFailed ? 'Chưa tải được hàng đợi' : 'Đang đọc trạng thái ảnh'}</Text>
       <Text style={[typography.caption, styles.cardMeta]}>Ảnh và dữ liệu tải lên trên thiết bị vẫn được giữ.</Text>
     </View>
     {hydrateFailed ? <Button variant="primary" title="Thử tải lại" onPress={() => setHydrateAttempt(value => value + 1)} /> : null}
@@ -210,48 +200,54 @@ export default function ReporterUploadsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
-  gateCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.cardPadding,
-    marginBottom: spacing.lg,
-    gap: spacing.xs,
-  },
-  gateTitle: { color: colors.neutral },
-  gateText: { color: colors.secondary },
-  loadingText: { color: colors.secondary, marginBottom: spacing.sm },
-  emptyText: { color: colors.secondary, marginBottom: spacing.md },
-  list: { gap: spacing.sm, marginBottom: spacing.lg },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.cardPadding,
-    gap: spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  cardTitle: { color: colors.neutral },
-  cardBody: { flex: 1, minWidth: 0, gap: spacing.xs },
-  preview: { width: 88, height: 88, borderRadius: radius.md, overflow: 'hidden' },
-  cardMeta: { color: colors.secondary },
-  cardError: { color: colors.error },
-  progressTrack: {
-    height: 6,
-    borderRadius: radius.full,
-    backgroundColor: colors.border,
-    overflow: 'hidden',
-    marginTop: spacing.xs,
-  },
-  progressFill: { height: 6, borderRadius: radius.full },
-  thumbnail: { width: 88, height: 88, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
-  retention: { color: colors.secondary, marginBottom: spacing.md },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  action: { minHeight: 48, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  actionText: { color: colors.brandGold },
-  actionMuted: { color: colors.secondary },
-  pressed: { opacity: 0.85 },
-  footer: { gap: spacing.sm },
-});
+function createStyles(theme: RoadGuardTheme) {
+  const { colors, tones } = theme;
+  return StyleSheet.create({
+    subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
+    gateCard: {
+      backgroundColor: tones.info.background,
+      borderRadius: radius.lg,
+      padding: spacing.cardPadding,
+      marginBottom: spacing.md,
+      gap: spacing.xs,
+    },
+    gateTitle: { color: tones.info.foreground },
+    gateText: { color: colors.onSurface },
+    loadingText: { color: colors.secondary, marginBottom: spacing.sm },
+    emptyText: { color: colors.secondary, marginBottom: spacing.md },
+    list: { gap: spacing.sm, marginBottom: spacing.lg },
+    card: {
+      backgroundColor: colors.surface,
+      borderRadius: radius.lg,
+      padding: spacing.cardPadding,
+      gap: spacing.xs,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    cardHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    cardTitle: { color: colors.neutral },
+    cardBody: { flex: 1, minWidth: 0, gap: spacing.xs },
+    preview: { width: 72, height: 72, borderRadius: radius.md, overflow: 'hidden' },
+    cardMeta: { color: colors.secondary },
+    cardError: { color: colors.error },
+    progressTrack: {
+      height: 6,
+      borderRadius: radius.full,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+      marginTop: spacing.xs,
+    },
+    progressFill: { height: 6, borderRadius: radius.full },
+    thumbnail: { width: 72, height: 72, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+    retention: { color: colors.secondary, marginBottom: spacing.md },
+    actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    action: { minHeight: 48, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    actionText: { color: colors.brandGold },
+    actionMuted: { color: colors.secondary },
+    pressed: { opacity: 0.85 },
+    footer: { gap: spacing.sm },
+  });
+}
+
+const lightStyles = createStyles(roadGuardThemes.light);
+const darkStyles = createStyles(roadGuardThemes.dark);

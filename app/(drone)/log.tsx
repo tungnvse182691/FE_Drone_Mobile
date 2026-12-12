@@ -14,10 +14,10 @@ import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { useAuthStore } from '../../src/store/auth';
 import { apiClient } from '../../src/api/client';
 import { operatorTaskDisplayCode, operatorTaskStatusLabel } from '../../src/api/operator-task-view';
-import { operatorAppearance } from '../../src/components/drone/appearance';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { getOperatorUploadSessionReal, getOperatorSurveyTaskDetailReal } from '../../src/api/droneApi';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing } from '../../src/design-tokens';
 
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) && s !== '00000000-0000-0000-0000-000000000000';
 const STATUS_LABELS: Record<string, string> = {
@@ -62,6 +62,7 @@ export default function DroneLogScreen() {
   return <DroneLogContent key={scope} scope={scope} />;
 }
 function DroneLogContent({ scope }: { scope: string }) {
+  const { colors, typography, appearance: operatorAppearance, styles } = useOperatorStyles(createStyles);
   const router = useRouter();
   const readScope = useOperatorReadScope('log');
   const lookupScroll = useRef<ScrollViewInstance>(null);
@@ -174,13 +175,13 @@ function DroneLogContent({ scope }: { scope: string }) {
   </SafeAreaScreen>
   </KeyboardAvoidingView>;
 }
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography }: OperatorPalette) => StyleSheet.create({
   screen: { flex: 1 },
   body: { flex: 1, padding: 0 },
   tabBar: { flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.screenMargin, paddingVertical: spacing.sm, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   tab: { flex: 1, minHeight: 48, paddingHorizontal: spacing.xs, paddingVertical: spacing.sm, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
   selectedTab: { backgroundColor: colors.primary, borderColor: colors.primary },
-  selectedTabLabel: { color: colors.surface, fontFamily: 'Roboto-Medium' },
+  selectedTabLabel: { color: colors.onPrimary, fontFamily: 'Roboto-Medium' },
   panel: { flex: 1, backgroundColor: colors.background },
   hidden: { display: 'none' },
   panelContent: { padding: spacing.screenMargin, paddingBottom: spacing.lg },
@@ -196,7 +197,7 @@ const styles = StyleSheet.create({
   tabLabel: { color: colors.secondary, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   taskLink: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
   lookupButton: { alignSelf: 'flex-start', maxWidth: '100%', borderColor: colors.border, backgroundColor: colors.accentSoft, borderRadius: 12 },
-  input: { ...typography.bodyMd, minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, backgroundColor: colors.surface, color: colors.neutral },
+  input: { ...typography.bodyLg, minHeight: 49, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, padding: 12, backgroundColor: colors.surface, color: colors.neutral },
   readback: { backgroundColor: colors.shell, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs },
   readbackHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   readbackLabel: { ...typography.caption, color: colors.secondary, flexShrink: 1 },

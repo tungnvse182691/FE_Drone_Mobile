@@ -9,7 +9,8 @@ import { AppHeader } from '../../src/components/AppHeader';
 import { Button } from '../../src/components/Button';
 import { Card } from '../../src/components/Card';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
-import { colors as semanticColors, warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 import { crewNotificationPresentation, type CrewNoticeAppearance } from '../../src/components/crew/notificationPresentation';
 import { apiClient } from '../../src/api/client';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../../src/api/crewApi';
@@ -21,15 +22,7 @@ import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
 import { crewDateTime, useCrewIdentity } from './tasks';
 
 // Event appearance only. Scope and current authority still come from protected API reads.
-const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<typeof MaterialIcons>['name']; accent: string; ink: string }> = {
-  assigned: { icon: 'assignment-ind', accent: semanticColors.primary, ink: semanticColors.brandGold },
-  ended: { icon: 'person-off', accent: semanticColors.secondary, ink: semanticColors.secondary },
-  review: { icon: 'hourglass-empty', accent: semanticColors.info, ink: semanticColors.secondary },
-  revision: { icon: 'edit-note', accent: semanticColors.warning, ink: semanticColors.primaryDark },
-  confirmed: { icon: 'verified', accent: semanticColors.success, ink: semanticColors.secondary },
-  overdue: { icon: 'alarm', accent: semanticColors.error, ink: semanticColors.error },
-  general: { icon: 'notifications-none', accent: semanticColors.secondary, ink: semanticColors.secondary },
-};
+
 
 export default function CrewNotifications() {
   const { scope, enabled } = useCrewIdentity();
@@ -38,6 +31,7 @@ export default function CrewNotifications() {
 }
 
 function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; cacheScope: Array<string | null> }) {
+  const { colors, noticeVisuals, styles } = useStyles();
   const router = useRouter();
   const client = useQueryClient();
   const [selected, select] = React.useState<string | null>(null);
@@ -177,27 +171,41 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   </SafeAreaScreen>;
 }
 
-const styles = StyleSheet.create({
-  list: { gap: spacing.md },
-  emptyCard: { gap: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  emptyIcon: { width: 48, height: 48, backgroundColor: colors.accentSubtle, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
-  notification: { padding: 0, overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3 },
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, minHeight: 80 },
-  eventIcon: { width: 36, height: 36, flexShrink: 0, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
-  rowContent: { flex: 1, minWidth: 0, gap: spacing.xs },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
-  readState: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: semanticColors.brandGold },
-  unreadLabel: { color: semanticColors.brandGold },
-  title: { ...typography.titleMd, color: colors.neutral },
-  taskCode: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
-  taskReference: { padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
-  metadata: { ...typography.caption, color: colors.secondary },
-  pressed: { backgroundColor: colors.surfaceAlt },
-  detail: { marginHorizontal: spacing.md, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider, gap: spacing.md },
-  body: { ...typography.bodyMd, color: colors.secondary },
-  feedback: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
-  feedbackText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
-  error: { ...typography.bodyMd, color: colors.neutral, borderLeftWidth: 3, borderLeftColor: colors.error, backgroundColor: `${colors.error}0D`, padding: spacing.md, borderRadius: radius.md },
-  readAction: { alignSelf: 'flex-end' },
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const semanticColors = colors;
+  const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<typeof MaterialIcons>['name']; accent: string; ink: string }> = {
+    assigned: { icon: 'assignment-ind', accent: semanticColors.primary, ink: semanticColors.brandGold },
+    ended: { icon: 'person-off', accent: semanticColors.secondary, ink: semanticColors.secondary },
+    review: { icon: 'hourglass-empty', accent: semanticColors.info, ink: semanticColors.secondary },
+    revision: { icon: 'edit-note', accent: semanticColors.warning, ink: semanticColors.primaryDark },
+    confirmed: { icon: 'verified', accent: semanticColors.success, ink: semanticColors.secondary },
+    overdue: { icon: 'alarm', accent: semanticColors.error, ink: semanticColors.error },
+    general: { icon: 'notifications-none', accent: semanticColors.secondary, ink: semanticColors.secondary },
+  };
+
+  const styles = StyleSheet.create({
+    list: { gap: spacing.md },
+    emptyCard: { gap: spacing.md, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    emptyIcon: { width: 48, height: 48, backgroundColor: colors.accentSubtle, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+    notification: { padding: 0, overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 3 },
+    row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, minHeight: 80 },
+    eventIcon: { width: 36, height: 36, flexShrink: 0, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+    rowContent: { flex: 1, minWidth: 0, gap: spacing.xs },
+    metaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: spacing.sm, rowGap: spacing.xs },
+    readState: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+    unreadDot: { width: 6, height: 6, borderRadius: radius.full, backgroundColor: semanticColors.brandGold },
+    unreadLabel: { color: semanticColors.brandGold },
+    title: { ...typography.titleMd, color: colors.neutral },
+    taskCode: { ...typography.caption, color: colors.secondary, flexShrink: 1 },
+    taskReference: { padding: spacing.sm, gap: spacing.xs, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
+    metadata: { ...typography.caption, color: colors.secondary },
+    pressed: { backgroundColor: colors.surfaceAlt },
+    detail: { marginHorizontal: spacing.md, paddingVertical: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider, gap: spacing.md },
+    body: { ...typography.bodyMd, color: colors.secondary },
+    feedback: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.surfaceAlt, borderRadius: radius.md },
+    feedbackText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
+    error: { ...typography.bodyMd, color: colors.neutral, borderLeftWidth: 3, borderLeftColor: colors.error, backgroundColor: `${colors.error}0D`, padding: spacing.md, borderRadius: radius.md },
+    readAction: { alignSelf: 'flex-end' },
+  });
+  return { colors, semanticColors, noticeVisuals, styles };
 });

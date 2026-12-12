@@ -21,10 +21,6 @@ function otpParams(options) {
   return { intentId, expiresAt, expiresAtMs: String(expiresAtMs), resendAtMs: String(resendAtMs), email: 'fixture@example.test' };
 }
 
-const offlineNoticeCode = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../../src/components/crew/CrewOfflineNotice.tsx'), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
-}).outputText;
-
 function screen(file, options = {}) {
   let cursor = 0, tree, dirty = false, alive = true;
   const slots = [], effects = [], nav = [], focus = [];
@@ -66,14 +62,14 @@ function screen(file, options = {}) {
   };
   const reporter = h.load('src/store/reporter.ts');
   const uploads = h.load('src/store/uploads.ts');
-  const native = {Keyboard:{dismiss(){},isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
+  const native = {Keyboard:{dismiss(){},isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o,hairlineWidth:1},Alert:{alert:options.alert??(()=>{})}};
   for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
   const queryClient = { invalidateQueries: async () => {} };
   const modules = {
     '@tanstack/react-query': { useQueryClient: () => queryClient },
     react, 'react-native':{...native,AppState:{addEventListener:()=>({remove(){}})},useWindowDimensions:()=>({width:411,height:891,scale:1,fontScale:1})}, 'expo-status-bar':{StatusBar:'StatusBar'},
-    'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p),setParams:p=>Object.assign(params,p)}),useLocalSearchParams:()=>params,
+    'expo-router':{useRouter:()=>({push:p=>nav.push(p),navigate:p=>nav.push(p),replace:p=>nav.push(p),setParams:p=>Object.assign(params,p)}),useLocalSearchParams:()=>params,
       useFocusEffect:fn=>react.useEffect(()=>{const cleanup=fn();focus.push(cleanup);return cleanup;},[fn])},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}, '@expo/vector-icons':{MaterialIcons:'MaterialIcons'},
     'expo-camera':{CameraView:'CameraView',useCameraPermissions:()=>[{granted:true},async()=>({granted:true})]},
@@ -84,9 +80,20 @@ function screen(file, options = {}) {
   };
   const module = {exports:{}};
   const factoryModules = {};
+  const renderedCompositions = new Set();
   let localMedia;
+  function loadPresentation(relative, exportNames) {
+    if (factoryModules[relative]) return factoryModules[relative];
+    const dependency = { exports: {} };
+    const source = fs.readFileSync(path.resolve(__dirname, "../..", relative), "utf8");
+    const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+    vm.runInNewContext(compiled, { module: dependency, exports: dependency.exports, React: react, require: name => resolve(name, relative) }, { filename: relative });
+    for (const name of exportNames) renderedCompositions.add(dependency.exports[name]);
+    return factoryModules[relative] = dependency.exports;
+  }
+
   const code=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../..',file),'utf8')+(options.expose?'\nexport { '+options.expose+' };':''),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
-  vm.runInNewContext(code,{module,exports:module.exports,React:react,Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,Uint8Array,...options.timers,require:name=>{
+  const resolve = (name, from = file) => {
     if(options.moduleFactories?.[name])return factoryModules[name]??=(options.moduleFactories[name]({react,modules}));
     if(options.modules?.[name]) {
       if(name.endsWith('/api/crewOfflineJournal')) {
@@ -96,6 +103,13 @@ function screen(file, options = {}) {
       return options.modules[name];
     }
     if(modules[name])return modules[name];
+    // Execute the production presentation behind these direct wrapper probes.
+    if (from === "src/components/ReporterHeader.tsx" && name === "./AppHeader")
+      return loadPresentation("src/components/AppHeader.tsx", ["RoadGuardHeader"]);
+    if (from === "src/components/reporter/Button.tsx" && name === "../Button")
+      return loadPresentation("src/components/Button.tsx", ["Button"]);
+    if (from === "src/components/drone/OperatorTaskRow.tsx" && name === "../ObjectRow")
+      return loadPresentation("src/components/ObjectRow.tsx", ["ObjectRow", "GroupedObjectList"]);
     // Execute the shipped shared deadline hook with this screen's React/native clock boundaries.
     if(name.endsWith('/hooks/useAuthCooldown')) {
       const loaded={exports:{}};
@@ -124,6 +138,9 @@ function screen(file, options = {}) {
     if(name.endsWith('/api/idempotency'))return {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
+    if(name.endsWith('/hooks/useRoadGuardTheme'))return{useRoadGuardTheme:()=>h.load('src/design-tokens.ts').getRoadGuardTheme(options.colorScheme)};
+    if(name.endsWith('/components/AppHeader')||name==='./AppHeader')return{AppHeader:'AppHeader',RoadGuardHeader:'RoadGuardHeader'};
+    if(name.endsWith('/components/ObjectRow')||name==='./ObjectRow')return{ObjectRow:'ObjectRow',GroupedObjectList:'GroupedObjectList'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
     if((name.endsWith('/components/AuthNotice')||name==='./AuthNotice'))return{AuthNotice:'AuthNotice'};
     if(name.endsWith('/components/AnimatedPressable'))return{AnimatedPressable:'AnimatedPressable'};
@@ -142,12 +159,8 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewRepairFacts'))return{CrewRepairFacts:'CrewRepairFacts'};
     if(name.endsWith('/CrewChainageCard'))return{CrewChainageCard:'CrewChainageCard',CrewChainageNotice:'CrewChainageNotice'};
     if(name.endsWith('/crew/CrewRepairExecutionReadback'))return{CrewRepairExecutionReadback:'CrewRepairExecutionReadback'};
-    if (name.endsWith('/CrewOfflineNotice')) {
-      const loaded = { exports: {} };
-      vm.runInNewContext(offlineNoticeCode, { module: loaded, exports: loaded.exports, require: n =>
-        n.endsWith('/design-tokens') ? h.load('src/design-tokens.ts') : modules[n] });
-      return factoryModules[name] = loaded.exports;
-    }
+    if (name.endsWith('/CrewOfflineNotice'))
+      return loadPresentation('src/components/crew/CrewOfflineNotice.tsx', ['CrewOfflineNotice']);
     if(name.endsWith('/crew/CrewOfflinePreparation'))return{CrewOfflinePreparation:'CrewOfflinePreparation'};
     if(name.endsWith('/crew/CrewTechnicalDetails')||name==='./CrewTechnicalDetails')return{CrewTechnicalDetails:'CrewTechnicalDetails'};
     if(name.endsWith('/crew/CrewLateClaimPanel')||name==='./CrewLateClaimPanel')return{CrewLateClaimPanel:'CrewLateClaimPanel'};
@@ -162,16 +175,20 @@ function screen(file, options = {}) {
     if(name.endsWith('/login/LoginMotion'))return{LoginMotionView:'View',useLoginMotion:()=>({background:{},brand:{},form:{}})};
     if(name.endsWith('/components/SafeAreaScreen'))return{SafeAreaScreen:'SafeAreaScreen'};
     if(/\.(png|jpg)$/.test(name))return 0;
-    return h.load(path.relative(path.resolve(__dirname,'../..'),path.resolve(path.dirname(path.resolve(__dirname,'../..',file)),name))+'.ts');
-  }},{filename:file});
+    return h.load(path.relative(path.resolve(__dirname,'../..'),path.resolve(path.dirname(path.resolve(__dirname,'../..',from)),name))+'.ts');
+  };
+  vm.runInNewContext(code,{module,exports:module.exports,React:react,Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,Uint8Array,...options.timers,require:resolve},{filename:file});
   const render = () => { if(!alive)throw Error('unmounted');cursor=0;dirty=false;tree=module.exports[options.exportName??'default'](options.props??{});while(effects.length)effects.shift()(); };
   const walk = n => {
     if (!n) return [];
     if (Array.isArray(n)) return n.flatMap(walk);
     if (typeof n !== 'object') return [];
-    if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type)))
+    if ((module.exports.RoadGuardHeader && n.type === module.exports.RoadGuardHeader) ||
+        (typeof n.type === "function" && renderedCompositions.has(n.type)))
       return [n, ...walk(n.type(n.props))];
-    return [n, ...walk(n.type === 'SafeAreaScreen' ? n.props?.header : null), ...walk(n.props?.children)];
+    if (Object.values(factoryModules).some(m => m.DisplayCodeText && m.DisplayCodeText === n.type))
+      return [n, ...walk(n.type(n.props))];
+    return [n, ...walk(n.type === 'SafeAreaScreen' ? n.props?.header : null), ...walk(n.type === 'RoadGuardHeader' ? n.props?.rightAction : null), ...walk(n.props?.children)];
   };
   const nodes = () => walk(tree);
   const initialOtp = file.endsWith('/otp-verify.tsx') && !options.harness && !options.unconfirmedOtp && params.expiresAt ? seedOtp(params) : null;

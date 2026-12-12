@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { colors, radius, typography } from '../design-tokens';
+import { radius, typography, type RoadGuardTone } from '../design-tokens';
+import { useRoadGuardTheme } from '../hooks/useRoadGuardTheme';
 
 export type ChipVariant =
   | 'severity-high'
@@ -20,25 +21,26 @@ interface ChipProps {
   uppercase?: boolean;
 }
 
-const variantColors: Record<ChipVariant, { backgroundColor: string; textColor: string }> = {
-  'severity-high': { backgroundColor: '#FDECEC', textColor: colors.error },
-  'severity-medium': { backgroundColor: '#FEF3E2', textColor: colors.warning },
-  'severity-low': { backgroundColor: '#E9F7EC', textColor: colors.success },
-  'status-pending': { backgroundColor: colors.surfaceAlt, textColor: colors.secondary },
-  approved: { backgroundColor: colors.surfaceAlt, textColor: colors.success },
-  rejected: { backgroundColor: colors.surfaceAlt, textColor: colors.error },
-  'fast-track': { backgroundColor: '#E9F7EC', textColor: colors.success },
-  'measure-only': { backgroundColor: colors.surfaceAlt, textColor: colors.secondary },
-  'policy-pass': { backgroundColor: '#E9F7EC', textColor: colors.success },
-  'policy-fail': { backgroundColor: '#FEF3E2', textColor: colors.warning },
+const statusTone: Record<ChipVariant, RoadGuardTone> = {
+  'severity-high': 'danger',
+  'severity-medium': 'warning',
+  'severity-low': 'success',
+  'status-pending': 'neutral',
+  approved: 'success',
+  rejected: 'danger',
+  'fast-track': 'accent',
+  'measure-only': 'info',
+  'policy-pass': 'success',
+  'policy-fail': 'warning',
 };
 
 export function Chip({ variant, label, uppercase = true }: ChipProps) {
-  const { backgroundColor, textColor } = variantColors[variant];
+  const { tones } = useRoadGuardTheme();
+  const tone = tones[statusTone[variant]];
 
   return (
-    <View style={[styles.chip, { backgroundColor }]}>
-      <Text style={[typography.labelSm, { color: textColor }]}>
+    <View style={[styles.chip, { backgroundColor: tone.background }]}>
+      <Text style={[typography.labelSm, { color: tone.foreground }]}>
         {uppercase ? label.toUpperCase() : label}
       </Text>
     </View>
@@ -46,10 +48,5 @@ export function Chip({ variant, label, uppercase = true }: ChipProps) {
 }
 
 const styles = StyleSheet.create({
-  chip: {
-    borderRadius: radius.full,
-    paddingVertical: 4,
-    paddingHorizontal: 10,
-    alignSelf: 'flex-start',
-  },
+  chip: { borderRadius: radius.sm, paddingVertical: 4, paddingHorizontal: 9, alignSelf: 'flex-start', maxWidth: '100%' },
 });

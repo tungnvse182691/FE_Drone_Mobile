@@ -5,9 +5,10 @@ import * as SQLite from 'expo-sqlite';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
-import { operatorAppearance } from '../../src/components/drone/appearance';
+import { GroupedObjectList, ObjectRow } from '../../src/components/ObjectRow';
+import { useOperatorStyles, type OperatorPalette } from '../../src/components/drone/appearance';
 import { Button } from '../../src/components/Button';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { radius, spacing } from '../../src/design-tokens';
 
 import { initDatabase, openDatabase } from '../../src/offline/database';
 import { currentQueueIdentity, sameQueueIdentity, createQueueReader, queueChecksumLabel, type QueueIdentity, type OutboxItem } from '../../src/offline/upload-queue';
@@ -85,6 +86,7 @@ export default function DroneSyncScreen() {
   return <DroneSyncContent key={JSON.stringify(identity)} identity={identity} />;
 }
 function DroneSyncContent({identity}:{identity:QueueIdentity}) {
+  const { colors, typography, styles } = useOperatorStyles(createStyles);
   const scope = useOperatorReadScope();
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [queueTab, setQueueTab] = useState<'pending' | 'completed'>('pending');
@@ -246,56 +248,14 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
         </Text>
       </View> : null}
 
-      {/* Queue Items */}
-      <View style={styles.itemsList}>
-        {activeItems.length === 0 ? null : (
-          activeItems.map((item) => (
-            <Card key={item.id} style={[styles.itemCard, { borderLeftColor: item.tone === 'blocked' ? colors.error : item.tone === 'done' ? colors.success : colors.warning }]}>
-              <View style={styles.itemMain}>
-                <View style={styles.itemIconWrap}>
-                  {item.type === 'video' && (
-                    <MaterialIcons name="videocam" size={20} color={colors.primary} />
-                  )}
-                  {item.type === 'photo' && (
-                    <MaterialIcons name="photo-library" size={20} color={colors.secondary} />
-                  )}
-                  {item.type === 'form' && (
-                    <MaterialIcons name="description" size={20} color={colors.secondary} />
-                  )}
-                </View>
-
-                <View style={styles.itemInfo}>
-                  <Text style={[typography.bodyMd, styles.itemName]}>
-                    {item.name}
-                  </Text>
-                  <Text style={[typography.caption, styles.itemMeta]}>{item.meta}</Text>
-                  <Text style={[typography.caption, styles.itemHash]}>SHA: {item.sha256}</Text>
-                </View>
-              </View>
-
-              <View style={styles.statusBadge}>
-                {item.tone === 'pending' && (
-                  <View style={styles.queuedPill}>
-                    <Text style={styles.queuedText}>{item.statusText}</Text>
-                  </View>
-                )}
-                {item.tone === 'done' && (
-                  <View style={styles.confirmedPill}>
-                    <MaterialIcons name="info-outline" size={12} color={colors.secondary} />
-                    <Text style={styles.confirmedText}>{item.statusText}</Text>
-                  </View>
-                )}
-                {item.tone === 'blocked' && (
-                  <View style={styles.queuedPill}>
-                    <MaterialIcons name="report-problem" size={12} color={colors.error} />
-                    <Text style={styles.queuedText}>{item.statusText}</Text>
-                  </View>
-                )}
-              </View>
-            </Card>
-          ))
-        )}
-      </View>
+      {activeItems.length ? <GroupedObjectList style={styles.itemsList}>
+        {activeItems.map((item, index) => <ObjectRow key={item.id} title={item.name} description={item.meta} divider={index > 0}
+          icon={item.type === "video" ? "videocam" : item.type === "photo" ? "photo-library" : "description"}
+          tone={item.tone === "blocked" ? "danger" : item.tone === "done" ? "info" : "warning"}>
+          <Text style={[typography.caption, item.tone === "blocked" && { color: colors.error }]}>{item.statusText}</Text>
+          <Text style={[typography.caption, styles.itemHash]}>SHA: {item.sha256}</Text>
+        </ObjectRow>)}
+      </GroupedObjectList> : null}
 
       <DroneUploadRecoveryList />
       <DroneTaskRecoveryList />
@@ -331,7 +291,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = ({ colors, typography, appearance: operatorAppearance }: OperatorPalette) => StyleSheet.create({
   toast: {
     backgroundColor: colors.neutral,
     padding: spacing.sm,
@@ -385,7 +345,7 @@ const styles = StyleSheet.create({
     color: colors.secondary,
   },
   toggleBtnTextActive: {
-    color: colors.surface,
+    color: colors.onPrimary,
     fontFamily: 'Roboto-Medium',
   },
   summaryCard: {
@@ -393,8 +353,8 @@ const styles = StyleSheet.create({
     ...operatorAppearance.card,
     backgroundColor: colors.surface,
     borderColor: colors.border,
-    padding: 20,
-    gap: 12,
+    padding: spacing.cardPadding,
+    gap: spacing.sm,
   },
   summaryInfo: {
     flexDirection: 'column',
@@ -440,53 +400,10 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     marginBottom: spacing.md,
   },
-  itemCard: {
-    ...operatorAppearance.card,
-    borderColor: colors.border,
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: spacing.sm,
-    justifyContent: 'space-between',
-    padding: spacing.md,
-    borderLeftWidth: 2,
-    borderLeftColor: colors.secondary,
-  },
-  itemMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flex: 1,
-    marginRight: spacing.xs,
-  },
-  itemIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.sm,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  itemInfo: {
-    minWidth: 0,
-    flex: 1,
-  },
-  itemName: {
-    color: colors.neutral,
-    fontFamily: 'Roboto-Medium',
-  },
-  itemMeta: {
-    color: colors.secondary,
-    marginTop: 1,
-  },
   itemHash: {
     color: colors.secondary,
     fontSize: 12,
     marginTop: 1,
-  },
-  statusBadge: {
-    alignItems: 'flex-end',
   },
   uploadingPill: {
     flexDirection: 'row',
@@ -500,33 +417,6 @@ const styles = StyleSheet.create({
   uploadingText: {
     color: colors.secondary,
     fontSize: 10,
-    fontFamily: 'Roboto-Bold',
-  },
-  queuedPill: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.full,
-  },
-  queuedText: {
-    color: colors.secondary,
-    fontSize: 12,
-    fontFamily: 'Roboto-Medium',
-  },
-  confirmedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.full,
-  },
-  confirmedText: {
-    color: colors.success,
-    fontSize: 12,
     fontFamily: 'Roboto-Bold',
   },
   emptyCard: {

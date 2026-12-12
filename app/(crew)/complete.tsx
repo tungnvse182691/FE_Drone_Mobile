@@ -9,8 +9,10 @@ import {Card} from '../../src/components/Card';
 import {NormalRepairPanel} from '../../src/components/crew/NormalRepairPanel';
 import {CrewContentTransition} from '../../src/components/crew/CrewMotion';
 import {CrewTaskBoundary} from './tasks';
-import {warmColors as colors,radius,spacing,warmTypography as typography} from '../../src/design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { createCrewStyles } from '../../src/components/crew/crewTheme';
 export default function CrewRepairCompleteScreen(){
+  const { styles } = useStyles();
   const router = useRouter();
  return <CrewTaskBoundary operational={false}>{task=><SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ hoàn tất thi công" showBack onBack={()=>router.back()}/>}>
  <CrewContentTransition ready>
@@ -24,12 +26,15 @@ export default function CrewRepairCompleteScreen(){
  </SafeAreaScreen>}</CrewTaskBoundary>;
 }
 
-const styles=StyleSheet.create({
- summary:{gap:spacing.md,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
- identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
- code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
- title:{...typography.titleMd,color:colors.neutral},
- location:{flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
- flex:{flex:1,minWidth:0},
- body:{...typography.bodyMd,color:colors.secondary},
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+   summary:{gap:spacing.md,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surfaceWarm},
+   identity:{alignSelf:'flex-start',maxWidth:'100%',paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,backgroundColor:colors.shell,borderRadius:radius.md},
+   code:{...typography.labelSm,lineHeight:18,color:colors.neutral,flexShrink:1},
+   title:{...typography.titleMd,color:colors.neutral},
+   location:{flexDirection:'row',alignItems:'flex-start',gap:spacing.xs},
+   flex:{flex:1,minWidth:0},
+   body:{...typography.bodyMd,color:colors.secondary},
+  });
+  return { colors, styles };
 });

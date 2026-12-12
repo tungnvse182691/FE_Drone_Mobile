@@ -2,7 +2,8 @@ import React, { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { createCrewStyles } from './crewTheme';
 import { Button } from '../Button';
 import { Card } from '../Card';
 import { readAssignedFieldFacts, currentQueueIdentity, crewReadGuard } from '../../api/crewSafetyWorkflow';
@@ -26,6 +27,7 @@ export function crewHistoryTime(value?: string | null): string {
 
 /** Mounted on the real assigned detail route. Explicit reads only; no mutation on mount/focus. */
 export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string}) {
+  const { colors, styles } = useStyles();
   const router = useRouter();
   const [identity]=useState(currentQueueIdentity);
   const [facts,setFacts]=useState<Awaited<ReturnType<typeof readAssignedFieldFacts>>|null>(null);
@@ -61,7 +63,7 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
     </View>}
     {error?<Text style={styles.message} accessibilityLiveRegion="polite">{error}</Text>:null}
     {facts ? <Pressable accessibilityRole="button" accessibilityLabel={showFacts?'Thu gọn hồ sơ':'Xem hồ sơ đã tải'} accessibilityState={{expanded:showFacts}} style={({pressed})=>[styles.disclosure,pressed&&styles.pressed]} onPress={()=>setShowFacts(v=>!v)}>
-      <Text style={[typography.labelLg,styles.flex]}>{showFacts?'Thu gọn hồ sơ':'Xem hồ sơ đã tải'}</Text><MaterialIcons name={showFacts?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
+      <Text style={[{ color: colors.onSurface }, typography.labelLg,styles.flex]}>{showFacts?'Thu gọn hồ sơ':'Xem hồ sơ đã tải'}</Text><MaterialIcons name={showFacts?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
     </Pressable> : null}
     {facts&&showFacts?<View style={styles.group}>
       <View style={styles.locationPanel}>
@@ -72,7 +74,7 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
       {events.length===0?<Text style={styles.hint}>Chưa có sự kiện được ghi nhận.</Text>:visibleEvents.map(e=><View key={e.id} style={styles.event}>
         <View style={styles.eventTrack}><View style={styles.eventRail}/><View style={styles.eventDot}/></View><View style={styles.eventContent}><Text style={styles.eventTitle}>{crewEventLabel(e.kind)}</Text><Text style={styles.hint}>{crewHistoryTime(e.occurredAt)}</Text>{e.reason&&['REJECTED','SUPPLEMENT','REVIEWED'].includes(e.kind)?<Text style={styles.hint}>{e.reason}</Text>:null}</View>
       </View>)}
-      {events.length>3?<Pressable accessibilityRole="button" accessibilityState={{expanded:showAllHistory}} style={styles.disclosure} onPress={()=>setShowAllHistory(v=>!v)}><Text style={[typography.labelLg,styles.flex]}>{showAllHistory?'Thu gọn sự kiện':`Xem thêm ${events.length-3} sự kiện`}</Text><MaterialIcons name={showAllHistory?'expand-less':'expand-more'} size={22} color={colors.brandGold}/></Pressable>:null}
+      {events.length>3?<Pressable accessibilityRole="button" accessibilityState={{expanded:showAllHistory}} style={styles.disclosure} onPress={()=>setShowAllHistory(v=>!v)}><Text style={[{ color: colors.onSurface }, typography.labelLg,styles.flex]}>{showAllHistory?'Thu gọn sự kiện':`Xem thêm ${events.length-3} sự kiện`}</Text><MaterialIcons name={showAllHistory?'expand-less':'expand-more'} size={22} color={colors.brandGold}/></Pressable>:null}
       {facts.geometry?<>
         <Pressable accessibilityRole="button" accessibilityState={{expanded:showGeometry}} style={styles.technicalToggle} onPress={()=>setShowGeometry(v=>!v)}><Text style={[styles.hint,styles.flex]}>Thông tin kỹ thuật vị trí</Text><MaterialIcons name={showGeometry?'expand-less':'expand-more'} size={22} color={colors.secondary}/></Pressable>
         {showGeometry && <View style={styles.group}>
@@ -89,30 +91,34 @@ export function CrewTaskFacts({projectId,taskId}:{projectId:string;taskId:string
 
   </Card>;
 }
-const styles=StyleSheet.create({
-  card:{gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,overflow:'hidden'},
-  title:{...typography.titleMd,color:colors.secondary},
-  entryRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.md,borderRadius:radius.md},
-  entryIcon:{width:40,height:40,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,alignItems:'center',justifyContent:'center'},
-  accent:{width:3,height:18,borderRadius:2,backgroundColor:colors.primary},
-  mapAction:{alignSelf:'center',marginLeft:'auto',maxWidth:'100%',backgroundColor:colors.surface,borderColor:colors.accentBorder},
-  heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  flex:{flex:1,minWidth:0},
-  hint:{...typography.caption,lineHeight:19,color:colors.secondary},group:{gap:16},
-  locationPanel:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:12,borderRadius:12,backgroundColor:colors.surfaceWarm,borderWidth:1,borderColor:colors.border},
-  locationTitle:{...typography.labelLg,lineHeight:22,color:colors.neutral},
-  refresh:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:24},
-  disclosure:{minHeight:48,paddingVertical:8,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderRadius:8},
-  pressed:{backgroundColor:colors.surfaceHover},
-  locationSummary:{flexGrow:1,flexShrink:1,flexBasis:150,minWidth:0,flexDirection:'row',alignItems:'center',gap:spacing.sm},
-  message:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8},
-  historyHeading:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingTop:8},
-  event:{flexDirection:'row',gap:12},
-  eventTrack:{width:10,alignItems:'center',alignSelf:'stretch'},
-  eventRail:{position:'absolute',top:8,bottom:-16,width:1,backgroundColor:colors.border},
-  eventDot:{width:8,height:8,borderRadius:4,backgroundColor:colors.muted,marginTop:7},
-  eventContent:{flex:1,minWidth:0,gap:4,paddingBottom:8},
-  eventTitle:{...typography.labelLg,lineHeight:22,color:colors.neutral},
-  technicalToggle:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderColor:colors.border,marginTop:spacing.sm},
-  unavailable:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.md},
+
+const useStyles = createCrewStyles(({ colors, tones }) => {
+  const styles=StyleSheet.create({
+    card:{gap:spacing.sm,padding:spacing.md,marginBottom:spacing.md,borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,overflow:'hidden'},
+    title:{...typography.titleMd,color:colors.secondary},
+    entryRow:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.md,borderRadius:radius.md},
+    entryIcon:{width:40,height:40,backgroundColor:colors.surfaceAlt,borderRadius:radius.md,alignItems:'center',justifyContent:'center'},
+    accent:{width:3,height:18,borderRadius:2,backgroundColor:colors.primary},
+    mapAction:{alignSelf:'center',marginLeft:'auto',maxWidth:'100%',backgroundColor:colors.surface,borderColor:colors.accentBorder},
+    heading:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    flex:{flex:1,minWidth:0},
+    hint:{...typography.caption,lineHeight:19,color:colors.secondary},group:{gap:16},
+    locationPanel:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:12,borderRadius:12,backgroundColor:colors.surfaceWarm,borderWidth:1,borderColor:colors.border},
+    locationTitle:{...typography.labelLg,lineHeight:22,color:colors.neutral},
+    refresh:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:24},
+    disclosure:{minHeight:48,paddingVertical:8,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderRadius:8},
+    pressed:{backgroundColor:colors.surfaceHover},
+    locationSummary:{flexGrow:1,flexShrink:1,flexBasis:150,minWidth:0,flexDirection:'row',alignItems:'center',gap:spacing.sm},
+    message:{...typography.bodyMd,color:colors.secondary,padding:spacing.md,backgroundColor:colors.surfaceAlt,borderRadius:8},
+    historyHeading:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingTop:8},
+    event:{flexDirection:'row',gap:12},
+    eventTrack:{width:10,alignItems:'center',alignSelf:'stretch'},
+    eventRail:{position:'absolute',top:8,bottom:-16,width:1,backgroundColor:colors.border},
+    eventDot:{width:8,height:8,borderRadius:4,backgroundColor:colors.muted,marginTop:7},
+    eventContent:{flex:1,minWidth:0,gap:4,paddingBottom:8},
+    eventTitle:{...typography.labelLg,lineHeight:22,color:colors.neutral},
+    technicalToggle:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.sm,borderTopWidth:1,borderColor:colors.border,marginTop:spacing.sm},
+    unavailable:{gap:spacing.sm,borderTopWidth:1,borderTopColor:colors.border,paddingTop:spacing.md},
+  });
+  return { colors, styles };
 });

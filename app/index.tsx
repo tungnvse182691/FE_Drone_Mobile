@@ -3,9 +3,11 @@ import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuthStore } from '../src/store/auth';
 import { ROLE_HOMES } from '../src/constants/routes';
-import { colors } from '../src/design-tokens';
+import { spacing } from '../src/design-tokens';
+import { useRoadGuardTheme } from '../src/hooks/useRoadGuardTheme';
 
 export default function RootIndex() {
+  const { colors } = useRoadGuardTheme();
   const user = useAuthStore((state) => state.user);
   const authReady = useAuthStore((state) => state.authReady);
   // Keep access tokens in memory; RootLayout restores the same server session.
@@ -29,7 +31,7 @@ export default function RootIndex() {
   }, [authReady, user, token]);
 
   return (
-    <View style={styles.loading}>
+    <View style={[styles.loading, { backgroundColor: colors.canvas }]}>
       <Image
         source={require('../assets/logo_hoanghai.png')}
         style={styles.loadingLogo}
@@ -45,11 +47,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 20,
-    backgroundColor: '#FFFFFF',
+    gap: spacing.md,
   },
   loadingLogo: {
-    width: 220,
-    height: 120,
+    width: 148,
+    height: 80,
   },
 });
