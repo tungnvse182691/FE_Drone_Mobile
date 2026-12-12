@@ -2,6 +2,10 @@
 
 Nguồn UI chính. Mọi task sửa hoặc kiểm thử/review UI đọc phần liên quan trước khi làm. Authority/business/security theo `AGENTS.md`; external skills chỉ tư vấn, không cấp quyền đổi API, package, navigation hoặc design tokens.
 
+## RoadGuard Hoàng Hải V4
+
+Với redesign owner đã duyệt, áp dụng [khóa V4](../docs/redesign/02-V4-DESIGN-SYSTEM.md) và [Master Rules](../docs/redesign/01-MASTER-RULES.md). Các palette và biến thể lịch sử bên dưới dùng để truy vết. Quy tắc nghiệp vụ, an toàn, accessibility và evidence tiếp tục áp dụng.
+
 ## 1. Nhận diện và nền tảng
 
 - Bê tông Hoàng Hải; Splash/Loading dùng `assets/logo_hoanghai.png` đầy đủ tên/slogan. Màn nội bộ/AppHeader/login/App Icon dùng `assets/logo_hoanghai_icon.png` chỉ biểu tượng xe bồn, không chữ.
