@@ -105,32 +105,19 @@ export function openMediaVaultAccess(identity: MediaVaultIdentity, current: () =
       guard(); return bytes;
     } catch (error) { bytes.fill(0); throw error; }
   };
-  const sealSource = async (sourceUri: string, sizeBytes: number, expectedChecksum: string | null): Promise<MediaVaultReference> => {
-    guard();
-    if (typeof sourceUri !== 'string' || !sourceUri.startsWith('file:///') || !size(sizeBytes))
-      throw Error('media_source_invalid');
-    const assetId = ports.uuid();
-    if (!uuid(assetId)) throw Error('media_reference_invalid');
-    const capability = await ports.native.prepareMediaKey(binding); guard();
-    if (capability.available !== true) throw Error('media_key_unavailable');
-    const sealed = await ports.native.sealMedia(binding,assetId,sourceUri); guard();
-    if (sealed?.version !== 1 || sealed.assetId !== assetId || sealed.sizeBytes !== sizeBytes ||
-        !hash(sealed.checksumSha256) || (expectedChecksum !== null && sealed.checksumSha256 !== expectedChecksum))
-      throw Error('media_source_changed');
-    return Object.freeze({version:1,actor:owner.actor,environment:owner.environment,role:owner.role,assetId,sizeBytes,checksumSha256:sealed.checksumSha256});
-  };
   return {
     seal: async (sourceUri: string, expected: {sizeBytes: number; checksumSha256: string}): Promise<MediaVaultReference> => {
       guard(); const {sizeBytes,checksumSha256} = expected;
-      if (!hash(checksumSha256)) throw Error('media_source_invalid');
-      return sealSource(sourceUri,sizeBytes,checksumSha256);
-    },
-    /** Only for a newly published private Operator video with no prior checksum.
-     * Native SHA-256 covers the same bytes it seals. Existing references still require seal(). */
-    sealNewOperatorVideo: async (sourceUri: string, sizeBytes: number): Promise<MediaVaultReference> => {
-      guard();
-      if (owner.role !== 'DRONE_OPERATOR') throw Error('media_source_invalid');
-      return sealSource(sourceUri,sizeBytes,null);
+      if (!hash(checksumSha256) || typeof sourceUri !== 'string' || !sourceUri.startsWith('file:///') || !size(sizeBytes))
+        throw Error('media_source_invalid');
+      const assetId = ports.uuid();
+      if (!uuid(assetId)) throw Error('media_reference_invalid');
+      const capability = await ports.native.prepareMediaKey(binding); guard();
+      if (capability.available !== true) throw Error('media_key_unavailable');
+      const sealed = await ports.native.sealMedia(binding,assetId,sourceUri); guard();
+      if (sealed?.version !== 1 || sealed.assetId !== assetId || sealed.sizeBytes !== sizeBytes ||
+          sealed.checksumSha256 !== checksumSha256) throw Error('media_source_changed');
+      return Object.freeze({version:1,actor:owner.actor,environment:owner.environment,role:owner.role,assetId,sizeBytes,checksumSha256});
     },
     readRange,
     /** Photos only or an explicitly bounded small file. Large videos use ranges.

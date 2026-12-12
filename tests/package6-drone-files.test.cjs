@@ -25,7 +25,7 @@ function fixture(temp, options={}){
  const vaults=new Map(),nativeCalls=[];
  const native=options.native?{
   prepareMediaKey:async()=>({available:true,securityLevel:'SOFTWARE'}),
-  sealMedia:async(binding,assetId,uri)=>{nativeCalls.push(['seal',assetId]);if(options.sealError)throw Error('seal_failed');const data=fs.readFileSync(fileURLToPath(uri));vaults.set(assetId,data);options.onSeal?.();return {version:1,assetId,sizeBytes:data.length,checksumSha256:require('node:crypto').createHash('sha256').update(data).digest('hex'),...options.sealMetadata};},
+  sealMedia:async(binding,assetId,uri)=>{nativeCalls.push(['seal',assetId]);const data=fs.readFileSync(fileURLToPath(uri));vaults.set(assetId,data);options.onSeal?.();return {version:1,assetId,sizeBytes:data.length,checksumSha256:require('node:crypto').createHash('sha256').update(data).digest('hex'),...options.sealMetadata};},
   readMediaRange:async(binding,assetId,offset,length)=>{nativeCalls.push(['read',length]);options.onRead?.();if(options.readError)throw Error('key_unavailable');return vaults.get(assetId).subarray(offset,offset+length).toString('base64');}
  }:null;
  deps['../../modules/roadguard-offline-crypto']={offlineNative:native};

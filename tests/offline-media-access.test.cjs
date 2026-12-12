@@ -80,7 +80,7 @@ test('rejects changed source, mismatched reference, malformed native base64, tru
 });
 test('Operator range reads require canonical padding and preserve every decoded byte',async()=>{
  const h=fixture('DRONE_OPERATOR');
- const ref=await h.access.sealNewOperatorVideo('file:///owned/clip.mp4',h.data.length);
+ const ref=await h.access.seal('file:///owned/clip.mp4',{sizeBytes:h.data.length,checksumSha256:h.checksumSha256});
  for(const [length,encoded] of [[1,'AB=='],[2,'AAB='],[1,'A==='],[1,'AA=A'],[2,'AAA'],[3,'AAA='],
   [3,'AA_A'],[3,'AA-A'],[3,'AAéA'],[3,'AA\nA'],[4,'AAAAAB=='],[6,'AAAA!AAA']]){
   h.native.readMediaRange=async()=>encoded;
