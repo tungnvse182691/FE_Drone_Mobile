@@ -1,0 +1,68 @@
+{
+  "branch": "khoa",
+  "base": "3b9b9692b70cbc0f422ac3c9562ba42447417da8",
+  "designSha256": "8ef39c33f24a7bd0644531999594dc24f236e8ee95ca7d02d1ed2c076e9ab179",
+  "designCheckpoint": "328bae6",
+  "implementationCommit": "0893de00b4ad96a678fc555569f31efd86a55b23",
+  "waves": [
+    {
+      "id": 0,
+      "owner": "Lead + design",
+      "scope": "Khóa HTML và quy tắc",
+      "status": "COMPLETE"
+    },
+    {
+      "id": 1,
+      "owner": "shared",
+      "scope": "Token và component chung",
+      "status": "IMPLEMENTED_VERIFIED_FE"
+    },
+    {
+      "id": 2,
+      "owner": "Lead",
+      "scope": "Shell, navigation và Auth",
+      "status": "IMPLEMENTED_VERIFIED_FE",
+      "evidence": "shell-02.tap 92/92"
+    },
+    {
+      "id": 3,
+      "owner": "design",
+      "scope": "10 màn Reporter",
+      "status": "IMPLEMENTED_VERIFIED_FE"
+    },
+    {
+      "id": 4,
+      "owner": "performance",
+      "scope": "10 màn Drone Operator",
+      "status": "IMPLEMENTED_VERIFIED_FE"
+    },
+    {
+      "id": 5,
+      "owner": "shared",
+      "scope": "18 màn Crew, 2 wrapper kế thừa",
+      "status": "IMPLEMENTED_VERIFIED_FE"
+    },
+    {
+      "id": 6,
+      "owner": "performance + Lead",
+      "scope": "List, map/media, contrast và consistency",
+      "status": "IMPLEMENTED_VERIFIED_FE"
+    },
+    {
+      "id": 7,
+      "owner": "design + v4_reviewer + Lead",
+      "scope": "Regression, review, typecheck và export",
+      "status": "VERIFIED_FE_NATIVE_PENDING",
+      "evidence": "295 ca liên vai trò qua hai lượt, 53/53 ca tinh chỉnh, Android JS export exit 0"
+    },
+    {
+      "id": 8,
+      "owner": "Lead",
+      "scope": "Git checkpoint và bàn giao",
+      "status": "COMPLETE_LOCAL"
+    }
+  ],
+  "nativeAcceptance": "NOT_RUN",
+  "businessHttp": "NOT_RUN",
+  "next": "Nghiệm thu màn hình V4 trên điện thoại bằng RoadGuard Dev Client và cấu hình QA đã được owner cấp."
+}
