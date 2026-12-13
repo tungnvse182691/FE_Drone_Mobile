@@ -48,8 +48,9 @@ function noticeFor(error: unknown) {
   return message;
 }
 
-export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = false, sourceRevision = 0 }: {
+export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = false, sourceRevision = 0, trace }: {
   scope: LateClaimScope; offlineEntry?: boolean; openOnEntry?: boolean; sourceRevision?: number;
+  trace?: import('../../utils/crewTaskOpenTrace').CrewTaskOpenTrace;
 }) {
   const [opened, setOpened] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,22 +83,26 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
     setStorageUnavailable(true);
     setHasLocalSource(false);
     if (identity?.role === 'REPAIR_CREW') {
-      void pendingLateClaimCommand(identity, scope).then(command => {
+      const pendingRead=pendingLateClaimCommand(identity, scope).then(command => {
         if (focused && sameQueueIdentity(identity)) {
           setPending(!!command);
           setStorageUnavailable(false);
+          return true;
         }
       }).catch(() => {
         if (focused && sameQueueIdentity(identity)) setMessage('Chưa đọc được lệnh đã lưu trên thiết bị.');
       });
-      void readLateClaimSources(identity, scope).then(result => {
-        if (focused && sameQueueIdentity(identity)) setHasLocalSource(result.length > 0);
+      const sourceRead=readLateClaimSources(identity, scope, trace).then(result => {
+        if (focused && sameQueueIdentity(identity)) { setHasLocalSource(result.length > 0); return true; }
       }).catch(() => {
         if (focused && sameQueueIdentity(identity)) setMessage('Chưa đọc được bản ký đã lưu trên thiết bị.');
       });
+      if (trace && !openOnEntry) void Promise.all([pendingRead, sourceRead]).then(results => {
+        if (focused && sameQueueIdentity(identity) && results.every(Boolean)) trace.ready('late-claim');
+      });
     }
     return () => { focused = false; active.current = false; setCamera(false); setBusy(false); };
-  }, [scope, sourceRevision]));
+  }, [scope, sourceRevision, trace, openOnEntry]));
 
   async function run(action: (identity: NonNullable<ReturnType<typeof currentQueueIdentity>>, current: () => boolean) => Promise<void>) {
     const identity = currentQueueIdentity();
@@ -134,21 +139,23 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
     }
   }
 
-  function load(more = false) {
+  function load(more = false, automatic = false) {
     if (running.current) return;
     setOpened(true);
     if (!more) setSources([]);
     void run(async (identity, current) => {
-      const page = await listLateClaims(identity, scope, more ? cursor : null);
+      const endList=automatic ? trace?.begin('late-claim-list') : undefined;
+      const page = await listLateClaims(identity, scope, more ? cursor : null).finally(endList);
       if (!current()) return;
       setRows(previous => more ? [...(previous ?? []), ...page.items.filter(item => !previous?.some(row => row.id === item.id))] : page.items);
       setCursor(page.nextAfterId);
       if (more) return;
       try {
-        const retained = await confirmLateClaimSources(identity, scope);
+        const retained = await confirmLateClaimSources(identity, scope, automatic ? trace : undefined);
         if (current()) {
           setSources(retained);
           if (!retained.length && hasLocalSource) setMessage('Máy chủ chưa xác nhận được bản ký đã lưu cho hồ sơ này.');
+          if (automatic) trace?.ready('late-claim');
         }
       } catch {
         if (current()) {
@@ -161,7 +168,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
   useEffect(() => {
     if (openOnEntry && !openedOnEntry.current && active.current && !running.current) {
       openedOnEntry.current = true;
-      load();
+      load(false, true);
     }
   });
 

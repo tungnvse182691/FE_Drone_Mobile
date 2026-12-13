@@ -46,6 +46,7 @@ function screenHarness(file,options={}){
  const params={id,projectId:project,...options.params};
  const detail={...wire(),assignedToUserId:actor,defectId:id};
  const task=api.crewTaskFromWire(wire(),detail,'"'+detail.version+'"');
+ let queryData=options.noTask?undefined:task;
  const states=[];let stateCursor=0;
  const react={Fragment:'Fragment',createElement:(type,props,...children)=>({type,props:{...props,children:children.length===1?children[0]:children}}),
   useState:v=>{const i=stateCursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return[states[i],next=>{states[i]=next;}];},useCallback:f=>f,useMemo:f=>f(),useEffect:f=>effects.push(f)};
@@ -57,7 +58,7 @@ function screenHarness(file,options={}){
    if(n==='react')return react;
    if(n==='react-native')return {StyleSheet:{create:o=>o},Platform:{select:o=>o.default},View:'View',Text:'Text',Pressable:'Pressable'};
    if(n==='expo-router')return {useRouter:()=>({replace(){}}),useLocalSearchParams:()=>params,usePathname:()=>`/(crew)/${file}`,useFocusEffect:()=>{}};
-   if(n==='@tanstack/react-query')return {useQueryClient:()=>options.client??({resetQueries(){},setQueryData(){}}),useInfiniteQuery:c=>{configs.push(c);return {data:{pages:[]},isPending:false,refetch(){}};},useQuery:c=>{configs.push(c);return {data:options.noTask?undefined:task,isPending:!!options.noTask,isError:!!options.readError,error:options.readError,refetch(){}};}};
+   if(n==='@tanstack/react-query')return {useQueryClient:()=>options.client??({resetQueries(){},setQueryData(_key,data){queryData=data;}}),useInfiniteQuery:c=>{configs.push(c);return {data:{pages:[]},isPending:false,refetch(){}};},useQuery:c=>{configs.push(c);return {data:queryData,isPending:!!options.noTask,isError:!!options.readError,error:options.readError,refetch(){}};}};
    if(n.endsWith('/store/auth'))return {useAuthStore:Object.assign(s=>s(state),{getState:()=>state})};
    if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',partition:'test-crew',scope:'test-session',environment:'http://fixture/api/v1'})};
    if(n.endsWith('/api/crewOfflineEditorSource'))return {readCrewEditorSource:async()=>{if(!options.savedSource)throw Error('no_valid_saved_source');return task;},retainCrewEditorSource:async()=>{}};
@@ -68,6 +69,7 @@ function screenHarness(file,options={}){
    if(n.endsWith('/design-tokens'))return load('src/design-tokens.ts');
    if(n.endsWith('/types/enums'))return load('src/types/enums.ts');
    if(n.endsWith('/constants/defect-types'))return load('src/constants/defect-types.ts');
+   if(n.endsWith('/utils/crewTaskOpenTrace'))return load('src/utils/crewTaskOpenTrace.ts');
    if(n==='@expo/vector-icons')return {MaterialIcons:'Icon'};
    return new Proxy({},{get:(_,k)=>k});
   }},{filename:relative});cache.set(relative,module.exports);return module.exports;
@@ -75,7 +77,8 @@ function screenHarness(file,options={}){
  const route=load('app/(crew)/'+file+'.tsx'),shared=load('app/(crew)/tasks.tsx');
  const tree=route.default({});
  function guard(operational=true,localDraft=false,localDraftFallback){stateCursor=0;return shared.CrewTaskBoundary({operational,localDraft,localDraftFallback,children:()=>{mounted++;return 'PRIVATE';}});}
- return {tree,state,params,configs,effects,guard,shared,get mounted(){return mounted;}};
+ async function readDetail(){queryData=await configs.at(-1).queryFn({signal:new AbortController().signal});return queryData;}
+ return {tree,state,params,configs,effects,guard,readDetail,shared,get mounted(){return mounted;}};
 }
 for(const file of ['report-defect','viewfinder','progress','complete','field-review','repair-correction']){
  test('T04 '+file+' missing task/GPS/project/session never mounts legacy operations',()=>{
@@ -100,8 +103,9 @@ test('T04 actual boundary detail query rejects foreign actor and mismatched proj
   await assert.rejects(h.configs.at(-1).queryFn({signal:new AbortController().signal}));
  }
 });
-test('T04 read-only detail mounts real task without GPS; signed-out session hides it',()=>{
- const h=screenHarness('progress');h.guard(false);assert.equal(h.mounted,1);
+test('T04 read-only detail mounts real task without GPS; signed-out session hides it',async()=>{
+ const h=screenHarness('progress');h.guard(false);assert.equal(h.mounted,0,'old query data is not a current read');
+ await h.readDetail();h.guard(false);assert.equal(h.mounted,1);
  h.state.token=null;h.guard(false);assert.equal(h.mounted,1);assert.equal(h.configs.at(-1).enabled,false);
 });
 test('T04 API080 returns actual strong ETag and never synthesizes it from version',async()=>{
@@ -176,10 +180,11 @@ test('task query discards a detail response when the login changes during the re
  h.state.status='ANONYMOUS';finish();await assert.rejects(pending,/crew_task_session_changed/);
 });
 
-test('offline local camera can use a previously validated task, but other routes cannot',()=>{
+test('offline local camera can use a previously validated task, but other routes cannot',async()=>{
  const error={isAxiosError:true,code:'ERR_NETWORK'};
- const h=screenHarness('viewfinder',{readError:error});
- h.guard(false,true);assert.equal(h.mounted,1);
+ const h=screenHarness('viewfinder',{readError:error,savedSource:true,read:async()=>{throw error;}});
+ h.guard(false,true);assert.equal(h.mounted,0,'offline camera first verifies retained storage');
+ await h.readDetail();h.guard(false,true);assert.equal(h.mounted,1);
  h.guard(false);assert.equal(h.mounted,1);
  const absent=screenHarness('viewfinder',{readError:error,noTask:true});absent.guard(false,true);assert.equal(absent.mounted,0);
  for(const status of [400,401,403,404,409,412,500]){const denied=screenHarness('viewfinder',{readError:{response:{status}}});denied.guard(false,true);assert.equal(denied.mounted,0);}
@@ -189,7 +194,9 @@ test('offline local camera can use a previously validated task, but other routes
 test('task detail routes transport-only local work to its dedicated continuation, never online operations',async()=>{
  let continued=0;
  const fallback=task=>{assert.equal(task.id,id);continued++;return 'LOCAL_DRAFT';};
- const h=screenHarness('wo-detail',{readError:{isAxiosError:true,code:'ERR_NETWORK'}});
+ const transportError={isAxiosError:true,code:'ERR_NETWORK'};
+ const h=screenHarness('wo-detail',{noTask:true,readError:transportError,savedSource:true,read:async()=>{throw transportError;}});
+ h.guard(false,true,fallback);await h.readDetail();
  h.guard(false,true,fallback);assert.equal(continued,1);assert.equal(h.mounted,0);
  for(const status of [401,403,404,409,412,500]){
   const denied=screenHarness('wo-detail',{readError:{response:{status}}});denied.guard(false,true,fallback);assert.equal(denied.mounted,0);
@@ -197,16 +204,16 @@ test('task detail routes transport-only local work to its dedicated continuation
  assert.equal(continued,1,'definitive rejection must not offer local continuation');
  h.state.token=null;h.guard(false,true,fallback);assert.equal(continued,1);
  const online=screenHarness('wo-detail');online.guard(false,true,fallback);assert.equal(online.mounted,0,'cached detail is not a current online read');
- await online.configs.at(-1).queryFn({signal:new AbortController().signal});online.guard(false,true,fallback);assert.equal(online.mounted,1);
+ await online.readDetail();online.guard(false,true,fallback);assert.equal(online.mounted,1);
 });
 
 test('local continuation survives structurally shared query data and route remount',async()=>{
  let offline=false,continued=0;
  const h=screenHarness('wo-detail',{savedSource:true,read:async response=>{if(offline)throw {isAxiosError:true,code:'ERR_NETWORK'};return response;}});
  const fallback=()=>{continued++;return 'LOCAL_DRAFT';};
- h.guard(false,true,fallback);await h.configs.at(-1).queryFn({signal:new AbortController().signal});
+ h.guard(false,true,fallback);await h.readDetail();
  h.guard(false,true,fallback);assert.equal(h.mounted,1);
- offline=true;await h.configs.at(-1).queryFn({signal:new AbortController().signal});
+ offline=true;await h.readDetail();
  const previous=continued;h.guard(false,true,fallback);assert.equal(continued,previous+1,'same cached reference still opens only local work');assert.equal(h.mounted,1);
  const remounted=screenHarness('wo-detail');remounted.guard(false,true,fallback);assert.equal(remounted.mounted,0,'remount waits for its own current online read');
 });

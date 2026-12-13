@@ -71,12 +71,13 @@ export function fieldTaskWithNewAcknowledgment(previous: OfflineJournalRecord, l
 
 /** Device progress is display metadata only. An older signed session is
  * visible in its account partition, while the send path still revalidates it. */
-export async function readCrewFieldTaskRecovery(owner: QueueIdentity, target?: { projectId: string; taskId: string }): Promise<FieldTaskRecovery[]> {
+export async function readCrewFieldTaskRecovery(owner: QueueIdentity, target?: { projectId: string; taskId: string },
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace): Promise<FieldTaskRecovery[]> {
   crewReadGuard(owner);
   const db = openDatabase();
   await initDatabase(db);
   crewReadGuard(owner);
-  const rows = await (await openOfflineJournal(owner, db)).list();
+  const rows = await (await openOfflineJournal(owner, db)).list(trace);
   crewReadGuard(owner);
   const matches = (projectId: string, taskId: unknown) => !target || (target.projectId === projectId && target.taskId === taskId);
   const result = new Map<string, FieldTaskRecovery>();

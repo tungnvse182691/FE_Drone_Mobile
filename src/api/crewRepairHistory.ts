@@ -39,8 +39,12 @@ function version(etag: string): string {
 export function timestamp(value: unknown): value is string {
   return typeof value==='string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value) && Number.isFinite(Date.parse(value));
 }
-export async function fresh(i: RepairIdentity,r: RepairRuntime,expected?: RepairCommandIdentity) {
-  const response=await guarded(i,r,()=>r.api.getFieldInspectionTaskDetailReal(i.projectId,i.taskId));
+export async function fresh(i: RepairIdentity,r: RepairRuntime,expected?: RepairCommandIdentity,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+  const response=await guarded(i,r,()=>{
+    const end=trace?.begin('API-080');
+    return r.api.getFieldInspectionTaskDetailReal(i.projectId,i.taskId).finally(end);
+  });
   r.api.validateCrewTaskDetail(response.data,response.etag,i.projectId,i.taskId,i.actor);
   const block=r.api.repairExecutionBlock(response.data,response.etag,i.actor,'bootstrap');
   if(block)throw Error(block);
@@ -100,17 +104,18 @@ export async function readRepairHistory(i: RepairIdentity,r=repairRuntime(i),inc
 }
 
 /** Overview only. Commands and recovery keep their own fresh reads and receipt reconciliation. */
-export async function readRepairHistoryOverview(i: RepairIdentity, r=repairRuntime(i)) {
+export async function readRepairHistoryOverview(i: RepairIdentity, r=repairRuntime(i), trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   const pin = (read: Awaited<ReturnType<typeof fresh>>) => {
     const ctx = read.data.repairContext!;
     return JSON.stringify([read.etag, read.data.assignmentId, ctx.packageId, ctx.itemId, ctx.bindingId, ctx.itemVersion, ctx.status]);
   };
-  const before = await fresh(i, r);
+  const before = await fresh(i, r, undefined, trace);
   const expected = pin(before);
   const j = await guarded(i, r, () => r.journal(i));
-  const rows = await guarded(i, r, () => j.history());
+  const endJournal = trace?.begin('repair-history-journal');
+  const rows = await guarded(i, r, () => j.history()).finally(endJournal);
   if (!rows.length) return rows;
   for (const row of rows) verifyHistoryRow(row, before.data);
-  if (expected !== pin(await fresh(i, r))) throw Error('repair_binding_changed');
+  if (expected !== pin(await fresh(i, r, undefined, trace))) throw Error('repair_binding_changed');
   return rows;
 }

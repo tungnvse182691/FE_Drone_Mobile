@@ -16,7 +16,7 @@ import { CrewReviewRequest } from './CrewReviewRequest';
 import type { ReviewResource } from '../../api/crewReviewRequest';
 
 /** Current assigned Crew read projection. Mutations use separate durable command flows. */
-export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:string}) {
+export function CrewRepairFacts({projectId,taskId,trace}:{projectId:string;taskId:string;trace?:import('../../utils/crewTaskOpenTrace').CrewTaskOpenTrace}) {
   const [identity]=useState(currentQueueIdentity);
   const [facts,setFacts]=useState<Awaited<ReturnType<typeof readAssignedRepairFacts>>>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[expanded,setExpanded]=useState(true);
@@ -30,14 +30,14 @@ export function CrewRepairFacts({projectId,taskId}:{projectId:string;taskId:stri
   const read=useCallback(async()=>{
     if(!identity||!focused.current)return;
     const n=++sequence.current;setBusy(true);
-    try {const result=await readAssignedRepairFacts(identity,projectId,taskId);crewReadGuard(identity);
-      if(n===sequence.current){setFacts(result);setError('');setLoaded(true);}}
+    try {const result=await readAssignedRepairFacts(identity,projectId,taskId,trace);crewReadGuard(identity);
+      if(n===sequence.current){setFacts(result);setError('');setLoaded(true);trace?.ready('safety');}}
     catch(e){if(n===sequence.current&&sameQueueIdentity(identity)){
       const status=(e as {response?:{status?:number}})?.response?.status;
       setFacts(null);setLoaded(false);
       setError(status===403?'Bạn không còn phụ trách nội dung này.':status===404?'Hồ sơ không còn khả dụng.':'Chưa tải được hồ sơ. Vui lòng thử lại.');
     }}finally{if(n===sequence.current)setBusy(false);}
-  },[identity,projectId,taskId]);
+  },[identity,projectId,taskId,trace]);
   useFocusEffect(useCallback(()=>{
     focused.current=true;
     void read();

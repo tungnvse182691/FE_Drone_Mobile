@@ -254,7 +254,8 @@ function commandIdentity(c: FieldCommandRecord): string {
 }
 const fieldCommandsInFlight = new Set<string>();
 /** Explicit replay only; immutable durable intent, session checks across every await. No optimistic status/version. */
-export async function executeFieldCommand(command: FieldCommandRecord, port: FieldCommandPort, replay: boolean): Promise<FieldCommandRecord> {
+export async function executeFieldCommand(command: FieldCommandRecord, port: FieldCommandPort, replay: boolean,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace): Promise<FieldCommandRecord> {
   const lock = JSON.stringify([command.actorId,command.projectId,command.taskId]);
   if (fieldCommandsInFlight.has(lock)) throw new Error('field_command_in_flight');
   fieldCommandsInFlight.add(lock);
@@ -262,7 +263,8 @@ export async function executeFieldCommand(command: FieldCommandRecord, port: Fie
   const guard = () => { if (!scope || port.currentScope() !== scope || port.currentActor() !== command.actorId || (replay && command.scope !== scope)) throw new Error('field_session_changed'); };
   try {
     guard();
-    const saved = await port.read(); guard();
+    const endJournal = trace?.begin('field-command-journal');
+    const saved = await port.read().finally(endJournal); guard();
     if (saved && commandIdentity(saved) !== commandIdentity(command) &&
       (!replay || command.phase !== 'pending' || !['confirmed','rejected'].includes(saved.phase) || saved.key === command.key)) throw new Error('field_command_pending');
     let record = saved && commandIdentity(saved) === commandIdentity(command) ? saved : command;
@@ -302,12 +304,14 @@ export async function executeFieldCommand(command: FieldCommandRecord, port: Fie
     }
     record = { ...record, task: undefined, etag: undefined, readbackStatus: undefined };
     try {
-      const fresh = await getFieldInspectionTaskDetailReal(record.projectId, record.taskId); guard();
+      const endDetail = trace?.begin('API-080');
+      const fresh = await getFieldInspectionTaskDetailReal(record.projectId, record.taskId).finally(endDetail); guard();
       validateCrewTaskDetail(fresh.data, fresh.etag, record.projectId, record.taskId, record.actorId);
       if (fresh.data.assignmentId !== record.assignmentId && !['rejected','confirmed'].includes(record.phase)) throw new Error('field_assignment_changed');
       let origin = record.origin;
       if (record.phase !== 'rejected' && record.action === 'start' && fresh.data.status === 'InProgress') {
-        origin = await getFieldTaskStartOriginReal(record.projectId, record.taskId); guard();
+        const endOrigin = trace?.begin('API-094');
+        origin = await getFieldTaskStartOriginReal(record.projectId, record.taskId).finally(endOrigin); guard();
         if (!isCrewResourceId(origin.id) || origin.taskId !== record.taskId || fresh.data.firstStartOriginId !== origin.id) throw new Error('field_origin_readback_invalid');
         // A previous immutable first-start may be resumed after handover; never manufacture its ID.
         if (record.origin && record.origin.id !== origin.id) throw new Error('field_origin_readback_mismatch');
@@ -387,7 +391,8 @@ export function collectCrewAssignments(pages: Pick<InspectionTaskPageResponseDto
   }
   return [...items.values()];
 }
-export function crewInboxOptions(scope: string, detailContext?: { actorId: string; assertCurrent: () => void }, query: CrewListQuery = {}) {
+export function crewInboxOptions(scope: string, detailContext?: { actorId: string; assertCurrent: () => void }, query: CrewListQuery = {},
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   const { filters, validationMessage } = inspectCrewListQuery(query);
   return {
     queryKey: ['crew-inbox', scope, validationMessage ? { invalid: query } : filters], initialPageParam: null as string | null,
@@ -397,7 +402,7 @@ export function crewInboxOptions(scope: string, detailContext?: { actorId: strin
       crewListQuery(query);
       detailContext?.assertCurrent();
       signal.throwIfAborted();
-      const page = await searchCrewTaskIdentityPage(pageParam, filters.limit, signal, filters, detailContext);
+      const page = await searchCrewTaskIdentityPage(pageParam, filters.limit, signal, filters, detailContext).finally(trace?.begin('API-037'));
       detailContext?.assertCurrent();
       signal.throwIfAborted();
       if (detailContext) for (const item of page.items) validateCrewAssignment(item, detailContext.actorId);

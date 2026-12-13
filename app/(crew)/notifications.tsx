@@ -18,6 +18,7 @@ import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice
 import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
+import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { crewDateTime, useCrewIdentity } from './tasks';
 
 // Event appearance only. Scope and current authority still come from protected API reads.
@@ -78,7 +79,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     onSuccess: () => { void client.invalidateQueries({ queryKey, exact: true }); },
   });
   const opening = useMutation({
-    mutationFn: async ({ target }: { selection: { id: string }; target: MobileNotificationTarget }) => {
+    mutationFn: async ({ target }: { selection: { id: string }; target: MobileNotificationTarget; openTrace?: string }) => {
       const owner = currentQueueIdentity();
       if (!owner || owner.role !== 'REPAIR_CREW') throw Error('crew_notice_session_invalid');
       const task = await getFieldInspectionTaskDetailReal(target.projectId, target.taskId);
@@ -86,9 +87,9 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
       validateCrewTaskDetail(task.data, task.etag, target.projectId, target.taskId, owner.actor);
       return owner;
     },
-    onSuccess: (owner, { selection, target }) => {
+    onSuccess: (owner, { selection, target, openTrace }) => {
       if (selectedNotice.current !== selection || !sameQueueIdentity(owner)) return;
-      router.push({ pathname: CREW_WO_DETAIL, params: { id: target.taskId, projectId: target.projectId } });
+      router.push({ pathname: CREW_WO_DETAIL, params: { id: target.taskId, projectId: target.projectId, ...(openTrace ? { openTrace } : {}) } });
     },
   });
   const items = enabled && !feed.isError ? feed.data?.pages.flatMap(page => page.items) ?? [] : [];
@@ -162,7 +163,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
           {canOpenTask ? <Button appearance="warm" variant="primary"
             title="Xem nhiệm vụ" loading={opening.isPending} onPress={() => {
               const selection = selectedNotice.current;
-              if (selection?.id === item.id) opening.mutate({ selection, target });
+              if (selection?.id === item.id) opening.mutate({ selection, target, ...crewTaskOpenParam('notification') });
             }} /> : null}
           {opening.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">
             {openingDenied ? CREW_ASSIGNMENT_ENDED : 'Chưa mở được nhiệm vụ. Vui lòng thử lại.'}

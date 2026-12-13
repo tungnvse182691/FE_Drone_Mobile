@@ -194,9 +194,12 @@ test('T05B session switch after POST cannot confirm or read with another actor',
 test('T05B previous session draft never becomes current session data',async()=>{const h=fieldHarness();await h.runtime.write({...measured(h),scope:'old'});await assert.rejects(()=>h.m.loadFieldDraft(h.ctx,h.runtime),/previous_session/);});
 test('T05B mismatched GET readback cannot confirm submission',async()=>{const h=fieldHarness();h.runtime.api.getFieldSubmissionDetailReal=async()=>({data:{id:randomUUID(),taskId,contentHash:'server'}});await assert.rejects(()=>h.m.submitFieldDraft(measured(h),h.runtime));assert.equal(h.stored().command.phase,'acknowledged');});
 test('T05B corrupt persisted JSON fails closed instead of becoming a new draft',()=>{const h=fieldHarness();for(const value of ['{','null','{}'])assert.throws(()=>h.m.decodeFieldDraft(value),/field_draft_invalid/);assert.equal(h.m.decodeFieldDraft(JSON.stringify(measured(h))).scope,'sid-A');});
-function ui(file,expose,states,extra={},canGoBack=true,routeParams={mode:'AFTER'}){
+const currentDetail = Symbol('current task has finished its journal read');
+function ui(file,expose,states,extra={},canGoBack=true,routeParams={mode:'AFTER'},detail=task()){
  const pushed=[],dismissed=[],replaced=[],backs=[],scope=JSON.stringify([actor,'sid']);let slot=0;
- const React={createElement:(type,props,...children)=>({type,props:{...props,children}}),useState:initial=>[slot<states.length?states[slot++]:typeof initial==='function'?initial():initial,()=>{}],useRef:v=>({current:v}),useEffect:()=>{},useCallback:f=>f,useMemo:f=>f()};
+ const screenTask={...detail,detail,etag:'"AAAAAAAAB9E="',task_mode:'MEASURE_ONLY',coordinates:null,wo_code:null,defect_type_code:null};
+ const stateValues=states.map(value=>value===currentDetail?screenTask:value);
+ const React={createElement:(type,props,...children)=>({type,props:{...props,children}}),useState:initial=>[slot<stateValues.length?stateValues[slot++]:typeof initial==='function'?initial():initial,()=>{}],useRef:v=>({current:v}),useEffect:()=>{},useCallback:f=>f,useMemo:f=>f()};
  const module={exports:{}},crew=api();
  const loader=require('./helpers/roadfe-screen.cjs').harness();
  extra={'../../src/utils/display-code':loader.load('src/utils/display-code.ts'),
@@ -208,12 +211,12 @@ function ui(file,expose,states,extra={},canGoBack=true,routeParams={mode:'AFTER'
   '../../src/hooks/useCrewFieldTaskRecovery':{useCrewFieldTaskRecovery:()=>({items:[],failed:false})},
   '../../src/api/crewFieldTaskRecovery':loader.load('src/api/crewFieldTaskRecovery.ts'),...extra};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8')+'\nexport { '+expose+' };',{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>deps[n]??new Proxy({},{get:(_,p)=>String(p)})});
- const rendered=module.exports[expose]({task:{...task(),detail:task(),etag:'"AAAAAAAAB9E="',task_mode:'MEASURE_ONLY',coordinates:null,wo_code:null,defect_type_code:null}});
+ const rendered=module.exports[expose]({task:screenTask});
  const nodes=[];function visit(x){if(Array.isArray(x))return x.forEach(visit);if(x&&typeof x==='object'){nodes.push(x);visit(x.props?.children);}}visit(rendered);
  return {nodes,pushed,dismissed,replaced,backs};
 }
-test('T05B detail actual FIELD handler reads first-start and navigates with true task/project despite missing GPS/WO',async()=>{const h=ui('app/(crew)/wo-detail.tsx','CrewFieldActions',[{...task(),detail:task(),etag:'"AAAAAAAAB9E="',coordinates:null},null,true,false,'','']);const b=h.nodes.find(n=>n.props.title==='Tác nghiệp hiện trường');assert.equal(b.props.disabled,false);b.props.onPress();await new Promise(r=>setTimeout(r,10));assert.equal(h.pushed[0].pathname,'/(crew)/field-review');assert.equal(h.pushed[0].params.projectId,project);assert.equal(h.pushed[0].params.id,taskId);});
-test('T05B detail FIELD entry stays locked for missing first-start',()=>{const t={...task(),firstStartOriginId:null};const h=ui('app/(crew)/wo-detail.tsx','CrewFieldActions',[{...t,detail:t,etag:'"AAAAAAAAB9E="'},null,true,false,'','']);assert.equal(h.nodes.some(n=>n.props.title==='Tác nghiệp hiện trường'),false);assert.equal(h.pushed.length,0);});
+test('T05B detail actual FIELD handler reads first-start and navigates with true task/project despite missing GPS/WO',async()=>{const h=ui('app/(crew)/wo-detail.tsx','CrewFieldActions',[null,null,currentDetail]);const b=h.nodes.find(n=>n.props.title==='Tác nghiệp hiện trường');assert.equal(b.props.disabled,false);b.props.onPress();await new Promise(r=>setTimeout(r,10));assert.equal(h.pushed[0].pathname,'/(crew)/field-review');assert.equal(h.pushed[0].params.projectId,project);assert.equal(h.pushed[0].params.id,taskId);});
+test('T05B detail FIELD entry stays locked for missing first-start',()=>{const t={...task(),firstStartOriginId:null};const h=ui('app/(crew)/wo-detail.tsx','CrewFieldActions',[null,null,currentDetail],{},true,{},t);assert.equal(h.nodes.some(n=>n.props.title==='Tác nghiệp hiện trường'),false);assert.equal(h.pushed.length,0);});
 test('T05B AFTER capture confirmation dismisses to FIELD review instead of pushing duplicate',()=>{const h=ui('app/(crew)/viewfinder.tsx','CrewViewfinderScreenContent',['after',false,'back',null,{captures:[]},false,'',true]);h.nodes.find(n=>n.props.title==='Quay về hồ sơ hiện trường').props.onPress();assert.equal(h.dismissed[0].pathname,'/(crew)/field-review');assert.equal(h.dismissed[0].params.projectId,project);assert.equal(h.pushed.length,0);});
 test('T05B supplement camera confirmation preserves FIELD mode and returns to correction on Back',()=>{
  const h=ui('app/(crew)/viewfinder.tsx','CrewViewfinderScreenContent',['after',false,'back',null,{captures:[]},false,'',true],{},true,{mode:'AFTER',supplement:'1'});

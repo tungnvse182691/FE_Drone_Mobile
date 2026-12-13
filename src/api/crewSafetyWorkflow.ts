@@ -74,24 +74,31 @@ export async function listCrewSafetyMeasures(identity:QueueIdentity,r:Omit<Repai
 }
 
 /** Read API080 twice: never attach monitoring or decisions to a replaced assignment/binding. */
-export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:string,taskId:string) {
+export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:string,taskId:string,trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   crewReadGuard(identity);
-  const before=await api.getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
+  const readTask=()=>{
+    const end=trace?.begin('API-080');
+    return api.getFieldInspectionTaskDetailReal(projectId,taskId).finally(end);
+  };
+  const before=await readTask();crewReadGuard(identity);
   api.validateCrewTaskDetail(before.data,before.etag,projectId,taskId,identity.actor);
   const context=before.data.repairContext;
   if(!context)return null;
   if(![context.packageId,context.itemId,context.bindingId].every(api.isCrewResourceId)||!api.isRepairItemVersion(context.itemVersion))throw Error('crew_repair_source_invalid');
   const source=JSON.stringify([before.etag,before.data.assignmentId,context]);
   const resource={projectId,packageId:context.packageId,itemId:context.itemId};
-  const ids=await listCrewSafetyMeasures(identity,resource);
+  const endList=trace?.begin('safety-list');
+  const ids=await listCrewSafetyMeasures(identity,resource).finally(endList);
   const measures:Awaited<ReturnType<typeof readSafetyMeasure>>[]=[];
   for (let start = 0; start < ids.length; start += 2) {
-    const batch = await Promise.all(ids.slice(start, start + 2).map(measureId =>
-      readSafetyMeasure(identity, { ...resource, measureId })));
+    const batch = await Promise.all(ids.slice(start, start + 2).map(measureId => {
+      const endMeasure=trace?.begin('API-152');
+      return readSafetyMeasure(identity, { ...resource, measureId }).finally(endMeasure);
+    }));
     crewReadGuard(identity);
     measures.push(...batch);
   }
-  const after=await api.getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
+  const after=await readTask();crewReadGuard(identity);
   api.validateCrewTaskDetail(after.data,after.etag,projectId,taskId,identity.actor);
   if(source!==JSON.stringify([after.etag,after.data.assignmentId,after.data.repairContext]))throw Error('crew_repair_source_changed');
   return {context,measures};

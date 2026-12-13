@@ -83,13 +83,16 @@ export function crewOfflineNative(identity:QueueIdentity) {
   return offlineQaNativeFor(identity.environment)??offlineNative;
 }
 /** Does not provision keys or mutate the journal. */
-export async function inspectOfflineDevice(identity:QueueIdentity) {
+export async function inspectOfflineDevice(identity:QueueIdentity, trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   crewReadGuard(identity);
   const native=crewOfflineNative(identity);
   if(!native)return {capability:unavailableCapability,deviceId:null};
-  const deviceId=await native.installationId();crewReadGuard(identity);
-  const capability=await native.capability(deviceBinding(identity,deviceId));crewReadGuard(identity);
-  return {deviceId,capability};
+  const endProbe=trace?.begin('native-capability');
+  try {
+    const deviceId=await native.installationId();crewReadGuard(identity);
+    const capability=await native.capability(deviceBinding(identity,deviceId));crewReadGuard(identity);
+    return {deviceId,capability};
+  } finally { endProbe?.(); }
 }
 
 export type OfflineNativeBlock = 'MODULE_UNAVAILABLE' | 'ANDROID_UNSUPPORTED' | 'NATIVE_ACCEPTANCE_PENDING' | 'KEY_UNAVAILABLE' | 'KEY_LOST';

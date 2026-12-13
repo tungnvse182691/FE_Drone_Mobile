@@ -6,6 +6,7 @@ import { fastTrackTimeReadback, fastTrackReason, measurementNames, type DraftIss
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
 import { CREW_FIELD_REVIEW } from '../../src/constants/routes';
 import { useRepairBootstrap, type CrewRepairPresentationSource } from '../../src/hooks/useRepairBootstrap';
+import type { CrewOpenPanel, CrewTaskOpenTrace } from '../../src/utils/crewTaskOpenTrace';
 import { readRepairHistoryOverview } from '../../src/api/crewRepairHistory';
 import { CrewRepairFacts } from '../../src/components/crew/CrewRepairFacts';
 import { currentRepairIdentity, sameRepairIdentity, repairAssessmentMatchesDraft, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
@@ -98,8 +99,8 @@ export default function CrewWoDetailScreen() {
   const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
   return <CrewTaskBoundary operational={false} localDraft localDraftFallback={(task, refresh, refreshing) =>
-    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource) => <CrewFieldActions
-    key={JSON.stringify([task.detail?.assignmentId, task.etag])} task={task} editorRevision={editorRevision} onlineSource={onlineSource} openLateClaim={params.lateClaim==='1'} />}</CrewTaskBoundary>;
+    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource, trace) => <CrewFieldActions
+    key={JSON.stringify([task.detail?.assignmentId, task.etag])} task={task} editorRevision={editorRevision} onlineSource={onlineSource} openLateClaim={params.lateClaim==='1'} trace={trace} />}</CrewTaskBoundary>;
 }
 
 /** This transport-only route opens a validated existing draft. It grants no
@@ -204,8 +205,8 @@ export function crewDetailPresentation(status: string | null | undefined, comman
     fieldLabel: state?.fieldLabel && !reviewBlock ? state.fieldLabel : null };
 }
 
-function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = false }: {
-  task: CrewTask; editorRevision?: number; onlineSource?: CrewRepairPresentationSource; openLateClaim?: boolean;
+function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = false, trace }: {
+  task: CrewTask; editorRevision?: number; onlineSource?: CrewRepairPresentationSource; openLateClaim?: boolean; trace?: CrewTaskOpenTrace;
 }) {
   const router = useRouter();
   const identity = useCrewIdentity();
@@ -221,7 +222,7 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
   const scope = identity.scope;
   const actor = identity.user?.id ?? '';
   const usesFieldRecovery = !['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode);
-  const recoveryView = useCrewFieldTaskRecovery(task.projectId, task.id, usesFieldRecovery);
+  const recoveryView = useCrewFieldTaskRecovery(task.projectId, task.id, usesFieldRecovery, trace);
   const recovery = fieldRecoveryForTask(recoveryView?.items ?? [], fresh);
   const checkingRecovery = usesFieldRecovery && !recoveryView;
   const recoveryUnreadable = usesFieldRecovery && recoveryView?.failed;
@@ -242,17 +243,18 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
     void (async () => {
       try {
         const journal = await fieldJournal(actor, task.projectId, task.id);
-        const saved = await journal.read();
+        const endRead = trace?.begin('field-command-journal');
+        const saved = await journal.read().finally(endRead);
         if (!live || currentCrewScope() !== scope) return;
         if (saved) {
-          const result = await executeFieldCommand(saved, { ...journal, currentScope: currentCrewScope, currentActor: currentCrewActor }, false);
+          const result = await executeFieldCommand(saved, { ...journal, currentScope: currentCrewScope, currentActor: currentCrewActor }, false, trace);
           if (live) apply(result);
         }
         if (live && currentCrewScope() === scope) setReadyTask(task);
       } catch { if (live && currentCrewScope() === scope) setNotice('Không đọc/đối soát được nhật ký lệnh. Tạm khóa gửi để tránh ghi trùng.'); }
     })();
     return () => { live = false; };
-  }, [actor, scope, task, apply]);
+  }, [actor, scope, task, apply, trace]);
   const run = async (action?: FieldCommandAction, replay = false) => {
     if (((action || replay) && recovery) || (!ready && !!action) || busy || !scope || currentCrewScope() !== scope) return;
     setBusy(true);setNotice('');
@@ -335,6 +337,19 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
   const fieldBlock = !fresh.detail ? 'Chưa tải dữ liệu nhiệm vụ.' : fieldCapabilityBlock(fresh.detail,fresh.etag??'',actor,'review');
   const blocked = (action: FieldCommandAction) => !ready || busy || pending || !fresh.detail || !!fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action);
   const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock, fresh.rawMode);
+  const showOfflinePreparation = !recovery && !checkingRecovery && !recoveryUnreadable;
+  const fieldActionReady = ready && !busy && !pending && showOfflinePreparation &&
+    (presentation.commands.some(action => action !== 'reject' && !blocked(action)) || !!presentation.fieldLabel && !fieldBlock);
+  useEffect(() => {
+    if (!trace || checkingRecovery || recoveryUnreadable) return;
+    const panels: CrewOpenPanel[] = [];
+    if (fresh.detail?.repairContext) panels.push('safety');
+    if (fresh.detail?.mode === 'NORMAL' || fresh.detail?.mode === 'CONDITIONAL_FT') panels.push('repair-overview');
+    if (showOfflinePreparation) panels.push('offline-preparation');
+    if (claimScope) panels.push('late-claim');
+    trace.expectPanels(panels);
+    if (fieldActionReady) trace.mark('action-ready');
+  }, [trace, checkingRecovery, recoveryUnreadable, fresh.detail, showOfflinePreparation, claimScope, fieldActionReady]);
   const chainage=crewTaskChainage(fresh.detail,!fresh.isHistory&&fresh.detail?.assignedToUserId===actor&&
     fresh.detail?.id===task.id&&fresh.detail?.projectId===task.projectId&&fresh.etag===`"${fresh.detail?.version}"`);
   return (
@@ -345,7 +360,7 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
       </CrewPressable>
       <Card style={[styles.card, styles.detailCard, styles.detailHero]}>
         {fresh.wo_code ? <DisplayCodeText value={fresh.wo_code || fresh.id} style={styles.detailId} label={crewTaskDisplayCode(fresh)} /> : null}
-        <Text style={styles.detailTitle}>{(chainage.reference?'':fresh.title) || 'Nhiệm vụ hiện trường'}</Text>
+        <Text style={styles.detailTitle} onLayout={trace ? () => trace.mark('first-detail-layout') : undefined}>{(chainage.reference?'':fresh.title) || 'Nhiệm vụ hiện trường'}</Text>
         <View style={styles.chips}>
           <CrewTaskStatus status={fresh.status} label={recovery ? `Máy chủ · ${crewStatusLabel(fresh.status)}` : crewStatusLabel(fresh.status)} />
           <Chip variant="measure-only" label={crewModeLabel(fresh.rawMode)} uppercase={false} />
@@ -421,14 +436,14 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
           </CrewPressable>
         </Card> : null}
         {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
-      {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.assignmentId,fresh.etag,fresh.detail.repairContext.bindingId,fresh.detail.repairContext.itemVersion])} projectId={task.projectId} taskId={task.id}/>:null}
-      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" presentation={onlineSource?.task === fresh ? onlineSource : undefined} /></Card> : null}
-      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} presentation={onlineSource?.task === fresh ? onlineSource : undefined} /></Card> : null}
-      {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id,fresh.detail?.assignmentId,fresh.detail?.version])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
-        assignmentId={fresh.detail?.assignmentId} editorRevision={editorRevision}
+      {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.assignmentId,fresh.etag,fresh.detail.repairContext.bindingId,fresh.detail.repairContext.itemVersion])} projectId={task.projectId} taskId={task.id} trace={trace}/>:null}
+      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" presentation={onlineSource?.task === fresh ? onlineSource : undefined} trace={trace} /></Card> : null}
+      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} presentation={onlineSource?.task === fresh ? onlineSource : undefined} trace={trace} /></Card> : null}
+      {showOfflinePreparation ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id,fresh.detail?.assignmentId,fresh.detail?.version])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+        assignmentId={fresh.detail?.assignmentId} editorRevision={editorRevision} trace={trace}
         deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
         onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
-      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} openOnEntry={openLateClaim} /> : null}
+      {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} openOnEntry={openLateClaim} trace={trace} /> : null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="folder-open" size={22} color={colors.brandGold}/></View>
@@ -466,7 +481,7 @@ export function RepairContractStatus({ task }: { task: CrewTask }) {
 }
 
 /** Validate the supplied FastTrack context before mounting the explicit repair workflow. */
-export function FastTrackRepairSummary({ task, presentation }: { task: CrewTask; presentation?: CrewRepairPresentationSource }) {
+export function FastTrackRepairSummary({ task, presentation, trace }: { task: CrewTask; presentation?: CrewRepairPresentationSource; trace?: CrewTaskOpenTrace }) {
   const detail = task.detail;
   if (detail?.mode !== 'CONDITIONAL_FT') return null;
   const ctx = detail.repairContext;
@@ -489,7 +504,7 @@ export function FastTrackRepairSummary({ task, presentation }: { task: CrewTask;
   </>;
   return <>
     <Text style={typography.titleMd}>Sửa chữa nhanh, có điều kiện</Text>
-    <NormalRepairBootstrap task={task} stage="overview" presentation={presentation} />
+    <NormalRepairBootstrap task={task} stage="overview" presentation={presentation} trace={trace} />
   </>;
 }
 
@@ -536,8 +551,8 @@ function assessmentDraftIssue(draft: FieldDraft): DraftIssue|undefined {
 }
 
 /** Explicit online repair commands. Legacy repair content remains unmounted. */
-export function NormalRepairBootstrap({ task, stage='all', presentation }: {
-  task: CrewTask; stage?:'all'|'progress'|'closeout'|'overview'; presentation?: CrewRepairPresentationSource;
+export function NormalRepairBootstrap({ task, stage='all', presentation, trace }: {
+  task: CrewTask; stage?:'all'|'progress'|'closeout'|'overview'; presentation?: CrewRepairPresentationSource; trace?: CrewTaskOpenTrace;
 }) {
   const router = useRouter();
   const result = useRepairBootstrap(task.id, { projectId: task.projectId, presentation: stage === 'overview' ? presentation : undefined });
@@ -569,13 +584,13 @@ export function NormalRepairBootstrap({ task, stage='all', presentation }: {
     const valid = () => active.current && generation === loadSequence.current && sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id));
     setLoaded(false);setBusy(false);setSignedStarted(false);setSignedFinished(false);setSignedAssessmentId(null);setHistory([]);setHistoryIdentity(null);setConfirmation(null);setDraft(null);setNotice('');
     try {
-      const rows=overviewRead ? await readRepairHistoryOverview(i) : await readRepairHistory(i,undefined,true);
+      const rows=overviewRead ? await readRepairHistoryOverview(i,undefined,trace) : await readRepairHistory(i,undefined,true);
       if(!valid())return;
       setHistoryIdentity(i);setHistory(rows);
       const activeRows=rows.filter(row=>!row.rejectionResolved);
       if(fastTrack&&rows.every(row=>row.rejectionResolved)&&task.detail?.repairContext?.status==='Assigned') {
         try {
-          const source=await readCurrentSignedRepairAssessment(i,task.detail);
+          const source=await readCurrentSignedRepairAssessment(i,task.detail,trace);
           if(valid())setSignedAssessmentId(source.assessmentId);
         }catch(error){
           // Only bounded codes are logged; never journal content or user data.
@@ -587,7 +602,7 @@ export function NormalRepairBootstrap({ task, stage='all', presentation }: {
       if(!valid())return;
       if(fastTrack&&task.detail?.repairContext?.status==='InProgress'&&!activeRows.length) {
         try {
-          await readCurrentSignedFastTrackStart(i,task.detail,true);
+          await readCurrentSignedFastTrackStart(i,task.detail,true,trace);
           if(valid())setSignedStarted(true);
         }catch{/* Online FINISH requires a current snapshot and signed START receipt. */}
       }
@@ -595,7 +610,7 @@ export function NormalRepairBootstrap({ task, stage='all', presentation }: {
       if(task.detail&&!activeRows.some(row=>row.operation==='finish')&&
         (fastTrack||activeRows.every(row=>row.operation==='attempt'||row.operation==='supplement'))) {
         try {
-          const claim=await readCurrentSignedRepairClaim(i,task.detail);
+          const claim=await readCurrentSignedRepairClaim(i,task.detail,trace);
           if(valid())setSignedFinished(activeRows.some(row=>row.operation==='attempt'||row.operation==='supplement')||claim.itemVersion===task.detail.repairContext?.itemVersion);
         }catch{/* No signed proof: existing online guards remain closed. */}
       }
@@ -608,8 +623,9 @@ export function NormalRepairBootstrap({ task, stage='all', presentation }: {
       }
       if(valid())setLoaded(true);
     }catch(e){if(valid())setNotice(repairErrorMessage(e));}
-  },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment,overviewRead]);
+  },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment,overviewRead,trace]);
   useFocusEffect(useCallback(()=>{active.current=true;void load();return()=>{active.current=false;++loadSequence.current;};},[load]));
+  useEffect(() => { if (loaded && result.status === 'ready') trace?.ready('repair-overview'); }, [loaded,result.status,trace]);
   const pending=history.find(c=>!['CONFIRMED','REJECTED'].includes(c.phase));
   const assessment=history.filter(c=>c.operation==='assessment'&&c.phase==='CONFIRMED').at(-1);
   const signedStartReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&signedStarted;

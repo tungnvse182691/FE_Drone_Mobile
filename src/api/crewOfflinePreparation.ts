@@ -261,10 +261,11 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
   return actual;
 }
 
-function signedSnapshotConsumed(rows: OfflineJournalRecord[], identity: QueueIdentity, projectId: string, taskId: string, snapshotId: string): boolean {
+function signedSnapshotConsumed(rows: readonly OfflineJournalRecord[], identity: QueueIdentity, projectId: string, taskId: string, snapshotId: string,
+  readBody: (row: OfflineJournalRecord) => { operations?: unknown } = row => JSON.parse(row.body)): boolean {
   return rows.some(r => r.projectId === projectId && sameOfflinePartition(r.identity, identity) &&
     r.phase === 'RECONCILED' && r.proof.kind === 'signed-field-batch' &&
-    (JSON.parse(r.body) as {operations?: {taskId?: string; snapshotId?: string}[]}).operations?.some(
+    (readBody(r).operations as {taskId?: string; snapshotId?: string}[] | undefined)?.some(
       op => op.taskId === taskId && op.snapshotId === snapshotId) === true);
 }
 
@@ -274,13 +275,16 @@ export async function inspectCrewOfflinePreparationState(
   projectId: string,
   taskId: string,
   serverVersion?: string,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace,
 ): Promise<CrewOfflinePreparationState> {
   let missingKeys = false;
+  let probe: Awaited<ReturnType<typeof inspectOfflineDevice>>;
   try {
     crewReadGuard(identity);
     // Read capability only. Missing aliases before enrollment are not proof of
     // unsupported hardware, and this inspection must never generate keys.
-    const {capability: cap} = await inspectOfflineDevice(identity);
+    probe = await inspectOfflineDevice(identity, trace);
+    const cap = probe.capability;
     crewReadGuard(identity);
     const reason=offlineNativeBlock(identity,cap,true);
     if(reason)return {status:'UNAVAILABLE',reason,snapshot:null,editorReady:false};
@@ -296,8 +300,9 @@ export async function inspectCrewOfflinePreparationState(
     r.identity.actor === identity.actor && r.identity.role === identity.role &&
     r.identity.environment === identity.environment && r.identity.scope === identity.scope && r.identity.partition === identity.partition;
   const journal = await openOfflineJournal(identity);
-  const rows = await journal.list();
-  crewReadGuard(identity);
+  const source = await journal.readSource(trace);
+  source.assertCurrent();
+  const rows = source.rows;
   if(missingKeys&&rows.some(r=>sameOfflinePartition(r.identity,identity)&&r.proof.kind==='enrollment')){
     return {status:'UNAVAILABLE',reason:'KEY_LOST',snapshot:null,editorReady:false};
   }
@@ -325,7 +330,7 @@ export async function inspectCrewOfflinePreparationState(
   }
 
   const snapshots = rows.filter(
-    r => r.projectId === projectId && r.proof.kind === 'snapshot' && (JSON.parse(r.body) as { taskId?: string }).taskId === taskId,
+    r => r.projectId === projectId && r.proof.kind === 'snapshot' && source.body(r).taskId === taskId,
   );
   if (snapshots.some(r => !sameOfflinePartition(r.identity, identity))) {
     return { status: 'NEEDS_CONFIRMATION', snapshot: null, editorReady: false };
@@ -348,24 +353,24 @@ export async function inspectCrewOfflinePreparationState(
   if (serverVersion && snapshot?.taskVersion && snapshot.taskVersion !== serverVersion) {
     return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
   }
-  if (signedSnapshotConsumed(rows, identity, projectId, taskId, snapshot.id)) {
+  if (signedSnapshotConsumed(rows, identity, projectId, taskId, snapshot.id, source.body)) {
     return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
   }
-  if (hasFastTrackP1Snapshot(snapshot) || JSON.parse(head.body).prepareFastTrackOffline === true) {
+  if (hasFastTrackP1Snapshot(snapshot) || source.body(head).prepareFastTrackOffline === true) {
     let authority;
     try { authority=fastTrackP1Authority(snapshot,projectId,identity.actor); }
     catch { return {status:'UNAVAILABLE',reason:'P1_AUTHORITY_INVALID',snapshot,editorReady:false}; }
     const device=reg?.receipt as DeviceRegistration|undefined;
     const clock=device?.id===snapshot.deviceRegistrationId
       ?await readFastTrackP1Time(identity,projectId,device.id,device.deviceId):null;
-    crewReadGuard(identity);
+    source.assertCurrent();
     if(!clock)return {status:'NEEDS_UPDATE',reason:'P1_TIME_ANCHOR',snapshot,editorReady:false};
     if(!withinP1Execution(clock.ms,authority))
       return {status:'UNAVAILABLE',reason:'P1_EXECUTION_EXPIRED',snapshot,editorReady:false};
   }
   let editorReady = false;
   try {
-    const editor = await readCrewEditorSource(identity, projectId, taskId);
+    const editor = await readCrewEditorSource(identity, projectId, taskId, { source, probe }, trace);
     editorReady = !!editor.detail &&
       editor.detail.version === snapshot.taskVersion &&
       editor.detail.assignmentId === snapshot.assignmentId &&
@@ -373,6 +378,7 @@ export async function inspectCrewOfflinePreparationState(
   } catch {
     editorReady = false;
   }
+  source.assertCurrent();
   return {
     status: editorReady ? 'READY' : 'PARTIAL',
     snapshot,

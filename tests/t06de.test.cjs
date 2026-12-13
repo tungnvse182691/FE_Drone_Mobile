@@ -54,7 +54,7 @@ for(const scenario of ['no task','no project','guest','wrong role','session swit
  if(scenario==='wrong role')h.state.user.role_code='REPORTER';
  if(scenario==='session switch'){h.state.token='B';h.state.user={id:'44444444-4444-4444-8444-444444444444',role_code:'REPAIR_CREW'};}
  h.guard(false);
- if(scenario==='session switch')await assert.rejects(h.configs.at(-1).queryFn({}),/crew_identity_invalid/);
+ if(scenario==='session switch')await assert.rejects(h.configs.at(-1).queryFn({signal:new AbortController().signal}),/crew_identity_invalid/);
  else assert.equal(h.mounted,0);
 });
 test('T06DE task detail offers guarded correction inspection, never a correction command',()=>{

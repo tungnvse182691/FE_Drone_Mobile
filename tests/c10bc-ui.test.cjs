@@ -40,7 +40,7 @@ function mountRepairFacts(read,isActive=()=>true){
  const identity={actor:'crew',scope:'A'};
  return mount('src/components/crew/CrewRepairFacts.tsx','CrewRepairFacts',{
   '../../api/crewSafetyWorkflow':{currentQueueIdentity:()=>identity,crewReadGuard:()=>{if(!isActive())throw Error('session');},
-   readAssignedRepairFacts:(...args)=>{assert.deepEqual(args,[identity,'project','task']);return read();}},
+   readAssignedRepairFacts:(owner,projectId,taskId,trace)=>{assert.deepEqual([owner,projectId,taskId],[identity,'project','task']);assert.equal(trace,undefined);return read();}},
   '../../offline/upload-queue':{sameQueueIdentity:isActive},'./CrewTaskFacts':{crewHistoryTime:v=>v},
  },{projectId:'project',taskId:'task'});
 }

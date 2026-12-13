@@ -92,9 +92,10 @@ function statusMeta(uiStatus: UiStatus): { label: string; summary: string; cta: 
 }
 
 /** User initiated, scoped to the assigned task. Reads persisted state on mount without mutation. */
-export function CrewOfflinePreparation({ projectId, taskId, serverVersion, assignmentId, editorRevision, onOpenLocalDraft, deemphasized = false }: {
+export function CrewOfflinePreparation({ projectId, taskId, serverVersion, assignmentId, editorRevision, onOpenLocalDraft, deemphasized = false, trace }: {
   projectId: string; taskId: string; serverVersion?: string; assignmentId?: string | null; editorRevision?: number;
   onOpenLocalDraft?: () => void; deemphasized?: boolean;
+  trace?: import('../../utils/crewTaskOpenTrace').CrewTaskOpenTrace;
 }) {
   const router = useRouter();
   const [identity] = useState(currentQueueIdentity);
@@ -121,12 +122,14 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, assig
     if (previous) await previous;
     if (!mounted.current || seq !== sequence.current || !sameQueueIdentity(identity)) return;
     const read = async () => { try {
-      const next = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion);
+      const endPreparation = trace?.begin('offline-preparation');
+      const next = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion, trace).finally(endPreparation);
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(next.status);
         setReason(next.reason);
         setSavedInfo(next.snapshot ? { downloadedAt: next.snapshot.downloadedAt, taskVersion: next.snapshot.taskVersion } : null);
         setInspectionFailed(false);
+        trace?.ready('offline-preparation');
       }
     } catch {
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
@@ -139,7 +142,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, assig
     inspection.current = operation;
     await operation;
     if (inspection.current === operation) inspection.current = null;
-  }, [identity, projectId, taskId, serverVersion]);
+  }, [identity, projectId, taskId, serverVersion, trace]);
 
   useEffect(() => {
     mounted.current = true;

@@ -387,17 +387,22 @@ function safe(value:unknown,depth=0,seen=new Set<object>()):void {
   }seen.delete(value);return;}
   throw Error('offline_journal_invalid');
 }
-function immutable(i:OfflineIntent):OfflineIntent {
+function validateIntent(i:OfflineIntent):OfflineRecord {
   if(!guid(i.id)||!guid(i.projectId)||!guid(i.identity.actor)||i.identity.role!=='REPAIR_CREW'||!i.identity.scope||
     !/^https?:\/\/[^@?#\s]+$/.test(i.identity.environment)||!/^\/[a-zA-Z0-9/-]+$/.test(i.path)||
     !/^[\x21-\x7e]{1,150}$/.test(i.key)||typeof i.body!=='string'||i.body.length>24*1024*1024)throw Error('offline_intent_invalid');
-  safe(JSON.parse(i.body));safe(i.proof);
+  const body = JSON.parse(i.body) as OfflineRecord;
+  safe(body);safe(i.proof);
+  return body;
+}
+function immutable(i:OfflineIntent):OfflineIntent {
+  validateIntent(i);
   return JSON.parse(JSON.stringify({id:i.id,identity:i.identity,projectId:i.projectId,path:i.path,key:i.key,body:i.body,proof:i.proof}));
 }
 const immutableBytes=(i:OfflineIntent)=>JSON.stringify(immutable(i));
 /** Shared strict reader for read-only recovery; does not grant dispatch authority. */
-export function decodeOfflineJournalRecord(payload:string):OfflineJournalRecord {
-  const r=JSON.parse(payload) as OfflineJournalRecord;immutable(r);
+export function decodeOfflineJournalRecord(payload:string, onBody?: (record: OfflineJournalRecord, body: OfflineRecord) => void):OfflineJournalRecord {
+  const r=JSON.parse(payload) as OfflineJournalRecord, body=validateIntent(r);
   if(r.schema!==1||!['PREPARED','IN_FLIGHT','UNKNOWN_OUTCOME','RECEIVED','RECONCILED','REJECTED','CONFLICT'].includes(r.phase))throw Error('offline_journal_invalid');
   if(r.proof.kind==='session-confirm'){
     if(r.phase!=='RECONCILED'||!guid(String(r.proof.registrationId))||typeof r.proof.confirmedScope!=='string'||r.proof.confirmedScope!==r.identity.scope||
@@ -431,6 +436,7 @@ export function decodeOfflineJournalRecord(payload:string):OfflineJournalRecord 
           !descriptors.some(d=>d.originId===i.originId&&d.kind===i.kind))) throw Error('offline_terminal_checkpoint_invalid');
     safe(r.fastTrackExpiryHistory);
   }
+  onBody?.(r, body);
   return r;
 }
 const decode=decodeOfflineJournalRecord;
@@ -439,6 +445,21 @@ export function sameOfflinePartition(a:QueueIdentity,b:QueueIdentity):boolean {
   return a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition;
 }
 const journalListeners = new Set<(owner: QueueIdentity, record: OfflineJournalRecord) => void>();
+const sourceRevisions = new Map<string, number>();
+
+export interface OfflineSourceRows {
+  identity: QueueIdentity;
+  rows: readonly OfflineJournalRecord[];
+  body: (row: OfflineJournalRecord) => OfflineRecord;
+  assertCurrent: () => void;
+}
+
+export function assertOfflineSourceIdentity(source: OfflineSourceRows, identity: QueueIdentity) {
+  if (!sameOfflinePartition(source.identity, identity) || source.identity.scope !== identity.scope) {
+    throw Error('crew_offline_source_identity_changed');
+  }
+  source.assertCurrent();
+}
 
 export function subscribeOfflineJournal(owner: QueueIdentity, onChange: (record: OfflineJournalRecord) => void, includePreparation = false) {
   const listener = (changed: QueueIdentity, record: OfflineJournalRecord) => {
@@ -451,6 +472,8 @@ export function subscribeOfflineJournal(owner: QueueIdentity, onChange: (record:
 
 export function publishQueueChange(record: OfflineJournalRecord) {
   if (!['signed-field-batch','session-confirm','revocation','enrollment','snapshot'].includes(String(record.proof.kind))) return;
+  const key = partition(record.identity);
+  sourceRevisions.set(key, (sourceRevisions.get(key) ?? 0) + 1);
   for (const listener of journalListeners) {
     try { listener(record.identity, record); } catch { /* A view listener cannot roll back a durable write. */ }
   }
@@ -481,12 +504,28 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     const r=await tx.getAllAsync<{id:string;payload:string}>('SELECT id,payload FROM local_draft WHERE kind=? AND substr(id,1,?)=? ORDER BY rowid',KIND,prefix.length,prefix);
     guard();return r;
   };
-  const decodeRows=(rows: Awaited<ReturnType<typeof readRows>>)=>rows.map(x=>{
-    const record=decode(x.payload);
+  const decodeRows=(rows: Awaited<ReturnType<typeof readRows>>, onBody?: Parameters<typeof decode>[1])=>rows.map(x=>{
+    const record=decode(x.payload, onBody);
     if(partition(record.identity)!==prefix||x.id!==prefix+record.id)throw Error('offline_owner_invalid');
     return record;
   });
   const rows=async(tx:SQLiteDatabase)=>decodeRows(await readRows(tx));
+  const sourceRead = (raw: Awaited<ReturnType<typeof readRows>>, revision: number): OfflineSourceRows => {
+    const bodies = new Map<OfflineJournalRecord, OfflineRecord>();
+    const records = decodeRows(raw, (record, body) => {
+      if (['enrollment', 'snapshot', 'signed-field-batch'].includes(String(record.proof.kind))) bodies.set(record, body);
+    });
+    const assertCurrent = () => {
+      guard();
+      if ((sourceRevisions.get(prefix) ?? 0) !== revision) throw Error('crew_offline_source_changed');
+    };
+    assertCurrent();
+    return { identity, rows: records, assertCurrent, body: record => {
+      const body = bodies.get(record);
+      if (!body) throw Error('crew_offline_source_body_invalid');
+      return body;
+    } };
+  };
   const validateDeviceRecovery=async(tx:SQLiteDatabase,old:OfflineJournalRecord,binding:DeviceRecoveryBinding)=>{
     if(!sameOfflinePartition(old.identity,owner)||!['enrollment','snapshot'].includes(String(old.proof.kind))||
       !guid(binding.deviceId)||typeof binding.signingPublicKey!=='string'||!binding.signingPublicKey||typeof binding.encryptionPublicKey!=='string'||!binding.encryptionPublicKey)throw Error('offline_device_recovery_source_invalid');
@@ -525,15 +564,35 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       });guard();publishQueueChange(next);return next;
   };
   return {
-    async list(){guard();return rows(db);},
-    async readEditorSourceFence() {
+    async list(trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace){
       guard();
-      const captured = await readRows(db);
+      const endRead = trace?.begin('journal-read');
+      const raw = await readRows(db).finally(endRead);
+      const endDecode = trace?.begin('journal-decode');
+      try { return decodeRows(raw); } finally { endDecode?.(); }
+    },
+    async readSource(trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+      guard();
+      const revision = sourceRevisions.get(prefix) ?? 0;
+      const endRead = trace?.begin('journal-read');
+      const raw = await readRows(db).finally(endRead);
+      const endDecode = trace?.begin('journal-decode');
+      try { return sourceRead(raw, revision); } finally { endDecode?.(); }
+    },
+    async readEditorSourceFence(trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+      guard();
+      const revision = sourceRevisions.get(prefix) ?? 0;
+      const endRead = trace?.begin('journal-read');
+      const captured = await readRows(db).finally(endRead);
+      const endDecode = trace?.begin('journal-decode');
+      let source: OfflineSourceRows;
+      try { source = sourceRead(captured, revision); } finally { endDecode?.(); }
       return {
-        rows: decodeRows(captured),
+        source,
         async assertUnchanged(tx: SQLiteDatabase) {
           guard();
-          const current = await readRows(tx);
+          const endRead = trace?.begin('journal-read');
+          const current = await readRows(tx).finally(endRead);
           if (captured.length !== current.length || captured.some((row, index) =>
             row.id !== current[index].id || row.payload !== current[index].payload)) throw Error('crew_editor_journal_changed');
         },

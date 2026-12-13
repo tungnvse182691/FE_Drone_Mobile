@@ -2,9 +2,9 @@ import { apiClient } from './client';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, validateCrewTaskDetail, isCrewResourceId } from './crewApi';
 import { offlineP1363, offlineSigningPublicKey } from './crewOfflineCrypto';
-import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
+import { assertOfflineSourceIdentity, openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
-import type { DeviceRecoveryBinding, OfflineJournalRecord } from './crewOfflineJournal';
+import type { DeviceRecoveryBinding, OfflineJournalRecord, OfflineSourceRows } from './crewOfflineJournal';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { uuidv4 } from '../utils/uuid';
 
@@ -13,10 +13,11 @@ export { crewOfflineNative, deviceBinding, inspectOfflineDevice };
  * Only authenticated GET receipts persisted by reconcileDeviceIntent are admitted.
  * Session adoption and uncertain revocations require separate online recovery.
  */
-export async function readLocalOfflineSources(identity:QueueIdentity,projectId:string,registrationId:string,deviceId:string,operationRows?: readonly OfflineJournalRecord[]) {
+export async function readLocalOfflineSources(identity:QueueIdentity,projectId:string,registrationId:string,deviceId:string,operationSource?: OfflineSourceRows) {
   crewReadGuard(identity);
-  const base=offlineProjectPath(projectId),rows=operationRows??await (await openOfflineJournal(identity)).list();
-  crewReadGuard(identity);
+  const base=offlineProjectPath(projectId), source=operationSource??await (await openOfflineJournal(identity)).readSource();
+  assertOfflineSourceIdentity(source,identity);
+  const rows=source.rows;
   const owned=(r:OfflineJournalRecord)=>r.projectId===projectId&&r.identity.actor===identity.actor&&
     r.identity.role===identity.role&&r.identity.environment===identity.environment&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition;
   const sessionConfirms=rows.filter(r=>owned(r)&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm');
@@ -26,7 +27,7 @@ export async function readLocalOfflineSources(identity:QueueIdentity,projectId:s
   const enrollment=rows.find(r=>r.projectId===projectId&&r.phase==='RECONCILED'&&r.proof.kind==='enrollment'&&r.path===base+'/devices'&&(r.receipt as DeviceRegistration)?.id===registrationId&&
     (owned(r)||(sameOfflinePartition(r.identity,identity)&&confirmedRegistrations.has(registrationId))));
   if(!enrollment)throw Error('offline_verified_device_not_downloaded');
-  const device=enrollment.receipt as DeviceRegistration,request=JSON.parse(enrollment.body);
+  const device=enrollment.receipt as DeviceRegistration,request=source.body(enrollment);
   validateDevice(device,identity,registrationId,deviceId);
   if(device.projectId!==projectId||request.deviceId!==deviceId||request.signingPublicKey!==device.signingPublicKey||request.encryptionPublicKey!==device.encryptionPublicKey)throw Error('offline_device_source_mismatch');
   const snapshots:SourceSnapshot[]=[];
@@ -34,16 +35,17 @@ export async function readLocalOfflineSources(identity:QueueIdentity,projectId:s
   for(const r of rows){
     if(r.projectId!==projectId||r.phase!=='RECONCILED'||r.proof.kind!=='snapshot'||r.path!==base+'/snapshots')continue;
     if(!owned(r)&&!sameOfflinePartition(r.identity,identity))continue;
-    const request=JSON.parse(r.body);
+    const request=source.body(r);
     if(request.deviceRegistrationId!==registrationId)continue;
+    if(typeof request.taskId!=='string')throw Error('offline_snapshot_source_mismatch');
     const prior=heads.get(request.taskId);
     if((prior&&r.proof.previousSnapshotIntentId!==prior.id)||(!prior&&r.proof.previousSnapshotIntentId))throw Error('offline_snapshot_lineage_invalid');
     heads.set(request.taskId,r);
     if(!owned(r)&&!confirmedSnapshots.has(r.id))continue;
     const snapshot=r.receipt as SourceSnapshot;
     validateSnapshot(snapshot,identity,{id:snapshot?.id,taskId:request.taskId,assignmentId:String(r.proof.assignmentId),deviceRegistrationId:registrationId,taskVersion:String(r.proof.taskVersion)});
-    const source=snapshot.snapshot as Record<string,unknown>;
-    if(source.id!==snapshot.taskId||source.projectId!==projectId||source.assignmentId!==snapshot.assignmentId||source.originalActorId!==identity.actor||!source.location||!Number.isFinite(Date.parse(snapshot.downloadedAt)))throw Error('offline_snapshot_source_mismatch');
+    const facts=snapshot.snapshot as Record<string,unknown>;
+    if(facts.id!==snapshot.taskId||facts.projectId!==projectId||facts.assignmentId!==snapshot.assignmentId||facts.originalActorId!==identity.actor||!facts.location||!Number.isFinite(Date.parse(snapshot.downloadedAt)))throw Error('offline_snapshot_source_mismatch');
     snapshots.push(snapshot);
   }
   return {device,snapshots};

@@ -14,9 +14,10 @@ function failPredecessor(stage:string):never {
   Object.assign(err,{repairDiagStage:stage});
   throw err;
 }
-export async function readSignedRepairPredecessor(identity:QueueIdentity,projectId:string,s:Awaited<ReturnType<typeof readOfflineCrewTask>>&{repair:ReturnType<typeof validateRepairSnapshot>},kind:string,effectId:unknown) {
+export async function readSignedRepairPredecessor(identity:QueueIdentity,projectId:string,s:Awaited<ReturnType<typeof readOfflineCrewTask>>&{repair:ReturnType<typeof validateRepairSnapshot>},kind:string,effectId:unknown,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   if(!isCrewResourceId(effectId))failPredecessor('invalid_effect_id');
-  const rows=await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
+  const rows=await (await openOfflineJournal(identity)).list(trace);crewReadGuard(identity);
   if(rows.some(row=>row.projectId===projectId&&row.proof.kind==='revocation'&&row.proof.registrationId===s.registrationId))throw Error('offline_device_revocation_requires_online_check');
   const confirmed=rows.some(row=>row.projectId===projectId&&row.phase==='RECONCILED'&&row.proof.kind==='session-confirm'&&
     sameOfflinePartition(row.identity,identity)&&row.identity.scope===identity.scope&&row.proof.confirmedScope===identity.scope&&row.proof.registrationId===s.registrationId);
@@ -58,9 +59,10 @@ function currentSignedRepairIdentity(context: RepairIdentity) {
   return identity;
 }
 
-export async function readCurrentSignedFastTrackStart(context: RepairIdentity, task: FieldTaskViewFact, requireVersion: boolean) {
+export async function readCurrentSignedFastTrackStart(context: RepairIdentity, task: FieldTaskViewFact, requireVersion: boolean,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   const identity = currentSignedRepairIdentity(context);
-  const source = await readOfflineCrewTask(identity, context.projectId, context.taskId);
+  const source = await readOfflineCrewTask(identity, context.projectId, context.taskId, undefined, trace);
   const repair = validateRepairSnapshot(source.snapshot, identity);
   const ctx = task.repairContext;
   if (task.id !== context.taskId || task.projectId !== context.projectId || task.assignedToUserId !== identity.actor ||
@@ -70,7 +72,7 @@ export async function readCurrentSignedFastTrackStart(context: RepairIdentity, t
     (requireVersion && (ctx.status !== 'InProgress' || ctx.itemVersion !== repair.itemVersion || repair.currentExecutionFinishId != null)))
     throw Error('repair_start_required');
   const start = await readSignedRepairPredecessor(identity, context.projectId, {...source, repair},
-    'REPAIR_EXECUTION_START', repair.currentExecutionStartId);
+    'REPAIR_EXECUTION_START', repair.currentExecutionStartId, trace);
   const input = (start.op.repair as OfflineRecord).start as OfflineRecord | undefined;
   if (input?.fieldFirstStartId !== task.firstStartOriginId || start.outcome.firstStartId !== task.firstStartOriginId ||
     input?.assessmentId !== repair.currentAssessmentId || start.outcome.assessmentId !== repair.currentAssessmentId)
@@ -80,15 +82,16 @@ export async function readCurrentSignedFastTrackStart(context: RepairIdentity, t
 
 /** Signed custody stays in its own journal. Legacy packets use SERVER_RECEIVED;
  * a complete NORMAL chain retains its signed, unverified claimed finish time. */
-export async function readSignedRepairClaim(identity:QueueIdentity,projectId:string,taskId:string,task:FieldTaskViewFact) {
-  const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+export async function readSignedRepairClaim(identity:QueueIdentity,projectId:string,taskId:string,task:FieldTaskViewFact,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+  const s=await readOfflineCrewTask(identity,projectId,taskId,undefined,trace);crewReadGuard(identity);
   const repair=validateRepairSnapshot(s.snapshot,identity),ctx=task.repairContext;
   if(!ctx||task.id!==taskId||task.projectId!==projectId||task.assignedToUserId!==identity.actor||
     task.assignmentId!==s.snapshot.assignmentId||task.firstStartOriginId!==repair.originalCrewFirstStartId||task.purpose!=='PostRepair'||
     ctx.packageId!==repair.packageId||ctx.itemId!==repair.itemId||ctx.bindingId!==repair.bindingId||
     ctx.mode!==(repair.mode==='Normal'?'NORMAL':'FAST_TRACK')||!['InProgress','Submitted','Reviewed','CorrectionRequired'].includes(ctx.status))throw Error('repair_finish_required');
   const source={...s,repair};
-  const finish=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_FINISH',repair.currentExecutionFinishId);crewReadGuard(identity);
+  const finish=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_FINISH',repair.currentExecutionFinishId,trace);crewReadGuard(identity);
   const input=(finish.op.repair as OfflineRecord).finish as OfflineRecord;
   const binding={actor:identity.actor,environment:identity.environment,scope:identity.scope,projectId,taskId,
     packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId,assignmentId:task.assignmentId!};
@@ -98,12 +101,13 @@ export async function readSignedRepairClaim(identity:QueueIdentity,projectId:str
   if (onlineHistory.length) {
     if (!confirmedOnlineFastTrackStart(onlineHistory,binding,repair)) throw Error('repair_finish_required');
   } else {
-    const start=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_START',repair.currentExecutionStartId);
+    const start=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_START',repair.currentExecutionStartId,trace);
     const startInput=(start.op.repair as OfflineRecord).start as OfflineRecord | undefined;
     if(start.outcome.firstStartId!==task.firstStartOriginId||startInput?.fieldFirstStartId!==task.firstStartOriginId)
       throw Error('repair_first_start_invalid');
   }
-  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(finish.op.originId));crewReadGuard(identity);
+  const endOrigin=trace?.begin('signed-origin');
+  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(finish.op.originId)).finally(endOrigin);crewReadGuard(identity);
   const outcome=actual.outcome as OfflineRecord;
   if(!actual.durableAcknowledgment||!['COMMITTED','REPLAYED'].includes(actual.state)||actual.kind!=='REPAIR_EXECUTION_FINISH'||
     actual.originId!==finish.op.originId||actual.effectId!==finish.op.effectId||actual.canonicalOriginId!==finish.op.originId||
@@ -118,8 +122,8 @@ export async function readSignedRepairClaim(identity:QueueIdentity,projectId:str
   if(repair.mode==='Normal'&&ops?.length===3&&ops[0].kind==='REPAIR_ASSESSMENT'&&ops[1].kind==='REPAIR_EXECUTION_START'&&
     ops[2].originId===finish.op.originId&&JSON.stringify(ops[1].dependencies)===JSON.stringify([ops[0].originId])&&
     JSON.stringify(ops[2].dependencies)===JSON.stringify([ops[1].originId])) {
-    const assessment=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_ASSESSMENT',ops[0].effectId);
-    const start=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_START',repair.currentExecutionStartId);crewReadGuard(identity);
+    const assessment=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_ASSESSMENT',ops[0].effectId,trace);
+    const start=await readSignedRepairPredecessor(identity,projectId,source,'REPAIR_EXECUTION_START',repair.currentExecutionStartId,trace);crewReadGuard(identity);
     const startInput=(start.op.repair as OfflineRecord).start as OfflineRecord;
     if(assessment.op.originId!==ops[0].originId||start.op.originId!==ops[1].originId||
       ops.some(op=>op.snapshotId!==finish.op.snapshotId)||startInput.assessmentId!==assessment.op.effectId||
@@ -133,8 +137,8 @@ export async function readSignedRepairClaim(identity:QueueIdentity,projectId:str
     itemVersion:String(repair.itemVersion),signedFinishOriginId:String(finish.op.originId),timeBasis};
 }
 
-export async function readCurrentSignedRepairClaim(context:FieldContext,task:FieldTaskViewFact) {
-  return readSignedRepairClaim(currentSignedRepairIdentity(context),context.projectId,context.taskId,task);
+export async function readCurrentSignedRepairClaim(context:FieldContext,task:FieldTaskViewFact,trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+  return readSignedRepairClaim(currentSignedRepairIdentity(context),context.projectId,context.taskId,task,trace);
 }
 
 function sameReadback(a:unknown,b:unknown):boolean {
@@ -145,16 +149,18 @@ function sameReadback(a:unknown,b:unknown):boolean {
 }
 
 /** A signed assessment remains signed custody; it is never inserted into the online journal. */
-export async function readSignedRepairAssessment(identity:QueueIdentity,projectId:string,taskId:string,task:FieldTaskViewFact):Promise<SignedAssessmentSource> {
-  const s=await readOfflineCrewTask(identity,projectId,taskId);crewReadGuard(identity);
+export async function readSignedRepairAssessment(identity:QueueIdentity,projectId:string,taskId:string,task:FieldTaskViewFact,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace):Promise<SignedAssessmentSource> {
+  const s=await readOfflineCrewTask(identity,projectId,taskId,undefined,trace);crewReadGuard(identity);
   const repair=validateRepairSnapshot(s.snapshot,identity),ctx=task.repairContext;
   if(!ctx||task.mode!=='CONDITIONAL_FT'||ctx.mode!=='FAST_TRACK'||repair.mode!=='FastTrack'||
     task.id!==taskId||task.projectId!==projectId||task.assignedToUserId!==identity.actor||task.purpose!=='PostRepair'||
     task.assignmentId!==s.snapshot.assignmentId||task.firstStartOriginId!==repair.originalCrewFirstStartId||
     ctx.packageId!==repair.packageId||ctx.itemId!==repair.itemId||ctx.bindingId!==repair.bindingId||
     ctx.itemVersion!==repair.itemVersion||ctx.status!=='Assigned'||repair.currentExecutionStartId!=null||repair.currentExecutionFinishId!=null)throw Error('repair_assessment_source_changed');
-  const a=await readSignedRepairPredecessor(identity,projectId,{...s,repair},'REPAIR_ASSESSMENT',repair.currentAssessmentId);crewReadGuard(identity);
-  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(a.op.originId));crewReadGuard(identity);
+  const a=await readSignedRepairPredecessor(identity,projectId,{...s,repair},'REPAIR_ASSESSMENT',repair.currentAssessmentId,trace);crewReadGuard(identity);
+  const endOrigin=trace?.begin('signed-origin');
+  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(a.op.originId)).finally(endOrigin);crewReadGuard(identity);
   if(!actual||!actual.durableAcknowledgment||!['COMMITTED','REPLAYED'].includes(actual.state)||actual.kind!=='REPAIR_ASSESSMENT'||
     actual.originId!==a.op.originId||actual.effectId!==a.op.effectId||actual.canonicalOriginId!==a.op.originId||
     !sameReadback(actual.outcome,a.outcome))throw Error('repair_assessment_source_changed');
@@ -184,8 +190,8 @@ export async function readSignedRepairAssessment(identity:QueueIdentity,projectI
     packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId,assignmentId:task.assignmentId!},
     assessmentId:String(a.op.effectId),firstStartId:task.firstStartOriginId!,itemVersion:ctx.itemVersion};
 }
-export async function readCurrentSignedRepairAssessment(context:FieldContext,task:FieldTaskViewFact) {
+export async function readCurrentSignedRepairAssessment(context:FieldContext,task:FieldTaskViewFact,trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   const identity=currentQueueIdentity();
   if(!identity||identity.actor!==context.actor||identity.scope!==context.scope||identity.environment!==context.environment)throw Error('repair_session_changed');
-  return readSignedRepairAssessment(identity,context.projectId,context.taskId,task);
+  return readSignedRepairAssessment(identity,context.projectId,context.taskId,task,trace);
 }

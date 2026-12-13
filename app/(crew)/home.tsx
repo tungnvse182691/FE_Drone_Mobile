@@ -1,6 +1,7 @@
 import React from 'react';
 import { ImageBackground, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
+import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
@@ -161,7 +162,7 @@ export default function CrewHomeScreen() {
               <CrewHomeTaskPressable
                 key={task.id}
                 disabled={!task.projectId || !task.version}
-                onPress={() => router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}
+                onPress={() => router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, ...crewTaskOpenParam('home') } })}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !task.projectId || !task.version }}
                 android_ripple={{ color: '#1A1D2029', foreground: true }}

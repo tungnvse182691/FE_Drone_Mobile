@@ -162,7 +162,7 @@ test('T06B PREPARED version change blocks POST, while PENDING keeps original rep
 });
 test('T06B mount/remount only reads; detail actions never navigate into legacy execution',async()=>{
  const h=harness();let mutations=0,reads=0;const routes=[];
- const react={createElement:(type,props,...children)=>({type,props,children}),useState:value=>[value,()=>{}],useRef:value=>({current:value}),useCallback:f=>f};
+ const react={createElement:(type,props,...children)=>({type,props,children}),useState:value=>[value,()=>{}],useRef:value=>({current:value}),useCallback:f=>f,useEffect:()=>{}};
  const m=load('app/(crew)/wo-detail.tsx',{
   react,'react-native':{StyleSheet:{create:x=>x},Platform:{select:x=>x.default}},'expo-router':{useFocusEffect:f=>f(),useRouter:()=>({push:r=>routes.push(r)})},
   '../../src/utils/crew-chainage':load('src/utils/crew-chainage.ts'),

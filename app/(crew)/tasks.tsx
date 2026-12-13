@@ -37,6 +37,7 @@ import { crewTaskDisplayCode, displayCode } from '../../src/utils/display-code';
 import { fieldRecoveryDestination, fieldRecoveryForTask, fieldRecoverySummary, fieldRecoveryTitle } from '../../src/api/crewFieldTaskRecovery';
 import { useCrewFieldTaskRecovery } from '../../src/hooks/useCrewFieldTaskRecovery';
 import type { CrewRepairPresentationSource } from '../../src/hooks/useRepairBootstrap';
+import { createCrewTaskOpenTrace, crewTaskOpenParam, type CrewTaskOpenTrace } from '../../src/utils/crewTaskOpenTrace';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -82,7 +83,7 @@ export function crewReadError(error: unknown): string {
   if (status === 404) return 'Không tìm thấy nhiệm vụ trong phạm vi của bạn.';
   return 'Không tải được dữ liệu nhiệm vụ. Vui lòng thử lại.';
 }
-export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true) {
+export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true, trace?: CrewTaskOpenTrace) {
   const client = useQueryClient();
   const identity = useCrewIdentity();
   const environment = apiClient.defaults?.baseURL ?? '';
@@ -95,7 +96,7 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
           current.user.must_change_password || !['AUTHENTICATED', 'REFRESHING'].includes(current.status) ||
           (apiClient.defaults?.baseURL ?? '') !== environment) throw Error('crew_inbox_session_changed');
     },
-  }, filters);
+  }, filters, trace);
   const queryKey = [...options.queryKey, environment];
   const inputValid = requested && options.enabled !== false;
   const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled && inputValid, refetchOnMount: false });
@@ -121,7 +122,7 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
   let foreign = false;
   const status = (query.error as { response?: { status?: number } })?.response?.status;
   const transient = query.isError && (status == null || status === 408 || status === 429 || status >= 500);
-  if (identity.enabled && (!query.isError || transient)) for (const page of query.data?.pages ?? []) for (const item of page.items) {
+  if (identity.enabled && inputValid && (!query.isError || transient)) for (const page of query.data?.pages ?? []) for (const item of page.items) {
     if (!item.crewId || item.crewId.toLowerCase() !== identity.user!.id.toLowerCase()) { foreign = true; continue; }
     if (!isCrewResourceId(item.assignmentId)) { foreign = true; continue; }
     const key = item.assignmentId.toLowerCase();
@@ -197,7 +198,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
   </Card>;
 }
 /** Mount children only after an owner-scoped detail read. A new sid unmounts old task UI. */
-type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number, onlineSource?: CrewRepairPresentationSource) => React.ReactNode } |
+type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number, onlineSource?: CrewRepairPresentationSource, trace?: CrewTaskOpenTrace) => React.ReactNode } |
   { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
 function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
 const onlineTaskReads = new WeakSet<CrewTask>();
@@ -210,11 +211,13 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const [editorRevision, setEditorRevision] = useState(0);
   const client = useQueryClient();
   const pathname = usePathname();
-  const params = useLocalSearchParams<{ id?: string; projectId?: string; local?: string; signed?: string }>();
+  const params = useLocalSearchParams<{ id?: string; projectId?: string; local?: string; signed?: string; openTrace?: string }>();
   const explicitLocal = localDraft && (params.local === '1' || params.signed === '1');
   const id = typeof params.id === 'string' ? params.id : '';
   const needsProject = isCrewResourceId(id) && params.projectId == null;
-  const inbox = useCrewInbox({}, false, needsProject);
+  const trace = useMemo(() => pathname.endsWith('/wo-detail') ? createCrewTaskOpenTrace(params.openTrace) : undefined,
+    [pathname, params.openTrace, params.id, params.projectId]);
+  const inbox = useCrewInbox({}, false, needsProject, trace);
   const matches = needsProject ? inbox.tasks.filter(t => t.id.toLowerCase() === id.toLowerCase()) : [];
   const item = matches.length === 1 ? matches[0] : undefined;
   const projectId = typeof params.projectId === 'string' ? params.projectId : item?.projectId ?? '';
@@ -236,19 +239,27 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
       if (explicitLocal) {
         const owner = currentQueueIdentity();
         if (!owner) throw Error('crew_editor_session_changed');
-        const saved = await readCrewEditorSource(owner, projectId, id);
+        const saved = await readCrewEditorSource(owner, projectId, id, undefined, trace);
         assertCurrent();
         signal.throwIfAborted();
         setDetailRead({ key: detailReadKey, task: saved, online: false });
         return saved;
       }
       try {
-      const response = await getFieldInspectionTaskDetailReal(projectId, id, signal);
+      trace?.mark('boundary-API-080-dispatch');
+      const endRead = trace?.begin('API-080');
+      const response = await getFieldInspectionTaskDetailReal(projectId, id, signal).finally(endRead);
+      trace?.mark('boundary-API-080-finished');
       assertCurrent();
       signal.throwIfAborted();
-      validateCrewTaskDetail(response.data, response.etag, projectId, id, inbox.user!.id);
-      const detailTask = crewTaskFromWire({ id, projectId, crewId: response.data.assignedToUserId!, mode: response.data.mode ?? '',
-        status: response.data.status ?? '', version: response.data.version!, defectIds: [response.data.defectId], policyVersionId: null }, response.data, response.etag);
+      const endValidation = trace?.begin('detail-validation');
+      let detailTask: CrewTask;
+      try {
+        validateCrewTaskDetail(response.data, response.etag, projectId, id, inbox.user!.id);
+        detailTask = crewTaskFromWire({ id, projectId, crewId: response.data.assignedToUserId!, mode: response.data.mode ?? '',
+          status: response.data.status ?? '', version: response.data.version!, defectIds: [response.data.defectId], policyVersionId: null }, response.data, response.etag);
+      } finally { endValidation?.(); }
+      trace?.mark('online-authority-ready');
       onlineTaskReads.add(detailTask);
       setDetailRead({ key: detailReadKey, task: detailTask, online: true });
       return detailTask;
@@ -261,7 +272,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
         if (!cancelled && localDraft && crewLocalReadUnavailable(error)) {
           const owner = currentQueueIdentity();
           if (owner) try {
-            const saved = await readCrewEditorSource(owner, projectId, id);
+            const saved = await readCrewEditorSource(owner, projectId, id, undefined, trace);
             assertCurrent();
             signal.throwIfAborted();
             setDetailRead({ key: detailReadKey, task: saved, online: false });
@@ -307,13 +318,13 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     const owner = currentQueueIdentity();
     if (!owner) return;
     const lifetime = new AbortController();
-    void retainCrewEditorSource(owner, retainTask, lifetime.signal).then(changed => {
+    void retainCrewEditorSource(owner, retainTask, lifetime.signal, trace).then(changed => {
       if (changed && !lifetime.signal.aborted) setEditorRevision(value => value + 1);
     }).catch(() => {
       // Offline status is independently read from verified durable storage.
     });
     return () => lifetime.abort();
-  }, [retainTask]));
+  }, [retainTask, trace]));
   const executionRoute = /\/(progress|complete|repair-correction)$/.test(pathname);
   const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
   const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
@@ -343,7 +354,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     // Only this mounted boundary's current online read enables online actions.
     ? localDraft && props.localDraftFallback && (readUnavailable || (verified && !verified.online))
       ? props.localDraftFallback(task, () => { void refetch({ cancelRefetch: false }); }, query.isFetching)
-      : verified ? props.children(task, editorRevision, onlineSource) : <ActivityIndicator color={colors.secondary} />
+      : verified ? props.children(task, editorRevision, onlineSource, trace) : <ActivityIndicator color={colors.secondary} />
     : verified?.online && isOperational(task) ? props.children(task) : null}</React.Fragment>;
 }
 
@@ -541,7 +552,7 @@ export default function CrewTasksScreen() {
               disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
               onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
-                : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId } })}>
+                : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, ...crewTaskOpenParam('list') } })}>
               <View style={v2.taskCardHeader}>
                 <View style={[v2.modeChip, { backgroundColor: crewHomeModeTone(task.task_mode).background }]}>
                   <Text style={[typography.labelSm, v2.modeChipText, { color: crewHomeModeTone(task.task_mode).foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>

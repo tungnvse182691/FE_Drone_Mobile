@@ -182,21 +182,22 @@ export function retainedLateClaimSources(rows: readonly OfflineJournalRecord[], 
   }));
 }
 
-export async function readLateClaimSources(identity: QueueIdentity, scope: LateClaimScope) {
+export async function readLateClaimSources(identity: QueueIdentity, scope: LateClaimScope, trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   crewReadGuard(identity);
-  const rows = await (await openOfflineJournal(identity)).list();
+  const rows = await (await openOfflineJournal(identity)).list(trace);
   crewReadGuard(identity);
   return retainedLateClaimSources(rows.filter(row=>sameOfflinePartition(row.identity,identity)), scope, identity.actor);
 }
 
-export async function confirmLateClaimSources(identity: QueueIdentity, scope: LateClaimScope) {
-  const sources = await readLateClaimSources(identity,scope);
+export async function confirmLateClaimSources(identity: QueueIdentity, scope: LateClaimScope, trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+  const sources = await readLateClaimSources(identity,scope,trace);
   if (!sources.length) return sources;
-  await assertLateClaimAssignment(identity,scope);
+  const endDetail=trace?.begin('API-080');
+  await assertLateClaimAssignment(identity,scope).finally(endDetail);
   const confirmed: RetainedLateClaimSource[] = [];
   for (const source of sources) {
     try {
-      await verifyRetainedOrigin(identity,scope,source.startOriginId,false);
+      await verifyRetainedOrigin(identity,scope,source.startOriginId,false,trace);
     } catch (error) {
       if ((error as Error)?.message === 'late_claim_source_invalid') continue;
       throw error;
@@ -239,12 +240,14 @@ export async function assertLateClaimAssignment(identity: QueueIdentity, scope: 
   return data;
 }
 
-async function verifyRetainedOrigin(identity: QueueIdentity, scope: LateClaimScope, origin: string, finish: boolean) {
-  const rows = await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
+async function verifyRetainedOrigin(identity: QueueIdentity, scope: LateClaimScope, origin: string, finish: boolean,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+  const rows = await (await openOfflineJournal(identity)).list(trace);crewReadGuard(identity);
   const source = retainedLateClaimOperations(rows.filter(row=>sameOfflinePartition(row.identity,identity)),scope,identity.actor)
     .map(pair=>finish?pair.finish:pair.start).find(member=>member?.operation.originId===origin);
   if (!source) throw Error('late_claim_source_invalid');
-  const fact = await readOfflineResource<OfflineItemReceipt>(identity, scope.projectId, 'origins', origin);
+  const endOrigin=trace?.begin('signed-origin');
+  const fact = await readOfflineResource<OfflineItemReceipt>(identity, scope.projectId, 'origins', origin).finally(endOrigin);
   crewReadGuard(identity);
   const batch = source.row.receipt as OfflineBatchReceipt, admission = fact.admission;
   if (fact.originId !== origin || fact.durableAcknowledgment !== false ||

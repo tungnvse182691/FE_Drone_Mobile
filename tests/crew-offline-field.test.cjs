@@ -205,13 +205,28 @@ for(const phase of ['RECEIVED','UNKNOWN_OUTCOME'])test('takeover REPAIR prevents
 function fixture(status='NewAssigned'){
  const identity={actor:id(),role:'REPAIR_CREW',environment:'http://fixture/api/v1',scope:'A',partition:'fixture'},project=id(),task=id(),device=id(),registration=id();
  const snapshot={id:id(),taskId:task,assignmentId:id(),originalActorId:identity.actor,deviceRegistrationId:registration,taskVersion:'AAAAAAAAB9E=',snapshot:{id:task,projectId:project,originalActorId:identity.actor,status,repair:null,location:{}}};snapshot.snapshot.assignmentId=snapshot.assignmentId;
- const protocol=load('src/api/crewOfflineProtocol.ts');let active=true,saved=null,calls=0;
+ const protocol=load('src/api/crewOfflineProtocol.ts');let active=true,saved=null,calls=0,reads=0,probes=0;
  const rows=[{projectId:project,proof:{kind:'enrollment'},receipt:{id:registration}}];
+ const snapshotRow={identity,projectId:project,phase:'RECONCILED',proof:{kind:'snapshot'},body:JSON.stringify({taskId:task}),receipt:snapshot};
  const guard=()=>{if(!active)throw Error('session_changed');};
-let editorSource=null;
- const module=load('src/api/crewOfflineField.ts',{'./crewFieldDraft':load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewOfflineEditorStorage':{readValidatedCrewEditorTask:async(_i,_p,_t,snap)=>{if(!editorSource?.detail||editorSource.detail.version!==snap.taskVersion||editorSource.detail.assignmentId!==snap.assignmentId||editorSource.detail.assignedToUserId!==snap.originalActorId)throw Error('crew_editor_snapshot_changed');return editorSource;}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({deviceId:device}),readLocalOfflineSources:async()=>({device:{id:registration},snapshots:[snapshot]})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:guard},'./crewAssignmentAuthority':{hasCrewAssignmentEnded:async()=>false},'./crewOfflineJournal':{openOfflineJournal:async()=>({list:async()=>rows}),sameOfflinePartition:(a,b)=>!!(a&&b&&a.actor===b.actor&&a.environment===b.environment&&a.partition===b.partition&&a.role===b.role)},'./crewOfflineProtocol':protocol,'../offline/crewSignedSync':{prepareSignedFieldBatch:async(...args)=>{guard();calls++;saved=args;return {phase:'PREPARED',body:await protocol.canonicalOfflineAttached(id(),registration,args[3],'test-only',sha)};}},'../offline/checksum':{generateChecksum:sha},'../utils/uuid':{uuidv4:id}});
- return {module,identity,project,task,snapshot,device,registration,rows,setEditor:v=>{editorSource=v;},get saved(){return saved;},get calls(){return calls;},switch:()=>active=false};
+ let editorSource=null;
+ const source={identity,get rows(){return [...rows,snapshotRow];},body:r=>JSON.parse(r.body),assertCurrent:guard};
+ const journal={openOfflineJournal:async()=>({list:async()=>rows,readSource:async()=>{reads++;return source;}}),
+  assertOfflineSourceIdentity:(operation,owner)=>{assert.equal(operation,source);assert.equal(owner,identity);guard();},
+  sameOfflinePartition:(a,b)=>!!(a&&b&&a.actor===b.actor&&a.environment===b.environment&&a.partition===b.partition&&a.role===b.role)};
+ const module=load('src/api/crewOfflineField.ts',{'./crewFieldDraft':load('src/api/crewFieldDraft.ts',new Proxy({},{has:()=>true,get:()=>({})})),'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewOfflineEditorStorage':{readValidatedCrewEditorTask:async(_i,_p,_t,snap)=>{if(!editorSource?.detail||editorSource.detail.version!==snap.taskVersion||editorSource.detail.assignmentId!==snap.assignmentId||editorSource.detail.assignedToUserId!==snap.originalActorId)throw Error('crew_editor_snapshot_changed');return editorSource;}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>{probes++;return {deviceId:device};},readLocalOfflineSources:async(_i,_p,_r,_d,operation)=>{assert.equal(operation,source);return {device:{id:registration},snapshots:[snapshot]};}},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:guard},'./crewAssignmentAuthority':{hasCrewAssignmentEnded:async()=>false,crewAssignmentEndRevision:()=>0},'./crewOfflineJournal':journal,'./crewOfflineProtocol':protocol,'../offline/crewSignedSync':{prepareSignedFieldBatch:async(...args)=>{guard();calls++;saved=args;return {phase:'PREPARED',body:await protocol.canonicalOfflineAttached(id(),registration,args[3],'test-only',sha)};}},'../offline/checksum':{generateChecksum:sha},'../utils/uuid':{uuidv4:id}});
+ return {module,identity,project,task,snapshot,device,registration,rows,source,setEditor:v=>{editorSource=v;},get saved(){return saved;},get calls(){return calls;},get reads(){return reads;},get probes(){return probes;},switch:()=>active=false};
 }
+
+test('snapshot validation reuses a journal read and a native probe only when supplied for the same operation',async()=>{
+ const h=fixture();
+ assert.equal((await h.module.readOfflineCrewTask(h.identity,h.project,h.task)).snapshot,h.snapshot);
+ assert.equal(h.reads,1);assert.equal(h.probes,1);
+ assert.equal((await h.module.readOfflineCrewTask(h.identity,h.project,h.task,{source:h.source,probe:{deviceId:h.device}})).snapshot,h.snapshot);
+ assert.equal(h.reads,1);assert.equal(h.probes,1);
+ await h.module.readOfflineCrewTask(h.identity,h.project,h.task);
+ assert.equal(h.reads,2);assert.equal(h.probes,2);
+});
 
 function submissionFixture(){
  const h=fixture('InProgress'),origin=id();

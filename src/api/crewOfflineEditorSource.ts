@@ -1,16 +1,17 @@
 import { openDatabase, initDatabase } from '../offline/database';
 import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import { isCrewResourceId, validateCrewTaskDetail, type CrewTask } from './crewApi';
-import { readOfflineCrewTask } from './crewOfflineField';
+import { readOfflineCrewTask, type OfflineTaskReadOperation } from './crewOfflineField';
 import { CREW_EDITOR_SOURCE_KIND, crewEditorSourceKey, readValidatedCrewEditorTask } from './crewOfflineEditorStorage';
 import { crewAssignmentEndRevision, hasCrewAssignmentEnded } from './crewAssignmentAuthority';
 import { openOfflineJournal } from './crewOfflineJournal';
+import type { CrewTaskOpenTrace } from '../utils/crewTaskOpenTrace';
 
 const activeRetains = new Map<string, symbol>();
 
 /** API-080 is retained for editing after a transport failure. It never grants
  * server mutation authority; the signed producer still reads its own snapshot. */
-export async function retainCrewEditorSource(identity: QueueIdentity, task: CrewTask, signal?: AbortSignal): Promise<boolean> {
+export async function retainCrewEditorSource(identity: QueueIdentity, task: CrewTask, signal?: AbortSignal, trace?: CrewTaskOpenTrace): Promise<boolean> {
   if (!sameQueueIdentity(identity) || identity.role !== 'REPAIR_CREW' || !task.detail || !task.etag ||
       !isCrewResourceId(task.projectId) || !isCrewResourceId(task.id)) throw Error('crew_editor_source_invalid');
   validateCrewTaskDetail(task.detail, task.etag, task.projectId, task.id, identity.actor);
@@ -26,9 +27,9 @@ export async function retainCrewEditorSource(identity: QueueIdentity, task: Crew
     if (revision !== crewAssignmentEndRevision(identity, task.projectId, task.id)) throw Error('field_assignment_reassigned');
   };
   try {
-    const fence = await (await openOfflineJournal(identity)).readEditorSourceFence();
+    const fence = await (await openOfflineJournal(identity)).readEditorSourceFence(trace);
     guard();
-    const source = await readOfflineCrewTask(identity, task.projectId, task.id, fence.rows);
+    const source = await readOfflineCrewTask(identity, task.projectId, task.id, { source: fence.source }, trace);
     guard();
     if (task.detail.version !== source.snapshot.taskVersion ||
         task.detail.assignmentId !== source.snapshot.assignmentId ||
@@ -41,6 +42,7 @@ export async function retainCrewEditorSource(identity: QueueIdentity, task: Crew
     const editorTask = { ...task, detail: { ...task.detail, locationReferences: undefined } };
     const payload = JSON.stringify({ identity, task: editorTask, snapshotId: source.snapshot.id });
     let changed = false;
+    const endTransaction = trace?.begin('sqlite-retain-transaction');
     await db.withExclusiveTransactionAsync(async tx => {
       guard();
       if (await hasCrewAssignmentEnded(identity, task.projectId, task.id, tx)) throw Error('field_assignment_reassigned');
@@ -56,7 +58,7 @@ export async function retainCrewEditorSource(identity: QueueIdentity, task: Crew
       guard();
       if (result.changes !== 1) throw Error('crew_editor_storage_conflict');
       changed = true;
-    });
+    }).finally(endTransaction);
     guard();
     return changed;
   } finally {
@@ -66,9 +68,11 @@ export async function retainCrewEditorSource(identity: QueueIdentity, task: Crew
 
 /** Only the exact authenticated actor/session/environment and current reconciled
  * snapshot may reopen the saved editor. A stale task version cannot be used. */
-export async function readCrewEditorSource(identity: QueueIdentity, projectId: string, taskId: string): Promise<CrewTask> {
+export async function readCrewEditorSource(identity: QueueIdentity, projectId: string, taskId: string, operation?: OfflineTaskReadOperation, trace?: CrewTaskOpenTrace): Promise<CrewTask> {
   if (!sameQueueIdentity(identity) || identity.role !== 'REPAIR_CREW' ||
       !isCrewResourceId(projectId) || !isCrewResourceId(taskId)) throw Error('crew_editor_session_changed');
-  const source = await readOfflineCrewTask(identity, projectId, taskId);
-  return readValidatedCrewEditorTask(identity, projectId, taskId, source.snapshot);
+  const source = await readOfflineCrewTask(identity, projectId, taskId, operation, trace);
+  const task = await readValidatedCrewEditorTask(identity, projectId, taskId, source.snapshot);
+  source.assertCurrent();
+  return task;
 }

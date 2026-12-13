@@ -39,13 +39,15 @@ test('read-only capability distinguishes fresh missing keys from lost registered
   const deps={
    './crewSafetyWorkflow':{crewReadGuard:()=>{if(!active)throw Error('session_changed');}},
    './crewOfflineDevice':{inspectOfflineDevice:async()=>{if(mode==='probe-error')throw Error('native_probe_error');if(mode==='session-change')active=false;return {capability:missing};}},
-   './crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>{reads++;return {list:async()=>rows};}},
+   './crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({readSource:async()=>{
+    reads++;return {identity,rows,assertCurrent:()=>{if(!active)throw Error('session_changed');}};
+   }})},
    './crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)??{}});
   const inspect=()=>m.exports.inspectCrewOfflinePreparationState(identity,'project','task');
   if(mode==='probe-error'||mode==='session-change'){await assert.rejects(inspect(),mode==='probe-error'?/native_probe_error/:/session_changed/);assert.equal(reads,0);}
-  else {const result=await inspect();assert.equal(result.status,mode==='fresh'?'NOT_DOWNLOADED':'UNAVAILABLE');assert.equal(result.reason,mode==='fresh'?undefined:'KEY_LOST');assert.equal(JSON.stringify(rows),before);}
+  else {const result=await inspect();assert.equal(result.status,mode==='fresh'?'NOT_DOWNLOADED':'UNAVAILABLE');assert.equal(result.reason,mode==='fresh'?undefined:'KEY_LOST');assert.equal(reads,1);assert.equal(JSON.stringify(rows),before);}
  }
 });
 
@@ -68,7 +70,7 @@ test('editor source survives a new module instance but rejects stale snapshot an
  const snapshot={id:'snapshot-1',taskVersion:'v1',assignmentId:'assignment',originalActorId:'crew'};
  const rows=new Map(),db={withExclusiveTransactionAsync:async fn=>fn(db),runAsync:async(_sql,key,_kind,payload)=>{rows.set(key,payload);return {changes:1};},getFirstAsync:async(_sql,key)=>rows.has(key)?{payload:rows.get(key)}:null};
  let current=identity,journalRevision=0,waitForSource;
- const deps={'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../offline/upload-queue':{sameQueueIdentity:(a,b=current)=>a.actor===b.actor&&a.scope===b.scope&&a.environment===b.environment&&a.partition===b.partition},'./crewApi':{isCrewResourceId:()=>true,validateCrewTaskDetail:()=>{}},'./crewOfflineField':{readOfflineCrewTask:async()=>{const wait=waitForSource;waitForSource=null;if(wait)await wait;return {snapshot};}},'./crewAssignmentAuthority':{hasCrewAssignmentEnded:async()=>false,crewAssignmentEndRevision:()=>0},'./crewOfflineJournal':{openOfflineJournal:async()=>({readEditorSourceFence:async()=>{const revision=journalRevision;return {rows:[],assertUnchanged:async()=>{if(journalRevision!==revision)throw Error('crew_editor_journal_changed');}};}})}};
+ const deps={'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../offline/upload-queue':{sameQueueIdentity:(a,b=current)=>a.actor===b.actor&&a.scope===b.scope&&a.environment===b.environment&&a.partition===b.partition},'./crewApi':{isCrewResourceId:()=>true,validateCrewTaskDetail:()=>{}},'./crewOfflineField':{readOfflineCrewTask:async()=>{const wait=waitForSource;waitForSource=null;if(wait)await wait;return {snapshot,assertCurrent:()=>{}};}},'./crewAssignmentAuthority':{hasCrewAssignmentEnded:async()=>false,crewAssignmentEndRevision:()=>0},'./crewOfflineJournal':{openOfflineJournal:async()=>({readEditorSourceFence:async()=>{const revision=journalRevision;return {source:{rows:[]},assertUnchanged:async()=>{if(journalRevision!==revision)throw Error('crew_editor_journal_changed');}};}})}};
  const loadFile=(file,extra={})=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>extra[n]??deps[n],Date,JSON});return m.exports;};
  const storage=loadFile('src/api/crewOfflineEditorStorage.ts');
  const editor=loadFile('src/api/crewOfflineEditorSource.ts',{'./crewOfflineEditorStorage':storage});
@@ -100,13 +102,24 @@ test('preparation marks a consumed signed snapshot for explicit refresh without 
  const snapshot={id:'snapshot',taskId:'task',taskVersion:'v1',assignmentId:'assignment',originalActorId:'crew'};
  const base=[{id:'registration',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'enrollment'},receipt:{id:'registration'}},
   {id:'snapshot-row',identity,projectId:'project',phase:'RECONCILED',proof:{kind:'snapshot'},body:JSON.stringify({taskId:'task'}),receipt:snapshot}];
- for(const mode of ['consumed','fresh','foreign-environment','other-task','pending']){
-  const batch={identity:mode==='foreign-environment'?{...identity,environment:'other'}:identity,projectId:'project',phase:mode==='pending'?'PREPARED':'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:mode==='other-task'?'other':'task',snapshotId:mode==='fresh'?'previous-snapshot':'snapshot',kind:'REPAIR_ASSESSMENT'}]})};
+ for(const mode of ['consumed','fresh','foreign-environment','other-task','pending','revoked-during-editor']){
+  const snapshotId=['fresh','revoked-during-editor'].includes(mode)?'previous-snapshot':'snapshot';
+  const batch={identity:mode==='foreign-environment'?{...identity,environment:'other'}:identity,projectId:'project',phase:mode==='pending'?'PREPARED':'RECONCILED',proof:{kind:'signed-field-batch'},body:JSON.stringify({operations:[{taskId:mode==='other-task'?'other':'task',snapshotId,kind:'REPAIR_ASSESSMENT'}]})};
   const rows=[...base,batch],before=JSON.stringify(rows),m={exports:{}};
-  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>({capability:ready})},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({list:async()=>rows})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},'./crewOfflineEditorSource':{readCrewEditorSource:async()=>({detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}})}};
+  let reads=0,probes=0,current=true;
+  const probe={capability:ready};
+  const bodies=new Map(rows.filter(r=>r.body).map(r=>[r,JSON.parse(r.body)]));
+  const source={identity,rows,body:r=>bodies.get(r),assertCurrent:()=>{if(!current)throw Error('crew_offline_source_changed');}};
+  const deps={'./crewSafetyWorkflow':{crewReadGuard:()=>{}},'./crewOfflineDevice':{inspectOfflineDevice:async()=>{probes++;return probe;}},'./crewOfflineJournal':{sameOfflinePartition,openOfflineJournal:async()=>({readSource:async()=>{reads++;return source;}})},'./crewOfflineWorkflow':{requireOfflineNativeAcceptance:()=>{},offlineNativeBlock},'./crewOfflineEditorSource':{readCrewEditorSource:async(_i,_p,_t,operation)=>{
+   assert.equal(operation.probe,probe);assert.equal(operation.source,source);
+   if(mode==='revoked-during-editor')current=false;
+   return {detail:{version:'v1',assignmentId:'assignment',assignedToUserId:'crew'}};
+  }}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewOfflinePreparation.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??p1Dependency(n)??{}});
-  const result=await m.exports.inspectCrewOfflinePreparationState(identity,'project','task','v1');
-  assert.equal(result.status,mode==='consumed'?'NEEDS_UPDATE':'READY',mode);
+  const result=m.exports.inspectCrewOfflinePreparationState(identity,'project','task','v1');
+  if(mode==='revoked-during-editor')await assert.rejects(result,/crew_offline_source_changed/);
+  else assert.equal((await result).status,mode==='consumed'?'NEEDS_UPDATE':'READY',mode);
+  assert.equal(reads,1);assert.equal(probes,1);
   assert.equal(JSON.stringify(rows),before);
  }
 });
@@ -372,4 +385,23 @@ test('recovery download flow confirms device before old pending snapshot, then c
   assert.ok(rows.find(r=>r.proof.kind==='session-confirm').proof.snapshotIds.includes(snapshot.id));
   assert.equal(h.calls.filter(c=>c.method==='POST').length,1);
  }finally{h.close();}
+});
+
+test('a decoded partition read cannot be reused after a durable revocation in SQLite', async () => {
+ const h=interruptedDeviceFixture();
+ try {
+  const journal=await h.journal.openOfflineJournal(h.old);
+  const enrollment=await h.prepare('enrollment');
+  const captured=await journal.readSource();
+  assert.equal(captured.rows.length,1);
+  assert.equal(captured.body(captured.rows[0]).deviceId,h.device.deviceId);
+  assert.equal(captured.rows[0].body,enrollment.body);
+  assert.throws(()=>h.journal.assertOfflineSourceIdentity(captured,h.owner),/identity_changed/);
+  await journal.prepare({id:id(),identity:h.old,projectId:h.project,path:`/projects/${h.project}/offline/devices/${h.device.id}/revoke`,
+   key:id(),body:JSON.stringify({reason:'fixture'}),proof:{kind:'revocation',registrationId:h.device.id}});
+  assert.throws(()=>captured.assertCurrent(),/crew_offline_source_changed/);
+  const fresh=await journal.readSource();
+  assert.equal(fresh.rows.at(-1).proof.kind,'revocation');
+  fresh.assertCurrent();
+ } finally { h.close(); }
 });
