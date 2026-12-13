@@ -14,6 +14,24 @@ test('Operator storage failures retain HTTP status without leaking signed URL or
  await assert.rejects(noEtag.putDroneStorageBytes('http://storage.test',new Uint8Array([1]),'video/mp4'),/part_etag_missing/);
 });
 
+test('Operator storage forwards pause to fetch and blocks a pre-aborted PUT',async()=>{
+ const controller=new AbortController();
+ let calls=0, requestSignal;
+ const api=load(async(_url,init)=>{
+  calls++;
+  requestSignal=init.signal;
+  return new Promise((_resolve,reject)=>requestSignal.addEventListener('abort',()=>reject(Error('fetch aborted')),{once:true}));
+ });
+ const put=()=>api.putDroneStorageBytes('https://storage.test/part',new Uint8Array([1]),'video/mp4',controller.signal);
+ const rejected=assert.rejects(put(),/fetch aborted/);
+ assert.equal(requestSignal.aborted,false);
+ controller.abort();
+ await rejected;
+ assert.equal(requestSignal.aborted,true);
+ await assert.rejects(put(),/drone_upload_paused/);
+ assert.equal(calls,1);
+});
+
 function errorResponse(xml,status=403){let reads=0,cancelled=0;const chunks=[Buffer.from(xml)];return {response:{ok:false,status,headers:{get:()=>null},body:{getReader:()=>({read:async()=>{reads++;return chunks.length?{done:false,value:chunks.shift()}:{done:true};},cancel:async()=>{cancelled++;},releaseLock:()=>{}})}},counts:()=>({reads,cancelled})};}
 test('Operator retains only allowlisted storage code, never raw diagnostics or credentials',async()=>{
  for(const code of ['AccessDenied','SignatureDoesNotMatch','RequestExpired','ExpiredToken','RequestTimeTooSkewed','NoSuchUpload']){

@@ -154,7 +154,7 @@ async function sealFile(file:DroneLocalFile,owner:{actor:string;environment:stri
   return {...file,vault};
 }
 /** Verify the upload source once, then read only the requested multipart ranges. */
-export async function openDroneFileReader(file: DroneLocalFile) {
+export async function openDroneFileReader(file: DroneLocalFile, signal?: AbortSignal) {
   file = { ...file, ...(file.vault !== undefined ? { vault: { ...file.vault } } : {}) };
   assertStoragePolicy(file);
   const owner=identity();
@@ -167,12 +167,24 @@ export async function openDroneFileReader(file: DroneLocalFile) {
   const stamp = vault === null ? fileStamp(source) : null;
   const ownerIsCurrent = () => JSON.stringify(identity()) === JSON.stringify(owner);
   // Watch events and file timestamps cannot prove byte continuity across operations.
-  if (!vault) await withSession(guard => hashLocalSource(file, source, stamp, guard));
+  if (!vault) {
+    const startedAt = clock();
+    await withSession(guard => hashLocalSource(file, source, stamp, guard));
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.info('[OperatorPreparation]', JSON.stringify({
+        completed: 'RECHECK', stageMs: clock() - startedAt, size: file.size,
+        nativeDigest: typeof source.digest === 'function',
+      }));
+    }
+  }
 
   async function withSession<T>(run: (guard: () => void) => Promise<T>): Promise<T> {
     let invalid = false;
     const unsubscribe = useAuthStore.subscribe(() => { if (!ownerIsCurrent()) invalid = true; });
-    const guard = () => { if (invalid || !ownerIsCurrent()) throw Error('drone_file_session_changed'); };
+    const guard = () => {
+      if (invalid || !ownerIsCurrent()) throw Error('drone_file_session_changed');
+      if (signal?.aborted) throw Error('drone_upload_paused');
+    };
     try { guard(); return await run(guard); } finally { unsubscribe(); }
   }
 

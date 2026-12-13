@@ -292,6 +292,50 @@ test('Operator one press transfers verified video then submits and reads the dat
  assert.equal(s.nodes().filter(n=>n.type==='ActivityIndicator').length,0);s.unmount();
 });
 
+test('Operator pause aborts the active attempt and waits for explicit resume after journal readback',async()=>{
+ const file={...saved,taskId:id(2),projectId:id(3)};
+ const drain=deferred(), readback=deferred(), attempts=[];
+ let holdReadback=false;
+ const task={id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',scope:[],version:'version'};
+ const s=drone('upload',{
+  getOperatorSurveyTaskDetailReal:async()=>({data:task,etag:'"version"'}),
+  listEligibleOperatorDronesReal:async()=>({items:[{id:id(7)}],nextCursor:null}),
+ },{params:{taskId:id(2),projectId:id(3)},modules:{
+  '../../src/api/droneSelectionJournal':{openDroneSelectionJournal:async()=>({read:async()=>({droneId:id(7)}),close(){}})},
+  '../../src/api/droneTaskJournal':{openDroneUploadJournal:async()=>({read:async()=>{if(holdReadback)await readback.promise;return [];},close(){}})},
+  '../../src/api/droneLocalFiles':{openDroneLocalFiles:async()=>({list:async()=>[file],close(){}}),openDroneFileReader:async()=>()=>{}},
+  '../../src/api/droneDatasetWorkflow':{
+   orchestrateDroneUpload:async plan=>{
+    attempts.push(plan);
+    await plan.openReader(plan.signal);
+    if(attempts.length===1){await drain.promise;return {fileId:id(8)};}
+    throw Error('end of explicit resume fixture');
+   },
+   submitDroneDataset:async()=>assert.fail('paused attempt cannot submit even if a late upload result appears'),
+  },
+ }});
+ try{
+  s.render();await s.flush();await useSaved(s);await s.flush();
+  s.nodes().find(n=>n.type==='RecordingDateTimeField').props.onChangeText('2026-11-14 08:30');await s.flush();
+  const submit=()=>s.nodes().find(n=>n.props.title==='Nộp bộ dữ liệu 4K RGB');
+  const stalePress=submit().props.onPress;
+  stalePress();await s.flush();
+  assert.equal(attempts.length,1);
+  const stop=s.nodes().find(n=>n.props.title==='Dừng tải lên');
+  stop.props.onPress();await s.flush();
+  assert.ok(attempts[0].signal.aborted);
+  assert.ok(s.nodes().some(n=>n.props.title==='Đang dừng…'&&n.props.disabled));
+  holdReadback=true;drain.resolve();await s.flush();
+  stalePress();await s.flush();
+  assert.equal(attempts.length,1);
+  holdReadback=false;readback.resolve();await s.flush();
+  assert.equal(attempts.length,1);
+  submit().props.onPress();await s.flush();
+  assert.equal(attempts.length,2);
+  assert.equal(attempts[1].signal.aborted,false);
+ }finally{s.unmount();}
+});
+
 test('Operator corrects a retained warranty rejection with video only and preserves legacy file references', async () => {
  const file={...saved,taskId:id(2),projectId:id(3)};
  const telemetry={...file,key:id(6),kind:'TELEMETRY',name:'retained.srt'};

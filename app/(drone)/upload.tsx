@@ -50,7 +50,7 @@ export default function DroneUploadScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const sending = useRef(false);
-  const pauseRequested = useRef(false);
+  const uploadAbort = useRef<AbortController | null>(null);
   const [pausePending, setPausePending] = useState(false);
   const [uploadIntents, setUploadIntents] = useState<DroneUploadIntent[]>([]);
   const [videoFile, setVideoFile] = useState<DroneLocalFile | null>(null);
@@ -126,6 +126,7 @@ export default function DroneUploadScreen() {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  useEffect(() => () => uploadAbort.current?.abort(), [scope.key]);
 
   useEffect(() => {
     let active = true;
@@ -454,10 +455,16 @@ export default function DroneUploadScreen() {
   };
   const handleStartSubmitDataset = async () => {
     const isCurrent=scope.capture();
-    if(!isCurrent()||sending.current||savingDraft.current||copying||draftLoading||!params.taskId||!videoFile?.checksumSha256||!selectedDroneId||datasetLocksDraft||recordingTimeNeedsCorrection||!journalReady)return;
-    pauseRequested.current=false;setPausePending(false);
+    if(!mounted.current||!isCurrent()||sending.current||savingDraft.current||copying||draftLoading||!params.taskId||!videoFile?.checksumSha256||!selectedDroneId||datasetLocksDraft||recordingTimeNeedsCorrection||!journalReady)return;
+    const controller = new AbortController();
+    uploadAbort.current = controller;
+    if (typeof __DEV__ !== 'undefined' && __DEV__) console.info('[OperatorUploadAction]', 'SUBMIT_PRESSED');
+    setPausePending(false);
     sending.current=true;setSubmitting(true);setSubmitError(null);setReceived(false);setTransferPhase(null);setTransferMessage('Đang chuẩn bị gửi…');
-    const guard=()=>{if(!isCurrent()||!mounted.current)throw Error('operator_session_changed');};
+    const guard=()=>{
+      if(!isCurrent()||!mounted.current)throw Error('operator_session_changed');
+      if(controller.signal.aborted)throw Error('drone_upload_paused');
+    };
     try {
       if(!recordedDate)throw Error('recorded_at_invalid');
       // Persist the form before the first upload HTTP request. Logout must not
@@ -483,18 +490,19 @@ export default function DroneUploadScreen() {
       const upload = await orchestrateDroneUpload({
         taskId:params.taskId,projectId:videoFile.projectId,targetId:params.taskId,
         file:{id:videoFile.key,uri:videoFile.uri,name:videoFile.name,sizeBytes:videoFile.size,checksumSha256:videoFile.checksumSha256,purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},
-        ...(retainedVerification ? {resumeVerificationKey:retainedVerification.key} : {openReader:()=>{
-          guard();showUpload();return openDroneFileReader(videoFile);
+        ...(retainedVerification ? {resumeVerificationKey:retainedVerification.key} : {openReader:(signal?:AbortSignal)=>{
+          guard();showUpload();return openDroneFileReader(videoFile,signal);
         }}),
-        timing:{},shouldPause:()=>pauseRequested.current||!isCurrent()||!mounted.current,
+        signal:controller.signal,
+        timing:{},
         onVerificationPending:showVerification,onProgress:(sent,total)=>{
-          if(isCurrent()&&mounted.current){
+          if(isCurrent()&&mounted.current&&!controller.signal.aborted){
             showUpload();setUploadProgress(Math.floor(sent*100/total));
             const now=uploadRateNow();setRateSample(previous=>uploadRateSample(previous,sent,total,now));
           }
         },
       });
-      guard();if(pauseRequested.current)throw Error('drone_upload_paused');
+      guard();
       const videoId = upload.fileId!;
       setVerifiedFiles(previous=>[...new Set([...previous,videoFile.key])]);setUploadProgress(100);setTransferPhase(null);setTransferMessage('Máy chủ đã xác minh video');
       const current=await getOperatorSurveyTaskDetailReal(params.taskId,undefined,{requireFreshEtag:true});guard();
@@ -505,7 +513,6 @@ export default function DroneUploadScreen() {
       let cursor: string|null=null,eligible=false,pages=0;
       do {const page=await listEligibleOperatorDronesReal(params.taskId,cursor,100);guard();eligible=page.items.some(item=>item.id===selectedDroneId);cursor=page.nextCursor;pages++;}while(!eligible&&cursor&&pages<20);
       if(!eligible)throw Error('drone_device_unavailable');
-      if(pauseRequested.current)throw Error('drone_upload_paused');
       const plan: DroneDatasetPlan={taskId:params.taskId,projectId:current.data.projectId,ifMatch:current.etag,payload:{videoFileIds:[videoId],telemetryFileIds:[],deviceId:selectedDroneId,recordedAt:recordedDate.toISOString(),scope:current.data.scope,pairs:[{videoFileId:videoId,telemetryFileId:null,timeOffsetMilliseconds:0}]}};
       setTransferPhase(null);setTransferMessage('Đang nộp bộ dữ liệu…');
       const result=await submitDroneDataset(plan);guard();setPendingDataset(result);await confirmDataset(result,isCurrent);
@@ -514,15 +521,28 @@ export default function DroneUploadScreen() {
         setSubmitError(null);setTransferPhase('VERIFY');setUploadProgress(100);setTransferMessage(verificationMessage);
       } else {setSubmitError(submitFailure(error));setTransferMessage('Tệp và tiến trình đã lưu trên thiết bị.');}
     }}
-    finally {sending.current=false;if(isCurrent()&&mounted.current){setSubmitting(false);setPausePending(false);await readDatasetIntent();}}
+    finally {
+      try { if (isCurrent() && mounted.current) await readDatasetIntent(); }
+      finally {
+        uploadAbort.current = null;
+        sending.current = false;
+        if (mounted.current) { setSubmitting(false); setPausePending(false); }
+      }
+    }
+  };
+  const handlePauseUpload = () => {
+    if (!uploadAbort.current || uploadAbort.current.signal.aborted) return;
+    if (typeof __DEV__ !== 'undefined' && __DEV__) console.info('[OperatorUploadAction]', 'PAUSE_PRESSED');
+    setPausePending(true);
+    uploadAbort.current.abort();
   };
   const handleCancelUpload = (intent: DroneUploadIntent) => {
     const isCurrent=scope.capture();
     if(!isCurrent()||sending.current||!intent.uploadId)return;
     const reconcile=intent.cancelRequest?.phase==='UNKNOWN';
-    Alert.alert(reconcile?'Kiểm tra kết quả hủy?':'Hủy phiên tải lên?', reconcile?'Đọc trạng thái phiên đã lưu trên máy chủ. Tệp gốc và nháp vẫn được giữ trên thiết bị.':'Các phần trên máy chủ sẽ không được nộp. Tệp gốc và nháp vẫn được giữ trên thiết bị.',[
+    Alert.alert(reconcile?'Kiểm tra kết quả hủy?':'Hủy phiên tải lên?', reconcile?'Gửi lại yêu cầu hủy cho cùng phiên và đọc kết quả từ máy chủ. Tệp gốc và nháp vẫn được giữ trên thiết bị.':'Các phần trên máy chủ sẽ không được nộp. Tệp gốc và nháp vẫn được giữ trên thiết bị.',[
       {text:'Giữ phiên',style:'cancel'},
-      {text:reconcile?'Đọc trạng thái':'Hủy tải lên',style:reconcile?'default':'destructive',onPress:()=>{void (async()=>{
+      {text:reconcile?'Đối soát hủy':'Hủy tải lên',style:reconcile?'default':'destructive',onPress:()=>{void (async()=>{
         if(!isCurrent()||sending.current)return;
         sending.current=true;setSubmitting(true);setCancelling(true);setSubmitError(null);setTransferPhase(null);setTransferMessage('Đang xử lý yêu cầu hủy…');
         try {
@@ -668,7 +688,7 @@ export default function DroneUploadScreen() {
       </View>
       {submitting&&transferPhase!==null?<View accessibilityRole="progressbar" accessibilityLabel="Tiến trình tải tệp" accessibilityValue={{min:0,max:100,now:uploadProgress}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${uploadProgress}%`}]}/></View>:null}
       {submitting&&transferPhase==='UPLOAD'&&!pausePending?<UploadTransferRate sample={rateSample}/>:null}
-      {submitting&&transferPhase==='UPLOAD'?<Button appearance="warm" title={pausePending?'Đang dừng…':'Dừng tải lên'} variant="secondary" disabled={pausePending} onPress={()=>{pauseRequested.current=true;setPausePending(true);}}/>:null}
+      {submitting&&transferPhase==='UPLOAD'?<Button appearance="warm" title={pausePending?'Đang dừng…':'Dừng tải lên'} variant="secondary" disabled={pausePending} onPress={handlePauseUpload}/>:null}
     {pendingDataset&&!submitting?<View style={styles.recoveryActions}>
       {datasetAccepted?<Button appearance="warm" title="Đọc lại kết quả nộp" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReplay?<Button appearance="warm" title="Gửi lại đúng yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset(true)}/>:pendingDataset.status==='PREPARED'?<Button appearance="warm" title="Tiếp tục nộp yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReconciliation?<Button appearance="warm" title="Kiểm tra lại nhiệm vụ" variant="secondary" onPress={()=>void handleDatasetReconciliation()}/>:null}
     </View>:null}

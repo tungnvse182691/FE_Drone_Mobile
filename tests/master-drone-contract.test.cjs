@@ -100,7 +100,7 @@ test('operator cancel 409 reads the session and never claims cancellation', asyn
   });
   await assert.rejects(h.api.cancelOperatorUploadSession(h.taskId, id(5)), /upload_not_cancellable/);
   assert.equal(cancelCalls, 1); assert.equal(readCalls, 1);
-  assert.equal(h.getUpdated().status, 'PARTS_IN_PROGRESS');
+  assert.equal(h.getUpdated().status, 'VERIFY_PENDING');
   assert.equal(h.getUpdated().error.code, 'upload_not_cancellable');
 });
 
@@ -128,18 +128,40 @@ test('cancel timeout preserves request and must not mark upload failed', async (
   assert.equal(h.getUpdated().error.code,'cancel_unknown');
 });
 
-for (const status of ['UPLOADING', 'FAILED', 'VERIFYING', 'VERIFIED']) test(`unknown cancel reconciles ${status} without another POST`, async () => {
-  let writes = 0, reads = 0;
+for (const status of ['VERIFYING', 'VERIFIED']) test(`cancel replay with conflict reads back ${status}`, async () => {
+  const calls = [];
   const intent = {key:id(20),kind:'DRONE_UPLOAD_INTENT',taskId:id(11),uploadId:id(5),status:'PARTS_IN_PROGRESS',cancelRequest:{requestedAt:'2026-11-15T01:00:00Z',phase:'UNKNOWN'}};
   const h = loadCancelWorkflow({intent,
-    cancel:async()=>{writes++;throw Error('must not replay');},
-    getSession:async uploadId=>{reads++;return {id:uploadId,status};},
+    cancel:async uploadId=>{calls.push(['post',uploadId]);throw {response:{status:409}};},
+    getSession:async uploadId=>{calls.push(['get',uploadId]);return {id:uploadId,status};},
   });
-  await assert.rejects(h.api.cancelOperatorUploadSession(h.taskId,id(5)), /cancel_readback_pending|upload_not_cancellable/);
-  assert.equal(writes,0);assert.equal(reads,1);
+  await assert.rejects(h.api.cancelOperatorUploadSession(h.taskId,id(5)), /upload_not_cancellable/);
+  assert.deepEqual(calls,[['post',id(5)],['get',id(5)]]);
   assert.equal(intent.cancelRequest.requestedAt,'2026-11-15T01:00:00Z');
   assert.notEqual(intent.error?.code,'upload_cancelled');
-  assert.equal(intent.cancelRequest.phase,['VERIFYING','VERIFIED'].includes(status)?'REJECTED':'UNKNOWN');
+  assert.equal(intent.cancelRequest.phase,'REJECTED');
+  assert.equal(intent.status,'VERIFY_PENDING');
+});
+
+test('ambiguous cancel replays the same id and confirms via readback', async () => {
+  const calls = [];
+  const requestedAt = '2026-11-15T01:00:00Z';
+  const parts = [{partNumber:1,etag:'"durable-etag"',sizeBytes:32}];
+  const intent = {key:id(20),kind:'DRONE_UPLOAD_INTENT',taskId:id(11),uploadId:id(5),status:'PARTS_IN_PROGRESS',parts,cancelRequest:{requestedAt,phase:'UNKNOWN'}};
+  const h = loadCancelWorkflow({intent,
+    cancel:async (...args)=>{
+      calls.push(['post',...args]);
+      assert.equal(intent.cancelRequest.phase,'UNKNOWN');
+      return {id:args[0],status:'FAILED',failureCode:'upload_cancelled'};
+    },
+    getSession:async uploadId=>{calls.push(['get',uploadId]);return {id:uploadId,status:'FAILED'};},
+  });
+  await h.api.cancelOperatorUploadSession(h.taskId,id(5));
+  assert.deepEqual(calls,[['post',id(5)],['get',id(5)]]);
+  assert.equal(intent.cancelRequest.requestedAt,requestedAt);
+  assert.equal(intent.cancelRequest.phase,'CONFIRMED');
+  assert.equal(intent.error.code,'upload_cancelled');
+  assert.equal(intent.parts,parts);
 });
 
 test('overlapping cancel actions share the upload lock and send only one POST',async()=>{

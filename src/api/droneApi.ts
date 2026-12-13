@@ -562,8 +562,10 @@ export async function createOperatorUploadSessionReal(
     checksumSha256: string;
   },
   idempotencyKey: string,
+  signal?: AbortSignal,
 ): Promise<UploadSessionResponseDto> {
   const res = await apiClient.post<UploadSessionResponseDto>('/uploads', payload, {
+    signal,
     headers: { 'Idempotency-Key': idempotencyKey },
   });
   return res.data;
@@ -575,8 +577,9 @@ export async function createOperatorUploadSessionReal(
  */
 export async function getOperatorUploadSessionReal(
   uploadId: string,
+  signal?: AbortSignal,
 ): Promise<UploadSessionResponseDto> {
-  const res = await apiClient.get<UploadSessionResponseDto>(`/uploads/${encodeURIComponent(uploadId)}`);
+  const res = await apiClient.get<UploadSessionResponseDto>(`/uploads/${encodeURIComponent(uploadId)}`, { signal });
   return res.data;
 }
 
@@ -601,11 +604,12 @@ export async function getOperatorUploadPartUrlsReal(
   uploadId: string,
   partNumbers: number[],
   idempotencyKey: string,
+  signal?: AbortSignal,
 ): Promise<UploadPartUrlsResponseDto> {
   const res = await apiClient.post<UploadPartUrlsResponseDto>(
     `/uploads/${encodeURIComponent(uploadId)}/part-urls`,
     { partNumbers },
-    { headers: { 'Idempotency-Key': idempotencyKey } },
+    { headers: { 'Idempotency-Key': idempotencyKey }, signal },
   );
   return res.data;
 }
@@ -617,9 +621,10 @@ export async function putUploadPartBytesDirect(
   url: string,
   bytes: ArrayBuffer | Blob | Uint8Array,
   mediaType: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   const { putDroneStorageBytes } = await import('./droneStorageTransfer');
-  return putDroneStorageBytes(url, bytes, mediaType);
+  return putDroneStorageBytes(url, bytes, mediaType, signal);
 }
 
 /**
@@ -634,11 +639,13 @@ export async function completeOperatorUploadReal(
   },
   ifMatch: string,
   idempotencyKey: string,
+  signal?: AbortSignal,
 ): Promise<UploadSessionResponseDto> {
   const res = await apiClient.post<UploadSessionResponseDto>(
     `/uploads/${encodeURIComponent(uploadId)}/complete`,
     payload,
     {
+      signal,
       headers: {
         'Idempotency-Key': idempotencyKey,
         'If-Match': formatStrongIfMatch(ifMatch),
@@ -654,8 +661,9 @@ export async function completeOperatorUploadReal(
  */
 export async function getOperatorFileMetadataReal(
   fileId: string,
+  signal?: AbortSignal,
 ): Promise<FileMetadataResponseDto> {
-  const res = await apiClient.get<FileMetadataResponseDto>(`/files/${encodeURIComponent(fileId)}`);
+  const res = await apiClient.get<FileMetadataResponseDto>(`/files/${encodeURIComponent(fileId)}`, { signal });
   return res.data;
 }
 

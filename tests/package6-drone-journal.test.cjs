@@ -322,7 +322,7 @@ function loadUploadWorkflow(journalFactory, api={}, auth, wait=(fn)=>queueMicrot
  const renewal={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/uploadPartUrlRenewal.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:renewal,exports:renewal.exports,Date:UploadFixtureDate});
  deps['./uploadPartUrlRenewal']=renewal.exports;
- const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneDatasetWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date:options.clock??UploadFixtureDate,Set,Map,JSON,setTimeout:wait,__DEV__:options.dev??false,console:options.console??{info(){}}});return mod.exports;
+ const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneDatasetWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date:options.clock??UploadFixtureDate,Set,Map,JSON,AbortController,setTimeout:wait,clearTimeout:options.clearTimeout??clearTimeout,process:{env:{EXPO_PUBLIC_OPERATOR_VIDEO_PART_WORKERS:options.workers}},__DEV__:options.dev??false,console:options.console??{info(){}}});return mod.exports;
 }
 test('Drone upload orchestration persists before transport and distinguishes complete from verified',async()=>{
  const updates=[],intent={key:id(20),status:'PREPARED',uploadId:null,fileId:null,version:null,ifMatch:null};let prepared=false;
@@ -350,7 +350,7 @@ function uploadScenario(initial={}, options={}) {
  const openJournal=async()=>({prepare:async()=>({...intent}),update:async(k,p)=>{
   await options.beforeUpdate?.(p);Object.assign(intent,p);return {...intent};
  },close(){options.onClose?.();}});
- const restart=()=>loadUploadWorkflow(openJournal,{},options.auth,undefined,options);
+ const restart=()=>loadUploadWorkflow(openJournal,{},options.auth,options.setTimeout,options);
  const workflow=restart();
  const session=()=>({id:id(41),fileId:id(42),status:phase,partSizeBytes:2,version:v,expiresAt:'2026-11-20T00:00:00Z'});
  const transport={readTask:async()=>({data:{id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'AAAAAAAAAAE='},etag:'"AAAAAAAAAAE="'}),
@@ -576,7 +576,10 @@ test('Operator completion timeout retries immutable completion after GET without
  const saved=JSON.stringify(f.intent.completeRequest),puts=f.calls.filter(c=>c[0]==='put').length;
  await f.workflow.orchestrateDroneUpload(f.plan,f.transport);
  assert.equal(f.calls.filter(c=>c[0]==='put').length,puts);assert.equal(JSON.stringify(f.intent.completeRequest),saved);
- assert.deepEqual(f.calls.find(c=>c[0]==='lost-complete')[1].slice(1),f.calls.find(c=>c[0]==='complete').slice(1));
+ const [uploadId,body,version,key,signal]=f.calls.find(c=>c[0]==='lost-complete')[1];
+ assert.equal(uploadId,id(41));
+ assert.ok(signal instanceof AbortSignal);
+ assert.deepEqual([body,version,key],f.calls.find(c=>c[0]==='complete').slice(1));
 });
 test('Operator lost completion already verified is read back without another write',async()=>{
  const f=uploadScenario();f.transport.complete=async()=>{f.set('VERIFIED');throw Error('lost response');};
@@ -732,6 +735,104 @@ test('Two Operator PUTs merge out-of-order ACKs through one durable write queue'
  assert.doesNotMatch(JSON.stringify(logs),/storage\.example|etag-|sid/);
 });
 
+test('Operator flag admits three PUTs for one foreground video and completes once in part order',async()=>{
+ const f=parallelUpload({workers:'3'}), h=holdPartPuts(f);
+ const upload=f.workflow.orchestrateDroneUpload(f.plan,f.transport);
+ await Promise.all(h.parts.map(part=>part.started.promise));
+ assert.equal(h.peak(),3);
+ const other={...f.plan,taskId:id(6),targetId:id(6)};
+ await assert.rejects(f.workflow.orchestrateDroneUpload(other,{
+  ...f.transport,readTask:async()=>assert.fail('second foreground must not dispatch'),
+ }),/drone_upload_busy/);
+ h.parts[2].response.resolve();
+ h.parts[0].response.resolve();
+ await drainMicrotasks();
+ assert.deepEqual(receiptNumbers(f.intent.parts),[1,3]);
+ assert.equal(f.calls.some(([operation])=>operation==='complete'),false);
+ h.parts[1].response.resolve();
+ assert.equal((await upload).status,'VERIFIED');
+ const completions=f.calls.filter(([operation])=>operation==='complete');
+ assert.equal(completions.length,1);
+ assert.deepEqual(Array.from(completions[0][1].parts,part=>[part.partNumber,part.etag]),[
+  [1,'etag-1'],[2,'etag-3'],[3,'etag-5'],
+ ]);
+});
+
+for(const recover of [true,false]) test(`Operator retries HTTP 503 once for the same part (${recover?'success':'still unavailable'})`,async()=>{
+ const delays=[], progress=[], attempts=[], reads=[];
+ const f=parallelUpload({workers:'3',setTimeout:(fn,delay)=>{delays.push(delay);return setImmediate(fn);},clearTimeout:clearImmediate});
+ const open=f.plan.openReader, send=f.transport.putPart;
+ f.plan.openReader=async()=>{
+  const read=await open();
+  return Object.assign(async(offset,length)=>{reads.push([offset,length]);return read(offset,length);},{supportsParallelReads:true});
+ };
+ f.plan.onProgress=bytes=>progress.push(bytes);
+ f.transport.putPart=async(url,bytes,...args)=>{
+  const part=Number(url.at(-1));
+  attempts.push({part,bytes});
+  if(part===2 && (!recover || attempts.filter(attempt=>attempt.part===2).length===1)) throw {response:{status:503}};
+  return send(url,bytes,...args);
+ };
+ const upload=f.workflow.orchestrateDroneUpload(f.plan,f.transport);
+ if(recover) assert.equal((await upload).status,'VERIFIED');
+ else await assert.rejects(upload,error=>error.response.status===503);
+ assert.deepEqual(delays,[1000]);
+ assert.deepEqual(reads,[[0,2],[2,2],[4,1]]);
+ assert.deepEqual(attempts.map(attempt=>attempt.part),[1,2,3,2]);
+ assert.equal(attempts[1].bytes,attempts[3].bytes);
+ assert.deepEqual(progress,recover?[0,2,3,5]:[0,2,3]);
+ assert.deepEqual(receiptNumbers(f.intent.parts),recover?[1,2,3]:[1,3]);
+ assert.equal(f.calls.filter(([operation])=>operation==='complete').length,Number(recover));
+});
+
+test('Operator pause aborts an active PUT and a pending retry, then resume sends only missing parts',async()=>{
+ const retryWaiting=deferred(), putWaiting=deferred(), durable=deferred();
+ let retryCleared=false;
+ const f=parallelUpload({workers:'3',setTimeout:(_fn,delay)=>{
+  assert.equal(delay,1000);retryWaiting.resolve();return 'retry-timer';
+ },clearTimeout:timer=>{assert.equal(timer,'retry-timer');retryCleared=true;},beforeUpdate:patch=>{
+  if(patch.parts?.some(part=>part.partNumber===1))durable.resolve();
+ }});
+ const controller=new AbortController(), attempted=[];
+ const send=f.transport.putPart;
+ f.transport.putPart=async(url,bytes,type,signal)=>{
+  const part=Number(url.at(-1));attempted.push(part);
+  if(part===2)throw {response:{status:503}};
+  if(part===3){
+   putWaiting.resolve();
+   await new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(Error('transport aborted')),{once:true}));
+  }
+  return send(url,bytes,type,signal);
+ };
+ const paused=assert.rejects(f.workflow.orchestrateDroneUpload({...f.plan,signal:controller.signal},f.transport),/drone_upload_paused/);
+ await Promise.all([retryWaiting.promise,putWaiting.promise,durable.promise]);
+ controller.abort();
+ await paused;
+ assert.ok(retryCleared);
+ assert.deepEqual(attempted,[1,2,3]);
+ assert.deepEqual(receiptNumbers(f.intent.parts),[1]);
+ assert.equal(f.calls.some(([operation])=>operation==='complete'),false);
+ f.transport.putPart=async(url,...args)=>{attempted.push(Number(url.at(-1)));return send(url,...args);};
+ assert.equal((await f.restart().orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.deepEqual(attempted,[1,2,3,2,3]);
+ assert.equal(f.calls.filter(([operation])=>operation==='create').length,1);
+ assert.equal(f.calls.filter(([operation])=>operation==='complete').length,1);
+});
+
+test('Operator pause at the durable Complete boundary blocks POST until explicit resume',async()=>{
+ const controller=new AbortController();
+ const f=parallelUpload({workers:'3',beforeUpdate:patch=>{
+  if(patch.completeRequest)controller.abort();
+ }});
+ await assert.rejects(f.workflow.orchestrateDroneUpload({...f.plan,signal:controller.signal},f.transport),/drone_upload_paused/);
+ assert.ok(f.intent.completeRequest);
+ assert.deepEqual(receiptNumbers(f.intent.parts),[1,2,3]);
+ assert.equal(f.calls.some(([operation])=>operation==='complete'),false);
+ assert.equal((await f.restart().orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.equal(f.calls.filter(([operation])=>operation==='put').length,3);
+ assert.equal(f.calls.filter(([operation])=>operation==='complete').length,1);
+});
+
 for(const stop of ['timeout','pause','journal write']) test('Parallel Operator drains sibling PUT before '+stop+' recovery',async()=>{
  const writeFailed=deferred();
  let paused=false, closed=0, rejectAck=stop==='journal write';
@@ -813,8 +914,9 @@ test('Parallel Operator expiry on both workers replays one URL issuance and rene
  assert.equal(f.intent.partUrlRequest.history.length,1);
 });
 
-test('Parallel Operator stops dispatch and rejects late ACKs after reassignment',async()=>{
+for(const pause of [false,true]) test(`Parallel Operator rejects late ACKs after reassignment${pause?' while pausing':''}`,async()=>{
  const f=parallelUpload(), h=holdPartPuts(f);
+ const controller=new AbortController();
  const readTask=f.transport.readTask, secondAuthority=deferred();
  let reads=0;
  f.transport.readTask=async()=>{
@@ -823,8 +925,9 @@ test('Parallel Operator stops dispatch and rejects late ACKs after reassignment'
   await secondAuthority.promise;
   return {...current,data:{...current.data,operatorId:id(99)}};
  };
- const upload=assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_assignment_changed/);
+ const upload=assert.rejects(f.workflow.orchestrateDroneUpload({...f.plan,signal:controller.signal},f.transport),pause?/drone_upload_paused/:/drone_upload_assignment_changed/);
  await h.parts[0].started.promise;
+ if(pause)controller.abort();
  secondAuthority.resolve();
  await drainMicrotasks();
  h.parts[0].response.resolve();
@@ -853,8 +956,8 @@ for(const change of ['session','actor']) test('Parallel Operator drains after '+
  assert.equal(listeners.size,0);
 });
 
-for(const mode of ['production','legacy reader','telemetry']) test('Operator uses sequential fallback for '+mode,async()=>{
- const f=parallelUpload({dev:mode!=='production'}), h=holdPartPuts(f);
+for(const mode of ['production','legacy reader','telemetry','flag 1']) test('Operator uses sequential fallback for '+mode,async()=>{
+ const f=parallelUpload({dev:mode!=='production',workers:mode==='flag 1'?'1':'3'}), h=holdPartPuts(f);
  if(mode==='legacy reader'){
   const open=f.plan.openReader;
   f.plan.openReader=async()=>Object.assign(await open(),{supportsParallelReads:false});

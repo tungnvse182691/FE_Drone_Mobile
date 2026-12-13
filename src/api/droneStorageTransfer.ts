@@ -29,10 +29,13 @@ async function storageErrorCode(response: Response): Promise<string> {
 }
 
 /** Storage is a separate origin: never attach API credentials or log its URL. */
-export async function putDroneStorageBytes(url: string, bytes: ArrayBuffer | Blob | Uint8Array, mediaType: string): Promise<string> {
+export async function putDroneStorageBytes(url: string, bytes: ArrayBuffer | Blob | Uint8Array, mediaType: string, signal?: AbortSignal): Promise<string> {
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort);
   const timeout = setTimeout(() => controller.abort(), 120000);
   try {
+    if (signal?.aborted) throw Error('drone_upload_paused');
     // Expo accepts typed bytes directly; RN XHR otherwise base64 encodes them.
     const response = await fetch(url, {
       method: 'PUT', body: bytes as BodyInit, credentials: 'omit',
@@ -44,5 +47,8 @@ export async function putDroneStorageBytes(url: string, bytes: ArrayBuffer | Blo
     const etag = response.headers.get('etag');
     if (!etag?.trim()) throw Error('drone_upload_part_etag_missing');
     return etag;
-  } finally { clearTimeout(timeout); }
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+  }
 }

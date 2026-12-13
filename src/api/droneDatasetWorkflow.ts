@@ -90,15 +90,16 @@ export type DroneUploadTransport = {
 };
 export type DroneUploadPlan = {
   taskId: string; projectId: string; targetId: string; file: { id: string; uri: string; name: string; sizeBytes: number; checksumSha256: string; purpose: 'SURVEY_VIDEO'|'TELEMETRY'; mediaType: 'video/mp4'|'application/x-subrip' };
-  openReader?: () => Promise<ReadUploadRange>;
+  openReader?: (signal?: AbortSignal) => Promise<ReadUploadRange>;
   onProgress?: (sent: number, total: number) => void;
   resumeVerificationKey?: string;
   onVerificationPending?: () => void;
   timing?: { completeAcknowledgedAt?: number };
   shouldPause?: () => boolean;
+  signal?: AbortSignal;
 };
 const realDroneUploadTransport: DroneUploadTransport = {
-  readTask: taskId => getOperatorSurveyTaskDetailReal(taskId, undefined, { requireFreshEtag: true }),
+  readTask: (taskId, signal) => getOperatorSurveyTaskDetailReal(taskId, signal, { requireFreshEtag: true }),
   createSession: createOperatorUploadSessionReal,
   getSession: getOperatorUploadSessionReal,
   getPartUrls: getOperatorUploadPartUrlsReal,
@@ -115,12 +116,30 @@ const isUncertain = (error: unknown) => uploadErrorStatus(error) === undefined |
 function ensureStatus(status: string, allowed: string[]): void { if (!allowed.includes(status)) throw Error(`drone_upload_state_${status}`); }
 
 const activeUploads = new Set<string>();
+let foregroundUploadActive = false;
 // The journal is scoped to the actor, not the auth session. A fresh login must
 // wait for a previous transfer under the same actor to finish draining.
 const uploadLockKey = (taskId: string) => JSON.stringify([apiClient.defaults.baseURL, useAuthStore.getState().user?.id, taskId]);
-const DEV_OPERATOR_VIDEO_PART_WORKERS: 1 | 2 = 2;
 const uploadClock = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 const verificationDelaysMs = [0, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000];
+// The BE assessment exercised a single repeat of a transient storage 5xx.
+// Use the Mobile transport's one-second base backoff. Ambiguous transport
+// failures still follow the existing journal/resume path.
+const RETRYABLE_PART_STATUSES = [500, 502, 503, 504];
+const PART_RETRY_BACKOFF_MS = 1000;
+function waitForUploadDelay(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) { resolve(); return; }
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener('abort', finish);
+  });
+}
+
 /** Foreground multipart transfer; all commands are retained before sending. */
 export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: DroneUploadTransport = realDroneUploadTransport): Promise<DroneUploadIntent> {
   const fileName = plan.file?.name;
@@ -133,16 +152,27 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       !/^[a-f0-9]{64}$/.test(plan.file.checksumSha256) ||
       !(plan.file.purpose === 'SURVEY_VIDEO' ? plan.file.mediaType === 'video/mp4' : plan.file.purpose === 'TELEMETRY' && plan.file.mediaType === 'application/x-subrip')) throw Error('drone_upload_plan_invalid');
   const scope = operatorDatasetScope(); if (!scope) throw Error('operator_session_invalid');
-  let invalid = false;
-  const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) invalid = true; });
-  const guard = () => { if (invalid) throw Error('operator_session_changed'); requireScope(scope); };
   const lock = uploadLockKey(plan.taskId);
-  if (activeUploads.has(lock)) { unsubscribe(); throw Error('drone_upload_busy'); }
+  if (foregroundUploadActive || activeUploads.has(lock)) throw Error('drone_upload_busy');
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const abort = () => controller.abort();
+  plan.signal?.addEventListener('abort', abort);
+  if (plan.signal?.aborted) abort();
+  let invalid = false;
+  const unsubscribe = useAuthStore.subscribe(() => {
+    if (operatorDatasetScope() !== scope) { invalid = true; abort(); }
+  });
+  const guard = () => { if (invalid) throw Error('operator_session_changed'); requireScope(scope); };
+  const pause = () => { guard(); if (signal.aborted || plan.shouldPause?.()) throw Error('drone_upload_paused'); };
+  foregroundUploadActive = true;
   activeUploads.add(lock);
   let journal: Awaited<ReturnType<typeof openDroneUploadJournal>> | undefined;
   try {
+    pause();
     const requireTaskAuthority = async (expectedVersion?: string) => {
-      const current = await transport.readTask(plan.taskId); guard();
+      pause();
+      const current = await transport.readTask(plan.taskId, signal); guard();
       const task = current.data;
       if (task?.id !== plan.taskId || task.operatorId !== useAuthStore.getState().user?.id ||
           task.projectId !== plan.projectId || !['ACCEPTED', 'IN_PROGRESS'].includes(task.status) ||
@@ -151,6 +181,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       return { version: task.version, ifMatch: current.etag };
     };
     const taskAuthority = resumingVerification ? null : await requireTaskAuthority();
+    pause();
     journal = await openDroneUploadJournal(plan.taskId); guard();
     const body = { projectId: plan.projectId, targetId: plan.targetId, fileName: plan.file.name, mediaType: plan.file.mediaType, sizeBytes: plan.file.sizeBytes, checksumSha256: plan.file.checksumSha256 };
     let intent: DroneUploadIntent;
@@ -171,7 +202,6 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     }
     if (intent.cancelRequest?.phase === 'UNKNOWN') throw Error('drone_upload_cancel_pending');
     const resumedSession = !!intent.uploadId;
-    const pause = () => { guard(); if (plan.shouldPause?.()) throw Error('drone_upload_paused'); };
     pause();
     const recoverStorageFailure = intent.status === 'FAILED' && intent.error?.code === 'part_transport_unknown' && intent.error.status === 403 && !!intent.uploadId && !intent.completeRequest;
     if (!recoverStorageFailure) ensureStatus(intent.status, ['PREPARED','SESSION_CREATED','PARTS_IN_PROGRESS','COMPLETE_UNKNOWN','VERIFY_PENDING','VERIFIED']);
@@ -179,7 +209,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     const readSession = async () => {
       pause();
       if (!isDroneResourceId(intent.uploadId) || !isDroneResourceId(intent.fileId)) throw Error('drone_upload_session_invalid');
-      const value = await transport.getSession(intent.uploadId); pause();
+      const value = await transport.getSession(intent.uploadId, signal); pause();
       if (value.id !== intent.uploadId || value.fileId !== intent.fileId || !text(value.version)) throw Error('drone_upload_session_invalid');
       if (value.status === 'FAILED') { await update({status:'FAILED',error:{code:value.failureCode ?? 'upload_failed'}}); throw Error('drone_upload_failed'); }
       return value;
@@ -190,12 +220,12 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       }
       for (const delay of verificationDelaysMs) {
         pause();
-        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        if (delay) await waitForUploadDelay(delay, signal);
         pause();
         const session = first ?? await readSession();
         first = undefined;
         if (session.status === 'VERIFIED') {
-          const metadata = await transport.getMetadata(session.fileId); pause();
+          const metadata = await transport.getMetadata(session.fileId, signal); pause();
           if (metadata.id!==session.fileId || metadata.status!=='VERIFIED' || metadata.checksumSha256!==plan.file.checksumSha256 || metadata.sizeBytes!==plan.file.sizeBytes || metadata.mediaType!==plan.file.mediaType || !text(metadata.version)) throw Error('drone_upload_metadata_mismatch');
           if (typeof __DEV__ !== 'undefined' && __DEV__ && plan.timing?.completeAcknowledgedAt !== undefined) {
             console.info('[OperatorTransfer]', JSON.stringify({ completeToVerifiedMs: uploadClock() - plan.timing.completeAcknowledgedAt }));
@@ -218,7 +248,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       pause();
       if (!readRange) {
         if (!plan.openReader) throw Error('drone_upload_plan_invalid');
-        readRange = await plan.openReader();
+        readRange = await plan.openReader(signal);
         pause();
       }
       return readRange;
@@ -226,7 +256,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     const complete = async (command: NonNullable<typeof intent.completeRequest>) => {
       pause();
       try {
-        await transport.complete(intent.uploadId!, {parts:command.parts,checksumSha256:command.checksumSha256}, command.version, intent.key);
+        await transport.complete(intent.uploadId!, {parts:command.parts,checksumSha256:command.checksumSha256}, command.version, intent.key, signal);
       } catch (error) {
         guard();
         const status = uploadErrorStatus(error);
@@ -241,7 +271,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
     if (!intent.uploadId) {
       await openReader();
       try {
-        const created = await transport.createSession({ purpose: plan.file.purpose, ...body }, intent.key); guard();
+        const created = await transport.createSession({ purpose: plan.file.purpose, ...body }, intent.key, signal); guard();
         if (!isDroneResourceId(created.id) || !isDroneResourceId(created.fileId) || !text(created.version) || created.status === 'FAILED') throw Error('drone_upload_session_invalid');
         await update({ status: 'SESSION_CREATED', uploadId: created.id, fileId: created.fileId, version: created.version, ifMatch: `"${created.version}"`, error: null });
       } catch (error) { guard(); await update({ status: isUncertain(error) ? 'COMPLETE_UNKNOWN' : 'FAILED', error: { status: uploadErrorStatus(error), code: isUncertain(error) ? 'transport_unknown' : 'upload_session_rejected' } }); throw error; }
@@ -285,8 +315,8 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         const persistIssuance = () => update({partUrlRequest:{generation,...issuance,history}});
         const send = async () => {
           checkDispatch();
-          const result = await transport.getPartUrls(intent.uploadId!,issuance.partNumbers,issuance.key);
-          guard();
+          const result = await transport.getPartUrls(intent.uploadId!,issuance.partNumbers,issuance.key,signal);
+          checkDispatch();
           return result;
         };
         if (!previous) await persistIssuance();
@@ -318,11 +348,13 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         const readPartRange = await openReader();
         await admit();
         const dev = typeof __DEV__ !== 'undefined' && __DEV__;
+        const workerFlag = dev ? process.env.EXPO_PUBLIC_OPERATOR_VIDEO_PART_WORKERS : undefined;
         const concurrency = dev && plan.file.purpose === 'SURVEY_VIDEO' && readPartRange.supportsParallelReads
-          ? DEV_OPERATOR_VIDEO_PART_WORKERS : 1;
+          ? workerFlag === '3' ? 3 : workerFlag === '1' ? 1 : 2
+          : 1;
         const baselineBytes = acknowledgedBytes;
         const startedAt = uploadClock();
-        let cursor = 0, inFlightPuts = 0, peakInFlightPuts = 0, putFailures = 0;
+        let cursor = 0, inFlightPuts = 0, peakInFlightPuts = 0, putFailures = 0, automaticPutRetries = 0;
         let failure: { error: unknown } | undefined;
         let storageFailure: { error: unknown; uncertain: boolean } | undefined;
         let assignmentLost = false;
@@ -350,12 +382,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
           }
           checkDispatch();
         };
-        const sendPart = async (part: typeof parts[number]) => {
-          const readStarted = uploadClock();
-          const bytes = await readPartRange(part.offset, part.sizeBytes);
-          const readMs = uploadClock() - readStarted;
-          checkDispatch();
-          if (bytes.byteLength !== part.sizeBytes) throw Error('drone_upload_part_size_changed');
+        const put = async (part: typeof parts[number], bytes: Uint8Array) => {
           if (urlsExpired()) await refreshUrls();
           // Each signed PUT needs its own fresh assignment check.
           await authorizePut();
@@ -370,16 +397,36 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
           const concurrentPuts = ++inFlightPuts;
           peakInFlightPuts = Math.max(peakInFlightPuts, concurrentPuts);
           try {
-            const etag = await transport.putPart(url.url, bytes, plan.file.mediaType);
+            const etag = await transport.putPart(url.url, bytes, plan.file.mediaType, signal);
             if (!text(etag)) throw Error('drone_upload_part_etag_missing');
-            return {etag, readMs, putMs: uploadClock() - putStarted, concurrentPuts};
+            return {etag, putMs: uploadClock() - putStarted, concurrentPuts};
           } catch (error) {
-            failure ??= {error};
+            pause();
             putFailures++;
+            return {error} as const;
+          } finally { inFlightPuts--; }
+        };
+        const sendPart = async (part: typeof parts[number]) => {
+          const readStarted = uploadClock();
+          const bytes = await readPartRange(part.offset, part.sizeBytes);
+          const readMs = uploadClock() - readStarted;
+          checkDispatch();
+          if (bytes.byteLength !== part.sizeBytes) throw Error('drone_upload_part_size_changed');
+          let result = await put(part, bytes);
+          if ('error' in result && RETRYABLE_PART_STATUSES.includes(uploadErrorStatus(result.error) ?? 0)) {
+            await waitForUploadDelay(PART_RETRY_BACKOFF_MS, signal);
+            checkDispatch();
+            automaticPutRetries++;
+            result = await put(part, bytes);
+          }
+          if ('error' in result) {
+            const {error} = result;
             const uncertain = isUncertain(error) || uploadErrorStatus(error) === 403;
             if (!storageFailure || (uncertain && !storageFailure.uncertain)) storageFailure = {error, uncertain};
+            failure ??= {error};
             throw error;
-          } finally { inFlightPuts--; }
+          }
+          return {...result, readMs};
         };
         const worker = async () => {
           try {
@@ -412,7 +459,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
           const newAcknowledgedBytes = acknowledgedBytes - baselineBytes;
           console.info('[OperatorTransfer]', JSON.stringify({concurrency, resumedSession, uploadWallMs, acknowledgedBytes,
             newAcknowledgedBytes, throughputMBps:uploadWallMs > 0 ? newAcknowledgedBytes / uploadWallMs / 1000 : null,
-            peakInFlightPuts, putFailures, automaticPutRetries:0, urlRenewals:Number(renewed), drainedWithError:!!failure}));
+            peakInFlightPuts, putFailures, automaticPutRetries, urlRenewals:Number(renewed), drainedWithError:!!failure}));
         }
         guard();
         if (storageFailure && !assignmentLost) {
@@ -435,7 +482,16 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       await complete(completeRequest);
       return await awaitVerified();
     }
-  } finally { journal?.close(); unsubscribe(); activeUploads.delete(lock); }
+  } catch (error) {
+    pause();
+    throw error;
+  } finally {
+    plan.signal?.removeEventListener('abort', abort);
+    unsubscribe();
+    activeUploads.delete(lock);
+    foregroundUploadActive = false;
+    journal?.close();
+  }
 }
 
 export type DroneUploadCancelTransport = {
@@ -470,17 +526,8 @@ export async function cancelOperatorUploadSession(
     const items = await journal.read('upload'); guard();
     const intent = items.find(item => item.kind === 'DRONE_UPLOAD_INTENT' && item.taskId === taskId && item.uploadId === uploadId);
     if (!intent) throw Error('drone_upload_cancel_intent_missing');
-    if (intent.cancelRequest?.phase === 'UNKNOWN') {
-      // Reconciliation is read-only. GET does not expose the cancellation reason,
-      // so FAILED alone cannot confirm a lost API-237 response.
-      const observed = await transport.getSession(uploadId); guard();
-      if (observed.id !== uploadId) throw Error('drone_upload_session_invalid');
-      if (observed.status === 'VERIFIED' || observed.status === 'VERIFYING') {
-        await journal.update(intent.key, { status:'VERIFY_PENDING', cancelRequest:{...intent.cancelRequest,phase:'REJECTED'}, error:{code:'upload_not_cancellable'} }); guard();
-        throw Error('upload_not_cancellable');
-      }
-      throw Error('cancel_readback_pending');
-    }
+    // An unknown cancel is replayed against its original upload ID. The
+    // server returns the cancel receipt or a conflict that needs readback.
     const request = { requestedAt: intent.cancelRequest?.requestedAt ?? new Date().toISOString(), phase: 'UNKNOWN' as const };
     await journal.update(intent.key,{cancelRequest:request}); guard();
     try {
@@ -496,7 +543,7 @@ export async function cancelOperatorUploadSession(
       if (status === 409) {
         const observed = await transport.getSession(uploadId); guard();
         if (observed.id !== uploadId) throw Error('drone_upload_session_invalid');
-        const nextStatus = observed.status === 'VERIFIED' ? 'VERIFY_PENDING' : intent.status;
+        const nextStatus = ['VERIFYING', 'VERIFIED'].includes(observed.status) ? 'VERIFY_PENDING' : intent.status;
         const next = await journal.update(intent.key, { status: nextStatus, cancelRequest:{...request,phase:'REJECTED'}, error: { status, code: 'upload_not_cancellable' } });
         throw Object.assign(new Error('upload_not_cancellable'), { response: { status, data: { code: 'upload_not_cancellable' } }, intent: next });
       }
