@@ -78,7 +78,7 @@ export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:s
   crewReadGuard(identity);
   const readTask=()=>{
     const end=trace?.begin('API-080');
-    return api.getFieldInspectionTaskDetailReal(projectId,taskId).finally(end);
+    return api.getFieldInspectionTaskDetailReal(projectId,taskId).finally(() => end?.());
   };
   const before=await readTask();crewReadGuard(identity);
   api.validateCrewTaskDetail(before.data,before.etag,projectId,taskId,identity.actor);
@@ -88,12 +88,12 @@ export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:s
   const source=JSON.stringify([before.etag,before.data.assignmentId,context]);
   const resource={projectId,packageId:context.packageId,itemId:context.itemId};
   const endList=trace?.begin('safety-list');
-  const ids=await listCrewSafetyMeasures(identity,resource).finally(endList);
+  const ids=await listCrewSafetyMeasures(identity,resource).finally(() => endList?.());
   const measures:Awaited<ReturnType<typeof readSafetyMeasure>>[]=[];
   for (let start = 0; start < ids.length; start += 2) {
     const batch = await Promise.all(ids.slice(start, start + 2).map(measureId => {
       const endMeasure=trace?.begin('API-152');
-      return readSafetyMeasure(identity, { ...resource, measureId }).finally(endMeasure);
+      return readSafetyMeasure(identity, { ...resource, measureId }).finally(() => endMeasure?.());
     }));
     crewReadGuard(identity);
     measures.push(...batch);

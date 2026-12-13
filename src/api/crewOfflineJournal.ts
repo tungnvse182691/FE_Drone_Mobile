@@ -567,7 +567,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     async list(trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace){
       guard();
       const endRead = trace?.begin('journal-read');
-      const raw = await readRows(db).finally(endRead);
+      const raw = await readRows(db).finally(() => endRead?.());
       const endDecode = trace?.begin('journal-decode');
       try { return decodeRows(raw); } finally { endDecode?.(); }
     },
@@ -575,7 +575,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       guard();
       const revision = sourceRevisions.get(prefix) ?? 0;
       const endRead = trace?.begin('journal-read');
-      const raw = await readRows(db).finally(endRead);
+      const raw = await readRows(db).finally(() => endRead?.());
       const endDecode = trace?.begin('journal-decode');
       try { return sourceRead(raw, revision); } finally { endDecode?.(); }
     },
@@ -583,7 +583,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       guard();
       const revision = sourceRevisions.get(prefix) ?? 0;
       const endRead = trace?.begin('journal-read');
-      const captured = await readRows(db).finally(endRead);
+      const captured = await readRows(db).finally(() => endRead?.());
       const endDecode = trace?.begin('journal-decode');
       let source: OfflineSourceRows;
       try { source = sourceRead(captured, revision); } finally { endDecode?.(); }
@@ -592,7 +592,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         async assertUnchanged(tx: SQLiteDatabase) {
           guard();
           const endRead = trace?.begin('journal-read');
-          const current = await readRows(tx).finally(endRead);
+          const current = await readRows(tx).finally(() => endRead?.());
           if (captured.length !== current.length || captured.some((row, index) =>
             row.id !== current[index].id || row.payload !== current[index].payload)) throw Error('crew_editor_journal_changed');
         },

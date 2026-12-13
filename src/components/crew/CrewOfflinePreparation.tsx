@@ -123,7 +123,7 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, assig
     if (!mounted.current || seq !== sequence.current || !sameQueueIdentity(identity)) return;
     const read = async () => { try {
       const endPreparation = trace?.begin('offline-preparation');
-      const next = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion, trace).finally(endPreparation);
+      const next = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion, trace).finally(() => endPreparation?.());
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(next.status);
         setReason(next.reason);

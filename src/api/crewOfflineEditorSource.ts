@@ -58,7 +58,7 @@ export async function retainCrewEditorSource(identity: QueueIdentity, task: Crew
       guard();
       if (result.changes !== 1) throw Error('crew_editor_storage_conflict');
       changed = true;
-    }).finally(endTransaction);
+    }).finally(() => endTransaction?.());
     guard();
     return changed;
   } finally {

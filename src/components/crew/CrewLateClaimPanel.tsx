@@ -145,7 +145,7 @@ export function CrewLateClaimPanel({ scope, offlineEntry = false, openOnEntry = 
     if (!more) setSources([]);
     void run(async (identity, current) => {
       const endList=automatic ? trace?.begin('late-claim-list') : undefined;
-      const page = await listLateClaims(identity, scope, more ? cursor : null).finally(endList);
+      const page = await listLateClaims(identity, scope, more ? cursor : null).finally(() => endList?.());
       if (!current()) return;
       setRows(previous => more ? [...(previous ?? []), ...page.items.filter(item => !previous?.some(row => row.id === item.id))] : page.items);
       setCursor(page.nextAfterId);

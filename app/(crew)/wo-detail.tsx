@@ -244,7 +244,7 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
       try {
         const journal = await fieldJournal(actor, task.projectId, task.id);
         const endRead = trace?.begin('field-command-journal');
-        const saved = await journal.read().finally(endRead);
+        const saved = await journal.read().finally(() => endRead?.());
         if (!live || currentCrewScope() !== scope) return;
         if (saved) {
           const result = await executeFieldCommand(saved, { ...journal, currentScope: currentCrewScope, currentActor: currentCrewActor }, false, trace);

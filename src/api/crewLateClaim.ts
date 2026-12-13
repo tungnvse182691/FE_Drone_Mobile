@@ -193,7 +193,7 @@ export async function confirmLateClaimSources(identity: QueueIdentity, scope: La
   const sources = await readLateClaimSources(identity,scope,trace);
   if (!sources.length) return sources;
   const endDetail=trace?.begin('API-080');
-  await assertLateClaimAssignment(identity,scope).finally(endDetail);
+  await assertLateClaimAssignment(identity,scope).finally(() => endDetail?.());
   const confirmed: RetainedLateClaimSource[] = [];
   for (const source of sources) {
     try {
@@ -247,7 +247,7 @@ async function verifyRetainedOrigin(identity: QueueIdentity, scope: LateClaimSco
     .map(pair=>finish?pair.finish:pair.start).find(member=>member?.operation.originId===origin);
   if (!source) throw Error('late_claim_source_invalid');
   const endOrigin=trace?.begin('signed-origin');
-  const fact = await readOfflineResource<OfflineItemReceipt>(identity, scope.projectId, 'origins', origin).finally(endOrigin);
+  const fact = await readOfflineResource<OfflineItemReceipt>(identity, scope.projectId, 'origins', origin).finally(() => endOrigin?.());
   crewReadGuard(identity);
   const batch = source.row.receipt as OfflineBatchReceipt, admission = fact.admission;
   if (fact.originId !== origin || fact.durableAcknowledgment !== false ||

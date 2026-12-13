@@ -4,9 +4,32 @@ const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 const {QueryClient,InfiniteQueryObserver}=require('@tanstack/react-query');
 const actor='11111111-1111-4111-8111-111111111111',project='22222222-2222-4222-8222-222222222222',id='33333333-3333-4333-8333-333333333333',assignment='44444444-4444-4444-8444-444444444444';
 const wire=(extra={})=>({id,projectId:project,crewId:actor,assignmentId:assignment,assignmentStatus:'ACTIVE',acceptanceOutcome:'UNKNOWN',isHistory:false,mode:'NORMAL',status:'NEWASSIGNED',version:'AAAAAAAAB9E=',defectIds:[id],taskCode:'FIELD-001',dueAt:'2026-12-01T00:00:00Z',...extra});
-function harness(){const calls=[];let respond=async()=>({data:{items:[wire()],nextCursor:null,asOf:'2026-11-22T00:00:00Z'}});const module={exports:{}};
- vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewApi.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>n==='./client'?{apiClient:{get:async(...a)=>{calls.push(a);return respond(...a);}}}:n==='axios'?require('axios'):{}});
+function harness(PromiseImpl=Promise){const calls=[];let respond=async()=>({data:{items:[wire()],nextCursor:null,asOf:'2026-11-22T00:00:00Z'}});const module={exports:{}};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewApi.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2016,esModuleInterop:true}}).outputText,{module,exports:module.exports,Promise:PromiseImpl,require:n=>n==='./client'?{apiClient:{get:async(...a)=>{calls.push(a);return respond(...a);}}}:n==='axios'?require('axios'):{}});
  return {api:module.exports,calls,respond:f=>respond=f};}
+test('API-037 keeps its result and error with the React Native Promise polyfill and no trace', async () => {
+  const ReactNativePromise = require('promise/setimmediate/es6-extensions');
+  require('promise/setimmediate/finally');
+  const h = harness(ReactNativePromise);
+  const context = { actorId: actor, assertCurrent() {} };
+  const input = { pageParam: null, signal: new AbortController().signal };
+  const inbox = h.api.crewInboxOptions('crew-session', context);
+  assert.equal((await inbox.queryFn(input)).items[0].assignmentId, assignment);
+
+  const failure = new Error('API-037 fixture failure');
+  h.respond(async () => { throw failure; });
+  await assert.rejects(inbox.queryFn(input), error => error === failure);
+
+  const spans = [];
+  const traced = h.api.crewInboxOptions('crew-session', context, {}, {
+    begin(stage) {
+      spans.push(stage);
+      return () => spans.push('finished');
+    },
+  });
+  await assert.rejects(traced.queryFn(input), error => error === failure);
+  assert.deepEqual(spans, ['API-037', 'finished']);
+});
 test('FE1 AND filters, nullable mode and summary only: no API080 N+1',async()=>{const h=harness();h.respond(async()=>({data:{items:[wire({mode:null,status:null})],nextCursor:null,asOf:'now'}}));
  const o=h.api.crewInboxOptions('actor-session',{actorId:actor,assertCurrent(){}},{mode:'NORMAL',statusGroup:'INCOMPLETE',status:'NEWASSIGNED',acceptance:'PENDING',search:'FIELD',limit:20});
  const p=await o.queryFn({pageParam:null,signal:new AbortController().signal});assert.equal(h.calls.length,1);assert.deepEqual(JSON.parse(JSON.stringify(h.calls[0][1].params)),{limit:20,mode:'NORMAL',statusGroup:'INCOMPLETE',status:'NEWASSIGNED',acceptance:'PENDING',search:'FIELD'});

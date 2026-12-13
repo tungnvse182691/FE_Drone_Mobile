@@ -248,7 +248,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
       try {
       trace?.mark('boundary-API-080-dispatch');
       const endRead = trace?.begin('API-080');
-      const response = await getFieldInspectionTaskDetailReal(projectId, id, signal).finally(endRead);
+      const response = await getFieldInspectionTaskDetailReal(projectId, id, signal).finally(() => endRead?.());
       trace?.mark('boundary-API-080-finished');
       assertCurrent();
       signal.throwIfAborted();

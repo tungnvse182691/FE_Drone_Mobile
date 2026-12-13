@@ -107,7 +107,7 @@ export async function readSignedRepairClaim(identity:QueueIdentity,projectId:str
       throw Error('repair_first_start_invalid');
   }
   const endOrigin=trace?.begin('signed-origin');
-  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(finish.op.originId)).finally(endOrigin);crewReadGuard(identity);
+  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(finish.op.originId)).finally(() => endOrigin?.());crewReadGuard(identity);
   const outcome=actual.outcome as OfflineRecord;
   if(!actual.durableAcknowledgment||!['COMMITTED','REPLAYED'].includes(actual.state)||actual.kind!=='REPAIR_EXECUTION_FINISH'||
     actual.originId!==finish.op.originId||actual.effectId!==finish.op.effectId||actual.canonicalOriginId!==finish.op.originId||
@@ -160,7 +160,7 @@ export async function readSignedRepairAssessment(identity:QueueIdentity,projectI
     ctx.itemVersion!==repair.itemVersion||ctx.status!=='Assigned'||repair.currentExecutionStartId!=null||repair.currentExecutionFinishId!=null)throw Error('repair_assessment_source_changed');
   const a=await readSignedRepairPredecessor(identity,projectId,{...s,repair},'REPAIR_ASSESSMENT',repair.currentAssessmentId,trace);crewReadGuard(identity);
   const endOrigin=trace?.begin('signed-origin');
-  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(a.op.originId)).finally(endOrigin);crewReadGuard(identity);
+  const actual=await readOfflineResource<OfflineItemReceipt>(identity,projectId,'origins',String(a.op.originId)).finally(() => endOrigin?.());crewReadGuard(identity);
   if(!actual||!actual.durableAcknowledgment||!['COMMITTED','REPLAYED'].includes(actual.state)||actual.kind!=='REPAIR_ASSESSMENT'||
     actual.originId!==a.op.originId||actual.effectId!==a.op.effectId||actual.canonicalOriginId!==a.op.originId||
     !sameReadback(actual.outcome,a.outcome))throw Error('repair_assessment_source_changed');

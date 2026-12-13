@@ -43,7 +43,7 @@ export async function fresh(i: RepairIdentity,r: RepairRuntime,expected?: Repair
   trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   const response=await guarded(i,r,()=>{
     const end=trace?.begin('API-080');
-    return r.api.getFieldInspectionTaskDetailReal(i.projectId,i.taskId).finally(end);
+    return r.api.getFieldInspectionTaskDetailReal(i.projectId,i.taskId).finally(() => end?.());
   });
   r.api.validateCrewTaskDetail(response.data,response.etag,i.projectId,i.taskId,i.actor);
   const block=r.api.repairExecutionBlock(response.data,response.etag,i.actor,'bootstrap');
@@ -113,7 +113,7 @@ export async function readRepairHistoryOverview(i: RepairIdentity, r=repairRunti
   const expected = pin(before);
   const j = await guarded(i, r, () => r.journal(i));
   const endJournal = trace?.begin('repair-history-journal');
-  const rows = await guarded(i, r, () => j.history()).finally(endJournal);
+  const rows = await guarded(i, r, () => j.history()).finally(() => endJournal?.());
   if (!rows.length) return rows;
   for (const row of rows) verifyHistoryRow(row, before.data);
   if (expected !== pin(await fresh(i, r, undefined, trace))) throw Error('repair_binding_changed');
