@@ -50,7 +50,6 @@ export default function ReporterUploadsScreen() {
   const advanceAll = useUploadsStore((state) => state.advanceAll);
   const retryItem = useUploadsStore(state => state.retryItem);
   const cancelItem = useUploadsStore(state => state.cancelItem);
-  const stopWatch = useUploadsStore((state) => state.stopWatch);
   const scope = useReporterDraftScope();
   const [showRecovery, setShowRecovery] = useState(false);
   const [hydrateFailed, setHydrateFailed] = useState(false);
@@ -63,8 +62,8 @@ export default function ReporterUploadsScreen() {
     setHydrateFailed(false); setDataScope('');
     void hydrate(partitionId).then(() => { if (active && isCurrent()) setDataScope(scope.key); })
       .catch(() => { if (active && isCurrent()) setHydrateFailed(true); });
-    return () => { active = false; stopWatch(); };
-  }, [hydrate, partitionId, scope.key, hydrateAttempt, stopWatch]);
+    return () => { active = false; };
+  }, [hydrate, partitionId, scope.key, hydrateAttempt]);
 
   const pending = items.filter((item) => !isTerminalMediaState(item.mediaState)).length;
   const verifiedCount = items.filter((item) => item.mediaState === 'VERIFIED' && item.fileId && item.verifiedVersion && !item.lastErrorCode && !item.cancelState).length;

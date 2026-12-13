@@ -802,6 +802,10 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     if (!admission) throw Error('field_upload_identity_invalid');
     await readForTransfer();
   }
+  if (session.status === 'VERIFYING') {
+    await readForTransfer();
+    verifiedBytes = undefined;
+  }
   if (!['VERIFYING','VERIFIED'].includes(session.status)) {
     if (session.status === 'FAILED') { c.upload=session; c.verified=false; await persist(draft,runtime); throw new Error('field_upload_failed'); }
     if (!Number.isSafeInteger(session.partSizeBytes) || session.partSizeBytes <= 0) throw new Error('field_part_size_invalid');

@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { AppState, type AppStateStatus } from 'react-native';
 import { readReporterPhotoBytes } from '../api/reporterMediaVault';
 import { REPORTER_PRIVATE_PLAINTEXT } from '../api/reporterLocalMedia';
 import type { MediaVaultReference } from '../offline/mediaVaultAccess';
@@ -9,7 +8,6 @@ import { uuidv4 } from '../utils/uuid';
 import {
   MAX_PHOTO_BYTES,
   PART_SIZE_BYTES,
-  computePollBackoffMs,
   httpUploadTransport,
   parseFileStatus,
   planUploadParts,
@@ -59,7 +57,6 @@ export function openReporterRecoveryPartition(context: ReturnType<typeof reporte
   if (!context.ownerId || !context.session || !storageSession) throw { code: 'access_forbidden', status: 403 };
   if (activeUploadControllers.size || useUploadsStore.getState().busyItemIds.length ||
       useUploadsStore.getState().cancelBusyItemIds.length) throw { code: 'draft_locked' };
-  useUploadsStore.getState().stopWatch();
   reporterContextEpoch++;
   recoveryAccess = { ownerId: context.ownerId, environment: context.environment, session: context.session,
     storageSession, draftStorageKey, epoch: reporterContextEpoch };
@@ -69,7 +66,6 @@ export function closeReporterRecoveryPartition() {
   if (!recoveryAccess) return;
   recoveryAccess = null;
   reporterContextEpoch++;
-  useUploadsStore.getState().stopWatch();
   for (const controller of activeUploadControllers.values()) controller.abort();
   useUploadsStore.setState({ items: [], hydrated: false, partitionId: reporterContext().partition });
 }
@@ -83,7 +79,6 @@ export function startNewReporterForm() {
   recoveryAccess = { ownerId: context.ownerId, environment: context.environment, session: context.session,
     storageSession: context.session, epoch: reporterContextEpoch,
     draftStorageKey: `reporter-command-v1:${context.partition}:${uuidv4()}` };
-  useUploadsStore.getState().stopWatch();
   for (const controller of activeUploadControllers.values()) controller.abort();
   useUploadsStore.setState({ items: [], hydrated: false, partitionId: '' });
 }
@@ -643,7 +638,6 @@ interface UploadsState {
   items: UploadQueueItem[];
   busyItemIds: string[];
   cancelBusyItemIds: string[];
-  watching: boolean;
   setPartition(partitionId: string): void;
   hydrate(partitionId?: string): Promise<void>;
   enqueuePhoto(input: EnqueuePhotoInput): Promise<string>;
@@ -654,22 +648,10 @@ interface UploadsState {
   cancelItem(id: string): Promise<void>;
   removeItem(id: string): Promise<boolean>;
   allVerified(): boolean;
-  startWatch(): void;
-  stopWatch(): void;
 }
 
-let watchTimer: ReturnType<typeof setTimeout> | null = null;
-let watchSubscription: { remove: () => void } | null = null;
-let watchAttempt = 0;
 const activeUploadControllers = new Map<string, AbortController>();
 const cancelGates = new Set<string>();
-
-function clearWatchTimer(): void {
-  if (watchTimer) {
-    clearTimeout(watchTimer);
-    watchTimer = null;
-  }
-}
 
 export const useUploadsStore = create<UploadsState>()((set, get) => ({
   partitionId: '',
@@ -677,7 +659,6 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
   items: [],
   busyItemIds: [],
   cancelBusyItemIds: [],
-  watching: false,
 
   setPartition(partitionId) {
     const context = requestedPartition(partitionId);
@@ -951,32 +932,6 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
     const { items } = get();
     return items.length > 0 && items.every((item) => item.mediaState === 'VERIFIED');
   },
-
-  startWatch() {
-    if (get().watching) {
-      return;
-    }
-    set({ watching: true });
-    watchAttempt = 0;
-    watchSubscription = AppState.addEventListener('change', (status: AppStateStatus) => {
-      if (status === 'active') {
-        watchAttempt = 0;
-        void watchTick();
-      } else {
-        clearWatchTimer();
-      }
-    });
-    void watchTick();
-  },
-
-  stopWatch() {
-    clearWatchTimer();
-    if (watchSubscription) {
-      watchSubscription.remove();
-      watchSubscription = null;
-    }
-    set({ watching: false });
-  },
 }));
 
 useAuthStore.subscribe?.((state, previous) => {
@@ -984,36 +939,9 @@ useAuthStore.subscribe?.((state, previous) => {
       isReporterSession(state) !== isReporterSession(previous)) {
     reporterContextEpoch++;
     recoveryAccess = null;
-    useUploadsStore.getState().stopWatch();
     for (const controller of activeUploadControllers.values()) controller.abort();
     activeUploadControllers.clear();
     cancelGates.clear();
     useUploadsStore.setState({ items: [], hydrated: false, partitionId: '', busyItemIds: [], cancelBusyItemIds: [] });
   }
 });
-
-/** Một nhịp poll: chỉ chạy khi app đang foreground, dừng hẳn khi mọi ảnh đã terminal. */
-async function watchTick(): Promise<void> {
-  const store = useUploadsStore.getState();
-  if (!store.watching) {
-    return;
-  }
-  await store.advanceAll('observe');
-
-  const latest = useUploadsStore.getState();
-  const hasPending = latest.items.some((item) => !isTerminalMediaState(item.mediaState) && !item.cancelState);
-  if (!hasPending) {
-    latest.stopWatch();
-    return;
-  }
-  if (AppState.currentState !== 'active') {
-    clearWatchTimer();
-    return;
-  }
-  const delayMs = computePollBackoffMs(watchAttempt);
-  watchAttempt += 1;
-  clearWatchTimer();
-  watchTimer = setTimeout(() => {
-    void watchTick();
-  }, delayMs);
-}

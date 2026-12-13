@@ -69,6 +69,7 @@ test('100 percent bytes and cancellation never show verification success',()=>{
 test('Reporter location displays only the native fix and supplied accuracy',async()=>{
  const s=screen('app/(reporter)/report.tsx',{gps:{Accuracy:{High:1},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(_,callback)=>{callback({coords:{latitude:37.421998,longitude:-122.084,accuracy:5},timestamp:Date.now()});return {remove(){}};}}});
  s.h.login();s.render();await s.flush();
+ await s.tap('add-photo');await s.flush();
  await capturePhoto(s);await s.flush();
  const coordinate=s.nodes().find(n=>n.props.testID==='reporter-coordinate');assert.ok(coordinate);
  assert.match(JSON.stringify(coordinate),/37.421998/);assert.match(JSON.stringify(coordinate),/-122.084000/);assert.match(JSON.stringify(coordinate),/5/);

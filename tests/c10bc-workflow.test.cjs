@@ -212,8 +212,9 @@ function admissionHarness({purpose='BEFORE',restartDispatch}={}){
 }
 
 for(const purpose of ['BEFORE','AFTER'])test(`admission ${purpose} restart replays the durable command after a lost response`,async()=>{
- const id=randomUUID;let issued=0,lost=true,h,newSession;
+ const id=randomUUID;let issued=0,lost=true,h,newSession,verifiedReads=0;
  h=admissionHarness({purpose,restartDispatch:async row=>{
+  assert.equal(verifiedReads,h.sent.length,'each dispatched restart verifies local bytes first');
   const body=JSON.parse(row.body);
   assert.equal(body.restartUploadId,h.upload.id);
   assert.equal(body.upload.purpose,purpose);
@@ -234,13 +235,15 @@ for(const purpose of ['BEFORE','AFTER'])test(`admission ${purpose} restart repla
  Object.assign(h.admission.captures[0],{fileId:h.upload.fileId,uploadId:h.upload.id,uploadStatus:'FAILED',uploadFailureCode:'multipart_restart_required'});
  h.admission.status='UPLOAD_FAILED';
  h.runtime.api.getCrewUploadSession=async sessionId=>sessionId===h.upload.id?h.upload:newSession;
- const recover=async api=>(await api.admissionCaptureTransport(h.draft,h.c,h.runtime)).recover(undefined,()=>{},()=>{});
+ const verifyLocalBytes=async()=>{verifiedReads++;return new Uint8Array(h.c.size);};
+ const recover=async api=>(await api.admissionCaptureTransport(h.draft,h.c,h.runtime)).recover(undefined,()=>{},()=>{},verifyLocalBytes);
  await assert.rejects(recover(h.module),/response_lost/);
  assert.equal(h.restartRows.size,1);
  assert.equal([...h.restartRows.values()][0].phase,'UNKNOWN_OUTCOME');
  const resume=()=>recover(h.reopen());
  assert.deepEqual(await resume(),newSession);
  assert.deepEqual(await resume(),newSession,'crash before rebinding the draft does not POST again');
+ assert.equal(verifiedReads,2,'a received restart receipt does not read the local file again');
  assert.equal(issued,1);assert.equal(h.sent.length,2);
  assert.equal(h.sent[0].key,h.sent[1].key);assert.equal(h.sent[0].body,h.sent[1].body);
  assert.notEqual(h.sent[0].key,h.c.createKey);assert.equal(newSession.fileId,h.upload.fileId);
@@ -253,7 +256,8 @@ test('admission does not restart expired or revoked uploads or generate a new ke
  h.c.upload=h.upload;
  Object.assign(h.admission.captures[0],{fileId:h.upload.fileId,uploadId:h.upload.id,uploadStatus:'FAILED',uploadFailureCode:'multipart_restart_required'});
  h.admission.status='UPLOAD_FAILED';
- const recover=async()=>(await h.reopen().admissionCaptureTransport(h.draft,h.c,h.runtime)).recover(undefined,()=>{},()=>{});
+ const verifyLocalBytes=async()=>new Uint8Array(h.c.size);
+ const recover=async()=>(await h.reopen().admissionCaptureTransport(h.draft,h.c,h.runtime)).recover(undefined,()=>{},()=>{},verifyLocalBytes);
  await assert.rejects(recover,/restart_expired/);assert.equal(h.sent.length,0);
  h.upload.expiresAt=new Date(Date.now()+60000).toISOString();
  await assert.rejects(recover,/restart_unavailable/);
