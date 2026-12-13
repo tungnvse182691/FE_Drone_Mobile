@@ -17,7 +17,7 @@ function harness(){
     if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
     throw Error(name);
   }});
-  return {api:module.exports,calls,files,respond:fn=>respond=fn};
+  return {api:module.exports,calls,files,modules,respond:fn=>respond=fn};
 }
 test('G5 API210 uses authenticated recipient publication path, cancellation and no-store',async()=>{
   const h=harness(),signal=new AbortController().signal;
@@ -74,7 +74,7 @@ function screenHarness(){
     if(name.endsWith('/api/authApi'))return {passwordSessionIdentity:token=>token};
     if(name.endsWith('/api/report-display-code'))return {reporterReportCode:id=>id};
     if(name.endsWith('/api/uploads'))return {isReporterSession:s=>s.status==='AUTHENTICATED'};
-    if(name.endsWith('/api/reporterApi'))return {downloadPublicationEvidenceReal:async(...args)=>{calls.push(args);return respond();}};
+    if(name.endsWith('/api/reporterApi'))return {downloadPublicationEvidenceReal:async(...args)=>{calls.push(args);return respond(...args);}};
     if(name.endsWith('/design-tokens'))return {colors:{},warmColors:{},reporterTerrain:{},radius:{},spacing:{},typography:{},warmTypography:{}};
     return new Proxy({},{get:(_,key)=>key});
   }});
@@ -97,6 +97,48 @@ test('G5 publication preview requires opt-in and releases its private file on bl
   blur();h.render(h.module.EvidencePreview,props);
   assert.equal(h.calls.at(-1),'release');assert.equal(h.nodes().some(n=>n.type==='Image'),false);
 });
+for (const leave of ['blur', 'account switch']) {
+  test(`G5 ${leave} during a shared preview write leaves no image or cache file`, async () => {
+    const h = screenHarness();
+    const { api, files, modules } = harness();
+    const { File } = modules['expo-file-system'];
+    const write = File.prototype.write;
+    const started = Promise.withResolvers(), finish = Promise.withResolvers();
+    File.prototype.write = async function (bytes) {
+      started.resolve(this.uri);
+      await finish.promise;
+      await write.call(this, bytes);
+    };
+    h.respond(api.downloadPublicationEvidenceReal);
+    const render = () => h.render(h.module.EvidencePreview, {
+      scope: h.state.token, reportId, evidenceId, publication: { id: publicationId, report: h.source },
+    });
+
+    render();
+    const blur = h.focus[0]();
+    const pending = h.nodes().find(n => n.props?.accessibilityRole === 'button').props.onPress();
+    const uri = await started.promise;
+    if (leave === 'account switch') {
+      h.state.user = { id: 'actor-b' };
+      h.state.token = 'session-b';
+    }
+    blur();
+    render();
+    if (leave === 'account switch') h.focus[0]();
+    const signal = h.calls[0][3];
+    const sizeDuringWrite = files.get(uri)?.length;
+    const hadImage = h.nodes().some(n => n.type === 'Image');
+    finish.resolve();
+    await pending;
+    render();
+
+    assert.equal(signal.aborted, true);
+    assert.equal(sizeDuringWrite, 0);
+    assert.equal(hadImage, false);
+    assert.equal(h.nodes().some(n => n.type === 'Image'), false);
+    assert.equal(files.size, 0);
+  });
+}
 test('G5 mounted publication previews vanish with invalid session',()=>{
   const h=screenHarness();h.state.status='SIGNED_OUT';h.render();assert.equal(h.nodes().some(n=>typeof n.type==='function'&&n.type.name==='EvidencePreview'),false);
 });

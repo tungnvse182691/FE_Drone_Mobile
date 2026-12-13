@@ -12,7 +12,12 @@ function previewFiles() {
     get exists() { return files.has(this.uri); }
     get size() { return files.get(this.uri)?.length ?? 0; }
     create() { assert.ok(!this.exists); files.set(this.uri, Buffer.alloc(0)); }
-    write(bytes) { assert.ok(this.exists); files.set(this.uri, Buffer.from(bytes)); }
+    async write(bytes) {
+      assert.ok(this.exists);
+      await Promise.resolve();
+      assert.ok(this.exists);
+      files.set(this.uri, Buffer.from(bytes));
+    }
     delete() { assert.ok(files.delete(this.uri)); }
   }
   return { files, modules: { 'expo-file-system': { File, Paths }, 'expo-crypto': { randomUUID } } };

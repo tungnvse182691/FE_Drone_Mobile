@@ -289,7 +289,7 @@ export async function downloadPublicationEvidenceReal(
 }
 
 /** The caller owns this app-private cache file for the lifetime of its preview. */
-function saveEvidencePreview(response: AxiosResponse<ArrayBuffer>, signal?: AbortSignal): ReporterEvidencePreview {
+async function saveEvidencePreview(response: AxiosResponse<ArrayBuffer>, signal?: AbortSignal): Promise<ReporterEvidencePreview> {
   if (signal?.aborted) throw new Error('reporter_preview_cancelled');
   const mediaType = String(response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   const bytes = new Uint8Array(response.data);
@@ -302,7 +302,8 @@ function saveEvidencePreview(response: AxiosResponse<ArrayBuffer>, signal?: Abor
   };
   try {
     file.create();
-    file.write(bytes);
+    await file.write(bytes);
+    if (signal?.aborted) throw new Error('reporter_preview_cancelled');
     if (file.size !== bytes.length) throw new Error('reporter_preview_incomplete');
     return { uri: file.uri, release };
   } catch (error) {

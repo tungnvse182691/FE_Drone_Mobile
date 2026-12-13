@@ -66,13 +66,79 @@ test('T03 cancelled response cannot write a preview file',async()=>{
   await assert.rejects(h.api.downloadReportEvidenceReal('r','e',controller.signal),/cancelled/);
   assert.equal(h.files.size,0);
 });
+test('T03 private preview exposes its URI only after a slow write completes', async () => {
+  const h = harness();
+  const bytes = Uint8Array.from([1, 2]);
+  h.respond(async () => ({ status: 200, data: bytes.buffer, headers: { 'content-type': 'image/jpeg' } }));
+  const { File } = h.modules['expo-file-system'];
+  const write = File.prototype.write;
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  File.prototype.write = async function (content) {
+    started.resolve(this.uri);
+    await finish.promise;
+    await write.call(this, content);
+  };
+
+  let settled = false;
+  const pending = h.api.downloadReportEvidenceReal('r', 'e');
+  void pending.then(() => { settled = true; }, () => { settled = true; });
+  const uri = await started.promise;
+  await new Promise(setImmediate);
+  const beforeFinish = { settled, size: h.files.get(uri)?.length };
+  finish.resolve();
+  const preview = await pending;
+
+  assert.deepEqual(beforeFinish, { settled: false, size: 0 });
+  assert.equal(preview.uri, uri);
+  assert.deepEqual(h.files.get(uri), Buffer.from(bytes));
+  preview.release();
+  assert.equal(h.files.size, 0);
+});
+test('T03 rejected native write removes its partial preview and preserves other previews', async () => {
+  const h = harness();
+  h.respond(async () => ({ status: 200, data: Uint8Array.from([1, 2]).buffer, headers: { 'content-type': 'image/jpeg' } }));
+  const first = await h.api.downloadReportEvidenceReal('r', 'e');
+  const { File } = h.modules['expo-file-system'];
+  const write = File.prototype.write;
+  const failure = new Error('native write failed');
+  File.prototype.write = async function (bytes) {
+    await write.call(this, bytes.subarray(0, 1));
+    throw failure;
+  };
+
+  await assert.rejects(h.api.downloadReportEvidenceReal('r', 'e'), error => error === failure);
+  assert.deepEqual([...h.files.keys()], [first.uri]);
+  first.release();
+});
+test('T03 cancel during native write releases the file after the write settles', async () => {
+  const h = harness(), controller = new AbortController();
+  h.respond(async () => ({ status: 200, data: Uint8Array.from([1]).buffer, headers: { 'content-type': 'image/png' } }));
+  const { File } = h.modules['expo-file-system'];
+  const write = File.prototype.write;
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  File.prototype.write = async function (bytes) {
+    started.resolve(this.uri);
+    await finish.promise;
+    await write.call(this, bytes);
+  };
+
+  const cancelled = assert.rejects(h.api.downloadReportEvidenceReal('r', 'e', controller.signal), /cancelled/);
+  const uri = await started.promise;
+  controller.abort();
+  const sizeDuringWrite = h.files.get(uri)?.length;
+  finish.resolve();
+
+  await cancelled;
+  assert.equal(sizeDuringWrite, 0);
+  assert.equal(h.files.size, 0);
+});
 test('T03 short native write removes only the incomplete preview',async()=>{
   const h=harness();
   h.respond(async()=>({status:200,data:Uint8Array.from([1,2]).buffer,headers:{'content-type':'image/jpeg'}}));
   const first=await h.api.downloadReportEvidenceReal('r','e');
   const {File}=h.modules['expo-file-system'];
   const write=File.prototype.write;
-  File.prototype.write=function(bytes){write.call(this,bytes.subarray(0,1));};
+  File.prototype.write=function(bytes){return write.call(this,bytes.subarray(0,1));};
   await assert.rejects(h.api.downloadReportEvidenceReal('r','e'),/incomplete/);
   assert.deepEqual([...h.files.keys()],[first.uri]);first.release();
 });
