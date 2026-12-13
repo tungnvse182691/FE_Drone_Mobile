@@ -16,6 +16,10 @@ Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu c�
 | Analyze | Đối chiếu yêu cầu với mã FE, BE tại phiên bản đã xác định, quyền, hợp đồng và kiểm thử hiện hành. Xử lý mâu thuẫn trước khi sửa phần liên quan. |
 | Implement | Làm từng nhóm đã duyệt, kiểm thử, tự rà soát, lưu mốc cục bộ. Chỉ đẩy lên remote khi có yêu cầu. |
 
+### Điểm dừng của đợt Crew
+
+Áp dụng [UI/UX Pro Max](../../.agents/skills/ui-ux-pro-max/SKILL.md) trước mọi công việc giao diện. Xem [thứ tự bàn giao](plans/2026-12-14-crew-home-tasks.md). Dừng trước khi viết code để trưởng nhóm đổi sang Sol 6.2. Khi được tiếp tục, tạo mẫu tương tác độc lập trên Chrome với dữ liệu minh họa. Đợi trưởng nhóm thử, góp ý và duyệt mẫu đã chỉnh trước khi sửa màn thật hoặc kết nối API.
+
 ## 2. Bảo toàn hành trình và dữ liệu
 
 - Giữ Expo Router, Stack gốc, kiểm tra phiên và vai trò, điều hướng đầy đủ nhóm, Zustand và TanStack Query. Quyền xem, nhận, chụp và gửi hồ sơ vẫn theo luồng thật. Không tự cấp phiên Crew để xem trên trình duyệt.
@@ -44,7 +48,7 @@ Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu c�
 | Hạng mục | Bằng chứng cần có khi triển khai |
 | --- | --- |
 | Phạm vi | Ghi nhánh, SHA, tệp thay đổi, tình trạng công việc có sẵn. Không sửa BE trong đợt giao diện. |
-| Chrome | Thử chiều rộng 390, 768, 1280 và 1440 px, sáng và tối. Kiểm tràn ngang, chồng chữ, nút bị che, cuộn lồng, tải lại trang và lỗi console. |
+| Chrome | Chỉ thử chiều rộng 390 CSS px, sáng và tối. Dùng Playwright cho thao tác và Chrome DevTools cho bố cục, console, mạng. Kiểm tràn ngang, chồng chữ, nút bị che, cuộn lồng, tải lại trang và lỗi console. |
 | Luồng | Kiểm đang tải, rỗng, lỗi, lỗi một phần, có dữ liệu, tải thêm, bộ lọc, trở về từ chi tiết, truy cập sai vai trò. Không báo rỗng khi truy vấn lỗi. |
 | Kỹ thuật | Đo dung lượng ổ trước khi build. Chạy typecheck, test liên quan, kiểm tra hồi quy theo phạm vi, kiểm bundle Expo Web và diff. Ghi lệnh, kết quả và phần chưa chạy. |
 | Giới hạn | Chrome không chứng minh camera, GPS, bảo mật thiết bị hay đồng bộ native. Không đánh dấu nghiệm thu Android từ ảnh web. |

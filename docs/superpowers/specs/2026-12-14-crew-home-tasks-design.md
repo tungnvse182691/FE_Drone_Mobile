@@ -8,9 +8,15 @@ Ngày 14/12/2026 · Bố cục đã được chọn · Đặc tả chờ trưở
 
 Khi mở app, Crew thấy việc đến hạn hôm nay, nhận ra việc đã quá hạn và có thể mở đúng nhiệm vụ. Khi cần tìm việc khác, Crew dùng danh sách gồm cả việc chưa có hạn, việc đã xong và lịch sử. Không đổi cách nhận, chụp, đo, sửa, nộp hay đồng bộ.
 
-**Đã chốt** · Ưu tiên công việc hôm nay, đầu trang gọn, lịch tuần theo hạn, tiến độ và danh sách. Chỉ thanh điều hướng dưới dùng kính mờ. Dùng bảng màu Web Hoàng Hải ở cả hai chế độ. Xem trên Chrome dạng Mobile. Không chạy máy ảo.
+**Đã chốt** · Ưu tiên công việc hôm nay, đầu trang gọn, lịch tuần theo hạn, tiến độ và danh sách. Chỉ thanh điều hướng dưới dùng kính mờ. Dùng bảng màu Web Hoàng Hải ở cả hai chế độ. Chỉ xem trên Chrome ở chiều rộng 390 CSS px. Không chạy máy ảo.
 
 **Chi tiết đề xuất để duyệt** · Các mục dưới quy định cách chọn ngày, tính tiến độ, hiển thị dữ liệu chưa tải đủ và kiểm thử trên Chrome.
+
+### Thứ tự bàn giao do trưởng nhóm yêu cầu
+
+1. Dừng trước khi viết code để trưởng nhóm chuyển sang Sol 6.2. Áp dụng [UI/UX Pro Max](../../../.agents/skills/ui-ux-pro-max/SKILL.md) cho cả mẫu và ứng dụng.
+2. Sau khi được tiếp tục, làm [Task 1](../plans/2026-12-14-crew-home-tasks.md) với hai màn mẫu có thể thao tác, dữ liệu minh họa tách biệt, không truy cập tài khoản hoặc API thật. Các mô tả về API và quyền ở dưới là ràng buộc cho lần tích hợp sau.
+3. Mở mẫu để trưởng nhóm thử. Nhận phản hồi và chỉnh mẫu. Chỉ chuyển sang mã ứng dụng và API khi trưởng nhóm duyệt mẫu đã chỉnh.
 
 ## 2. Trang chủ
 
@@ -59,12 +65,12 @@ Khi mở app, Crew thấy việc đến hạn hôm nay, nhận ra việc đã qu
 | Sai phiên, mất quyền, đổi tài khoản | Giữ kiểm tra quyền và điều hướng thật. Không giữ lại thẻ, tên hoặc số liệu từ tài khoản trước. |
 | Chrome không có khả năng native | Cô lập đúng import gây lỗi sau khi tái hiện. Không giả GPS, chữ ký, biên nhận, phiên đăng nhập hoặc đồng bộ thành công. Không gọi ghi dữ liệu khi xem thử. |
 
-Ưu tiên dùng chung phần trình bày React Native. Kiểm tra đường nạp từ layout đến SQLite, SecureStore, bộ chọn ngày, WebView và camera. Chỉ tách phần phụ thuộc nền tảng đã chứng minh cần tách. Nếu thiếu phiên QA, kiểm giao diện bằng bộ thử riêng, cùng thành phần hiển thị, ghi rõ dữ liệu thử và không mở đường vào màn Crew được bảo vệ.
+Ưu tiên dùng chung phần trình bày React Native. Kiểm tra đường nạp từ layout đến SQLite, SecureStore, bộ chọn ngày, WebView và camera. Chỉ tách phần phụ thuộc nền tảng đã chứng minh cần tách. Bản mẫu luôn dùng dữ liệu thử có nhãn và nằm ngoài các route được bảo vệ. Khi tích hợp, nếu thiếu phiên QA thì báo chưa kiểm được luồng thật.
 
 ## 6. Điều kiện nghiệm thu
 
 - Đổi ngày, đổi tuần qua ranh giới tháng hoặc năm, về hôm nay, mở việc quá hạn và chưa có hạn. Kiểm mốc UTC+7 trước và sau nửa đêm.
 - Thử danh sách chỉ có lịch sử, đã gửi chờ duyệt, còn trang nhưng chưa có việc trong ngày, lỗi tải thêm và kết quả trùng. Kiểm tử số, mẫu số và nút tải thêm.
 - Kiểm tra tìm kiếm, nhóm trạng thái, bộ lọc, vào chi tiết rồi trở về, hai lối tắt, bốn tab và đổi giao diện. Không gửi lệnh thật trong kiểm thử bố cục.
-- Kiểm Chrome sáng và tối, chiều rộng 390, 768, 1280 và 1440 px. Trên desktop giữ khung Mobile ở giữa. Thử cỡ chữ tăng, tên tuyến dài, bàn phím, cuộn đến cuối và điều khiển bằng phím. Không chồng chữ, che nút, tràn trang hoặc xuất hiện lỗi đỏ.
-- Chạy kiểm tra kiểu, kiểm thử hồi quy theo phạm vi và bundle Web. Ghi rõ kiểm tra giao diện độc lập, phiên thật, HTTP và thiết bị đã chạy đến đâu. Không lấy kết quả Chrome làm nghiệm thu native.
+- Chỉ kiểm Chrome sáng và tối ở chiều rộng 390 CSS px. Xác minh viewport thực ở cả Playwright và Chrome DevTools. Thử cỡ chữ tăng, tên tuyến dài, bàn phím, cuộn đến cuối và điều khiển bằng phím. Không chồng chữ, che nút, tràn trang hoặc xuất hiện lỗi đỏ.
+- Khi tích hợp ứng dụng, chạy kiểm tra kiểu, kiểm thử hồi quy theo phạm vi và bundle Web. Ghi rõ kiểm tra giao diện độc lập, phiên thật, HTTP và thiết bị đã chạy đến đâu. Không lấy kết quả Chrome làm nghiệm thu native.
