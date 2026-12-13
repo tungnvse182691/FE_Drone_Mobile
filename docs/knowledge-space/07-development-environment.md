@@ -1,6 +1,6 @@
 # 07. Môi trường phát triển (Development Environment)
 
-> Cập nhật: `2026-12-04` · [Baseline FE/BE/runtime](00-README.md#1-baseline-và-authority). Các lệnh là hướng dẫn, không được thực thi trong task cập nhật Markdown này.
+> Cập nhật: `2026-12-14` · [Baseline FE/BE/runtime](00-README.md#1-baseline-và-authority). Các lệnh là hướng dẫn, không được thực thi trong task cập nhật Markdown này.
 
 ## 1. Yêu cầu cài đặt cơ bản (Windows)
 
@@ -112,3 +112,12 @@ SHA256 APK đa kiến trúc: `904f07b90dbb304c60b3d6cad0c5307a0ba83f201360e26287
 - Owner/audit đã ghi bối cảnh lịch sử C gần 0,2 GiB, pagefile khoảng 24,3 GiB, WSL swap trong Temp nhiều GiB; Docker VHDX nằm trên D. Chưa tìm được đầy đủ raw measurement cho mọi con số lịch sử này trong repo: chỉ dùng làm bài học, không khẳng định nguyên nhân hoặc trạng thái hiện tại. VHDX trên D không ngăn pagefile/Temp/swap trên C tăng.
 - Preflight docs 04/12 lúc 15:50 (+07): C **9.749.921.792 B** (~9,08 GiB), D **41.713.590.272 B** (~38,85 GiB), available RAM 609.432 KiB (~0,58 GiB). Đây là số đo ở thời điểm đó, không dùng để suy tài nguyên của lần build sau.
 - Đo C/D/RAM mới, cân nhắc build tuần tự và tái dùng cache trước khi báo blocker. Không tự chỉnh pagefile, dừng ứng dụng owner, prune Docker/xóa volume/DB hoặc chuyển dữ liệu. Không cleanup cache/artifact ngoài đường dẫn owner đã duyệt; chỉ dọn tạm của đúng lượt chạy theo AGENTS.
+
+## Cập nhật môi trường 14/12/2026
+
+- FE checkpoint hiện hành là `5c8bcbeabc0e47dbb5041ee2f6113b204f8b63a9` trên `main`, đã đồng bộ `origin/main`. BE contract pin là upstream `355e70daf2a347d752fe239c65403ea6c8379d02`; BE local `be3e32238db585e400add56a31eda472438b738f` không làm chuẩn.
+- Samsung Note20 đang được nhận diện ở profile đã ghi nhận với serial `RF8N81002TD`, model `SM-N980F`, Android 13. Metro 8081 là môi trường Dev Client hiện hành. Không restart Metro/ADB/Docker trong lượt cập nhật docs.
+- `EXPO_PUBLIC_OPERATOR_VIDEO_PART_WORKERS` là cờ Dev Client cho `SURVEY_VIDEO`. Source hiện tại chọn 3 khi giá trị là `3`, 1 khi là `1`, mặc định 2 trong Dev Client có parallel reads. Ngoài Dev Client hoặc khi capability đọc song song không có, source chọn 1. Không bật mode 3 cho release khi chưa nghiệm thu.
+- Không build APK, không thay endpoint Ubuntu, không thao tác Docker hoặc tạo artifact mới trong checkpoint tài liệu này.
+
+Storage Hygiene vẫn áp dụng cho mọi lượt build/test sau này.

@@ -1,6 +1,6 @@
 # 03. Luồng nghiệp vụ Mobile (Reporter · Operator · Crew)
 
-> Cập nhật: `2026-12-04` · Source theo [baseline](00-README.md#1-baseline-và-authority). Evidence và giới hạn từng luồng tập trung tại [08](08-testing-and-acceptance.md).
+> Cập nhật: `2026-12-14` · Source theo [baseline](00-README.md#1-baseline-và-authority). Evidence và giới hạn từng luồng tập trung tại [08](08-testing-and-acceptance.md).
 
 ---
 
@@ -114,3 +114,17 @@ Lựa chọn vị trí lấy từ geometry/task và [crew-position-proof](../../
 - Ca NORMAL đã nghiệm thu hiển thị `Đã gửi hồ sơ` → `Hồ sơ đã được chấp nhận` sau PM `ACCEPT` → `Đã nghiệm thu` sau Supervisor `Confirmed`. Fast Track chuyển hồ sơ đến PM trực tiếp để đánh giá và xử lý đóng lỗi theo chính sách.
 - Khi hồ sơ đã ở trạng thái `Đã nghiệm thu`, màn closeout khóa `START`/`FINISH` và không cho gửi lại lệnh cũ (ca Android NORMAL trong [worklog](../worklogs/NORMAL-OFFLINE-TIME-ANCHOR-20261130.md)).
 - Phân biệt **nháp local → đã gửi → file VERIFIED → durable ACK/readback → readiness hồ sơ → PM đánh giá → nghiệm thu theo nhánh**. Ca MeasureOnly tại `d8bfaf5` có đủ ba origin COMMITTED/durable ACK nhưng readiness INCOMPLETE/LOCATION_UNKNOWN: đồng bộ thành công không phải PM đã chấp nhận. [Chi tiết offline](05-offline-and-sync.md)
+
+## Cập nhật luồng nghiệp vụ 14/12/2026
+
+### Reporter
+API-210 và API-218 vẫn là nội dung ảnh authenticated theo quyền publication/private evidence. Binary được ghi vào cache riêng tư trước khi render. Giữ session guard, abort khi blur/đổi actor, MIME/size limit và xóa file ghi dở. Camera, Photo Viewer và BottomNav chỉ thay presentation trong phạm vi đã duyệt, không thay quyền hoặc API. Thumbnail Reporter chưa có capability BE được xác nhận, không tự dùng thumbnail AI.
+
+### Operator
+Upload video giữ source recheck/SHA-256, signed URL/headers, byte-range, journal durable, ETag theo part, retry giới hạn/backoff, URL renewal, pause/resume, Complete sau đủ part và VERIFIED sau verifier. Concurrency 1/2/3 là các mode runtime có điều kiện. Feature flag thử nghiệm chỉ có hiệu lực ở Dev Client, release/Android 9 vẫn mode 1 theo evidence hiện hành. Auto-resume sau pause còn `NOT_VERIFIED` về root cause. Benchmark BE/local không phải Android/Internet acceptance.
+
+### Crew
+NORMAL và Signed Offline dùng server authority. Fast Track P1 cần bootstrap/policy/package/item/binding/itemVersion thật. Late Claim, recovery và handover giữ identity cũ, session/actor/assignment guard và receipt/readback. Tối ưu mở nhiệm vụ chỉ thay cách đọc và lifecycle, không cấp quyền mutation mới. Camera/GPS/validation và BEFORE lineage vẫn là precondition độc lập.
+
+### Auth
+OTP expiry và resend cooldown là hai mốc khác nhau. Rate limit, consumed/expired/invalid status, session guard và recovery giữ nguyên contract. Registration context hiện còn giới hạn exact replay sau process death vì context nhạy cảm giữ trong RAM.

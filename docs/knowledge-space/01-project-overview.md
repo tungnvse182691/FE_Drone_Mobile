@@ -1,6 +1,6 @@
 # 01. Tổng quan dự án RoadGuard Mobile
 
-> Cập nhật: `2026-12-04` · `SOURCE_VERIFIED` theo [baseline và authority](00-README.md#1-baseline-và-authority). Kết quả thực thi nằm tại [08](08-testing-and-acceptance.md).
+> Cập nhật: `2026-12-14` · `SOURCE_VERIFIED` theo [baseline và authority](00-README.md#1-baseline-và-authority). Kết quả thực thi nằm tại [08](08-testing-and-acceptance.md).
 
 ## 1. Mục tiêu của hệ thống RoadGuard
 
@@ -81,3 +81,14 @@ Dataset mới của Operator dùng một video trong `videoFileIds`, `telemetryF
 - **Operator:** nhiệm vụ được giao, eligible drones, upload cancel/retry, video-only dataset và readback đã có implementation. Offline là tải dữ liệu trước, nháp media và manual resume; không có quyền accept/start bằng Crew signed sync.
 - **UI:** Cinematic Login đã chốt tại `930097f`; các màn Auth còn lại giữ Warm Minimalism. Reporter/Crew/Operator dùng Cinematic Terrain + Warm Minimalism; logo header Reporter đã đồng bộ nền kem tại `e211b9b`. Giữ Roboto, MaterialIcons, logo chính thức và Adaptive Layout; xem [Design System](02-mobile-architecture.md#7-design-system-và-adaptive-ui).
 - **Phân biệt capability và acceptance:** đủ 40 route không nghĩa mọi trạng thái đã chạy trên Android. Native production signer, Terrain UI trên OPPO/iPhone, video DJI lớn và upload bị ngắt vẫn có giới hạn tại [08](08-testing-and-acceptance.md) và [09](09-current-status.md).
+
+## Cập nhật trạng thái 14/12/2026
+
+FE Mobile hiện được ghi nhận tại `5c8bcbeabc0e47dbb5041ee2f6113b204f8b63a9` trên `main`, trùng `origin/main`. BE contract được đối chiếu tại upstream `355e70daf2a347d752fe239c65403ea6c8379d02`; BE local `be3e32238db585e400add56a31eda472438b738f` phân kỳ và không dùng làm chuẩn.
+
+- **Crew:** NORMAL, Signed Offline, Fast Track P1, Late Claim, recovery và handover giữ server authority. Tối ưu mở nhiệm vụ hiện hành dùng API-080 trực tiếp khi đủ ID, retain/focus lifecycle, native probe reuse và bounded API-152 reads. Source đã xác minh, còn số đo Android/HTTP hiệu năng là `NOT_MEASURED`.
+- **Operator:** video custody giữ source recheck/SHA-256, byte-range, multipart journal, ETag, retry/resume, AbortSignal, Complete và VERIFIED. Mode 2/3 chỉ là thử nghiệm theo capability/feature flag trong Dev Client. Release và Android 9 giữ mode 1.
+- **Reporter:** API-210/218, private binary cache, auth/session guard và cleanup được giữ. Camera Warm Minimalism, Photo Viewer zoom/pan và nhãn BottomNav `Phản ánh` đã có source checkpoint. BottomNav mới chưa có Android regression riêng.
+- **Auth:** OTP expiry, cooldown, rate limit, session và recovery hiện hành tiếp tục dùng API/auth wrapper đã có.
+
+Các trạng thái trên mô tả capability/source. Chúng không tự cấp `HTTP_VERIFIED`, `ANDROID_E2E_VERIFIED` hoặc native production acceptance.

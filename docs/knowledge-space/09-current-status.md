@@ -1,6 +1,6 @@
 # 09. Trạng thái hiện tại và việc còn mở
 
-> Cập nhật 05/12/2026 theo [baseline](00-README.md#1-baseline-và-authority). [08](08-testing-and-acceptance.md) là nguồn tập trung kết quả kiểm chứng; bảng dưới không nâng implementation thành acceptance. **NATIVE_ACCEPTANCE_VERIFIED=false**, **PERFORMANCE_FIXED=false**.
+> Cập nhật 14/12/2026 theo [baseline](00-README.md#1-baseline-và-authority). [08](08-testing-and-acceptance.md) là nguồn tập trung kết quả kiểm chứng; bảng dưới không nâng implementation thành acceptance. **NATIVE_ACCEPTANCE_VERIFIED=false**, **PERFORMANCE_FIXED=false**.
 
 ## 1. Source đã chốt cho main
 
@@ -80,3 +80,28 @@ Danh sách này là snapshot, không phải lệnh sửa/xóa. Không đưa RF-0
 3. Khi có build/phần cứng và tài nguyên phù hợp, nghiệm thu Terrain đa thiết bị, upload lớn/recovery và gate native riêng; bổ sung evidence đúng SHA/môi trường.
 
 Thứ tự tiếp theo để owner quyết định, không tự mở task/build. Task Login closeout hiện hành đã cấp quyền commit/push FE Mobile; không mở rộng quyền đó sang BE/Web, APK, OPPO, Docker/Metro hoặc xóa dữ liệu chưa được xác minh. Cleanup còn bị chặn phải báo đúng 0B, không coi ignore cache là đã giải phóng dung lượng.
+
+## Cập nhật checkpoint hiện hành 14/12/2026
+
+- FE `main` và `origin/main` cùng ở `5c8bcbeabc0e47dbb5041ee2f6113b204f8b63a9`, ahead 0 / behind 0 tại thời điểm cập nhật.
+- BE upstream contract là `355e70daf2a347d752fe239c65403ea6c8379d02`. BE local `be3e32238db585e400add56a31eda472438b738f` đang phân kỳ, chỉ dùng để tham khảo lịch sử khi cần.
+- Crew task-opening optimization đã commit qua `181fcb7`. Source đã giữ API-080 direct detail, retain/focus lifecycle, offline preparation và bounded safety reads. Runtime Samsung performance là `NOT_MEASURED`.
+- Operator multipart đã commit qua `c85bc99` và các checkpoint liên quan. Feature flag worker chỉ áp dụng thử nghiệm Dev Client. Android 9/release mode 1, mode 3 chưa nghiệm thu Android. Auto-resume sau pause còn `NOT_VERIFIED`.
+- Reporter binary/cache/UI đã commit qua `7e9a17a`, `589fd8f`, `3301467`, `bef6c70`, `5c8bcbe`. API/guard/privacy giữ nguyên. Binary timing còn biến thiên, BottomNav Android regression `NOT_RUN`.
+- Auth OTP/session/recovery hiện hành tiếp tục được giữ, với giới hạn process-death exact replay đã ghi trong nghiệp vụ và bảo mật.
+
+### Checkpoint và backlog
+
+| Trục | Trạng thái | Việc còn mở |
+| --- | --- | --- |
+| FE source/docs | `SOURCE_VERIFIED` | Tài liệu này được cập nhật theo HEAD hiện hành |
+| Crew Android/HTTP performance | `NOT_MEASURED` | Cần trace cùng fixture, build và thiết bị nếu owner giao |
+| Operator Android mode 2/3 | `NOT_VERIFIED` | Mode 3, peak RAM, Internet A/B và release acceptance |
+| Reporter binary performance | `NOT_MEASURED` | Timing ổn định cùng mạng/thiết bị và RAM trước/sau |
+| Reporter BottomNav/pinch | `NOT_RUN` | Owner kiểm tra trực tiếp trên Samsung |
+| Samsung unknown object id | `NOT_VERIFIED` | Root cause chưa xác định |
+| Native production/offline | `NOT_VERIFIED` | Native proof và acceptance riêng |
+
+Các file untracked/WIP hiện có được bảo toàn. Không thêm link giả tới artifact cục bộ, không xóa worklog lịch sử và không coi source hoặc host test là Android PASS.
+
+G10/G11/G12, RP3/RP4, Handover và BEFORE online trên Pixel cũ được giữ như evidence lịch sử/đối chiếu theo đúng checkpoint của chúng. Chúng không được nâng thành PASS cho FE HEAD `5c8bcbe` hoặc Android acceptance hiện hành.

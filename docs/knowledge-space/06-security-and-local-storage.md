@@ -1,6 +1,6 @@
 # 06. Bảo mật & Lưu trữ cục bộ (Security and Local Storage)
 
-> Cập nhật: `2026-12-04` · Source theo [baseline](00-README.md#1-baseline-và-authority). `NATIVE_ACCEPTANCE_VERIFIED=false`; evidence theo thiết bị/build tại [08](08-testing-and-acceptance.md).
+> Cập nhật: `2026-12-14` · Source theo [baseline](00-README.md#1-baseline-và-authority). `NATIVE_ACCEPTANCE_VERIFIED=false`; evidence theo thiết bị/build tại [08](08-testing-and-acceptance.md).
 
 ## 1. Các lớp bảo vệ dữ liệu trên thiết bị
 
@@ -63,3 +63,12 @@ SQLCipher migration qua `sqlcipher_export`, kiểm schema/multiset bản ghi và
 Pending journal/media/draft giữ nguyên khi logout; identity bất biến của record cũ và current authority lúc resume phải đồng thời hợp lệ. Mất khóa không tự tạo khóa mới để giải mã/ký lại dữ liệu cũ. Không reset DB, clear data, uninstall hoặc xóa vault để “sửa” recovery nếu chưa có quyết định bảo toàn dữ liệu.
 
 Không log/commit token, password, OTP, private key, signed URL, PII hoặc serial thiết bị thật. Screenshot chỉ giữ trạng thái cần nghiệm thu; OTP/email fixture nhạy cảm phải được loại khỏi ảnh chia sẻ. Recovery đăng ký giữ context trong RAM không đồng nghĩa secret được persist để hỗ trợ process death. [Offline](05-offline-and-sync.md), [Auth](03-business-workflows.md#11-otp-thoát-màn-và-phục-hồi-đăng-ký).
+
+## Cập nhật bảo mật và lưu trữ 14/12/2026
+
+- Reporter binary cache giữ authorization, refresh/session/actor guard, MIME/size limit, AbortSignal và cleanup riêng tư. Không đưa Bearer, cookie, CSRF hoặc signed URL vào storage PUT ngoài contract. Không trả URI trước khi ghi và kiểm kích thước hoàn tất.
+- Operator upload giữ SHA-256/source recheck, signed URL/headers, idempotency/authority, ETag/journal, retry/resume và VERIFIED. Concurrency là tối ưu có cờ trong Dev Client, không phải bỏ guard hay đổi quyền.
+- Crew offline tiếp tục phân tách immutable command identity với current authority, kiểm lại sau await/restart và giữ pending journal/media khi logout.
+- API 28 compatibility và native crypto hiện có không mở native production gate. Android mode 3, hardware signer và signed offline production acceptance còn thiếu evidence.
+
+Không ghi token, mật khẩu, OTP, private key, signed URL, PII hoặc serial thiết bị vào Knowledge Space.

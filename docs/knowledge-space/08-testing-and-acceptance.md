@@ -1,6 +1,6 @@
 # 08. Kiểm thử và nghiệm thu
 
-> Cập nhật 05/12/2026. [Baseline/authority và nhãn kiểm chứng](00-README.md#1-baseline-và-authority). Gồm evidence lịch sử và lượt Login closeout/Reporter logo trên Dev Client hiện có; không build APK hoặc thay Docker. **NATIVE_ACCEPTANCE_VERIFIED=false**.
+> Cập nhật 14/12/2026. [Baseline/authority và nhãn kiểm chứng](00-README.md#1-baseline-và-authority). Gồm evidence lịch sử và lượt Login closeout/Reporter logo trên Dev Client hiện có; không build APK hoặc thay Docker. **NATIVE_ACCEPTANCE_VERIFIED=false**.
 
 ## 1. Các tầng kiểm chứng và gate
 
@@ -96,3 +96,22 @@ Worklog được link ở trên đã nằm trong Git. Artifact `.cache` dưới 
 - **UNCERTAIN/ngoài scope:** hai worklog handoff untracked `GROUP1-OFFLINE-HANDOFF-20261125.md` và `OFFLINE-HANDOFF-FULL-20261125.md`, cùng artifacts chưa rõ ownership được giữ nguyên, không stage/xóa.
 
 **Native production vẫn NOT_VERIFIED; NATIVE_ACCEPTANCE_VERIFIED=false.** Host/JVM/.NET interop, Android 9 font/icon và QA signer là các bằng chứng có phạm vi riêng. Backlog/gate còn mở tại [09](09-current-status.md), cơ chế tại [05](05-offline-and-sync.md)/[06](06-security-and-local-storage.md), APK tại [07](07-development-environment.md).
+
+## Cập nhật evidence 14/12/2026
+
+| Hạng mục | Trạng thái tại FE `5c8bcbe` | Giới hạn |
+| --- | --- | --- |
+| Typecheck | `HOST_TEST_VERIFIED` — PASS tại checkpoint trước khi dừng test | Không chứng minh Android/native |
+| Targeted suite | `HOST_TEST_VERIFIED` — 103 passed | Không thay HTTP/Android acceptance |
+| Full regression | `NOT_RUN` cho lượt sau thay đổi BottomNav cuối | Không dùng tổng cũ làm PASS cho HEAD mới |
+| Crew open-task optimization | `SOURCE_VERIFIED` / `LOGIC_TESTED` | GET count là wrapper/source count, chưa có Samsung HTTP trace |
+| Operator multipart | `SOURCE_VERIFIED` / `LOGIC_TESTED` theo source và host evidence | Android mode 2/3, Internet throughput, peak RAM và auto-resume root cause chưa đủ evidence |
+| Reporter binary cache | `SOURCE_VERIFIED` | Samsung timing biến thiên, chưa gọi `PERFORMANCE_FIXED` |
+| Reporter Camera/Photo Viewer | `SOURCE_VERIFIED` | Pinch gesture trên Samsung chưa có lượt acceptance ghi nhận |
+| Reporter BottomNav | `SOURCE_VERIFIED` | Android regression riêng `NOT_RUN` |
+| HTTP/BE runtime | `NOT_VERIFIED` trong lượt docs | Không restart service hoặc chạy mutation |
+| Native production | `NOT_VERIFIED`, `NATIVE_ACCEPTANCE_VERIFIED=false` | Chưa có proof hardware signer/production offline |
+
+Reporter baseline Samsung cho ảnh 6.223.722 byte khoảng `3,60–4,16 s`, có outlier `20,83 s`; Base64 khoảng `0,714–0,747 s`, cache write khoảng `16–20 ms`. Binary path đã loại bước Base64 → ArrayBuffer. Các lượt binary ghi nhận `2,785 s`, `18,900 s`, `25,708 s`, vì vậy chưa đủ cơ sở kết luận cải thiện ổn định trên Internet.
+
+Các backlog cần giữ rõ là Android mode 3, RAM peak, release APK acceptance, Oppo Android 9 acceptance, các ca offline còn thiếu, BottomNav regression, pinch gesture acceptance và unknown object id trên Samsung. Unknown object id chưa có root cause xác định, không gán cho Photo Viewer.

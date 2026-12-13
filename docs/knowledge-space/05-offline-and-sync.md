@@ -1,6 +1,6 @@
 # 05. Cơ chế Offline & Đồng bộ (Offline and Sync)
 
-> Cập nhật: `2026-12-04` · [Baseline](00-README.md#1-baseline-và-authority). `SOURCE_VERIFIED`; evidence theo từng ca tại [08](08-testing-and-acceptance.md). `NATIVE_ACCEPTANCE_VERIFIED=false`.
+> Cập nhật: `2026-12-14` · [Baseline](00-README.md#1-baseline-và-authority). `SOURCE_VERIFIED`; evidence theo từng ca tại [08](08-testing-and-acceptance.md). `NATIVE_ACCEPTANCE_VERIFIED=false`.
 
 ## 1. Kiến trúc phân tầng dữ liệu cục bộ
 
@@ -113,3 +113,13 @@ Crew mở **Khai báo muộn** từ chi tiết nhiệm vụ FastTrack. Nguồn t
 App lưu lệnh tạo/gửi trước POST. Lượt đối soát dùng lại nội dung, `Idempotency-Key` và `If-Match` theo phiên bản của chính hồ sơ. Khi xung đột phiên bản, Crew phải tải lại và xem nội dung trước khi gửi lệnh mới. PM có thể yêu cầu bổ sung, từ chối hoặc ghi nhận kết quả theo ngoại lệ. Sau quyết định cuối, Crew chỉ xem kết quả và lịch sử.
 
 `ACCEPTED_RESULT_ONLY` là ghi nhận kết quả ngoại lệ. Ba cờ `originalTimeVerified`, `executionAuthorizationCreated` và `formalRepairResolved` đều là `false`. Trạng thái sửa chữa chính thức do quy trình sửa chữa quyết định.
+
+## Cập nhật Offline và Sync 14/12/2026
+
+Crew giữ durable journal, signed offline authority, snapshot/time anchor, Late Claim, recovery, handover và receipt/readback. Tối ưu mở nhiệm vụ chỉ tái sử dụng native probe, retain và offline preparation theo lifecycle, không bỏ kiểm actor/session/assignment/ETag.
+
+Operator video ledger tách phần đã ACK khỏi phần còn thiếu. Resume chỉ gửi part thiếu, giữ ETag theo `partNumber`, serialize journal update và không Complete sau cancel hoặc khi thiếu part. Worker pool chỉ chạy trong điều kiện Dev Client/parallel-read đã nêu ở kiến trúc. Pause/resume và tự resume sau dừng vẫn có giới hạn evidence, root cause `NOT_VERIFIED`.
+
+Reporter private cache là cache tạm theo session/actor. Binary write phải hoàn tất trước khi trả URI, abort/blur/đổi actor phải dọn file dở và không giữ cache trái policy. Ảnh gốc, quyền và API-210/218 không bị thay đổi.
+
+`SOURCE_VERIFIED` và `LOGIC_TESTED` ở đây không thay cho `HTTP_VERIFIED` hoặc `ANDROID_E2E_VERIFIED`. Native production signed offline vẫn `NATIVE_ACCEPTANCE_VERIFIED=false`.

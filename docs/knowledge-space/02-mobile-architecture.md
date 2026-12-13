@@ -1,6 +1,6 @@
 # 02. Kiến trúc FE Mobile
 
-> Cập nhật: `2026-12-04` · Implementation theo [baseline](00-README.md#1-baseline-và-authority); runtime acceptance được tách tại [08](08-testing-and-acceptance.md).
+> Cập nhật: `2026-12-14` · Implementation theo [baseline](00-README.md#1-baseline-và-authority); runtime acceptance được tách tại [08](08-testing-and-acceptance.md).
 
 ## 1. Cấu trúc thư mục thực tế
 
@@ -182,3 +182,11 @@ Mục tiêu là **giữ bố cục, tỷ lệ thị giác và mật độ tươn
 Ưu tiên ảnh tĩnh tốt kết hợp fade/translate/scale nhỏ và press feedback; không dùng video nền/3D hoặc animation nặng cho tác nghiệp. Dùng library đã có, hỗ trợ **Reduced Motion**, cleanup listener và dừng phù hợp khi background/unmount. Source đã commit có [CrewMotion](../../src/components/crew/CrewMotion.tsx) và [LoginMotion](../../src/components/login/LoginMotion.tsx) tại `930097f`. Login dùng native-driver opacity/transform, không ambient loop; chờ preference với fallback tĩnh, dừng/settle khi bàn phím, background hoặc blur, trở lại foreground không phát lại entrance. Unit tests kiểm cleanup và preference race; emulator chỉ nghiệm thu layout/lifecycle, không phải benchmark hiệu năng hay Android 9 physical acceptance.
 
 **Design guideline** ở mục này hướng dẫn tiếp tục phát triển; **implementation** là source tại baseline; **runtime acceptance** chỉ gồm màn/trạng thái/cấu hình có worklog ở [08](08-testing-and-acceptance.md). Responsive trên Pixel API 34 không chứng minh Android 9 physical hoặc iPhone PASS. Không mở native production gate bằng một kết quả UI.
+
+## Cập nhật kiến trúc 14/12/2026
+
+- `app/(crew)/tasks.tsx` và `src/api/crewApi.ts` chia boundary inbox/detail theo identity, actor, assignment, session và strong ETag. API-080 được tái sử dụng cho detail/overview; focus refetch và retain không tạo request trùng khi request hiện hành còn dùng được.
+- `src/api/droneDatasetWorkflow.ts` dùng worker pool có giới hạn cho `SURVEY_VIDEO` khi Dev Client hỗ trợ parallel reads. `EXPO_PUBLIC_OPERATOR_VIDEO_PART_WORKERS` chỉ được đọc trong `__DEV__`; giá trị `3` chọn tối đa ba worker, `1` chọn tuần tự, giá trị khác mặc định hai worker. Khi không phải Dev Client hoặc không có parallel-read capability, concurrency là một. Journal update được serialize và ETag gắn theo `partNumber`.
+- `src/api/reporterApi.ts` dùng `expo/fetch` và đọc response theo chunk để ghi cache private. API-210 và API-218 vẫn qua auth/refresh/session/actor guard, MIME và size guard, AbortSignal và cleanup. URI chỉ trả sau khi file ghi xong và kích thước hợp lệ.
+- Reporter Photo Viewer tái sử dụng URI cache đã có, dùng gesture dependency hiện hành cho pinch/double-tap/pan và không phát sinh request tải lại khi mở viewer. BottomNav Reporter chỉ đổi nhãn/căn tab, không đổi route hoặc navigation logic.
+- Native production gate vẫn `NATIVE_ACCEPTANCE_VERIFIED=false`; source/host test không mở gate Android hardware hoặc signed offline production.

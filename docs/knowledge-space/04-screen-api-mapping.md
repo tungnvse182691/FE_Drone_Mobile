@@ -1,6 +1,6 @@
 # 04. Bản đồ màn hình và API
 
-> Cập nhật 04/12/2026. Source FE và từng mốc BE theo [00](00-README.md#1-baseline-và-authority). Bảng ghi wiring/contract, không tự cấp nhãn HTTP hoặc Android PASS.
+> Cập nhật 14/12/2026. Source FE và từng mốc BE theo [00](00-README.md#1-baseline-và-authority). Bảng ghi wiring/contract, không tự cấp nhãn HTTP hoặc Android PASS.
 
 Các đường dẫn dưới đây tương đối với `/api/v1`. `B` là `Authorization: Bearer`, `K` là `Idempotency-Key`, `V` là `If-Match` mạnh của tài nguyên đang ghi, `—` là không có ba header nghiệp vụ này. Mỗi nhóm ghi vai trò của luồng được mô tả. Backend đánh giá quyền và phạm vi cụ thể của từng request.
 
@@ -206,15 +206,25 @@ Các đường đọc grant/package/artifact 42A thuộc hồ sơ lịch sử c�
 
 | Capability | Source và trạng thái FE | Ranh giới cần giữ |
 | --- | --- | --- |
-| OTP đăng ký `expiresAt`, status/code expiry/recovery | **Đã tích hợp** tại 96bc819/b7a3000; HTTP/Mailpit/Pixel trên Docker local. [DTO BE local](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/3886427274263c0531af23291e01d7154faa08a8/RoadGuardSystem.DTOs/Authentication/RegistrationIntentResponseDto.cs) | Không đưa expiry trở lại backlog “BE chưa có”. Gmail Ubuntu và contract runtime ở đó chưa xác minh. |
+| OTP đăng ký `expiresAt`, status/code expiry/recovery | **Đã tích hợp** tại 96bc819/b7a3000; HTTP/Mailpit/Pixel trên Docker local. [DTO BE local](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/355e70daf2a347d752fe239c65403ea6c8379d02/RoadGuardSystem.DTOs/Authentication/RegistrationIntentResponseDto.cs) | Không đưa expiry trở lại backlog “BE chưa có”. Gmail Ubuntu và contract runtime ở đó chưa xác minh. |
 | Reset password Reporter | **Đã tích hợp**, riêng request/confirm; internal employee UI hướng admin | Không dùng opaque 202 làm bằng chứng email tồn tại hoặc mail đã giao. |
 | FastTrack đơn vị/ngưỡng gốc API-146 | **Đã tích hợp** ff7458f; Area/DepressionDepth theo PM | Không tự quy đổi nháp cũ hoặc eligibility; giữ bootstrap API-080/itemVersion. |
 | Eligible drones, dataset retry/readback, cancel upload | **Đã tích hợp** các caller Operator hiện hành | Không đưa thành missing API do đọc bàn giao BE cũ. Trạng thái sâu Terrain còn thiếu Android evidence, xem 08. |
-| Metadata `originalName` tùy chọn | [DTO develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/c7f5c72191075b90b11712d1c3649c79ba816dcb/RoadGuardSystem.DTOs/Files/FileMetadataResponseDto.cs) giữ id/status/checksum/mediaType/size/version | Delta additive; chưa ghi nhận FE sử dụng đầy đủ trường mới hoặc nghiệm thu runtime. Không bỏ fallback tên đã có. |
-| Crew `visitObservation` | [DTO develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/c7f5c72191075b90b11712d1c3649c79ba816dcb/RoadGuardSystem.DTOs/Inspections/FieldInspectionWorkflowDtos.cs): input/view có outcome/occurredAt/detail/inspectedArea | **BE mới, FE chưa tích hợp** trong luồng FIELD hiện hành; cần đánh giá contract/guard và UX theo task được duyệt, không thêm payload giả trong docs task. |
-| Drone registry | [Controller develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/c7f5c72191075b90b11712d1c3649c79ba816dcb/RoadGuardSystem.API/Controllers/DronesController.cs) và guard service theo Supervisor | `OUT_OF_SCOPE` đối với quyền quản lý của Mobile Operator; eligible drones theo nhiệm vụ là capability khác. |
+| Metadata `originalName` tùy chọn | [DTO develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/355e70daf2a347d752fe239c65403ea6c8379d02/RoadGuardSystem.DTOs/Files/FileMetadataResponseDto.cs) giữ id/status/checksum/mediaType/size/version | Delta additive; chưa ghi nhận FE sử dụng đầy đủ trường mới hoặc nghiệm thu runtime. Không bỏ fallback tên đã có. |
+| Crew `visitObservation` | [DTO develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/355e70daf2a347d752fe239c65403ea6c8379d02/RoadGuardSystem.DTOs/Inspections/FieldInspectionWorkflowDtos.cs): input/view có outcome/occurredAt/detail/inspectedArea | **BE mới, FE chưa tích hợp** trong luồng FIELD hiện hành; cần đánh giá contract/guard và UX theo task được duyệt, không thêm payload giả trong docs task. |
+| Drone registry | [Controller develop](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/355e70daf2a347d752fe239c65403ea6c8379d02/RoadGuardSystem.API/Controllers/DronesController.cs) và guard service theo Supervisor | `OUT_OF_SCOPE` đối với quyền quản lý của Mobile Operator; eligible drones theo nhiệm vụ là capability khác. |
 | Survey preview/review mới | Source remote chủ yếu phục vụ Web/PM | Không tự mở Mobile mutation hoặc tuyên bố đã nghiệm thu video lớn/coverage. |
 
-Remote develop mới hơn local/Docker không chứng minh runtime có mọi delta. Ref deploy sau fetch hiện ở `074ee59`, DTO đăng ký vẫn chỉ intentId/status/resendAfterSeconds ([permalink](https://github.com/HoangAnhVu2207/RoadGuardSystem/blob/074ee5984d23909ede7f93cbd2ae27afad000d51/RoadGuardSystem.DTOs/Authentication/RegistrationIntentResponseDto.cs)); FE yêu cầu expiresAt phải đối chiếu SHA/OpenAPI runtime trước handoff. Task này không merge BE, không đổi Docker/endpoint. Mốc Ubuntu trong 00 chỉ là tài liệu, không thay bằng SHA branch deploy.
+BE upstream `355e70daf2a347d752fe239c65403ea6c8379d02` là mốc source/contract hiện hành để đối chiếu. Source DTO có `ExpiresAt`, nhưng điều đó không chứng minh runtime Ubuntu đã deploy đúng SHA hoặc HTTP đã chạy ở checkpoint này. Task docs không merge BE, không đổi Docker/endpoint.
 
 Khi bổ sung operation, ghi method/path/actor/status/SHA/delta và preconditions; không tự tạo API ID sau catalog lịch sử. `SOURCE_VERIFIED` về wiring không thay `HTTP_VERIFIED` hoặc `ANDROID_E2E_VERIFIED` tại [08](08-testing-and-acceptance.md).
+
+## Cập nhật mapping 14/12/2026
+
+- **Crew detail:** `app/(crew)/tasks.tsx` gọi `crewInboxOptions()` theo identity/session. Khi đủ task/project ID, detail ưu tiên API-080. API-037 chỉ còn là đường tìm project khi deep link thiếu dữ kiện cần thiết. Safety API-152 được bounded tối đa hai lượt đọc đồng thời. Đây là mapping/source evidence, chưa phải HTTP trace Android.
+- **Operator video:** `src/api/droneDatasetWorkflow.ts` giữ URL issuance, byte-range read, PUT signed URL, journal update, ETag, retry/resume, Complete và VERIFIED. `EXPO_PUBLIC_OPERATOR_VIDEO_PART_WORKERS` chỉ điều khiển thử nghiệm trong Dev Client và không thay contract partSizeBytes hoặc headers.
+- **Reporter evidence:** `src/api/reporterApi.ts` dùng API-210 và API-218 với `expo/fetch`, binary chunking và private cache. Auth/session/actor guard, MIME/size check, abort và cleanup nằm trên cùng đường request. `app/(reporter)/report-detail.tsx` mở Photo Viewer từ URI đã cache, không tải lại ảnh khi mở rộng.
+- **Reporter UI:** camera controls đồng bộ ở `3301467`, Photo Viewer ở `bef6c70`, BottomNav label `Phản ánh` ở `5c8bcbe`. Các thay đổi này không đổi route, API hoặc permission. BottomNav Android regression riêng là `NOT_RUN`.
+- **Auth:** API-010/011/012 và password recovery dùng status/code/cooldown theo wrapper auth hiện hành. Không đưa token, cookie hoặc signed URL vào mapping tài liệu.
+
+BE upstream pin để đối chiếu là `355e70daf2a347d752fe239c65403ea6c8379d02`. Mọi HTTP/Android status phải ghi riêng theo evidence thực thi, không suy từ bảng wiring.
