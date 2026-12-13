@@ -317,18 +317,18 @@ class UploadFixtureDate extends Date {
  constructor(...args){super(...(args.length ? args : ['2026-11-05T00:00:00Z']));}
  static now(){return Date.parse('2026-11-05T00:00:00Z');}
 }
-function loadUploadWorkflow(journalFactory, api={}, auth, wait=(fn)=>queueMicrotask(fn)){
- const deps={'../store/auth':{useAuthStore:auth??{getState:()=>({token:'sid',status:'AUTHENTICATED',user:{id:id(1),role_code:'DRONE_OPERATOR'}}),subscribe:()=>()=>{}}},'./authApi':{passwordSessionIdentity:()=>JSON.stringify([id(1),'sid'])},'./client':{apiClient:{defaults:{baseURL:'https://fixture.test'}}},'./droneTaskJournal':{openDroneUploadJournal:journalFactory},'./droneApi':{createOperatorUploadSessionReal:()=>{},getOperatorUploadSessionReal:()=>{},getOperatorUploadPartUrlsReal:()=>{},putUploadPartBytesDirect:()=>{},completeOperatorUploadReal:()=>{},getOperatorFileMetadataReal:()=>{},getOperatorDatasetReal:()=>{},getOperatorDatasetCoverageReal:()=>{},getOperatorSurveyTaskDetailReal:()=>{},...api}};
+function loadUploadWorkflow(journalFactory, api={}, auth, wait=(fn)=>queueMicrotask(fn), options={}){
+ const deps={'../store/auth':{useAuthStore:auth??{getState:()=>({token:'sid',status:'AUTHENTICATED',user:{id:id(1),role_code:'DRONE_OPERATOR'}}),subscribe:()=>()=>{}}},'./authApi':{passwordSessionIdentity:token=>token?JSON.stringify([auth?.getState().user?.id??id(1),token]):null},'./client':{apiClient:{defaults:{baseURL:'https://fixture.test'}}},'./droneTaskJournal':{openDroneUploadJournal:journalFactory},'./droneApi':{createOperatorUploadSessionReal:()=>{},getOperatorUploadSessionReal:()=>{},getOperatorUploadPartUrlsReal:()=>{},putUploadPartBytesDirect:()=>{},completeOperatorUploadReal:()=>{},getOperatorFileMetadataReal:()=>{},getOperatorDatasetReal:()=>{},getOperatorDatasetCoverageReal:()=>{},getOperatorSurveyTaskDetailReal:()=>{},...api}};
  const renewal={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/uploadPartUrlRenewal.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:renewal,exports:renewal.exports,Date:UploadFixtureDate});
  deps['./uploadPartUrlRenewal']=renewal.exports;
- const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneDatasetWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date:UploadFixtureDate,Set,Map,JSON,setTimeout:wait});return mod.exports;
+ const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneDatasetWorkflow.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date:options.clock??UploadFixtureDate,Set,Map,JSON,setTimeout:wait,__DEV__:options.dev??false,console:options.console??{info(){}}});return mod.exports;
 }
 test('Drone upload orchestration persists before transport and distinguishes complete from verified',async()=>{
  const updates=[],intent={key:id(20),status:'PREPARED',uploadId:null,fileId:null,version:null,ifMatch:null};let prepared=false;
  const journalFactory=async()=>({prepare:async()=>{prepared=true;return {...intent};},update:async(k,p)=>{Object.assign(intent,p);updates.push(p);return {...intent};},close(){}});
  let completed=false;const calls=[];const workflow=loadUploadWorkflow(journalFactory);
- const transport={readTask:async()=>({data:{id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'AAAAAAAAAAE='},etag:'"AAAAAAAAAAE="'}),createSession:async(p,k)=>{assert.equal(prepared,true);calls.push(['create',k]);return {id:id(21),fileId:id(22),status:'CREATED',partSizeBytes:2,expiresAt:'2026-11-06T00:00:00Z',version:'AAAAAAAAAAI='};},getSession:async()=>({id:id(21),fileId:id(22),status:completed?'VERIFIED':'CREATED',partSizeBytes:2,expiresAt:'2026-11-06T00:00:00Z',version:'AAAAAAAAAAI='}),getPartUrls:async()=>({parts:[{partNumber:1,url:'https://storage.example/part',expiresAt:'2026-11-06T00:00:00Z'}]}),putPart:async(url,bytes)=>{calls.push(['put',bytes.byteLength]);return 'etag-1';},complete:async()=>{completed=true;return ({id:id(21),fileId:id(22),status:'ACCEPTED',partSizeBytes:2,expiresAt:'2026-11-06T00:00:00Z',version:'AAAAAAAAAAI='});},getMetadata:async()=>({id:id(22),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:'video/mp4',sizeBytes:2})};
+ const transport={readTask:async()=>({data:{id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'AAAAAAAAAAE='},etag:'"AAAAAAAAAAE="'}),createSession:async(p,k)=>{assert.equal(prepared,true);calls.push(['create',k]);return {id:id(21),fileId:id(22),status:'CREATED',partSizeBytes:2,expiresAt:'2026-11-06T00:00:00Z',version:'AAAAAAAAAAI='};},getSession:async()=>({id:id(21),fileId:id(22),status:completed?'VERIFIED':'CREATED',partSizeBytes:2,expiresAt:'2026-11-06T00:00:00Z',version:'AAAAAAAAAAI='}),getPartUrls:async()=>({parts:[{partNumber:1,url:'https://storage.example/part',expiresAt:'2026-11-06T00:00:00Z'}]}),putPart:async(url,bytes)=>{calls.push(['put',bytes.byteLength]);return 'etag-1';},complete:async()=>{completed=true;return ({id:id(21),fileId:id(22),status:'ACCEPTED',partSizeBytes:2,expiresAt:'2026-11-06T00:00:00Z',version:'AAAAAAAAAAI='});},getMetadata:async()=>({id:id(22),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:'video/mp4',sizeBytes:2,version:'AAAAAAAAAAQ='})};
  const result=await workflow.orchestrateDroneUpload({taskId:id(2),projectId:id(3),targetId:id(2),file:{id:id(5),uri:'file:///video.mp4',name:'video.mp4',sizeBytes:2,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},openReader:async()=>async()=>Uint8Array.from([1,2])},transport);
  assert.equal(result.status,'VERIFIED');assert.deepEqual(calls.map(c=>c[0]),['create','put']);assert.deepEqual(updates.map(p=>p.status).filter(Boolean),['SESSION_CREATED','PARTS_IN_PROGRESS','COMPLETE_UNKNOWN','VERIFY_PENDING','VERIFIED']);
 });
@@ -344,26 +344,30 @@ test('Drone upload orchestration stops on changed assignment before journal or s
  await assert.rejects(workflow.orchestrateDroneUpload({taskId:id(2),projectId:id(3),targetId:id(2),file:{id:id(5),uri:'file:///video.mp4',name:'video.mp4',sizeBytes:2,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},openReader:async()=>async()=>Uint8Array.from([1,2])},transport),/drone_upload_assignment_changed/);assert.equal(sessionCalls,0);
 });
 
-function uploadScenario(initial={}) {
+function uploadScenario(initial={}, options={}) {
  const intent={key:id(40),status:'PREPARED',uploadId:null,fileId:null,version:null,ifMatch:null,parts:[],...initial};
  const calls=[];let phase='CREATED',v='AAAAAAAAAAI=';
- const workflow=loadUploadWorkflow(async()=>({prepare:async()=>({...intent}),update:async(k,p)=>{Object.assign(intent,p);return {...intent};},close(){}}));
+ const openJournal=async()=>({prepare:async()=>({...intent}),update:async(k,p)=>{
+  await options.beforeUpdate?.(p);Object.assign(intent,p);return {...intent};
+ },close(){options.onClose?.();}});
+ const restart=()=>loadUploadWorkflow(openJournal,{},options.auth,undefined,options);
+ const workflow=restart();
  const session=()=>({id:id(41),fileId:id(42),status:phase,partSizeBytes:2,version:v,expiresAt:'2026-11-20T00:00:00Z'});
  const transport={readTask:async()=>({data:{id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'AAAAAAAAAAE='},etag:'"AAAAAAAAAAE="'}),
  createSession:async(body,key)=>{calls.push(['create',key,body]);return session();},getSession:async()=>{calls.push(['get']);return session();},
  getPartUrls:async(uploadId,numbers)=>{v='AAAAAAAAAAM=';phase='UPLOADING';calls.push(['urls',numbers]);return {parts:numbers.map(partNumber=>({partNumber,url:'https://storage.example/part'+partNumber,expiresAt:'2026-11-20T00:00:00Z'}))};},
  putPart:async(url,bytes)=>{calls.push(['put',Array.from(bytes)]);return 'etag-'+bytes[0];},
  complete:async(uploadId,body,version,key)=>{calls.push(['complete',body,version,key]);assert.equal(version,v);assert.ok(intent.completeRequest,'command durable before POST');phase='VERIFIED';return session();},
- getMetadata:async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:'video/mp4',sizeBytes:5})};
+ getMetadata:async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:'video/mp4',sizeBytes:5,version:'AAAAAAAAAAQ='})};
  const plan={taskId:id(2),projectId:id(3),targetId:id(2),file:{id:id(5),uri:'file:///video.mp4',name:'video.mp4',sizeBytes:5,checksumSha256:'a'.repeat(64),purpose:'SURVEY_VIDEO',mediaType:'video/mp4'},openReader:async()=>async(offset,length)=>Uint8Array.from([1,2,3,4,5].slice(offset,offset+length))};
- return {workflow,transport,plan,calls,intent,set:(status,version=v)=>{phase=status;v=version;}};
+ return {workflow,restart,transport,plan,calls,intent,set:(status,version=v)=>{phase=status;v=version;}};
 }
 
 for(const purpose of ['SURVEY_VIDEO','TELEMETRY']) test(`Operator ${purpose} verification survives workflow restart without writes`,async()=>{
  const f=uploadScenario({uploadId:id(41),fileId:id(42),status:'VERIFY_PENDING'});
  if(purpose==='TELEMETRY')Object.assign(f.plan.file,{purpose,mediaType:'application/x-subrip',name:'qa.srt'});
   f.plan.openReader=async()=>{assert.fail('verification does not need the local video');};
- f.transport.getMetadata=async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:f.plan.file.mediaType,sizeBytes:5});
+ f.transport.getMetadata=async()=>({id:id(42),status:'VERIFIED',checksumSha256:'a'.repeat(64),mediaType:f.plan.file.mediaType,sizeBytes:5,version:'AAAAAAAAAAQ='});
  f.set('VERIFYING');
  await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_verify_pending/);
  Object.assign(f.intent,{projectId:f.plan.projectId,localFileId:f.plan.file.id,localUri:f.plan.file.uri,sizeBytes:f.plan.file.sizeBytes,
@@ -426,10 +430,11 @@ for(const stop of ['pause','logout','reassignment','terminal','unexpected']) tes
  assert.equal(listeners.size,0);
 });
 
-test('Operator refuses a verified upload with a different checksum from the file metadata',async()=>{
+for(const [field,value] of [['checksumSha256','b'.repeat(64)],['version','']])test('Operator refuses invalid verified file metadata '+field,async()=>{
  const f=uploadScenario({uploadId:id(41),fileId:id(42),status:'VERIFY_PENDING'});
  f.set('VERIFIED');
- f.transport.getMetadata=async()=>({id:id(42),status:'VERIFIED',checksumSha256:'b'.repeat(64),mediaType:'video/mp4',sizeBytes:5});
+ const metadata=f.transport.getMetadata;
+ f.transport.getMetadata=async()=>({...await metadata(),[field]:value});
  await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_metadata_mismatch/);
  assert.equal(f.intent.status,'VERIFY_PENDING');
  assert.equal(f.intent.receipt,undefined);
@@ -655,6 +660,285 @@ test('Operator pause retains uploaded part receipts and does not complete or cre
  await f.workflow.orchestrateDroneUpload({...f.plan,shouldPause:()=>false},f.transport);
  assert.equal(f.calls.filter(c=>c[0]==='create').length,1);assert.equal(f.calls.filter(c=>c[0]==='put').length,3);
 });
+
+function parallelUpload(options={}) {
+ const f=uploadScenario({}, {dev:true,...options});
+ const open=f.plan.openReader;
+ f.plan.openReader=async()=>Object.assign(await open(), {supportsParallelReads:true});
+ return f;
+}
+
+function holdPartPuts(f) {
+ const put=f.transport.putPart;
+ const parts=[1,2,3].map(()=>({started:deferred(),response:deferred()}));
+ const started=[];
+ let active=0, peak=0;
+ f.transport.putPart=async(url,...args)=>{
+  const partNumber=Number(url.at(-1)), part=parts[partNumber-1];
+  started.push(partNumber);
+  active++;
+  peak=Math.max(peak,active);
+  part.started.resolve();
+  try { await part.response.promise; return await put(url,...args); }
+  finally { active--; }
+ };
+ return {parts,started,peak:()=>peak};
+}
+
+const drainMicrotasks=()=>new Promise(resolve=>setImmediate(resolve));
+const receiptNumbers=parts=>Array.from(parts, part=>part.partNumber);
+
+test('Two Operator PUTs merge out-of-order ACKs through one durable write queue',async()=>{
+ const writing=deferred(), commit=deferred();
+ const writes=[], progress=[], logs=[];
+ let activeWrites=0;
+ const f=parallelUpload({console:{info:(tag,line)=>logs.push([tag,JSON.parse(line)])},beforeUpdate:async patch=>{
+  if(patch.status!=='PARTS_IN_PROGRESS')return;
+  assert.equal(++activeWrites,1,'overlapping journal writes');
+  writes.push(receiptNumbers(patch.parts));
+  if(writes.length===1){writing.resolve();await commit.promise;}
+  activeWrites--;
+ }});
+ f.plan.onProgress=bytes=>progress.push(bytes);
+ const h=holdPartPuts(f);
+ const upload=f.workflow.orchestrateDroneUpload(f.plan,f.transport);
+ await Promise.all(h.parts.slice(0,2).map(part=>part.started.promise));
+ assert.deepEqual(h.started,[1,2]);
+ h.parts[1].response.resolve();
+ await writing.promise;
+ h.parts[0].response.resolve();
+ await drainMicrotasks();
+ assert.deepEqual(h.started,[1,2],'a worker slot opens only after durable ACK');
+ assert.deepEqual(progress,[0]);
+ assert.equal(f.calls.some(call=>call[0]==='complete'),false);
+ commit.resolve();
+ await h.parts[2].started.promise;
+ h.parts[2].response.resolve();
+ assert.equal((await upload).status,'VERIFIED');
+ assert.equal(h.peak(),2);
+ assert.deepEqual(writes,[[2],[1,2],[1,2,3]]);
+ assert.deepEqual(progress,[0,2,4,5]);
+ const completions=f.calls.filter(call=>call[0]==='complete');
+ assert.equal(completions.length,1);
+ assert.deepEqual(JSON.parse(JSON.stringify(completions[0][1].parts)),[
+  {partNumber:1,etag:'etag-1'},{partNumber:2,etag:'etag-3'},{partNumber:3,etag:'etag-5'},
+ ]);
+ assert.equal(logs[0][0],'[OperatorTransfer]');
+ assert.equal(logs[0][1].partNumber,2);
+ assert.equal(logs[0][1].acknowledgedBytes,2);
+ assert.equal(logs.at(-1)[1].peakInFlightPuts,2);
+ assert.equal(logs.at(-1)[1].newAcknowledgedBytes,5);
+ assert.ok(logs.at(-1)[1].uploadWallMs>=0);
+ assert.doesNotMatch(JSON.stringify(logs),/storage\.example|etag-|sid/);
+});
+
+for(const stop of ['timeout','pause','journal write']) test('Parallel Operator drains sibling PUT before '+stop+' recovery',async()=>{
+ const writeFailed=deferred();
+ let paused=false, closed=0, rejectAck=stop==='journal write';
+ const f=parallelUpload({onClose:()=>closed++,beforeUpdate:async patch=>{
+  if(rejectAck&&patch.status==='PARTS_IN_PROGRESS'&&patch.parts.some(part=>part.partNumber===2)){
+   rejectAck=false;writeFailed.resolve();throw Error('fixture journal write failed');
+  }
+ }});
+ f.plan.shouldPause=()=>paused;
+ const originalPut=f.transport.putPart;
+ const h=holdPartPuts(f);
+ const upload=f.workflow.orchestrateDroneUpload(f.plan,f.transport);
+ const expected=stop==='pause'?/drone_upload_paused/:stop==='timeout'?/fixture timeout/:/fixture journal write failed/;
+ const rejected=assert.rejects(upload,expected);
+ await Promise.all(h.parts.slice(0,2).map(part=>part.started.promise));
+ if(stop==='pause'){
+  paused=true;h.parts[1].response.resolve();
+ }else if(stop==='timeout'){
+  h.parts[1].response.reject(Error('fixture timeout'));
+ }else{
+  h.parts[1].response.resolve();
+  await writeFailed.promise;
+ }
+ await drainMicrotasks();
+ assert.equal(closed,0);
+ assert.deepEqual(h.started,[1,2]);
+ await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_busy/);
+ h.parts[0].response.resolve();
+ await rejected;
+ assert.equal(closed,1);
+ assert.equal(f.calls.some(call=>call[0]==='complete'),false);
+ assert.deepEqual(receiptNumbers(f.intent.parts),stop==='pause'?[1,2]:[1]);
+ if(stop==='timeout'){
+  assert.equal(f.intent.status,'COMPLETE_UNKNOWN');
+  assert.equal(f.intent.error.code,'part_transport_unknown');
+ }
+ const progress=[], sentAfterRestart=[];
+ f.plan.onProgress=bytes=>progress.push(bytes);
+ f.transport.putPart=async(url,...args)=>{sentAfterRestart.push(Number(url.at(-1)));return originalPut(url,...args);};
+ paused=false;
+ assert.equal((await f.restart().orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.equal(f.calls.filter(call=>call[0]==='create').length,1);
+ assert.equal(f.calls.filter(call=>call[0]==='complete').length,1);
+ assert.deepEqual(progress,stop==='pause'?[4,5]:[2,4,5]);
+ assert.deepEqual(sentAfterRestart,stop==='pause'?[3]:[2,3]);
+});
+
+test('Parallel Operator expiry on both workers replays one URL issuance and renews once',async()=>{
+ let now=UploadFixtureDate.now();
+ class Clock extends UploadFixtureDate { static now(){return now;} }
+ const expiresAt=new Date(now+1000).toISOString();
+ const f=parallelUpload({clock:Clock});
+ const open=f.plan.openReader;
+ const firstReads=deferred();
+ let reads=0;
+ f.plan.openReader=async()=>{
+  const read=await open();
+  return Object.assign(async(...args)=>{
+   if(++reads===2){now+=2000;firstReads.resolve();}
+   await firstReads.promise;
+   return read(...args);
+  },{supportsParallelReads:true});
+ };
+ const getUrls=f.transport.getPartUrls, issued=[];
+ f.transport.getPartUrls=async(uploadId,numbers,key)=>{
+  issued.push([uploadId,[...numbers],key]);
+  assert.equal(f.intent.partUrlRequest.key,key,'persist issuance before POST');
+  if(issued.length===2)throw {response:{status:409,data:{code:'upload_part_urls_expired',uploadId,partNumbers:numbers,
+   expiresAt,serverTime:new Date(now).toISOString(),renewalAllowed:true,sessionStatus:'UPLOADING',reason:'receipt_expired'}}};
+  const result=await getUrls(uploadId,numbers,key);
+  return issued.length===1?{parts:result.parts.map(part=>({...part,expiresAt}))}:result;
+ };
+ assert.equal((await f.workflow.orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.deepEqual(issued,[
+  [id(41),[1,2,3],id(40)+':parts:0'],
+  [id(41),[1,2,3],id(40)+':parts:0'],
+  [id(41),[1,2,3],id(40)+':parts:1'],
+ ]);
+ assert.equal(f.intent.partUrlRequest.history.length,1);
+});
+
+test('Parallel Operator stops dispatch and rejects late ACKs after reassignment',async()=>{
+ const f=parallelUpload(), h=holdPartPuts(f);
+ const readTask=f.transport.readTask, secondAuthority=deferred();
+ let reads=0;
+ f.transport.readTask=async()=>{
+  const current=await readTask();
+  if(++reads!==3)return current;
+  await secondAuthority.promise;
+  return {...current,data:{...current.data,operatorId:id(99)}};
+ };
+ const upload=assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_assignment_changed/);
+ await h.parts[0].started.promise;
+ secondAuthority.resolve();
+ await drainMicrotasks();
+ h.parts[0].response.resolve();
+ await upload;
+ assert.deepEqual(h.started,[1]);
+ assert.equal(f.intent.parts.length,0);
+ assert.equal(f.calls.some(call=>call[0]==='complete'),false);
+});
+
+for(const change of ['session','actor']) test('Parallel Operator drains after '+change+' changes without acknowledging into it',async()=>{
+ const listeners=new Set();
+ const state={token:'sid-A',status:'AUTHENTICATED',user:{id:id(1),role_code:'DRONE_OPERATOR'}};
+ const auth={getState:()=>state,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
+ const f=parallelUpload({auth}), h=holdPartPuts(f);
+ const upload=assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/operator_session_changed/);
+ await Promise.all(h.parts.slice(0,2).map(part=>part.started.promise));
+ if(change==='actor')state.user={...state.user,id:id(99)};
+ state.token='sid-B';
+ listeners.forEach(fn=>fn());
+ if(change==='session')await assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/drone_upload_busy/);
+ h.parts[0].response.resolve();h.parts[1].response.resolve();
+ await upload;
+ assert.deepEqual(h.started,[1,2]);
+ assert.equal(f.intent.parts.length,0);
+ assert.equal(f.calls.some(call=>call[0]==='complete'),false);
+ assert.equal(listeners.size,0);
+});
+
+for(const mode of ['production','legacy reader','telemetry']) test('Operator uses sequential fallback for '+mode,async()=>{
+ const f=parallelUpload({dev:mode!=='production'}), h=holdPartPuts(f);
+ if(mode==='legacy reader'){
+  const open=f.plan.openReader;
+  f.plan.openReader=async()=>Object.assign(await open(),{supportsParallelReads:false});
+ }
+ if(mode==='telemetry'){
+  Object.assign(f.intent,{uploadId:id(41),fileId:id(42),status:'PARTS_IN_PROGRESS'});
+  f.set('UPLOADING');
+  Object.assign(f.plan.file,{name:'gps.srt',purpose:'TELEMETRY',mediaType:'application/x-subrip'});
+  const metadata=f.transport.getMetadata;
+  f.transport.getMetadata=async()=>({...await metadata(),mediaType:f.plan.file.mediaType});
+ }
+ const upload=f.workflow.orchestrateDroneUpload(f.plan,f.transport);
+ for(let index=0;index<h.parts.length;index++){
+  await h.parts[index].started.promise;
+  await drainMicrotasks();
+  assert.equal(h.started.length,index+1);
+  h.parts[index].response.resolve();
+ }
+ assert.equal((await upload).status,'VERIFIED');
+ assert.equal(h.peak(),1);
+});
+
+test('Parallel Operator reads VERIFIED after a lost Complete without re-sending any part',async()=>{
+ const f=parallelUpload(), h=holdPartPuts(f);
+ let completes=0;
+ f.transport.complete=async()=>{
+  assert.deepEqual(receiptNumbers(f.intent.completeRequest.parts),[1,2,3]);
+  completes++;
+  f.set('VERIFIED');
+  throw Error('lost Complete response');
+ };
+ const upload=assert.rejects(f.workflow.orchestrateDroneUpload(f.plan,f.transport),/lost Complete response/);
+ await Promise.all(h.parts.slice(0,2).map(part=>part.started.promise));
+ h.parts[1].response.resolve();
+ await h.parts[2].started.promise;
+ h.parts[2].response.resolve();
+ h.parts[0].response.resolve();
+ await upload;
+ const command=JSON.stringify(f.intent.completeRequest);
+ assert.equal(f.intent.status,'COMPLETE_UNKNOWN');
+ assert.equal((await f.restart().orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.equal(completes,1);
+ assert.equal(JSON.stringify(f.intent.completeRequest),command);
+ assert.deepEqual(h.started,[1,2,3]);
+});
+
+test('Operator persists a sparse ACK through SQLite reopen after a parallel PUT loses its response',withTestFixture('drone-journal',async temp=>{
+ const db=fixture(temp),f=parallelUpload();
+ const realWorkflow=()=>loadUploadWorkflow(db.api.openDroneUploadJournal,{},undefined,undefined,{dev:true});
+ const open=f.transport.createSession, put=f.transport.putPart;
+ let originalKey, completeCount=0;
+ f.transport.createSession=async(body,key)=>{originalKey=key;return open(body,key);};
+ const h=holdPartPuts(f);
+ const interrupted=assert.rejects(realWorkflow().orchestrateDroneUpload(f.plan,f.transport),/connection reset/);
+ await Promise.all(h.parts.slice(0,2).map(part=>part.started.promise));
+ h.parts[0].response.reject(Error('connection reset'));
+ await drainMicrotasks();
+ h.parts[1].response.resolve();
+ await interrupted;
+ const diskIntent=()=>JSON.parse(db.rows().find(row=>row.kind==='DRONE_UPLOAD_INTENT').payload);
+ assert.equal(diskIntent().status,'COMPLETE_UNKNOWN');
+ assert.deepEqual(receiptNumbers(diskIntent().parts),[2]);
+ db.reopen();
+ const resumedParts=[];
+ f.transport.putPart=async(url,...args)=>{
+  resumedParts.push(Number(url.at(-1)));
+  return put(url,...args);
+ };
+ f.transport.complete=async(uploadId,body,version,key)=>{
+  const durable=diskIntent();
+  assert.equal(uploadId,id(41));
+  assert.equal(key,originalKey);
+  assert.equal(durable.completeRequest.version,version);
+  assert.deepEqual(receiptNumbers(body.parts),[1,2,3]);
+  assert.equal(body.parts[1].etag,'etag-3');
+  assert.equal(durable.parts.length,3);
+  completeCount++;
+  f.set('VERIFIED');
+ };
+ assert.equal((await realWorkflow().orchestrateDroneUpload(f.plan,f.transport)).status,'VERIFIED');
+ assert.deepEqual(resumedParts,[1,3]);
+ assert.equal(completeCount,1);
+ assert.equal(db.rows().length,1);
+}));
 
 test('Operator transfer stops after session leaves and returns while task GET is pending',async()=>{
  const listeners=new Set(),state={token:'sid',status:'AUTHENTICATED',user:{id:id(1),role_code:'DRONE_OPERATOR'}};

@@ -1,5 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
+import { Platform } from 'react-native';
 import { openDatabase, initDatabase } from '../offline/database';
 import { useAuthStore } from '../store/auth';
 import { passwordSessionIdentity } from './authApi';
@@ -175,7 +176,7 @@ export async function openDroneFileReader(file: DroneLocalFile) {
     try { guard(); return await run(guard); } finally { unsubscribe(); }
   }
 
-  return async (offset: number, length: number): Promise<Uint8Array> => withSession(async guard => {
+  const readRange = async (offset: number, length: number): Promise<Uint8Array> => withSession(async guard => {
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 ||
         length <= 0 || length > 64 * 1024 ** 2 || offset + length > file.size) throw Error('drone_file_range_invalid');
     const result = new Uint8Array(length);
@@ -211,6 +212,12 @@ export async function openDroneFileReader(file: DroneLocalFile) {
     } finally {
       handle?.close();
     }
+  });
+  // The plaintext reader opens a dedicated handle for each range. Keep the
+  // legacy vault reader and older Android devices on the sequential path.
+  return Object.assign(readRange, {
+    supportsParallelReads: file.kind === 'VIDEO' && vault === null &&
+      Platform.OS === 'android' && Number(Platform.Version) >= 30,
   });
 }
 function identity() {

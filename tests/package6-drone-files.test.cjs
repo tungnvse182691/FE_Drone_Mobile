@@ -25,7 +25,8 @@ function fixture(temp, options={}){
  const task={id:id(2),projectId:id(3),operatorId:actor,version:'AAAAAAAAAAE='};
  if(options.configureFile)options.configureFile(File);
  const deps={'expo-file-system':{File,Directory,Paths:{document:{uri:docs},get availableDiskSpace(){return typeof options.diskSpace==='function'?options.diskSpace():options.diskSpace??4*1024**3;}}},'expo-crypto':{randomUUID},'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../store/auth':{useAuthStore:{getState:()=>({token:sid,status:'AUTHENTICATED',user:{id:actor,role_code:'DRONE_OPERATOR'}}),subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);}}},'./authApi':{passwordSessionIdentity:()=>JSON.stringify([actor,sid])},'./client':{apiClient:{defaults:{get baseURL(){return env;}}}},'./droneApi':{getOperatorSurveyTaskDetailReal:async()=>{if(offline)throw {request:{}};return {data:task,etag:`"${task.version}"`};}}};
- deps['react-native']={AppState:{get currentState(){return appState;},addEventListener:(_,fn)=>{appListeners.add(fn);return {remove:()=>appListeners.delete(fn)};}}};
+ deps['react-native']={Platform:{OS:'android',Version:options.androidApi??33},
+  AppState:{get currentState(){return appState;},addEventListener:(_,fn)=>{appListeners.add(fn);return {remove:()=>appListeners.delete(fn)};}}};
  const cached={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/operatorOfflineCache.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:cached,exports:cached.exports,require:n=>n==='../hooks/useOperatorReadScope'?{operatorReadScope:()=>JSON.stringify([env,actor,sid])}:deps[n],Date});
  deps['./operatorOfflineCache']=cached.exports;
@@ -75,6 +76,25 @@ async function readRange(fixture,file,offset,length){
  const read=await fixture.api.openDroneFileReader(file);
  return read(offset,length);
 }
+test('Operator parallel ranges use independent offsets, with legacy vault and Android 9 fallback',withTestFixture('drone-files',async temp=>{
+ for(const androidApi of [33,28]){
+  const f=fixture(temp,{native:true,androidApi}), local=await f.api.openDroneLocalFiles(id(2));
+  const saved=await local.preserve('VIDEO',f.asset);
+  const read=await f.api.openDroneFileReader(saved);
+  assert.equal(read.supportsParallelReads,androidApi===33);
+  if(read.supportsParallelReads){
+   const [tail,head]=await Promise.all([read(2,2),read(0,2)]);
+   assert.deepEqual(Array.from(tail),[3,4]);
+   assert.deepEqual(Array.from(head),[1,2]);
+  }else assert.deepEqual(Array.from(await read(0,4)),[1,2,3,4]);
+  const legacy=await f.seedLegacyVideo(saved);
+  const readLegacy=await f.api.openDroneFileReader(legacy);
+  assert.equal(readLegacy.supportsParallelReads,false);
+  assert.deepEqual(Array.from(await readLegacy(1,2)),[2,3]);
+  local.close();
+ }
+}));
+
 test('Preparation fails before creating a draft or copying when custody would exhaust device storage',withTestFixture('drone-files', async temp => {
  for(const native of [false,true]){
   const size=837890547,f=fixture(temp,{native,diskSpace:size+64*1024**2-1});

@@ -78,7 +78,7 @@ export async function readOperatorDatasetReadback(scope: string, datasetId: stri
   } finally { unsubscribe(); }
 }
 
-type ReadUploadRange = (offset: number, length: number) => Promise<Uint8Array>;
+type ReadUploadRange = ((offset: number, length: number) => Promise<Uint8Array>) & { supportsParallelReads?: boolean };
 export type DroneUploadTransport = {
   readTask: typeof getOperatorSurveyTaskDetailReal;
   createSession: typeof createOperatorUploadSessionReal;
@@ -115,6 +115,10 @@ const isUncertain = (error: unknown) => uploadErrorStatus(error) === undefined |
 function ensureStatus(status: string, allowed: string[]): void { if (!allowed.includes(status)) throw Error(`drone_upload_state_${status}`); }
 
 const activeUploads = new Set<string>();
+// The journal is scoped to the actor, not the auth session. A fresh login must
+// wait for a previous transfer under the same actor to finish draining.
+const uploadLockKey = (taskId: string) => JSON.stringify([apiClient.defaults.baseURL, useAuthStore.getState().user?.id, taskId]);
+const DEV_OPERATOR_VIDEO_PART_WORKERS: 1 | 2 = 2;
 const uploadClock = () => typeof performance === 'undefined' ? Date.now() : performance.now();
 const verificationDelaysMs = [0, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000];
 /** Foreground multipart transfer; all commands are retained before sending. */
@@ -132,7 +136,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
   let invalid = false;
   const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) invalid = true; });
   const guard = () => { if (invalid) throw Error('operator_session_changed'); requireScope(scope); };
-  const lock = JSON.stringify([scope, plan.taskId]);
+  const lock = uploadLockKey(plan.taskId);
   if (activeUploads.has(lock)) { unsubscribe(); throw Error('drone_upload_busy'); }
   activeUploads.add(lock);
   let journal: Awaited<ReturnType<typeof openDroneUploadJournal>> | undefined;
@@ -166,6 +170,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       guard();
     }
     if (intent.cancelRequest?.phase === 'UNKNOWN') throw Error('drone_upload_cancel_pending');
+    const resumedSession = !!intent.uploadId;
     const pause = () => { guard(); if (plan.shouldPause?.()) throw Error('drone_upload_paused'); };
     pause();
     const recoverStorageFailure = intent.status === 'FAILED' && intent.error?.code === 'part_transport_unknown' && intent.error.status === 403 && !!intent.uploadId && !intent.completeRequest;
@@ -191,7 +196,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         first = undefined;
         if (session.status === 'VERIFIED') {
           const metadata = await transport.getMetadata(session.fileId); pause();
-          if (metadata.id!==session.fileId || metadata.status!=='VERIFIED' || metadata.checksumSha256!==plan.file.checksumSha256 || metadata.sizeBytes!==plan.file.sizeBytes || metadata.mediaType!==plan.file.mediaType) throw Error('drone_upload_metadata_mismatch');
+          if (metadata.id!==session.fileId || metadata.status!=='VERIFIED' || metadata.checksumSha256!==plan.file.checksumSha256 || metadata.sizeBytes!==plan.file.sizeBytes || metadata.mediaType!==plan.file.mediaType || !text(metadata.version)) throw Error('drone_upload_metadata_mismatch');
           if (typeof __DEV__ !== 'undefined' && __DEV__ && plan.timing?.completeAcknowledgedAt !== undefined) {
             console.info('[OperatorTransfer]', JSON.stringify({ completeToVerifiedMs: uploadClock() - plan.timing.completeAcknowledgedAt }));
           }
@@ -265,7 +270,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
       // URL admission can initialize multipart storage and advance its version.
       let byNumber = new Map<number, {partNumber:number;url:string;expiresAt:string}>();
       let renewed = false;
-      const admit = async () => {
+      const admit = async (checkDispatch = pause) => {
         const previous = intent.partUrlRequest;
         let generation = previous?.generation ?? 0;
         const numbers = parts.map(p=>p.partNumber);
@@ -279,7 +284,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         let history = previous?.history ?? [];
         const persistIssuance = () => update({partUrlRequest:{generation,...issuance,history}});
         const send = async () => {
-          pause();
+          checkDispatch();
           const result = await transport.getPartUrls(intent.uploadId!,issuance.partNumbers,issuance.key);
           guard();
           return result;
@@ -288,7 +293,7 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         let urls;
         try { urls = await send(); }
         catch (error) {
-          pause();
+          checkDispatch();
           const proof = expiredPartUrlReceipt(error,intent.uploadId!,issuance);
           if (!proof || renewed) throw error;
           renewed = true;
@@ -298,48 +303,135 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
           await persistIssuance();
           urls = await send();
         }
-        byNumber = new Map(urls.parts.map(p=>[p.partNumber,p]));
-        if (byNumber.size !== parts.length || urls.parts.length !== parts.length || parts.some(p=>!byNumber.has(p.partNumber)) || urls.parts.some(p=>!Number.isFinite(Date.parse(p.expiresAt)))) throw Error('drone_upload_part_url_invalid');
+        const issuedUrls = new Map(urls.parts.map(p=>[p.partNumber,p]));
+        if (issuedUrls.size !== parts.length || urls.parts.length !== parts.length || parts.some(p=>!issuedUrls.has(p.partNumber)) || urls.parts.some(p=>!Number.isFinite(Date.parse(p.expiresAt)))) throw Error('drone_upload_part_url_invalid');
         issuance.expiresAt = urls.parts.reduce((earliest,part)=>Date.parse(part.expiresAt)<Date.parse(earliest)?part.expiresAt:earliest,urls.parts[0].expiresAt);
         await persistIssuance();
+        byNumber = issuedUrls;
       };
-      const uploaded: typeof intent.parts = [...(intent.parts ?? [])];
-      if (new Set(uploaded.map(p=>p.partNumber)).size !== uploaded.length || uploaded.some(p=>parts[p.partNumber-1]?.sizeBytes !== p.sizeBytes || !text(p.etag))) throw Error('drone_upload_part_receipt_invalid');
-      const readPartRange = uploaded.length < parts.length ? await openReader() : undefined;
-      if (readPartRange) await admit();
-      plan.onProgress?.(uploaded.reduce((n,p)=>n+p.sizeBytes,0),plan.file.sizeBytes);
-      for (const part of parts) {
-        pause(); if (uploaded.some(p=>p.partNumber===part.partNumber)) continue;
-        const readStarted = uploadClock();
-        if (!readPartRange) throw Error('drone_upload_plan_invalid');
-        const bytes = await readPartRange(part.offset, part.sizeBytes); guard();
-        const readMs = uploadClock() - readStarted;
-        pause();
-        if (bytes.byteLength!==part.sizeBytes) throw Error('drone_upload_part_size_changed');
-        if (Date.parse(intent.partUrlRequest!.expiresAt!) <= Date.now()) await admit();
-        // The presigned storage URL cannot re-check a reassigned or cancelled task.
-        await requireTaskAuthority(taskAuthority.version);
-        pause();
-        const url=byNumber.get(part.partNumber);
-        if (!url || !/^https?:\/\//.test(url.url) || Date.parse(url.expiresAt)<=Date.now()) throw Error('drone_upload_part_url_invalid');
-        try {
-          const putStarted = uploadClock();
-          const etag=await transport.putPart(url.url,bytes,plan.file.mediaType); guard();
-          const putMs = uploadClock() - putStarted;
-          if (!text(etag)) throw Error('drone_upload_part_etag_missing');
-          uploaded.push({partNumber:part.partNumber,sizeBytes:part.sizeBytes,etag});
-          await update({status:'PARTS_IN_PROGRESS',parts:[...uploaded]});
-          if (typeof __DEV__ !== 'undefined' && __DEV__) {
-            console.info('[OperatorTransfer]', JSON.stringify({ partNumber: part.partNumber, bytes: part.sizeBytes, readMs, putMs,
-              putMiBPerSec: putMs > 0 ? part.sizeBytes / 1024 ** 2 / (putMs / 1000) : null }));
+      const retainedParts = intent.parts ?? [];
+      const retainedNumbers = new Set(retainedParts.map(part => part.partNumber));
+      if (retainedNumbers.size !== retainedParts.length || retainedParts.some(part => parts[part.partNumber - 1]?.sizeBytes !== part.sizeBytes || !text(part.etag))) throw Error('drone_upload_part_receipt_invalid');
+      const missing = parts.filter(part => !retainedNumbers.has(part.partNumber));
+      let acknowledgedBytes = retainedParts.reduce((total, part) => total + part.sizeBytes, 0);
+      if (missing.length) {
+        const readPartRange = await openReader();
+        await admit();
+        const dev = typeof __DEV__ !== 'undefined' && __DEV__;
+        const concurrency = dev && plan.file.purpose === 'SURVEY_VIDEO' && readPartRange.supportsParallelReads
+          ? DEV_OPERATOR_VIDEO_PART_WORKERS : 1;
+        const baselineBytes = acknowledgedBytes;
+        const startedAt = uploadClock();
+        let cursor = 0, inFlightPuts = 0, peakInFlightPuts = 0, putFailures = 0;
+        let failure: { error: unknown } | undefined;
+        let storageFailure: { error: unknown; uncertain: boolean } | undefined;
+        let assignmentLost = false;
+        let journalTail = Promise.resolve();
+        // Compute the ACK merge inside this queue, from the last durable
+        // result. URL issuance uses the same queue because it writes the intent.
+        const serialize = (work: () => Promise<void>) => {
+          const result = journalTail.then(work).catch(error => { failure ??= {error}; throw error; });
+          journalTail = result.catch(() => {});
+          return result;
+        };
+        const checkDispatch = () => { pause(); if (failure) throw failure.error; };
+        const urlsExpired = () => Date.parse(intent.partUrlRequest!.expiresAt!) <= Date.now();
+        const refreshUrls = () => serialize(async () => {
+          checkDispatch();
+          if (urlsExpired()) await admit(checkDispatch);
+        });
+        const authorizePut = async () => {
+          checkDispatch();
+          try { await requireTaskAuthority(taskAuthority.version); }
+          catch (error) {
+            assignmentLost ||= (error as Error | undefined)?.message === 'drone_upload_assignment_changed' || [401,403,404].includes(uploadErrorStatus(error) ?? 0);
+            failure ??= {error};
+            throw error;
           }
-          plan.onProgress?.(uploaded.reduce((n,p)=>n+p.sizeBytes,0),plan.file.sizeBytes);
-        } catch(error) { guard(); await update({status:isUncertain(error)||uploadErrorStatus(error)===403?'COMPLETE_UNKNOWN':'FAILED',error:{status:uploadErrorStatus(error),code:'part_transport_unknown',storageCode:safeStorageCode(error)}}); throw error; }
-      }
+          checkDispatch();
+        };
+        const sendPart = async (part: typeof parts[number]) => {
+          const readStarted = uploadClock();
+          const bytes = await readPartRange(part.offset, part.sizeBytes);
+          const readMs = uploadClock() - readStarted;
+          checkDispatch();
+          if (bytes.byteLength !== part.sizeBytes) throw Error('drone_upload_part_size_changed');
+          if (urlsExpired()) await refreshUrls();
+          // Each signed PUT needs its own fresh assignment check.
+          await authorizePut();
+          if (urlsExpired()) {
+            await refreshUrls();
+            await authorizePut();
+          }
+          checkDispatch();
+          const url = byNumber.get(part.partNumber);
+          if (!url || !/^https?:\/\//.test(url.url) || Date.parse(url.expiresAt) <= Date.now()) throw Error('drone_upload_part_url_invalid');
+          const putStarted = uploadClock();
+          const concurrentPuts = ++inFlightPuts;
+          peakInFlightPuts = Math.max(peakInFlightPuts, concurrentPuts);
+          try {
+            const etag = await transport.putPart(url.url, bytes, plan.file.mediaType);
+            if (!text(etag)) throw Error('drone_upload_part_etag_missing');
+            return {etag, readMs, putMs: uploadClock() - putStarted, concurrentPuts};
+          } catch (error) {
+            failure ??= {error};
+            putFailures++;
+            const uncertain = isUncertain(error) || uploadErrorStatus(error) === 403;
+            if (!storageFailure || (uncertain && !storageFailure.uncertain)) storageFailure = {error, uncertain};
+            throw error;
+          } finally { inFlightPuts--; }
+        };
+        const worker = async () => {
+          try {
+            while (cursor < missing.length) {
+              checkDispatch();
+              const part = missing[cursor++];
+              const {etag, readMs, putMs, concurrentPuts} = await sendPart(part);
+              await serialize(async () => {
+                guard();
+                if (assignmentLost) return;
+                const next = [...(intent.parts ?? []), {partNumber: part.partNumber, sizeBytes: part.sizeBytes, etag}]
+                  .sort((left, right) => left.partNumber - right.partNumber);
+                const persistStarted = uploadClock();
+                await update({status:'PARTS_IN_PROGRESS',parts:next});
+                const ackPersistenceMs = uploadClock() - persistStarted;
+                acknowledgedBytes += part.sizeBytes;
+                if (dev) console.info('[OperatorTransfer]', JSON.stringify({concurrency, partNumber:part.partNumber,
+                  bytes:part.sizeBytes, readMs, putMs, inFlightPuts:concurrentPuts, ackPersistenceMs, acknowledgedBytes}));
+                plan.onProgress?.(acknowledgedBytes, plan.file.sizeBytes);
+              });
+            }
+          } catch (error) { failure ??= {error}; }
+        };
+        plan.onProgress?.(baselineBytes, plan.file.sizeBytes);
+        // Workers absorb their errors until every already-started PUT and ACK
+        // write drains. The outer finally can then release the journal and lock.
+        await Promise.all(Array.from({length:Math.min(concurrency,missing.length)}, worker));
+        if (dev) {
+          const uploadWallMs = uploadClock() - startedAt;
+          const newAcknowledgedBytes = acknowledgedBytes - baselineBytes;
+          console.info('[OperatorTransfer]', JSON.stringify({concurrency, resumedSession, uploadWallMs, acknowledgedBytes,
+            newAcknowledgedBytes, throughputMBps:uploadWallMs > 0 ? newAcknowledgedBytes / uploadWallMs / 1000 : null,
+            peakInFlightPuts, putFailures, automaticPutRetries:0, urlRenewals:Number(renewed), drainedWithError:!!failure}));
+        }
+        guard();
+        if (storageFailure && !assignmentLost) {
+          const {error, uncertain} = storageFailure;
+          await update({status:uncertain ? 'COMPLETE_UNKNOWN' : 'FAILED', error:{status:uploadErrorStatus(error),
+            code:'part_transport_unknown',storageCode:safeStorageCode(error)}});
+        }
+        if (failure) throw failure.error;
+      } else plan.onProgress?.(acknowledgedBytes, plan.file.sizeBytes);
       pause();
+      const uploaded = [...(intent.parts ?? [])].sort((left, right) => left.partNumber - right.partNumber);
+      if (acknowledgedBytes !== plan.file.sizeBytes || uploaded.length !== parts.length ||
+          uploaded.some((receipt, index) => receipt.partNumber !== parts[index].partNumber || receipt.sizeBytes !== parts[index].sizeBytes || !text(receipt.etag))) {
+        throw Error('drone_upload_part_receipt_invalid');
+      }
       session=await readSession();
+      if (session.status === 'VERIFIED' || session.status === 'VERIFYING') return await awaitVerified(session);
       const completeRequest={version:session.version,parts:uploaded.map(({partNumber,etag})=>({partNumber,etag})),checksumSha256:plan.file.checksumSha256};
-      await update({status:'COMPLETE_UNKNOWN',completeRequest,version:session.version,ifMatch:`"${session.version}"`});
+      await update({status:'COMPLETE_UNKNOWN',parts:uploaded,completeRequest,version:session.version,ifMatch:`"${session.version}"`});
       await complete(completeRequest);
       return await awaitVerified();
     }
@@ -369,7 +461,7 @@ export async function cancelOperatorUploadSession(
   let invalid = false;
   const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) invalid = true; });
   const guard = () => { if (invalid) throw Error('operator_session_changed'); requireScope(scope); };
-  const lock = JSON.stringify([scope,taskId]);
+  const lock = uploadLockKey(taskId);
   if (activeUploads.has(lock)) { unsubscribe(); throw Error('drone_upload_busy'); }
   activeUploads.add(lock);
   let journal: Awaited<ReturnType<typeof openDroneUploadJournal>> | undefined;
