@@ -2,7 +2,7 @@ import { reporterReportCode } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ActivityIndicator, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -11,7 +11,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
 import { Card } from '../../src/components/Card';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto } from '../../src/api/reporterApi';
+import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { useAuthStore } from '../../src/store/auth';
@@ -211,39 +211,63 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
   scope: string; reportId: string; evidenceId: string;
   publication?: { id: string; report: OwnReportDto };
 }) {
-  const [requested, setRequested] = useState(false);
+  const [load, setLoad] = useState<{ identity: string; uri?: string; failed?: boolean } | null>(null);
   const [imageError, setImageError] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const query = useQuery({
-    queryKey: publication ? ['reporter-publication-evidence', scope, reportId, publication.id, evidenceId] :
-      ['reporter-private-evidence', scope, reportId, evidenceId],
-    enabled: requested, retry: false, gcTime: 0,
-    queryFn: ({ signal }) => publication
-      ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, signal)
-      : downloadReportEvidenceReal(reportId, evidenceId, signal),
-  });
+  const identity = JSON.stringify([scope, reportId, publication?.id ?? null, evidenceId]);
+  const focused = useRef<string | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
+  const preview = useRef<ReporterEvidencePreview | null>(null);
   // Leave no image visible when returning from navigation. Each
   // new opt-in rechecks the current recipient/source on the server.
-  useFocusEffect(useCallback(() => () => { setRequested(false); setImageError(false); setImageLoaded(false); setExpanded(false); }, []));
+  useFocusEffect(useCallback(() => {
+    focused.current = identity;
+    return () => {
+      focused.current = null;
+      requestRef.current?.abort(); requestRef.current = null;
+      preview.current?.release(); preview.current = null;
+      setLoad(null); setImageError(false); setImageLoaded(false); setExpanded(false);
+    };
+  }, [identity]));
   const label = publication ? 'ảnh được chia sẻ' : 'ảnh riêng tư';
-  const request = () => {
-      setImageError(false); setImageLoaded(false);
-      if (requested) void query.refetch(); else setRequested(true);
+  const state = load?.identity === identity ? load : null;
+  const uri = state?.uri;
+  const failed = state?.failed || imageError;
+  const request = async () => {
+    if (focused.current !== identity || requestRef.current) return;
+    preview.current?.release(); preview.current = null;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const isCurrent = () => focused.current === identity && requestRef.current === controller && !controller.signal.aborted;
+    setImageError(false); setImageLoaded(false); setExpanded(false); setLoad({ identity });
+    try {
+      const result = await (publication
+        ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal)
+        : downloadReportEvidenceReal(reportId, evidenceId, controller.signal));
+      if (!isCurrent()) { result.release(); return; }
+      preview.current = result;
+      setLoad({ identity, uri: result.uri });
+    } catch {
+      if (isCurrent()) setLoad({ identity, failed: true });
+    } finally {
+      if (requestRef.current === controller) requestRef.current = null;
+    }
   };
   return <View>
-    <Pressable accessibilityRole="button" accessibilityLabel={query.isError || imageError ? 'Thử tải lại ảnh' : imageLoaded ? 'Phóng to ảnh' : publication ? 'Xem ảnh được chia sẻ' : 'Xem ảnh đính kèm'}
-      disabled={requested && (query.isFetching || (!imageLoaded && !imageError && !query.isError))}
-      onPress={() => imageLoaded && !imageError && !query.isError ? setExpanded(true) : request()} style={styles.previewFrame}>
-      {!requested ? <><MaterialIcons name="image" size={28} color={colors.secondary} /><Text style={[typography.caption, styles.link]}>Xem ảnh</Text></> :
-      query.isError || imageError ? <><MaterialIcons name="refresh" size={22} color={colors.error} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>Không tải được {label}. Thử lại</Text></> : <>
-        {!query.isFetching && query.data ? <Image source={{ uri: query.data }}
+    <Pressable accessibilityRole="button" accessibilityLabel={failed ? 'Thử tải lại ảnh' : uri && imageLoaded ? 'Phóng to ảnh' : publication ? 'Xem ảnh được chia sẻ' : 'Xem ảnh đính kèm'}
+      disabled={!!state && !failed && (!uri || !imageLoaded)}
+      onPress={() => uri && imageLoaded && !failed ? setExpanded(true) : request()} style={styles.previewFrame}>
+      {!state ? <><MaterialIcons name="image" size={28} color={colors.secondary} /><Text style={[typography.caption, styles.link]}>Xem ảnh</Text></> :
+      failed ? <><MaterialIcons name="refresh" size={22} color={colors.error} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>Không tải được {label}. Thử lại</Text></> : <>
+        {uri ? <Image source={{ uri }}
           style={styles.previewImage} resizeMode="cover" accessibilityLabel={publication ? 'Ảnh bằng chứng được chia sẻ cho phản ánh này' : 'Ảnh bằng chứng riêng tư'}
-          onLoad={() => setImageLoaded(true)} onError={() => setImageError(true)} /> : null}
-        {query.isFetching || !imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>Đang tải ảnh…</Text></View> : null}
+          onLoad={() => { if (preview.current?.uri === uri) setImageLoaded(true); }}
+          onError={() => { if (preview.current?.uri === uri) setImageError(true); }} /> : null}
+        {!imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>Đang tải ảnh…</Text></View> : null}
       </>}
     </Pressable>
-    {requested && expanded && !query.isError && !imageError && query.data ? <Modal visible presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)} animationType="fade">
+    {expanded && !failed && uri ? <Modal visible presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)} animationType="fade">
       <SafeAreaProvider>
         <SafeAreaView style={styles.imageModal} edges={['top', 'bottom', 'left', 'right']}>
           <View testID="evidence-viewer-toolbar" style={styles.viewerToolbar}>
@@ -255,8 +279,8 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
             <Text style={[typography.bodyMd, styles.viewerTitle]} numberOfLines={1}>Ảnh hiện trường</Text>
           </View>
           <View style={styles.viewerCanvas}>
-            <Image testID="evidence-full-image" source={{ uri: query.data }} resizeMode="contain" style={styles.fullImage}
-              accessibilityLabel="Ảnh hiện trường đầy đủ" onError={() => { setImageError(true); setExpanded(false); }} />
+            <Image testID="evidence-full-image" source={{ uri }} resizeMode="contain" style={styles.fullImage}
+              accessibilityLabel="Ảnh hiện trường đầy đủ" onError={() => { if (preview.current?.uri === uri) { setImageError(true); setExpanded(false); } }} />
           </View>
         </SafeAreaView>
       </SafeAreaProvider>

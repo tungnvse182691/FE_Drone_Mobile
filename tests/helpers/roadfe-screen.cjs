@@ -25,6 +25,10 @@ const offlineNoticeCode = ts.transpileModule(fs.readFileSync(path.join(__dirname
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText;
 
+const photoLocationCode = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../../src/api/photoLocation.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS },
+}).outputText;
+
 function screen(file, options = {}) {
   let cursor = 0, tree, dirty = false, alive = true;
   const slots = [], effects = [], nav = [], focus = [];
@@ -69,10 +73,12 @@ function screen(file, options = {}) {
   const native = {Keyboard:{dismiss(){},isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
   for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
+  const appStateListeners = new Set();
+  const AppState = {currentState:'active',addEventListener:(_, fn)=>{appStateListeners.add(fn);return {remove:()=>appStateListeners.delete(fn)};}};
   const queryClient = { invalidateQueries: async () => {} };
   const modules = {
     '@tanstack/react-query': { useQueryClient: () => queryClient },
-    react, 'react-native':{...native,AppState:{addEventListener:()=>({remove(){}})},useWindowDimensions:()=>({width:411,height:891,scale:1,fontScale:1})}, 'expo-status-bar':{StatusBar:'StatusBar'},
+    react, 'react-native':{...native,AppState,useWindowDimensions:()=>({width:411,height:891,scale:1,fontScale:1})}, 'expo-status-bar':{StatusBar:'StatusBar'},
     'expo-router':{useRouter:()=>({push:p=>nav.push(p),replace:p=>nav.push(p),setParams:p=>Object.assign(params,p)}),useLocalSearchParams:()=>params,
       useFocusEffect:fn=>react.useEffect(()=>{const cleanup=fn();focus.push(cleanup);return cleanup;},[fn])},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView',useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}, '@expo/vector-icons':{MaterialIcons:'MaterialIcons'},
@@ -96,6 +102,12 @@ function screen(file, options = {}) {
       return options.modules[name];
     }
     if(modules[name])return modules[name];
+    if(name.endsWith('/api/photoLocation')) {
+      const loaded={exports:{}};
+      vm.runInNewContext(photoLocationCode,{module:loaded,exports:loaded.exports,Date,setTimeout,clearTimeout,...options.timers,
+        require:n=>n==='../types/position'?h.load('src/types/position.ts'):options.modules?.[n]??modules[n]});
+      return factoryModules[name]=loaded.exports;
+    }
     // Execute the shipped shared deadline hook with this screen's React/native clock boundaries.
     if(name.endsWith('/hooks/useAuthCooldown')) {
       const loaded={exports:{}};
@@ -181,13 +193,19 @@ function screen(file, options = {}) {
   const press = title => find(n=>n.type==='Button'&&n.props.title===title).props.onPress();
   const tap = id => find(n=>n.props?.testID===id).props.onPress();
   const unmount = () => {alive=false;for(const slot of slots)slot?.cleanup?.();};
-  return {h,reporter,uploads,render,flush,nodes,input,press,tap,nav,seedOtp,blur:()=>focus.forEach(fn=>fn?.()),unmount,slots};
+  const appState = value => { AppState.currentState=value; appStateListeners.forEach(fn=>fn(value)); };
+  return {h,reporter,uploads,render,flush,nodes,input,press,tap,nav,seedOtp,appState,blur:()=>focus.forEach(fn=>fn?.()),unmount,slots};
 }
 module.exports={screen,harness,deferred,otpIntent,otpParams};
 
 // New Reporter acquisition policy: exercise the shipped camera handler, not a picker.
 async function capturePhoto(s,uri='file://cache/a.jpg',takePicture){
- s.render();const camera=s.nodes().find(n=>n.type==='CameraView');
+ s.render();
+ if(!s.nodes().some(n=>n.type==='Modal'&&n.props.visible)) {
+   s.nodes().find(n=>n.props?.testID==='add-photo')?.props.onPress();
+   s.render();
+ }
+ const camera=s.nodes().find(n=>n.type==='CameraView');
  if(!camera)throw Error('camera control missing');
  camera.props.ref.current={takePictureAsync:takePicture??(async()=>({uri}))};camera.props.onCameraReady();s.render();
  return s.tap('camera-shutter');

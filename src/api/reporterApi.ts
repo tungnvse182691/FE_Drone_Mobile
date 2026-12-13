@@ -20,6 +20,8 @@
  * (/reporter-evidence/uploads), KHÔNG sửa ở đây.
  */
 
+import { randomUUID } from 'expo-crypto';
+import { File, Paths } from 'expo-file-system';
 import { bareClient, apiClient } from './client';
 import type {
   OwnReportDto,
@@ -247,15 +249,18 @@ export async function getOwnReportReal(reportId: string, signal?: AbortSignal): 
   return { report: response.data, etag };
 }
 
-/** API-218 streams private bytes with the same auth/refresh/actor guard as other reads.
- * No external navigation, public URL, filesystem copy or persisted image cache.
- */
-export async function downloadReportEvidenceReal(reportId: string, evidenceId: string, signal?: AbortSignal): Promise<string> {
+export interface ReporterEvidencePreview {
+  uri: string;
+  release(): void;
+}
+
+/** API-218 reads private bytes through the same auth/refresh/actor guard as other reads. */
+export async function downloadReportEvidenceReal(reportId: string, evidenceId: string, signal?: AbortSignal): Promise<ReporterEvidencePreview> {
   const response = await apiClient.get<ArrayBuffer>(
     `/reports/${encodeURIComponent(reportId)}/evidence/${encodeURIComponent(evidenceId)}/download`,
     { responseType: 'arraybuffer', signal },
   );
-  return evidenceImageDataUri(response);
+  return saveEvidencePreview(response, signal);
 }
 
 /** API-210 is authenticated, recipient-scoped publication content in current BE.
@@ -268,7 +273,7 @@ export async function downloadPublicationEvidenceReal(
   publicationId: string,
   evidenceId: string,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<ReporterEvidencePreview> {
   const validId = (value: unknown): value is string => typeof value === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) &&
     value !== '00000000-0000-0000-0000-000000000000';
@@ -280,29 +285,30 @@ export async function downloadPublicationEvidenceReal(
     `/reporter-evidence/publications/${encodeURIComponent(publicationId)}/reports/${encodeURIComponent(report.id)}/evidence/${encodeURIComponent(evidenceId)}/content`,
     { responseType: 'arraybuffer', signal, headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
   );
-  return evidenceImageDataUri(response);
+  return saveEvidencePreview(response, signal);
 }
 
-/** Memory-only preview. Never persist a private/publication URL or image file. */
-function evidenceImageDataUri(response: { status: number; data: ArrayBuffer; headers: Record<string, unknown> }): string {
+/** The caller owns this app-private cache file for the lifetime of its preview. */
+function saveEvidencePreview(response: AxiosResponse<ArrayBuffer>, signal?: AbortSignal): ReporterEvidencePreview {
+  if (signal?.aborted) throw new Error('reporter_preview_cancelled');
   const mediaType = String(response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   const bytes = new Uint8Array(response.data);
   if (response.status !== 200 || !['image/jpeg', 'image/png'].includes(mediaType) || !bytes.length || bytes.length > 20 * 1024 * 1024) {
     throw new Error('unsupported_private_media');
   }
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const chunks: string[] = [];
-  for (let start = 0; start < bytes.length; start += 12288) {
-    let chunk = '';
-    for (let i = start; i < Math.min(start + 12288, bytes.length); i += 3) {
-      const value = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
-      chunk += alphabet[(value >>> 18) & 63] + alphabet[(value >>> 12) & 63] +
-        (i + 1 < bytes.length ? alphabet[(value >>> 6) & 63] : '=') +
-        (i + 2 < bytes.length ? alphabet[value & 63] : '=');
-    }
-    chunks.push(chunk);
+  const file = new File(Paths.cache, `reporter-preview-${randomUUID()}.${mediaType === 'image/png' ? 'png' : 'jpg'}`);
+  const release = () => {
+    try { if (file.exists) file.delete(); } catch { /* Cache eviction can also remove this entry. */ }
+  };
+  try {
+    file.create();
+    file.write(bytes);
+    if (file.size !== bytes.length) throw new Error('reporter_preview_incomplete');
+    return { uri: file.uri, release };
+  } catch (error) {
+    release();
+    throw error;
   }
-  return `data:${mediaType};base64,${chunks.join('')}`;
 }
 
 // ---------------------------------------------------------------------------

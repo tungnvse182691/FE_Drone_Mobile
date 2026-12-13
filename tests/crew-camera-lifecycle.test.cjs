@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
+const { harness: roadHarness } = require('./helpers/roadfe-screen.cjs');
 
 function harness(location = { getForegroundPermissionsAsync: async () => ({ status: 'denied' }) }) {
   const state = [], refs = [], effects = [], captures = [];
@@ -29,6 +30,7 @@ function harness(location = { getForegroundPermissionsAsync: async () => ({ stat
     'react-native': { Pressable:'Pressable',Text:'Text',View:'View',AppState:{currentState:'active',addEventListener:(_,fn)=>{appStateListener=fn;return {remove(){appStateListener=undefined;}};}}, StyleSheet: { create: value => value, absoluteFill: {} } },
     'expo-camera': { CameraView: 'CameraView', useCameraPermissions: () => [{ granted: true }, () => {}] },
     'expo-location': location,
+    '../api/photoLocation': roadHarness({ modules: { 'expo-location': location } }).load('src/api/photoLocation.ts'),
     '@expo/vector-icons': { MaterialIcons: 'Icon' },
     './Button': { Button: 'Button' },
     '../design-tokens': { colors: {}, radius: {}, spacing: {}, typography: {} },
@@ -50,64 +52,72 @@ function harness(location = { getForegroundPermissionsAsync: async () => ({ stat
   return { render, captures, appState:value=>appStateListener?.(value), dispose: () => effects.forEach(effect => effect?.cleanup?.()) };
 }
 
+function gpsWatch(onStart){
+  return {Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(...args)=>onStart(...args)};
+}
+
 test('Crew previews GPS before shutter, retries, and reacquires after returning from Settings',async()=>{
   let reads=0;const fixes=[],statuses=[];
-  const h=harness({Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),getCurrentPositionAsync:async()=>({timestamp:Date.now(),coords:{latitude:++reads,longitude:106,accuracy:5}})});
+  let removed=0;
+  const h=harness(gpsWatch((_,update)=>{
+    update({timestamp:Date.now(),coords:{latitude:++reads,longitude:106,accuracy:5}});
+    return {remove(){removed++;}};
+  }));
   const props={active:true,taskKey:'A',freshLocationOnCapture:true,onCoordsChange:v=>fixes.push(v),onLocationStatusChange:v=>statuses.push(v)};
   let ui=h.render(props);await new Promise(done=>setImmediate(done));
   assert.equal(reads,1);assert.equal(fixes.at(-1).latitude,1);assert.equal(statuses.at(-1),'ready');
   ui=h.render(props);assert.ok(ui.retry);ui.retry.props.onPress();h.render(props);await new Promise(done=>setImmediate(done));assert.equal(reads,2);
   h.appState('background');h.render(props);h.appState('active');h.render(props);await new Promise(done=>setImmediate(done));assert.equal(reads,3);
-  h.dispose();
+  h.dispose();assert.equal(removed,3);
 });
 
 test('Crew denied preview reports unavailable and can retry after permission is granted',async()=>{
   let granted=false,reads=0;const statuses=[];
   const permission=async()=>({status:granted?'granted':'denied'});
-  const h=harness({Accuracy:{High:4},getForegroundPermissionsAsync:permission,requestForegroundPermissionsAsync:permission,getCurrentPositionAsync:async()=>{reads++;return {timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}};}});
+  const h=harness({...gpsWatch((_,update)=>{reads++;update({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});return {remove(){}};}),getForegroundPermissionsAsync:permission,requestForegroundPermissionsAsync:permission});
   const props={active:true,freshLocationOnCapture:true,onLocationStatusChange:v=>statuses.push(v)};
   h.render(props);await new Promise(done=>setImmediate(done));assert.equal(reads,0);assert.equal(statuses.at(-1),'unavailable');
   granted=true;h.render(props).retry.props.onPress();h.render(props);await new Promise(done=>setImmediate(done));assert.equal(reads,1);assert.equal(statuses.at(-1),'ready');h.dispose();
 });
 
-test('a delayed preview cannot overwrite the fresh photo fix after capture finishes',async()=>{
-  let finishPreview,reads=0;const fixes=[],photos=[];
-  const h=harness({Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),getCurrentPositionAsync:()=>++reads===1?new Promise(done=>{finishPreview=done;}):Promise.resolve({timestamp:Date.now(),coords:{latitude:20,longitude:106,accuracy:5}})});
-  const props={active:true,taskKey:'A',freshLocationOnCapture:true,onCoordsChange:v=>fixes.push(v),onCapture:(_,meta)=>photos.push(meta)};
+test('Crew shutter takes the photo while GPS is pending and ignores a later fix for that photo',async()=>{
+  let update,finishPhoto;const photos=[];
+  const h=harness(gpsWatch((_,fn)=>{update=fn;return {remove(){}};}));
+  const props={active:true,taskKey:'A',freshLocationOnCapture:true,onCapture:(_,meta)=>photos.push(meta)};
   let ui=h.render(props);await new Promise(done=>setImmediate(done));
-  ui.camera.props.ref.current={takePictureAsync:async()=>({uri:'file://photo'})};ui.camera.props.onCameraReady();ui=h.render(props);
-  await ui.shutter.props.onPress();assert.equal(photos[0].coordinates.latitude,20);
-  finishPreview({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});await new Promise(done=>setImmediate(done));
-  assert.equal(fixes.at(-1).latitude,20);h.dispose();
+  ui.camera.props.ref.current={takePictureAsync:()=>new Promise(done=>{finishPhoto=done;})};ui.camera.props.onCameraReady();ui=h.render(props);
+  const pending=ui.shutter.props.onPress();assert.equal(typeof finishPhoto,'function');
+  update({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});
+  finishPhoto({uri:'file://photo'});await pending;assert.equal(photos[0].coordinates,null);h.dispose();
 });
 
-test('Crew shutter requests a new fix per photo and passes that fix directly with its timestamp', async () => {
-  let reads=0;
-  const h=harness({Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),
-    getCurrentPositionAsync:async()=>({timestamp:Date.now(),coords:{latitude:++reads,longitude:106,accuracy:5}})});
+test('Crew shutter passes the latest eligible preview fix with its native timestamp', async () => {
+  let watches=0,update;
+  const h=harness(gpsWatch((_,fn)=>{watches++;update=fn;return {remove(){}};}));
   const metadata=[];
   const props={active:true,taskKey:'A',freshLocationOnCapture:true,onCapture:(photo,meta)=>metadata.push(meta)};
-  let ui=h.render(props);
+  let ui=h.render(props);await new Promise(done=>setImmediate(done));
   ui.camera.props.ref.current={takePictureAsync:async()=>({uri:'file://photo'})};
   ui.camera.props.onCameraReady();ui=h.render(props);
+  const timestamp=Date.now();update({timestamp,coords:{latitude:10,longitude:106,accuracy:5}});
   await ui.shutter.props.onPress();await ui.shutter.props.onPress();
   assert.equal(metadata.length,2);
-  assert.ok(metadata[1].coordinates.latitude>metadata[0].coordinates.latitude);
-  assert.ok(Number.isFinite(Date.parse(metadata[0].capturedAt)));
+  assert.equal(watches,1);assert.equal(metadata[0].coordinates.source,'CAPTURE');
+  assert.equal(metadata[0].coordinates.acquiredAt,new Date(timestamp).toISOString());
+  assert.ok(Date.parse(metadata[0].capturedAt)>=timestamp);
   h.dispose();
 });
 
-test('Crew does not take a photo after losing focus while waiting for a GPS fix', async () => {
+test('Crew does not admit a photo when focus changes during shutter', async () => {
   let resolve,shots=0;
-  const h=harness({Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),
-    getCurrentPositionAsync:()=>new Promise(done=>{resolve=done;})});
+  const h=harness(gpsWatch(()=>({remove(){}})));
   let ui=h.render({active:true,taskKey:'A',freshLocationOnCapture:true});
-  ui.camera.props.ref.current={takePictureAsync:async()=>{shots++;return {uri:'file://photo'};}};
+  ui.camera.props.ref.current={takePictureAsync:()=>{shots++;return new Promise(done=>{resolve=done;});}};
   ui.camera.props.onCameraReady();ui=h.render({active:true,taskKey:'A',freshLocationOnCapture:true});
   const pending=ui.shutter.props.onPress();await new Promise(done=>setImmediate(done));
   h.render({active:false,taskKey:'A',freshLocationOnCapture:true});
-  resolve({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});
-  await pending;assert.equal(shots,0);assert.equal(h.captures.length,0);h.dispose();
+  resolve({uri:'file://photo'});
+  await pending;assert.equal(shots,1);assert.equal(h.captures.length,0);h.dispose();
 });
 
 test('camera task A → B → A and focus changes remount preview and require fresh ready event', async () => {

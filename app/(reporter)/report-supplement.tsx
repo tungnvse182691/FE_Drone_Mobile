@@ -1,6 +1,6 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { preserveReporterPhoto } from '../../src/api/reporterLocalMedia';
-import { acquireReporterPhotoGps } from '../../src/api/photoLocation';
+import { useReporterPhotoLocation } from '../../src/api/photoLocation';
 import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -80,7 +80,7 @@ export default function ReporterReportSupplementScreen() {
   const photoBusy = useRef(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const cameraGeneration = useRef(0);
-  const [preparingPhoto, setPreparingPhoto] = useState<'PRIMARY' | 'SECONDARY' | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const closeCamera = () => { cameraGeneration.current++; setCameraReady(false); setCameraOpen(false); };
   const [cameraReady, setCameraReady] = useState(false);
 
@@ -100,6 +100,9 @@ export default function ReporterReportSupplementScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scope = useReporterDraftScope();
+  const primarySelected = photos.some(uri => metadata.current.get(uri)?.captureRole === 'PRIMARY');
+  const shutterLocation = useReporterPhotoLocation(cameraOpen && !!permission?.granted && !primarySelected,
+    `${scope.key}:${reportId}:${cameraGeneration.current}`, scope.capture);
   const pickerScope = useRef<string | null>(null);
   const [dataScope, setDataScope] = useState('');
 
@@ -185,10 +188,10 @@ export default function ReporterReportSupplementScreen() {
     photoBusy.current = true;
     try {
     const captureRole = photos.some(uri => metadata.current.get(uri)?.captureRole === 'PRIMARY') ? 'SECONDARY' as const : 'PRIMARY' as const;
-    setPreparingPhoto(captureRole);
-    const photoLocation = captureRole === 'PRIMARY' ? await acquireReporterPhotoGps(isCurrent) : null;
-    if (!isCurrent()) return;
-    const capturedAt = new Date().toISOString();
+    setPreparingPhoto(true);
+    const shutterAt = Date.now();
+    const photoLocation = captureRole === 'PRIMARY' ? shutterLocation(shutterAt) : null;
+    const capturedAt = new Date(shutterAt).toISOString();
     const photo: CameraCapturedPicture | undefined = await cameraRef.current?.takePictureAsync();
     if (!isCurrent()) return;
     if (photo?.uri) {
@@ -208,7 +211,7 @@ export default function ReporterReportSupplementScreen() {
     }
     } catch {
       if (isCurrent()) setError('Không chụp được ảnh. Ảnh đã lưu vẫn được giữ; vui lòng thử lại.');
-    } finally { photoBusy.current = false; setPreparingPhoto(null); }
+    } finally { photoBusy.current = false; setPreparingPhoto(false); }
   };
 
   const handleRemovePhoto = async (index: number) => {
@@ -527,13 +530,13 @@ export default function ReporterReportSupplementScreen() {
           </View>
           {preparingPhoto ? <View testID="camera-processing-status" style={styles.cameraProcessing}>
             <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.cameraProcessingText]}>
-              {preparingPhoto === 'PRIMARY' ? 'Đang lấy GPS và chuẩn bị ảnh' : 'Đang chuẩn bị ảnh'}
+              Đang chuẩn bị ảnh
             </Text>
           </View> : null}
           <View testID="camera-footer" style={styles.cameraFooter}>
             <Pressable
               onPress={() => void handleCapture()}
-              disabled={!cameraReady || preparingPhoto !== null}
+              disabled={!cameraReady || preparingPhoto}
               style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed]}
               accessibilityRole="button"
               accessibilityLabel="Chụp ảnh"

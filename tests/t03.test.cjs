@@ -2,19 +2,22 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
 const {QueryClient,InfiniteQueryObserver}=require('@tanstack/react-query');
+const {previewFiles}=require('./helpers/reporter-preview-files.cjs');
 function harness(){
+  const {files,modules}=previewFiles();
   const calls=[];let respond=async()=>({data:{items:[],nextCursor:null},headers:{}});
   const apiClient={get:async(...args)=>{calls.push(args);return respond(...args);}};
   const module={exports:{}};
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/reporterApi.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,require:name=>{
+    if(name in modules)return modules[name];
     if(name==='./client')return {apiClient,bareClient:{}};
     if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
     if(name==='./reporterOtp')return {};
     if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
     throw Error(name);
   }});
-  return {api:module.exports,calls,respond:fn=>{respond=fn;}};
+  return {api:module.exports,calls,files,modules,respond:fn=>{respond=fn;}};
 }
 test('T03 list sends opaque cursor, page size and cancellation signal',async()=>{
   const h=harness(),signal=new AbortController().signal;
@@ -48,9 +51,30 @@ test('T03 API218 downloads binary through authenticated client, never a public U
   const h=harness(),signal=new AbortController().signal;
   const bytes=Uint8Array.from([137,80,78,71,13,10,26,10]);
   h.respond(async()=>({status:200,data:bytes.buffer,headers:{'content-type':'image/png'}}));
-  const uri=await h.api.downloadReportEvidenceReal('r','e',signal);
-  assert.equal(uri,'data:image/png;base64,'+Buffer.from(bytes).toString('base64'));
+  const preview=await h.api.downloadReportEvidenceReal('r','e',signal);
+  assert.match(preview.uri,/^file:\/\/\/private\/cache\/reporter-preview-.*\.png$/);
+  assert.deepEqual(h.files.get(preview.uri),Buffer.from(bytes));
+  preview.release();preview.release();assert.equal(h.files.size,0);
   assert.equal(h.calls[0][0],'/reports/r/evidence/e/download');assert.equal(h.calls[0][1].responseType,'arraybuffer');assert.equal(h.calls[0][1].signal,signal);
+});
+test('T03 cancelled response cannot write a preview file',async()=>{
+  const h=harness(),controller=new AbortController();
+  h.respond(async()=>{
+    controller.abort();
+    return {status:200,data:Uint8Array.from([1]).buffer,headers:{'content-type':'image/png'}};
+  });
+  await assert.rejects(h.api.downloadReportEvidenceReal('r','e',controller.signal),/cancelled/);
+  assert.equal(h.files.size,0);
+});
+test('T03 short native write removes only the incomplete preview',async()=>{
+  const h=harness();
+  h.respond(async()=>({status:200,data:Uint8Array.from([1,2]).buffer,headers:{'content-type':'image/jpeg'}}));
+  const first=await h.api.downloadReportEvidenceReal('r','e');
+  const {File}=h.modules['expo-file-system'];
+  const write=File.prototype.write;
+  File.prototype.write=function(bytes){write.call(this,bytes.subarray(0,1));};
+  await assert.rejects(h.api.downloadReportEvidenceReal('r','e'),/incomplete/);
+  assert.deepEqual([...h.files.keys()],[first.uri]);first.release();
 });
 for(const type of ['text/html','image/svg+xml','application/json'])test('T03 rejects unexpected private media '+type,async()=>{
   const h=harness();h.respond(async()=>({status:200,data:new Uint8Array([1]).buffer,headers:{'content-type':type}}));
@@ -160,14 +184,6 @@ for(const file of ['home','track'])test('T03 '+file+' exposes load-more and focu
 test('T03 detail hides data and supplement after denied ownership refresh',()=>{
   const h=screenHarness('app/(reporter)/report-detail.tsx',{detail:{isError:true}});
   assert.ok(!h.nodes().includes('real report'));assert.ok(!h.nodes().some(n=>n?.props?.title==='Bổ sung thông tin'));
-});
-test('T03 image preview is opt-in, uses only memory data URI and shows errors',()=>{
-  const h=screenHarness('app/(reporter)/report-detail.tsx');
-  h.render(h.module.EvidencePreview,{scope:'a/s1',reportId:'r',evidenceId:'e'});
-  assert.equal(h.configs[0].enabled,false);assert.ok(!h.nodes().some(n=>n?.type==='Image'));
-  h.nodes().find(n=>n?.props?.accessibilityLabel==='Xem ảnh đính kèm').props.onPress();
-  h.render(h.module.EvidencePreview,{scope:'a/s1',reportId:'r',evidenceId:'e'});
-  assert.equal(h.configs[0].enabled,true);assert.equal(h.nodes().find(n=>n?.type==='Image').props.source.uri,'data:image/png;base64,fixture');
 });
 
 test('T03 next-page transport error retains partial data; auth and changed-session errors fail closed',async()=>{

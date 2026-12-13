@@ -13,20 +13,28 @@ test('gallery keeps original EXIF, missing metadata stays null; camera keeps its
  const captured=await m.preserveReporterPhoto({...source,photoLocation:fix,locationSource:'CAPTURE'},()=>true);
  assert.deepEqual(captured.photoLocation,fix);assert.equal(captured.locationSource,'CAPTURE');
 });
-for(const close of [false,true])test('supplement capture retains own GPS or cancels when closed: '+close,async()=>{
- const d=deferred();let reads=0,captures=0;
+for(const withFix of [false,true])test('supplement shutter uses only its pre-shutter GPS: '+withFix,async()=>{
+ const d=deferred();let sendFix,removed=0,captures=0;
  const s=screen('app/(reporter)/report-supplement.tsx',{
   api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},
-  modules:{'../../src/api/photoLocation':{acquireReporterPhotoGps:async()=>{reads++;return d.promise;}}},
+  gps:{Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(_,fn)=>{sendFix=fn;return {remove(){removed++;}};}},
  });
- s.h.login();s.render();await s.flush();s.input('Nội dung bổ sung','GPS test');await s.tap('add-photo');s.render();
- const camera=s.nodes().find(n=>n.type==='CameraView');camera.props.ref.current={takePictureAsync:async()=>{captures++;return{uri:'file://camera.jpg'};}};camera.props.onCameraReady();s.render();
- const pending=s.tap('camera-shutter');await s.tap('camera-shutter');assert.equal(reads,1);
- if(close){s.render();s.nodes().find(n=>n.props?.accessibilityLabel==='Đóng camera').props.onPress();}
- d.resolve(fix);await pending;await s.flush();assert.equal(captures,close?0:1);
- if(!close){let draft;s.reporter.useReporterStore.getState().submitPendingDraft=async()=>{draft=s.reporter.useReporterStore.getState().pendingDraft;throw {code:'ERR_NETWORK'};};
- await s.press('Gửi bổ sung');await s.flush();assert.deepEqual(draft.photos[0].photoLocation,fix);assert.equal(draft.photos[0].locationSource,'CAPTURE');}
+ s.h.login();s.render();await s.flush();s.input('Nội dung bổ sung','GPS test');await s.tap('add-photo');await s.flush();
+ if(withFix)sendFix({timestamp:Date.now(),coords:{...fix,accuracy:5}});
+ const camera=s.nodes().find(n=>n.type==='CameraView');camera.props.ref.current={takePictureAsync:()=>{captures++;return d.promise;}};camera.props.onCameraReady();s.render();
+ s.tap('camera-shutter');s.tap('camera-shutter');assert.equal(captures,1);
+ sendFix({timestamp:Date.now(),coords:{...fix,latitude:11,accuracy:2}});
+ d.resolve({uri:'file://camera.jpg'});await s.flush();assert.equal(removed,1);
+ let draft;s.reporter.useReporterStore.getState().submitPendingDraft=async()=>{draft=s.reporter.useReporterStore.getState().pendingDraft;throw {code:'ERR_NETWORK'};};
+ await s.press('Gửi bổ sung');await s.flush();const actual=draft.photos[0].photoLocation;
+ assert.deepEqual(actual&&{...actual},withFix?fix:null);assert.equal(draft.photos[0].locationSource,withFix?'CAPTURE':'UNKNOWN');
  s.unmount();
+});
+test('Reporter background and blur release preview GPS and foreground creates a new watch',async()=>{
+ let removed=0,watches=0;const s=screen('app/(reporter)/report.tsx',{gps:{Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async()=>{watches++;return {remove(){removed++;}};}}});
+ s.h.login();s.render();await s.flush();await s.tap('add-photo');await s.flush();assert.equal(watches,1);
+ s.appState('background');assert.equal(removed,1);s.appState('active');await s.flush();assert.equal(watches,2);
+ s.blur();assert.equal(removed,2);s.unmount();assert.equal(removed,2);
 });
 for(const location of [null,fix])test('enqueue uses per-photo GPS instead of shared coordinates: '+Boolean(location),async()=>{
  const h=harness();h.login();const st=h.load('src/store/reporter.ts').useReporterStore.getState();let input;
@@ -34,16 +42,11 @@ for(const location of [null,fix])test('enqueue uses per-photo GPS instead of sha
  await seedLegacyDraft(h,{description:'test',coords:{latitude:1,longitude:2,accuracyMeters:9},photos:[{uri:'file://a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-11-23T00:00:00Z',photoLocation:location,locationSource:location?'EXIF':'UNKNOWN'}],submitRequested:true});
  await assert.rejects(st.submitPendingDraft());assert.ok(input);assert.equal(input.latitude,location?.latitude);assert.equal(input.longitude,location?.longitude);assert.equal(input.locationSource,location?'EXIF':'UNKNOWN');
 });
-test('GPS ignores stale fixes and cleans subscription on success/timeout',async()=>{
- let cb,removed=0;const h=harness({modules:{'expo-location':{Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(_,f)=>{cb=f;return{remove(){removed++;}};}}}});
- const m=h.load('src/api/photoLocation.ts'),p=m.acquireReporterPhotoGps(()=>true,200);
- await new Promise(r=>setImmediate(r));cb({timestamp:Date.now()-60000,coords:fix});cb({timestamp:Date.now(),coords:{...fix,accuracy:5}});
- assert.deepEqual(await p,fix);assert.equal(removed,1);assert.equal(await m.acquireReporterPhotoGps(()=>true,5),null);assert.equal(removed,2);
-});
 test('GPS permission denial/session change never starts native watch',async()=>{
  let watches=0,current=true;const d=deferred();
  const h=harness({modules:{'expo-location':{Accuracy:{High:4},getForegroundPermissionsAsync:()=>d.promise,watchPositionAsync:async()=>{watches++;}}}});
- const p=h.load('src/api/photoLocation.ts').acquireReporterPhotoGps(()=>current,100);current=false;d.resolve({status:'granted'});assert.equal(await p,null);assert.equal(watches,0);
+ const stop=h.load('src/api/photoLocation.ts').watchPhotoLocation(()=>assert.fail('stale scope'),()=>current);current=false;d.resolve({status:'granted'});await new Promise(r=>setImmediate(r));stop();assert.equal(watches,0);
  const denied=harness({modules:{'expo-location':{getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),watchPositionAsync:async()=>{watches++;}}}});
- assert.equal(await denied.load('src/api/photoLocation.ts').acquireReporterPhotoGps(()=>true),null);assert.equal(watches,0);
+ const fixes=[];const dispose=denied.load('src/api/photoLocation.ts').watchPhotoLocation(value=>fixes.push(value),()=>true);
+ await new Promise(r=>setImmediate(r));assert.deepEqual(fixes,[null]);dispose();assert.equal(watches,0);
 });

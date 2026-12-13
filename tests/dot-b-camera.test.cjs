@@ -19,7 +19,8 @@ for(const route of ['report','report-supplement'])test('MUI10 '+route+' processi
  const s=screen('app/(reporter)/'+route+'.tsx',{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})}});
  s.h.login();s.render();await s.flush();
  assert.ok(!s.nodes().some(n=>n.props.testID==='camera-processing-status'));
- for(const [index,message] of [[0,'Đang lấy GPS và chuẩn bị ảnh'],[1,'Đang chuẩn bị ảnh']]){
+ for(const index of [0,1]){
+  const message='Đang chuẩn bị ảnh';
   const d=deferred();const pending=capturePhoto(s,'file://cache/photo-'+index+'.jpg',()=>d.promise);await s.flush();
   const controls=s.nodes().find(n=>n.props.testID==='camera-controls');
   const children=controls.props.children.flat(Infinity).filter(Boolean);

@@ -1,6 +1,6 @@
 const {capturePhoto}=require('./helpers/roadfe-screen.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {screen}=require('./helpers/roadfe-screen.cjs');
+const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const flatten=s=>Array.isArray(s)?Object.assign({},...s.filter(Boolean).map(flatten)):s??{};
 
 test('MUI10 report counters follow selected photos and validated description length',async()=>{
@@ -106,20 +106,22 @@ test('UX05 credential input disables word correction and uses an email-capable k
 });
 
 for(const publication of [undefined,{id:'p',report:{id:'r'}}])test('UX04 preview reserves space through download/decode, handles failure and retries '+!!publication,async()=>{
- const query={isFetching:true,isError:false,data:undefined,refetch:async()=>{query.isFetching=true;}};
- const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication},modules:{'../../src/components/Card':{Card:'Card'},'@tanstack/react-query':{useQuery:()=>query}}});
+ let response=deferred(),releases=0;
+ const download=()=>response.promise;
+ const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication},api:{downloadReportEvidenceReal:download,downloadPublicationEvidenceReal:download},modules:{'../../src/components/Card':{Card:'Card'}}});
  s.render();assert.equal(s.nodes().some(n=>n.type==='Image'),false);
  s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();
  const frame=s.nodes().find(n=>n.type==='Pressable');assert.ok(frame,'preview needs a stable frame while downloading');
  assert.equal(flatten(frame.props.style).minHeight,120);
  assert.match(JSON.stringify(s.nodes()),/Đang tải ảnh/);
- query.isFetching=false;query.data='data:image/png;base64,qa';s.render();
+ response.resolve({uri:'file:///private/cache/qa.png',release:()=>releases++});await s.flush();
  assert.match(JSON.stringify(s.nodes()),/Đang tải ảnh/);
  s.nodes().find(n=>n.type==='Image').props.onLoad();await s.flush();assert.doesNotMatch(JSON.stringify(s.nodes()),/Đang tải ảnh/);
  s.nodes().find(n=>n.type==='Image').props.onError();await s.flush();assert.match(JSON.stringify(s.nodes()),/Không tải được/);
  assert.equal(s.nodes().some(n=>n.type==='Image'),false);
- s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();assert.match(JSON.stringify(s.nodes()),/Đang tải ảnh/);
- s.blur();await s.flush();assert.equal(s.nodes().some(n=>n.type==='Image'),false);s.unmount();
+ response=deferred();s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();assert.match(JSON.stringify(s.nodes()),/Đang tải ảnh/);assert.equal(releases,1);
+ s.blur();response.resolve({uri:'file:///private/cache/late.png',release:()=>releases++});await s.flush();
+ assert.equal(s.nodes().some(n=>n.type==='Image'),false);assert.equal(releases,2);s.unmount();
 });
 
 
@@ -145,8 +147,8 @@ test('D02 pending send keeps progress compact without a growing header',async()=
 });
 
 for(const publication of [undefined,{id:'p',report:{id:'r'}}])test('photo viewer keeps back navigation in a modal safe area and uncropped full image '+!!publication,async()=>{
- const query={isFetching:false,isError:false,data:'data:image/png;base64,qa'};
- const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication},modules:{'../../src/components/Card':{Card:'Card'},'@tanstack/react-query':{useQuery:()=>query},'react-native-safe-area-context':{SafeAreaProvider:'SafeAreaProvider',SafeAreaView:'SafeAreaView'}}});
+ const download=async()=>({uri:'file:///private/cache/qa.png',release(){}});
+ const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication},api:{downloadReportEvidenceReal:download,downloadPublicationEvidenceReal:download},modules:{'../../src/components/Card':{Card:'Card'},'react-native-safe-area-context':{SafeAreaProvider:'SafeAreaProvider',SafeAreaView:'SafeAreaView'}}});
  s.render();s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();
  s.nodes().find(n=>n.type==='Image').props.onLoad();await s.flush();
  assert.equal(s.nodes().find(n=>n.type==='Image').props.resizeMode,'cover','thumbnail fills its frame');

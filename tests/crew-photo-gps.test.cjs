@@ -8,71 +8,49 @@ function load(file,deps={}) {
   return module.exports;
 }
 const tokens={colors:{},spacing:{},radius:{},typography:{},warmColors:{},warmTypography:{}};
-function camera(){return load('src/components/ViewFinder.tsx',{'expo-location':{Accuracy:{High:4}},'react-native':{StyleSheet:{create:x=>x}},'../design-tokens':tokens});}
-function gps(read){return {Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),getCurrentPositionAsync:read};}
+const {harness}=require('./helpers/roadfe-screen.cjs');
+const gps=port=>harness({modules:{'expo-location':{Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),...port}}}).load('src/api/photoLocation.ts');
+const tick=()=>new Promise(done=>setImmediate(done));
 
-test('photo GPS timeout returns null once, ignoring a native fix that resolves later',async()=>{
-  let finish;
-  const result=await camera().acquirePhotoLocation(gps(()=>new Promise(done=>{finish=done;})),5);
-  assert.equal(result,null);
-  finish({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});
-  await new Promise(done=>setImmediate(done));assert.equal(result,null);
+test('shutter accepts only fixes from the previous five seconds',()=>{
+  const {locationAtShutter}=gps({});
+  const fix={timestamp:10000,latitude:10,longitude:106,accuracyMeters:5};
+  assert.equal(locationAtShutter(fix,10000),fix);
+  assert.equal(locationAtShutter(fix,15000),fix);
+  assert.equal(locationAtShutter(fix,15001),null);
+  assert.equal(locationAtShutter(fix,9999),null);
 });
-test('fresh photo GPS skips a cached native update and waits for a new observation',async()=>{
-  let update,removed=0,currentReads=0;
-  const pending=camera().acquirePhotoLocation({...gps(async()=>{currentReads++;}),watchPositionAsync:async(_,callback)=>{
-    update=callback;return {remove(){removed++;}};
-  }},1000);
-  await new Promise(done=>setImmediate(done));assert.equal(typeof update,'function');
-  let finished=false;pending.then(()=>{finished=true;});
-  update({timestamp:Date.now()-60000,coords:{latitude:10,longitude:106,accuracy:5}});
-  await new Promise(done=>setImmediate(done));assert.equal(finished,false);
-  update({timestamp:Date.now(),coords:{latitude:11,longitude:106,accuracy:5}});
-  const result=await pending;assert.equal(result.latitude,11);assert.equal(currentReads,0);assert.equal(removed,1);
-});
-test('fresh photo GPS timeout removes its native subscription and ignores late fixes',async()=>{
+test('preview rejects cached, future and invalid fixes, preserves raw accuracy and releases on stop',async()=>{
   let update,removed=0;
-  const result=await camera().acquirePhotoLocation({...gps(async()=>{}),watchPositionAsync:async(_,callback)=>{update=callback;return {remove(){removed++;}};}},10);
-  assert.equal(result,null);assert.equal(removed,1);
-  update({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});assert.equal(removed,1);
+  const fixes=[];
+  const stop=gps({watchPositionAsync:async(_,callback)=>{update=callback;return {remove(){removed++;}};}})
+    .watchPhotoLocation(fix=>fixes.push(fix),()=>true);
+  await tick();
+  const timestamp=Date.now();
+  for(const reading of [
+    {timestamp:timestamp-60000,latitude:10}, {timestamp:timestamp+60000,latitude:10}, {timestamp,latitude:91}, {timestamp:NaN,latitude:10},
+  ])update({timestamp:reading.timestamp,coords:{latitude:reading.latitude,longitude:106,accuracy:5}});
+  assert.deepEqual(fixes,[]);
+  update({timestamp,coords:{latitude:10,longitude:106,accuracy:9.00538441589668}});
+  assert.equal(fixes[0].accuracyMeters,9.00538441589668);
+  stop();stop();assert.equal(removed,1);
+  update({timestamp:Date.now(),coords:{latitude:11,longitude:106,accuracy:2}});
+  assert.equal(fixes.length,1);
 });
-test('fresh photo GPS leaves Android location settings closed and skips a disabled provider',async()=>{
-  const m=camera();
-  let reads=0;
-  const location={
-    ...gps(async()=>{reads++;}),
-    watchPositionAsync:async()=>{reads++;return {remove(){}};},
-    hasServicesEnabledAsync:async()=>false,
-  };
-  assert.equal(await m.acquirePhotoLocation(location,30),null);
-  assert.equal(reads,0);
-
-  let mayShowDialog;
-  const enabled={
-    ...location,
-    hasServicesEnabledAsync:async()=>true,
-    watchPositionAsync:async(options,onFix)=>{
-      mayShowDialog=options.mayShowUserSettingsDialog;
-      onFix({timestamp:Date.now(),coords:{latitude:10,longitude:106,accuracy:5}});
-      return {remove(){}};
-    },
-  };
-  assert.equal((await m.acquirePhotoLocation(enabled)).source,'CAPTURE');
-  assert.equal(mayShowDialog,false);
+test('a subscription created after teardown is immediately removed',async()=>{
+  let create,removed=0;
+  const stop=gps({watchPositionAsync:()=>new Promise(done=>{create=done;})})
+    .watchPhotoLocation(()=>assert.fail('closed preview'),()=>true);
+  await tick();stop();create({remove(){removed++;}});
+  await tick();assert.equal(removed,1);
 });
-test('photo GPS rejects a stale native timestamp, denial, errors and invalid coordinates',async()=>{
-  const m=camera();
-  assert.equal(await m.acquirePhotoLocation(gps(async()=>({timestamp:Date.now()-60000,coords:{latitude:10,longitude:106,accuracy:5}}))),null);
-  assert.equal(await m.acquirePhotoLocation(gps(async()=>({timestamp:Date.now(),coords:{latitude:91,longitude:106,accuracy:5}}))),null);
-  assert.equal(await m.acquirePhotoLocation(gps(async()=>{throw Error('no GPS');})),null);
-  let reads=0;
-  assert.equal(await m.acquirePhotoLocation({...gps(async()=>{reads++;}),getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'})}),null);
-  assert.equal(reads,0);
-});
-test('scope lost during permission wait prevents another native permission/location request',async()=>{
-  let permission,current=true,reads=0,requests=0;
-  const pending=camera().acquirePhotoLocation({...gps(async()=>{reads++;}),getForegroundPermissionsAsync:()=>new Promise(done=>{permission=done;}),requestForegroundPermissionsAsync:async()=>{requests++;return {status:'granted'};}},20,()=>current);
-  current=false;permission({status:'denied'});assert.equal(await pending,null);assert.equal(reads,0);assert.equal(requests,0);
+test('Crew preview avoids the Android settings dialog and skips a disabled provider',async()=>{
+  let result,options,reads=0;
+  const port={hasServicesEnabledAsync:async()=>false,watchPositionAsync:async opts=>{reads++;options=opts;return {remove(){}};}};
+  const off=gps(port).watchPhotoLocation(fix=>{result=fix;},()=>true,{mayShowUserSettingsDialog:false});
+  await tick();assert.equal(result,null);assert.equal(reads,0);off();
+  const on=gps({...port,hasServicesEnabledAsync:async()=>true}).watchPhotoLocation(()=>{},()=>true,{mayShowUserSettingsDialog:false});
+  await tick();assert.equal(reads,1);assert.equal(options.mayShowUserSettingsDialog,false);on();
 });
 function info(){return load('src/components/crew/CrewPhotoInfo.tsx',{'react-native':{StyleSheet:{create:x=>x}},'../../design-tokens':tokens});}
 test('photo info uses exact stored per-photo GPS, including zero, and never task coordinates',()=>{

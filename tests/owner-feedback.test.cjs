@@ -1,15 +1,20 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {screen,harness}=require('./helpers/roadfe-screen.cjs');
+const {screen,harness,capturePhoto,deferred}=require('./helpers/roadfe-screen.cjs');
 const fix={latitude:10.5,longitude:106.25,accuracyMeters:9.00538441589668};
-async function capture(s,uri){s.render();const c=s.nodes().find(n=>n.type==='CameraView');c.props.ref.current={takePictureAsync:async()=>({uri})};c.props.onCameraReady();s.render();await s.tap('camera-shutter');await s.flush();}
+function gpsWithFix(getFix){
+ return {Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(_,onFix)=>{
+  const value=getFix();onFix({timestamp:Date.now(),coords:{...value,accuracy:value.accuracyMeters}});return {remove(){}};
+ }};
+}
+async function capture(s,uri){s.render();s.nodes().find(n=>n.props?.testID==='add-photo')?.props.onPress();await s.flush();await capturePhoto(s,uri);await s.flush();}
 for(const page of ['report','report-supplement'])test('owner camera policy '+page+': primary GPS once, secondary null, durable restart and max2',async()=>{
  let gps=0,picks=0;
- const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>{picks++;return{canceled:true};},modules:{'../../src/api/photoLocation':{acquireReporterPhotoGps:async()=>{gps++;return fix;}}}});
+ const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>{picks++;return{canceled:true};},gps:gpsWithFix(()=>{gps++;return fix;})});
  s.h.login();s.render();await s.flush();assert.equal(gps,0);
  assert.ok(!s.nodes().some(n=>n.props.testID==='pick-photo'||n.props.testID==='toggle-verified-photos'||n.props.accessibilityLabel==='Chọn ảnh từ thư viện'));
  await capture(s,'file://first.jpg');await capture(s,'file://second.jpg');
  assert.equal(gps,1);const draft=s.reporter.useReporterStore.getState().pendingDraft;
- assert.equal(draft.photos.length,2);assert.deepEqual(draft.photos[0].photoLocation,fix);assert.equal(draft.photos[1].photoLocation,null);assert.equal(draft.photos[1].locationSource,'UNKNOWN');
+ assert.equal(draft.photos.length,2);assert.deepEqual({...draft.photos[0].photoLocation},fix);assert.equal(draft.photos[1].photoLocation,null);assert.equal(draft.photos[1].locationSource,'UNKNOWN');
  await capture(s,'file://third.jpg');assert.equal(gps,1);assert.equal(s.reporter.useReporterStore.getState().pendingDraft.photos.length,2);assert.equal(picks,0);
  const restored=await s.reporter.useReporterStore.getState().restoreStartedCommand();assert.equal(restored.photos.length,2);assert.equal(gps,1);s.unmount();
 });
@@ -23,29 +28,25 @@ test('owner accuracy presentation uses vi-VN, finite nonnegative values, at most
  for(const v of [null,undefined,NaN,Infinity,-1,'12'])assert.equal(m.formatGpsAccuracy(v),'Chưa có thông tin');assert.equal(fix.accuracyMeters,9.00538441589668);
 });
 for(const page of ['report','report-supplement'])test('owner '+page+': delete primary retains secondary UNKNOWN, requires retake and acquires fresh GPS',async()=>{
- let gps=0;const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},modules:{'../../src/api/photoLocation':{acquireReporterPhotoGps:async()=>({...fix,latitude:10.5+(gps++)/100})}}});
+ let gps=0;const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},gps:gpsWithFix(()=>({...fix,latitude:10.5+(gps++)/100}))});
  s.h.login();s.render();await s.flush();await capture(s,'file://a.jpg');await capture(s,'file://b.jpg');
  const before=structuredClone(s.reporter.useReporterStore.getState().pendingDraft);await s.tap('remove-photo-0');await s.flush();
  let draft=s.reporter.useReporterStore.getState().pendingDraft;assert.equal(draft.coords,null);assert.equal(draft.photos[0].captureRole,'SECONDARY');assert.equal(draft.photos[0].photoLocation,null);
  s.input(page==='report'?'Mô tả hiện trạng':'Nội dung bổ sung','Mặt đường hư hại');await s.press(page==='report'?'Gửi phản ánh':'Gửi bổ sung');await s.flush();assert.equal(s.h.calls.length,0);
- await capture(s,'file://retake.jpg');draft=s.reporter.useReporterStore.getState().pendingDraft;assert.equal(gps,2);assert.equal(draft.photos[0].captureRole,'PRIMARY');assert.notDeepEqual(draft.photos[0].photoLocation,before.photos[0].photoLocation);assert.equal(draft.photos[1].photoLocation,null);
+ await capture(s,'file://retake.jpg');draft=s.reporter.useReporterStore.getState().pendingDraft;assert.equal(gps,2);assert.equal(draft.photos[0].captureRole,'PRIMARY');assert.notEqual(draft.photos[0].photoLocation.latitude,before.photos[0].photoLocation.latitude);assert.equal(draft.photos[1].photoLocation,null);
  assert.ok([...s.h.rows.values()].some(r=>r.payload&&JSON.parse(r.payload).photos?.some(p=>p.uri===before.photos[0].uri)));s.unmount();
 });
 for(const interruption of ['close','session','double-tap'])test('owner camera '+interruption+' does not append a stale/duplicate capture',async()=>{
- const {deferred,capturePhoto}=require('./helpers/roadfe-screen.cjs'),gate=deferred();let gps=0,pictures=0;
- const s=screen('app/(reporter)/report.tsx',{modules:{'../../src/api/photoLocation':{acquireReporterPhotoGps:async()=>{gps++;await gate.promise;return fix;}}}});s.h.login();s.render();await s.flush();
- const work=capturePhoto(s,'file://a.jpg',async()=>{pictures++;return {uri:'file://a.jpg'};});await new Promise(r=>setImmediate(r));
+ const gate=deferred();let pictures=0;
+ const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
+ const work=capturePhoto(s,'file://a.jpg',async()=>{pictures++;await gate.promise;return {uri:'file://a.jpg'};});await new Promise(r=>setImmediate(r));
  if(interruption==='close')s.nodes().find(n=>n.type==='Modal').props.onRequestClose();
  if(interruption==='session')s.h.login('REPORTER','other');
  if(interruption==='double-tap')await s.tap('camera-shutter');gate.resolve();await work;await s.flush();
- assert.equal(gps,1);assert.equal(pictures,interruption==='double-tap'?1:0);assert.equal(s.reporter.useReporterStore.getState().pendingDraft?.photos.length??0,interruption==='double-tap'?1:0);s.unmount();
+ assert.equal(pictures,1);assert.equal(s.reporter.useReporterStore.getState().pendingDraft?.photos.length??0,interruption==='double-tap'?1:0);s.unmount();
 });
-test('owner actual GPS timeout/denial is bounded UNKNOWN without EXIF substitution',async()=>{
+test('owner secondary capture stays UNKNOWN without EXIF substitution',async()=>{
  const {mediaRuntime}=require('./helpers/reporter-media.cjs');
- for(const denied of [true,false]){
-  let removed=0;const h=harness({modules:{'expo-location':{Accuracy:{High:1},getForegroundPermissionsAsync:async()=>({status:denied?'denied':'granted'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),watchPositionAsync:async()=>({remove(){removed++;}})}}});
-  const fix=await h.load('src/api/photoLocation.ts').acquireReporterPhotoGps(()=>true,5);assert.equal(fix,null);if(!denied)assert.equal(removed,1);
- }
  const r=mediaRuntime({autoSources:true});r.modules['../utils/photoGps']={extractGpsFromExif:()=>{throw Error('must not read EXIF');}};
  const p=await r.load().preserveReporterPhoto({uri:'file://a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-11-27T00:00:00Z',captureRole:'SECONDARY',photoLocation:fix,locationSource:'CAPTURE'},()=>true);
  assert.equal(p.photoLocation,null);assert.equal(p.locationSource,'UNKNOWN');

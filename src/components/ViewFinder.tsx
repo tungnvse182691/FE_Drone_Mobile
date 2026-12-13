@@ -4,6 +4,7 @@ import { CameraCapturedPicture, CameraView, useCameraPermissions } from 'expo-ca
 import * as Location from 'expo-location';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from './Button';
+import { locationAtShutter, watchPhotoLocation, type TimedPhotoLocation } from '../api/photoLocation';
 import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
 
 interface ViewFinderProps {
@@ -45,67 +46,40 @@ export interface CaptureMetadata {
 
 /** One bounded acquisition. Cleanup suppresses callbacks and further native requests. */
 export function watchCaptureLocation(onCoords: (value: Coords | null) => void,
-  location: Pick<typeof Location, 'getForegroundPermissionsAsync' | 'requestForegroundPermissionsAsync' | 'getCurrentPositionAsync'> & Partial<Pick<typeof Location, 'watchPositionAsync' | 'hasServicesEnabledAsync'>> = Location,
-  timeoutMs = 12000, minimumTimestamp = -Infinity, isCurrent = () => true,
-  mayShowUserSettingsDialog = minimumTimestamp === -Infinity): () => void {
+  location: Pick<typeof Location, 'getForegroundPermissionsAsync' | 'requestForegroundPermissionsAsync' | 'getCurrentPositionAsync'> = Location,
+  timeoutMs = 12000): () => void {
   let active = true;
-  let subscription: Location.LocationSubscription | undefined;
   const finish = (value: Coords | null) => {
     if (!active) return;
-    active = false; clearTimeout(timer); subscription?.remove();
+    active = false; clearTimeout(timer);
     onCoords(value);
   };
   const timer = setTimeout(() => finish(null), timeoutMs);
   const receive = (result: Location.LocationObject) => {
     if (!active) return;
-    if (!isCurrent()) { finish(null); return; }
-    // Native may initially deliver a cached fix. Wait for a post-request reading.
-    if (minimumTimestamp !== -Infinity && (!Number.isFinite(result.timestamp) || result.timestamp < minimumTimestamp)) return;
     const { latitude, longitude, accuracy } = result.coords;
     const valid = Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-    const acquiredAt = new Date(result.timestamp);
     finish(valid ? {
       latitude, longitude,
       accuracyMeters: typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null,
-      ...(minimumTimestamp !== -Infinity ? {
-        source: 'CAPTURE',
-        acquiredAt: Number.isFinite(acquiredAt.getTime()) ? acquiredAt.toISOString() : null,
-      } : {}),
     } : null);
   };
   void (async () => {
     try {
       let permission = await location.getForegroundPermissionsAsync();
       if (!active) return;
-      if (!isCurrent()) { finish(null); return; }
       if (permission.status !== 'granted') permission = await location.requestForegroundPermissionsAsync();
       if (!active) return;
-      if (!isCurrent()) { finish(null); return; }
       if (permission.status !== 'granted') { finish(null); return; }
-      if (!mayShowUserSettingsDialog && location.hasServicesEnabledAsync) {
-        const enabled = await location.hasServicesEnabledAsync();
-        if (!active) return;
-        if (!enabled || !isCurrent()) { finish(null); return; }
-      }
-      const options = { accuracy: Location.Accuracy.High, mayShowUserSettingsDialog };
-      if (minimumTimestamp !== -Infinity && location.watchPositionAsync) {
-        const created = await location.watchPositionAsync({ ...options, distanceInterval: 0, timeInterval: 0 }, receive, () => finish(null));
-        if (!active) created.remove(); else subscription = created;
-      } else {
-        const result = await location.getCurrentPositionAsync(options);
-        // Single-read ports cannot supply a later fix; retain their bounded failure.
-        if (minimumTimestamp !== -Infinity && (!Number.isFinite(result.timestamp) || result.timestamp < minimumTimestamp)) finish(null);
-        else receive(result);
-      }
+      receive(await location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High, mayShowUserSettingsDialog: true }));
     } catch { finish(null); }
   })();
-  return () => { active = false; clearTimeout(timer); subscription?.remove(); };
+  return () => { active = false; clearTimeout(timer); };
 }
 
-/** No last-known-position fallback. A late native result cannot replace a timed-out fix. */
-export function acquirePhotoLocation(location: Parameters<typeof watchCaptureLocation>[1] = Location, timeoutMs = 12000, isCurrent = () => true): Promise<Coords | null> {
-  const requestedAt = Date.now();
-  return new Promise(resolve => { watchCaptureLocation(resolve, location, timeoutMs, requestedAt, isCurrent); });
+function asCaptureCoordinates(fix: TimedPhotoLocation): Coords {
+  return { latitude: fix.latitude, longitude: fix.longitude, accuracyMeters: fix.accuracyMeters,
+    source: 'CAPTURE', acquiredAt: new Date(fix.timestamp).toISOString() };
 }
 
 export function ViewFinder({
@@ -140,7 +114,7 @@ export function ViewFinder({
   const [shooting, setShooting] = useState(false);
   const [captureError, setCaptureError] = useState('');
   const mounted = useRef(true), captureLock = useRef(false);
-  const previewGeneration = useRef(0);
+  const latestFix = useRef<{ session: string; fix: TimedPhotoLocation } | null>(null);
   const cameraRef = useRef<CameraView>(null);
   const cameraIdentity = `${taskKey}:${facing}`;
   const activeRef = useRef(active);
@@ -167,18 +141,18 @@ export function ViewFinder({
   }, [active, onCoordsChange, freshLocationOnCapture]);
 
   useEffect(() => {
-    if (!active || !freshLocationOnCapture) return;
+    latestFix.current = null;
+    if (!active || !freshLocationOnCapture || !permission?.granted) return;
     const session = cameraSession;
-    const preview = ++previewGeneration.current;
-    const isCurrent = () => mounted.current && activeRef.current && currentSession.current === session && previewGeneration.current === preview && !captureLock.current;
+    const isCurrent = () => mounted.current && activeRef.current && currentSession.current === session;
     setCoords(null); onCoordsChange?.(null); onLocationStatusChange?.('locating');
-    // Preview is display-only. Capture below always acquires its own new fix.
-    return watchCaptureLocation(next => {
-      if (!isCurrent()) return;
+    return watchPhotoLocation(fix => {
+      latestFix.current = fix ? { session, fix } : null;
+      const next = fix ? asCaptureCoordinates(fix) : null;
       setCoords(next); onCoordsChange?.(next);
       onLocationStatusChange?.(next ? 'ready' : 'unavailable');
-    }, Location, 12000, -Infinity, isCurrent, false);
-  }, [active, cameraSession, onCoordsChange, onLocationStatusChange, freshLocationOnCapture, locationRetry]);
+    }, isCurrent, { mayShowUserSettingsDialog: false });
+  }, [active, cameraSession, onCoordsChange, onLocationStatusChange, freshLocationOnCapture, locationRetry, permission?.granted]);
 
   useEffect(() => {
     if (!active) { setReadySession(''); setCaptureError(''); setShooting(false); captureLock.current=false; }
@@ -212,17 +186,13 @@ export function ViewFinder({
     }
     const capturedSession = cameraSession;
     const capturedGeneration = generation.current.value;
-    previewGeneration.current++;
     captureLock.current=true;setShooting(true);onShootingChange?.(true);setCaptureError('');
     try {
-      let captureCoords: Coords | null = null;
-      if (freshLocationOnCapture) {
-        setCoords(null); onCoordsChange?.(null); onLocationStatusChange?.('locating');
-        captureCoords = await acquirePhotoLocation(Location, 12000, () => mounted.current && activeRef.current && currentSession.current === capturedSession && generation.current.value === capturedGeneration);
-        if (!mounted.current || !activeRef.current || currentSession.current !== capturedSession || generation.current.value !== capturedGeneration) return;
-        setCoords(captureCoords); onCoordsChange?.(captureCoords); onLocationStatusChange?.(captureCoords ? 'ready' : 'unavailable');
-      }
-      const capturedAt = new Date().toISOString();
+      const shutterAt = Date.now();
+      const sample = latestFix.current;
+      const fix = freshLocationOnCapture && sample?.session === capturedSession ? locationAtShutter(sample.fix, shutterAt) : null;
+      const captureCoords = fix ? asCaptureCoordinates(fix) : null;
+      const capturedAt = new Date(shutterAt).toISOString();
       const photo = await cameraRef.current?.takePictureAsync();
       if (photo && mounted.current && activeRef.current && currentSession.current === capturedSession && generation.current.value === capturedGeneration) {
         onCapture(photo, freshLocationOnCapture ? { coordinates: captureCoords, capturedAt } : undefined);
@@ -284,7 +254,7 @@ export function ViewFinder({
         {freshLocationOnCapture && active && !shooting ? <Pressable accessibilityRole="button" accessibilityLabel="Lấy lại GPS" style={[styles.locationRetry, crew && { minHeight: 48, backgroundColor: 'rgba(36,29,25,0.88)', borderColor: warmColors.muted, borderWidth: 1, borderRadius: radius.lg }]} onPress={() => setLocationRetry(value => value + 1)}>
           <Text style={[typography.labelSm, styles.watermarkText, crew && warmTypography.labelSm]}>Lấy lại GPS</Text>
         </Pressable> : null}
-        {captureError || disabledReason || !active || !cameraReady || (shooting && freshLocationOnCapture) ? <Text accessibilityLiveRegion="polite" style={[styles.captureStatus, crew && warmTypography.caption]}>{disabledReason || captureError || (!active ? 'Camera đang tạm dừng.' : !cameraReady ? 'Đang khởi động camera…' : 'Đang lấy vị trí và chụp ảnh…')}</Text> : null}
+        {captureError || disabledReason || !active || !cameraReady || (shooting && freshLocationOnCapture) ? <Text accessibilityLiveRegion="polite" style={[styles.captureStatus, crew && warmTypography.caption]}>{disabledReason || captureError || (!active ? 'Camera đang tạm dừng.' : !cameraReady ? 'Đang khởi động camera…' : 'Đang chụp ảnh…')}</Text> : null}
         </HudContainer>
 
         <View style={styles.bottomBar}>

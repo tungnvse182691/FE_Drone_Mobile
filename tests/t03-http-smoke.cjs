@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
-// Use production Axios/interceptors for authenticated operations; only native Platform is stubbed.
+const { files:previewBytes, modules:previewModules } = require('./helpers/reporter-preview-files.cjs').previewFiles();
+// Use production Axios/interceptors for authenticated operations with stubbed native preview storage.
 const cache = new Map();
 function loadProduction(relative) {
   relative = relative.replace(/\\/g, '/');
@@ -14,13 +15,17 @@ function loadProduction(relative) {
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
   vm.runInNewContext(js,{module,exports:module.exports,process,setTimeout,Uint8Array,ArrayBuffer,require:name=>{
     if(name==='react-native')return {Platform:{select:o=>o.web}};
-    if(name==='expo-crypto')return {randomUUID};
+    if(name in previewModules)return previewModules[name];
     if(name.startsWith('.'))return loadProduction(path.relative(path.join(__dirname,'..'),path.resolve(path.dirname(path.join(__dirname,'..',relative)),name))+'.ts');
     return require(name);
   }});return module.exports;
 }
 const production=loadProduction('src/api/client.ts');
 const reporter=loadProduction('src/api/reporterApi.ts'), auth=loadProduction('src/api/authApi.ts');
+async function readPrivatePreview(reportId,evidenceId){
+  const preview=await reporter.downloadReportEvidenceReal(reportId,evidenceId);
+  try { return previewBytes.get(preview.uri); } finally { preview.release(); }
+}
 let activePair=null;
 production.configureAuthBridge({getAccessToken:()=>activePair?.accessToken??null,getRefreshToken:()=>activePair?.refreshToken??null,
   onTokenPair:pair=>{activePair=pair;},onSessionEnded:()=>{activePair=null;}});
@@ -144,7 +149,7 @@ async function main(){
   assert.equal(new Set(ids).size,3);assert.deepEqual([...ids].sort(),[...created].sort());console.log('API215: HTTP 200 x3; cursor pagination exact IDs, no duplicates');
   const detail=await reporter.getOwnReportReal(created[0]);assert.equal(detail.report.id,created[0]);assert.ok(detail.etag);assert.equal(detail.report.evidence[0].fileId,evidence.fileId);
   const evidenceId=detail.report.evidence[0].id;
-  const uri=await reporter.downloadReportEvidenceReal(created[0],evidenceId);const downloaded=Buffer.from(uri.split(',')[1],'base64');assert.deepEqual(downloaded,image);console.log('API217/218: HTTP 200, ETag, exact private image bytes');
+  assert.deepEqual(await readPrivatePreview(created[0],evidenceId),image);console.log('API217/218: HTTP 200, ETag, exact private image bytes');
   await request('anonymous API217','/reports/'+created[0],{expected:401});
   await request('anonymous API218','/reports/'+created[0]+'/evidence/'+evidenceId+'/download',{expected:401});
   await actor();
@@ -156,7 +161,7 @@ async function main(){
   const ownerFresh=await production.bareClient.post('/auth/android/refresh',{refreshToken:ownerPair.refreshToken});activePair=ownerFresh.data;
   const reread=await reporter.getOwnReportReal(created[0]);assert.deepEqual(reread.report,detail.report);
   const rereadList=await reporter.listMyReportsReal({pageSize:1});assert.equal(rereadList.items[0].id,first.items[0].id);
-  assert.deepEqual(Buffer.from((await reporter.downloadReportEvidenceReal(created[0],evidenceId)).split(',')[1],'base64'),image);
+  assert.deepEqual(await readPrivatePreview(created[0],evidenceId),image);
   console.log('After real token refresh: profile/list/detail/private download HTTP 200');
   assert.equal((await auth.fetchProfile()).userId,profile.userId);
   console.log('HTTP VERIFIED: profile/API215/API217/API218; anonymous, wrong-owner, pagination and real refresh. ANDROID E2E: NOT RUN.');
