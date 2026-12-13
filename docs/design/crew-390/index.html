@@ -13,8 +13,8 @@
   <div class="app">
     <header class="topbar">
       <div class="brand">
-        <img src="../../../assets/logo_hoanghai_icon.png" alt="" width="38" height="38">
-        <div><span class="wordmark">RoadGuard</span><span class="brand-subtitle">Đội sửa chữa</span></div>
+        <img src="../../../assets/logo_hoanghai_icon.png" alt="Hoàng Hải" width="42" height="42">
+        <div><span class="crew-name">Nguyễn Văn Minh</span><span class="brand-subtitle">Đội sửa chữa · <span class="mono">CREW-017</span></span></div>
       </div>
       <div class="top-actions">
         <button type="button" class="icon-button" id="theme-toggle" data-action="theme"></button>
@@ -25,31 +25,21 @@
     <main id="main">
       <section class="screen" id="home" aria-labelledby="home-title">
         <div class="heading">
-          <div class="heading-meta">
-            <span class="eyebrow mono" id="today-label"></span>
-            <button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu minh họa</button>
-          </div>
           <h1 id="home-title" tabindex="-1">Trang chủ</h1>
-          <p class="crew-name">Nguyễn Văn Minh <span class="separator" aria-hidden="true"></span> <span class="mono">CREW-017</span></p>
+          <div class="heading-actions"><button type="button" class="demo-label" data-action="screen-picker">Màn hình</button><button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu</button></div>
         </div>
         <section class="calendar panel" aria-labelledby="calendar-title">
           <div class="section-top">
-            <div>
-              <span class="section-caption">LỊCH THEO HẠN</span>
-              <h2 id="calendar-title"></h2>
-            </div>
+            <h2 id="calendar-title"></h2>
             <div class="week-actions">
+              <button class="text-button" type="button" data-action="today" aria-label="Về hôm nay">Hôm nay</button>
               <button type="button" class="icon-button" data-action="previous-week" aria-label="Tuần trước" data-icon="left"></button>
               <button type="button" class="icon-button" data-action="next-week" aria-label="Tuần sau" data-icon="right"></button>
             </div>
           </div>
-          <div class="week" id="week" role="group" aria-label="Ngày trong tuần"></div>
-          <div class="calendar-footer">
-            <span class="calendar-legend"><span class="dot"></span> Hôm nay</span>
-            <button class="text-button" type="button" data-action="today">Về hôm nay</button>
-          </div>
+          <div class="week" id="week" role="group" aria-label="Lịch theo hạn nhiệm vụ"></div>
+          <section class="progress-panel" id="progress-panel" aria-label="Tiến độ nhiệm vụ"></section>
         </section>
-        <section class="progress-panel panel" id="progress-panel" aria-label="Tiến độ nhiệm vụ"></section>
         <div class="quick-links">
           <button type="button" class="quick-link primary" data-action="receiving" data-icon="inbox">Nhận việc</button>
           <button type="button" class="quick-link" data-action="photo" data-icon="camera">Chọn việc để chụp</button>
@@ -69,11 +59,8 @@
 
       <section class="screen" id="tasks" aria-labelledby="tasks-title" hidden>
         <div class="heading">
-          <div class="heading-meta">
-            <span class="eyebrow">NHIỆM VỤ HIỆN TRƯỜNG</span>
-            <button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu minh họa</button>
-          </div>
           <h1 id="tasks-title" tabindex="-1">Công việc</h1>
+          <div class="heading-actions"><button type="button" class="demo-label" data-action="screen-picker">Màn hình</button><button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu</button></div>
         </div>
         <div class="search-controls">
           <label class="search-field">
@@ -99,6 +86,7 @@
 
       <section class="screen" id="detail" aria-labelledby="detail-title" hidden></section>
       <section class="screen" id="handoff" aria-labelledby="handoff-title" hidden></section>
+      <section class="screen" id="workspace" aria-labelledby="workspace-title" hidden></section>
     </main>
 
     <nav class="dock" aria-label="Điều hướng Crew">

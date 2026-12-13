@@ -1,8 +1,8 @@
-# Crew Home và Công việc · Kế hoạch bàn giao mẫu 390 px
+# Crew preview toàn bộ màn hình · Kế hoạch bàn giao mẫu 390 px
 
 > **Cho Agent thực hiện** · Dùng Superpowers executing-plans khi trưởng nhóm yêu cầu tiếp tục sau khi đổi model. Giữ các ô trống đến khi có bằng chứng. Đây là kế hoạch trước khi viết mã. Không tự chuyển từ duyệt đặc tả sang tích hợp.
 
-**Mục tiêu** · Crew thử được lịch, tiến độ và danh sách trên Chrome để trưởng nhóm góp ý trước khi sửa ứng dụng.
+**Mục tiêu** · Crew thử được lịch, tiến độ, danh sách và toàn bộ 18 màn hình Crew trên Chrome để trưởng nhóm góp ý trước khi sửa ứng dụng.
 
 **Kiến trúc** · Bản mẫu chạy riêng trên localhost. Các thao tác chỉ thay đổi trạng thái cục bộ trong mẫu. Không nhập app thật, không tạo route công khai vào Crew, không dùng phiên hay API thật. Ứng dụng tiếp tục dùng Expo Router và React Native sau khi duyệt mẫu.
 
@@ -10,19 +10,19 @@
 
 ## Điểm dừng hiện tại
 
-**Chờ trưởng nhóm thử và duyệt mẫu.** Task 1 đã có bản tương tác và đã kiểm trên Chrome. Sau khi nhận góp ý, chỉnh mẫu và kiểm lại phần bị ảnh hưởng trước khi chuyển sang Task 2.
+**Chờ trưởng nhóm thử và duyệt mẫu.** Task 1 đã mở rộng thành bản tương tác cho đủ 18 màn hình và đã kiểm trên Chrome. Sau khi nhận góp ý, chỉnh mẫu và kiểm lại phần bị ảnh hưởng trước khi chuyển sang Task 2.
 
 ## Task 1 · Mẫu tương tác để trưởng nhóm thử
 
-Phạm vi dự kiến sau khi đổi model gồm `docs/design/crew-390/index.html`, `docs/design/crew-390/preview.css` và `docs/design/crew-390/preview.js`. Đây là bản xem thử tĩnh độc lập, không được đưa dữ liệu mẫu vào `app/` hoặc `src/`. Không thêm gói npm cho bản mẫu.
+Phạm vi gồm `docs/design/crew-390/index.html`, `docs/design/crew-390/preview.css` và `docs/design/crew-390/preview.js`. Đây là bản xem thử tĩnh độc lập cho 18 màn hình gồm Trang chủ, Công việc, Chi tiết nhiệm vụ, Tiếp nhận, Thông báo, Dẫn đường, Bản đồ nhiệm vụ, Báo lỗi, Khảo sát, Đo và đánh giá, Chụp bằng chứng, Tiến độ, Xác nhận hoàn thành, Yêu cầu sửa lại, Nhật ký, Đồng bộ, Chi tiết đồng bộ và Hồ sơ. Không đưa dữ liệu mẫu vào `app/` hoặc `src/`, không thêm gói npm.
 
 - [x] Đọc lại skill bắt buộc và hai màn gốc. Đối chiếu [token Mobile](../../../src/design-tokens.ts) và bảng màu Web trong đặc tả. Ghi rõ phông thực tế nếu máy thiếu phông chuẩn.
-- [x] Tạo mẫu có nhãn “Dữ liệu minh họa”. Cho phép chuyển Trang chủ ↔ Công việc. Các đích ngoài phạm vi như Đồng bộ, Hồ sơ, nhận việc, chụp và chi tiết chỉ hiển thị giải thích cục bộ, luôn có đường quay lại. Không giả thành công.
+- [x] Tạo mẫu có nhãn “Dữ liệu” và bộ chọn “Màn hình” để đi tới đủ 18 màn hình. Mọi thao tác chỉ thay đổi trạng thái cục bộ, không giả thành công server.
 - [x] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Giữ màu Solar Orange, Mineral Stone, Obsidian và chỉ dùng kính mờ ở thanh dưới.
 - [x] Dùng một tập minh họa chung cho hai màn. Ngày hôm nay gồm một việc hoàn thành, một đang làm và một đã gửi chờ duyệt. Kỳ vọng hiển thị 1/3 khi đã tải đủ. Thêm việc bị hủy và lịch sử từ chối để xác minh chúng không làm tăng mẫu số.
 - [x] Công việc hỗ trợ tìm theo mã, đổi nhóm, lọc tiếp nhận và chế độ, xóa lọc, tải thêm và quay lại. Thử tên tuyến dài, danh sách trống, đang tải, lỗi, lỗi một phần và một ngày có việc nằm ở trang tiếp theo. Khi còn trang, chưa hiển thị tỷ lệ cả ngày.
 - [x] Mở từ thư mục mẫu qua máy chủ chỉ lắng nghe 127.0.0.1. Dùng Chrome có cửa sổ hiện rõ. Gửi URL cục bộ đang chạy cho trưởng nhóm. Giữ bản mẫu mở để thử.
-- [x] Thực hiện ma trận dưới đây. Ghi kết quả, lỗi và giới hạn bằng chứng. Không coi kiểm thử dữ liệu mẫu là đã chạy API.
+- [x] Thực hiện ma trận dưới đây và kiểm tra từng màn hình secondary route ở 390 px. Ghi kết quả, lỗi và giới hạn bằng chứng. Không coi kiểm thử dữ liệu mẫu là đã chạy API.
 - [ ] **Dừng để trưởng nhóm thử và góp ý.** Chỉnh trong phạm vi bản mẫu rồi kiểm lại phần bị ảnh hưởng. Chỉ đánh dấu duyệt khi có xác nhận của trưởng nhóm.
 
 ### Ma trận kiểm tra cho Task 1
@@ -45,6 +45,12 @@ Mở [mẫu tương tác](http://127.0.0.1:4390/docs/design/crew-390/) trong Chr
 - Playwright MCP kiểm lịch UTC+7 qua ranh giới năm, tỷ lệ hôm nay 1/3, lọc quá hạn và chưa có hạn, phân trang, loại mục trùng, giữ kết quả khi lỗi một phần, làm mới, tìm theo mã, lọc, lịch sử và quay lại. Đã thử bàn phím vật lý và tăng cỡ chữ 150% ở chiều rộng 390 px. Có bốn ảnh của hai màn ở hai chế độ.
 - Chrome DevTools MCP đo hai màn ở 390 × 844 CSS px. Các nút đo được từ 48 px, ô tìm kiếm 16 px, lịch đủ bảy ngày và nội dung cuối cuộn được qua thanh dưới. Những cặp màu chữ lấy mẫu đạt ngưỡng 4,5:1. Console trống và các yêu cầu đều là tài nguyên localhost.
 - Chrome dùng Segoe UI và Consolas để hiển thị trên máy này. Đã xác minh trạng thái focus của ô nhập và việc hiện lại thanh dưới khi rời ô. Bàn phím cảm ứng của Android, ứng dụng native và tích hợp API chưa được kiểm trong Task 1.
+
+### Kết quả mở rộng preview ngày 14/12/2026
+
+- Bộ chọn **Màn hình** đã mở được 16 route còn lại bên cạnh Trang chủ và Công việc, tổng cộng 18 màn hình Crew. Tất cả dùng dữ liệu minh họa cục bộ, có nút quay lại và không gọi BE.
+- Playwright kiểm tra từng route ở 390 × 844. Chiều rộng tài liệu không vượt viewport. Các nút thao tác đo được từ 44 px, nút quan trọng từ 48 px. Đã thử tính thể tích `80 × 45 × 8 / 1.000.000 = 0,0288 m³`, chụp ảnh minh họa, nộp hoàn thành vào hàng đợi và trạng thái offline.
+- Chrome DevTools MCP xác nhận không có lỗi console và chỉ có 5 yêu cầu localhost tới HTML, CSS, JS và logo. Chưa kiểm camera, GPS, native Expo hoặc API thật.
 
 ## Task 2 · Chỉ sau khi duyệt mẫu
 

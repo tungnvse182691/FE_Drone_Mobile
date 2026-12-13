@@ -175,7 +175,6 @@ function refreshClock() {
 function renderCalendar() {
   const { week, scope } = state;
   const month = day => asDate(day).slice(3);
-  byId("today-label").textContent = "HÔM NAY · " + shortDate(today);
   byId("calendar-title").textContent = month(week) === month(week + 6)
     ? "Tháng " + month(week)
     : shortDate(week) + " – " + asDate(week + 6);
@@ -319,9 +318,81 @@ function renderHandoff(key) {
     (item.link ? actionButton(item.link, "handoff-tasks") : "") + '</div>';
 }
 
+const screenRegistry = {
+  "wo-detail": ["Chi tiết nhiệm vụ", "Công việc", "Xem đầy đủ gói được giao, chính sách và trạng thái từng bước."],
+  receiving: ["Tiếp nhận nhiệm vụ", "Công việc", "Nhận online trước khi đi hiện trường. Sau đó có thể tiếp tục làm khi mất mạng."],
+  notifications: ["Thông báo", "Hệ thống", "Nhắc hạn, yêu cầu bổ sung và kết quả đồng bộ của Crew."],
+  navigation: ["Dẫn đường", "Hiện trường", "Dẫn đến tuyến và điểm lỗi bằng bản đồ minh họa."],
+  "task-map": ["Bản đồ nhiệm vụ", "Hiện trường", "Xem toàn tuyến, các lỗi và vùng bán kính 60 m."],
+  "report-defect": ["Báo lỗi", "Hiện trường", "Ghi nhận lỗi phát hiện trong chuyến khảo sát."],
+  "field-discovery": ["Khảo sát hiện trường", "Hiện trường", "Chụp tối thiểu 3 ảnh và lưu lỗi mới thành nháp offline."],
+  "field-review": ["Đo và đánh giá", "Hiện trường", "Nhập kích thước, tự tính thể tích và đối chiếu Fast Track."],
+  viewfinder: ["Chụp bằng chứng", "Hiện trường", "Khung camera minh họa cho ảnh trước, sau và ảnh đo."],
+  progress: ["Tiến độ sửa chữa", "Sửa chữa", "Theo dõi từng lỗi trong gói NORMAL hoặc Fast Track."],
+  complete: ["Xác nhận hoàn thành", "Sửa chữa", "Nộp đủ ảnh trước và sau, ghi nhận GPS tại hiện trường."],
+  "repair-correction": ["Yêu cầu sửa lại", "Sửa chữa", "Xem lỗi PM trả về và thực hiện lại đúng lỗi đó."],
+  "execution-timeline": ["Nhật ký thực hiện", "Sửa chữa", "Theo dõi dấu thời gian, người thực hiện và đồng bộ."],
+  sync: ["Đồng bộ", "Dữ liệu", "Hàng đợi cục bộ, hồ sơ đã gửi và trạng thái kết nối."],
+  "sync-details": ["Chi tiết đồng bộ", "Dữ liệu", "Kiểm tra từng nhóm dữ liệu trước khi gửi lại."],
+  profile: ["Hồ sơ Crew", "Tài khoản", "Thông tin cá nhân, thiết bị và tùy chọn hiển thị minh họa."]
+};
+
+const screenGroups = [
+  ["Công việc", [["wo-detail", "Chi tiết nhiệm vụ"], ["receiving", "Tiếp nhận nhiệm vụ"], ["notifications", "Thông báo"]]],
+  ["Hiện trường", [["navigation", "Dẫn đường"], ["task-map", "Bản đồ nhiệm vụ"], ["report-defect", "Báo lỗi"], ["field-discovery", "Khảo sát hiện trường"], ["field-review", "Đo và đánh giá"], ["viewfinder", "Chụp bằng chứng"]]],
+  ["Sửa chữa", [["progress", "Tiến độ sửa chữa"], ["complete", "Xác nhận hoàn thành"], ["repair-correction", "Yêu cầu sửa lại"], ["execution-timeline", "Nhật ký thực hiện"]]],
+  ["Dữ liệu và tài khoản", [["sync", "Đồng bộ"], ["sync-details", "Chi tiết đồng bộ"], ["profile", "Hồ sơ Crew"]]]
+];
+
+function workspaceCard(title, body, extra = "") {
+  return '<section class="workspace-card panel"><h2>' + title + '</h2>' + body + extra + '</section>';
+}
+
+function workspaceButton(label, action, value = "", css = "secondary-button") {
+  return actionButton(label, action, css, value ? 'data-value="' + value + '"' : "");
+}
+
+function renderScreenPicker() {
+  openSheet("Màn hình Crew", '<p>Bản xem thử cục bộ · chọn một màn hình để kiểm tra giao diện 390 px.</p><div class="screen-picker">' +
+    screenGroups.map(([title, entries]) => '<section><h3 class="group-title">' + title + '</h3><div class="screen-list">' +
+      entries.map(([key, label]) => workspaceButton('<span>' + label + '</span><small>' + key + '</small>', "open-screen", key, "screen-choice")).join("") +
+      '</div></section>').join("") +
+    '</div>');
+}
+
+function workspaceBody(route) {
+  const commonTask = '<dl class="key-value"><dt>Mã nhiệm vụ</dt><dd class="mono">FIELD-DEMO-041</dd><dt>Tuyến</dt><dd>Tuyến N3 · Km01+240</dd><dt>Chế độ</dt><dd>Chỉ đo kiểm</dd><dt>Trạng thái</dt><dd><span class="badge" data-tone="info">' + icon("clock") + 'Đang thực hiện</span></dd></dl>';
+  switch (route) {
+    case "wo-detail": return workspaceCard("Thông tin nhiệm vụ", commonTask, '<div class="workspace-actions">' + workspaceButton("Mở dẫn đường", "open-screen", "navigation", "secondary-button") + workspaceButton("Mở bản đồ", "open-screen", "task-map", "secondary-button") + '</div>') +
+      workspaceCard("Checklist bàn giao", '<div class="step-list"><div class="step"><span class="step-mark">1</span><p><strong>Đã nhận online</strong><br>Được phép tiếp tục offline tại hiện trường.</p></div><div class="step pending"><span class="step-mark">2</span><p><strong>Chụp tối thiểu 3 ảnh</strong><br>Gắn trực tiếp với lỗi đang xử lý.</p></div><div class="step pending"><span class="step-mark">3</span><p><strong>Đồng bộ hồ sơ</strong><br>Chờ có mạng để gửi lên máy chủ.</p></div></div>');
+    case "receiving": return workspaceCard("Chờ tiếp nhận", '<div class="notice warning"><p><strong>1 gói mới</strong> cần được nhận khi đang online. Sau khi nhận, Crew có thể làm việc offline.</p></div><div class="workspace-actions">' + workspaceButton("Nhận FIELD-DEMO-044", "receive-task", "FIELD-DEMO-044", "secondary-button") + workspaceButton("Từ chối", "reject-task", "FIELD-DEMO-044", "secondary-button") + '</div>');
+    case "notifications": return workspaceCard("Mới nhất", '<div class="screen-list"><button type="button" data-action="notification" data-value="supplement"><span><strong>FIELD-DEMO-038</strong><br>Cần bổ sung bằng chứng</span><small>10 phút</small></button><button type="button" data-action="notification" data-value="assignment"><span><strong>FIELD-DEMO-044</strong><br>PM vừa giao nhiệm vụ mới</span><small>Hôm nay</small></button><button type="button" data-action="notification" data-value="sync"><span><strong>Đồng bộ hoàn tất</strong><br>3 hồ sơ đã được gửi</span><small>Hôm qua</small></button></div>');
+    case "navigation": return workspaceCard("Đi tới hiện trường", '<div class="map-preview"><span class="map-pin one">A</span><span class="map-pin two">B</span></div><div class="map-legend"><span><i class="dot-pin"></i>Vị trí Crew</span><span>Km01+240 · 2,4 km</span></div><div class="workspace-actions">' + workspaceButton("Mở chỉ đường", "navigation-start", "", "secondary-button") + workspaceButton("Xem bản đồ nhiệm vụ", "open-screen", "task-map", "secondary-button") + '</div>');
+    case "task-map": return workspaceCard("Tuyến N3 · 3 lỗi", '<div class="map-preview"><span class="map-pin one" data-pin="041">041</span><span class="map-pin two" data-pin="044">044</span><span class="map-pin three" data-pin="045">045</span></div><div class="map-legend"><span><i class="dot-pin"></i>Lỗi đang xử lý</span><span>Vòng kiểm tra 60 m</span></div><div class="chip-row" style="margin-top:9px"><span class="chip active">3 lỗi</span><span class="chip">10,0 km tuyến</span><span class="chip">1 Crew</span></div><div class="workspace-actions">' + workspaceButton("Mở FIELD-DEMO-041", "detail", "FIELD-DEMO-041", "secondary-button") + '</div>');
+    case "report-defect": return workspaceCard("Lỗi mới trong chuyến", '<div class="workspace-field"><label for="new-defect-type">Loại lỗi</label><select id="new-defect-type"><option>Ổ gà nhỏ</option><option>Nứt ngang</option><option>Nứt dọc</option><option>Hư mép tấm</option></select></div><div class="workspace-field"><label for="new-defect-note">Mô tả ngắn</label><textarea id="new-defect-note" placeholder="Ví dụ: ổ gà nhỏ tại mép làn xe"></textarea></div><div class="notice"><p>GPS được lấy tươi tại lúc chụp. Lỗi mới ngoài bán kính 60 m được tạo thành hồ sơ riêng.</p></div><div class="workspace-actions">' + workspaceButton("Lưu lỗi vào chuyến", "save-defect", "", "secondary-button") + '</div>');
+    case "field-discovery": return workspaceCard("Khảo sát toàn tuyến", '<div class="metric"><strong>0 / 3</strong><span>lỗi đã ghi nhận trong chuyến</span></div><div class="workspace-field"><label>Ảnh bằng chứng · tối thiểu 3</label><div class="thumb-row"><span class="thumb">Ảnh 1</span><span class="thumb">Ảnh 2</span><span class="thumb">Ảnh 3</span></div></div><div class="workspace-actions">' + workspaceButton("Ghi lỗi mới", "open-screen", "report-defect", "secondary-button") + workspaceButton("Kết thúc chuyến", "finish-survey", "", "secondary-button") + '</div>');
+    case "field-review": return workspaceCard("Đo lỗi · FIELD-DEMO-041", '<div class="notice success"><p>Chính sách Fast Track hiện hành đã tải về thiết bị.</p></div><div class="workspace-grid"><div class="workspace-field"><label for="measure-l">Dài (cm)</label><input id="measure-l" type="number" inputmode="decimal" value="80"></div><div class="workspace-field"><label for="measure-w">Rộng (cm)</label><input id="measure-w" type="number" inputmode="decimal" value="45"></div><div class="workspace-field"><label for="measure-d">Sâu (cm)</label><input id="measure-d" type="number" inputmode="decimal" value="8"></div><div class="metric"><strong id="volume-value">0,0288</strong><span>m³ · tự tính L×W×D</span></div></div><div class="notice" style="margin-top:10px"><p>Đạt cả giới hạn dài, rộng, sâu và thể tích thì có thể sửa Fast Track ngay.</p></div><div class="workspace-actions">' + workspaceButton("Tính lại thể tích", "calculate-volume", "", "secondary-button") + workspaceButton("Mở chụp bằng chứng", "open-screen", "viewfinder", "secondary-button") + '</div>');
+    case "viewfinder": return workspaceCard("Bằng chứng hiện trường", '<div class="capture-preview">' + icon("camera") + '<span class="sr-only">Khung camera minh họa</span></div><div class="chip-row" style="margin-top:9px"><span class="chip active">Trước sửa · 3 ảnh</span><span class="chip">Sau sửa · 0 ảnh</span></div><div class="thumb-row"><span class="thumb">01</span><span class="thumb">02</span><span class="thumb">03</span></div><div class="workspace-actions">' + workspaceButton("Chụp ảnh", "capture", "", "secondary-button") + workspaceButton("Đổi loại ảnh", "toggle-capture", "", "secondary-button") + '</div>');
+    case "progress": return workspaceCard("Gói NORMAL · 3 lỗi", '<div class="workspace-grid"><div class="metric"><strong>2/3</strong><span>lỗi đã xử lý</span></div><div class="metric"><strong>67%</strong><span>tiến độ gói</span></div></div><progress value="2" max="3" aria-label="Tiến độ gói NORMAL"></progress><div class="screen-list" style="margin-top:10px"><button type="button" data-action="open-screen" data-value="complete"><span><strong>041 · Nứt tấm</strong><br>Đã có ảnh sau sửa</span><small>Đạt</small></button><button type="button" data-action="open-screen" data-value="complete"><span><strong>044 · Ổ gà nhỏ</strong><br>Fast Track</span><small>Đang làm</small></button><button type="button" data-action="open-screen" data-value="repair-correction"><span><strong>045 · Hư mép</strong><br>PM yêu cầu sửa lại</span><small>Cần làm lại</small></button></div>');
+    case "complete": return workspaceCard("Xác nhận FIELD-DEMO-041", '<div class="notice success"><p>Ảnh trước sửa được giữ lại từ cùng phiên đo.</p></div><div class="thumb-row"><span class="thumb">Trước 1</span><span class="thumb">Trước 2</span><span class="thumb">Trước 3</span><span class="thumb">Sau 1</span><span class="thumb">Sau 2</span><span class="thumb">Sau 3</span></div><dl class="key-value" style="margin-top:11px"><dt>GPS hiện tại</dt><dd>10.7812, 106.6284 · lệch 18 m</dd><dt>Trạng thái</dt><dd><span class="badge" data-tone="success">' + icon("check") + 'Đủ bằng chứng</span></dd></dl><div class="workspace-actions">' + workspaceButton("Gửi xác nhận cục bộ", "submit-complete", "", "secondary-button") + '</div>');
+    case "repair-correction": return workspaceCard("PM yêu cầu làm lại", '<div class="notice warning"><p><strong>FIELD-DEMO-045</strong> · Ảnh sau sửa chưa thể hiện đủ mép tấm. Chụp lại 3 ảnh sau sửa tại lỗi gốc.</p></div><div class="workspace-actions">' + workspaceButton("Mở lỗi và chụp lại", "open-screen", "viewfinder", "secondary-button") + workspaceButton("Xem nhật ký", "open-screen", "execution-timeline", "secondary-button") + '</div>');
+    case "execution-timeline": return workspaceCard("Dòng thời gian", '<div class="step-list"><div class="step"><span class="step-mark">✓</span><p><strong>07:12 · Nhận nhiệm vụ</strong><br>Nhận online bởi CREW-017.</p></div><div class="step"><span class="step-mark">✓</span><p><strong>08:04 · Bắt đầu đo</strong><br>GPS tươi, độ chính xác 9 m.</p></div><div class="step"><span class="step-mark">✓</span><p><strong>08:17 · Lưu ảnh offline</strong><br>3 ảnh trước sửa đã vào hàng đợi.</p></div><div class="step pending"><span class="step-mark">4</span><p><strong>Chờ đồng bộ</strong><br>Không chặn thao tác hiện trường.</p></div></div>');
+    case "sync": return workspaceCard("Tình trạng thiết bị", '<div class="notice success"><p><strong>Đang offline</strong> · Hồ sơ được giữ an toàn trên thiết bị và sẽ gửi khi có mạng.</p></div><div class="workspace-grid"><div class="metric"><strong>4</strong><span>mục chờ gửi</span></div><div class="metric"><strong>2</strong><span>chính sách đã tải</span></div></div><div class="workspace-actions">' + workspaceButton("Xem hàng đợi", "open-screen", "sync-details", "secondary-button") + workspaceButton("Thử đồng bộ", "sync-now", "", "secondary-button") + '</div>');
+    case "sync-details": return workspaceCard("Hàng đợi cục bộ", '<div class="screen-list"><button type="button" data-action="sync-item" data-value="photos"><span><strong>FIELD-DEMO-041</strong><br>6 ảnh · 1 phép đo</span><small>Chờ mạng</small></button><button type="button" data-action="sync-item" data-value="defect"><span><strong>Lỗi mới · 01</strong><br>3 ảnh khảo sát</span><small>Nháp</small></button><button type="button" data-action="sync-item" data-value="policy"><span><strong>Fast Track v1.4</strong><br>Đã tải khi nhận việc</span><small>Đã lưu</small></button></div><div class="workspace-actions">' + workspaceButton("Gửi lại khi có mạng", "sync-now", "", "secondary-button") + '</div>');
+    case "profile": return workspaceCard("Nguyễn Văn Minh", '<dl class="key-value"><dt>Mã Crew</dt><dd class="mono">CREW-017</dd><dt>Vai trò</dt><dd>REPAIR_CREW</dd><dt>Thiết bị</dt><dd>Thiết bị minh họa · Android</dd></dl>', '<div class="switch-row"><span>Giao diện tối</span><button type="button" class="switch on" data-action="theme" aria-label="Đổi giao diện"></button></div><div class="workspace-actions">' + workspaceButton("Mở đồng bộ", "open-screen", "sync", "secondary-button") + workspaceButton("Trợ giúp", "open-screen", "notifications", "secondary-button") + '</div>');
+    default: return workspaceCard("Màn hình minh họa", '<p>Chưa có nội dung cho màn hình này.</p>');
+  }
+}
+
+function renderWorkspace(route) {
+  const meta = screenRegistry[route] || ["Màn hình Crew", "Mẫu", ""];
+  byId("workspace").innerHTML = '<div class="workspace-head"><div class="workspace-nav">' + backButton() + '<button type="button" class="demo-label" data-action="screen-picker">Màn hình</button></div><div class="workspace-title-block"><p class="screen-kicker">' + meta[1] + '</p><h1 id="workspace-title" tabindex="-1">' + meta[0] + '</h1></div></div><p class="detail-note" style="margin:-3px 0 11px">' + meta[2] + ' · dữ liệu minh họa</p><div class="workspace-stack">' + workspaceBody(route) + '</div>';
+}
+
 function renderContents() {
   renderHome();
   renderTasks();
+  if (screenRegistry[state.current.screen]) renderWorkspace(state.current.screen);
 }
 
 function show(next, push = true) {
@@ -329,11 +400,15 @@ function show(next, push = true) {
   if (push && (current.screen === "home" || current.screen === "tasks")) state.scroll[current.screen] = window.scrollY;
   if (push) history.pushState(next, "");
   state.current = next;
+  document.body.classList.toggle("immersive", ["viewfinder", "task-map"].includes(next.screen));
   if (next.screen === "detail") renderDetail(next.id);
   if (next.screen === "handoff") renderHandoff(next.key);
-  for (const el of main.querySelectorAll(".screen")) el.hidden = el.id !== next.screen;
-  const active = next.screen === "handoff" && ["sync", "profile"].includes(next.key) ? next.key
-    : next.screen === "detail" || next.screen === "handoff" ? next.from : next.screen;
+  if (screenRegistry[next.screen]) renderWorkspace(next.screen);
+  const visibleScreen = screenRegistry[next.screen] ? "workspace" : next.screen;
+  for (const el of main.querySelectorAll(".screen")) el.hidden = el.id !== visibleScreen;
+  const active = next.screen === "detail" || next.screen === "handoff" || screenRegistry[next.screen]
+    ? (next.screen === "sync" || next.screen === "sync-details" ? "sync" : next.screen === "profile" ? "profile" : next.from === "home" ? "home" : "tasks")
+    : next.screen;
   for (const control of document.querySelectorAll(".dock button")) {
     if (control.dataset.value === active) control.setAttribute("aria-current", "page");
     else control.removeAttribute("aria-current");
@@ -341,7 +416,7 @@ function show(next, push = true) {
   const previousRow = !push && current.screen === "detail" && next.screen === current.from
     ? byId(next.screen).querySelector('[data-value="' + current.id + '"]')
     : null;
-  (previousRow || byId(next.screen + "-title"))?.focus({ preventScroll: true });
+  (previousRow || byId(next.screen + "-title") || byId("workspace-title"))?.focus({ preventScroll: true });
   window.scrollTo({ top: push ? 0 : state.scroll[next.screen] ?? 0, behavior: "instant" });
 }
 
@@ -479,6 +554,13 @@ const actions = {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
   },
   scenarios: scenariosSheet,
+  "screen-picker": renderScreenPicker,
+  "open-screen"(button) {
+    const route = button.dataset.value;
+    if (!screenRegistry[route]) return;
+    if (sheet.open) sheet.close();
+    show({ screen: route, from: state.current.screen === "workspace" ? "tasks" : state.current.screen });
+  },
   scenario(button) {
     setScenario(button.dataset.value);
     sheet.close();
@@ -500,6 +582,7 @@ const actions = {
     const key = button.dataset.value;
     if (key === state.current.screen || key === state.current.key) return;
     if (key === "home" || key === "tasks") show({ screen: key });
+    else if (screenRegistry[key]) show({ screen: key, from: key === "sync" || key === "profile" ? key : "tasks" });
     else show({ screen: "handoff", key, from: state.current.from || state.current.screen });
   },
   "all-tasks"() { show({ screen: "tasks" }); },
@@ -516,6 +599,23 @@ const actions = {
   photo() { show({ screen: "handoff", key: "photo", from: state.current.screen }); },
   notices() { show({ screen: "handoff", key: "notices", from: state.current.from || state.current.screen }); },
   detail(button) { show({ screen: "detail", id: button.dataset.value, from: state.current.screen }); },
+  "receive-task"() { announce("Đã nhận nhiệm vụ online · có thể làm offline"); renderWorkspace("receiving"); },
+  "reject-task"() { announce("Đã ghi nhận từ chối nhiệm vụ minh họa"); renderWorkspace("receiving"); },
+  notification(button) { announce("Đã mở thông báo " + button.dataset.value); button.classList.add("is-read"); },
+  "navigation-start"() { announce("Đang mở chỉ đường minh họa đến Km01+240"); },
+  "save-defect"() { announce("Đã lưu lỗi mới vào chuyến khảo sát cục bộ"); renderWorkspace("field-discovery"); },
+  "finish-survey"() { announce("Đã kết thúc chuyến khảo sát · 0 lỗi mới"); },
+  "calculate-volume"() {
+    const l = Number(byId("measure-l")?.value || 0), w = Number(byId("measure-w")?.value || 0), d = Number(byId("measure-d")?.value || 0);
+    const value = (l * w * d / 1000000).toFixed(4).replace(".", ",");
+    if (byId("volume-value")) byId("volume-value").textContent = value;
+    announce("Đã tính thể tích " + value + " mét khối");
+  },
+  capture() { announce("Đã chụp ảnh minh họa · đủ 3 ảnh cho nhóm đang chọn"); },
+  "toggle-capture"(button) { button.textContent = button.textContent.includes("Sau") ? "Đổi loại ảnh" : "Đang chụp sau sửa"; announce("Đã chuyển nhóm ảnh"); },
+  "submit-complete"() { announce("Hồ sơ hoàn thành đã vào hàng đợi đồng bộ cục bộ"); },
+  "sync-now"() { announce("Chưa có mạng · hồ sơ vẫn được giữ trong hàng đợi"); },
+  "sync-item"(button) { announce("Đã mở mục " + button.dataset.value + " trong hàng đợi"); },
   back() { history.back(); },
   segment(button) {
     state.filters.group = button.dataset.value;

@@ -2,6 +2,8 @@
 
 Entrypoint cho mọi agent. Chỉ đọc thêm nguồn đúng task; không nạp toàn bộ specs, worklogs hoặc skill references.
 
+**Luôn dùng Superpowers cho mọi nhiệm vụ trong repo Mobile, kể cả khi tiếp tục một phiên trước.** Bắt đầu bằng `superpowers:using-superpowers`, đọc và áp dụng các skill phù hợp với bước đang thực hiện. Khi nhận góp ý, đối chiếu với phạm vi đã duyệt và kiểm lại phần thay đổi. Trước khi báo hoàn thành, dùng `superpowers:verification-before-completion` và ghi rõ kết quả thực tế. Với giao diện, áp dụng đồng thời các skill bắt buộc tại mục 6.
+
 ## 1. Authority và phạm vi
 
 Áp dụng [canonical governance](docs/specs/00_Governance/01_Authority-and-Source-of-Truth.md):
