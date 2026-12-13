@@ -22,6 +22,7 @@
 
 import { randomUUID } from 'expo-crypto';
 import { File, Paths } from 'expo-file-system';
+import { fetch as expoFetch } from 'expo/fetch';
 import { bareClient, apiClient } from './client';
 import type {
   OwnReportDto,
@@ -34,7 +35,7 @@ import type { TokenPair } from './client';
 import { parseProblemDetails } from './problemDetails';
 import { otpDeadlines, parseOtpExpiry } from './reporterOtp';
 import { authRequest } from './authRateLimit';
-import type { AxiosError, AxiosResponse } from 'axios';
+import { AxiosError, AxiosHeaders, CanceledError, type AxiosResponse } from 'axios';
 
 // ---------------------------------------------------------------------------
 // Giữ các type export cho màn hình đang dùng reporterApi
@@ -255,12 +256,10 @@ export interface ReporterEvidencePreview {
 }
 
 /** API-218 reads private bytes through the same auth/refresh/actor guard as other reads. */
-export async function downloadReportEvidenceReal(reportId: string, evidenceId: string, signal?: AbortSignal): Promise<ReporterEvidencePreview> {
-  const response = await apiClient.get<ArrayBuffer>(
-    `/reports/${encodeURIComponent(reportId)}/evidence/${encodeURIComponent(evidenceId)}/download`,
-    { responseType: 'arraybuffer', signal },
+export async function downloadReportEvidenceReal(reportId: string, evidenceId: string, signal?: AbortSignal, onProgress?: PreviewProgress): Promise<ReporterEvidencePreview> {
+  return downloadEvidencePreview(
+    `/reports/${encodeURIComponent(reportId)}/evidence/${encodeURIComponent(evidenceId)}/download`, signal, onProgress,
   );
-  return saveEvidencePreview(response, signal);
 }
 
 /** API-210 is authenticated, recipient-scoped publication content in current BE.
@@ -273,6 +272,7 @@ export async function downloadPublicationEvidenceReal(
   publicationId: string,
   evidenceId: string,
   signal?: AbortSignal,
+  onProgress?: PreviewProgress,
 ): Promise<ReporterEvidencePreview> {
   const validId = (value: unknown): value is string => typeof value === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) &&
@@ -281,19 +281,111 @@ export async function downloadPublicationEvidenceReal(
     !report.publicUpdates?.some(update => update.id === publicationId && update.evidenceIds?.includes(evidenceId))) {
     throw new Error('publication_source_unavailable');
   }
-  const response = await apiClient.get<ArrayBuffer>(
+  return downloadEvidencePreview(
     `/reporter-evidence/publications/${encodeURIComponent(publicationId)}/reports/${encodeURIComponent(report.id)}/evidence/${encodeURIComponent(evidenceId)}/content`,
-    { responseType: 'arraybuffer', signal, headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' } },
+    signal, onProgress, { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
   );
-  return saveEvidencePreview(response, signal);
+}
+
+type PreviewProgress = (percent: number) => void;
+
+const MAX_PREVIEW_BYTES = 20 * 1024 * 1024;
+const MAX_PREVIEW_ERROR_BYTES = 64 * 1024;
+
+async function readPreviewProblem(body: ReadableStream<Uint8Array> | null): Promise<unknown> {
+  if (!body) return null;
+  const reader = body.getReader();
+  const bytes = new Uint8Array(MAX_PREVIEW_ERROR_BYTES);
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
+      if (length + value.byteLength > bytes.byteLength) return null;
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+  } catch {
+    return null;
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function downloadEvidencePreview(url: string, signal?: AbortSignal, onProgress?: PreviewProgress, headers?: Record<string, string>): Promise<ReporterEvidencePreview> {
+  let preview: ReporterEvidencePreview | undefined;
+  try {
+    await apiClient.get(url, {
+      signal,
+      headers,
+      // Only these two GETs use Expo's binary stream. apiClient still owns
+      // authorization, refresh/retry policy, and response session validation.
+      adapter: async config => {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        const cancel = () => {
+          if (config.signal?.aborted) throw new CanceledError('reporter_preview_cancelled', config);
+          if (controller.signal.aborted) throw new AxiosError('reporter_preview_timeout', AxiosError.ECONNABORTED, config);
+        };
+        config.signal?.addEventListener?.('abort', abort);
+        const timer = config.timeout ? setTimeout(abort, config.timeout) : undefined;
+        let response: Awaited<ReturnType<typeof expoFetch>> | undefined;
+        try {
+          cancel();
+          try {
+            response = await expoFetch(apiClient.getUri(config), {
+              method: 'GET', headers: config.headers.toJSON(true) as Record<string, string>,
+              credentials: 'omit', redirect: 'error', signal: controller.signal,
+            });
+          } catch {
+            cancel();
+            throw new AxiosError('reporter_preview_network', AxiosError.ERR_NETWORK, config);
+          }
+          cancel();
+          const result: AxiosResponse = {
+            status: response.status, statusText: response.statusText,
+            headers: new AxiosHeaders(Object.fromEntries(response.headers.entries())), config, data: null,
+          };
+          if (config.validateStatus && !config.validateStatus(result.status)) {
+            result.data = await readPreviewProblem(response.body);
+            cancel();
+            throw new AxiosError('reporter_preview_http', result.status >= 500 ? AxiosError.ERR_BAD_RESPONSE : AxiosError.ERR_BAD_REQUEST, config, undefined, result);
+          }
+          preview = await saveEvidencePreview(response, cancel, error => {
+            cancel();
+            return AxiosError.from(error, AxiosError.ERR_NETWORK, config);
+          }, onProgress);
+          return result;
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+          config.signal?.removeEventListener?.('abort', abort);
+          if (!preview) abort();
+        }
+      },
+    });
+    if (!preview || signal?.aborted) throw new Error('reporter_preview_cancelled');
+    return preview;
+  } catch (error) {
+    preview?.release();
+    throw error;
+  }
 }
 
 /** The caller owns this app-private cache file for the lifetime of its preview. */
-async function saveEvidencePreview(response: AxiosResponse<ArrayBuffer>, signal?: AbortSignal): Promise<ReporterEvidencePreview> {
-  if (signal?.aborted) throw new Error('reporter_preview_cancelled');
-  const mediaType = String(response.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-  const bytes = new Uint8Array(response.data);
-  if (response.status !== 200 || !['image/jpeg', 'image/png'].includes(mediaType) || !bytes.length || bytes.length > 20 * 1024 * 1024) {
+async function saveEvidencePreview(
+  response: Awaited<ReturnType<typeof expoFetch>>,
+  checkActive: () => void,
+  networkError: (error: unknown) => AxiosError,
+  onProgress?: PreviewProgress,
+): Promise<ReporterEvidencePreview> {
+  const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  const encoding = response.headers.get('content-encoding');
+  const contentLength = response.headers.get('content-length');
+  const length = (!encoding || encoding === 'identity') && contentLength && /^\d+$/.test(contentLength) ? Number(contentLength) : null;
+  const body = response.body;
+  if (response.status !== 200 || !['image/jpeg', 'image/png'].includes(mediaType) || !body ||
+      (length !== null && (length < 1 || length > MAX_PREVIEW_BYTES))) {
     throw new Error('unsupported_private_media');
   }
   const file = new File(Paths.cache, `reporter-preview-${randomUUID()}.${mediaType === 'image/png' ? 'png' : 'jpg'}`);
@@ -302,9 +394,61 @@ async function saveEvidencePreview(response: AxiosResponse<ArrayBuffer>, signal?
   };
   try {
     file.create();
-    await file.write(bytes);
-    if (signal?.aborted) throw new Error('reporter_preview_cancelled');
-    if (file.size !== bytes.length) throw new Error('reporter_preview_incomplete');
+    const reader = body.getReader();
+    try {
+      const writer = file.writableStream().getWriter();
+      try {
+        // Expo delivers many small network chunks. Batch writes to limit
+        // native calls while keeping the staging buffer bounded.
+        const buffer = new Uint8Array(256 * 1024);
+        let buffered = 0;
+        let received = 0;
+        let reported = 0;
+        for (;;) {
+          checkActive();
+          const { done, value } = await reader.read().catch(error => { throw networkError(error); });
+          checkActive();
+          if (done) break;
+          received += value.byteLength;
+          if (received > MAX_PREVIEW_BYTES) throw new Error('unsupported_private_media');
+          if (buffered + value.byteLength > buffer.byteLength) {
+            if (buffered) await writer.write(buffer.subarray(0, buffered));
+            buffered = 0;
+            checkActive();
+          }
+          if (value.byteLength >= buffer.byteLength) {
+            await writer.write(value);
+            checkActive();
+          } else {
+            buffer.set(value, buffered);
+            buffered += value.byteLength;
+          }
+          if (length !== null && received < length) {
+            const percent = Math.floor(received * 20 / length) * 5;
+            if (percent > reported) {
+              reported = percent;
+              onProgress?.(percent);
+            }
+          }
+        }
+        if (buffered) await writer.write(buffer.subarray(0, buffered));
+        await writer.close();
+        checkActive();
+        if (received === 0) throw new Error('unsupported_private_media');
+        if ((length !== null && received !== length) || file.size !== received) {
+          throw new Error('reporter_preview_incomplete');
+        }
+      } catch (error) {
+        await writer.abort().catch(() => {});
+        throw error;
+      } finally {
+        writer.releaseLock();
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    checkActive();
     return { uri: file.uri, release };
   } catch (error) {
     release();

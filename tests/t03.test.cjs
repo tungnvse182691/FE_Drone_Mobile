@@ -2,22 +2,24 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
 const {QueryClient,InfiniteQueryObserver}=require('@tanstack/react-query');
-const {previewFiles}=require('./helpers/reporter-preview-files.cjs');
+const {previewFiles,previewTransport}=require('./helpers/reporter-preview-files.cjs');
 function harness(){
   const {files,modules}=previewFiles();
   const calls=[];let respond=async()=>({data:{items:[],nextCursor:null},headers:{}});
-  const apiClient={get:async(...args)=>{calls.push(args);return respond(...args);}};
+  const {apiClient,fetch,fetchCalls}=previewTransport((...args)=>respond(...args),calls);
+  modules['expo/fetch']={fetch};
   const module={exports:{}};
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/reporterApi.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,require:name=>{
+  vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,AbortController,TextDecoder,require:name=>{
     if(name in modules)return modules[name];
+    if(name==='axios')return require('axios');
     if(name==='./client')return {apiClient,bareClient:{}};
     if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
     if(name==='./reporterOtp')return {};
     if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
     throw Error(name);
   }});
-  return {api:module.exports,calls,files,modules,respond:fn=>{respond=fn;}};
+  return {api:module.exports,calls,files,modules,fetchCalls,respond:fn=>{respond=fn;}};
 }
 test('T03 list sends opaque cursor, page size and cancellation signal',async()=>{
   const h=harness(),signal=new AbortController().signal;
@@ -55,7 +57,51 @@ test('T03 API218 downloads binary through authenticated client, never a public U
   assert.match(preview.uri,/^file:\/\/\/private\/cache\/reporter-preview-.*\.png$/);
   assert.deepEqual(h.files.get(preview.uri),Buffer.from(bytes));
   preview.release();preview.release();assert.equal(h.files.size,0);
-  assert.equal(h.calls[0][0],'/reports/r/evidence/e/download');assert.equal(h.calls[0][1].responseType,'arraybuffer');assert.equal(h.calls[0][1].signal,signal);
+  assert.equal(h.calls[0][0],'/reports/r/evidence/e/download');assert.equal(typeof h.calls[0][1].adapter,'function');assert.equal(h.calls[0][1].signal,signal);
+});
+test('T03 scoped binary transport forwards client auth and refuses redirects',async()=>{
+  const h=harness();
+  h.respond(async()=>({status:200,data:Uint8Array.of(1).buffer,headers:{'content-type':'image/jpeg'}}));
+  const preview=await h.api.downloadReportEvidenceReal('r','e');
+  const [{url,init}]=h.fetchCalls;
+  assert.equal(url,'https://roadguard.example/api/v1/reports/r/evidence/e/download');
+  assert.equal(init.headers.Authorization,'Bearer test-token');
+  assert.equal(init.redirect,'error');
+  assert.equal(init.credentials,'omit');
+  preview.release();
+});
+test('T03 preview leaves ProblemDetails available to the API-client interceptors',async()=>{
+  const h=harness();
+  const problem={code:'SESSION_ENDED',retryable:false};
+  h.respond(async()=>({status:401,data:problem,headers:{'content-type':'application/problem+json'}}));
+  await assert.rejects(h.api.downloadReportEvidenceReal('r','e'),error=>{
+    assert.equal(error.response.status,401);
+    assert.equal(error.response.data.code,problem.code);
+    assert.equal(error.response.data.retryable,false);
+    return true;
+  });
+  assert.equal(h.files.size,0);
+});
+test('T03 preview discards a stream that ends short of its declared size',async()=>{
+  const h=harness();
+  h.respond(async()=>({status:200,data:Uint8Array.of(1,2).buffer,headers:{'content-type':'image/jpeg','content-length':'3'}}));
+  await assert.rejects(h.api.downloadReportEvidenceReal('r','e'),/incomplete/);
+  assert.equal(h.files.size,0);
+});
+test('T03 progress reports measured bytes only with a usable content length',async()=>{
+  const h=harness();
+  const downloadWithLength=async length=>{
+    const progress=[];
+    h.respond(async()=>({status:200,body:new ReadableStream({start(controller){
+      controller.enqueue(Uint8Array.of(1,2)); controller.enqueue(Uint8Array.of(3,4)); controller.close();
+    }}),headers:{'content-type':'image/png',...(length ? {'content-length':length} : {})}}));
+    const preview=await h.api.downloadReportEvidenceReal('r','e',undefined,percent=>progress.push(percent));
+    assert.deepEqual(h.files.get(preview.uri),Buffer.from([1,2,3,4]));
+    preview.release();
+    return progress;
+  };
+  assert.deepEqual(await downloadWithLength('4'),[50]);
+  assert.deepEqual(await downloadWithLength(),[]);
 });
 test('T03 cancelled response cannot write a preview file',async()=>{
   const h=harness(),controller=new AbortController();

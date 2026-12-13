@@ -13,9 +13,10 @@ function loadProduction(relative) {
   if (cache.has(relative)) return cache.get(relative).exports;
   const module = {exports:{}}; cache.set(relative,module);
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText;
-  vm.runInNewContext(js,{module,exports:module.exports,process,setTimeout,Uint8Array,ArrayBuffer,require:name=>{
+  vm.runInNewContext(js,{module,exports:module.exports,process,setTimeout,clearTimeout,AbortController,TextDecoder,Uint8Array,ArrayBuffer,require:name=>{
     if(name==='react-native')return {Platform:{select:o=>o.web}};
     if(name in previewModules)return previewModules[name];
+    if(name==='expo/fetch')return {fetch:globalThis.fetch};
     if(name.startsWith('.'))return loadProduction(path.relative(path.join(__dirname,'..'),path.resolve(path.dirname(path.join(__dirname,'..',relative)),name))+'.ts');
     return require(name);
   }});return module.exports;

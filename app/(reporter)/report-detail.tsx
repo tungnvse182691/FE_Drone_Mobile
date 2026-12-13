@@ -211,7 +211,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
   scope: string; reportId: string; evidenceId: string;
   publication?: { id: string; report: OwnReportDto };
 }) {
-  const [load, setLoad] = useState<{ identity: string; uri?: string; failed?: boolean } | null>(null);
+  const [load, setLoad] = useState<{ identity: string; uri?: string; failed?: boolean; percent?: number } | null>(null);
   const [imageError, setImageError] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -241,10 +241,13 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
     requestRef.current = controller;
     const isCurrent = () => focused.current === identity && requestRef.current === controller && !controller.signal.aborted;
     setImageError(false); setImageLoaded(false); setExpanded(false); setLoad({ identity });
+    const onProgress = (percent: number) => {
+      if (isCurrent()) setLoad({ identity, percent });
+    };
     try {
       const result = await (publication
-        ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal)
-        : downloadReportEvidenceReal(reportId, evidenceId, controller.signal));
+        ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal, onProgress)
+        : downloadReportEvidenceReal(reportId, evidenceId, controller.signal, onProgress));
       if (!isCurrent()) { result.release(); return; }
       preview.current = result;
       setLoad({ identity, uri: result.uri });
@@ -264,7 +267,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
           style={styles.previewImage} resizeMode="cover" accessibilityLabel={publication ? 'Ảnh bằng chứng được chia sẻ cho phản ánh này' : 'Ảnh bằng chứng riêng tư'}
           onLoad={() => { if (preview.current?.uri === uri) setImageLoaded(true); }}
           onError={() => { if (preview.current?.uri === uri) setImageError(true); }} /> : null}
-        {!imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>Đang tải ảnh…</Text></View> : null}
+        {!imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>{!uri && state.percent ? `Đang tải ảnh… ${state.percent}%` : 'Đang tải ảnh…'}</Text></View> : null}
       </>}
     </Pressable>
     {expanded && !failed && uri ? <Modal visible presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)} animationType="fade">

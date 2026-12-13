@@ -1,23 +1,26 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
-const {previewFiles}=require('./helpers/reporter-preview-files.cjs');
+const {previewFiles,previewTransport}=require('./helpers/reporter-preview-files.cjs');
 const reportId='10000000-0000-4000-8000-000000000001',publicationId='20000000-0000-4000-8000-000000000001',evidenceId='30000000-0000-4000-8000-000000000001';
 const report=()=>({id:reportId,publicUpdates:[{id:publicationId,evidenceIds:[evidenceId]}]});
 function harness(){
   const {files,modules}=previewFiles();
   const calls=[];let respond=async()=>({status:200,data:Uint8Array.from([137,80,78,71]).buffer,headers:{'content-type':'image/png'}});
+  const {apiClient,fetch,fetchCalls}=previewTransport((...args)=>respond(...args),calls);
+  modules['expo/fetch']={fetch};
   const module={exports:{}};
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/reporterApi.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,require:name=>{
+  vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,AbortController,TextDecoder,require:name=>{
     if(name in modules)return modules[name];
-    if(name==='./client')return {apiClient:{get:async(...args)=>{calls.push(args);return respond(...args);}},bareClient:{get(){throw Error('anonymous_forbidden');}}};
+    if(name==='axios')return require('axios');
+    if(name==='./client')return {apiClient,bareClient:{get(){throw Error('anonymous_forbidden');}}};
     if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
     if(name==='./reporterOtp')return {};
     if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
     throw Error(name);
   }});
-  return {api:module.exports,calls,files,modules,respond:fn=>respond=fn};
+  return {api:module.exports,calls,files,modules,fetchCalls,respond:fn=>respond=fn};
 }
 test('G5 API210 uses authenticated recipient publication path, cancellation and no-store',async()=>{
   const h=harness(),signal=new AbortController().signal;
@@ -25,7 +28,7 @@ test('G5 API210 uses authenticated recipient publication path, cancellation and 
   assert.deepEqual(h.files.get(preview.uri),Buffer.from([137,80,78,71]));assert.equal(h.calls.length,1);
   preview.release();assert.equal(h.files.size,0);
   const [url,config]=h.calls[0];assert.equal(url,`/reporter-evidence/publications/${publicationId}/reports/${reportId}/evidence/${evidenceId}/content`);
-  assert.equal(config.signal,signal);assert.equal(config.responseType,'arraybuffer');assert.equal(config.headers['Cache-Control'],'no-store');
+  assert.equal(config.signal,signal);assert.equal(typeof config.adapter,'function');assert.equal(config.headers['Cache-Control'],'no-store');
 });
 for(const [name,source,pub,evidence] of [
   ['wrong publication',report(),'40000000-0000-4000-8000-000000000001',evidenceId],

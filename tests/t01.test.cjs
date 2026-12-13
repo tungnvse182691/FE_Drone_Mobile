@@ -59,6 +59,7 @@ function harness(options = {}) {
       if (name === 'zustand') return { create: init => init ? store(init) : store };
       if (name === 'zustand/middleware') return { persist: init => init };
       if (name === 'react-native') return { AppState: { currentState: 'active', addEventListener: () => ({remove(){}}) }, Platform: { select: x => x.default }, StyleSheet: { create: x => x } };
+      if (name === 'expo/fetch') return { fetch: async () => { throw Error('unexpected fixture request'); } };
       if (name === 'expo-file-system') return { File: class { async arrayBuffer() { return Uint8Array.from([1,2,3]).buffer; } } };
       if (name === 'expo-crypto') return { randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' }, digest: async (_, bytes) => Uint8Array.from(createHash('sha256').update(bytes).digest()).buffer };
       if (name === 'axios') return { __esModule: true, default: { create: () => ({}) } };
