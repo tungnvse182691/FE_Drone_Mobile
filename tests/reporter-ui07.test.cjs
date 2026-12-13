@@ -4,7 +4,7 @@ const withHeaders=n=>!n?[]:Array.isArray(n)?n.flatMap(withHeaders):typeof n==='o
 test('UI07 four primary destinations retain photo routes as secondary form screens',()=>{
  const s=screen('app/(reporter)/_layout.tsx',{modules:{'expo-router':{Stack:'Stack',usePathname:()=>'/uploads',useRouter:()=>({push(){}})},'../../src/components/BottomNav':{BottomNav:'BottomNav'}}});s.render();
  const {tabs}=s.nodes().find(n=>n.type==='BottomNav').props;
- assert.equal(tabs.length,4);assert.deepEqual(Array.from(tabs,t=>t.label),['Trang chủ','Gửi phản ánh','Phản ánh của tôi','Tài khoản']);
+ assert.equal(tabs.length,4);assert.deepEqual(Array.from(tabs,t=>t.label),['Trang chủ','Gửi phản ánh','Phản ánh','Tài khoản']);
  assert.ok(!tabs.some(t=>t.route==='/(reporter)/uploads'));
  const form=tabs.find(t=>t.route==='/(reporter)/report');for(const route of ['report','uploads','capture'])assert.ok(form.activeRoutes.includes('/(reporter)/'+route));s.unmount();
 });

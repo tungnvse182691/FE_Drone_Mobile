@@ -34,7 +34,7 @@ const TABS: NavTab[] = [
     activeRoutes: [REPORTER_REPORT, REPORTER_UPLOADS, REPORTER_CAPTURE],
   },
   {
-    label: 'Phản ánh của tôi',
+    label: 'Phản ánh',
     route: REPORTER_TRACK,
     icon: 'description',
     iconFamily: 'material',

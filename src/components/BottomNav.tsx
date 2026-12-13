@@ -44,7 +44,7 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
         return (
           <Pressable
             key={tab.route}
-            style={isWarm ? [styles.tab, styles.reporterTab] : styles.tab}
+            style={[styles.tab, isWarm && styles.warmTab, reporter && styles.reporterTab]}
             android_ripple={isWarm ? { color: reporterAppearance.pressed, foreground: true } : undefined}
             accessibilityRole="tab"
             accessibilityLabel={tab.label}
@@ -53,10 +53,11 @@ export function BottomNav({ tabs, activeRoute, onNavigate, appearance = 'default
           >
             <View style={[styles.iconContainer, isActive && styles.activeIcon,
               isWarm && styles.reporterIcon, appearance === 'crew' && isActive && styles.crewActiveIcon,
-              reporter && isActive && styles.reporterActiveIcon, reporter && styles.neutralIcon, narrowCrew && styles.narrowCrewIcon]}>
+              reporter && isActive && styles.reporterActiveIcon, reporter && styles.reporterIconSlot, narrowCrew && styles.narrowCrewIcon]}>
               <MaterialIcons name={tab.icon as any} size={narrowCrew ? crewCompact.navIcon : 22} color={iconColor} />
             </View>
-            <Text style={[isWarm ? warmTypography.labelSm : typography.labelSm, styles.label, narrowCrew && crewCompact.navText, { color: iconColor }]}>
+            <Text
+              style={[isWarm ? warmTypography.labelSm : typography.labelSm, styles.label, reporter && styles.reporterLabel, narrowCrew && crewCompact.navText, { color: iconColor }]}>
               {tab.label}
             </Text>
           </Pressable>
@@ -92,8 +93,10 @@ const styles = StyleSheet.create({
   reporterContainer: { backgroundColor: warmColors.surfaceWarm, borderTopColor: reporterAppearance.border },
   crewContainer: { backgroundColor: warmColors.surfaceWarm, borderTopColor: warmColors.border },
   crewActiveIcon: { backgroundColor: warmColors.accentSoft, borderColor: warmColors.accentSoft },
-  reporterTab: { borderRadius: 12, overflow: 'hidden' },
+  warmTab: { borderRadius: 12, overflow: 'hidden' },
+  reporterTab: { justifyContent: 'flex-start' },
+  reporterLabel: { alignSelf: 'stretch', flexShrink: 0 },
   reporterIcon: { width: 56, borderRadius: 999, borderWidth: 1, borderColor: 'transparent' },
   reporterActiveIcon: { backgroundColor: reporterAppearance.pressed, borderColor: reporterAppearance.border },
-  neutralIcon: { borderWidth: 0 },
+  reporterIconSlot: { height: 28, borderWidth: 0 },
 });
