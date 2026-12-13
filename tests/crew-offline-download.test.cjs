@@ -65,18 +65,33 @@ test('snapshot download retains only a matching API-080 editor source',async()=>
 test('editor source survives a new module instance but rejects stale snapshot and foreign session',async()=>{
  const identity={actor:'crew',scope:'session',environment:'api',role:'REPAIR_CREW',partition:'own'};
  const task={id:'task',projectId:'project',etag:'"v1"',detail:{id:'task',projectId:'project',assignedToUserId:'crew',assignmentId:'assignment',version:'v1'}};
- const snapshot={taskVersion:'v1',assignmentId:'assignment',originalActorId:'crew'};
- const rows=new Map(),db={withExclusiveTransactionAsync:async fn=>fn({runAsync:async(_sql,key,_kind,payload)=>{rows.set(key,payload);}}),getFirstAsync:async(_sql,key)=>rows.has(key)?{payload:rows.get(key)}:null};
- let current=identity;
- const deps={'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../offline/upload-queue':{sameQueueIdentity:(a,b=current)=>a.actor===b.actor&&a.scope===b.scope&&a.environment===b.environment&&a.partition===b.partition},'./crewApi':{isCrewResourceId:()=>true,validateCrewTaskDetail:()=>{}},'./crewOfflineField':{readOfflineCrewTask:async()=>({snapshot})},'./crewAssignmentAuthority':{hasCrewAssignmentEnded:async()=>false}};
+ const snapshot={id:'snapshot-1',taskVersion:'v1',assignmentId:'assignment',originalActorId:'crew'};
+ const rows=new Map(),db={withExclusiveTransactionAsync:async fn=>fn(db),runAsync:async(_sql,key,_kind,payload)=>{rows.set(key,payload);return {changes:1};},getFirstAsync:async(_sql,key)=>rows.has(key)?{payload:rows.get(key)}:null};
+ let current=identity,journalRevision=0,waitForSource;
+ const deps={'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../offline/upload-queue':{sameQueueIdentity:(a,b=current)=>a.actor===b.actor&&a.scope===b.scope&&a.environment===b.environment&&a.partition===b.partition},'./crewApi':{isCrewResourceId:()=>true,validateCrewTaskDetail:()=>{}},'./crewOfflineField':{readOfflineCrewTask:async()=>{const wait=waitForSource;waitForSource=null;if(wait)await wait;return {snapshot};}},'./crewAssignmentAuthority':{hasCrewAssignmentEnded:async()=>false,crewAssignmentEndRevision:()=>0},'./crewOfflineJournal':{openOfflineJournal:async()=>({readEditorSourceFence:async()=>{const revision=journalRevision;return {rows:[],assertUnchanged:async()=>{if(journalRevision!==revision)throw Error('crew_editor_journal_changed');}};}})}};
  const loadFile=(file,extra={})=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>extra[n]??deps[n],Date,JSON});return m.exports;};
  const storage=loadFile('src/api/crewOfflineEditorStorage.ts');
- const load=()=>loadFile('src/api/crewOfflineEditorSource.ts',{'./crewOfflineEditorStorage':storage});
- await load().retainCrewEditorSource(identity,task);
- assert.equal((await load().readCrewEditorSource(identity,'project','task')).detail.version,'v1');
- snapshot.taskVersion='v2';await assert.rejects(load().readCrewEditorSource(identity,'project','task'),/snapshot_changed/);
+ const editor=loadFile('src/api/crewOfflineEditorSource.ts',{'./crewOfflineEditorStorage':storage});
+ assert.equal(await editor.retainCrewEditorSource(identity,task),true);
+ assert.equal(await editor.retainCrewEditorSource(identity,task),false);
+ assert.equal((await editor.readCrewEditorSource(identity,'project','task')).detail.version,'v1');
+ const hold=async(signal)=>{
+  let release;waitForSource=new Promise(resolve=>{release=resolve;});
+  const attempt=editor.retainCrewEditorSource(identity,{...task,title:'older'},signal);
+  while(waitForSource)await Promise.resolve();
+  return {release,attempt};
+ };
+ const old=await hold();
+ await editor.retainCrewEditorSource(identity,{...task,title:'newer'});
+ old.release();await assert.rejects(old.attempt,/retain_superseded/);
+ const controller=new AbortController(),blurred=await hold(controller.signal);
+ controller.abort();blurred.release();await assert.rejects(blurred.attempt,{name:'AbortError'});
+ const revoked=await hold();journalRevision++;revoked.release();await assert.rejects(revoked.attempt,/journal_changed/);
+ assert.equal((await editor.readCrewEditorSource(identity,'project','task')).title,'newer');
+ snapshot.id='snapshot-2';await assert.rejects(editor.readCrewEditorSource(identity,'project','task'),/snapshot_changed/);
+ snapshot.id='snapshot-1';snapshot.taskVersion='v2';await assert.rejects(editor.readCrewEditorSource(identity,'project','task'),/snapshot_changed/);
  snapshot.taskVersion='v1';current={...identity,scope:'other'};
- await assert.rejects(load().readCrewEditorSource(identity,'project','task'),/session_changed/);
+ await assert.rejects(editor.readCrewEditorSource(identity,'project','task'),/session_changed/);
 });
 test('download performs enrollment POST/GET then snapshot POST/GET, second tap reuses receipts',async()=>{const h=setup();assert.equal((await h.run()).id,'snapshot');assert.deepEqual(h.calls,['prepare:enrollment','POST:enrollment','GET:enrollment','prepare:snapshot','POST:snapshot','GET:snapshot']);await h.run();assert.equal(h.calls.length,6);});
 

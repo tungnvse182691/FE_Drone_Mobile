@@ -438,20 +438,21 @@ function partition(i:QueueIdentity):string {return 'c10bc:'+JSON.stringify([i.en
 export function sameOfflinePartition(a:QueueIdentity,b:QueueIdentity):boolean {
   return a.actor===b.actor&&a.role===b.role&&a.environment===b.environment&&a.partition===b.partition;
 }
-const journalListeners = new Set<(owner: QueueIdentity) => void>();
+const journalListeners = new Set<(owner: QueueIdentity, record: OfflineJournalRecord) => void>();
 
-export function subscribeOfflineJournal(owner: QueueIdentity, onChange: () => void) {
-  const listener = (changed: QueueIdentity) => {
-    if (sameOfflinePartition(owner, changed) && sameQueueIdentity(owner)) onChange();
+export function subscribeOfflineJournal(owner: QueueIdentity, onChange: (record: OfflineJournalRecord) => void, includePreparation = false) {
+  const listener = (changed: QueueIdentity, record: OfflineJournalRecord) => {
+    if (!sameOfflinePartition(owner, changed) || !sameQueueIdentity(owner)) return;
+    if (includePreparation || ['signed-field-batch','session-confirm','revocation'].includes(String(record.proof.kind))) onChange(record);
   };
   journalListeners.add(listener);
   return () => { journalListeners.delete(listener); };
 }
 
 export function publishQueueChange(record: OfflineJournalRecord) {
-  if (!['signed-field-batch','session-confirm','revocation'].includes(String(record.proof.kind))) return;
+  if (!['signed-field-batch','session-confirm','revocation','enrollment','snapshot'].includes(String(record.proof.kind))) return;
   for (const listener of journalListeners) {
-    try { listener(record.identity); } catch { /* A view listener cannot roll back a durable write. */ }
+    try { listener(record.identity, record); } catch { /* A view listener cannot roll back a durable write. */ }
   }
 }
 /** Additive use of existing table. Never REPLACE, migrate, delete or adopt historical queues. */
@@ -476,10 +477,16 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     return all.some(r=>r.projectId===old.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&
       sameQueueIdentity(r.identity,owner)&&r.proof.registrationId===regId);
   };
-  const rows=async(tx:SQLiteDatabase)=>{
+  const readRows=async(tx:SQLiteDatabase)=>{
     const r=await tx.getAllAsync<{id:string;payload:string}>('SELECT id,payload FROM local_draft WHERE kind=? AND substr(id,1,?)=? ORDER BY rowid',KIND,prefix.length,prefix);
-    guard();return r.map(x=>{const r=decode(x.payload);if(partition(r.identity)!==prefix||x.id!==prefix+r.id)throw Error('offline_owner_invalid');return r;});
+    guard();return r;
   };
+  const decodeRows=(rows: Awaited<ReturnType<typeof readRows>>)=>rows.map(x=>{
+    const record=decode(x.payload);
+    if(partition(record.identity)!==prefix||x.id!==prefix+record.id)throw Error('offline_owner_invalid');
+    return record;
+  });
+  const rows=async(tx:SQLiteDatabase)=>decodeRows(await readRows(tx));
   const validateDeviceRecovery=async(tx:SQLiteDatabase,old:OfflineJournalRecord,binding:DeviceRecoveryBinding)=>{
     if(!sameOfflinePartition(old.identity,owner)||!['enrollment','snapshot'].includes(String(old.proof.kind))||
       !guid(binding.deviceId)||typeof binding.signingPublicKey!=='string'||!binding.signingPublicKey||typeof binding.encryptionPublicKey!=='string'||!binding.encryptionPublicKey)throw Error('offline_device_recovery_source_invalid');
@@ -519,6 +526,19 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
   };
   return {
     async list(){guard();return rows(db);},
+    async readEditorSourceFence() {
+      guard();
+      const captured = await readRows(db);
+      return {
+        rows: decodeRows(captured),
+        async assertUnchanged(tx: SQLiteDatabase) {
+          guard();
+          const current = await readRows(tx);
+          if (captured.length !== current.length || captured.some((row, index) =>
+            row.id !== current[index].id || row.payload !== current[index].payload)) throw Error('crew_editor_journal_changed');
+        },
+      };
+    },
     async readArtifact(id:string){
       guard();if(!guid(id))throw Error('offline_intent_invalid');
       const row=await db.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',prefix+id,ARTIFACT_KIND);guard();

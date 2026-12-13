@@ -13,9 +13,9 @@ export { crewOfflineNative, deviceBinding, inspectOfflineDevice };
  * Only authenticated GET receipts persisted by reconcileDeviceIntent are admitted.
  * Session adoption and uncertain revocations require separate online recovery.
  */
-export async function readLocalOfflineSources(identity:QueueIdentity,projectId:string,registrationId:string,deviceId:string) {
+export async function readLocalOfflineSources(identity:QueueIdentity,projectId:string,registrationId:string,deviceId:string,operationRows?: readonly OfflineJournalRecord[]) {
   crewReadGuard(identity);
-  const base=offlineProjectPath(projectId),journal=await openOfflineJournal(identity),rows=await journal.list();
+  const base=offlineProjectPath(projectId),rows=operationRows??await (await openOfflineJournal(identity)).list();
   crewReadGuard(identity);
   const owned=(r:OfflineJournalRecord)=>r.projectId===projectId&&r.identity.actor===identity.actor&&
     r.identity.role===identity.role&&r.identity.environment===identity.environment&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition;

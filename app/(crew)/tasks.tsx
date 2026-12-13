@@ -81,7 +81,7 @@ export function crewReadError(error: unknown): string {
   if (status === 404) return 'Không tìm thấy nhiệm vụ trong phạm vi của bạn.';
   return 'Không tải được dữ liệu nhiệm vụ. Vui lòng thử lại.';
 }
-export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false) {
+export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true) {
   const client = useQueryClient();
   const identity = useCrewIdentity();
   const environment = apiClient.defaults?.baseURL ?? '';
@@ -96,8 +96,8 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
     },
   }, filters);
   const queryKey = [...options.queryKey, environment];
-  const inputValid = options.enabled !== false;
-  const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled && inputValid });
+  const inputValid = requested && options.enabled !== false;
+  const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled && inputValid, refetchOnMount: false });
   const { refetch } = query;
   useFocusEffect(useCallback(() => {
     if (!identity.enabled || !inputValid) return;
@@ -196,21 +196,26 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
   </Card>;
 }
 /** Mount children only after an owner-scoped detail read. A new sid unmounts old task UI. */
-type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask) => React.ReactNode } |
+type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number) => React.ReactNode } |
   { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
 function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
+const onlineTaskReads = new WeakSet<CrewTask>();
+
 export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const router = useRouter();
   const operational = props.operational !== false;
   const localDraft = props.operational === false && props.localDraft === true;
-  const [detailRead, setDetailRead] = useState<{ key: string; online: boolean } | null>(null);
+  const [detailRead, setDetailRead] = useState<{ key: string; task: CrewTask; online: boolean } | null>(null);
+  const [editorRevision, setEditorRevision] = useState(0);
   const client = useQueryClient();
   const pathname = usePathname();
   const params = useLocalSearchParams<{ id?: string; projectId?: string; local?: string; signed?: string }>();
   const explicitLocal = localDraft && (params.local === '1' || params.signed === '1');
-  const inbox = useCrewInbox();
   const id = typeof params.id === 'string' ? params.id : '';
-  const item = inbox.tasks.find(t => t.id === id);
+  const needsProject = isCrewResourceId(id) && params.projectId == null;
+  const inbox = useCrewInbox({}, false, needsProject);
+  const matches = needsProject ? inbox.tasks.filter(t => t.id.toLowerCase() === id.toLowerCase()) : [];
+  const item = matches.length === 1 ? matches[0] : undefined;
   const projectId = typeof params.projectId === 'string' ? params.projectId : item?.projectId ?? '';
   const validIds = isCrewResourceId(id) && isCrewResourceId(projectId);
   const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id, localDraft, ...(explicitLocal ? [true] : [])];
@@ -224,6 +229,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   };
   const query = useQuery({
     queryKey, enabled: inbox.enabled && validIds, retry: false, gcTime: 30 * 60 * 1000,
+    refetchOnMount: false, structuralSharing: false,
     queryFn: async ({ signal }) => {
       assertCurrent();
       if (explicitLocal) {
@@ -231,34 +237,33 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
         if (!owner) throw Error('crew_editor_session_changed');
         const saved = await readCrewEditorSource(owner, projectId, id);
         assertCurrent();
-        setDetailRead({ key: detailReadKey, online: false });
+        signal.throwIfAborted();
+        setDetailRead({ key: detailReadKey, task: saved, online: false });
         return saved;
       }
       try {
       const response = await getFieldInspectionTaskDetailReal(projectId, id, signal);
       assertCurrent();
+      signal.throwIfAborted();
       validateCrewTaskDetail(response.data, response.etag, projectId, id, inbox.user!.id);
       const detailTask = crewTaskFromWire({ id, projectId, crewId: response.data.assignedToUserId!, mode: response.data.mode ?? '',
         status: response.data.status ?? '', version: response.data.version!, defectIds: [response.data.defectId], policyVersionId: null }, response.data, response.etag);
-      if (localDraft) {
-        const owner = currentQueueIdentity();
-        if (owner) try { await retainCrewEditorSource(owner, detailTask); } catch { /* Online detail remains usable; offline storage is optional until verified. */ }
-        assertCurrent();
-      }
-      setDetailRead({ key: detailReadKey, online: true });
+      onlineTaskReads.add(detailTask);
+      setDetailRead({ key: detailReadKey, task: detailTask, online: true });
       return detailTask;
       } catch (error) {
         // Revoke a previous snapshot after any definitive HTTP/contract denial.
         // A later network failure must not resurrect it.
         // TanStack cancels the read when its route unmounts. Cancellation says
         // nothing about assignment validity and must not erase verified data.
-        const cancelled = signal?.aborted && (error as { code?: string } | null)?.code === 'ERR_CANCELED';
+        const cancelled = signal.aborted;
         if (!cancelled && localDraft && crewLocalReadUnavailable(error)) {
           const owner = currentQueueIdentity();
           if (owner) try {
             const saved = await readCrewEditorSource(owner, projectId, id);
             assertCurrent();
-            setDetailRead({ key: detailReadKey, online: false });
+            signal.throwIfAborted();
+            setDetailRead({ key: detailReadKey, task: saved, online: false });
             return saved;
           } catch (savedError) {
             if ((savedError as Error)?.message === 'field_assignment_reassigned') {
@@ -277,8 +282,32 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     },
   });
   const { refetch } = query;
-  useFocusEffect(useCallback(() => { if (inbox.enabled && validIds) void refetch(); }, [inbox.enabled, validIds, refetch]));
+  useFocusEffect(useCallback(() => {
+    if (!inbox.enabled || !validIds) return;
+    let active = true;
+    // When another observer owns the in-flight query, adopt only the completed
+    // scoped read, never the cache value that preceded it.
+    void refetch({ cancelRefetch: false }).then(result => {
+      if (!active || !result.isSuccess || !result.data) return;
+      setDetailRead({ key: detailReadKey, task: result.data, online: onlineTaskReads.has(result.data) });
+    });
+    return () => { active = false; };
+  }, [inbox.enabled, validIds, detailReadKey, refetch]));
   const task = inbox.enabled && validIds && (!query.isError || localDraft && crewLocalReadUnavailable(query.error)) ? query.data : undefined;
+  const verified = task && detailRead?.key === detailReadKey && detailRead.task === task ? detailRead : null;
+  const retainTask = localDraft && verified?.online && !query.isFetching && !query.isError ? verified.task : null;
+  useFocusEffect(useCallback(() => {
+    if (!retainTask) return;
+    const owner = currentQueueIdentity();
+    if (!owner) return;
+    const lifetime = new AbortController();
+    void retainCrewEditorSource(owner, retainTask, lifetime.signal).then(changed => {
+      if (changed && !lifetime.signal.aborted) setEditorRevision(value => value + 1);
+    }).catch(() => {
+      // Offline status is independently read from verified durable storage.
+    });
+    return () => lifetime.abort();
+  }, [retainTask]));
   const executionRoute = /\/(progress|complete|repair-correction)$/.test(pathname);
   const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
   const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
@@ -300,16 +329,16 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
       <Text style={[typography.bodyMd, { color: colors.secondary }]}>{blocked ?? (!inbox.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : !id ? 'Chưa chọn nhiệm vụ.' : !validIds ? 'Chưa xác định được dự án của nhiệm vụ. Chọn nhiệm vụ trong danh sách.' : readUnavailable ? 'Chưa kết nối được máy chủ và chưa có dữ liệu hợp lệ trong phiên này. Kết nối mạng rồi thử lại.' : query.isError ? crewReadError(query.error) : 'Đang tải nhiệm vụ…')}</Text>
       {query.isError || readUnavailable ? <Button appearance="warm" variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={() => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
     </Card>
-    {!validIds && id ? <CrewInboxState inbox={inbox} /> : null}
+    {needsProject && !validIds ? <CrewInboxState inbox={inbox} /> : null}
     <Button appearance="warm" variant="secondary" title="Danh sách nhiệm vụ" onPress={() => router.replace('/(crew)/tasks')} />
   </SafeAreaScreen>;
   return <React.Fragment key={`${inbox.environment}:${inbox.scope}:${projectId}:${id}`}>{props.operational === false
     // Cached query objects may be structurally shared or survive a route remount.
     // Only this mounted boundary's current online read enables online actions.
-    ? localDraft && props.localDraftFallback && (readUnavailable || detailRead?.key !== detailReadKey || !detailRead.online)
-      ? props.localDraftFallback(task, () => { void refetch(); }, query.isFetching)
-      : props.children(task)
-    : isOperational(task) ? props.children(task) : null}</React.Fragment>;
+    ? localDraft && props.localDraftFallback && (readUnavailable || (verified && !verified.online))
+      ? props.localDraftFallback(task, () => { void refetch({ cancelRefetch: false }); }, query.isFetching)
+      : verified ? props.children(task, editorRevision) : <ActivityIndicator color={colors.secondary} />
+    : verified?.online && isOperational(task) ? props.children(task) : null}</React.Fragment>;
 }
 
 export type TaskModeFilter = 'ALL' | 'NORMAL' | 'CONDITIONAL_FT' | 'MEASURE_ONLY';

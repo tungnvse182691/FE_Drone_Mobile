@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { subscribeOfflineJournal } from '../../api/crewOfflineJournal';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Card } from '../Card';
 import { Button } from '../Button';
@@ -91,7 +92,10 @@ function statusMeta(uiStatus: UiStatus): { label: string; summary: string; cta: 
 }
 
 /** User initiated, scoped to the assigned task. Reads persisted state on mount without mutation. */
-export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpenLocalDraft, deemphasized = false }: { projectId: string; taskId: string; serverVersion?: string; onOpenLocalDraft?: () => void; deemphasized?: boolean }) {
+export function CrewOfflinePreparation({ projectId, taskId, serverVersion, assignmentId, editorRevision, onOpenLocalDraft, deemphasized = false }: {
+  projectId: string; taskId: string; serverVersion?: string; assignmentId?: string | null; editorRevision?: number;
+  onOpenLocalDraft?: () => void; deemphasized?: boolean;
+}) {
   const router = useRouter();
   const [identity] = useState(currentQueueIdentity);
   const [persistedStatus, setPersistedStatus] = useState<CrewOfflinePreparationStatus>('NOT_DOWNLOADED');
@@ -106,13 +110,17 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
   const running = useRef(false);
   const mounted = useRef(true);
   const sequence = useRef(0);
+  const inspection = useRef<Promise<void> | null>(null);
   useEffect(() => { if (deemphasized) setPreparationExpanded(false); }, [deemphasized]);
 
   const readPersistedState = useCallback(async () => {
     if (!identity || !sameQueueIdentity(identity)) return;
     const seq = ++sequence.current;
     setChecking(true);
-    try {
+    const previous = inspection.current;
+    if (previous) await previous;
+    if (!mounted.current || seq !== sequence.current || !sameQueueIdentity(identity)) return;
+    const read = async () => { try {
       const next = await inspectCrewOfflinePreparationState(identity, projectId, taskId, serverVersion);
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) {
         setPersistedStatus(next.status);
@@ -126,18 +134,28 @@ export function CrewOfflinePreparation({ projectId, taskId, serverVersion, onOpe
       }
     } finally {
       if (mounted.current && seq === sequence.current && sameQueueIdentity(identity)) setChecking(false);
-    }
+    } };
+    const operation = read();
+    inspection.current = operation;
+    await operation;
+    if (inspection.current === operation) inspection.current = null;
   }, [identity, projectId, taskId, serverVersion]);
 
   useEffect(() => {
     mounted.current = true;
-    void readPersistedState();
     return () => { mounted.current = false; };
-  }, [readPersistedState]);
+  }, []);
 
   useFocusEffect(useCallback(() => {
+    if (!identity || !sameQueueIdentity(identity)) return;
     void readPersistedState();
-  }, [readPersistedState]));
+    const unsubscribe = subscribeOfflineJournal(identity, record => {
+      if (running.current || record.projectId !== projectId) return;
+      if (record.proof.kind === 'snapshot' && JSON.parse(record.body).taskId !== taskId) return;
+      void readPersistedState();
+    }, true);
+    return () => { ++sequence.current; unsubscribe(); };
+  }, [identity, projectId, taskId, assignmentId, editorRevision, readPersistedState]));
 
   if (!identity || !sameQueueIdentity(identity)) return null;
 

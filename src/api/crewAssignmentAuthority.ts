@@ -1,4 +1,5 @@
 import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 const KIND = 'CREW_ASSIGNMENT_ENDED_V1';
 const revisions = new Map<string, number>();
@@ -41,13 +42,16 @@ export async function recordCrewAssignmentEnded(identity: QueueIdentity, project
   });
 }
 
-export async function hasCrewAssignmentEnded(identity: QueueIdentity, projectId: string, taskId: string): Promise<boolean> {
+export async function hasCrewAssignmentEnded(identity: QueueIdentity, projectId: string, taskId: string, connection?: SQLiteDatabase): Promise<boolean> {
   assertCurrent(identity);
   if (crewAssignmentEndRevision(identity, projectId, taskId)) return true;
-  const { openDatabase, initDatabase } = await import('../offline/database');
-  assertCurrent(identity);
-  const db = openDatabase();
-  await initDatabase(db);
+  const db = connection ?? await (async () => {
+    const { openDatabase, initDatabase } = await import('../offline/database');
+    assertCurrent(identity);
+    const database = openDatabase();
+    await initDatabase(database);
+    return database;
+  })();
   assertCurrent(identity);
   const row = await db.getFirstAsync<{ id: string }>('SELECT id FROM local_draft WHERE id=? AND kind=?',
     resourceKey(identity, projectId, taskId), KIND);

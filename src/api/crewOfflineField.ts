@@ -4,7 +4,7 @@ import { readValidatedCrewEditorTask } from './crewOfflineEditorStorage';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { inspectOfflineDevice, readLocalOfflineSources } from './crewOfflineDevice';
 import { requireOfflineNativeAcceptance, validateRepairSnapshot } from './crewOfflineWorkflow';
-import { openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
+import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from './crewOfflineJournal';
 import { fieldCoreHash, type OfflineRecord } from './crewOfflineProtocol';
 import { prepareSignedFieldBatch } from '../offline/crewSignedSync';
 import { generateChecksum } from '../offline/checksum';
@@ -18,10 +18,10 @@ import { readFastTrackP1Time } from './crewOfflineTimeAnchor';
 /** Explicit local mode: never invoked as a fallback from a forbidden HTTP read.
  * Reconciled snapshot is a preparation source, not current server permission.
  */
-export async function readOfflineCrewTask(identity:QueueIdentity,projectId:string,taskId:string) {
+export async function readOfflineCrewTask(identity:QueueIdentity,projectId:string,taskId:string,operationRows?: readonly OfflineJournalRecord[]) {
   crewReadGuard(identity);
   if(await hasCrewAssignmentEnded(identity,projectId,taskId))throw Error('field_assignment_reassigned');
-  const j=await openOfflineJournal(identity),rows=await j.list();crewReadGuard(identity);
+  const rows=operationRows??await (await openOfflineJournal(identity)).list();crewReadGuard(identity);
   const confirmedSnapshots=new Set(rows.filter(r=>r.projectId===projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition)
     .flatMap(r=>Array.isArray(r.proof.snapshotIds)?r.proof.snapshotIds.map(String):[]));
   const taskSnapshots=rows.filter(r=>r.projectId===projectId&&r.proof.kind==='snapshot'&&JSON.parse(r.body).taskId===taskId);
@@ -35,10 +35,11 @@ export async function readOfflineCrewTask(identity:QueueIdentity,projectId:strin
   const probe=await inspectOfflineDevice(identity);
   await requireOfflineNativeAcceptance(identity,probe.capability);crewReadGuard(identity);
   if(!probe.deviceId)throw Error('BLOCKED_NATIVE');
-  const source=await readLocalOfflineSources(identity,projectId,registrationId,probe.deviceId);crewReadGuard(identity);
+  const source=await readLocalOfflineSources(identity,projectId,registrationId,probe.deviceId,operationRows);crewReadGuard(identity);
   const snapshots=source.snapshots.filter(s=>s.taskId===taskId);
   if(!snapshots.length)throw Error('offline_verified_snapshot_not_downloaded');
   const snapshot=snapshots.at(-1)!,facts=snapshot.snapshot as OfflineRecord;
+  if(operationRows&&snapshot.id!==(headSnapshot?.receipt as {id?:string} | undefined)?.id)throw Error('offline_current_snapshot_required');
   if(facts.repair!=null)validateRepairSnapshot(snapshot,identity);
   return {snapshot,facts,registrationId,deviceId:probe.deviceId};
 }

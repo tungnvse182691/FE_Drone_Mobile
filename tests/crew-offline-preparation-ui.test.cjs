@@ -3,7 +3,6 @@ const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 function fixture({initialStatus='NOT_DOWNLOADED',afterStatus='READY',editorReady=true,error=null,reason,onOpenLocalDraft,inspectionErrors=0,deemphasized=false}={}){
  const pending=deferred();let calls=0,current=true,status=initialStatus,pushes=[],reads=0,focus;
  const s=screen('src/components/crew/CrewOfflinePreparation.tsx',{exportName:'CrewOfflinePreparation',props:{projectId:'project',taskId:'task',onOpenLocalDraft,deemphasized},modules:{
-  'expo-router':{useFocusEffect:cb=>{focus=cb;},useRouter:()=>({push:p=>pushes.push(p)})},
   '@expo/vector-icons':{MaterialIcons:'MaterialIcons'},
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},
   '../../offline/upload-queue':{currentQueueIdentity:()=>({actor:'crew'}),sameQueueIdentity:()=>current},
@@ -11,11 +10,14 @@ function fixture({initialStatus='NOT_DOWNLOADED',afterStatus='READY',editorReady
    inspectCrewOfflinePreparationState:async()=>{if(++reads<=inspectionErrors)throw Error('capability_probe_failed');return {status,reason,snapshot:status==='READY'||status==='PARTIAL'?{id:'snapshot',downloadedAt:'2026-12-09T02:30:00Z',taskVersion:'test-version'}:null,editorReady:status==='READY'};},
    recoverAndDownloadCrewOfflineTask:async()=>{calls++;await pending.promise;if(error)throw error;status=afterStatus;return {snapshot:{id:'snapshot'},editorReady};},
   },
- }});s.render();
+ },moduleFactories:{'expo-router':({react})=>({
+  useFocusEffect:cb=>{focus=cb;react.useEffect(cb,[cb]);},useRouter:()=>({push:p=>pushes.push(p)}),
+ })}});s.render();
  return {s,pending,calls:()=>calls,reads:()=>reads,focus:()=>focus(),pushes:()=>pushes,button:()=>s.nodes().find(n=>n.type==='Button'),buttons:()=>s.nodes().filter(n=>n.type==='Button'),switch:()=>current=false,text:()=>JSON.stringify(s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children))};
 }
 test('Preparation never mutates on mount, locks double tap and transitions to READY with single CTA',async()=>{
  const h=fixture();await h.s.flush();assert.equal(h.calls(),0);assert.equal(h.buttons().length,1);assert.equal(h.button().props.title,'Tải nhiệm vụ');
+ assert.equal(h.reads(),1,'first focus performs exactly one inspection');
  assert.match(h.text(),/Cần có mạng/);
  h.button().props.onPress();h.button().props.onPress();h.s.render();assert.equal(h.calls(),1);assert.equal(h.button().props.disabled,true);assert.match(h.text(),/Đang tải nhiệm vụ/);
  h.pending.resolve();await h.s.flush();assert.equal(h.buttons().length,1);assert.match(h.text(),/Đã có bản lưu/);assert.equal(h.button().props.title,'Mở nhiệm vụ');

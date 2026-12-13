@@ -9,6 +9,7 @@ export const crewEditorSourceKey = (identity: QueueIdentity, projectId: string, 
   `crew-editor:${JSON.stringify([identity.environment, identity.actor, identity.scope, projectId, taskId])}`;
 
 export interface CrewSnapshotBinding {
+  id?: string;
   taskVersion: string;
   assignmentId: string;
   originalActorId: string;
@@ -35,7 +36,7 @@ export async function readValidatedCrewEditorTask(
     CREW_EDITOR_SOURCE_KIND,
   );
   if (!sameQueueIdentity(identity) || !row) throw Error('crew_editor_source_missing');
-  const saved = JSON.parse(row.payload) as { identity: QueueIdentity; task: CrewTask };
+  const saved = JSON.parse(row.payload) as { identity: QueueIdentity; task: CrewTask; snapshotId?: string };
   if (!sameQueueIdentity(saved.identity, identity) || saved.task.projectId !== projectId ||
       saved.task.id !== taskId || !saved.task.detail || !saved.task.etag ||
       saved.task.isHistory || saved.task.assignmentStatus === 'REJECTED') {
@@ -43,6 +44,7 @@ export async function readValidatedCrewEditorTask(
   }
   validateCrewTaskDetail(saved.task.detail, saved.task.etag, projectId, taskId, identity.actor);
   if (!sameQueueIdentity(identity) ||
+      (saved.snapshotId !== undefined && saved.snapshotId !== snapshot.id) ||
       saved.task.detail.version !== snapshot.taskVersion ||
       saved.task.detail.assignmentId !== snapshot.assignmentId ||
       saved.task.detail.assignedToUserId !== snapshot.originalActorId) {

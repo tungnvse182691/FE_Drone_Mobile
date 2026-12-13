@@ -97,7 +97,8 @@ export default function CrewWoDetailScreen() {
   const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
   return <CrewTaskBoundary operational={false} localDraft localDraftFallback={(task, refresh, refreshing) =>
-    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{task => <CrewFieldActions task={task} openLateClaim={params.lateClaim==='1'} />}</CrewTaskBoundary>;
+    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision) => <CrewFieldActions
+    key={JSON.stringify([task.detail?.assignmentId, task.etag])} task={task} editorRevision={editorRevision} openLateClaim={params.lateClaim==='1'} />}</CrewTaskBoundary>;
 }
 
 /** This transport-only route opens a validated existing draft. It grants no
@@ -202,7 +203,7 @@ export function crewDetailPresentation(status: string | null | undefined, comman
     fieldLabel: state?.fieldLabel && !reviewBlock ? state.fieldLabel : null };
 }
 
-function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; openLateClaim?: boolean }) {
+function CrewFieldActions({ task, editorRevision, openLateClaim = false }: { task: CrewTask; editorRevision?: number; openLateClaim?: boolean }) {
   const router = useRouter();
   const identity = useCrewIdentity();
   const [fresh, setFresh] = useState(task);
@@ -329,11 +330,11 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
   const fieldBlock = !fresh.detail ? 'Chưa tải dữ liệu nhiệm vụ.' : fieldCapabilityBlock(fresh.detail,fresh.etag??'',actor,'review');
   const blocked = (action: FieldCommandAction) => !ready || busy || pending || !fresh.detail || !!fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action);
   const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock, fresh.rawMode);
-  const chainage=crewTaskChainage(fresh.detail,ready&&!fresh.isHistory&&fresh.detail?.assignedToUserId===actor&&
+  const chainage=crewTaskChainage(fresh.detail,!fresh.isHistory&&fresh.detail?.assignedToUserId===actor&&
     fresh.detail?.id===task.id&&fresh.detail?.projectId===task.projectId&&fresh.etag===`"${fresh.detail?.version}"`);
   return (
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
-      <CrewContentTransition ready={ready}>
+      <CrewContentTransition ready>
       <CrewPressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách" testID="crew-detail-back" style={styles.backRow} onPress={() => router.replace('/(crew)/tasks')}>
         <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>
       </CrewPressable>
@@ -418,7 +419,8 @@ function CrewFieldActions({ task, openLateClaim = false }: { task: CrewTask; ope
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
       {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
       {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
-      {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+      {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id,fresh.detail?.assignmentId,fresh.detail?.version])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+        assignmentId={fresh.detail?.assignmentId} editorRevision={editorRevision}
         deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
         onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
       {claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} openOnEntry={openLateClaim} /> : null}
