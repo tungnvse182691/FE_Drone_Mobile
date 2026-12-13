@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e0c0d" id="theme-color">
+  <title>RoadGuard · Công việc hiện trường</title>
+  <link rel="icon" href="../../../assets/logo_hoanghai_icon.png">
+  <link rel="stylesheet" href="preview.css">
+  <script src="preview.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="../../../assets/logo_hoanghai_icon.png" alt="" width="38" height="38">
+        <div><span class="wordmark">RoadGuard</span><span class="brand-subtitle">Đội sửa chữa</span></div>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="icon-button" id="theme-toggle" data-action="theme"></button>
+        <button type="button" class="icon-button" data-action="notices" aria-label="Thông báo" data-icon="bell"></button>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="screen" id="home" aria-labelledby="home-title">
+        <div class="heading">
+          <div class="heading-meta">
+            <span class="eyebrow mono" id="today-label"></span>
+            <button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu minh họa</button>
+          </div>
+          <h1 id="home-title" tabindex="-1">Trang chủ</h1>
+          <p class="crew-name">Nguyễn Văn Minh <span class="separator" aria-hidden="true"></span> <span class="mono">CREW-017</span></p>
+        </div>
+        <section class="calendar panel" aria-labelledby="calendar-title">
+          <div class="section-top">
+            <div>
+              <span class="section-caption">LỊCH THEO HẠN</span>
+              <h2 id="calendar-title"></h2>
+            </div>
+            <div class="week-actions">
+              <button type="button" class="icon-button" data-action="previous-week" aria-label="Tuần trước" data-icon="left"></button>
+              <button type="button" class="icon-button" data-action="next-week" aria-label="Tuần sau" data-icon="right"></button>
+            </div>
+          </div>
+          <div class="week" id="week" role="group" aria-label="Ngày trong tuần"></div>
+          <div class="calendar-footer">
+            <span class="calendar-legend"><span class="dot"></span> Hôm nay</span>
+            <button class="text-button" type="button" data-action="today">Về hôm nay</button>
+          </div>
+        </section>
+        <section class="progress-panel panel" id="progress-panel" aria-label="Tiến độ nhiệm vụ"></section>
+        <div class="quick-links">
+          <button type="button" class="quick-link primary" data-action="receiving" data-icon="inbox">Nhận việc</button>
+          <button type="button" class="quick-link" data-action="photo" data-icon="camera">Chọn việc để chụp</button>
+        </div>
+        <section class="home-tasks" aria-labelledby="home-tasks-title">
+          <div class="section-top list-heading">
+            <h2 id="home-tasks-title"></h2>
+            <button type="button" class="text-button" data-action="all-tasks">Xem tất cả</button>
+          </div>
+          <div class="scope-filters" role="group" aria-label="Lọc theo hạn">
+            <button type="button" class="scope-button" data-action="overdue" aria-pressed="false" data-icon="clock">Quá hạn</button>
+            <button type="button" class="scope-button" data-action="undated" aria-pressed="false" data-icon="calendar">Chưa có hạn</button>
+          </div>
+          <div id="home-results" class="results"></div>
+        </section>
+      </section>
+
+      <section class="screen" id="tasks" aria-labelledby="tasks-title" hidden>
+        <div class="heading">
+          <div class="heading-meta">
+            <span class="eyebrow">NHIỆM VỤ HIỆN TRƯỜNG</span>
+            <button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu minh họa</button>
+          </div>
+          <h1 id="tasks-title" tabindex="-1">Công việc</h1>
+        </div>
+        <div class="search-controls">
+          <label class="search-field">
+            <span class="sr-only">Tìm mã nhiệm vụ</span>
+            <span data-icon="search" aria-hidden="true"></span>
+            <input id="search" type="search" placeholder="Tìm mã nhiệm vụ" autocomplete="off" maxlength="100">
+          </label>
+          <button class="icon-button control" type="button" data-action="refresh" aria-label="Tải lại" data-icon="refresh"></button>
+          <button class="icon-button control" id="filter-toggle" type="button" data-action="filters" aria-label="Bộ lọc" data-icon="filter"></button>
+        </div>
+        <div class="segments" id="segments" role="group" aria-label="Nhóm nhiệm vụ">
+          <button type="button" data-action="segment" data-value="active" aria-pressed="true">Chưa hoàn thành</button>
+          <button type="button" data-action="segment" data-value="done" aria-pressed="false">Hoàn thành</button>
+          <button type="button" data-action="segment" data-value="other" aria-pressed="false">Khác</button>
+        </div>
+        <div id="active-filters" class="active-filters" hidden></div>
+        <div id="tasks-results" class="results"></div>
+        <details id="local-draft" class="local-draft panel">
+          <summary><span data-icon="file" aria-hidden="true"></span> Nháp đã lưu trên thiết bị</summary>
+          <p>Nháp minh họa · FIELD-M09. Nháp không được tính vào số nhiệm vụ.</p>
+        </details>
+      </section>
+
+      <section class="screen" id="detail" aria-labelledby="detail-title" hidden></section>
+      <section class="screen" id="handoff" aria-labelledby="handoff-title" hidden></section>
+    </main>
+
+    <nav class="dock" aria-label="Điều hướng Crew">
+      <button type="button" data-action="nav" data-value="home" aria-current="page"><span data-icon="home"></span><span>Trang chủ</span></button>
+      <button type="button" data-action="nav" data-value="tasks"><span data-icon="list"></span><span>Công việc</span></button>
+      <button type="button" data-action="nav" data-value="sync"><span data-icon="sync"></span><span>Đồng bộ</span></button>
+      <button type="button" data-action="nav" data-value="profile"><span data-icon="person"></span><span>Hồ sơ</span></button>
+    </nav>
+  </div>
+
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-top">
+      <h2 id="sheet-title"></h2>
+      <button type="button" class="icon-button" data-action="close-sheet" aria-label="Đóng" data-icon="close"></button>
+    </div>
+    <div id="sheet-content"></div>
+  </dialog>
+  <div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
+</body>
+</html>

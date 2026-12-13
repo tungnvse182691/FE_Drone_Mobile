@@ -10,19 +10,19 @@
 
 ## Điểm dừng hiện tại
 
-**Chưa viết mã.** Trưởng nhóm sẽ chuyển sang Sol 6.2 và yêu cầu tiếp tục. Không sinh khung dự án, tệp HTML, mã kiểm thử, route hoặc component trước thời điểm đó. Khi tiếp tục chỉ thực hiện Task 1. Quyết định duyệt giao diện mẫu là điều kiện riêng trước khi tích hợp.
+**Chờ trưởng nhóm thử và duyệt mẫu.** Task 1 đã có bản tương tác và đã kiểm trên Chrome. Sau khi nhận góp ý, chỉnh mẫu và kiểm lại phần bị ảnh hưởng trước khi chuyển sang Task 2.
 
 ## Task 1 · Mẫu tương tác để trưởng nhóm thử
 
 Phạm vi dự kiến sau khi đổi model gồm `docs/design/crew-390/index.html`, `docs/design/crew-390/preview.css` và `docs/design/crew-390/preview.js`. Đây là bản xem thử tĩnh độc lập, không được đưa dữ liệu mẫu vào `app/` hoặc `src/`. Không thêm gói npm cho bản mẫu.
 
-- [ ] Đọc lại skill bắt buộc và hai màn gốc. Đối chiếu [token Mobile](../../../src/design-tokens.ts) và bảng màu Web trong đặc tả. Ghi rõ phông thực tế nếu máy thiếu phông chuẩn.
-- [ ] Tạo mẫu có nhãn “Dữ liệu minh họa”. Cho phép chuyển Trang chủ ↔ Công việc. Các đích ngoài phạm vi như Đồng bộ, Hồ sơ, nhận việc, chụp và chi tiết chỉ hiển thị giải thích cục bộ, luôn có đường quay lại. Không giả thành công.
-- [ ] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Giữ màu Solar Orange, Mineral Stone, Obsidian và chỉ dùng kính mờ ở thanh dưới.
-- [ ] Dùng một tập minh họa chung cho hai màn. Ngày hôm nay gồm một việc hoàn thành, một đang làm và một đã gửi chờ duyệt. Kỳ vọng hiển thị 1/3 khi đã tải đủ. Thêm việc bị hủy và lịch sử từ chối để xác minh chúng không làm tăng mẫu số.
-- [ ] Công việc hỗ trợ tìm theo mã, đổi nhóm, lọc tiếp nhận và chế độ, xóa lọc, tải thêm và quay lại. Thử tên tuyến dài, danh sách trống, đang tải, lỗi, lỗi một phần và một ngày có việc nằm ở trang tiếp theo. Khi còn trang, chưa hiển thị tỷ lệ cả ngày.
-- [ ] Mở từ thư mục mẫu qua máy chủ chỉ lắng nghe 127.0.0.1. Dùng Chrome có cửa sổ hiện rõ. Gửi URL cục bộ đang chạy cho trưởng nhóm. Giữ bản mẫu mở để thử.
-- [ ] Thực hiện ma trận dưới đây. Ghi kết quả, lỗi và giới hạn bằng chứng. Không coi kiểm thử dữ liệu mẫu là đã chạy API.
+- [x] Đọc lại skill bắt buộc và hai màn gốc. Đối chiếu [token Mobile](../../../src/design-tokens.ts) và bảng màu Web trong đặc tả. Ghi rõ phông thực tế nếu máy thiếu phông chuẩn.
+- [x] Tạo mẫu có nhãn “Dữ liệu minh họa”. Cho phép chuyển Trang chủ ↔ Công việc. Các đích ngoài phạm vi như Đồng bộ, Hồ sơ, nhận việc, chụp và chi tiết chỉ hiển thị giải thích cục bộ, luôn có đường quay lại. Không giả thành công.
+- [x] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Giữ màu Solar Orange, Mineral Stone, Obsidian và chỉ dùng kính mờ ở thanh dưới.
+- [x] Dùng một tập minh họa chung cho hai màn. Ngày hôm nay gồm một việc hoàn thành, một đang làm và một đã gửi chờ duyệt. Kỳ vọng hiển thị 1/3 khi đã tải đủ. Thêm việc bị hủy và lịch sử từ chối để xác minh chúng không làm tăng mẫu số.
+- [x] Công việc hỗ trợ tìm theo mã, đổi nhóm, lọc tiếp nhận và chế độ, xóa lọc, tải thêm và quay lại. Thử tên tuyến dài, danh sách trống, đang tải, lỗi, lỗi một phần và một ngày có việc nằm ở trang tiếp theo. Khi còn trang, chưa hiển thị tỷ lệ cả ngày.
+- [x] Mở từ thư mục mẫu qua máy chủ chỉ lắng nghe 127.0.0.1. Dùng Chrome có cửa sổ hiện rõ. Gửi URL cục bộ đang chạy cho trưởng nhóm. Giữ bản mẫu mở để thử.
+- [x] Thực hiện ma trận dưới đây. Ghi kết quả, lỗi và giới hạn bằng chứng. Không coi kiểm thử dữ liệu mẫu là đã chạy API.
 - [ ] **Dừng để trưởng nhóm thử và góp ý.** Chỉnh trong phạm vi bản mẫu rồi kiểm lại phần bị ảnh hưởng. Chỉ đánh dấu duyệt khi có xác nhận của trưởng nhóm.
 
 ### Ma trận kiểm tra cho Task 1
@@ -37,6 +37,14 @@ Chiều rộng duy nhất là **390 CSS px**. Chiều cao khởi đầu 844 px l
 | Chrome DevTools | Kiểm console và mạng khi tải lại và thao tác. | Không có lỗi ứng dụng, không gửi yêu cầu đến BE, không dùng thông tin tài khoản, dữ liệu hoặc tài nguyên riêng tư. |
 
 Nếu phiên Codex chưa nhận được công cụ, kiểm tra `codex mcp get roadguard-playwright` và `codex mcp get roadguard-chrome-devtools` rồi nạp lại phiên nếu cần. Kiểm tra đăng ký công cụ không thay thế việc chạy trình duyệt.
+
+### Kết quả kiểm Task 1 ngày 14/12/2026
+
+Mở [mẫu tương tác](http://127.0.0.1:4390/docs/design/crew-390/) trong Chrome. Bấm **Dữ liệu minh họa** để đổi tình huống. Tìm `FIELD-045` trong **Công việc** để thử tên tuyến dài và màn chi tiết.
+
+- Playwright MCP kiểm lịch UTC+7 qua ranh giới năm, tỷ lệ hôm nay 1/3, lọc quá hạn và chưa có hạn, phân trang, loại mục trùng, giữ kết quả khi lỗi một phần, làm mới, tìm theo mã, lọc, lịch sử và quay lại. Đã thử bàn phím vật lý và tăng cỡ chữ 150% ở chiều rộng 390 px. Có bốn ảnh của hai màn ở hai chế độ.
+- Chrome DevTools MCP đo hai màn ở 390 × 844 CSS px. Các nút đo được từ 48 px, ô tìm kiếm 16 px, lịch đủ bảy ngày và nội dung cuối cuộn được qua thanh dưới. Những cặp màu chữ lấy mẫu đạt ngưỡng 4,5:1. Console trống và các yêu cầu đều là tài nguyên localhost.
+- Chrome dùng Segoe UI và Consolas để hiển thị trên máy này. Đã xác minh trạng thái focus của ô nhập và việc hiện lại thanh dưới khi rời ô. Bàn phím cảm ứng của Android, ứng dụng native và tích hợp API chưa được kiểm trong Task 1.
 
 ## Task 2 · Chỉ sau khi duyệt mẫu
 
