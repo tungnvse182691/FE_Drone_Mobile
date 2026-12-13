@@ -4,11 +4,12 @@ import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
+import { ReporterPhotoViewer } from '../../src/components/reporter/ReporterPhotoViewer';
 import { Card } from '../../src/components/Card';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview } from '../../src/api/reporterApi';
@@ -270,24 +271,9 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
         {!imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>{!uri && state.percent ? `Đang tải ảnh… ${state.percent}%` : 'Đang tải ảnh…'}</Text></View> : null}
       </>}
     </Pressable>
-    {expanded && !failed && uri ? <Modal visible presentationStyle="fullScreen" onRequestClose={() => setExpanded(false)} animationType="fade">
-      <SafeAreaProvider>
-        <SafeAreaView style={styles.imageModal} edges={['top', 'bottom', 'left', 'right']}>
-          <View testID="evidence-viewer-toolbar" style={styles.viewerToolbar}>
-            <Pressable testID="close-evidence-viewer" accessibilityRole="button" accessibilityLabel="Quay lại chi tiết phản ánh"
-              onPress={() => setExpanded(false)} style={styles.viewerBack}>
-              <MaterialIcons name="arrow-back" size={24} color={colors.onSurface} />
-              <Text style={[typography.labelLg, styles.viewerBackLabel]}>Quay lại</Text>
-            </Pressable>
-            <Text style={[typography.bodyMd, styles.viewerTitle]} numberOfLines={1}>Ảnh hiện trường</Text>
-          </View>
-          <View style={styles.viewerCanvas}>
-            <Image testID="evidence-full-image" source={{ uri }} resizeMode="contain" style={styles.fullImage}
-              accessibilityLabel="Ảnh hiện trường đầy đủ" onError={() => { if (preview.current?.uri === uri) { setImageError(true); setExpanded(false); } }} />
-          </View>
-        </SafeAreaView>
-      </SafeAreaProvider>
-    </Modal> : null}
+    {expanded && !failed && uri ? <ReporterPhotoViewer uri={uri} onClose={() => setExpanded(false)} onError={() => {
+      if (preview.current?.uri === uri) { setImageError(true); setExpanded(false); }
+    }} /> : null}
   </View>;
 }
 
@@ -329,11 +315,4 @@ const styles = StyleSheet.create({
   previewImage: { width: '100%', height: 120 },
   previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
   previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },
-  imageModal: { flex: 1, backgroundColor: colors.surface },
-  viewerToolbar: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderBottomWidth: 1, borderBottomColor: colors.border },
-  viewerBack: { minHeight: 48, minWidth: 48, flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.sm, borderRadius: radius.md },
-  viewerBackLabel: { color: colors.onSurface },
-  viewerTitle: { flex: 1, color: colors.secondary },
-  viewerCanvas: { flex: 1, minHeight: 0, backgroundColor: colors.surfaceAlt },
-  fullImage: { flex: 1, minHeight: 0, width: '100%' },
 });

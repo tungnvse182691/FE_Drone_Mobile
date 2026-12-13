@@ -146,20 +146,99 @@ test('D02 pending send keeps progress compact without a growing header',async()=
  assert.equal(s.nodes().find(n=>n.type==='InputField').props.value,'QA progress');release();await send;await s.flush();s.unmount();
 });
 
-for(const publication of [undefined,{id:'p',report:{id:'r'}}])test('photo viewer keeps back navigation in a modal safe area and uncropped full image '+!!publication,async()=>{
- const download=async()=>({uri:'file:///private/cache/qa.png',release(){}});
- const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication},api:{downloadReportEvidenceReal:download,downloadPublicationEvidenceReal:download},modules:{'../../src/components/Card':{Card:'Card'},'react-native-safe-area-context':{SafeAreaProvider:'SafeAreaProvider',SafeAreaView:'SafeAreaView'}}});
- s.render();s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();
- s.nodes().find(n=>n.type==='Image').props.onLoad();await s.flush();
- assert.equal(s.nodes().find(n=>n.type==='Image').props.resizeMode,'cover','thumbnail fills its frame');
- s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();
- const modal=()=>s.nodes().find(n=>n.type==='Modal');assert.ok(modal());assert.equal(modal().props.presentationStyle,'fullScreen');
- const provider=s.nodes().find(n=>n.type==='SafeAreaProvider');assert.ok(provider,'modal needs its own safe area measurement');
- const safe=provider.props.children.flat(Infinity).find(n=>n.type==='SafeAreaView');assert.deepEqual(Array.from(safe.props.edges),['top','bottom','left','right']);
- const back=s.nodes().find(n=>n.props.testID==='close-evidence-viewer');assert.ok(back);assert.equal(back.props.accessibilityRole,'button');assert.equal(back.props.accessibilityLabel,'Quay lại chi tiết phản ánh');assert.ok(flatten(back.props.style).minHeight>=48);
- const toolbar=s.nodes().find(n=>n.props.testID==='evidence-viewer-toolbar');assert.ok(toolbar);assert.notEqual(flatten(toolbar.props.style).position,'absolute');
- assert.equal(s.nodes().find(n=>n.props.testID==='evidence-full-image').props.resizeMode,'contain');
- back.props.onPress();await s.flush();assert.ok(!modal(),'back closes viewer without leaving report');
- s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();modal().props.onRequestClose();await s.flush();assert.ok(!modal(),'Android back also closes viewer');
- s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();s.blur();await s.flush();assert.ok(!modal(),'blur clears private viewer');s.unmount();
+for (const publication of [undefined, { id: 'p', report: { id: 'r' } }]) {
+  test('photo viewer reuses the evidence lease until blur, shared=' + !!publication, async () => {
+    let requests = 0;
+    let releases = 0;
+    const uri = 'file:///private/cache/qa.png';
+    const download = async () => { requests++; return { uri, release() { releases++; } }; };
+    const s = screen('app/(reporter)/report-detail.tsx', {
+      expose: 'EvidencePreview', exportName: 'EvidencePreview',
+      props: { scope: 'a/s1', reportId: 'r', evidenceId: 'e', publication },
+      api: { downloadReportEvidenceReal: download, downloadPublicationEvidenceReal: download },
+      modules: { '../../src/components/Card': { Card: 'Card' } },
+    });
+    const openPreview = () => s.nodes().find(n => n.type === 'Pressable').props.onPress();
+    const viewer = () => s.nodes().find(n => n.type === 'ReporterPhotoViewer');
+    s.render(); openPreview(); await s.flush();
+    const thumbnail = s.nodes().find(n => n.type === 'Image');
+    assert.equal(thumbnail.props.resizeMode, 'cover');
+    thumbnail.props.onLoad(); await s.flush();
+    openPreview(); await s.flush();
+    assert.equal(viewer().props.uri, uri);
+    viewer().props.onClose(); await s.flush();
+    assert.equal(viewer(), undefined);
+    openPreview(); await s.flush();
+    assert.equal(viewer().props.uri, uri);
+    assert.equal(requests, 1);
+    assert.equal(releases, 0);
+    s.blur(); await s.flush();
+    assert.equal(viewer(), undefined);
+    assert.equal(releases, 1);
+    s.unmount();
+  });
+}
+
+test('photo viewer keeps modal safe areas and bounds gesture zoom to the uncropped image', () => {
+  let closed = 0;
+  const s = screen('src/components/reporter/ReporterPhotoViewer.tsx', {
+    exportName: 'ReporterPhotoViewer', props: { uri: 'file:///private/cache/qa.png', onClose: () => closed++ },
+    modules: {
+      'react-native-safe-area-context': { SafeAreaProvider: 'SafeAreaProvider', SafeAreaView: 'SafeAreaView' },
+      'react-native-gesture-handler': {
+        GestureHandlerRootView: 'GestureHandlerRootView', GestureDetector: 'GestureDetector',
+        useTapGesture: config => config, usePinchGesture: config => config, usePanGesture: config => config,
+        useSimultaneousGestures: (...gestures) => gestures,
+      },
+      'react-native-worklets': { scheduleOnUI: (worklet, ...args) => worklet(...args) },
+    },
+    moduleFactories: {
+      'react-native-reanimated': ({ react }) => ({
+        View: 'AnimatedView', useSharedValue: value => react.useRef({ value }).current,
+        useAnimatedStyle: style => style(),
+      }),
+    },
+  });
+  const find = id => s.nodes().find(n => n.props.testID === id);
+  const native = name => s.nodes().find(n => n.type === name);
+  const transform = () => {
+    s.render();
+    return Array.from(flatten(native('AnimatedView').props.style).transform, entry => Object.values(entry)[0] + 0);
+  };
+  s.render();
+  assert.equal(native('Modal').props.presentationStyle, 'fullScreen');
+  assert.equal(native('SafeAreaProvider').props.children[0].type, 'SafeAreaView');
+  assert.deepEqual(Array.from(native('SafeAreaView').props.edges), ['top', 'bottom', 'left', 'right']);
+  const back = find('close-evidence-viewer');
+  assert.equal(back.props.accessibilityLabel, 'Quay lại chi tiết phản ánh');
+  assert.ok(flatten(back.props.style).minHeight >= 48);
+  const toolbar = find('evidence-viewer-toolbar');
+  assert.equal(flatten(toolbar.props.style).justifyContent, 'space-between');
+  assert.equal(flatten(toolbar.props.style).alignItems, 'center');
+  assert.deepEqual(Array.from(toolbar.props.children, child => child.props.testID), ['close-evidence-viewer', 'zoom-evidence-viewer']);
+  const image = find('evidence-full-image');
+  assert.equal(image.props.resizeMode, 'contain');
+  assert.equal(find('zoom-evidence-viewer').props.disabled, true);
+  find('evidence-viewer-canvas').props.onLayout({ nativeEvent: { layout: { width: 300, height: 400 } } });
+  image.props.onLoad({ nativeEvent: { source: { width: 600, height: 800 } } });
+  s.render();
+  assert.equal(find('zoom-evidence-viewer').props.disabled, false);
+  const [pinch, pan, doubleTap] = native('GestureDetector').props.gesture;
+  doubleTap.onDeactivate({ canceled: true, x: 150, y: 200 });
+  assert.deepEqual(transform(), [0, 0, 1]);
+  doubleTap.onDeactivate({ canceled: false, x: 150, y: 200 });
+  assert.deepEqual(transform(), [0, 0, 2]);
+  pinch.onActivate({ focalX: 150, focalY: 200 });
+  pinch.onUpdate({ scale: 4, focalX: 150, focalY: 200 });
+  assert.deepEqual(transform(), [0, 0, 4]);
+  pinch.onDeactivate();
+  pan.onActivate({ translationX: 0, translationY: 0 });
+  pan.onUpdate({ translationX: 1000, translationY: -1000, numberOfPointers: 1 });
+  assert.deepEqual(transform(), [450, -600, 4]);
+  find('zoom-evidence-viewer').props.onPress();
+  assert.deepEqual(transform(), [0, 0, 1]);
+  find('close-evidence-viewer').props.onPress();
+  native('Modal').props.onRequestClose();
+  assert.equal(closed, 2);
+  s.unmount();
 });
