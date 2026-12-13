@@ -14,11 +14,11 @@
 
 ## Task 1 · Mẫu tương tác để trưởng nhóm thử
 
-Phạm vi gồm `docs/design/crew-390/index.html`, `docs/design/crew-390/preview.css` và `docs/design/crew-390/preview.js`. Đây là bản xem thử tĩnh độc lập cho 18 màn hình gồm Trang chủ, Công việc, Chi tiết nhiệm vụ, Tiếp nhận, Thông báo, Dẫn đường, Bản đồ nhiệm vụ, Báo lỗi, Khảo sát, Đo và đánh giá, Chụp bằng chứng, Tiến độ, Xác nhận hoàn thành, Yêu cầu sửa lại, Nhật ký, Đồng bộ, Chi tiết đồng bộ và Hồ sơ. Không đưa dữ liệu mẫu vào `app/` hoặc `src/`, không thêm gói npm.
+Phạm vi gồm `index.html`, `preview.css`, `preview.js`, `studio.js` và ba ảnh minh họa trong [thư mục mẫu](../../design/crew-390/). Đây là bản xem thử tĩnh độc lập cho 18 màn hình gồm Trang chủ, Công việc, Chi tiết nhiệm vụ, Tiếp nhận, Thông báo, Dẫn đường, Bản đồ nhiệm vụ, Báo lỗi, Khảo sát, Đo và đánh giá, Chụp bằng chứng, Tiến độ, Xác nhận hoàn thành, Yêu cầu sửa lại, Nhật ký, Đồng bộ, Chi tiết đồng bộ và Hồ sơ. Không đưa dữ liệu mẫu vào `app/` hoặc `src/`, không thêm gói npm.
 
 - [x] Đọc lại skill bắt buộc và hai màn gốc. Đối chiếu [token Mobile](../../../src/design-tokens.ts) và bảng màu Web trong đặc tả. Ghi rõ phông thực tế nếu máy thiếu phông chuẩn.
-- [x] Tạo mẫu có nhãn “Dữ liệu” và bộ chọn “Màn hình” để đi tới đủ 18 màn hình. Mọi thao tác chỉ thay đổi trạng thái cục bộ, không giả thành công server.
-- [x] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Giữ màu Solar Orange, Mineral Stone, Obsidian và chỉ dùng kính mờ ở thanh dưới.
+- [x] Dùng biểu tượng bốn ô ở góc phải để mở “Màn hình Crew” và chọn “Dữ liệu” hoặc một trong 18 mục. Mọi thao tác chỉ thay đổi trạng thái cục bộ, không giả thành công server.
+- [x] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Bản Minimal Studio theo góp ý mới dùng nền xám nhạt, thẻ trắng, nút chính đen và chỉ dùng kính mờ ở thanh dưới. Màu của ứng dụng thật giữ nguyên.
 - [x] Dùng một tập minh họa chung cho hai màn. Ngày hôm nay gồm một việc hoàn thành, một đang làm và một đã gửi chờ duyệt. Kỳ vọng hiển thị 1/3 khi đã tải đủ. Thêm việc bị hủy và lịch sử từ chối để xác minh chúng không làm tăng mẫu số.
 - [x] Công việc hỗ trợ tìm theo mã, đổi nhóm, lọc tiếp nhận và chế độ, xóa lọc, tải thêm và quay lại. Thử tên tuyến dài, danh sách trống, đang tải, lỗi, lỗi một phần và một ngày có việc nằm ở trang tiếp theo. Khi còn trang, chưa hiển thị tỷ lệ cả ngày.
 - [x] Mở từ thư mục mẫu qua máy chủ chỉ lắng nghe 127.0.0.1. Dùng Chrome có cửa sổ hiện rõ. Gửi URL cục bộ đang chạy cho trưởng nhóm. Giữ bản mẫu mở để thử.
@@ -38,7 +38,19 @@ Chiều rộng duy nhất là **390 CSS px**. Chiều cao khởi đầu 844 px l
 
 Nếu phiên Codex chưa nhận được công cụ, kiểm tra `codex mcp get roadguard-playwright` và `codex mcp get roadguard-chrome-devtools` rồi nạp lại phiên nếu cần. Kiểm tra đăng ký công cụ không thay thế việc chạy trình duyệt.
 
-### Kết quả kiểm Task 1 ngày 14/12/2026
+### Bản đang chờ duyệt · Minimal Studio · 14/12/2026
+
+[Mở mẫu 390 px](http://127.0.0.1:4390/docs/design/crew-390/). Chạm biểu tượng bốn ô ở góc trên bên phải để chuyển nhanh giữa 18 mục, thử tình huống danh sách hoặc đổi sáng và tối. Tải lại trang để đặt lại nhiệm vụ, bản nháp và hàng đợi. Trình duyệt ghi nhớ lựa chọn giao diện.
+
+- Bảy mục mở dưới dạng bảng trượt ngay tại chỗ, gồm Nhận việc, Chi tiết nhiệm vụ, Thông báo, Chỉ đường, Yêu cầu sửa lại, Nhật ký thực hiện và Chi tiết đồng bộ. Đóng bằng dấu ×, chạm bên ngoài hoặc bấm Quay lại. Các biểu mẫu dài, bản đồ và camera vẫn dùng trọn màn hình.
+- **Thử khảo sát** từ Nhận việc → FIELD-044 → Nhận nhiệm vụ → Mở chuyến khảo sát → Ghi lỗi mới. Chọn ổ gà, nhập 30 × 25 × 4 cm, kiểm tra kết quả tự tính 0,003 m³, xác nhận điều kiện kỹ thuật và chụp 3 ảnh. Chọn Sửa nhanh tại chỗ, chụp 3 ảnh sau, xác nhận rồi kết thúc chuyến. Có thể thử chuyến không có lỗi ở FIELD-032.
+- **Thử gói NORMAL** từ Tiến độ sửa chữa → FIELD-058. Ghi 3 ảnh trước và 3 ảnh sau cho từng lỗi. Chỉ khi đủ cả ba lỗi mới có nút đưa gói vào hàng đợi. Mở FIELD-038 để xem yêu cầu làm lại của PM.
+- **Thử tình huống phụ** từ Nhận việc → Thử mất mạng để kiểm tra khóa nhận việc. FIELD-046 là phân công thay thế nên chỉ được nhận. Trong Công việc, tìm 045 rồi chạm thẻ để đọc đầy đủ tên tuyến dài. Ở Trang chủ, Chụp ảnh cho chọn nhiệm vụ đang làm.
+- **Đã kiểm bằng Playwright MCP** trên Chrome 390 × 844 ở cả hai chế độ và chữ 100% cùng 150%. Cả 18 mục không tràn ngang, các nút đang hiển thị đo được từ 48 × 48 px. Đã thử các luồng trên, xem lại ảnh, đóng popup, bỏ bản nháp lỗi mới, giữ từ khóa sau khi đóng chi tiết và quay về Trang chủ sau một lần bấm từ Đồng bộ khi kết thúc FIELD-044.
+- **Chrome DevTools MCP** ghi nhận Trang chủ và Công việc rộng 390 px, ô tìm kiếm 16 px, không có thông báo console, 8 yêu cầu localhost trả 200. Chrome Windows dùng Segoe UI và Consolas khi thiếu SF Pro và SF Mono.
+- **Giới hạn**. Camera mô phỏng ba góc nhìn bằng cùng một ảnh cho từng bộ. Ba ảnh nguồn từ RP6 v1.7, mã AI-03, AI-08 và AI-06. Bản đồ, khoảng cách 18 m, chính sách ổ gà và hàng đợi đều là ví dụ giao diện. Chưa chạy Expo, GPS, camera thật, đồng bộ máy chủ hoặc kiểm thử nghiệp vụ BE. Chưa duyệt thay đổi màu ứng dụng.
+
+### Lịch sử kiểm bản đầu ngày 14/12/2026
 
 Mở [mẫu tương tác](http://127.0.0.1:4390/docs/design/crew-390/) trong Chrome. Bấm **Dữ liệu minh họa** để đổi tình huống. Tìm `FIELD-045` trong **Công việc** để thử tên tuyến dài và màn chi tiết.
 
@@ -46,7 +58,7 @@ Mở [mẫu tương tác](http://127.0.0.1:4390/docs/design/crew-390/) trong Chr
 - Chrome DevTools MCP đo hai màn ở 390 × 844 CSS px. Các nút đo được từ 48 px, ô tìm kiếm 16 px, lịch đủ bảy ngày và nội dung cuối cuộn được qua thanh dưới. Những cặp màu chữ lấy mẫu đạt ngưỡng 4,5:1. Console trống và các yêu cầu đều là tài nguyên localhost.
 - Chrome dùng Segoe UI và Consolas để hiển thị trên máy này. Đã xác minh trạng thái focus của ô nhập và việc hiện lại thanh dưới khi rời ô. Bàn phím cảm ứng của Android, ứng dụng native và tích hợp API chưa được kiểm trong Task 1.
 
-### Kết quả mở rộng preview ngày 14/12/2026
+### Lịch sử mở rộng bản trước Minimal Studio ngày 14/12/2026
 
 - Bộ chọn **Màn hình** đã mở được 16 route còn lại bên cạnh Trang chủ và Công việc, tổng cộng 18 màn hình Crew. Tất cả dùng dữ liệu minh họa cục bộ, có nút quay lại và không gọi BE.
 - Playwright kiểm tra từng route ở 390 × 844. Chiều rộng tài liệu không vượt viewport. Các nút thao tác đo được từ 44 px, nút quan trọng từ 48 px. Đã thử tính thể tích `80 × 45 × 8 / 1.000.000 = 0,0288 m³`, chụp ảnh minh họa, nộp hoàn thành vào hàng đợi và trạng thái offline.

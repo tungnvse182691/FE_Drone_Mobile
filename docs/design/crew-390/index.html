@@ -1,33 +1,28 @@
 <!doctype html>
-<html lang="vi" data-theme="dark">
+<html lang="vi" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0e0c0d" id="theme-color">
+  <meta name="theme-color" content="#f5f5f7" id="theme-color">
   <title>RoadGuard · Công việc hiện trường</title>
   <link rel="icon" href="../../../assets/logo_hoanghai_icon.png">
   <link rel="stylesheet" href="preview.css">
   <script src="preview.js" defer></script>
+  <script src="studio.js" defer></script>
 </head>
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand">
-        <img src="../../../assets/logo_hoanghai_icon.png" alt="Hoàng Hải" width="42" height="42">
-        <div><span class="crew-name">Nguyễn Văn Minh</span><span class="brand-subtitle">Đội sửa chữa · <span class="mono">CREW-017</span></span></div>
+      <div class="identity">
+        <h1 id="page-title" tabindex="-1">Chào Minh!</h1>
+        <p id="subhead"></p>
       </div>
-      <div class="top-actions">
-        <button type="button" class="icon-button" id="theme-toggle" data-action="theme"></button>
-        <button type="button" class="icon-button" data-action="notices" aria-label="Thông báo" data-icon="bell"></button>
-      </div>
+      <button type="button" class="icon-button" data-action="notices" aria-label="Thông báo" data-icon="bell"></button>
+      <button type="button" class="icon-button" data-action="screen-picker" aria-label="Màn hình và dữ liệu minh họa" data-icon="grid"></button>
     </header>
-
     <main id="main">
-      <section class="screen" id="home" aria-labelledby="home-title">
-        <div class="heading">
-          <h1 id="home-title" tabindex="-1">Trang chủ</h1>
-          <div class="heading-actions"><button type="button" class="demo-label" data-action="screen-picker">Màn hình</button><button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu</button></div>
-        </div>
+      <section class="screen" id="home" aria-label="Trang chủ">
+        <div class="summary" id="summary"></div>
         <section class="calendar panel" aria-labelledby="calendar-title">
           <div class="section-top">
             <h2 id="calendar-title"></h2>
@@ -42,26 +37,18 @@
         </section>
         <div class="quick-links">
           <button type="button" class="quick-link primary" data-action="receiving" data-icon="inbox">Nhận việc</button>
-          <button type="button" class="quick-link" data-action="photo" data-icon="camera">Chọn việc để chụp</button>
+          <button type="button" class="quick-link" data-action="photo" data-icon="camera">Chụp ảnh</button>
         </div>
         <section class="home-tasks" aria-labelledby="home-tasks-title">
           <div class="section-top list-heading">
             <h2 id="home-tasks-title"></h2>
             <button type="button" class="text-button" data-action="all-tasks">Xem tất cả</button>
           </div>
-          <div class="scope-filters" role="group" aria-label="Lọc theo hạn">
-            <button type="button" class="scope-button" data-action="overdue" aria-pressed="false" data-icon="clock">Quá hạn</button>
-            <button type="button" class="scope-button" data-action="undated" aria-pressed="false" data-icon="calendar">Chưa có hạn</button>
-          </div>
           <div id="home-results" class="results"></div>
         </section>
       </section>
 
-      <section class="screen" id="tasks" aria-labelledby="tasks-title" hidden>
-        <div class="heading">
-          <h1 id="tasks-title" tabindex="-1">Công việc</h1>
-          <div class="heading-actions"><button type="button" class="demo-label" data-action="screen-picker">Màn hình</button><button type="button" class="demo-label" data-action="scenarios" data-icon="flask">Dữ liệu</button></div>
-        </div>
+      <section class="screen" id="tasks" aria-label="Công việc" hidden>
         <div class="search-controls">
           <label class="search-field">
             <span class="sr-only">Tìm mã nhiệm vụ</span>
@@ -78,22 +65,16 @@
         </div>
         <div id="active-filters" class="active-filters" hidden></div>
         <div id="tasks-results" class="results"></div>
-        <details id="local-draft" class="local-draft panel">
-          <summary><span data-icon="file" aria-hidden="true"></span> Nháp đã lưu trên thiết bị</summary>
-          <p>Nháp minh họa · FIELD-M09. Nháp không được tính vào số nhiệm vụ.</p>
-        </details>
+        <button type="button" id="local-draft" class="dashed" data-action="drafts">Xem bản nháp</button>
       </section>
-
-      <section class="screen" id="detail" aria-labelledby="detail-title" hidden></section>
-      <section class="screen" id="handoff" aria-labelledby="handoff-title" hidden></section>
-      <section class="screen" id="workspace" aria-labelledby="workspace-title" hidden></section>
+      <section class="screen" id="workspace" aria-labelledby="page-title" hidden></section>
     </main>
 
     <nav class="dock" aria-label="Điều hướng Crew">
-      <button type="button" data-action="nav" data-value="home" aria-current="page"><span data-icon="home"></span><span>Trang chủ</span></button>
-      <button type="button" data-action="nav" data-value="tasks"><span data-icon="list"></span><span>Công việc</span></button>
-      <button type="button" data-action="nav" data-value="sync"><span data-icon="sync"></span><span>Đồng bộ</span></button>
-      <button type="button" data-action="nav" data-value="profile"><span data-icon="person"></span><span>Hồ sơ</span></button>
+      <button type="button" data-action="nav" data-value="home" aria-label="Trang chủ" aria-current="page"><span data-icon="home"></span><span>Trang chủ</span></button>
+      <button type="button" data-action="nav" data-value="tasks" aria-label="Công việc"><span data-icon="list"></span><span>Công việc</span></button>
+      <button type="button" data-action="nav" data-value="sync" aria-label="Đồng bộ"><span data-icon="sync"></span><span>Đồng bộ</span></button>
+      <button type="button" data-action="nav" data-value="profile" aria-label="Hồ sơ"><span data-icon="person"></span><span>Hồ sơ</span></button>
     </nav>
   </div>
 
@@ -105,5 +86,6 @@
     <div id="sheet-content"></div>
   </dialog>
   <div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" hidden></div>
 </body>
 </html>

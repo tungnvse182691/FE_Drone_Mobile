@@ -44,19 +44,21 @@ const iconPaths = {
 };
 const icon = name => '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + iconPaths[name] + '"/></svg>';
 
+const changes = new Map();
 const statuses = {
-  new: { title: "Chờ nhận nhiệm vụ", tone: "warning", icon: "inbox", group: "active" },
+  queued: { title: "Chờ đồng bộ", tone: "neutral", icon: "sync", group: "active" },
+  new: { title: "Chờ nhận", tone: "warning", icon: "inbox", group: "active" },
   accepted: { title: "Đã nhận", tone: "neutral", icon: "check", group: "active" },
-  working: { title: "Đang thực hiện", tone: "info", icon: "clock", group: "active" },
+  working: { title: "Đang làm", tone: "info", icon: "clock", group: "active" },
   submitted: { title: "Đã gửi hồ sơ", tone: "info", icon: "file", group: "active" },
-  supplement: { title: "Cần bổ sung", tone: "warning", icon: "alert", group: "active" },
+  supplement: { title: "Cần sửa lại", tone: "warning", icon: "alert", group: "active" },
   completed: { title: "Hoàn thành", tone: "success", icon: "check", group: "done" },
   cancelled: { title: "Đã hủy", tone: "neutral", icon: "close", group: "other" },
   rejected: { title: "Đã từ chối", tone: "neutral", icon: "close", group: "history" }
 };
 
-const modes = { measure: "Chỉ đo kiểm", normal: "Sửa theo kế hoạch", fast: "Sửa nhanh có điều kiện" };
-const acceptance = { all: "Tất cả tiếp nhận", pending: "Chờ tiếp nhận", accepted: "Đã nhận", rejected: "Đã từ chối", supplement: "Cần bổ sung" };
+const modes = { measure: "Đo đạc", normal: "Sửa theo kế hoạch", survey: "Khảo sát" };
+const acceptance = { all: "Tất cả tiếp nhận", pending: "Chờ tiếp nhận", accepted: "Đã nhận", rejected: "Đã từ chối", supplement: "Cần sửa lại" };
 const scenarios = {
   ready: "Danh sách đầy đủ",
   pages: "Việc nằm ở trang tiếp theo",
@@ -86,18 +88,18 @@ const actionButton = (label, action, css = "text-button", extra = "") =>
 
 function buildDemoTasks(day) {
   const entries = [
-    ["041", "Đo vết nứt tấm bê tông", "Tuyến N3 · Km01+240", "measure", "working", localTime(day, 23, 59)],
-    ["042", "Sửa mép tấm bê tông", "Tuyến N3 · Km01+780", "normal", "submitted", localTime(day, 23, 59)],
-    ["039", "Khảo sát điểm đọng nước", "Tuyến N2 · Km00+680", "measure", "completed", localTime(day, 23, 59)],
-    ["038", "Đo sụt lề tại vị trí tiếp giáp", "Tuyến N2 · Km00+260", "measure", "supplement", localTime(day - 1, 15)],
-    ["044", "Kiểm tra ổ gà trên mặt đường bê tông", "Tuyến N3 · Km02+150", "fast", "new", localTime(day + 1, 9)],
+    ["041", "Đo vết nứt xiên", "Tuyến N3 · Km01+240", "measure", "working", localTime(day, 23, 59)],
+    ["042", "Vá ổ gà", "Tuyến N6 · Km01+780", "normal", "submitted", localTime(day, 23, 59)],
+    ["039", "Khảo sát toàn tuyến", "Tuyến N2 · 6,8 km", "survey", "completed", localTime(day, 23, 59)],
+    ["038", "Sửa lại vết nứt ngang", "Tuyến N7 · Km00+260", "normal", "supplement", localTime(day - 1, 15)],
+    ["044", "Khảo sát toàn tuyến", "Tuyến N8 · 10 km", "survey", "new", localTime(day + 1, 9)],
     ["045", "Kiểm tra mép đường tại đoạn tiếp giáp khu dân cư", "Đường bê tông liên ấp qua khu dân cư phía Bắc và điểm giao cắt với đường vào khu sản xuất · Km05+480", "measure", "accepted", localTime(day + 2, 15)],
     ["046", "Đo vết nứt theo chiều dọc", "Tuyến N4 · Km03+300", "measure", "new", null],
     ["036", "Đo kiểm trước khi sửa tấm bê tông", "Tuyến N2 · Km01+090", "normal", "completed", localTime(day - 2, 11)],
     ["040", "Khảo sát khu vực lún cục bộ", "Tuyến N1 · Km00+370", "measure", "cancelled", localTime(day, 12)],
     ["034", "Phân công đã từ chối", "", "", "rejected", null],
-    ["032", "Đo kiểm mép tấm trong tuần trước", "Tuyến N1 · Km02+100", "measure", "accepted", localTime(day - 7, 10)],
-    ["058", "Đo hư hỏng tại đầu tuyến", "Tuyến N5 · Km00+140", "measure", "accepted", localTime(day + 7, 16)]
+    ["032", "Khảo sát tuyến N1", "Tuyến N1 · 5 km", "survey", "accepted", localTime(day - 7, 10)],
+    ["058", "Sửa 3 vị trí trên tuyến", "Tuyến N5 · Km00+140", "normal", "accepted", localTime(day + 7, 16)]
   ];
   return entries.map(([suffix, title, location, mode, status, due]) => ({
     id: "FIELD-DEMO-" + suffix,
@@ -105,7 +107,7 @@ function buildDemoTasks(day) {
     title,
     location,
     mode,
-    status,
+    status: changes.get(suffix) || status,
     due
   }));
 }
@@ -140,7 +142,7 @@ function taskItems(items) {
     if (filter.mode !== "all" && task.mode !== filter.mode) return false;
     if (filter.acceptance === "pending") return task.status === "new";
     if (filter.acceptance === "supplement") return task.status === "supplement";
-    if (filter.acceptance === "accepted") return ["accepted", "working", "submitted", "supplement", "completed"].includes(task.status);
+    if (filter.acceptance === "accepted") return ["accepted", "working", "submitted", "supplement", "completed", "queued"].includes(task.status);
     return true;
   });
 }
@@ -185,23 +187,16 @@ function renderCalendar() {
     return actionButton('<span class="weekday">' + label + '</span><span class="number mono">' + asDate(day).slice(0, 2) + '</span>',
       "day", "day", 'data-value="' + day + '" aria-label="' + (isToday ? "Hôm nay, " : "") + label + " " + asDate(day) + '" aria-pressed="' + selected + '"' + (isToday ? ' aria-current="date"' : ""));
   }).join("");
-  for (const kind of ["overdue", "undated"]) {
-    document.querySelector('[data-action="' + kind + '"]').setAttribute("aria-pressed", String(scope.kind === kind));
-  }
+
 }
 
 function renderProgress(items, more) {
-  let value = "";
-  let track = "";
-  if (!["loading", "error"].includes(state.scenario)) {
-    const complete = items.filter(task => task.status === "completed").length;
-    if (more) value = '<span class="progress-note">' + items.length + ' việc đã tải</span>';
-    else if (items.length) {
-      value = '<div class="progress-value"><strong class="mono" data-testid="progress-value">' + complete + '/' + items.length + '</strong><span>đã hoàn thành</span></div>';
-      track = '<progress value="' + complete + '" max="' + items.length + '" aria-label="Tiến độ ' + scopeLabel() + '"></progress>';
-    }
-  }
-  byId("progress-panel").innerHTML = '<div class="section-top"><div><h2>Tiến độ nhiệm vụ</h2><p class="progress-scope">' + scopeLabel() + '</p></div>' + value + '</div>' + track;
+  const count = items.filter(task => task.status === "completed").length;
+  const text = more ? "Đã tải " + items.length + " việc" : "Hoàn thành";
+  const ratio = !more && items.length
+    ? '<progress value="' + count + '" max="' + items.length + '" aria-label="Tiến độ"></progress><strong data-testid="progress-value">' + count + '/' + items.length + '</strong>'
+    : "";
+  byId("progress-panel").innerHTML = ratio || more ? '<span>' + text + '</span>' + ratio : "";
 }
 
 function statusBadge(task) {
@@ -210,14 +205,18 @@ function statusBadge(task) {
 }
 
 function taskList(items) {
-  return '<ul class="task-list panel">' + items.map(task => {
-    const due = task.due === null ? "Chưa có hạn" : timedDate(task.due);
-    const contents = '<span class="task-info"><span class="row-meta"><span class="task-code mono">' + task.code + '</span>' + statusBadge(task) +
-      '</span><span class="task-title">' + task.title + '</span>' +
-      (task.location ? '<span class="task-location">' + task.location + '</span>' : "") +
-      '<span class="row-meta end">' + (task.mode ? '<span>' + modes[task.mode] + '</span><span class="separator" aria-hidden="true"></span>' : "") +
-      '<span class="mono">' + due + '</span></span></span><span class="row-arrow">' + icon("right") + '</span>';
-    return '<li data-task="' + task.code + '">' + actionButton(contents, "detail", "task-row", 'data-value="' + task.id + '"') + '</li>';
+  return '<ul class="task-list">' + items.map(task => {
+    const due = task.due === null ? "Chưa có hạn" : timeFormat.format(task.due) +
+      (vietnamDay(task.due) === today ? "" : " · " + shortDate(vietnamDay(task.due)));
+    const location = task.location.split(" · ");
+    const row = `<img class="task-thumb" src="${photoFor(task)}" alt="">
+      <span class="task-info">
+        <span class="row-meta"><strong class="task-code mono">${task.code}</strong>${statusBadge(task)}</span>
+        <span class="task-title">${task.title}</span>
+        <span class="task-location"><span>${location[0]}</span>${location[1] ? " · " + location[1] : ""}</span>
+        <span class="deadline">${icon("clock")}${due}</span>
+      </span>`;
+    return '<li data-task="' + task.code + '">' + actionButton(row, "detail", "task-row panel", 'data-value="' + task.id + '"') + '</li>';
   }).join("") + '</ul>';
 }
 
@@ -253,6 +252,7 @@ function renderHome() {
   const now = Date.now();
   renderCalendar();
   const { items, more } = dataView();
+  renderSummary(items, more, now);
   const filtered = homeItems(items, now);
   renderProgress(filtered, more);
   const headlines = { all: "Nhiệm vụ đã tải", overdue: "Việc quá hạn", undated: "Việc chưa có hạn" };
@@ -282,142 +282,8 @@ function renderTasks() {
   filterLabel.innerHTML = labels.map(label => '<span class="badge">' + label + '</span>').join("") +
     (labels.length ? actionButton("Xóa lọc", "clear-filters") : "");
   byId("filter-toggle").classList.toggle("is-filtered", labels.length > 0);
-  byId("local-draft").hidden = state.filters.group !== "active" || hasFilters() || !["ready", "pages", "partial"].includes(state.scenario);
-}
-
-const handoffs = {
-  receiving: { title: "Nhận việc", text: "Màn nhận phân công nằm ngoài phần thử này. Bạn có thể xem nhóm Chờ tiếp nhận trong Công việc.", link: "Xem việc chờ tiếp nhận" },
-  photo: { title: "Chọn việc để chụp", text: "Ảnh sẽ được chụp từ nhiệm vụ đã chọn. Bạn có thể thử mở một nhiệm vụ trong Công việc.", link: "Xem Công việc" },
-  sync: { title: "Đồng bộ", text: "Mẫu này chỉ xem giao diện. Tiến độ gửi ảnh và hồ sơ sẽ hiển thị tại đây trong ứng dụng." },
-  profile: { title: "Hồ sơ", text: "Thông tin tài khoản sẽ hiển thị tại đây trong ứng dụng. Bản mẫu dùng tên và mã minh họa." },
-  notices: { title: "Thông báo", text: "Thông báo phân công và nhắc hạn sẽ hiển thị tại đây trong ứng dụng." }
-};
-
-function backButton() {
-  return actionButton(icon("back") + "Quay lại", "back", "secondary-button back-button");
-}
-
-function renderDetail(id) {
-  const task = buildDemoTasks(today).find(item => item.id === id);
-  if (!task) return show({ screen: "tasks" }, false);
-  const fields = [
-    ["Mã nhiệm vụ", '<span class="mono">' + task.id + '</span>'],
-    ["Chế độ", task.mode ? modes[task.mode] : "Không có trong lịch sử"],
-    ["Vị trí", task.location || "Chưa có thông tin"],
-    ["Hạn", task.due !== null ? timedDate(task.due) : "Chưa có hạn"]
-  ];
-  byId("detail").innerHTML = backButton() + '<h1 id="detail-title" tabindex="-1">' + task.title + '</h1><dl class="detail-card panel">' +
-    '<dt>Trạng thái</dt><dd>' + statusBadge(task) + '</dd>' + fields.map(([key, value]) => "<dt>" + key + "</dt><dd>" + value + "</dd>").join("") +
-    '</dl><p class="detail-note">Chi tiết minh họa · Xem thông tin nhiệm vụ</p>';
-}
-
-function renderHandoff(key) {
-  const item = handoffs[key];
-  byId("handoff").innerHTML = backButton() + '<h1 id="handoff-title" tabindex="-1">' + item.title + '</h1>' +
-    '<div class="empty-state panel detail-card"><p>' + item.text + '</p>' +
-    (item.link ? actionButton(item.link, "handoff-tasks") : "") + '</div>';
-}
-
-const screenRegistry = {
-  "wo-detail": ["Chi tiết nhiệm vụ", "Công việc", "Xem đầy đủ gói được giao, chính sách và trạng thái từng bước."],
-  receiving: ["Tiếp nhận nhiệm vụ", "Công việc", "Nhận online trước khi đi hiện trường. Sau đó có thể tiếp tục làm khi mất mạng."],
-  notifications: ["Thông báo", "Hệ thống", "Nhắc hạn, yêu cầu bổ sung và kết quả đồng bộ của Crew."],
-  navigation: ["Dẫn đường", "Hiện trường", "Dẫn đến tuyến và điểm lỗi bằng bản đồ minh họa."],
-  "task-map": ["Bản đồ nhiệm vụ", "Hiện trường", "Xem toàn tuyến, các lỗi và vùng bán kính 60 m."],
-  "report-defect": ["Báo lỗi", "Hiện trường", "Ghi nhận lỗi phát hiện trong chuyến khảo sát."],
-  "field-discovery": ["Khảo sát hiện trường", "Hiện trường", "Chụp tối thiểu 3 ảnh và lưu lỗi mới thành nháp offline."],
-  "field-review": ["Đo và đánh giá", "Hiện trường", "Nhập kích thước, tự tính thể tích và đối chiếu Fast Track."],
-  viewfinder: ["Chụp bằng chứng", "Hiện trường", "Khung camera minh họa cho ảnh trước, sau và ảnh đo."],
-  progress: ["Tiến độ sửa chữa", "Sửa chữa", "Theo dõi từng lỗi trong gói NORMAL hoặc Fast Track."],
-  complete: ["Xác nhận hoàn thành", "Sửa chữa", "Nộp đủ ảnh trước và sau, ghi nhận GPS tại hiện trường."],
-  "repair-correction": ["Yêu cầu sửa lại", "Sửa chữa", "Xem lỗi PM trả về và thực hiện lại đúng lỗi đó."],
-  "execution-timeline": ["Nhật ký thực hiện", "Sửa chữa", "Theo dõi dấu thời gian, người thực hiện và đồng bộ."],
-  sync: ["Đồng bộ", "Dữ liệu", "Hàng đợi cục bộ, hồ sơ đã gửi và trạng thái kết nối."],
-  "sync-details": ["Chi tiết đồng bộ", "Dữ liệu", "Kiểm tra từng nhóm dữ liệu trước khi gửi lại."],
-  profile: ["Hồ sơ Crew", "Tài khoản", "Thông tin cá nhân, thiết bị và tùy chọn hiển thị minh họa."]
-};
-
-const screenGroups = [
-  ["Công việc", [["wo-detail", "Chi tiết nhiệm vụ"], ["receiving", "Tiếp nhận nhiệm vụ"], ["notifications", "Thông báo"]]],
-  ["Hiện trường", [["navigation", "Dẫn đường"], ["task-map", "Bản đồ nhiệm vụ"], ["report-defect", "Báo lỗi"], ["field-discovery", "Khảo sát hiện trường"], ["field-review", "Đo và đánh giá"], ["viewfinder", "Chụp bằng chứng"]]],
-  ["Sửa chữa", [["progress", "Tiến độ sửa chữa"], ["complete", "Xác nhận hoàn thành"], ["repair-correction", "Yêu cầu sửa lại"], ["execution-timeline", "Nhật ký thực hiện"]]],
-  ["Dữ liệu và tài khoản", [["sync", "Đồng bộ"], ["sync-details", "Chi tiết đồng bộ"], ["profile", "Hồ sơ Crew"]]]
-];
-
-function workspaceCard(title, body, extra = "") {
-  return '<section class="workspace-card panel"><h2>' + title + '</h2>' + body + extra + '</section>';
-}
-
-function workspaceButton(label, action, value = "", css = "secondary-button") {
-  return actionButton(label, action, css, value ? 'data-value="' + value + '"' : "");
-}
-
-function renderScreenPicker() {
-  openSheet("Màn hình Crew", '<p>Bản xem thử cục bộ · chọn một màn hình để kiểm tra giao diện 390 px.</p><div class="screen-picker">' +
-    screenGroups.map(([title, entries]) => '<section><h3 class="group-title">' + title + '</h3><div class="screen-list">' +
-      entries.map(([key, label]) => workspaceButton('<span>' + label + '</span><small>' + key + '</small>', "open-screen", key, "screen-choice")).join("") +
-      '</div></section>').join("") +
-    '</div>');
-}
-
-function workspaceBody(route) {
-  const commonTask = '<dl class="key-value"><dt>Mã nhiệm vụ</dt><dd class="mono">FIELD-DEMO-041</dd><dt>Tuyến</dt><dd>Tuyến N3 · Km01+240</dd><dt>Chế độ</dt><dd>Chỉ đo kiểm</dd><dt>Trạng thái</dt><dd><span class="badge" data-tone="info">' + icon("clock") + 'Đang thực hiện</span></dd></dl>';
-  switch (route) {
-    case "wo-detail": return workspaceCard("Thông tin nhiệm vụ", commonTask, '<div class="workspace-actions">' + workspaceButton("Mở dẫn đường", "open-screen", "navigation", "secondary-button") + workspaceButton("Mở bản đồ", "open-screen", "task-map", "secondary-button") + '</div>') +
-      workspaceCard("Checklist bàn giao", '<div class="step-list"><div class="step"><span class="step-mark">1</span><p><strong>Đã nhận online</strong><br>Được phép tiếp tục offline tại hiện trường.</p></div><div class="step pending"><span class="step-mark">2</span><p><strong>Chụp tối thiểu 3 ảnh</strong><br>Gắn trực tiếp với lỗi đang xử lý.</p></div><div class="step pending"><span class="step-mark">3</span><p><strong>Đồng bộ hồ sơ</strong><br>Chờ có mạng để gửi lên máy chủ.</p></div></div>');
-    case "receiving": return workspaceCard("Chờ tiếp nhận", '<div class="notice warning"><p><strong>1 gói mới</strong> cần được nhận khi đang online. Sau khi nhận, Crew có thể làm việc offline.</p></div><div class="workspace-actions">' + workspaceButton("Nhận FIELD-DEMO-044", "receive-task", "FIELD-DEMO-044", "secondary-button") + workspaceButton("Từ chối", "reject-task", "FIELD-DEMO-044", "secondary-button") + '</div>');
-    case "notifications": return workspaceCard("Mới nhất", '<div class="screen-list"><button type="button" data-action="notification" data-value="supplement"><span><strong>FIELD-DEMO-038</strong><br>Cần bổ sung bằng chứng</span><small>10 phút</small></button><button type="button" data-action="notification" data-value="assignment"><span><strong>FIELD-DEMO-044</strong><br>PM vừa giao nhiệm vụ mới</span><small>Hôm nay</small></button><button type="button" data-action="notification" data-value="sync"><span><strong>Đồng bộ hoàn tất</strong><br>3 hồ sơ đã được gửi</span><small>Hôm qua</small></button></div>');
-    case "navigation": return workspaceCard("Đi tới hiện trường", '<div class="map-preview"><span class="map-pin one">A</span><span class="map-pin two">B</span></div><div class="map-legend"><span><i class="dot-pin"></i>Vị trí Crew</span><span>Km01+240 · 2,4 km</span></div><div class="workspace-actions">' + workspaceButton("Mở chỉ đường", "navigation-start", "", "secondary-button") + workspaceButton("Xem bản đồ nhiệm vụ", "open-screen", "task-map", "secondary-button") + '</div>');
-    case "task-map": return workspaceCard("Tuyến N3 · 3 lỗi", '<div class="map-preview"><span class="map-pin one" data-pin="041">041</span><span class="map-pin two" data-pin="044">044</span><span class="map-pin three" data-pin="045">045</span></div><div class="map-legend"><span><i class="dot-pin"></i>Lỗi đang xử lý</span><span>Vòng kiểm tra 60 m</span></div><div class="chip-row" style="margin-top:9px"><span class="chip active">3 lỗi</span><span class="chip">10,0 km tuyến</span><span class="chip">1 Crew</span></div><div class="workspace-actions">' + workspaceButton("Mở FIELD-DEMO-041", "detail", "FIELD-DEMO-041", "secondary-button") + '</div>');
-    case "report-defect": return workspaceCard("Lỗi mới trong chuyến", '<div class="workspace-field"><label for="new-defect-type">Loại lỗi</label><select id="new-defect-type"><option>Ổ gà nhỏ</option><option>Nứt ngang</option><option>Nứt dọc</option><option>Hư mép tấm</option></select></div><div class="workspace-field"><label for="new-defect-note">Mô tả ngắn</label><textarea id="new-defect-note" placeholder="Ví dụ: ổ gà nhỏ tại mép làn xe"></textarea></div><div class="notice"><p>GPS được lấy tươi tại lúc chụp. Lỗi mới ngoài bán kính 60 m được tạo thành hồ sơ riêng.</p></div><div class="workspace-actions">' + workspaceButton("Lưu lỗi vào chuyến", "save-defect", "", "secondary-button") + '</div>');
-    case "field-discovery": return workspaceCard("Khảo sát toàn tuyến", '<div class="metric"><strong>0 / 3</strong><span>lỗi đã ghi nhận trong chuyến</span></div><div class="workspace-field"><label>Ảnh bằng chứng · tối thiểu 3</label><div class="thumb-row"><span class="thumb">Ảnh 1</span><span class="thumb">Ảnh 2</span><span class="thumb">Ảnh 3</span></div></div><div class="workspace-actions">' + workspaceButton("Ghi lỗi mới", "open-screen", "report-defect", "secondary-button") + workspaceButton("Kết thúc chuyến", "finish-survey", "", "secondary-button") + '</div>');
-    case "field-review": return workspaceCard("Đo lỗi · FIELD-DEMO-041", '<div class="notice success"><p>Chính sách Fast Track hiện hành đã tải về thiết bị.</p></div><div class="workspace-grid"><div class="workspace-field"><label for="measure-l">Dài (cm)</label><input id="measure-l" type="number" inputmode="decimal" value="80"></div><div class="workspace-field"><label for="measure-w">Rộng (cm)</label><input id="measure-w" type="number" inputmode="decimal" value="45"></div><div class="workspace-field"><label for="measure-d">Sâu (cm)</label><input id="measure-d" type="number" inputmode="decimal" value="8"></div><div class="metric"><strong id="volume-value">0,0288</strong><span>m³ · tự tính L×W×D</span></div></div><div class="notice" style="margin-top:10px"><p>Đạt cả giới hạn dài, rộng, sâu và thể tích thì có thể sửa Fast Track ngay.</p></div><div class="workspace-actions">' + workspaceButton("Tính lại thể tích", "calculate-volume", "", "secondary-button") + workspaceButton("Mở chụp bằng chứng", "open-screen", "viewfinder", "secondary-button") + '</div>');
-    case "viewfinder": return workspaceCard("Bằng chứng hiện trường", '<div class="capture-preview">' + icon("camera") + '<span class="sr-only">Khung camera minh họa</span></div><div class="chip-row" style="margin-top:9px"><span class="chip active">Trước sửa · 3 ảnh</span><span class="chip">Sau sửa · 0 ảnh</span></div><div class="thumb-row"><span class="thumb">01</span><span class="thumb">02</span><span class="thumb">03</span></div><div class="workspace-actions">' + workspaceButton("Chụp ảnh", "capture", "", "secondary-button") + workspaceButton("Đổi loại ảnh", "toggle-capture", "", "secondary-button") + '</div>');
-    case "progress": return workspaceCard("Gói NORMAL · 3 lỗi", '<div class="workspace-grid"><div class="metric"><strong>2/3</strong><span>lỗi đã xử lý</span></div><div class="metric"><strong>67%</strong><span>tiến độ gói</span></div></div><progress value="2" max="3" aria-label="Tiến độ gói NORMAL"></progress><div class="screen-list" style="margin-top:10px"><button type="button" data-action="open-screen" data-value="complete"><span><strong>041 · Nứt tấm</strong><br>Đã có ảnh sau sửa</span><small>Đạt</small></button><button type="button" data-action="open-screen" data-value="complete"><span><strong>044 · Ổ gà nhỏ</strong><br>Fast Track</span><small>Đang làm</small></button><button type="button" data-action="open-screen" data-value="repair-correction"><span><strong>045 · Hư mép</strong><br>PM yêu cầu sửa lại</span><small>Cần làm lại</small></button></div>');
-    case "complete": return workspaceCard("Xác nhận FIELD-DEMO-041", '<div class="notice success"><p>Ảnh trước sửa được giữ lại từ cùng phiên đo.</p></div><div class="thumb-row"><span class="thumb">Trước 1</span><span class="thumb">Trước 2</span><span class="thumb">Trước 3</span><span class="thumb">Sau 1</span><span class="thumb">Sau 2</span><span class="thumb">Sau 3</span></div><dl class="key-value" style="margin-top:11px"><dt>GPS hiện tại</dt><dd>10.7812, 106.6284 · lệch 18 m</dd><dt>Trạng thái</dt><dd><span class="badge" data-tone="success">' + icon("check") + 'Đủ bằng chứng</span></dd></dl><div class="workspace-actions">' + workspaceButton("Gửi xác nhận cục bộ", "submit-complete", "", "secondary-button") + '</div>');
-    case "repair-correction": return workspaceCard("PM yêu cầu làm lại", '<div class="notice warning"><p><strong>FIELD-DEMO-045</strong> · Ảnh sau sửa chưa thể hiện đủ mép tấm. Chụp lại 3 ảnh sau sửa tại lỗi gốc.</p></div><div class="workspace-actions">' + workspaceButton("Mở lỗi và chụp lại", "open-screen", "viewfinder", "secondary-button") + workspaceButton("Xem nhật ký", "open-screen", "execution-timeline", "secondary-button") + '</div>');
-    case "execution-timeline": return workspaceCard("Dòng thời gian", '<div class="step-list"><div class="step"><span class="step-mark">✓</span><p><strong>07:12 · Nhận nhiệm vụ</strong><br>Nhận online bởi CREW-017.</p></div><div class="step"><span class="step-mark">✓</span><p><strong>08:04 · Bắt đầu đo</strong><br>GPS tươi, độ chính xác 9 m.</p></div><div class="step"><span class="step-mark">✓</span><p><strong>08:17 · Lưu ảnh offline</strong><br>3 ảnh trước sửa đã vào hàng đợi.</p></div><div class="step pending"><span class="step-mark">4</span><p><strong>Chờ đồng bộ</strong><br>Không chặn thao tác hiện trường.</p></div></div>');
-    case "sync": return workspaceCard("Tình trạng thiết bị", '<div class="notice success"><p><strong>Đang offline</strong> · Hồ sơ được giữ an toàn trên thiết bị và sẽ gửi khi có mạng.</p></div><div class="workspace-grid"><div class="metric"><strong>4</strong><span>mục chờ gửi</span></div><div class="metric"><strong>2</strong><span>chính sách đã tải</span></div></div><div class="workspace-actions">' + workspaceButton("Xem hàng đợi", "open-screen", "sync-details", "secondary-button") + workspaceButton("Thử đồng bộ", "sync-now", "", "secondary-button") + '</div>');
-    case "sync-details": return workspaceCard("Hàng đợi cục bộ", '<div class="screen-list"><button type="button" data-action="sync-item" data-value="photos"><span><strong>FIELD-DEMO-041</strong><br>6 ảnh · 1 phép đo</span><small>Chờ mạng</small></button><button type="button" data-action="sync-item" data-value="defect"><span><strong>Lỗi mới · 01</strong><br>3 ảnh khảo sát</span><small>Nháp</small></button><button type="button" data-action="sync-item" data-value="policy"><span><strong>Fast Track v1.4</strong><br>Đã tải khi nhận việc</span><small>Đã lưu</small></button></div><div class="workspace-actions">' + workspaceButton("Gửi lại khi có mạng", "sync-now", "", "secondary-button") + '</div>');
-    case "profile": return workspaceCard("Nguyễn Văn Minh", '<dl class="key-value"><dt>Mã Crew</dt><dd class="mono">CREW-017</dd><dt>Vai trò</dt><dd>REPAIR_CREW</dd><dt>Thiết bị</dt><dd>Thiết bị minh họa · Android</dd></dl>', '<div class="switch-row"><span>Giao diện tối</span><button type="button" class="switch on" data-action="theme" aria-label="Đổi giao diện"></button></div><div class="workspace-actions">' + workspaceButton("Mở đồng bộ", "open-screen", "sync", "secondary-button") + workspaceButton("Trợ giúp", "open-screen", "notifications", "secondary-button") + '</div>');
-    default: return workspaceCard("Màn hình minh họa", '<p>Chưa có nội dung cho màn hình này.</p>');
-  }
-}
-
-function renderWorkspace(route) {
-  const meta = screenRegistry[route] || ["Màn hình Crew", "Mẫu", ""];
-  byId("workspace").innerHTML = '<div class="workspace-head"><div class="workspace-nav">' + backButton() + '<button type="button" class="demo-label" data-action="screen-picker">Màn hình</button></div><div class="workspace-title-block"><p class="screen-kicker">' + meta[1] + '</p><h1 id="workspace-title" tabindex="-1">' + meta[0] + '</h1></div></div><p class="detail-note" style="margin:-3px 0 11px">' + meta[2] + ' · dữ liệu minh họa</p><div class="workspace-stack">' + workspaceBody(route) + '</div>';
-}
-
-function renderContents() {
-  renderHome();
-  renderTasks();
-  if (screenRegistry[state.current.screen]) renderWorkspace(state.current.screen);
-}
-
-function show(next, push = true) {
-  const current = state.current;
-  if (push && (current.screen === "home" || current.screen === "tasks")) state.scroll[current.screen] = window.scrollY;
-  if (push) history.pushState(next, "");
-  state.current = next;
-  document.body.classList.toggle("immersive", ["viewfinder", "task-map"].includes(next.screen));
-  if (next.screen === "detail") renderDetail(next.id);
-  if (next.screen === "handoff") renderHandoff(next.key);
-  if (screenRegistry[next.screen]) renderWorkspace(next.screen);
-  const visibleScreen = screenRegistry[next.screen] ? "workspace" : next.screen;
-  for (const el of main.querySelectorAll(".screen")) el.hidden = el.id !== visibleScreen;
-  const active = next.screen === "detail" || next.screen === "handoff" || screenRegistry[next.screen]
-    ? (next.screen === "sync" || next.screen === "sync-details" ? "sync" : next.screen === "profile" ? "profile" : next.from === "home" ? "home" : "tasks")
-    : next.screen;
-  for (const control of document.querySelectorAll(".dock button")) {
-    if (control.dataset.value === active) control.setAttribute("aria-current", "page");
-    else control.removeAttribute("aria-current");
-  }
-  const previousRow = !push && current.screen === "detail" && next.screen === current.from
-    ? byId(next.screen).querySelector('[data-value="' + current.id + '"]')
-    : null;
-  (previousRow || byId(next.screen + "-title") || byId("workspace-title"))?.focus({ preventScroll: true });
-  window.scrollTo({ top: push ? 0 : state.scroll[next.screen] ?? 0, behavior: "instant" });
+  byId("local-draft").hidden = !Array.from(drafts.values()).some(d=>d.touched && !d.done) ||
+    state.filters.group !== "active" || hasFilters() || !["ready", "pages", "partial"].includes(state.scenario);
 }
 
 function announce(text) {
@@ -426,10 +292,10 @@ function announce(text) {
 
 function applyTheme(theme, save = false) {
   document.documentElement.dataset.theme = theme;
-  byId("theme-color").content = theme === "dark" ? "#0e0c0d" : "#efece6";
+  byId("theme-color").content = theme === "dark" ? "#171719" : "#f5f5f7";
   const button = byId("theme-toggle");
-  button.innerHTML = icon(theme === "dark" ? "sun" : "moon");
-  button.setAttribute("aria-label", theme === "dark" ? "Đổi sang giao diện sáng" : "Đổi sang giao diện tối");
+  if (button) button.innerHTML = icon(theme === "dark" ? "sun" : "moon");
+  button?.setAttribute("aria-label", theme === "dark" ? "Đổi sang giao diện sáng" : "Đổi sang giao diện tối");
   if (save) {
     try { localStorage.setItem("roadguard.theme", theme); } catch { /* Theme still works in this tab. */ }
   }
@@ -458,11 +324,17 @@ function syncCalendarFocus() {
 }
 
 function openSheet(title, html) {
-  sheetOpener = document.activeElement;
+  byId("toast").hidden = true;
+  if (!sheet.open) {
+    sheetOpener = document.activeElement;
+    history.replaceState({ ...state.current, top: window.scrollY }, "");
+    history.pushState({ ...state.current, overlay: true }, "");
+  }
   byId("sheet-title").textContent = title;
   byId("sheet-content").innerHTML = html;
-  sheet.showModal();
-  sheet.querySelector("select, [aria-pressed='true'], [data-action='close-sheet']").focus();
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+  sheet.querySelector("[data-action='close-sheet']").focus({preventScroll:true});
 }
 
 function filtersSheet() {
@@ -554,18 +426,12 @@ const actions = {
     applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark", true);
   },
   scenarios: scenariosSheet,
-  "screen-picker": renderScreenPicker,
-  "open-screen"(button) {
-    const route = button.dataset.value;
-    if (!screenRegistry[route]) return;
-    if (sheet.open) sheet.close();
-    show({ screen: route, from: state.current.screen === "workspace" ? "tasks" : state.current.screen });
-  },
   scenario(button) {
     setScenario(button.dataset.value);
-    sheet.close();
+    if (["home", "tasks"].includes(state.current.screen) && button.dataset.value !== "history") dismiss();
+    else show({screen:"tasks"});
   },
-  "close-sheet"() { sheet.close(); },
+  "close-sheet"() { dismiss(); },
   "previous-week"() { shiftWeek(-1); renderHome(); syncCalendarFocus(); },
   "next-week"() { shiftWeek(1); renderHome(); syncCalendarFocus(); },
   today() { selectToday(); renderHome(); syncCalendarFocus(); },
@@ -578,45 +444,6 @@ const actions = {
   },
   overdue() { state.scope = { kind: state.scope.kind === "overdue" ? "all" : "overdue" }; renderHome(); },
   undated() { state.scope = { kind: state.scope.kind === "undated" ? "all" : "undated" }; renderHome(); },
-  nav(button) {
-    const key = button.dataset.value;
-    if (key === state.current.screen || key === state.current.key) return;
-    if (key === "home" || key === "tasks") show({ screen: key });
-    else if (screenRegistry[key]) show({ screen: key, from: key === "sync" || key === "profile" ? key : "tasks" });
-    else show({ screen: "handoff", key, from: state.current.from || state.current.screen });
-  },
-  "all-tasks"() { show({ screen: "tasks" }); },
-  "handoff-tasks"() {
-    if (state.current.key === "receiving") {
-      resetFilters();
-      state.filters.group = "active";
-      state.filters.acceptance = "pending";
-      renderTasks();
-    }
-    show({ screen: "tasks" });
-  },
-  receiving() { show({ screen: "handoff", key: "receiving", from: state.current.screen }); },
-  photo() { show({ screen: "handoff", key: "photo", from: state.current.screen }); },
-  notices() { show({ screen: "handoff", key: "notices", from: state.current.from || state.current.screen }); },
-  detail(button) { show({ screen: "detail", id: button.dataset.value, from: state.current.screen }); },
-  "receive-task"() { announce("Đã nhận nhiệm vụ online · có thể làm offline"); renderWorkspace("receiving"); },
-  "reject-task"() { announce("Đã ghi nhận từ chối nhiệm vụ minh họa"); renderWorkspace("receiving"); },
-  notification(button) { announce("Đã mở thông báo " + button.dataset.value); button.classList.add("is-read"); },
-  "navigation-start"() { announce("Đang mở chỉ đường minh họa đến Km01+240"); },
-  "save-defect"() { announce("Đã lưu lỗi mới vào chuyến khảo sát cục bộ"); renderWorkspace("field-discovery"); },
-  "finish-survey"() { announce("Đã kết thúc chuyến khảo sát · 0 lỗi mới"); },
-  "calculate-volume"() {
-    const l = Number(byId("measure-l")?.value || 0), w = Number(byId("measure-w")?.value || 0), d = Number(byId("measure-d")?.value || 0);
-    const value = (l * w * d / 1000000).toFixed(4).replace(".", ",");
-    if (byId("volume-value")) byId("volume-value").textContent = value;
-    announce("Đã tính thể tích " + value + " mét khối");
-  },
-  capture() { announce("Đã chụp ảnh minh họa · đủ 3 ảnh cho nhóm đang chọn"); },
-  "toggle-capture"(button) { button.textContent = button.textContent.includes("Sau") ? "Đổi loại ảnh" : "Đang chụp sau sửa"; announce("Đã chuyển nhóm ảnh"); },
-  "submit-complete"() { announce("Hồ sơ hoàn thành đã vào hàng đợi đồng bộ cục bộ"); },
-  "sync-now"() { announce("Chưa có mạng · hồ sơ vẫn được giữ trong hàng đợi"); },
-  "sync-item"(button) { announce("Đã mở mục " + button.dataset.value + " trong hàng đợi"); },
-  back() { history.back(); },
   segment(button) {
     state.filters.group = button.dataset.value;
     if (state.filters.acceptance === "rejected") state.filters.acceptance = "all";
@@ -625,7 +452,7 @@ const actions = {
   filters: filtersSheet,
   "clear-filters"() {
     resetFilters();
-    if (sheet.open) sheet.close();
+    if (sheet.open) dismiss();
     else byId("filter-toggle").focus({ preventScroll: true });
   },
   refresh: runRefresh,
@@ -645,21 +472,10 @@ document.addEventListener("submit", event => {
   const form = event.target;
   state.filters.acceptance = form.elements.acceptance.value;
   state.filters.mode = state.filters.acceptance === "rejected" ? "all" : form.elements.mode.value;
-  sheet.close();
+  dismiss();
   renderTasks();
   announce("Đã áp dụng bộ lọc");
 });
 byId("search").addEventListener("input", event => scheduleSearch(event.target.value));
-sheet.addEventListener("close", () => {
-  if (sheetOpener?.isConnected) sheetOpener.focus({ preventScroll: true });
-});
-window.addEventListener("popstate", event => show(event.state || { screen: "home" }, false));
 document.addEventListener("visibilitychange", () => { if (!document.hidden && refreshClock()) renderContents(); });
 window.setInterval(() => { if (refreshClock()) renderContents(); }, 15000);
-
-for (const element of document.querySelectorAll("[data-icon]")) element.insertAdjacentHTML("afterbegin", icon(element.dataset.icon));
-let theme = "dark";
-try { if (localStorage.getItem("roadguard.theme") === "light") theme = "light"; } catch { /* Retain default. */ }
-applyTheme(theme);
-history.replaceState(state.current, "");
-renderContents();
