@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -36,6 +36,7 @@ import { CREW_NOTIFICATIONS, CREW_SYNC_DETAILS } from '../../src/constants/route
 import { crewTaskDisplayCode, displayCode } from '../../src/utils/display-code';
 import { fieldRecoveryDestination, fieldRecoveryForTask, fieldRecoverySummary, fieldRecoveryTitle } from '../../src/api/crewFieldTaskRecovery';
 import { useCrewFieldTaskRecovery } from '../../src/hooks/useCrewFieldTaskRecovery';
+import type { CrewRepairPresentationSource } from '../../src/hooks/useRepairBootstrap';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -196,7 +197,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
   </Card>;
 }
 /** Mount children only after an owner-scoped detail read. A new sid unmounts old task UI. */
-type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number) => React.ReactNode } |
+type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number, onlineSource?: CrewRepairPresentationSource) => React.ReactNode } |
   { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
 function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
 const onlineTaskReads = new WeakSet<CrewTask>();
@@ -295,6 +296,11 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   }, [inbox.enabled, validIds, detailReadKey, refetch]));
   const task = inbox.enabled && validIds && (!query.isError || localDraft && crewLocalReadUnavailable(query.error)) ? query.data : undefined;
   const verified = task && detailRead?.key === detailReadKey && detailRead.task === task ? detailRead : null;
+  const onlineTask = verified?.online ? verified.task : undefined;
+  const actor = inbox.user?.id;
+  const onlineSource = useMemo(() => onlineTask && inbox.scope && actor ? {
+    task: onlineTask, identity: { actor, scope: inbox.scope, environment: inbox.environment, projectId, taskId: id },
+  } : undefined, [onlineTask, inbox.scope, actor, inbox.environment, projectId, id]);
   const retainTask = localDraft && verified?.online && !query.isFetching && !query.isError ? verified.task : null;
   useFocusEffect(useCallback(() => {
     if (!retainTask) return;
@@ -337,7 +343,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     // Only this mounted boundary's current online read enables online actions.
     ? localDraft && props.localDraftFallback && (readUnavailable || (verified && !verified.online))
       ? props.localDraftFallback(task, () => { void refetch({ cancelRefetch: false }); }, query.isFetching)
-      : verified ? props.children(task, editorRevision) : <ActivityIndicator color={colors.secondary} />
+      : verified ? props.children(task, editorRevision, onlineSource) : <ActivityIndicator color={colors.secondary} />
     : verified?.online && isOperational(task) ? props.children(task) : null}</React.Fragment>;
 }
 

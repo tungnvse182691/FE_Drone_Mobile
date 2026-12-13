@@ -2,14 +2,26 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 function load(file,deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,require:n=>deps[n]??(n==='axios'?require('axios'):{}),Date});return m.exports;}
 const project=randomUUID(),task=randomUUID(),actor=randomUUID(),pkg=randomUUID(),item=randomUUID(),measure=randomUUID(),version='AAAAAAAAB9E=';
 const identity={actor,role:'REPAIR_CREW'},resource={projectId:project,packageId:pkg,itemId:item};
-function harness(){let active=true,body={measureIds:[measure]},tag=`"${version}"`,requests=[];
+function harness(readMeasure){let active=true,body={measureIds:[measure]},tag=`"${version}"`,requests=[];
  const detail={assignmentId:randomUUID(),repairContext:{...resource,packageId:pkg,itemId:item,bindingId:randomUUID(),itemVersion:version,finalDecision:null,reviewRequests:[]}};
  const view={id:measure,projectId:project,responsibleActorId:actor,version,checks:[],warnings:[],acknowledgements:[],eligibleEvidenceLinks:[{fileId:randomUUID(),evidenceLinkId:randomUUID()}]};
  const api={isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/.test(x),isRepairItemVersion:x=>x===version,validateCrewTaskDetail:()=>{},getFieldInspectionTaskDetailReal:async()=>({data:detail,etag:tag})};
- const client={get:async path=>{requests.push(path);return {data:path.endsWith('/safety-measures')?body:view,headers:{etag:tag}};}};
+ const client={get:async path=>{requests.push(path);return {data:path.endsWith('/safety-measures')?body:readMeasure?await readMeasure(path.split('/').at(-1),view):view,headers:{etag:tag}};}};
  const a=load('src/api/crewSafetyWorkflow.ts',{'./crewApi':api,'./client':{apiClient:client},'../offline/upload-queue':{sameQueueIdentity:()=>active}});
  return {a,view,detail,requests,setBody:v=>body=v,setActive:v=>active=v};
 }
+test('Crew safety reads at most two measures at once, with stable list order',async()=>{
+ const ids=Array.from({length:5},randomUUID),started=[];let inFlight=0,peak=0;
+ const h=harness(async(id,view)=>{
+  started.push(id);peak=Math.max(peak,++inFlight);
+  await new Promise(resolve=>setTimeout(resolve,ids.indexOf(id)%2?1:8));
+  inFlight--;return {...view,id};
+ });
+ h.setBody({measureIds:ids});
+ const result=await h.a.readAssignedRepairFacts(identity,project,task);
+ assert.equal(peak,2);assert.deepEqual(started,ids);
+ assert.deepEqual(Array.from(result.measures,row=>row.data.id),ids);
+});
 test('Crew discovery uses assigned item list and returns verified link/file mapping',async()=>{const h=harness();const r=await h.a.readAssignedRepairFacts(identity,project,task);assert.equal(r.measures[0].data.id,measure);assert.equal(r.measures[0].data.eligibleEvidenceLinks[0].fileId,h.view.eligibleEvidenceLinks[0].fileId);assert.equal(h.requests[0],`/projects/${project}/repair-packages/${pkg}/items/${item}/safety-measures`);});
 test('Crew discovery accepts empty measure list, rejects duplicate or invalid IDs',async()=>{const h=harness();h.setBody({measureIds:[]});assert.equal((await h.a.readAssignedRepairFacts(identity,project,task)).measures.length,0);h.setBody({measureIds:[measure,measure]});await assert.rejects(h.a.readAssignedRepairFacts(identity,project,task),/safety_list_invalid/);h.setBody({measureIds:['fake']});await assert.rejects(h.a.readAssignedRepairFacts(identity,project,task),/safety_list_invalid/);});
 test('Crew safety accepts multiple eligible links for a file but rejects duplicate/invalid link IDs',async()=>{const h=harness();h.view.eligibleEvidenceLinks.push({...h.view.eligibleEvidenceLinks[0],evidenceLinkId:randomUUID()});await h.a.readSafetyMeasure(identity,{...resource,measureId:measure});h.view.eligibleEvidenceLinks.push({...h.view.eligibleEvidenceLinks[0]});await assert.rejects(h.a.readSafetyMeasure(identity,{...resource,measureId:measure}),/safety_readback_invalid/);h.view.eligibleEvidenceLinks=[{fileId:randomUUID(),evidenceLinkId:'fake'}];await assert.rejects(h.a.readSafetyMeasure(identity,{...resource,measureId:measure}),/safety_readback_invalid/);});

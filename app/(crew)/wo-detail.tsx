@@ -5,7 +5,8 @@ import { readCurrentSignedFastTrackStart, readCurrentSignedRepairClaim, readCurr
 import { fastTrackTimeReadback, fastTrackReason, measurementNames, type DraftIssue } from '../../src/api/crewFastTrackFeedback';
 import { measurementSubmitFeedback } from '../../src/utils/crew-draft-feedback';
 import { CREW_FIELD_REVIEW } from '../../src/constants/routes';
-import { useRepairBootstrap } from '../../src/hooks/useRepairBootstrap';
+import { useRepairBootstrap, type CrewRepairPresentationSource } from '../../src/hooks/useRepairBootstrap';
+import { readRepairHistoryOverview } from '../../src/api/crewRepairHistory';
 import { CrewRepairFacts } from '../../src/components/crew/CrewRepairFacts';
 import { currentRepairIdentity, sameRepairIdentity, repairAssessmentMatchesDraft, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
 import { prepareRepairAssessment, prepareRepairStart, prepareRepairFinish, prepareRepairAttempt, dispatchRepair, resolveRepairRejection, readRepairFieldDraft, readRepairHistory, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
@@ -97,8 +98,8 @@ export default function CrewWoDetailScreen() {
   const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
   return <CrewTaskBoundary operational={false} localDraft localDraftFallback={(task, refresh, refreshing) =>
-    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision) => <CrewFieldActions
-    key={JSON.stringify([task.detail?.assignmentId, task.etag])} task={task} editorRevision={editorRevision} openLateClaim={params.lateClaim==='1'} />}</CrewTaskBoundary>;
+    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource) => <CrewFieldActions
+    key={JSON.stringify([task.detail?.assignmentId, task.etag])} task={task} editorRevision={editorRevision} onlineSource={onlineSource} openLateClaim={params.lateClaim==='1'} />}</CrewTaskBoundary>;
 }
 
 /** This transport-only route opens a validated existing draft. It grants no
@@ -203,12 +204,16 @@ export function crewDetailPresentation(status: string | null | undefined, comman
     fieldLabel: state?.fieldLabel && !reviewBlock ? state.fieldLabel : null };
 }
 
-function CrewFieldActions({ task, editorRevision, openLateClaim = false }: { task: CrewTask; editorRevision?: number; openLateClaim?: boolean }) {
+function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = false }: {
+  task: CrewTask; editorRevision?: number; onlineSource?: CrewRepairPresentationSource; openLateClaim?: boolean;
+}) {
   const router = useRouter();
   const identity = useCrewIdentity();
-  const [fresh, setFresh] = useState(task);
+  const [readback, setReadback] = useState<{ basis: CrewTask; value: CrewTask }>();
+  const fresh = readback?.basis === task ? readback.value : task;
   const [record, setRecord] = useState<FieldCommandRecord | null>(null);
-  const [ready, setReady] = useState(false);
+  const [readyTask, setReadyTask] = useState<CrewTask | null>(null);
+  const ready = readyTask === task;
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
   const [showTechnical, setShowTechnical] = useState(false);
@@ -225,15 +230,15 @@ function CrewFieldActions({ task, editorRevision, openLateClaim = false }: { tas
   const apply = useCallback((result: FieldCommandRecord) => {
     if (currentCrewScope() !== scope) return;
     setRecord(result);
-    if (result.task && result.etag) setFresh(previous => ({ ...previous, detail: result.task, coordinates: crewDefectCoordinates(result.task!.defectTarget), status: result.task!.status ?? '', version: result.task!.version!, etag: result.etag }));
+    if (result.task && result.etag) setReadback({ basis: task, value: { ...task, detail: result.task, coordinates: crewDefectCoordinates(result.task.defectTarget), status: result.task.status ?? '', version: result.task.version!, etag: result.etag } });
     setNotice(result.phase === 'rejected' ? 'Máy chủ từ chối thao tác. Hãy tải lại nhiệm vụ.' :
       result.phase === 'confirmed' && result.readbackStatus === 200 ? '' :
       result.phase === 'acknowledged' ? 'Máy chủ đã nhận lệnh. Cần kiểm tra kết quả.' :
       'Lệnh đã lưu trên máy. Cần kiểm tra kết quả trước khi tiếp tục.');
-  }, [scope]);
+  }, [scope, task]);
   useEffect(() => {
     let live = true;
-    setFresh(task);setReady(false);setRecord(null);setNotice('');
+    setReadyTask(null);setRecord(null);setNotice('');
     void (async () => {
       try {
         const journal = await fieldJournal(actor, task.projectId, task.id);
@@ -243,7 +248,7 @@ function CrewFieldActions({ task, editorRevision, openLateClaim = false }: { tas
           const result = await executeFieldCommand(saved, { ...journal, currentScope: currentCrewScope, currentActor: currentCrewActor }, false);
           if (live) apply(result);
         }
-        if (live && currentCrewScope() === scope) setReady(true);
+        if (live && currentCrewScope() === scope) setReadyTask(task);
       } catch { if (live && currentCrewScope() === scope) setNotice('Không đọc/đối soát được nhật ký lệnh. Tạm khóa gửi để tránh ghi trùng.'); }
     })();
     return () => { live = false; };
@@ -294,19 +299,19 @@ function CrewFieldActions({ task, editorRevision, openLateClaim = false }: { tas
         const response = await getFieldInspectionTaskDetailReal(task.projectId, task.id);
         if (currentCrewScope() !== scope) return;
         validateCrewTaskDetail(response.data, response.etag, task.projectId, task.id, actor);
-        setFresh(previous => ({ ...previous, detail: response.data, coordinates: crewDefectCoordinates(response.data.defectTarget), status: response.data.status ?? '', version: response.data.version!, etag: response.etag }));
+        setReadback({ basis: task, value: { ...task, detail: response.data, coordinates: crewDefectCoordinates(response.data.defectTarget), status: response.data.status ?? '', version: response.data.version!, etag: response.etag } });
         setNotice('');
-        setReady(true);
+        setReadyTask(task);
         return;
       }
       phase = action ? 'send' : replay ? 'replay' : 'reconcile';
       const result = await executeFieldCommand(command, { ...journal, currentScope: currentCrewScope, currentActor: currentCrewActor }, !!action || replay);
       apply(result);
-      if (currentCrewScope() === scope) setReady(true);
+      if (currentCrewScope() === scope) setReadyTask(task);
     } catch (error) {
       if (currentCrewScope() === scope) {
         // Reload the persisted immutable intent even when POST has an unknown outcome.
-        try { const saved = await (await fieldJournal(actor, task.projectId, task.id)).read(); if (currentCrewScope() === scope) setRecord(saved); } catch { setReady(false); }
+        try { const saved = await (await fieldJournal(actor, task.projectId, task.id)).read(); if (currentCrewScope() === scope) setRecord(saved); } catch { setReadyTask(null); }
         setNotice(fieldTaskActionMessage(error, phase));
       }
     } finally { if (currentCrewScope() === scope) setBusy(false); }
@@ -416,9 +421,9 @@ function CrewFieldActions({ task, editorRevision, openLateClaim = false }: { tas
           </CrewPressable>
         </Card> : null}
         {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
-      {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.repairContext.bindingId])} projectId={task.projectId} taskId={task.id}/>:null}
-      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" /></Card> : null}
-      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} /></Card> : null}
+      {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.assignmentId,fresh.etag,fresh.detail.repairContext.bindingId,fresh.detail.repairContext.itemVersion])} projectId={task.projectId} taskId={task.id}/>:null}
+      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" presentation={onlineSource?.task === fresh ? onlineSource : undefined} /></Card> : null}
+      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} presentation={onlineSource?.task === fresh ? onlineSource : undefined} /></Card> : null}
       {!recovery && !checkingRecovery && !recoveryUnreadable ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id,fresh.detail?.assignmentId,fresh.detail?.version])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
         assignmentId={fresh.detail?.assignmentId} editorRevision={editorRevision}
         deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
@@ -461,7 +466,7 @@ export function RepairContractStatus({ task }: { task: CrewTask }) {
 }
 
 /** Validate the supplied FastTrack context before mounting the explicit repair workflow. */
-export function FastTrackRepairSummary({ task }: { task: CrewTask }) {
+export function FastTrackRepairSummary({ task, presentation }: { task: CrewTask; presentation?: CrewRepairPresentationSource }) {
   const detail = task.detail;
   if (detail?.mode !== 'CONDITIONAL_FT') return null;
   const ctx = detail.repairContext;
@@ -484,7 +489,7 @@ export function FastTrackRepairSummary({ task }: { task: CrewTask }) {
   </>;
   return <>
     <Text style={typography.titleMd}>Sửa chữa nhanh, có điều kiện</Text>
-    <NormalRepairBootstrap task={task} stage="overview" />
+    <NormalRepairBootstrap task={task} stage="overview" presentation={presentation} />
   </>;
 }
 
@@ -531,9 +536,11 @@ function assessmentDraftIssue(draft: FieldDraft): DraftIssue|undefined {
 }
 
 /** Explicit online repair commands. Legacy repair content remains unmounted. */
-export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; stage?:'all'|'progress'|'closeout'|'overview' }) {
+export function NormalRepairBootstrap({ task, stage='all', presentation }: {
+  task: CrewTask; stage?:'all'|'progress'|'closeout'|'overview'; presentation?: CrewRepairPresentationSource;
+}) {
   const router = useRouter();
-  const result = useRepairBootstrap(task.id, { projectId: task.projectId });
+  const result = useRepairBootstrap(task.id, { projectId: task.projectId, presentation: stage === 'overview' ? presentation : undefined });
   const identity=useCrewIdentity();
   const assessmentBlock=task.detail&&identity.user&&identity.scope?repairExecutionBlock(task.detail,task.etag??'',identity.user.id,'assessment'):'Phiên đội sửa chữa hoặc ngữ cảnh nhiệm vụ chưa hợp lệ.';
   const fastTrack=task.detail?.mode==='CONDITIONAL_FT';
@@ -554,18 +561,22 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
   const history=sameRepairIdentity(historyIdentity??{actor:'',scope:'',environment:'',projectId:'',taskId:''},live)?storedHistory:[];
   const draft=sameRepairIdentity(historyIdentity??{actor:'',scope:'',environment:'',projectId:'',taskId:''},live)?storedDraft:null;
   const active=useRef(false),lock=useRef(false);
+  const overviewRead = stage === 'overview' && !!presentation;
+  const loadSequence = useRef(0);
   const load=useCallback(async()=>{
     const i=currentRepairIdentity(task.projectId,task.id);if(!i)return;
+    const generation = ++loadSequence.current;
+    const valid = () => active.current && generation === loadSequence.current && sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id));
     setLoaded(false);setBusy(false);setSignedStarted(false);setSignedFinished(false);setSignedAssessmentId(null);setHistory([]);setHistoryIdentity(null);setConfirmation(null);setDraft(null);setNotice('');
     try {
-      const rows=await readRepairHistory(i,undefined,true);
-      if(!active.current||!sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))return;
+      const rows=overviewRead ? await readRepairHistoryOverview(i) : await readRepairHistory(i,undefined,true);
+      if(!valid())return;
       setHistoryIdentity(i);setHistory(rows);
       const activeRows=rows.filter(row=>!row.rejectionResolved);
       if(fastTrack&&rows.every(row=>row.rejectionResolved)&&task.detail?.repairContext?.status==='Assigned') {
         try {
           const source=await readCurrentSignedRepairAssessment(i,task.detail);
-          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedAssessmentId(source.assessmentId);
+          if(valid())setSignedAssessmentId(source.assessmentId);
         }catch(error){
           // Only bounded codes are logged; never journal content or user data.
           const code=(error as Error)?.message;
@@ -573,29 +584,32 @@ export function NormalRepairBootstrap({ task, stage='all' }: { task: CrewTask; s
           console.warn(`[CrewHybridSource] ${code==='offline_repair_predecessor_required'?'predecessor':code==='repair_assessment_source_changed'?'source_changed':'unavailable'}:${['invalid_effect_id','no_reconciled_batch','reg_or_device_mismatch','scope_unconfirmed','op_mismatch','snapshot_binding_mismatch','verified_missing','receipt_missing','outcome_mismatch','multiple_matches'].includes(stage??'')?stage:'none'}`);
         }
       }
+      if(!valid())return;
       if(fastTrack&&task.detail?.repairContext?.status==='InProgress'&&!activeRows.length) {
         try {
           await readCurrentSignedFastTrackStart(i,task.detail,true);
-          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedStarted(true);
+          if(valid())setSignedStarted(true);
         }catch{/* Online FINISH requires a current snapshot and signed START receipt. */}
       }
+      if(!valid())return;
       if(task.detail&&!activeRows.some(row=>row.operation==='finish')&&
         (fastTrack||activeRows.every(row=>row.operation==='attempt'||row.operation==='supplement'))) {
         try {
           const claim=await readCurrentSignedRepairClaim(i,task.detail);
-          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setSignedFinished(activeRows.some(row=>row.operation==='attempt'||row.operation==='supplement')||claim.itemVersion===task.detail.repairContext?.itemVersion);
+          if(valid())setSignedFinished(activeRows.some(row=>row.operation==='attempt'||row.operation==='supplement')||claim.itemVersion===task.detail.repairContext?.itemVersion);
         }catch{/* No signed proof: existing online guards remain closed. */}
       }
+      if(!valid())return;
       try {
         const field=await readRepairFieldDraft(i);
-        if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setDraft(field);
+        if(valid())setDraft(field);
       }catch{
-        if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setNotice('Nháp đo kiểm cũ được giữ riêng để đối soát. Lịch sử sửa chữa không bị xóa; không tự nhận nháp phiên cũ.');
+        if(valid())setNotice('Nháp đo kiểm cũ được giữ riêng để đối soát. Lịch sử sửa chữa không bị xóa; không tự nhận nháp phiên cũ.');
       }
-      if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setLoaded(true);
-    }catch(e){if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setNotice(repairErrorMessage(e));}
-  },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment]);
-  useFocusEffect(useCallback(()=>{active.current=true;void load();return()=>{active.current=false;};},[load]));
+      if(valid())setLoaded(true);
+    }catch(e){if(valid())setNotice(repairErrorMessage(e));}
+  },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment,overviewRead]);
+  useFocusEffect(useCallback(()=>{active.current=true;void load();return()=>{active.current=false;++loadSequence.current;};},[load]));
   const pending=history.find(c=>!['CONFIRMED','REJECTED'].includes(c.phase));
   const assessment=history.filter(c=>c.operation==='assessment'&&c.phase==='CONFIRMED').at(-1);
   const signedStartReady=!!historyIdentity&&sameRepairIdentity(historyIdentity,live)&&signedStarted;

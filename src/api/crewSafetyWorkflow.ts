@@ -85,7 +85,12 @@ export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:s
   const resource={projectId,packageId:context.packageId,itemId:context.itemId};
   const ids=await listCrewSafetyMeasures(identity,resource);
   const measures:Awaited<ReturnType<typeof readSafetyMeasure>>[]=[];
-  for(const measureId of ids)measures.push(await readSafetyMeasure(identity,{...resource,measureId}));
+  for (let start = 0; start < ids.length; start += 2) {
+    const batch = await Promise.all(ids.slice(start, start + 2).map(measureId =>
+      readSafetyMeasure(identity, { ...resource, measureId })));
+    crewReadGuard(identity);
+    measures.push(...batch);
+  }
   const after=await api.getFieldInspectionTaskDetailReal(projectId,taskId);crewReadGuard(identity);
   api.validateCrewTaskDetail(after.data,after.etag,projectId,taskId,identity.actor);
   if(source!==JSON.stringify([after.etag,after.data.assignmentId,after.data.repairContext]))throw Error('crew_repair_source_changed');

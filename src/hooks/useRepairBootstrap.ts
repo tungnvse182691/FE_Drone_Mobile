@@ -12,7 +12,7 @@ import {
 import { currentRepairIdentity, sameRepairIdentity, type RepairIdentity } from '../api/crewRepairDraft';
 import { useAuthStore } from '../store/auth';
 import { passwordSessionIdentity } from '../api/authApi';
-import type { CrewRepairContext, RepairAssessmentView, RepairAttemptIntakeView,
+import type { CrewRepairContext, CrewTask, FieldTaskViewFact, RepairAssessmentView, RepairAttemptIntakeView,
   RepairExecutionFinishView, RepairExecutionStartView } from '../api/crewApi';
 
 /** Ngữ cảnh sửa chữa đọc từ API-080 (nhánh nullable `repairContext` cho Crew NORMAL). */
@@ -25,6 +25,11 @@ export interface RepairBootstrap {
   /** Rowversion NGOÀI của task (API-095 dùng giá trị này), KHÔNG dùng cho lệnh sửa chữa. */
   taskVersion: string;
   repairContext: RepairContext | null;
+}
+
+export interface CrewRepairPresentationSource {
+  identity: RepairIdentity;
+  task: CrewTask;
 }
 
 /** Header bắt buộc cho mọi lệnh sửa chữa: If-Match = itemVersion của RepairItem. */
@@ -108,13 +113,17 @@ export async function readRepairBootstrap(
   if (!identity) throw syntheticError('crew_session_required', 401, 'A valid Crew session is required');
   const response = await getFieldInspectionTaskDetailReal(projectId, taskId);
   if (!sameRepairIdentity(identity, currentRepairIdentity(projectId, taskId))) throw syntheticError('crew_session_changed', 409, 'Crew session changed during read');
-  const view = response.data;
-  validateCrewTaskDetail(view, response.etag, projectId, taskId, identity.actor);
+  return projectRepairBootstrap(identity, response.data, response.etag);
+}
+
+function projectRepairBootstrap(identity: RepairIdentity, view: FieldTaskViewFact, etag: string): RepairBootstrap {
+  const { projectId, taskId } = identity;
+  validateCrewTaskDetail(view, etag, projectId, taskId, identity.actor);
   if (view.mode === 'CONDITIONAL_FT') {
-    try { validateFastTrackRepairContext(view, projectId, taskId, identity.actor, response.etag); }
+    try { validateFastTrackRepairContext(view, projectId, taskId, identity.actor, etag); }
     catch (error) { throw syntheticError('repair_context_invalid', 409, error instanceof Error ? error.message : 'FastTrack context invalid'); }
   } else if (view.repairContext) {
-    const reason = normalRepairBlock(view, response.etag, identity.actor, 'bootstrap');
+    const reason = normalRepairBlock(view, etag, identity.actor, 'bootstrap');
     if (reason) throw syntheticError('repair_context_invalid', 409, reason);
   }
   return {
@@ -189,26 +198,40 @@ export interface UseRepairBootstrapResult {
  */
 export function useRepairBootstrap(
   taskId: string,
-  options: { projectId?: string } = {},
+  options: { projectId?: string; presentation?: CrewRepairPresentationSource } = {},
 ): UseRepairBootstrapResult {
   const projectId = options.projectId ?? '';
-  const token = useAuthStore(s => s.token), user = useAuthStore(s => s.user), authStatus = useAuthStore(s => s.status);
+  const token = useAuthStore(s => s.token), user = useAuthStore(s => s.user);
+  const authenticated = useAuthStore(s => ['AUTHENTICATED', 'REFRESHING'].includes(s.status));
   const scope = passwordSessionIdentity(token);
   const identity = currentRepairIdentity(projectId, taskId);
+  const presentation = options.presentation;
   const [status, setStatus] = useState<RepairBootstrapStatus>('loading');
   const [bootstrap, setBootstrap] = useState<RepairBootstrap | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadedPresentation, setLoadedPresentation] = useState(presentation);
 
   const sequence = useRef(0);
   const mounted = useRef(false);
-  const load = useCallback(async () => {
+  const load = useCallback(async (reusePresentation: boolean) => {
     const request = ++sequence.current;
     const valid = () => mounted.current && sequence.current === request && !!identity && sameRepairIdentity(identity, currentRepairIdentity(projectId, taskId));
     setBootstrap(null);
     setStatus('loading');
     setErrorMessage(null);
+    setLoadedPresentation(presentation);
     try {
-      const next = await readRepairBootstrap(taskId, projectId);
+      let next: RepairBootstrap;
+      if (reusePresentation && presentation) {
+        const { task } = presentation;
+        if (!identity || !sameRepairIdentity(presentation.identity, identity) || !task.detail || !task.etag ||
+            task.projectId !== projectId || task.id !== taskId || task.version !== task.detail.version) {
+          throw syntheticError('crew_session_changed', 409, 'Crew detail generation changed');
+        }
+        next = projectRepairBootstrap(identity, task.detail, task.etag);
+      } else {
+        next = await readRepairBootstrap(taskId, projectId);
+      }
       if (!valid()) return;
       setBootstrap(next);
       setStatus('ready');
@@ -218,11 +241,12 @@ export function useRepairBootstrap(
       setErrorMessage(repairCommandErrorMessage(error));
       setStatus('error');
     }
-  }, [taskId, projectId, scope, user, authStatus]);
+  }, [taskId, projectId, scope, user?.id, user?.role_code, user?.must_change_password, authenticated, identity?.environment, presentation]);
+  const reload = useCallback(() => load(false), [load]);
 
   useEffect(() => {
     mounted.current = true;
-    void load();
+    void load(true);
     return () => {
       mounted.current = false;
       sequence.current++;
@@ -230,15 +254,15 @@ export function useRepairBootstrap(
   }, [load]);
 
   // Hide cached data immediately on actor/sid/environment change, before the next effect.
-  const visible = bootstrap && identity && sameRepairIdentity(bootstrap.identity, identity) ? bootstrap : null;
+  const visible = bootstrap && identity && loadedPresentation === presentation && sameRepairIdentity(bootstrap.identity, identity) ? bootstrap : null;
 
   return {
-    status,
+    status: (status === 'ready' && !visible) || loadedPresentation !== presentation ? 'loading' : status,
     bootstrap: visible,
     repairContext: visible?.repairContext ?? null,
     itemVersion: visible?.repairContext?.itemVersion ?? null,
     errorMessage,
-    reload: load,
+    reload,
   };
 }
 

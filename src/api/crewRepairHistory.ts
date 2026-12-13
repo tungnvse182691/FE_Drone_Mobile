@@ -44,10 +44,13 @@ export async function fresh(i: RepairIdentity,r: RepairRuntime,expected?: Repair
   r.api.validateCrewTaskDetail(response.data,response.etag,i.projectId,i.taskId,i.actor);
   const block=r.api.repairExecutionBlock(response.data,response.etag,i.actor,'bootstrap');
   if(block)throw Error(block);
-  const ctx=response.data.repairContext!;
-  if(expected && (expected.assignmentId!==response.data.assignmentId || expected.packageId!==ctx.packageId ||
-    expected.itemId!==ctx.itemId || expected.bindingId!==ctx.bindingId))throw Error('repair_binding_changed');
+  if (expected) assertRepairBinding(response.data, expected);
   return response;
+}
+function assertRepairBinding(task: api.FieldTaskViewFact, expected: RepairCommandIdentity) {
+  const ctx = task.repairContext!;
+  if (expected.assignmentId !== task.assignmentId || expected.packageId !== ctx.packageId ||
+      expected.itemId !== ctx.itemId || expected.bindingId !== ctx.bindingId) throw Error('repair_binding_changed');
 }
 export function validateRepairReceipt(c: RepairJournalRecord,data: Record<string,unknown>,etag: string) {
   const itemVersion=version(etag);
@@ -72,11 +75,8 @@ export function validateRepairReceipt(c: RepairJournalRecord,data: Record<string
   return {data,itemVersion};
 }
 /** Restore receipts only after current actor/binding checks; no POST or invented readback. */
-export async function readRepairHistory(i: RepairIdentity,r=repairRuntime(i),includeResolved=false) {
-  await fresh(i,r);
-  const j=await guarded(i,r,()=>r.journal(i)),rows=await guarded(i,r,()=>j.history());
-  for(const row of rows) {
-    const read=await fresh(i,r,row.identity);
+function verifyHistoryRow(row: RepairJournalRecord, task: api.FieldTaskViewFact) {
+    assertRepairBinding(task, row.identity);
     if(row.receipt)validateRepairReceipt(row,row.receipt.data,`"${row.receipt.itemVersion}"`);
     // CONFIRMED receipts are immutable history, not current item concurrency tokens.
     // Keep current actor/assignment/binding checks above. New commands and unresolved
@@ -85,8 +85,32 @@ export async function readRepairHistory(i: RepairIdentity,r=repairRuntime(i),inc
       const states=row.operation==='assessment'?['Assigned','InProgress','Submitted','Reviewed','Confirmed','CorrectionRequired']:
         ['attempt','supplement'].includes(row.operation)?['Submitted','Reviewed','Confirmed','CorrectionRequired']:
         ['InProgress','Submitted','Reviewed','Confirmed','CorrectionRequired'];
-      if(!row.receipt||!states.includes(read.data.repairContext!.status))throw Error('repair_reconciliation_pending');
+      if(!row.receipt||!states.includes(task.repairContext!.status))throw Error('repair_reconciliation_pending');
     }
+}
+
+export async function readRepairHistory(i: RepairIdentity,r=repairRuntime(i),includeResolved=false) {
+  await fresh(i,r);
+  const j=await guarded(i,r,()=>r.journal(i)),rows=await guarded(i,r,()=>j.history());
+  for(const row of rows) {
+    const read=await fresh(i,r,row.identity);
+    verifyHistoryRow(row, read.data);
   }
   return includeResolved?rows:rows.filter(row=>!row.rejectionResolved);
+}
+
+/** Overview only. Commands and recovery keep their own fresh reads and receipt reconciliation. */
+export async function readRepairHistoryOverview(i: RepairIdentity, r=repairRuntime(i)) {
+  const pin = (read: Awaited<ReturnType<typeof fresh>>) => {
+    const ctx = read.data.repairContext!;
+    return JSON.stringify([read.etag, read.data.assignmentId, ctx.packageId, ctx.itemId, ctx.bindingId, ctx.itemVersion, ctx.status]);
+  };
+  const before = await fresh(i, r);
+  const expected = pin(before);
+  const j = await guarded(i, r, () => r.journal(i));
+  const rows = await guarded(i, r, () => j.history());
+  if (!rows.length) return rows;
+  for (const row of rows) verifyHistoryRow(row, before.data);
+  if (expected !== pin(await fresh(i, r))) throw Error('repair_binding_changed');
+  return rows;
 }

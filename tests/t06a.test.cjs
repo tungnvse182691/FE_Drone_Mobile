@@ -211,9 +211,9 @@ test('T06A deep links to legacy execution screens never mount even with complete
     rawMode: 'INSPECT_AND_REPAIR', task_mode: 'INSPECT_AND_REPAIR',
     coordinates: { latitude: 10, longitude: 106 }, wo_code: 'server-WO', defect_type_code: 'POTH_DEEP' };
   assert.equal(a.crewTaskActionBlock(task), null); // Presentation guard alone would allow it.
-  let pathname = '/progress', mounted = 0;
+  let pathname = '/progress', mounted = 0, verifiedDetail = null;
   const react = { createElement: (type, props, ...children) => ({type, props, children}), useCallback: f => f,
-    useState: value => [value, () => {}] };
+    useMemo: f => f(), useState: value => [value === null ? verifiedDetail : value, () => {}] };
   const m = load('app/(crew)/tasks.tsx', {
     react,
     'react-native': { StyleSheet: { create: x => x }, Platform: { select: x => x.default } },
@@ -232,6 +232,9 @@ test('T06A deep links to legacy execution screens never mount even with complete
     }
   }
   assert.equal(mounted, 0);
+  m.CrewTaskBoundary({operational:false,children:()=>{mounted++;}});
+  assert.equal(mounted, 0, 'a new boundary cannot mount children from cache');
+  verifiedDetail = { key: JSON.stringify(['crew-task',context().scope,'',projectId,taskId,false]), task, online:true };
   m.CrewTaskBoundary({operational:false,children:()=>{mounted++;}});
   assert.equal(mounted, 1); // Read-only detail capability remains independent.
 });

@@ -6,6 +6,21 @@ const {harness,ids,version,next,load}=new Function('require',prefix+';return {ha
 function relogin(h){h.switch();const i=h.runtime.current();h.runtime.journal=identity=>h.journal.openRepairJournal(identity, h.runtime.current);return i;}
 // Expose production journal through the existing SQLite harness, without replacing its implementation.
 function fixture(){const h=harness();const ts=require('typescript'),vm=require('node:vm'),module={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/crewRepairDraft.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module,exports:module.exports,require:n=>({'./crewApi':h.api,'./crewOfflineProtocol':load('src/api/crewOfflineProtocol.ts'),'../offline/database':{openDatabase:()=>h.port,initDatabase:async()=>{}}}[n]??{})});h.journal=module.exports;return h;}
+test('repair overview history uses two reads for many rows and drops a superseded item version',async()=>{
+ const task={assignmentId:'assignment',repairContext:{packageId:'package',itemId:'item',bindingId:'binding',itemVersion:version,status:'Assigned'}};
+ const identity={actor:'crew',projectId:'project',taskId:'task'};
+ const rows=Array.from({length:8},()=>({identity:{...identity,...task.repairContext,assignmentId:task.assignmentId},phase:'UNKNOWN_OUTCOME'}));
+ let gets=0,changed=false;
+ const api={getFieldInspectionTaskDetailReal:async()=>{
+  gets++;return {etag:'"task-version"',data:{...task,repairContext:{...task.repairContext,itemVersion:changed&&gets%2===0?next:version}}};
+ },validateCrewTaskDetail(){},repairExecutionBlock:()=>null};
+ const {readRepairHistoryOverview}=load('src/api/crewRepairHistory.ts',{'./crewApi':api,'./crewRepairDraft':{sameRepairIdentity:(a,b)=>a===b}});
+ const runtime={current:()=>identity,api,journal:async()=>({history:async()=>rows})};
+ assert.equal((await readRepairHistoryOverview(identity,runtime)).length,8);assert.equal(gets,2);
+ changed=true;await assert.rejects(readRepairHistoryOverview(identity,runtime),/binding_changed/);assert.equal(gets,4);
+ changed=false;rows[5].identity.assignmentId='other';
+ await assert.rejects(readRepairHistoryOverview(identity,runtime),/binding_changed/);assert.equal(gets,5);
+});
 for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])test('HARDEN recovery immutable original '+phase,async()=>{
  const h=fixture(),j=await h.runtime.journal(),c=await j.prepare(h.command());
  if(phase!=='PREPARED')await j.transition(c.key,'PENDING');
