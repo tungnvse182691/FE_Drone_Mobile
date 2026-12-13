@@ -18,8 +18,8 @@ test('Supplement camera places shutter at bottom inside safe area with accessibl
  const s=screen('app/(reporter)/report-supplement.tsx',{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})}});
  s.h.login();s.render();await s.flush();
  const controls=s.nodes().find(n=>n.props?.testID==='camera-controls');assert.ok(controls);assert.equal(controls.type,'SafeAreaView');
- assert.deepEqual(Array.from(controls.props.edges),['top','bottom']);
- const footer=s.nodes().find(n=>n.props?.testID==='camera-footer');assert.equal(footer.props.style.marginTop,'auto');
+ assert.deepEqual(Array.from(controls.props.edges),['top','left','right']);
+ const footer=s.nodes().find(n=>n.props?.testID==='camera-footer');assert.equal(footer.type,'SafeAreaView');assert.deepEqual(Array.from(footer.props.edges),['bottom']);
  const close=s.nodes().find(n=>n.props?.accessibilityLabel==='Đóng camera');assert.ok(close.props.style.width>=48);assert.ok(close.props.style.height>=48);
  assert.equal(s.h.calls.length,0);s.unmount();
 });

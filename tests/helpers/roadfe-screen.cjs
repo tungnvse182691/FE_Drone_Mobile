@@ -134,6 +134,14 @@ function screen(file, options = {}) {
     if(name.endsWith('/api/authApi'))return{loginReal:options.login??(async()=>{throw Error('fixture not configured');}),extractProblemCode:e=>e?.code??'unknown'};
     if(name.endsWith('/api/reporterApi'))return{...h.api,...options.api,extractProblemCode:e=>e?.code??'unknown'};
     if(name.endsWith('/api/idempotency'))return {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
+    if (name.endsWith('/reporter/ReporterCameraModal')) {
+      const loaded = { exports: {} };
+      const component = fs.readFileSync(path.resolve(__dirname, '../../src/components/reporter/ReporterCameraModal.tsx'), 'utf8');
+      const code = ts.transpileModule(component, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React } }).outputText;
+      vm.runInNewContext(code, { module: loaded, exports: loaded.exports, React: react, require: n =>
+        n.endsWith('/design-tokens') ? h.load('src/design-tokens.ts') : modules[n] });
+      return factoryModules[name] = loaded.exports;
+    }
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
@@ -181,7 +189,7 @@ function screen(file, options = {}) {
     if (!n) return [];
     if (Array.isArray(n)) return n.flatMap(walk);
     if (typeof n !== 'object') return [];
-    if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type)))
+    if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type) || (m.ReporterCameraModal && m.ReporterCameraModal === n.type)))
       return [n, ...walk(n.type(n.props))];
     return [n, ...walk(n.type === 'SafeAreaScreen' ? n.props?.header : null), ...walk(n.props?.children)];
   };

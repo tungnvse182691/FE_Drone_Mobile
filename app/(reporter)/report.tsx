@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -15,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { CameraCapturedPicture, CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraCapturedPicture, type CameraView, useCameraPermissions } from 'expo-camera';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
@@ -24,6 +23,7 @@ import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { ReporterCameraModal } from '../../src/components/reporter/ReporterCameraModal';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -472,44 +472,17 @@ export default function ReporterReportScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <Modal visible={cameraOpen} animationType="slide" onRequestClose={closeCamera}>
-        <View style={styles.cameraModal}>
-          <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing="back" onCameraReady={() => setCameraReady(true)} />
-          <SafeAreaView testID="camera-controls" style={styles.cameraControls} edges={['top', 'bottom']}>
-          <View style={styles.cameraTopBar}>
-            <Pressable
-              onPress={closeCamera}
-              style={styles.cameraClose}
-              accessibilityRole="button"
-              accessibilityLabel="Đóng camera"
-            >
-              <MaterialIcons name="close" size={24} color={colors.onPrimary} />
-            </Pressable>
-            <Text style={[typography.titleMd, styles.cameraTitle]}>
-              Ảnh {photos.length + 1}/{MAX_PHOTOS}
-            </Text>
-            <View style={styles.cameraClose} />
-          </View>
-          {preparingPhoto ? <View testID="camera-processing-status" style={styles.cameraProcessing}>
-            <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.cameraProcessingText]}>
-              Đang chuẩn bị ảnh
-            </Text>
-          </View> : null}
-          <View testID="camera-footer" style={styles.cameraFooter}>
-            <Pressable
-              onPress={handleCapture}
-              disabled={!cameraReady || preparingPhoto}
-              style={({ pressed }) => [styles.shutter, pressed && styles.shutterPressed]}
-              accessibilityRole="button"
-              accessibilityLabel="Chụp ảnh"
-              testID="camera-shutter"
-            >
-              <MaterialIcons name="camera" size={28} color={colors.neutral} />
-            </Pressable>
-          </View>
-          </SafeAreaView>
-        </View>
-      </Modal>
+      <ReporterCameraModal
+        visible={cameraOpen}
+        cameraRef={cameraRef}
+        ready={cameraReady}
+        preparing={preparingPhoto}
+        photoNumber={photos.length + 1}
+        maxPhotos={MAX_PHOTOS}
+        onReady={() => setCameraReady(true)}
+        onClose={closeCamera}
+        onCapture={handleCapture}
+      />
     </SafeAreaView>
   );
 }
@@ -644,29 +617,4 @@ const styles = StyleSheet.create({
   fieldHint: { color: colors.secondary },
   descriptionField: { marginBottom: 0 },
   counter: { color: colors.secondary, textAlign: 'right', marginTop: spacing.xs },
-  cameraModal: { flex: 1, backgroundColor: colors.neutral },
-  cameraControls: { flex: 1 },
-  cameraTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.md,
-    backgroundColor: 'rgba(26, 29, 32, 0.7)',
-  },
-  cameraClose: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  cameraTitle: { color: colors.onPrimary },
-  cameraProcessing: { marginTop: spacing.sm, marginHorizontal: spacing.md, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, backgroundColor: 'rgba(36,29,25,0.8)' },
-  cameraProcessingText: { color: colors.onPrimary, textAlign: 'center' },
-  cameraFooter: { marginTop: 'auto', alignItems: 'center', paddingBottom: spacing.xl, paddingTop: spacing.lg },
-  shutter: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shutterPressed: { backgroundColor: colors.primaryDark },
 });
