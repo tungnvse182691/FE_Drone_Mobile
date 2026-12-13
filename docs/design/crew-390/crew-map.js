@@ -1,0 +1,167 @@
+"use strict";
+
+// Synthetic local geometry for the browser review. No device coordinates or remote tiles.
+let crewMap;
+function disposeCrewMap() {
+  crewMap?.map?.remove();
+  crewMap = undefined;
+}
+function mapScreen(t) {
+  return `<div class="map">
+    <div id="crew-map" aria-label="Bản đồ mẫu của ${t.code}"></div>
+    <span class="map-tag">Tuyến mẫu · ${t.code}</span>
+    <div class="map-tools" hidden>
+      ${button(icon("map"),"fit-route","","icon-button",'aria-label="Xem toàn tuyến"')}
+      ${button(icon("arrow"),"locate","","icon-button",'aria-label="Vị trí Crew"')}
+    </div>
+    <p id="map-loading" role="status">Đang mở bản đồ…</p>
+  </div>
+  <div class="map-legend"><span><i></i>Tuyến giao</span><span><i></i>Vị trí Crew</span><span>MapLibre</span></div>
+  <section id="map-card" class="panel block" aria-live="polite"></section>`;
+}
+function mapData(t) {
+  const id=keyOf(t), survey=t.mode==="survey", normal=t.mode==="normal";
+  const route=[[-214,-290],[-150,-197],[-67,-155],[-32,-111],[-13,-32],[0,0],[36,43],[122,99],[155,155],[161,240],[202,294]];
+  const length=route.slice(1).reduce((sum,[x,y],i)=>sum+Math.hypot(x-route[i][0],y-route[i][1]),0);
+  const scale=survey?(id==="044"?10000:5000)/length:1;
+  // Metres around a fictional origin. 1 longitude degree varies with latitude.
+  const xy=([x,y])=>[106.57+x/109350,10.74+y/110610];
+  const along=([x,y])=>xy([x*scale,y*scale]);
+  const points=route.map(along);
+  const labels=survey?queuedFor(id).filter(d=>!d.summary).map(d=>types[d.type]):normal?bundle(id):[t.title];
+  const stops=labels.map((label,i)=>{
+    const position=points[labels.length===1?5:[1,5,8][i]];
+    // Give each simulated observation a stable position, even on long surveys.
+    const alongRoute=(1-1/(i+2))*10;
+    const j=Math.floor(alongRoute);
+    const observation=points[j].map((value,n)=>value+(points[j+1][n]-value)*(alongRoute-j));
+    const draft=normal?drafts.get(id+"-"+i):null;
+    return {label,position:survey?observation:position,photo:label==="Ổ gà"?"road.jpg":"crack.jpg",
+      status:survey||draft?.done?"Đã ghi":t.status==="supplement"?"Cần sửa lại":draft?.touched?"Đang làm":normal?"Chưa sửa":"Cần đo"};
+  });
+  const crew=along(survey?route[2]:labels.length===1?[-11,-14]:[-67,-155]);
+  return {id,points,stops,crew,survey,along};
+}
+function mapCard() {
+  const {t,stops,selected,survey,id}=crewMap;
+  const stop=stops[selected];
+  const choices=stops.length>1 && (stop||survey) ? button(icon("list")+" "+stops.length+" vị trí","map-list",id,"secondary-button"):"";
+  const title=stop ? (selected+1)+". "+stop.label : survey?"Khảo sát toàn tuyến":t.title;
+  const info=stop ? stop.status+" · Vòng đối chiếu 60 m" : survey?"A · Đầu tuyến  /  B · Cuối tuyến":"Chạm số trên tuyến để xem từng lỗi";
+  const distance=stop ? Math.round(Math.hypot((stop.position[0]-crewMap.crew[0])*109350,(stop.position[1]-crewMap.crew[1])*110610)) : 0;
+  const location=stops.length>1?t.location.split(" · ")[0]:t.location;
+  byId("map-card").innerHTML=`<div class="feature"><img src="${stop?.photo||"road.jpg"}" alt="Ảnh minh họa"><div><strong>${title}</strong>${hint(info)}</div></div>`+
+    hint(location+(stop?" · Cách Crew "+distance+" m":""))+
+    `<div class="${choices?"pair":"block"}">${choices}${stop||survey?primary(icon("arrow")+" Chỉ đường","directions",id):primary(icon("list")+" Chọn trong "+stops.length+" vị trí","map-list",id)}</div>`;
+}
+function directions(id) {
+  const current=crewMap?.id===id?crewMap:undefined;
+  const stop=current?.stops[current.selected];
+  const title=stop?(current.selected+1)+". "+stop.label:current?.survey?"Đầu tuyến A":taskBy(id).title;
+  openSheet("Chỉ đường",panel(title,hint(taskBy(id).location.split(" · ")[0])+
+    line("Điểm đi","Vị trí Crew mẫu")+line("Điểm đến",title))+
+    hint("Đây là điểm đến minh họa. Bản mẫu không mở ứng dụng dẫn đường.")+
+    (current?primary("Trở về bản đồ","close-sheet"):primary("Xem bản đồ","map",id)));
+}
+function focusStop(i) {
+  const {map,stops,pins}=crewMap;
+  const stop=stops[i];
+  crewMap.selected=i;
+  pins.forEach((pin,n)=>pin.setAttribute("aria-pressed",String(n===i)));
+  const data={type:"FeatureCollection",features:[]};
+  if (stop) {
+    const [lon,lat]=stop.position;
+    const ring=Array.from({length:65},(_,n)=>{
+      const a=2*Math.PI*(n%64)/64;
+      return [lon+60*Math.cos(a)/109350,lat+60*Math.sin(a)/110610];
+    });
+    data.features.push({type:"Feature",properties:{},geometry:{type:"Polygon",coordinates:[ring]}});
+    map?.jumpTo({center:stop.position,zoom:16.95});
+  }
+  crewMap.ring=data;
+  map?.getSource("zone")?.setData(data);
+  mapCard();
+}
+function fitRoute() {
+  const {map,points}=crewMap;
+  focusStop(-1);
+  map?.fitBounds([points[0],points.at(-1)],{padding:{left:41,right:76,top:58,bottom:39},duration:0});
+}
+Object.assign(actions,{
+  "fit-route":fitRoute,
+  locate() { crewMap.map?.jumpTo({center:crewMap.crew,zoom:17}); },
+  "map-list"() {
+    openSheet("Vị trí trên tuyến",crewMap.stops.map((s,i)=>item("map",(i+1)+". "+s.label,s.status,"map-stop",i)).join(""));
+  },
+  "map-stop"(b) {
+    if (sheet.open) dismiss();
+    focusStop(Number(b.dataset.value));
+  }
+});
+async function mountCrewMap(t) {
+  const ctx=crewMap={t,...mapData(t),pins:[],selected:-1};
+  const el=byId("crew-map"), message=byId("map-loading");
+  const single=ctx.stops.length===1&&!ctx.survey;
+  focusStop(single?0:-1);
+  const unavailable=()=>{
+    if (crewMap!==ctx) return;
+    message.hidden=false;
+    message.textContent="Không mở được bản đồ mẫu. Kiểm tra WebGL và máy chủ preview.";
+    document.querySelector(".map-tools").hidden=true;
+  };
+  try {
+    const gl=await import("./lib/maplibre-gl.mjs");
+    if (crewMap!==ctx) return;
+    const color=name=>getComputedStyle(el).getPropertyValue("--"+name).trim();
+    const path=(coordinates)=>({type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"LineString",coordinates}}});
+    const streets=[];
+    for (let i=-8;i<=8;i++) {
+      streets.push([[-1200,i*94-370],[1200,i*94+370]].map(ctx.along));
+      streets.push([[i*118+240,-1200],[i*118-240,1200]].map(ctx.along));
+    }
+    const lineLayer=(id,source,paint,width)=>({id,type:"line",source,layout:{"line-cap":"round","line-join":"round"},
+      paint:{"line-color":color(paint),"line-width":width}});
+    const map=ctx.map=new gl.Map({
+      container:el,center:ctx.points[5],zoom:16,minZoom:10,maxZoom:19,attributionControl:false,
+      dragRotate:false,touchPitch:false,pitchWithRotate:false,refreshExpiredTiles:false,
+      style:{version:8,sources:{
+        streets:{type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"MultiLineString",coordinates:streets}}},
+        water:path([[-520,66],[-315,112],[-228,147],[-130,149],[-26,192],[320,301],[550,253]].map(ctx.along)),
+        route:path(ctx.points),zone:{type:"geojson",data:ctx.ring}
+      },layers:[
+        {id:"base",type:"background",paint:{"background-color":color("surface-muted")}},
+        lineLayer("water","water","water",32),lineLayer("streets","streets","canvas",8),
+        lineLayer("border","route","surface",15),lineLayer("road","route","selected",6),
+        {id:"area",type:"fill",source:"zone",paint:{"fill-color":color("accent"),"fill-opacity":0.15}},
+        {id:"radius",type:"line",source:"zone",paint:{"line-color":color("accent-ink"),"line-width":2,"line-dasharray":[3,3]}}
+      ]}
+    });
+    map.on("error",unavailable);
+    map.once("load",()=>{
+      if (crewMap!==ctx) return;
+      message.hidden=true;
+      document.querySelector(".map-tools").hidden=false;
+      el.dataset.ready="true";
+    });
+    const marker=(element,position)=>new gl.Marker({element}).setLngLat(position).addTo(map);
+    for (const [text,point] of [["A",ctx.points[0]],["B",ctx.points.at(-1)],["",ctx.crew]]) {
+      const node=document.createElement("span");
+      node.className=text?"endpoint":"crew-dot";
+      node.textContent=text;
+      node.setAttribute("aria-label",text==="A"?"Đầu tuyến":text==="B"?"Cuối tuyến":"Vị trí Crew");
+      marker(node,point);
+    }
+    ctx.stops.forEach((s,i)=>{
+      const pin=document.createElement("button");
+      pin.type="button";
+      pin.className="stop-pin";
+      pin.dataset.action="map-stop";
+      pin.dataset.value=String(i);
+      pin.setAttribute("aria-label",(i+1)+". "+s.label+" · "+s.status);
+      pin.innerHTML=`<span>${i+1}</span>`;
+      ctx.pins.push(pin);
+      marker(pin,s.position);
+    });
+    if (single) focusStop(0); else fitRoute();
+  } catch { unavailable(); }
+}

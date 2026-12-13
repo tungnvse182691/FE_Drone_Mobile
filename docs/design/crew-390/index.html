@@ -14,8 +14,10 @@
   </script>
   <title>RoadGuard · Công việc hiện trường</title>
   <link rel="icon" href="../../../assets/logo_hoanghai_icon.png">
+  <link rel="stylesheet" href="lib/maplibre-gl.css">
   <link rel="stylesheet" href="preview.css">
   <script src="preview.js" defer></script>
+  <script src="crew-map.js" defer></script>
   <script src="studio.js" defer></script>
 </head>
 <body>
@@ -74,15 +76,15 @@
         </div>
         <div id="active-filters" class="active-filters" hidden></div>
         <div id="tasks-results" class="results"></div>
-        <button type="button" id="local-draft" class="dashed" data-action="drafts">Xem bản nháp</button>
       </section>
       <section class="screen" id="workspace" aria-labelledby="page-title" hidden></section>
     </main>
 
+    <button type="button" id="local-draft" data-action="continue" hidden></button>
     <nav class="dock" aria-label="Điều hướng Crew">
       <button type="button" data-action="nav" data-value="home" aria-label="Trang chủ" aria-current="page"><span data-icon="home"></span><span>Trang chủ</span></button>
       <button type="button" data-action="nav" data-value="tasks" aria-label="Công việc"><span data-icon="list"></span><span>Công việc</span></button>
-      <button type="button" data-action="nav" data-value="sync" aria-label="Đồng bộ"><span data-icon="sync"></span><span>Đồng bộ</span></button>
+      <button type="button" data-action="nav" data-value="sync" aria-label="Đồng bộ"><span data-icon="sync"><b id="queue-count" hidden></b></span><span>Đồng bộ</span></button>
       <button type="button" data-action="nav" data-value="profile" aria-label="Hồ sơ"><span data-icon="person"></span><span>Hồ sơ</span></button>
     </nav>
   </div>

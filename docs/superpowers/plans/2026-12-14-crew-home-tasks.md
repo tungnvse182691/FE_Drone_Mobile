@@ -40,6 +40,22 @@ Nếu phiên Codex chưa nhận được công cụ, kiểm tra `codex mcp get r
 
 ### Bản đang chờ duyệt · Hoàng Hải trên bố cục Minimal Studio · 14/12/2026
 
+#### Điều hướng và bản đồ Crew
+
+- Bốn tab giữ vị trí cuộn trong phiên. Chạm lại tab đang mở để về đầu trang. Thanh Tiếp tục phía trên bốn tab mở lại việc đang dở, cho chọn khi có nhiều bản nháp. Đồng bộ đếm các mục trong hàng đợi, kể cả bản ghi kết thúc gói. Nhãn màu đỏ chỉ xuất hiện khi bật mô phỏng lỗi. Tải lại trang sẽ xóa dữ liệu mẫu.
+- Chạy từ thư mục Mobile bằng `python docs/design/crew-390/serve.py "D:/Project FE/FE_Drone_Web/node_modules/maplibre-gl/dist"`. Có thể thay đối số bằng thư mục dist của MapLibre GL JS 6.11.2 trên máy khác. Máy chủ chỉ phục vụ tài nguyên mẫu và thư viện tại 127.0.0.1. Không cài gói cho ứng dụng.
+- MapLibre hiển thị hình học mẫu cục bộ, chưa dùng GPS thật, bản đồ nền địa lý, API hoặc tính lộ trình. Điểm A là đầu tuyến, B là cuối tuyến. Vòng 60 m lấy tâm tại lỗi đã chọn, dùng để đối chiếu. Khoảng cách hiển thị là đường thẳng mô phỏng. Không dùng vòng này để tự ghép lỗi hoặc thay cho kiểm tra phạm vi bảo hành.
+
+| Màn hình | Cách thử trong bản mẫu | Phạm vi cần góp ý |
+| --- | --- | --- |
+| Chi tiết nhiệm vụ và Bản đồ nhiệm vụ | [FIELD-041](http://127.0.0.1:4390/docs/design/crew-390/?map=041) mở sát lỗi, có nút xem cả tuyến và định vị Crew. Quay lại để xem chi tiết. | Có cần hiện bản đồ nhỏ ngay trong bảng chi tiết? |
+| Khảo sát tuyến | [FIELD-032](http://127.0.0.1:4390/docs/design/crew-390/?map=032) hiện cả tuyến và hai đầu. Ghi lỗi rồi mở lại để xem các điểm mẫu. | Có cần tô đoạn đã khảo sát hay chỉ cần điểm lỗi đã ghi? |
+| Tiến độ sửa chữa và Yêu cầu sửa lại | [FIELD-058](http://127.0.0.1:4390/docs/design/crew-390/?map=058) cho chọn điểm số hoặc danh sách. FIELD-038 mở gói sửa lại rồi xem vị trí. | Có cần mở thẳng hồ sơ thi công từ điểm đang chọn? |
+| Chỉ đường | Bảng trượt xác nhận điểm đi và điểm đến. Khi khảo sát chưa chọn lỗi, bản mẫu lấy đầu tuyến A. | Có cần cho chọn đầu A hoặc B? App hiện hành dùng Google Maps sau khi xác nhận. |
+| Lỗi mới, Đo và đánh giá | Đề xuất mở bản đồ theo yêu cầu từ biểu mẫu. | Lỗi mới cần đối chiếu phạm vi dọc tim tuyến giữa hai đầu. Đo lỗi đã giao cần đối chiếu vị trí gốc. |
+| Chụp bằng chứng, Xác nhận hoàn thành | Đề xuất giữ khung ngắm rộng, hiển thị tóm tắt GPS và mở đối chiếu theo mã lỗi khi cần. | Phân biệt độ chính xác của máy, khoảng cách đến tim tuyến và khoảng cách đến lỗi gốc. Fast Track dùng GPS trước sửa. |
+| Đồng bộ | Đề xuất chỉ báo dữ liệu tuyến đã sẵn sàng khi mất mạng. | Chưa kiểm chứng bản đồ ngoại tuyến trên thiết bị thật. |
+
 - Dùng Solar Orange cho lựa chọn, mã nhiệm vụ, tiến độ và hành động chính. Nền sáng Mineral Stone `#efece6`, tối Obsidian `#0e0c0d`. Mặc định tối, đổi nhanh bằng biểu tượng mặt trời hoặc mặt trăng ở đầu trang.
 - Thanh cố định phía dưới hiện biểu tượng và nhãn Trang chủ, Công việc, Đồng bộ, Hồ sơ. Các bước hiện trường chọn tab Công việc. Giữ thanh khi tìm kiếm và đo đạc. Theo bản đầu, bản đồ và camera dành trọn màn hình và có nút quay lại.
 - Kiểm tra Chrome DevTools ở 390 × 844 trên hai nền. Cả bốn tab chuyển đúng và cuộn được hết nội dung. Ba thẻ hôm nay nằm trọn phía trên thanh dưới ở cỡ chữ mặc định. Không có lỗi console. Thay đổi chỉ áp dụng cho bản mẫu Crew.

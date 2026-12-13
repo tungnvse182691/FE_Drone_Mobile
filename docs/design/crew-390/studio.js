@@ -21,6 +21,8 @@ const tabs = ["home", "tasks", "sync", "profile"];
 const types = ["Ổ gà","Nứt dọc","Nứt ngang","Nứt xiên","Nứt da cá sấu","Vị trí đã vá sửa"];
 const drafts = new Map();
 const queue = [];
+const activeTrips = new Set();
+let syncFailed = false;
 const events = new Map();
 const read = new Set();
 let online = true;
@@ -60,6 +62,42 @@ function renderSummary(items, more, now) {
     +metric("Chưa có hạn","undated",active.filter(t=>!t.due).length);
 }
 
+function continuations() {
+  const rows = [];
+  for (const d of drafts.values()) {
+    if (d.done || !d.touched || changes.get(d.id)==="queued") continue;
+    const step = d.repair ? (d.before<3?"Ảnh trước sửa":d.after<3?"Ảnh sau sửa":"Xác nhận") :
+      d.index==="new"?"Lỗi mới":"Đo và đánh giá";
+    rows.push({id:d.id, label:step+" · "+types[d.type], action:"repair", value:d.ref});
+  }
+  for (const id of activeTrips) {
+    if (changes.get(id)==="queued" || rows.some(r=>r.id===id)) continue;
+    const survey = taskBy(id).mode==="survey";
+    rows.push({id, label:survey?"Khảo sát tuyến":"Tiến độ sửa chữa", action:survey?"work":"package", value:id});
+  }
+  return rows;
+}
+function renderDock(tab) {
+  const rows=continuations(), bar=byId("local-draft");
+  bar.hidden = !tab || !rows.length;
+  if (!bar.hidden) {
+    const one=rows.length===1;
+    bar.innerHTML=`<span><b>${one?taskBy(rows[0].id).code:rows.length+" việc đang dở"}</b><small>${one?rows[0].label:"Chọn việc để tiếp tục"}</small></span><strong>Tiếp tục</strong>`;
+  }
+  const badge=byId("queue-count");
+  badge.hidden=!queue.length;
+  badge.textContent=queue.length>99?"99+":String(queue.length);
+  badge.classList.toggle("failed",syncFailed);
+  badge.closest("button").setAttribute("aria-label","Đồng bộ"+(queue.length?`, ${queue.length} mục đang chờ${syncFailed?", có lỗi":""}`:""));
+}
+function selectTab(screen) {
+  if (state.current.screen===screen) {
+    if (sheet.open) dismiss();
+    window.scrollTo(0,0);
+    return;
+  }
+  show({screen,top:state.scroll[screen]||0});
+}
 function renderContents() {
   renderHome();
   renderTasks();
@@ -80,17 +118,21 @@ function renderContents() {
     else el.removeAttribute("aria-current");
   }
   refreshForm();
-  const draftCount = Array.from(drafts.values()).filter(d=>!d.done && d.touched).length;
-  byId("local-draft").hidden ||= !draftCount;
-  byId("local-draft").textContent = `Xem bản nháp (${draftCount})`;
+  renderDock(tab);
 }
 
 function show(next, push = true) {
+  if (tabs.includes(state.current.screen)) state.scroll[state.current.screen]=window.scrollY;
+  if (["field-discovery","progress"].includes(next.screen)) activeTrips.add(next.id);
   if (push) {
     // Count the consecutive pages for this job, excluding temporary dialogs.
     next.jobDepth = next.id && state.current.id === next.id ? (state.current.jobDepth || 0) + 1 : 0;
     // Replace a temporary sheet entry when going forward, so Back skips the picker.
-    if (sheet.open) {
+    if (sheet.open && next.screen==="task-map" && byId("sheet-title").textContent===taskBy(next.id).code) {
+      sheet.close();
+      history.replaceState({...state.current,top:window.scrollY,detailId:next.id},"");
+      history.pushState(next,"");
+    } else if (sheet.open) {
       sheet.close();
       history.replaceState(next,"");
     } else {
@@ -137,6 +179,13 @@ window.addEventListener("popstate", e=>{
     return;
   }
   const next = e.state || {screen:"home"};
+  if (next.detailId) {
+    const {detailId,...parent}=next;
+    show(parent,false);
+    history.replaceState({...parent,overlay:true},"");
+    detail(detailId,true);
+    return;
+  }
   const old = drafts.get(next.ref);
   if (next.ref && !old) { show({screen:"home"},false); return; }
   if (old?.done || (next.id && changes.get(next.id)==="queued")) {
@@ -171,7 +220,7 @@ function picker() {
     `<div class="pair">${button(icon("flask")+" Dữ liệu","scenarios")}${button(icon("moon")+" Sáng / tối","theme")}</div>`+
     groups.map(([group,keys])=>`<h3>${group}</h3><div class="choices">${keys.map(k=>button(titles[k],"jump",k,"choice")).join("")}</div>`).join(""));
 }
-function detail(id) {
+function detail(id,restore=false) {
   const t=taskBy(id);
   const editable = ["working","accepted","supplement"].includes(t.status);
   const heading = `<div class="feature"><img src="${photoFor(t)}" alt=""><div><strong>${t.title}</strong>${hint(t.location)}</div></div>`;
@@ -185,7 +234,7 @@ function detail(id) {
   } else if (t.status==="queued") controls = primary("Xem hàng đợi","nav","sync");
   else if (t.status!=="rejected") controls = button("Xem nhật ký","timeline",id);
   openSheet(t.code,heading+line("Trạng thái",statusBadge(t))+line("Công việc",modes[t.mode] || "Lịch sử")+
-    line("Hạn nộp", t.due ? timedDate(t.due) : "Chưa có hạn")+controls);
+    line("Hạn nộp", t.due ? timedDate(t.due) : "Chưa có hạn")+controls,restore);
 }
 function receiving() {
   const list = pending();
@@ -241,29 +290,6 @@ function photoMenu() {
   openSheet("Chọn việc để chụp",hint("Ảnh mẫu được lưu theo từng lỗi trong phiên xem thử.")+
     (editable.map(t=>item("camera",t.code+" · "+modes[t.mode],t.location,"photo-job",keyOf(t))).join("") || hint("Chưa có việc có thể chụp.")));
 }
-function mapScreen(t) {
-  const marker = t.location.split(" · ").at(-1);
-  return `<div class="map">
-    <svg viewBox="0 0 340 380" aria-label="Minh họa tuyến đường và vị trí Crew" role="img">
-      <defs><pattern id="blocks" width="86" height="61" patternUnits="userSpaceOnUse" patternTransform="rotate(-23)">
-      <rect width="80" height="55" rx="7" fill="var(--map-block)"/><rect x="6" y="7" width="25" height="38" rx="3" fill="var(--map-building)"/>
-      <rect x="36" y="7" width="37" height="19" rx="3" fill="var(--map-building)"/></pattern></defs>
-      <rect width="340" height="380" fill="url(#blocks)"/>
-      <path d="M-5 50Q114 96 190 35T355 36" fill="none" stroke="var(--water)" stroke-width="25"/>
-      <path id="road" d="M-10 370 130 306Q158 296 157 266L157 177Q157 145 183 134L350 65" fill="none" stroke="var(--surface)" stroke-width="27"/>
-      <path d="M60 338 130 306Q158 296 157 266L157 177Q157 145 183 134L245 109" fill="none" stroke="var(--selected)" stroke-width="5" stroke-linecap="round"/>
-      <circle cx="245" cy="109" r="54" stroke="var(--selected)" stroke-dasharray="4 4" fill="var(--accent)" fill-opacity=".08"/>
-      <circle cx="245" cy="109" r="10" fill="var(--selected)" stroke="var(--surface)" stroke-width="4"/>
-      <circle cx="60" cy="338" r="10" fill="var(--surface)" stroke="var(--selected)" stroke-width="4"/>
-      <g font-size="13" font-weight="600" fill="var(--ink)"><text x="209" y="47">${marker}</text><text x="224" y="143">60 m</text><text x="23" y="369">Bạn ở đây</text></g>
-    </svg></div>` + panel(t.title,hint(t.location)+hint("Sơ đồ minh họa · Vòng 60 m quanh điểm đến.")+primary(icon("arrow")+" Xem chỉ đường","directions",keyOf(t)));
-}
-function directions(id) {
-  openSheet("Chỉ đường",hint(taskBy(id).location)+
-    `<ol class="timeline"><li>Đi thẳng dọc tuyến 350 m</li><li>Rẽ trái tại đường giao</li><li>Đi tiếp 120 m đến vị trí đánh dấu</li></ol>`+
-    hint("Lộ trình minh họa, không dùng để đi thực địa.")+
-    (state.current.screen==="task-map" ? primary("Trở về bản đồ","close-sheet") : primary("Xem bản đồ","map",id)));
-}
 const bundle = id => id==="038" ? ["Nứt ngang"] : ["Ổ gà","Nứt ngang","Nứt dọc"];
 const queuedFor = id => queue.filter(d=>d.id===id);
 function survey(t) {
@@ -278,7 +304,7 @@ function progress(t) {
   const id=keyOf(t), labels=bundle(id);
   const count=labels.filter((_,i)=>draftFor(id,String(i)).done).length;
   return panel(t.location,line("Đã xử lý",`${count}/${labels.length} lỗi`)+`<progress value="${count}" max="${labels.length}"></progress>`+
-    hint("PM xem xét khi đủ toàn bộ gói NORMAL."))+
+    hint("PM xem xét khi đủ toàn bộ gói NORMAL.")+button(icon("map")+" Xem vị trí lỗi","map",id,"plain"))+
     panel("Lỗi cần sửa",labels.map((label,i)=>{
       const d=draftFor(id,String(i));
       d.type=types.indexOf(label);
@@ -353,7 +379,9 @@ function camera(d,phase) {
 }
 function syncPage() {
   return panel(online?"Đang có mạng":"Đang ngoại tuyến",hint("Mô phỏng trên máy · Dữ liệu được xóa khi tải lại trang.")+
-    line("Chờ đồng bộ",queue.length+" mục")+button(online?"Thử mất mạng":"Bật kết nối mẫu","toggle-network","","plain"))+
+    line("Chờ đồng bộ",queue.length+" mục")+button(online?"Thử mất mạng":"Bật kết nối mẫu","toggle-network","","plain")+
+    (queue.length ? button(syncFailed?"Bỏ mô phỏng lỗi":"Mô phỏng lỗi đồng bộ","sync-error","","plain") : "")+
+    (syncFailed?hint("Gửi lỗi · Hồ sơ vẫn còn trong hàng đợi mẫu."):""))+
     panel("Trên thiết bị",item("sync","Hàng đợi",queue.length+" mục","queue-info","all")+
       item("file","Bản nháp","Tiếp tục thao tác đang dở","drafts","")+
       item("list","Chính sách","Xem quy tắc đã tải khi nhận việc","policy",""));
@@ -425,7 +453,7 @@ function finishJob(id,summary) {
   leaveJobPages({screen:"sync"});
 }
 function jump(route) {
-  if (tabs.includes(route)) return show({screen:route});
+  if (tabs.includes(route)) return selectTab(route);
   const first=draftFor("041");
   switch(route) {
     case "receiving": return receiving();
@@ -450,7 +478,14 @@ function jump(route) {
 Object.assign(actions,{
   "screen-picker": picker, receiving, notices, photo:photoMenu,
   jump:b=>jump(b.dataset.value),
-  nav:b=>show({screen:b.dataset.value}),
+  nav:b=>selectTab(b.dataset.value),
+  "sync-error"() { syncFailed=!syncFailed; renderContents(); },
+  continue() {
+    const rows=continuations();
+    if (rows.length!==1) return actions.drafts();
+    const row=rows[0];
+    actions[row.action]({dataset:{value:row.value}});
+  },
   back:()=>history.back(),
   "all-tasks"() { state.filters.group="active";resetFilters();show({screen:"tasks"}); },
   detail:b=>detail(keyOf(taskBy(b.dataset.value))),
@@ -564,8 +599,7 @@ Object.assign(actions,{
   "confirm-end":b=>finishJob(b.dataset.value,"Đã kết thúc khảo sát"),
   "queue-info":b=>queueInfo(b.dataset.value),
   drafts() {
-    const rows=Array.from(drafts.values()).filter(d=>!d.done&&d.touched);
-    openSheet("Bản nháp",rows.map(d=>item("file",taskBy(d.id).code+" · "+types[d.type],`${d.before+d.after} ảnh trong phiên mẫu`,"repair",d.ref)).join("")||hint("Chưa có bản nháp."));
+    openSheet("Việc đang dở",continuations().map(r=>item("file",taskBy(r.id).code,r.label,r.action,r.value)).join("")||hint("Chưa có việc đang dở."));
   },
   policy:()=>openSheet("Chính sách mẫu",hint("Áp dụng phiên bản đã giao theo nhiệm vụ. Xét từng lỗi độc lập.")+line("Loại lỗi","Ổ gà")+line("Dài × rộng × sâu tối đa","50 × 40 × 5 cm")+line("Thể tích tối đa","0,008 m³")+hint("Cần đạt cả bốn giới hạn và điều kiện kỹ thuật. Chỉ là ví dụ giao diện.")),
   appearance() {actions.theme();toast(document.documentElement.dataset.theme==="dark"?"Đã bật giao diện tối":"Đã bật giao diện sáng");}
@@ -573,7 +607,9 @@ Object.assign(actions,{
 
 function refreshForm() {
   const {screen,id}=state.current;
+  disposeCrewMap();
   byId("workspace").innerHTML=workspace(screen,id);
+  if (byId("crew-map")) mountCrewMap(taskBy(id));
   if (byId("volume-value")) updateMeasure(currentDraft());
 }
 byId("workspace").addEventListener("input",event=>{
@@ -594,3 +630,12 @@ applyTheme(document.documentElement.dataset.theme);
 history.scrollRestoration="manual";
 history.replaceState(state.current,"");
 renderContents();
+
+// Review links only open the three local examples. Back returns to the source.
+const mapExample = new URLSearchParams(location.search).get("map");
+if (["032","041","058"].includes(mapExample)) {
+  history.replaceState(state.current,"",location.pathname);
+  if (mapExample==="041") detail(mapExample);
+  else start(mapExample);
+  show({screen:"task-map",id:mapExample});
+}

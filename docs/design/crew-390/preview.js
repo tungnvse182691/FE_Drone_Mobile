@@ -282,8 +282,6 @@ function renderTasks() {
   filterLabel.innerHTML = labels.map(label => '<span class="badge">' + label + '</span>').join("") +
     (labels.length ? actionButton("Xóa lọc", "clear-filters") : "");
   byId("filter-toggle").classList.toggle("is-filtered", labels.length > 0);
-  byId("local-draft").hidden = !Array.from(drafts.values()).some(d=>d.touched && !d.done) ||
-    state.filters.group !== "active" || hasFilters() || !["ready", "pages", "partial"].includes(state.scenario);
 }
 
 function announce(text) {
@@ -324,9 +322,9 @@ function syncCalendarFocus() {
   if (selected) selected.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function openSheet(title, html) {
+function openSheet(title, html, restore = false) {
   byId("toast").hidden = true;
-  if (!sheet.open) {
+  if (!sheet.open && !restore) {
     sheetOpener = document.activeElement;
     history.replaceState({ ...state.current, top: window.scrollY }, "");
     history.pushState({ ...state.current, overlay: true }, "");

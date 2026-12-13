@@ -170,7 +170,27 @@ input,select { font-size:1rem; min-height:48px; padding:10px; width:100%; color:
 .active-filters { flex-wrap:wrap }
 .group-title { margin:4px 0 10px }
 .control.is-filtered,.glyph { background:var(--accent-surface); color:var(--accent-ink) }
-#local-draft { margin-top:14px }
+html:has(#local-draft:not([hidden])) { --dock-room:calc(175px + env(safe-area-inset-bottom)) }
+#local-draft {
+  position:fixed; z-index:2; inset-inline:0; bottom:calc(70px + max(8px,env(safe-area-inset-bottom)));
+  margin:auto; width:min(366px,calc(100% - 24px)); text-align:left; padding:8px 10px 8px 15px;
+  color:var(--ink); background:var(--surface); border:1px solid var(--accent-line); border-radius:16px;
+  box-shadow:var(--float); justify-content:space-between
+}
+#local-draft span { min-width:0; display:grid; gap:2px }
+#local-draft b { font:700 min(.9rem,17px) var(--mono); color:var(--accent-ink) }
+#local-draft small { color:var(--secondary); font-size:min(.8rem,16px); white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+#local-draft strong { font-size:min(.875rem,17px); white-space:nowrap; padding:10px 15px; border-radius:12px; color:var(--on-selected); background:var(--cta-bg) }
+body:has(#local-draft:not([hidden]))::after {
+  content:""; position:fixed; inset:auto 0 0; height:calc(125px + env(safe-area-inset-bottom));
+  background:var(--canvas); pointer-events:none; z-index:1;
+}
+.dock [data-icon=sync] { position:relative }
+#queue-count {
+  position:absolute; top:-5px; left:15px; min-width:18px; padding:2px 4px; border-radius:12px;
+  background:var(--rail-accent); color:var(--rail); font:700 11px/14px var(--ui);
+}
+#queue-count.failed { background:#b41538; color:white; outline:1px solid var(--rail-ink) }
 .block,.empty-state,.loading,.status-message { padding:15px }
 .block,.empty-state,.loading { gap:12px }
 .empty-state p,.status-message { color:var(--secondary) }
@@ -242,7 +262,26 @@ output { font-size:1.15rem }
 input::placeholder { color:var(--muted); opacity:1 }
 .toast { pointer-events:none }
 .map,.camera { overflow:hidden; border-radius:22px; background:var(--surface); position:relative }
-.map svg { display:block; width:100% }
+#crew-map { width:100%; height:clamp(320px,55dvh,490px); font-family:var(--ui) }
+.map-tag,.map-tools,#map-loading { position:absolute; z-index:1 }
+.map-tag { top:12px; left:12px; padding:8px 12px; border-radius:11px; font-size:.78rem; font-weight:650; background:var(--surface); pointer-events:none }
+.map-tools { display:grid; gap:8px; top:12px; right:12px }
+.map-tools button { box-shadow:var(--float) }
+#map-loading { inset:42% 12px auto; padding:12px; border-radius:12px; background:var(--surface); text-align:center }
+.map-legend,.map-legend span { display:flex; align-items:center; gap:6px; color:var(--secondary); font-size:min(.8rem,15px) }
+.map-legend { justify-content:space-between; margin:2px 5px }
+.map-legend i { width:17px; height:4px; border-radius:5px; background:var(--selected) }
+.map-legend span:nth-child(2) i,.crew-dot { width:12px; height:12px; background:var(--info); border-radius:50% }
+.crew-dot { width:17px; height:17px; border:3px solid var(--surface); box-shadow:0 0 0 6px color-mix(in srgb,var(--info) 20%,transparent) }
+.endpoint,.stop-pin span { display:grid; place-items:center; border-radius:50%; color:var(--surface); background:var(--ink); border:2px solid var(--surface); box-shadow:var(--float); font:700 14px var(--ui); width:28px; height:28px }
+.stop-pin { width:48px; height:48px; padding:0 }
+.stop-pin span { width:34px; height:34px; font-size:16px; color:var(--on-selected); background:var(--selected); border:3px solid var(--surface) }
+.stop-pin[aria-pressed=true] span { outline:2px solid var(--selected) }
+.maplibregl-marker { user-select:none }
+.maplibregl-canvas:focus-visible { outline:2px solid var(--accent-ink); outline-offset:-3px }
+#map-card .feature { margin-bottom:0 }
+#map-card .feature img { width:62px; height:62px }
+#map-card .primary { font-size:min(.9rem,17px) }
 .camera img { display:block; width:100%; height:clamp(240px,44dvh,395px); object-fit:cover }
 .camera span { position:absolute; inset:14px auto auto 14px; background:var(--surface); padding:7px 14px; border-radius:99px; font-weight:600 }
 .camera i { position:absolute; inset:22% 12%; border:2px solid white; border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,.1) }
