@@ -18,7 +18,7 @@ Phạm vi gồm `index.html`, `preview.css`, `preview.js`, `studio.js` và ba �
 
 - [x] Đọc lại skill bắt buộc và hai màn gốc. Đối chiếu [token Mobile](../../../src/design-tokens.ts) và bảng màu Web trong đặc tả. Ghi rõ phông thực tế nếu máy thiếu phông chuẩn.
 - [x] Dùng biểu tượng bốn ô ở góc phải để mở “Màn hình Crew” và chọn “Dữ liệu” hoặc một trong 18 mục. Mọi thao tác chỉ thay đổi trạng thái cục bộ, không giả thành công server.
-- [x] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Bản Minimal Studio theo góp ý mới dùng nền xám nhạt, thẻ trắng, nút chính đen và chỉ dùng kính mờ ở thanh dưới. Màu của ứng dụng thật giữ nguyên.
+- [x] Trang chủ có đầu trang gọn, lịch bảy ngày theo hạn UTC+7, về hôm nay, đổi tuần, bỏ lọc ngày, xem quá hạn và chưa có hạn. Giữ bố cục Minimal Studio và dùng bảng màu Hoàng Hải từ skill của trưởng nhóm. Chỉ dùng kính mờ ở thanh dưới. Màu của ứng dụng thật giữ nguyên.
 - [x] Dùng một tập minh họa chung cho hai màn. Ngày hôm nay gồm một việc hoàn thành, một đang làm và một đã gửi chờ duyệt. Kỳ vọng hiển thị 1/3 khi đã tải đủ. Thêm việc bị hủy và lịch sử từ chối để xác minh chúng không làm tăng mẫu số.
 - [x] Công việc hỗ trợ tìm theo mã, đổi nhóm, lọc tiếp nhận và chế độ, xóa lọc, tải thêm và quay lại. Thử tên tuyến dài, danh sách trống, đang tải, lỗi, lỗi một phần và một ngày có việc nằm ở trang tiếp theo. Khi còn trang, chưa hiển thị tỷ lệ cả ngày.
 - [x] Mở từ thư mục mẫu qua máy chủ chỉ lắng nghe 127.0.0.1. Dùng Chrome có cửa sổ hiện rõ. Gửi URL cục bộ đang chạy cho trưởng nhóm. Giữ bản mẫu mở để thử.
@@ -38,7 +38,12 @@ Chiều rộng duy nhất là **390 CSS px**. Chiều cao khởi đầu 844 px l
 
 Nếu phiên Codex chưa nhận được công cụ, kiểm tra `codex mcp get roadguard-playwright` và `codex mcp get roadguard-chrome-devtools` rồi nạp lại phiên nếu cần. Kiểm tra đăng ký công cụ không thay thế việc chạy trình duyệt.
 
-### Bản đang chờ duyệt · Minimal Studio · 14/12/2026
+### Bản đang chờ duyệt · Hoàng Hải trên bố cục Minimal Studio · 14/12/2026
+
+- Dùng Solar Orange cho lựa chọn, mã nhiệm vụ, tiến độ và hành động chính. Nền sáng Mineral Stone `#efece6`, tối Obsidian `#0e0c0d`. Mặc định tối, đổi nhanh bằng biểu tượng mặt trời hoặc mặt trăng ở đầu trang.
+- Thanh cố định phía dưới hiện biểu tượng và nhãn Trang chủ, Công việc, Đồng bộ, Hồ sơ. Các bước hiện trường chọn tab Công việc. Giữ thanh khi tìm kiếm và đo đạc. Theo bản đầu, bản đồ và camera dành trọn màn hình và có nút quay lại.
+- Kiểm tra Chrome DevTools ở 390 × 844 trên hai nền. Cả bốn tab chuyển đúng và cuộn được hết nội dung. Ba thẻ hôm nay nằm trọn phía trên thanh dưới ở cỡ chữ mặc định. Không có lỗi console. Thay đổi chỉ áp dụng cho bản mẫu Crew.
+
 
 [Mở mẫu 390 px](http://127.0.0.1:4390/docs/design/crew-390/). Chạm biểu tượng bốn ô ở góc trên bên phải để chuyển nhanh giữa 18 mục, thử tình huống danh sách hoặc đổi sáng và tối. Tải lại trang để đặt lại nhiệm vụ, bản nháp và hàng đợi. Trình duyệt ghi nhớ lựa chọn giao diện.
 

@@ -1,9 +1,17 @@
 <!doctype html>
-<html lang="vi" data-theme="light">
+<html lang="vi" data-theme="dark" data-accent="orange" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#f5f5f7" id="theme-color">
+  <meta name="theme-color" content="#0e0c0d" id="theme-color">
+  <script>
+    try {
+      if (localStorage.getItem("roadguard.theme") === "light") {
+        document.documentElement.dataset.theme = "light";
+        document.documentElement.classList.remove("dark");
+      }
+    } catch { /* Keep the default Obsidian palette. */ }
+  </script>
   <title>RoadGuard · Công việc hiện trường</title>
   <link rel="icon" href="../../../assets/logo_hoanghai_icon.png">
   <link rel="stylesheet" href="preview.css">
@@ -17,6 +25,7 @@
         <h1 id="page-title" tabindex="-1">Chào Minh!</h1>
         <p id="subhead"></p>
       </div>
+      <button type="button" id="theme-toggle" class="icon-button" data-action="theme" aria-label="Đổi giao diện"></button>
       <button type="button" class="icon-button" data-action="notices" aria-label="Thông báo" data-icon="bell"></button>
       <button type="button" class="icon-button" data-action="screen-picker" aria-label="Màn hình và dữ liệu minh họa" data-icon="grid"></button>
     </header>

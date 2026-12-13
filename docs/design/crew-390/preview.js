@@ -53,7 +53,7 @@ const statuses = {
   submitted: { title: "Đã gửi hồ sơ", tone: "info", icon: "file", group: "active" },
   supplement: { title: "Cần sửa lại", tone: "warning", icon: "alert", group: "active" },
   completed: { title: "Hoàn thành", tone: "success", icon: "check", group: "done" },
-  cancelled: { title: "Đã hủy", tone: "neutral", icon: "close", group: "other" },
+  cancelled: { title: "Đã hủy", tone: "danger", icon: "close", group: "other" },
   rejected: { title: "Đã từ chối", tone: "neutral", icon: "close", group: "history" }
 };
 
@@ -292,7 +292,8 @@ function announce(text) {
 
 function applyTheme(theme, save = false) {
   document.documentElement.dataset.theme = theme;
-  byId("theme-color").content = theme === "dark" ? "#171719" : "#f5f5f7";
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  byId("theme-color").content = getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim();
   const button = byId("theme-toggle");
   if (button) button.innerHTML = icon(theme === "dark" ? "sun" : "moon");
   button?.setAttribute("aria-label", theme === "dark" ? "Đổi sang giao diện sáng" : "Đổi sang giao diện tối");

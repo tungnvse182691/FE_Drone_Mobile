@@ -71,10 +71,12 @@ function renderContents() {
   document.body.dataset.screen = screen;
   document.querySelector(".topbar [data-action=notices]").hidden = !tab;
   byId("go-back").hidden = tab;
-  document.querySelector(".dock").hidden = !tab;
+  const activeTab = tab ? screen : "tasks";
+  document.querySelector(".dock").hidden = ["viewfinder", "task-map"].includes(screen);
+  byId("theme-toggle").hidden = !tab;
   for (const el of main.querySelectorAll(".screen")) el.hidden = el.id !== (["home","tasks"].includes(screen) ? screen : "workspace");
   for (const el of document.querySelectorAll(".dock button")) {
-    if (el.dataset.value === screen) el.setAttribute("aria-current","page");
+    if (el.dataset.value === activeTab) el.setAttribute("aria-current","page");
     else el.removeAttribute("aria-current");
   }
   refreshForm();
@@ -249,10 +251,10 @@ function mapScreen(t) {
       <rect width="340" height="380" fill="url(#blocks)"/>
       <path d="M-5 50Q114 96 190 35T355 36" fill="none" stroke="var(--water)" stroke-width="25"/>
       <path id="road" d="M-10 370 130 306Q158 296 157 266L157 177Q157 145 183 134L350 65" fill="none" stroke="var(--surface)" stroke-width="27"/>
-      <path d="M60 338 130 306Q158 296 157 266L157 177Q157 145 183 134L245 109" fill="none" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>
-      <circle cx="245" cy="109" r="54" stroke="var(--ink)" stroke-dasharray="4 4" fill="var(--ink)" fill-opacity=".08"/>
-      <circle cx="245" cy="109" r="10" fill="var(--ink)" stroke="var(--surface)" stroke-width="4"/>
-      <circle cx="60" cy="338" r="10" fill="var(--surface)" stroke="var(--ink)" stroke-width="4"/>
+      <path d="M60 338 130 306Q158 296 157 266L157 177Q157 145 183 134L245 109" fill="none" stroke="var(--selected)" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="245" cy="109" r="54" stroke="var(--selected)" stroke-dasharray="4 4" fill="var(--accent)" fill-opacity=".08"/>
+      <circle cx="245" cy="109" r="10" fill="var(--selected)" stroke="var(--surface)" stroke-width="4"/>
+      <circle cx="60" cy="338" r="10" fill="var(--surface)" stroke="var(--selected)" stroke-width="4"/>
       <g font-size="13" font-weight="600" fill="var(--ink)"><text x="209" y="47">${marker}</text><text x="224" y="143">60 m</text><text x="23" y="369">Bạn ở đây</text></g>
     </svg></div>` + panel(t.title,hint(t.location)+hint("Sơ đồ minh họa · Vòng 60 m quanh điểm đến.")+primary(icon("arrow")+" Xem chỉ đường","directions",keyOf(t)));
 }
@@ -588,9 +590,7 @@ byId("workspace").addEventListener("input",event=>{
 
 document.querySelector(".topbar").insertAdjacentHTML("afterbegin",button(icon("left"),"back","","icon-button",'id="go-back" aria-label="Quay lại" hidden'));
 for(const el of document.querySelectorAll("[data-icon]")) el.insertAdjacentHTML("afterbegin",icon(el.dataset.icon));
-let theme="light";
-try { if(localStorage.getItem("roadguard.theme")==="dark") theme="dark"; } catch { /* Use light mode in private browsing. */ }
-applyTheme(theme);
+applyTheme(document.documentElement.dataset.theme);
 history.scrollRestoration="manual";
 history.replaceState(state.current,"");
 renderContents();
