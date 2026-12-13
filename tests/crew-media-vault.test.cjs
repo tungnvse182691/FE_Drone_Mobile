@@ -61,15 +61,31 @@ test('Crew capture persists the sealed reference before exposing a photo and ret
  assert.equal(JSON.stringify(await field.loadFieldDraft(f.context,await field.openFieldRuntime(f.context))),previous);
  f.state.failSeal=false;
  const runtime=await field.openFieldRuntime(f.context),capture=restored.captures[0],uploadId=randomUUID(),fileId=randomUUID(),puts=[];
- let complete=false,creates=0;
+ let complete=false,creates=0,sessionReads=0,serverChecksum=checksum;
  runtime.api={...crew,getFieldInspectionTaskDetailReal:async()=>({data:task,etag:snapshot.etag}),getFieldTaskStartOriginReal:async()=>({id:task.firstStartOriginId,taskId:task.id,assignmentId:task.assignmentId}),
   createCrewUploadSession:async()=>{creates++;return{id:uploadId,fileId,status:'UPLOADING',version:'AAAAAAAAB9E=',partSizeBytes:3};},
-  getCrewUploadSession:async()=>({id:uploadId,fileId,status:complete?'VERIFIED':'UPLOADING',version:'AAAAAAAAB9E=',partSizeBytes:3}),
+  getCrewUploadSession:async()=>{sessionReads++;return {id:uploadId,fileId,status:complete?'VERIFIED':'UPLOADING',version:'AAAAAAAAB9E=',partSizeBytes:3};},
   requestCrewUploadPartUrls:async(id,ns)=>({parts:ns.map(partNumber=>({partNumber,url:'fixture-url'}))}),
   putCrewUploadPartBytes:async(url,part)=>{puts.push(...part);return{etag:'etag'};},completeCrewUpload:async()=>{complete=true;},
-  getCrewFileMetadata:async()=>({id:fileId,status:'VERIFIED',checksumSha256:checksum,sizeBytes:bytes.length,mediaType:'image/jpeg'})};
+  getCrewFileMetadata:async()=>({id:fileId,status:'VERIFIED',checksumSha256:serverChecksum,sizeBytes:bytes.length,mediaType:'image/jpeg'})};
  f.state.failRead=true;const reads=f.state.plainReads;
  await assert.rejects(field.uploadFieldCapture(restored,0,runtime),/read_failed/);assert.equal(creates,0);assert.equal(f.state.plainReads,reads);
  f.state.failRead=false;await field.uploadFieldCapture(restored,0,runtime);
  assert.deepEqual(puts,[...bytes]);assert.equal(restored.captures[0].verified,true);assert.equal(creates,1);assert.equal(f.state.plainReads,reads);
+ f.state.failRead=true;restored.captures[0].verified=false;serverChecksum='ab'.repeat(32);
+ await assert.rejects(field.uploadFieldCapture(restored,0,runtime),/field_file_not_verified/);assert.equal(restored.captures[0].verified,false);
+ const before=sessionReads;serverChecksum=checksum;
+ await field.uploadFieldCapture(restored,0,runtime);
+ assert.equal(sessionReads-before,1);assert.equal(restored.captures[0].verified,true);assert.deepEqual(puts,[...bytes]);
+});
+
+test('Crew Field Discovery BEFORE capture uses private plaintext without a seal or signed-admission readiness',async()=>{
+ const f=fixture(),field=f.h.load('src/api/crewFieldDraft.ts');
+ const runtime=await field.openFieldRuntime(f.context);
+ runtime.observationBefore={assertLocalEditable:async()=>{},assertUploadEditable:async()=>{}};
+ f.state.failSeal=true;
+ const draft=await field.captureFieldPhoto(f.context,'file:///camera.jpg','BEFORE','image/jpeg',null,true,false,undefined,undefined,runtime);
+ const [photo]=draft.captures;
+ assert.equal(photo.vault,undefined);assert.equal(field.signedCaptureReady(photo),false);
+ assert.equal(photo.checksum,checksum);assert.deepEqual(f.files.get(photo.uri),bytes);
 });

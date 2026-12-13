@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { AppState, type AppStateStatus } from 'react-native';
 import { readReporterPhotoBytes } from '../api/reporterMediaVault';
+import { REPORTER_PRIVATE_PLAINTEXT } from '../api/reporterLocalMedia';
 import type { MediaVaultReference } from '../offline/mediaVaultAccess';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { openDatabase } from '../offline/database';
@@ -141,6 +142,7 @@ export const UPLOAD_STATE_LABELS: Record<UploadMediaState, string> = {
 
 export interface UploadQueueItem {
   vault?: MediaVaultReference;
+  storagePolicy?: typeof REPORTER_PRIVATE_PLAINTEXT;
   id: string;
   partitionId: string;
   uriLocal: string;
@@ -176,6 +178,7 @@ export interface UploadQueueItem {
 export interface EnqueuePhotoInput {
   id?: string;
   vault?: MediaVaultReference;
+  storagePolicy?: typeof REPORTER_PRIVATE_PLAINTEXT;
   uriLocal: string;
   fileName: string;
   mediaType: string;
@@ -320,8 +323,10 @@ function mapRow(row: UploadLedgerRow): UploadQueueItem {
     if (value?.schema === 'upload-diagnostic-v1' && UPLOAD_FAILURE_STAGES.includes(value.stage) && typeof value.message === 'string')
       diagnostic = { stage: value.stage, status: Number.isInteger(value.status) ? value.status : undefined, message: value.message };
   } catch { /* Historical human-readable message. */ }
+  const storage = row.media_vault == null ? undefined : JSON.parse(row.media_vault);
   return {
-    ...(row.media_vault == null ? {} : {vault:JSON.parse(row.media_vault) as MediaVaultReference}),
+    ...(storage === REPORTER_PRIVATE_PLAINTEXT ? { storagePolicy: REPORTER_PRIVATE_PLAINTEXT }
+      : storage !== undefined ? { vault: storage as MediaVaultReference } : {}),
     id: row.id,
     partitionId: row.partition_id,
     uriLocal: row.uri_local,
@@ -392,7 +397,7 @@ async function writeItem(item: UploadQueueItem): Promise<void> {
     item.capturedAt,
     item.createdAt,
     item.updatedAt,
-    item.vault===undefined?null:JSON.stringify(item.vault),
+    item.vault === undefined && item.storagePolicy === undefined ? null : JSON.stringify(item.vault ?? item.storagePolicy),
   );
 }
 
@@ -427,6 +432,7 @@ async function runPipeline(item: UploadQueueItem, update: ItemUpdater, transport
     const checked = await pollVerification(item, update, transport);
     if (checked.mediaState === 'VERIFIED' || checked.mediaState === 'FAILED') return checked;
     const session = await transport.getSession(item.uploadId!);
+    if (session.id !== item.uploadId || session.fileId !== item.fileId) throw { code: 'upload_validation_failed' };
     if (['VERIFYING', 'VERIFIED', 'COMPLETED'].includes(session.status?.toUpperCase() ?? '')) return checked;
     // Unknown complete outcome: replay the frozen command, never adopt a new precondition.
     const parts = planUploadParts(item.sizeBytes, item.partSizeBytes).map(part => ({
@@ -447,10 +453,12 @@ async function runPipeline(item: UploadQueueItem, update: ItemUpdater, transport
     throw { code: 'upload_validation_failed', message: 'Ảnh vượt quá 20 MiB.' };
   }
 
-  const checksum = await sha256HexOfBytes(bytes);
+  // A vault read verified this exact buffer against the ledger-bound reference.
+  const checksum = item.vault !== undefined ? item.checksumSha256 : await sha256HexOfBytes(bytes);
+  assertReporterContext(context);
   let current = item;
   if (current.sizeBytes !== bytes.byteLength || current.checksumSha256 !== checksum) {
-    if (current.uploadId || current.attempt > 0) {
+    if (current.storagePolicy || current.uploadId || current.attempt > 0) {
       throw { code: 'upload_bytes_changed', message: 'Ảnh đã thay đổi. Giữ nguyên phiên cũ; vui lòng chọn lại ảnh cho một lần gửi mới.' };
     }
     current = await update({ sizeBytes: bytes.byteLength, checksumSha256: checksum });
@@ -592,6 +600,8 @@ async function pollVerification(item: UploadQueueItem, update: ItemUpdater, tran
   const metadata = await transport.getFileMetadata(item.fileId);
   const status = parseFileStatus(metadata.status);
   if (status === 'VERIFIED' && metadata.id === item.fileId && metadata.version &&
+      (!item.verifiedVersion || item.verifiedVersion === metadata.version) &&
+      (metadata.mediaType == null || metadata.mediaType === item.mediaType) &&
       metadata.checksumSha256 === item.checksumSha256 && metadata.sizeBytes === item.sizeBytes) {
     return update({
       mediaState: 'VERIFIED',
@@ -686,6 +696,7 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
 
   async enqueuePhoto(input) {
     const context = requestedPartition(input.partitionId);
+    if (input.vault !== undefined && input.storagePolicy !== undefined) throw { code: 'upload_validation_failed' };
     const now = new Date().toISOString();
     // Toạ độ rác (0,0) hoặc không hợp lệ → bỏ hẳn, ép nguồn UNKNOWN (KHÔNG bịa GPS).
     const usable = hasUsableCoordinate(input.latitude, input.longitude);
@@ -698,6 +709,7 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
       partitionId: context.partition,
       uriLocal: input.uriLocal,
       ...(input.vault===undefined?{}:{vault:{...input.vault}}),
+      ...(input.storagePolicy===undefined?{}:{storagePolicy:input.storagePolicy}),
       fileName: input.fileName,
       mediaType: input.mediaType,
       sizeBytes: input.sizeBytes,

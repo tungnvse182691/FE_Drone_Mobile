@@ -64,16 +64,16 @@ test('B2.1 missing source and native read exception retain distinct safe errors'
   assert.ok(!missing.events.includes('write')&&!unreadable.events.includes('write'));
 });
 
-test('B2.1 rejected native move never admits a photo and retains source and partial', async () => {
+test('B2.1 rejected native move retains source and releases only the new partial', async () => {
   const r=mediaRuntime(); r.files.set(source.uri,png);
   const Base=r.modules['expo-file-system'].File;
   r.modules['expo-file-system'].File=class extends Base {async move(){throw Error('native move failure');}};
   await assert.rejects(r.load().preserveReporterPhoto(source,()=>true),e=>e.code==='photo_move_failed');
   assert.deepEqual(r.files.get(source.uri),png);
-  assert.equal([...r.files.keys()].filter(k=>k.endsWith('.partial')).length,1);
+  assert.deepEqual([...r.files.keys()],[source.uri]);
 });
 
-test('B2.1 context switch during native move prevents late admission and preserves files', async () => {
+test('B2.1 context switch during native move prevents late admission and retains the source', async () => {
   const r=mediaRuntime(); r.files.set(source.uri,jpeg); let current=true;
   const Base=r.modules['expo-file-system'].File, gate=deferred();
   r.modules['expo-file-system'].File=class extends Base {async move(to){await gate.promise;super.move(to);}};
@@ -81,5 +81,5 @@ test('B2.1 context switch during native move prevents late admission and preserv
   const rejected=assert.rejects(result,e=>e.code==='photo_context_changed');
   await new Promise(resolve=>setImmediate(resolve));current=false;gate.resolve();await rejected;
   assert.deepEqual(r.files.get(source.uri),jpeg);
-  assert.equal([...r.files.keys()].filter(k=>k.endsWith('.jpg')).length,1);
+  assert.deepEqual([...r.files.keys()],[source.uri]);
 });

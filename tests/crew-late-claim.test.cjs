@@ -77,7 +77,10 @@ function fixture(t) {
       saveDraft:async (_db,id,kind,payload)=>db.runAsync('INSERT OR REPLACE INTO local_draft VALUES (?,?,?,?,?)',id,kind,JSON.stringify(payload),now,now) },
     '../utils/uuid': { uuidv4: randomUUID },
     './crewFieldDraft': {
-      openFieldRuntime: async () => ({ readSealedPhoto: async () => state.photoBytes, hash }),
+      openFieldRuntime: async () => ({ readSealedPhoto: async photo => {
+        if (hash(state.photoBytes) !== photo.checksum) throw Error('late_claim_evidence_invalid');
+        return state.photoBytes;
+      } }),
       newFieldDraft: context => ({ ...context, captures: [] }),
       decodeFieldDraft: JSON.parse, signedCaptureReady: photo => !!photo.vault,
       readHistoricalFieldDraft: async () => state.original,

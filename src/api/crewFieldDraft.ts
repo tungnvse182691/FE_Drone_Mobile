@@ -85,6 +85,7 @@ export interface FieldRuntime {
   recoverUnsent?: (source: FieldDraft, next: FieldDraft) => Promise<void>;
   checkUnsentRecovery?: (source: FieldDraft) => Promise<void>;
   confirmSignedRepairSession?: () => Promise<void>;
+  /** Read and authenticate the exact bytes against the capture's vault reference and checksum. */
   readSealedPhoto?: (capture: FieldCapture) => Promise<Uint8Array>;
   sealPhoto?: (photo: Pick<FieldCapture,'uri'|'size'|'checksum'>) => Promise<MediaVaultReference | undefined>;
   lateClaimAfter?: () => Promise<void>;
@@ -453,7 +454,10 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     captureStage='move_photo';
     await guarded(context,runtime,async () => { await temp.move(file); });
     captureStage='seal_photo';
-    const vault = await guarded(context,runtime,async () => runtime.sealPhoto?.({uri:file.uri,size:bytes.length,checksum}));
+    // Discovery stores its BEFORE captures in a separate observation draft.
+    // Task, admission and late-claim drafts can still enter offline custody.
+    const vault = runtime.observationBefore ? undefined :
+      await guarded(context,runtime,async () => runtime.sealPhoto?.({uri:file.uri,size:bytes.length,checksum}));
     const importedGps = camera ? null : readPhotoGps(bytes, true);
     draft.captures.push({ id,uri:file.uri,purpose,mediaType:actualType,checksum,size:bytes.length,
       ...(vault !== undefined ? {vault} : {}),
@@ -654,8 +658,7 @@ async function verifiedUnsentFieldSource(context: FieldContext, runtime: FieldRu
       keys.add(capture.createKey);
       keys.add(capture.completeKey);
       const bytes = await guarded(context, runtime, () => runtime.readSealedPhoto!(capture));
-      if (bytes.length !== capture.size || await guarded(context, runtime, () => runtime.hash(bytes)) !== capture.checksum)
-        throw Error('field_checksum_mismatch');
+      if (bytes.length !== capture.size) throw Error('field_checksum_mismatch');
     }
   }
   // Keep incomplete samples editable. Their values, GPS and position proof
@@ -729,11 +732,20 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
   if (response && c.purpose === 'AFTER' && response.data.purpose !== 'PostRepair') throw new Error('field_after_not_allowed');
   if(response&&draft.repairClaim)await verifyRepairClaim(draft,response.data,runtime);
   if(response&&c.purpose==='AFTER'&&['NORMAL','CONDITIONAL_FT'].includes(response.data.mode??'')&&!draft.repairClaim)throw Error('repair_finish_required');
-  const bytes = await guarded(draft,runtime,() => c.vault !== undefined
-    ? readCrewPhotoBytes(draft,c,()=>sameContext(draft,runtime.current())) : runtime.bytes(c.uri));
-  if (bytes.length !== c.size || await guarded(draft,runtime,() => runtime.hash(bytes)) !== c.checksum) throw new Error('field_checksum_mismatch');
-  checkCancel();
+  let verifiedBytes: Uint8Array | undefined;
+  const readForTransfer = async () => {
+    checkCancel();
+    if (verifiedBytes) return verifiedBytes;
+    const bytes = await guarded(draft,runtime,() => c.vault !== undefined
+      ? readCrewPhotoBytes(draft,c,()=>sameContext(draft,runtime.current())) : runtime.bytes(c.uri));
+    if (bytes.length !== c.size || (c.vault === undefined &&
+        await guarded(draft,runtime,() => runtime.hash(bytes)) !== c.checksum)) throw Error('field_checksum_mismatch');
+    checkCancel();
+    verifiedBytes = bytes;
+    return bytes;
+  };
   if (!c.upload) {
+    await readForTransfer();
     // The request may commit remotely even when the client sees a timeout. Persist
     // an immutable marker before sending so local deletion fails closed afterwards.
     c.localOnly = false;
@@ -759,7 +771,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
       file.mediaType!==c.mediaType||file.sizeBytes!==c.size)throw Error('field_file_not_verified');
   };
   const replaceSession=async(trigger?:unknown)=>{
-    const next=await admission?.recover(trigger,checkCancel,()=>onStage?.('upload_recover'));
+    const next=await admission?.recover(trigger,checkCancel,()=>onStage?.('upload_recover'),readForTransfer);
     if(!next)return false;
     checkCancel();
     if(next.status==='VERIFIED')await checkVerifiedFile(next);
@@ -774,15 +786,26 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
   let partUrlFailure:unknown;
   const continueSession=async()=>{
   const bound=c.upload;
-  if(!bound)throw Error('field_upload_identity_invalid');
+  if(!bound || !runtime.api.isCrewResourceId(bound.id) || !runtime.api.isCrewResourceId(bound.fileId))
+    throw Error('field_upload_identity_invalid');
   onSession?.(JSON.parse(JSON.stringify(draft)) as FieldDraft);
   checkCancel();
   let session = await guarded(draft,runtime,() => runtime.api.getCrewUploadSession(bound.id));
   checkCancel();
-  if (session.id !== bound.id || session.fileId !== bound.fileId) throw new Error('field_upload_identity_invalid');
+  if (session.id !== bound.id || session.fileId !== bound.fileId ||
+      (bound.status === 'VERIFIED' && session.status !== 'VERIFIED'))
+    throw new Error('field_upload_identity_invalid');
+  // A legacy admission may have saved the terminal session separately from
+  // the file proof. Preserve its frozen transport facts and recheck the bytes
+  // if the current session revision differs.
+  if (bound.status === 'VERIFIED' && session.version !== bound.version) {
+    if (!admission) throw Error('field_upload_identity_invalid');
+    await readForTransfer();
+  }
   if (!['VERIFYING','VERIFIED'].includes(session.status)) {
     if (session.status === 'FAILED') { c.upload=session; c.verified=false; await persist(draft,runtime); throw new Error('field_upload_failed'); }
     if (!Number.isSafeInteger(session.partSizeBytes) || session.partSizeBytes <= 0) throw new Error('field_part_size_invalid');
+    const bytes = await readForTransfer();
     const count = Math.ceil(bytes.length/session.partSizeBytes);
     for (let part=1;part<=count;part++) if (!c.parts.some(p=>p.partNumber===part)) {
       checkCancel();
@@ -853,6 +876,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
     await guarded(draft,runtime,() => runtime.api.completeCrewUpload(session.id,c.complete!.parts,c.checksum,c.complete!.version,c.completeKey));
     checkCancel();
     c.completed = true; await persist(draft,runtime);
+    verifiedBytes = undefined;
     onSession?.(JSON.parse(JSON.stringify(draft)) as FieldDraft);
   }
   // The BE verification worker processes one upload per 30-second round.
@@ -860,7 +884,7 @@ async function uploadCapture(draft: FieldDraft,index: number,runtime: FieldRunti
   // durable session pending. Completed bytes and command keys stay unchanged.
   const verificationPolls = 91;
   onStage?.('upload_verify');
-  for (let poll=0;poll<verificationPolls;poll++) {
+  for (let poll=0;session.status !== 'VERIFIED' && poll<verificationPolls;poll++) {
     checkCancel();
     session = await guarded(draft,runtime,() => runtime.api.getCrewUploadSession(bound.id));
     checkCancel();

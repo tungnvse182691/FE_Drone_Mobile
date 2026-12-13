@@ -12,7 +12,8 @@ function mediaRuntime(options={}) {
   get size(){return options.size??files.get(this.uri)?.length??0;}
   async bytes(){events.push('read');if(options.read)await options.read();if(options.fail==='read')throw Error('private native path');return files.get(this.uri)?.slice()??Promise.reject(Error('missing'));}
   async arrayBuffer(){return (await this.bytes()).buffer;}
-  write(bytes){events.push('write');if(options.fail==='write')throw Error('private native path');files.set(this.uri,options.corrupt?jpeg:bytes.slice());}
+  write(bytes){events.push('write');if(options.fail==='write')throw Error('private native path');files.set(this.uri,options.corrupt?options.corrupt(bytes):bytes.slice());}
+  delete(){files.delete(this.uri);}
   move(to){events.push('move');if(options.fail==='move')throw Error('private native path');files.set(to.uri,files.get(this.uri));files.delete(this.uri);this.uri=to.uri;}
  }
  class Directory {constructor(...parts){this.uri=parts.map(uriOf).join('/');} create(){events.push('directory');if(options.fail==='directory')throw Error('private native path');}}

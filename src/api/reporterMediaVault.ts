@@ -22,14 +22,6 @@ async function withVault<T>(isCurrent:()=>boolean,run:(access:ReturnType<typeof 
   try { return await run(openMediaVaultAccess(owner,current,{native:offlineNative,uuid:randomUUID,hash:sha256HexOfBytes})); }
   finally {unsubscribe();}
 }
-/** New private copies only. Originals/previews and historical references are retained. */
-export async function sealReporterPhoto(photo:ReporterVaultPhoto,isCurrent:()=>boolean):Promise<MediaVaultReference|undefined> {
-  // A guest has no authenticated account binding. Existing guest/Expo Go behavior
-  // remains legacy storage; it is never described as encrypted or claimed later.
-  if (!offlineNative || (!useAuthStore.getState().user && !useAuthStore.getState().token)) return undefined;
-  if (!photo.sizeBytes || !photo.checksumSha256) throw Error('media_source_invalid');
-  return withVault(isCurrent,access=>access.seal(photo.uri,{sizeBytes:photo.sizeBytes!,checksumSha256:photo.checksumSha256!}));
-}
 /** A recorded vault reference never falls back to plaintext, including lost keys. */
 export async function readReporterPhotoBytes(photo:ReporterVaultPhoto,isCurrent:()=>boolean=()=>true):Promise<Uint8Array> {
   const ref=photo.vault===undefined?undefined:{...photo.vault};

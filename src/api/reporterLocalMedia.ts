@@ -3,14 +3,15 @@ import { randomUUID } from 'expo-crypto';
 import { MAX_PHOTO_BYTES, sha256HexOfBytes } from './uploads';
 import { readPhotoGps, type PhotoGps } from '../utils/photoGps';
 import type { ReportLocationSource } from '../types/position';
-import { sealReporterPhoto } from './reporterMediaVault';
-import type { MediaVaultReference } from '../offline/mediaVaultAccess';
+
+export const REPORTER_PRIVATE_PLAINTEXT = 'REPORTER_PRIVATE_PLAINTEXT_V1';
 
 export type ReporterPhotoSource = { uri: string; fileName: string; mediaType?: string | null; capturedAt: string;
   captureRole?: 'PRIMARY' | 'SECONDARY';
   photoLocation?: PhotoGps | null; locationSource?: ReportLocationSource };
 export type PreservedReporterPhoto = ReporterPhotoSource & {
-  mediaType: 'image/jpeg' | 'image/png'; sizeBytes: number; checksumSha256: string; vault?: MediaVaultReference;
+  mediaType: 'image/jpeg' | 'image/png'; sizeBytes: number; checksumSha256: string;
+  storagePolicy: typeof REPORTER_PRIVATE_PLAINTEXT;
 };
 const failure = (code: string) => ({ code, stage: 'local_admission' });
 
@@ -20,6 +21,8 @@ export async function preserveReporterPhoto(source: ReporterPhotoSource, isCurre
   const existingChecksums = new Set(selectedChecksums);
   const guard = () => { if (!isCurrent()) throw failure('photo_context_changed'); };
   let phase = 'read';
+  let partialUri: string | undefined;
+  let final: File | undefined;
   try {
     guard();
     if (!/^(file|content):\/\//i.test(source.uri)) throw failure('photo_uri_invalid');
@@ -45,12 +48,9 @@ export async function preserveReporterPhoto(source: ReporterPhotoSource, isCurre
     directory.create({ intermediates: true, idempotent: true }); guard();
     const key = randomUUID();
     const partial = new File(directory, key + '.partial');
-    const final = new File(directory, key + (jpeg ? '.jpg' : '.png'));
+    partialUri = partial.uri;
+    final = new File(directory, key + (jpeg ? '.jpg' : '.png'));
     await partial.write(bytes); guard();
-    phase = 'read';
-    const copied = await partial.bytes(); guard();
-    const copyHash = await sha256HexOfBytes(copied); guard();
-    if (copied.length !== size || copyHash !== checksumSha256) throw failure('photo_copy_mismatch');
     phase = 'move';
     await partial.move(final); guard();
     phase = 'read';
@@ -58,19 +58,20 @@ export async function preserveReporterPhoto(source: ReporterPhotoSource, isCurre
     const finalBytes = await final.bytes(); guard();
     const finalHash = await sha256HexOfBytes(finalBytes); guard();
     if (finalBytes.length !== size || finalHash !== checksumSha256) throw failure('photo_copy_mismatch');
-    phase = 'storage';
-    const vault = await sealReporterPhoto({uri:final.uri,sizeBytes:size,checksumSha256},isCurrent); guard();
-    // No input path/name is used in the destination. Leftover partials are retained
-    // on failure; no cleanup may infer that an old file is unreferenced.
     const cameraOnly = source.captureRole !== undefined || source.locationSource === 'CAPTURE';
     const embeddedGps = cameraOnly ? null : readPhotoGps(bytes);
     return { uri: final.uri, fileName: key + (jpeg ? '.jpg' : '.png'), mediaType,
-      capturedAt: source.capturedAt, sizeBytes: size, checksumSha256, ...(vault ? {vault} : {}),
+      capturedAt: source.capturedAt, sizeBytes: size, checksumSha256, storagePolicy: REPORTER_PRIVATE_PLAINTEXT,
       ...(source.captureRole ? {captureRole: source.captureRole} : {}),
       ...(cameraOnly
         ? { photoLocation: source.captureRole === 'SECONDARY' ? null : source.photoLocation ?? null, locationSource: source.captureRole !== 'SECONDARY' && source.photoLocation ? 'CAPTURE' as const : 'UNKNOWN' as const }
         : { photoLocation: embeddedGps, locationSource: embeddedGps ? 'EXIF' as const : 'UNKNOWN' as const }) };
   } catch (error) {
+    // Only these fresh UUID paths belong to this invocation. Neither has been returned to a draft yet.
+    for (const uri of [partialUri, final?.uri]) {
+      if (!uri) continue;
+      try { const file = new File(uri); if (file.exists) file.delete(); } catch { /* Keep the admission error. */ }
+    }
     guard();
     const code = (error as { code?: string })?.code;
     if (code?.startsWith('photo_')) throw error;

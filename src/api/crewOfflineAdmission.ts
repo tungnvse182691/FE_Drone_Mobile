@@ -150,7 +150,7 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
   const source={admissionId:admission.id,captureOriginId:capture.id};
   const body=JSON.stringify({...source,upload:uploadInput});
   const recoveryPending=direct&&(!!storedRestart||isRestartable(remote));
-  const recover=async(trigger:unknown,checkCancel:()=>void,onRecover:()=>void):Promise<CrewUploadSessionDto|null>=>{
+  const recover=async(trigger:unknown,checkCancel:()=>void,onRecover:()=>void,verifyLocalBytes:()=>Promise<Uint8Array>):Promise<CrewUploadSessionDto|null>=>{
     const problem=uploadProblem(trigger);
     if(direct&&problem?.status===409&&problem.data?.code==='idempotency_key_reused'){
       // This is a part-URL key conflict, not permission to create a session.
@@ -201,6 +201,7 @@ export async function admissionCaptureTransport(draft:FieldDraft,capture:FieldCa
     if(intent.phase==='CONFLICT')throw Error('offline_evidence_restart_unavailable');
     if(intent.phase==='IN_FLIGHT')intent=await journal.transition(intent,'UNKNOWN_OUTCOME');
     if(intent.phase!=='RECEIVED'){
+      await verifyLocalBytes();
       try{intent=await dispatchOfflineIntent(intent,identity,guard);}
       catch(error){
         const response=uploadProblem(error);

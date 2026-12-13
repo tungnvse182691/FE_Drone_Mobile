@@ -9,7 +9,7 @@ import type { MediaVaultReference } from '../offline/mediaVaultAccess';
 import { useAuthStore } from './auth';
 import { useUploadsStore, reporterContext, assertReporterContext, uploadedRatio } from './uploads';
 import { isReporterSession, MAX_PHOTO_BYTES, sha256HexOfBytes, strongUploadETag, uploadFailureMessage, UPLOAD_FAILURE_STAGES, type UploadFailureStage } from '../api/uploads';
-import { reporterPhotoFailureMessage } from '../api/reporterLocalMedia';
+import { REPORTER_PRIVATE_PLAINTEXT, reporterPhotoFailureMessage } from '../api/reporterLocalMedia';
 import { submitReportReal, submitReportSupplementReal, getOwnReportReal } from '../api/reporterApi';
 import { uuidv4 } from '../utils/uuid';
 import { useEffect, useRef } from 'react';
@@ -20,6 +20,7 @@ import { buildReportEvidenceLocation, locationSourceFor as sourceFor } from '../
 export interface DraftPhoto {
   captureRole?: 'PRIMARY' | 'SECONDARY';
   vault?: MediaVaultReference;
+  storagePolicy?: typeof REPORTER_PRIVATE_PLAINTEXT;
   uri: string;
   fileName: string;
   mediaType: string;
@@ -396,20 +397,26 @@ export const useReporterStore = create<ReporterSessionState>()(
                 throw { code: 'reporter_upload_binding_unknown' };
               id = existing?.id;
               if (!id) {
-                let bytes: Uint8Array;
-                try {
-                  bytes = await readReporterPhotoBytes(photo,()=>{try{assertOwner();return true;}catch{return false;}});
-                } catch (error) {
+                let { sizeBytes, checksumSha256 } = photo;
+                if (photo.storagePolicy !== REPORTER_PRIVATE_PLAINTEXT && !photo.vault) {
+                  // Legacy plaintext may have no admission proof. Establish it before creating the ledger row.
+                  let bytes: Uint8Array;
+                  try {
+                    bytes = await readReporterPhotoBytes(photo,()=>{try{assertOwner();return true;}catch{return false;}});
+                  } catch (error) {
+                    assertOwner();
+                    if ((error as { stage?: string })?.stage === 'local_read') throw error;
+                    throw { code: 'local_photo_read_failed', stage: 'local_read' };
+                  }
                   assertOwner();
-                  if ((error as { stage?: string })?.stage === 'local_read') throw error;
-                  throw { code: 'local_photo_read_failed', stage: 'local_read' };
+                  sizeBytes = bytes.length;
+                  checksumSha256 = await sha256HexOfBytes(bytes);
+                  assertOwner();
+                  if ((photo.checksumSha256 && photo.checksumSha256 !== checksumSha256) ||
+                      (photo.sizeBytes !== undefined && photo.sizeBytes !== sizeBytes)) throw { code: 'upload_bytes_changed', stage: 'local_read' };
                 }
-                assertOwner();
-                if (!bytes.length || bytes.length > MAX_PHOTO_BYTES) throw { code: 'validation_error', status: 400 };
-                const checksumSha256 = await sha256HexOfBytes(bytes);
-                assertOwner();
-                if ((photo.checksumSha256 && photo.checksumSha256 !== checksumSha256) ||
-                    (photo.sizeBytes !== undefined && photo.sizeBytes !== bytes.length)) throw { code: 'upload_bytes_changed', stage: 'local_read' };
+                if (sizeBytes === undefined || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_PHOTO_BYTES ||
+                    !checksumSha256 || !/^[a-f0-9]{64}$/.test(checksumSha256)) throw { code: 'validation_error', status: 400 };
                 // Explicit null on new photos must never inherit another photo's fix.
                 const fix = photo.photoLocation === undefined ? draft.coords : photo.photoLocation;
                 const location = buildReportEvidenceLocation(fix?.latitude, fix?.longitude, fix?.accuracyMeters);
@@ -419,7 +426,7 @@ export const useReporterStore = create<ReporterSessionState>()(
                 }
                 assertActive();
                 id = await queue.enqueuePhoto({ id: reservedId, partitionId: context.partition, uriLocal: photo.uri, fileName: photo.fileName, mediaType: photo.mediaType,
-                  sizeBytes: bytes.length, checksumSha256, capturedAt: photo.capturedAt, ...(photo.vault===undefined?{}:{vault:photo.vault}),
+                  sizeBytes, checksumSha256, capturedAt: photo.capturedAt, vault: photo.vault, storagePolicy: photo.storagePolicy,
                   locationSource: location ? photo.locationSource ?? sourceFor(true) : 'UNKNOWN', ...location });
               }
             }
@@ -428,6 +435,7 @@ export const useReporterStore = create<ReporterSessionState>()(
                 linked.fileName !== photo.fileName || linked.mediaType !== photo.mediaType ||
                 (photo.sizeBytes !== undefined && linked.sizeBytes !== photo.sizeBytes) ||
                 (photo.checksumSha256 !== undefined && linked.checksumSha256 !== photo.checksumSha256) ||
+                linked.storagePolicy !== photo.storagePolicy ||
                 (linked.vault?.assetId !== photo.vault?.assetId)) throw { code: 'access_forbidden', status: 403 };
             if (!photo.itemId) await putDraft({ ...draft, photos: draft.photos.map((p, i) => i === index ? { ...p, itemId: id } : p) });
           }

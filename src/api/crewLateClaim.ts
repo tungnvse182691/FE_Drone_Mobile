@@ -525,7 +525,7 @@ export async function reuseLateClaimAfter(identity: QueueIdentity, scope: LateCl
       !Number.isFinite(capturedAt)||capturedAt<Date.parse(claimSource.finishAt)||capturedAt>Date.now())
       throw Error('late_claim_evidence_invalid');
     const bytes=await runtime.readSealedPhoto(photo);crewReadGuard(identity);
-    if(bytes.length!==photo.size||await runtime.hash(bytes)!==photo.checksum)throw Error('late_claim_evidence_invalid');
+    if(bytes.length!==photo.size)throw Error('late_claim_evidence_invalid');
     crewReadGuard(identity);
     additions.push({...photo,createKey:uuidv4(),completeKey:uuidv4(),parts:[]});
   }
