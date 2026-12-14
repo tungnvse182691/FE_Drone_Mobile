@@ -1,6 +1,6 @@
 # Drone Operator · Đối chiếu 11 thao tác với hợp đồng B3/B4
 
-Nguồn đối chiếu: [API-INDEX.md](../../roadguard/b3-b4/MOBILE/API-INDEX.md), [openapi.yaml](../../roadguard/b3-b4/MOBILE/openapi.yaml), [ui-flow.yaml](../../roadguard/b3-b4/MOBILE/ui-flow.yaml) và [api.md](../../../.agents/skills/roadguard-mobile-ui/references/api.md).
+Nguồn đối chiếu: [API-INDEX.md](../../roadguard/b3-b4-r3/MOBILE/API-INDEX.md), [openapi.yaml](../../roadguard/b3-b4-r3/MOBILE/openapi.yaml), [ui-flow.yaml](../../roadguard/b3-b4-r3/MOBILE/ui-flow.yaml) (`x-contract-revision = B3-B4-20261214-R3` · nhóm Drone `M15–M19`, `M25–M29`, `M32` không đổi so với `DRAFT1`) và [api.md](../../../.agents/skills/roadguard-mobile-ui/references/api.md).
 
 Đặt `D = /api/v1/projects/{projectId}/drone-missions/{missionId}`.
 
