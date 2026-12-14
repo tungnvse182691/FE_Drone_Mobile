@@ -350,6 +350,25 @@ export async function writeOnlineFieldJournal(db:SQLiteDatabase,record:FieldComm
 
 export interface DeviceRecoveryBinding {deviceId:string;signingPublicKey:string;encryptionPublicKey:string}
 
+export interface CrewR4VerifiedSource {
+  projectId: string;
+  taskId: string;
+  routeId: string;
+  kind: string;
+  assignmentId: string;
+  revisionId: string;
+  deviceRegistrationId: string;
+  deviceId: string;
+  snapshotId: string;
+  timeAnchorId: string;
+  taskVersion: string;
+  round: number;
+  state: string;
+  acceptedAt: string | null;
+  downloadedAt: string;
+  ownerScope: string;
+}
+
 export type OfflinePhase='PREPARED'|'IN_FLIGHT'|'UNKNOWN_OUTCOME'|'RECEIVED'|'RECONCILED'|'REJECTED'|'CONFLICT';
 export interface OfflineIntent {
   id:string;identity:QueueIdentity;projectId:string;path:string;key:string;body:string;proof:Record<string,unknown>;
@@ -374,6 +393,22 @@ export function fastTrackExpiryCheckpoint(record: OfflineJournalRecord) {
 export type OfflinePrepareGuard=(transaction:SQLiteDatabase)=>Promise<()=>void>;
 const KIND='C10BC_IMMUTABLE_COMMAND_V1';
 const ARTIFACT_KIND='C10BC_HANDOVER_ARTIFACT_V1';
+const R4_SOURCE_KIND='R4_CREW_TASK_SOURCE_V1';
+const r4SourceRowId=(prefix:string,projectId:string,taskId:string)=>`r4src:${prefix}${projectId}:${taskId}`;
+const DEFAULT_EPOCH_MS = Date.parse('0001-01-01T00:00:00Z');
+function decodeR4TaskSource(payload:string):CrewR4VerifiedSource {
+  const s=JSON.parse(payload) as CrewR4VerifiedSource;
+  safe(s);
+  if(!guid(s.projectId)||!guid(s.taskId)||!guid(s.routeId)||typeof s.kind!=='string'||!s.kind.trim()||
+    !guid(s.assignmentId)||!guid(s.revisionId)||!guid(s.deviceRegistrationId)||!guid(s.deviceId)||
+    !guid(s.snapshotId)||!guid(s.timeAnchorId)||typeof s.taskVersion!=='string'||!/^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(s.taskVersion)||
+    typeof s.round!=='number'||!Number.isSafeInteger(s.round)||s.round<1||
+    typeof s.state!=='string'||!s.state.trim()||
+    (s.acceptedAt!==null&&(typeof s.acceptedAt!=='string'||!Number.isFinite(Date.parse(s.acceptedAt))))||
+    typeof s.downloadedAt!=='string'||!Number.isFinite(Date.parse(s.downloadedAt))||
+    typeof s.ownerScope!=='string'||!s.ownerScope.trim())throw Error('offline_r4_source_invalid');
+  return s;
+}
 const rowKind=(r:OfflineIntent)=>r.proof.kind==='handover-artifact'?ARTIFACT_KIND:KIND;
 const guid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
 function safe(value:unknown,depth=0,seen=new Set<object>()):void {
@@ -746,12 +781,22 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
                 throw Error('offline_capture_v3_duplicate_pending');
             }
           }
-          const confirmedSnapshots=new Set(records.filter(r=>r.projectId===copy.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&sameQueueIdentity(r.identity,owner))
-            .flatMap(r=>Array.isArray(r.proof.snapshotIds)?r.proof.snapshotIds.map(String):[]));
           for(const op of ops){
-            const head=records.filter(r=>r.projectId===copy.projectId&&r.proof.kind==='snapshot'&&JSON.parse(r.body).taskId===op.taskId).at(-1);
-            if(head&&(head.phase!=='RECONCILED'||(!sameQueueIdentity(head.identity,owner)&&!(sameOfflinePartition(head.identity,owner)&&confirmedSnapshots.has(head.id)))||(head.receipt as {id?:string})?.id!==op.snapshotId))
-              throw Error('offline_current_snapshot_required');
+            const srcRow=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',r4SourceRowId(prefix,copy.projectId,String(op.taskId)),R4_SOURCE_KIND);
+            guard();
+            if(!srcRow)throw Error('offline_r4_source_required');
+            const src=decodeR4TaskSource(srcRow.payload);
+            const confirmedReg=records.some(r=>r.projectId===copy.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&sameQueueIdentity(r.identity,owner)&&r.proof.registrationId===src.deviceRegistrationId);
+            if(src.ownerScope!==owner.scope&&!confirmedReg)throw Error('offline_session_changed');
+            if(src.state!=='ACCEPTED')throw Error('offline_capture_v3_task_not_accepted');
+            if(src.acceptedAt===null||Date.parse(src.acceptedAt)<=DEFAULT_EPOCH_MS)throw Error('offline_capture_v3_accepted_at_required');
+            const cap=op.crewCapture as {revisionId?:unknown;timeAnchorId?:unknown;round?:unknown;capturedAt?:unknown};
+            if(Date.parse(String(cap.capturedAt??''))<Date.parse(src.acceptedAt))throw Error('offline_capture_v3_captured_before_accept');
+            if(src.projectId!==copy.projectId||src.taskId!==op.taskId||src.assignmentId!==op.assignmentId||
+              src.snapshotId!==op.snapshotId||src.taskVersion!==op.taskVersion||
+              src.deviceRegistrationId!==regId||src.deviceId!==op.sourceDeviceId||
+              src.revisionId!==cap.revisionId||src.timeAnchorId!==cap.timeAnchorId||src.round!==cap.round)
+              throw Error('offline_capture_v3_source_invalid');
           }
         }
         if(copy.proof.kind==='signed-field-batch'){
@@ -888,5 +933,51 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     transition:(old:OfflineJournalRecord,phase:OfflinePhase,receipt?:unknown)=>transitionRecord(old,phase,receipt),
     // Dedicated recovery only; ordinary dispatch authority remains unchanged.
     transitionDeviceRecovery:(old:OfflineJournalRecord,phase:OfflinePhase,binding:DeviceRecoveryBinding,receipt?:unknown)=>transitionRecord(old,phase,receipt,binding),
+    async saveR4TaskSource(source: Omit<CrewR4VerifiedSource, 'ownerScope'>): Promise<CrewR4VerifiedSource> {
+      guard();
+      const next = decodeR4TaskSource(JSON.stringify({ ...source, ownerScope: owner.scope }));
+      const rowId = r4SourceRowId(prefix, next.projectId, next.taskId);
+      await db.withExclusiveTransactionAsync(async tx => {
+        guard();
+        const records = await rows(tx);
+        if (records.some(r => r.projectId === next.projectId && r.proof.kind === 'revocation' && r.proof.registrationId === next.deviceRegistrationId))
+          throw Error('offline_device_revocation_requires_online_check');
+        const existingRow = await tx.getFirstAsync<{ payload: string }>('SELECT payload FROM local_draft WHERE id=? AND kind=?', rowId, R4_SOURCE_KIND);
+        guard();
+        if (existingRow) {
+          const prev = decodeR4TaskSource(existingRow.payload);
+          if (prev.assignmentId === next.assignmentId && next.round < prev.round)
+            throw Error('offline_r4_source_stale_round');
+          const res = await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',
+            JSON.stringify(next), new Date().toISOString(), rowId, R4_SOURCE_KIND, existingRow.payload);
+          guard();
+          if (res.changes !== 1) throw Error('offline_journal_cas_failed');
+        } else {
+          const now = new Date().toISOString();
+          await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',
+            rowId, R4_SOURCE_KIND, JSON.stringify(next), now, now);
+          guard();
+        }
+      });
+      guard();
+      return next;
+    },
+    async readR4TaskSource(projectId: string, taskId: string): Promise<CrewR4VerifiedSource | null> {
+      guard();
+      if (!guid(projectId) || !guid(taskId)) throw Error('offline_r4_source_invalid');
+      const rowId = r4SourceRowId(prefix, projectId, taskId);
+      const row = await db.getFirstAsync<{ payload: string }>('SELECT payload FROM local_draft WHERE id=? AND kind=?', rowId, R4_SOURCE_KIND);
+      guard();
+      if (!row) return null;
+      const src = decodeR4TaskSource(row.payload);
+      if (src.projectId !== projectId || src.taskId !== taskId) throw Error('offline_r4_source_invalid');
+      const records = await rows(db);
+      if (records.some(r => r.projectId === projectId && r.proof.kind === 'revocation' && r.proof.registrationId === src.deviceRegistrationId))
+        throw Error('offline_device_revocation_requires_online_check');
+      const confirmedReg = records.some(r => r.projectId === projectId && r.phase === 'RECONCILED' &&
+        r.proof.kind === 'session-confirm' && sameQueueIdentity(r.identity, owner) && r.proof.registrationId === src.deviceRegistrationId);
+      if (src.ownerScope !== owner.scope && !confirmedReg) throw Error('offline_session_changed');
+      return src;
+    },
   };
 }

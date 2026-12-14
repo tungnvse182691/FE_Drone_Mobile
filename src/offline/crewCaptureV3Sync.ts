@@ -3,6 +3,7 @@ import { crewReadGuard } from '../api/crewSafetyWorkflow';
 import {
   openOfflineJournal,
   sameOfflinePartition,
+  type CrewR4VerifiedSource,
   type OfflineJournalRecord,
   type VerifiedOfflineItem,
 } from '../api/crewOfflineJournal';
@@ -21,33 +22,41 @@ import {
   requireOfflineNativeAcceptance,
   validateBatch,
   validateDevice,
-  validateSnapshot,
   type OfflineBatchReceipt,
   type OfflineItemReceipt,
-  type SourceSnapshot,
 } from '../api/crewOfflineWorkflow';
 import {
   crewOfflineNative,
   deviceBinding,
   inspectOfflineDevice,
-  readLocalOfflineSources,
+  readCrewR4OfflineSource,
 } from '../api/crewOfflineDevice';
 import { uuidv4 } from '../utils/uuid';
 
 const PROOF_KIND = 'signed-crew-capture-v3-batch';
+const DEFAULT_EPOCH_MS = Date.parse('0001-01-01T00:00:00Z');
 const inFlightV3PrepareKeys = new Set<string>();
+const inFlightV3SendKeys = new Set<string>();
 
-export interface CrewCaptureTaskSource {
-  projectId: string;
-  taskId: string;
-  assignmentId: string;
-  snapshotId: string;
-  taskVersion: string;
-  revisionId: string;
-  timeAnchorId: string;
-  round: number;
+export interface CrewCaptureExpectedSource {
+  projectId?: string;
+  taskId?: string;
+  assignmentId?: string;
+  snapshotId?: string;
+  taskVersion?: string;
+  revisionId?: string;
+  timeAnchorId?: string;
+  round?: number;
   state?: string | null;
   acceptedAt?: string | null;
+}
+
+export interface SendCrewCaptureBatchOptions {
+  /**
+   * Explicitly recover an orphaned IN_FLIGHT row after process death / restart.
+   * Default false: an active IN_FLIGHT row is NEVER auto-flipped to UNKNOWN_OUTCOME.
+   */
+  recoverOrphanedInFlight?: boolean;
 }
 
 const isResourceId = (v: unknown): v is string =>
@@ -76,66 +85,62 @@ function snapshotOperations(input: OfflineRecord[]): OfflineRecord[] {
   return copy(input, 0) as OfflineRecord[];
 }
 
-function validateTaskSourceAgainstOperation(
+/**
+ * Verified persisted R4 M05 source is the ONLY authority for state, acceptedAt, round, revisionId,
+ * timeAnchorId, snapshotId, assignmentId, and taskVersion.
+ * Caller-supplied expectedSource can ONLY assert equality and can NEVER override verified fields.
+ */
+function validateVerifiedR4SourceAgainstOperation(
   projectId: string,
+  registrationId: string,
+  deviceId: string,
   op: OfflineRecord,
-  snapshot: SourceSnapshot,
-  explicitSource?: CrewCaptureTaskSource,
+  verified: CrewR4VerifiedSource,
+  expectedSource?: CrewCaptureExpectedSource,
 ): void {
   const capture = op.crewCapture as Record<string, unknown> | undefined;
-  const snapBody = (snapshot.snapshot ?? null) as Record<string, unknown> | null;
-  if (!capture || !snapBody) throw Error('offline_capture_v3_source_invalid');
+  if (!capture) throw Error('offline_capture_v3_source_invalid');
 
-  // If explicit source is supplied, it must agree with both projectId and verified local snapshot.
-  if (explicitSource) {
-    if (
-      explicitSource.projectId !== projectId ||
-      explicitSource.taskId !== snapshot.taskId ||
-      explicitSource.assignmentId !== snapshot.assignmentId ||
-      explicitSource.snapshotId !== snapshot.id ||
-      explicitSource.taskVersion !== snapshot.taskVersion
-    ) {
-      throw Error('offline_capture_v3_source_invalid');
-    }
+  // 1. Authoritative checks purely on verified SQLite R4 source (never overridable)
+  if (verified.state !== 'ACCEPTED') {
+    throw Error('offline_capture_v3_task_not_accepted');
   }
-
-  const revisionId = explicitSource?.revisionId ?? (typeof snapBody.revisionId === 'string' ? snapBody.revisionId : null);
-  const timeAnchorId = explicitSource?.timeAnchorId ?? (typeof snapBody.timeAnchorId === 'string' ? snapBody.timeAnchorId : null);
-  const round = explicitSource?.round ?? (typeof snapBody.round === 'number' ? snapBody.round : null);
-  const state = explicitSource?.state !== undefined ? explicitSource.state : (typeof snapBody.state === 'string' ? snapBody.state : null);
-  const acceptedAt = explicitSource?.acceptedAt !== undefined ? explicitSource.acceptedAt : (typeof snapBody.acceptedAt === 'string' ? snapBody.acceptedAt : null);
-
+  if (verified.acceptedAt === null || !Number.isFinite(Date.parse(verified.acceptedAt)) || Date.parse(verified.acceptedAt) <= DEFAULT_EPOCH_MS) {
+    throw Error('offline_capture_v3_accepted_at_required');
+  }
+  const capturedMs = Date.parse(String(capture.capturedAt ?? ''));
+  if (!Number.isFinite(capturedMs) || capturedMs < Date.parse(verified.acceptedAt)) {
+    throw Error('offline_capture_v3_captured_before_accept');
+  }
   if (
-    !isResourceId(revisionId) ||
-    !isResourceId(timeAnchorId) ||
-    typeof round !== 'number' ||
-    !Number.isSafeInteger(round) ||
-    round < 1 ||
-    capture.revisionId !== revisionId ||
-    capture.timeAnchorId !== timeAnchorId ||
-    capture.round !== round
+    verified.projectId !== projectId ||
+    verified.taskId !== op.taskId ||
+    verified.assignmentId !== op.assignmentId ||
+    verified.snapshotId !== op.snapshotId ||
+    verified.taskVersion !== op.taskVersion ||
+    verified.deviceRegistrationId !== registrationId ||
+    verified.deviceId !== deviceId ||
+    verified.revisionId !== capture.revisionId ||
+    verified.timeAnchorId !== capture.timeAnchorId ||
+    verified.round !== capture.round
   ) {
     throw Error('offline_capture_v3_source_invalid');
   }
 
-  // If snapshot body also carries revisionId/timeAnchorId/round, explicitSource cannot override them.
-  if (typeof snapBody.revisionId === 'string' && snapBody.revisionId !== revisionId) {
-    throw Error('offline_capture_v3_source_invalid');
-  }
-  if (typeof snapBody.timeAnchorId === 'string' && snapBody.timeAnchorId !== timeAnchorId) {
-    throw Error('offline_capture_v3_source_invalid');
-  }
-  if (typeof snapBody.round === 'number' && snapBody.round !== round) {
-    throw Error('offline_capture_v3_source_invalid');
-  }
-
-  if (state !== null && state !== 'ACCEPTED') {
-    throw Error('offline_capture_v3_source_invalid');
-  }
-  if (acceptedAt !== null) {
-    const acceptedMs = Date.parse(acceptedAt);
-    const capturedMs = Date.parse(String(capture.capturedAt ?? ''));
-    if (!Number.isFinite(acceptedMs) || !Number.isFinite(capturedMs) || capturedMs < acceptedMs) {
+  // 2. If caller passes expectedSource, assert strict equality only (never override verified source)
+  if (expectedSource) {
+    if (
+      (expectedSource.projectId !== undefined && expectedSource.projectId !== verified.projectId) ||
+      (expectedSource.taskId !== undefined && expectedSource.taskId !== verified.taskId) ||
+      (expectedSource.assignmentId !== undefined && expectedSource.assignmentId !== verified.assignmentId) ||
+      (expectedSource.snapshotId !== undefined && expectedSource.snapshotId !== verified.snapshotId) ||
+      (expectedSource.taskVersion !== undefined && expectedSource.taskVersion !== verified.taskVersion) ||
+      (expectedSource.revisionId !== undefined && expectedSource.revisionId !== verified.revisionId) ||
+      (expectedSource.timeAnchorId !== undefined && expectedSource.timeAnchorId !== verified.timeAnchorId) ||
+      (expectedSource.round !== undefined && expectedSource.round !== verified.round) ||
+      (expectedSource.state !== undefined && expectedSource.state !== verified.state) ||
+      (expectedSource.acceptedAt !== undefined && expectedSource.acceptedAt !== verified.acceptedAt)
+    ) {
       throw Error('offline_capture_v3_source_invalid');
     }
   }
@@ -220,9 +225,9 @@ function toVerifiedObservation(item: OfflineItemReceipt, serverBatchId: string):
 
 /**
  * Dedicated R4 v3 signed capture batch preparation.
- * Strictly isolated from legacy FIELD/REPAIR/FastTrack P1 whitelist in crewSignedSync.ts.
- * Verifies device, snapshot, assignment, revision, timeAnchor, round, and session BEFORE signing,
- * and enforces duplicate originId/captureOriginId atomically inside SQLite's exclusive transaction.
+ * Uses ONLY persisted R4 device registration + M05 bundle source (ZERO P1 FieldInspectionTasks dependency).
+ * Enforces verified state === 'ACCEPTED', non-null acceptedAt, capturedAt >= acceptedAt BEFORE signing,
+ * and serializes duplicate originId/captureOriginId atomically inside SQLite's exclusive transaction.
  */
 export async function prepareSignedCrewCaptureBatch(
   identity: QueueIdentity,
@@ -230,7 +235,7 @@ export async function prepareSignedCrewCaptureBatch(
   registrationId: string,
   input: OfflineRecord[],
   sha: Sha256,
-  taskSource?: CrewCaptureTaskSource,
+  expectedSource?: CrewCaptureExpectedSource,
 ): Promise<OfflineJournalRecord> {
   const offlineNative = crewOfflineNative(identity);
   crewReadGuard(identity);
@@ -239,7 +244,6 @@ export async function prepareSignedCrewCaptureBatch(
   }
   const operations = snapshotOperations(input);
 
-  // Build in-flight double-tap guard keys; SQLite BEGIN IMMEDIATE remains the durable atomic gate.
   const lockKeys: string[] = [];
   for (const op of operations) {
     const oid = String(op.originId ?? '');
@@ -258,40 +262,41 @@ export async function prepareSignedCrewCaptureBatch(
     crewReadGuard(identity);
     if (!probe.deviceId) throw Error('BLOCKED_NATIVE');
 
-    const local = await readLocalOfflineSources(identity, projectId, registrationId, probe.deviceId);
-    crewReadGuard(identity);
-    const device = local.device;
-    validateDevice(device, identity, registrationId, probe.deviceId);
     const binding = deviceBinding(identity, probe.deviceId);
     const keys = await offlineNative.publicKeys(binding);
     crewReadGuard(identity);
-    if (keys.signingPublicKey !== device.signingPublicKey || keys.encryptionPublicKey !== device.encryptionPublicKey) {
-      throw Error('offline_key_mismatch');
-    }
 
     const descriptors: OfflineRecord[] = [];
     const nextCaptureOrigins = new Set<string>();
     const nextOriginIds = new Set<string>();
+    let verifiedDevice: Awaited<ReturnType<typeof readCrewR4OfflineSource>>['device'] | null = null;
 
     for (const op of operations) {
       if (
         op.schemaVersion !== 3 ||
         op.kind !== 'CREW_TASK_CAPTURE' ||
         op.originalActorId !== identity.actor ||
-        op.sourceDeviceId !== probe.deviceId
+        op.sourceDeviceId !== probe.deviceId ||
+        !isResourceId(op.taskId)
       ) {
         throw Error('offline_capture_v3_source_invalid');
       }
-      const snapshot = local.snapshots.find((s) => s.id === op.snapshotId);
-      if (!snapshot) throw Error('offline_verified_snapshot_not_downloaded');
-      validateSnapshot(snapshot, identity, {
-        id: String(op.snapshotId),
-        taskId: String(op.taskId),
-        assignmentId: String(op.assignmentId),
-        deviceRegistrationId: registrationId,
-        taskVersion: String(op.taskVersion),
-      });
-      validateTaskSourceAgainstOperation(projectId, op, snapshot, taskSource);
+
+      const { device, source } = await readCrewR4OfflineSource(
+        identity,
+        projectId,
+        op.taskId,
+        registrationId,
+        probe.deviceId,
+      );
+      crewReadGuard(identity);
+      validateDevice(device, identity, registrationId, probe.deviceId);
+      if (keys.signingPublicKey !== device.signingPublicKey || keys.encryptionPublicKey !== device.encryptionPublicKey) {
+        throw Error('offline_key_mismatch');
+      }
+      verifiedDevice = device;
+
+      validateVerifiedR4SourceAgainstOperation(projectId, registrationId, probe.deviceId, op, source, expectedSource);
 
       const desc = await describeOfflineOperation(op, sha);
       crewReadGuard(identity);
@@ -304,13 +309,15 @@ export async function prepareSignedCrewCaptureBatch(
       descriptors.push(desc);
     }
 
+    if (!verifiedDevice) throw Error('offline_capture_v3_source_invalid');
+
     const journal = await openOfflineJournal(identity);
     const batchId = uuidv4();
     const manifest = canonicalOfflineManifest(projectId, batchId, registrationId, descriptors);
     const signature = await offlineNative.signManifest(binding, manifest);
     crewReadGuard(identity);
     offlineP1363(signature);
-    if (!(await offlineNative.verifyManifest(device.signingPublicKey, manifest, signature))) {
+    if (!(await offlineNative.verifyManifest(verifiedDevice.signingPublicKey, manifest, signature))) {
       throw Error('offline_signature_self_verify_failed');
     }
     crewReadGuard(identity);
@@ -391,11 +398,13 @@ export async function reconcileSignedCrewCaptureBatch(
 
 /**
  * Dispatches exact durable v3 bytes + Idempotency-Key and reconciles via batch readback.
- * Timeout/503/network loss preserves UNKNOWN_OUTCOME and exact bytes for idempotent replay.
+ * - Prevents concurrent overlapping sends on the same batch (strictly 1 HTTP POST).
+ * - Never auto-flips an active IN_FLIGHT row to UNKNOWN_OUTCOME without explicit recoverOrphanedInFlight.
  */
 export async function sendSignedCrewCaptureBatch(
   record: OfflineJournalRecord,
   authority: QueueIdentity = record.identity,
+  options: SendCrewCaptureBatchOptions = {},
 ): Promise<OfflineJournalRecord> {
   if (authority !== record.identity && !sameOfflinePartition(record.identity, authority)) {
     throw Error('offline_session_changed');
@@ -403,35 +412,48 @@ export async function sendSignedCrewCaptureBatch(
   crewReadGuard(authority);
   sourceCaptureDescriptors(record);
 
-  const journal = await openOfflineJournal(authority);
-  const rows = await journal.list();
-  crewReadGuard(authority);
-  const regId = String(record.proof.registrationId ?? '');
-  if (rows.some((r) => r.projectId === record.projectId && r.proof.kind === 'revocation' && r.proof.registrationId === regId)) {
-    throw Error('offline_device_revocation_requires_online_check');
+  const sendKey = `${authority.partition}:${record.projectId}:${record.id}`;
+  if (inFlightV3SendKeys.has(sendKey)) {
+    throw Error('offline_capture_v3_send_in_progress');
   }
+  inFlightV3SendKeys.add(sendKey);
 
-  let current = rows.find((r) => r.id === record.id);
-  if (
-    !current ||
-    current.body !== record.body ||
-    current.key !== record.key ||
-    current.path !== record.path ||
-    JSON.stringify(current.proof) !== JSON.stringify(record.proof)
-  ) {
-    throw Error('offline_capture_v3_source_changed');
-  }
+  try {
+    const journal = await openOfflineJournal(authority);
+    const rows = await journal.list();
+    crewReadGuard(authority);
+    const regId = String(record.proof.registrationId ?? '');
+    if (rows.some((r) => r.projectId === record.projectId && r.proof.kind === 'revocation' && r.proof.registrationId === regId)) {
+      throw Error('offline_device_revocation_requires_online_check');
+    }
 
-  if (current.phase === 'RECONCILED') return current;
-  if (current.phase === 'RECEIVED') return reconcileSignedCrewCaptureBatch(current, authority);
-  if (current.phase === 'IN_FLIGHT') {
-    current = await journal.transition(current, 'UNKNOWN_OUTCOME');
-  }
-  if (current.phase !== 'PREPARED' && current.phase !== 'UNKNOWN_OUTCOME') {
-    throw Error('offline_capture_v3_phase_invalid');
-  }
+    let current = rows.find((r) => r.id === record.id);
+    if (
+      !current ||
+      current.body !== record.body ||
+      current.key !== record.key ||
+      current.path !== record.path ||
+      JSON.stringify(current.proof) !== JSON.stringify(record.proof)
+    ) {
+      throw Error('offline_capture_v3_source_changed');
+    }
 
-  const received = await dispatchOfflineIntent(current, authority);
-  crewReadGuard(authority);
-  return reconcileSignedCrewCaptureBatch(received, authority);
+    if (current.phase === 'RECONCILED') return current;
+    if (current.phase === 'RECEIVED') return reconcileSignedCrewCaptureBatch(current, authority);
+    if (current.phase === 'IN_FLIGHT') {
+      if (options.recoverOrphanedInFlight !== true) {
+        throw Error('offline_capture_v3_in_flight_active');
+      }
+      current = await journal.transition(current, 'UNKNOWN_OUTCOME');
+    }
+    if (current.phase !== 'PREPARED' && current.phase !== 'UNKNOWN_OUTCOME') {
+      throw Error('offline_capture_v3_phase_invalid');
+    }
+
+    const received = await dispatchOfflineIntent(current, authority);
+    crewReadGuard(authority);
+    return reconcileSignedCrewCaptureBatch(received, authority);
+  } finally {
+    inFlightV3SendKeys.delete(sendKey);
+  }
 }
