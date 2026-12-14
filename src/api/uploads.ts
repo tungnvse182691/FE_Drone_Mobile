@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type AxiosRequestConfig } from 'axios';
 import * as Crypto from 'expo-crypto';
 import { apiClient } from './client';
 import { parseProblemDetails } from './problemDetails';
@@ -128,6 +128,11 @@ export interface FileMetadataResponseDto {
   mediaType: string | null;
   sizeBytes: number;
   version: string | null;
+}
+
+export async function getReporterFileMetadata(fileId: string, config?: AxiosRequestConfig): Promise<FileMetadataResponseDto> {
+  const response = await apiClient.get<FileMetadataResponseDto>(`/reporter-evidence/files/${encodeURIComponent(fileId)}`, config);
+  return response.data;
 }
 
 // =============================================================================
@@ -406,12 +411,7 @@ export const httpUploadTransport: UploadTransport = {
     return response.data;
   },
 
-  async getFileMetadata(fileId) {
-    const response = await apiClient.get<FileMetadataResponseDto>(
-      `/reporter-evidence/files/${fileId}`,
-    );
-    return response.data;
-  },
+  getFileMetadata: getReporterFileMetadata,
 
   async cancelUpload(uploadId) {
     const response = await apiClient.post<UploadSessionResponseDto>(

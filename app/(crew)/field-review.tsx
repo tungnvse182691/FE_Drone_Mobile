@@ -232,7 +232,7 @@ function SubmissionMeasurements({ submission, awaitingReview }: { submission: Fi
 
 type SubmittedPhoto = CrewPreviewEvidence & { caption: string };
 type SubmittedPreview = { photo: SubmittedPhoto; request: AbortController; contextKey: string; trace?: CrewEvidencePreviewTrace } & (
-  { phase: 'loading' } | { phase: 'decoding' | 'ready'; uri: string; endDecode?: () => void } | { phase: 'error'; message: string }
+  { phase: 'loading'; percent?: number } | { phase: 'decoding' | 'ready'; uri: string; endDecode?: () => void } | { phase: 'error'; message: string }
 );
 
 function SubmittedEvidence({ submission, projectId, busy }: {
@@ -242,6 +242,7 @@ function SubmittedEvidence({ submission, projectId, busy }: {
   const [cache] = useState(createCrewEvidencePreviewCache);
   const [activePreview, setPreview] = useState<SubmittedPreview | null>(null);
   const request = useRef<AbortController | null>(null);
+  const fetchingPhoto = useRef<string | null>(null);
   const { scope } = useCrewIdentity();
   const context = currentFieldContext(projectId, submission.taskId);
   const contextKey = context && context.scope === scope ? JSON.stringify([context, submission.id]) : null;
@@ -250,31 +251,37 @@ function SubmittedEvidence({ submission, projectId, busy }: {
   const close = useCallback(() => {
     request.current?.abort();
     request.current = null;
+    fetchingPhoto.current = null;
     setPreview(null);
   }, []);
   useFocusEffect(useCallback(() => {
     setPreview(null);
     return () => {
       close();
-      cache.release();
+      cache.release(true);
     };
   }, [contextKey, cache, close]));
   const openPhoto = async (photo: SubmittedPhoto) => {
-    if (!context || !contextKey || busy) return;
+    if (!context || !contextKey || busy || fetchingPhoto.current === photo.fileId) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    fetchingPhoto.current = photo.fileId;
     const trace = createCrewEvidencePreviewTrace();
     const loading = { photo, request: controller, contextKey, trace };
     setPreview({ ...loading, phase: 'loading' });
     try {
-      const uri = await cache.open(context, photo, controller.signal, trace);
+      const uri = await cache.open(context, photo, controller.signal, trace, percent => {
+        if (request.current === controller) setPreview({ ...loading, phase: 'loading', percent });
+      });
       if (request.current === controller) setPreview({ ...loading, phase: 'decoding', uri, endDecode: trace?.begin('image-decode') });
     } catch (error) {
       if (request.current !== controller) return;
       trace?.log('open-error');
       cache.discard(photo.fileId);
       setPreview({ ...loading, phase: 'error', message: crewEvidencePreviewMessage(error) });
+    } finally {
+      if (request.current === controller) fetchingPhoto.current = null;
     }
   };
   return <View style={styles.submissionSection}>
@@ -333,7 +340,7 @@ function SubmittedEvidence({ submission, projectId, busy }: {
           {preview.phase === 'loading' || preview.phase === 'decoding' ? <View style={styles.previewStatus}>
             <ActivityIndicator color={colors.brandGold} />
             <Text accessibilityLiveRegion="polite" style={styles.previewCaption}>
-              {preview.phase === 'loading' ? 'Đang tải ảnh…' : 'Đang hiển thị ảnh…'}
+              {preview.phase === 'loading' ? (preview.percent ? `Đang tải ảnh… ${preview.percent}%` : 'Đang tải ảnh…') : 'Đang hiển thị ảnh…'}
             </Text>
           </View> : null}
           {preview.phase === 'error' ? <View style={styles.previewStatus}>

@@ -155,12 +155,12 @@ test('Crew timeout then late HTTP rejection never creates definitive proof or re
 const {screen:mount,deferred}=require('./helpers/roadfe-screen.cjs');
 const visitScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
 vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.visit=load('src/api/crewFieldDraft.ts');",visitScope);
-function normalScreen(stage,rows=[],extra={},mode,signedSource=async()=>{throw Error('no_signed_assessment');}){
+function normalScreen(stage,rows=[],extra={},mode,signedSource=async()=>{throw Error('no_signed_assessment');},detailOverrides={}){
  const h=harness(),assessment=h.command();
  let current=h.identity,history=rows.map(row=>row.operation==='assessment'
    ?{identity:assessment.identity,payload:assessment.payload,...row}:row),posts=0,resolutions=0;
  const journal={repairAssessmentMatchesDraft:h.assessmentMatchesDraft,currentRepairIdentity:()=>current,sameRepairIdentity:(a,b)=>!!a&&!!b&&['actor','scope','environment','taskId','projectId'].every(k=>a[k]===b[k])};
- const detail=mode==='CONDITIONAL_FT'?{...h.task,mode,repairContext:{...h.task.repairContext,mode:'FAST_TRACK'}}:h.task;
+ const detail={...h.task,...(mode==='CONDITIONAL_FT'?{mode,repairContext:{...h.task.repairContext,mode:'FAST_TRACK'}}:{}),...detailOverrides};
  const s=mount('app/(crew)/wo-detail.tsx',{exportName:'NormalRepairBootstrap',props:{stage,task:{id:h.identity.taskId,projectId:h.identity.projectId,detail,etag:'"'+h.task.version+'"'}},modules:{
   'expo-crypto':{randomUUID:require('node:crypto').randomUUID},'../../src/offline/database':{},'./tasks':{useCrewIdentity:()=>({scope:current?.scope,user:current?{id:current.actor}:null})},
   '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:detail.repairContext,reload:async()=>{}})},
@@ -482,10 +482,34 @@ test('Crew closeout labels verified photo counts and keeps the evidence action s
  ]})});
  f.s.render();await f.s.flush();
  const labels=f.s.nodes().map(n=>n.props.accessibilityLabel);
- for(const label of ['Số đo: 1 mục trong bản lưu','Ảnh trước sửa: 1 ảnh đã xác minh','Ảnh sau sửa: 1 ảnh đã xác minh'])assert.ok(labels.includes(label),label);
+ for(const label of ['Số đo: 1 mục trong bản lưu','Ảnh trước sửa: 1 ảnh đã xác minh trong bản lưu','Ảnh sau sửa: 1 ảnh đã xác minh trong bản lưu'])assert.ok(labels.includes(label),label);
  const action=f.s.nodes().find(n=>n.props.title==='Xem số đo và ảnh');
  assert.equal(action.props.variant,'secondary');assert.equal(action.props.disabled,false);
  f.s.press('Xem số đo và ảnh');await f.s.flush();
  assert.equal(f.s.nav.at(-1).pathname,'/(crew)/field-review');
  assert.equal(f.posts(),0);f.s.unmount();
+});
+
+test('Crew FastTrack unlinked FIELD dossier remains readable when local evidence is empty',async()=>{
+ const detail={status:'Submitted',latestSubmissionId:'f0000000-1000-4000-8000-000000000001'};
+ const extra={readRepairFieldDraft:async()=>({measurements:[],captures:[]})};
+ const closeout=normalScreen('closeout',[],extra,'CONDITIONAL_FT',undefined,detail);
+ closeout.s.render();await closeout.s.flush();
+ const nodes=closeout.s.nodes();
+ assert.ok(!nodes.some(n=>n.props.accessibilityLabel?.startsWith('Ảnh trước sửa:')));
+ assert.ok(!nodes.some(n=>n.props.title==='Gửi hồ sơ hoàn tất'));
+ closeout.s.press('Xem hồ sơ đã gửi');await closeout.s.flush();
+ assert.equal(closeout.s.nav.at(-1).pathname,'/(crew)/field-review');
+ assert.equal(closeout.s.nav.at(-1).params.submitted,'1');
+ assert.equal(closeout.posts(),0);closeout.s.unmount();
+
+ const progress=normalScreen('progress',[],extra,'CONDITIONAL_FT',undefined,detail);
+ progress.s.render();await progress.s.flush();
+ const copy=JSON.stringify(progress.s.nodes());
+ assert.match(copy,/Ảnh đã gửi nằm trong hồ sơ hiện trường/);
+ assert.doesNotMatch(copy,/0 ảnh đã xác minh/);
+ progress.s.nodes().find(n=>n.props.accessibilityLabel==='Số đo / ảnh hiện trường').props.onPress();await progress.s.flush();
+ assert.equal(progress.s.nav.at(-1).pathname,'/(crew)/field-review');
+ assert.equal(progress.s.nav.at(-1).params.submitted,'1');
+ assert.equal(progress.posts(),0);progress.s.unmount();
 });

@@ -242,6 +242,7 @@ function sameSession(a: SessionIdentity | null, b: SessionIdentity | null): bool
 }
 
 type RetriableConfig = InternalAxiosRequestConfig & {
+  skipTransportRetry?: boolean;
   __transportRetries?: number;
   __authRetried?: boolean;
   __tokenAtSend?: string | null;
@@ -474,7 +475,7 @@ apiClient.interceptors.response.use(
       throw error;
     }
 
-    if (mayReplay(config) && shouldRetryTransport(error) && config.__transportRetries < MAX_TRANSPORT_RETRIES) {
+    if (!config.skipTransportRetry && mayReplay(config) && shouldRetryTransport(error) && config.__transportRetries < MAX_TRANSPORT_RETRIES) {
       await sleep(computeRetryDelay(error as AxiosError, config.__transportRetries));
       if (!isCurrentSession(config)) throw sessionChanged(config);
       config.__transportRetries += 1;

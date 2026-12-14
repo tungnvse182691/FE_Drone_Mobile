@@ -1,17 +1,34 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { AxiosHeaders } = require('axios');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+
+function loadPreviewModule(name, modules, timers = {}) {
+  const module = { exports: {} };
+  const source = fs.readFileSync(path.join(__dirname, '../../src/api', `${name}.ts`), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(js, { module, exports: module.exports, setTimeout, clearTimeout, AbortController,
+    TextDecoder, Uint8Array, ...timers, require: name => {
+      if (name === 'axios') return require('axios');
+      assert.ok(Object.hasOwn(modules, name), `Unexpected preview dependency: ${name}`);
+      return modules[name];
+    } });
+  return module.exports;
+}
 
 function previewFiles() {
   const files = new Map();
   const Paths = { cache: 'file:///private/cache/' };
   class File {
     constructor(directory, name) {
-      assert.equal(directory, Paths.cache);
-      this.uri = directory + name;
+      this.uri = name === undefined ? directory : directory + name;
     }
     get exists() { return files.has(this.uri); }
     get size() { return files.get(this.uri)?.length ?? 0; }
+    async bytes() { return Uint8Array.from(files.get(this.uri)); }
     create() { assert.ok(!this.exists); files.set(this.uri, Buffer.alloc(0)); }
     async write(bytes) {
       assert.ok(this.exists);
@@ -52,4 +69,4 @@ function previewTransport(respond, calls) {
   return { apiClient, fetch, fetchCalls };
 }
 
-module.exports = { previewFiles, previewTransport };
+module.exports = { loadPreviewModule, previewFiles, previewTransport };

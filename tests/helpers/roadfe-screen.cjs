@@ -133,6 +133,8 @@ function screen(file, options = {}) {
     if(name.endsWith('/api/client'))return{bareClient:h.client};
     if(name.endsWith('/api/authApi'))return{loginReal:options.login??(async()=>{throw Error('fixture not configured');}),extractProblemCode:e=>e?.code??'unknown'};
     if(name.endsWith('/api/reporterApi'))return{...h.api,...options.api,extractProblemCode:e=>e?.code??'unknown'};
+    if(name.endsWith('/api/reporterEvidencePreview'))return{openPrivateReportPreview:options.api?.openPrivateReportPreview};
+    if(name.endsWith('/utils/crewEvidencePreviewTrace'))return{createCrewEvidencePreviewTrace:()=>undefined};
     if(name.endsWith('/api/idempotency'))return {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};
     if (name.endsWith('/reporter/ReporterCameraModal')) {
       const loaded = { exports: {} };

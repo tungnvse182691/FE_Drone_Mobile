@@ -234,8 +234,8 @@ export interface FieldTaskEvidence {
 export function fieldEvidencePath(projectId: string, taskId: string, fileId: string): string {
   return `/projects/${projectId}/field-inspection-tasks/${taskId}/evidence/${fileId}`;
 }
-export async function getFieldEvidenceReal(projectId: string, taskId: string, fileId: string, signal?: AbortSignal): Promise<FieldTaskEvidence> {
-  const response = await apiClient.get<FieldTaskEvidence>(fieldEvidencePath(projectId, taskId, fileId), { signal });
+export async function getFieldEvidenceReal(projectId: string, taskId: string, fileId: string, signal?: AbortSignal, request?: import('axios').AxiosRequestConfig): Promise<FieldTaskEvidence> {
+  const response = await apiClient.get<FieldTaskEvidence>(fieldEvidencePath(projectId, taskId, fileId), { ...request, signal });
   return response.data;
 }
 export async function downloadFieldEvidenceReal(projectId: string, taskId: string, fileId: string): Promise<Uint8Array> {

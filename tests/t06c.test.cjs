@@ -8,6 +8,7 @@ const prefix=fs.readFileSync(path.join(__dirname,'t06b.test.cjs'),'utf8').split(
 const sandbox={require,console,process,Buffer,__dirname,structuredClone,setTimeout,clearTimeout,URL,Uint8Array,AbortController};
 vm.runInNewContext(prefix+';globalThis.fixture={harness,ids,version,next,load};',sandbox);
 const {harness,ids,version,next,load}=sandbox.fixture;
+const {isCrewResourceId}=load('src/api/crewApi.ts');
 const fieldSandbox={...sandbox,require:n=>n==='node:test'?{test:()=>{}}:require(n)};
 vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8')+';globalThis.fieldFixture={fieldHarness,measured};',fieldSandbox);
 const {fieldHarness,measured}=fieldSandbox.fieldFixture;
@@ -206,7 +207,7 @@ function screen(file,name,states,overrides={}){
  '../../src/utils/crew-chainage':loader.load('src/utils/crew-chainage.ts'),
  '../../src/api/crewNormalOfflineReadback':loader.load('src/api/crewNormalOfflineReadback.ts'),
  '../../src/design-tokens':require('./helpers/design-tokens.cjs'),'./tasks':{useCrewIdentity:()=>({user:{id:ids.actor},scope:'session'})},
- '../../src/api/crewApi':{repairExecutionBlock:()=>null,fieldCapabilityBlock:()=>null},
+ '../../src/api/crewApi':{repairExecutionBlock:()=>null,fieldCapabilityBlock:()=>null,isCrewResourceId},
  '../../src/hooks/useRepairBootstrap':{useRepairBootstrap:()=>({status:'ready',repairContext:{status:'InProgress'},reload:async()=>{}})},
  '../../src/api/crewRepairDraft':{currentRepairIdentity:()=>identity,sameRepairIdentity:()=>true},
  '../../src/api/crewFieldDraft':{prepareFieldRepairClaim:async()=>{calls.push('claim');return draft;},currentFieldContext:()=>identity,openFieldRuntime:async()=>({}),loadFieldDraft:async()=>draft},

@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const axios = require('axios');
 const ts = require('typescript');
 const { deferred, screen } = require('./helpers/roadfe-screen.cjs');
+const { loadPreviewModule } = require('./helpers/reporter-preview-files.cjs');
 
 const fixtureIds = {
   before: '00000000-0000-4000-8000-000000000001',
@@ -54,7 +55,7 @@ function previewFixture() {
     capture: undefined,
     readLocal: async () => Uint8Array.from(fixtureBytes[fixtureIds.before]),
   };
-  const preview = load('src/api/crewEvidencePreview.ts', {
+  const modules = {
     axios,
     'expo-crypto': { randomUUID: () => `test-${++next}` },
     'expo/fetch': { fetch: async (url, options) => {
@@ -74,6 +75,7 @@ function previewFixture() {
       create() { files.set(this.uri, new Uint8Array()); }
       write(bytes) { return fixture.write(this.uri, bytes); }
       async arrayBuffer() { return Uint8Array.from(files.get(this.uri)).buffer; }
+      async bytes() { return Uint8Array.from(files.get(this.uri)); }
       delete() { files.delete(this.uri); }
     } },
     './client': { apiClient },
@@ -97,7 +99,15 @@ function previewFixture() {
       return fixture.readLocal();
     } },
     './uploads': { sha256HexOfBytes: async bytes => checksum(bytes) },
+    '../store/auth': { useAuthStore: { subscribe() {} } },
+  };
+  modules['./evidencePreviewFiles'] = loadPreviewModule('evidencePreviewFiles', modules, {
+    setTimeout: (callback, delay) => setTimeout(callback, delay).unref(),
   });
+  modules['./evidencePreviewTransport'] = loadPreviewModule('evidencePreviewTransport', modules, {
+    setTimeout: (callback, delay) => setTimeout(callback, delay === 25_000 || delay === 15_000 ? 50 : delay),
+  });
+  const preview = load('src/api/crewEvidencePreview.ts', modules);
   const cache = preview.createCrewEvidencePreviewCache();
   const open = (id = fixtureIds.before, signal = new AbortController().signal, evidence = {}) =>
     cache.open(context, { fileId: id, checksumSha256: checksum(fixtureBytes[id]), captureOriginId: origin,
@@ -292,6 +302,19 @@ test('Crew preview times out and a later retry revalidates metadata', async () =
   assert.equal(f.files.size, 1);
 });
 
+test('Crew preview aborts a stalled body after receiving its first byte', async () => {
+  const f = previewFixture();
+  f.fixture.respond = async (_id, signal) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(1));
+      signal.addEventListener('abort', () => controller.error(Error('aborted')), { once: true });
+    },
+  }), { headers: { 'content-type': 'image/jpeg' } });
+  await assert.rejects(f.open(), { code: 'ECONNABORTED' });
+  assert.equal(f.loads.length, 1);
+  assert.equal(f.files.size, 0);
+});
+
 for (const interruption of ['abort', 'actor change', 'partial write', 'write rejection']) {
   test(`Crew preview cleans up its file on ${interruption}`, async () => {
     const f = previewFixture(), controller = new AbortController(), writing = deferred();
@@ -316,6 +339,21 @@ test('Crew preview cache cannot serve bytes after metadata authorization is revo
   f.fixture.metadata = async () => { throw new Error('denied'); };
   await assert.rejects(f.open(), /denied/);
   assert.equal(f.loads.length, 1);
+  assert.equal(f.files.size, 0);
+  f.cache.release();
+});
+
+test('Crew preview deletes tampered retained bytes and reopens from authorized content after blur', async () => {
+  const f = previewFixture();
+  const uri = await f.open();
+  f.cache.release(true);
+  assert.equal(await f.open(), uri);
+  f.files.set(uri, Uint8Array.from(fixtureBytes[fixtureIds.after]));
+  const fresh = await f.open();
+  assert.notEqual(fresh, uri);
+  assert.equal(f.files.has(uri), false);
+  assert.deepEqual(f.files.get(fresh), fixtureBytes[fixtureIds.before]);
+  assert.equal(f.loads.length, 2);
   f.cache.release();
 });
 

@@ -13,6 +13,8 @@ import { ReporterPhotoViewer } from '../../src/components/reporter/ReporterPhoto
 import { Card } from '../../src/components/Card';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview } from '../../src/api/reporterApi';
+import { openPrivateReportPreview } from '../../src/api/reporterEvidencePreview';
+import { createCrewEvidencePreviewTrace } from '../../src/utils/crewEvidencePreviewTrace';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { useAuthStore } from '../../src/store/auth';
@@ -21,11 +23,13 @@ import { publishedRepairProgress } from '../../src/api/reporterProgress';
 import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
 
 const LOAD_ERROR = 'Không tải được chi tiết phản ánh. Vui lòng thử lại.';
+type EvidenceViewer = { current: (() => void) | null };
 
 export default function ReporterReportDetailScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ reportId?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
+  const viewer = useRef<(() => void) | null>(null);
 
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
@@ -106,7 +110,7 @@ export default function ReporterReportDetailScreen() {
               {originalEvidence.length === 0 ? (
                 <Text style={[typography.caption, styles.metaText]}>Chưa có ảnh đính kèm.</Text>
               ) : (
-                <EvidenceGallery scope={scope!} reportId={report.id} items={originalEvidence} />
+                <EvidenceGallery scope={scope!} reportId={report.id} items={originalEvidence} viewer={viewer} checking={loading} />
               )}
             </Card>
 
@@ -123,7 +127,7 @@ export default function ReporterReportDetailScreen() {
                       <Text style={[typography.caption, styles.metaText]}>
                         {formatDate(item.createdAt)}
                       </Text>
-                      <EvidenceGallery scope={scope!} reportId={report.id} items={report.evidence.filter(e => e.supplementId === item.id)} />
+                      <EvidenceGallery scope={scope!} reportId={report.id} items={report.evidence.filter(e => e.supplementId === item.id)} viewer={viewer} checking={loading} />
                     </View>
                   </View>
                 ))}
@@ -145,7 +149,7 @@ export default function ReporterReportDetailScreen() {
                         <View key={evidenceId} style={styles.evidenceCell}>
                         <EvidencePreview key={`${scope}:${report.id}:${update.id}:${evidenceId}`}
                           scope={scope!} reportId={report.id} evidenceId={evidenceId}
-                          publication={{ id: update.id, report }} />
+                          publication={{ id: update.id, report }} viewer={viewer} checking={loading} />
                         </View>
                       ))}</View>
                     </View>
@@ -197,84 +201,116 @@ function EvidenceMetadata({ item, index }: { item: ReporterEvidence; index: numb
     capturedAt={item.capturedAt} reporterPhoto={{ captureRole: item.captureRole }} triggerVariant="inline" />;
 }
 
-function EvidenceGallery({ items, scope, reportId }: { items: ReporterEvidence[]; scope: string; reportId: string }) {
+function EvidenceGallery({ items, scope, reportId, viewer, checking }: {
+  items: ReporterEvidence[]; scope: string; reportId: string; viewer: EvidenceViewer; checking: boolean;
+}) {
   if (!items.length) return null;
   return <View style={styles.evidenceGrid}>{items.map((item, index) => (
     <View key={item.id} testID="evidence-cell" style={styles.evidenceCell}>
       <Text style={[typography.labelLg, styles.photoLabel]}>{reporterEvidenceLabel(item, index)}{item.supplementId ? ' · Bổ sung' : ''}</Text>
-      <EvidencePreview key={`${scope}:${reportId}:${item.id}`} scope={scope} reportId={reportId} evidenceId={item.id} />
+      <EvidencePreview key={`${scope}:${reportId}:${item.id}`} scope={scope} reportId={reportId} evidenceId={item.id}
+        source={item} viewer={viewer} checking={checking} />
       <EvidenceMetadata item={item} index={index} />
     </View>
   ))}</View>;
 }
 
-function EvidencePreview({ scope, reportId, evidenceId, publication }: {
+function EvidencePreview({ scope, reportId, evidenceId, publication, source, viewer, checking }: {
   scope: string; reportId: string; evidenceId: string;
   publication?: { id: string; report: OwnReportDto };
+  source?: Pick<ReporterEvidence, 'fileId' | 'fileVersion'>;
+  viewer: EvidenceViewer;
+  checking?: boolean;
 }) {
-  const [load, setLoad] = useState<{ identity: string; uri?: string; failed?: boolean; percent?: number } | null>(null);
-  const [imageError, setImageError] = useState(false);
+  const [load, setLoad] = useState<{ identity: string; uri?: string; error?: string; percent?: number } | null>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const identity = JSON.stringify([scope, reportId, publication?.id ?? null, evidenceId]);
+  const identity = JSON.stringify([scope, reportId, publication?.id ?? null, evidenceId, source?.fileId, source?.fileVersion]);
   const focused = useRef<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const preview = useRef<ReporterEvidencePreview | null>(null);
-  // Leave no image visible when returning from navigation. Each
-  // new opt-in rechecks the current recipient/source on the server.
+  const decode = useRef<(() => void) | undefined>(undefined);
+  const reset = useCallback(() => {
+    if (viewer.current === reset) viewer.current = null;
+    requestRef.current?.abort(); requestRef.current = null;
+    preview.current?.release(); preview.current = null;
+    decode.current = undefined;
+    setLoad(null); setImageLoaded(false); setExpanded(false);
+  }, [viewer]);
   useFocusEffect(useCallback(() => {
+    if (checking) return;
     focused.current = identity;
     return () => {
       focused.current = null;
-      requestRef.current?.abort(); requestRef.current = null;
-      preview.current?.release(); preview.current = null;
-      setLoad(null); setImageError(false); setImageLoaded(false); setExpanded(false);
+      reset();
     };
-  }, [identity]));
-  const label = publication ? 'ảnh được chia sẻ' : 'ảnh riêng tư';
-  const state = load?.identity === identity ? load : null;
+  }, [identity, checking, reset]));
+  const state = !checking && load?.identity === identity ? load : null;
   const uri = state?.uri;
-  const failed = state?.failed || imageError;
+  const failed = state?.error;
+  const failDecode = () => {
+    const handle = preview.current;
+    if (!handle || handle.uri !== uri) return;
+    if (handle.discard) handle.discard(); else handle.release();
+    preview.current = null;
+    decode.current = undefined;
+    setExpanded(false);
+    setLoad({ identity, error: 'Không tải được ảnh trên thiết bị.' });
+  };
   const request = async () => {
     if (focused.current !== identity || requestRef.current) return;
-    preview.current?.release(); preview.current = null;
+    viewer.current?.();
+    viewer.current = reset;
     const controller = new AbortController();
     requestRef.current = controller;
     const isCurrent = () => focused.current === identity && requestRef.current === controller && !controller.signal.aborted;
-    setImageError(false); setImageLoaded(false); setExpanded(false); setLoad({ identity });
+    setImageLoaded(false); setExpanded(false); setLoad({ identity });
+    const trace = createCrewEvidencePreviewTrace('Reporter');
     const onProgress = (percent: number) => {
       if (isCurrent()) setLoad({ identity, percent });
     };
     try {
       const result = await (publication
-        ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal, onProgress)
-        : downloadReportEvidenceReal(reportId, evidenceId, controller.signal, onProgress));
-      if (!isCurrent()) { result.release(); return; }
+        ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal, onProgress, trace)
+        : source?.fileVersion && source.fileId
+          ? openPrivateReportPreview(reportId, evidenceId, { scope, fileId: source.fileId, fileVersion: source.fileVersion }, controller.signal, onProgress, trace)
+          : downloadReportEvidenceReal(reportId, evidenceId, controller.signal, onProgress, trace));
+      if (!isCurrent()) { if (result.discard) result.discard(); else result.release(); return; }
       preview.current = result;
+      decode.current = trace?.begin('image-on-load');
       setLoad({ identity, uri: result.uri });
-    } catch {
-      if (isCurrent()) setLoad({ identity, failed: true });
+    } catch (error) {
+      if (isCurrent()) setLoad({ identity, error: reporterPreviewError(error, Boolean(publication)) });
     } finally {
       if (requestRef.current === controller) requestRef.current = null;
     }
   };
   return <View>
     <Pressable accessibilityRole="button" accessibilityLabel={failed ? 'Thử tải lại ảnh' : uri && imageLoaded ? 'Phóng to ảnh' : publication ? 'Xem ảnh được chia sẻ' : 'Xem ảnh đính kèm'}
-      disabled={!!state && !failed && (!uri || !imageLoaded)}
+      disabled={checking || (!!state && !failed && (!uri || !imageLoaded))}
       onPress={() => uri && imageLoaded && !failed ? setExpanded(true) : request()} style={styles.previewFrame}>
       {!state ? <><MaterialIcons name="image" size={28} color={colors.secondary} /><Text style={[typography.caption, styles.link]}>Xem ảnh</Text></> :
-      failed ? <><MaterialIcons name="refresh" size={22} color={colors.error} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>Không tải được {label}. Thử lại</Text></> : <>
+      failed ? <><MaterialIcons name="refresh" size={22} color={colors.error} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>{failed} Thử lại</Text></> : <>
         {uri ? <Image source={{ uri }}
           style={styles.previewImage} resizeMode="cover" accessibilityLabel={publication ? 'Ảnh bằng chứng được chia sẻ cho phản ánh này' : 'Ảnh bằng chứng riêng tư'}
-          onLoad={() => { if (preview.current?.uri === uri) setImageLoaded(true); }}
-          onError={() => { if (preview.current?.uri === uri) setImageError(true); }} /> : null}
+          onLoad={() => { if (preview.current?.uri === uri) { decode.current?.(); decode.current = undefined; setImageLoaded(true); } }}
+          onError={failDecode} /> : null}
         {!imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>{!uri && state.percent ? `Đang tải ảnh… ${state.percent}%` : 'Đang tải ảnh…'}</Text></View> : null}
       </>}
     </Pressable>
-    {expanded && !failed && uri ? <ReporterPhotoViewer uri={uri} onClose={() => setExpanded(false)} onError={() => {
-      if (preview.current?.uri === uri) { setImageError(true); setExpanded(false); }
-    }} /> : null}
+    {expanded && !failed && uri ? <ReporterPhotoViewer uri={uri} onClose={() => setExpanded(false)} onError={failDecode} /> : null}
   </View>;
+}
+
+function reporterPreviewError(error: unknown, publication: boolean): string {
+  const problem = error as { code?: string; message?: string; response?: { status?: number } } | null;
+  const status = problem?.response?.status;
+  if (status === 401) return 'Phiên đăng nhập đã hết hạn.';
+  if (status === 403 || status === 404 || status === 412 || problem?.message === 'reporter_preview_access') return 'Ảnh này hiện không còn khả dụng.';
+  if (status === 409) return 'Máy chủ chưa xác minh ảnh này.';
+  if (problem?.code === 'ECONNABORTED' || problem?.code === 'ETIMEDOUT') return 'Tải ảnh quá thời gian chờ.';
+  if (problem?.code === 'ERR_NETWORK') return 'Mất kết nối khi tải ảnh.';
+  return publication ? 'Không tải được ảnh được chia sẻ.' : 'Không tải được ảnh riêng tư.';
 }
 
 function formatDate(iso: string) {

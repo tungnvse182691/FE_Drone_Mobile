@@ -108,7 +108,7 @@ test('UX05 credential input disables word correction and uses an email-capable k
 for(const publication of [undefined,{id:'p',report:{id:'r'}}])test('UX04 preview reserves space through download/decode, handles failure and retries '+!!publication,async()=>{
  let response=deferred(),releases=0;
  const download=()=>response.promise;
- const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication},api:{downloadReportEvidenceReal:download,downloadPublicationEvidenceReal:download},modules:{'../../src/components/Card':{Card:'Card'}}});
+ const s=screen('app/(reporter)/report-detail.tsx',{expose:'EvidencePreview',exportName:'EvidencePreview',props:{scope:'a/s1',reportId:'r',evidenceId:'e',publication,viewer:{current:null}},api:{downloadReportEvidenceReal:download,downloadPublicationEvidenceReal:download},modules:{'../../src/components/Card':{Card:'Card'}}});
  s.render();assert.equal(s.nodes().some(n=>n.type==='Image'),false);
  s.nodes().find(n=>n.type==='Pressable').props.onPress();await s.flush();
  const frame=s.nodes().find(n=>n.type==='Pressable');assert.ok(frame,'preview needs a stable frame while downloading');
@@ -154,7 +154,7 @@ for (const publication of [undefined, { id: 'p', report: { id: 'r' } }]) {
     const download = async () => { requests++; return { uri, release() { releases++; } }; };
     const s = screen('app/(reporter)/report-detail.tsx', {
       expose: 'EvidencePreview', exportName: 'EvidencePreview',
-      props: { scope: 'a/s1', reportId: 'r', evidenceId: 'e', publication },
+      props: { scope: 'a/s1', reportId: 'r', evidenceId: 'e', publication, viewer: { current: null } },
       api: { downloadReportEvidenceReal: download, downloadPublicationEvidenceReal: download },
       modules: { '../../src/components/Card': { Card: 'Card' } },
     });

@@ -2,18 +2,20 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
 const {QueryClient,InfiniteQueryObserver}=require('@tanstack/react-query');
-const {previewFiles,previewTransport}=require('./helpers/reporter-preview-files.cjs');
+const {loadPreviewModule,previewFiles,previewTransport}=require('./helpers/reporter-preview-files.cjs');
 function harness(){
   const {files,modules}=previewFiles();
   const calls=[];let respond=async()=>({data:{items:[],nextCursor:null},headers:{}});
   const {apiClient,fetch,fetchCalls}=previewTransport((...args)=>respond(...args),calls);
   modules['expo/fetch']={fetch};
+  modules['./client']={apiClient,bareClient:{}};
+  modules['./evidencePreviewFiles']=loadPreviewModule('evidencePreviewFiles',modules);
+  modules['./evidencePreviewTransport']=loadPreviewModule('evidencePreviewTransport',modules);
   const module={exports:{}};
   const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/reporterApi.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(js,{module,exports:module.exports,Uint8Array,ArrayBuffer,AbortController,TextDecoder,require:name=>{
     if(name in modules)return modules[name];
     if(name==='axios')return require('axios');
-    if(name==='./client')return {apiClient,bareClient:{}};
     if(name==='./problemDetails')return {parseProblemDetails:()=>({})};
     if(name==='./reporterOtp')return {};
     if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
@@ -21,6 +23,41 @@ function harness(){
   }});
   return {api:module.exports,calls,files,modules,fetchCalls,respond:fn=>{respond=fn;}};
 }
+test('T03 retains only authorized versioned private bytes and discards them on authority loss',async()=>{
+  const h=harness(), bytes=Uint8Array.of(1,2,3);
+  const checksumSha256=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const scope=JSON.stringify(['actor-a','session-a']), source={scope,fileId:'file',fileVersion:'version'};
+  let auth={token:scope,user:{id:'actor-a'}}, notify, reads=0, status='VERIFIED';
+  const cache=loadPreviewModule('reporterEvidencePreview',{
+    ...h.modules,
+    '../store/auth':{useAuthStore:{getState:()=>auth,subscribe:fn=>{notify=fn;}}},
+    './authApi':{passwordSessionIdentity:token=>token},
+    './client':{apiClient:{defaults:{baseURL:'qa'}}},
+    './reporterApi':h.api,
+    './uploads':{
+      isReporterSession:state=>!!state.token,
+      getReporterFileMetadata:async()=>{reads++;return {id:source.fileId,version:source.fileVersion,status,mediaType:'image/jpeg',sizeBytes:bytes.length,checksumSha256};},
+      sha256HexOfBytes:async value=>require('node:crypto').createHash('sha256').update(value).digest('hex'),
+    },
+  });
+  h.respond(async path=>path==='/reports/r' ? {data:{id:'r',evidence:[{id:'e',...source}]},headers:{}} :
+    {status:200,data:bytes.buffer,headers:{'content-type':'image/jpeg'}});
+  const open=()=>cache.openPrivateReportPreview('r','e',source);
+  const first=await open();first.release();
+  const second=await open();second.release();
+  assert.equal(second.uri,first.uri);
+  assert.equal(h.fetchCalls.length,1);
+  assert.equal(reads,1);
+  status='PENDING';
+  await assert.rejects(open(),/reporter_preview_access/);
+  assert.equal(h.files.size,0);
+  assert.equal(h.fetchCalls.length,1);
+  status='VERIFIED';
+  const last=await open();last.release();
+  auth={token:JSON.stringify(['actor-b','session-b']),user:{id:'actor-b'}};notify();
+  await assert.rejects(open(),/reporter_preview_cancelled/);
+  assert.equal(h.files.size,0);
+});
 test('T03 list sends opaque cursor, page size and cancellation signal',async()=>{
   const h=harness(),signal=new AbortController().signal;
   await h.api.listMyReportsReal({cursor:'opaque+/=',pageSize:20,signal});
@@ -236,7 +273,8 @@ function screenHarness(file,overrides={}){
     refetch:async()=>{actions.push('refresh');},fetchNextPage:async()=>{actions.push('more');},...overrides.result};
   const profile={userId:'a',roleCode:'REPORTER',displayName:'Server Name',email:'server@example.test',status:'ACTIVE'};
   const react={createElement:(type,props,...children)=>({type,props:{...props,children}}),
-    useState:initial=>{const i=index++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=v;}];},useCallback:fn=>fn};
+    useState:initial=>{const i=index++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=v;}];},
+    useRef:initial=>{const i=index++;return slots[i]??=( {current:initial} );},useCallback:fn=>fn};
   const auth=selector=>selector(state);
   const stubs={react,
     'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',Alert:{alert(){}}},

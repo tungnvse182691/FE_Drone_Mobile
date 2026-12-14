@@ -690,6 +690,16 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
   const repairChainageComparison=compareCrewChainage(repairChainage,assessmentPosition,repairChainage.pin);
   // Server readback is available across devices; it does not grant mutation authority.
   const serverSubmitted=!!currentContext?.attempt?.attemptId&&!!currentContext.attempt.effectiveSubmissionId;
+  const hasSubmittedField=isCrewResourceId(detail?.latestSubmissionId);
+  const hasLocalFieldEvidence=!!(draft?.measurements.length||draft?.captures.length);
+  const showLocalCloseoutCounts=!serverSubmitted&&(!hasSubmittedField||hasLocalFieldEvidence);
+  const preferSubmittedField=hasSubmittedField&&!hasLocalFieldEvidence;
+  const fieldEvidenceDisabled=busy||checkingAuthority||(!preferSubmittedField&&!detail?.firstStartOriginId);
+  const openFieldEvidence=(submitted: boolean)=>{
+    if(busy||checkingAuthority||authorityCurrent?.()===false||!live||!sameRepairIdentity(live,currentRepairIdentity(task.projectId,task.id)))return;
+    if(submitted ? !hasSubmittedField : !detail?.firstStartOriginId)return;
+    router.push({pathname:CREW_FIELD_REVIEW,params:{id:task.id,projectId:task.projectId,...(submitted?{submitted:'1'}:{})}});
+  };
   const finalConfirmed=currentContext?.status==='Confirmed'&&currentContext.finalDecision?.result==='CONFIRMED';
   const pmAccepted=currentContext?.attempt?.review?.decision==='ACCEPT';
   const needsSupplement=currentContext?.status==='CorrectionRequired'||currentContext?.attempt?.review?.decision==='SUPPLEMENT';
@@ -827,15 +837,20 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
     {result.status === 'ready' && !result.repairContext ? <Text>Chưa có hạng mục sửa chữa được liên kết hợp lệ với nhiệm vụ này. Các thao tác sửa chữa chưa khả dụng.</Text> : null}
     {stage!=='closeout'&&stage!=='overview'?<>
     <CrewChainageCard view={repairChainage} comparison={!started&&!executionFinished?repairChainageComparison:null}/>
-    {(!started||stage!=='progress'||showBeforeEvidence)?<>
+    {(!started||stage!=='progress'||showBeforeEvidence||preferSubmittedField)?<>
     <CrewPressable accessibilityRole="button" accessibilityLabel="Số đo / ảnh hiện trường"
       accessibilityHint="Mở số đo, vị trí và ảnh của nhiệm vụ này"
-      accessibilityState={{disabled:busy||!task.detail?.firstStartOriginId}}
-      disabled={busy||!task.detail?.firstStartOriginId}
-      style={({pressed})=>[styles.fieldEvidenceLink,pressed&&styles.linkPressed,(busy||!task.detail?.firstStartOriginId)&&styles.fieldEvidenceDisabled]}
-      onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}>
+      accessibilityState={{disabled:fieldEvidenceDisabled}}
+      disabled={fieldEvidenceDisabled}
+      style={({pressed})=>[styles.fieldEvidenceLink,pressed&&styles.linkPressed,fieldEvidenceDisabled&&styles.fieldEvidenceDisabled]}
+      onPress={()=>openFieldEvidence(preferSubmittedField)}>
       <View style={styles.fieldEvidenceIcon}><MaterialIcons name="perm-media" size={24} color={colors.brandGold}/></View>
-      <View style={styles.flex}><Text style={styles.fieldEvidenceTitle}>Số đo / ảnh hiện trường</Text><Text style={styles.fieldEvidenceHint}>{`${draft?.measurements.length??0} số đo đã lưu · ${draft?.captures.filter(c=>c.purpose!=='AFTER'&&c.verified).length??0} ảnh đã xác minh`}</Text></View>
+      <View style={styles.flex}>
+        <Text style={styles.fieldEvidenceTitle}>Số đo / ảnh hiện trường</Text>
+        {preferSubmittedField
+          ? <Text style={styles.fieldEvidenceHint}>Ảnh đã gửi nằm trong hồ sơ hiện trường.</Text>
+          : <Text style={styles.fieldEvidenceHint}>{`Bản lưu trên máy · ${draft?.measurements.length??0} số đo đã lưu · ${draft?.captures.filter(c=>c.purpose!=='AFTER'&&c.verified&&c.upload?.fileId).length??0} ảnh đã xác minh`}</Text>}
+      </View>
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
     </CrewPressable>
     </>:null}
@@ -892,21 +907,23 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
       onOpenDetails={stage==='overview'?()=>router.push({pathname:CREW_EXECUTION_TIMELINE,params:{id:task.id,projectId:task.projectId}}):undefined}
       context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
     {stage==='closeout'?<View style={styles.repairWorkCard}>
-      <View style={styles.closeoutHeading}><Text style={[typography.titleMd,styles.flex]}>Số đo và ảnh</Text><View style={styles.closeoutStorage}><MaterialIcons name={serverSubmitted?'cloud-done':'save'} size={16} color={colors.secondary}/><Text style={styles.hint}>{serverSubmitted?'Đã gửi':'Trên máy'}</Text></View></View>
-      {!serverSubmitted?<>
+      <View style={styles.closeoutHeading}><Text style={[typography.titleMd,styles.flex]}>Số đo và ảnh</Text>{showLocalCloseoutCounts?<View style={styles.closeoutStorage}><MaterialIcons name="save" size={16} color={colors.secondary}/><Text style={styles.hint}>Trên máy</Text></View>:null}</View>
+      {showLocalCloseoutCounts?<>
         <View style={styles.closeoutStats}>{[
           {label:'Số đo',name:'Số đo',icon:'straighten' as const,value:draft?.measurements.length??0,detail:'mục trong bản lưu'},
-          {label:'Ảnh trước',name:'Ảnh trước sửa',icon:'photo-library' as const,value:draft?.captures.filter(c=>c.purpose==='BEFORE'&&c.verified&&c.upload?.fileId).length??0,detail:'ảnh đã xác minh'},
-          {label:'Ảnh sau',name:'Ảnh sau sửa',icon:'add-photo-alternate' as const,value:draft?.captures.filter(c=>c.purpose==='AFTER'&&c.verified&&c.upload?.fileId).length??0,detail:'ảnh đã xác minh'},
+          {label:'Ảnh trước',name:'Ảnh trước sửa',icon:'photo-library' as const,value:draft?.captures.filter(c=>c.purpose==='BEFORE'&&c.verified&&c.upload?.fileId).length??0,detail:'ảnh đã xác minh trong bản lưu'},
+          {label:'Ảnh sau',name:'Ảnh sau sửa',icon:'add-photo-alternate' as const,value:draft?.captures.filter(c=>c.purpose==='AFTER'&&c.verified&&c.upload?.fileId).length??0,detail:'ảnh đã xác minh trong bản lưu'},
         ].map(stat=><View key={stat.label} accessible accessibilityLabel={`${stat.name}: ${stat.value} ${stat.detail}`} style={styles.closeoutStat}>
           <View style={styles.closeoutStatValue}><MaterialIcons name={stat.icon} size={20} color={colors.primaryDark}/><Text style={styles.closeoutCount}>{stat.value}</Text></View>
           <Text style={styles.closeoutStatLabel}>{stat.label}</Text>
         </View>)}</View>
-        <Text style={styles.hint}>Ảnh chỉ tính khi đã xác minh.</Text>
+        <Text style={styles.hint}>Số đếm chỉ gồm ảnh đã xác minh trong bản lưu trên máy.</Text>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Chi tiết bản lưu số đo và ảnh" accessibilityState={{expanded:showCloseoutEvidence}} style={({pressed})=>[styles.repairDisclosure,styles.progressDisclosure,pressed&&styles.detailLinkPressed]} onPress={()=>setShowCloseoutEvidence(v=>!v)}><MaterialIcons name="inventory-2" size={20} color={colors.secondary}/><Text style={[styles.progressTitle,styles.flex]}>Chi tiết bản lưu</Text><MaterialIcons name={showCloseoutEvidence?'expand-less':'expand-more'} size={22} color={colors.secondary}/></CrewPressable>
         {showCloseoutEvidence?<RepairFieldSummary draft={draft}/>:null}
       </>:null}
-      <Button appearance="warm" variant="secondary" icon={<MaterialIcons name="perm-media" size={20} color={colors.primaryDark}/>} title="Xem số đo và ảnh" disabled={busy||!task.detail?.firstStartOriginId} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>
+      {(!hasSubmittedField||showLocalCloseoutCounts)?<Button appearance="warm" variant="secondary" icon={<MaterialIcons name="perm-media" size={20} color={colors.primaryDark}/>} title={hasSubmittedField?'Xem bản lưu trên máy':'Xem số đo và ảnh'} disabled={busy||checkingAuthority||!detail?.firstStartOriginId} onPress={()=>openFieldEvidence(false)}/>:null}
+      {hasSubmittedField?<Button appearance="warm" variant="secondary" icon={<MaterialIcons name="description" size={20} color={colors.primaryDark}/>} title="Xem hồ sơ đã gửi" disabled={busy||checkingAuthority}
+        onPress={()=>openFieldEvidence(true)}/>:null}
     </View>:null}
     {stage==='progress'&&executionFinished?<Button appearance="warm" variant="secondary" title="Mở hồ sơ sau thi công" onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {stage==='closeout'&&!executionFinished&&!serverSubmitted?<Button appearance="warm" style={styles.compactAction} variant="secondary" title="Xem các mốc thi công" onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>:null}
