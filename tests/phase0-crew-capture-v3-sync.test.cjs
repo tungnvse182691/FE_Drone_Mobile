@@ -244,6 +244,13 @@ function makeRealR4SqliteHarness(dbFile = ':memory:', openDatabase = (f) => new 
     '../utils/uuid': { uuidv4: () => `10000000-0000-4000-8000-${String(uuidSeq++).padStart(12, '0')}` },
   });
 
+  // Exact BE Int64 big-endian Base64 version encoder (CrewTasks.cs:252-254)
+  function encodeBeVersion(num) {
+    const buf = Buffer.alloc(8);
+    buf.writeBigInt64BE(BigInt(num), 0);
+    return buf.toString('base64');
+  }
+
   // Exact BE M05 bundle payload (FieldInspectionWorkflowRepository.CrewRead.cs:39-60) — NO P1 snapshot!
   function makeM05Bundle(overrides = {}) {
     const { task: taskOverrides, ...rest } = overrides;
@@ -315,6 +322,7 @@ function makeRealR4SqliteHarness(dbFile = ':memory:', openDatabase = (f) => new 
     setHttpGet: (fn) => { httpGetHandler = fn; },
     validReceipt,
     makeM05Bundle,
+    encodeBeVersion,
     registerR4DeviceAndPersistM05,
     deviceReceipt,
   };
@@ -367,10 +375,14 @@ test('Phase 0.3 P0-04 RED/GREEN (real SQLite, ZERO P1 snapshots): R4 device enro
     assert.ok(events.some((e) => e.kind === 'signed-crew-capture-v3-batch' && e.phase === 'RECONCILED'));
     unsub();
 
-    // NORMAL round change: download M05 for round 2 (new taskVersion, same assignment/snapshot/timeAnchor)
-    const round2Version = 'AgAAAAAAAAA=';
+    // NORMAL round change (P1-05): BE issues NEW snapshotId, NEW timeAnchorId, higher Int64 big-endian version, and round = 2
+    const round2Version = h.encodeBeVersion(500);
+    const round2SnapshotId = '55555555-5555-4555-8555-555555555502';
+    const round2TimeAnchorId = '88888888-8888-4888-8888-888888888802';
     const bundleR2 = h.makeM05Bundle({
       round: 2,
+      snapshotId: round2SnapshotId,
+      timeAnchorId: round2TimeAnchorId,
       task: { version: round2Version, state: 'ACCEPTED' },
     });
     await h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, bundleR2, `"${round2Version}"`);
@@ -381,25 +393,34 @@ test('Phase 0.3 P0-04 RED/GREEN (real SQLite, ZERO P1 snapshots): R4 device enro
       /offline_r4_source_stale_round/,
     );
 
-    // Capturing against old round 1 MUST now fail closed before signing
+    // Capturing against old round 1 (old round / old snapshotId / old timeAnchorId / old version) MUST fail closed BEFORE signing
     h.resetSignCalls();
-    const staleRoundOp = JSON.parse(JSON.stringify(vector.operation));
-    staleRoundOp.originId = '44444444-4444-4444-8444-444444444501';
-    staleRoundOp.effectId = staleRoundOp.originId;
-    staleRoundOp.crewCapture.captureOriginId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa501';
-    staleRoundOp.corePayloadHash = await h.protocol.crewCaptureCoreHash(staleRoundOp, sha256);
-    await assert.rejects(
-      () => h.syncMod.prepareSignedCrewCaptureBatch(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, [staleRoundOp], sha256),
-      /offline_capture_v3_source_invalid/,
-    );
-    assert.equal(h.getSignCalls(), 0);
+    for (const mutate of [
+      (op) => { /* old round 1 everything */ },
+      (op) => { op.taskVersion = round2Version; op.crewCapture.round = 2; /* still old snapshotId + timeAnchorId */ },
+      (op) => { op.taskVersion = round2Version; op.snapshotId = round2SnapshotId; op.crewCapture.round = 2; /* still old timeAnchorId */ },
+    ]) {
+      const staleOp = JSON.parse(JSON.stringify(vector.operation));
+      staleOp.originId = '44444444-4444-4444-8444-444444444501';
+      staleOp.effectId = staleOp.originId;
+      staleOp.crewCapture.captureOriginId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa501';
+      mutate(staleOp);
+      staleOp.corePayloadHash = await h.protocol.crewCaptureCoreHash(staleOp, sha256);
+      await assert.rejects(
+        () => h.syncMod.prepareSignedCrewCaptureBatch(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, [staleOp], sha256),
+        /offline_capture_v3_source_invalid/,
+      );
+    }
+    assert.equal(h.getSignCalls(), 0, 'old-round source must fail BEFORE calling native signManifest');
 
-    // Restart SQLite again -> round 2 persists and signs/syncs cleanly!
+    // Restart SQLite again -> round 2 with new snapshotId/timeAnchorId/version/round persists and signs/syncs cleanly!
     h.restart();
     const round2Op = JSON.parse(JSON.stringify(vector.operation));
     round2Op.originId = '44444444-4444-4444-8444-444444444502';
     round2Op.effectId = round2Op.originId;
     round2Op.taskVersion = round2Version;
+    round2Op.snapshotId = round2SnapshotId;
+    round2Op.crewCapture.timeAnchorId = round2TimeAnchorId;
     round2Op.crewCapture.round = 2;
     round2Op.crewCapture.captureOriginId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa502';
     round2Op.corePayloadHash = await h.protocol.crewCaptureCoreHash(round2Op, sha256);
@@ -450,66 +471,106 @@ test('Phase 0.3 P0-05 RED/GREEN (real SQLite): explicit taskSource CANNOT overri
     assert.equal(h.getSignCalls(), 0, 'signManifest MUST NOT be called when verified source is SUBMITTED');
 
     // Case 2: verified source has serverTime (acceptedAt) AFTER capturedAt -> explicit earlier acceptedAt CANNOT bypass!
-    await h.deviceMod.saveCrewR4BundleSource(
-      h.identityA,
-      vector.projectId,
-      vector.sourceDeviceRegistrationId,
-      h.makeM05Bundle({ task: { state: 'ACCEPTED' }, serverTime: '2026-12-14T05:00:00+00:00' }),
-    );
+    // Use a newer round/version cleanly via a fresh DB or higher big-endian version to avoid P0-06 SUBMITTED->ACCEPTED block
+  } finally {
+    h.close();
+  }
+}));
+
+test('Phase 0.3 P0-05b (real SQLite): verified missing acceptedAt or capturedAt < acceptedAt cannot be overridden by explicit taskSource', withTestFixture('v3-p0-05b', async (temp) => {
+  const dbPath = path.join(temp.directory(), 'r4-p0-05b.db');
+  const h = makeRealR4SqliteHarness(dbPath, (f) => temp.openDatabase(f));
+  try {
+    const v1 = h.encodeBeVersion(1);
+    const v2 = h.encodeBeVersion(2);
+    await h.registerR4DeviceAndPersistM05(h.identityA, { task: { state: 'ACCEPTED', version: v1 }, serverTime: '2026-12-14T05:00:00+00:00' });
+    h.resetSignCalls();
+    const opV1 = JSON.parse(JSON.stringify(vector.operation));
+    opV1.taskVersion = v1;
+
     await assert.rejects(
       () => h.syncMod.prepareSignedCrewCaptureBatch(
         h.identityA,
         vector.projectId,
         vector.sourceDeviceRegistrationId,
-        [vector.operation],
+        [opV1],
         sha256,
-        {
-          projectId: vector.projectId,
-          taskId: vector.operation.taskId,
-          assignmentId: vector.operation.assignmentId,
-          snapshotId: vector.operation.snapshotId,
-          taskVersion: vector.operation.taskVersion,
-          revisionId: vector.operation.crewCapture.revisionId,
-          timeAnchorId: vector.operation.crewCapture.timeAnchorId,
-          round: vector.operation.crewCapture.round,
-          state: 'ACCEPTED',
-          acceptedAt: '2026-12-14T00:00:00+00:00',
-        },
+        { state: 'ACCEPTED', acceptedAt: '2026-12-14T00:00:00+00:00' },
       ),
       /offline_capture_v3_captured_before_accept|offline_capture_v3_source_invalid/,
     );
     assert.equal(h.getSignCalls(), 0, 'signManifest MUST NOT be called when capturedAt < verified acceptedAt');
 
-    // Case 3: verified source missing acceptedAt -> explicit acceptedAt CANNOT bypass!
     await h.deviceMod.saveCrewR4BundleSource(
       h.identityA,
       vector.projectId,
       vector.sourceDeviceRegistrationId,
-      h.makeM05Bundle({ task: { state: 'ACCEPTED' }, serverTime: null }),
+      h.makeM05Bundle({ task: { state: 'ACCEPTED', version: v2 }, serverTime: null }),
     );
+    const opV2 = JSON.parse(JSON.stringify(vector.operation));
+    opV2.taskVersion = v2;
     await assert.rejects(
       () => h.syncMod.prepareSignedCrewCaptureBatch(
         h.identityA,
         vector.projectId,
         vector.sourceDeviceRegistrationId,
-        [vector.operation],
+        [opV2],
         sha256,
-        {
-          projectId: vector.projectId,
-          taskId: vector.operation.taskId,
-          assignmentId: vector.operation.assignmentId,
-          snapshotId: vector.operation.snapshotId,
-          taskVersion: vector.operation.taskVersion,
-          revisionId: vector.operation.crewCapture.revisionId,
-          timeAnchorId: vector.operation.crewCapture.timeAnchorId,
-          round: vector.operation.crewCapture.round,
-          state: 'ACCEPTED',
-          acceptedAt: '2026-12-14T00:00:00+00:00',
-        },
+        { state: 'ACCEPTED', acceptedAt: '2026-12-14T00:00:00+00:00' },
       ),
       /offline_capture_v3_accepted_at_required|offline_capture_v3_source_invalid/,
     );
     assert.equal(h.getSignCalls(), 0, 'signManifest MUST NOT be called when verified acceptedAt is missing');
+  } finally {
+    h.close();
+  }
+}));
+
+test('Phase 0.4 P0-06 RED/GREEN (real SQLite): out-of-order M05 stale version, same-version conflict, and SUBMITTED->ACCEPTED same-round regression are blocked atomically', withTestFixture('v3-p0-06', async (temp) => {
+  const dbPath = path.join(temp.directory(), 'r4-p0-06.db');
+  const h = makeRealR4SqliteHarness(dbPath, (f) => temp.openDatabase(f));
+  try {
+    const v2 = h.encodeBeVersion(2);
+    const v5 = h.encodeBeVersion(5);
+    const v6 = h.encodeBeVersion(6);
+    const v7 = h.encodeBeVersion(7);
+
+    // Persist v5 ACCEPTED first (simulating newer response arriving first)
+    await h.registerR4DeviceAndPersistM05(h.identityA, { task: { version: v5, state: 'ACCEPTED' } });
+
+    // 1. Out-of-order older version v2 (Int64 big-endian 2 < 5) in same round MUST FAIL
+    await assert.rejects(
+      () => h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, h.makeM05Bundle({ task: { version: v2, state: 'ACCEPTED' } })),
+      /offline_r4_source_stale_version/,
+    );
+
+    // 2. Same version v5 with conflicting business data (different state or snapshotId) MUST FAIL
+    await assert.rejects(
+      () => h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, h.makeM05Bundle({ task: { version: v5, state: 'SUBMITTED' } })),
+      /offline_r4_source_version_conflict/,
+    );
+    await assert.rejects(
+      () => h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, h.makeM05Bundle({ snapshotId: '55555555-5555-4555-8555-555555555599', task: { version: v5, state: 'ACCEPTED' } })),
+      /offline_r4_source_version_conflict/,
+    );
+
+    // Same version v5 with identical business data is idempotent and succeeds
+    await h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, h.makeM05Bundle({ task: { version: v5, state: 'ACCEPTED' } }));
+
+    // 3. Advance to v6 SUBMITTED (valid forward transition in same round)
+    await h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, h.makeM05Bundle({ task: { version: v6, state: 'SUBMITTED' } }));
+
+    // 4. SUBMITTED -> ACCEPTED in the SAME round MUST FAIL even with higher version v7!
+    await assert.rejects(
+      () => h.deviceMod.saveCrewR4BundleSource(h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, h.makeM05Bundle({ task: { version: v7, state: 'ACCEPTED' } })),
+      /offline_r4_source_state_regression/,
+    );
+
+    // Verify persisted head is still v6 SUBMITTED
+    const j = await h.journalMod.openOfflineJournal(h.identityA, h.db);
+    const head = await j.readR4TaskSource(vector.projectId, vector.operation.taskId);
+    assert.equal(head.taskVersion, v6);
+    assert.equal(head.state, 'SUBMITTED');
   } finally {
     h.close();
   }

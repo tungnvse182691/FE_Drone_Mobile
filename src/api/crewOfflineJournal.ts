@@ -396,6 +396,40 @@ const ARTIFACT_KIND='C10BC_HANDOVER_ARTIFACT_V1';
 const R4_SOURCE_KIND='R4_CREW_TASK_SOURCE_V1';
 const r4SourceRowId=(prefix:string,projectId:string,taskId:string)=>`r4src:${prefix}${projectId}:${taskId}`;
 const DEFAULT_EPOCH_MS = Date.parse('0001-01-01T00:00:00Z');
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+export function decodeTaskVersionBigEndian(version: string): bigint {
+  if (!/^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(version)) throw Error('offline_r4_source_invalid');
+  const bytes: number[] = [];
+  for (let i = 0; i < 12; i += 4) {
+    const a = B64_ALPHABET.indexOf(version[i]), b = B64_ALPHABET.indexOf(version[i + 1]);
+    const c = version[i + 2] === '=' ? 0 : B64_ALPHABET.indexOf(version[i + 2]);
+    const d = version[i + 3] === '=' ? 0 : B64_ALPHABET.indexOf(version[i + 3]);
+    bytes.push((a << 2) | (b >> 4));
+    if (version[i + 2] !== '=') bytes.push(((b & 15) << 4) | (c >> 2));
+    if (version[i + 3] !== '=') bytes.push(((c & 3) << 6) | d);
+  }
+  if (bytes.length !== 8) throw Error('offline_r4_source_invalid');
+  let val = 0n;
+  for (const byte of bytes) val = (val << 8n) | BigInt(byte);
+  return val >= (1n << 63n) ? val - (1n << 64n) : val;
+}
+function sameR4BusinessFacts(a: CrewR4VerifiedSource, b: CrewR4VerifiedSource): boolean {
+  return (
+    a.projectId === b.projectId &&
+    a.taskId === b.taskId &&
+    a.routeId === b.routeId &&
+    a.kind === b.kind &&
+    a.assignmentId === b.assignmentId &&
+    a.revisionId === b.revisionId &&
+    a.deviceRegistrationId === b.deviceRegistrationId &&
+    a.deviceId === b.deviceId &&
+    a.snapshotId === b.snapshotId &&
+    a.timeAnchorId === b.timeAnchorId &&
+    a.round === b.round &&
+    a.state === b.state &&
+    a.acceptedAt === b.acceptedAt
+  );
+}
 function decodeR4TaskSource(payload:string):CrewR4VerifiedSource {
   const s=JSON.parse(payload) as CrewR4VerifiedSource;
   safe(s);
@@ -946,8 +980,19 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         guard();
         if (existingRow) {
           const prev = decodeR4TaskSource(existingRow.payload);
-          if (prev.assignmentId === next.assignmentId && next.round < prev.round)
-            throw Error('offline_r4_source_stale_round');
+          if (prev.assignmentId === next.assignmentId) {
+            if (next.round < prev.round) throw Error('offline_r4_source_stale_round');
+            if (next.round === prev.round) {
+              const prevVer = decodeTaskVersionBigEndian(prev.taskVersion);
+              const nextVer = decodeTaskVersionBigEndian(next.taskVersion);
+              if (nextVer < prevVer) throw Error('offline_r4_source_stale_version');
+              if (nextVer === prevVer && !sameR4BusinessFacts(prev, next))
+                throw Error('offline_r4_source_version_conflict');
+              if ((prev.state === 'SUBMITTED' && next.state === 'ACCEPTED') ||
+                  (prev.state === 'COMPLETED' && next.state !== 'COMPLETED'))
+                throw Error('offline_r4_source_state_regression');
+            }
+          }
           const res = await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',
             JSON.stringify(next), new Date().toISOString(), rowId, R4_SOURCE_KIND, existingRow.payload);
           guard();
