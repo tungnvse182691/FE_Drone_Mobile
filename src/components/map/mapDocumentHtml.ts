@@ -219,26 +219,27 @@ export function buildRoadGuardMapHtml(input: BuildMapHtmlInput): string {
       var highlightLines = ${highlightLinesJson};
       var gapLines = ${gapLinesJson};
       var circles = ${circlesJson};
-      var hasGeometry = route.length > 1 || edgeLines.length > 0;
-      var frameMarkers = ${fitTo === 'route'} && hasGeometry ? [] : markers;
+      var circleRings = circles.map(function(ci) { return buildCircleRing(ci.center, ci.radiusMeters); });
+      var hasLineGeometry = route.length > 1 || edgeLines.length > 0 || highlightLines.length > 0 || gapLines.length > 0;
+      var hasGeometry = hasLineGeometry || circleRings.length > 0;
+      var frameMarkers = ${fitTo === 'route'} && hasLineGeometry ? [] : markers;
 
       function extendAllBounds(bounds) {
         frameMarkers.forEach(function(m) { bounds.extend(m.coordinate); });
         route.forEach(function(c) { bounds.extend(c); });
         edgeLines.forEach(function(line) { line.forEach(function(c) { bounds.extend(c); }); });
         highlightLines.forEach(function(line) { line.forEach(function(c) { bounds.extend(c); }); });
-        if (!hasGeometry && frameMarkers.length === 0) {
-          circles.forEach(function(ci) { bounds.extend(ci.center); });
-        }
+        gapLines.forEach(function(line) { line.forEach(function(c) { bounds.extend(c); }); });
+        circleRings.forEach(function(ring) { ring.forEach(function(c) { bounds.extend(c); }); });
       }
 
       map.on('load', function() {
         if (circles.length > 0) {
-          var circleFeatures = circles.map(function(ci) {
+          var circleFeatures = circles.map(function(ci, idx) {
             return {
               type: 'Feature',
               properties: { id: ci.id, color: ci.color, fillOpacity: ci.fillOpacity, dashed: ci.dashed ? 1 : 0 },
-              geometry: { type: 'Polygon', coordinates: [buildCircleRing(ci.center, ci.radiusMeters)] }
+              geometry: { type: 'Polygon', coordinates: [circleRings[idx]] }
             };
           });
           map.addSource('circles-source', { type: 'geojson', data: { type: 'FeatureCollection', features: circleFeatures } });

@@ -204,14 +204,20 @@ export async function describeOfflineOperation(input:OfflineRecord,sha:Sha256):P
  const kind=o.kind;
  if(typeof kind!=='string')return fail();
  if(kind==='CREW_TASK_CAPTURE') {
-  if(o.fieldAction!==null||o.fieldStart!==null||o.fieldSubmission!==null||o.repair!==null)return fail();
+  if(o.fieldAction!==null||o.fieldStart!==null||o.fieldSubmission!==null||o.repair!==null||o.timeObservation!=null||o.claimedFinishedAt!==null||dependencies.length!==0)return fail();
   const c=record(o.crewCapture);
+  if(origin===c.clientResultId)return fail();
   if(typeof c.round!=='number'||!Number.isSafeInteger(c.round)||c.round<1)return fail();
-  if(typeof c.sizeBytes!=='number'||!Number.isSafeInteger(c.sizeBytes)||c.sizeBytes<=0)return fail();
+  if(typeof c.sizeBytes!=='number'||!Number.isSafeInteger(c.sizeBytes)||c.sizeBytes<=0||c.sizeBytes>20*1024*1024)return fail();
   if(typeof c.checksumSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.checksumSha256))return fail();
-  if(typeof c.purpose!=='string'||!['BEFORE','AFTER','MEASUREMENT','VERIFICATION','SURVEY','EVIDENCE'].includes(c.purpose))return fail();
-  if(typeof c.mediaType!=='string'||!c.mediaType.trim())return fail();
-  if(c.accuracyMeters!=null&&(typeof c.accuracyMeters!=='number'||!Number.isFinite(c.accuracyMeters)||c.accuracyMeters<0))return fail();
+  if(c.purpose!=='BEFORE'&&c.purpose!=='AFTER')return fail();
+  if(c.mediaType!=='image/jpeg'&&c.mediaType!=='image/png')return fail();
+  if(typeof c.capturedAt!=='string'||Date.parse(c.capturedAt)<=Date.parse('0001-01-01T00:00:00Z'))return fail();
+  const allGpsNull=c.latitude===null&&c.longitude===null&&c.accuracyMeters===null;
+  const allGpsValid=typeof c.latitude==='number'&&Number.isFinite(c.latitude)&&c.latitude>=-90&&c.latitude<=90&&
+   typeof c.longitude==='number'&&Number.isFinite(c.longitude)&&c.longitude>=-180&&c.longitude<=180&&
+   typeof c.accuracyMeters==='number'&&Number.isFinite(c.accuracyMeters)&&c.accuracyMeters>=0&&c.accuracyMeters<=60;
+  if(!((c.purpose==='AFTER'&&allGpsNull)||allGpsValid))return fail();
   if(await crewCaptureCoreHash(snapshot,sha)!==o.corePayloadHash)return fail();
  } else if(kind.startsWith('FIELD_')) {
   if(o.repair!==null)return fail();
