@@ -347,6 +347,20 @@ export interface M31CaptureAdmissionResponse {
   uploadTargetId: string;
 }
 
+export interface M30OfflineUploadRequest {
+  admissionId: string;
+  captureOriginId: string;
+  checksumSha256: string;
+  mediaType?: string;
+  sizeBytes?: number;
+}
+
+export interface M30OfflineUploadResponse {
+  uploadId: string;
+  fileId: string;
+  status: string;
+}
+
 export interface CrewR4ClassifiedError {
   status?: number;
   code: string;
@@ -932,6 +946,72 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
       retryable: true,
     };
   }
+  if (code === 'crew_r4_accept_online_only') {
+    return {
+      status,
+      code,
+      correlationId: parsed.correlationId,
+      message: 'Cần có kết nối mạng để nhận nhiệm vụ. Ứng dụng không xếp hàng lệnh nhận ngoại tuyến.',
+      retryable: true,
+    };
+  }
+  if (
+    code === 'offline_device_invalid_or_revoked' ||
+    code === 'offline_device_revocation_requires_online_check'
+  ) {
+    return {
+      status: status ?? 403,
+      code,
+      correlationId: parsed.correlationId,
+      message: 'Thiết bị đã bị thu hồi hoặc không còn hiệu lực cho dự án này. Liên hệ quản lý để cấp lại đăng ký thiết bị trước khi nhận nhiệm vụ.',
+      retryable: false,
+    };
+  }
+  if (
+    code === 'BLOCKED_NATIVE' ||
+    code === 'KEY_LOSS_RECOVERY_REQUIRED' ||
+    code === 'offline_device_key_mismatch' ||
+    code === 'offline_device_mismatch'
+  ) {
+    return {
+      status,
+      code,
+      correlationId: parsed.correlationId,
+      message: 'Thiết bị chưa hoàn tất đăng ký khóa bảo mật hoặc không khớp danh tính đã đăng ký. Kiểm tra cài đặt thiết bị và thử lại.',
+      retryable: false,
+    };
+  }
+  if (
+    code === 'offline_existing_intent_reconciliation_required' ||
+    code === 'offline_registration_reconciliation_required' ||
+    code === 'offline_session_recovery_required'
+  ) {
+    return {
+      status,
+      code,
+      correlationId: parsed.correlationId,
+      message: 'Cần kết nối mạng để đối soát bản đăng ký thiết bị trên máy chủ trước khi nhận nhiệm vụ.',
+      retryable: true,
+    };
+  }
+  if (status === 401 || code === 'offline_session_changed' || code === 'crew_session_invalid') {
+    return {
+      status: status ?? 401,
+      code,
+      correlationId: parsed.correlationId,
+      message: 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại bằng tài khoản Đội sửa chữa.',
+      retryable: false,
+    };
+  }
+  if (status === 403) {
+    return {
+      status: 403,
+      code,
+      correlationId: parsed.correlationId,
+      message: 'Tài khoản không có quyền thực hiện thao tác này hoặc thiết bị không thuộc vai trò Đội sửa chữa.',
+      retryable: false,
+    };
+  }
   if (status === 428 || code === 'precondition_required') {
     return {
       status: status ?? 428,
@@ -1161,6 +1241,25 @@ export async function createCrewCaptureAdmissionR4(
 ): Promise<CrewR4EtagResult<M31CaptureAdmissionResponse>> {
   const response = await apiClient.post<M31CaptureAdmissionResponse>(
     `/projects/${projectId}/crew-tasks/${taskId}/capture-admissions`,
+    request,
+    { headers: { 'Idempotency-Key': idempotencyKey } },
+  );
+  return {
+    data: response.data,
+    etag: readEtagHeader(response.headers),
+  };
+}
+
+/** M30: POST /api/v1/offline/uploads — creates/verifies upload for an admitted signed capture. */
+export async function createOfflinePhotoUploadSessionR4(
+  request: M30OfflineUploadRequest,
+  idempotencyKey = uuidv4(),
+): Promise<CrewR4EtagResult<M30OfflineUploadResponse>> {
+  if (!request.admissionId?.trim() || !request.captureOriginId?.trim()) {
+    throw new Error('validation_error:admissionId_and_captureOriginId_required');
+  }
+  const response = await apiClient.post<M30OfflineUploadResponse>(
+    '/offline/uploads',
     request,
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );

@@ -1,7 +1,6 @@
-import React from 'react';
-import { ImageBackground, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
-import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
@@ -18,29 +17,37 @@ import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
-import { CREW_RECEIVING } from '../../src/constants/routes';
+import { CREW_NOTIFICATIONS, CREW_RECEIVING } from '../../src/constants/routes';
 
-interface CrewMetric {
-  label: string;
-  icon: keyof typeof MaterialIcons.glyphMap;
-  tone: string;
-  background: string;
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEKDAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+function vietnamDayIndex(ms: number): number {
+  return Math.floor((ms + VN_OFFSET_MS) / DAY_MS);
 }
 
-const CREW_METRICS: CrewMetric[] = [
-  {
-    label: 'Chưa hoàn thành',
-    icon: 'list',
-    tone: colors.primaryDark,
-    background: colors.accentSoft,
-  },
-  {
-    label: 'Hoàn thành',
-    icon: 'check-circle-outline',
-    tone: colors.success,
-    background: `${colors.success}0D`,
-  },
-];
+function dayIndexToShortDate(dayIndex: number): string {
+  const d = new Date(dayIndex * DAY_MS);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm}`;
+}
+
+function dayIndexToDayNumber(dayIndex: number): string {
+  return String(new Date(dayIndex * DAY_MS).getUTCDate());
+}
+
+function dayIndexToMonthTitle(dayIndex: number): string {
+  const d = new Date(dayIndex * DAY_MS);
+  return `Tháng ${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+}
+
+function mondayOfWeek(dayIndex: number): number {
+  const dow = new Date(dayIndex * DAY_MS).getUTCDay(); // 0=Sun..6=Sat
+  const offsetFromMonday = dow === 0 ? 6 : dow - 1;
+  return dayIndex - offsetFromMonday;
+}
 
 /** Bỏ phần vai trò trong ngoặc, ví dụ "Nguyễn Văn Tuấn (Kỹ thuật viên)" -> "Nguyễn Văn Tuấn" */
 function normalizeName(raw: string | undefined, fallback: string): string {
@@ -53,505 +60,473 @@ export default function CrewHomeScreen() {
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
   const { width, fontScale } = useWindowDimensions();
-  const { compact, inset, stackedHomeMetrics: stackedMetrics } = crewAdaptiveLayout(width, fontScale);
-  const stackedHeading = (width - spacing.screenMargin * 2 - spacing.md * 2) / fontScale < 240;
-  const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
+  const { compact, inset } = crewAdaptiveLayout(width, fontScale);
+  const [todayDay] = useState(() => vietnamDayIndex(Date.now()));
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string } | null>(null);
+  const [reduceMotion, setReduceMotion] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const check = AccessibilityInfo?.isReduceMotionEnabled;
+    if (typeof check === 'function') {
+      void check()
+        .then((v) => {
+          if (active) setReduceMotion(v);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const allTasks = inbox.tasks;
+  const openTasks = useMemo(() => allTasks.filter((t) => !crewTaskIsComplete(t)), [allTasks]);
+  const doneTasks = useMemo(() => allTasks.filter(crewTaskIsComplete), [allTasks]);
+  const waitingAcceptCount = useMemo(
+    () => openTasks.filter((t) => t.acceptanceOutcome === 'PENDING' || t.status.toUpperCase() === 'OFFERED').length,
+    [openTasks],
+  );
+
+  const dueDaysWithTasks = useMemo(() => {
+    const set = new Set<number>();
+    for (const task of allTasks) {
+      const due = Date.parse(task.due_label);
+      if (Number.isFinite(due)) set.add(vietnamDayIndex(due));
+    }
+    return set;
+  }, [allTasks]);
+
+  const weekStart = mondayOfWeek(todayDay) + weekOffset * 7;
+  const weekDays = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => weekStart + i),
+    [weekStart],
+  );
+
+  const activeDay = selectedDay ?? todayDay;
+  const dayTasks = useMemo(() => {
+    if (selectedDay === null) return openTasks;
+    return allTasks.filter((t) => {
+      const due = Date.parse(t.due_label);
+      return Number.isFinite(due) && vietnamDayIndex(due) === selectedDay;
+    });
+  }, [allTasks, openTasks, selectedDay]);
+
+  const todayAllCount = useMemo(
+    () =>
+      allTasks.filter((t) => {
+        const due = Date.parse(t.due_label);
+        return Number.isFinite(due) && vietnamDayIndex(due) === todayDay;
+      }).length,
+    [allTasks, todayDay],
+  );
+  const todayDoneCount = useMemo(
+    () =>
+      doneTasks.filter((t) => {
+        const due = Date.parse(t.due_label);
+        return Number.isFinite(due) && vietnamDayIndex(due) === todayDay;
+      }).length,
+    [doneTasks, todayDay],
+  );
+
+  const progressTotal = todayAllCount > 0 ? todayAllCount : allTasks.length;
+  const progressDone = todayAllCount > 0 ? todayDoneCount : doneTasks.length;
+  const progressPct = progressTotal > 0 ? Math.round((progressDone / progressTotal) * 100) : 0;
+
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
   const employeeCode = inbox.enabled ? user?.employee_code?.trim() || 'Chưa có mã nhân viên' : 'Chưa đăng nhập';
+  const listHeading = selectedDay === null ? 'Nhiệm vụ được giao' : selectedDay === todayDay ? 'Việc hôm nay' : `Việc ngày ${dayIndexToShortDate(selectedDay)}`;
 
   return (
     <View style={styles.screen}>
-      <SafeAreaScreen appearance="crew" scroll contentContainerStyle={styles.scrollContent}>
-        <ImageBackground testID="crew-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover"
-          style={[styles.heroImage, { minHeight: compact ? 224 : Math.max(240, Math.min(width * 0.66, 320)) }]} imageStyle={styles.heroImageRadius}>
-        <View style={styles.heroScrim}>
-        <AppHeader subtitle="Đội sửa chữa" variant="crewHero" />
-        <View style={[styles.heroSection, compact && styles.compactHeroSection]}>
-          <View style={styles.heroTextCol}>
-            <Text style={[typography.caption, styles.heroSub]}>Xin chào,</Text>
-            <Text style={[typography.headlineLg, styles.heroName, compact && crewCompact.headline]}>{displayName}</Text>
-          </View>
-          <View style={styles.badgeWrapper}>
-            <Text style={[typography.labelSm, styles.badgeText]}>{employeeCode}</Text>
-          </View>
-        </View>
-
-        </View>
-        </ImageBackground>
+      <SafeAreaScreen
+        appearance="crew"
+        scroll
+        header={<AppHeader subtitle="Đội sửa chữa" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}
+        contentContainerStyle={styles.scrollContent}
+      >
         <View style={[styles.body, { paddingHorizontal: inset }]}>
-        <View style={[styles.overview, compact && styles.compactSection]}>
-        <View style={styles.metricRow}>
-          {CREW_METRICS.map((metric, index) => (
-            <View key={metric.label} style={[styles.metricCard, { backgroundColor: metric.background }, compact && styles.compactMetric, stackedMetrics && styles.stackedMetric]}>
-              <View style={styles.metricTopRow}>
-                <MaterialIcons name={metric.icon} size={compact ? 21 : 23} color={metric.tone} importantForAccessibility="no" />
-                <Text style={[typography.titleLg, styles.metricValue, compact && crewCompact.metric, { color: metric.tone }]}>
-                  {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
+          {/* Compact identity row matching RoadGuard-Crew-Preview-390.html */}
+          <View style={styles.topIdentity}>
+            <Text style={[typography.titleLg, styles.greeting, compact && crewCompact.headline]} numberOfLines={1}>
+              {displayName}
+            </Text>
+            <Text style={[typography.caption, styles.subhead]}>{employeeCode}</Text>
+          </View>
+
+          {/* Compact Today Progress Card */}
+          <Card style={styles.agendaCard}>
+            <View style={styles.agendaTop}>
+              <Text style={[typography.titleMd, styles.agendaTitle]}>Tiến độ hôm nay</Text>
+              <Text style={[typography.labelSm, styles.agendaRatio]}>
+                {inbox.error || inbox.query.isPending ? '—' : `${progressDone}/${progressTotal} hoàn thành`}
+              </Text>
+            </View>
+            <View style={styles.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progressPct }}>
+              <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
+            </View>
+            <View style={styles.summaryRow}>
+              <View style={styles.summaryCell}>
+                <Text style={[typography.titleMd, styles.summaryNum]}>
+                  {inbox.error || inbox.query.isPending ? '—' : String(todayAllCount)}
                 </Text>
+                <Text style={[typography.caption, styles.summaryLbl]}>Hôm nay</Text>
               </View>
-              <Text style={[typography.bodyMd, styles.metricLabel, compact && crewCompact.text]}>{metric.label}</Text>
+              <View style={styles.summaryCell}>
+                <Text style={[typography.titleMd, styles.summaryNum, { color: colors.primaryDark }]}>
+                  {inbox.error || inbox.query.isPending ? '—' : String(openTasks.length)}
+                </Text>
+                <Text style={[typography.caption, styles.summaryLbl]}>Đang mở</Text>
+              </View>
+              <View style={styles.summaryCell}>
+                <Text style={[typography.titleMd, styles.summaryNum, { color: colors.success }]}>
+                  {inbox.error || inbox.query.isPending ? '—' : String(doneTasks.length)}
+                </Text>
+                <Text style={[typography.caption, styles.summaryLbl]}>Hoàn thành</Text>
+              </View>
             </View>
-          ))}
-        </View>
-        <Text style={styles.overviewNote}>Thống kê trong các nhiệm vụ đã tải</Text>
-        </View>
+          </Card>
 
-        <View testID="crew-home-actions" style={[styles.quickActions, compact && styles.compactSection]}>
-        {/* Nút inline Chọn nhiệm vụ để chụp ảnh */}
-        <CrewPressable
-          style={({ pressed }) => [styles.captureBtn, compact && styles.compactAction, pressed && styles.captureBtnPressed]}
-          onPress={() => router.push('/(crew)/tasks')}
-          accessibilityRole="button"
-          accessibilityLabel="Chọn nhiệm vụ để chụp ảnh"
-        >
-          <View style={[styles.actionIcon, compact && styles.compactActionIcon]}><MaterialIcons name="photo-camera" size={compact ? 22 : 26} color={colors.onPrimary} /></View>
-          <Text style={[typography.labelLg, styles.captureBtnText, compact && crewCompact.text]}>Chọn nhiệm vụ để chụp ảnh</Text>
-          <MaterialIcons name="chevron-right" size={24} color={colors.onPrimary} />
-        </CrewPressable>
-
-        {/* Nút inline Nhận việc (ACK) — C-11 */}
-        <CrewPressable
-          style={({ pressed }) => [styles.receivingBtn, compact && styles.compactAction, pressed && styles.receivingBtnPressed]}
-          onPress={() => router.push(CREW_RECEIVING)}
-          accessibilityRole="button"
-          accessibilityLabel="Nhận việc cần xác nhận"
-        >
-          <View style={[styles.actionIcon, styles.secondaryActionIcon, compact && styles.compactActionIcon]}><MaterialIcons name="inbox" size={compact ? 22 : 26} color={colors.neutral} /></View>
-          <Text style={[typography.labelLg, styles.receivingBtnText, compact && crewCompact.text]}>
-            Nhận việc cần xác nhận
-          </Text>
-          <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
-        </CrewPressable>
-
-
-        </View>
-
-        {/* SECTION HEADER: Danh sách việc */}
-        <View style={styles.taskSectionSummary}>
-        <View style={[styles.sectionHeader, stackedHeading && styles.stackedSectionHeader]}>
-          <Text style={[typography.titleMd, styles.sectionTitle, compact && styles.compactSectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ được giao</Text>
-          <CrewPressable
-            onPress={() => router.push('/(crew)/tasks')}
-            accessibilityRole="button"
-            accessibilityLabel="Xem tất cả nhiệm vụ"
-            hitSlop={8}
-            style={({ pressed }) => [styles.seeAllButton, stackedHeading && styles.stackedSeeAll, pressed && styles.pressedText]}
-          >
-            <View style={styles.seeAllWrap}>
-              <Text style={[typography.labelLg, styles.seeAll, compact && crewCompact.text]}>Xem tất cả</Text>
-              <MaterialIcons name="chevron-right" size={18} color={colors.brandGold} />
+          {/* Compact Week Calendar */}
+          <Card style={styles.calendarCard}>
+            <View style={styles.calendarHeader}>
+              <Text style={[typography.labelLg, styles.calendarTitle]}>
+                {dayIndexToMonthTitle(weekDays[3])}
+              </Text>
+              <View style={styles.weekActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Về hôm nay"
+                  style={styles.todayBtn}
+                  onPress={() => {
+                    setWeekOffset(0);
+                    setSelectedDay(null);
+                  }}
+                >
+                  <Text style={[typography.labelSm, styles.todayBtnText]}>Hôm nay</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tuần trước"
+                  style={styles.weekIconBtn}
+                  onPress={() => setWeekOffset((w) => w - 1)}
+                >
+                  <MaterialIcons name="chevron-left" size={20} color={colors.neutral} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tuần sau"
+                  style={styles.weekIconBtn}
+                  onPress={() => setWeekOffset((w) => w + 1)}
+                >
+                  <MaterialIcons name="chevron-right" size={20} color={colors.neutral} />
+                </Pressable>
+              </View>
             </View>
-          </CrewPressable>
-        </View>
-        </View>
-        <CrewInboxState inbox={inbox} presentation="home" />
-        {/* LIST CÔNG VIỆC: Card thoáng, chip chế độ, mã nhiệm vụ thật, chevron phải */}
-        {inbox.enabled && inbox.query.isPending && tasks.length === 0 ? <View testID="crew-home-loading"
-          accessible accessibilityRole="progressbar" accessibilityLabel="Đang tải danh sách nhiệm vụ" style={styles.taskList}>
-          {[0, 1].map(key => <View key={key} style={styles.loadingCard} importantForAccessibility="no-hide-descendants">
-            <View style={[styles.loadingLine, { width: '35%' }]} />
-            <View style={[styles.loadingLine, { width: '75%', height: 20 }]} />
-            <View style={[styles.loadingLine, { width: '55%' }]} />
-          </View>)}
-        </View> : null}
-        <CrewContentTransition ready={!inbox.query.isPending}>
-        <View style={styles.taskList}>
-          {tasks.map((task) => {
-            const tone = crewHomeModeTone(task.task_mode);
-            return (
-              <CrewHomeTaskPressable
-                key={task.id}
-                disabled={!task.projectId || !task.version}
-                onPress={() => router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, r4: '1', ...crewTaskOpenParam('home') } })}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !task.projectId || !task.version }}
-                android_ripple={{ color: '#1A1D2029', foreground: true }}
-                style={({ pressed }) => [styles.taskCardTouch, pressed && styles.taskCardPressed]}
-              >
-                <Card style={[styles.taskCard, compact && { padding: crewCompact.inset }, { borderLeftWidth: 2, borderLeftColor: tone.border }]}>
-                  <View style={styles.taskIdentity}>
-                    <DisplayCodeText value={task.wo_code || task.id} style={[typography.labelSm, styles.woCodeText]} label={crewTaskDisplayCode(task, inbox.tasks)} />
-                    <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
-                  </View>
-                  {/* Hàng 1: Chip chế độ + Hạn xử lý */}
-                  <View style={styles.taskCardHeader}>
-                    <View
-                      style={[
-                        styles.modeChip,
-                        { backgroundColor: tone.background },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          typography.labelSm,
-                          styles.modeChipText,
-                          { color: tone.foreground },
-                        ]}
-                      >
-                        {TASK_MODE_CHIP[task.task_mode].label}
-                      </Text>
-                    </View>
-
-                    {task.due_label ? (
-                      <View style={styles.dueWrap}>
-                        <MaterialIcons
-                          name={task.due_urgency === 'urgent' ? 'alarm' : 'access-time'}
-                          size={13}
-                          color={task.due_urgency === 'urgent' ? colors.error : colors.secondary}
-                        />
-                        <Text
-                          style={[
-                            typography.caption,
-                            styles.dueText,
-                            task.due_urgency === 'urgent' && styles.dueTextUrgent,
-                          ]}
-                        >
-                          {crewDateTime(task.due_label)}
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {/* Hàng 2: Tiêu đề công việc 16px rõ nét ngoài nắng */}
-                  <Text style={[typography.titleMd, styles.taskTitle]}>
-                    {task.title || 'Nhiệm vụ hiện trường'}
-                  </Text>
-
-                  {/* Hàng 3: Dòng tuyến • trạm • lý trình kèm icon near-me */}
-                  <View style={styles.locationRow}>
-                    <Text style={[typography.bodyMd, styles.locationText]}>
-                      {crewTaskLocationLabel(task)}
+            <View style={styles.weekStrip} accessibilityLabel="Lịch theo hạn nhiệm vụ">
+              {weekDays.map((dayIdx, i) => {
+                const isToday = dayIdx === todayDay;
+                const isSelected = selectedDay === dayIdx;
+                const hasDue = dueDaysWithTasks.has(dayIdx);
+                return (
+                  <Pressable
+                    key={dayIdx}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${isToday ? 'Hôm nay, ' : ''}${WEEKDAY_LABELS[i]} ${dayIndexToShortDate(dayIdx)}`}
+                    accessibilityState={{ selected: isSelected }}
+                    style={[
+                      styles.dayCell,
+                      isToday && styles.dayCellToday,
+                      isSelected && styles.dayCellSelected,
+                    ]}
+                    onPress={() => setSelectedDay((prev) => (prev === dayIdx ? null : dayIdx))}
+                  >
+                    <Text style={[typography.caption, styles.dayDow, isSelected && styles.dayTextSelected]}>
+                      {WEEKDAY_LABELS[i]}
                     </Text>
-                  </View>
+                    <Text style={[typography.labelLg, styles.dayNum, isSelected && styles.dayTextSelected]}>
+                      {dayIndexToDayNumber(dayIdx)}
+                    </Text>
+                    <View style={[styles.dueDot, !hasDue && styles.dueDotHidden, isSelected && styles.dueDotSelected]} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Card>
 
-                  {!task.projectId || !task.version ? <Text style={typography.caption}>Chưa đủ thông tin dự án hoặc phiên bản để mở nhiệm vụ. Hãy tải lại danh sách.</Text> : null}
-                  {/* Hàng 4: Footer thẻ với mã WO nhỏ + khoảng cách + chevron */}
-                  <View style={styles.taskCardFooter}>
-                    <View style={styles.footerLeftMeta}>
-                      {task.distance_label ? (
-                        <Text style={[typography.caption, styles.distanceText]}>
-                          • {task.distance_label}
-                        </Text>
-                      ) : null}
-                    </View>
+          {/* 2 Compact Quick Links side-by-side: Nhận việc + Chụp ảnh */}
+          <View testID="crew-home-actions" style={styles.quickLinksRow}>
+            <CrewPressable
+              style={({ pressed }) => [styles.quickLink, styles.quickLinkPrimary, pressed && styles.pressed]}
+              onPress={() => router.push(CREW_RECEIVING)}
+              accessibilityRole="button"
+              accessibilityLabel="Nhận việc"
+            >
+              <MaterialIcons name="inbox" size={20} color={colors.onPrimary} />
+              <Text style={[typography.labelLg, styles.quickLinkPrimaryText]}>Nhận việc</Text>
+              {waitingAcceptCount > 0 ? (
+                <View style={styles.waitingBadge}>
+                  <Text style={[typography.caption, styles.waitingBadgeText]}>{waitingAcceptCount}</Text>
+                </View>
+              ) : null}
+            </CrewPressable>
 
-                    <View style={styles.actionPrompt}>
-                      <Text style={[typography.caption, styles.actionPromptText]}>Chi tiết</Text>
-                      <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
-                    </View>
-                  </View>
+            <CrewPressable
+              style={({ pressed }) => [styles.quickLink, styles.quickLinkSecondary, pressed && styles.pressed]}
+              onPress={() => router.push('/(crew)/tasks')}
+              accessibilityRole="button"
+              accessibilityLabel="Chọn nhiệm vụ để chụp ảnh"
+            >
+              <MaterialIcons name="photo-camera" size={20} color={colors.neutral} />
+              <Text style={[typography.labelLg, styles.quickLinkSecondaryText]}>Chụp ảnh</Text>
+            </CrewPressable>
+          </View>
+
+          {/* Section Header: Compact Task List */}
+          <View style={styles.sectionHeader}>
+            <Text style={[typography.titleMd, styles.sectionTitle]}>{listHeading}</Text>
+            <CrewPressable
+              onPress={() => router.push('/(crew)/tasks')}
+              accessibilityRole="button"
+              accessibilityLabel="Xem tất cả nhiệm vụ"
+              hitSlop={8}
+              style={({ pressed }) => [styles.seeAllButton, pressed && styles.pressed]}
+            >
+              <View style={styles.seeAllWrap}>
+                <Text style={[typography.labelLg, styles.seeAll]}>Xem tất cả</Text>
+                <MaterialIcons name="chevron-right" size={18} color={colors.brandGold} />
+              </View>
+            </CrewPressable>
+          </View>
+
+          <CrewInboxState inbox={inbox} presentation="home" />
+
+          {inbox.enabled && inbox.query.isPending && dayTasks.length === 0 ? (
+            <View
+              testID="crew-home-loading"
+              accessible
+              accessibilityRole="progressbar"
+              accessibilityLabel="Đang tải danh sách nhiệm vụ"
+              style={styles.taskList}
+            >
+              {[0, 1].map((key) => (
+                <View key={key} style={styles.loadingCard} importantForAccessibility="no-hide-descendants">
+                  <View style={[styles.loadingLine, { width: '35%' }]} />
+                  <View style={[styles.loadingLine, { width: '75%', height: 18 }]} />
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          <CrewContentTransition ready={!inbox.query.isPending}>
+            <View style={styles.taskList}>
+              {selectedDay !== null && dayTasks.length === 0 && !inbox.query.isPending && !inbox.error ? (
+                <Card style={styles.emptyDayCard}>
+                  <Text style={[typography.bodyMd, styles.muted]}>
+                    Không có nhiệm vụ hạn ngày {dayIndexToShortDate(activeDay)}.
+                  </Text>
                 </Card>
-              </CrewHomeTaskPressable>
-            );
-          })}
-        </View>
-        </CrewContentTransition>
+              ) : null}
+              {dayTasks.map((task) => {
+                const tone = crewHomeModeTone(task.task_mode);
+                const canOpen = Boolean(task.projectId && task.version);
+                return (
+                  <CrewHomeTaskPressable
+                    key={task.assignmentId || task.id}
+                    disabled={!canOpen}
+                    onPress={() => {
+                      if (canOpen) {
+                        setSelectedDetail({ id: task.id, projectId: task.projectId });
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: !canOpen }}
+                    android_ripple={{ color: '#1A1D2029', foreground: true }}
+                    style={({ pressed }) => [styles.taskCardTouch, pressed && styles.pressed]}
+                  >
+                    <Card style={[styles.taskCard, { borderLeftWidth: 3, borderLeftColor: tone.border }]}>
+                      <View style={styles.taskIdentity}>
+                        <DisplayCodeText
+                          value={task.wo_code || task.id}
+                          style={[typography.labelSm, styles.woCodeText]}
+                          label={crewTaskDisplayCode(task, inbox.tasks)}
+                        />
+                        <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
+                      </View>
+                      <View style={styles.taskCardHeader}>
+                        <View style={[styles.modeChip, { backgroundColor: tone.background }]}>
+                          <Text style={[typography.labelSm, styles.modeChipText, { color: tone.foreground }]}>
+                            {TASK_MODE_CHIP[task.task_mode].label}
+                          </Text>
+                        </View>
+                        {task.due_label ? (
+                          <View style={styles.dueWrap}>
+                            <MaterialIcons
+                              name={task.due_urgency === 'urgent' ? 'alarm' : 'access-time'}
+                              size={13}
+                              color={task.due_urgency === 'urgent' ? colors.error : colors.secondary}
+                            />
+                            <Text
+                              style={[
+                                typography.caption,
+                                styles.dueText,
+                                task.due_urgency === 'urgent' && styles.dueTextUrgent,
+                              ]}
+                            >
+                              {crewDateTime(task.due_label)}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text style={[typography.titleMd, styles.taskTitle]} numberOfLines={2}>
+                        {task.title || 'Nhiệm vụ hiện trường'}
+                      </Text>
+                      <View style={styles.taskCardFooter}>
+                        <Text style={[typography.caption, styles.locationText]} numberOfLines={1}>
+                          {crewTaskLocationLabel(task)}
+                        </Text>
+                        <View style={styles.actionPrompt}>
+                          <Text style={[typography.caption, styles.actionPromptText]}>Chi tiết</Text>
+                          <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
+                        </View>
+                      </View>
+                    </Card>
+                  </CrewHomeTaskPressable>
+                );
+              })}
+            </View>
+          </CrewContentTransition>
         </View>
       </SafeAreaScreen>
+
+      {/* Unified Bottom Sheet matching app/(crew)/tasks.tsx */}
+      {selectedDetail ? (
+        <Modal
+          visible
+          transparent
+          animationType={reduceMotion ? 'none' : 'slide'}
+          onRequestClose={() => setSelectedDetail(null)}
+        >
+          <View style={styles.modalRoot}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              accessibilityRole="button"
+              accessibilityLabel="Đóng chi tiết nhiệm vụ"
+              onPress={() => setSelectedDetail(null)}
+            />
+            {(() => {
+              const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+              return (
+                <CrewR4TaskWorkflowPanel
+                  projectId={selectedDetail.projectId}
+                  taskId={selectedDetail.id}
+                  presentation="sheet"
+                  onClose={() => setSelectedDetail(null)}
+                />
+              );
+            })()}
+          </View>
+        </Modal>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  compactHeroSection: { paddingHorizontal: crewCompact.inset, paddingTop: spacing.md, paddingBottom: spacing.lg },
-  compactSection: { marginBottom: spacing.md },
-  compactMetric: { padding: spacing.sm, minHeight: 80 },
-  compactAction: { minHeight: 52, paddingVertical: spacing.sm, gap: spacing.sm },
-  compactActionIcon: { minWidth: 32 },
-  compactSectionTitle: { fontSize: 18, lineHeight: 24 },
-  scrollContent: { padding: 0 },
-  body: { padding: spacing.screenMargin },
-  overview: { marginBottom: spacing.lg, gap: spacing.sm },
-  heroImage: { backgroundColor: '#35241C', borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, overflow: 'hidden' },
-  heroImageRadius: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
-  heroScrim: { flex: 1, backgroundColor: 'rgba(28,20,14,0.08)' },
-  overviewNote: { ...typography.caption, color: colors.secondary, fontSize: 12, lineHeight: 18 },
-  quickActions: { flexDirection: 'column', gap: spacing.sm, marginBottom: spacing.lg },
-  actionIcon: { minWidth: 40, alignItems: 'center', paddingRight: spacing.sm, borderRightWidth: 1, borderRightColor: 'rgba(255,249,243,0.5)' },
-  secondaryActionIcon: { borderRightColor: colors.border },
-  taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
-  screen: {
+  screen: { flex: 1, backgroundColor: colors.surfaceAlt },
+  scrollContent: { padding: 0, paddingBottom: 24 },
+  body: { paddingTop: spacing.sm, gap: spacing.sm },
+  topIdentity: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
+  greeting: { color: colors.neutral, flex: 1 },
+  subhead: { color: colors.secondary },
+  agendaCard: { gap: spacing.xs, padding: spacing.sm + 4 },
+  agendaTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  agendaTitle: { color: colors.neutral },
+  agendaRatio: { color: colors.primaryDark },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: colors.border, overflow: 'hidden' },
+  progressFill: { height: 6, borderRadius: 3, backgroundColor: colors.primary },
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 4 },
+  summaryCell: { flex: 1, alignItems: 'center' },
+  summaryNum: { color: colors.neutral, fontVariant: ['tabular-nums'] },
+  summaryLbl: { color: colors.secondary },
+  calendarCard: { gap: spacing.xs, padding: spacing.sm + 2 },
+  calendarHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  calendarTitle: { color: colors.neutral },
+  weekActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  todayBtn: { minHeight: 40, paddingHorizontal: 8, justifyContent: 'center' },
+  todayBtnText: { color: colors.primaryDark },
+  weekIconBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
+  weekStrip: { flexDirection: 'row', justifyContent: 'space-between', gap: 4 },
+  dayCell: {
     flex: 1,
-    backgroundColor: colors.surfaceAlt,
-  },
-
-  /* Hero Section */
-  heroSection: {
-    flexDirection: 'column',
-    gap: spacing.sm,
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.screenMargin,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.xl,
-  },
-  heroTextCol: {
-    minWidth: 0,
-  },
-  heroSub: {
-    color: '#EAD8CA',
-    marginBottom: 2,
-  },
-  heroName: {
-    color: '#FFFFFF',
-    fontSize: 28,
-    lineHeight: 36,
-    fontFamily: 'Roboto-Bold',
-  },
-  badgeWrapper: {
-    flexDirection: 'row',
+    minHeight: 54,
+    borderRadius: radius.md,
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    maxWidth: '100%',
-  },
-  badgeText: {
-    color: '#EAD8CA',
-    fontSize: 12,
-    lineHeight: 18,
-    flexShrink: 1,
-  },
-
-  /* Metrics Row */
-  metricRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  metricCard: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 88,
-    gap: spacing.xs,
-    padding: spacing.sm + spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-  },
-  stackedMetric: { flexBasis: '100%', minHeight: 0 },
-  metricTopRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  metricLabel: {
-    color: colors.neutral,
-    lineHeight: 20,
-  },
-  metricValue: {
-    fontSize: 26,
-    lineHeight: 34,
-    flexShrink: 1,
-    fontVariant: ['tabular-nums'],
-    fontFamily: 'Roboto-Medium',
-  },
-
-  /* Section Header */
-  taskSectionSummary: {
-    marginBottom: spacing.sm,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 0,
-  },
-  sectionTitle: {
-    color: colors.neutral,
-    flex: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    fontSize: 20,
-    lineHeight: 28,
-    fontFamily: 'Roboto-Bold',
-  },
-  stackedSectionHeader: { flexDirection: 'column', alignItems: 'stretch', gap: 0 },
-  stackedSectionTitle: { flex: 0 },
-  seeAllButton: { flexShrink: 0, minHeight: 48, justifyContent: 'center' },
-  stackedSeeAll: { alignSelf: 'flex-end' },
-  seeAllWrap: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
+    justifyContent: 'center',
     gap: 2,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  seeAll: {
-    color: colors.brandGold,
-  },
-  pressedText: {
-    opacity: 0.7,
-  },
-
-  /* Capture Button */
-  captureBtn: {
-    alignSelf: 'stretch',
-    paddingVertical: 12,
+  dayCellToday: { borderColor: colors.primary, backgroundColor: colors.accentSoft },
+  dayCellSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  dayDow: { color: colors.secondary, fontSize: 11 },
+  dayNum: { color: colors.neutral, fontVariant: ['tabular-nums'] },
+  dayTextSelected: { color: colors.onPrimary },
+  dueDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.primaryDark },
+  dueDotHidden: { opacity: 0 },
+  dueDotSelected: { backgroundColor: colors.onPrimary },
+  quickLinksRow: { flexDirection: 'row', gap: spacing.sm },
+  quickLink: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.lg,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.md,
-    backgroundColor: colors.primary,
-    minHeight: 58,
-    borderRadius: radius.lg,
-    paddingHorizontal: 12,
+    gap: 6,
+    paddingHorizontal: spacing.sm,
   },
-  captureBtnPressed: {
-    opacity: 0.84,
-  },
-  captureBtnText: {
-    color: colors.onPrimary,
-    flex: 1,
-    textAlign: 'left',
-    lineHeight: 22,
-  },
-
-  /* Receiving (ACK) Button — C-11 */
-  receivingBtn: {
-    alignSelf: 'stretch',
-    paddingVertical: 12,
-    flexDirection: 'row',
+  quickLinkPrimary: { backgroundColor: colors.primary },
+  quickLinkPrimaryText: { color: colors.onPrimary },
+  quickLinkSecondary: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  quickLinkSecondaryText: { color: colors.neutral },
+  waitingBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    backgroundColor: 'rgba(255,255,255,0.25)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.md,
-    backgroundColor: colors.accentSubtle,
-    minHeight: 58,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 12,
   },
-  receivingBtnText: {
-    color: colors.neutral,
-    flex: 1,
-    textAlign: 'left',
-    lineHeight: 22,
-  },
-  receivingBtnPressed: { backgroundColor: '#EDF0F3' },
-
-  /* Task List & Card */
-  taskList: {
-    gap: 12,
-    paddingBottom: spacing.xl,
-  },
-  taskCardTouch: {
-    minHeight: 48,
-    borderRadius: radius.lg,
-    overflow: 'hidden',
-  },
-  taskCardPressed: {
-    opacity: 0.92,
-  },
-  taskCard: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
-    padding: spacing.cardPadding,
-    elevation: 0,
-    shadowOpacity: 0,
-  },
-  taskCardHeader: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  modeChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingVertical: 3,
-    paddingHorizontal: 8,
-    borderRadius: radius.full,
-    maxWidth: '100%',
-    flexShrink: 1,
-  },
-  modeChipText: {
-    letterSpacing: 0.2,
-    fontSize: 12,
-    lineHeight: 18,
-    flexShrink: 1,
-  },
-  dueWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    flexShrink: 1,
-  },
-  dueText: {
-    color: colors.secondary,
-    flexShrink: 1,
-  },
-  dueTextUrgent: {
-    color: colors.error,
-    fontFamily: 'Roboto-Medium',
-  },
-  taskTitle: {
-    color: colors.neutral,
-    fontSize: 16,
-    lineHeight: 22,
-    marginBottom: 6,
-    fontFamily: 'Roboto-Medium',
-    fontWeight: '400',
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginBottom: spacing.sm,
-  },
-  locationText: {
-    color: colors.secondary,
-    flex: 1,
-    fontSize: 13,
-  },
-  taskCardFooter: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.surfaceAlt,
-  },
-  footerLeftMeta: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    alignItems: 'center',
-    flexShrink: 1,
-  },
-  woCodeBadge: {
-    maxWidth: '100%',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: radius.sm,
-    backgroundColor: '#F1F3F5',
-  },
-  woCodeText: {
-    color: colors.neutral,
-    fontSize: 12,
-    lineHeight: 18,
-    fontFamily: 'Roboto-Medium',
-  },
-  distanceText: {
-    color: colors.secondary,
-  },
-  actionPrompt: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  actionPromptText: {
-    color: colors.secondary,
-    fontSize: 12,
-  },
-  taskStatus: { width: '100%' },
-  loadingCard: { minHeight: 140, padding: spacing.md, gap: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface },
-  loadingLine: { height: 16, borderRadius: radius.sm, backgroundColor: colors.border },
+  waitingBadgeText: { color: colors.onPrimary, fontSize: 11 },
+  sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  sectionTitle: { color: colors.neutral, flex: 1 },
+  seeAllButton: { minHeight: 48, justifyContent: 'center' },
+  seeAllWrap: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  seeAll: { color: colors.brandGold },
+  taskList: { gap: spacing.sm },
+  taskCardTouch: { borderRadius: radius.lg },
+  taskCard: { gap: 6, padding: spacing.sm + 4 },
+  taskIdentity: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  woCodeText: { color: colors.neutral, flexShrink: 1 },
+  taskCardHeader: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  modeChip: { paddingVertical: 2, paddingHorizontal: 8, borderRadius: radius.full },
+  modeChipText: { fontSize: 12, lineHeight: 16 },
+  dueWrap: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  dueText: { color: colors.secondary },
+  dueTextUrgent: { color: colors.error, fontFamily: 'Roboto-Medium' },
+  taskTitle: { color: colors.neutral, fontSize: 15, lineHeight: 20 },
+  taskCardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.surfaceAlt },
+  locationText: { color: colors.secondary, flex: 1 },
+  actionPrompt: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  actionPromptText: { color: colors.secondary },
+  emptyDayCard: { padding: spacing.md, alignItems: 'center' },
+  muted: { color: colors.secondary },
+  loadingCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, gap: 10 },
+  loadingLine: { height: 14, borderRadius: 4, backgroundColor: '#D8DEE3' },
+  pressed: { opacity: 0.85 },
+  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#1A1D2080' },
 });

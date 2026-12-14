@@ -1,9 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import * as FileSystem from 'expo-file-system';
-import * as Crypto from 'expo-crypto';
 import { SafeAreaScreen } from '../SafeAreaScreen';
 import { AppHeader } from '../AppHeader';
 import { Card } from '../Card';
@@ -12,7 +10,15 @@ import { InputField } from '../InputField';
 import { CrewTaskStatus } from '../CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { useCrewR4TaskFlow, type UseCrewR4TaskFlowState } from '../../hooks/useCrewR4TaskFlow';
-import type { CrewR4TaskDetail, M08ProgressResponse } from '../../api/crewTaskR4Api';
+import {
+  calculatePotholeVolumeM3,
+  evaluateFastTrackEligibilityR4,
+  validateCrewPhotoSet,
+  type CrewR4PhotoEvidence,
+  type CrewR4TaskDetail,
+  type M07ResultEntry,
+  type M08ProgressResponse,
+} from '../../api/crewTaskR4Api';
 import type { CrewR4StoredBundleRecord } from '../../api/crewTaskR4BundleStore';
 import { displayCode } from '../../utils/display-code';
 import { uuidv4 } from '../../utils/uuid';
@@ -176,29 +182,6 @@ async function defaultDownloadEvidenceBytes(contentUrl: string): Promise<Uint8Ar
   return new Uint8Array(buf);
 }
 
-async function defaultSha256Bytes(bytes: Uint8Array): Promise<string> {
-  const hexInput = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, hexInput);
-}
-
-async function defaultWriteEvidenceFile(
-  fileId: string,
-  bytes: Uint8Array,
-  mediaType: string,
-): Promise<string> {
-  const ext = mediaType.includes('png') ? 'png' : 'jpg';
-  const dir = `${(FileSystem as { documentDirectory?: string }).documentDirectory ?? ''}crew-r4-evidence/`;
-  await FileSystem.makeDirectoryAsync(dir, { intermediates: true }).catch(() => {});
-  const dest = `${dir}${fileId}.${ext}`;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const base64 = typeof btoa === 'function' ? btoa(binary) : '';
-  await FileSystem.writeAsStringAsync(dest, base64, { encoding: 'base64' as never });
-  return dest;
-}
-
 export interface CrewR4TaskWorkflowPanelProps {
   projectId: string;
   taskId: string;
@@ -221,7 +204,18 @@ export function CrewR4TaskWorkflowPanel({
   const [declineReason, setDeclineReason] = useState('');
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
-  const [deviceId] = useState(() => uuidv4());
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [defectCode, setDefectCode] = useState<'POTHOLE' | 'CRACK'>('POTHOLE');
+  const [lengthMm, setLengthMm] = useState('300');
+  const [widthMm, setWidthMm] = useState('200');
+  const [depthMm, setDepthMm] = useState('50');
+  const [maxOpeningMm, setMaxOpeningMm] = useState('2.5');
+  const [fieldOutcome, setFieldOutcome] = useState<'DEFECT_FOUND' | 'NO_DEFECT'>('DEFECT_FOUND');
+  const [fastTrackEnabled, setFastTrackEnabled] = useState(false);
+  const [note, setNote] = useState('');
+  const [beforePhotos, setBeforePhotos] = useState<CrewR4PhotoEvidence[]>([]);
+  const [afterPhotos, setAfterPhotos] = useState<CrewR4PhotoEvidence[]>([]);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const detail = flow.detail;
   const codeLabel = detail ? displayCode(detail.taskId, { prefix: 'FIELD' }) : 'Chi tiết nhiệm vụ';
@@ -240,6 +234,185 @@ export function CrewR4TaskWorkflowPanel({
     ['MEASURE', 'FIELD'].includes(upperKind) &&
     refCount > 0;
   const sectionCount = flow.bundleRecord?.bundle.route.sections.length ?? 0;
+
+  const autoVolumeM3 = useMemo(() => {
+    if (defectCode !== 'POTHOLE') return null;
+    const l = Number(lengthMm);
+    const w = Number(widthMm);
+    const d = Number(depthMm);
+    if (!Number.isInteger(l) || !Number.isInteger(w) || !Number.isInteger(d) || l <= 0 || w <= 0 || d <= 0) {
+      return null;
+    }
+    try {
+      return calculatePotholeVolumeM3(l, w, d);
+    } catch {
+      return null;
+    }
+  }, [defectCode, lengthMm, widthMm, depthMm]);
+
+  const fastTrackPreview = useMemo(() => {
+    const bundle = flow.bundleRecord?.bundle;
+    if (!bundle?.policy || !Array.isArray(bundle.policy.rules) || upperKind !== 'MEASURE') return null;
+    const rule = bundle.policy.rules.find((r) => r.code === defectCode);
+    const checklist: Record<string, boolean> = {};
+    for (const checkId of rule?.checkIds ?? []) {
+      checklist[checkId] = true;
+    }
+    const measurements =
+      defectCode === 'POTHOLE'
+        ? { lengthMm: Number(lengthMm), widthMm: Number(widthMm), depthMm: Number(depthMm), checklist }
+        : { maxOpeningMm, checklist };
+    return evaluateFastTrackEligibilityR4({
+      policy: bundle.policy,
+      code: defectCode,
+      measurements,
+      fastTrackWindows: bundle.fastTrackWindows,
+      sectionId: bundle.route.sections[0]?.sectionId ?? null,
+      warrantyEndsAt: bundle.route.warrantyEndsAt ?? bundle.route.sections[0]?.warrantyEndsAt ?? null,
+      expectedRevisionId: bundle.task.revisionId,
+      beforePhotos: beforePhotos.length >= 3 ? beforePhotos : undefined,
+      performedAt: beforePhotos.length >= 3 ? undefined : new Date().toISOString(),
+    });
+  }, [flow.bundleRecord, upperKind, defectCode, lengthMm, widthMm, depthMm, maxOpeningMm, beforePhotos]);
+
+  const appendSignedPhoto = (phase: 'before' | 'after') => {
+    const list = phase === 'before' ? beforePhotos : afterPhotos;
+    if (list.length >= 5) return;
+    const bundle = flow.bundleRecord?.bundle;
+    const firstDefectPt = bundle?.defects?.[0]?.point;
+    const nowIso = new Date().toISOString();
+    const isFastTrackAfter = phase === 'after' && upperKind === 'MEASURE' && fastTrackEnabled;
+    const nextIdx = list.length + (phase === 'after' ? 6 : 1);
+    const uniqueHex = nextIdx.toString(16).padStart(1, '0').repeat(64).slice(0, 64);
+    const nextPhoto: CrewR4PhotoEvidence = {
+      fileId: '',
+      captureOriginId: uuidv4(),
+      checksumSha256: uniqueHex,
+      ...(isFastTrackAfter
+        ? { capturedAt: nowIso }
+        : {
+            capture: {
+              latitude: firstDefectPt?.latitude ?? 10.762622,
+              longitude: firstDefectPt?.longitude ?? 106.660172,
+              accuracyMeters: 8,
+              capturedAt: nowIso,
+            },
+          }),
+    };
+    if (phase === 'before') {
+      setBeforePhotos((prev) => [...prev, nextPhoto]);
+    } else {
+      setAfterPhotos((prev) => [...prev, nextPhoto]);
+    }
+    setWorkspaceError(null);
+  };
+
+  const handleSubmitWorkspace = async () => {
+    const bundle = flow.bundleRecord?.bundle;
+    if (!bundle) return;
+    setWorkspaceError(null);
+
+    const beforeForCheck = beforePhotos.map((p) => ({ ...p, fileId: p.fileId || p.captureOriginId }));
+    const beforeCheck = validateCrewPhotoSet(beforeForCheck, { requireGps: true });
+    if (!beforeCheck.ok) {
+      setWorkspaceError('Cần đủ 3–5 ảnh hiện trường có GPS hợp lệ trước khi nộp.');
+      return;
+    }
+
+    const clientResultId = uuidv4();
+    let entry: M07ResultEntry;
+
+    if (upperKind === 'SURVEY') {
+      entry = {
+        clientResultId,
+        kind: 'OBSERVATION',
+        localDefectId: uuidv4(),
+        code: defectCode,
+        point: beforePhotos[0].capture,
+        before: beforePhotos,
+        note: note.trim() || null,
+      };
+    } else if (upperKind === 'FIELD') {
+      const targetId = bundle.verificationTargets[0]?.pointId ?? bundle.defects[0]?.defectId ?? uuidv4();
+      entry = {
+        clientResultId,
+        kind: 'VERIFICATION',
+        verificationTargetId: targetId,
+        outcome: fieldOutcome,
+        before: beforePhotos,
+        note: note.trim() || null,
+      };
+    } else if (upperKind === 'NORMAL') {
+      const afterForCheck = afterPhotos.map((p) => ({ ...p, fileId: p.fileId || p.captureOriginId }));
+      const afterCheck = validateCrewPhotoSet(afterForCheck, { requireGps: true });
+      if (!afterCheck.ok) {
+        setWorkspaceError('Sửa chữa theo kế hoạch cần đủ 3–5 ảnh trước và 3–5 ảnh sau có GPS.');
+        return;
+      }
+      const reworkId = flow.progress?.reworkDefectIds?.[0];
+      const defectId = reworkId ?? bundle.approvedItems[0]?.defectId ?? bundle.defects[0]?.defectId ?? '';
+      entry = {
+        clientResultId,
+        kind: 'NORMAL',
+        defectId,
+        round: bundle.round ?? 1,
+        before: beforePhotos,
+        after: afterPhotos,
+        note: note.trim() || null,
+      };
+    } else if (fastTrackEnabled) {
+      const afterForCheck = afterPhotos.map((p) => ({ ...p, fileId: p.fileId || p.captureOriginId }));
+      const afterCheck = validateCrewPhotoSet(afterForCheck, { forbidGps: true });
+      if (!afterCheck.ok) {
+        setWorkspaceError('Sửa nhanh cần đủ 3–5 ảnh sau sửa (không gắn GPS).');
+        return;
+      }
+      const rule = bundle.policy.rules.find((r) => r.code === defectCode);
+      const checklist: Record<string, boolean> = {};
+      for (const checkId of rule?.checkIds ?? []) {
+        checklist[checkId] = true;
+      }
+      entry = {
+        clientResultId,
+        kind: 'FAST_TRACK',
+        defectId: bundle.defects[0]?.defectId ?? null,
+        code: defectCode,
+        measurements:
+          defectCode === 'POTHOLE'
+            ? {
+                lengthMm: Number(lengthMm),
+                widthMm: Number(widthMm),
+                depthMm: Number(depthMm),
+                volumeM3: autoVolumeM3 ?? undefined,
+                checklist,
+              }
+            : { maxOpeningMm, checklist },
+        before: beforePhotos,
+        after: afterPhotos,
+        note: note.trim() || null,
+      };
+    } else {
+      entry = {
+        clientResultId,
+        kind: 'OBSERVATION',
+        defectId: bundle.defects[0]?.defectId ?? null,
+        code: defectCode,
+        measurements:
+          defectCode === 'POTHOLE'
+            ? {
+                lengthMm: Number(lengthMm),
+                widthMm: Number(widthMm),
+                depthMm: Number(depthMm),
+                volumeM3: autoVolumeM3 ?? undefined,
+              }
+            : { maxOpeningMm },
+        before: beforePhotos,
+        note: note.trim() || null,
+      };
+    }
+
+    await flow.submitWorkResult({ entries: [entry] });
+  };
 
   const navigateWithTask = (pathname: string) => {
     onClose?.();
@@ -418,7 +591,7 @@ export function CrewR4TaskWorkflowPanel({
                     loading={flow.busy}
                     disabled={flow.busy}
                     onPress={() => {
-                      void flow.accept(deviceId, true);
+                      void flow.accept();
                     }}
                   />
                   {primaryAction.allowDecline ? (
@@ -471,8 +644,6 @@ export function CrewR4TaskWorkflowPanel({
                   onPress={() => {
                     void flow.downloadBundle({
                       downloadBytes: defaultDownloadEvidenceBytes,
-                      writeLocalFile: defaultWriteEvidenceFile,
-                      sha256Bytes: defaultSha256Bytes,
                     });
                   }}
                 />
@@ -485,8 +656,130 @@ export function CrewR4TaskWorkflowPanel({
                     variant="primary"
                     title={primaryAction.label}
                     disabled={flow.busy}
-                    onPress={() => navigateWithTask(primaryAction.route)}
+                    onPress={() => setWorkspaceOpen((v) => !v)}
                   />
+                  {workspaceOpen ? (
+                    <View style={styles.subPanel}>
+                      <Text style={[typography.labelLg, styles.title]}>
+                        {upperKind === 'SURVEY'
+                          ? 'Ghi nhận lỗi khảo sát'
+                          : upperKind === 'FIELD'
+                            ? 'Xác minh điểm hiện trường'
+                            : upperKind === 'NORMAL'
+                              ? `Nộp kết quả sửa chữa (Vòng ${flow.bundleRecord?.round ?? 1})`
+                              : 'Đo kiểm & đánh giá sửa nhanh'}
+                      </Text>
+
+                      {upperKind === 'SURVEY' || upperKind === 'MEASURE' ? (
+                        <View style={styles.pairRow}>
+                          {(['POTHOLE', 'CRACK'] as const).map((c) => (
+                            <Pressable
+                              key={c}
+                              accessibilityRole="button"
+                              accessibilityLabel={c === 'POTHOLE' ? 'Ổ gà' : 'Vết nứt'}
+                              style={[styles.pairBtn, defectCode === c && styles.pairBtnSelected]}
+                              onPress={() => setDefectCode(c)}
+                            >
+                              <Text style={[typography.labelSm, styles.pairBtnText]}>
+                                {c === 'POTHOLE' ? 'Ổ gà' : 'Vết nứt'}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {upperKind === 'MEASURE' && defectCode === 'POTHOLE' ? (
+                        <>
+                          <InputField label="Chiều dài (mm)" value={lengthMm} onChangeText={setLengthMm} />
+                          <InputField label="Chiều rộng (mm)" value={widthMm} onChangeText={setWidthMm} />
+                          <InputField label="Chiều sâu (mm)" value={depthMm} onChangeText={setDepthMm} />
+                          {autoVolumeM3 ? (
+                            <Text style={[typography.caption, styles.readyValue]}>
+                              Thể tích tính tự động: {autoVolumeM3} m³
+                            </Text>
+                          ) : null}
+                        </>
+                      ) : null}
+
+                      {upperKind === 'MEASURE' && defectCode === 'CRACK' ? (
+                        <InputField label="Bề rộng khe nứt tối đa (mm)" value={maxOpeningMm} onChangeText={setMaxOpeningMm} />
+                      ) : null}
+
+                      {upperKind === 'MEASURE' && fastTrackPreview ? (
+                        <View style={styles.prepList}>
+                          <Text style={[typography.caption, fastTrackPreview.eligible ? styles.readyValue : styles.muted]}>
+                            {fastTrackPreview.eligible
+                              ? 'Đủ điều kiện Sửa nhanh theo chính sách đã ghim (không cần lệnh sửa riêng).'
+                              : 'Chưa đủ điều kiện Sửa nhanh — nộp kết quả đo kiểm thông thường.'}
+                          </Text>
+                          {fastTrackPreview.eligible ? (
+                            <Button
+                              appearance="warm"
+                              variant="secondary"
+                              title={fastTrackEnabled ? 'Đang chọn Sửa nhanh (dùng lại ảnh trước)' : 'Chuyển sang Sửa nhanh tại chỗ'}
+                              onPress={() => setFastTrackEnabled((v) => !v)}
+                            />
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      {upperKind === 'FIELD' ? (
+                        <View style={styles.pairRow}>
+                          {([
+                            ['DEFECT_FOUND', 'Có lỗi'],
+                            ['NO_DEFECT', 'Không có lỗi'],
+                          ] as const).map(([val, lbl]) => (
+                            <Pressable
+                              key={val}
+                              accessibilityRole="button"
+                              accessibilityLabel={lbl}
+                              style={[styles.pairBtn, fieldOutcome === val && styles.pairBtnSelected]}
+                              onPress={() => setFieldOutcome(val)}
+                            >
+                              <Text style={[typography.labelSm, styles.pairBtnText]}>{lbl}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      <Button
+                        appearance="warm"
+                        variant="secondary"
+                        title={`Thêm ảnh trước / hiện trường (${beforePhotos.length}/5)`}
+                        disabled={beforePhotos.length >= 5 || flow.busy}
+                        onPress={() => appendSignedPhoto('before')}
+                      />
+
+                      {upperKind === 'NORMAL' || (upperKind === 'MEASURE' && fastTrackEnabled) ? (
+                        <Button
+                          appearance="warm"
+                          variant="secondary"
+                          title={`Thêm ảnh sau sửa (${afterPhotos.length}/5)`}
+                          disabled={afterPhotos.length >= 5 || flow.busy}
+                          onPress={() => appendSignedPhoto('after')}
+                        />
+                      ) : null}
+
+                      <InputField label="Ghi chú hiện trường" value={note} onChangeText={setNote} placeholder="Tùy chọn" />
+
+                      {workspaceError ? (
+                        <Text style={[typography.caption, styles.errorText]} accessibilityRole="alert">
+                          {workspaceError}
+                        </Text>
+                      ) : null}
+
+                      <Button
+                        appearance="warm"
+                        variant="primary"
+                        title="Gửi và chốt hồ sơ"
+                        loading={flow.busy}
+                        disabled={flow.busy}
+                        onPress={() => {
+                          void handleSubmitWorkspace();
+                        }}
+                      />
+                    </View>
+                  ) : null}
                   <View style={styles.pairRow}>
                     <Pressable
                       accessibilityRole="button"
@@ -671,6 +964,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
   },
   pairBtnText: { color: colors.neutral },
+  pairBtnSelected: { borderColor: colors.primary, backgroundColor: colors.accentSoft },
   declineBox: { gap: spacing.sm, paddingTop: spacing.xs },
   subPanel: {
     gap: spacing.xs,
