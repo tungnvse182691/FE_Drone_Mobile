@@ -70,7 +70,7 @@ export function validatePrimaryCaptureEvidence(
     return 'Cần chụp ảnh chính tại hiện trường (GPS từ 0 đến 60 m).';
   }
   if (primary.locationSource !== 'CAPTURE') {
-    return 'Ảnh đầu tiên bắt buộc chụp trực tiếp tại hiện trường (CAPTURE) có GPS từ 0 đến 60 m. Vui lòng chụp lại ảnh chính.';
+    return 'Ảnh đầu tiên bắt buộc chụp trực tiếp tại hiện trường có GPS từ 0 đến 60 m. Vui lòng chụp lại ảnh chính.';
   }
   const loc = primary.location ?? primary.photoLocation;
   if (!hasValidPrimaryCoordinates(loc)) {

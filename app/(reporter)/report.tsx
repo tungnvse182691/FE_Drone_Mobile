@@ -1,5 +1,5 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, isValidPrimaryCaptureAccuracy, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -213,7 +213,7 @@ export default function ReporterReportScreen() {
       updatePhotos(() => next.map(p => p.uri));
       const captureErr = reporterCaptureError(next, true);
       setErrors(current => ({ ...current, photos: captureErr ?? '' }));
-      setCoords(nextCoords); setGpsStatus(captureErr ? 'Ảnh chính chưa đạt GPS (0–60 m); vui lòng chụp lại ảnh chính.' : 'Vị trí ảnh chính (GPS đạt 0–60 m)');
+      setCoords(nextCoords); setGpsStatus(captureErr ? 'Ảnh chính chưa đạt GPS (0–60 m); vui lòng chụp lại ảnh chính.' : 'GPS chốt từ ảnh đầu (đạt 0–60 m)');
       setCameraOpen(false);
     }
     } catch (error) {
@@ -359,11 +359,47 @@ export default function ReporterReportScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.formSection}>
+          <View testID="reporter-location-section" style={[styles.formSection, styles.gpsCard]}>
+            <View style={styles.sectionHeading}>
+              <Text style={[typography.labelLg, styles.label]}>Vị trí hiện tại</Text>
+              <Text
+                style={[
+                  typography.caption,
+                  coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters)
+                    ? styles.gpsBadgeOk
+                    : styles.gpsBadgeWarn,
+                ]}
+              >
+                {coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters) ? 'GPS ảnh đầu đạt' : 'Cần GPS ≤ 60 m'}
+              </Text>
+            </View>
+            <ReporterLocationMap coords={coords} />
+            <View style={styles.gpsRow}>
+              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
+              <Text style={[typography.caption, styles.gpsText]}>
+                {gpsLoading ? 'Đang lấy vị trí…' : coords ? gpsStatus : 'Vị trí ảnh chính (bắt buộc 0–60 m)'}
+              </Text>
+            </View>
+            {coords ? (
+              <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>
+                {coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}
+                {coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}
+              </Text>
+            ) : (
+              <Text style={[typography.caption, styles.fieldHint]}>
+                Vị trí xem trước trên bản đồ chỉ để đối chiếu khu vực đứng, không thay cho GPS ảnh đầu. Khi chụp ảnh chính, ứng dụng sẽ ghi nhận GPS hiện trường (0–60 m).
+              </Text>
+            )}
+            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
+          </View>
+          <View testID="reporter-evidence-section" style={styles.formSection}>
           <View style={styles.sectionHeading}>
-            <Text style={[typography.labelLg, styles.label]}>Ảnh hiện trường</Text>
+            <Text style={[typography.labelLg, styles.label]}>Bằng chứng hiện trường</Text>
             <Text testID="reporter-photo-count" style={[typography.caption, styles.muted]}>{photos.length}/{MAX_PHOTOS} ảnh</Text>
           </View>
+          <Text style={[typography.caption, styles.fieldHint, { marginBottom: spacing.sm }]}>
+            Mỗi phản ánh gồm 1 lỗi và 1 điểm GPS chốt tại ảnh đầu tiên (sai số 0 đến 60 m).
+          </Text>
           <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
               <View key={`${uri}-${index}`} style={styles.photoWrapper}>
@@ -444,16 +480,6 @@ export default function ReporterReportScreen() {
           {descriptionSaveFailed ? <Pressable accessibilityRole="button" onPress={() => saveDescription(description)}>
             <Text style={[typography.caption, styles.error]}>Chưa lưu được mô tả. Chạm để thử lại.</Text>
           </Pressable> : null}
-          </View>
-          <View style={[styles.formSection, styles.gpsCard]}>
-            <Text style={[typography.labelLg, styles.label]}>Vị trí ảnh chính (bắt buộc 0–60 m)</Text>
-            <View style={styles.gpsRow}>
-              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
-              <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
-            </View>
-            {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
-            <ReporterLocationMap coords={coords} />
-            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
           </View>
           {draftLocked && !submitting && !submitError ? <Text style={typography.caption}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
 
@@ -597,6 +623,14 @@ const styles = StyleSheet.create({
   chipTextSelected: { color: colors.onPrimary },
   gpsCard: {
     gap: spacing.xs,
+  },
+  gpsBadgeOk: {
+    color: colors.success,
+    fontFamily: 'Roboto-Medium',
+  },
+  gpsBadgeWarn: {
+    color: colors.warning,
+    fontFamily: 'Roboto-Medium',
   },
   gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   gpsText: { color: colors.secondary, flex: 1 },

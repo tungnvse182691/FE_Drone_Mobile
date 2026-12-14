@@ -299,7 +299,7 @@ export default function ReporterReportSupplementScreen() {
       setError('Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.'); return;
     }
     if (m13Status !== 'loaded') {
-      setError('Chưa xác nhận được yêu cầu bổ sung (M13). Vui lòng thử tải lại trước khi gửi để tránh sai điều kiện W09.');
+      setError('Chưa xác nhận được trạng thái yêu cầu bổ sung. Vui lòng thử tải lại trước khi gửi.');
       return;
     }
     const requiresW09Gps = Boolean(supplementRequest);
@@ -326,7 +326,7 @@ export default function ReporterReportSupplementScreen() {
         ?? (error as { status?: number })?.status;
       if (errStatus === 409) {
         setDispatchedLocked(true);
-        setError('Phản ánh đã được điều phối xử lý (409), không thể gửi bổ sung thêm.');
+        setError('Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.');
         setPhase('ready');
         void getOwnReportReal(reportId).then((latest) => {
           if (isCurrent()) {
@@ -417,7 +417,7 @@ export default function ReporterReportSupplementScreen() {
 
       {m13Status === 'loading' && report ? (
         <View testID="m13-supplement-loading" style={styles.card}>
-          <Text style={[typography.caption, styles.cardMeta]}>Đang kiểm tra trạng thái yêu cầu bổ sung (M13)…</Text>
+          <Text style={[typography.caption, styles.cardMeta]}>Đang kiểm tra trạng thái yêu cầu bổ sung…</Text>
         </View>
       ) : null}
 
@@ -425,10 +425,10 @@ export default function ReporterReportSupplementScreen() {
         <View testID="m13-supplement-error" style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
             <MaterialIcons name="cloud-off" size={18} color={colors.warning} />
-            <Text style={[typography.labelLg, styles.conflictTitle]}>Không tải được yêu cầu bổ sung (M13)</Text>
+            <Text style={[typography.labelLg, styles.conflictTitle]}>Không tải được trạng thái yêu cầu bổ sung</Text>
           </View>
           <Text style={[typography.caption, styles.conflictText]}>
-            Chưa xác định được phản ánh có đang yêu cầu bổ sung W09 hay không. Không chuyển sang bổ sung tự nguyện; vui lòng thử lại.
+            Chưa xác định được phản ánh có đang yêu cầu bổ sung từ đơn vị tiếp nhận hay không. Không chuyển sang bổ sung tự nguyện; vui lòng thử lại.
           </Text>
           <Button
             testID="retry-m13-supplement"

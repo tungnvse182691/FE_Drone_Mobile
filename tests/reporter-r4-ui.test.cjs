@@ -521,3 +521,78 @@ test('P1-01 GREEN: report-supplement.tsx distinguishes M13 loading vs no-request
 
   s.unmount();
 });
+
+test('Preview 390 alignment RED/GREEN: report.tsx renders Location+Map -> Evidence -> Description order and hides all API/technical codes', async () => {
+  const s = screen('app/(reporter)/report.tsx');
+  s.h.login();
+  s.render();
+  await s.flush();
+
+  const nodes = s.nodes();
+  const locIdx = nodes.findIndex((n) => n.props?.testID === 'reporter-location-section');
+  const evIdx = nodes.findIndex((n) => n.props?.testID === 'reporter-evidence-section');
+  const descIdx = nodes.findIndex((n) => n.props?.testID === 'description-section');
+
+  assert.ok(locIdx >= 0, 'reporter-location-section must exist');
+  assert.ok(evIdx >= 0, 'reporter-evidence-section must exist');
+  assert.ok(descIdx >= 0, 'description-section must exist');
+  assert.ok(locIdx < evIdx, 'Location+Map section MUST render before Evidence section (Preview 1970-2015)');
+  assert.ok(evIdx < descIdx, 'Evidence section MUST render before Description section (Preview 1970-2015)');
+
+  const visibleText = textOf(s);
+  assert.match(visibleText, /Vị trí hiện tại/, 'Location heading matches Preview 1970');
+  assert.match(visibleText, /Bằng chứng hiện trường/, 'Evidence heading matches Preview 1983');
+  assert.doesNotMatch(
+    visibleText,
+    /\b(M1[1-4]|M2[0-4]|W0[89]|W45|R4|R3|ETag|CAPTURE)\b|evidence\[0\]/,
+    'report.tsx must not expose API/technical codes in user-facing text',
+  );
+  s.unmount();
+});
+
+test('Preview 390 alignment RED/GREEN: report-supplement.tsx and report-detail.tsx expose zero API/technical codes or raw UUID in user-facing text', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const techPattern = /\b(M1[1-4]|M2[0-4]|W0[89]|W45|R4|R3|ETag|CAPTURE)\b|\(409\)|\(412\)/;
+
+  // 1) report-supplement.tsx with M13 failure
+  const sErr = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId, supplementRequestId: 'req-1' },
+    api: {
+      getOwnReportReal: async () => ({
+        report: { id: reportId, description: 'Ổ gà', createdAt: '2026-12-14T01:00:00Z', version: 'v1', routingStatus: 'UNASSIGNED', evidence: [], supplements: [], publicUpdates: [] },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => { throw { status: 503 }; },
+    },
+  });
+  sErr.h.login();
+  sErr.render();
+  await sErr.flush();
+  const errText = textOf(sErr);
+  assert.doesNotMatch(errText, techPattern, 'report-supplement error UI must not leak M13/W09/status codes');
+  assert.ok(!errText.includes(reportId), 'report-supplement must not leak raw UUID');
+  sErr.unmount();
+
+  // 2) report-detail.tsx with W09 + M13 loaded
+  const sDet = screen('app/(reporter)/report-detail.tsx', {
+    params: { reportId },
+    modules: {
+      '@tanstack/react-query': {
+        useQuery: (cfg) => ({
+          data: cfg.queryKey[0] === 'reporter-progress-m13'
+            ? { reportId, supplementRequest: { requestId: 'req-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Ảnh mờ' }, completed: 0, total: 0, items: [], complete: false }
+            : { report: { id: reportId, description: 'Ổ gà', createdAt: '2026-12-14T01:00:00Z', version: 'v1', routingStatus: 'UNASSIGNED', evidence: [], supplements: [], publicUpdates: [] }, etag: '"v1"' },
+          isPending: false, isError: false, isFetching: false, refetch: async () => {},
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+    },
+  });
+  sDet.h.login();
+  sDet.render();
+  const detText = textOf(sDet);
+  assert.doesNotMatch(detText, techPattern, 'report-detail UI must not leak M12/M13/W09/W45 codes');
+  assert.ok(!detText.includes(reportId), 'report-detail must not leak raw UUID');
+  sDet.unmount();
+});
