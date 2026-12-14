@@ -14,34 +14,124 @@ Object.assign(iconPaths,{
   portrait:"M3 4h18v16H3zM3 16l6-6 6 6 3-3 3 3M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z"
 });
 
+// Decorative scene only. Curved road and landmarks don't represent task geometry.
+function profileLandscape() {
+  return `<svg class="profile-cover" viewBox="0 0 360 106" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="crew-sky" x2="0" y2="1"><stop stop-color="var(--sky)"/><stop offset="1" stop-color="var(--horizon)"/></linearGradient>
+      <g id="crew-tree"><path d="M-1 0v-9h2v9" fill="var(--pines)"/><path d="M0-26-5-15h2l-5 9H8l-5-9h2Z" fill="var(--pines)"/></g>
+      <g id="verge-post"><path d="M0 0v-9h3v9" fill="#fff4dc"/><path d="M0-7h3v3H0z" fill="#e35c1c"/></g>
+    </defs>
+    <path fill="url(#crew-sky)" d="M0 0h360v106H0z"/>
+    <circle class="day-sky" cx="238" cy="35" r="21" fill="var(--sun)"/>
+    <path class="night-sky" fill="var(--sun)" d="M239 14a21 21 0 1 0 19 30 22 22 0 0 1-19-30Z"/>
+    <path class="night-sky" stroke="#ffebcb" stroke-linecap="round" stroke-width="1.7" d="M38 23h.1M93 36h.1M158 14h.1M192 29h.1M278 20h.1M322 10h.1"/>
+    <path d="M26 34h82m-51-6h23m203-8h36m-189 23h67m-50-5h17" fill="none" stroke="var(--sun)" stroke-opacity=".65" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M0 40 31 24l34 22 27-8 28 13 25-8 44 16 23-11 26 10 48-29 24 8 29-17 21 14v72H0Z" fill="var(--distant)"/>
+    <path d="m0 33 34 9 63 24 29-12 23 4 16-6 38 12 25-3 39-9 35-9 36-12 22 3v72H0Z" fill="var(--ridge)"/>
+    <path d="M0 52q44-11 105 4t124 10q55-13 131-17v57H0Z" fill="var(--field)"/>
+    <path d="M0 44q43 4 86 21t106 13l58-6q46-7 110-15v49H0Z" fill="var(--slope)"/>
+    <path d="M0 68q75-9 132 12l55 8 85-2 88-16v36H0Z" fill="var(--bank)"/>
+    <path d="M164 106q9-21 75-29c33-4 30-10-9-12 57 0 60 10 21 16q-26 6 23 25Z" fill="var(--asphalt)" stroke="var(--sun)" stroke-width="1.6"/>
+    <path d="M217 106c-24-18 18-23 38-28 24-6 15-10-11-12" fill="none" stroke="#fff2cd" stroke-width="1.65" stroke-dasharray="11 6 6 5 4 3 3 3"/>
+    <g><use href="#crew-tree" transform="translate(13 79) scale(1.8)"/><use href="#crew-tree" transform="translate(32 76) scale(1.3)"/>
+    <use href="#crew-tree" transform="translate(108 73) scale(.75)"/><use href="#crew-tree" transform="translate(120 76) scale(1.1)"/>
+    <use href="#crew-tree" transform="translate(134 77) scale(.6)"/><use href="#crew-tree" transform="translate(303 70) scale(.75)"/>
+    <use href="#crew-tree" transform="translate(322 76) scale(1.25)"/><use href="#crew-tree" transform="translate(343 81) scale(2.05)"/><use href="#crew-tree" transform="translate(360 81) scale(1.5)"/></g>
+    <use href="#verge-post" transform="translate(148 103) scale(1.6)"/><use href="#verge-post" transform="translate(178 88) scale(.92)"/>
+    <use href="#verge-post" transform="translate(209 79) scale(.55)"/><use href="#verge-post" transform="translate(286 101) scale(1.4)"/>
+    <use href="#verge-post" transform="translate(270 86) scale(.85)"/><use href="#verge-post" transform="translate(277 78) scale(.5)"/>
+    <path d="M308 93V62" stroke="var(--pines)" stroke-width="3"/>
+    <path d="m308 48 12 12-12 12-12-12z" fill="#ffac4d" stroke="var(--pines)" stroke-width="1.6"/>
+    <path d="m310 56-4 4 4 4" fill="none" stroke="#352216" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M157 26q4-2 8 2 3-5 8-4m7-6q3-1 5 2 2-3 5-3" fill="none" stroke="var(--pines)" stroke-width="1.4" stroke-linecap="round"/>
+  </svg>`;
+}
+function defaultPortrait() {
+  return `<svg class="crew-portrait" viewBox="0 0 96 96" aria-hidden="true">
+    <circle cx="48" cy="48" r="48" fill="#ffe0b9"/>
+    <path d="M9 100q2-24 29-29h20q25 4 29 29" fill="#37383b"/>
+    <path d="m37 71-11 5-9 23h23zm22 0 11 5 9 23H56" fill="#f47524"/>
+    <path d="M31 75 28 97m37-22 3 22" stroke="#fff1b1" stroke-width="5"/>
+    <path d="M39 60h18v14l-9 8-9-8" fill="#e89b62"/>
+    <path d="m23 36 2 21 9 4h28l9-5 2-22Z" fill="#362620"/>
+    <path d="M30 48q-10-6-7 5 1 6 8 6m35-11q10-6 7 5-1 6-8 6" fill="#e99c65"/>
+    <path d="M28 38h40v13c0 12-11 21-20 21S28 63 28 51Z" fill="#ffbd80"/>
+    <path fill="#38251f" d="M27 40h42v12l-5-5-2-6-26 1-9 10Z"/>
+    <path d="M38 51v2m20-2v2" stroke="#38251f" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M43 61q5 4 10 0" stroke="#8b3d24" fill="none" stroke-linecap="round" stroke-width="2"/>
+    <path d="M21 38q1-25 27-25t27 25" fill="#f57115"/>
+    <path d="M26 35q1-17 16-19l-4 19Z" fill="#ffab39"/>
+    <path d="m41 31-1-18q8-4 16 0l-1 18" fill="#ff9527" stroke="#e35810" stroke-width="1.6"/>
+    <rect x="17" y="35" width="62" height="7" rx="3.5" fill="#e45c0d"/>
+    <path d="M21 36h54" stroke="#ffad45" stroke-width="4" stroke-linecap="round"/>
+    <path d="M44 24h8" stroke="#fff8df" stroke-width="3" stroke-linecap="round"/>
+  </svg>`;
+}
 function portraitContent() {
   if(previewPortrait) return '<img alt="Ảnh đại diện" src="'+previewPortrait+'">';
-  const words=crewProfile.displayName.split(" ");
-  const initial=word=>Array.from(word)[0];
-  return escapeText((words.length>1?initial(words[0]):"")+initial(words.at(-1))).toLocaleUpperCase("vi");
+  return defaultPortrait();
+}
+const profileBuckets=[
+  {title:"Chờ nhận",symbol:"inbox",states:["new"]},
+  {title:"Cần làm",symbol:"tool",states:["working","accepted","supplement"]},
+  {title:"Hoàn thành",symbol:"checkCircle",states:["completed"]}
+];
+iconPaths.checkCircle="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 0 3 3 5-6";
+function profileTasks(group,view=dataView()) {
+  const {items,more}=view;
+  if(more||["loading","error"].includes(state.scenario)) return null;
+  return items.filter(t=>group.states.includes(t.status)).sort((a,b)=>(a.due??Infinity)-(b.due??Infinity));
 }
 function profile() {
   const u=crewProfile, dark=document.documentElement.dataset.theme==="dark";
-  const row=(symbol,label,value,note="")=>`<div class="contact-row"><span class="glyph">${icon(symbol)}</span>
-    <div><small>${label}</small><b>${escapeText(value||"Chưa cập nhật")}</b>${note?"<small>"+note+"</small>":""}</div></div>`;
-  const done=buildDemoTasks(today).filter(t=>t.status==="completed").length;
+  const view=dataView();
+  const stats=profileBuckets.map((group,i)=>{
+    const amount=profileTasks(group,view)?.length??"–";
+    return button(`<span>${icon(group.symbol)}<b>${amount}</b></span>${group.title}`,"profile-tasks",String(i),"profile-stat");
+  }).join("");
+  const phone=u.phoneNumber?escapeText(u.phoneNumber):"Thêm số điện thoại";
+  const verified=u.phoneNumberConfirmed?"Đã xác minh":"Chưa xác minh";
   return `<section class="panel profile-hero">
-    ${button(portraitContent()+'<span>'+icon("camera")+'</span>',"portrait","","profile-avatar",'aria-label="Xem và chỉnh sửa ảnh đại diện"')}
-    <div class="profile-name"><h2>${escapeText(u.displayName)}</h2>
-    <p>${u.roleCode==="REPAIR_CREW"?"Đội sửa chữa":escapeText(u.roleCode)}</p>
-    <span class="badge" data-tone="${u.status==="ACTIVE"?"success":"neutral"}">${u.status==="ACTIVE"?icon("check")+"Đang hoạt động":escapeText(u.status)}</span></div>
-    <div class="profile-count">${icon("check")}Đã hoàn thành <strong>${done} nhiệm vụ</strong></div>
+    ${profileLandscape()}
+    <div class="profile-controls">
+      ${button(portraitContent()+'<span>'+icon("camera")+'</span>',"portrait","","profile-avatar",'aria-label="Xem và chỉnh sửa ảnh đại diện"')}
+      ${button(icon("pencil")+"Sửa hồ sơ","profile-edit","","edit-account")}
+    </div>
+    <div class="profile-name">
+      <h2>${escapeText(u.displayName)}</h2>
+      <div><span>${u.roleCode==="REPAIR_CREW"?"Đội sửa chữa":escapeText(u.roleCode)}</span>
+      <span class="profile-status">${u.status==="ACTIVE"?"Đang hoạt động":escapeText(u.status)}</span></div>
+    </div>
+    <div class="profile-stats" role="group" aria-label="Nhiệm vụ của tôi">${stats}</div>
   </section>
-  <section class="panel profile-info">
-    <div class="section-top"><h2>Thông tin cá nhân</h2>${button(icon("pencil")+"Sửa","profile-edit","","text-button",'aria-label="Sửa thông tin cá nhân"')}</div>
-    ${row("person","Tên đăng nhập",u.username)}
-    ${row("mail","Email đăng nhập",u.email)}
-    ${row("phone","Số điện thoại",u.phoneNumber,u.phoneNumber?(u.phoneNumberConfirmed?"Đã xác minh":"Chưa xác minh"):"")}
+  <section class="panel profile-info" aria-label="Thông tin cá nhân">
+    <div class="contact-row"><span class="glyph">${icon("person")}</span><div><small>Tên đăng nhập</small><b>${escapeText(u.username)}</b></div></div>
+    <div class="contact-row"><span class="glyph">${icon("mail")}</span><div><small>Email đăng nhập</small><b>${escapeText(u.email||"Chưa cập nhật")}</b></div></div>
+    ${button(`<span class="glyph">${icon("phone")}</span><span class="grow"><small>${u.phoneNumber?"Điện thoại · "+verified:"Điện thoại"}</small><b>${phone}</b></span>${icon(u.phoneNumber?"right":"plus")}`,"profile-phone","","contact-row"+(u.phoneNumber?"":" missing-phone"))}
   </section>
-  <section class="panel profile-settings">
+  <section class="panel profile-settings" aria-label="Tùy chọn">
     ${button('<span class="glyph">'+icon("moon")+'</span><span class="grow"><b>Chế độ tối</b></span><span class="theme-switch"></span>',"appearance","","item",'id="profile-theme" role="switch" aria-checked="'+dark+'"')}
-    ${item("sync","Đồng bộ",queue.length?queue.length+" mục chờ gửi":"Hàng đợi trống","nav","sync")}
+    ${button(`<span class="glyph">${icon("sync")}</span><span class="grow"><b>Đồng bộ</b></span><small>${queue.length?queue.length+" chờ gửi":"Hàng đợi trống"}</small>${icon("right")}`,"nav","sync","item")}
   </section>`;
+}
+function showProfileTasks(b) {
+  const group=profileBuckets[Number(b.dataset.value)], rows=profileTasks(group);
+  const title=group.title;
+  if(!rows) return openSheet(title,hint("Chưa tải đủ danh sách để thống kê.")+button("Xem công việc","nav","tasks"));
+  const empty=["Không có nhiệm vụ chờ nhận.","Bạn chưa có nhiệm vụ cần thực hiện.","Chưa có nhiệm vụ hoàn thành."];
+  openSheet(title,rows.length?taskList(rows):hint(empty[Number(b.dataset.value)])+button("Xem công việc","nav","tasks"));
+  const list=sheet.querySelector(".task-list");
+  if(!list) return;
+  const groupIndex=b.dataset.value;
+  for(const row of list.querySelectorAll(".task-row")) {
+    row.dataset.action="profile-detail";
+    row.dataset.group=groupIndex;
+  }
+  if(b.dataset.task) {
+    sheet.scrollTop=Number(b.dataset.scroll);
+    list.querySelector('[data-value="'+b.dataset.task+'"]')?.focus({preventScroll:true});
+  }
 }
 
 function saveProfilePreview(opener,message) {
@@ -51,16 +141,13 @@ function saveProfilePreview(opener,message) {
   toast(message);
 }
 function editProfile() {
-  const u=crewProfile;
-  openSheet("Thông tin cá nhân",`<form id="edit-crew" novalidate>
+  const u=crewProfile, opener=document.activeElement?.dataset.action==="profile-phone"?"profile-phone":"profile-edit";
+  openSheet("Sửa hồ sơ",`<form id="edit-crew" novalidate>
+    <div class="edit-identity"><div class="edit-portrait">${portraitContent()}</div><div><b>${escapeText(u.username)}</b><small>${escapeText(u.email||"Chưa cập nhật email")}</small></div></div>
     <label>Tên hiển thị<input name="displayName" required maxlength="200" autocomplete="off" value="${escapeText(u.displayName)}"></label>
     <label>Số điện thoại<input name="phoneNumber" type="tel" autocomplete="off" placeholder="Thêm số điện thoại" value="${escapeText(u.phoneNumber||"")}"></label>
     <small id="profile-warning" role="alert" hidden></small>
-    <div class="account-readonly">
-      ${line("Tên đăng nhập",escapeText(u.username))}
-      ${line("Email đăng nhập",escapeText(u.email||"Chưa cập nhật"))}
-      <details><summary>Mã người dùng</summary><small>${u.userId}</small></details>
-    </div>
+    <details class="account-readonly"><summary>Mã người dùng</summary><small>${u.userId}</small></details>
     ${hint(online?"Thay đổi chỉ giữ đến khi tải lại bản mẫu.":"Bạn đang ngoại tuyến. Kết nối mạng để sửa thông tin.")}
     <div class="pair">${button("Hủy","close-sheet")}<button type="submit" class="primary" disabled>Lưu thay đổi</button></div>
   </form>`);
@@ -86,7 +173,7 @@ function editProfile() {
       u.phoneNumber=phone.value.trim();
       u.phoneNumberConfirmed=false;
     }
-    saveProfilePreview("profile-edit","Đã cập nhật hồ sơ mẫu");
+    saveProfilePreview(opener,"Đã cập nhật hồ sơ mẫu");
   });
 }
 
@@ -175,6 +262,17 @@ async function cropPortrait(source,origin) {
   sheet.addEventListener("close",()=>{if(canvas.isConnected) byId("sheet-content").replaceChildren();},{once:true});
 }
 Object.assign(actions,{
+  "profile-tasks":showProfileTasks,
+  "profile-detail"(b) {
+    const {group,value}=b.dataset, scroll=sheet.scrollTop;
+    detail(keyOf(taskBy(value)));
+    byId("sheet-content").insertAdjacentHTML("beforeend",
+      button(icon("left")+"Về danh sách","profile-tasks",group,"plain",'data-task="'+value+'" data-scroll="'+scroll+'"'));
+  },
+  "profile-phone"(){
+    editProfile();
+    if(online) byId("edit-crew").elements.phoneNumber.focus();
+  },
   "profile-edit":editProfile, portrait:showPortrait,
   "portrait-pick":()=>byId("portrait-file").click(),
   "portrait-adjust":b=>cropPortrait(portraitSource,b).catch(()=>{
@@ -182,7 +280,7 @@ Object.assign(actions,{
     byId("portrait-message").hidden=false;
     byId("portrait-message").textContent="Không mở được ảnh gốc. Hãy chọn lại ảnh.";
   }),
-  "portrait-remove":()=>openSheet("Gỡ ảnh đại diện?",hint("Hồ sơ sẽ hiển thị chữ cái đầu của tên.")+
+  "portrait-remove":()=>openSheet("Gỡ ảnh đại diện?",hint("Hồ sơ sẽ dùng lại hình đại diện mặc định.")+
     '<div class="pair">'+button("Hủy","portrait")+primary("Gỡ ảnh","portrait-clear")+'</div>'),
   "portrait-clear"(){ previewPortrait=""; portraitSource=undefined; saveProfilePreview("portrait","Đã gỡ ảnh trong bản mẫu"); }
 });
