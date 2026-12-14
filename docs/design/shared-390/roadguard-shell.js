@@ -213,9 +213,20 @@ const RG = (() => {
       </button>
     </section>`;
 
+  /* Exact 1:1 Crew .prep-list vertical stepper (done | current | warn | danger | pending) */
+  const stepperHtml = (steps, ariaLabel = "Tiến trình xử lý") => {
+    const iconFor = st => st === "done" ? "checkCircle" : st === "danger" || st === "warn" ? "alert" : st === "current" ? "clock" : "file";
+    return `<ol class="prep-list" aria-label="${esc(ariaLabel)}">${steps.map(s =>
+      `<li data-state="${esc(s.state || "pending")}"${s.state === "current" ? ' aria-current="step"' : ""}>
+        ${icon(iconFor(s.state))}
+        <span class="prep-step-copy"><b>${esc(s.title)}</b>${s.sub ? `<small>${esc(s.sub)}</small>` : ""}</span>
+      </li>`
+    ).join("")}</ol>`;
+  };
+
   return {
     ICONS, esc, icon, badge, line, note, emptyState, hydrateIcons,
     screenPickerHtml, scenariosSheetHtml, filterFormHtml, receivingListHtml,
-    activeFiltersHtml, syncScreenHtml, profileScreenHtml
+    activeFiltersHtml, syncScreenHtml, profileScreenHtml, stepperHtml
   };
 })();

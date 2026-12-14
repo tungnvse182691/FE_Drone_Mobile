@@ -427,6 +427,85 @@ function renderMissions() {
 
 /* ---------- Screen: Mission Detail (M16, M32, M17) ---------- */
 
+function droneStepperHtml(steps, label = "Tiến trình") {
+  const iconFor = st => st === "done" ? "checkCircle" : st === "danger" || st === "warn" ? "alert" : st === "current" ? "clock" : "file";
+  return `<ol class="prep-list" aria-label="${esc(label)}">${steps.map(s =>
+    `<li data-state="${s.state}"${s.state === "current" ? ' aria-current="step"' : ""}>
+      ${icon(iconFor(s.state))}
+      <span class="prep-step-copy"><b>${esc(s.title)}</b>${s.sub ? `<small>${esc(s.sub)}</small>` : ""}</span>
+    </li>`
+  ).join("")}</ol>`;
+}
+
+function missionStepperSteps(m, verifiedCount) {
+  const declined = m.state === "DECLINED" || m.state === "CANCELLED";
+  const waiting = m.state === "ASSIGNED" || m.state === "REASSIGNED";
+  const step1 = declined ? { title: "1. Phản hồi chuyến (M17)", sub: m.state === "DECLINED" ? "Đã từ chối chuyến bay" : "Chuyến đã hủy", state: "danger" }
+    : waiting ? { title: "1. Nhận chuyến & chọn Drone (M32/M17)", sub: "Chờ xác nhận nhận chuyến online", state: "current" }
+    : { title: "1. Đã nhận chuyến (M17)", sub: m.droneName || "Đã chọn thiết bị", state: "done" };
+  const allSubmitted = m.legs.every(l => l.state === "VERIFIED" || l.state === "CHECKING");
+  const step2 = declined || waiting
+    ? { title: "2. Bay & nộp clip từng chặng (M18)", sub: `0/${m.legs.length} chặng đạt`, state: "pending" }
+    : m.complete ? { title: "2. Đã nộp đủ các chặng (M18)", sub: `${verifiedCount}/${m.legs.length} chặng đạt`, state: "done" }
+    : m.missingIntervals.length ? { title: "2. Nộp bù chặng thiếu độ phủ", sub: `${verifiedCount}/${m.legs.length} chặng đạt · Thiếu ${m.missingIntervals.length} đoạn`, state: "danger" }
+    : { title: "2. Bay & nộp clip từng chặng (M18)", sub: `${verifiedCount}/${m.legs.length} chặng đạt${allSubmitted ? " · Đang kiểm tra" : ""}`, state: "current" };
+  const step3 = m.complete
+    ? { title: "3. Đạt độ phủ toàn tuyến (M19)", sub: "complete = true", state: "done" }
+    : { title: "3. Xác nhận độ phủ toàn tuyến (M19)", sub: "Chỉ hoàn tất khi M19 trả complete = true", state: "pending" };
+  return [step1, step2, step3];
+}
+
+function legStepperSteps(m, leg, up) {
+  const gaps = m.missingIntervals.filter(iv => iv.legId === leg.legId);
+  if (leg.state === "VERIFIED") {
+    return [
+      { title: "1. Tải tệp video & telemetry (M25–M27)", sub: "Hoàn tất 100%", state: "done" },
+      { title: "2. Xác minh tệp (M28/M29)", sub: "VERIFIED", state: "done" },
+      { title: "3. Nộp clip chặng (M18)", sub: "Đã tiếp nhận (202)", state: "done" },
+      { title: "4. Kết quả độ phủ (M19)", sub: "Đạt độ phủ toàn chặng", state: "done" }
+    ];
+  }
+  if (leg.state === "LOCAL_DRAFT") {
+    return [
+      { title: "1. Tải tệp video & telemetry (M25–M27)", sub: "Đã lưu nháp trên thiết bị · Chờ kết nối", state: "warn" },
+      { title: "2. Xác minh tệp (M28/M29)", sub: "Chưa tải lên máy chủ", state: "pending" },
+      { title: "3. Nộp clip chặng (M18)", sub: "Chờ tệp VERIFIED", state: "pending" },
+      { title: "4. Kết quả độ phủ (M19)", sub: "Chờ nộp clip", state: "pending" }
+    ];
+  }
+  if (leg.state === "UNKNOWN_OUTCOME") {
+    return [
+      { title: "1. Tải tệp video & telemetry (M25–M27)", sub: "Hoàn tất 100%", state: "done" },
+      { title: "2. Xác minh tệp (M28/M29)", sub: "VERIFIED", state: "done" },
+      { title: "3. Nộp clip chặng (M18)", sub: "Timeout sau POST · UNKNOWN_OUTCOME", state: "warn" },
+      { title: "4. Kết quả độ phủ (M19)", sub: "Cần đối chiếu M19 trước khi gửi lại", state: "pending" }
+    ];
+  }
+  if (leg.state === "CHECKING") {
+    return [
+      { title: "1. Tải tệp video & telemetry (M25–M27)", sub: "Hoàn tất 100%", state: "done" },
+      { title: "2. Xác minh tệp (M28/M29)", sub: "VERIFIED", state: "done" },
+      { title: "3. Nộp clip chặng (M18)", sub: "HTTP 202 · Đang kiểm tra clip", state: "done" },
+      { title: "4. Kết quả độ phủ (M19)", sub: "Đang chờ kết quả từ máy chủ", state: "current" }
+    ];
+  }
+  if (leg.state === "NEEDS_SUPPLEMENT") {
+    const gapText = gaps.length ? `Thiếu ${gaps.map(g => `${fmtKm(g.fromM)} – ${fmtKm(g.toM)}`).join(", ")}` : (leg.reason || "Cần thay clip mới");
+    return [
+      { title: "1. Tải tệp video & telemetry (M25–M27)", sub: up?.uploadStatus || "Clip cũ đã tải", state: "done" },
+      { title: "2. Xác minh tệp (M28/M29)", sub: "VERIFIED", state: "done" },
+      { title: "3. Nộp clip chặng (M18)", sub: up?.error ? "Bị từ chối · Cần chọn lại" : "Đã tiếp nhận clip cũ", state: up?.error ? "danger" : "done" },
+      { title: "4. Kết quả độ phủ (M19)", sub: gapText, state: "danger" }
+    ];
+  }
+  return [
+    { title: "1. Tải tệp video & telemetry (M25–M27)", sub: up ? up.uploadStatus : "Chưa chọn clip cho chặng này", state: up ? "current" : "pending" },
+    { title: "2. Xác minh tệp (M28/M29)", sub: up ? up.verifyStatus : "Chờ tải xong", state: up?.percent >= 80 ? "current" : "pending" },
+    { title: "3. Nộp clip chặng (M18)", sub: "Gửi sau khi tệp VERIFIED", state: "pending" },
+    { title: "4. Kết quả độ phủ (M19)", sub: "Đọc lại độ phủ sau HTTP 202", state: "pending" }
+  ];
+}
+
 function renderMissionDetail() {
   const m = missionById(state.missionId);
   const st = MISSION_STATUS[m.state] || MISSION_STATUS.ACCEPTED;
@@ -517,6 +596,7 @@ function renderMissionDetail() {
           <div class="line"><span>Hạn hoàn thành</span><strong>${m.dueAt ? fmtTimed(m.dueAt) : "Chưa có hạn"}</strong></div>
           <div class="line"><span>Tiến độ chặng</span><strong>${verifiedCount}/${m.legs.length} chặng đạt</strong></div>
         </div>
+        ${droneStepperHtml(missionStepperSteps(m, verifiedCount), "Tiến trình chuyến bay")}
         ${!canRespond && m.state !== "DECLINED" && m.state !== "CANCELLED"
           ? `<div class="pair">
                <button type="button" class="secondary-button" data-action="open-full-map">${icon("map")} Bản đồ</button>
@@ -562,23 +642,15 @@ function renderLegDetail() {
     else if (leg.state === "LOCAL_DRAFT") clipStatusLine = "Đã lưu tệp thay thế trên thiết bị · Chờ kết nối";
   }
 
-  let stageHtml = "";
-  if (up) {
-    stageHtml = `<section class="panel block" aria-live="polite">
+  const stageHtml = `<section class="panel block" aria-live="polite">
       <div class="row-meta">
         <strong>Tiến trình tệp & độ phủ</strong>
-        <span class="mono" style="font-size:var(--type-label)">${esc(up.stageLabel)}</span>
+        ${up ? `<span class="mono" style="font-size:var(--type-label)">${esc(up.stageLabel)}</span>` : chip(lst)}
       </div>
-      <div class="stage-bar${up.percent === 100 ? " done" : ""}"><span style="width:${up.percent}%"></span></div>
-      <div class="stage-steps">
-        <div class="stage-step"><span>1. Tải tệp multipart (M25–M27)</span><strong>${esc(up.uploadStatus)}</strong></div>
-        <div class="stage-step"><span>2. Xác minh tệp (M28/M29)</span><strong>${esc(up.verifyStatus)}</strong></div>
-        <div class="stage-step"><span>3. Nộp clip chặng (M18 → 202)</span><strong>${esc(up.submitStatus)}</strong></div>
-        <div class="stage-step"><span>4. Kết quả độ phủ (M19)</span><strong>${esc(up.coverageStatus)}</strong></div>
-      </div>
-      ${up.error ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>${esc(up.error)}</span></div>` : ""}
+      ${up ? `<div class="stage-bar${up.percent === 100 ? " done" : ""}"><span style="width:${up.percent}%"></span></div>` : ""}
+      ${droneStepperHtml(legStepperSteps(m, leg, up), "Tiến trình chặng")}
+      ${up?.error ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>${esc(up.error)}</span></div>` : ""}
     </section>`;
-  }
 
   let ctaBlock = "";
   if (isDeclinedOrCancelled) {

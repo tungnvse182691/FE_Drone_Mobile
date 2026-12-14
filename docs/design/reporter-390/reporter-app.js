@@ -408,6 +408,30 @@ function renderTrack() {
 
 /* ---------- Screen: Report Detail (M12 + M13 + Feedback) ---------- */
 
+function reportTimelineSteps(r) {
+  const hasRatio = r.total > 0 && r.completed >= 0 && r.completed <= r.total;
+  const step2State = r.supplementRequest ? "warn" : (r.routingStatus === "RECEIVED" && !r.dispatched ? "current" : "done");
+  const step2Sub = r.supplementRequest
+    ? "Cần bổ sung bằng chứng (M14)"
+    : (step2State === "current" ? "Đang chờ đối chiếu vị trí & bằng chứng" : "Đã tiếp nhận hợp lệ");
+  const step3State = r.complete || r.dispatched ? "done" : "pending";
+  const step3Sub = step3State === "done" ? "Đã điều phối & kiểm tra hiện trường" : "Chưa tới bước này";
+  const step4State = r.complete ? "done" : (r.routingStatus === "IN_PROGRESS" ? "current" : "pending");
+  const step4Sub = r.complete
+    ? (hasRatio ? `Hoàn tất ${r.completed}/${r.total} mục công bố` : "Đã sửa chữa")
+    : (step4State === "current" ? (hasRatio ? `Tiến độ ${r.completed}/${r.total} mục công bố` : "Đang xử lý tại hiện trường") : "Chờ điều phối sửa chữa");
+  const step5State = r.complete ? "done" : "pending";
+  const step5Sub = r.complete ? "Đã nghiệm thu · Có thể đánh giá 1–5 sao" : "Chỉ xác nhận khi complete = true";
+
+  return [
+    { title: "1. Đã gửi phản ánh", sub: fmtTimed(r.createdAt), state: "done" },
+    { title: "2. Tiếp nhận & đối chiếu", sub: step2Sub, state: step2State },
+    { title: "3. Khảo sát / đo hiện trường", sub: step3Sub, state: step3State },
+    { title: "4. Sửa chữa tại hiện trường", sub: step4Sub, state: step4State },
+    { title: "5. Nghiệm thu & hoàn tất", sub: step5Sub, state: step5State }
+  ];
+}
+
 function renderReportDetail() {
   const r = reportById(state.reportId);
   const st = REPORT_STATUS[r.routingStatus] || REPORT_STATUS.RECEIVED;
@@ -415,9 +439,10 @@ function renderReportDetail() {
 
   const progressCard = `<section class="panel block">
     <div class="row-meta">
-      <h2>Tiến độ công bố (M13)</h2>
-      ${RG.badge(r.complete ? "success" : "info", r.complete ? "check" : "clock", r.complete ? "Đã hoàn tất" : (hasRatio ? `${r.completed}/${r.total} hoàn tất` : "Đang tiếp nhận"))}
+      <h2>Tiến trình xử lý (M12/M13)</h2>
+      ${RG.badge(r.complete ? "success" : r.supplementRequest ? "warning" : "info", r.complete ? "check" : r.supplementRequest ? "alert" : "clock", r.complete ? "Đã hoàn tất" : (hasRatio ? `${r.completed}/${r.total} hoàn tất` : "Đang tiếp nhận"))}
     </div>
+    ${RG.stepperHtml(reportTimelineSteps(r), "Tiến trình phản ánh")}
     ${hasRatio ? `<progress value="${r.completed}" max="${r.total}" aria-label="Tiến độ ${r.completed} trên ${r.total}"></progress>` : `<p class="hint">Chưa có mục xử lý được công bố (không tự suy complete từ 0/0).</p>`}
     ${r.items.length ? `<div class="task-facts">${r.items.map(it => RG.line(it.publicRef, RG.esc(it.status))).join("")}</div>` : ""}
     ${!r.complete && hasRatio ? `<p class="hint">Báo cáo chỉ hoàn tất khi tất cả mục công bố đạt complete = true từ máy chủ.</p>` : ""}
