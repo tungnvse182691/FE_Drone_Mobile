@@ -25,7 +25,6 @@ import { openDroneSelectionJournal } from '../../src/api/droneSelectionJournal';
 import { openOperatorUploadDraft } from '../../src/api/operatorUploadDraft';
 import { useAuthStore } from '../../src/store/auth';
 import {
-  DRONE_B6_INTEGRATION_STATUS,
   attachLegClipM18,
   buildReplaceTelemetryClipInput,
   classifyDroneB6WriteError,
@@ -87,11 +86,11 @@ export default function DroneUploadScreen() {
     const effectiveTelemetryId = b6TelemetryFileId.trim();
 
     if (!effectiveVideoId) {
-      setB6ErrorMessage('Cần mã video đã xác minh (M25–M29) trước khi gắn clip.');
+      setB6ErrorMessage('Cần mã video đã xác minh trước khi gắn clip.');
       return;
     }
     if (isB6ReplaceTelemetry && !effectiveTelemetryId) {
-      setB6ErrorMessage('Chế độ REPLACE_TELEMETRY bắt buộc nhập mã telemetry mới đã xác minh.');
+      setB6ErrorMessage('Chế độ thay dữ liệu đo bay bắt buộc nhập tệp dữ liệu bay mới đã xác minh.');
       return;
     }
 
@@ -712,6 +711,19 @@ export default function DroneUploadScreen() {
   };
 
   if (isB6Mode) {
+    const legSteps = [
+      { title: '1. Tải tệp video & dữ liệu bay', sub: isB6ReplaceTelemetry ? 'Giữ video cũ · Chuẩn bị tệp dữ liệu bay mới' : 'Chuẩn bị tệp đã xác minh' },
+      { title: '2. Xác minh tệp trên máy chủ', sub: 'Kiểm tra toàn vẹn tệp trước khi gắn' },
+      { title: '3. Gắn clip vào chặng bay', sub: b6StatusMessage ? 'Đã tiếp nhận · Đang kiểm tra' : 'Chờ gửi lên máy chủ' },
+      {
+        title: '4. Kết quả độ phủ chặng',
+        sub: b6Coverage
+          ? b6Coverage.complete && b6Coverage.missingIntervals.length === 0
+            ? 'Đủ độ phủ sơ bộ (chưa phải kết luận duyệt của PM hay AI)'
+            : `Còn ${b6Coverage.missingIntervals.length} khoảng thiếu độ phủ`
+          : 'Chờ kết quả kiểm tra độ phủ',
+      },
+    ];
     return (
       <SafeAreaScreen
         appearance="operator"
@@ -727,59 +739,66 @@ export default function DroneUploadScreen() {
               <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
             </Pressable>
             <View style={styles.topBarCenter}>
-              <Text style={[typography.titleMd, { color: reporterTerrain.onHeader }]}>Gắn clip chặng B6</Text>
+              <Text style={[typography.titleMd, { color: reporterTerrain.onHeader }]}>Gắn clip chặng bay</Text>
             </View>
           </ImageBackground>
         }
       >
         {b6MissingIdentity ? (
           <Card style={styles.card}>
-            <Text style={styles.heading}>Thiếu thông tin chặng bay B6</Text>
-            <Text style={styles.caption}>Cần đủ projectId, missionId, legId và uploadTargetId từ M16.</Text>
+            <Text style={styles.heading}>Thiếu thông tin chặng bay</Text>
+            <Text style={styles.caption}>Vui lòng quay lại chi tiết chuyến bay và chọn đúng chặng cần nộp clip.</Text>
             <Button appearance="warm" variant="secondary" title="Quay lại" onPress={() => router.back()} />
           </Card>
         ) : (
           <>
             <Card style={styles.card}>
-              <Text style={styles.caption}>{DRONE_B6_INTEGRATION_STATUS}</Text>
               <Text style={styles.heading}>
-                Chặng {params.legId?.slice(0, 8)}
-                {params.parentLegId ? ' (Chặng con bổ sung)' : ''}
+                {params.parentLegId ? 'Chặng con bổ sung' : 'Thông tin chặng bay'}
               </Text>
-              <Text style={styles.caption}>Đích tải M25 (uploadTargetId): {params.uploadTargetId}</Text>
-              <Text style={styles.caption}>Phiên bản hình học: {params.geometryVersion || '—'}</Text>
               {isB6ReplaceTelemetry ? (
                 <Text style={styles.caption}>
-                  Chế độ bổ sung: REPLACE_TELEMETRY — giữ nguyên video cũ, chỉ thay tệp telemetry.
+                  Thay dữ liệu đo bay — giữ nguyên video cũ, chỉ thay tệp dữ liệu bay mới.
                 </Text>
-              ) : null}
+              ) : (
+                <Text style={styles.caption}>Mỗi chặng chỉ giữ một clip hiện hành tại mỗi thời điểm.</Text>
+              )}
+              <View testID="b6-leg-timeline" style={styles.b6TimelineBox}>
+                <Text style={styles.heading}>Tiến trình chặng</Text>
+                {legSteps.map((step) => (
+                  <View key={step.title} style={styles.b6TimelineItem}>
+                    <Text style={styles.caption}>{step.title}</Text>
+                    <Text style={styles.caption}>{step.sub}</Text>
+                  </View>
+                ))}
+              </View>
             </Card>
 
             <Card style={styles.card}>
               {!isB6ReplaceTelemetry ? (
                 <>
-                  <Text style={styles.heading}>Mã video đã xác minh (M25–M29)</Text>
+                  <Text style={styles.heading}>Video khảo sát đã xác minh</Text>
                   <TextInput
                     testID="b6-video-file-id-input"
                     value={b6VideoFileId}
                     onChangeText={setB6VideoFileId}
-                    placeholder="Nhập videoFileId sau M29"
+                    placeholder="Nhập mã tệp video đã xác minh"
                     placeholderTextColor={colors.secondary}
                     style={styles.b6Input}
                   />
                 </>
               ) : (
-                <Text style={styles.caption}>Video giữ nguyên: {params.existingVideoFileId}</Text>
+                <Text style={styles.caption}>Video hiện hành được giữ nguyên, không cần tải lại video.</Text>
               )}
 
               <Text style={styles.heading}>
-                {isB6ReplaceTelemetry ? 'Mã telemetry mới đã xác minh (bắt buộc)' : 'Mã telemetry (tùy chọn)'}
+                {isB6ReplaceTelemetry ? 'Dữ liệu đo bay mới đã xác minh (bắt buộc)' : 'Dữ liệu đo bay (tùy chọn)'}
               </Text>
               <TextInput
                 testID="b6-telemetry-file-id-input"
                 value={b6TelemetryFileId}
                 onChangeText={setB6TelemetryFileId}
-                placeholder="Nhập telemetryFileId sau M29"
+                placeholder="Nhập mã tệp dữ liệu bay đã xác minh"
                 placeholderTextColor={colors.secondary}
                 style={styles.b6Input}
               />
@@ -787,12 +806,12 @@ export default function DroneUploadScreen() {
               <AnimatedPressable
                 testID="b6-submit-clip"
                 accessibilityRole="button"
-                accessibilityLabel="Gắn clip vào chặng (M18)"
+                accessibilityLabel="Gắn clip vào chặng bay"
                 disabled={b6Submitting}
                 onPress={() => void handleB6AttachClip()}
                 style={styles.b6SubmitBtn}
               >
-                <Text style={styles.b6SubmitBtnText}>Gắn clip vào chặng (M18)</Text>
+                <Text style={styles.b6SubmitBtnText}>Gắn clip vào chặng bay</Text>
               </AnimatedPressable>
             </Card>
 
@@ -808,10 +827,10 @@ export default function DroneUploadScreen() {
             ) : null}
             {b6Coverage ? (
               <Card style={styles.card}>
-                <Text style={styles.heading}>Đối soát độ phủ (M19)</Text>
+                <Text style={styles.heading}>Đối soát độ phủ</Text>
                 <Text style={styles.caption}>
                   {b6Coverage.complete && b6Coverage.missingIntervals.length === 0
-                    ? 'Đủ độ phủ sơ bộ theo M19 (chưa phải kết luận PM/AI).'
+                    ? 'Đủ độ phủ sơ bộ (chưa phải kết luận duyệt của PM hay AI).'
                     : `Còn ${b6Coverage.missingIntervals.length} khoảng thiếu độ phủ.`}
                 </Text>
               </Card>
@@ -969,4 +988,6 @@ const styles=StyleSheet.create({
   b6Input:{minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:10,paddingHorizontal:12,color:colors.neutral,backgroundColor:colors.surface},
   b6SubmitBtn:{minHeight:48,borderRadius:12,backgroundColor:colors.primary,alignItems:'center',justifyContent:'center',paddingHorizontal:16},
   b6SubmitBtnText:{...typography.bodyMd,fontFamily:'Roboto-Medium',color:colors.onPrimary},
+  b6TimelineBox:{borderTopWidth:1,borderTopColor:colors.border,paddingTop:10,gap:8},
+  b6TimelineItem:{paddingLeft:10,borderLeftWidth:2,borderLeftColor:colors.primary,gap:2},
 });

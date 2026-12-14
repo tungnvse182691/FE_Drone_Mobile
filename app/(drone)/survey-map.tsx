@@ -8,7 +8,6 @@ import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { operatorMapSegments } from '../../src/api/operatorMapGeometry';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import {
-  DRONE_B6_INTEGRATION_STATUS,
   getDroneMissionCoverageM19,
   getDroneMissionDetailM16,
   type DroneMissionCoverageM19,
@@ -205,8 +204,8 @@ export default function DroneSurveyMapScreen() {
         <View style={styles.center}>
           <EmptyState
             icon="error-outline"
-            title="Thiếu mã dự án hoặc mã chuyến bay"
-            message="Cần đủ cả projectId và missionId từ danh sách chuyến bay B6 để mở bản đồ tuyến bay."
+            title="Thiếu thông tin chuyến bay"
+            message="Vui lòng quay lại danh sách để chọn đúng chuyến bay cần mở bản đồ."
             actionLabel="Quay lại"
             onAction={() => router.back()}
           />
@@ -324,7 +323,6 @@ export default function DroneSurveyMapScreen() {
               {activeNavUrl ? <MaterialIcons name="open-in-new" size={18} color={colors.secondary} /> : null}
             </Pressable>
             <Text style={styles.notice}>{fallbackSummary}</Text>
-            {isB6Mode ? <Text style={styles.notice}>Chế độ tích hợp: {DRONE_B6_INTEGRATION_STATUS}</Text> : null}
             {navError ? (
               <Text accessibilityRole="alert" style={styles.notice}>
                 {navError}

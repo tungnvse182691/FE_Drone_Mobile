@@ -20,7 +20,22 @@ const NEW_TELEMETRY_ID = '80000000-0000-4000-8000-000000000013';
 const SUBLEG_VIDEO_ID = '80000000-0000-4000-8000-000000000015';
 const CLIP3_ID = '90000000-0000-4000-8000-000000000033';
 
-const allText = (s) => JSON.stringify(s.nodes().filter((n) => n.type === 'Text' || n.type === 'EmptyState'));
+const allText = (s) =>
+  s
+    .nodes()
+    .filter((n) => n.type === 'Text' || n.type === 'EmptyState')
+    .map((n) =>
+      n.type === 'Text'
+        ? [n.props?.children].flat(Infinity).join('')
+        : [n.props?.title, n.props?.message, n.props?.actionLabel].filter(Boolean).join(' '),
+    )
+    .join('\n');
+const FORBIDDEN_UI_TECH = /MOCK_ONLY_B6|\bETag\b|uploadTargetId|\bM1[5-9]\b|\bM2[5-9]\b|\bM32\b|\bB6\b|D-06c[12]|REPLACE_TELEMETRY|[0-9a-f]{8}-[0-9a-f]{4}/i;
+function assertNoTechnicalUiLeaks(s, label) {
+  const txt = allText(s);
+  assert.doesNotMatch(txt, FORBIDDEN_UI_TECH, `${label} must not expose technical tokens/UUIDs in user-facing UI`);
+  assert.doesNotMatch(txt, /điểm tiếp cận|accessPoint/i, `${label} must not expose accessPoint`);
+}
 
 function duplicateMissionsFixture() {
   return {
@@ -118,7 +133,8 @@ test('P0-05 Home: loads M15 B6 missions, keeps duplicate names distinct by (proj
   await s.flush();
 
   assert.equal(m15Calls, 1, 'Home must call M15 GET /me/drone-missions');
-  assert.match(allText(s), /MOCK_ONLY_B6/);
+  assertNoTechnicalUiLeaks(s, 'Home B6');
+  assert.match(allText(s), /Tuyến ĐH\.05 Vĩnh Lộc B/);
   const row1 = s.nodes().find((n) => n.props?.testID === `b6-home-mission-${P1}-${M1}`);
   const row2 = s.nodes().find((n) => n.props?.testID === `b6-home-mission-${P2}-${M2}`);
   assert.ok(row1 && row2, 'Both duplicate-name missions must remain distinct by (projectId, missionId)');
@@ -192,7 +208,7 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
 
   assert.equal(m15Calls, 1, 'B6 mode must call M15');
   assert.equal(legacyCalls, 0, 'B6 mode must NEVER call legacy /me/survey-tasks');
-  assert.match(allText(s), /MOCK_ONLY_B6/);
+  assertNoTechnicalUiLeaks(s, 'Requests B6');
 
   const row1 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P1}-${M1}`);
   const row2 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P2}-${M2}`);
@@ -260,7 +276,8 @@ test('P0-05 Request Detail B6: missing projectId/missionId guides back without i
   assert.equal(legacyCalls, 0, 'Must not fall back to legacy API');
   const empty = s.nodes().find((n) => n.type === 'EmptyState');
   assert.ok(empty, 'Must show missing-ID guidance');
-  assert.match(allText(s), /Thiếu mã dự án|Thiếu thông tin chuyến bay/i);
+  assertNoTechnicalUiLeaks(s, 'Request Detail missing ID');
+  assert.match(allText(s), /Thiếu thông tin chuyến bay/i);
   empty.props.onAction();
   assert.equal(routes.at(-1), 'back');
   s.unmount();
@@ -320,9 +337,17 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
 
   assert.equal(m16Calls, 1);
   assert.equal(m32Calls, 1);
-  assert.match(allText(s), /MOCK_ONLY_B6/);
-  assert.match(allText(s), /g-22m-v1/);
-  assert.doesNotMatch(allText(s), /điểm tiếp cận|accessPoint/i);
+  assertNoTechnicalUiLeaks(s, 'Request Detail B6');
+  // Preview 2364-2409: mini map + expand button + leg progress + timeline + assignment/due facts
+  const miniMap = s.nodes().find((n) => n.type === 'RoadGuardMapLibre');
+  assert.ok(miniMap, 'Detail B6 must render inline mini map');
+  assert.equal(miniMap.props.edgeLines.length, 2, 'Mini map must render 2 open edge LineStrings');
+  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-open-survey-map'), 'Mini map must have expand button');
+  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-mission-timeline'), 'Detail B6 must render mission timeline');
+  assert.match(allText(s), /0\/2 chặng đạt/);
+  assert.match(allText(s), /Tiến trình chuyến bay/);
+  assert.match(allText(s), /Thời gian giao/);
+  assert.match(allText(s), /Hạn hoàn thành/);
 
   // Select eligible drone and double-tap ACCEPT
   await s.tap(`b6-drone-${DRONE_ID}`);
@@ -564,8 +589,9 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
 
   sReplace.render();
   await sReplace.flush();
-  assert.match(allText(sReplace), /MOCK_ONLY_B6/);
-  assert.match(allText(sReplace), /REPLACE_TELEMETRY|Thay dữ liệu bay/i);
+  assertNoTechnicalUiLeaks(sReplace, 'Upload B6 REPLACE_TELEMETRY');
+  assert.ok(sReplace.nodes().find((n) => n.props?.testID === 'b6-leg-timeline'), 'Upload B6 must render leg timeline');
+  assert.match(allText(sReplace), /Thay dữ liệu đo bay/i);
 
   const telInput = sReplace.nodes().find((n) => n.props?.testID === 'b6-telemetry-file-id-input');
   assert.ok(telInput, 'Must provide telemetryFileId input/binding');
@@ -757,7 +783,7 @@ test('P0-05 Survey Map B6: renders 2 open edge LineStrings for 9km route, leg hi
   assert.equal(map.props.gapLines.length, 2, 'Must render missing interval gapLines');
   assert.match(map.props.fallbackSummary, /0–3000 m/);
   assert.match(map.props.fallbackSummary, /3100–3200 m/);
-  assert.doesNotMatch(allText(s), /điểm tiếp cận|accessPoint/i);
+  assertNoTechnicalUiLeaks(s, 'Survey Map B6');
 
   // Switch leg even when map tiles fail -> fallbackSummary & leg selection update
   await s.tap(`map-leg-${LEG3_ID}`);

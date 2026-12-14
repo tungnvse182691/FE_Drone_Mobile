@@ -90,6 +90,10 @@ export interface DroneMissionSupplementM16 {
 export interface DroneMissionDetailM16 {
   missionId: string;
   routeId: string;
+  routeName?: string | null;
+  droneName?: string | null;
+  assignedAt?: string | null;
+  dueAt?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -232,6 +236,10 @@ export async function getDroneMissionDetailM16(
   const data: DroneMissionDetailM16 = {
     missionId: raw.missionId,
     routeId: raw.routeId,
+    routeName: typeof raw.routeName === 'string' ? raw.routeName : null,
+    droneName: typeof raw.droneName === 'string' ? raw.droneName : null,
+    assignedAt: typeof raw.assignedAt === 'string' ? raw.assignedAt : null,
+    dueAt: typeof raw.dueAt === 'string' ? raw.dueAt : null,
     legs: Array.isArray(raw.legs) ? raw.legs : [],
     state: raw.state,
     version: raw.version,
@@ -467,7 +475,7 @@ export function classifyDroneB6WriteError(error: unknown): {
         kind: 'UNKNOWN_OUTCOME',
         status,
         code: 'unknown_outcome',
-        message: 'Mất phản hồi từ máy chủ. Tải lại M16/M19 để đối soát trước khi thử lại với cùng khóa.',
+        message: 'Mất phản hồi từ máy chủ. Vui lòng tải lại để đối soát trước khi thử lại.',
       };
     }
     if (status === 412) {
@@ -475,7 +483,7 @@ export function classifyDroneB6WriteError(error: unknown): {
         kind: 'PRECONDITION_FAILED',
         status,
         code: 'concurrency_conflict',
-        message: 'Phiên bản nhiệm vụ đã thay đổi (412). Vui lòng tải lại chi tiết nhiệm vụ (M16).',
+        message: 'Phiên bản chuyến bay đã thay đổi. Vui lòng tải lại chi tiết chuyến bay.',
       };
     }
     const parsed = parseProblemDetails(error.response?.data);
@@ -489,7 +497,7 @@ export function classifyDroneB6WriteError(error: unknown): {
   return {
     kind: 'UNKNOWN_OUTCOME',
     code: 'unknown_outcome',
-    message: 'Không xác định được kết quả gửi. Tải lại M16/M19 để đối soát.',
+    message: 'Không xác định được kết quả gửi. Vui lòng tải lại để đối soát.',
   };
 }
 

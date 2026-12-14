@@ -14,11 +14,21 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import {
-  DRONE_B6_INTEGRATION_STATUS,
   droneB6MissionKey,
   listDroneMissionsM15,
   type DroneMissionSummaryM15,
 } from '../../src/api/droneB6Api';
+
+function missionStateLabel(state: string): string {
+  const key = state?.toUpperCase();
+  if (key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED') return 'Chờ tiếp nhận';
+  if (key === 'IN_PROGRESS' || key === 'ACCEPTED') return 'Đang thực hiện';
+  if (key === 'NEEDS_SUPPLEMENT' || key === 'SUPPLEMENT_REQUIRED') return 'Cần bổ sung';
+  if (key === 'COMPLETED') return 'Hoàn tất';
+  if (key === 'DECLINED') return 'Đã từ chối';
+  if (key === 'CANCELLED') return 'Đã hủy';
+  return 'Đang cập nhật';
+}
 
 type TabKey = 'pending' | 'ongoing' | 'submitted' | 'supplement' | 'completed' | 'other';
 
@@ -68,7 +78,7 @@ export default function DroneRequestsScreen() {
       if (!isCurrent()) return;
       // Tuyệt đối không tự fallback âm thầm sang /me/survey-tasks khi B6 lỗi.
       setB6Missions([]);
-      setB6Error('Không tải được danh sách chuyến bay B6 (M15). Vui lòng kiểm tra kết nối và thử lại.');
+      setB6Error('Không tải được danh sách chuyến bay. Vui lòng kiểm tra kết nối và thử lại.');
     } finally {
       if (isCurrent()) setB6Loading(false);
     }
@@ -116,12 +126,12 @@ export default function DroneRequestsScreen() {
           <AnimatedPressable
             testID="requests-mode-b6"
             accessibilityRole="tab"
-            accessibilityLabel="Chuyến bay B6"
+            accessibilityLabel="Chuyến bay tuyến dài"
             accessibilityState={{ selected: listMode === 'b6' }}
             onPress={() => setListMode('b6')}
             style={[styles.modeTab, listMode === 'b6' && styles.modeTabActive]}
           >
-            <Text style={[styles.modeTabText, listMode === 'b6' && styles.modeTabTextActive]}>Chuyến bay B6</Text>
+            <Text style={[styles.modeTabText, listMode === 'b6' && styles.modeTabTextActive]}>Chuyến bay tuyến dài</Text>
           </AnimatedPressable>
           <AnimatedPressable
             testID="requests-mode-legacy"
@@ -137,19 +147,18 @@ export default function DroneRequestsScreen() {
         {listMode === 'b6' ? (
           <View style={styles.b6Container}>
             <View style={styles.b6Toolbar}>
-              <Text style={styles.b6Badge}>{DRONE_B6_INTEGRATION_STATUS}</Text>
-              <Text style={[typography.caption, styles.resultSummary]}>{`${b6Missions.length} chuyến bay B6`}</Text>
+              <Text style={[typography.caption, styles.resultSummary]}>{`${b6Missions.length} chuyến bay`}</Text>
               <AnimatedPressable
                 testID="b6-missions-refresh"
                 android_ripple={{ color: operatorAppearance.pressed }}
                 accessibilityRole="button"
-                accessibilityLabel="Làm mới chuyến bay B6"
+                accessibilityLabel="Làm mới danh sách chuyến bay"
                 disabled={b6Loading}
                 style={styles.iconButton}
                 onPress={() => void loadB6Missions()}
               >
                 {b6Loading ? (
-                  <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay B6" />
+                  <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay" />
                 ) : (
                   <MaterialIcons name="refresh" size={24} color={colors.secondary} />
                 )}
@@ -164,7 +173,7 @@ export default function DroneRequestsScreen() {
                 <AnimatedPressable
                   testID="b6-missions-retry"
                   accessibilityRole="button"
-                  accessibilityLabel="Thử lại tải chuyến bay B6"
+                  accessibilityLabel="Thử lại tải chuyến bay"
                   onPress={() => void loadB6Missions()}
                   style={styles.b6RetryButton}
                 >
@@ -174,21 +183,23 @@ export default function DroneRequestsScreen() {
             ) : b6Missions.length === 0 ? (
               <EmptyState
                 icon="flight-takeoff"
-                title="Chưa có chuyến bay B6"
-                message="Hiện tại chưa có chuyến bay tuyến dài (M15) nào được giao."
+                title="Chưa có chuyến bay"
+                message="Hiện tại chưa có chuyến bay tuyến dài nào được giao."
                 actionLabel="Tải lại"
                 onAction={() => void loadB6Missions()}
               />
             ) : (
               <View style={styles.listContainer}>
-                {b6Missions.map((mission) => {
+                {b6Missions.map((mission, idx) => {
                   const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
+                  const stateLabel = missionStateLabel(mission.state);
+                  const title = mission.routeName?.trim() || 'Tuyến khảo sát';
                   return (
                     <AnimatedPressable
                       key={compositeKey}
                       testID={`b6-mission-${mission.projectId}-${mission.missionId}`}
                       accessibilityRole="button"
-                      accessibilityLabel={`Chuyến bay ${mission.missionId.slice(0, 8)}, dự án ${mission.projectId.slice(0, 8)}`}
+                      accessibilityLabel={`Chuyến bay ${idx + 1}, ${title}, ${stateLabel}`}
                       onPress={() =>
                         router.push({
                           pathname: '/(drone)/request-detail',
@@ -198,18 +209,15 @@ export default function DroneRequestsScreen() {
                       style={styles.b6Card}
                     >
                       <View style={styles.b6MetaRow}>
-                        <Text style={styles.b6CodeChip}>Mission {mission.missionId.slice(0, 8)}</Text>
-                        <Text style={styles.b6CodeChip}>Dự án {mission.projectId.slice(0, 8)}</Text>
-                        <Text style={styles.b6StateText}>{mission.state}</Text>
+                        <Text style={styles.b6CodeChip}>{`Chuyến #${idx + 1}`}</Text>
+                        <Text style={styles.b6StateText}>{stateLabel}</Text>
                       </View>
-                      <Text style={[typography.titleMd, { color: colors.neutral }]}>
-                        {mission.routeName?.trim() || `Tuyến ${mission.routeId.slice(0, 8)}`}
-                      </Text>
+                      <Text style={[typography.titleMd, { color: colors.neutral }]}>{title}</Text>
                       {mission.projectName?.trim() ? (
                         <Text style={[typography.caption, { color: colors.secondary }]}>Dự án: {mission.projectName}</Text>
                       ) : null}
                       <Text style={[typography.caption, { color: colors.secondary }]}>
-                        {`${mission.legs.length} chặng bay · Phiên bản ${mission.version}`}
+                        {`${mission.legs.length} chặng bay`}
                       </Text>
                     </AnimatedPressable>
                   );
