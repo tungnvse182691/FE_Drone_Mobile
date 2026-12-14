@@ -532,7 +532,7 @@ function renderReporterMap() {
         <button type="button" class="secondary-button" data-action="fit-all-rpt-pins">${RG.icon("map")} Xem tất cả</button>
         <button type="button" class="primary" data-action="open-detail" data-value="${RG.esc(focus.id)}">Xem chi tiết</button>
       </div>
-      <a class="secondary-button" style="text-decoration:none;width:100%" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">${RG.icon("arrow")} Mở trên Google Maps</a>
+      <a class="secondary-button" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">${RG.icon("arrow")} Mở trên Google Maps</a>
     </section>`;
   })() : "";
 

@@ -775,7 +775,8 @@ html[data-font-scale="150"] .agenda-overview { width:100% }
 .repair-note[data-tone=danger] { background:var(--danger-bg); color:var(--danger) }
 .repair-note[data-tone=info] { background:var(--info-bg); color:var(--info) }
 .repair-note[data-tone=success] { background:var(--signal-bg); color:var(--signal) }
-a.primary { text-decoration:none; min-height:48px; padding:8px 14px; border-radius:999px; font-weight:600; display:inline-flex; justify-content:center; align-items:center; gap:7px; width:100% }
+a.primary,a.secondary-button { text-decoration:none; min-height:48px; padding:8px 14px; border-radius:999px; font-weight:600; display:inline-flex; justify-content:center; align-items:center; gap:7px; width:100% }
+a.secondary-button { color:var(--ink) }
 .offline-strip { display:flex; align-items:center; gap:8px; padding:9px 12px; border-radius:14px; background:var(--warning-bg); color:var(--warning); font-size:var(--type-meta); font-weight:600; margin-bottom:10px }
 .offline-strip .icon { width:16px; height:16px; flex:none }
 .choice-option { width:100%; min-height:48px; padding:11px 14px; border-radius:15px; display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; background:var(--surface-subtle); border:1px solid var(--line); font-weight:500 }
