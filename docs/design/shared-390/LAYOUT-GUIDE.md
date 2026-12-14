@@ -156,3 +156,33 @@ Khớp đúng `studio.js` trong `RoadGuard-Crew-Preview-390.html` (tiêu đề 1
 - **Bộ lọc:** Dùng `<form id="filter-form">` với thẻ `<select>` chuẩn (`appearance: base-select`, `border-radius: 15px`, `min-height: 48px`) bọc trong `<label class="sheet-field">`, cuối form là `<div class="sheet-actions">` gồm nút `Áp dụng` (`.sheet-button.primary`) và `Đặt lại` (`.sheet-button`).
 - **Quy chuẩn không trùng nút `Xóa bộ lọc`:** Khi thanh `.active-filters` đang hiện nút `Xóa bộ lọc`, thẻ trạng thái rỗng `.empty-state` bên dưới **không** lặp lại nút `Xóa bộ lọc` thứ hai (chỉ hiện trong `.empty-state` khi lọc thuần bằng ô tìm kiếm và `.active-filters` đang ẩn).
 - **Danh sách nhiệm vụ / chuyến bay:** Luôn bọc trong `<ul class="task-list"><li><button class="task-row panel">...` với `<strong class="task-code mono">`, `<span class="task-title">`, `<span class="task-location">`, `<span class="deadline">`, `<span class="assigned-label">` và tiêu đề nhóm `<h3 class="group-title">`.
+
+### H. Tiến trình trạng thái (Timeline / Stepper — `RG.stepperHtml`)
+- Dùng `<ol class="prep-list">` thông qua `RG.stepperHtml(steps, ariaLabel)` với 5 trạng thái màu chuẩn: `data-state="done" | "current" | "warn" | "danger" | "pending"`.
+- Mọi bước trong timeline phải ánh xạ 1:1 từ trạng thái thật của BE (ví dụ Reporter theo `routingStatus` + `supplementRequest` + `complete` từ M12/M13; Drone theo tiến độ chuyến M17/M18/M19 và trạng thái từng chặng), không tự chế bước trung gian không có nguồn BE.
+
+### I. Bản đồ, chế độ Vệ tinh và phân tách theo vai trò
+- Mọi màn có bản đồ đều có nút pill nổi `.map-layer-toggle` chuyển tức thì giữa **Bản đồ** (OpenStreetMap) và **Vệ tinh** (Esri World Imagery) qua `setLayoutProperty`, giữ nguyên mức zoom, tâm bản đồ và các pin.
+- Khung bản đồ nhúng (`.map-frame`, `.map-full`) bắt buộc có `position: relative; overflow: hidden` để canvas MapLibre không tràn ra ngoài thẻ.
+- **Ranh giới vai trò trên bản đồ:**
+  - **Reporter:** chỉ hiển thị vị trí GPS hiện tại của người dùng (màn Gửi phản ánh) hoặc điểm GPS `evidence[0]` + vòng sai số `0–60 m` của chính Reporter (màn Chi tiết / Bản đồ phản ánh). **Tuyệt đối không vẽ tuyến đường dự án.**
+  - **Drone Operator:** chỉ hiển thị tuyến bay, các chặng và đoạn thiếu độ phủ (`M19`) được giao + nút dẫn đường Google Maps (`a.secondary-button`); không thêm điểm tiếp cận và không trộn điểm lỗi Reporter.
+  - **Crew:** hiển thị tuyến/điểm nhiệm vụ được giao và định vị lỗi của Crew.
+
+### J. Hồ sơ, Form & Nút chuẩn
+- **Không hiển thị `Mã người dùng` (UUID)** trong sheet `Sửa hồ sơ` ở tất cả vai trò (Crew, Drone Operator, Reporter).
+- Ô nhập nhiều dòng (`textarea`), nút hành động nguy hiểm (`.danger-button`) và liên kết dạng nút phụ (`a.secondary-button`) đã được quy chuẩn sẵn trong `roadguard-390.css`.
+
+---
+
+## 5. Quy tắc chuyển từ Preview sang API thật (Cấm Hard-code trong `app/` & `src/`)
+
+Tất cả yếu tố phục vụ xem trước chỉ được phép tồn tại trong `docs/design/*-390/`. Khi bắt đầu triển khai giao diện thật và nối API trong `app/` và `src/`, **bắt buộc loại bỏ 100%** các thành phần sau:
+
+| Thành phần chỉ dùng ở Preview | Yêu cầu khi triển khai thật trong `app/` & `src/` |
+| --- | --- |
+| Dòng phụ `"Bản mẫu"`, `"Bản mẫu Drone"`, `"Bản mẫu Reporter"` | Thay bằng ngày/thông tin phiên thực tế hoặc ẩn nếu không có nguồn. |
+| Nút lưới mở danh sách màn hình (`#scenarios-btn`) & sheet `Dữ liệu` | Không gắn vào header hay bất kỳ màn nào của app thật. |
+| Dropdown mô phỏng GPS (`#gps-sim-select`), nút `Thử lỗi 409/412`, công tắc giả mất mạng | Đọc trực tiếp từ `expo-location`, trạng thái mạng thật và phản hồi HTTP thật từ BE. |
+| Dữ liệu mẫu hard-code (`ĐH.05`, `Vĩnh Lộc B`, `Cầu Bà Lát`, `Tân Kiên`, mảng nhiệm vụ/phản ánh giả, tên/email mẫu) | Chỉ render từ phản hồi API đã pin + SQLite durable local state. Khi chưa có dữ liệu thì hiển thị trạng thái rỗng/đang tải/lỗi trung thực. |
+| Giả lập tiến độ tải (`setTimeout` 60% → 100%) hoặc giả xác minh | Theo dõi tiến độ upload thật (`M20–M24` / `M18`), chỉ đổi trạng thái sau receipt/readback từ server. |

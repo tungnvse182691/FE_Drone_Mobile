@@ -10,7 +10,7 @@ Entrypoint cho mọi agent. Chỉ đọc thêm nguồn đúng task; không nạp
 
 1. Đọc [DESIGN mục 1A–1C](skills/DESIGN.md), [bộ layout dùng chung 390 px](docs/design/shared-390/LAYOUT-GUIDE.md) và mở ảnh gần nhất trong gallery. Chọn kiểu màn theo quyết định người dùng cần đưa ra. Nạp trực tiếp `docs/design/shared-390/roadguard-390.css` + `roadguard-shell.js` cho bản preview mới để giữ đồng bộ bảng màu Web Hoàng Hải, kiểu chữ, khoảng cách, mật độ, thanh dưới và các sheet chuẩn. Không sao chép quyền, tab, KPI hoặc trạng thái Crew sang vai trò khác.
 2. Dùng [phiếu và prompt mẫu](.agents/skills/roadguard-mobile-ui/assets/screen.md). Nếu có dữ liệu, đối chiếu [API theo vai trò](.agents/skills/roadguard-mobile-ui/references/api.md) với [chỉ mục nguồn BE RC4.1 & B3/B4](docs/roadguard/CURRENT.md) và BE đã pin trước khi nối màn. Mọi nhãn, số và nút phải có nguồn hoặc được ghi rõ là mô phỏng.
-3. Áp dụng [rule kiểm UI](.agents/rules/mobile-ui.md). Màn mới làm preview Chrome 390 px để duyệt trước. Chỉ tích hợp thật khi được giao. Phân biệt kết quả kiểm preview, HTTP và native. Không yêu cầu duyệt lại phần đã chốt.
+3. Áp dụng [rule kiểm UI](.agents/rules/mobile-ui.md). Màn mới làm preview Chrome 390 px để duyệt trước. Chỉ tích hợp thật khi được giao; khi gắn API vào `app/` và `src/` **tuyệt đối không để lại bất kỳ phần hard-code, nhãn `"Bản mẫu"`, công cụ mô phỏng GPS/lỗi hay fixture preview nào** (xem mục 5 [LAYOUT-GUIDE](docs/design/shared-390/LAYOUT-GUIDE.md)). Phân biệt kết quả kiểm preview, HTTP và native. Không yêu cầu duyệt lại phần đã chốt.
 
 ## 1. Authority và phạm vi
 
