@@ -12,7 +12,8 @@ import { Button } from '../../src/components/reporter/Button';
 import { ReporterPhotoViewer } from '../../src/components/reporter/ReporterPhotoViewer';
 import { Card } from '../../src/components/Card';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview } from '../../src/api/reporterApi';
+import { getOwnReportReal, getReporterProgressReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview, type ReporterProgressResponseDto } from '../../src/api/reporterApi';
+import { deriveReporterProgressView, parseM12RoutingStatus, routingStatusLabel } from '../../src/api/reporterR4Api';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { useAuthStore } from '../../src/store/auth';
@@ -39,16 +40,40 @@ export default function ReporterReportDetailScreen() {
       return { ...result, report: { ...result.report, evidence: await resolveReporterEvidence(result.report) } };
     },
   });
+  const progressQuery = useQuery({
+    queryKey: ['reporter-progress-m13', scope, reportId], enabled, retry: false, gcTime: 0,
+    queryFn: async ({ signal }) => getReporterProgressReal(reportId, signal),
+  });
   const { refetch } = query;
-  useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
+  const { refetch: refetchProgress } = progressQuery;
+  useFocusEffect(useCallback(() => {
+    if (enabled) {
+      void refetch();
+      if (refetchProgress && refetchProgress !== refetch) void refetchProgress();
+    }
+  }, [enabled, refetch, refetchProgress]));
   // A failed ownership check must hide previously loaded detail and its controls.
   const report = enabled && !query.isError ? query.data?.report : undefined;
+  const rawProgressData = enabled && !progressQuery.isError ? (progressQuery.data as unknown) : undefined;
+  const m13Progress: ReporterProgressResponseDto | null =
+    rawProgressData &&
+    typeof rawProgressData === 'object' &&
+    typeof (rawProgressData as ReporterProgressResponseDto).reportId === 'string' &&
+    Array.isArray((rawProgressData as ReporterProgressResponseDto).items)
+      ? (rawProgressData as ReporterProgressResponseDto)
+      : null;
+  const progressView = report ? deriveReporterProgressView(report, m13Progress) : null;
   // Keep evidence with a missing supplement record accessible as well.
   const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
-  const loading = enabled && query.isFetching;
+  const loading = enabled && (query.isFetching || Boolean(progressQuery.isFetching));
   const progress = publishedRepairProgress(report?.repairProgress);
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
-  const load = () => { if (enabled) void query.refetch(); };
+  const load = () => {
+    if (enabled) {
+      void query.refetch();
+      if (progressQuery.refetch && progressQuery.refetch !== query.refetch) void progressQuery.refetch();
+    }
+  };
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
@@ -77,6 +102,94 @@ export default function ReporterReportDetailScreen() {
 
         {report ? (
           <>
+            {progressView?.showSupplementBanner && progressView.supplementRequest ? (
+              <View testID="w09-supplement-banner">
+              <Card style={[styles.card, styles.supplementBanner]}>
+                <View style={styles.metaRow}>
+                  <MaterialIcons name="warning-amber" size={22} color={colors.warning} />
+                  <Text accessibilityRole="header" style={[typography.titleMd, { color: colors.warning, flexShrink: 1 }]}>
+                    Yêu cầu bổ sung thông tin
+                  </Text>
+                </View>
+                <Text style={[typography.labelLg, styles.description]}>
+                  {progressView.supplementRequest.reasonLabel}
+                </Text>
+                {progressView.supplementRequest.message ? (
+                  <Text testID="w09-supplement-message" style={[typography.bodyMd, styles.description]}>
+                    {progressView.supplementRequest.message}
+                  </Text>
+                ) : null}
+                <View testID="w09-supplement-cta">
+                <Button
+                  variant="primary"
+                  title="Bổ sung theo yêu cầu"
+                  onPress={() =>
+                    router.push({
+                      pathname: REPORTER_REPORT_SUPPLEMENT,
+                      params: {
+                        reportId: report.id,
+                        supplementRequestId: progressView.supplementRequest!.requestId,
+                        reasonCode: progressView.supplementRequest!.reasonCode,
+                        message: progressView.supplementRequest!.message ?? '',
+                      },
+                    })
+                  }
+                />
+                </View>
+              </Card>
+              </View>
+            ) : null}
+            {enabled && progressQuery.isError ? (
+              <View testID="m13-progress-error">
+              <Card style={styles.card}>
+                <View style={styles.errorRow}>
+                  <MaterialIcons name="cloud-off" size={18} color={colors.warning} />
+                  <Text style={[typography.caption, styles.metaText]}>
+                    Chưa tải được tiến độ xử lý mới nhất. Dữ liệu phản ánh bên dưới vẫn được giữ.
+                  </Text>
+                </View>
+                <View testID="retry-m13-progress">
+                <Button
+                  variant="secondary"
+                  title="Thử tải lại tiến độ"
+                  onPress={() => void progressQuery.refetch?.()}
+                />
+                </View>
+              </Card>
+              </View>
+            ) : null}
+            {progressView?.hasPublicRepairProgress ? (
+              <View testID="m13-progress-card">
+              <Card style={styles.card}>
+                <View style={styles.metaRow}>
+                  <MaterialIcons
+                    name={progressView.complete ? 'check-circle' : 'construction'}
+                    size={22}
+                    color={progressView.complete ? colors.success : colors.info}
+                  />
+                  <Text
+                    accessibilityRole="header"
+                    style={[
+                      typography.titleMd,
+                      { color: progressView.complete ? colors.success : colors.info, flexShrink: 1 },
+                    ]}
+                  >
+                    {progressView.complete
+                      ? `Đã hoàn thành (${progressView.completed}/${progressView.total})`
+                      : `Tiến độ sửa chữa (${progressView.completed}/${progressView.total})`}
+                  </Text>
+                </View>
+                {progressView.items.map((item) => (
+                  <View key={item.publicRef} style={styles.progressItemRow}>
+                    <Text style={[typography.labelLg, styles.description]}>Hạng mục {item.publicRef}</Text>
+                    <Text style={[typography.caption, { color: colors[item.tone === 'neutral' ? 'secondary' : item.tone] }]}>
+                      {item.label}
+                    </Text>
+                  </View>
+                ))}
+              </Card>
+              </View>
+            ) : null}
             {progress ? <Card style={styles.card}>
               <View testID="repair-progress" style={styles.metaRow}>
                 <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={22} color={colors[progress.tone]} />
@@ -89,7 +202,7 @@ export default function ReporterReportDetailScreen() {
               <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={typography.caption} />
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
-                {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
+                {routingStatusLabel(parseM12RoutingStatus(report.routingStatus))}
               </Text>
               <View style={styles.metaRow}>
                 <MaterialIcons name="schedule" size={16} color={colors.secondary} />
@@ -98,6 +211,30 @@ export default function ReporterReportDetailScreen() {
                 </Text>
               </View>
             </Card>
+            {progressView && progressView.timeline.length > 0 ? (
+              <View testID="m12-m13-timeline">
+              <Card style={styles.card}>
+                <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>
+                  Tiến trình tiếp nhận
+                </Text>
+                {progressView.timeline.map((step) => (
+                  <View key={step.id} style={styles.timelineRow}>
+                    <MaterialIcons
+                      name={step.tone === 'success' ? 'check-circle' : step.tone === 'warning' ? 'warning-amber' : 'radio-button-checked'}
+                      size={18}
+                      color={colors[step.tone === 'neutral' ? 'secondary' : step.tone]}
+                    />
+                    <View style={styles.evidenceText}>
+                      <Text style={[typography.labelLg, styles.description]}>{step.label}</Text>
+                      <Text style={[typography.caption, styles.metaText]}>
+                        {step.id === 'submitted' ? formatDate(step.detail) : step.detail}
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </Card>
+              </View>
+            ) : null}
 
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>
@@ -315,4 +452,7 @@ const styles = StyleSheet.create({
   previewImage: { width: '100%', height: 120 },
   previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
   previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },
+  supplementBanner: { borderColor: colors.warning, backgroundColor: '#FFF8E6' },
+  progressItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: 1, borderTopColor: colors.border },
+  timelineRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
 });

@@ -48,6 +48,12 @@ export type {
   OwnReportResult,
   ReportEvidenceInputDto,
 } from '../types/reporterReport';
+export {
+  M13_getReportProgress as getReporterProgressReal,
+  type ReporterProgressResponseDto,
+  type ReporterSupplementRequestDto,
+  type ReporterProgressItemDto,
+} from './reporterR4Api';
 
 // ---------------------------------------------------------------------------
 // Registration DTOs (wire)

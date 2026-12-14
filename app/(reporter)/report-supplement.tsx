@@ -26,8 +26,14 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { ReporterCameraModal } from '../../src/components/reporter/ReporterCameraModal';
 import {
   getOwnReportReal,
+  getReporterProgressReal,
   type OwnReportDto,
+  type ReporterSupplementRequestDto,
 } from '../../src/api/reporterApi';
+import {
+  isValidCaptureAccuracy,
+  supplementReasonLabel,
+} from '../../src/api/reporterR4Api';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -58,8 +64,18 @@ function formatTime(iso: string) {
 
 export default function ReporterReportSupplementScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ reportId?: string }>();
+  const params = useLocalSearchParams<{ reportId?: string; supplementRequestId?: string; reasonCode?: string; message?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
+  const [supplementRequest, setSupplementRequest] = useState<ReporterSupplementRequestDto | null>(() =>
+    typeof params.supplementRequestId === 'string' && params.supplementRequestId
+      ? {
+          requestId: params.supplementRequestId,
+          reasonCode: typeof params.reasonCode === 'string' && params.reasonCode ? params.reasonCode : 'UNKNOWN',
+          message: typeof params.message === 'string' && params.message ? params.message : null,
+        }
+      : null,
+  );
+  const [dispatchedLocked, setDispatchedLocked] = useState(false);
 
   const activeEmail = useAuthStore(state => isReporterSession(state) ? state.user?.phone_or_email : undefined);
   const pendingDraft = useReporterStore(state => state.pendingDraft);
@@ -125,10 +141,18 @@ export default function ReporterReportSupplementScreen() {
     try {
       const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
+      const m13 = typeof getReporterProgressReal === 'function'
+        ? await getReporterProgressReal(reportId).catch(() => null)
+        : null;
+      if (!isCurrent()) return;
       const draft = await useReporterStore.getState().restoreStartedCommand();
       if (!isCurrent()) return;
       if (draft && draft.targetReportId !== reportId) throw { code: 'draft_locked' };
       setReport(found.report);
+      if (m13?.supplementRequest) {
+        setSupplementRequest(m13.supplementRequest);
+      }
+      setDispatchedLocked(false);
       setExpectedVersion(draft?.ifMatch ?? found.etag);
       setDescription(draft?.description ?? '');
       setPhotos(draft?.photos.map(p => p.uri) ?? []);
@@ -249,7 +273,21 @@ export default function ReporterReportSupplementScreen() {
     if (!photos.length) {
       setError('Vui lòng nhập nội dung và chọn ít nhất một ảnh bổ sung.'); return;
     }
-    if (!draftLocked) { const message = reporterCaptureError(photoInputs(), true); if (message) { setError(message); return; } }
+    if (dispatchedLocked) {
+      setError('Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.'); return;
+    }
+    if (!draftLocked) {
+      const inputs = photoInputs();
+      const message = reporterCaptureError(inputs, true);
+      if (message) { setError(message); return; }
+      if (supplementRequest) {
+        const primary = inputs[0];
+        if (primary?.locationSource !== 'CAPTURE' || !isValidCaptureAccuracy(primary?.photoLocation?.accuracyMeters)) {
+          setError('Bổ sung theo yêu cầu W09 bắt buộc ảnh đầu tiên chụp mới tại hiện trường với sai số GPS từ 0 đến 60 m.');
+          return;
+        }
+      }
+    }
     submittingRef.current = true;
     setError(null); setPhase('submitting'); setSubmitProgress(null);
     try {
@@ -264,6 +302,14 @@ export default function ReporterReportSupplementScreen() {
       router.replace({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: id } });
     } catch (error) {
       if (!isCurrent()) return;
+      const errStatus = (error as { response?: { status?: number }; status?: number })?.response?.status
+        ?? (error as { status?: number })?.status;
+      if (errStatus === 409) {
+        setDispatchedLocked(true);
+        setError('Phản ánh đã được điều phối xử lý (409), không thể gửi bổ sung thêm.');
+        setPhase('ready');
+        return;
+      }
       const saved = useReporterStore.getState().pendingDraft;
       const rejected = saved?.commandOutcome === 'REJECTED' &&
         saved.rejection?.status === 412 && saved.rejection.code === 'concurrency_conflict';
@@ -283,9 +329,17 @@ export default function ReporterReportSupplementScreen() {
     if (!isCurrent()) return;
     setError(null);
     try {
-      const found = await getOwnReportReal(reportId);
+      const [found, m13] = await Promise.all([
+        getOwnReportReal(reportId),
+        typeof getReporterProgressReal === 'function'
+          ? getReporterProgressReal(reportId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       if (!isCurrent()) return;
       setReport(found.report); setLoadedAt(new Date().toISOString());
+      if (m13) {
+        setSupplementRequest(m13.supplementRequest ?? null);
+      }
       setNotice('Đã đọc bản mới nhất để xem xét; dữ liệu này không xác nhận kết quả lệnh. Nội dung, phiên bản và khóa lệnh cũ vẫn được giữ; chưa thể gửi nội dung khác bằng lệnh này.');
     } catch {
       if (isCurrent()) setError('Chưa đọc được bản mới nhất. Nội dung và lệnh cũ được giữ nguyên; có thể thử tải lại.');
@@ -320,6 +374,35 @@ export default function ReporterReportSupplementScreen() {
         <View>
           <Text style={typography.caption}>Bạn có lệnh gửi khác cần kiểm tra. Hãy mở lại lệnh để tiếp tục.</Text>
           <Button variant="secondary" title="Mở lệnh đang gửi" onPress={() => router.replace('/(reporter)/report')} />
+        </View>
+      ) : null}
+
+      {supplementRequest ? (
+        <View testID="w09-request-context" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="warning-amber" size={18} color={colors.warning} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>
+              {supplementReasonLabel(supplementRequest.reasonCode)}
+            </Text>
+          </View>
+          {supplementRequest.message ? (
+            <Text style={[typography.bodyMd, styles.conflictText]}>{supplementRequest.message}</Text>
+          ) : null}
+          <Text style={[typography.caption, styles.conflictText]}>
+            Chụp ảnh hiện trường mới với GPS từ 0 đến 60 m cho ảnh đầu tiên (không dùng lại ảnh cũ).
+          </Text>
+        </View>
+      ) : null}
+
+      {dispatchedLocked ? (
+        <View testID="supplement-dispatched-notice" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="lock-outline" size={18} color={colors.warning} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>Phản ánh đã được điều phối</Text>
+          </View>
+          <Text style={[typography.caption, styles.conflictText]}>
+            Phản ánh này đã được điều phối xử lý nên chức năng gửi bổ sung đã đóng.
+          </Text>
         </View>
       ) : null}
 
@@ -371,6 +454,35 @@ export default function ReporterReportSupplementScreen() {
             Chỉ tạo bản mới sau khi máy chủ từ chối lần gửi đầu và dữ liệu hiện hành chứng minh chưa có ảnh của lệnh đó.
             Kết quả chưa rõ cần đối soát; không tự đổi khóa hay phiên bản.
           </Text> : null}
+        </View>
+      ) : null}
+
+      {supplementRequest ? (
+        <View testID="w09-request-context" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="warning-amber" size={18} color={colors.warning} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>
+              {supplementReasonLabel(supplementRequest.reasonCode)}
+            </Text>
+          </View>
+          {supplementRequest.message ? (
+            <Text style={[typography.bodyMd, styles.conflictText]}>{supplementRequest.message}</Text>
+          ) : null}
+          <Text style={[typography.caption, styles.conflictText]}>
+            Chụp ảnh hiện trường mới với GPS từ 0 đến 60 m cho ảnh đầu tiên (không dùng lại ảnh cũ).
+          </Text>
+        </View>
+      ) : null}
+
+      {dispatchedLocked ? (
+        <View testID="supplement-dispatched-notice" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="lock-outline" size={18} color={colors.warning} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>Phản ánh đã được điều phối</Text>
+          </View>
+          <Text style={[typography.caption, styles.conflictText]}>
+            Phản ánh này đã được điều phối xử lý nên chức năng gửi bổ sung đã đóng.
+          </Text>
         </View>
       ) : null}
 
@@ -464,7 +576,7 @@ export default function ReporterReportSupplementScreen() {
             onPress={() => void submit()}
             loading={phase === 'submitting'}
             progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
-            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict'}
+            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict' || dispatchedLocked}
           />
         </>
       ) : null}

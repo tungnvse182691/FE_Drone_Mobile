@@ -24,6 +24,9 @@ import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStat
 import { InputField } from '../../src/components/InputField';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { ReporterCameraModal } from '../../src/components/reporter/ReporterCameraModal';
+import { ReporterLocationMap } from '../../src/components/reporter/ReporterLocationMap';
+import { createIndependentReporterDraft } from '../../src/api/reporterR4Api';
+import { startNewReporterForm } from '../../src/store/uploads';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -446,6 +449,7 @@ export default function ReporterReportScreen() {
               <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
             </View>
             {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
+            <ReporterLocationMap coords={coords} />
             {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
           </View>
           {draftLocked && !submitting && !submitError ? <Text style={typography.caption}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
@@ -467,6 +471,25 @@ export default function ReporterReportScreen() {
               progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
               disabled={!restored || submitting}
             />
+            {!draftLocked && !submitting && (photos.length > 0 || description.trim().length > 0) ? (
+              <View testID="add-another-defect">
+              <Button
+                variant="secondary"
+                title="Thêm lỗi phản ánh"
+                onPress={() => {
+                  createIndependentReporterDraft();
+                  startNewReporterForm();
+                  setDescription('');
+                  updatePhotos(() => []);
+                  photoMeta.current = new Map();
+                  setCoords(null);
+                  setErrors({});
+                  setSubmitError(null);
+                  setGpsStatus('GPS sẽ được lấy khi chụp ảnh chính.');
+                }}
+              />
+              </View>
+            ) : null}
             {!submitError && !submitting && !isReporterSession(useAuthStore.getState()) ? <Text style={[typography.caption, styles.submitHint]}>Đăng nhập để gửi phản ánh.</Text> : null}
           </View>
         </ScrollView>
