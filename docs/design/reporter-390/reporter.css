@@ -22,4 +22,9 @@ html[data-font-scale="150"] .reporter-scene { opacity:.22; width:38% }
 .stage-bar.done > span { background:var(--signal) }
 .task-title { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
 .task-location { white-space:normal }
+.map-canvas { position:absolute; inset:0; width:100%; height:100% }
+.map-full { position:relative; height:48dvh; min-height:260px; border-radius:22px; overflow:hidden; background:var(--surface-muted); border:1px solid var(--line) }
+.map-fallback { display:grid; place-items:center; text-align:center; padding:16px; height:100%; color:var(--secondary); font-size:var(--type-meta); gap:6px }
+.rpt-pin { width:28px; height:28px; padding:0; min-width:28px; min-height:28px; border-radius:50%; background:var(--accent); color:var(--on-selected); border:2px solid var(--surface); box-shadow:var(--float); font:700 var(--type-label)/1 var(--ui); display:grid; place-items:center }
+.rpt-pin[aria-pressed="true"] { background:var(--danger); outline:2px solid var(--danger); outline-offset:2px }
 @media (prefers-reduced-motion: reduce) { .stage-bar > span { transition:none } }

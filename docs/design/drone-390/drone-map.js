@@ -97,12 +97,7 @@ function buildDroneGeoJson(mission, focusLegId = null) {
     ? (legFeatures.find(f => f.properties.legId === focusLegId)?.geometry.coordinates || pts)
     : pts;
 
-  const waypoints = (mission.reportedWaypoints || []).map((wp, idx) => {
-    const coord = slicePolyline(pts, wp.ratio, wp.ratio)[0];
-    return { ...wp, index: idx + 1, coord };
-  });
-
-  return { pts, legFeatures, gapFeatures, focusCoords, waypoints };
+  return { pts, legFeatures, gapFeatures, focusCoords };
 }
 
 function renderMapFallback(container, mission, focusLeg) {
@@ -117,7 +112,7 @@ function renderMapFallback(container, mission, focusLeg) {
   </div>`;
 }
 
-async function mountDroneMap(containerId, mission, focusLegId = null, interactive = false, onSelectWaypoint = null, selectedWpId = null) {
+async function mountDroneMap(containerId, mission, focusLegId = null, interactive = false) {
   disposeDroneMap();
   const el = document.getElementById(containerId);
   if (!el) return;
@@ -139,7 +134,7 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
     const accent = cs.getPropertyValue("--accent").trim() || "#f97316";
     const info = cs.getPropertyValue("--info").trim() || "#075985";
 
-    const { pts, legFeatures, gapFeatures, focusCoords, waypoints } = buildDroneGeoJson(mission, focusLegId);
+    const { pts, legFeatures, gapFeatures, focusCoords } = buildDroneGeoJson(mission, focusLegId);
     const lons = focusCoords.map(c => c[0]);
     const lats = focusCoords.map(c => c[1]);
     const bounds = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
@@ -209,25 +204,6 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
 
     activeDroneMap = map;
     map.on("load", () => {
-      waypoints.forEach(wp => {
-        const markerBtn = document.createElement("button");
-        markerBtn.type = "button";
-        markerBtn.className = "wp-pin";
-        markerBtn.textContent = String(wp.index);
-        markerBtn.setAttribute("aria-label", `${wp.label} · ${wp.defect}`);
-        markerBtn.setAttribute("aria-pressed", String(selectedWpId === wp.id));
-        if (interactive && typeof onSelectWaypoint === "function") {
-          markerBtn.addEventListener("click", ev => {
-            ev.stopPropagation();
-            onSelectWaypoint(wp.id);
-          });
-        }
-        new gl.Marker({ element: markerBtn }).setLngLat(wp.coord).addTo(map);
-      });
-      if (selectedWpId) {
-        const sel = waypoints.find(w => w.id === selectedWpId);
-        if (sel) { map.jumpTo({ center: sel.coord, zoom: 15.8 }); return; }
-      }
       map.fitBounds(bounds, { padding: interactive ? 48 : 34, duration: 0, maxZoom: 15.2 });
     });
     map.on("error", () => {

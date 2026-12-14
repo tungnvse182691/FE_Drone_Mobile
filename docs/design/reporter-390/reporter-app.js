@@ -89,9 +89,11 @@ function updateTopbarAndDock() {
   const dock = byId("dock");
   const offlineBanner = byId("offline-banner");
 
-  const isSub = ["detail", "supplement", "uploads"].includes(state.screen);
+  const isSub = ["detail", "supplement", "uploads", "map"].includes(state.screen);
   backBtn.hidden = !isSub;
   noticesBtn.hidden = isSub;
+  dock.hidden = state.screen === "map";
+  document.body.dataset.screen = state.screen === "map" ? "task-map" : state.screen;
 
   const dateLine = `${WEEKDAYS[weekdayIdx(TODAY)]}, ${shortDate(TODAY)} · Bản mẫu Reporter`;
   if (state.screen === "home") {
@@ -117,6 +119,9 @@ function updateTopbarAndDock() {
   } else if (state.screen === "uploads") {
     titleEl.textContent = "Hàng đợi ảnh";
     subEl.textContent = "Tải ảnh Reporter (M20–M24)";
+  } else if (state.screen === "map") {
+    titleEl.textContent = "Bản đồ vị trí phản ánh";
+    subEl.textContent = `${state.reports.length} vị trí GPS của tôi · MapLibre`;
   }
 
   const activeTab = isSub ? state.prevTab : state.screen;
@@ -469,14 +474,24 @@ function renderReportDetail() {
       </section>`
     : "";
 
+  const [lon, lat] = r.location || [106.567546, 10.739963];
+  const accM = r.evidence[0]?.accuracyMeters;
   byId("workspace").innerHTML = `<div class="screen-stack">
-    <section class="panel block">
-      <div class="row-meta"><strong class="task-code mono">${RG.esc(r.code)}</strong>${RG.badge(st.tone, st.icon, st.title)}</div>
-      <h2 style="font-size:var(--type-sheet);line-height:1.25">${RG.esc(r.title)}</h2>
-      <p>${RG.esc(r.description)}</p>
-      <div class="task-facts">
-        ${RG.line("Vị trí phản ánh", RG.esc(r.locationLabel))}
-        ${RG.line("Thời điểm gửi", fmtTimed(r.createdAt))}
+    <section class="panel repair-overview">
+      <div class="repair-map">
+        <div id="rpt-detail-map" class="map-canvas" aria-label="Bản đồ vị trí ${RG.esc(r.code)}"></div>
+        <span class="repair-place">${RG.icon("pin")}<span>${RG.esc(r.locationLabel)}</span></span>
+        <button type="button" class="repair-expand" data-action="open-rpt-map" data-value="${RG.esc(r.id)}" aria-label="Mở rộng bản đồ">${RG.icon("expand")}<span>Bản đồ</span></button>
+      </div>
+      <div class="repair-stats">
+        <div class="row-meta"><strong class="task-code mono">${RG.esc(r.code)}</strong>${RG.badge(st.tone, st.icon, st.title)}</div>
+        <strong>${RG.esc(r.title)}</strong>
+        <p>${RG.esc(r.description)}</p>
+        <div class="task-facts">
+          ${RG.line("Tọa độ GPS (evidence[0])", `<span class="mono">${lat.toFixed(6)}, ${lon.toFixed(6)}</span>`)}
+          ${RG.line("Sai số GPS lúc chụp", accM != null ? `± ${accM} m (hợp lệ ≤ 60 m)` : "Chưa có GPS")}
+          ${RG.line("Thời điểm gửi", fmtTimed(r.createdAt))}
+        </div>
       </div>
     </section>
 
@@ -494,6 +509,61 @@ function renderReportDetail() {
 
     ${ratingCard}
   </div>`;
+
+  mountReporterMap("rpt-detail-map", [r], r.id, false);
+}
+
+function renderReporterMap() {
+  const focus = state.mapFocusReportId ? reportById(state.mapFocusReportId) : null;
+  const focusCard = focus ? (() => {
+    const st = REPORT_STATUS[focus.routingStatus] || REPORT_STATUS.RECEIVED;
+    const [lon, lat] = focus.location || [106.567546, 10.739963];
+    const acc = focus.evidence[0]?.accuracyMeters;
+    const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=driving`;
+    return `<section class="panel block" aria-live="polite">
+      <div class="row-meta"><strong class="task-code mono">${RG.esc(focus.code)}</strong>${RG.badge(st.tone, st.icon, st.title)}</div>
+      <strong>${RG.esc(focus.title)}</strong>
+      <div class="task-facts">
+        ${RG.line("Vị trí", RG.esc(focus.locationLabel))}
+        ${RG.line("Tọa độ GPS (WGS84)", `<span class="mono">${lat.toFixed(6)}, ${lon.toFixed(6)}</span>`)}
+        ${RG.line("Sai số GPS", acc != null ? `± ${acc} m` : "Thiếu GPS")}
+      </div>
+      <div class="pair">
+        <button type="button" class="secondary-button" data-action="fit-all-rpt-pins">${RG.icon("map")} Xem tất cả</button>
+        <button type="button" class="primary" data-action="open-detail" data-value="${RG.esc(focus.id)}">Xem chi tiết</button>
+      </div>
+      <a class="secondary-button" style="text-decoration:none;width:100%" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">${RG.icon("arrow")} Mở trên Google Maps</a>
+    </section>`;
+  })() : "";
+
+  byId("workspace").innerHTML = `<div class="screen-stack">
+    <div class="map-full">
+      <div id="rpt-full-map" class="map-canvas" aria-label="Bản đồ các vị trí phản ánh của tôi"></div>
+      <span class="repair-place">${RG.icon("pin")}<span>${state.reports.length} vị trí GPS của tôi</span></span>
+    </div>
+    ${focusCard}
+    <section class="panel repair-list" aria-label="Danh sách vị trí GPS phản ánh">
+      ${state.reports.map((r, idx) => {
+        const [lon, lat] = r.location || [106.567546, 10.739963];
+        const active = state.mapFocusReportId === r.id;
+        const st = REPORT_STATUS[r.routingStatus] || REPORT_STATUS.RECEIVED;
+        return `<button type="button" class="repair-row" data-state="${active ? "danger" : r.complete ? "success" : "warning"}" data-action="select-rpt-pin" data-value="${RG.esc(r.id)}">
+          <span class="repair-symbol"><strong>${idx + 1}</strong></span>
+          <span class="repair-copy">
+            <span class="row-meta"><strong>${RG.esc(r.code)} · ${RG.esc(r.title)}</strong>${RG.badge(st.tone, st.icon, st.title)}</span>
+            <small class="mono">${lat.toFixed(6)}, ${lon.toFixed(6)} · ±${r.evidence[0]?.accuracyMeters ?? "?"} m</small>
+          </span>
+          ${RG.icon("right")}
+        </button>`;
+      }).join("")}
+    </section>
+    <p class="hint">Chỉ hiển thị tọa độ GPS từ các phản ánh của chính tài khoản này (không hiển thị điểm của người báo khác hoặc điểm chưa công bố).</p>
+  </div>`;
+
+  mountReporterMap("rpt-full-map", state.reports, state.mapFocusReportId || null, true, id => {
+    state.mapFocusReportId = id;
+    renderReporterMap();
+  });
 }
 
 /* ---------- Screen: Supplement (M14 into SAME reportId) ---------- */
@@ -637,9 +707,10 @@ function renderAccount() {
 /* ---------- Master Render ---------- */
 
 function render() {
+  disposeReporterMap();
   ["home", "report", "track", "account", "workspace"].forEach(id => {
     const el = byId(id);
-    const isSub = ["detail", "supplement", "uploads"].includes(state.screen);
+    const isSub = ["detail", "supplement", "uploads", "map"].includes(state.screen);
     el.hidden = isSub ? id !== "workspace" : id !== state.screen;
   });
   updateTopbarAndDock();
@@ -650,6 +721,7 @@ function render() {
   else if (state.screen === "detail") renderReportDetail();
   else if (state.screen === "supplement") renderSupplement();
   else if (state.screen === "uploads") renderUploads();
+  else if (state.screen === "map") renderReporterMap();
 }
 
 /* ---------- Reporter Guide Sheet ---------- */
@@ -691,6 +763,7 @@ document.addEventListener("click", e => {
         ]],
         ["Theo dõi & M14", [
           ["Cần bổ sung", "open-supplement-list", ""],
+          ["Bản đồ GPS", "open-rpt-map", ""],
           ["Chi tiết RPT-019", "jump-detail", "rpt-019-uuid"],
           ["Bổ sung RPT-017", "jump-supplement", "rpt-017-uuid"],
           ["Đánh giá RPT-015", "jump-detail", "rpt-015-uuid"]
@@ -800,6 +873,17 @@ document.addEventListener("click", e => {
     return;
   }
   if (act === "open-supplement") { state.screen = "supplement"; window.scrollTo(0, 0); render(); return; }
+  if (act === "open-rpt-map") {
+    if (sheet.open) closeSheet();
+    state.prevTab = state.screen === "detail" ? "track" : (["home", "track", "report", "account"].includes(state.screen) ? state.screen : "track");
+    state.mapFocusReportId = val || null;
+    state.screen = "map";
+    window.scrollTo(0, 0);
+    render();
+    return;
+  }
+  if (act === "select-rpt-pin") { state.mapFocusReportId = val; renderReporterMap(); return; }
+  if (act === "fit-all-rpt-pins") { state.mapFocusReportId = null; renderReporterMap(); return; }
 
   /* Report capture & submit (M11 + M20-M24) */
   if (act === "capture-first") {
@@ -869,6 +953,7 @@ document.addEventListener("click", e => {
         title: state.draft.description.trim().slice(0, 64),
         description: state.draft.description.trim(),
         locationLabel: "ĐH.05 · Bình Chánh (GPS hiện trường)",
+        location: [106.569120, 10.741450],
         createdAt: Date.now(),
         dueAt: null,
         version: "1",
