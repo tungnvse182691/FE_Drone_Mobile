@@ -13,6 +13,9 @@ html[data-font-scale="150"] .drone-scene { opacity:.22; width:38% }
 .legend-ok { background:var(--signal) }
 .legend-gap { border-top:2px dashed var(--danger); height:0 }
 .legend-pending { background:var(--warning) }
+.legend-pin { width:10px!important; height:10px!important; border-radius:50%!important; background:var(--accent); border:2px solid var(--surface); box-shadow:0 0 0 1px var(--accent-ink) }
+.wp-pin { width:28px; height:28px; padding:0; min-width:28px; min-height:28px; border-radius:50%; background:var(--accent); color:var(--on-selected); border:2px solid var(--surface); box-shadow:var(--float); font:700 var(--type-label)/1 var(--ui); display:grid; place-items:center }
+.wp-pin[aria-pressed="true"] { background:var(--danger); outline:2px solid var(--danger); outline-offset:2px }
 
 .clip-row { width:100%; display:flex; align-items:center; gap:12px; padding:12px; border-radius:16px; background:var(--surface-subtle); border:1px solid var(--line); text-align:left; font-weight:400 }
 .clip-thumb { width:52px; height:52px; border-radius:14px; background:var(--surface-muted); color:var(--accent-ink); display:grid; place-items:center; flex:none }

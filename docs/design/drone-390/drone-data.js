@@ -167,6 +167,10 @@ function createInitialMissions() {
       ],
       missingIntervals: [
         { legId: "leg-021-3", stripId: "S1-R", fromM: 7200, toM: 7450 }
+      ],
+      reportedWaypoints: [
+        { id: "wp-021-1", label: "Điểm phản ánh #1", defect: "Ổ gà mặt đường BTXM", atM: 1850, legOrder: 1, accuracyM: 14, ratio: 0.185, note: "Bong tróc sát lề phải · Ẩn danh người báo" },
+        { id: "wp-021-2", label: "Điểm phản ánh #2", defect: "Vết nứt ngang tấm BTXM", atM: 7320, legOrder: 3, accuracyM: 19, ratio: 0.732, note: "Nằm trong vùng thiếu độ phủ Chặng 3 · Ẩn danh" }
       ]
     },
     {
@@ -193,7 +197,10 @@ function createInitialMissions() {
         { legId: "leg-025-1", order: 1, fromM: 0, toM: 2500, stripId: "S2-L", state: "PENDING", reason: null, clip: null },
         { legId: "leg-025-2", order: 2, fromM: 2500, toM: 5000, stripId: "S2-R", state: "PENDING", reason: null, clip: null }
       ],
-      missingIntervals: []
+      missingIntervals: [],
+      reportedWaypoints: [
+        { id: "wp-025-1", label: "Điểm phản ánh #1", defect: "Lún mép tấm BTXM", atM: 1420, legOrder: 1, accuracyM: 16, ratio: 0.284, note: "Gần giao lộ Vĩnh Lộc B · Ẩn danh người báo" }
+      ]
     },
     {
       missionId: "m-028-uuid",
@@ -219,7 +226,11 @@ function createInitialMissions() {
         { legId: "leg-028-2", order: 2, fromM: 4500, toM: 7200, stripId: "S3-L", state: "PENDING", reason: null, clip: null },
         { legId: "leg-028-3", order: 3, fromM: 7200, toM: 9850, stripId: "S3-R", state: "PENDING", reason: null, clip: null }
       ],
-      missingIntervals: []
+      missingIntervals: [],
+      reportedWaypoints: [
+        { id: "wp-028-1", label: "Điểm phản ánh #1", defect: "Bong tróc khe co giãn", atM: 3100, legOrder: 1, accuracyM: 12, ratio: 0.156, note: "Đoạn Tân Kiên Km03+100 · Ẩn danh người báo" },
+        { id: "wp-028-2", label: "Điểm phản ánh #2", defect: "Nứt dọc mép làn xe máy", atM: 6400, legOrder: 2, accuracyM: 21, ratio: 0.568, note: "Hướng về Cầu Bà Lát · Ẩn danh người báo" }
+      ]
     },
     {
       missionId: "m-019-uuid",

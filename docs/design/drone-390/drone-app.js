@@ -143,8 +143,8 @@ function updateTopbarAndDock() {
     subEl.textContent = `${m.code} · Chặng ${l.order} · Dải ${l.stripId}`;
   } else if (state.screen === "map") {
     const m = missionById(state.missionId);
-    titleEl.textContent = "Bản đồ tuyến bay";
-    subEl.textContent = `${m.code} · ${m.routeLabel}`;
+    titleEl.textContent = "Bản đồ & GPS điểm báo";
+    subEl.textContent = `${m.code} · ${(m.reportedWaypoints || []).length} điểm phản ánh trên tuyến`;
   }
 
   const activeTab = isSub ? state.prevTab : state.screen;
@@ -715,32 +715,75 @@ function renderLegDetail() {
 
 function renderFullMap() {
   const m = missionById(state.missionId);
+  const { waypoints } = buildDroneGeoJson(m, null);
+  const selectedWp = waypoints.find(w => w.id === state.selectedWaypointId) || waypoints[0] || null;
   const gapText = m.missingIntervals.length
     ? m.missingIntervals.map(iv => `Dải ${iv.stripId}: ${fmtKm(iv.fromM)} – ${fmtKm(iv.toM)}`).join(" · ")
     : "Không có khoảng thiếu độ phủ";
 
+  const wpDetailHtml = selectedWp ? (() => {
+    const [lon, lat] = selectedWp.coord;
+    const latStr = lat.toFixed(6), lonStr = lon.toFixed(6);
+    const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${latStr},${lonStr}&travelmode=driving`;
+    return `<section class="panel block" aria-live="polite">
+      <div class="row-meta">
+        <strong>${selectedWp.index}. ${esc(selectedWp.defect)}</strong>
+        ${chip({ title: `Chặng ${selectedWp.legOrder}`, tone: "info", icon: "pin" })}
+      </div>
+      <p class="hint">${esc(selectedWp.note)}</p>
+      <div class="task-facts">
+        <div class="line"><span>Lý trình</span><strong>${fmtKm(selectedWp.atM)}</strong></div>
+        <div class="line"><span>Tọa độ GPS (WGS84)</span><strong class="mono">${latStr}, ${lonStr}</strong></div>
+        <div class="line"><span>Sai số GPS báo cáo</span><strong>± ${selectedWp.accuracyM} m</strong></div>
+      </div>
+      <div class="pair">
+        <button type="button" class="secondary-button" data-action="focus-route-all">${icon("map")} Toàn tuyến</button>
+        <a class="primary" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">${icon("arrow")} Google Maps</a>
+      </div>
+    </section>`;
+  })() : "";
+
+  const wpListHtml = waypoints.length
+    ? `<section class="panel repair-list" aria-label="Danh sách điểm phản ánh trên tuyến">
+        ${waypoints.map(wp => {
+          const [lon, lat] = wp.coord;
+          const active = selectedWp?.id === wp.id;
+          return `<button type="button" class="repair-row" data-state="${active ? "danger" : "warning"}" data-action="select-waypoint" data-value="${esc(wp.id)}">
+            <span class="repair-symbol"><strong>${wp.index}</strong></span>
+            <span class="repair-copy">
+              <span class="row-meta"><strong>${esc(wp.defect)}</strong><span class="badge" data-tone="${active ? "danger" : "neutral"}">${fmtKm(wp.atM)}</span></span>
+              <small class="mono">${lat.toFixed(6)}, ${lon.toFixed(6)} · Chặng ${wp.legOrder} (±${wp.accuracyM} m)</small>
+            </span>
+            ${icon("right")}
+          </button>`;
+        }).join("")}
+      </section>`
+    : `<section class="empty-state panel"><h3>Chưa có điểm phản ánh trên tuyến</h3><p>Tuyến khảo sát định kỳ này chưa có tọa độ lỗi người dùng báo lên.</p></section>`;
+
   byId("workspace").innerHTML = `<div class="screen-stack">
     <div class="map-full">
-      <div id="drone-map-full" class="map-canvas" aria-label="Bản đồ toàn tuyến ${esc(m.code)}"></div>
-      <span class="repair-place">${icon("map")}<span>${esc(m.code)} · ${m.lengthKm} km</span></span>
+      <div id="drone-map-full" class="map-canvas" aria-label="Bản đồ tuyến và điểm phản ánh ${esc(m.code)}"></div>
+      <span class="repair-place">${icon("map")}<span>${esc(m.code)} · ${waypoints.length} điểm GPS</span></span>
     </div>
     <div class="map-legend-drone">
-      <span><i class="legend-ok"></i>Chặng đạt</span>
-      <span><i class="legend-pending"></i>Chặng đang xử lý</span>
-      <span><i class="legend-gap"></i>Khoảng thiếu (M19)</span>
-      <span>MapLibre</span>
+      <span><i class="legend-ok"></i>Đạt</span>
+      <span><i class="legend-pending"></i>Cần xử lý</span>
+      <span><i class="legend-gap"></i>Thiếu độ phủ</span>
+      <span><i class="legend-pin"></i>GPS điểm báo</span>
     </div>
-    <section class="panel block">
-      <strong>${esc(m.routeLabel)}</strong>
-      <p class="hint">${esc(gapText)}. Chỉ dẫn tới tuyến được giao, không tạo điểm tiếp cận Drone.</p>
-      <button type="button" class="primary" data-action="open-directions">${icon("arrow")} Chỉ đường Google Maps</button>
-      <div class="chip-row">
-        ${m.legs.map(l => `<button type="button" class="secondary-button" style="width:auto;min-height:44px;padding:6px 12px" data-action="open-leg" data-value="${esc(l.legId)}">Chặng ${l.order}</button>`).join("")}
-      </div>
-    </section>
+    ${wpDetailHtml}
+    <div class="section-top repair-heading">
+      <h2>Điểm phản ánh trên tuyến (${waypoints.length})</h2>
+      <button type="button" class="text-button" data-action="open-directions">Chỉ đường đầu tuyến</button>
+    </div>
+    ${wpListHtml}
+    <p class="hint">Tọa độ điểm phản ánh ẩn danh (không PII người báo) là dữ liệu mô phỏng trên tuyến giao. Hợp đồng M16 R3 hiện chưa trả danh sách điểm phản ánh (BE_CONTRACT_GAP). ${esc(gapText)}.</p>
   </div>`;
 
-  mountDroneMap("drone-map-full", m, null, true);
+  mountDroneMap("drone-map-full", m, null, true, wpId => {
+    state.selectedWaypointId = wpId;
+    renderFullMap();
+  }, selectedWp?.id || null);
 }
 
 /* ---------- Screen: Sync (Crew 1b35a5a visual standard · Drone B3/B4 queue & standards) ---------- */
@@ -1463,9 +1506,20 @@ document.addEventListener("click", e => {
     return;
   }
   if (act === "open-full-map") {
+    state.selectedWaypointId = null;
     state.screen = "map";
     window.scrollTo(0, 0);
     render();
+    return;
+  }
+  if (act === "select-waypoint") {
+    state.selectedWaypointId = val;
+    renderFullMap();
+    return;
+  }
+  if (act === "focus-route-all") {
+    state.selectedWaypointId = null;
+    renderFullMap();
     return;
   }
   if (act === "open-directions") {
@@ -1523,15 +1577,16 @@ document.addEventListener("click", e => {
   }
   if (act === "open-decline") {
     const m = missionById(state.missionId);
-    openSheet(`Từ chối chuyến ${m.code}`, `<div class="screen-stack">
-      <p class="hint">Gửi M17 (decision = DECLINE, droneId = null). Vui lòng nêu rõ lý do kỹ thuật hoặc thời tiết.</p>
-      <div>
-        <label class="field-label" for="decline-reason-input">Lý do từ chối</label>
-        <textarea id="decline-reason-input" class="text-area" aria-describedby="decline-err" placeholder="Ví dụ: Gió giật mạnh vượt ngưỡng an toàn bay..."></textarea>
-        <div id="decline-err" class="field-error" hidden></div>
-      </div>
-      <button type="button" class="plain" style="color:var(--danger)" data-action="confirm-decline">Xác nhận từ chối</button>
-    </div>`, btn);
+    openSheet(`Từ chối chuyến ${m.code}`, `
+      <p class="hint">Vui lòng nêu rõ lý do kỹ thuật hoặc thời tiết không thể thực hiện chuyến bay.</p>
+      <label class="sheet-field">Lý do từ chối
+        <textarea id="decline-reason-input" aria-describedby="decline-err" placeholder="Ví dụ: Gió giật mạnh vượt ngưỡng an toàn bay..."></textarea>
+      </label>
+      <small id="decline-err" class="field-warning" role="alert" hidden></small>
+      <div class="pair">
+        <button type="button" class="secondary-button" data-action="close-sheet">Hủy</button>
+        <button type="button" class="danger-button" data-action="confirm-decline">Xác nhận từ chối</button>
+      </div>`, btn);
     return;
   }
   if (act === "confirm-decline") {

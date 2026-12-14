@@ -30,3 +30,7 @@ Nguồn đối chiếu: [API-INDEX.md](../../roadguard/b3-b4-r3/MOBILE/API-INDEX
 | `A46` | Nhận chuyến bằng Drone hợp lệ (`M32` → `M17`), tải 1 clip (`M25–M29` → `M18`), đọc `M19`: `completeAfterOneClip = false`, `accessPointRequired = false`. | Đã đủ tại `DRN-025` / `DRN-019` (chưa kết luận hoàn tất theo số clip, không có điểm tiếp cận Drone). |
 | `A49` | Từ chối chuyến (`M17 DECLINE`, `droneId: null`, bắt buộc lý do), `allowClipSubmission = false`. | Đã đủ tại `DRN-025` (nút Từ chối) & `DRN-011` (chuyến đã từ chối khóa nộp clip). |
 | Hồ sơ | `GET /api/v1/profile`, `PATCH /api/v1/me`, `GET/PATCH /api/v1/me/phone-number` (tương đương Crew `1b35a5a`; ảnh đại diện chỉ ở bộ nhớ phiên mẫu). | Đã đủ trong tab `Hồ sơ` (khớp chuẩn `Ho-so.png`, gồm chỉnh sửa tên/SĐT khi online và trình căn chỉnh ảnh đại diện mẫu). |
+
+## Ghi nhận BE_CONTRACT_GAP cho Bản đồ & GPS điểm phản ánh trên tuyến
+- Màn **Bản đồ & GPS điểm báo** (`renderFullMap`) trong preview hiển thị các mốc GPS ẩn danh dọc theo tuyến được giao (lý trình Km, tọa độ WGS84, sai số GPS, loại hư hỏng, không PII người báo và không tạo điểm tiếp cận Drone) kèm nút mở Google Maps.
+- Trong hợp đồng đích `B3-B4-20261214-R3` (`M16`), schema hiện chỉ trả `route.centerline`, `legs[]`, `missingIntervals[]`, **chưa có trường projection `reportedWaypoints[]`**. Khi tích hợp thật, cần BE bổ sung danh sách tọa độ ẩn danh đúng phạm vi tuyến trên `M16` (giữ nguyên quyền bảo mật Reporter).

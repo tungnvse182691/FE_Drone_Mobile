@@ -793,3 +793,6 @@ a.primary { text-decoration:none; min-height:48px; padding:8px 14px; border-radi
 .prep-step-copy small { font-size:var(--type-meta); color:var(--secondary); line-height:1.35 }
 .prep-list li[data-state="danger"] .prep-step-copy small { color:var(--danger) }
 .prep-list li[data-state="warn"] .prep-step-copy small { color:var(--warning) }
+textarea { width:100%; min-height:96px; padding:12px 14px; border:1px solid var(--input); border-radius:15px; background:var(--surface-subtle); color:var(--ink); font:400 var(--type-section)/1.4 var(--ui); resize:vertical }
+textarea:focus-visible { outline:2px solid var(--accent-ink); outline-offset:1px }
+.danger-button { background:var(--danger-bg); color:var(--danger); border:1px solid color-mix(in srgb,var(--danger) 28%,transparent) }
