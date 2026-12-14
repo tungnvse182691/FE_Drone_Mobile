@@ -4,51 +4,54 @@ const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 
 /**
- * Shared E2E harness utilities (Phase 0.1).
- * - Masks email, phone, GPS coordinates, Cookie/Set-Cookie, Bearer/JWT tokens, passwords, OTP, and presigned URLs.
+ * Shared E2E harness utilities (Phase 0.2).
+ * - Masks email, phone, GPS coordinates, Cookie/Set-Cookie headers & JSON, Bearer/JWT tokens,
+ *   access_token/refresh_token/accessToken/refreshToken, passwords, OTP, and presigned URLs.
  * - Accepts ONLY mode === 'LIVE' or 'MOCK'.
- * - Validates per-operation expected HTTP statuses; never defaults undefined/400/401/403/404/409/412/422/428/429 to READY.
+ * - Synced 1:1 with all 33 operations in docs/roadguard/r4/MOBILE/openapi.yaml (plus be_get_reports and /me profile ops).
+ * - Rejects unknown operationId unless explicit expectedStatuses contract is provided.
+ * - expect503 strictly requires HTTP 503 (a 200 fails closed instead of passing as READY).
  * - Never silently converts a live HTTP 503 into a mock run.
  */
 const OPERATION_EXPECTED_STATUSES = Object.freeze({
-  // Crew (M01..M10, M25..M31, offline sync)
+  // Crew (M01..M10, M25..M31, offline sync) — synced 1:1 with openapi.yaml
   M01: [200],
   M02: [200],
   M03: [200],
   M04: [200],
   M05: [200],
   M06: [200],
-  M07: [200, 201],
+  M07: [200],
   M08: [200],
   M09: [200],
   M10: [200],
   M25: [201],
-  M26: [200, 201],
-  M27: [200, 201],
-  M28: [201],
-  M29: [200],
-  M30: [200],
-  M31: [200, 201],
+  M26: [200],
+  M27: [202],
+  M28: [200], // GET /api/v1/uploads/{uploadId}
+  M29: [200], // GET /api/v1/files/{fileId}
+  M30: [201], // POST /api/v1/offline/uploads
+  M31: [201], // POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/capture-admissions
   be_post_projects_projectId_offline_sync: [200],
-  // Reporter (M11..M14, M20..M24, reports list)
+  // Reporter (M11..M14, M20..M24, reports list) — synced 1:1 with openapi.yaml
   M11: [201],
   M12: [200],
   M13: [200],
-  M14: [200, 201],
+  M14: [200],
   M20: [201],
-  M21: [200, 201],
-  M22: [200, 201],
+  M21: [200],
+  M22: [202],
   M23: [200],
-  M24: [200, 204],
+  M24: [200],
   be_get_reports: [200],
-  // Drone Operator (M15..M19, M32)
+  // Drone Operator (M15..M19, M32) — synced 1:1 with openapi.yaml
   M15: [200],
   M16: [200],
   M17: [200],
   M18: [202],
   M19: [200],
   M32: [200],
-  // Profile & Auth
+  // Shared Profile (/me)
   GET_ME: [200],
   PATCH_ME: [200],
   GET_ME_PHONE: [200],
@@ -64,14 +67,17 @@ function redactSensitiveText(input) {
   return input
     // Authorization / Bearer tokens
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
-    // Cookie / Set-Cookie headers (full line value)
-    .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1[REDACTED]')
+    // JSON Set-Cookie / Cookie array or string fields
+    .replace(/("(?:set-cookie|cookie)"\s*:\s*)\[[^\]]*\]/gi, '$1["[REDACTED]"]')
+    .replace(/("(?:set-cookie|cookie)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    // Cookie / Set-Cookie HTTP header lines
+    .replace(/(^|[\r\n])((?:Set-)?Cookie\s*:\s*)[^\r\n]+/gi, '$1$2[REDACTED]')
     // Presigned URL signature parameters
     .replace(/(X-Amz-Signature|X-Amz-Security-Token|X-Amz-Credential|X-Amz-SignedHeaders|X-Amz-Date|X-Amz-Algorithm|sig)=([^\s&"']+)/gi, '$1=[REDACTED]')
-    // JSON secret/credential fields
-    .replace(/("(?:password|accessToken|refreshToken|token|secret|otp|cookie|authorization)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
-    // Query/kv secret fields
-    .replace(/\b(password|accessToken|refreshToken|token|secret|otp)=([^\s&;"']+)/gi, '$1=[REDACTED]')
+    // JSON secret/credential fields (camelCase and snake_case)
+    .replace(/("(?:password|accessToken|refreshToken|access_token|refresh_token|id_token|token|secret|otp|authorization)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"')
+    // Query/kv secret fields (camelCase and snake_case)
+    .replace(/\b(password|accessToken|refreshToken|access_token|refresh_token|id_token|token|secret|otp)=([^\s&;"']+)/gi, '$1=[REDACTED]')
     // Email addresses (JSON or prose)
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[REDACTED_EMAIL]')
     // GPS JSON numeric fields (latitude, longitude, accuracyMeters)
@@ -110,7 +116,8 @@ function loadDockerAccountByKey(accountKey, containerName = 'roadguard-b6-local-
  * Enforces explicit LIVE vs MOCK separation and per-operation expected HTTP status.
  * - mode MUST be strictly 'LIVE' or 'MOCK'.
  * - httpStatus MUST be a valid integer 100..599 (undefined/null/NaN always fails).
- * - 400/401/403/404/409/412/422/428/429 NEVER default to READY unless explicitly passed in expectedStatuses.
+ * - Unknown operationId fails closed (UNKNOWN_OPERATION_ID) unless explicit expectedStatuses is provided.
+ * - expect503 === true requires HTTP 503 strictly (a 200 throws UNEXPECTED_HTTP_STATUS_200).
  * - Live 503 throws LIVE_ENDPOINT_BLOCKED_503 unless expect503 === true or 503 is in expectedStatuses.
  */
 function assertLiveEndpointReady(operationId, httpStatus, options = {}) {
@@ -126,7 +133,15 @@ function assertLiveEndpointReady(operationId, httpStatus, options = {}) {
   }
 
   const expect503 = options.expect503 === true;
-  const rawExpected = options.expectedStatuses ?? OPERATION_EXPECTED_STATUSES[operationId] ?? [200, 201, 202, 204];
+  const knownDefault = Object.prototype.hasOwnProperty.call(OPERATION_EXPECTED_STATUSES, operationId)
+    ? OPERATION_EXPECTED_STATUSES[operationId]
+    : undefined;
+
+  if (!expect503 && options.expectedStatuses === undefined && knownDefault === undefined) {
+    throw new Error(`UNKNOWN_OPERATION_ID:${operationId}`);
+  }
+
+  const rawExpected = expect503 ? [503] : (options.expectedStatuses ?? knownDefault);
   const expectedList = Array.isArray(rawExpected) ? rawExpected : [rawExpected];
   if (expectedList.length === 0 || expectedList.some((s) => !Number.isInteger(s) || s < 100 || s > 599)) {
     throw new Error(`INVALID_EXPECTED_STATUSES:${operationId}`);

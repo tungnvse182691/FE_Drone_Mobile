@@ -353,9 +353,11 @@ export async function saveMyProfileSequential(
 
       if (phoneChanged) {
         let refreshedEtag: string | null = null;
+        let serverPhone = prevPhone;
         try {
           const refreshedPhone = await getMyPhoneNumberReal();
           if (readScope() !== initialScope) return sessionChangedResult();
+          serverPhone = (refreshedPhone.data?.phoneNumber ?? '').trim();
           refreshedEtag = refreshedPhone.etag;
           if (!refreshedEtag) {
             const refreshedProfile = await getMyProfileReal();
@@ -378,6 +380,23 @@ export async function saveMyProfileSequential(
             errorStatus: info.status,
             errorCode: info.code,
             message: `Đã lưu tên hiển thị nhưng chưa lấy được phiên bản mới để cập nhật số điện thoại. ${info.message}`,
+          };
+        }
+
+        if (serverPhone !== prevPhone) {
+          return {
+            ok: false,
+            partial: true,
+            savedDisplayName: true,
+            savedPhoneNumber: false,
+            latestEtag: refreshedEtag ?? currentEtag,
+            displayName: finalDisplayName,
+            phoneNumber: serverPhone,
+            idempotencyKeys,
+            uncertainStep: null,
+            errorStatus: 412,
+            errorCode: 'phone_concurrency_conflict',
+            message: 'Đã lưu tên hiển thị nhưng số điện thoại vừa được thay đổi trên thiết bị khác. Vui lòng kiểm tra lại số mới trước khi lưu.',
           };
         }
 

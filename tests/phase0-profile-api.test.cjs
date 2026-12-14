@@ -367,3 +367,76 @@ test('Phase 0.1 RED/GREEN: 204 phoneNumber PATCH with missing ETag and failed po
   assert.equal(res.savedPhoneNumber, true);
   assert.equal(res.latestEtag, null, 'must never return stale pre-PATCH ETag when 204 has no ETag and refresh fails');
 });
+
+test('Phase 0.2 P0-03 RED/GREEN: cross-device phone change detected after displayName PATCH aborts phone PATCH with partial conflict', async () => {
+  const { api, calls } = loadProfileApi(async (config) => {
+    if (config.method === 'patch' && config.url === '/me') {
+      return makeResponse(config, 200, { id: 'u1', displayName: 'Ten Moi', role: 'CREW', version: 'v2' }, '"v2"');
+    }
+    if (config.method === 'get' && config.url === '/me/phone-number') {
+      // Another device changed phoneNumber from +84901234567 to +84909990000!
+      return makeResponse(config, 200, { phoneNumber: '+84909990000', phoneNumberConfirmed: true, version: 'v3' }, '"v3"');
+    }
+    throw new Error(`Unexpected ${config.method} ${config.url}`);
+  });
+
+  const res = await api.saveMyProfileSequential({
+    initialEtag: '"v1"',
+    currentDisplayName: 'Ten Cu',
+    nextDisplayName: 'Ten Moi',
+    currentPhoneNumber: '+84901234567',
+    nextPhoneNumber: '+84908887777',
+    displayNameKey: 'k-name-cross',
+    phoneNumberKey: 'k-phone-cross',
+  });
+
+  assert.equal(res.ok, false);
+  assert.equal(res.partial, true);
+  assert.equal(res.savedDisplayName, true);
+  assert.equal(res.savedPhoneNumber, false);
+  assert.equal(res.errorStatus, 412);
+  assert.equal(res.errorCode, 'phone_concurrency_conflict');
+  assert.equal(res.phoneNumber, '+84909990000');
+  assert.equal(res.latestEtag, '"v3"');
+  assert.equal(calls.some((c) => c.method === 'PATCH' && c.url === '/me/phone-number'), false, 'must NOT overwrite other device phone');
+});
+
+test('Phase 0.2 P0-03 RED/GREEN: GET /me/phone-number with matching phone and null ETag falls back to GET /me ETag and completes phone PATCH', async () => {
+  const { api, calls } = loadProfileApi(async (config) => {
+    if (config.method === 'patch' && config.url === '/me') {
+      return makeResponse(config, 200, { id: 'u1', displayName: 'Ten Moi', role: 'REPORTER', version: 'v2' }, '"v2"');
+    }
+    if (config.method === 'get' && config.url === '/me/phone-number') {
+      // Matches prevPhone, but omits ETag/version
+      return makeResponse(config, 200, { phoneNumber: '+84901234567', phoneNumberConfirmed: false }, null);
+    }
+    if (config.method === 'get' && config.url === '/me') {
+      return makeResponse(config, 200, { id: 'u1', displayName: 'Ten Moi', role: 'REPORTER', version: 'v2' }, '"v2"');
+    }
+    if (config.method === 'patch' && config.url === '/me/phone-number') {
+      return makeResponse(config, 204, null, '"v3"');
+    }
+    throw new Error(`Unexpected ${config.method} ${config.url}`);
+  });
+
+  const res = await api.saveMyProfileSequential({
+    initialEtag: '"v1"',
+    currentDisplayName: 'Ten Cu',
+    nextDisplayName: 'Ten Moi',
+    currentPhoneNumber: '+84901234567',
+    nextPhoneNumber: '+84908887777',
+    displayNameKey: 'k-name-fb',
+    phoneNumberKey: 'k-phone-fb',
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(res.partial, false);
+  assert.equal(res.savedDisplayName, true);
+  assert.equal(res.savedPhoneNumber, true);
+  assert.equal(res.latestEtag, '"v3"');
+  assert.equal(calls[2].method, 'GET');
+  assert.equal(calls[2].url, '/me');
+  assert.equal(calls[3].method, 'PATCH');
+  assert.equal(calls[3].url, '/me/phone-number');
+  assert.equal(calls[3].ifMatch, '"v2"');
+});

@@ -21,8 +21,10 @@ import {
   requireOfflineNativeAcceptance,
   validateBatch,
   validateDevice,
+  validateSnapshot,
   type OfflineBatchReceipt,
   type OfflineItemReceipt,
+  type SourceSnapshot,
 } from '../api/crewOfflineWorkflow';
 import {
   crewOfflineNative,
@@ -33,6 +35,20 @@ import {
 import { uuidv4 } from '../utils/uuid';
 
 const PROOF_KIND = 'signed-crew-capture-v3-batch';
+const inFlightV3PrepareKeys = new Set<string>();
+
+export interface CrewCaptureTaskSource {
+  projectId: string;
+  taskId: string;
+  assignmentId: string;
+  snapshotId: string;
+  taskVersion: string;
+  revisionId: string;
+  timeAnchorId: string;
+  round: number;
+  state?: string | null;
+  acceptedAt?: string | null;
+}
 
 const isResourceId = (v: unknown): v is string =>
   typeof v === 'string' &&
@@ -58,6 +74,71 @@ function snapshotOperations(input: OfflineRecord[]): OfflineRecord[] {
     return out;
   };
   return copy(input, 0) as OfflineRecord[];
+}
+
+function validateTaskSourceAgainstOperation(
+  projectId: string,
+  op: OfflineRecord,
+  snapshot: SourceSnapshot,
+  explicitSource?: CrewCaptureTaskSource,
+): void {
+  const capture = op.crewCapture as Record<string, unknown> | undefined;
+  const snapBody = (snapshot.snapshot ?? null) as Record<string, unknown> | null;
+  if (!capture || !snapBody) throw Error('offline_capture_v3_source_invalid');
+
+  // If explicit source is supplied, it must agree with both projectId and verified local snapshot.
+  if (explicitSource) {
+    if (
+      explicitSource.projectId !== projectId ||
+      explicitSource.taskId !== snapshot.taskId ||
+      explicitSource.assignmentId !== snapshot.assignmentId ||
+      explicitSource.snapshotId !== snapshot.id ||
+      explicitSource.taskVersion !== snapshot.taskVersion
+    ) {
+      throw Error('offline_capture_v3_source_invalid');
+    }
+  }
+
+  const revisionId = explicitSource?.revisionId ?? (typeof snapBody.revisionId === 'string' ? snapBody.revisionId : null);
+  const timeAnchorId = explicitSource?.timeAnchorId ?? (typeof snapBody.timeAnchorId === 'string' ? snapBody.timeAnchorId : null);
+  const round = explicitSource?.round ?? (typeof snapBody.round === 'number' ? snapBody.round : null);
+  const state = explicitSource?.state !== undefined ? explicitSource.state : (typeof snapBody.state === 'string' ? snapBody.state : null);
+  const acceptedAt = explicitSource?.acceptedAt !== undefined ? explicitSource.acceptedAt : (typeof snapBody.acceptedAt === 'string' ? snapBody.acceptedAt : null);
+
+  if (
+    !isResourceId(revisionId) ||
+    !isResourceId(timeAnchorId) ||
+    typeof round !== 'number' ||
+    !Number.isSafeInteger(round) ||
+    round < 1 ||
+    capture.revisionId !== revisionId ||
+    capture.timeAnchorId !== timeAnchorId ||
+    capture.round !== round
+  ) {
+    throw Error('offline_capture_v3_source_invalid');
+  }
+
+  // If snapshot body also carries revisionId/timeAnchorId/round, explicitSource cannot override them.
+  if (typeof snapBody.revisionId === 'string' && snapBody.revisionId !== revisionId) {
+    throw Error('offline_capture_v3_source_invalid');
+  }
+  if (typeof snapBody.timeAnchorId === 'string' && snapBody.timeAnchorId !== timeAnchorId) {
+    throw Error('offline_capture_v3_source_invalid');
+  }
+  if (typeof snapBody.round === 'number' && snapBody.round !== round) {
+    throw Error('offline_capture_v3_source_invalid');
+  }
+
+  if (state !== null && state !== 'ACCEPTED') {
+    throw Error('offline_capture_v3_source_invalid');
+  }
+  if (acceptedAt !== null) {
+    const acceptedMs = Date.parse(acceptedAt);
+    const capturedMs = Date.parse(String(capture.capturedAt ?? ''));
+    if (!Number.isFinite(acceptedMs) || !Number.isFinite(capturedMs) || capturedMs < acceptedMs) {
+      throw Error('offline_capture_v3_source_invalid');
+    }
+  }
 }
 
 function sourceCaptureDescriptors(record: OfflineJournalRecord): {
@@ -140,6 +221,8 @@ function toVerifiedObservation(item: OfflineItemReceipt, serverBatchId: string):
 /**
  * Dedicated R4 v3 signed capture batch preparation.
  * Strictly isolated from legacy FIELD/REPAIR/FastTrack P1 whitelist in crewSignedSync.ts.
+ * Verifies device, snapshot, assignment, revision, timeAnchor, round, and session BEFORE signing,
+ * and enforces duplicate originId/captureOriginId atomically inside SQLite's exclusive transaction.
  */
 export async function prepareSignedCrewCaptureBatch(
   identity: QueueIdentity,
@@ -147,6 +230,7 @@ export async function prepareSignedCrewCaptureBatch(
   registrationId: string,
   input: OfflineRecord[],
   sha: Sha256,
+  taskSource?: CrewCaptureTaskSource,
 ): Promise<OfflineJournalRecord> {
   const offlineNative = crewOfflineNative(identity);
   crewReadGuard(identity);
@@ -154,88 +238,104 @@ export async function prepareSignedCrewCaptureBatch(
     throw Error('offline_capture_v3_source_invalid');
   }
   const operations = snapshotOperations(input);
-  const probe = await inspectOfflineDevice(identity);
-  await requireOfflineNativeAcceptance(identity, probe.capability);
-  crewReadGuard(identity);
-  if (!probe.deviceId) throw Error('BLOCKED_NATIVE');
 
-  const local = await readLocalOfflineSources(identity, projectId, registrationId, probe.deviceId);
-  crewReadGuard(identity);
-  const device = local.device;
-  validateDevice(device, identity, registrationId, probe.deviceId);
-  const binding = deviceBinding(identity, probe.deviceId);
-  const keys = await offlineNative.publicKeys(binding);
-  crewReadGuard(identity);
-  if (keys.signingPublicKey !== device.signingPublicKey || keys.encryptionPublicKey !== device.encryptionPublicKey) {
-    throw Error('offline_key_mismatch');
-  }
-
-  const descriptors: OfflineRecord[] = [];
-  const nextCaptureOrigins = new Set<string>();
-  const nextOriginIds = new Set<string>();
-
+  // Build in-flight double-tap guard keys; SQLite BEGIN IMMEDIATE remains the durable atomic gate.
+  const lockKeys: string[] = [];
   for (const op of operations) {
-    if (
-      op.schemaVersion !== 3 ||
-      op.kind !== 'CREW_TASK_CAPTURE' ||
-      op.originalActorId !== identity.actor ||
-      op.sourceDeviceId !== probe.deviceId
-    ) {
-      throw Error('offline_capture_v3_source_invalid');
-    }
-    const desc = await describeOfflineOperation(op, sha);
+    const oid = String(op.originId ?? '');
+    const cid = String((op.crewCapture as { captureOriginId?: unknown } | undefined)?.captureOriginId ?? '');
+    if (oid) lockKeys.push(`${identity.partition}:${projectId}:o:${oid}`);
+    if (cid) lockKeys.push(`${identity.partition}:${projectId}:c:${cid}`);
+  }
+  if (lockKeys.some((k) => inFlightV3PrepareKeys.has(k))) {
+    throw Error('offline_capture_v3_duplicate_pending');
+  }
+  lockKeys.forEach((k) => inFlightV3PrepareKeys.add(k));
+
+  try {
+    const probe = await inspectOfflineDevice(identity);
+    await requireOfflineNativeAcceptance(identity, probe.capability);
     crewReadGuard(identity);
-    const captureOriginId = String((op.crewCapture as { captureOriginId?: unknown }).captureOriginId ?? '');
-    if (nextOriginIds.has(String(desc.originId)) || nextCaptureOrigins.has(captureOriginId)) {
-      throw Error('offline_capture_v3_source_invalid');
-    }
-    nextOriginIds.add(String(desc.originId));
-    nextCaptureOrigins.add(captureOriginId);
-    descriptors.push(desc);
-  }
+    if (!probe.deviceId) throw Error('BLOCKED_NATIVE');
 
-  const journal = await openOfflineJournal(identity);
-  const existingRows = await journal.list();
-  crewReadGuard(identity);
-  for (const row of existingRows) {
-    if (row.projectId !== projectId || row.proof.kind !== PROOF_KIND || row.phase === 'RECONCILED') continue;
-    const prevOps = (JSON.parse(row.body) as { operations?: OfflineRecord[] }).operations ?? [];
-    for (const prev of prevOps) {
-      const prevCaptureOriginId = String((prev.crewCapture as { captureOriginId?: unknown } | undefined)?.captureOriginId ?? '');
-      if (nextOriginIds.has(String(prev.originId)) || nextCaptureOrigins.has(prevCaptureOriginId)) {
-        throw Error('offline_capture_v3_duplicate_pending');
+    const local = await readLocalOfflineSources(identity, projectId, registrationId, probe.deviceId);
+    crewReadGuard(identity);
+    const device = local.device;
+    validateDevice(device, identity, registrationId, probe.deviceId);
+    const binding = deviceBinding(identity, probe.deviceId);
+    const keys = await offlineNative.publicKeys(binding);
+    crewReadGuard(identity);
+    if (keys.signingPublicKey !== device.signingPublicKey || keys.encryptionPublicKey !== device.encryptionPublicKey) {
+      throw Error('offline_key_mismatch');
+    }
+
+    const descriptors: OfflineRecord[] = [];
+    const nextCaptureOrigins = new Set<string>();
+    const nextOriginIds = new Set<string>();
+
+    for (const op of operations) {
+      if (
+        op.schemaVersion !== 3 ||
+        op.kind !== 'CREW_TASK_CAPTURE' ||
+        op.originalActorId !== identity.actor ||
+        op.sourceDeviceId !== probe.deviceId
+      ) {
+        throw Error('offline_capture_v3_source_invalid');
       }
+      const snapshot = local.snapshots.find((s) => s.id === op.snapshotId);
+      if (!snapshot) throw Error('offline_verified_snapshot_not_downloaded');
+      validateSnapshot(snapshot, identity, {
+        id: String(op.snapshotId),
+        taskId: String(op.taskId),
+        assignmentId: String(op.assignmentId),
+        deviceRegistrationId: registrationId,
+        taskVersion: String(op.taskVersion),
+      });
+      validateTaskSourceAgainstOperation(projectId, op, snapshot, taskSource);
+
+      const desc = await describeOfflineOperation(op, sha);
+      crewReadGuard(identity);
+      const captureOriginId = String((op.crewCapture as { captureOriginId?: unknown }).captureOriginId ?? '');
+      if (nextOriginIds.has(String(desc.originId)) || nextCaptureOrigins.has(captureOriginId)) {
+        throw Error('offline_capture_v3_source_invalid');
+      }
+      nextOriginIds.add(String(desc.originId));
+      nextCaptureOrigins.add(captureOriginId);
+      descriptors.push(desc);
     }
-  }
 
-  const batchId = uuidv4();
-  const manifest = canonicalOfflineManifest(projectId, batchId, registrationId, descriptors);
-  const signature = await offlineNative.signManifest(binding, manifest);
-  crewReadGuard(identity);
-  offlineP1363(signature);
-  if (!(await offlineNative.verifyManifest(device.signingPublicKey, manifest, signature))) {
-    throw Error('offline_signature_self_verify_failed');
-  }
-  crewReadGuard(identity);
-  const body = await canonicalOfflineAttached(batchId, registrationId, operations, signature, sha);
-  crewReadGuard(identity);
+    const journal = await openOfflineJournal(identity);
+    const batchId = uuidv4();
+    const manifest = canonicalOfflineManifest(projectId, batchId, registrationId, descriptors);
+    const signature = await offlineNative.signManifest(binding, manifest);
+    crewReadGuard(identity);
+    offlineP1363(signature);
+    if (!(await offlineNative.verifyManifest(device.signingPublicKey, manifest, signature))) {
+      throw Error('offline_signature_self_verify_failed');
+    }
+    crewReadGuard(identity);
+    const body = await canonicalOfflineAttached(batchId, registrationId, operations, signature, sha);
+    crewReadGuard(identity);
 
-  return journal.prepare({
-    id: uuidv4(),
-    identity,
-    projectId,
-    path: `${offlineProjectPath(projectId)}/sync`,
-    key: uuidv4(),
-    body,
-    proof: {
-      kind: PROOF_KIND,
-      sourceBatchId: batchId,
-      registrationId,
-      deviceId: probe.deviceId,
-      manifest,
-      descriptors,
-    },
-  });
+    return await journal.prepare({
+      id: uuidv4(),
+      identity,
+      projectId,
+      path: `${offlineProjectPath(projectId)}/sync`,
+      key: uuidv4(),
+      body,
+      proof: {
+        kind: PROOF_KIND,
+        sourceBatchId: batchId,
+        registrationId,
+        deviceId: probe.deviceId,
+        manifest,
+        descriptors,
+      },
+    });
+  } finally {
+    lockKeys.forEach((k) => inFlightV3PrepareKeys.delete(k));
+  }
 }
 
 /**
@@ -306,6 +406,11 @@ export async function sendSignedCrewCaptureBatch(
   const journal = await openOfflineJournal(authority);
   const rows = await journal.list();
   crewReadGuard(authority);
+  const regId = String(record.proof.registrationId ?? '');
+  if (rows.some((r) => r.projectId === record.projectId && r.proof.kind === 'revocation' && r.proof.registrationId === regId)) {
+    throw Error('offline_device_revocation_requires_online_check');
+  }
+
   let current = rows.find((r) => r.id === record.id);
   if (
     !current ||
