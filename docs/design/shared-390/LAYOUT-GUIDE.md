@@ -133,3 +133,20 @@ Thay vì tách nhiều thẻ nổi nặng nề cho từng mục con, gộp các 
 1. Trong `index.html`: nạp `../shared-390/roadguard-390.css` trước, sau đó nạp `role.css` (chỉ chứa phần đặc thù vai trò, giữ gọn dưới ~60 dòng).
 2. Trong `serve.py` và `pack.cjs`: ánh xạ thêm đường dẫn `../shared-390/roadguard-390.css` để cả server cục bộ lẫn file HTML độc lập offline đều nhúng đúng CSS dùng chung.
 3. Không chép đè toàn bộ `roadguard-390.css` vào từng thư mục vai trò nữa.
+
+### F. Menu chọn màn hình mẫu (`Màn hình <Vai trò>`) & Sheet `Dữ liệu`
+Khớp đúng `studio.js` trong `RoadGuard-Crew-Preview-390.html` (tiêu đề 1 dòng, hàng `.pair` 2 nút pill đầu sheet, sau đó nhóm `<h3>` + lưới 2 cột `.choices` / `.choice`):
+```html
+<p class="hint">16 mục minh họa · Tải lại để bắt đầu lại.</p>
+<div class="pair">
+  <button class="secondary-button" data-action="scenarios"><!-- flask --> Dữ liệu</button>
+  <button class="secondary-button" data-action="toggle-theme-switch"><!-- moon --> Sáng / tối</button>
+</div>
+<h3>Tổng quan</h3>
+<div class="choices">
+  <button class="choice" data-action="jump-screen" data-value="home">Trang chủ</button>
+  <button class="choice" data-action="jump-screen" data-value="missions">Khảo sát</button>
+</div>
+```
+- **Không dùng danh sách dọc 1 cột có mũi tên `>`** cho menu chọn màn hình.
+- Các kịch bản dữ liệu (`Đầy đủ`, `Đang tải`, `Rỗng`, `Lỗi mạng`, `Lỗi 403`, `Cỡ chữ 100/150%`, `Mất mạng`, `Lỗi WebGL`) đặt riêng trong sheet **Dữ liệu** (mở từ nút `Dữ liệu` ở trên) bằng `.scenario-options`.

@@ -214,7 +214,7 @@ function missionCardHtml(m) {
       <i>${icon(gapCount > 0 ? "alert" : "map")}</i>
     </div>
     <div class="task-info grow">
-      <div class="row-between">
+      <div class="row-meta">
         <span class="mono task-code">${esc(m.code)}</span>
         ${chip(st)}
       </div>
@@ -372,18 +372,18 @@ function renderMissions() {
   if (state.scenario === "loading") {
     bodyHtml = [1, 2, 3].map(() => `<div class="skeleton-card"><div class="skeleton-line short"></div><div class="skeleton-line tall"></div><div class="skeleton-line mid"></div></div>`).join("");
   } else if (state.scenario === "forbidden") {
-    bodyHtml = `<div class="notice-box danger">${icon("lock")}<div><strong>Không có quyền truy cập danh sách chuyến bay (403)</strong><br>Tài khoản hoặc phiên làm việc đã thay đổi. Dữ liệu phiên cũ đã được xóa khỏi màn hình.</div></div>
-      <button type="button" class="secondary-cta" data-action="reset-scenario" style="margin-top:12px">Khôi phục phiên Operator mẫu</button>`;
+    bodyHtml = `<div class="repair-note" data-tone="danger">${icon("lock")}<div><strong>Không có quyền truy cập danh sách chuyến bay (403)</strong><br>Tài khoản hoặc phiên làm việc đã thay đổi. Dữ liệu phiên cũ đã được xóa khỏi màn hình.</div></div>
+      <button type="button" class="secondary-button" data-action="reset-scenario" style="margin-top:12px">Khôi phục phiên Operator mẫu</button>`;
   } else if (state.scenario === "error") {
-    bodyHtml = `<div class="notice-box danger">${icon("alert")}<div><strong>Không tải được danh sách chuyến bay (M15)</strong><br>Kết nối máy chủ bị gián đoạn. Không hiển thị nhầm là danh sách trống.</div></div>
-      <button type="button" class="primary-cta" data-action="reset-scenario" style="margin-top:12px">Thử tải lại</button>`;
+    bodyHtml = `<div class="repair-note" data-tone="danger">${icon("alert")}<div><strong>Không tải được danh sách chuyến bay (M15)</strong><br>Kết nối máy chủ bị gián đoạn. Không hiển thị nhầm là danh sách trống.</div></div>
+      <button type="button" class="primary" data-action="reset-scenario" style="margin-top:12px">Thử tải lại</button>`;
   } else if (state.scenario === "empty") {
     bodyHtml = `<div class="panel" style="padding:20px;text-align:center"><strong>Chưa có chuyến bay được giao</strong><p class="hint" style="margin-top:6px">Khi PM phân công tuyến khảo sát Drone mới, chuyến bay sẽ xuất hiện tại đây.</p></div>`;
   } else {
     const list = filteredMissions();
     if (!list.length) {
       bodyHtml = `<div class="panel" style="padding:20px;text-align:center"><strong>Không có chuyến bay khớp bộ lọc</strong><p class="hint" style="margin-top:6px">Thử xóa từ khóa hoặc đặt lại bộ lọc để xem toàn bộ chuyến.</p>
-        <button type="button" class="secondary-cta" data-action="clear-filters" style="margin-top:12px">Xóa bộ lọc</button></div>`;
+        <button type="button" class="secondary-button" data-action="clear-filters" style="margin-top:12px">Xóa bộ lọc</button></div>`;
     } else {
       const gapList = list.filter(m => m.state === "COVERAGE_GAP" || m.legs.some(l => l.state === "NEEDS_SUPPLEMENT"));
       const restList = list.filter(m => !gapList.includes(m));
@@ -438,14 +438,14 @@ function renderMissionDetail() {
   let responseCard = "";
   if (canRespond) {
     const offlineLock = state.offline
-      ? `<div class="notice-box warn">${icon("wifiOff")}<span>Cần kết nối mạng để nhận hoặc từ chối chuyến bay (M17 không chạy ngoại tuyến).</span></div>`
+      ? `<div class="repair-note">${icon("wifiOff")}<span>Cần kết nối mạng để nhận hoặc từ chối chuyến bay (M17 không chạy ngoại tuyến).</span></div>`
       : "";
     const reassignedNote = m.reassigned
-      ? `<div class="notice-box info">${icon("info")}<span>Chuyến bay được chuyển giao lại. Tài khoản này chỉ có quyền xác nhận nhận chuyến.</span></div>`
+      ? `<div class="repair-note" data-tone="info">${icon("info")}<span>Chuyến bay được chuyển giao lại. Tài khoản này chỉ có quyền xác nhận nhận chuyến.</span></div>`
       : "";
 
-    responseCard = `<section class="panel stack-gap" style="padding:16px">
-      <div class="row-between">
+    responseCard = `<section class="panel block" style="padding:16px">
+      <div class="row-meta">
         <h2>Phản hồi chuyến bay (M17)</h2>
         ${chip(st)}
       </div>
@@ -453,25 +453,25 @@ function renderMissionDetail() {
       ${offlineLock}
       <div>
         <span class="field-label">Thiết bị Drone hợp lệ (M32)</span>
-        <button type="button" class="select-trigger" data-action="pick-drone" ${state.offline ? "disabled" : ""}>
+        <button type="button" class="choice-option" data-action="pick-drone" ${state.offline ? "disabled" : ""}>
           <span>${selectedDrone ? esc(selectedDrone.displayName) : "Chọn Drone từ danh sách hợp lệ"}</span>
           ${icon("chevronDown")}
         </button>
       </div>
       <div class="${m.reassigned ? "" : "pair"}">
-        ${m.reassigned ? "" : `<button type="button" class="danger-cta" data-action="open-decline" ${state.offline ? "disabled" : ""}>Từ chối</button>`}
-        <button type="button" class="primary-cta" data-action="accept-mission" ${state.offline || !selectedDrone ? "disabled" : ""}>Nhận chuyến</button>
+        ${m.reassigned ? "" : `<button type="button" class="plain" style="color:var(--danger)" data-action="open-decline" ${state.offline ? "disabled" : ""}>Từ chối</button>`}
+        <button type="button" class="primary" data-action="accept-mission" ${state.offline || !selectedDrone ? "disabled" : ""}>Nhận chuyến</button>
       </div>
       ${!selectedDrone && !state.offline ? `<p class="hint">Chọn một thiết bị Drone hợp lệ trước khi bấm Nhận chuyến.</p>` : ""}
     </section>`;
   }
 
   const gapSummary = m.missingIntervals.length
-    ? `<div class="notice-box danger">${icon("alert")}<div><strong>Thiếu độ phủ theo M19</strong><br>${m.missingIntervals.map(iv => `Dải ${esc(iv.stripId)}: ${fmtKm(iv.fromM)} – ${fmtKm(iv.toM)}`).join("<br>")}</div></div>`
-    : (m.complete ? `<div class="notice-box success">${icon("check")}<span>Độ phủ toàn tuyến đạt yêu cầu (complete = true).</span></div>` : "");
+    ? `<div class="repair-note" data-tone="danger">${icon("alert")}<div><strong>Thiếu độ phủ theo M19</strong><br>${m.missingIntervals.map(iv => `Dải ${esc(iv.stripId)}: ${fmtKm(iv.fromM)} – ${fmtKm(iv.toM)}`).join("<br>")}</div></div>`
+    : (m.complete ? `<div class="repair-note" data-tone="success">${icon("check")}<span>Độ phủ toàn tuyến đạt yêu cầu (complete = true).</span></div>` : "");
 
   const declineInfo = m.state === "DECLINED" && m.declineReason
-    ? `<div class="notice-box warn">${icon("info")}<div><strong>Lý do đã từ chối</strong><br>${esc(m.declineReason)}</div></div>`
+    ? `<div class="repair-note">${icon("info")}<div><strong>Lý do đã từ chối</strong><br>${esc(m.declineReason)}</div></div>`
     : "";
 
   const legsHtml = m.legs.map(leg => {
@@ -490,7 +490,7 @@ function renderMissionDetail() {
     </button>`;
   }).join("");
 
-  byId("workspace").innerHTML = `<div class="stack-gap">
+  byId("workspace").innerHTML = `<div class="screen-stack">
     <section class="panel repair-overview">
       <div class="repair-map">
         <div id="drone-map-mini" class="map-canvas" aria-label="Bản đồ tuyến ${esc(m.code)}"></div>
@@ -558,8 +558,8 @@ function renderLegDetail() {
 
   let stageHtml = "";
   if (up) {
-    stageHtml = `<section class="stage-box" aria-live="polite">
-      <div class="row-between">
+    stageHtml = `<section class="panel block" aria-live="polite">
+      <div class="row-meta">
         <strong>Tiến trình tệp & độ phủ</strong>
         <span class="mono" style="font-size:var(--type-label)">${esc(up.stageLabel)}</span>
       </div>
@@ -570,34 +570,34 @@ function renderLegDetail() {
         <div class="stage-step"><span>3. Nộp clip chặng (M18 → 202)</span><strong>${esc(up.submitStatus)}</strong></div>
         <div class="stage-step"><span>4. Kết quả độ phủ (M19)</span><strong>${esc(up.coverageStatus)}</strong></div>
       </div>
-      ${up.error ? `<div class="notice-box danger">${icon("alert")}<span>${esc(up.error)}</span></div>` : ""}
+      ${up.error ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>${esc(up.error)}</span></div>` : ""}
     </section>`;
   }
 
   let ctaBlock = "";
   if (isDeclinedOrCancelled) {
-    ctaBlock = `<div class="notice-box warn">${icon("lock")}<span>Chuyến bay đã ${m.state === "DECLINED" ? "từ chối" : "hủy"} · Không cho phép nộp clip (A49).</span></div>`;
+    ctaBlock = `<div class="repair-note">${icon("lock")}<span>Chuyến bay đã ${m.state === "DECLINED" ? "từ chối" : "hủy"} · Không cho phép nộp clip (A49).</span></div>`;
   } else if (isLockedVerified) {
-    ctaBlock = `<div class="notice-box success">${icon("check")}<span>Chặng ${leg.order} đã đạt độ phủ. Không còn quyền thay thế clip.</span></div>`;
+    ctaBlock = `<div class="repair-note" data-tone="success">${icon("check")}<span>Chặng ${leg.order} đã đạt độ phủ. Không còn quyền thay thế clip.</span></div>`;
   } else if (isChecking) {
-    ctaBlock = `<div class="stack-gap">
-      <div class="notice-box info">${icon("clock")}<span>M18 đã tiếp nhận (HTTP 202) · Đang kiểm tra clip trên máy chủ. Chưa đánh dấu hoàn tất trước kết quả M19.</span></div>
-      <button type="button" class="primary-cta" data-action="check-m19-result" ${state.offline ? "disabled" : ""}>Kiểm tra kết quả độ phủ (M19)</button>
+    ctaBlock = `<div class="screen-stack">
+      <div class="repair-note" data-tone="info">${icon("clock")}<span>M18 đã tiếp nhận (HTTP 202) · Đang kiểm tra clip trên máy chủ. Chưa đánh dấu hoàn tất trước kết quả M19.</span></div>
+      <button type="button" class="primary" data-action="check-m19-result" ${state.offline ? "disabled" : ""}>Kiểm tra kết quả độ phủ (M19)</button>
     </div>`;
   } else if (isUnknown) {
-    ctaBlock = `<div class="stack-gap">
-      <div class="notice-box warn">${icon("alert")}<span>Chưa xác nhận được kết quả sau khi gửi (UNKNOWN_OUTCOME). Giữ nguyên khóa gửi cũ, tra cứu M19 trước khi phát lại.</span></div>
-      <button type="button" class="primary-cta" data-action="reconcile-unknown" ${state.offline ? "disabled" : ""}>Đối chiếu kết quả (M19)</button>
+    ctaBlock = `<div class="screen-stack">
+      <div class="repair-note">${icon("alert")}<span>Chưa xác nhận được kết quả sau khi gửi (UNKNOWN_OUTCOME). Giữ nguyên khóa gửi cũ, tra cứu M19 trước khi phát lại.</span></div>
+      <button type="button" class="primary" data-action="reconcile-unknown" ${state.offline ? "disabled" : ""}>Đối chiếu kết quả (M19)</button>
     </div>`;
   } else {
     const label = leg.clip ? "Chọn clip thay thế" : "Chọn clip cho chặng này";
-    ctaBlock = `<div class="stack-gap">
-      <button type="button" class="primary-cta" data-action="open-clip-picker">${icon("upload")}<span>${label}</span></button>
-      ${leg.state === "LOCAL_DRAFT" && !state.offline ? `<button type="button" class="secondary-cta" data-action="retry-draft-leg">Tải bản nháp lên ngay</button>` : ""}
+    ctaBlock = `<div class="screen-stack">
+      <button type="button" class="primary" data-action="open-clip-picker">${icon("upload")}<span>${label}</span></button>
+      ${leg.state === "LOCAL_DRAFT" && !state.offline ? `<button type="button" class="secondary-button" data-action="retry-draft-leg">Tải bản nháp lên ngay</button>` : ""}
     </div>`;
   }
 
-  byId("workspace").innerHTML = `<div class="stack-gap">
+  byId("workspace").innerHTML = `<div class="screen-stack">
     <section class="panel repair-overview">
       <div class="repair-map">
         <div id="drone-map-leg" class="map-canvas" aria-label="Bản đồ chặng ${leg.order}"></div>
@@ -614,7 +614,7 @@ function renderLegDetail() {
       </div>
     </section>
 
-    <section class="stack-gap" aria-labelledby="current-clip-title">
+    <section class="screen-stack" aria-labelledby="current-clip-title">
       <h2 id="current-clip-title">Clip hiện tại</h2>
       <button type="button" class="clip-row" data-action="inspect-clip" ${leg.clip ? "" : "disabled"}>
         <span class="clip-thumb">${icon("video")}</span>
@@ -641,7 +641,7 @@ function renderFullMap() {
     ? m.missingIntervals.map(iv => `Dải ${iv.stripId}: ${fmtKm(iv.fromM)} – ${fmtKm(iv.toM)}`).join(" · ")
     : "Không có khoảng thiếu độ phủ";
 
-  byId("workspace").innerHTML = `<div class="stack-gap">
+  byId("workspace").innerHTML = `<div class="screen-stack">
     <div class="map-full">
       <div id="drone-map-full" class="map-canvas" aria-label="Bản đồ toàn tuyến ${esc(m.code)}"></div>
       <span class="repair-place">${icon("map")}<span>${esc(m.code)} · ${m.lengthKm} km</span></span>
@@ -652,11 +652,11 @@ function renderFullMap() {
       <span><i class="legend-gap"></i>Khoảng thiếu (M19)</span>
       <span>MapLibre</span>
     </div>
-    <section class="panel stack-gap" style="padding:14px">
+    <section class="panel block" style="padding:14px">
       <strong>${esc(m.routeLabel)}</strong>
       <p class="hint">${esc(gapText)}. Chỉ dẫn tới tuyến được giao, không tạo điểm tiếp cận Drone.</p>
       <div class="chip-row">
-        ${m.legs.map(l => `<button type="button" class="secondary-cta" style="width:auto;min-height:44px;padding:6px 12px" data-action="open-leg" data-value="${esc(l.legId)}">Chặng ${l.order}</button>`).join("")}
+        ${m.legs.map(l => `<button type="button" class="secondary-button" style="width:auto;min-height:44px;padding:6px 12px" data-action="open-leg" data-value="${esc(l.legId)}">Chặng ${l.order}</button>`).join("")}
       </div>
     </section>
   </div>`;
@@ -1056,7 +1056,7 @@ function openClipPickerSheet() {
   const replaces = leg.clip ? leg.clip.clipId : null;
 
   const options = SAMPLE_CLIPS.map((c, idx) => `
-    <button type="button" class="select-option" data-action="select-sample-clip" data-value="${esc(c.id)}" aria-selected="${idx === 0}">
+    <button type="button" class="choice-option" data-action="select-sample-clip" data-value="${esc(c.id)}" aria-selected="${idx === 0}">
       <span class="grow">
         <strong style="display:block">${esc(c.fileName)}</strong>
         <small>${c.sizeMb} MB · ${c.duration} · ${esc(c.note)}</small>
@@ -1064,23 +1064,20 @@ function openClipPickerSheet() {
       <span class="check-mark">${icon("check")}</span>
     </button>`).join("");
 
-  openSheet(replaces ? "Đối chiếu và nộp clip thay thế" : "Đối chiếu và nộp clip chặng", `<div class="stack-gap">
-    <div class="panel" style="padding:12px;background:var(--surface-subtle)">
+  openSheet(replaces ? "Đối chiếu clip thay thế" : "Đối chiếu clip chặng", `
+    <div class="panel block" style="background:var(--surface-subtle)">
       <div class="line"><span>Chặng mục tiêu</span><strong>Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</strong></div>
       <div class="line"><span>Dải bay (stripId)</span><strong class="mono">${esc(leg.stripId)}</strong></div>
       <div class="line"><span>Phiên bản tuyến</span><strong class="mono">${esc(m.geometryVersion)}</strong></div>
-      ${replaces ? `<div class="line"><span>Thay thế clip (replacesClipId)</span><strong class="mono">${esc(replaces)}</strong></div>` : ""}
+      ${replaces ? `<div class="line"><span>Thay thế clip</span><strong class="mono">${esc(replaces)}</strong></div>` : ""}
     </div>
-    <div>
-      <span class="field-label">Chọn tệp video 4K RGB mẫu</span>
-      <div class="stack-gap" id="clip-choice-list">${options}</div>
-    </div>
+    <h3>Chọn tệp video 4K RGB mẫu</h3>
+    <div class="screen-stack" id="clip-choice-list">${options}</div>
     ${state.offline
-      ? `<div class="notice-box warn">${icon("wifiOff")}<span>Đang mất mạng · Tệp sẽ lưu nháp trên máy theo đúng chặng ${leg.order} và chưa gửi lên máy chủ.</span></div>
-         <button type="button" class="primary-cta" data-action="confirm-clip-upload" data-clip="${esc(SAMPLE_CLIPS[0].id)}">Lưu nháp trên thiết bị</button>`
+      ? `<div class="repair-note">${icon("wifiOff")}<span>Đang mất mạng · Tệp sẽ lưu nháp trên máy theo đúng chặng ${leg.order} và chưa gửi lên máy chủ.</span></div>
+         <button type="button" class="primary" data-action="confirm-clip-upload" data-clip="${esc(SAMPLE_CLIPS[0].id)}">Lưu nháp trên thiết bị</button>`
       : `<p class="hint">Clip cũ được giữ nguyên tới khi M19 xác nhận độ phủ. Không ảnh hưởng các chặng còn lại.</p>
-         <button type="button" class="primary-cta" data-action="confirm-clip-upload" data-clip="${esc(SAMPLE_CLIPS[0].id)}">Xác nhận tải và nộp clip</button>`}
-  </div>`);
+         <button type="button" class="primary" data-action="confirm-clip-upload" data-clip="${esc(SAMPLE_CLIPS[0].id)}">Xác nhận tải và nộp clip</button>`}`);
 }
 
 function runClipUploadFlow(clipId) {
@@ -1149,61 +1146,76 @@ function runClipUploadFlow(clipId) {
 function openM19ResultSheet() {
   const m = missionById(state.missionId);
   const leg = legById(m, state.legId);
-  openSheet("Mô phỏng kết quả đọc lại M19", `<div class="stack-gap">
+  openSheet("Kết quả đọc lại M19", `
     <p class="hint">Chọn kết quả máy chủ trả về cho <strong>Chặng ${leg.order} (${esc(m.code)})</strong> khi gọi M19 (BE B6):</p>
-    <button type="button" class="primary-cta" data-action="resolve-m19-ok">Đạt độ phủ (complete = true)</button>
-    <button type="button" class="secondary-cta" data-action="resolve-m19-stale">Lỗi stale_clip (clip đã đổi ở thiết bị khác)</button>
-    <button type="button" class="secondary-cta" data-action="resolve-m19-gps">GPS đứt / thiếu telemetry khả dụng</button>
-    <button type="button" class="secondary-cta" data-action="resolve-m19-strip">Khác dải bay (strip mismatch)</button>
-    <button type="button" class="secondary-cta" data-action="resolve-m19-gap">Vẫn còn thiếu độ phủ (50 m cuối)</button>
-  </div>`);
+    <button type="button" class="primary" data-action="resolve-m19-ok">Đạt độ phủ (complete = true)</button>
+    <button type="button" class="secondary-button" data-action="resolve-m19-stale">Lỗi stale_clip (clip đã đổi)</button>
+    <button type="button" class="secondary-button" data-action="resolve-m19-gps">GPS đứt / thiếu telemetry</button>
+    <button type="button" class="secondary-button" data-action="resolve-m19-strip">Khác dải bay (strip mismatch)</button>
+    <button type="button" class="secondary-button" data-action="resolve-m19-gap">Vẫn còn thiếu độ phủ (50 m)</button>`);
+}
+
+function openScenariosSheet() {
+  const isLarge = document.documentElement.dataset.fontScale === "150";
+  const sc = [
+    ["ready", "Danh sách đầy đủ"],
+    ["loading", "Đang tải lần đầu"],
+    ["empty", "Danh sách trống"],
+    ["error", "Lỗi tải danh sách"],
+    ["forbidden", "Không có quyền (403)"]
+  ];
+  openSheet("Dữ liệu minh họa", `
+    <p class="hint">Chỉ thay đổi trạng thái bản mẫu trên máy. Không gọi API thật.</p>
+    <div class="scenario-options">
+      ${sc.map(([k, lbl]) => `<button type="button" class="secondary-button" data-action="set-scenario" data-value="${k}" aria-pressed="${state.scenario === k}">${lbl}</button>`).join("")}
+    </div>
+    <h3>Hiển thị & mạng</h3>
+    <div class="pair">
+      <button type="button" class="secondary-button" data-action="set-font" data-value="${isLarge ? "100" : "150"}">Cỡ chữ ${isLarge ? "100%" : "150%"}</button>
+      <button type="button" class="secondary-button" data-action="toggle-offline">${state.offline ? "Bật mạng" : "Thử mất mạng"}</button>
+    </div>
+    <div class="pair">
+      <button type="button" class="secondary-button" data-action="toggle-webgl">${state.simulateWebGLError ? "Bật WebGL" : "Lỗi WebGL"}</button>
+      <button type="button" class="plain" data-action="reset-all">Đặt lại mẫu</button>
+    </div>`);
 }
 
 function openScreenPickerSheet() {
-  const isDark = document.documentElement.dataset.theme === "dark";
-  const isLarge = document.documentElement.dataset.fontScale === "150";
-  openSheet("Màn hình và kịch bản mẫu Drone", `<div class="stack-gap">
-    <div>
-      <span class="field-label">Chuyển nhanh màn hình</span>
-      <div class="stack-gap">
-        <button type="button" class="select-option" data-action="jump-screen" data-value="home"><span>Trang chủ Drone</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-screen" data-value="missions"><span>Khảo sát · Danh sách chuyến (M15)</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-mission" data-value="m-021-uuid"><span>Chi tiết DRN-021 · Cần nộp bù Chặng 3</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-leg" data-mission="m-021-uuid" data-leg="leg-021-3"><span>Chi tiết Chặng 3 · Thay clip (M18/M19)</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-mission" data-value="m-025-uuid"><span>Nhận / Từ chối chuyến DRN-025 (M32/M17)</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-mission" data-value="m-028-uuid"><span>Chuyến giao lại DRN-028 (chỉ có Nhận · chữ dài)</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-screen" data-value="sync"><span>Đồng bộ clip & ngoại lệ</span>${icon("right")}</button>
-        <button type="button" class="select-option" data-action="jump-screen" data-value="profile"><span>Hồ sơ Operator</span>${icon("right")}</button>
-      </div>
-    </div>
-    <div>
-      <span class="field-label">Trạng thái danh sách Khảo sát</span>
-      <div class="chip-row">
-        ${[["ready","Đầy đủ"],["loading","Đang tải"],["empty","Rỗng"],["error","Lỗi mạng"],["forbidden","Lỗi 403"]].map(([k, lbl]) =>
-          `<button type="button" class="secondary-cta" style="width:auto;min-height:42px;padding:6px 12px" data-action="set-scenario" data-value="${k}">${lbl}</button>`
-        ).join("")}
-      </div>
-    </div>
-    <div class="switch-row">
-      <span>Giao diện</span>
-      <div class="seg-mini">
-        <button type="button" data-action="set-theme" data-value="light" aria-pressed="${!isDark}">Sáng</button>
-        <button type="button" data-action="set-theme" data-value="dark" aria-pressed="${isDark}">Tối</button>
-      </div>
-    </div>
-    <div class="switch-row">
-      <span>Cỡ chữ</span>
-      <div class="seg-mini">
-        <button type="button" data-action="set-font" data-value="100" aria-pressed="${!isLarge}">100%</button>
-        <button type="button" data-action="set-font" data-value="150" aria-pressed="${isLarge}">150%</button>
-      </div>
-    </div>
+  const groups = [
+    ["Tổng quan", [
+      ["Trang chủ", "jump-screen", "home"],
+      ["Khảo sát", "jump-screen", "missions"],
+      ["Chờ nhận", "open-waiting-sheet", ""],
+      ["Thông báo", "notices", ""]
+    ]],
+    ["Chuyến bay", [
+      ["Chi tiết chuyến", "jump-mission", "m-021-uuid"],
+      ["Nhận / từ chối", "jump-mission", "m-025-uuid"],
+      ["Chuyến giao lại", "jump-mission", "m-028-uuid"],
+      ["Bản đồ tuyến", "jump-map", "m-021-uuid"]
+    ]],
+    ["Chặng & Clip", [
+      ["Chi tiết chặng", "jump-leg", "m-021-uuid|leg-021-3"],
+      ["Thay clip M18", "jump-clip-picker", "m-021-uuid|leg-021-3"],
+      ["Đọc lại M19", "jump-m19", "m-021-uuid|leg-021-3"],
+      ["Tiêu chuẩn bay", "drone-guide", "0"]
+    ]],
+    ["Thiết bị", [
+      ["Đồng bộ", "jump-screen", "sync"],
+      ["Hàng đợi clip", "sync-queue", ""],
+      ["Hồ sơ", "jump-screen", "profile"],
+      ["Sửa hồ sơ", "edit-profile", ""]
+    ]]
+  ];
+  openSheet("Màn hình Drone", `
+    <p class="hint">16 mục minh họa · Tải lại để bắt đầu lại.</p>
     <div class="pair">
-      <button type="button" class="secondary-cta" data-action="toggle-offline">${state.offline ? "Bật mạng" : "Tắt mạng"}</button>
-      <button type="button" class="secondary-cta" data-action="toggle-webgl">${state.simulateWebGLError ? "Bật WebGL" : "Lỗi WebGL"}</button>
+      <button type="button" class="secondary-button" data-action="open-scenarios">${icon("flask")} Dữ liệu</button>
+      <button type="button" class="secondary-button" data-action="toggle-theme-switch">${icon("moon")} Sáng / tối</button>
     </div>
-    <button type="button" class="danger-cta" data-action="reset-all">Đặt lại dữ liệu mẫu</button>
-  </div>`);
+    ${groups.map(([title, items]) => `<h3>${title}</h3><div class="choices">${items.map(([lbl, act, val]) =>
+      `<button type="button" class="choice" data-action="${act}" data-value="${esc(val)}">${lbl}</button>`
+    ).join("")}</div>`).join("")}`);
 }
 
 /* ---------- Event Delegation ---------- */
@@ -1216,11 +1228,11 @@ document.addEventListener("click", e => {
 
   if (act === "close-sheet") { closeSheet(); return; }
   if (act === "screen-picker") { openScreenPickerSheet(); return; }
+  if (act === "open-scenarios") { openScenariosSheet(); return; }
   if (act === "notices") {
-    openSheet("Thông báo chuyến bay", `<div class="stack-gap">
-      <div class="notice-box danger">${icon("alert")}<div><strong>DRN-021 · Thiếu độ phủ Chặng 3</strong><br>Cần nộp bù đoạn Km7+200 – Km7+450 (dải S1-R).</div></div>
-      <div class="notice-box warn">${icon("inbox")}<div><strong>DRN-028 · Chuyến chuyển giao lại</strong><br>Cần xác nhận nhận chuyến trước 21:00 hôm nay.</div></div>
-    </div>`, btn);
+    openSheet("Thông báo", `
+      <div class="repair-note" data-tone="danger">${icon("alert")}<div><strong>DRN-021 · Thiếu độ phủ Chặng 3</strong><br>Cần nộp bù đoạn Km7+200 – Km7+450 (dải S1-R).</div></div>
+      <div class="repair-note">${icon("inbox")}<div><strong>DRN-028 · Chuyến chuyển giao lại</strong><br>Cần xác nhận nhận chuyến trước 21:00 hôm nay.</div></div>`, btn);
     return;
   }
 
@@ -1283,32 +1295,32 @@ document.addEventListener("click", e => {
   if (act === "reset-scenario") { state.scenario = "ready"; render(); return; }
   if (act === "open-waiting-sheet") {
     const list = waitingMissions();
-    openSheet("Chuyến chờ tiếp nhận", `<div class="stack-gap">${list.map(m =>
-      `<button type="button" class="select-option" data-action="jump-mission" data-value="${esc(m.missionId)}">
+    openSheet("Chuyến chờ tiếp nhận", `<div class="screen-stack">${list.map(m =>
+      `<button type="button" class="choice-option" data-action="jump-mission" data-value="${esc(m.missionId)}">
         <span class="grow"><strong class="mono">${esc(m.code)}</strong> · ${esc(m.title)}<br><small>${m.reassigned ? "Chuyển giao lại · Chỉ nhận" : "Giao mới · Nhận hoặc từ chối"}</small></span>
         ${icon("right")}
       </button>`).join("")}</div>`, btn);
     return;
   }
   if (act === "open-filters") {
-    openSheet("Lọc chuyến bay", `<div class="stack-gap">
+    openSheet("Lọc chuyến bay", `<div class="screen-stack">
       <div>
         <span class="field-label">Trạng thái tiếp nhận</span>
-        <div class="stack-gap">
+        <div class="screen-stack">
           ${[["all","Tất cả"],["waiting","Chờ nhận"],["gap","Cần nộp bù"],["accepted","Đang thực hiện"]].map(([k, lbl]) =>
-            `<button type="button" class="select-option" data-action="apply-filter-status" data-value="${k}" aria-selected="${state.filters.status === k}"><span>${lbl}</span>${state.filters.status === k ? icon("check") : ""}</button>`
+            `<button type="button" class="choice-option" data-action="apply-filter-status" data-value="${k}" aria-selected="${state.filters.status === k}"><span>${lbl}</span>${state.filters.status === k ? icon("check") : ""}</button>`
           ).join("")}
         </div>
       </div>
       <div>
         <span class="field-label">Độ phủ (M19)</span>
-        <div class="stack-gap">
+        <div class="screen-stack">
           ${[["all","Tất cả"],["missing","Còn thiếu độ phủ"],["complete","Đạt đủ độ phủ"]].map(([k, lbl]) =>
-            `<button type="button" class="select-option" data-action="apply-filter-cov" data-value="${k}" aria-selected="${state.filters.coverage === k}"><span>${lbl}</span>${state.filters.coverage === k ? icon("check") : ""}</button>`
+            `<button type="button" class="choice-option" data-action="apply-filter-cov" data-value="${k}" aria-selected="${state.filters.coverage === k}"><span>${lbl}</span>${state.filters.coverage === k ? icon("check") : ""}</button>`
           ).join("")}
         </div>
       </div>
-      <button type="button" class="primary-cta" data-action="close-sheet">Áp dụng</button>
+      <button type="button" class="primary" data-action="close-sheet">Áp dụng</button>
     </div>`, btn);
     return;
   }
@@ -1357,8 +1369,8 @@ document.addEventListener("click", e => {
   if (act === "pick-drone") {
     const m = missionById(state.missionId);
     const cur = state.selectedDroneByMission[m.missionId] || "";
-    openSheet("Chọn Drone hợp lệ (M32)", `<div class="stack-gap">
-      ${ELIGIBLE_DRONES.map(d => `<button type="button" class="select-option" data-action="choose-drone" data-value="${esc(d.droneId)}" aria-selected="${cur === d.droneId}">
+    openSheet("Chọn Drone hợp lệ (M32)", `<div class="screen-stack">
+      ${ELIGIBLE_DRONES.map(d => `<button type="button" class="choice-option" data-action="choose-drone" data-value="${esc(d.droneId)}" aria-selected="${cur === d.droneId}">
         <span class="grow"><strong style="display:block">${esc(d.displayName)}</strong><small>${esc(d.camera)} · RTK</small></span>
         ${cur === d.droneId ? icon("check") : ""}
       </button>`).join("")}
@@ -1387,14 +1399,14 @@ document.addEventListener("click", e => {
   }
   if (act === "open-decline") {
     const m = missionById(state.missionId);
-    openSheet(`Từ chối chuyến ${m.code}`, `<div class="stack-gap">
+    openSheet(`Từ chối chuyến ${m.code}`, `<div class="screen-stack">
       <p class="hint">Gửi M17 (decision = DECLINE, droneId = null). Vui lòng nêu rõ lý do kỹ thuật hoặc thời tiết.</p>
       <div>
         <label class="field-label" for="decline-reason-input">Lý do từ chối</label>
         <textarea id="decline-reason-input" class="text-area" aria-describedby="decline-err" placeholder="Ví dụ: Gió giật mạnh vượt ngưỡng an toàn bay..."></textarea>
         <div id="decline-err" class="field-error" hidden></div>
       </div>
-      <button type="button" class="danger-cta" data-action="confirm-decline">Xác nhận từ chối</button>
+      <button type="button" class="plain" style="color:var(--danger)" data-action="confirm-decline">Xác nhận từ chối</button>
     </div>`, btn);
     return;
   }
@@ -1422,7 +1434,7 @@ document.addEventListener("click", e => {
     const m = missionById(state.missionId);
     const leg = legById(m, state.legId);
     if (!leg.clip) return;
-    openSheet(`Clip chặng ${leg.order}`, `<div class="stack-gap">
+    openSheet(`Clip chặng ${leg.order}`, `<div class="screen-stack">
       <div class="panel" style="padding:14px;background:var(--surface-subtle)">
         <div class="line"><span>Tệp video</span><strong style="overflow-wrap:anywhere">${esc(leg.clip.fileName)}</strong></div>
         <div class="line"><span>Mã clip (clipId)</span><strong class="mono">${esc(leg.clip.clipId)}</strong></div>
@@ -1431,13 +1443,13 @@ document.addEventListener("click", e => {
         <div class="line"><span>Thời điểm tải</span><strong>${fmtTimed(leg.clip.uploadedAt)}</strong></div>
       </div>
       <p class="hint">Video 4K RGB mẫu không phát trực tiếp trong bản xem trước tĩnh.</p>
-      <button type="button" class="primary-cta" data-action="close-sheet">Đóng</button>
+      <button type="button" class="primary" data-action="close-sheet">Đóng</button>
     </div>`, btn);
     return;
   }
   if (act === "open-clip-picker") { openClipPickerSheet(); return; }
   if (act === "select-sample-clip") {
-    byId("clip-choice-list")?.querySelectorAll(".select-option").forEach(el => {
+    byId("clip-choice-list")?.querySelectorAll(".choice-option").forEach(el => {
       el.setAttribute("aria-selected", String(el.dataset.value === val));
     });
     const confirmBtn = sheetContent.querySelector("[data-action='confirm-clip-upload']");
@@ -1549,7 +1561,7 @@ document.addEventListener("click", e => {
   if (act === "sync-queue") {
     const items = queueItems();
     openSheet("Hàng đợi clip", items.length
-      ? `<div class="stack-gap">${items.map(({ mission, leg, upload }) => {
+      ? `<div class="screen-stack">${items.map(({ mission, leg, upload }) => {
           const lst = LEG_STATUS[leg.state] || LEG_STATUS.PENDING;
           return `<button type="button" class="task-choice" data-action="open-mission-leg" data-mission="${esc(mission.missionId)}" data-leg="${esc(leg.legId)}">
             <div class="row-meta">
@@ -1566,7 +1578,7 @@ document.addEventListener("click", e => {
   if (act === "sync-drafts") {
     const unfinished = state.missions.filter(m => m.state === "COVERAGE_GAP" || m.state === "ACCEPTED" || m.state === "CHECKING");
     openSheet("Chuyến đang dở", unfinished.length
-      ? `<div class="stack-gap">${unfinished.map(m => missionCardHtml(m)).join("")}</div>`
+      ? `<div class="screen-stack">${unfinished.map(m => missionCardHtml(m)).join("")}</div>`
       : `<div class="sync-empty"><span class="glyph">${icon("pencil")}</span><h3>Không có chuyến đang dở</h3><p class="hint">Tất cả chuyến đã nhận đều đã đạt độ phủ.</p></div>`, btn);
     return;
   }
@@ -1578,15 +1590,15 @@ document.addEventListener("click", e => {
     return;
   }
   if (act === "sync-demo") {
-    openSheet("Thử trạng thái đồng bộ", `<div class="stack-gap">
+    openSheet("Thử trạng thái đồng bộ", `<div class="screen-stack">
       <p class="hint">Chỉ thay đổi bản mẫu trên máy. Không gửi tệp hay yêu cầu thật.</p>
-      <button type="button" class="select-option" data-action="toggle-offline">
+      <button type="button" class="choice-option" data-action="toggle-offline">
         <span class="grow"><strong>${state.offline ? "Bật lại kết nối mạng" : "Thử mất mạng"}</strong><br><small>${state.offline ? "Đang ngoại tuyến" : "Đang có mạng"}</small></span>${icon(state.offline ? "wifi" : "offline")}
       </button>
-      <button type="button" class="select-option" data-action="sim-unknown">
+      <button type="button" class="choice-option" data-action="sim-unknown">
         <span class="grow"><strong>Mô phỏng Timeout sau POST (UNKNOWN_OUTCOME)</strong><br><small>Giữ khóa gửi cũ, yêu cầu đối chiếu M19</small></span>${icon("alert")}
       </button>
-      <button type="button" class="select-option" data-action="sim-stale">
+      <button type="button" class="choice-option" data-action="sim-stale">
         <span class="grow"><strong>Mô phỏng lỗi stale_clip ở Chặng 3 (DRN-021)</strong><br><small>Nạp lại mã clip mới trước khi thay</small></span>${icon("refresh")}
       </button>
     </div>`, btn);
@@ -1639,8 +1651,8 @@ document.addEventListener("click", e => {
     if (!g) return;
     const rows = state.missions.filter(m => g.states.includes(m.state));
     openSheet(g.title, rows.length
-      ? `<div class="stack-gap">${rows.map(m => missionCardHtml(m)).join("")}</div>`
-      : `<p class="hint">Không có chuyến bay trong mục ${esc(g.title)}.</p><button type="button" class="secondary-cta" data-action="jump-screen" data-value="missions" style="margin-top:10px">Xem danh sách Khảo sát</button>`, btn);
+      ? `<div class="screen-stack">${rows.map(m => missionCardHtml(m)).join("")}</div>`
+      : `<p class="hint">Không có chuyến bay trong mục ${esc(g.title)}.</p><button type="button" class="secondary-button" data-action="jump-screen" data-value="missions" style="margin-top:10px">Xem danh sách Khảo sát</button>`, btn);
     return;
   }
   if (act === "toggle-theme-switch") {
@@ -1742,7 +1754,25 @@ document.addEventListener("click", e => {
   }
   if (act === "jump-leg") {
     closeSheet();
-    state.prevTab = "missions"; state.missionId = btn.dataset.mission; state.legId = btn.dataset.leg; state.screen = "leg"; window.scrollTo(0, 0); render();
+    const [mid, lid] = (val || "").split("|");
+    state.prevTab = "missions"; state.missionId = mid || btn.dataset.mission; state.legId = lid || btn.dataset.leg; state.screen = "leg"; window.scrollTo(0, 0); render();
+    return;
+  }
+  if (act === "jump-map") {
+    closeSheet();
+    state.prevTab = "missions"; state.missionId = val; state.screen = "map"; window.scrollTo(0, 0); render();
+    return;
+  }
+  if (act === "jump-clip-picker") {
+    const [mid, lid] = (val || "").split("|");
+    state.prevTab = "missions"; state.missionId = mid; state.legId = lid; state.screen = "leg"; render();
+    openClipPickerSheet();
+    return;
+  }
+  if (act === "jump-m19") {
+    const [mid, lid] = (val || "").split("|");
+    state.prevTab = "missions"; state.missionId = mid; state.legId = lid; state.screen = "leg"; render();
+    openM19ResultSheet();
     return;
   }
   if (act === "set-scenario") {
