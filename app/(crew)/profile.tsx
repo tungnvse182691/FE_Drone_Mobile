@@ -1,13 +1,19 @@
-import React from 'react';
-import { ActivityIndicator, Alert, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/auth';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
+import { Button } from '../../src/components/Button';
 import { useCrewInbox } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
+import {
+  getMyPhoneNumberReal,
+  getMyProfileReal,
+  saveMyProfileSequential,
+} from '../../src/api/profileApi';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
 
@@ -68,6 +74,75 @@ export default function CrewProfileScreen() {
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
   const logout = useAuthStore((state) => state.logout);
 
+  const [editOpen, setEditOpen] = useState(false);
+  const [loadingProfile, setLoadingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileEtag, setProfileEtag] = useState<string>('');
+  const [initialName, setInitialName] = useState('');
+  const [draftName, setDraftName] = useState('');
+  const [initialPhone, setInitialPhone] = useState('');
+  const [draftPhone, setDraftPhone] = useState('');
+  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const loadEditableProfile = useCallback(async () => {
+    setLoadingProfile(true);
+    setProfileError(null);
+    setProfileMessage(null);
+    try {
+      const [me, phone] = await Promise.all([getMyProfileReal(), getMyPhoneNumberReal()]);
+      const nameVal = (me.data?.displayName ?? user?.full_name ?? '').trim();
+      const phoneVal = (phone.data?.phoneNumber ?? '').trim();
+      setInitialName(nameVal);
+      setDraftName(nameVal);
+      setInitialPhone(phoneVal);
+      setDraftPhone(phoneVal);
+      setProfileEtag(me.etag ?? phone.etag ?? '');
+    } catch {
+      setProfileError('Không tải được thông tin hồ sơ từ máy chủ. Vui lòng thử lại.');
+    } finally {
+      setLoadingProfile(false);
+    }
+  }, [user?.full_name]);
+
+  const handleOpenEditProfile = () => {
+    setEditOpen(true);
+    void loadEditableProfile();
+  };
+
+  const handleSaveProfile = async () => {
+    setSavingProfile(true);
+    setProfileError(null);
+    setProfileMessage(null);
+    const result = await saveMyProfileSequential({
+      initialEtag: profileEtag,
+      currentDisplayName: initialName,
+      nextDisplayName: draftName,
+      currentPhoneNumber: initialPhone,
+      nextPhoneNumber: draftPhone,
+    });
+    setSavingProfile(false);
+    if (result.latestEtag) {
+      setProfileEtag(result.latestEtag);
+    }
+    if (result.savedDisplayName) {
+      setInitialName(result.displayName);
+      setDraftName(result.displayName);
+      useAuthStore.setState((state) =>
+        state.user ? { user: { ...state.user, full_name: result.displayName } } : state,
+      );
+    }
+    if (result.savedPhoneNumber) {
+      setInitialPhone(result.phoneNumber);
+      setDraftPhone(result.phoneNumber);
+    }
+    if (result.ok) {
+      setProfileMessage('Đã cập nhật hồ sơ thành công.');
+      return;
+    }
+    setProfileError(result.message ?? 'Chưa thể cập nhật hồ sơ. Vui lòng thử lại.');
+  };
+
   const handleLogout = () => {
     logout();
     router.replace('/(auth)');
@@ -94,10 +169,7 @@ export default function CrewProfileScreen() {
         router.push('/(auth)/force-change-password');
         return;
       case 'profile':
-        Alert.alert(
-          'Thông tin cá nhân',
-          `Họ tên: ${displayName}\nMã nhân viên: ${user?.employee_code?.trim() || 'Chưa có dữ liệu'}\nVai trò: Kỹ thuật viên sửa chữa\nĐội phụ trách: Chưa có dữ liệu\nTrạng thái hoạt động: Chưa có dữ liệu`,
-        );
+        handleOpenEditProfile();
         return;
       case 'help':
         Alert.alert(
@@ -200,6 +272,98 @@ export default function CrewProfileScreen() {
         RoadGuard • Bê tông Hoàng Hải
       </Text>
       </CrewContentTransition>
+
+      <Modal
+        visible={editOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => { if (!savingProfile) setEditOpen(false); }}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <Text style={[typography.titleMd, styles.modalTitle]}>Sửa hồ sơ</Text>
+              <CrewPressable
+                accessibilityRole="button"
+                accessibilityLabel="Đóng sửa hồ sơ"
+                disabled={savingProfile}
+                onPress={() => setEditOpen(false)}
+                style={styles.modalCloseBtn}
+              >
+                <MaterialIcons name="close" size={22} color={colors.secondary} />
+              </CrewPressable>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.modalBody}>
+              {loadingProfile ? (
+                <View style={styles.modalLoading}>
+                  <ActivityIndicator color={colors.primary} />
+                  <Text style={[typography.bodyMd, styles.meta]}>Đang tải hồ sơ…</Text>
+                </View>
+              ) : (
+                <>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[typography.labelSm, styles.fieldLabel]}>Tên hiển thị</Text>
+                    <TextInput
+                      accessibilityLabel="Tên hiển thị"
+                      value={draftName}
+                      onChangeText={setDraftName}
+                      editable={!savingProfile}
+                      placeholder="Nhập tên hiển thị"
+                      placeholderTextColor={colors.secondary}
+                      style={styles.input}
+                    />
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[typography.labelSm, styles.fieldLabel]}>Số điện thoại</Text>
+                    <TextInput
+                      accessibilityLabel="Số điện thoại"
+                      value={draftPhone}
+                      onChangeText={setDraftPhone}
+                      editable={!savingProfile}
+                      keyboardType="phone-pad"
+                      placeholder="Ví dụ: +84901234567"
+                      placeholderTextColor={colors.secondary}
+                      style={styles.input}
+                    />
+                  </View>
+                  <Text style={[typography.caption, styles.meta]}>
+                    Vai trò: Kỹ thuật viên sửa chữa
+                  </Text>
+                  {profileError ? (
+                    <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.errorText]}>
+                      {profileError}
+                    </Text>
+                  ) : null}
+                  {profileMessage ? (
+                    <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.successText]}>
+                      {profileMessage}
+                    </Text>
+                  ) : null}
+                  <View style={styles.modalActions}>
+                    <Button
+                      appearance="warm"
+                      variant="secondary"
+                      title="Tải lại"
+                      disabled={loadingProfile || savingProfile}
+                      onPress={() => { void loadEditableProfile(); }}
+                      style={styles.modalActionBtn}
+                    />
+                    <Button
+                      appearance="warm"
+                      variant="primary"
+                      title="Lưu thay đổi"
+                      loading={savingProfile}
+                      disabled={loadingProfile || savingProfile}
+                      onPress={() => { void handleSaveProfile(); }}
+                      style={styles.modalActionBtn}
+                    />
+                  </View>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaScreen>
   );
 }
@@ -334,5 +498,74 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: spacing.md,
     marginBottom: spacing.md,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.48)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.lg,
+    borderTopRightRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    maxHeight: '85%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.md,
+  },
+  modalTitle: {
+    color: colors.neutral,
+  },
+  modalCloseBtn: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+  },
+  modalBody: {
+    gap: spacing.md,
+    paddingBottom: spacing.md,
+  },
+  modalLoading: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
+  },
+  fieldGroup: {
+    gap: spacing.xs,
+  },
+  fieldLabel: {
+    color: colors.neutral,
+  },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    color: colors.neutral,
+    backgroundColor: colors.surfaceWarm,
+    ...typography.bodyMd,
+  },
+  errorText: {
+    color: colors.error,
+  },
+  successText: {
+    color: colors.success,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  modalActionBtn: {
+    flex: 1,
   },
 });

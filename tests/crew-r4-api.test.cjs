@@ -1,0 +1,558 @@
+'use strict';
+/**
+ * Crew R4 API & Domain Contract Tests (MOCK fixtures — isolated from live sandbox)
+ * Covers M01–M10, M31, BigInt volumeM3, 3–5 photo rules, FIELD vs NORMAL verification,
+ * Fast Track pinned policy evaluation, 503 fail-closed, and all 36 Crew contract IDs:
+ * A01 A06 A07 A08 A09 A10 A13 A14 A15 A17 A18 A19 A20 A21 A22 A23 A24 A25 A26 A27
+ * A28 A29 A30 A31 A32 A34 A35 A37 A38 A39 A40 A45 A48 H-M01 H-M02 H-M04
+ */
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const ts = require('typescript');
+const axios = require('axios');
+
+const PROJECT_ID = '72f84201-c001-4000-8000-000000000002';
+const ROUTE_ID = '70000000-0000-4000-8000-000000000002';
+const TASK_ID = '70000000-0000-4000-8000-000000000003';
+const CREW_A = '70000000-0000-4000-8000-000000000004';
+const CREW_B = '70000000-0000-4000-8000-000000000005';
+const ASSIGN_A = '70000000-0000-4000-8000-000000000006';
+const ASSIGN_B = '70000000-0000-4000-8000-000000000072';
+const REV_V1 = '70000000-0000-4000-8000-000000000010';
+const DEVICE_ID = '70000000-0000-4000-8000-000000000026';
+const SNAPSHOT_1 = '70000000-0000-4000-8000-000000000023';
+const ANCHOR_1 = '70000000-0000-4000-8000-000000000073';
+const BATCH_1 = '70000000-0000-4000-8000-000000000022';
+const DEFECT_1 = '70000000-0000-4000-8000-000000000015';
+const DEFECT_2 = '70000000-0000-4000-8000-000000000016';
+const TARGET_1 = '70000000-0000-4000-8000-000000000084';
+
+function loadCrewR4Api(adapter) {
+  const calls = [];
+  const client = axios.create({ baseURL: 'http://mock.local/api/v1' });
+  client.defaults.adapter = async (config) => {
+    calls.push({
+      method: (config.method || 'get').toUpperCase(),
+      url: config.url,
+      params: config.params ?? null,
+      body: config.data ? JSON.parse(config.data) : null,
+      ifMatch: config.headers?.get?.('If-Match') ?? config.headers?.['If-Match'] ?? null,
+      idempotencyKey: config.headers?.get?.('Idempotency-Key') ?? config.headers?.['Idempotency-Key'] ?? null,
+    });
+    return adapter(config, calls.length);
+  };
+
+  const modules = new Map();
+  let uuidSeq = 1;
+  function load(rel) {
+    if (modules.has(rel)) return modules.get(rel).exports;
+    const mod = { exports: {} };
+    modules.set(rel, mod);
+    const full = path.join(__dirname, '..', rel);
+    const js = ts.transpileModule(fs.readFileSync(full, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+    }).outputText;
+    vm.runInNewContext(js, {
+      module: mod,
+      exports: mod.exports,
+      BigInt,
+      require: (name) => {
+        if (name === 'axios') return axios;
+        if (name === './client') return { apiClient: client };
+        if (name === './problemDetails') return load('src/api/problemDetails.ts');
+        if (name === '../utils/uuid') return { uuidv4: () => `00000000-0000-4000-8000-${String(uuidSeq++).padStart(12, '0')}` };
+        throw new Error(`Unexpected import: ${name}`);
+      },
+    }, { filename: rel });
+    return mod.exports;
+  }
+
+  return { api: load('src/api/crewTaskR4Api.ts'), calls };
+}
+
+function ok(config, data, status = 200, etag = null) {
+  return { status, statusText: String(status), data, headers: etag ? { etag } : {}, config };
+}
+
+function problem(config, status, code, extra = {}) {
+  return new axios.AxiosError(
+    `HTTP ${status}`,
+    'ERR_BAD_RESPONSE',
+    config,
+    {},
+    {
+      status,
+      statusText: String(status),
+      data: { status, code, correlationId: `corr-${code}`, ...extra },
+      headers: {},
+      config,
+    },
+  );
+}
+
+function makeBeforePhotos(count, baseIdx = 1, withGps = true, baseTs = '2026-12-13T01:00:') {
+  return Array.from({ length: count }, (_, i) => ({
+    fileId: `70000000-0000-4000-8000-${String(400 + baseIdx * 10 + i).padStart(12, '0')}`,
+    captureOriginId: `70000000-0000-4000-8000-${String(1400 + baseIdx * 10 + i).padStart(12, '0')}`,
+    ...(withGps
+      ? {
+          capture: {
+            latitude: 10.77,
+            longitude: 106.7,
+            accuracyMeters: 8,
+            capturedAt: `${baseTs}${String(i * 8).padStart(2, '0')}Z`,
+          },
+        }
+      : { capturedAt: `${baseTs}${String(i * 8).padStart(2, '0')}Z` }),
+  }));
+}
+
+function makePolicyV1() {
+  return {
+    revisionId: REV_V1,
+    revisionNo: 1,
+    effectiveAt: '2026-12-12T23:45:00Z',
+    rules: [
+      { code: 'ALLIGATOR_CRACK', mode: 'NORMAL_ONLY' },
+      {
+        code: 'LONGITUDINAL_CRACK',
+        mode: 'CONDITIONAL',
+        maxOpeningMmExclusive: '3.00',
+        checkIds: ['SINGLE', 'NO_SPALL', 'NO_STEP', 'STABLE', 'TREATMENT_NEEDED', 'SAFE'],
+        methodRef: 'DEMO-CRACK-01',
+      },
+      { code: 'OBLIQUE_CRACK', mode: 'NORMAL_ONLY' },
+      {
+        code: 'POTHOLE',
+        mode: 'CONDITIONAL',
+        maxLengthMm: 500,
+        maxWidthMm: 300,
+        maxDepthMm: 40,
+        maxVolumeM3: '0.006000000',
+        checkIds: ['LOCALIZED', 'BASE_SOUND', 'NO_JOINT_DAMAGE', 'SAFE', 'METHOD_READY'],
+        methodRef: 'DEMO-PATCH-01',
+      },
+      { code: 'REPAIR_PATCH', mode: 'OBSERVE' },
+      {
+        code: 'TRANSVERSE_CRACK',
+        mode: 'CONDITIONAL',
+        maxOpeningMmExclusive: '3.00',
+        checkIds: ['SINGLE', 'NO_SPALL', 'NO_STEP', 'STABLE', 'TREATMENT_NEEDED', 'SAFE'],
+        methodRef: 'DEMO-CRACK-01',
+      },
+    ],
+    methods: [
+      { ref: 'DEMO-CRACK-01', text: 'Bơm keo khe nứt BTXM' },
+      { ref: 'DEMO-PATCH-01', text: 'Vá ổ gà BTXM nhanh' },
+    ],
+    validUntil: null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. Pothole BigInt volumeM3 & Photo Set Rules (3–5)
+// ---------------------------------------------------------------------------
+
+test('[MOCK] BigInt calculatePotholeVolumeM3 computes exact 9-decimal string without float drift (A09, A13, A26)', () => {
+  const { api } = loadCrewR4Api(async () => { throw new Error('no network'); });
+  assert.equal(api.calculatePotholeVolumeM3(500, 300, 40), '0.006000000');
+  assert.equal(api.calculatePotholeVolumeM3(300, 200, 30), '0.001800000');
+  assert.equal(api.calculatePotholeVolumeM3(1, 1, 1), '0.000000001');
+  assert.equal(api.calculatePotholeVolumeM3(1000, 1000, 1000), '1.000000000');
+  assert.equal(api.calculatePotholeVolumeM3(1234, 567, 89), '0.062271342');
+  assert.throws(() => api.calculatePotholeVolumeM3(0, 300, 40), /invalid_pothole_dimensions/);
+  assert.throws(() => api.calculatePotholeVolumeM3(-10, 300, 40), /invalid_pothole_dimensions/);
+  assert.throws(() => api.calculatePotholeVolumeM3(500.5, 300, 40), /invalid_pothole_dimensions/);
+});
+
+test('[MOCK] Photo set enforces 3–5 distinct photos, stop at 5, replace blurry before seal, lock after seal (A22, A23, A30)', () => {
+  const { api } = loadCrewR4Api(async () => { throw new Error('no network'); });
+  const two = makeBeforePhotos(2, 1, true);
+  assert.equal(api.validateCrewPhotoSet(two, { requireGps: true }).ok, false);
+  assert.equal(api.validateCrewPhotoSet(two, { requireGps: true }).code, 'photo_set_incomplete');
+
+  const six = makeBeforePhotos(6, 2, true);
+  assert.equal(api.validateCrewPhotoSet(six, { requireGps: true }).ok, false);
+  assert.equal(api.validateCrewPhotoSet(six, { requireGps: true }).code, 'photo_set_incomplete');
+
+  // Duplicate photo rejected
+  const dup = [two[0], two[1], { ...two[0] }];
+  assert.equal(api.validateCrewPhotoSet(dup, { requireGps: true }).ok, false);
+  assert.equal(api.validateCrewPhotoSet(dup, { requireGps: true }).code, 'photo_set_incomplete');
+
+  // Valid 3 and 5
+  const five = makeBeforePhotos(5, 3, true);
+  assert.equal(api.validateCrewPhotoSet(five, { requireGps: true }).ok, true);
+
+  // Stop adding at 5
+  const extra = makeBeforePhotos(1, 9, true)[0];
+  assert.throws(() => api.addPhotoToCrewSet(five, extra, { sealed: false }), /photo_set_max_reached/);
+
+  // Replace blurry before seal allowed
+  const replaced = api.replacePhotoInCrewSet(five, 1, extra, { sealed: false });
+  assert.equal(replaced.length, 5);
+  assert.equal(replaced[1].fileId, extra.fileId);
+
+  // Sealed set is read-only
+  assert.throws(() => api.addPhotoToCrewSet(makeBeforePhotos(3, 4, true), extra, { sealed: true }), /photo_set_locked/);
+  assert.throws(() => api.replacePhotoInCrewSet(five, 0, extra, { sealed: true }), /photo_set_locked/);
+
+  // Fast Track after photos forbid GPS
+  const afterWithGps = makeBeforePhotos(3, 5, true);
+  assert.equal(api.validateCrewPhotoSet(afterWithGps, { forbidGps: true }).ok, false);
+  const afterNoGps = makeBeforePhotos(3, 5, false);
+  assert.equal(api.validateCrewPhotoSet(afterNoGps, { forbidGps: true }).ok, true);
+});
+
+// ---------------------------------------------------------------------------
+// 2. M01..M06: Inbox 503 fail-closed, Replacement B, Accept Online-Only, Decline A-Only
+// ---------------------------------------------------------------------------
+
+test('[MOCK] M01 fails closed on 503 service_unavailable (NEVER empty list or mock fallback)', async () => {
+  const { api } = loadCrewR4Api(async (config) => {
+    throw problem(config, 503, 'service_unavailable');
+  });
+  await assert.rejects(
+    () => api.listMyCrewTasksR4(),
+    (err) => {
+      const info = api.classifyCrewR4Error(err);
+      assert.equal(info.status, 503);
+      assert.equal(info.code, 'service_unavailable');
+      assert.match(info.message, /503|không khả dụng/i);
+      return true;
+    },
+  );
+});
+
+test('[MOCK] M02/M03/M04/M05: A01, A14, A17, A40, A45 — pinned V1, online-only M03, B accept-only, decline A-only', async () => {
+  const { api, calls } = loadCrewR4Api(async (config) => {
+    if (config.method === 'get' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
+      return ok(config, {
+        taskId: TASK_ID, projectId: PROJECT_ID, routeId: ROUTE_ID, kind: 'MEASURE', state: 'OFFERED',
+        assignmentId: ASSIGN_B, crewId: CREW_B, revisionId: REV_V1,
+        assignedAt: '2026-12-13T00:00:00Z', endsAt: '2026-12-16T00:00:00Z',
+        transferCount: 1, version: 'AAAAAAAAAAI=', actions: ['ACCEPT'], defects: [], packageId: null,
+      }, 200, '"AAAAAAAAAAI="');
+    }
+    if (config.method === 'post' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/accept`) {
+      return ok(config, {
+        taskId: TASK_ID, projectId: PROJECT_ID, routeId: ROUTE_ID, kind: 'MEASURE', state: 'ACCEPTED',
+        assignmentId: ASSIGN_B, crewId: CREW_B, revisionId: REV_V1,
+        assignedAt: '2026-12-13T00:00:00Z', endsAt: '2026-12-16T00:00:00Z',
+        transferCount: 1, version: 'AAAAAAAAAAM=', actions: ['DOWNLOAD', 'WORK'],
+      }, 200, '"AAAAAAAAAAM="');
+    }
+    if (config.method === 'post' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/decline`) {
+      return ok(config, { taskId: TASK_ID, state: 'AWAITING_REPLACEMENT', version: 'AAAAAAAAAAI=' }, 200, '"AAAAAAAAAAI="');
+    }
+    throw new Error(`Unexpected ${config.method} ${config.url}`);
+  });
+
+  // M02 for replacement B
+  const detail = await api.getCrewTaskDetailR4(PROJECT_ID, TASK_ID);
+  assert.equal(detail.data.revisionId, REV_V1);
+  assert.equal(detail.data.transferCount, 1);
+  assert.deepEqual(detail.data.actions, ['ACCEPT']);
+
+  // M04 blocked for B (actions does not include DECLINE)
+  await assert.rejects(
+    () => api.declineCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_B, reason: 'Bận', actions: detail.data.actions }, detail.etag),
+    /replacement_accept_only/,
+  );
+
+  // M03 blocked offline
+  await assert.rejects(
+    () => api.acceptCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_B, deviceId: DEVICE_ID }, detail.etag, undefined, { isOnline: false }),
+    /crew_r4_accept_online_only/,
+  );
+
+  // M03 online succeeds with If-Match + Idempotency-Key + deviceId
+  const accepted = await api.acceptCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_B, deviceId: DEVICE_ID }, detail.etag, 'idem-m03-b', { isOnline: true });
+  assert.equal(accepted.data.state, 'ACCEPTED');
+  assert.equal(calls[1].ifMatch, '"AAAAAAAAAAI="');
+  assert.equal(calls[1].idempotencyKey, 'idem-m03-b');
+  assert.equal(calls[1].body.deviceId, DEVICE_ID);
+
+  // M04 succeeds for A when DECLINE is in actions
+  const declined = await api.declineCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_A, reason: 'Không thể nhận ca', actions: ['ACCEPT', 'DECLINE'] }, '"AAAAAAAAAAE="', 'idem-m04-a');
+  assert.equal(declined.data.state, 'AWAITING_REPLACEMENT');
+});
+
+// ---------------------------------------------------------------------------
+// 3. M07 FIELD vs NORMAL Verification Separation, Fast Track, Observation, Mixed Retry
+// ---------------------------------------------------------------------------
+
+test('[MOCK] M07 strictly separates FIELD (outcome) vs NORMAL (round + verificationTargetId), NEVER both (A08, A21, A34, A37, H-M01, H-M02)', async () => {
+  const { api, calls } = loadCrewR4Api(async (config) => {
+    return ok(config, {
+      batchId: BATCH_1,
+      receipts: [{ clientResultId: '70000000-0000-4000-8000-000000000014', resultId: '70000000-0000-4000-8000-000000000014', defectId: null, status: 'ACCEPTED', code: null, localDefectId: null, timing: null }],
+      normalReviewReady: false,
+      routeReleased: false,
+    });
+  });
+
+  const baseReq = {
+    assignmentId: ASSIGN_A,
+    deviceId: DEVICE_ID,
+    snapshotId: SNAPSHOT_1,
+    revisionId: REV_V1,
+    timeAnchorId: ANCHOR_1,
+    batchId: BATCH_1,
+  };
+
+  // Mixing round + outcome MUST fail closed before network
+  await assert.rejects(
+    () => api.submitCrewTaskResultBatchR4(PROJECT_ID, TASK_ID, {
+      ...baseReq,
+      entries: [{
+        clientResultId: '70000000-0000-4000-8000-000000000014',
+        kind: 'VERIFICATION',
+        verificationTargetId: TARGET_1,
+        outcome: 'NO_DEFECT',
+        round: 2,
+        before: makeBeforePhotos(3, 1, true),
+      }],
+    }),
+    /verification_mode_conflict/,
+  );
+  assert.equal(calls.length, 0);
+
+  // FIELD verification with outcome only -> OK
+  await api.submitCrewTaskResultBatchR4(PROJECT_ID, TASK_ID, {
+    ...baseReq,
+    entries: [{
+      clientResultId: '70000000-0000-4000-8000-000000000014',
+      kind: 'VERIFICATION',
+      verificationTargetId: TARGET_1,
+      outcome: 'NO_DEFECT',
+      before: makeBeforePhotos(3, 1, true),
+      note: 'Đã kiểm tra đúng vị trí',
+    }],
+  }, 'idem-field-1');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.entries[0].outcome, 'NO_DEFECT');
+  assert.equal(calls[0].body.entries[0].round, undefined);
+
+  // NORMAL verification with round + verificationTargetId only -> OK
+  await api.submitCrewTaskResultBatchR4(PROJECT_ID, TASK_ID, {
+    ...baseReq,
+    entries: [{
+      clientResultId: '70000000-0000-4000-8000-000000000014',
+      kind: 'VERIFICATION',
+      verificationTargetId: TARGET_1,
+      round: 2,
+      before: makeBeforePhotos(3, 2, true),
+    }],
+  }, 'idem-normal-ver-1');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.entries[0].round, 2);
+  assert.equal(calls[1].body.entries[0].outcome, undefined);
+});
+
+test('[MOCK] Fast Track policy evaluation: pothole 4 thresholds, crack 2.99 vs 3.00 exclusive, no 24h cap in R4 (A09, A13, A25, A26, A30)', () => {
+  const { api } = loadCrewR4Api(async () => { throw new Error('no network'); });
+  const policy = makePolicyV1();
+
+  // Pothole within 4 thresholds + all checks
+  const potOk = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: {
+      lengthMm: 500, widthMm: 300, depthMm: 40,
+      checklist: { LOCALIZED: true, BASE_SOUND: true, NO_JOINT_DAMAGE: true, SAFE: true, METHOD_READY: true },
+    },
+    windowStartBefore: '2026-12-16T00:00:00Z',
+    performedAt: '2026-12-15T12:00:00Z',
+  });
+  assert.equal(potOk.eligible, true);
+  assert.equal(potOk.volumeM3, '0.006000000');
+
+  // Crack 2.99 < 3.00 -> eligible
+  const crackBelow = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'LONGITUDINAL_CRACK',
+    measurements: {
+      maxOpeningMm: '2.99',
+      checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
+    },
+    windowStartBefore: '2026-12-16T00:00:00Z',
+    performedAt: '2026-12-13T01:00:00Z',
+  });
+  assert.equal(crackBelow.eligible, true);
+
+  // Crack 3.00 == 3.00 -> NOT eligible (exclusive upper bound)
+  const crackEqual = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'LONGITUDINAL_CRACK',
+    measurements: {
+      maxOpeningMm: '3.00',
+      checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
+    },
+    windowStartBefore: '2026-12-16T00:00:00Z',
+    performedAt: '2026-12-13T01:00:00Z',
+  });
+  assert.equal(crackEqual.eligible, false);
+
+  // Expired window blocks new Fast Track
+  const expired = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: {
+      lengthMm: 300, widthMm: 200, depthMm: 30,
+      checklist: { LOCALIZED: true, BASE_SOUND: true, NO_JOINT_DAMAGE: true, SAFE: true, METHOD_READY: true },
+    },
+    windowStartBefore: '2026-12-16T00:00:00Z',
+    performedAt: '2026-12-16T00:00:01Z',
+  });
+  assert.equal(expired.eligible, false);
+  assert.equal(expired.reason, 'fast_track_window_expired');
+});
+
+// ---------------------------------------------------------------------------
+// 4. M08 Progress, M09 Complete (SURVEY/FIELD), M10 Submit-Normal (requiredResultIds)
+// ---------------------------------------------------------------------------
+
+test('[MOCK] M08/M10: reads pendingDefectIds & pendingVerificationTargetIds, submits ONLY requiredResultIds (A06, A15, A18, A19, A20, A28, A29, A31, A32, A34, A35, A37, H-M01, H-M04)', async () => {
+  const { api, calls } = loadCrewR4Api(async (config) => {
+    if (config.method === 'get' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/progress`) {
+      return ok(config, {
+        taskId: TASK_ID,
+        assignmentId: ASSIGN_A,
+        round: 2,
+        receivedIds: ['r-d1-inherited', 'r-d2-r2', 'r-d3-r2', 'r-d4-ft'],
+        pendingDefectIds: [],
+        pendingVerificationTargetIds: [],
+        reworkDefectIds: [DEFECT_2],
+        requiredResultIds: ['r-d2-r2', 'r-d3-r2'],
+        submitted: false,
+        version: 'AAAAAAAAAAM=',
+        nextRound: null,
+        nextEndsAt: null,
+        routeReleased: false,
+        roundDueAt: '2026-12-18T00:00:00Z',
+        batches: [],
+        history: [],
+        timing: null,
+      }, 200, '"AAAAAAAAAAM="');
+    }
+    if (config.method === 'post' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/submit-normal`) {
+      return ok(config, {
+        taskId: TASK_ID, state: 'SUBMITTED', normalReviewReady: true,
+        version: 'AAAAAAAAAAQ=', routeReleased: false,
+        timing: { dueAt: '2026-12-18T00:00:00Z', finishedAt: '2026-12-17T08:00:00Z', receivedAt: '2026-12-17T08:01:00Z', workLate: false, syncLate: false, lateReason: null },
+      }, 200, '"AAAAAAAAAAQ="');
+    }
+    throw new Error(`Unexpected ${config.method} ${config.url}`);
+  });
+
+  const progress = await api.getCrewTaskProgressR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_A, round: 2 });
+  assert.deepEqual(Array.from(api.extractRequiredNormalResultIds(progress.data)), ['r-d2-r2', 'r-d3-r2']);
+
+  // Attempting to include inherited D1 or extra FT D4 MUST be rejected before POST
+  await assert.rejects(
+    () => api.submitNormalCrewTaskR4(
+      PROJECT_ID,
+      TASK_ID,
+      { assignmentId: ASSIGN_A, round: 2, resultIds: ['r-d1-inherited', 'r-d2-r2', 'r-d3-r2'], lateReason: null, finishedAt: '2026-12-17T08:00:00Z' },
+      progress.etag,
+      'idem-m10-bad',
+      progress.data,
+    ),
+    /normal_required_results_mismatch/,
+  );
+
+  // Attempting when pendingVerificationTargetIds is non-empty MUST be rejected
+  await assert.rejects(
+    () => api.submitNormalCrewTaskR4(
+      PROJECT_ID,
+      TASK_ID,
+      { assignmentId: ASSIGN_A, round: 2, resultIds: ['r-d2-r2', 'r-d3-r2'], lateReason: null, finishedAt: '2026-12-17T08:00:00Z' },
+      progress.etag,
+      'idem-m10-pending',
+      { ...progress.data, pendingVerificationTargetIds: [TARGET_1] },
+    ),
+    /package_incomplete/,
+  );
+
+  // Submitting exact requiredResultIds succeeds, routeReleased stays false until Supervisor W31
+  const submitted = await api.submitNormalCrewTaskR4(
+    PROJECT_ID,
+    TASK_ID,
+    { assignmentId: ASSIGN_A, round: 2, resultIds: ['r-d2-r2', 'r-d3-r2'], lateReason: null, finishedAt: '2026-12-17T08:00:00Z' },
+    progress.etag,
+    'idem-m10-ok',
+    progress.data,
+  );
+  assert.equal(submitted.data.normalReviewReady, true);
+  assert.equal(submitted.data.routeReleased, false);
+  assert.deepEqual(calls[1].body.resultIds, ['r-d2-r2', 'r-d3-r2']);
+});
+
+test('[MOCK] M09 SURVEY zero-findings sends [] + zeroFindings=true, and M31 capture-admissions + mixed batch retry (A07, A10, A24, A27, A38, A39, A48)', async () => {
+  const { api, calls } = loadCrewR4Api(async (config) => {
+    if (config.url.endsWith('/complete')) {
+      return ok(config, {
+        taskId: TASK_ID, state: 'COMPLETED', version: 'AAAAAAAAAAI=', routeReleased: true,
+        timing: { dueAt: '2026-12-16T00:00:00Z', finishedAt: '2026-12-13T02:00:00Z', receivedAt: '2026-12-13T02:05:00Z', workLate: false, syncLate: false, lateReason: null },
+      }, 200, '"AAAAAAAAAAI="');
+    }
+    if (config.url.endsWith('/capture-admissions')) {
+      return ok(config, {
+        admissionId: '70000000-0000-4000-8000-000000000069',
+        captureOriginId: '70000000-0000-4000-8000-000000000070',
+        uploadTargetId: TASK_ID,
+      }, 201);
+    }
+    throw new Error(`Unexpected ${config.url}`);
+  });
+
+  const done = await api.completeCrewTaskR4(
+    PROJECT_ID,
+    TASK_ID,
+    { assignmentId: ASSIGN_A, resultIds: [], zeroFindings: true, lateReason: null, finishedAt: '2026-12-13T02:00:00Z' },
+    '"AAAAAAAAAAE="',
+    'idem-m09-empty',
+  );
+  assert.equal(done.data.state, 'COMPLETED');
+  assert.deepEqual(calls[0].body.resultIds, []);
+  assert.equal(calls[0].body.zeroFindings, true);
+
+  const adm = await api.createCrewCaptureAdmissionR4(PROJECT_ID, TASK_ID, {
+    assignmentId: ASSIGN_A, deviceId: DEVICE_ID, snapshotId: SNAPSHOT_1, revisionId: REV_V1, timeAnchorId: ANCHOR_1,
+    originId: '70000000-0000-4000-8000-000000000077', captureOriginId: '70000000-0000-4000-8000-000000000070',
+    clientResultId: '70000000-0000-4000-8000-000000000114', purpose: 'BEFORE',
+    capturedAt: '2026-12-13T01:00:00Z', checksumSha256: 'a'.repeat(64),
+  }, 'idem-m31-1');
+  assert.equal(adm.data.uploadTargetId, TASK_ID);
+
+  // Mixed batch retry splits RETRY entries into new batchId while preserving clientResultId
+  const retryBatch = api.buildRetryBatchFromReceipts(
+    {
+      assignmentId: ASSIGN_A, deviceId: DEVICE_ID, snapshotId: SNAPSHOT_1, revisionId: REV_V1, timeAnchorId: ANCHOR_1,
+      batchId: BATCH_1,
+      entries: [
+        { clientResultId: 'cr-1', kind: 'OBSERVATION' },
+        { clientResultId: 'cr-2', kind: 'OBSERVATION' },
+      ],
+    },
+    [
+      { clientResultId: 'cr-1', resultId: 'srv-1', defectId: DEFECT_1, status: 'ACCEPTED', code: null, localDefectId: null, timing: null },
+      { clientResultId: 'cr-2', resultId: null, defectId: null, status: 'RETRY', code: 'file_not_ready', localDefectId: 'loc-2', timing: null },
+    ],
+    'batch-retry-2',
+  );
+  assert.equal(retryBatch.batchId, 'batch-retry-2');
+  assert.equal(retryBatch.entries.length, 1);
+  assert.equal(retryBatch.entries[0].clientResultId, 'cr-2');
+
+  // NORMAL GPS distance classification (60m / 120m)
+  assert.equal(api.classifyNormalPhotoDistance(59.9), 'OK');
+  assert.equal(api.classifyNormalPhotoDistance(60), 'OK');
+  assert.equal(api.classifyNormalPhotoDistance(85), 'WARNING');
+  assert.equal(api.classifyNormalPhotoDistance(120), 'WARNING');
+  assert.equal(api.classifyNormalPhotoDistance(120.1), 'BLOCKED_OUTSIDE');
+});

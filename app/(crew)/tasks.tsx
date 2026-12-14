@@ -81,6 +81,7 @@ export function crewReadError(error: unknown): string {
   if (status === 403) return 'Bạn không có quyền hoặc không còn được giao nhiệm vụ này.';
   if (status === 409 || status === 412) return 'Dữ liệu nhiệm vụ vừa thay đổi. Vui lòng tải lại để xem phiên bản mới.';
   if (status === 404) return 'Không tìm thấy nhiệm vụ trong phạm vi của bạn.';
+  if (status === 503) return 'Dịch vụ nhiệm vụ tạm thời không khả dụng (503). Vui lòng thử lại sau.';
   return 'Không tải được dữ liệu nhiệm vụ. Vui lòng thử lại.';
 }
 export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true, trace?: CrewTaskOpenTrace) {
@@ -181,7 +182,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
       </CrewPressable>
     </View> : inbox.query.isPending && inbox.enabled ? <Text style={typography.bodyMd}>Đang tải nhiệm vụ…</Text> : null}
     <View style={[styles.inboxBody, tasksPresentation && styles.tasksInboxBody, homePresentation && styles.homeInboxBody]}>
-    {renderCrewInboxNotice(inbox, homePresentation)}
+    {renderCrewInboxNotice(inbox, homePresentation || Boolean(inbox.error))}
     {!inbox.error && !inbox.query.isPending && !inbox.tasks.length ? <Text style={typography.bodyMd}>Chưa có nhiệm vụ được giao.</Text> : null}
     <View style={styles.inboxFooter}>
     {!homePresentation && inbox.query.data?.pages[0]?.asOf ? <View style={styles.inboxTimestamp}>
