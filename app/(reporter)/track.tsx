@@ -2,29 +2,47 @@ import { reporterReportCode } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Card } from '../../src/components/Card';
 import { EmptyState } from '../../src/components/EmptyState';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
+import {
+  reporterReportsOptions,
+  reportItemsFromPages,
+  canShowReportPages,
+  getReporterProgressReal,
+  type ReporterProgressResponseDto,
+} from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { Button } from '../../src/components/reporter/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { publishedRepairProgress } from '../../src/api/reporterProgress';
+import { isReportCompleted, publishedRepairProgress, reportNeedsSupplement } from '../../src/api/reporterProgress';
 
 const LOAD_ERROR = 'Không tải được danh sách phản ánh. Vui lòng thử lại.';
+type TrackFilter = 'all' | 'supplement' | 'in_progress' | 'completed';
+
+function normalizeTrackFilter(raw: unknown): TrackFilter {
+  if (raw === 'supplement' || raw === 'in_progress' || raw === 'completed') return raw;
+  return 'all';
+}
 
 export default function ReporterTrackScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ filter?: string }>();
+  const [activeFilter, setActiveFilter] = useState<TrackFilter>(() => normalizeTrackFilter(params.filter));
+  useEffect(() => {
+    setActiveFilter(normalizeTrackFilter(params.filter));
+  }, [params.filter]);
+
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
   const status = useAuthStore(state => state.status);
@@ -33,7 +51,45 @@ export default function ReporterTrackScreen() {
   const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest'), enabled });
   const { refetch } = query;
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
-  const reports = enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : [];
+  const reports = useMemo(
+    () => (enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : []),
+    [enabled, query.isError, query.isFetchNextPageError, query.error, query.data?.pages],
+  );
+
+  const reportIdsKey = useMemo(() => reports.map((r) => r.id).join(','), [reports]);
+  const [progressState, setProgressState] = useState<{ scope: string; byId: Record<string, ReporterProgressResponseDto> }>({ scope: '', byId: {} });
+  useEffect(() => {
+    if (!enabled || !scope || reports.length === 0 || activeFilter === 'all' || typeof getReporterProgressReal !== 'function') {
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    void Promise.allSettled(
+      reports.slice(0, 20).map(async (r) => ({ id: r.id, data: await getReporterProgressReal(r.id, controller.signal) })),
+    ).then((results) => {
+      if (!active || controller.signal.aborted) return;
+      const next: Record<string, ReporterProgressResponseDto> = {};
+      for (const res of results) {
+        if (res.status === 'fulfilled' && res.value.data) next[res.value.id] = res.value.data;
+      }
+      setProgressState({ scope, byId: next });
+    });
+    return () => { active = false; controller.abort(); };
+  }, [enabled, scope, reportIdsKey, activeFilter]);
+
+  const progressById = progressState.scope === scope ? progressState.byId : {};
+  const visibleReports = useMemo(() => {
+    if (activeFilter === 'all') return reports;
+    return reports.filter((r) => {
+      const m13 = progressById[r.id] ?? null;
+      const done = isReportCompleted(r, m13);
+      const supp = !done && reportNeedsSupplement(m13);
+      if (activeFilter === 'completed') return done;
+      if (activeFilter === 'supplement') return supp;
+      return !done && !supp;
+    });
+  }, [reports, activeFilter, progressById]);
+
   const loading = enabled && query.isFetching && !query.isFetchingNextPage;
   const error = query.isError && enabled ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
   const load = () => { if (enabled) void query.refetch(); };
@@ -75,8 +131,47 @@ export default function ReporterTrackScreen() {
           />
         ) : null}
 
+        {enabled && reports.length > 0 ? (
+          <View style={styles.filterRow} testID="reporter-track-filters">
+            {(
+              [
+                { id: 'all', label: 'Tất cả' },
+                { id: 'supplement', label: 'Cần bổ sung' },
+                { id: 'in_progress', label: 'Đang xử lý' },
+                { id: 'completed', label: 'Hoàn tất' },
+              ] as const
+            ).map((f) => {
+              const selected = activeFilter === f.id;
+              return (
+                <Pressable
+                  key={f.id}
+                  testID={`reporter-track-filter-${f.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setActiveFilter(f.id)}
+                  style={[styles.filterChip, selected && styles.filterChipActive]}
+                >
+                  <Text style={[typography.caption, selected ? styles.filterChipTextActive : styles.filterChipText]}>
+                    {f.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {enabled && !query.isPending && !error && reports.length > 0 && visibleReports.length === 0 ? (
+          <EmptyState
+            icon="filter-list"
+            title="Không có phản ánh phù hợp"
+            message="Không có phản ánh nào thuộc bộ lọc đang chọn."
+            actionLabel="Xem tất cả phản ánh"
+            onAction={() => setActiveFilter('all')}
+          />
+        ) : null}
+
         <View style={styles.list}>
-          {reports.map((report) => {
+          {visibleReports.map((report) => {
             const progress = publishedRepairProgress(report.repairProgress);
             return (
             <AnimatedPressable
@@ -164,6 +259,11 @@ const styles = StyleSheet.create({
   reportDate: { color: colors.secondary, marginRight: spacing.xs },
   description: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Bold' },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginBottom: spacing.xs },
+  filterChip: { minHeight: 40, paddingHorizontal: spacing.sm, borderRadius: radius.full, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  filterChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterChipText: { color: colors.onSurface },
+  filterChipTextActive: { color: colors.onPrimary, fontFamily: 'Roboto-Bold' },
   metaRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
   metaText: { color: colors.secondary },
 });
