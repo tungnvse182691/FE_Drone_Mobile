@@ -1,0 +1,1648 @@
+contract: RG-1214-RC4
+client: MOBILE
+spec: openapi.yaml
+status: PROPOSED
+entrypoints:
+  Crew:
+  - tasks
+  - queue
+  Operator:
+  - missions
+  Reporter:
+  - capture
+  - tracking
+workflows:
+  receive:
+  - tasks
+  - task
+  - bundle
+  - field
+  fastTrack:
+  - field
+  - measure
+  - before
+  - after
+  - queue
+  - media
+  - queue
+  - finish
+  normal:
+  - field
+  - before
+  - after
+  - queue
+  - media
+  - queue
+  - finish
+  - task
+  rework:
+  - task
+  - bundle
+  - field
+  - before
+  - after
+  - queue
+  - finish
+  report:
+  - capture
+  - reportUpload
+  - reportForm
+  - tracking
+  supplement:
+  - tracking
+  - capture
+  - reportUpload
+  - reportForm
+  - tracking
+  flight:
+  - missions
+  - mission
+  - leg
+  - video
+  - leg
+  - coverage
+rules:
+- Chỉ mở hành động đúng quyền do máy chủ trả. Giữ ranh giới dự án, vai trò, đợt dữ liệu và tài khoản.
+- Thời gian lưu UTC. Hiển thị giờ Việt Nam. Chưa có giờ làm đáng tin cậy thì không kết luận thi công trễ.
+- Khi trễ, ghi nhận hồ sơ hợp lệ và báo PM/Supervisor. Không tự kết thúc, mở tuyến, thay người hoặc bắt nhập lý do.
+- NORMAL giao trong hạn giữ nghĩa vụ tới khi Supervisor xác nhận. Không lấy hạn bảo hành đã qua để chặn hoàn thành hoặc
+  làm lại gói cũ.
+- Một người nhận toàn việc. Một khóa theo tuyến cho SURVEY, MEASURE, FIELD hoặc NORMAL. Không tự giải phóng khi mất mạng.
+- Ghim chính sách lúc giao lần đầu. Chỉ xét sửa nhanh mới trong thời hạn nhiệm vụ, chính sách và bảo hành của đoạn. Không
+  giới hạn cứng 24 giờ, không chặn nộp chỉ vì sau 72 giờ.
+- GPS điện thoại ≤60 m. Lỗi mới và điều phối Reporter trong hai mặt cắt đầu cuối và ≤60 m tới tim tuyến. Không tự ghép lỗi
+  theo GPS.
+- Mỗi lỗi khảo sát/đo ≥3 ảnh. Sửa ≥3 trước và ≥3 sau. Chỉ tái sử dụng bộ trước vừa đo cùng lỗi, chuyến và vòng. Không thêm
+  hoặc thay sau chốt.
+- Mức độ để PM xếp ưu tiên. Không quyết định quyền sửa nhanh. Ổ gà dùng dài × rộng × sâu theo mm chia 10^9 ra m³, so đủ
+  bốn giới hạn và checklist. Không nhập thể tích thủ công.
+- Dữ liệu nháp và ảnh phải được lưu trước khi đổi màn. Mất phản hồi thì đọc lại. Không phát lệnh nhận hoặc quyết định tự
+  động với khóa mới.
+defaults:
+  loading: Giữ bộ lọc, hiển thị tiến độ. Chặn bấm lặp khi đang gửi.
+  empty: Hiện trạng thái rỗng theo vai trò. Không dựng dữ liệu giả.
+  offline: Không nhận offline. Chỉ thao tác hiện trường sau nhận online và tải đủ gói. Giữ hàng chờ theo user/assignment/round.
+  errors:
+    '401': Khôi phục phiên theo repo. Không xóa nháp.
+    '403': Ẩn dữ liệu ngoài quyền và dừng thao tác.
+    '404': Kiểm capability và tải lại đối tượng. Không gọi vòng qua API cũ.
+    '409': Đọc code. Tải lại quyền hoặc biên nhận, giữ nháp.
+    '412': Đọc ETag mới, cho người dùng so thay đổi rồi xác nhận lại.
+    '422': Đánh dấu trường sai và giữ dữ liệu còn hợp lệ.
+    '428': Đối chiếu khóa và phiên bản trước khi gửi.
+    429/5xx: Giữ nháp và đối chiếu trạng thái. Tôn trọng Retry-After.
+screens:
+- id: tasks
+  title: Việc của Crew
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/tasks.tsx
+  ui:
+  - Tuyến và loại
+  - Vai trò nhận
+  - Trạng thái máy và máy chủ
+  - Hạn từng vòng
+  onEnter:
+  - operationId: M01
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Chi tiết
+    to: task
+    guard: Có projectId và taskId
+    kind: local
+    roles:
+    - Crew
+  - event: Đồng bộ
+    to: queue
+    guard: Đúng tài khoản
+    kind: local
+    roles:
+    - Crew
+  designNote: Giữ riêng chờ nhận, đã nhận, đang gửi, chờ duyệt và làm lại.
+  offline: Không nhận offline. Chỉ thao tác hiện trường sau nhận online và tải đủ gói. Giữ hàng chờ theo user/assignment/round.
+  cases:
+  - A01
+  - A17
+  - A45
+  errorActions: {}
+- id: task
+  title: Nhận hoặc xem nhiệm vụ
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/wo-detail.tsx
+  - app/(crew)/receiving.tsx
+  ui:
+  - Phạm vi công việc
+  - Người nhận và lần chuyển
+  - Hạn
+  - Quyền được phép
+  onEnter:
+  - operationId: M02
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Nhận
+    operationId: M03
+    to: bundle
+    guard: Online, đúng assignmentId, có ACCEPT và ETag mới
+    roles:
+    - Crew
+    kind: command
+  - event: Từ chối
+    operationId: M04
+    to: tasks
+    guard: Chỉ A có quyền và nêu lý do, B chỉ có Nhận
+    roles:
+    - Crew
+    kind: command
+  - event: Phục hồi
+    operationId: M08
+    to: bundle
+    guard: Đã nhận, đúng vòng hoặc có nextRound
+    roles:
+    - Crew
+    kind: read
+  - event: Mở bản đã lưu
+    to: field
+    guard: Đã có biên nhận và đủ gói của vòng này
+    kind: local
+    roles:
+    - Crew
+  designNote: Mất phản hồi nhận thì đọc lại M02. Không phát lệnh nhận mới hoặc tự nhận trên máy.
+  offline: Chỉ đọc dữ liệu đã lưu. Không xếp hàng nhận hoặc từ chối.
+  cases:
+  - A01
+  - A07
+  - A08
+  - A10
+  - A14
+  - A15
+  - A17
+  - A18
+  - A19
+  - A21
+  - A22
+  - A27
+  - A28
+  - A32
+  - A38
+  - A39
+  - A40
+  - A45
+  - A48
+  errorActions:
+    assignment_revoked: Dừng đồng bộ nguồn cũ, cách ly nháp cục bộ, báo Crew.
+    already_accepted: Đã nhận. Tải lại quyền và bỏ thao tác đổi.
+    replacement_accept_only: Người thay chỉ nhận. Nạp lại quyền.
+- id: bundle
+  title: Chuẩn bị đi hiện trường
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/wo-detail.tsx
+  - app/(crew)/task-map.tsx
+  ui:
+  - Bản chính sách và mốc hiệu lực
+  - Tuyến, đoạn, điểm, phương án
+  - Tiến độ lưu ảnh gốc
+  - Hạn vòng
+  onEnter:
+  - operationId: M05
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Tải ảnh
+    operationId: M06
+    to: bundle
+    guard: Theo từng fileId đã cấp
+    roles:
+    - Crew
+    kind: read
+  - event: Bắt đầu
+    to: field
+    guard: Đã lưu bản chính sách, hình học và ảnh bắt buộc, đúng vòng
+    kind: local
+    roles:
+    - Crew
+  designNote: Không thay chính sách khi nhận muộn. Vòng làm lại chỉ có dòng trả. Tải thiếu có thể tiếp tục.
+  offline: Không nhận offline. Chỉ thao tác hiện trường sau nhận online và tải đủ gói. Giữ hàng chờ theo user/assignment/round.
+  cases:
+  - A01
+  - A07
+  - A08
+  - A15
+  - A18
+  - A21
+  - A23
+  - A26
+  - A30
+  - A31
+  - A34
+  - A39
+  - A45
+  errorActions:
+    assignment_revoked: Dừng đồng bộ nguồn cũ, cách ly nháp cục bộ, báo Crew.
+    policy_mismatch: Tải lại đúng revision của nhiệm vụ, không tự chấm theo bản mới.
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+- id: field
+  title: Bản đồ và danh sách điểm
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/task-map.tsx
+  - app/(crew)/navigation.tsx
+  - app/(crew)/field-discovery.tsx
+  ui:
+  - Vị trí hiện tại
+  - Tim tuyến và hai đầu
+  - Tâm lỗi và vòng 60 m
+  - Điểm đã làm và chưa làm
+  onEnter: []
+  actions:
+  - event: Đo hoặc kiểm tra
+    to: measure
+    guard: Đúng điểm được giao
+    kind: local
+    roles:
+    - Crew
+  - event: Lỗi mới
+    to: measure
+    guard: Trong tuyến, tạo localDefectId độc lập
+    kind: local
+    roles:
+    - Crew
+  - event: Sửa NORMAL
+    to: before
+    guard: Đúng lỗi của gói hoặc vòng REWORK
+    kind: local
+    roles:
+    - Crew
+  - event: Kết thúc hoặc đồng bộ
+    to: queue
+    guard: Có thể không có phát hiện với SURVEY
+    kind: local
+    roles:
+    - Crew
+  designNote: Cho phát hiện mới cả trong NORMAL. Không tự đưa vào gói đã duyệt. FIELD giữ khóa nguồn từng điểm.
+  offline: Tính ngoại tuyến theo hình học đã tải. Không suy đoán vị trí từ ảnh cũ.
+  cases:
+  - A07
+  - A08
+  - A33
+  - A37
+  - A39
+  errorActions: {}
+- id: measure
+  title: Ghi nhận và đánh giá tại chỗ
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/report-defect.tsx
+  - app/(crew)/field-review.tsx
+  ui:
+  - Ảnh đối chiếu
+  - Loại lỗi
+  - Số đo theo đơn vị
+  - Kết quả tính và từng tiêu chí
+  - Kết luận xác minh
+  onEnter: []
+  actions:
+  - event: Có lỗi
+    to: before
+    guard: Đã chọn đúng nguồn và có số đo yêu cầu
+    kind: local
+    roles:
+    - Crew
+  - event: Không thấy lỗi
+    to: before
+    guard: FIELD ghi nhận đúng điểm và chụp bằng chứng xác minh
+    kind: local
+    roles:
+    - Crew
+  designNote: Một tọa độ gốc của lỗi, nhiều ảnh có metadata riêng. Không cho sửa nhanh nếu thiếu điều kiện. VERIFY_ONLY
+    chỉ kiểm hiện trạng.
+  offline: Đọc chính sách đã ghim. Không gọi PM để xin quyền sửa nhanh.
+  cases:
+  - A08
+  - A09
+  - A13
+  - A25
+  - A26
+  - A39
+  errorActions: {}
+- id: before
+  title: Ảnh hiện trạng và trước sửa
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/viewfinder.tsx
+  - app/(crew)/field-review.tsx
+  ui:
+  - Ảnh nguồn
+  - Bộ ảnh trước
+  - Độ chính xác
+  - Quyền sửa nhanh và phương án NORMAL
+  onEnter: []
+  actions:
+  - event: Ghi nhận
+    to: queue
+    guard: Đủ ảnh, kết quả chỉ đo hoặc xác minh
+    kind: local
+    roles:
+    - Crew
+  - event: Tiến hành sửa
+    to: after
+    guard: Đủ bộ trước. NORMAL theo phương án hoặc Fast Track đạt từng điều kiện và còn hiệu lực
+    kind: local
+    roles:
+    - Crew
+  designNote: Ít nhất 3 ảnh khác nội dung cho mỗi lỗi. Khi đo rồi sửa ngay dùng lại ảnh trước cùng dòng, cùng lượt. Không
+    lấy bộ cũ ở chuyến khác.
+  offline: Chốt tệp kèm nguồn ký, hash và thời điểm. Không dùng ảnh chọn từ thư viện để thay bằng chứng.
+  cases:
+  - A22
+  - A23
+  - A30
+  - A31
+  - A34
+  errorActions: {}
+- id: after
+  title: Xác nhận thi công
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/complete.tsx
+  - app/(crew)/repair-correction.tsx
+  - app/(crew)/viewfinder.tsx
+  ui:
+  - Đối chiếu ảnh trước
+  - Đếm ảnh sau riêng
+  - Khoảng cách và cảnh báo NORMAL
+  - Thời điểm hoàn tất
+  onEnter: []
+  actions:
+  - event: Lưu dòng
+    to: queue
+    guard: Có ít nhất 3 ảnh sau hợp lệ và đủ bộ trước
+    kind: local
+    roles:
+    - Crew
+  - event: Chụp lại
+    to: after
+    guard: Chưa chốt bộ ảnh
+    kind: local
+    roles:
+    - Crew
+  designNote: Fast Track chỉ lấy GPS trước. NORMAL từng ảnh sau ≤60 m đạt, trên 60 đến 120 m cảnh báo, trên 120 m chỉ giữ
+    nháp và chụp lại. Không khóa camera.
+  offline: Lưu theo lỗi và vòng hiện tại. Không nâng lỗi mới thành sửa NORMAL.
+  cases:
+  - A18
+  - A30
+  - A31
+  - A32
+  errorActions: {}
+- id: queue
+  title: Hàng đợi và biên nhận
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/sync.tsx
+  - app/(crew)/sync-details.tsx
+  ui:
+  - Số dòng đã nhận
+  - Ảnh chờ tải
+  - Trạng thái từng batch
+  - Lỗi cần thao tác
+  onEnter:
+  - operationId: M08
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Gửi nhật ký
+    operationId: be_post_projects_projectId_offline_sync
+    to: queue
+    guard: Có mạng và nguồn đã ký. Đợi nhận origin trước khi xin admission
+    roles:
+    - Crew
+    kind: command
+  - event: Đối chiếu nguồn
+    operationId: M31
+    to: media
+    guard: Đúng captureOriginId và originId. Từng ảnh riêng
+    roles:
+    - Crew
+    kind: command
+  - event: Gửi dòng
+    operationId: M07
+    to: queue
+    guard: Đã xác minh tệp và nguồn, đọc từng receipt
+    roles:
+    - Crew
+    kind: command
+  - event: Quay về tuyến
+    to: field
+    guard: Còn điểm phải xử lý
+    kind: local
+    roles:
+    - Crew
+  - event: Nộp chuyến
+    to: finish
+    guard: Đối chiếu đủ biên nhận hoặc SURVEY trống
+    kind: local
+    roles:
+    - Crew
+  designNote: Đọc M08 sau mất phản hồi. Ghép theo assignmentId, round, batchId và clientResultId. Chỉ tách batch mới cho
+    phần chưa xong khi đã biết kết quả.
+  offline: Giữ tệp bền vững. Không tạo ảnh bổ sung sau chốt. Không tự mở tuyến.
+  cases:
+  - A06
+  - A08
+  - A09
+  - A10
+  - A13
+  - A14
+  - A15
+  - A18
+  - A19
+  - A20
+  - A21
+  - A22
+  - A23
+  - A25
+  - A26
+  - A27
+  - A28
+  - A30
+  - A31
+  - A32
+  - A34
+  - A37
+  - A38
+  - A39
+  - A40
+  - A48
+  errorActions:
+    assignment_revoked: Dừng đồng bộ nguồn cũ, cách ly nháp cục bộ, báo Crew.
+    invalid_origin: Giữ tệp, kiểm thiết bị và bằng chứng nguồn. Không đổi nguồn hoặc tạo chữ ký giả.
+    policy_mismatch: Tải lại đúng revision của nhiệm vụ, không tự chấm theo bản mới.
+    file_not_ready: Chờ file VERIFIED. Không gửi lại tệp đã hợp lệ.
+    gps_invalid: Thiếu tọa độ hoặc sai số không đạt. Giữ nháp, lấy vị trí mới.
+    normal_photo_outside: Ảnh NORMAL ngoài 120 m. Giữ nháp cùng mã, không xếp hàng.
+    photo_set_locked: Hồ sơ đã chốt. Chỉ tiếp tục đồng bộ đúng ảnh gốc. Không thêm hoặc thay ảnh.
+    photo_set_incomplete: Chưa đủ số ảnh hợp lệ khác nhau. Chụp lại ngay tại hiện trường trước khi chốt.
+- id: media
+  title: Tải ảnh Crew có nguồn ký
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/sync-details.tsx
+  ui:
+  - Nguồn ảnh
+  - Tệp và số phần
+  - Số lần thử
+  - Trạng thái xác minh
+  onEnter: []
+  actions:
+  - event: Mở phiên
+    operationId: M30
+    to: media
+    guard: Đã có admission cho ảnh này
+    roles:
+    - Crew
+    kind: command
+  - event: Lấy URL
+    operationId: M26
+    to: media
+    guard: Dùng partSizeBytes, PUT trực tiếp, lưu ETag từng phần
+    roles:
+    - Crew
+    kind: command
+  - event: Hoàn tất
+    operationId: M27
+    to: media
+    guard: Đủ các phần
+    roles:
+    - Crew
+    kind: command
+  - event: Tra phiên
+    operationId: M28
+    to: media
+    guard: Sau gửi hoặc khi mất phản hồi
+    roles:
+    - Crew
+    kind: read
+  - event: Kiểm tệp
+    operationId: M29
+    to: queue
+    guard: Chờ trạng thái xác minh hợp lệ
+    roles:
+    - Crew
+    kind: read
+  designNote: Không dùng M25 thay cho M30 với ảnh bằng chứng Crew. Không ghi log URL ký hoặc đưa Bearer sang máy lưu trữ.
+  offline: Không nhận offline. Chỉ thao tác hiện trường sau nhận online và tải đủ gói. Giữ hàng chờ theo user/assignment/round.
+  cases:
+  - A22
+  - A30
+  - A46
+  - A48
+  errorActions: {}
+- id: finish
+  title: Chốt chuyến hoặc nộp gói
+  roles:
+  - Crew
+  existingFilesToInspect:
+  - app/(crew)/complete.tsx
+  - app/(crew)/progress.tsx
+  ui:
+  - Biên nhận theo vòng
+  - Còn thiếu
+  - Hạn và lý do trễ tùy chọn
+  onEnter:
+  - operationId: M08
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Hoàn tất chuyến
+    operationId: M09
+    to: tasks
+    guard: SURVEY, MEASURE hoặc FIELD đủ kết quả. SURVEY trống gửi zeroFindings
+    roles:
+    - Crew
+    kind: command
+  - event: Nộp NORMAL
+    operationId: M10
+    to: task
+    guard: Đủ tất cả dòng của vòng, giữ dòng trước đã đạt
+    roles:
+    - Crew
+    kind: command
+  - event: Đồng bộ tiếp
+    to: queue
+    guard: Thiếu receipt
+    kind: local
+    roles:
+    - Crew
+  designNote: M09 cần xác nhận BE. M10 vẫn giữ tuyến tới Supervisor. Khi có vòng mới, cùng Crew tải lại M05.
+  offline: Lưu ý định. Chờ mạng và kiểm lại trước gửi. Không giả lập nộp thành công.
+  cases:
+  - A06
+  - A07
+  - A10
+  - A15
+  - A18
+  - A19
+  - A20
+  - A22
+  - A24
+  - A27
+  - A28
+  - A29
+  - A31
+  - A32
+  - A34
+  - A35
+  - A38
+  - A39
+  - A48
+  errorActions:
+    assignment_revoked: Dừng đồng bộ nguồn cũ, cách ly nháp cục bộ, báo Crew.
+    results_missing: Thiếu điểm phải xác minh hoặc còn dòng chưa có biên nhận.
+    package_incomplete: Chưa đủ dòng trong vòng hiện hành. Xem missingDefectIds.
+- id: capture
+  title: Reporter chụp tại đường
+  roles:
+  - Reporter
+  existingFilesToInspect:
+  - app/(reporter)/capture.tsx
+  ui:
+  - Ảnh và GPS mới
+  - Độ chính xác
+  - Nội dung yêu cầu nếu bổ sung
+  onEnter: []
+  actions:
+  - event: Tải ảnh
+    to: reportUpload
+    guard: Có ảnh gốc, accuracy hợp lệ và biết đang tạo hay bổ sung
+    kind: local
+    roles:
+    - Reporter
+  designNote: Không buộc Reporter chọn dự án. Chỉ kiểm tuyến khi Supervisor điều phối.
+  offline: Giữ nháp và metadata chụp. Không thay bằng tọa độ lúc đồng bộ.
+  cases:
+  - A11
+  errorActions: {}
+- id: reportUpload
+  title: Minh chứng Reporter
+  roles:
+  - Reporter
+  existingFilesToInspect:
+  - app/(reporter)/uploads.tsx
+  ui:
+  - Phần tệp
+  - Trạng thái kiểm tra
+  - Thử lại
+  onEnter: []
+  actions:
+  - event: Mở phiên
+    operationId: M20
+    to: reportUpload
+    guard: Chỉ tệp của Reporter
+    roles:
+    - Reporter
+    kind: command
+  - event: Ký phần
+    operationId: M21
+    to: reportUpload
+    guard: PUT đúng URL, giữ ETag
+    roles:
+    - Reporter
+    kind: command
+  - event: Hoàn thành
+    operationId: M22
+    to: reportUpload
+    guard: Đủ phần
+    roles:
+    - Reporter
+    kind: command
+  - event: Tra lại
+    operationId: M23
+    to: reportUpload
+    guard: Mất phản hồi hoặc chờ xử lý
+    roles:
+    - Reporter
+    kind: read
+  - event: Kiểm file
+    operationId: M24
+    to: reportForm
+    guard: Đúng chủ thể và đã xác minh
+    roles:
+    - Reporter
+    kind: read
+  designNote: Giữ ngữ cảnh reportId khi bổ sung. Không dùng API Crew.
+  offline: Giữ phiên, tệp và tiến độ để tiếp tục.
+  cases:
+  - A11
+  - A43
+  errorActions: {}
+- id: reportForm
+  title: Gửi phản ánh
+  roles:
+  - Reporter
+  existingFilesToInspect:
+  - app/(reporter)/report.tsx
+  - app/(reporter)/report-supplement.tsx
+  ui:
+  - Ảnh đã xác minh
+  - Nội dung
+  - Mã báo cáo nếu bổ sung
+  onEnter: []
+  actions:
+  - event: Tạo
+    operationId: M11
+    to: tracking
+    guard: Chỉ phản ánh mới
+    roles:
+    - Reporter
+    kind: command
+  - event: Bổ sung
+    operationId: M14
+    to: tracking
+    guard: Đúng reportId và yêu cầu hiện hành, dùng ETag M12
+    roles:
+    - Reporter
+    kind: command
+  designNote: Sau bổ sung giữ mã, đọc lại lý do và chờ điều phối lại.
+  offline: Giữ bản nháp, đối soát khi có mạng.
+  cases:
+  - A11
+  - A43
+  errorActions: {}
+- id: tracking
+  title: Theo dõi một báo cáo
+  roles:
+  - Reporter
+  existingFilesToInspect:
+  - app/(reporter)/track.tsx
+  - app/(reporter)/report-detail.tsx
+  ui:
+  - Tiến độ đã công bố
+  - Lý do bổ sung
+  - Từng lỗi liên quan
+  onEnter:
+  - operationId: M12
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  - operationId: M13
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Chụp bổ sung
+    to: capture
+    guard: Có yêu cầu, truyền reportId và giữ bản gốc
+    kind: local
+    roles:
+    - Reporter
+  designNote: Chỉ gọi khi đã có reportId của chính người dùng. repairProgress=null hiển thị đang xử lý. Đợi đủ mọi lỗi trước
+    khi thông báo hoàn tất.
+  offline: Hiển thị thời điểm cập nhật gần nhất.
+  cases:
+  - A11
+  - A16
+  - A18
+  - A33
+  - A43
+  errorActions: {}
+  prerequisiteRead: be_get_reports
+- id: missions
+  title: Nhiệm vụ Drone
+  roles:
+  - Operator
+  existingFilesToInspect:
+  - app/(drone)/requests.tsx
+  ui:
+  - Tuyến
+  - Trạng thái
+  - Số chặng
+  onEnter:
+  - operationId: M15
+    when: Đọc nhiệm vụ theo tài khoản Operator. Không áp chính sách Crew lên Drone. Truyền projectId và missionId cùng dòng
+      sang M16.
+  actions:
+  - event: Mở chuyến
+    to: mission
+    guard: Đã chọn missionId
+    kind: local
+    roles:
+    - Operator
+  designNote: Tách việc mới và chặng cần nộp bù.
+  offline: Danh sách lưu lần cuối.
+  cases:
+  - A12
+  - A46
+  - A49
+  errorActions: {}
+- id: mission
+  title: Nhận chuyến và xem tuyến
+  roles:
+  - Operator
+  existingFilesToInspect:
+  - app/(drone)/request-detail.tsx
+  - app/(drone)/survey-map.tsx
+  - app/(drone)/request-decline.tsx
+  ui:
+  - Tuyến, đoạn và dải
+  - Chặng và độ phủ
+  - Drone đủ điều kiện
+  onEnter:
+  - operationId: M16
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Chọn Drone
+    operationId: M32
+    to: mission
+    guard: Có quyền nhận
+    roles:
+    - Operator
+    kind: read
+  - event: Phản hồi
+    operationId: M17
+    to: mission
+    guard: ACCEPT có droneId hoặc DECLINE có lý do
+    roles:
+    - Operator
+    kind: command
+  - event: Xem chặng
+    to: leg
+    guard: Đã nhận
+    kind: local
+    roles:
+    - Operator
+  designNote: Chỉ đường tới tuyến hoặc đoạn được giao. Bỏ điểm tiếp cận.
+  offline: Đọc dữ liệu đã tải, không giả lập nhận.
+  cases:
+  - A12
+  - A46
+  - A49
+  errorActions:
+    invalid_scope: Kiểm lại tuyến, điểm, chặng và người được chọn.
+- id: leg
+  title: Clip từng chặng
+  roles:
+  - Operator
+  existingFilesToInspect:
+  - app/(drone)/work-package.tsx
+  - app/(drone)/upload.tsx
+  ui:
+  - Dải phụ trách
+  - Clip, telemetry và phiên bản
+  - Lý do bù
+  onEnter:
+  - operationId: M16
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Chuẩn bị tải
+    to: video
+    guard: Có uploadTargetId và legId
+    kind: local
+    roles:
+    - Operator
+  - event: Nộp chặng
+    operationId: M18
+    to: coverage
+    guard: Tệp đã xác minh và đủ dữ liệu GPS. Khi thay cần replacesClipId
+    roles:
+    - Operator
+    kind: command
+  designNote: Đường 10 km có 4 chặng cho toàn tuyến. Không nhân 4 với số đoạn.
+  offline: Lưu clip đúng chặng, giữ clip cũ chờ xác nhận.
+  cases:
+  - A12
+  - A46
+  - A49
+  errorActions:
+    file_not_ready: Chờ file VERIFIED. Không gửi lại tệp đã hợp lệ.
+    stale_clip: Clip đang dùng đã thay đổi. Tải lại chặng.
+- id: video
+  title: Tải video và telemetry
+  roles:
+  - Operator
+  existingFilesToInspect:
+  - app/(drone)/upload.tsx
+  - app/(drone)/sync.tsx
+  ui:
+  - Tiến độ từng phần
+  - Tệp hợp lệ
+  - Thử lại
+  onEnter: []
+  actions:
+  - event: Mở phiên
+    operationId: M25
+    to: video
+    guard: Dùng đích M16 và loại tệp đúng
+    roles:
+    - Operator
+    kind: command
+  - event: Lấy URL
+    operationId: M26
+    to: video
+    guard: PUT từng phần, lưu ETag
+    roles:
+    - Operator
+    kind: command
+  - event: Chốt
+    operationId: M27
+    to: video
+    guard: Đủ các phần
+    roles:
+    - Operator
+    kind: command
+  - event: Phục hồi
+    operationId: M28
+    to: video
+    guard: Tra trạng thái trước khi tạo lại
+    roles:
+    - Operator
+    kind: read
+  - event: Kiểm file
+    operationId: M29
+    to: leg
+    guard: Tệp xác minh xong
+    roles:
+    - Operator
+    kind: read
+  designNote: Không dùng đường dẫn tải tài liệu Reporter hoặc Crew.
+  offline: Lưu tiến độ theo tệp và chặng.
+  cases:
+  - A12
+  - A46
+  - A48
+  errorActions: {}
+- id: coverage
+  title: Độ phủ và nộp bù
+  roles:
+  - Operator
+  existingFilesToInspect:
+  - app/(drone)/work-package.tsx
+  - app/(drone)/survey-map.tsx
+  ui:
+  - Khoảng thiếu theo dải
+  - Clip cần thay
+  - Kết quả
+  onEnter:
+  - operationId: M19
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Nộp lại
+    to: leg
+    guard: Chọn đúng chặng và phiên bản cũ
+    kind: local
+    roles:
+    - Operator
+  - event: Quay về
+    to: missions
+    guard: Giữ trạng thái từ máy chủ
+    kind: local
+    roles:
+    - Operator
+  designNote: Giữ nguyên các chặng đạt. Không tự kết luận chuyến đủ từ số lượng clip.
+  offline: Dữ liệu xem gần nhất.
+  cases:
+  - A12
+  - A46
+  errorActions: {}
+guide: entrypoints là điểm vào theo vai trò. workflows mô tả hành trình liên vai trò, không phải quyền điều hướng trực tiếp.
+  Đọc onEnter khi đã có tham số. Chỉ chuyển theo actions khi guard và quyền hợp lệ. kind=local không gửi API. Đường dẫn
+  hiện tại là vị trí tham khảo.
+operationIndex:
+  M01:
+    tag: Nhận việc và tải gói
+    title: Hộp việc của tôi
+    roles:
+    - Crew
+    screens:
+    - tasks
+    when: Mở danh sách, kéo tải lại hoặc sau thông báo. Chỉ dùng taskId và projectId trả về. Không gộp công việc theo tên
+      đường.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M02:
+    tag: Nhận việc và tải gói
+    title: Chi tiết và quyền thao tác
+    roles:
+    - Crew
+    screens:
+    - task
+    when: Hiện hành động do BE trả. Mất mạng chỉ xem bản lưu. A có ACCEPT và DECLINE, B chỉ ACCEPT. Nếu mất phản hồi lệnh
+      nhận, đối chiếu đúng assignmentId tại đây.
+    errors:
+    - assignment_revoked
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M03:
+    tag: Nhận việc và tải gói
+    title: Nhận online toàn nhiệm vụ
+    roles:
+    - Crew
+    screens:
+    - task
+    when: Chỉ khi đang online và người dùng bấm. Không lưu lệnh để tự nhận sau. Nếu đã nhận nhưng tải thiếu, gọi M05. 409
+      thì làm mới M02. NORMAL đã giao trong hạn vẫn tiếp tục sau khi bảo hành hết. Chưa có xác nhận cuối của Sup thì tuyến
+      còn khóa.
+    errors:
+    - assignment_revoked
+    - already_accepted
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M04:
+    tag: Nhận việc và tải gói
+    title: Từ chối lần giao đầu
+    roles:
+    - Crew
+    screens:
+    - task
+    when: Chỉ A trước khi nhận. Không dùng thao tác này để hủy việc đang thực hiện. Từ chối không tiêu lượt đổi.
+    errors:
+    - replacement_accept_only
+    - already_accepted
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M05:
+    tag: Nhận việc và tải gói
+    title: Tải gói hiện trường đúng bản
+    roles:
+    - Crew
+    screens:
+    - bundle
+    when: Chỉ sau M03. Tải kèm các tệp tham chiếu M06, kiểm đầy đủ trước khi báo sẵn sàng offline. NORMAL nhận approvedItems
+      có defectId, method, checkIds. SURVEY cho phép danh sách rỗng. Khi có vòng làm lại, tải lại hạn và các dòng chưa đạt
+      qua mạng, vẫn cùng phân công. Không nhận nhiệm vụ lần hai. Áp dụng photoRules theo từng lỗi. Dùng bộ trước đã chụp
+      đúng lần đi khi chuyển từ đo sang sửa. validUntil mô tả hạn chuẩn bị, không khóa nộp muộn. Đọc roundDueAt, fastTrackWindows
+      theo đoạn và normalContinuation riêng.
+    errors:
+    - assignment_revoked
+    - policy_mismatch
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M06:
+    tag: Nhận việc và tải gói
+    title: Tải ảnh đối chiếu của việc
+    roles:
+    - Crew
+    screens:
+    - bundle
+    when: Tải lúc chuẩn bị. Kiểm hash tệp thật và lưu theo nhiệm vụ trong vùng riêng. Link hết hạn lấy lại. Không lưu token
+      vào log.
+    errors:
+    - assignment_revoked
+    - evidence_forbidden
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M07:
+    tag: Kết quả và đồng bộ
+    title: Đồng bộ kết quả theo dòng
+    roles:
+    - Crew
+    screens:
+    - queue
+    when: Sau khi ảnh đã xác minh. Đọc từng receipt kể cả HTTP 200. Khi đứt mạng gửi lại đúng batch cũ. Tách phần chưa xong
+      ra batch mới sau khi đã biết kết quả. Đếm riêng từng lỗi, từng giai đoạn. Lỗi đã chốt chỉ thử lại đúng tệp. Nộp dữ
+      liệu muộn vẫn cấp biên nhận. Biên nhận từng dòng không mở tuyến. Mỗi before/after độc lập tối thiểu 3 ảnh khác nhau
+      nếu giai đoạn đó bắt buộc. Không sửa bộ đã chốt. FT chỉ GPS trước, NORMAL kiểm từng ảnh sau. NORMAL đã giao trong
+      hạn vẫn tiếp tục sau khi bảo hành hết. Chưa có xác nhận cuối của Sup thì tuyến còn khóa.
+    errors:
+    - assignment_revoked
+    - policy_mismatch
+    - file_not_ready
+    - gps_invalid
+    - normal_photo_outside
+    - photo_set_locked
+    - photo_set_incomplete
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M08:
+    tag: Kết quả và đồng bộ
+    title: Khôi phục biên nhận và tiến độ
+    roles:
+    - Crew
+    screens:
+    - task
+    - queue
+    - finish
+    when: Sau khi mất phản hồi, vào lại ứng dụng hoặc trước kết thúc. Không xóa ảnh cho đến khi đối chiếu receipt. Dùng
+      danh sách rework để chỉ mở đúng lỗi phải sửa lại. Đọc nextRound và nextEndsAt khi có vòng mới. Không có danh sách
+      yêu cầu tải thêm ảnh. Kiểm tra timing và routeReleased sau khi phục hồi mạng. Không dùng hết hạn hoặc biên nhận lẻ
+      để mở tuyến. Tra theo assignmentId, round, batchId. Ghép clientResultId với resultId và localDefectId với defectId.
+      Gửi lại y nguyên nếu chưa biết kết quả.
+    errors:
+    - assignment_revoked
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M09:
+    tag: Kết quả và đồng bộ
+    title: Kết thúc khảo sát, đo hoặc xác minh
+    roles:
+    - Crew
+    screens:
+    - finish
+    when: Chờ đồng bộ đầy đủ. SURVEY trống gửi [] và zeroFindings=true. FIELD phải có kết luận từng điểm, cả khi không có
+      lỗi. Không dùng để đóng NORMAL. Chỉ mở tuyến khi máy chủ xác nhận kết thúc đủ chuyến. Quá hạn vẫn nộp, lateReason
+      là tùy chọn.
+    errors:
+    - results_missing
+    - assignment_revoked
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M10:
+    tag: Kết quả và đồng bộ
+    title: Nộp toàn gói NORMAL
+    roles:
+    - Crew
+    screens:
+    - finish
+    when: Chỉ gửi khi mọi dòng bắt buộc đủ ảnh. Offline lưu dự định nộp. Vòng sau chỉ gửi kết quả làm lại và BE kế thừa
+      những dòng đạt. Không nhả tuyến. Chấp nhận nộp trễ. lateReason là tùy chọn. Tiếp tục giữ tuyến trong thời gian PM
+      duyệt và tới khi Sup xác nhận. NORMAL đã giao trong hạn vẫn tiếp tục sau khi bảo hành hết. Chưa có xác nhận cuối của
+      Sup thì tuyến còn khóa.
+    errors:
+    - package_incomplete
+    - assignment_revoked
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M11:
+    tag: Phản ánh Reporter
+    title: Tạo phản ánh
+    roles:
+    - Reporter
+    screens:
+    - reportForm
+    when: Sau khi M24 xác nhận tệp Reporter. Ảnh đầu giữ vị trí chụp và accuracy. Dùng đúng DTO, không tự gửi projectId
+      hoặc defectId. Lưu id và ETag.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M12:
+    tag: Phản ánh Reporter
+    title: Đọc phản ánh của tôi
+    roles:
+    - Reporter
+    screens:
+    - tracking
+    when: Mở báo cáo của chính Reporter. BE trả UNASSIGNED hoặc ASSIGNED theo projectId của Case hiện hành. Dùng ETag của
+      báo cáo cho M14. Trạng thái yêu cầu bổ sung và tiến độ từng lỗi lấy từ M13, không gán thêm giá trị cho routingStatus.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M13:
+    tag: Phản ánh Reporter
+    title: Lý do bổ sung và tiến độ đã công bố
+    roles:
+    - Reporter
+    screens:
+    - tracking
+    when: Chỉ đọc báo cáo của chính mình. Nếu có supplementRequest gồm requestId, reasonCode, message thì mở M14. Không
+      hiển thị ảnh hoặc dữ liệu nội bộ của người khác.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M14:
+    tag: Phản ánh Reporter
+    title: Bổ sung vào cùng báo cáo
+    roles:
+    - Reporter
+    screens:
+    - reportForm
+    when: Tải tệp mới trước. Giữ reportId ban đầu, không tạo Report khác. Nạp lại M12/M13. BE đưa hồ sơ về hàng chờ đánh
+      giá lại vị trí. Giữ reportId, ảnh gốc và bổ sung trong evidence. Liên kết ảnh bổ sung theo supplementId. Phải tải
+      lại M12/M13 để kiểm kết quả và yêu cầu mới.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M15:
+    tag: Chuyến bay và độ phủ
+    title: Danh sách nhiệm vụ Drone
+    roles:
+    - Operator
+    screens:
+    - missions
+    when: Đọc nhiệm vụ theo tài khoản Operator. Không áp chính sách Crew lên Drone. Truyền projectId và missionId cùng dòng
+      sang M16.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M16:
+    tag: Chuyến bay và độ phủ
+    title: Xem tuyến và từng chặng
+    roles:
+    - Operator
+    screens:
+    - mission
+    - leg
+    when: Dẫn đường tới tuyến hoặc đoạn được giao. Tô rõ khoảng km và dải thiếu. Không hỏi điểm tiếp cận.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M17:
+    tag: Chuyến bay và độ phủ
+    title: Nhận hoặc từ chối chuyến bay
+    roles:
+    - Operator
+    screens:
+    - mission
+    when: Nhận một lần. Từ chối dùng DECLINE, droneId=null và lý do. Chọn Drone theo danh sách đủ điều kiện hiện có.
+    errors:
+    - invalid_scope
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M18:
+    tag: Chuyến bay và độ phủ
+    title: Nộp một phiên bản clip cho chặng
+    roles:
+    - Operator
+    screens:
+    - leg
+    when: Mỗi chặng một clip đang dùng. telemetryFileId có thể null khi GPS nhúng đạt. Khi thay, điền replacesClipId từ
+      M19 và tải lại ETag. Không xóa bản cũ trên máy trước xác nhận.
+    errors:
+    - file_not_ready
+    - stale_clip
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M19:
+    tag: Chuyến bay và độ phủ
+    title: Xem kết quả kiểm tra và nộp bù
+    roles:
+    - Operator
+    screens:
+    - coverage
+    when: Đọc sau 202, khi quay lại hoặc được yêu cầu bổ sung. Chỉ đưa chặng bị thiếu về M18. Hết khoảng thiếu mới báo đủ
+      độ phủ. Không tự coi AI đã duyệt.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M20:
+    tag: Tệp Reporter
+    title: Tạo phiên tải tệp
+    roles:
+    - Reporter
+    screens:
+    - reportUpload
+    when: Lưu id là uploadId, fileId tách riêng. Chia theo partSizeBytes do BE trả. Reporter không gửi projectId, purpose
+      hoặc targetId.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M21:
+    tag: Tệp Reporter
+    title: Lấy URL tải từng phần
+    roles:
+    - Reporter
+    screens:
+    - reportUpload
+    when: PUT từng phần bằng client lưu trữ riêng. Đọc ETag từng part, không gửi cookie hay token tới storage. Hết hạn xin
+      URL mới cho đúng phần thiếu.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M22:
+    tag: Tệp Reporter
+    title: Kết thúc multipart
+    roles:
+    - Reporter
+    screens:
+    - reportUpload
+    when: Sắp partNumber tăng dần, dùng eTag thật từ storage. 202 mới tiếp nhận. Mất phản hồi đọc lại phiên, không khởi
+      tạo upload mới.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M23:
+    tag: Tệp Reporter
+    title: Theo dõi phiên
+    roles:
+    - Reporter
+    screens:
+    - reportUpload
+    when: Chờ VERIFIED, tạm dừng khi mất mạng. Khi lỗi cuối giữ tệp gốc và hiện lý do. Tải metadata theo fileId.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M24:
+    tag: Tệp Reporter
+    title: Đối chiếu tệp đã xác minh
+    roles:
+    - Reporter
+    screens:
+    - reportUpload
+    when: So kích thước, checksum, MIME và id. Lấy version của file làm fileVersion. Chỉ ghép vào nghiệp vụ sau bước này.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M25:
+    tag: Tệp hiện trường và Drone
+    title: Tạo phiên tải tệp
+    roles:
+    - Crew
+    - Operator
+    screens:
+    - video
+    when: Lưu id là uploadId, fileId tách riêng. Chia theo partSizeBytes do BE trả. Mẫu Crew dùng BEFORE cho nhiệm vụ mới.
+      Operator dùng SURVEY_VIDEO hoặc TELEMETRY với đích của nhiệm vụ bay. Ràng buộc targetId mới cần BE hỗ trợ. Đích Crew
+      mới là taskId theo hợp đồng đích. Với Drone dùng uploadTargetId M16. Không mặc định bộ kiểm quyền hiện tại đã hỗ trợ
+      đích mới. Tệp tải thông thường không tự tạo quyền nộp bằng chứng Crew. Dùng M31 và M30 cho ảnh hiện trường theo điều
+      kiện nguồn.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M26:
+    tag: Tệp hiện trường và Drone
+    title: Lấy URL tải từng phần
+    roles:
+    - Crew
+    - Operator
+    screens:
+    - media
+    - video
+    when: PUT từng phần bằng client lưu trữ riêng. Đọc ETag từng part, không gửi cookie hay token tới storage. Hết hạn xin
+      URL mới cho đúng phần thiếu.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M27:
+    tag: Tệp hiện trường và Drone
+    title: Kết thúc multipart
+    roles:
+    - Crew
+    - Operator
+    screens:
+    - media
+    - video
+    when: Sắp partNumber tăng dần, dùng eTag thật từ storage. 202 mới tiếp nhận. Mất phản hồi đọc lại phiên, không khởi
+      tạo upload mới.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  M28:
+    tag: Tệp hiện trường và Drone
+    title: Theo dõi phiên
+    roles:
+    - Crew
+    - Operator
+    screens:
+    - media
+    - video
+    when: Chờ VERIFIED, tạm dừng khi mất mạng. Khi lỗi cuối giữ tệp gốc và hiện lý do. Tải metadata theo fileId.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M29:
+    tag: Tệp hiện trường và Drone
+    title: Đối chiếu tệp đã xác minh
+    roles:
+    - Crew
+    - Operator
+    screens:
+    - media
+    - video
+    when: So kích thước, checksum, MIME và id. Lấy version của file làm fileVersion. Chỉ ghép vào nghiệp vụ sau bước này.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  M30:
+    tag: Nguồn ảnh Crew
+    title: Tải bằng chứng theo nguồn offline đã cấp
+    roles:
+    - Crew
+    screens:
+    - media
+    when: Chỉ khi đã có admission và captureOrigin hợp lệ theo luồng nguồn ký hiện hữu. Sau đó M26–M29. Không đổi người
+      tạo gốc thành người tải. Không tự cấp admissionId.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M31:
+    tag: Nguồn ảnh Crew
+    title: Đối chiếu quyền tải ảnh đã khai báo offline
+    roles:
+    - Crew
+    screens:
+    - queue
+    when: Sau khi hàng đợi ký hiện có đã gửi POST /api/v1/projects/{projectId}/offline/sync và BE ghi nguồn hợp lệ. Tra
+      bằng originId và captureOriginId. Nếu đã có admission tương ứng dùng thẳng M30. Không tự tạo chữ ký mới, không dùng
+      manifest chuyển thiết bị thay nguồn trực tiếp. Mỗi ảnh có captureOriginId riêng. Kiểm đúng lần đi, dòng và giai đoạn.
+      Chỉ tải lại cùng nội dung khi hàng chờ mất mạng. Cả khi có mạng, Crew dùng cùng luồng nguồn ký đã xác thực. Gắn từng
+      ảnh với chuyến, vòng, giai đoạn và mã băm trước khi chốt. Không gắn GPS mới vào ảnh cũ.
+    errors:
+    - assignment_revoked
+    - invalid_origin
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  M32:
+    tag: Chuyến bay và độ phủ
+    title: Danh sách Drone hợp lệ
+    roles:
+    - Operator
+    screens:
+    - mission
+    when: Nạp khi nhận chuyến, chọn từ danh sách rồi gửi M17. Không hiển thị vị trí tiếp cận.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  be_post_projects_projectId_offline_sync:
+    tag: Nguồn ảnh Crew
+    title: Gửi nhật ký đã ký qua client hiện hữu
+    roles:
+    - Crew
+    screens:
+    - queue
+    when: Dùng dịch vụ chữ ký hiện hữu. Chỉ gửi dữ liệu của lần phân công đã nhận online. Không tạo FIELD_ACCEPT. Đọc biên
+      nhận nguồn trước M31. Tính tương thích nghiệp vụ mới cần BE xác nhận.
+    errors:
+    - '400'
+    - '401'
+    - '403'
+    - '404'
+    - '409'
+    - '415'
+    - '428'
+    - '500'
+contractRevision: RC4.1-PROPOSED
+prerequisiteReads:
+- operationId: be_get_reports
+  path: /api/v1/reports
+  method: GET
+  parameters:
+  - name: pageSize
+    in: query
+    schema:
+      type: integer
+      format: int32
+      default: 20
+  - name: cursor
+    in: query
+    schema:
+      type: string
+  responseDto: OwnReportPageDto
+  status: REFERENCE
+  before:
+  - M12
+  - M13
+  mapping: Reporter chưa có reportId thì đọc trang của mình, items[].id → reportId. Theo nextCursor đến null. Không chọn
+    hộ dòng đầu.

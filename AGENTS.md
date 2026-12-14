@@ -9,7 +9,7 @@ Entrypoint cho mọi agent. Chỉ đọc thêm nguồn đúng task; không nạp
 **Chuẩn đã duyệt 14/12/2026** dùng [Crew tại `1b35a5a`](docs/design/crew-390/reference/README.md) làm mẫu chung cho Crew, Drone Operator, Reporter và Auth. Mở [$roadguard-mobile-ui](.agents/skills/roadguard-mobile-ui/SKILL.md) trước khi thiết kế, sửa UI hay gắn API vào màn. Nếu phiên không tự nạp skill, mở trực tiếp file đã liên kết.
 
 1. Đọc [DESIGN mục 1A–1C](skills/DESIGN.md) và mở ảnh gần nhất trong gallery. Chọn kiểu màn theo quyết định người dùng cần đưa ra. Giữ bảng màu Web Hoàng Hải, kiểu chữ, mật độ, thanh dưới và cách phản hồi tương ứng. Không sao chép quyền, tab, KPI hoặc trạng thái Crew sang vai trò khác.
-2. Dùng [phiếu và prompt mẫu](.agents/skills/roadguard-mobile-ui/assets/screen.md). Nếu có dữ liệu, đối chiếu [API theo vai trò](.agents/skills/roadguard-mobile-ui/references/api.md) với gói bàn giao và BE đã pin trước khi nối màn. Mọi nhãn, số và nút phải có nguồn hoặc được ghi rõ là mô phỏng.
+2. Dùng [phiếu và prompt mẫu](.agents/skills/roadguard-mobile-ui/assets/screen.md). Nếu có dữ liệu, đối chiếu [API theo vai trò](.agents/skills/roadguard-mobile-ui/references/api.md) với [chỉ mục nguồn BE RC4.1 & B3/B4](docs/roadguard/CURRENT.md) và BE đã pin trước khi nối màn. Mọi nhãn, số và nút phải có nguồn hoặc được ghi rõ là mô phỏng.
 3. Áp dụng [rule kiểm UI](.agents/rules/mobile-ui.md). Màn mới làm preview Chrome 390 px để duyệt trước. Chỉ tích hợp thật khi được giao. Phân biệt kết quả kiểm preview, HTTP và native. Không yêu cầu duyệt lại phần đã chốt.
 
 ## 1. Authority và phạm vi
@@ -99,7 +99,7 @@ Thực hiện **Implement → Verify → Review → Commit**, rồi chủ độn
 
 | Task | Nguồn cần đọc |
 |---|---|
-| API/logic/nghiệp vụ | AGENTS + `skills/roadguard/SKILL.md` + contract/source đúng operation |
+| API/logic/nghiệp vụ | AGENTS + `docs/roadguard/CURRENT.md` + `skills/roadguard/SKILL.md` + contract/source đúng operation |
 | Sửa hoặc kiểm thử/review UI | AGENTS + phần liên quan `skills/DESIGN.md`; bắt buộc UI/UX Pro Max, thêm skill chuyên biệt nếu cần và roadguard nếu chạm nghiệp vụ |
 | Visual direction/hierarchy/targeted UX | `.agents/skills/ui-ux-pro-max/SKILL.md`; lọc kết quả theo mobile và nhận diện RoadGuard |
 | Tokens/shared components/consistency audit | `.agents/skills/expo-design-system/SKILL.md`; giữ `src/design-tokens.ts` là nguồn duy nhất |
@@ -109,4 +109,4 @@ Thực hiện **Implement → Verify → Review → Commit**, rồi chủ độn
 | Redesign | Chỉ khi owner giao rõ scope; audit mặc định read-only, Pro Max cho hướng hình ảnh + Expo Design System cho consistency; duyệt trước sửa bố cục lớn |
 | Build | Build instructions và evidence đúng môi trường; không chạy build nếu task cấm |
 
-Ba skill UI mới ở `.agents/skills/` là bản local đã pin, khác Expo plugin marketplace hiện có. Plugin dùng theo nhu cầu (`building-native-ui`, motion: `references/animations.md`); không giả định skill local đã cài trong plugin, không copy plugin vào repo hay sửa global skill/IDE. Không nạp cả bộ skill cho mọi task UI. External skill không đè owner/canonical/BE/design tokens; nguồn/hash tại `.agents/skills/SOURCES.md`. `vibe-guard` chỉ historical reference, đã tích hợp vào roadguard, không kích hoạt đồng thời. `skills/BOOTSTRAP_PROMPT.md` là historical scaffold, không mandatory reading. Giữ specs/worklogs/references; chỉ đọc đúng role/operation/checkpoint.
+Ba skill UI mới ở `.agents/skills/` là bản local đã pin, khác Expo plugin marketplace hiện có. Plugin dùng theo nhu cầu (`building-native-ui`, motion: `references/animations.md`); không giả định skill local đã cài trong plugin, không copy plugin vào repo hay sửa global skill/IDE. Không nạp cả bộ skill cho mọi task UI. External skill không đè owner/canonical/BE/design tokens; nguồn/hash tại `.agents/skills/SOURCES.md`. Các tài liệu lịch sử `skills/vibe-guard/`, `skills/BOOTSTRAP_PROMPT.md` và `docs/design/2026-11-19-roadguard-industrial-premium.md` đã được loại bỏ để dùng thống nhất bộ chuẩn 14/12/2026. Giữ specs/worklogs/references; chỉ đọc đúng role/operation/checkpoint.

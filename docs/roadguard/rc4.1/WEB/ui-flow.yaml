@@ -1,0 +1,1795 @@
+contract: RG-1214-RC4
+client: WEB
+spec: openapi.yaml
+status: PROPOSED
+entrypoints:
+  PM:
+  - policy
+  - verify
+  - inboxAI
+  - map
+  - dispatch
+  - plans
+  - flights
+  Supervisor:
+  - routing
+  - map
+  - jobs
+  - plans
+  - acceptance
+workflows:
+  setup:
+  - policy
+  - dispatch
+  - jobs
+  report:
+  - routing
+  - verify
+  - map
+  normal:
+  - map
+  - dispatch
+  - jobs
+  - review
+  - plans
+  - planDetail
+  - acceptance
+  fastTrackOnly:
+  - jobs
+  - review
+  drone:
+  - flights
+  - coverage
+  - inboxAI
+  - map
+rules:
+- Chỉ mở hành động đúng quyền do máy chủ trả. Giữ ranh giới dự án, vai trò, đợt dữ liệu và tài khoản.
+- Thời gian lưu UTC. Hiển thị giờ Việt Nam. Chưa có giờ làm đáng tin cậy thì không kết luận thi công trễ.
+- Khi trễ, ghi nhận hồ sơ hợp lệ và báo PM/Supervisor. Không tự kết thúc, mở tuyến, thay người hoặc bắt nhập lý do.
+- NORMAL giao trong hạn giữ nghĩa vụ tới khi Supervisor xác nhận. Không lấy hạn bảo hành đã qua để chặn hoàn thành hoặc
+  làm lại gói cũ.
+- Một người nhận toàn việc. Một khóa theo tuyến cho SURVEY, MEASURE, FIELD hoặc NORMAL. Không tự giải phóng khi mất mạng.
+- Ghim chính sách lúc giao lần đầu. Chỉ xét sửa nhanh mới trong thời hạn nhiệm vụ, chính sách và bảo hành của đoạn. Không
+  giới hạn cứng 24 giờ, không chặn nộp chỉ vì sau 72 giờ.
+- GPS điện thoại ≤60 m. Lỗi mới và điều phối Reporter trong hai mặt cắt đầu cuối và ≤60 m tới tim tuyến. Không tự ghép lỗi
+  theo GPS.
+- Mỗi lỗi khảo sát/đo ≥3 ảnh. Sửa ≥3 trước và ≥3 sau. Chỉ tái sử dụng bộ trước vừa đo cùng lỗi, chuyến và vòng. Không thêm
+  hoặc thay sau chốt.
+- Mức độ để PM xếp ưu tiên. Không quyết định quyền sửa nhanh. Ổ gà dùng dài × rộng × sâu theo mm chia 10^9 ra m³, so đủ
+  bốn giới hạn và checklist. Không nhập thể tích thủ công.
+- Dữ liệu nháp và ảnh phải được lưu trước khi đổi màn. Mất phản hồi thì đọc lại. Không phát lệnh nhận hoặc quyết định tự
+  động với khóa mới.
+defaults:
+  loading: Giữ bộ lọc, hiển thị tiến độ. Chặn bấm lặp khi đang gửi.
+  empty: Hiện trạng thái rỗng theo vai trò. Không dựng dữ liệu giả.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  errors:
+    '401': Khôi phục phiên theo repo. Không xóa nháp.
+    '403': Ẩn dữ liệu ngoài quyền và dừng thao tác.
+    '404': Kiểm capability và tải lại đối tượng. Không gọi vòng qua API cũ.
+    '409': Đọc code. Tải lại quyền hoặc biên nhận, giữ nháp.
+    '412': Đọc ETag mới, cho người dùng so thay đổi rồi xác nhận lại.
+    '422': Đánh dấu trường sai và giữ dữ liệu còn hợp lệ.
+    '428': Đối chiếu khóa và phiên bản trước khi gửi.
+    429/5xx: Giữ nháp và đối chiếu trạng thái. Tôn trọng Retry-After.
+screens:
+- id: policy
+  title: Chính sách dự án
+  roles:
+  - PM
+  existingFilesToInspect:
+  - src/pages/(pm)/FastTrackDispatch.tsx
+  ui:
+  - Tiến độ 6/6
+  - Ba nhóm xử lý
+  - Ngưỡng và đơn vị
+  - Checklist và phương pháp
+  - So sánh phiên bản
+  onEnter:
+  - operationId: W01
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  - operationId: W02
+    when: PM đọc trước tạo và giao. Thiếu chính sách vẫn 200, ready=false, current=null. Dùng headRevisionId làm baseRevisionId
+      kể cả khi hết hạn. latestDraftId mở W04. editLocked chặn W03/W05 riêng với ready. Giữ form khi quay lại.
+  actions:
+  - event: Lưu nháp
+    operationId: W03
+    to: policy
+    guard: Giữ baseRevisionId, lấy draftId mới
+    roles:
+    - PM
+    kind: command
+    when: PM lưu nháp mới từ headRevisionId của W02, null lần đầu. Gửi toàn bộ nội dung và Idempotency-Key. Khi 409 tải
+      lại W02, giữ dữ liệu chưa lưu.
+  - event: Đọc nháp
+    operationId: W04
+    to: policy
+    guard: Đã có draftId
+    roles:
+    - PM
+    kind: read
+  - event: Phát hành
+    operationId: W05
+    to: policy
+    guard: PM xác nhận, đủ sáu mã, dùng ETag W04
+    roles:
+    - PM
+    kind: command
+    when: PM phát hành bằng If-Match từ W04 và Idempotency-Key. Kiểm khóa, nền và danh mục trong giao dịch. Khi thành công
+      tải W02. Khi 412 đọc lại W04, khi 409 đọc W02.
+  - event: Xem bản cũ
+    operationId: W06
+    to: policy
+    guard: Có revisionId
+    roles:
+    - PM
+    kind: read
+  - event: Quay lại giao việc
+    to: dispatch
+    guard: W02.ready=true
+    kind: local
+    roles:
+    - PM
+  designNote: PM thấy chính sách áp dụng cho lần giao mới. Trở lại đúng form đã lưu khi hoàn tất.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A01
+  - A03
+  - A26
+  - A42
+  errorActions:
+    catalog_mismatch: Ánh xạ sáu mã sai. Báo người quản trị kỹ thuật, không thêm loại trên UI.
+    policy_incomplete: Chưa có bản đủ sáu dòng. Giữ form, mở màn chính sách.
+    invalid_policy: Hiện lỗi tại đúng dòng và trường, giữ bản nháp.
+    stale_policy: Bản hiện hành vừa đổi. Tải lại và yêu cầu xác nhận lại.
+- id: routing
+  title: Điều phối phản ánh
+  roles:
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(sup)/SupDashboard.tsx
+  ui:
+  - Hàng chờ
+  - Ảnh tại nguồn
+  - Tim tuyến và lý do chặn từng dự án
+  - Yêu cầu bổ sung
+  onEnter:
+  - operationId: W36
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Mở báo cáo
+    operationId: W07
+    to: routing
+    guard: Đúng caseId và reportId
+    roles:
+    - Supervisor
+    kind: read
+  - event: Xem ảnh
+    operationId: W41
+    to: routing
+    guard: Ảnh thuộc báo cáo
+    roles:
+    - Supervisor
+    kind: read
+  - event: Điều phối
+    operationId: W08
+    to: routing
+    guard: Tuyến phù hợp, phiên bản đánh giá còn mới
+    roles:
+    - Supervisor
+    kind: command
+  - event: Yêu cầu bổ sung
+    operationId: W09
+    to: routing
+    guard: Ghi lý do và nội dung cần chụp lại
+    roles:
+    - Supervisor
+    kind: command
+  designNote: Sau bổ sung tải lại W36 và W07. Giữ mã báo cáo, không tái dùng kết quả đo cũ.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A11
+  - A43
+  errorActions:
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+    route_outside: Ngoài 60 m hoặc vượt mặt cắt đầu cuối. Chọn lại tuyến hoặc yêu cầu bổ sung.
+    gps_invalid: Thiếu tọa độ hoặc sai số không đạt. Giữ nháp, lấy vị trí mới.
+    reason_required: Yêu cầu lý do cho thao tác trả hoặc bổ sung.
+- id: verify
+  title: Kết luận kết quả xác minh
+  roles:
+  - PM
+  existingFilesToInspect:
+  - src/pages/(pm)/DefectDetailVerify.tsx
+  ui:
+  - Điểm cần kiểm
+  - Nguồn FIELD hoặc DRONE
+  - Kết quả theo điểm
+  - Chứng cứ
+  onEnter:
+  - operationId: W37
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Mở kết quả
+    operationId: W10
+    to: verify
+    guard: Chọn Case
+    roles:
+    - PM
+    kind: read
+  - event: Đi thực địa
+    to: dispatch
+    guard: Chưa đủ kết quả, giữ bộ ba Case/Report/Point
+    kind: local
+    roles:
+    - PM
+  - event: Lập chuyến bay
+    to: flights
+    guard: Chọn xác minh bằng Drone
+    kind: local
+    roles:
+    - PM
+  - event: Kết luận
+    operationId: W11
+    to: map
+    guard: Kiểm ready, outcome và đúng evidenceIds
+    roles:
+    - PM
+    kind: command
+  designNote: Không suy diễn không có lỗi từ chuyến SURVEY trống. Tự trả kết quả về đúng nguồn.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A08
+  - A33
+  - A39
+  - A43
+  errorActions:
+    source_not_ready: Còn điểm chưa xác minh. Mở kết quả nguồn.
+- id: inboxAI
+  title: Khung hình AI
+  roles:
+  - PM
+  existingFilesToInspect:
+  - src/pages/(pm)/AIReviewInbox.tsx
+  - src/pages/(pm)/DroneMissionAIReview.tsx
+  ui:
+  - Danh sách ứng viên
+  - Ảnh và bản đồ
+  - Chọn lỗi đích
+  - Mức độ
+  onEnter:
+  - operationId: W12
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Xem ảnh
+    operationId: W35
+    to: inboxAI
+    guard: Nguồn thuộc quyền
+    roles:
+    - PM
+    kind: read
+  - event: Kết luận
+    operationId: W13
+    to: map
+    guard: CONFIRM kèm phân loại, LINK chọn lỗi, DISMISS nêu lý do
+    roles:
+    - PM
+    kind: command
+  designNote: Khung chưa duyệt không tính vào kho. Vùng vá tốt chỉ để quan sát.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A16
+  - A25
+  - A36
+  - A44
+  errorActions:
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+    source_conflict: Nguồn đã thay đổi hoặc có thi công đang mở. Đọc lại quan hệ.
+- id: map
+  title: Kho lỗi toàn tuyến
+  roles:
+  - PM
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(pm)/ProjectOverview.tsx
+  - src/pages/(sup)/RiskAnalytics.tsx
+  ui:
+  - Bộ lọc tuyến
+  - Điểm lỗi và nguồn
+  - Mật độ
+  - Ảnh gốc và tiến độ
+  onEnter:
+  - operationId: W39
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  - operationId: W14
+    when: PM mở bản đồ theo routeId. Dùng từng cặp fileId và sourceId trong evidenceRefs để gọi W35. Không ghép hai mảng
+      theo chỉ số.
+  - operationId: W16
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Mở ảnh
+    operationId: W35
+    to: map
+    guard: Đúng cặp fileId và sourceId
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+  - event: Gộp hoặc tách
+    operationId: W15
+    to: map
+    guard: PM đối chiếu nguồn, tách cần phân loại mới
+    roles:
+    - PM
+    kind: command
+  - event: Xem phân công
+    to: jobs
+    guard: Đã chọn tuyến
+    kind: local
+    roles:
+    - PM
+    - Supervisor
+  designNote: Đếm một lần theo defectId. Khi một báo cáo có hai lỗi, chỉ công bố hoàn thành sau khi đủ cả hai.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A16
+  - A25
+  - A33
+  - A36
+  - A37
+  - A44
+  - A46
+  errorActions:
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+    source_conflict: Nguồn đã thay đổi hoặc có thi công đang mở. Đọc lại quan hệ.
+  prerequisiteRead: be_get_projects_projectId_work_package
+- id: dispatch
+  title: Lập và giao việc
+  roles:
+  - PM
+  existingFilesToInspect:
+  - src/pages/(pm)/FieldTasks.tsx
+  - src/pages/(pm)/AssignCrew.tsx
+  ui:
+  - Chọn SURVEY, MEASURE hoặc FIELD
+  - Phạm vi và điểm
+  - Người nhận
+  - Hạn vòng
+  onEnter:
+  - operationId: W02
+    when: PM đọc trước tạo và giao. Thiếu chính sách vẫn 200, ready=false, current=null. Dùng headRevisionId làm baseRevisionId
+      kể cả khi hết hạn. latestDraftId mở W04. editLocked chặn W03/W05 riêng với ready. Giữ form khi quay lại.
+  - operationId: W17
+    when: Mở từ kho. Nếu đang giữ tuyến thì mở W18, không tạo chuyến song song. Cả tuyến khác trong dự án vẫn có thể giao.
+      Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId để xác định tuyến
+      đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ lịch sử theo từng
+      vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác trả null.
+  - operationId: W39
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  - operationId: W40
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+    queryDefaults:
+      role: CREW
+  actions:
+  - event: Thiếu chính sách
+    to: policy
+    guard: Giữ lựa chọn và returnTo
+    kind: local
+    roles:
+    - PM
+  - event: Tạo nháp
+    operationId: W19
+    to: dispatch
+    guard: Có chính sách, SURVEY có thể rỗng, FIELD chỉ một nguồn mỗi điểm
+    roles:
+    - PM
+    kind: command
+  - event: Đọc nháp
+    operationId: W18
+    to: dispatch
+    guard: Có taskId
+    roles:
+    - PM
+    kind: read
+    when: Dùng actions, transferCount và state. Nạp lại khi đổi người, A từ chối hoặc vừa nhận. Với NORMAL hiển thị một
+      phân công cấp gói. Giữ đồng thời hạn cũ và mới trong lịch sử. PM chỉ được điều chỉnh trước nhận nếu quá hạn. Không
+      cộng lượt chuyển. Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId
+      để xác định tuyến đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ
+      lịch sử theo từng vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác
+      trả null.
+  - event: Giao
+    operationId: W20
+    to: jobs
+    guard: Kiểm lại chính sách, khóa, ETag và người nhận
+    roles:
+    - PM
+    kind: command
+  designNote: Nháp không chiếm tuyến. Nếu route_busy, mở việc đang giữ tuyến. NORMAL giao từ kế hoạch đã duyệt.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A01
+  - A02
+  - A03
+  - A07
+  - A08
+  - A17
+  - A19
+  - A20
+  - A21
+  - A24
+  - A26
+  - A27
+  - A28
+  - A29
+  - A35
+  - A36
+  - A39
+  - A40
+  - A41
+  - A42
+  - A45
+  - A46
+  errorActions:
+    policy_incomplete: Chưa có bản đủ sáu dòng. Giữ form, mở màn chính sách.
+    invalid_scope: Kiểm lại tuyến, điểm, chặng và người được chọn.
+    stale_policy: Bản hiện hành vừa đổi. Tải lại và yêu cầu xác nhận lại.
+    route_busy: Mở heldByTaskId, không tạo chuyến thứ hai.
+  prerequisiteRead: be_get_projects_projectId_work_package
+- id: jobs
+  title: Phân công và lịch sử
+  roles:
+  - PM
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(pm)/FieldTasks.tsx
+  - src/pages/(sup)/SupDashboard.tsx
+  ui:
+  - Chủ khóa
+  - Người nhận và số lượt đổi
+  - Hạn, giờ làm, giờ nhận
+  - Cảnh báo trễ
+  onEnter:
+  - operationId: W17
+    when: Mở từ kho. Nếu đang giữ tuyến thì mở W18, không tạo chuyến song song. Cả tuyến khác trong dự án vẫn có thể giao.
+      Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId để xác định tuyến
+      đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ lịch sử theo từng
+      vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác trả null.
+  actions:
+  - event: Mở việc
+    operationId: W18
+    to: jobs
+    guard: Có taskId
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+    when: Dùng actions, transferCount và state. Nạp lại khi đổi người, A từ chối hoặc vừa nhận. Với NORMAL hiển thị một
+      phân công cấp gói. Giữ đồng thời hạn cũ và mới trong lịch sử. PM chỉ được điều chỉnh trước nhận nếu quá hạn. Không
+      cộng lượt chuyển. Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId
+      để xác định tuyến đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ
+      lịch sử theo từng vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác
+      trả null.
+  - event: Chọn người
+    operationId: W40
+    to: jobs
+    guard: PM, A chưa nhận hoặc từ chối lần đầu
+    roles:
+    - PM
+    kind: read
+    queryDefaults:
+      role: CREW
+  - event: Xác nhận chuyển
+    operationId: W21
+    to: jobs
+    guard: Một popup xác nhận đã liên hệ và cảnh báo 1/1. Hủy không gọi API
+    roles:
+    - PM
+    kind: command
+  - event: Chỉnh hạn
+    operationId: W42
+    to: jobs
+    guard: PM, quá hạn trước nhận, có lý do
+    roles:
+    - PM
+    kind: command
+  - event: Kết quả
+    to: review
+    guard: Có taskId
+    kind: local
+    roles:
+    - PM
+    - Supervisor
+  designNote: Supervisor chỉ xem. Khi Crew đã nhận, không mở thao tác chuyển. Nếu quá hạn vẫn khóa.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A01
+  - A17
+  - A19
+  - A20
+  - A24
+  - A27
+  - A28
+  - A29
+  - A35
+  - A36
+  - A40
+  - A41
+  - A45
+  - A46
+  errorActions:
+    already_accepted: Đã nhận. Tải lại quyền và bỏ thao tác đổi.
+    transfer_exhausted: Đã hết một lượt thay Crew.
+    invalid_crew: Kiểm lại Crew thay thế và xác nhận liên hệ.
+    invalid_scope: Kiểm lại tuyến, điểm, chặng và người được chọn.
+    reason_required: Yêu cầu lý do cho thao tác trả hoặc bổ sung.
+    concurrency_conflict: Nạp lại dữ liệu và so thay đổi trước xác nhận.
+  prerequisiteRead: be_get_projects_projectId_work_package
+- id: review
+  title: Hồ sơ hiện trường và Fast Track
+  roles:
+  - PM
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(pm)/FieldTasks.tsx
+  - src/pages/(sup)/EvidenceCloseoutDetail.tsx
+  ui:
+  - Bản đồ
+  - Nguồn và bộ ảnh
+  - Chính sách tại lúc giao
+  - Số đo và m³
+  - Tổng theo đơn vị
+  onEnter:
+  - operationId: W22
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Xem chính sách
+    operationId: W06
+    to: review
+    guard: Dùng revisionId đã gắn
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+  - event: Mở minh chứng
+    operationId: W35
+    to: review
+    guard: Đúng phạm vi
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+  - event: Duyệt từng kết quả
+    operationId: W23
+    to: review
+    guard: PM, canReview, ACCEPT hoặc VERIFY_AGAIN hoặc TO_NORMAL
+    roles:
+    - PM
+    kind: command
+  - event: Về kho
+    to: map
+    guard: Cập nhật đúng mã lỗi
+    kind: local
+    roles:
+    - PM
+    - Supervisor
+  designNote: Sup chỉ xem các kết quả sửa nhanh đã được PM chấp nhận ngay cả khi không có NORMAL. Không có nút duyệt. Lỗi
+    cần sửa lại về kho đợt sau.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A09
+  - A13
+  - A19
+  - A21
+  - A25
+  - A30
+  - A36
+  - A37
+  - A39
+  - A42
+  - A44
+  errorActions:
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+    result_not_ready: Thiếu hồ sơ hợp lệ. Mở bằng chứng còn thiếu.
+    reason_required: Yêu cầu lý do cho thao tác trả hoặc bổ sung.
+- id: plans
+  title: Các đợt NORMAL
+  roles:
+  - PM
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(pm)/RepairProposals.tsx
+  - src/pages/(sup)/AcceptanceList.tsx
+  ui:
+  - Danh sách bản trình
+  - Trạng thái và lịch sử
+  - Phương án từng lỗi
+  onEnter:
+  - operationId: W24
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Trình đủ đợt
+    operationId: W25
+    to: planDetail
+    guard: PM, có NORMAL, tất cả dòng có phương án. Trình lại dùng previousRevisionId
+    roles:
+    - PM
+    kind: command
+  - event: Xem bản
+    to: planDetail
+    guard: Có packageId
+    kind: local
+    roles:
+    - PM
+    - Supervisor
+  designNote: Fast Track chỉ để tham khảo. Không lập gói rỗng.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A04
+  - A05
+  - A36
+  - A47
+  errorActions:
+    plan_invalid: Kiểm danh sách trùng, dòng thiếu, phương án và nhận xét.
+    result_not_ready: Thiếu hồ sơ hợp lệ. Mở bằng chứng còn thiếu.
+- id: planDetail
+  title: Duyệt phương án và giao trọn gói
+  roles:
+  - PM
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(pm)/RepairProposals.tsx
+  - src/pages/(sup)/ProposalApprovalDetail.tsx
+  ui:
+  - Ảnh và vị trí
+  - Phương án từng dòng
+  - Kết quả đánh giá
+  - Người nhận và hạn
+  onEnter:
+  - operationId: W26
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Đọc minh chứng
+    operationId: W35
+    to: planDetail
+    guard: Có fileId và sourceId
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+  - event: Chốt phiên bản
+    operationId: W27
+    to: planDetail
+    guard: Sup đã đánh giá đủ. Một RETURN trả toàn bản
+    roles:
+    - Supervisor
+    kind: command
+  - event: Kiểm chính sách
+    operationId: W02
+    to: planDetail
+    guard: PM trước giao
+    roles:
+    - PM
+    kind: read
+    when: PM đọc trước tạo và giao. Thiếu chính sách vẫn 200, ready=false, current=null. Dùng headRevisionId làm baseRevisionId
+      kể cả khi hết hạn. latestDraftId mở W04. editLocked chặn W03/W05 riêng với ready. Giữ form khi quay lại.
+  - event: Kiểm tuyến
+    operationId: W17
+    to: planDetail
+    guard: PM trước giao
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+    when: Mở từ kho. Nếu đang giữ tuyến thì mở W18, không tạo chuyến song song. Cả tuyến khác trong dự án vẫn có thể giao.
+      Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId để xác định tuyến
+      đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ lịch sử theo từng
+      vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác trả null.
+  - event: Chọn Crew
+    operationId: W40
+    to: planDetail
+    guard: PM trước giao
+    roles:
+    - PM
+    kind: read
+    queryDefaults:
+      role: CREW
+  - event: Giao toàn gói
+    operationId: W28
+    to: jobs
+    guard: PM tải lại W26 APPROVED. Từng đoạn còn bảo hành ở lần giao đầu
+    roles:
+    - PM
+    kind: command
+  - event: Theo dõi
+    to: acceptance
+    guard: Gói đã giao
+    kind: local
+    roles:
+    - PM
+    - Supervisor
+  designNote: Giữ bản trả để PM sửa và trình lại đủ qua W25. Không gửi nhiều lệnh theo từng lỗi.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A01
+  - A02
+  - A03
+  - A04
+  - A05
+  - A18
+  - A19
+  - A20
+  - A26
+  - A27
+  - A28
+  - A29
+  - A35
+  - A36
+  - A41
+  - A42
+  - A44
+  - A45
+  - A46
+  - A47
+  errorActions:
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+    plan_invalid: Kiểm danh sách trùng, dòng thiếu, phương án và nhận xét.
+    reason_required: Yêu cầu lý do cho thao tác trả hoặc bổ sung.
+    policy_incomplete: Chưa có bản đủ sáu dòng. Giữ form, mở màn chính sách.
+    plan_not_approved: Bản này chưa được duyệt đầy đủ. Tải lại kế hoạch.
+    stale_policy: Bản hiện hành vừa đổi. Tải lại và yêu cầu xác nhận lại.
+    route_busy: Mở heldByTaskId, không tạo chuyến thứ hai.
+    warranty_not_active: Có dòng hết bảo hành trước lần giao đầu. Giữ bản nháp và chỉ rõ đoạn bị chặn.
+  prerequisiteRead: be_get_projects_projectId_work_package
+- id: acceptance
+  title: Hậu kiểm và nghiệm thu NORMAL
+  roles:
+  - PM
+  - Supervisor
+  existingFilesToInspect:
+  - src/pages/(pm)/RepairProposals.tsx
+  - src/pages/(sup)/EvidenceCloseoutDetail.tsx
+  ui:
+  - Tiến độ toàn gói
+  - Bộ ảnh 3+3
+  - Khoảng cách từng ảnh
+  - Hạn từng vòng
+  - Dòng chờ làm lại
+  onEnter:
+  - operationId: W29
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: So ảnh
+    operationId: W35
+    to: acceptance
+    guard: Có nguồn
+    roles:
+    - PM
+    - Supervisor
+    kind: read
+  - event: Chấm dòng
+    operationId: W30
+    to: acceptance
+    guard: PM, normalReviewReady, ETag của đúng attempt, nêu lý do nếu trả
+    roles:
+    - PM
+    kind: command
+  - event: Xác nhận hoàn tất
+    operationId: W31
+    to: jobs
+    guard: Sup, mọi dòng đạt, đúng vòng và phiên bản
+    roles:
+    - Supervisor
+    kind: command
+  designNote: Chấm đủ vòng, kế thừa dòng đạt. Trả riêng lỗi chưa đạt. Chỉ xác minh khi ảnh mờ. Không mở tuyến khi PM vừa
+    duyệt xong.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A06
+  - A15
+  - A18
+  - A20
+  - A29
+  - A32
+  - A34
+  - A36
+  - A37
+  - A44
+  errorActions:
+    evidence_forbidden: Không hiển thị nội dung ngoài quyền.
+    package_incomplete: Chưa đủ dòng trong vòng hiện hành. Xem missingDefectIds.
+    reason_required: Yêu cầu lý do cho thao tác trả hoặc bổ sung.
+    round_deadline_conflict: Tải lại hạn chung của vòng, không mở hai hạn khác nhau.
+- id: flights
+  title: Lập nhiệm vụ Drone
+  roles:
+  - PM
+  existingFilesToInspect:
+  - src/pages/(pm)/CreateSurvey.tsx
+  - src/pages/(pm)/SurveyRequests.tsx
+  ui:
+  - Tim tuyến và bề rộng
+  - Dải và chặng
+  - Operator
+  - Điểm xác minh nếu có
+  onEnter:
+  - operationId: W38
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  - operationId: W39
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  - operationId: W40
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+    queryDefaults:
+      role: OPERATOR
+  actions:
+  - event: Tạo nhiệm vụ
+    operationId: W32
+    to: coverage
+    guard: role=OPERATOR, phiên bản hình học đúng
+    roles:
+    - PM
+    kind: command
+  - event: Theo dõi
+    to: coverage
+    guard: Chọn chuyến
+    kind: local
+    roles:
+    - PM
+  designNote: Một tuyến 10 km, bốn chặng 3+3+3+1 km. Không yêu cầu điểm tiếp cận.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A12
+  - A45
+  - A46
+  errorActions:
+    invalid_scope: Kiểm lại tuyến, điểm, chặng và người được chọn.
+  prerequisiteRead: be_get_projects_projectId_work_package
+- id: coverage
+  title: Kiểm độ phủ
+  roles:
+  - PM
+  existingFilesToInspect:
+  - src/pages/(pm)/SurveyRequests.tsx
+  ui:
+  - Chặng và phiên bản clip
+  - Khoảng thiếu theo từng đoạn và dải
+  - Trạng thái AI
+  onEnter:
+  - operationId: W33
+    when: Khi mở hoặc làm mới, sau khi có đủ tham số và đúng quyền.
+  actions:
+  - event: Yêu cầu bù
+    operationId: W34
+    to: coverage
+    guard: Chọn đúng chặng, lý do và ETag
+    roles:
+    - PM
+    kind: command
+  - event: Kiểm AI
+    to: inboxAI
+    guard: Có kết quả ứng viên
+    kind: local
+    roles:
+    - PM
+  designNote: Hợp khoảng, không cộng chồng. Dải 2,6–3,4 km nhận 400 m từ mỗi chặng đầu. Bảo toàn clip tốt.
+  offline: Giữ form. Quyết định Web yêu cầu kết nối.
+  cases:
+  - A12
+  - A46
+  errorActions:
+    invalid_scope: Kiểm lại tuyến, điểm, chặng và người được chọn.
+    reason_required: Yêu cầu lý do cho thao tác trả hoặc bổ sung.
+guide: entrypoints là điểm vào theo vai trò. workflows mô tả hành trình liên vai trò, không phải quyền điều hướng trực tiếp.
+  Đọc onEnter khi đã có tham số. Chỉ chuyển theo actions khi guard và quyền hợp lệ. kind=local không gửi API. Đường dẫn
+  hiện tại là vị trí tham khảo.
+operationIndex:
+  W01:
+    tag: Chính sách Fast Track
+    title: Tra cứu sáu nhãn
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - policy
+    when: Dùng mảng code và name trực tiếp. Danh mục dùng chung. Chính sách mới phân theo dự án. Mẫu tên hiển thị có thể
+      khác dữ liệu seed. BE hiện chỉ nhận PM, Sup cần được bổ sung quyền đọc trước khi bật màn mới. Thiếu hoặc thừa mã thì
+      báo catalog_mismatch trên giao diện và chặn phát hành. Không mở lại thao tác quản trị.
+    errors:
+    - catalog_mismatch
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W02:
+    tag: Chính sách Fast Track
+    title: Kiểm điều kiện tạo và giao
+    roles:
+    - PM
+    screens:
+    - policy
+    - dispatch
+    - planDetail
+    when: PM đọc trước tạo và giao. Thiếu chính sách vẫn 200, ready=false, current=null. Dùng headRevisionId làm baseRevisionId
+      kể cả khi hết hạn. latestDraftId mở W04. editLocked chặn W03/W05 riêng với ready. Giữ form khi quay lại.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W03:
+    tag: Chính sách Fast Track
+    title: Lưu nháp chính sách
+    roles:
+    - PM
+    screens:
+    - policy
+    when: PM lưu nháp mới từ headRevisionId của W02, null lần đầu. Gửi toàn bộ nội dung và Idempotency-Key. Khi 409 tải
+      lại W02, giữ dữ liệu chưa lưu.
+    errors:
+    - invalid_policy
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - policy_in_use
+    - stale_policy
+  W04:
+    tag: Chính sách Fast Track
+    title: Đọc nháp để sửa hoặc duyệt
+    roles:
+    - PM
+    screens:
+    - policy
+    when: Sau tải lại trang, đọc đúng draftId. Lưu tiếp bằng W03 rồi duyệt đúng mã nháp cuối.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W05:
+    tag: Chính sách Fast Track
+    title: Duyệt và phát hành cả bản
+    roles:
+    - PM
+    screens:
+    - policy
+    when: PM phát hành bằng If-Match từ W04 và Idempotency-Key. Kiểm khóa, nền và danh mục trong giao dịch. Khi thành công
+      tải W02. Khi 412 đọc lại W04, khi 409 đọc W02.
+    errors:
+    - policy_incomplete
+    - invalid_policy
+    - stale_policy
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+    - policy_in_use
+    - catalog_mismatch
+  W06:
+    tag: Chính sách Fast Track
+    title: Đọc bản chính sách lịch sử
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - policy
+    - review
+    when: Mở từ hồ sơ hoặc bản so sánh. Dùng revisionId trên hồ sơ, tuyệt đối không lấy W02 để chấm lại.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W07:
+    tag: Điều phối Reporter
+    title: Xem hồ sơ và các tuyến có thể điều phối
+    roles:
+    - Supervisor
+    screens:
+    - routing
+    when: Mở hồ sơ từ hàng chờ hiện hành. Hiện tim tuyến, vị trí gốc, khoảng cách và lý do trên từng dự án. Sau bổ sung
+      phải tải lại. Chọn đúng reportId từ W36 nếu một Case có nhiều báo cáo. Gắn nguồn vào lần điều phối.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W08:
+    tag: Điều phối Reporter
+    title: Điều phối về dự án
+    roles:
+    - Supervisor
+    screens:
+    - routing
+    when: Chỉ cho chọn tuyến đạt. Nếu bị chặn giữ Case, cho chọn tuyến khác hoặc W09. Không gửi số mét do UI tính làm quyết
+      định. Lấy evaluationVersion của W07. BE tính lại theo tim tuyến và phiên bản hình học. Nếu nguồn thay đổi, trả 412
+      và tải lại W07.
+    errors:
+    - route_outside
+    - gps_invalid
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W09:
+    tag: Điều phối Reporter
+    title: Yêu cầu Reporter chụp bổ sung
+    roles:
+    - Supervisor
+    screens:
+    - routing
+    when: Gọi khi Sup xác nhận nội dung công khai. Reporter mở lại cùng báo cáo, BE thông báo và đưa về hàng chờ đánh giá
+      sau bổ sung.
+    errors:
+    - reason_required
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W10:
+    tag: Xác minh phản ánh
+    title: Đọc kết quả xác minh đúng Case
+    roles:
+    - PM
+    screens:
+    - verify
+    when: Mở sau đồng bộ FIELD hoặc kết luận nguồn DRONE. Nếu ready=false nêu điểm còn thiếu. Không lấy chuyến khảo sát
+      trống để đóng Case. BE phải trả đúng evidenceIds đã xác minh và ETag của Case. Không dùng ID ảnh, fileId hoặc resultId
+      thay bằng chứng. Sau thay đổi nguồn, tải lại W10.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W11:
+    tag: Xác minh phản ánh
+    title: Kết luận xác minh
+    roles:
+    - PM
+    screens:
+    - verify
+    when: Sau W10, gửi CaseConclusionDto đúng bốn trường. CONFIRMED cần ít nhất một defectId. NO_DEFECT gửi defectIds rỗng.
+      Cả hai cần evidenceIds hợp lệ. Khi kết quả nguồn INSUFFICIENT thì đề nghị PM chọn NEEDS_EVIDENCE, gửi hai mảng kể
+      cả khi rỗng. Đọc id, status và version của InternalCaseDto. Hiện tại FIELD hoặc DRONE có thể trả 409 source_not_ready.
+      Không tự chuyển sang EXISTING_EVIDENCE. Kết luận và công bố là hai thao tác khác nhau.
+    errors:
+    - source_not_ready
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W12:
+    tag: Kiểm tra AI
+    title: Mở khung AI chờ kiểm
+    roles:
+    - PM
+    screens:
+    - inboxAI
+    when: Mở ảnh theo quyền. Giữ riêng nhãn repair và nguồn khung hình. Không đếm vào heatmap khi chưa duyệt.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W13:
+    tag: Kiểm tra AI
+    title: Kết luận khung AI
+    roles:
+    - PM
+    screens:
+    - inboxAI
+    when: CONFIRM tạo lỗi, LINK gắn nguồn với targetDefectId, DISMISS loại ứng viên. Vùng vá tốt chỉ ghi nhận. Làm mới W14
+      và W16. CONFIRM cần classification.defectTypeCode và classification.severity. LINK và DISMISS không gửi phân loại.
+    errors:
+    - source_conflict
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W14:
+    tag: Kho lỗi và bản đồ
+    title: Kho theo tuyến và nguồn
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - map
+    when: PM mở bản đồ theo routeId. Dùng từng cặp fileId và sourceId trong evidenceRefs để gọi W35. Không ghép hai mảng
+      theo chỉ số.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W15:
+    tag: Kho lỗi và bản đồ
+    title: Gộp hoặc tách nguồn có bằng chứng
+    roles:
+    - PM
+    screens:
+    - map
+    when: LINK sau đối chiếu. SPLIT đặt targetDefectId=null để tạo D2 từ đúng nguồn chọn. Hiện ảnh trước xác nhận, làm mới
+      kho và tiến độ. Nếu Crew thấy D2 thì báo mới, không phải tự tách nguồn. LINK giữ mức của đích. SPLIT tạo lỗi thực
+      tế mới cần classification riêng. Một Report có thể có nhiều điểm.
+    errors:
+    - source_conflict
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W16:
+    tag: Kho lỗi và bản đồ
+    title: Bản đồ mật độ
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - map
+    when: Khoảng ngày địa phương [from,to). Mỗi defectId xác nhận có trọng số 1, loại vùng vá tốt. Không cộng ảnh hoặc số
+      người báo.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W17:
+    tag: Phân công Crew
+    title: Danh sách việc và khóa tuyến
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - dispatch
+    - jobs
+    - planDetail
+    when: Mở từ kho. Nếu đang giữ tuyến thì mở W18, không tạo chuyến song song. Cả tuyến khác trong dự án vẫn có thể giao.
+      Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId để xác định tuyến
+      đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ lịch sử theo từng
+      vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác trả null.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W19:
+    tag: Phân công Crew
+    title: Tạo việc chưa giao
+    roles:
+    - PM
+    screens:
+    - dispatch
+    when: SURVEY dùng mảng rỗng. MEASURE cần điểm. FIELD gửi verificationTargets gồm {caseId,reportId,pointId}. NORMAL tạo
+      từ W28. Kiểm chính sách cả khi tạo, chưa giữ tuyến ở nháp. Khi xác minh lại ảnh đã chốt của Crew, FIELD nhận {sourceResultId,pointId}
+      thay cho bộ ba của Reporter. BE tra ngược phân công, lỗi và nguồn. Không yêu cầu tạo Reporter giả.
+    errors:
+    - policy_incomplete
+    - invalid_scope
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  W18:
+    tag: Phân công Crew
+    title: Chi tiết giao Crew
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - dispatch
+    - jobs
+    when: Dùng actions, transferCount và state. Nạp lại khi đổi người, A từ chối hoặc vừa nhận. Với NORMAL hiển thị một
+      phân công cấp gói. Giữ đồng thời hạn cũ và mới trong lịch sử. PM chỉ được điều chỉnh trước nhận nếu quá hạn. Không
+      cộng lượt chuyển. Supervisor chỉ xem cảnh báo và tiến độ trong dự án được phân quyền, actions rỗng. Dùng heldByTaskId
+      để xác định tuyến đang bận, kể cả khi quá hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ
+      lịch sử theo từng vòng. Lý do để trống nếu chưa biết. NORMAL phải có packageId để mở W29 khi đúng quyền. Loại khác
+      trả null.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W20:
+    tag: Phân công Crew
+    title: Giao đầu và cố định chính sách
+    roles:
+    - PM
+    screens:
+    - dispatch
+    when: Sau W18 và W02. Nếu V đổi khi mở form, hiện bản mới để PM xác nhận lại. Chỉ thành công mới phát thông báo và giữ
+      tuyến.
+    errors:
+    - policy_incomplete
+    - stale_policy
+    - route_busy
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W21:
+    tag: Phân công Crew
+    title: Đổi người duy nhất một lần
+    roles:
+    - PM
+    screens:
+    - jobs
+    when: Một popup xác nhận đã liên hệ, cảnh báo sử dụng 1/1 lượt. Hủy không gọi API. A đang chờ hoặc đã từ chối. B chỉ
+      được nhận. Không có trạng thái chờ gọi.
+    errors:
+    - already_accepted
+    - transfer_exhausted
+    - invalid_crew
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W22:
+    tag: Hậu kiểm hiện trường
+    title: Hậu kiểm PM và kết quả Fast Track chỉ đọc của Supervisor
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - review
+    when: Hiện từng kết quả đồng bộ đủ. Ảnh trước, sau, số đo, GPS, phiên bản áp dụng. Cộng riêng m, m², m³ theo kết quả
+      duy nhất. Với NORMAL xem W29. Hiện mức đã xác nhận hoặc Chưa đánh giá. Xem ảnh gốc trước sửa cùng số đo và lịch sử
+      trễ. Sup chỉ đọc FAST_TRACK đã ACCEPTED theo quyền dự án, gồm điểm, ảnh, kết quả và số đo. Không yêu cầu gói NORMAL.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W23:
+    tag: Hậu kiểm hiện trường
+    title: Hậu kiểm khảo sát hoặc Fast Track
+    roles:
+    - PM
+    screens:
+    - review
+    when: ACCEPT khi đủ hồ sơ, VERIFY_AGAIN khi ảnh không cho phép kết luận, TO_NORMAL khi thi công Fast Track không đạt.
+      Giữ cùng mã lỗi. Nếu VERIFY_AGAIN, tạo điểm xác minh theo nguồn, lập chuyến mới khi tuyến rảnh. Không mở nộp ảnh bổ
+      sung vào kết quả cũ. Chỉ PM được phân loại khi xác nhận lỗi. Lỗi mới cần mức khi PM chấp nhận. Không yêu cầu nhập
+      mức cho VERIFY_AGAIN. Nếu TO_NORMAL khi đang thi công gói khác, giữ mã lỗi trong kho cho đợt sau. VERIFY_AGAIN trả
+      sourceResultId và pointId.
+    errors:
+    - result_not_ready
+    - reason_required
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W24:
+    tag: Phương án NORMAL
+    title: Danh sách kế hoạch
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - plans
+    when: PM xem bản bị trả. Sup mở đúng bản chờ duyệt. Không quy approval theo từng dòng. Đọc các bản trình nhiều lỗi tại
+      submissions. GET cấp gói cũ chỉ chứa một defectId trong mỗi bản tóm tắt.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W25:
+    tag: Phương án NORMAL
+    title: Trình toàn kế hoạch NORMAL
+    roles:
+    - PM
+    screens:
+    - plans
+    when: Sau đo và hậu kiểm, nhập phương án và xác nhận khả thi cho từng lỗi. Trình lại gửi toàn bộ danh sách cùng previousRevisionId
+      của bản RETURNED. Giữ liên hệ gói và tạo planRevisionId mới. Gọi submissions đúng một lần cho một lần trình. Không
+      gửi lần lượt mỗi lỗi qua lệnh tạo gói một lỗi.
+    errors:
+    - plan_invalid
+    - result_not_ready
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  W26:
+    tag: Phương án NORMAL
+    title: Đọc bản đề nghị, bản đồ và bằng chứng
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - planDetail
+    when: Đọc bản hiện hành và lịch sử nhận xét. Fast Track chỉ xem. Mở đúng ảnh, vị trí và phương án từng dòng trước chốt.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W27:
+    tag: Phương án NORMAL
+    title: Chốt nguyên phiên bản
+    roles:
+    - Supervisor
+    screens:
+    - planDetail
+    when: Đánh giá cục bộ đủ từng dòng, chỉ gửi một lần. Một RETURN khiến toàn đợt bị trả. Tất cả PASS mới APPROVED. Không
+      gửi dòng Fast Track.
+    errors:
+    - plan_invalid
+    - reason_required
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W28:
+    tag: Phương án NORMAL
+    title: Giao NORMAL trọn gói
+    roles:
+    - PM
+    screens:
+    - planDetail
+    when: Chỉ từ bản APPROVED đã tải lại, mọi dòng khả thi. Kiểm W02 và W17. Một task và một Crew. Không lặp API assign
+      theo item. Sau đó dùng W18 và W21. Kiểm từng đoạn tại lần giao đầu và lưu căn cứ bất biến. Gói đã giao trong hạn được
+      nhận, làm, nộp và làm lại sau khi hết bảo hành cho tới xác nhận cuối.
+    errors:
+    - plan_not_approved
+    - policy_incomplete
+    - stale_policy
+    - route_busy
+    - warranty_not_active
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W29:
+    tag: Nghiệm thu NORMAL
+    title: Theo dõi thi công và duyệt gói
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - acceptance
+    when: Tránh suy ra quyền từ bộ đếm. Chỉ PM được W30 khi có cờ mở. Supervisor xem ảnh và kết quả trước W31. Đọc nextEndsAt,
+      phiên bản gói và lịch sử thời hạn. Hiện Trễ hạn khi qua hạn chưa nộp, Đã nộp trễ khi nộp sau hạn. Giữ lịch sử theo
+      từng vòng. Lý do để trống nếu chưa biết. Sau hạn vẫn giữ gói và vòng.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W30:
+    tag: Nghiệm thu NORMAL
+    title: Duyệt từng lỗi sau khi nộp đủ
+    roles:
+    - PM
+    screens:
+    - acceptance
+    when: ACCEPT khi đạt. REWORK cần lý do. Chấm hết vòng hiện tại, trả đúng dòng chưa đạt cho cùng Crew. Giữ dòng đạt,
+      khóa xác nhận cuối. W29 tải lại sau mỗi lệnh. Khi trả lỗi đã quá hạn, nhập nextEndsAt một lần cho vòng mới. BE giữ
+      cùng hạn trên các dòng REWORK của vòng, trả 409 nếu mâu thuẫn. ACCEPT không gửi hạn. Gói giao hợp lệ vẫn làm lại sau
+      khi hết bảo hành. Không cấp quyền sửa mới ngoài gói. Không sửa hạn cũ trong lịch sử. Nếu chỉ không đọc được ảnh, VERIFY_AGAIN
+      mở vòng xác minh hiện trạng trong gói với cùng Crew, không thay ảnh vòng cũ và không yêu cầu thi công lại.
+    errors:
+    - package_incomplete
+    - reason_required
+    - round_deadline_conflict
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W31:
+    tag: Nghiệm thu NORMAL
+    title: Xác nhận hoàn tất và nhả tuyến
+    roles:
+    - Supervisor
+    screens:
+    - acceptance
+    when: Chỉ khi PM đã đạt tất cả. Lệnh nguyên tử, cập nhật tiến độ từng Report và nhả tuyến đúng một lần. Không đóng sớm
+      do trễ hoặc hết bảo hành. Kiểm chủ khóa để không mở nhầm chuyến sau.
+    errors:
+    - package_incomplete
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W32:
+    tag: Điều hành Drone
+    title: Giao hành trình Drone
+    roles:
+    - PM
+    screens:
+    - flights
+    when: Từ bản đồ tuyến, ghép chặng với đoạn và dải. Có thể kèm điểm xác minh Case như W19. Không nhập điểm tiếp cận,
+      không khóa việc Crew.
+    errors:
+    - invalid_scope
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+  W38:
+    tag: Điều hành Drone
+    title: Tìm nhiệm vụ Drone trong dự án
+    roles:
+    - PM
+    screens:
+    - flights
+    when: Mở danh sách sau W32 hoặc khi tải lại. Chọn missionId sang W33.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W33:
+    tag: Điều hành Drone
+    title: Theo dõi chặng và độ phủ
+    roles:
+    - PM
+    screens:
+    - coverage
+    when: Tách trạng thái nhận file, GPS, phủ, AI. Chỉ xem kết quả từ phiên bản clip hiện hành. Sau hoàn tất mở W12.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W34:
+    tag: Điều hành Drone
+    title: Yêu cầu bổ sung đúng chặng
+    roles:
+    - PM
+    screens:
+    - coverage
+    when: PM chọn các chặng thiếu hoặc lỗi. Giữ dữ liệu đạt, không bắt Operator nộp lại cả tuyến.
+    errors:
+    - invalid_scope
+    - reason_required
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+    - concurrency_conflict
+  W35:
+    tag: Kho lỗi và bản đồ
+    title: Xem bằng chứng theo ngữ cảnh
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - inboxAI
+    - map
+    - review
+    - planDetail
+    - acceptance
+    when: Mở ảnh theo nguồn mà người dùng có quyền xem, kể cả khi rà bản kế hoạch. URL minh họa không dùng thật. Không cache
+      công khai. Lấy lại khi hết hạn. Với Sup trước điều phối dùng W41, không giả định đã có projectId.
+    errors:
+    - evidence_forbidden
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W36:
+    tag: Điều phối Reporter
+    title: Danh sách báo cáo cần điều phối
+    roles:
+    - Supervisor
+    screens:
+    - routing
+    when: Mở khi vào hàng chờ hoặc sau thông báo Reporter bổ sung. Chọn caseId sang W07.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W37:
+    tag: Xác minh phản ánh
+    title: Hàng chờ kết luận của dự án
+    roles:
+    - PM
+    screens:
+    - verify
+    when: Chọn dòng chưa xác minh để đặt verificationTargets cho W19 hoặc W32. Khi có kết quả mở W10.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W39:
+    tag: Kho lỗi và bản đồ
+    title: Phạm vi tuyến dùng cho bản đồ
+    roles:
+    - PM
+    - Supervisor
+    screens:
+    - map
+    - dispatch
+    - flights
+    when: Dùng ID tuyến từ bộ chọn dự án. Đọc toàn bộ tim tuyến, khoảng lý trình, bề rộng, bảo hành và phiên bản trước giao.
+      Không suy ra tuyến từ tên đường.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W40:
+    tag: Phân công Crew
+    title: Lấy người đủ điều kiện
+    roles:
+    - PM
+    screens:
+    - dispatch
+    - jobs
+    - planDetail
+    - flights
+    when: CREW cho W20/W21/W28, OPERATOR cho W32. Lọc người cũ khi chuyển, BE kiểm tra lại lúc ghi.
+    errors:
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W41:
+    tag: Điều phối Reporter
+    title: Xem ảnh trước khi điều phối
+    roles:
+    - Supervisor
+    screens:
+    - routing
+    when: Lấy cặp reportId và fileId từ W07. Chỉ hiển thị nội bộ theo quyền Case, không công bố đường dẫn.
+    errors:
+    - evidence_forbidden
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+  W42:
+    tag: Phân công Crew
+    title: Điều chỉnh hạn nhiệm vụ
+    roles:
+    - PM
+    screens:
+    - jobs
+    when: Chỉ khi chưa nhận và quá hạn. Giữ phiên phân công, lịch sử chuyển và chính sách. Khi trả lỗi NORMAL dùng W30 ngay
+      trên dòng, không gọi thêm W42.
+    errors:
+    - invalid_scope
+    - reason_required
+    - concurrency_conflict
+    - bad_request
+    - unauthenticated
+    - access_forbidden
+    - not_found
+    - rate_limited
+    - unexpected_error
+    - service_unavailable
+    - precondition_required
+    - idempotency_conflict
+    - validation_error
+contractRevision: RC4.1-PROPOSED
+prerequisiteReads:
+- operationId: be_get_projects_projectId_work_package
+  path: /api/v1/projects/{projectId}/work-package
+  method: GET
+  parameters:
+  - name: projectId
+    in: path
+    required: true
+    schema:
+      type: string
+      format: uuid
+  responseDto: ProjectWorkPackageResponseDto
+  status: PROPOSED_ADDITIVE
+  before:
+  - W14
+  - W17
+  - W39
+  - W40
+  mapping: routes[].routeId theo dự án. Không dùng roadSectionId thay thế. Thiếu mapping thì dừng chọn tuyến.
+  addition:
+    type: array
+    items:
+      type: object
+      required:
+      - routeId
+      - roadSectionIds
+      properties:
+        routeId: &id001
+          type: string
+          format: uuid
+        roadSectionIds:
+          type: array
+          minItems: 1
+          items: *id001
+  example:
+    routes:
+    - routeId: 70000000-0000-4000-8000-000000000002
+      roadSectionIds:
+      - 70000000-0000-4000-8000-000000000101
+      - 70000000-0000-4000-8000-000000000102
