@@ -75,16 +75,41 @@ function refreshCapture(d,phase) {
     const key=document.querySelector(".locator-key span");
     if (key) key.textContent=d.before?"Ảnh 1":"Bạn";
   }
+  const keepFocus=document.activeElement?.dataset.action==="capture";
   byId("capture-body").innerHTML=captureBody(d,phase);
+  if(keepFocus) byId("capture-body").querySelector(".shutter").focus({preventScroll:true});
 }
 function captureBody(d,phase) {
   const n=d[phase], after=phase==="after";
   const label=after?"Sau sửa":d.repair?"Trước sửa":d.index==="new"?"Lỗi mới":"Đo đạc";
   const ref=after?button(`<img src="${photoSrc(d,"before")}" alt="">Ảnh trước`,"inspect-photo","before-0","ref-shot"):"";
+  const ready=n>=3;
+  const preview=n?`<img src="${photoSrc(d,phase)}" alt=""><b>${n}</b>`:icon("photos");
+  const progress=[1,2,3].map(i=>`<i class="${n>=i?"filled":""}"></i>`).join("");
   return `<div class="camera angle-${n%3}"><img src="${photoSrc(d,phase)}" alt="Mặt đường minh họa"><span>${label} · ${types[d.type]}</span><i></i>${ref}</div>
-    <div class="section-top"><b>${n} ảnh đạt · tối thiểu 3</b>${button("Bỏ ảnh cuối","undo-photo","","plain",n?"":"disabled")}</div>
-    <div class="shutter-row">${button("Quay lại","back","","plain")}${button(icon("camera"),"capture","","shutter",'aria-label="Chụp ảnh mẫu"')}${button("Dùng ảnh","use-photos","","plain",n>=3?"":"disabled")}</div>
-    ${draftNotice(d,phase)}${thumbs(d,phase)}${hint("Ảnh và GPS mô phỏng. Kiểm tra độ rõ trước khi dùng.")}`;
+    <div class="capture-tray">
+      <div class="capture-progress" role="status">
+        <span class="capture-steps" aria-hidden="true">${progress}</span>
+        <b>${ready?n+" ảnh đạt":"Cần thêm "+(3-n)+" ảnh"}</b>
+        ${ready?icon("check"):""}
+      </div>
+      <div class="shutter-row">
+        ${button(preview,"photo-tray",phase,"latest-photo",n?'aria-label="Xem '+n+' ảnh đã chụp"':'aria-label="Chưa có ảnh" disabled')}
+        ${button(icon("camera"),"capture","","shutter",'aria-label="Chụp ảnh mẫu"')}
+        ${button(icon("check")+"Dùng ảnh","use-photos","","use-selection",ready?"":"disabled")}
+      </div>
+      ${draftNotice(d,phase)||hint(n?"Ảnh mẫu · Chạm ảnh để xem lại":"Ảnh và GPS mô phỏng")}
+    </div>`;
+}
+function photoTray() {
+  const d=currentDraft(), phase=state.current.phase;
+  if(!d[phase]) return dismiss();
+  openSheet("Ảnh đã chụp · "+d[phase],
+    hint(types[d.type]+" · "+(phase==="after"?"Sau sửa":d.repair?"Trước sửa":"Hiện trường"))+
+    thumbs(d,phase,"tray-photo")+
+    (phase==="before"&&d[phase]===1?hint("Bỏ ảnh này sẽ xóa mốc GPS. Lần chụp tiếp theo sẽ lấy lại vị trí."):"")+
+    button("Bỏ ảnh cuối","undo-photo","","remove-last")+
+    button("Tiếp tục chụp","close-sheet","","secondary-button"));
 }
 function draftNotice(d,phase) {
   const list=d.rejected[phase];
@@ -105,14 +130,14 @@ function takeSample() {
   refreshCapture(d,phase);
   announce(gps.blocked?"Chỉ lưu ảnh nháp. "+gps.note:"Đã thêm ảnh thứ "+d[phase]);
 }
-function thumbs(d,phase,review=false) {
+function thumbs(d,phase,action="inspect-photo") {
   return `<div class="thumbs">${d.media[phase].map(({gps},i)=>{
     const label=phase==="before"&&i===0?"1 · GPS":gps?.tone==="warning"?(i+1)+" · Lưu ý":i+1;
     return button(`<img src="${photoSrc(d,phase)}" alt="Xem ảnh ${i+1}"><span>${label}</span>`,
-      review?"review-photo":"inspect-photo",phase+"-"+i,"thumb");
+      action,phase+"-"+i,"thumb");
   }).join("")}</div>`;
 }
-function photoDetail(d,value,back) {
+function photoDetail(d,value,back="close-sheet") {
   const [phase,index]=value.split("-"), photo=d.media[phase][index];
   if(!photo) return;
   const gps=photo.gps;
@@ -120,7 +145,7 @@ function photoDetail(d,value,back) {
     `<img class="zoom" src="${photoSrc(d,phase)}" alt="Mặt đường minh họa">`+
     line("Chụp lúc",timedDate(photo.time))+hint(gps?gpsText(gps):"Dùng chung GPS với ảnh 1.")+
     (gps?.tone==="warning"?hint(gps.note):"")+hint("Ảnh mẫu minh họa các góc chụp.")+
-    button("Quay lại",back?"review-back":"close-sheet","","secondary-button"));
+    button("Quay lại",back,"","secondary-button"));
 }
 function recordRow(d,source,filter="all") {
   const t=taskBy(d.id), label=d.fast?"Đã sửa nhanh":d.repair?"Đã sửa":"Đã ghi";
@@ -133,7 +158,7 @@ function recordRow(d,source,filter="all") {
 let reviewing;
 function reviewRecord() {
   const {d,source}=reviewing, t=taskBy(d.id), anchor=d.media.before[0].gps;
-  const photos=(phase,title)=>`<h3>${title} · ${d[phase]} ảnh</h3>`+thumbs(d,phase,true);
+  const photos=(phase,title)=>`<h3>${title} · ${d[phase]} ảnh</h3>`+thumbs(d,phase,"review-photo");
   openSheet("Lỗi "+d.number+" · "+types[d.type],
     hint(t.code+" · "+t.location)+line("Ghi nhận",timedDate(d.savedAt))+
     line("Xử lý",d.fast?"Fast Track":d.repair?"NORMAL":"Chờ PM xem xét")+
@@ -151,7 +176,12 @@ function proofSummary(d) {
   const warning=d.media.after.filter(p=>p.gps.tone==="warning").length;
   return hint(warning?warning+" ảnh sau sẽ gửi kèm cảnh báo cho PM.":"Ảnh sau được kiểm tra riêng theo lỗi gốc.");
 }
+Object.assign(iconPaths,{
+  photos:"M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm-2 12 5-5 4 4 3-3 6 6M14 9h.01M7 2h10"
+});
 Object.assign(actions,{
+  "photo-tray":photoTray,
+  "tray-photo":b=>photoDetail(currentDraft(),b.dataset.value,"photo-tray"),
   "gps-test"() {
     const d=currentDraft(), fresh=d.index==="new";
     openSheet("Thử vị trí GPS",hint("Dữ liệu mẫu · Thử trước khi chụp. Không dùng GPS thiết bị.")+
@@ -169,6 +199,6 @@ Object.assign(actions,{
     reviewRecord();
   },
   "back-to-queue"() {queueInfo(reviewing.filter);sheet.scrollTop=reviewing.scroll;},
-  "review-photo":b=>photoDetail(reviewing.d,b.dataset.value,true),
+  "review-photo":b=>photoDetail(reviewing.d,b.dataset.value,"review-back"),
   "review-back":reviewRecord
 });

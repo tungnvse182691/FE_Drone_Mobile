@@ -527,7 +527,7 @@ Object.assign(actions,{
     const d=draftFor(id);
     openCamera(d,d.repair && d.before>=3?"after":"before",true);
   },
-  "inspect-photo":b=>photoDetail(currentDraft(),b.dataset.value,false),
+  "inspect-photo":b=>photoDetail(currentDraft(),b.dataset.value),
   camera:b=>openCamera(currentDraft(),b.dataset.value),
   capture:takeSample,
   "undo-photo"() {
@@ -536,6 +536,8 @@ Object.assign(actions,{
     d.media[phase].pop();
     d[phase]=d.media[phase].length;
     refreshCapture(d,phase);
+    announce("Còn "+d[phase]+" ảnh đạt.");
+    if (sheet.open) photoTray();
   },
   "use-photos"() {
     if (currentDraft()[state.current.phase]<3) return;

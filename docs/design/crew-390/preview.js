@@ -184,7 +184,7 @@ function renderCalendar() {
     const day = week + index;
     const isToday = day === today;
     const selected = scope.kind === "date" && scope.day === day;
-    return actionButton('<span class="weekday">' + label + '</span><span class="number mono">' + asDate(day).slice(0, 2) + '</span>',
+    return actionButton('<span class="weekday">' + label + '</span><span class="weekday-short">' + label.replace("Thứ ", "T") + '</span><span class="number">' + asDate(day).slice(0, 2) + '</span>',
       "day", "day", 'data-value="' + day + '" aria-label="' + (isToday ? "Hôm nay, " : "") + label + " " + asDate(day) + '" aria-pressed="' + selected + '"' + (isToday ? ' aria-current="date"' : ""));
   }).join("");
 
