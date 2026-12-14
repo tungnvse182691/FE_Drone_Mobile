@@ -44,7 +44,7 @@ function createSqlitePort(dbPath) {
     raw: db,
     close: () => db.close(),
     execAsync: async (sql) => { db.exec(sql); },
-    runAsync: async (sql, ...params) => { db.prepare(sql).run(...params); },
+    runAsync: async (sql, ...params) => db.prepare(sql).run(...params),
     getFirstAsync: async (sql, ...params) => db.prepare(sql).get(...params) ?? null,
     getAllAsync: async (sql, ...params) => db.prepare(sql).all(...params),
   };
@@ -68,6 +68,8 @@ function loadBundleStore() {
           initDatabase: async () => {},
         };
       }
+      if (name === 'node:fs' || name === 'fs') return fs;
+      if (name === 'node:crypto' || name === 'crypto') return crypto;
       throw new Error(`Unexpected import: ${name}`);
     },
   }, { filename: rel });
@@ -239,4 +241,270 @@ test('P1-04: persists full M05 bundle, verifies real M06 SHA-256 checksums, surv
   assert.equal(afterR2Restart.bundle.snapshotId, '70000000-0000-4000-8000-000000002023');
   assert.equal(afterR2Restart.offlineReady, true);
   port.close();
+});
+
+test('P0-02: stale M06 from round 1 completing after round 2 transition MUST NOT overwrite round 2', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-p002-m06-'));
+  const dbPath = path.join(tmpDir, 'roadguard.db');
+  const store = loadBundleStore();
+  const scope = store.buildCrewR4AccountScope({ environment: 'http://sandbox.local', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const port = createSqlitePort(dbPath);
+  t.after(() => {
+    try { port.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const oldBundle = makeM05Bundle({ round: 1, task: { version: 'AAAAAAAAAAM=' } });
+  const nextBundle = makeM05Bundle({
+    round: 2,
+    task: { version: 'AAAAAAAAAAU=' },
+    snapshotId: '70000000-0000-4000-8000-000000009001',
+    timeAnchorId: '70000000-0000-4000-8000-000000009002',
+    evidenceRefs: [],
+  });
+
+  await store.saveCrewR4FullBundle(port, scope, oldBundle);
+
+  const bytes = Buffer.from('round-1-slow-m06-image');
+  const hash = await sha256Bytes(bytes);
+  let releaseDownload;
+  let markStarted;
+  const waitDownload = new Promise((resolve) => { releaseDownload = resolve; });
+  const downloadStarted = new Promise((resolve) => { markStarted = resolve; });
+
+  const staleM06Promise = store.downloadAndVerifyCrewR4EvidenceRefs(port, scope, PROJECT_ID, TASK_ID, {
+    fetchEvidenceMeta: async () => ({
+      contentUrl: 'https://minio.local/slow-ref',
+      expiresAt: '2026-12-16T00:00:00Z',
+      mediaType: 'image/jpeg',
+      checksumSha256: hash,
+    }),
+    downloadBytes: async () => {
+      markStarted();
+      await waitDownload;
+      return bytes;
+    },
+    writeLocalFile: async (fileId, data) => {
+      const target = path.join(tmpDir, `${fileId}.jpg`);
+      fs.writeFileSync(target, data);
+      return target;
+    },
+    sha256Bytes,
+  });
+
+  await downloadStarted;
+  await store.applyNormalRoundTransition(port, scope, nextBundle);
+  releaseDownload();
+
+  await assert.rejects(staleM06Promise, /crew_r4_evidence_stale_bundle/);
+
+  const current = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.ok(current);
+  assert.equal(current.round, 2);
+  assert.equal(current.bundle.round, 2);
+  assert.equal(current.bundle.task.version, 'AAAAAAAAAAU=');
+  assert.equal(current.bundle.snapshotId, nextBundle.snapshotId);
+  assert.equal(current.bundle.timeAnchorId, nextBundle.timeAnchorId);
+  assert.equal(current.readinessStatus, 'OFFLINE_READY');
+  assert.deepEqual(Object.keys(current.verifiedEvidence), []);
+});
+
+test('P0-02: stale M05 round/version, big-endian Int64 ordering, same-version conflict, and SUBMITTED->ACCEPTED regression are rejected atomically', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-p002-m05-'));
+  const dbPath = path.join(tmpDir, 'roadguard.db');
+  const store = loadBundleStore();
+  const scope = store.buildCrewR4AccountScope({ environment: 'http://sandbox.local', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const port = createSqlitePort(dbPath);
+  t.after(() => {
+    try { port.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // Int64 big-endian: 256 (0x0000000000000100) vs 255 (0x00000000000000ff)
+  const v255 = Buffer.from([0, 0, 0, 0, 0, 0, 0, 255]).toString('base64');
+  const v256 = Buffer.from([0, 0, 0, 0, 0, 0, 1, 0]).toString('base64');
+  const v257 = Buffer.from([0, 0, 0, 0, 0, 0, 1, 1]).toString('base64');
+  const v258 = Buffer.from([0, 0, 0, 0, 0, 0, 1, 2]).toString('base64');
+
+  const r1v256 = makeM05Bundle({ round: 1, task: { version: v256, state: 'ACCEPTED' }, evidenceRefs: [] });
+  await store.saveCrewR4FullBundle(port, scope, r1v256);
+
+  // 1. Lower Int64 big-endian version in same round MUST fail
+  const r1v255 = makeM05Bundle({ round: 1, task: { version: v255, state: 'ACCEPTED' }, evidenceRefs: [] });
+  await assert.rejects(
+    store.saveCrewR4FullBundle(port, scope, r1v255),
+    /crew_r4_bundle_stale_version/,
+  );
+
+  // 2. Identical idempotent replay MUST succeed
+  const replayed = await store.saveCrewR4FullBundle(port, scope, r1v256);
+  assert.equal(replayed.bundle.task.version, v256);
+
+  // 3. Same version with conflicting business payload MUST fail
+  const conflictingSameVer = makeM05Bundle({
+    round: 1,
+    task: { version: v256, state: 'ACCEPTED' },
+    snapshotId: '70000000-0000-4000-8000-000000009999',
+    evidenceRefs: [],
+  });
+  await assert.rejects(
+    store.saveCrewR4FullBundle(port, scope, conflictingSameVer),
+    /crew_r4_bundle_version_conflict/,
+  );
+
+  // 4. Advance to SUBMITTED in same round (v257), then block SUBMITTED -> ACCEPTED regression (even at v258)
+  const r1Submitted = makeM05Bundle({ round: 1, task: { version: v257, state: 'SUBMITTED' }, evidenceRefs: [] });
+  await store.saveCrewR4FullBundle(port, scope, r1Submitted);
+
+  const r1Regressed = makeM05Bundle({ round: 1, task: { version: v258, state: 'ACCEPTED' }, evidenceRefs: [] });
+  await assert.rejects(
+    store.saveCrewR4FullBundle(port, scope, r1Regressed),
+    /crew_r4_bundle_state_regression/,
+  );
+
+  // 5. Advance to round 2 via applyNormalRoundTransition, then block stale M05 round 1
+  const r2v258 = makeM05Bundle({
+    round: 2,
+    task: { version: v258, state: 'ACCEPTED' },
+    snapshotId: '70000000-0000-4000-8000-000000008888',
+    timeAnchorId: '70000000-0000-4000-8000-000000008889',
+    evidenceRefs: [],
+  });
+  await store.applyNormalRoundTransition(port, scope, r2v258);
+
+  await assert.rejects(
+    store.saveCrewR4FullBundle(port, scope, r1v256),
+    /crew_r4_bundle_stale_round/,
+  );
+
+  const current = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(current.round, 2);
+  assert.equal(current.bundle.task.version, v258);
+  assert.equal(current.bundle.snapshotId, r2v258.snapshotId);
+});
+
+test('P0-02: default readCrewR4OfflineBundle verifies real file existence & SHA-256 without optional flags (missing/tampered -> INCOMPLETE)', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-p002-file-'));
+  const dbPath = path.join(tmpDir, 'roadguard.db');
+  const store = loadBundleStore();
+  const scope = store.buildCrewR4AccountScope({ environment: 'http://sandbox.local', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const port = createSqlitePort(dbPath);
+  t.after(() => {
+    try { port.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const bundle = makeM05Bundle({ evidenceRefs: [{ fileId: FILE_REF_1, sourceId: 'src-1' }] });
+  await store.saveCrewR4FullBundle(port, scope, bundle);
+
+  const bytes = Buffer.from('authentic-reference-photo-bytes');
+  const hash = await sha256Bytes(bytes);
+  const realPath = path.join(tmpDir, `${FILE_REF_1}.jpg`);
+
+  await store.downloadAndVerifyCrewR4EvidenceRefs(port, scope, PROJECT_ID, TASK_ID, {
+    fetchEvidenceMeta: async () => ({
+      contentUrl: 'https://minio.local/ref-1',
+      expiresAt: '2026-12-16T00:00:00Z',
+      mediaType: 'image/jpeg',
+      checksumSha256: hash,
+    }),
+    downloadBytes: async () => bytes,
+    writeLocalFile: async (_fileId, data) => {
+      fs.writeFileSync(realPath, data);
+      return realPath;
+    },
+    sha256Bytes,
+  });
+
+  // 1. Default read with intact real file -> OFFLINE_READY
+  const intact = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(intact.readinessStatus, 'OFFLINE_READY');
+  assert.equal(intact.offlineReady, true);
+
+  // 2. Tamper file on disk -> default read MUST detect checksum mismatch -> INCOMPLETE
+  fs.writeFileSync(realPath, Buffer.from('tampered-bytes'));
+  const tampered = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(tampered.readinessStatus, 'INCOMPLETE');
+  assert.equal(tampered.offlineReady, false);
+
+  // 3. Delete file on disk -> default read MUST detect missing file -> INCOMPLETE
+  fs.unlinkSync(realPath);
+  const deleted = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(deleted.readinessStatus, 'INCOMPLETE');
+  assert.equal(deleted.offlineReady, false);
+});
+
+test('P0-02: concurrent valid M06 downloads do not clobber each other and assignment/environment isolation is preserved', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-p002-conc-'));
+  const dbPath = path.join(tmpDir, 'roadguard.db');
+  const store = loadBundleStore();
+  const scopeEnv1 = store.buildCrewR4AccountScope({ environment: 'http://env1.local', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const scopeEnv2 = store.buildCrewR4AccountScope({ environment: 'http://env2.local', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const port = createSqlitePort(dbPath);
+  t.after(() => {
+    try { port.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const img1 = Buffer.from('concurrent-img-1');
+  const img2 = Buffer.from('concurrent-img-2');
+  const hash1 = await sha256Bytes(img1);
+  const hash2 = await sha256Bytes(img2);
+
+  await store.saveCrewR4FullBundle(port, scopeEnv1, makeM05Bundle());
+
+  // Run two concurrent M06 downloads where call 1 succeeds for FILE_REF_1 and call 2 succeeds for FILE_REF_2
+  const [res1, res2] = await Promise.all([
+    store.downloadAndVerifyCrewR4EvidenceRefs(port, scopeEnv1, PROJECT_ID, TASK_ID, {
+      fetchEvidenceMeta: async (_p, _t, fileId) => {
+        if (fileId !== FILE_REF_1) throw new Error('temporary_network_error');
+        return { contentUrl: `https://minio.local/${fileId}`, expiresAt: '2026-12-16T00:00:00Z', mediaType: 'image/jpeg', checksumSha256: hash1 };
+      },
+      downloadBytes: async () => img1,
+      writeLocalFile: async (fileId, data) => {
+        const p = path.join(tmpDir, `${fileId}.jpg`);
+        fs.writeFileSync(p, data);
+        return p;
+      },
+      sha256Bytes,
+    }),
+    store.downloadAndVerifyCrewR4EvidenceRefs(port, scopeEnv1, PROJECT_ID, TASK_ID, {
+      fetchEvidenceMeta: async (_p, _t, fileId) => {
+        if (fileId !== FILE_REF_2) throw new Error('temporary_network_error');
+        return { contentUrl: `https://minio.local/${fileId}`, expiresAt: '2026-12-16T00:00:00Z', mediaType: 'image/jpeg', checksumSha256: hash2 };
+      },
+      downloadBytes: async () => img2,
+      writeLocalFile: async (fileId, data) => {
+        const p = path.join(tmpDir, `${fileId}.jpg`);
+        fs.writeFileSync(p, data);
+        return p;
+      },
+      sha256Bytes,
+    }),
+  ]);
+  assert.ok(res1 && res2);
+
+  // Merged state in SQLite MUST have BOTH verified files and be OFFLINE_READY
+  const merged = await store.readCrewR4OfflineBundle(port, scopeEnv1, PROJECT_ID, TASK_ID);
+  assert.equal(merged.readinessStatus, 'OFFLINE_READY');
+  assert.equal(merged.verifiedEvidence[FILE_REF_1].checksumSha256, hash1);
+  assert.equal(merged.verifiedEvidence[FILE_REF_2].checksumSha256, hash2);
+
+  // Environment switch isolation
+  const otherEnv = await store.readCrewR4OfflineBundle(port, scopeEnv2, PROJECT_ID, TASK_ID);
+  assert.equal(otherEnv, null);
+
+  // Assignment change with higher version succeeds; lower version rejected
+  const reassignedHigher = makeM05Bundle({
+    task: { assignmentId: '70000000-0000-4000-8000-000000000099', version: 'AAAAAAAAAAY=' },
+    evidenceRefs: [],
+  });
+  const savedReassigned = await store.saveCrewR4FullBundle(port, scopeEnv1, reassignedHigher);
+  assert.equal(savedReassigned.assignmentId, '70000000-0000-4000-8000-000000000099');
+
+  const staleOldAssignment = makeM05Bundle({ task: { version: 'AAAAAAAAAAI=' }, evidenceRefs: [] });
+  await assert.rejects(
+    store.saveCrewR4FullBundle(port, scopeEnv1, staleOldAssignment),
+    /crew_r4_bundle_stale_version/,
+  );
 });
