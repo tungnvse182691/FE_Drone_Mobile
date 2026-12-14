@@ -53,6 +53,7 @@ export interface CrewR4StoredBundleRecord {
   downloadedAt: string;
   readinessStatus: CrewR4OfflineReadiness;
   offlineReady: boolean;
+  missingFileIds?: string[];
   bundle: M05CrewTaskBundleResponse;
   verifiedEvidence: Record<string, CrewR4VerifiedEvidenceRecord>;
 }
@@ -149,8 +150,221 @@ function bundleRowId(accountScope: string, projectId: string, taskId: string): s
   return `crew-r4-bundle:${accountScope}:${projectId}:${taskId}`;
 }
 
-function evidenceRowId(accountScope: string, projectId: string, taskId: string, fileId: string): string {
-  return `crew-r4-evidence:${accountScope}:${projectId}:${taskId}:${fileId}`;
+function evidenceRowId(
+  accountScope: string,
+  projectId: string,
+  taskId: string,
+  assignmentId: string,
+  round: number,
+  fileId: string,
+): string {
+  return `crew-r4-evidence:${accountScope}:${projectId}:${taskId}:${assignmentId}:r${round}:${fileId}`;
+}
+
+function bytesToHexLower(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += bytes[i].toString(16).padStart(2, '0');
+  }
+  return out;
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+function sha256PureJs(bytes: Uint8Array): string {
+  const len = bytes.length;
+  const bitLenHi = Math.floor((len * 8) / 0x100000000);
+  const bitLenLo = (len * 8) >>> 0;
+  const paddedLen = ((len + 9 + 63) >> 6) << 6;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(bytes);
+  padded[len] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, bitLenHi, false);
+  view.setUint32(paddedLen - 4, bitLenLo, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+      const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
+/**
+ * Computes real SHA-256 directly over raw bytes (NEVER over a hex string) and returns 64-char lowercase hex.
+ */
+export async function sha256BytesStrict(bytes: Uint8Array): Promise<string> {
+  try {
+    const dynamicRequire = typeof require === 'function' ? require : null;
+    const nodeCrypto = dynamicRequire?.('node:crypto') as
+      | { createHash?: (alg: string) => { update(data: Uint8Array): { digest(enc: 'hex'): string } } }
+      | undefined;
+    if (nodeCrypto && typeof nodeCrypto.createHash === 'function') {
+      return nodeCrypto.createHash('sha256').update(bytes).digest('hex').toLowerCase();
+    }
+  } catch {
+    // Fallback to Expo Crypto / WebCrypto / pure-JS SHA-256.
+  }
+
+  try {
+    const dynamicRequire = typeof require === 'function' ? require : null;
+    const expoCrypto = dynamicRequire?.('expo-crypto') as
+      | {
+          CryptoDigestAlgorithm?: { SHA256?: string };
+          digest?: (alg: string, data: Uint8Array) => Promise<ArrayBuffer>;
+        }
+      | undefined;
+    if (expoCrypto && typeof expoCrypto.digest === 'function') {
+      const alg = expoCrypto.CryptoDigestAlgorithm?.SHA256 ?? 'SHA-256';
+      const buf = await expoCrypto.digest(alg, bytes);
+      return bytesToHexLower(new Uint8Array(buf));
+    }
+  } catch {
+    // Fallback to WebCrypto / pure-JS SHA-256.
+  }
+
+  try {
+    const subtle = (globalThis as { crypto?: { subtle?: { digest?: (alg: string, data: BufferSource) => Promise<ArrayBuffer> } } }).crypto?.subtle;
+    if (subtle && typeof subtle.digest === 'function') {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const buf = await subtle.digest('SHA-256', copy.buffer);
+      return bytesToHexLower(new Uint8Array(buf));
+    }
+  } catch {
+    // Fallback to pure-JS SHA-256.
+  }
+
+  return sha256PureJs(bytes);
+}
+
+/**
+ * Writes M06 reference bytes using Expo SDK 58 File/Directory APIs partitioned by account, project, assignment, and round.
+ */
+export function createDefaultCrewR4LocalFileWriter(
+  accountScope: string,
+  projectId: string,
+  taskId: string,
+  assignmentId: string,
+  round: number,
+): (fileId: string, bytes: Uint8Array, mediaType: string) => Promise<string> {
+  return async (fileId, bytes, mediaType) => {
+    const safeExt = mediaType.includes('png') ? 'png' : mediaType.includes('webp') ? 'webp' : 'jpg';
+    const scopeTag = (await sha256BytesStrict(new TextEncoder().encode(accountScope))).slice(0, 16);
+    const dynamicRequire = typeof require === 'function' ? require : null;
+
+    // 1. Expo SDK 58 File/Directory API (never calls throwing root legacy functions).
+    try {
+      const expoFs = dynamicRequire?.('expo-file-system') as
+        | {
+            Paths?: { document?: unknown; cache?: unknown };
+            Directory?: new (...uris: unknown[]) => {
+              uri: string;
+              exists?: boolean;
+              create?: (opts?: { intermediates?: boolean; idempotent?: boolean }) => void;
+            };
+            File?: new (...uris: unknown[]) => {
+              uri: string;
+              write: (content: Uint8Array) => void;
+            };
+          }
+        | undefined;
+      const base = expoFs?.Paths?.document ?? expoFs?.Paths?.cache;
+      if (expoFs?.Directory && expoFs?.File && base) {
+        const dir = new expoFs.Directory(
+          base,
+          'crew-r4-cache',
+          scopeTag,
+          projectId,
+          taskId,
+          assignmentId,
+          `r${round}`,
+        );
+        if (!dir.exists && typeof dir.create === 'function') {
+          dir.create({ intermediates: true, idempotent: true });
+        }
+        const file = new expoFs.File(dir, `${fileId}.${safeExt}`);
+        file.write(bytes);
+        return file.uri;
+      }
+    } catch {
+      // Fall through to Node fs in test/CLI environments.
+    }
+
+    // 2. Node runtime fallback (for tests/CLI).
+    const nodeFs = dynamicRequire?.('node:fs') as
+      | { mkdirSync?: (p: string, o?: { recursive?: boolean }) => void; writeFileSync?: (p: string, b: Uint8Array) => void }
+      | undefined;
+    const nodeOs = dynamicRequire?.('node:os') as { tmpdir?: () => string } | undefined;
+    const nodePath = dynamicRequire?.('node:path') as { join?: (...parts: string[]) => string } | undefined;
+    if (nodeFs?.mkdirSync && nodeFs?.writeFileSync && nodeOs?.tmpdir && nodePath?.join) {
+      const dir = nodePath.join(nodeOs.tmpdir(), 'crew-r4-cache', scopeTag, projectId, taskId, assignmentId, `r${round}`);
+      nodeFs.mkdirSync(dir, { recursive: true });
+      const target = nodePath.join(dir, `${fileId}.${safeExt}`);
+      nodeFs.writeFileSync(target, bytes);
+      return target;
+    }
+
+    throw new Error('crew_r4_local_file_storage_unavailable');
+  };
 }
 
 function normalizeSha256(raw: string | null | undefined): string | null {
@@ -305,57 +519,64 @@ function assertMonotonicBundleUpdate(
 
 async function defaultVerifyLocalFile(localPath: string, expectedSha256: string): Promise<boolean> {
   if (!localPath || !expectedSha256) return false;
-  // 1. Node runtime (tests / CLI): check real file existence + real SHA-256 content match.
+  const expected = expectedSha256.toLowerCase();
+  const dynamicRequire = typeof require === 'function' ? require : null;
+
+  // 1. Node runtime (tests / CLI): read real file bytes + verify SHA-256 content match.
   try {
-    const dynamicRequire = typeof require === 'function' ? require : null;
     if (dynamicRequire) {
       const nodeFs = dynamicRequire('node:fs') as {
         existsSync?: (p: string) => boolean;
         statSync?: (p: string) => { isFile(): boolean };
         readFileSync?: (p: string) => Uint8Array;
       };
-      const nodeCrypto = dynamicRequire('node:crypto') as {
-        createHash?: (alg: string) => {
-          update(data: Uint8Array): { digest(enc: 'hex'): string };
-        };
-      };
       if (
         nodeFs &&
         typeof nodeFs.existsSync === 'function' &&
         typeof nodeFs.statSync === 'function' &&
-        typeof nodeFs.readFileSync === 'function' &&
-        nodeCrypto &&
-        typeof nodeCrypto.createHash === 'function'
+        typeof nodeFs.readFileSync === 'function'
       ) {
         if (!nodeFs.existsSync(localPath)) return false;
         const stat = nodeFs.statSync(localPath);
         if (!stat.isFile()) return false;
         const bytes = nodeFs.readFileSync(localPath);
-        const actual = nodeCrypto.createHash('sha256').update(bytes).digest('hex').toLowerCase();
-        return actual === expectedSha256.toLowerCase();
+        const actual = await sha256BytesStrict(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+        return actual === expected;
       }
     }
   } catch {
-    // Not running under Node or fs/crypto unavailable; try Expo FileSystem next.
+    // Not running under Node or fs unavailable; try Expo FileSystem SDK 58 File API next.
   }
 
-  // 2. React Native / Expo runtime: check real file existence via expo-file-system.
+  // 2. React Native / Expo SDK 58 runtime: use `File` class to read real bytes and verify SHA-256.
   try {
-    const dynamicRequire = typeof require === 'function' ? require : null;
     const expoFs = dynamicRequire?.('expo-file-system') as
       | {
-          getInfoAsync?: (uri: string) => Promise<{ exists?: boolean; isDirectory?: boolean; size?: number }>;
+          File?: new (uri: string) => {
+            exists?: boolean;
+            bytes?: () => Promise<Uint8Array>;
+            arrayBuffer?: () => Promise<ArrayBuffer>;
+          };
         }
       | undefined;
-    if (expoFs && typeof expoFs.getInfoAsync === 'function') {
-      const info = await expoFs.getInfoAsync(localPath);
-      return Boolean(info?.exists && !info.isDirectory);
+    if (expoFs && typeof expoFs.File === 'function') {
+      const file = new expoFs.File(localPath);
+      if (!file.exists) return false;
+      let bytes: Uint8Array | null = null;
+      if (typeof file.bytes === 'function') {
+        bytes = await file.bytes();
+      } else if (typeof file.arrayBuffer === 'function') {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      }
+      if (!bytes) return false;
+      const actual = await sha256BytesStrict(bytes);
+      return actual === expected;
     }
   } catch {
-    // expo-file-system unavailable.
+    // expo-file-system File API unavailable.
   }
 
-  // 3. Fail closed: never claim OFFLINE_READY when file existence cannot be verified.
+  // 3. Fail closed: never claim OFFLINE_READY when file bytes & checksum cannot be verified.
   return false;
 }
 
@@ -403,8 +624,20 @@ async function computeReadiness(
   const verifiedEvidence: Record<string, CrewR4VerifiedEvidenceRecord> = {};
   const missingFileIds: string[] = [];
 
+  const round =
+    typeof bundle.round === 'number' && Number.isSafeInteger(bundle.round) && bundle.round >= 1
+      ? bundle.round
+      : 1;
+
   for (const ref of bundle.evidenceRefs) {
-    const rowId = evidenceRowId(accountScope, bundle.task.projectId, bundle.task.taskId, ref.fileId);
+    const rowId = evidenceRowId(
+      accountScope,
+      bundle.task.projectId,
+      bundle.task.taskId,
+      bundle.task.assignmentId,
+      round,
+      ref.fileId,
+    );
     const stored = await readLocalDraft<CrewR4VerifiedEvidenceRecord>(port, rowId);
     const storedHash = normalizeSha256(stored?.checksumSha256);
     if (!stored || !storedHash || !stored.localPath) {
@@ -487,6 +720,7 @@ export async function saveCrewR4FullBundle(
       downloadedAt: new Date().toISOString(),
       readinessStatus: readiness.readinessStatus,
       offlineReady: readiness.offlineReady,
+      missingFileIds: readiness.missingFileIds,
       bundle: normalizedBundle,
       verifiedEvidence: readiness.verifiedEvidence,
     };
@@ -574,7 +808,14 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
     for (const evRecord of downloadedRecords) {
       await upsertLocalDraft(
         tx,
-        evidenceRowId(accountScope, projectId, taskId, evRecord.fileId),
+        evidenceRowId(
+          accountScope,
+          projectId,
+          taskId,
+          current.assignmentId,
+          current.round,
+          evRecord.fileId,
+        ),
         EVIDENCE_DRAFT_KIND,
         evRecord,
       );
@@ -594,6 +835,7 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       ...current,
       readinessStatus,
       offlineReady,
+      missingFileIds,
       verifiedEvidence: readiness.verifiedEvidence,
     };
     await upsertLocalDraft(tx, key, BUNDLE_DRAFT_KIND, updated);
@@ -629,6 +871,7 @@ export async function readCrewR4OfflineBundle(
     ...existing,
     readinessStatus: readiness.readinessStatus,
     offlineReady: readiness.offlineReady,
+    missingFileIds: readiness.missingFileIds,
     verifiedEvidence: readiness.verifiedEvidence,
   };
 }
@@ -657,6 +900,35 @@ export async function applyNormalRoundTransition(
     const existing = await readLocalDraft<CrewR4StoredBundleRecord>(tx, key);
     if (existing && existing.accountScope === accountScope) {
       assertMonotonicBundleUpdate(existing, normalizedBundle, { requireRoundAdvance: true });
+      // Carry forward already-verified evidence rows ONLY within the same assignment when advancing round.
+      for (const ref of normalizedBundle.evidenceRefs) {
+        const prevRow = await readLocalDraft<CrewR4VerifiedEvidenceRecord>(
+          tx,
+          evidenceRowId(
+            accountScope,
+            nextBundle.task.projectId,
+            nextBundle.task.taskId,
+            existing.assignmentId,
+            existing.round,
+            ref.fileId,
+          ),
+        );
+        if (prevRow) {
+          await upsertLocalDraft(
+            tx,
+            evidenceRowId(
+              accountScope,
+              nextBundle.task.projectId,
+              nextBundle.task.taskId,
+              nextBundle.task.assignmentId,
+              nextRound,
+              ref.fileId,
+            ),
+            EVIDENCE_DRAFT_KIND,
+            prevRow,
+          );
+        }
+      }
     }
 
     const readiness = await computeReadiness(tx, accountScope, normalizedBundle, options);
@@ -671,6 +943,7 @@ export async function applyNormalRoundTransition(
       downloadedAt: new Date().toISOString(),
       readinessStatus: readiness.readinessStatus,
       offlineReady: readiness.offlineReady,
+      missingFileIds: readiness.missingFileIds,
       bundle: normalizedBundle,
       verifiedEvidence: readiness.verifiedEvidence,
     };

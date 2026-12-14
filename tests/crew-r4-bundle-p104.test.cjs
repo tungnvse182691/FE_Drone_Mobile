@@ -508,3 +508,66 @@ test('P0-02: concurrent valid M06 downloads do not clobber each other and assign
     /crew_r4_bundle_stale_version/,
   );
 });
+
+test('P0.2: sha256BytesStrict hashes raw bytes directly (abc -> ba7816bf...), detects same-size corruption, and isolates cache by assignment/round', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-p02-strict-'));
+  const dbPath = path.join(tmpDir, 'roadguard.db');
+  const store = loadBundleStore();
+  const scope = store.buildCrewR4AccountScope({ environment: 'http://sandbox.local', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const port = createSqlitePort(dbPath);
+  t.after(() => {
+    try { port.close(); } catch {}
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // 1. Byte-level SHA-256 of "abc" MUST be FIPS-180-4 exact vector (NOT hash of hex string "616263")
+  assert.equal(typeof store.sha256BytesStrict, 'function');
+  const abcHash = await store.sha256BytesStrict(new Uint8Array([0x61, 0x62, 0x63]));
+  assert.equal(abcHash, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
+  // 2. Save M05 + download real file, then corrupt with SAME byte length -> MUST detect INCOMPLETE
+  const originalBytes = Buffer.from('exact-length-image-payload-0001');
+  const corruptedSameLen = Buffer.from('Xexact-length-image-payload-000'.slice(0, originalBytes.length));
+  assert.equal(originalBytes.length, corruptedSameLen.length);
+  const hashOrig = await store.sha256BytesStrict(originalBytes);
+  const filePath = path.join(tmpDir, `${FILE_REF_1}.jpg`);
+
+  await store.saveCrewR4FullBundle(port, scope, makeM05Bundle({
+    evidenceRefs: [{ fileId: FILE_REF_1, sourceId: 'src-1' }],
+  }));
+  await store.downloadAndVerifyCrewR4EvidenceRefs(port, scope, PROJECT_ID, TASK_ID, {
+    fetchEvidenceMeta: async () => ({
+      contentUrl: 'https://minio.local/ref-1',
+      expiresAt: '2026-12-16T00:00:00Z',
+      mediaType: 'image/jpeg',
+      checksumSha256: hashOrig,
+    }),
+    downloadBytes: async () => originalBytes,
+    writeLocalFile: async (_id, data) => {
+      fs.writeFileSync(filePath, data);
+      return filePath;
+    },
+    sha256Bytes: store.sha256BytesStrict,
+  });
+
+  const okRead = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(okRead.readinessStatus, 'OFFLINE_READY');
+  assert.deepEqual(Array.from(okRead.missingFileIds ?? []), []);
+
+  // Corrupt file with SAME byte length -> default read MUST return INCOMPLETE and name FILE_REF_1
+  fs.writeFileSync(filePath, corruptedSameLen);
+  const corruptRead = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(corruptRead.readinessStatus, 'INCOMPLETE');
+  assert.equal(corruptRead.offlineReady, false);
+  assert.deepEqual(Array.from(corruptRead.missingFileIds ?? []), [FILE_REF_1]);
+
+  // Restore valid file, then reassign to a NEW assignmentId -> cache MUST NOT carry over across assignments!
+  fs.writeFileSync(filePath, originalBytes);
+  const reassigned = makeM05Bundle({
+    task: { assignmentId: '70000000-0000-4000-8000-000000000088', version: 'AAAAAAAAAAY=' },
+    evidenceRefs: [{ fileId: FILE_REF_1, sourceId: 'src-1' }],
+  });
+  const savedReassigned = await store.saveCrewR4FullBundle(port, scope, reassigned);
+  assert.equal(savedReassigned.readinessStatus, 'INCOMPLETE');
+  assert.equal(savedReassigned.offlineReady, false);
+});
