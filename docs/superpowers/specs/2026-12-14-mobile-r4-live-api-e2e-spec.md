@@ -1,226 +1,169 @@
-# RoadGuard Mobile R4 · Spec Nối API Thật, Kịch Bản Test E2E (3 Vai Trò) & 3 Prompt Chạy Song Song
+# RoadGuard Mobile R4 · Spec Nền Dùng Chung, Ma Trận 45 Mã Hợp Đồng / 27 Ca E2E & 3 Prompt Vai Trò
 
-**Ngày:** 14/12/2026  
-**Nhánh làm việc:** `anh-new`  
-**Stack BE/AI Docker đang chạy:** `roadguard-b6-local` (BE nhánh `anh`, HEAD `add85b313d848290a9b0d303c2be9b5a896c06c4`, đã xác minh HTTP 200 tại `http://192.168.1.17:18106/health` và `359` path trên Swagger `/swagger/v1/swagger.json` — toàn bộ API R4 B0–B6 Mobile & Web đều đã sống).
+**Ngày cập nhật:** 15/12/2026 (thay thế hoàn toàn bản `c55802b` theo `REVIEW-ANTI-MOBILE-R4.md`, `ANTI-R4-PRE-IMPLEMENT.md` và `ANTI-R4-PHASE0-REVIEW.md`)
 
----
-
-## 1. Môi trường tích hợp & Bộ dữ liệu kiểm thử
-
-| Hạng mục | Giá trị đã xác minh |
-| --- | --- |
-| API origin (Mobile & Playwright) | `http://192.168.1.17:18106` |
-| API prefix | `/api/v1` (full: `http://192.168.1.17:18106/api/v1`) |
-| Health & Swagger | `http://192.168.1.17:18106/health` · `http://192.168.1.17:18106/swagger/v1/swagger.json` |
-| MinIO presigned upload | `http://192.168.1.17:19106` (PUT từng part đúng URL ký từ API, **tuyệt đối không gửi Cookie/Bearer tới MinIO**) |
-| Cấu hình cục bộ Mobile (không commit) | Tạo `.env.local` ở gốc repo: `EXPO_PUBLIC_API_BASE_URL=http://192.168.1.17:18106/api/v1` (hỗ trợ sẵn trong `src/api/client.ts`) |
-| Hợp đồng nguồn R4 | `docs/roadguard/r4/MOBILE/` (`MOBILE.md`, `API-INDEX.md`, `openapi.yaml`, `ui-flow.yaml`, `test-cases.json`, `crew-task-capture-v3.json`) + `docs/roadguard/r4/SHARED-RULES.md` |
-| Bộ dữ liệu test trên đĩa (giữ nguyên, không di chuyển/xóa) | `D:\RoadGuard-Bo-Test\` (`Bản chính\`, `FE-Test-Images\`, `B6-local-results\`, `01-GeoJSON-tim-duong\`, `HUONG-DAN-FE-TEST-ANH.md`) |
-
-### Lấy mật khẩu tài khoản thử nghiệm tại runtime (KHÔNG hard-code / KHÔNG log mật khẩu)
-
-```powershell
-docker exec roadguard-b6-local-api-1 cat /handoff/demo-accounts.json | ConvertFrom-Json
-```
-
-### Phân tách tài khoản, dự án & cổng Expo Web giữa 3 Box Chat (chống đụng dữ liệu khi chạy song song)
-
-| Box | Vai trò Mobile | Tài khoản Mobile | Tài khoản Web Driver | Dự án / Dữ liệu test | Cổng Expo Web |
-| --- | --- | --- | --- | --- | ---: |
-| **Box 1** | **Crew** (`REPAIR_CREW`) | `crew-duong-so-2-1@roadguard.local` (A)<br>`crew-duong-so-2-2@roadguard.local` (B) | `pm-duong-so-2@roadguard.local`<br>`supervisor-b@roadguard.local` | Dự án **Đường số 2**<br>Ảnh: `D:\RoadGuard-Bo-Test\FE-Test-Images\03-Duong-so-2\`<br>Tim tuyến GPS: `D:\RoadGuard-Bo-Test\Bản chính\03-Duong-so-2\GeoJSON-tham-chieu\DJI_0151.centerline-DEMO.geojson` | `8081` |
-| **Box 2** | **Reporter** (`REPORTER`) | `reporter-kenh-dong-1@roadguard.local` (R1)<br>`reporter-kenh-dong-2@roadguard.local` (R2 — test cách ly quyền) | `supervisor-a@roadguard.local`<br>`pm-kenh-dong@roadguard.local` | Dự án **Kênh Đông** (`6aa0c5d5-bc32-5ba5-b5db-366760cad63f`)<br>Ảnh: `D:\RoadGuard-Bo-Test\FE-Test-Images\02-Kenh-Dong\`<br>Tim tuyến GPS: `D:\RoadGuard-Bo-Test\Bản chính\01-Kenh-Dong-ven-kenh\Tim-tuyen-chia-100m.geojson` | `8082` |
-| **Box 3** | **Drone Operator** (`DRONE_OPERATOR`) | `operator-kenh-dong@roadguard.local`<br>`operator-duong-so-2@roadguard.local` (ca DECLINE / W32) | `pm-kenh-dong@roadguard.local` | Dự án `6aa0c5d5-bc32-5ba5-b5db-366760cad63f`<br>Mission seed B6: `f22c7056-511b-428e-a5d0-2d1883b0f552` (`b6-local-g1`, `OFFERED`)<br>MP4: `D:\RoadGuard-Bo-Test\Bản chính\01-Kenh-Dong-ven-kenh\01-Bay-di\Clip-100m\KD-V-01..04-DJI_0166.mp4`<br>SRT: `D:\RoadGuard-Bo-Test\B6-local-results\Mobile-SRT\KD-V-01..04-DJI_0166-*.srt`<br>AI Survey V2 đối chiếu: `datasetId=aca7d53f-e977-4a2a-9843-10c7e486364b`, `jobId=178270b6-82a5-46a9-aa8f-b7dde8187fe4` | `8083` |
+**Nhánh làm việc:** `anh-new` · **BE tham chiếu:** nhánh `anh` tại `add85b31` (sandbox Docker `roadguard-b6-local`)
+**Chế độ bàn giao:** Anti dựng nền chung (Phase 0) → dừng ở SHA nền cho Codex review → sau khi trưởng nhóm duyệt mới tách 3 worktree từ cùng SHA nền cho Crew, Reporter, Drone Operator → Anti tích hợp → Codex review độc lập.
 
 ---
 
-## 2. Phân quyền sửa file tuyệt đối giữa 3 Box Chat (Chống xung đột Git)
+## 1. Môi trường kiểm thử, Phạm vi dữ liệu & Quy tắc bảo mật
 
-| Box | Đường dẫn ĐƯỢC PHÉP sửa / tạo mới | Đường dẫn **CẤM SỬA** (Shared / Read-only khi chạy song song) |
+### A. Dự án đúng theo từng vai trò trong sandbox `roadguard-b6-local`
+
+| Vai trò & Cổng Expo Web | Dự án & `projectId` (cấu hình test, KHÔNG hard-code vào app) | Tài khoản & Cách dùng |
 | --- | --- | --- |
-| **Box 1 · Crew** | `app/(crew)/**`, `src/api/crewTaskR4Api.ts`, `src/api/crew*.ts`, `src/components/crew/**`, `src/hooks/useCrew*.ts`, `src/hooks/useFastTrack*.ts`, `src/hooks/useRepair*.ts`, `tests/e2e/crew-r4/**` | `app/_layout.tsx`, `app/index.tsx`, `app/(auth)/**`, `src/api/client.ts`, `src/api/authApi.ts`, `src/api/uploads.ts`, `src/constants/routes.ts`, `src/design-tokens.ts`, `src/components/{AppHeader,BottomNav,Button,Card,StatusBadge,SafeAreaScreen}.tsx`, `src/components/map/RoadGuardMapLibre.tsx`, `package.json`, `AGENTS.md`, mọi file thuộc 2 vai trò còn lại |
-| **Box 2 · Reporter** | `app/(reporter)/**`, `src/api/reporter*.ts`, `src/components/reporter/**`, `src/store/reporter*.ts`, `tests/e2e/reporter-r4/**` | Như trên + mọi file Crew/Drone |
-| **Box 3 · Drone** | `app/(drone)/**`, `src/api/drone*.ts`, `src/api/operator*.ts`, `src/components/drone/**`, `src/hooks/useOperator*.ts`, `tests/e2e/drone-b6/**` | Như trên + mọi file Crew/Reporter |
+| **Crew · `8081`** | **Đường số 2** · `72f84201-c001-4000-8000-000000000002` | Mobile: `crew-duong-so-2-1@roadguard.local` (A), `crew-duong-so-2-2@roadguard.local` (B). Web driver: `pm-duong-so-2@roadguard.local`, `supervisor-b@roadguard.local`. Cần sandbox R4 đủ schema B1–B5, tuyến Crew thật, chính sách 6 mã, PM/Sup & A/B. |
+| **Reporter · `8082`** | **Đường Kênh Đông** · `72f84201-c001-4000-8000-000000000001` | Mobile: `reporter-kenh-dong-1@roadguard.local` (R1), `reporter-kenh-dong-2@roadguard.local` (R2 — test cách ly). Web driver: `supervisor-a@roadguard.local`, `pm-kenh-dong@roadguard.local` (phiên riêng theo `runId`). `M11` không bắt Reporter chọn `projectId`; Supervisor đánh giá qua `W07`. |
+| **Drone Operator · `8083`** | **B6 Drone Local Fixture** · `6aa0c5d5-bc32-5ba5-b5db-366760cad63f` (tuyến `e44db559-4149-5258-9b2b-467c0c284e3a`) | Mobile: lấy động từ `W40?role=OPERATOR&routeId=e44db559-4149-5258-9b2b-467c0c284e3a` (hiện trả 1 người: `operator-kenh-dong@roadguard.local`). Web driver: `pm-kenh-dong@roadguard.local` (phiên riêng theo `runId`). **Mission seed `f22c7056-511b-428e-a5d0-2d1883b0f552` chỉ đọc xem mẫu — không ACCEPT/DECLINE trong test lặp; tạo mission thử độc lập bằng `W32`.** |
 
-> **Xử lý khi phát hiện thiếu sót ở file dùng chung:** Nếu bất kỳ Box nào cần bổ sung ở file dùng chung (ví dụ thêm prop bật lớp vệ tinh trong `RoadGuardMapLibre.tsx` hoặc route mới trong `routes.ts`), **không tự sửa trực tiếp khi 2 Box kia đang chạy** — hãy tạo wrapper riêng trong `src/components/<role>/` hoặc ghi rõ `SHARED_FILE_PATCH_NEEDED` kèm file/line/patch trong báo cáo cuối để gom 1 lượt an toàn.
+### B. Kết nối mạng & bảo mật trong harness
+- Kiểm IP LAN hiện hành và `docker port roadguard-b6-local-api-1 8080/tcp` + `docker port roadguard-b6-local-minio-1 9000/tcp` trước mỗi lượt chạy (không dùng IP cũ nếu DHCP đổi; đặt `EXPO_PUBLIC_API_BASE_URL` trong `.env.local` gitignored của từng checkout; không sửa host/query của presigned URL).
+- **Bảo mật tài khoản:** **Tuyệt đối không in toàn bộ `/handoff/demo-accounts.json` ra terminal.** Harness chỉ đọc vào biến bộ nhớ của trình chạy, chọn đúng tài khoản theo key, chỉ ghi vai trò và HTTP status; che mật khẩu, token, OTP, GPS cá nhân và URL ký trong log, ảnh chụp, trace và HAR.
+- **Không sửa tài khoản dùng chung khi test Profile** (`PATCH /api/v1/me`, `PATCH /api/v1/me/phone-number`).
 
----
+### C. Ma trận tình trạng BE trên `roadguard-b6-local` (xác minh HTTP trực tiếp)
 
-## 3. Quy chuẩn UI & Luật Cấm Hard-code bắt buộc cho cả 3 Box
-
-Mọi màn hình triển khai thật trong `app/` và `src/` phải tuân thủ đồng thời `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `.agents/skills/roadguard-mobile-ui/SKILL.md` và `docs/design/shared-390/LAYOUT-GUIDE.md`:
-
-1. **Chuẩn thị giác 390 px đã duyệt:** Giữ bố cục, khoảng cách, bảng màu `src/design-tokens.ts`, 6 cỡ chữ, thanh dưới 4 tab, timeline/stepper theo trạng thái thật từ BE, và nút chuyển **Vệ tinh / Bản đồ** (OpenStreetMap ↔ Esri World Imagery) trên mọi màn có bản đồ.
-2. **Ranh giới bản đồ theo vai trò:**
-   - **Reporter:** Chỉ hiển thị vị trí GPS người dùng / điểm phản ánh `evidence[0]` + vòng sai số `0–60 m` trên nền đường phố hoặc vệ tinh. **Tuyệt đối không vẽ tuyến đường dự án.**
-   - **Drone Operator:** Vẽ **đúng 2 `LineString`/`Polyline` mở** biểu diễn hai mép đường dịch `widthM / 2` trái/phải (không fill, không đóng vòng, không bịt đầu), chọn chặng làm nổi `[fromM, toM]` trên hai mép, dẫn đường Google Maps tới tim tuyến tại `fromM` (chỉ UI, không có trường điểm tiếp cận).
-   - **Crew:** Bản đồ tuyến/điểm nhiệm vụ được giao + định vị lỗi.
-3. **Hồ sơ:** Không hiển thị `Mã người dùng` (UUID) trong sheet/màn **Sửa hồ sơ** ở cả 3 vai trò.
-4. **Cấm 100% hard-code / preview artifacts trong `app/` & `src/`:**
-   - Không còn chuỗi `"Bản mẫu"`, `"Bản mẫu Drone"`, `"Bản mẫu Reporter"`.
-   - Không còn nút lưới chọn màn (`#scenarios-btn`), sheet `Dữ liệu`, dropdown mô phỏng GPS, nút `Thử lỗi 409/412`, công tắc giả mất mạng, giả tiến độ `setTimeout`.
-   - Không hard-code danh sách nhiệm vụ/phản ánh/địa danh mẫu (`ĐH.05`, `Vĩnh Lộc B`, `Cầu Bà Lát`, `Tân Kiên`, tên/email mẫu) làm fallback runtime.
-5. **Quy tắc bảo mật & độ bền dữ liệu:** Không log token/password/OTP/signed URL; journal bền vững trước POST; giữ `Idempotency-Key` và body bất biến khi replay; timeout giữ `UNKNOWN_OUTCOME` và đối soát readback từ BE.
+| Nhóm endpoint | Trạng thái trên `roadguard-b6-local` | Quy tắc xử lý bắt buộc |
+| --- | --- | --- |
+| `POST /api/v1/auth/android/login`, `GET /api/v1/projects`, `W01 /catalog/defect-types`, `work-package`, `GET /api/v1/reports`, `GET /api/v1/cases`, `W36 /routing-inbox`, `M15`, `M16` (`ETag` expose), `M19`, `M32`, `W33`, `W40` (có `routeId`) | **HTTP 200 (Sẵn sàng smoke đọc)** | Chưa tự suy ra ghi/refresh/lưu phiên/UI đạt cho đến khi chạy kiểm từng nhánh. |
+| `M01 /me/crew-tasks`, `W02 /fast-track-policies/current`, `W17 /crew-tasks`, `W24 /repair-packages/submissions`, `W37 /verification-inbox` | **HTTP 503 `service_unavailable`** (thiếu bảng B1–B5 trong DB local) | **Không tự chuyển sang mock khi gặp 503.** Giữ 1 ca `503` thật kiểm giao diện báo lỗi + nút Thử lại (không hiện danh sách trống). Các ca nghiệp vụ live ghi `BLOCKED`, kiểm UI/hợp đồng bằng fixture tách riêng trong test harness. |
+| `W08` (điều phối), `W09` (yêu cầu bổ sung) | **Thiếu bảng DB (`ReporterSupplementRequests`, B4 routing/verification)** | `R-05`, `R-06`, `R-07` phụ thuộc sandbox R4 có đủ schema `RC4-BE-B1..B5` + seed. |
+| CORS `OPTIONS` (`localhost`/`127.0.0.1` cổng `8081–8083` → API & MinIO) | **HTTP 204** (`M16` expose `ETag`) | Vẫn bắt buộc kiểm `PUT` thật + đọc `ETag` từng part trên browser & Android trên fixture được phép; nếu chưa có fixture/mạng hợp lệ ghi `BLOCKED`. |
 
 ---
 
-## 4. Kịch bản kiểm thử E2E chi tiết cho cả 3 Vai trò (Playwright 390×844 + API Docker thật + Web Driver API)
+## 2. Phân quyền sở hữu file tuyệt đối (0 file trùng nhau)
 
-### A. Vai trò 1 — CREW (`REPAIR_CREW`) · 10 ca E2E
+| Chủ sở hữu | Phạm vi tệp ĐƯỢC PHÉP sửa / tạo | Quy tắc bắt buộc |
+| --- | --- | --- |
+| **Anti (Phase 0 & Tích hợp)** | `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`, `src/api/client.ts`, `src/api/authApi.ts`, `src/api/profileApi.ts`, `src/api/uploads.ts`, **`src/api/crewOfflineProtocol.ts`**, `src/offline/crewSignedSync.ts`, `src/offline/database.ts`, `src/offline/encryptedDatabase.ts`, `src/store/auth.ts`, `src/components/map/RoadGuardMapLibre.tsx`, `src/components/map/RoadGuardMapLibre.web.tsx`, `src/components/map/mapWebViewSafety.ts`, `src/constants/routes.ts`, `src/design-tokens.ts`, `tests/e2e/shared/**`, `tests/phase0-*.test.cjs` | Giữ `package.json` & `package-lock.json` nguyên trạng trong Phase 0 (không tự đổi dependency/native config). Chốt 1 commit nền Phase 0 trước khi mở 3 vai. Quản lý tích hợp cuối và không tự merge/push. |
+| **Subagent 1 · Crew (`8081`)** | `app/(crew)/**`, `src/api/crewTaskR4*.ts`, `src/api/crew*.ts` (**TRỪ `src/api/crewOfflineProtocol.ts`**), `src/components/crew/**`, `src/hooks/useCrew*.ts`, `src/hooks/useFastTrack*.ts`, `src/hooks/useRepair*.ts`, `tests/e2e/crew-r4/**` | **Không sửa** `crewOfflineProtocol.ts`, `crewSignedSync.ts`, `profileApi.ts`, `RoadGuardMapLibre.*`, `auth*`, `database*`, hay file của Reporter/Drone. Giữ nguyên guard 24h của luồng P1 cũ (`CrewOfflineFieldTask.tsx:404`), chỉ bỏ trần 24h ở luồng R4 mới. |
+| **Subagent 2 · Reporter (`8082`)** | `app/(reporter)/**`, `src/api/reporter*.ts`, `src/components/reporter/**`, `src/store/reporter*.ts`, `tests/e2e/reporter-r4/**` | **Không sửa** file dùng chung hay file Crew/Drone. Giữ `app/(reporter)/feedback.tsx` chưa khả dụng (`BE_CONTRACT_GAP`). Giữ tạm giới hạn 2 ảnh cũ nếu chưa có quyết định thay đổi, ghi rõ khi rà `M11/M14`. Không áp luật 3–5 ảnh Crew cho Reporter. |
+| **Subagent 3 · Drone (`8083`)** | `app/(drone)/**`, `src/api/drone*.ts`, `src/api/operator*.ts`, `src/components/drone/**`, `src/hooks/useOperator*.ts`, `tests/e2e/drone-b6/**` | **Không sửa** file dùng chung hay file Crew/Reporter. Gỡ import chéo `CrewMotion` khỏi `app/(drone)/log.tsx`. Giữ chặn `TELEMETRY` của luồng cũ ngoài B6; chỉ mở `TELEMETRY` với `targetId = M16.uploadTargetId` cho B6. |
 
-| Mã ca | Tên kịch bản | Web Driver API (BE) | Mobile API & Màn hình (`app/(crew)/`) | Điều kiện đạt (Assertion) |
-| --- | --- | --- | --- | --- |
-| `C-01` | Đăng nhập, Role Guard & Hồ sơ | — | `POST /auth/login` (`crew-duong-so-2-1`), `app/(crew)/home.tsx`, `profile.tsx` | Vào đúng `/(crew)/home`; tài khoản PM/Sup bị chặn bằng `WEB_ONLY_ROLE_MESSAGE`; `Sửa hồ sơ` **không** hiện `Mã người dùng`; `0` console error, `0` chuỗi `"Bản mẫu"`. |
-| `C-02` | Ghim chính sách V1→V2 & Chuyển giao 1 lần A→B | `W01–W05` (PM đảm bảo chính sách V1 đủ 6 mã) → `W19/W20` (giao `crew-1`) → `W03/W05` (phát hành V2) → `W21` (chuyển sang `crew-2`, tiêu 1/1 lượt) | `M01`, `M02`, `M03` (`crew-2`), `M05` | Trên UI `crew-2`: **chỉ có nút Nhận** (không có Từ chối). Nhận online `M03` → tải gói `M05` vẫn ghim đúng **V1**. `crew-1` gửi từ phân công cũ bị từ chối (`assignment_revoked`). |
-| `C-03` | Nhận online & Chuẩn bị gói Offline (`M05/M06`) | `W19/W20` tạo & giao nhiệm vụ có ảnh tham chiếu PM | `M01`, `M02`, `M03`, `M05`, `M06` | Không cho làm offline trước khi `M05` + toàn bộ ảnh `M06` hoàn tất & khớp hash. Ảnh tham chiếu PM tách hẳn khỏi bộ ảnh Crew. |
-| `C-04` | Khảo sát `SURVEY` (0 lỗi & có lỗi, luật 3–5 ảnh `B3-PHOTO`) | `W19/W20` giao `SURVEY` | `M03`, `M05`, chụp/chọn ảnh từ `03-Duong-so-2`, `M07`, `M08`, `M09` | Ca 0 lỗi: `M09` gửi `[]` + `zeroFindings=true` thành công. Ca có lỗi: `< 3` ảnh khóa nộp; đủ `5` ảnh dừng thêm ảnh, cho thay ảnh mờ trước nộp; thử gửi `2` hoặc `6` ảnh bị chặn (`photo_set_incomplete`). |
-| `C-05` | Xác minh hiện trường `FIELD` (`H-M02`) | `W19/W20` giao `FIELD` có `verificationTargets` | `M03`, `M05`, `M07` (`outcome`), `M08`, `M09` | Payload `M07` chỉ gửi `outcome`, **không** gửi `round`; test payload trộn `round` + `outcome` bị BE/validator từ chối. |
-| `C-06` | Fast Track Ổ gà nhỏ (tính `volumeM3` 9 chữ số thập phân) | `W22`, `W23` (PM hậu kiểm `ACCEPT` / `TO_NORMAL`) | `M05` (chính sách ghim), đo `300×200×30 mm` → `0.001800000 m³`, `3–5` ảnh trước (có GPS `0–60 m`), `3–5` ảnh sau (không GPS, giữ giờ ký), `offline/sync` → `M31` → `M30` → `M26–M29` → `M07` → `M08` | UI hiển thị đúng `0.001800000 m³` (dùng tích nguyên, không sai số float). `performedAt` = `max(capturedAt)` bộ trước; `finishedAt` = `max(capturedAt)` bộ sau. PM hậu kiểm `W22/W23` thấy đủ ảnh & số đo. |
-| `C-07` | Gói sửa `NORMAL` đầy đủ + Luật vòng GPS ảnh sau | `W24/W25` (PM trình gói) → `W27` (Sup duyệt `APPROVED`) → `W28` (PM giao Crew) | `M03`, `M05`, `3–5` ảnh trước + `3–5` ảnh sau, `M07`, `M08`, `M10` | Ảnh sau `≤ 60 m`: nhận bình thường; `> 60–120 m`: nhận kèm cảnh báo; `> 120 m`: cho chụp giữ nháp nhưng **khóa nộp** (`normal_photo_outside`). `M10` nộp đúng `requiredResultIds`. |
-| `C-08` | `NORMAL` nhiều vòng: `REWORK` + `VERIFY_AGAIN` + `ACCEPT` + Fast Track phát sinh (`H-M01`, `H-M02`) | `W29/W30` (PM chấm D1=`ACCEPT`, D2=`REWORK`, D3=`VERIFY_AGAIN` mở vòng 2) → cuối cùng `W30` duyệt hết + `W31` (Sup nghiệm thu cuối) | `M08` (phát hiện `nextRound`), tải lại `M05` vòng 2 (KHÔNG gọi `M03` lại), `M07` (D2: `3–5` trước + `3–5` sau mới; D3: `kind=VERIFICATION`, `round`, `verificationTargetId=pointId`, không có `outcome`, `3–5` ảnh hiện trạng), `M08`, `M10` | Trước khi gửi D3, `M08` báo `pendingVerificationTargetIds` chứa `pointD3`. `M10` chỉ gửi `[D2_result, D3_result]` (không gồm D1 kế thừa hay D4 Fast Track). Sau `M10`, `routeReleased=false`; **chỉ mở khóa tuyến sau `W31`**. |
-| `C-09` | `NORMAL` trễ hạn & hết bảo hành sau giao (`H-M04`) | Gói `NORMAL` quá hạn / gần hạn, `W29/W30/W31` | `M07`, `M08`, `M10` | Quá hạn vẫn cho nộp (`lateAccepted=true`), hiển thị nhãn trễ tách biệt cảnh báo GPS, không đóng tuyến sớm trước `W31`. |
-| `C-10` | Mất mạng, Replay `UNKNOWN_OUTCOME`, Bản đồ Vệ tinh | — | Playwright `context.setOffline(true/false)`, `M07/M08`, `task-map.tsx` | Timeout giữ `UNKNOWN_OUTCOME`, đối soát `M08` trước khi retry; replay giữ nguyên `Idempotency-Key` & `clientResultId`; batch lỗi 1 dòng tách batch mới chỉ cho dòng `RETRY`. Bản đồ chuyển **Vệ tinh ↔ Bản đồ** mượt, `0` lỗi console. |
+> **Chiến lược Git:** Lập kế hoạch & làm Phase 0 trong checkout `anh-new`. Khi trưởng nhóm duyệt mở Bước 2, tách **3 worktree riêng từ cùng SHA nền Phase 0** (ưu tiên ổ `D:` nếu đủ dung lượng và được cấp phép); nếu chưa cấp phép worktree thì chạy tuần tự trên 1 checkout và chỉ Anti quản lý index/commit. Ba subagent không tự merge hoặc push.
 
 ---
 
-### B. Vai trò 2 — REPORTER (`REPORTER`) · 8 ca E2E
+## 3. Quy chuẩn UI, Bản đồ, Phiên Web & Cấm Hard-code
 
-| Mã ca | Tên kịch bản | Web Driver API (BE) | Mobile API & Màn hình (`app/(reporter)/`) | Điều kiện đạt (Assertion) |
-| --- | --- | --- | --- | --- |
-| `R-01` | Đăng nhập, Hồ sơ & Bản đồ vị trí hiện tại (Gửi phản ánh) | — | `POST /auth/login` (`reporter-kenh-dong-1`), `report.tsx`, `account.tsx`/`profile.tsx` | Màn **Gửi phản ánh** có bản đồ vị trí hiện tại + vòng sai số GPS + nút **Định vị lại** + nút chuyển **Vệ tinh / Bản đồ**; **tuyệt đối không có lớp tuyến dự án**. `Sửa hồ sơ` không hiện `Mã người dùng`. |
-| `R-02` | Tải bằng chứng `M20–M24` lên MinIO thật (`19106`) | — | `M20`, `M21`, `PUT` MinIO presigned URL, `M22` (202), `M23` (`VERIFIED`), `M24` (`fileVersion`) dùng ảnh `02-Kenh-Dong` | Tách `uploadId` & `fileId`; PUT MinIO không gửi Cookie/Bearer; giữ đúng **thứ tự chụp** kể cả khi ảnh thứ 2 upload xong trước ảnh 1. |
-| `R-03` | Tạo phản ánh `M11` & Chặn GPS sai (`M11-FIRST`) | — | `M11` (`POST /api/v1/reports`) | `evidence[0]` có `CAPTURE` và `0 ≤ accuracyMeters ≤ 60` (test biên `60 m` đạt) → `201`. Ảnh đầu `60.0001 m`, thiếu accuracy, hoặc `UNKNOWN/EXIF/MANUAL` → `400` ngay cả khi ảnh 2 có GPS hợp lệ. |
-| `R-04` | Idempotency `M11` & Tạo nhiều lỗi độc lập (`M11-NEW`, `H-M03`) | — | `M11` lặp cùng khóa; nút **Thêm lỗi phản ánh** tạo R18 | Cùng khóa + cùng payload → `201` trả cùng `reportId`; đổi thứ tự ảnh với cùng khóa (khi cả 2 đều hợp lệ) → `409`. R18 có `reportId`, GPS và trạng thái độc lập, không làm đổi R17. |
-| `R-05` | Supervisor yêu cầu bổ sung (`W09`) & Reporter bổ sung `M14` (`M14-PIN`) | `W36` (`supervisor-a`) → `W07` → `W09` (`POST /cases/{caseId}/supplement-requests`) | `be_get_reports`, `M12` (lấy `ETag`), `M13` (đọc `supplementRequest`), `M20–M24` (ảnh `CAPTURE` mới `0–60 m`), `M14` (`If-Match`) | UI mở nút bổ sung từ `M13` (`requestId/reasonCode/message`). Thử gửi `If-Match` cũ → bắt `412`, tải lại `M12` lấy ETag mới → gửi `M14` thành công trên **cùng `reportId`** (không tạo report mới). |
-| `R-06` | Supervisor điều phối (`W08`) & Khóa bổ sung sau điều phối (`409`) | `W07` → `W08` (`POST /cases/{caseId}/route` vào tuyến Kênh Đông đạt) | `M12`, `M14` | `M12` `routingStatus` chuyển `UNASSIGNED` → `ASSIGNED` (chỉ 2 giá trị này). Thử gọi `M14` bổ sung sau `W08` → BE trả `409`, UI báo rõ và khóa gửi lại. |
-| `R-07` | PM xác minh, kết luận & công bố chọn lọc (`B4-REPORT`) + Cách ly quyền | `W37` (`pm-kenh-dong`) → `W10` → `W15` → `W11` → `W46` (lấy ETag Case) → `W45` (`POST /cases/{caseId}/publications` cho riêng R17) | `M12`, `M13` (`reporter-kenh-dong-1` & `reporter-kenh-dong-2`) | Trước `W45`: tiến độ `M13` chưa đổi. Sau `W45` cho R17: R17 hiện tiến độ đã công bố (`1/1`), R18 giữ nguyên (`0/1`), không lộ dữ liệu nội bộ Crew/PM. `reporter-kenh-dong-2` đọc R17 bị chặn `403/404`. |
-| `R-08` | Timeline 5 bước, Bản đồ vị trí phản ánh + Vệ tinh, Offline & Đánh giá | — | `track.tsx`, `report-detail.tsx`, `feedback.tsx`, `uploads.tsx` | Timeline khớp 100% trạng thái `M12/M13`; bản đồ chi tiết & toàn bộ phản ánh hiển thị đúng pin `evidence[0]` + chuyển **Vệ tinh / Bản đồ** (0 tuyến dự án); mất mạng giữ nháp bền vững; hoàn tất cho đánh giá 1–5 sao. |
+1. **Bản đồ (Phase 0):** Giữ nguyên nguồn tile hiện tại `https://mt1.google.com` và CSP giới hạn host trong `RoadGuardMapLibre.tsx` (không đổi nhà cung cấp và không nới CSP trong Phase 0). Nếu tile lỗi, hiển thị thông tin dự phòng (tọa độ / lý trình / danh sách chặng) và ghi rõ. Dùng chung 1 giao diện props giữa Android WebView và Web (`RoadGuardMapLibre.web.tsx`):
+   - **Reporter:** chỉ vị trí người dùng / điểm phản ánh `evidence[0]` + vòng sai số (`0–60 m`), **tuyệt đối không truyền/vẽ tuyến dự án**.
+   - **Crew:** tuyến/điểm nhiệm vụ + vòng so ảnh NORMAL (`60 m` / `120 m`).
+   - **Drone:** **đúng 2 `LineString` mở** (dịch `widthM / 2`, không fill, không đóng vòng, không bịt đầu), nổi khoảng chọn `[fromM, toM]`, đoạn thiếu độ phủ, dẫn đường tim tại `fromM` (không điểm tiếp cận).
+2. **Phiên Web & Offline:** Giữ token trong RAM tab Web (không ghi token vào `localStorage`, `sessionStorage`, file Playwright hay log). Reload → đăng nhập lại (`auth.ts:128–141, 255–271`). Giữ `SecureStore` & SQLCipher native. **Không thay toàn bộ SQLite bằng RAM giả**, không tạo biên nhận giả, không gửi lệnh cần journal bền vững khi chưa lưu được.
+3. **Hồ sơ 3 vai:** Dùng chung 1 adapter `src/api/profileApi.ts` (`GET/PATCH /api/v1/me` cho `displayName`, `GET/PATCH /api/v1/me/phone-number` cho `phoneNumber`, kèm `If-Match` & `Idempotency-Key`; sau khi lưu 1 trường bắt buộc `GET` lại phiên bản trước khi lưu trường thứ 2; xử lý lưu một phần, `412`, `428`). Ẩn `Mã người dùng` (UUID) trong Sửa hồ sơ cả 3 vai.
+4. **Cấm 100% hard-code / preview artifacts trong `app/` và `src/`:** Không chuỗi `"Bản mẫu"`, không `#scenarios-btn`, không dropdown mô phỏng GPS, không nút `Thử lỗi 409/412`, không dữ liệu địa danh/nhiệm vụ giả làm fallback runtime.
 
 ---
 
-### C. Vai trò 3 — DRONE OPERATOR (`DRONE_OPERATOR`) · 9 ca E2E
+## 4. Đối chiếu đầy đủ 45 Mã Hợp Đồng (`test-cases.json`) ↔ 27 Ca E2E
 
-| Mã ca | Tên kịch bản | Web Driver API (BE) | Mobile API & Màn hình (`app/(drone)/`) | Điều kiện đạt (Assertion) |
-| --- | --- | --- | --- | --- |
-| `D-01` | Đăng nhập, Hộp chuyến bay (`M15`) & Chi tiết snapshot (`M16`) | — | `POST /auth/login` (`operator-kenh-dong`), `M15`, `M16` (`f22c7056-511b-428e-a5d0-2d1883b0f552`), `profile.tsx` | Hiển thị đúng chuyến `OFFERED`, đọc `ETag`, `uploadTargetId`, `geometryVersion=b6-local-g1`, 4 chặng (`L1..L4`). `Sửa hồ sơ` không hiện `Mã người dùng`. |
-| `D-02` | Chọn Drone (`M32`), Nhận một lần (`M17 ACCEPT`) & Từ chối (`M17 DECLINE`) | `W32` (`pm-kenh-dong` tạo thêm 1 chuyến cho `operator-duong-so-2` để test `DECLINE`) | `M32`, `M17` (`ACCEPT` với `droneId=6397ce56-86fa-5b6f-a45a-6b2cf82f4f18`, `reason=null`; ca phụ `DECLINE` với `droneId=null` + lý do) | Nhận một lần cho toàn chuyến; sau `ACCEPT` mở danh sách chặng; `DECLINE` yêu cầu lý do và cập nhật trạng thái đúng. |
-| `D-03` | Bản đồ B6 hai mép đường mở, Vệ tinh & Dẫn đường `fromM` (`H-M05`) | `W39` (đối chiếu `centerline`, `sections[]`) | `survey-map.tsx`, `request-detail.tsx`, `work-package.tsx` | Vẽ **đúng 2 `LineString`/`Polyline` mở** (không fill, không đóng vòng, không bịt đầu), dịch pháp tuyến `widthM / 2` theo từng đoạn (`3/4/5/10 m` trên stack local và ca kiểm đơn vị 9 km `3/4/5 m`). Chọn chặng chỉ làm nổi `[fromM, toM]` trên cả hai mép. Nút chỉ đường Google Maps trỏ đúng điểm tim tại `fromM` (chỉ UI, không có trường điểm tiếp cận). Chuyển **Vệ tinh ↔ Bản đồ** mượt. |
-| `D-04` | Multipart Upload MP4 thật + SRT lên MinIO (`M25–M29`) | — | `M25` (`SURVEY_VIDEO` cho `KD-V-01-DJI_0166.mp4` & `TELEMETRY` cho `KD-V-01-DJI_0166-11.srt`, dùng `uploadTargetId` của `M16`) → `M26` → `PUT` MinIO → `M27` (`202`) → `M28` (`VERIFIED`) → `M29` (`fileVersion`) | Tách tiến độ byte khỏi độ phủ; không gửi token tới MinIO; lấy đủ `videoFileId` & `telemetryFileId` đã `VERIFIED`. |
-| `D-05` | Gắn clip đủ 4 chặng (`M18`) & Đọc độ phủ (`M19`) | — | `M18` lần lượt cho L1 `[0,10)`, L2 `[10,15)`, L3 `[15,19)`, L4 `[19,22)` (`KD-V-01..04` + SRT tương ứng), `M16` (làm mới ETag giữa mỗi lần gắn), `M19` | Sau `M18` chặng 1 (`202`): UI hiện `"Đang kiểm tra clip"`, **không** báo hoàn tất, 3 chặng còn lại vẫn yêu cầu clip. Sau đủ 4 chặng: `M19` xác nhận tổng GPS 22 m, phủ 3/4/5/10 m trên 4 đoạn. |
-| `D-06` | Stale ETag (`412`), Timeout Replay (`UNKNOWN_OUTCOME`) & Nộp bù 1 chặng (`W34`) | `W34` (`pm-kenh-dong` yêu cầu bổ sung riêng 1 chặng) | `M18` (`If-Match` cũ → `412`), replay cùng `Idempotency-Key`, nộp clip thay thế kèm `replacesClipId` | `412` tự tải lại `M16` ETag và cho gửi lại; timeout giữ `UNKNOWN_OUTCOME` và đối soát `M19`; thay 1 chặng giữ nguyên 3 clip đạt còn lại. |
-| `D-07` | PM xác nhận bề rộng dải (`W33` + `confirmDroneStrips`) & Đồng bộ về Mobile | `W33` (`pm-kenh-dong`) → `GET /api/v1/files/{fileId}/content` → `POST .../strip-confirmations` (kèm `reviewIds` + ETag mới nhất) | `M16`, `M19` | Trước xác nhận bề rộng, chỉ đủ GPS chưa coi là xong trên Web; sau `confirmDroneStrips`, Mobile đọc lại `M16/M19` thấy trạng thái đã cập nhật đồng bộ. |
-| `D-08` | Chống nhầm chuyến trùng tên & Dự phòng khi tắt WebGL | `W32` tạo 2 chuyến cùng tên tuyến | `requests.tsx`, `request-detail.tsx`, `survey-map.tsx` | Chọn theo `missionId`/`legId` ổn định; tắt WebGL hiển thị thông tin lý trình/khoảng thiếu bằng chữ sạch, không crash. |
-| `D-09` | Đối chiếu AI thật Survey V2 & trạng thái `aiState=NOT_CONNECTED` ở B6 | `GET /projects/6aa0c5d5-bc32-5ba5-b5db-366760cad63f/ai-videos?datasetId=aca7d53f-e977-4a2a-9843-10c7e486364b`, `GET /processing-jobs/178270b6-82a5-46a9-aa8f-b7dde8187fe4`, `GET /ai-jobs/{jobId}/detections?offset=0&limit=20` (3 trang = 42 dòng), `GET /files/{frameFileId}/content` (12 JPEG) | `M19` | Xác nhận B6 hiện trả `aiState=NOT_CONNECTED` (UI không giả mạo AI đã duyệt), đồng thời ghi nhận smoke test AI thật 42 detections / 12 ảnh JPEG từ Docker đạt HTTP 200. |
+Tổng **45/45 mã hợp đồng** (Crew **36** · Reporter **5** · Drone **4**), mỗi mã xuất hiện đúng 1 lần ở vai trò chịu trách nhiệm chính (trạng thái nền trong `test-cases.json`: `SPEC_ONLY_NOT_EXECUTED`):
+
+### A. Crew — 36 mã hợp đồng (`C-01..C-10`, `C-05b`)
+`A01 A06 A07 A08 A09 A10 A13 A14 A15 A17 A18 A19 A20 A21 A22 A23 A24 A25 A26 A27 A28 A29 A30 A31 A32 A34 A35 A37 A38 A39 A40 A45 A48 H-M01 H-M02 H-M04`
+
+| Ca E2E | Mã hợp đồng ánh xạ | Tiêu chí bắt buộc (theo `REVIEW-ANTI-MOBILE-R4.md` §4) |
+| --- | --- | --- |
+| `C-01` (`a/b`) | — (Auth/UI/503) | Login Android thật (`/auth/android/login`), chặn PM/Sup, reload/đổi tài khoản không rò cache, ẩn UUID Sửa hồ sơ; `M01` gặp `503` hiện lỗi + Thử lại (không hiện danh sách trống). |
+| `C-02` (`a/b`), `C-03` (`a/b`) | `A01, A14, A17, A40, A45` (5) | Thiếu 1/6 mã chặn giao; ghim V1 khi phát hành V2; A chưa nhận vs A từ chối `M04`; `W21` 1/1 lượt (B chỉ Nhận, chặn lượt 2 & ghi từ phân công thu hồi); tranh chấp A nhận cùng lúc PM đổi B chỉ 1 phân công được ghi; `M03` online-only, mất phản hồi đọc `M02`; `M05?assignmentId=…` + `M06` kiểm hash SHA-256 thật, ảnh PM tách khỏi ảnh Crew. |
+| `C-04` (`a/b`) | `A07, A23, A24, A27` (4) | 2 chuyến SURVEY riêng: 0 lỗi (`M09 []`, `zeroFindings=true`) vs có lỗi (2/3/5/6 ảnh, dừng 5, thay ảnh mờ trước chốt, chặn ảnh trùng, nhiều lỗi độc lập, khóa tuyến 2 chiều, quá hạn chưa nộp vẫn giữ tuyến). |
+| `C-05`, `C-05b` | `A08, A21, A39, H-M02` (4) | `FIELD` có `verificationTargets` thật (`NO_DEFECT` đúng R17; xác minh nguồn Crew không có Reporter), `M07` gửi `outcome` (không trộn `round`); `C-05b` MEASURE độc lập + lỗi mới trong tuyến (chỉ lỗi đạt Fast Track được sửa ngay). |
+| `C-06` | `A09, A13, A25, A26, A30` (5) | Ổ gà mm → `BigInt` 9 chữ số thập phân chỉ đọc (`300×200×30 → "0.001800000"`); nứt không bắt m³, biên `2,99 / 3,00 mm`; đạt 4 ngưỡng + checklist + chính sách ghim + bảo hành + cửa sổ (không trần 24h ở R4); dùng lại bộ trước đúng lần đi; 3–5 ảnh trước có GPS `0–60 m`, 3–5 ảnh sau không GPS; mốc giờ lấy `max(capturedAt)` đã ký; PM hậu kiểm `W22/W23` (`TO_NORMAL`). |
+| `C-07` | `A06, A31, A32, H-M04` (4) | `W27` 1 dòng `RETURN` trả cả kế hoạch → trình lại → `W28` giao 1 Crew toàn gói; ảnh sau NORMAL giữ `defectId`, kiểm vòng `60 m` / `>60–120 m` (cảnh báo) / `>120 m` (nháp, khóa nộp) tách biệt với `accuracyMeters`; ảnh khác lần không dùng lại; từng bộ 3–5; ACK muộn. |
+| `C-08` | `A15, A34, A37, H-M01` (4) | Trước `M10` PM chưa chấm; `M08` hết cả `pendingDefectIds` & `pendingVerificationTargetIds`; `W30` giữ D1 đạt, D2 `REWORK` (2 bộ mới), D3 `VERIFY_AGAIN` (`round` + `verificationTargetId`, không `outcome`, 3–5 ảnh hiện trạng); tải `M05` vòng mới không gọi `M03`; `M10` chỉ gửi `[D2, D3]` (loại D1 kế thừa & D4 FT phát sinh). |
+| `C-09` | `A18, A19, A20, A28, A29, A35` (6) | Fixture giờ BE (không chỉnh giờ máy), tách giờ làm / giờ gửi / giờ BE nhận; trễ & hết bảo hành sau giao vẫn nhận & cho làm lại (không cấp FT mới ngoài hạn); khóa tuyến giữ tới `W31`; kiểm lại `M13` Reporter. |
+| `C-10` | `A10, A22, A38, A48` (4) | Mất mạng trước gửi, mất response sau BE ghi, tắt mở app; journal trước POST; đối soát `M08(assignmentId, round, batchId)` ánh xạ `clientResultId→resultId` & `localDefectId→defectId`; replay giữ key+body; tách dòng `RETRY` sang batch mới; chặn ảnh mới sau chốt; chuỗi ký v3 `CREW_TASK_CAPTURE` (không trộn `FIELD_ACCEPT`); bản đồ đường phố/vệ tinh + fallback. |
+
+*Kiểm đếm Crew: 5 + 4 + 4 + 5 + 4 + 4 + 6 + 4 = **36 mã** (khớp 100%).*
+
+### B. Reporter — 5 mã hợp đồng (`R-01..R-08`)
+`A11 A16 A33 A43 H-M03` (cùng 4 `designChecks`: `M11-FIRST`, `M11-NEW`, `M14-PIN`, `B4-REPORT`)
+
+| Ca E2E | Mã hợp đồng ánh xạ | Tiêu chí bắt buộc (theo `REVIEW-ANTI-MOBILE-R4.md` §5) |
+| --- | --- | --- |
+| `R-01` (`a/b`) | — (Auth/Map/Profile) | Login Android; màn gửi có vị trí, vòng sai số, định vị lại, trạng thái từ chối quyền, đổi nền; **không vẽ tuyến dự án**; ẩn UUID Sửa hồ sơ. |
+| `R-02` (`a/b`), `R-03` (`a/b`), `R-06` (`a/b`) | `A43` (1) | `M20–M24` (tách `uploadId`/`fileId`/`fileVersion`, PUT không Bearer/Cookie, ảnh 2 xong trước vẫn giữ thứ tự chụp, chờ `VERIFIED`, không áp 3–5 ảnh Crew); `M11` ảnh đầu `CAPTURE 0–60 m` (test `60`, `60.0001`, âm, thiếu, `EXIF`, `MANUAL`); `W07`/`W08` (trong/ngoài 60 m, quá đầu/cuối tuyến, `roadSectionVersionId` ≠ `routeId` Crew; sau `W08` `M12→ASSIGNED` & `M14→409`). |
+| `R-04` (`a/b`) | `H-M03` (1) | Cùng khóa+body trả cùng `reportId`; đổi thứ tự 2 ảnh hợp lệ cùng khóa → `409`; *"Thêm lỗi"* tạo nháp+khóa+`reportId` độc lập; công bố chọn lọc bằng PM `W45`. |
+| `R-05` (`a/b`) | `A11` (1) | `W36→W07→W09`; `M13` hiện `supplementRequest` ngay (không chờ `W45`); `M12` ETag; `M14` ảnh đầu `CAPTURE 0–60 m` mới trên cùng `reportId`; `412` tải lại `M12/M13` kiểm lại trước khi retry (không lặp vô hạn). |
+| `R-07` (`a/b`) | `A16, A33` (2) | `W37→W19/W20 FIELD→nguồn Crew→W10→W14/W15→W11→W46→W45→M13` (hoặc fixture có sẵn nguồn); 2 Report cùng Case công bố riêng từng Report; 1 lỗi nhiều báo cáo & 2 lỗi tách nhau; R2 đọc R1 bị từ chối `403/404`. |
+| `R-08` (`a/b/c`) | — (UI/Offline/Gap) | Timeline lấy từ `M12/M13`, nháp qua restart, bản đồ, offline, `503` báo lỗi+thử lại; `feedback.tsx` giữ nguyên trạng thái chưa mở (`BE_CONTRACT_GAP`, không chấm sao giả). |
+
+*Kiểm đếm Reporter: 1 + 1 + 1 + 2 = **5 mã** (khớp 100%).*
+
+### C. Drone Operator — 4 mã hợp đồng (`D-01..D-09`)
+`A12 A46 A49 H-M05`
+
+**Bộ mẫu B6 dài 22 m trên `roadguard-b6-local` (2 bảng độc lập — không ghép theo chỉ số mảng):**
+
+| Đoạn hình học | Lý trình (m) | Dài (m) | Bề rộng `widthM` (m) | Dịch mỗi mép (m) |
+| --- | --- | ---: | ---: | ---: |
+| 1 | 0–3 | 3 | 5 | 2,5 |
+| 2 | 3–7 | 4 | 7 | 3,5 |
+| 3 | 7–12 | 5 | 6 | 3 |
+| 4 | 12–22 | 10 | 8 | 4 |
+
+| Chặng (`stripId: "A"`) | Lý trình (m) | Video (`Clip-100m`) | Telemetry (`Mobile-SRT`) |
+| --- | --- | --- | --- |
+| L1 | 0–10 | `KD-V-01-DJI_0166.mp4` | `KD-V-01-DJI_0166-11.srt` |
+| L2 | 10–15 | `KD-V-02-DJI_0166.mp4` | `KD-V-02-DJI_0166-6.srt` |
+| L3 | 15–19 | `KD-V-03-DJI_0166.mp4` | `KD-V-03-DJI_0166-5.srt` |
+| L4 | 19–22 | `KD-V-04-DJI_0166.mp4` | `KD-V-04-DJI_0166-4.srt` |
+
+| Ca E2E | Mã hợp đồng ánh xạ | Tiêu chí bắt buộc (theo `REVIEW-ANTI-MOBILE-R4.md` §6 & `ANTI-R4-PHASE0-REVIEW.md`) |
+| --- | --- | --- |
+| `D-01`, `D-02`, `D-04`, `D-05` | `A46, A49` (2) | `M15→M16` đọc `ETag`, `uploadTargetId`, `geometryVersion`, `sections`, `legs`, `clips`, `supplements` (seed `f22c7056...` chỉ đọc); driver PM `W39/W40(routeId,OPERATOR)/W32/W38` tạo 2 mission riêng chạy tuần tự cho `M17 ACCEPT` (`M32` động) & `M17 DECLINE` (có lý do), kiểm lại sau đăng nhập lại; `M25–M29` (`SURVEY_VIDEO`/`TELEMETRY`, `targetId=M16.uploadTargetId`, PUT không token, retry 1 part); `M18` từng chặng (`202` = đang kiểm tra), `M19` chỉ đọc `{missionId, legs, missingIntervals, complete}`, PM kiểm `22 m` & từng đoạn ở `W33`. |
+| `D-03` (`a/b/c`) | `H-M05` (1) | `D-03a`: 22 m live (bề rộng `5/7/6/8 m`, dịch `2,5/3,5/3/4 m`, L1 cắt qua 3 đoạn); `D-03b`: unit/UI test **tách riêng** tuyến 9 km `H-M05` (`3/4/5 m`, dịch `1,5/2/2,5 m`, chặng 2 `3000–6000 m`); **đúng 2 `LineString` mở**, không fill/đóng vòng/bịt đầu; `D-03c`: dẫn đường Google Maps tới điểm nội suy trên tim tại `fromM`, không có điểm tiếp cận. |
+| `D-06` (`a/b/c1/c2`) | `A12` (1) | `D-06a`: `412` tải lại `M16`; `D-06b`: timeout `UNKNOWN_OUTCOME` đối soát `M16/M19` & replay giữ khóa+body; **`D-06c1` (`GPS_GAP`):** fixture `gap` trên L3 → `W34` → `M16` trả `REPLACE_TELEMETRY`, tải SRT mới giữ `videoFileId` cũ & `replacesClipId`, giữ nguyên 3 chặng còn lại; **`D-06c2` (thiếu `16–17 m`):** fixture `missing` trên L3 → `M19` báo khoảng thiếu → `W34` tạo chặng con `16–17 m` (`parentLegId`), nộp clip đúng chặng con, kiểm lại độ phủ không phải bay lại cả 22 m. |
+| `D-07`, `D-08`, `D-09` | — (PM Confirm / UI Fallback / AI Smoke) | `D-07`: PM `W33` → xem clip `GET /files/{id}/content` → `confirmDroneStrips` đúng `reviewIds` + ETag mới (GPS đủ ≠ bề rộng đủ); `D-08`: 2 chuyến trùng tên chọn theo `missionId`/`legId`, tắt WebGL/lỗi tile vẫn đọc đủ lý trình/chặng/thiếu độ phủ; `D-09`: tách smoke AI Survey V2 của PM (`42` detections, `12` frames) khỏi B6 (`W33 aiState=NOT_CONNECTED`, `M19` không có `aiState`). |
+
+*Kiểm đếm Drone: 2 + 1 + 1 = **4 mã** (khớp 100%). Tổng 3 vai: **36 + 5 + 4 = 45/45 mã hợp đồng**.*
 
 ---
 
-## 5. Ba Prompt Chạy Song Song (Copy-Paste trực tiếp vào 3 Box Chat)
+## 5. Mẫu bảng bàn giao bắt buộc (cho Codex review)
 
-### Prompt cho Box 1 — CREW (`REPAIR_CREW`)
+| Ca / Nhánh | Mã hợp đồng | Commit & `runId` | Nền tảng (`Web` / `HTTP` / `Android`) | Nguồn (`LIVE` / `MOCK`) | Kết quả (`PASS` / `FAIL` / `BLOCKED` / `NOT_RUN`) | Mong đợi / Thực tế | Bằng chứng đã che bí mật | Việc còn lại |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ví dụ `C-01b` | — | `<sha>` / `run-01` | `Web + HTTP` | `LIVE` | `PASS` | `M01` 503 hiện lỗi + nút Thử lại | screenshot + log đã che | Chờ sandbox R4 cho `C-02..C-10` |
 
+---
+
+## 6. Ba Prompt Thay Thế Chính Thức (Chỉ chạy SAU KHI Phase 0 được Codex & Trưởng nhóm duyệt)
+
+> Các prompt dưới đây thay thế hoàn toàn bản `c55802b`. Mỗi subagent nhận đúng `PHASE0_SHA` đã duyệt, chỉ sửa allowlist của mình, KHÔNG tự merge/push, KHÔNG tự đổi `package.json`/file dùng chung, KHÔNG in mật khẩu ra terminal, KHÔNG tự đổi `503` thành mock.
+
+### Prompt thay thế — Subagent 1 · CREW (`REPAIR_CREW`)
 ```text
-Bạn phụ trách **Box 1 — Vai trò CREW (`REPAIR_CREW`)** trong repo `d:\Project FE\FE_Drone_mb\FE_Drone_Mobile` (nhánh `anh-new`).
+Bạn là subagent triển khai **CREW (`REPAIR_CREW`)** xuất phát từ commit nền Phase 0 (`<PHASE0_SHA>`).
+Đọc `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`, `D:\RoadGuard-Bo-Test\REVIEW-ANTI-MOBILE-R4.md` (§4, §7), `D:\RoadGuard-Bo-Test\ANTI-R4-PHASE0-REVIEW.md`, và `docs/roadguard/r4/MOBILE/`.
 
-### 1. Nguồn bắt buộc đọc trước khi làm
-- Đọc `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `.agents/skills/roadguard-mobile-ui/SKILL.md`, `docs/design/shared-390/LAYOUT-GUIDE.md`.
-- Đọc spec điều phối 3 box: `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`.
-- Đọc hợp đồng R4 Crew: `docs/roadguard/r4/SHARED-RULES.md`, `docs/roadguard/r4/MOBILE/MOBILE.md`, `docs/roadguard/r4/MOBILE/API-INDEX.md` (`M01–M10`, `M25–M31`, `be_post_projects_projectId_offline_sync`), `docs/roadguard/r4/MOBILE/crew-task-capture-v3.json` và bản mẫu UI đã duyệt `docs/design/crew-390/`.
-
-### 2. Môi trường Docker thật & Tài khoản cô lập cho Box 1
-- API: `http://192.168.1.17:18106/api/v1` (Health: `http://192.168.1.17:18106/health`, MinIO: `http://192.168.1.17:19106`).
-- Đảm bảo `.env.local` (gitignored, không commit) đặt `EXPO_PUBLIC_API_BASE_URL=http://192.168.1.17:18106/api/v1`.
-- Lấy mật khẩu runtime bằng lệnh `docker exec roadguard-b6-local-api-1 cat /handoff/demo-accounts.json | ConvertFrom-Json` (**tuyệt đối không hard-code hay in mật khẩu vào code/log/commit**).
-- Tài khoản Box 1 (chỉ dùng cụm **Đường số 2** để không đụng Box 2 & Box 3):
-  - Mobile: `crew-duong-so-2-1@roadguard.local` (Crew A), `crew-duong-so-2-2@roadguard.local` (Crew B).
-  - Web Driver API: `pm-duong-so-2@roadguard.local`, `supervisor-b@roadguard.local`.
-- Dữ liệu media test: `D:\RoadGuard-Bo-Test\FE-Test-Images\03-Duong-so-2\` và tim tuyến `D:\RoadGuard-Bo-Test\Bản chính\03-Duong-so-2\GeoJSON-tham-chieu\DJI_0151.centerline-DEMO.geojson` (giữ nguyên thư mục, chỉ đọc).
-- Chạy Expo Web cô lập ở cổng **8081** (`npx expo start --web --port 8081`).
-
-### 3. Phạm vi sửa file (CHỐNG XUNG ĐỘT — TUYỆT ĐỐI TUÂN THỦ)
-- **CHỈ ĐƯỢC SỬA/TẠO:** `app/(crew)/**`, `src/api/crewTaskR4Api.ts`, `src/api/crew*.ts`, `src/components/crew/**`, `src/hooks/useCrew*.ts`, `src/hooks/useFastTrack*.ts`, `src/hooks/useRepair*.ts`, `tests/e2e/crew-r4/**`.
-- **CẤM SỬA FILE DÙNG CHUNG** (`app/_layout.tsx`, `app/(auth)/**`, `src/api/client.ts`, `src/api/uploads.ts`, `src/constants/routes.ts`, `src/design-tokens.ts`, `src/components/map/RoadGuardMapLibre.tsx`, `package.json`, `AGENTS.md`, hay bất kỳ file Reporter/Drone nào). Nếu gặp blocker ở file dùng chung, bọc wrapper trong `src/components/crew/` hoặc báo rõ `SHARED_FILE_PATCH_NEEDED`.
-
-### 4. Nhiệm vụ triển khai & Kiểm thử
-1. **Nối API R4 thật cho toàn bộ luồng Crew (`M01–M10`, `M25–M31`, `offline/sync`):**
-   - Bổ sung adapter CrewTask R4 (`src/api/crewTaskR4Api.ts`) chạy song song sạch với `crewApi.ts` theo dữ liệu BE.
-   - Đảm bảo đủ luật R4 B5: nhận online (`M03`) + tải gói (`M05/M06`) trước offline; mỗi bộ ảnh Crew đúng **3–5 ảnh** (dừng ở 5, cho thay ảnh mờ trước nộp, chặn `<3` hoặc `>5`); thể tích ổ gà nhỏ tính bằng `BigInt` (`lengthMm * widthMm * depthMm / 1_000_000_000`) gửi chuỗi **đủ 9 chữ số thập phân** (`0.001800000`); `M07` tách hẳn `FIELD` (`outcome`) và `NORMAL` (`round` + `verificationTargetId`, cấm trộn); `M08` đọc cả `pendingDefectIds` & `pendingVerificationTargetIds`; `M10` chỉ gửi `requiredResultIds` của vòng hiện hành; tuyến chỉ mở sau `W31`.
-   - Giao diện trong `app/(crew)/` bám chuẩn 390 px, có chuyển **Vệ tinh / Bản đồ**, bỏ `Mã người dùng` trong Sửa hồ sơ, và **0% hard-code / `"Bản mẫu"` / mô phỏng**.
-2. **Viết & chạy bộ test Playwright E2E đầy đủ (`tests/e2e/crew-r4/`) ở 390×844** cho toàn bộ 10 ca `C-01` → `C-10` trong spec (dùng Web Driver API `W01–W05`, `W17–W31`, `W40`, `W42` để điều phối trọn vẹn vòng đời Crew trên Docker thật `http://192.168.1.17:18106`).
-3. **Bàn giao:** Chạy `npm run typecheck`, unit/regression tests liên quan Crew, và toàn bộ Playwright `C-01..C-10`; chụp ảnh bằng chứng 390×844; báo rõ kết quả từng ca, `0` lỗi console, `git diff --stat`, và commit local trên `anh-new` (không push).
+- **Allowlist ĐƯỢC PHÉP sửa/tạo:** `app/(crew)/**`, `src/api/crewTaskR4*.ts`, `src/api/crew*.ts` (**CẤM sửa `src/api/crewOfflineProtocol.ts`**), `src/components/crew/**`, `src/hooks/useCrew*.ts`, `src/hooks/useFastTrack*.ts`, `src/hooks/useRepair*.ts`, `tests/e2e/crew-r4/**`.
+- **CẤM sửa file dùng chung** (thuộc Anti): `crewOfflineProtocol.ts`, `crewSignedSync.ts`, `profileApi.ts`, `RoadGuardMapLibre.*`, `auth*`, `client.ts`, `uploads.ts`, `database*`, `routes.ts`, `design-tokens.ts`, `package.json`, `tests/e2e/shared/**`, và file Reporter/Drone. Thiếu gì báo Anti kèm file/lý do/ca bị chặn.
+- **Quy tắc nghiệp vụ & dữ liệu:** Dự án Đường số 2 (`72f84201-c001-4000-8000-000000000002`), cổng Expo Web `8081`. Không xóa guard 24h của luồng P1 cũ (`CrewOfflineFieldTask.tsx:404`); chỉ áp dụng luật R4 cho `crewTaskR4*` (`3–5` ảnh/bộ, `BigInt` 9 chữ số thập phân `volumeM3`, `M07` tách `FIELD`/`NORMAL`, `M08`/`M10` `requiredResultIds`, dùng `profileApi` chung & ẩn UUID). Giữ lỗi `503` thật thành ca `C-01b`; chạy fixture tách riêng cho 36 mã hợp đồng (`A01..H-M04`) khi sandbox chưa có schema B1–B5; ghi Android là `NOT_RUN` nếu chưa có thiết bị. Không tự merge/push, không in mật khẩu/token/signed URL.
+- **Bàn giao:** `npm run typecheck`, unit/regression Crew, Playwright `C-01..C-10` + `C-05b`, bảng ma trận đủ 36 mã + nhánh phụ (`Web/HTTP/Android` × `LIVE/MOCK` × `PASS/FAIL/BLOCKED/NOT_RUN`) và `git status --short` + diff theo đường dẫn.
 ```
 
----
-
-### Prompt cho Box 2 — REPORTER (`REPORTER`)
-
+### Prompt thay thế — Subagent 2 · REPORTER (`REPORTER`)
 ```text
-Bạn phụ trách **Box 2 — Vai trò REPORTER (`REPORTER`)** trong repo `d:\Project FE\FE_Drone_mb\FE_Drone_Mobile` (nhánh `anh-new`).
+Bạn là subagent triển khai **REPORTER (`REPORTER`)** xuất phát từ commit nền Phase 0 (`<PHASE0_SHA>`).
+Đọc `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`, `D:\RoadGuard-Bo-Test\REVIEW-ANTI-MOBILE-R4.md` (§5, §7), `D:\RoadGuard-Bo-Test\ANTI-R4-PHASE0-REVIEW.md`, và `docs/roadguard/r4/MOBILE/`.
 
-### 1. Nguồn bắt buộc đọc trước khi làm
-- Đọc `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `.agents/skills/roadguard-mobile-ui/SKILL.md`, `docs/design/shared-390/LAYOUT-GUIDE.md`.
-- Đọc spec điều phối 3 box: `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`.
-- Đọc hợp đồng R4 Reporter: `docs/roadguard/r4/SHARED-RULES.md`, `docs/roadguard/r4/MOBILE/MOBILE.md`, `docs/roadguard/r4/MOBILE/API-INDEX.md` (`be_get_reports`, `M11–M14`, `M20–M24`) và bản mẫu UI đã duyệt `docs/design/reporter-390/`.
-
-### 2. Môi trường Docker thật & Tài khoản cô lập cho Box 2
-- API: `http://192.168.1.17:18106/api/v1` (Health: `http://192.168.1.17:18106/health`, MinIO: `http://192.168.1.17:19106`).
-- Đảm bảo `.env.local` (gitignored, không commit) đặt `EXPO_PUBLIC_API_BASE_URL=http://192.168.1.17:18106/api/v1`.
-- Lấy mật khẩu runtime bằng `docker exec roadguard-b6-local-api-1 cat /handoff/demo-accounts.json | ConvertFrom-Json` (**tuyệt đối không hard-code hay in mật khẩu vào code/log/commit**).
-- Tài khoản Box 2 (cô lập luồng Case/Report **Kênh Đông**):
-  - Mobile: `reporter-kenh-dong-1@roadguard.local` (R1), `reporter-kenh-dong-2@roadguard.local` (R2 — test cách ly dữ liệu).
-  - Web Driver API: `supervisor-a@roadguard.local` (`W36`, `W07`, `W08`, `W09`), `pm-kenh-dong@roadguard.local` (`W37`, `W10`, `W11`, `W15`, `W46`, `W45`).
-- Dữ liệu media test: `D:\RoadGuard-Bo-Test\FE-Test-Images\02-Kenh-Dong\` và tọa độ trên tim tuyến `D:\RoadGuard-Bo-Test\Bản chính\01-Kenh-Dong-ven-kenh\Tim-tuyen-chia-100m.geojson` (giữ nguyên thư mục, chỉ đọc).
-- Chạy Expo Web cô lập ở cổng **8082** (`npx expo start --web --port 8082`).
-
-### 3. Phạm vi sửa file (CHỐNG XUNG ĐỘT — TUYỆT ĐỐI TUÂN THỦ)
-- **CHỈ ĐƯỢC SỬA/TẠO:** `app/(reporter)/**`, `src/api/reporter*.ts`, `src/components/reporter/**`, `src/store/reporter*.ts`, `tests/e2e/reporter-r4/**`.
-- **CẤM SỬA FILE DÙNG CHUNG** (`app/_layout.tsx`, `app/(auth)/**`, `src/api/client.ts`, `src/api/uploads.ts`, `src/constants/routes.ts`, `src/design-tokens.ts`, `src/components/map/RoadGuardMapLibre.tsx`, `package.json`, `AGENTS.md`, hay bất kỳ file Crew/Drone nào). Nếu gặp blocker ở file dùng chung, bọc wrapper trong `src/components/reporter/` hoặc báo rõ `SHARED_FILE_PATCH_NEEDED`.
-
-### 4. Nhiệm vụ triển khai & Kiểm thử
-1. **Nối API R4 thật cho toàn bộ luồng Reporter (`be_get_reports`, `M11–M14`, `M20–M24`):**
-   - Upload thật lên MinIO qua `M20–M24` (PUT presigned không kèm Cookie/Bearer, lưu ETag từng part, chờ `VERIFIED` & lấy `fileVersion`, giữ đúng thứ tự chụp).
-   - `M11`: 1 Report = 1 lỗi = 1 GPS tại `evidence[0]` (`CAPTURE`, `0–60 m`; chặn `60.0001 m` / `UNKNOWN` / `EXIF`); giữ nguyên `Idempotency-Key` khi replay; nút **Thêm lỗi phản ánh** tạo nháp và `reportId` mới độc lập.
-   - `M12` + `M13`: `routingStatus` chỉ gồm `UNASSIGNED | ASSIGNED`; tiến độ & yêu cầu bổ sung đọc từ `M13` (chỉ cập nhật khi PM công bố `W45`).
-   - `M14`: trả lời yêu cầu bổ sung `W09` bằng ảnh đầu `CAPTURE` mới (`0–60 m`), giữ `reportId` + `If-Match` từ `M12`, xử lý `412` (reload ETag) và `409` (sau `W08`).
-   - Giao diện trong `app/(reporter)/` bám chuẩn 390 px: có **bản đồ vị trí hiện tại** trong màn Gửi phản ánh + bản đồ Chi tiết/Danh sách + nút **Vệ tinh / Bản đồ** (**tuyệt đối KHÔNG vẽ tuyến đường dự án**), timeline 5 bước từ trạng thái thật, bỏ `Mã người dùng` trong Sửa hồ sơ, và **0% hard-code / `"Bản mẫu"` / dropdown mô phỏng GPS / nút thử lỗi**.
-2. **Viết & chạy bộ test Playwright E2E đầy đủ (`tests/e2e/reporter-r4/`) ở 390×844** cho toàn bộ 8 ca `R-01` → `R-08` trong spec (dùng Web Driver API `W36`, `W07`, `W08`, `W09`, `W37`, `W10`, `W11`, `W15`, `W46`, `W45` để chạy trọn luồng từ tạo báo cáo → yêu cầu bổ sung → bổ sung → điều phối → xác minh → công bố tiến độ).
-3. **Bàn giao:** Chạy `npm run typecheck`, regression tests liên quan Reporter, và toàn bộ Playwright `R-01..R-08`; chụp ảnh bằng chứng 390×844; báo rõ kết quả từng ca, `0` lỗi console, `git diff --stat`, và commit local trên `anh-new` (không push).
+- **Allowlist ĐƯỢC PHÉP sửa/tạo:** `app/(reporter)/**`, `src/api/reporter*.ts`, `src/components/reporter/**`, `src/store/reporter*.ts`, `tests/e2e/reporter-r4/**`.
+- **CẤM sửa file dùng chung** (thuộc Anti) hay file Crew/Drone. Thiếu gì báo Anti kèm file/lý do/ca bị chặn.
+- **Quy tắc nghiệp vụ & dữ liệu:** Dự án Đường Kênh Đông (`72f84201-c001-4000-8000-000000000001`), cổng Expo Web `8082`. Triển khai `M13`, kiểm `M11` (`evidence[0]` `CAPTURE 0–60 m`, giữ thứ tự chụp; không áp luật 3–5 ảnh Crew; giữ tạm giới hạn 2 ảnh cũ nếu chưa có quyết định đổi và ghi rõ), `M12` (`UNASSIGNED|ASSIGNED` + ETag), `M14` (`W09` dùng ảnh `CAPTURE 0–60 m` mới + `If-Match`, `412` reload `M12/M13`, `409` sau `W08`). Bản đồ Reporter chỉ vị trí & vòng sai số (không truyền tuyến dự án). Giữ `app/(reporter)/feedback.tsx` chưa khả dụng (`BE_CONTRACT_GAP`). Dùng `profileApi` chung & ẩn UUID. Tách `LIVE` (đọc/upload/tạo) khỏi `BLOCKED` (`W08/W09/W37/W45` thiếu bảng DB) và fixture cô lập cho 5 mã (`A11, A16, A33, A43, H-M03`). Không tự merge/push, không in mật khẩu/token/signed URL.
+- **Bàn giao:** `npm run typecheck`, unit/regression Reporter, Playwright `R-01..R-08`, bảng ma trận đủ 5 mã + nhánh phụ (`Web/HTTP/Android` × `LIVE/MOCK` × `PASS/FAIL/BLOCKED/NOT_RUN`) và `git status --short` + diff theo đường dẫn.
 ```
 
----
-
-### Prompt cho Box 3 — DRONE OPERATOR (`DRONE_OPERATOR`)
-
+### Prompt thay thế — Subagent 3 · DRONE OPERATOR (`DRONE_OPERATOR`)
 ```text
-Bạn phụ trách **Box 3 — Vai trò DRONE OPERATOR (`DRONE_OPERATOR`)** trong repo `d:\Project FE\FE_Drone_mb\FE_Drone_Mobile` (nhánh `anh-new`).
+Bạn là subagent triển khai **DRONE OPERATOR (`DRONE_OPERATOR`)** xuất phát từ commit nền Phase 0 (`<PHASE0_SHA>`).
+Đọc `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`, `D:\RoadGuard-Bo-Test\REVIEW-ANTI-MOBILE-R4.md` (§6, §7), `D:\RoadGuard-Bo-Test\ANTI-R4-PHASE0-REVIEW.md`, `D:\RoadGuard-Bo-Test\B6-local-results\README.md`, và `docs/roadguard/r4/MOBILE/`.
 
-### 1. Nguồn bắt buộc đọc trước khi làm
-- Đọc `AGENTS.md`, `skills/DESIGN.md` (§1A–1C), `.agents/rules/mobile-ui.md`, `.agents/skills/roadguard-mobile-ui/SKILL.md`, `docs/design/shared-390/LAYOUT-GUIDE.md`.
-- Đọc spec điều phối 3 box: `docs/superpowers/specs/2026-12-14-mobile-r4-live-api-e2e-spec.md`.
-- Đọc hợp đồng R4 Drone B6: `docs/roadguard/r4/SHARED-RULES.md` (§5 B6 hai mép đường), `docs/roadguard/r4/MOBILE/MOBILE.md`, `docs/roadguard/r4/MOBILE/API-INDEX.md` (`M15–M19`, `M25–M29`, `M32`), `D:\RoadGuard-Bo-Test\B6-local-results\README.md`, `D:\RoadGuard-Bo-Test\HUONG-DAN-FE-TEST-ANH.md` và bản mẫu UI đã duyệt `docs/design/drone-390/`.
-
-### 2. Môi trường Docker thật & Tài khoản cô lập cho Box 3
-- API: `http://192.168.1.17:18106/api/v1` (Health: `http://192.168.1.17:18106/health`, MinIO: `http://192.168.1.17:19106`).
-- Đảm bảo `.env.local` (gitignored, không commit) đặt `EXPO_PUBLIC_API_BASE_URL=http://192.168.1.17:18106/api/v1`.
-- Lấy mật khẩu runtime bằng `docker exec roadguard-b6-local-api-1 cat /handoff/demo-accounts.json | ConvertFrom-Json` (**tuyệt đối không hard-code hay in mật khẩu vào code/log/commit**).
-- Tài khoản & Fixture B6 thật trên Docker:
-  - Mobile chính: `operator-kenh-dong@roadguard.local` — Project `6aa0c5d5-bc32-5ba5-b5db-366760cad63f`, Mission `f22c7056-511b-428e-a5d0-2d1883b0f552` (`b6-local-g1`, `OFFERED`, 4 chặng L1..L4), Drone `6397ce56-86fa-5b6f-a45a-6b2cf82f4f18` (lấy động từ `M32`).
-  - Mobile phụ (cho ca `DECLINE` / `W32` độc lập): `operator-duong-so-2@roadguard.local`.
-  - Web Driver API: `pm-kenh-dong@roadguard.local` (`W32`, `W38`, `W33`, `W34`, `confirmDroneStrips`, `GET /files/{fileId}/content`, và đối chiếu AI Survey V2 `datasetId=aca7d53f-e977-4a2a-9843-10c7e486364b`, `jobId=178270b6-82a5-46a9-aa8f-b7dde8187fe4`).
-- Dữ liệu media test (giữ nguyên thư mục, chỉ đọc):
-  - MP4: `D:\RoadGuard-Bo-Test\Bản chính\01-Kenh-Dong-ven-kenh\01-Bay-di\Clip-100m\KD-V-01-DJI_0166.mp4` .. `KD-V-04-DJI_0166.mp4`
-  - SRT ghép tương ứng L1 `[0,10)`, L2 `[10,15)`, L3 `[15,19)`, L4 `[19,22)`: `D:\RoadGuard-Bo-Test\B6-local-results\Mobile-SRT\KD-V-01-DJI_0166-11.srt` .. `KD-V-04-DJI_0166-4.srt`
-- Chạy Expo Web cô lập ở cổng **8083** (`npx expo start --web --port 8083`).
-
-### 3. Phạm vi sửa file (CHỐNG XUNG ĐỘT — TUYỆT ĐỐI TUÂN THỦ)
-- **CHỈ ĐƯỢC SỬA/TẠO:** `app/(drone)/**`, `src/api/drone*.ts`, `src/api/operator*.ts`, `src/components/drone/**`, `src/hooks/useOperator*.ts`, `tests/e2e/drone-b6/**`.
-- **CẤM SỬA FILE DÙNG CHUNG** (`app/_layout.tsx`, `app/(auth)/**`, `src/api/client.ts`, `src/api/uploads.ts`, `src/constants/routes.ts`, `src/design-tokens.ts`, `src/components/map/RoadGuardMapLibre.tsx`, `package.json`, `AGENTS.md`, hay bất kỳ file Crew/Reporter nào). Nếu gặp blocker ở file dùng chung, bọc wrapper trong `src/components/drone/` hoặc báo rõ `SHARED_FILE_PATCH_NEEDED`.
-
-### 4. Nhiệm vụ triển khai & Kiểm thử
-1. **Nối API R4 B6 thật cho toàn bộ luồng Drone Operator (`M15–M19`, `M25–M29`, `M32`):**
-   - `M15` danh sách chuyến → `M16` snapshot (`ETag`, `uploadTargetId`, `route.centerline`, `route.sections[]`, `route.geometryVersion`, `legs[]`) → `M32` danh sách Drone đủ điều kiện → `M17` nhận một lần (`ACCEPT`) hoặc từ chối (`DECLINE`, `droneId=null` + lý do).
-   - `M25–M29` upload multipart thật lên MinIO (`purpose=SURVEY_VIDEO` cho MP4 và `purpose=TELEMETRY` cho SRT, PUT presigned không gửi token, lưu ETag từng part, polling `M28` tới `VERIFIED`, đọc `M29` `fileVersion`).
-   - `M18` gắn đúng 1 clip hiện hành mỗi `legId` kèm `videoFileId`, `telemetryFileId`, `geometryVersion` từ `M16`, `Idempotency-Key` UUID riêng và `If-Match` ETag mới nhất (làm mới `M16` giữa các lần gắn; `202` chỉ hiện `"Đang kiểm tra clip"`, đọc `M19` kiểm độ phủ/khoảng thiếu; không báo AI đã duyệt khi `aiState=NOT_CONNECTED`).
-   - Giao diện trong `app/(drone)/` bám chuẩn 390 px: **vẽ đúng 2 `LineString`/`Polyline` mở biểu diễn hai mép đường** dịch `widthM / 2` (không fill, không đóng vòng, không bịt đầu), chọn chặng làm nổi `[fromM, toM]` trên hai mép, nút **Vệ tinh / Bản đồ**, nút **Chỉ đường Google Maps** trỏ tới tim tuyến tại `fromM` (chỉ UI, không có trường điểm tiếp cận), bỏ `Mã người dùng` trong Sửa hồ sơ, và **0% hard-code / `"Bản mẫu"` / mô phỏng**.
-2. **Viết & chạy bộ test Playwright E2E đầy đủ (`tests/e2e/drone-b6/`) ở 390×844** cho toàn bộ 9 ca `D-01` → `D-09` trong spec (dùng Web Driver API `W32`, `W38`, `W33`, `W34`, `confirmDroneStrips`, `GET /files/{fileId}/content` + đối chiếu AI Survey V2 42 detections / 12 ảnh JPEG trên Docker thật `http://192.168.1.17:18106`).
-3. **Bàn giao:** Chạy `npm run typecheck`, regression tests liên quan Drone, và toàn bộ Playwright `D-01..D-09`; chụp ảnh bằng chứng 390×844; báo rõ kết quả từng ca, `0` lỗi console, `git diff --stat`, và commit local trên `anh-new` (không push).
+- **Allowlist ĐƯỢC PHÉP sửa/tạo:** `app/(drone)/**`, `src/api/drone*.ts`, `src/api/operator*.ts`, `src/components/drone/**`, `src/hooks/useOperator*.ts`, `tests/e2e/drone-b6/**`.
+- **CẤM sửa file dùng chung** (thuộc Anti) hay file Crew/Reporter. Gỡ import `CrewMotion` khỏi `app/(drone)/log.tsx`. Thiếu gì báo Anti kèm file/lý do/ca bị chặn.
+- **Quy tắc nghiệp vụ & dữ liệu:** Dự án B6 (`6aa0c5d5-bc32-5ba5-b5db-366760cad63f`), tuyến `e44db559-4149-5258-9b2b-467c0c284e3a`, cổng Expo Web `8083`. Seed mission `f22c7056-...` chỉ đọc; tạo mission thử độc lập bằng `W32` sau khi lấy operator hợp lệ qua `W40(routeId, OPERATOR)`. Đúng hình học 22 m (đoạn dài `3/4/5/10 m`, rộng `widthM = 5/7/6/8 m`, dịch `2,5/3,5/3/4 m`; 4 chặng L1 `0–10`, L2 `10–15`, L3 `15–19`, L4 `19–22` ghép `KD-V-01..04` + `Mobile-SRT`) và tách riêng unit/UI test 9 km `H-M05` (`3/4/5 m`). Gỡ toàn bộ UI **Điểm tiếp cận (`accessPoint`)**; dẫn đường tim `fromM` chỉ UI. Dùng `targetId = M16.uploadTargetId` (giữ chặn telemetry cho luồng cũ ngoài B6). Kiểm `M19` (`{missionId, legs, missingIntervals, complete}`) tách biệt với `W33` của PM (`aiState=NOT_CONNECTED`, `roadCoveredM`, `roadWidthCoveredM`, `pendingStripReviews`). Tách đủ 2 ca `D-06` (`GPS_GAP` → `REPLACE_TELEMETRY` giữ `videoFileId` cũ; thiếu `16–17 m` → chặng con `parentLegId`). Dùng `profileApi` chung & ẩn UUID. Tách `D-09` smoke AI Survey V2 (PM only) khỏi B6. Không tự merge/push, không in mật khẩu/token/signed URL.
+- **Bàn giao:** `npm run typecheck`, unit/regression Drone (`A12, A46, A49, H-M05`), Playwright `D-01..D-09`, bảng ma trận đủ 4 mã + nhánh phụ (`Web/HTTP/Android` × `LIVE/MOCK` × `PASS/FAIL/BLOCKED/NOT_RUN`) và `git status --short` + diff theo đường dẫn.
 ```
