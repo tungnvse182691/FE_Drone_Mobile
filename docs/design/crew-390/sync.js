@@ -16,7 +16,7 @@ Object.assign(iconPaths,{
 const policyGroups=["Ổ gà","Vết nứt","Lỗi khác"];
 let policyTaskId;
 function policyTasks() {
-  return buildDemoTasks(today).filter(t=>["working","accepted","supplement","queued"].includes(t.status));
+  return buildDemoTasks(today).filter(t=>!awaitingBundle.has(keyOf(t))&&["working","accepted","supplement","queued"].includes(t.status));
 }
 function policyTask() {
   const tasks=policyTasks();

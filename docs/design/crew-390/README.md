@@ -2,6 +2,8 @@
 
 Mẫu chạy độc lập, dùng ảnh, giờ giao, vị trí và chính sách giả lập. Tải lại trang sẽ xóa phiên mẫu. Không gọi API, không xin quyền camera hay GPS. Dữ liệu đường là hình học minh họa với MapLibre GL JS 6.11.2.
 
+Xem [đối chiếu 17 thao tác Crew với gói BE](CREW-API.md) để phân biệt hành vi mô phỏng và phần phải nối khi tích hợp.
+
 ## Mở và đóng gói
 
 Chạy trong thư mục này. Dùng node_modules sẵn có của Web, gồm MapLibre và esbuild. Chọn tên HTML chưa tồn tại. Không đưa file sinh ra vào Git.
@@ -13,6 +15,13 @@ python serve.py "$modules/maplibre-gl/dist"
 ```
 
 Mở file HTML riêng hoặc [localhost](http://127.0.0.1:4390/docs/design/crew-390/). Đặt Chrome 390 × 844. Mỗi lần sửa, thử lại cả file HTML bằng chế độ Offline trong Chrome DevTools. Nếu bản đồ trống, kiểm tra WebGL và worker cục bộ. Tệp đóng gói dùng worker dạng classic để tương thích khi mở qua file.
+
+## Kiểm tra nhanh các luồng bổ sung
+
+- **Trang chủ và Công việc** — Chọn ngày có chấm, ngày trống, Quá hạn và Chưa có hạn. Mở Công việc, tìm `tuyen n3` hoặc mã 041. So sánh với danh sách chưa tải đủ qua nút ô vuông → Dữ liệu.
+- **Chuẩn bị ngoại tuyến** — Nhận FIELD-044 hoặc 046, thử mất mạng, đóng bảng rồi vào Công việc → Tiếp tục tải dữ liệu. Không được chụp khi chưa chuẩn bị xong. Bật mạng mô phỏng, tải dữ liệu, xem thông tin công việc. Mở ảnh PM ở FIELD-046 và kiểm tra bộ ảnh chụp vẫn trống.
+- **Xác minh** — Tìm 045, chọn Xác minh điểm 01. Thử từng kết luận. Với Có hư hỏng có thể đo để xét sửa nhanh. Thử ghi nhận lỗi khác rồi quay về đúng điểm. Chụp ba ảnh khi không có hư hỏng, ghi chú và lưu. Hàng đợi hiển thị điểm xác minh, không phát sinh lỗi mới.
+- **Gói sửa và biên nhận** — Mở một lỗi của FIELD-058, xem Phương án được giao. Chốt một dòng, vào Đồng bộ → Hàng đợi → Thử đồng bộ. Thử lỗi một dòng, mất phản hồi và tra tiến độ. Thử kết thúc khảo sát không phát hiện lỗi. Mô phỏng không thay đổi hàng đợi gốc.
 
 ## Kịch bản thử lại
 

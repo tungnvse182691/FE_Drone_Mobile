@@ -9,12 +9,12 @@ function taskChoices(rows,action) {
     const at=assignedAt(t), id=keyOf(t), late=t.due!=null&&t.due<Date.now();
     const age=at==null?"Chưa rõ giờ giao":vietnamDay(at)===today?"Mới giao hôm nay":"Giao trước hôm nay";
     const badge=late?"Quá hạn":!t.due?"Chưa có hạn":vietnamDay(t.due)===today?"Hạn hôm nay":"Sắp tới";
-    const next=drafts.get(id+"-main")?.fast?"Chụp sau sửa":t.mode==="normal"?"Chọn lỗi trong gói":t.mode==="survey"?"Ghi lỗi mới":"Chụp ảnh đo";
+    const next=drafts.get(id+"-main")?.fast?"Chụp sau sửa":t.mode==="normal"?"Chọn lỗi trong gói":t.mode==="survey"?"Ghi lỗi mới":t.mode==="field"?"Xác minh điểm":"Chụp ảnh đo";
     return button(`<span class="row-meta"><b class="task-code mono">${t.code}</b>
         <span class="badge" data-tone="${late?"danger":t.due?"warning":"neutral"}">${badge}</span></span>
       <strong>${t.title}</strong><span class="choice-place">${t.location}</span>
-      <span class="choice-meta">${age}${at?" · "+timedDate(at):""}</span>
-      <span class="row-meta"><b>${t.due?"Hạn "+timedDate(t.due):"Chưa có hạn nộp"}</b>${icon("right")}</span>
+      <span class="choice-meta">${icon("clock")}${age}${at?" · "+timeFormat.format(at)+" "+shortDate(vietnamDay(at)):""}</span>
+      <span class="row-meta"><b>${t.due?"Hạn "+timeFormat.format(t.due)+" ngày "+shortDate(vietnamDay(t.due)):"Chưa có hạn nộp"}</b>${icon("right")}</span>
       <small>${action==="detail"?(id==="046"?"Giao lại · Chỉ nhận":"Chờ nhận"):(t.status==="supplement"?"Cần sửa lại":statuses[t.status].title)+" · "+next}</small>`,
       action,id,"task-choice"+(i===0&&t.due?" first-choice":""));
   }).join("");
@@ -22,11 +22,12 @@ function taskChoices(rows,action) {
 function receiving() {
   const list=pending();
   openSheet("Nhận việc",hint(online?"Hạn gần nhất xếp trước. Chọn việc để xem và nhận.":"Đang ngoại tuyến. Kết nối để nhận nhiệm vụ.")+
-    (taskChoices(list,"detail")||hint("Bạn đã xử lý hết phân công."))+
+    (dataView().more?hint("Chỉ hiển thị phần đã tải. Xem Công việc để tải tiếp."):"")+
+    (taskChoices(list,"detail")||hint(listKnown(dataView().more)?"Bạn đã xử lý hết phân công.":"Chưa tải đủ danh sách. Mở Công việc để tải lại."))+
     button(online?"Thử mất mạng":"Bật mạng mô phỏng","toggle-network","receiving","plain"));
 }
 function photoMenu() {
-  const rows=buildDemoTasks(today).filter(t=>["working","accepted","supplement"].includes(t.status));
+  const rows=dataView().items.filter(t=>!awaitingBundle.has(keyOf(t))&&["working","accepted","supplement"].includes(t.status));
   openSheet("Chọn việc để chụp",hint("Quá hạn trước, sau đó đến hạn gần nhất. Ảnh được lưu theo từng lỗi.")+
     (taskChoices(rows,"photo-job")||hint("Chưa có việc có thể chụp.")));
 }
@@ -81,7 +82,7 @@ function refreshCapture(d,phase) {
 }
 function captureBody(d,phase) {
   const n=d[phase], after=phase==="after";
-  const label=after?"Sau sửa":(d.repair||assessment(d).eligible)?"Trước sửa":d.index==="new"?"Lỗi mới":"Đo đạc";
+  const label=after?"Sau sửa":(d.repair||assessment(d).eligible)?"Trước sửa":d.index==="new"?"Lỗi mới":isTarget(d)?"Xác minh":"Đo đạc";
   const ref=after?button(`<img src="${photoSrc(d,"before")}" alt="">Ảnh trước`,"inspect-photo","before-0","ref-shot"):"";
   const ready=validSet(d,phase);
   const replacement=state.current.retake;
@@ -89,7 +90,7 @@ function captureBody(d,phase) {
   const full=n>=5&&!replacing;
   const preview=n?`<img src="${photoSrc(d,phase)}" alt=""><b>${n}</b>`:icon("photos");
   const progress=[1,2,3,4,5].map(i=>`<i class="${n>=i?"filled":""}"></i>`).join("");
-  return `<div class="camera angle-${n%3}"><img src="${photoSrc(d,phase)}" alt="Mặt đường minh họa"><span>${label} · ${types[d.type]}</span><i></i>${ref}</div>
+  return `<div class="camera angle-${n%3}"><img src="${photoSrc(d,phase)}" alt="Mặt đường minh họa"><span>${label} · ${recordName(d)}</span><i></i>${ref}</div>
     <div class="capture-tray">
       <div class="capture-progress" role="status">
         <span class="capture-steps" aria-hidden="true">${progress}</span>
@@ -108,7 +109,7 @@ function photoTray() {
   const d=currentDraft(), phase=state.current.phase;
   if(!d[phase]) return dismiss();
   openSheet("Ảnh đã chụp · "+d[phase],
-    hint(types[d.type]+" · "+(phase==="after"?"Sau sửa":d.repair?"Trước sửa":"Hiện trường"))+
+    hint(recordName(d)+" · "+(phase==="after"?"Sau sửa":d.repair?"Trước sửa":"Hiện trường"))+
     thumbs(d,phase,"tray-photo")+
     (phase==="before"&&d[phase]===1?hint("Bỏ ảnh này sẽ xóa mốc GPS. Lần chụp tiếp theo sẽ lấy lại vị trí."):"")+
     button("Bỏ ảnh cuối","undo-photo","","remove-last")+
@@ -176,11 +177,11 @@ function photoDetail(d,value,back="close-sheet") {
   const album=photos.length>1?`<div class="album-nav">${step("left",index-1)}
     <div class="album-strip">${frames}</div>${step("right",index+1)}</div>`:"";
   const exit=back==="close-sheet"?"":button(icon("left")+(back==="review-back"?"Về hồ sơ lỗi":"Về bộ ảnh"),back,"","secondary-button");
-  openSheet(types[d.type],
+  openSheet(recordName(d),
     `<div class="photo-view">
       <div class="photo-meta"><b>${stage} · Ảnh ${index+1}/${photos.length}</b><span>${timedDate(photo.time)}</span></div>
       <div class="photo-canvas">
-        <div class="photo-pan"><img src="${src}" alt="${types[d.type]} · ${stage} · Ảnh mẫu ${index+1}"></div>
+        <div class="photo-pan"><img src="${src}" alt="${recordName(d)} · ${stage} · Ảnh mẫu ${index+1}"></div>
         ${button(icon("enlarge"),"zoom-photo","","zoom-toggle",'aria-label="Phóng to ảnh" aria-pressed="false"')}
       </div>
       ${album}
@@ -200,8 +201,8 @@ function photoDetail(d,value,back="close-sheet") {
 function recordRow(d,source,filter="all") {
   const t=taskBy(d.id), label=d.fast?"Đã sửa nhanh":d.repair?"Đã sửa":"Đã ghi";
   return button(`<img src="${photoSrc(d,"before")}" alt=""><span class="grow">
-    <span class="row-meta"><b>${types[d.type]}</b><span class="badge" data-tone="info">${label}</span></span>
-    <small>${t.code} · Lỗi ${d.number} · ${d.before+d.after} ảnh</small>
+    <span class="row-meta"><b>${recordName(d)}</b><span class="badge" data-tone="info">${label}</span></span>
+    <small>${t.code} · ${isTarget(d)?"Điểm":"Lỗi"} ${d.number} · ${d.before+d.after} ảnh</small>
     <small>${isCrack(d)&&d.values[0]?escapeText(d.values[0])+" m · ":d.values.every(Boolean)?d.values.map(escapeText).join(" × ")+" cm · ":""}${timeFormat.format(d.savedAt)}</small></span>${icon("right")}`,
     "record-info",d.ref,"record-row",`data-source="${source}" data-filter="${filter}"`);
 }
@@ -209,8 +210,9 @@ let reviewing;
 function reviewRecord() {
   const {d,source}=reviewing, t=taskBy(d.id), anchor=d.media.before[0].gps;
   const photos=(phase,title)=>`<h3>${title} · ${d[phase]} ảnh</h3>`+thumbs(d,phase,"review-photo");
-  openSheet("Lỗi "+d.number+" · "+types[d.type],
+  openSheet((isTarget(d)?"Điểm ":"Lỗi ")+d.number+" · "+recordName(d),
     hint(t.code+" · "+t.location)+line("Ghi nhận",timedDate(d.savedAt))+
+    (isTarget(d)?line("Xác minh điểm 01",outcomes[d.outcome]):"")+
     line("Xử lý",d.fast?"Fast Track":d.repair?"NORMAL":"Chờ PM xem xét")+
     line("Đồng bộ",syncFailed?"Lỗi gửi mẫu":"Chờ đồng bộ")+
     (d.fast?line("Bắt đầu",timedDate(d.performedAt))+line("Kết thúc",timedDate(d.finishedAt)):"")+

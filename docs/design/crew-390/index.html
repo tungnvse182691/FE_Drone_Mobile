@@ -21,6 +21,7 @@
   <script src="field.js" defer></script>
   <script src="sync.js" defer></script>
   <script src="profile.js" defer></script>
+  <script src="agenda.js" defer></script>
   <script src="studio.js" defer></script>
 </head>
 <body>
@@ -35,7 +36,10 @@
     </header>
     <main id="main">
       <section class="screen" id="home" aria-label="Trang chủ">
-        <div class="summary" id="summary"></div>
+        <section class="panel agenda" aria-label="Tổng quan công việc">
+          <div id="agenda-progress"></div>
+          <div class="summary" id="summary"></div>
+        </section>
         <section class="calendar panel" aria-labelledby="calendar-title">
           <div class="section-top">
             <h2 id="calendar-title"></h2>
@@ -46,10 +50,9 @@
             </div>
           </div>
           <div class="week" id="week" role="group" aria-label="Lịch theo hạn nhiệm vụ"></div>
-          <section class="progress-panel" id="progress-panel" aria-label="Tiến độ nhiệm vụ"></section>
         </section>
         <div class="quick-links">
-          <button type="button" class="quick-link primary" data-action="receiving" data-icon="inbox">Nhận việc</button>
+          <button type="button" class="quick-link primary" data-action="receiving" data-icon="inbox">Nhận việc<b id="waiting-count" hidden></b></button>
           <button type="button" class="quick-link" data-action="photo" data-icon="camera">Chụp ảnh</button>
         </div>
         <section class="home-tasks" aria-labelledby="home-tasks-title">
@@ -62,17 +65,18 @@
       </section>
 
       <section class="screen" id="tasks" aria-label="Công việc" hidden>
+        <div id="task-inbox"></div>
         <div class="search-controls">
           <label class="search-field">
-            <span class="sr-only">Tìm mã nhiệm vụ</span>
+            <span class="sr-only">Tìm mã, tên hoặc tuyến</span>
             <span data-icon="search" aria-hidden="true"></span>
-            <input id="search" type="search" placeholder="Tìm mã nhiệm vụ" autocomplete="off" maxlength="100">
+            <input id="search" type="search" placeholder="Tìm mã, tên hoặc tuyến" autocomplete="off" maxlength="100">
           </label>
           <button class="icon-button control" type="button" data-action="refresh" aria-label="Tải lại" data-icon="refresh"></button>
           <button class="icon-button control" id="filter-toggle" type="button" data-action="filters" aria-label="Bộ lọc" data-icon="filter"></button>
         </div>
         <div class="segments" id="segments" role="group" aria-label="Nhóm nhiệm vụ">
-          <button type="button" data-action="segment" data-value="active" aria-pressed="true">Chưa hoàn thành</button>
+          <button type="button" data-action="segment" data-value="active" aria-pressed="true">Đang mở</button>
           <button type="button" data-action="segment" data-value="done" aria-pressed="false">Hoàn thành</button>
           <button type="button" data-action="segment" data-value="other" aria-pressed="false">Khác</button>
         </div>

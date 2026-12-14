@@ -35,7 +35,7 @@ function mapData(t) {
     const position=points[labels.length===1?5:[1,5,8][i]];
     const draft=normal?drafts.get(id+"-"+i):null;
     return {label,position:survey?surveyPoint(points,i,observations[i].media.before[0].gps.distance):position,photo:label==="Ổ gà"?"road.jpg":"crack.jpg",
-      status:survey||draft?.done?"Đã ghi":t.status==="supplement"?"Cần sửa lại":draft?.touched?"Đang làm":normal?"Chưa sửa":"Cần đo"};
+      status:survey||draft?.done?"Đã ghi":t.status==="supplement"?"Cần sửa lại":draft?.touched?"Đang làm":normal?"Chưa sửa":t.mode==="field"?"Cần xác minh":"Cần đo"};
   });
   const crew=along(survey?route[2]:labels.length===1?[-11,-14]:[-67,-155]);
   return {id,points,stops,crew,survey,along};
@@ -160,7 +160,15 @@ async function mountRepairMap(t) {
     map.on("error",unavailable);
     map.once("load",()=>{if(crewMap===ctx&&!el.dataset.ready) el.dataset.ready="true";});
     const [first,last]=[ctx.stops[0],ctx.stops.at(-1)];
-    if(first===last) map.jumpTo({center:first.position,bearing:-28,zoom:16.6});
+    if(ctx.survey) {
+      map.fitBounds([ctx.points[0],ctx.points.at(-1)],{bearing:-42,padding:{left:32,right:32,top:22,bottom:22},duration:0});
+      [ctx.points[0],ctx.points.at(-1)].forEach((point,i)=>{
+        const pin=document.createElement("span");
+        pin.className="repair-pin";
+        pin.textContent=i?"B":"A";
+        new gl.Marker({element:pin}).setLngLat(point).addTo(map);
+      });
+    } else if(first===last) map.jumpTo({center:first.position,bearing:-28,zoom:16.6});
     else map.fitBounds([first.position,last.position],{bearing:-28,padding:{left:48,right:48,top:19,bottom:19},duration:0});
     ctx.stops.forEach((stop,i)=>{
       const pin=document.createElement("span");

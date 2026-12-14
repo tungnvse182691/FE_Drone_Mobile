@@ -57,7 +57,7 @@ const statuses = {
   rejected: { title: "Đã từ chối", tone: "neutral", icon: "close", group: "history" }
 };
 
-const modes = { measure: "Đo đạc", normal: "Sửa theo kế hoạch", survey: "Khảo sát" };
+const modes = { field:"Xác minh", measure: "Đo đạc", normal: "Sửa theo kế hoạch", survey: "Khảo sát" };
 const acceptance = { all: "Tất cả tiếp nhận", pending: "Chờ tiếp nhận", accepted: "Đã nhận", rejected: "Đã từ chối", supplement: "Cần sửa lại" };
 const scenarios = {
   ready: "Danh sách đầy đủ",
@@ -93,7 +93,7 @@ function buildDemoTasks(day) {
     ["039", "Khảo sát toàn tuyến", "Tuyến N2 · 6,8 km", "survey", "completed", localTime(day, 23, 59)],
     ["038", "Sửa lại vết nứt ngang", "Tuyến N7 · Km00+260", "normal", "supplement", localTime(day - 1, 15)],
     ["044", "Khảo sát toàn tuyến", "Tuyến N8 · 10 km", "survey", "new", localTime(day + 1, 9)],
-    ["045", "Kiểm tra mép đường tại đoạn tiếp giáp khu dân cư", "Đường bê tông liên ấp qua khu dân cư phía Bắc và điểm giao cắt với đường vào khu sản xuất · Km05+480", "measure", "accepted", localTime(day + 2, 15)],
+    ["045", "Kiểm tra mép đường tại đoạn tiếp giáp khu dân cư", "Đường bê tông liên ấp qua khu dân cư phía Bắc và điểm giao cắt với đường vào khu sản xuất · Km05+480", "field", "accepted", localTime(day + 2, 15)],
     ["046", "Đo vết nứt theo chiều dọc", "Tuyến N4 · Km03+300", "measure", "new", null],
     ["036", "Đo kiểm trước khi sửa tấm bê tông", "Tuyến N2 · Km01+090", "normal", "completed", localTime(day - 2, 11)],
     ["040", "Khảo sát khu vực lún cục bộ", "Tuyến N1 · Km00+370", "measure", "cancelled", localTime(day, 12)],
@@ -123,7 +123,7 @@ function dataView() {
 }
 
 function homeItems(items, now) {
-  const actionable = items.filter(task => statuses[task.status].group === "active");
+  const actionable = items.filter(needsCrew);
   const tracked = items.filter(task => ["active", "done"].includes(statuses[task.status].group));
   switch (state.scope.kind) {
     case "date": return tracked.filter(task => task.due !== null && vietnamDay(task.due) === state.scope.day);
@@ -136,7 +136,7 @@ function homeItems(items, now) {
 function taskItems(items) {
   const filter = state.filters;
   return items.filter(task => {
-    const searchMatch = (task.id + " " + task.code).toLowerCase().includes(filter.search);
+    const searchMatch = searchKey([task.id,task.code,task.title,task.location].join(" ")).includes(searchKey(filter.search));
     if (filter.acceptance === "rejected") return searchMatch && task.status === "rejected";
     if (!searchMatch || statuses[task.status].group !== filter.group) return false;
     if (filter.mode !== "all" && task.mode !== filter.mode) return false;
@@ -148,13 +148,13 @@ function taskItems(items) {
 }
 
 function dueGroups(items, now, isActive) {
-  const groupTitles = [isActive ? "Quá hạn" : "Hạn đã qua", "Hôm nay", "Ngày mai", "Tuần này", "Sau tuần này", "Chưa có hạn"];
+  const groupTitles = [isActive ? "Quá hạn" : "Hạn đã qua", "Hôm nay", "Ngày mai", "Tuần này", "Sau tuần này", "Chưa có hạn", "Đã chốt hồ sơ"];
   const groups = groupTitles.map(title => ({ title, items: [] }));
   const weekEnd = weekStart(today) + 6;
   const sorted = [...items].sort((a, b) => (a.due ?? Infinity) - (b.due ?? Infinity) || a.code.localeCompare(b.code));
   for (const task of sorted) {
     const day = vietnamDay(task.due);
-    const index = task.due === null ? 5 : task.due < now ? 0 : day === today ? 1 : day === today + 1 ? 2 : day <= weekEnd ? 3 : 4;
+    const index = task.due === null ? 5 : task.due < now && isActive && !needsCrew(task) ? 6 : task.due < now ? 0 : day === today ? 1 : day === today + 1 ? 2 : day <= weekEnd ? 3 : 4;
     groups[index].items.push(task);
   }
   return groups.filter(group => group.items.length);
@@ -174,7 +174,7 @@ function refreshClock() {
   return true;
 }
 
-function renderCalendar() {
+function renderCalendar(items) {
   const { week, scope } = state;
   const month = day => asDate(day).slice(3);
   byId("calendar-title").textContent = month(week) === month(week + 6)
@@ -185,18 +185,9 @@ function renderCalendar() {
     const isToday = day === today;
     const selected = scope.kind === "date" && scope.day === day;
     return actionButton('<span class="weekday">' + label + '</span><span class="weekday-short">' + label.replace("Thứ ", "T") + '</span><span class="number">' + asDate(day).slice(0, 2) + '</span>',
-      "day", "day", 'data-value="' + day + '" aria-label="' + (isToday ? "Hôm nay, " : "") + label + " " + asDate(day) + '" aria-pressed="' + selected + '"' + (isToday ? ' aria-current="date"' : ""));
+      "day", "day"+(items.some(t=>t.due && vietnamDay(t.due)===day && ["active","done"].includes(statuses[t.status].group))?" has-due":""), 'data-value="' + day + '" aria-label="' + (isToday ? "Hôm nay, " : "") + label + " " + asDate(day) + '" aria-pressed="' + selected + '"' + (isToday ? ' aria-current="date"' : ""));
   }).join("");
 
-}
-
-function renderProgress(items, more) {
-  const count = items.filter(task => task.status === "completed").length;
-  const text = more ? "Đã tải " + items.length + " việc" : "Hoàn thành";
-  const ratio = !more && items.length
-    ? '<progress value="' + count + '" max="' + items.length + '" aria-label="Tiến độ"></progress><strong data-testid="progress-value">' + count + '/' + items.length + '</strong>'
-    : "";
-  byId("progress-panel").innerHTML = ratio || more ? '<span>' + text + '</span>' + ratio : "";
 }
 
 function statusBadge(task) {
@@ -209,12 +200,15 @@ function taskList(items) {
     const due = task.due === null ? "Chưa có hạn" : timeFormat.format(task.due) +
       (vietnamDay(task.due) === today ? "" : " · " + shortDate(vietnamDay(task.due)));
     const location = task.location.split(" · ");
-    const row = `<img class="task-thumb" src="${photoFor(task)}" alt="">
+    const assigned=assignedAt(task);
+    const late=task.due!=null && task.due<Date.now() && needsCrew(task);
+    const row = `<span class="task-visual"><img class="task-thumb" src="${photoFor(task)}" alt=""><i>${icon(modeIcon(task))}</i></span>
       <span class="task-info">
         <span class="row-meta"><strong class="task-code mono">${task.code}</strong>${statusBadge(task)}</span>
         <span class="task-title">${task.title}</span>
-        <span class="task-location"><span>${location[0]}</span>${location[1] ? " · " + location[1] : ""}</span>
-        <span class="deadline">${icon("clock")}${due}</span>
+        ${task.location?`<span class="task-location">${icon("pin")}<span>${location[0]}</span>${location[1] ? " · " + location[1] : ""}</span>`:""}
+        <span class="deadline${late?" late":""}">${icon("clock")}${late?"Trễ hạn · ":task.due?"Hạn ":""}${due}</span>
+        ${task.status==="new"&&assigned?`<span class="assigned-label">${icon("inbox")}Giao ${timeFormat.format(assigned)} · ${vietnamDay(assigned)===today?"Hôm nay":shortDate(vietnamDay(assigned))}</span>`:""}
       </span>`;
     return '<li data-task="' + task.code + '">' + actionButton(row, "detail", "task-row panel", 'data-value="' + task.id + '"') + '</li>';
   }).join("") + '</ul>';
@@ -236,7 +230,7 @@ function resultsMarkup(items, more, isHome, now) {
   }
   if (items.length) {
     markup += isHome || state.filters.acceptance === "rejected" ? taskList(items) : dueGroups(items, now, state.filters.group === "active")
-      .map(group => '<section><h3 class="group-title">' + group.title + '</h3>' + taskList(group.items) + '</section>').join("");
+      .map(group => `<section><h3 class="group-title${group.title==='Quá hạn'?' late':''}">${group.title} <span>${group.items.length}</span></h3>` + taskList(group.items) + '</section>').join("");
   } else if (more) {
     markup += message("Chưa thấy việc trong phần đã tải", "Tải thêm để xem các nhiệm vụ còn lại.");
   } else {
@@ -250,16 +244,17 @@ function resultsMarkup(items, more, isHome, now) {
 
 function renderHome() {
   const now = Date.now();
-  renderCalendar();
   const { items, more } = dataView();
+  renderCalendar(items);
   renderSummary(items, more, now);
   const filtered = homeItems(items, now);
-  renderProgress(filtered, more);
+
   const headlines = { all: "Nhiệm vụ đã tải", overdue: "Việc quá hạn", undated: "Việc chưa có hạn" };
   const scope = scopeLabel();
   const dateTitle = scope === "Hôm nay" ? "Việc hôm nay" : "Việc ngày " + scope;
   byId("home-tasks-title").textContent = headlines[state.scope.kind] ?? dateTitle;
-  const activeFirst = [...filtered].sort((a, b) => (a.status === "completed") - (b.status === "completed") || (a.due ?? Infinity) - (b.due ?? Infinity));
+  renderAgenda(filtered, items, more);
+  const activeFirst = [...filtered].sort((a, b) => Number(needsCrew(b))-Number(needsCrew(a)) || (a.status === "completed") - (b.status === "completed") || (a.due ?? Infinity) - (b.due ?? Infinity));
   byId("home-results").innerHTML = resultsMarkup(activeFirst, more, true, now);
 }
 
@@ -269,6 +264,7 @@ function hasFilters() {
 
 function renderTasks() {
   const { items, more } = dataView();
+  renderInbox(items,more);
   byId("tasks-results").innerHTML = resultsMarkup(taskItems(items), more, false, Date.now());
   const history = state.filters.acceptance === "rejected";
   for (const control of byId("segments").querySelectorAll("button")) {
@@ -443,7 +439,7 @@ const actions = {
   undated() { state.scope = { kind: state.scope.kind === "undated" ? "all" : "undated" }; renderHome(); },
   segment(button) {
     state.filters.group = button.dataset.value;
-    if (state.filters.acceptance === "rejected") state.filters.acceptance = "all";
+    if (state.filters.acceptance === "rejected" || (state.filters.group!=="active" && ["pending","supplement"].includes(state.filters.acceptance))) state.filters.acceptance = "all";
     renderTasks();
   },
   filters: filtersSheet,
@@ -468,6 +464,7 @@ document.addEventListener("submit", event => {
   event.preventDefault();
   const form = event.target;
   state.filters.acceptance = form.elements.acceptance.value;
+  if(["pending","supplement"].includes(state.filters.acceptance)) state.filters.group="active";
   state.filters.mode = state.filters.acceptance === "rejected" ? "all" : form.elements.mode.value;
   dismiss();
   renderTasks();

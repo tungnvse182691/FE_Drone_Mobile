@@ -46,7 +46,7 @@ const item = (symbol, title, subtitle, action, value) => button(
 const escapeText = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const currentDraft = () => drafts.get(state.current.ref);
 const newRef = id => id+"-new-"+queuedFor(id).filter(d=>d.index==="new").length;
-const pending = () => buildDemoTasks(today).filter(t=>t.status==="new");
+const pending = () => dataView().items.filter(t=>t.status==="new");
 function toast(text) {
   const el = byId("toast");
   clearTimeout(toastTimer);
@@ -57,8 +57,8 @@ function toast(text) {
 }
 
 function renderSummary(items, more, now) {
-  const active = items.filter(t=>statuses[t.status].group==="active");
-  const metric = (label, action, count) => button(`<b>${more || ["loading","error"].includes(state.scenario) ? "–" : count}</b>${label}`,action,"","stat",
+  const active = items.filter(needsCrew);
+  const metric = (label, action, count) => button(`<b>${icon(({today:"calendar",overdue:"clock",undated:"file"})[action])}${!listKnown(more) ? "–" : count}</b>${label}`,action,"","stat",
     `aria-pressed="${action === "today" ? state.scope.kind==="date" && state.scope.day === today : state.scope.kind===action}"`);
   byId("summary").innerHTML = metric("Hôm nay","today",items.filter(t=>t.due && vietnamDay(t.due)===today && ["done","active"].includes(statuses[t.status].group)).length)
     +metric("Quá hạn","overdue",active.filter(t=>t.due && t.due<now).length)
@@ -71,7 +71,7 @@ function continuations() {
     if (d.done || !d.touched || changes.get(d.id)==="queued") continue;
     const step = d.repair ? (d.before<3?"Ảnh trước sửa":d.after<3?"Ảnh sau sửa":"Xác nhận") :
       d.index==="new"?"Lỗi mới":"Đo và đánh giá";
-    rows.push({id:d.id, label:step+" · "+types[d.type], action:"repair", value:d.ref});
+    rows.push({id:d.id, label:step+" · "+recordName(d), action:"repair", value:d.ref});
   }
   for (const id of activeTrips) {
     if (changes.get(id)==="queued" || rows.some(r=>r.id===id)) continue;
@@ -107,7 +107,7 @@ function renderContents() {
   const {screen, id} = state.current;
   const tab = tabs.includes(screen);
   if (id && ["field-review","report-defect","field-discovery","progress","complete","viewfinder"].includes(screen)) policyTaskId=id;
-  byId("page-title").textContent = screen === "home" ? "Chào "+crewProfile.displayName.split(" ").at(-1)+"!" : titles[screen];
+  byId("page-title").textContent = screen==="field-review"&&isTarget(currentDraft())?"Xác minh hiện trường":screen === "home" ? "Chào "+crewProfile.displayName.split(" ").at(-1)+"!" : titles[screen];
   const date = (weekday(today)===6 ? "Chủ nhật" : weekdays[weekday(today)]) + ", " + shortDate(today);
   byId("subhead").textContent = (id ? taskBy(id).code : date) + " · " + (online ? "Bản mẫu" : "Mẫu ngoại tuyến");
   document.body.dataset.screen = screen;
@@ -234,18 +234,19 @@ function picker() {
 function detail(id,restore=false) {
   const t=taskBy(id);
   const editable = ["working","accepted","supplement"].includes(t.status);
-  const heading = `<div class="feature"><img src="${photoFor(t)}" alt=""><div><strong>${t.title}</strong>${hint(t.location)}</div></div>`;
+  const heading = taskHeader(t);
   let controls="";
   if (t.status==="new") {
-    controls = hint(online ? "Nhận khi có mạng. Sau đó bạn có thể làm ngoại tuyến." : "Cần kết nối mạng để nhận nhiệm vụ.")+
+    controls = hint(online ? "Nhận khi có mạng. Tải đủ dữ liệu để làm ngoại tuyến." : "Cần kết nối mạng để nhận nhiệm vụ.")+
       primary("Nhận nhiệm vụ","accept",id,!online)+(id==="046"?hint("Phân công thay thế · Chỉ nhận việc."):button("Từ chối","decline",id,"plain",online?"":"disabled"));
+  } else if (awaitingBundle.has(id)) {
+    controls=primary(icon("saved")+"Chuẩn bị ngoại tuyến","prepare-kit",id);
   } else if (editable) {
-    const label = t.status==="supplement" ? "Xem yêu cầu sửa lại" : t.mode==="survey" ? "Mở chuyến khảo sát" : t.mode==="normal" ? "Xem gói sửa chữa" : "Đo tại hiện trường";
+    const label = t.status==="supplement" ? "Xem yêu cầu sửa lại" : t.mode==="survey" ? "Mở chuyến khảo sát" : t.mode==="normal" ? "Xem gói sửa chữa" : t.mode==="field"?"Xác minh điểm 01":"Đo tại hiện trường";
     controls = primary(label,"work",id)+`<div class="pair">${button(icon("map")+" Bản đồ","map",id)}${button(icon("clock")+" Nhật ký","timeline",id)}</div>`;
   } else if (t.status==="queued") controls = primary("Xem hàng đợi","nav","sync");
   else if (t.status!=="rejected") controls = button("Xem nhật ký","timeline",id);
-  openSheet(t.code,heading+line("Trạng thái",statusBadge(t))+line("Công việc",modes[t.mode] || "Lịch sử")+
-    (assignedAt(t)?line("Giao lúc",timedDate(assignedAt(t))):"")+line("Hạn nộp", t.due ? timedDate(t.due) : "Chưa có hạn")+controls,restore);
+  openSheet(t.code,heading+taskFacts(t)+(editable?referenceButton(t,"detail"):"")+controls,restore);
 }
 function notices() {
   const notes = [["044","Phân công khảo sát"],["038","PM yêu cầu sửa lại"],["042","Hồ sơ đang chờ duyệt"]];
@@ -255,7 +256,7 @@ function notices() {
 function timeline(id) {
   const t=taskBy(id);
   const steps = ["PM giao nhiệm vụ"];
-  if (!["new","rejected","cancelled"].includes(t.status)) steps.push("Crew nhận việc và tải chính sách");
+  if (!["new","rejected","cancelled"].includes(t.status)) steps.push(changes.has(id)?"Crew nhận việc":"Crew nhận việc và tải chính sách");
   if (t.status==="supplement" || id==="038") steps.push("PM yêu cầu sửa lại");
   steps.push(...(events.get(id)||[]));
   if (["rejected","cancelled","submitted","completed"].includes(t.status)) steps.push(statuses[t.status].title);
@@ -274,7 +275,7 @@ function draftFor(id, index="main") {
   const ref = index==="new" ? newRef(id) : id+"-"+index;
   if (!drafts.has(ref)) {
     const type = index==="new" ? 0 : id==="041" ? 3 : id==="038" ? 2 : id==="046" ? 1 : 0;
-    drafts.set(ref,{id,ref,index,type,preset:0,media:{before:[],after:[]},rejected:{before:[],after:[]},values:["","",""],note:"",checks:{},before:0,after:0,done:false,repair:taskBy(id).mode==="normal" && index!=="new"});
+    drafts.set(ref,{id,ref,index,type,verificationTargetId:index==="main"&&taskBy(id).mode==="field"?"demo-point-01":null,preset:0,media:{before:[],after:[]},rejected:{before:[],after:[]},values:["","",""],note:"",checks:{},before:0,after:0,done:false,repair:taskBy(id).mode==="normal" && index!=="new"});
   }
   return drafts.get(ref);
 }
@@ -284,6 +285,7 @@ function resume(d) {
   show({screen, id:d.id, ref:d.ref});
 }
 function start(id) {
+  if(awaitingBundle.has(id)) return prepareBundle(id);
   const t=taskBy(id);
   if (t.status==="supplement") return correction();
   if (t.mode==="survey") return show({screen:"field-discovery",id});
@@ -294,8 +296,8 @@ const bundle = id => id==="038" ? ["Nứt ngang"] : ["Ổ gà","Nứt ngang","N�
 const queuedFor = id => queue.filter(d=>d.id===id);
 function survey(t) {
   const id=keyOf(t), rows=queuedFor(id);
-  return panel(t.location, hint("Khảo sát cả tuyến bảo hành. Có thể kết thúc khi không phát hiện lỗi.")+
-    line("Lỗi đã ghi nhận",rows.length)+button(icon("map")+" Bản đồ tuyến","map",id,"plain"))+
+  return panel("Tuyến được giao",routePreview(t)+line("Lỗi đã ghi nhận",rows.length)+
+    hint("Đi hết tuyến bảo hành. Có thể kết thúc khi không phát hiện lỗi."))+
     panel("Ghi nhận hiện trường",(rows.map(d=>recordRow(d,"survey")).join("")||hint("Chưa ghi nhận lỗi nào."))+
       button(icon("plus")+" Ghi lỗi mới","discover",id,"dashed"))+
     primary("Kết thúc chuyến","end-survey",id);
@@ -403,14 +405,14 @@ function updateMeasure(d) {
   }
   if(byId("volume-value")) byId("volume-value").textContent=valid ? volume.toLocaleString("vi-VN",{maximumFractionDigits:9})+" m³" : "—";
   result.dataset.tone=reason&&valid?"warning":eligible?"success":"neutral";
-  result.textContent=reason ? reason+(valid?" Lưu kết quả đo để PM xem xét.":"") :
+  result.textContent=reason ? reason+(valid?(isTarget(d)?" Gửi kết luận để PM xem xét.":" Lưu kết quả đo để PM xem xét."):"") :
     !eligible?"Số đo đạt. Kiểm tra đủ các điều kiện thi công.":
     d.before<3?"Cần đủ 3 ảnh trước sửa để bắt đầu.":"Đủ điều kiện bắt đầu sửa nhanh.";
   byId("before-title").textContent=eligible?"Trước sửa":"Ảnh hiện trường";
   byId("before-hint").textContent=eligible?"Dùng bộ ảnh vừa đo làm ảnh trước sửa. Sau khi sửa, chụp thêm 3–5 ảnh.":"Chụp 3–5 ảnh khi đo tại hiện trường.";
   byId("fast").hidden=!eligible;
   byId("fast").disabled=!eligible||!validSet(d,"before");
-  byId("save-measure").disabled=!valid||!validSet(d,"before");
+  byId("save-measure").disabled=(!isTarget(d)&&!valid)||!validSet(d,"before");
 }
 function evidence(d, phase, title) {
   const n=d[phase];
@@ -419,27 +421,35 @@ function evidence(d, phase, title) {
     ${button(icon("camera")+(n===5?" Xem và thay ảnh":n?" Chụp thêm":" Chụp tại hiện trường"),"camera",phase,"dashed")}</div>`;
 }
 function measure(d) {
-  const fresh=d.index==="new";
+  const fresh=d.index==="new", target=isTarget(d);
+  const intro=target?verificationPanel(d):"";
+  if(target&&!(d.outcome==="CONFIRMED"&&d.evaluateFast)) return intro+
+    (d.outcome==="CONFIRMED"?button(icon("ruler")+"Đo để xét sửa nhanh","evaluate-fast",d.ref,"secondary-button"):"")+
+    (d.outcome?panel("",`<label>Ghi chú tại điểm<input id="note" maxlength="160" value="${escapeText(d.note)}" placeholder="Mô tả hiện trường nếu cần"></label>`+evidence(d,"before","Ảnh xác minh")+hint("Chụp 3–5 ảnh tại điểm được giao."))+
+      primary("Lưu kết quả xác minh","save-verification",d.ref,!validSet(d,"before")):"")+
+    button(icon("plus")+" Báo lỗi mới","discover",d.id,"plain");
   const crack=isCrack(d);
   const labels=crack?["Dài (m)","Độ mở lớn nhất (mm)"]:["Dài (cm)","Rộng (cm)","Sâu (cm)"];
   const fields=labels.map((label,i)=>`<label>${label}<input data-size="${i}" inputmode="decimal" maxlength="10" placeholder="0" value="${escapeText(d.values[i])}"></label>`).join("");
   const checks=Object.entries(criteriaFor(d)).map(([key,label],i)=>`<label class="check"><input ${i?"":'id="check"'} type="checkbox" data-criterion="${key}" disabled aria-describedby="result">${label}</label>`).join("");
-  const type=fresh ? `<label>Loại lỗi<select id="defect-type">${types.map((v,i)=>`<option value="${i}" ${i===d.type?"selected":""}>${v}</option>`).join("")}</select></label>
+  const type=fresh||target ? `<label>Loại lỗi<select id="defect-type">${types.map((v,i)=>`<option value="${i}" ${i===d.type?"selected":""}>${v}</option>`).join("")}</select></label>
     <label>Ghi chú<input id="note" maxlength="160" value="${escapeText(d.note)}" placeholder="Vị trí, dấu hiệu nhận biết"></label>` :
-    `<div class="feature"><img src="${photoFor(taskBy(d.id))}" alt=""><div><strong>${types[d.type]}</strong>${hint(taskBy(d.id).location)}</div></div>`;
-  return panel("", type+`<div class="sizes${crack?" crack-sizes":""}">${fields}</div>`+
+    taskHeader(taskBy(d.id))+referenceButton(taskBy(d.id),"form");
+  return intro+panel("", type+`<div class="sizes${crack?" crack-sizes":""}">${fields}</div>`+
     (crack?"":line("Thể tích tự tính",'<output id="volume-value">—</output>'))+
     button(icon("book")+"Chính sách Fast Track"+icon("right"),"measure-policy",d.ref,"policy-open")+
     (checks?`<details id="technical"><summary>Điều kiện thi công <span id="checked-count"></span></summary>${checks}</details>`:"")+`
     <p id="result" class="hint" aria-live="polite"></p>`)+
     panel("",evidence(d,"before",'<span id="before-title">Ảnh hiện trường</span>')+'<p class="hint" id="before-hint"></p>')+
     `<button class="primary" id="fast" data-action="fast" hidden>Bắt đầu sửa nhanh</button>
-    <button class="secondary-button" id="save-measure" data-action="save-measure">Lưu kết quả đo</button>`+
+    <button class="secondary-button" id="save-measure" data-action="save-measure">${target?"Chỉ gửi kết luận và ảnh":"Lưu kết quả đo"}</button>`+
+    (target?hint("Số đo chỉ dùng để xét sửa nhanh. Kết quả xác minh thường chỉ gửi kết luận, ghi chú và ảnh."):"")+
     (!fresh?button(icon("plus")+" Báo lỗi mới","discover",d.id,"plain"):"");
 }
 function completion(d) {
   const ready=validSet(d,"before") && validSet(d,"after");
-  return panel(types[d.type],hint(d.fast?"Fast Track · Đã lưu ảnh trước sửa từ lần đo này.":"NORMAL · Thực hiện theo phương án PM đã giao.")+
+  return panel(types[d.type],stepSummary(d)+(d.fast?hint("Fast Track · Đã lưu ảnh trước sửa từ lần đo này."):
+    button(icon("tool")+"Phương án được giao"+icon("right"),"method",d.ref,"policy-open"))+
     (d.fast || d.after ? "<h3>Trước sửa · "+d.before+" ảnh</h3>"+thumbs(d,"before") : evidence(d,"before","Trước sửa"))+
     (d.before>=3 ? evidence(d,"after","Sau sửa") : hint("Chụp đủ 3 ảnh trước khi sửa."))+
     proofSummary(d))+
@@ -454,7 +464,8 @@ function queueInfo(ref) {
   if(!rows.length) return openSheet("Hàng đợi",emptySyncList("inbox","Hàng đợi trống","Khi bạn chốt hồ sơ, ảnh và kết quả sẽ xuất hiện tại đây."));
   const title=syncFailed?"Chưa gửi được":online?"Đang chờ gửi":"Đang chờ mạng";
   openSheet("Hàng đợi",`<div class="queue-note">${icon(syncFailed?"alert":online?"cloudUp":"offline")}<div><b>${title} · ${rows.length} mục</b>${hint("Hồ sơ đã lưu trên máy. Bản mẫu không gửi dữ liệu thật.")}</div></div>`+
-    rows.map(d=>d.summary?line(taskBy(d.id).code,d.summary):recordRow(d,"queue",ref)).join(""));
+    rows.map(d=>d.summary?line(taskBy(d.id).code,d.summary):recordRow(d,"queue",ref)).join("")+
+    [...new Set(rows.map(d=>d.id))].map(id=>button(icon("flask")+"Thử đồng bộ · "+taskBy(id).code,"receipt",id,"plain")).join(""));
 }
 function workspace(screen,id) {
   const d=currentDraft();
@@ -488,20 +499,21 @@ function enqueue(d) {
   if (d.index==="main" && unfinishedDiscovery(d.id)) return;
   if(!validSet(d,"before") || (d.repair && !validSet(d,"after"))) return;
   if(d.fast && (!d.repair || !assessment(d).eligible)) return;
+  if(isTarget(d)&&!d.fast) { d.values=["","",""]; d.evaluateFast=false; }
   d.done=true;
   d.savedAt=Date.now();
   if(d.fast) d.finishedAt=lastShot(d.media.after);
   const extras=queuedFor(d.id).filter(row=>row.index==="new").length;
-  const reserved=taskBy(d.id).mode==="normal"?bundle(d.id).length:taskBy(d.id).mode==="measure"?1:0;
+  const reserved=taskBy(d.id).mode==="normal"?bundle(d.id).length:["measure","field"].includes(taskBy(d.id).mode)?1:0;
   d.number=d.index==="new"?reserved+extras+1:d.index==="main"?1:Number(d.index)+1;
   // Only accepted captures travel with the queued record. Rejected shots stay on this device.
   const {rejected,...accepted}=d;
   queue.push(accepted);
-  record(d.id,`${types[d.type]} · ${d.before+d.after} ảnh mẫu`);
+  record(d.id,`${recordName(d)} · ${d.before+d.after} ảnh mẫu`);
   const id=d.id, mode=taskBy(id).mode;
   let next={screen:"progress",id};
   if (d.index==="new" && mode==="survey") next={screen:"field-discovery",id};
-  if (d.index==="new" && mode==="measure") {
+  if (d.index==="new" && ["measure","field"].includes(mode)) {
     const mainDraft=draftFor(id);
     next={screen:mainDraft.repair?"complete":"field-review",id,ref:mainDraft.ref};
   }
@@ -568,8 +580,9 @@ Object.assign(actions,{
     const id=b.dataset.value;
     if (!online || taskBy(id).status!=="new") return;
     changes.set(id,"accepted");
+    awaitingBundle.add(id);
     renderContents();
-    detail(id);
+    prepareBundle(id);
   },
   decline(b) {
     if (b.dataset.value==="046") return;
@@ -608,7 +621,7 @@ Object.assign(actions,{
   "continue-repair":b=>actions.repair(b),
   "photo-job"(b) {
     const id=b.dataset.value;
-    if (taskBy(id).mode==="normal") return start(id);
+    if (awaitingBundle.has(id)||["normal","field"].includes(taskBy(id).mode)) return start(id);
     if(taskBy(id).mode==="survey") return resume(draftFor(id,"new"));
     const d=draftFor(id);
     openCamera(d,d.repair && d.before>=3?"after":"before",true);
@@ -647,9 +660,13 @@ Object.assign(actions,{
     history.replaceState(next,"");
     show(next,false);
   },
+  "save-verification"() {
+    const d=currentDraft();
+    if (isTarget(d)&&outcomes[d.outcome]&&validSet(d,"before")) enqueue(d);
+  },
   "save-measure"() {
     const d=currentDraft();
-    if (!d.repair && assessment(d).valid && validSet(d,"before")) enqueue(d);
+    if (!d.repair && (isTarget(d)||assessment(d).valid) && validSet(d,"before")) enqueue(d);
   },
   finish() {
     const d=currentDraft();
@@ -698,7 +715,7 @@ byId("workspace").addEventListener("input",event=>{
   else if(el.dataset.criterion) d.checks[el.dataset.criterion]=el.checked;
   else return;
   d.touched=true;
-  updateMeasure(d);
+  if (byId("result")) updateMeasure(d);
 });
 
 document.querySelector(".topbar").insertAdjacentHTML("afterbegin",button(icon("left"),"back","","icon-button",'id="go-back" aria-label="Quay lại" hidden'));
