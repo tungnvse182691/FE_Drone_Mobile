@@ -11,19 +11,27 @@ function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.pro
 
 test('G03 submitted evidence keeps verified thumbnail, authenticated viewer arguments and server metadata together',()=>{
  const declaration={captureOriginId:'capture',purpose:'BEFORE',checksumSha256:'abc',coordinates:{latitude:10,longitude:106},capturedAt:'2026-12-09T01:00:00Z'};
+ const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const calls=[];
  const s=screen('app/(crew)/field-review.tsx',{
   expose:'SubmittedEvidence',exportName:'SubmittedEvidence',
-  props:{submission:{},busy:false,draft:{captures:[{id:'capture',verified:true,uri:'file:///verified-photo',checksum:'ABC',upload:{fileId:'file'}}]},onOpen:(...args)=>calls.push(args)},
-  modules:{'expo-crypto':{},'./tasks':{},
+  props:{projectId:'project',submission:{taskId:'task'},busy:false,draft:{captures:[{id:'capture',verified:true,uri:'file:///verified-photo',checksum:'ABC',upload:{fileId:'file'}}]}},
+  modules:{'expo-crypto':{},'./tasks':{useCrewIdentity:()=>({scope:'session'})},
    '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
    '../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
+   '../../src/api/crewFieldDraft':{currentFieldContext:()=>context},
+   '../../src/api/crewEvidencePreview':{createCrewEvidencePreviewCache:()=>({
+    open:async (...args)=>{calls.push(args);return 'file:///cached-preview';},release(){},
+   })},
    '../../src/api/crewFieldReadback':{fieldEvidenceForReadback:()=>[{declaration,fileId:'file'}]}},
  });
  s.render();
  assert.equal(s.nodes().find(n=>n.type==='Image').props.source.uri,'file:///verified-photo');
  const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem ảnh 1: Hiện trạng');
- action.props.onPress();assert.deepEqual(calls,[['file','abc']]);
+ action.props.onPress();
+ assert.equal(calls.length,1);
+ assert.deepEqual(calls[0].slice(0,3),[context,'file','abc']);
+ assert.ok(calls[0][3] instanceof AbortSignal);
  const metadata=s.nodes().find(n=>n.type==='CrewPhotoInfo');
  assert.equal(metadata.props.coordinates,declaration.coordinates);assert.equal(metadata.props.serverMetadata,true);
  s.nodes().find(n=>n.type==='Image').props.onError();s.render();

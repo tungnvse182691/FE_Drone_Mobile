@@ -187,13 +187,15 @@ function currentCrewActor(): string | null {
 }
 
 /** Presentation only: existing command/capability guards remain the authority. */
-export function crewDetailPresentation(status: string | null | undefined, commandBlock: (action: FieldCommandAction) => string | null, reviewBlock: string | null, mode = 'FIELD') {
+export function crewDetailPresentation(status: string | null | undefined, commandBlock: (action: FieldCommandAction) => string | null, reviewBlock: string | null, mode = 'FIELD', repairLinked = false) {
   const repair = mode === 'NORMAL' || mode === 'CONDITIONAL_FT';
   const states: Record<string, { summary: string; commands: FieldCommandAction[]; fieldLabel?: string }> = {
     NewAssigned: { summary: 'Xem hướng dẫn trước khi nhận việc.', commands: ['accept', 'reject'] },
     Accepted: { summary: repair ? 'Bạn đã nhận nhiệm vụ. Xem phương án và điều kiện trước khi tác nghiệp.' : 'Bạn đã nhận nhiệm vụ. Bắt đầu khi sẵn sàng đo kiểm tại hiện trường.', commands: ['start'] },
     InProgress: { summary: repair ? 'Tiếp tục theo các mốc sửa chữa và điều kiện hiện tại bên dưới.' : 'Đang đo kiểm. Tiếp tục ghi nhận số đo và bằng chứng hiện trường.', commands: [], fieldLabel: 'Tác nghiệp hiện trường' },
-    Submitted: { summary: repair ? 'Đã nộp hồ sơ sửa chữa. Theo dõi kết quả đánh giá từ quản lý.' : 'Đã gửi hồ sơ đo kiểm. Theo dõi kết quả đánh giá từ quản lý.', commands: [], fieldLabel: 'Xem hồ sơ đã gửi' },
+    Submitted: { summary: repair
+      ? repairLinked ? 'Đã nộp hồ sơ sửa chữa. Theo dõi kết quả đánh giá từ quản lý.' : 'Đã gửi hồ sơ hiện trường. Mở hồ sơ để xem ảnh và trạng thái liên kết lượt sửa chữa.'
+      : 'Đã gửi hồ sơ đo kiểm. Theo dõi kết quả đánh giá từ quản lý.', commands: [], fieldLabel: 'Xem hồ sơ đã gửi' },
     SupplementRequired: { summary: 'Nhiệm vụ cần bổ sung hồ sơ. Xem yêu cầu và kiểm tra điều kiện trước khi bổ sung.', commands: [], fieldLabel: 'Xem hồ sơ cần bổ sung' },
     Completed: { summary: repair ? 'Nhiệm vụ đã hoàn thành. Xem hồ sơ và kết quả xử lý bên dưới.' : 'Nhiệm vụ đo kiểm đã hoàn thành. Xem hồ sơ và kết quả đánh giá bên dưới.', commands: [], fieldLabel: 'Xem hồ sơ kết quả' },
     Rejected: { summary: 'Nhiệm vụ đã bị từ chối. Xem thông tin và lịch sử xử lý.', commands: [] },
@@ -336,7 +338,10 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
   };
   const fieldBlock = !fresh.detail ? 'Chưa tải dữ liệu nhiệm vụ.' : fieldCapabilityBlock(fresh.detail,fresh.etag??'',actor,'review');
   const blocked = (action: FieldCommandAction) => !ready || busy || pending || !fresh.detail || !!fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action);
-  const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock, fresh.rawMode);
+  const attempt = fresh.detail?.repairContext?.attempt;
+  const repairLinked = !!attempt?.attemptId && !!fresh.detail?.latestSubmissionId &&
+    attempt.effectiveSubmissionId === fresh.detail.latestSubmissionId;
+  const presentation = crewDetailPresentation(fresh.status, action => !fresh.detail ? 'Chưa có dữ liệu' : fieldCommandBlock(fresh.detail, fresh.etag ?? '', actor, action), fieldBlock, fresh.rawMode, repairLinked);
   const showOfflinePreparation = !recovery && !checkingRecovery && !recoveryUnreadable;
   const fieldActionReady = ready && !busy && !pending && showOfflinePreparation &&
     (presentation.commands.some(action => action !== 'reject' && !blocked(action)) || !!presentation.fieldLabel && !fieldBlock);

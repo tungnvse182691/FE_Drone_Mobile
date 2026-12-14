@@ -1,4 +1,5 @@
 import type { FieldDraft } from '../api/crewFieldDraft';
+import type { CrewRepairContext, FieldSubmissionViewFact } from '../api/crewApi';
 import type { FastTrackP1MeasurementProblem, FastTrackP1MeasurementRule } from '../api/crewFastTrackP1Contract';
 
 export function formatMeasurementPolicyRange(rule: { minimum: number; maximum: number; unit: string }): string {
@@ -24,7 +25,7 @@ export function fieldNoticeModel(notice: string, result?: FieldDraft['result'], 
     if (fieldAwaitingRepairLink(result.readiness, result.missingReasons)) return {
       title:'Đã gửi hồ sơ',tone:'pending' as const,
       summary:'Ảnh đã lưu · chờ liên kết lượt sửa chữa',
-      detail:'Ảnh đã được lưu. Mở hồ sơ hoàn tất để tiếp tục nộp vào lượt sửa chữa. Không cần tải lại ảnh. Chưa có xác nhận nghiệm thu.',
+      detail:'Máy chủ đã lưu ảnh trong hồ sơ hiện trường. Việc tiếp nhận vào lượt sửa chữa được xác nhận riêng.',
     };
     return {title:'Đã gửi hồ sơ',tone:result.readiness==='INCOMPLETE'?'pending' as const:'success' as const,
       summary:result.readiness==='INCOMPLETE'?(missing[0]??'Cần bổ sung thông tin'):'Máy chủ đã nhận hồ sơ',
@@ -132,6 +133,17 @@ export function fieldPhotoFeedback(capture: FieldDraft['captures'][number], acti
 
 export function fieldAwaitingRepairLink(readiness: string | null | undefined, reasons?: string[] | null) {
   return readiness === 'INCOMPLETE' && reasons?.length === 1 && reasons[0] === 'AFTER_ATTEMPT_BINDING_UNAVAILABLE';
+}
+
+/** API-080 identifies the current attempt. API-084 checks the submission lineage when available. */
+export function fieldSubmissionLinked(submission: FieldSubmissionViewFact, repair: CrewRepairContext | null | undefined): boolean {
+  const attempt = repair?.attempt;
+  if (!repair || !attempt?.attemptId || attempt.effectiveSubmissionId !== submission.id) return false;
+  const facts = submission.currentRepair;
+  if (facts === undefined) return true;
+  return !!facts && facts.isEffectiveSubmission && facts.effectiveSubmissionId === submission.id &&
+    facts.attemptId === attempt.attemptId && facts.itemId === repair.itemId &&
+    facts.bindingId === repair.bindingId && facts.itemVersion === repair.itemVersion;
 }
 
 export function fieldSubmissionReadinessLabel(readiness: string | null | undefined, reasons?: string[] | null) {

@@ -1276,14 +1276,3 @@ export function fieldErrorMessage(error: unknown): string {
   if(captureStage&&captureErrors[captureStage])return captureErrors[captureStage]+' Ảnh và nháp cũ vẫn được giữ.';
   return 'Chưa xác nhận được thao tác. Nháp và lệnh đã lưu được giữ nguyên; tải lại hoặc đối soát trước khi gửi mới.';
 }
-export async function downloadFieldPhoto(context: FieldContext,fileId: string,expectedChecksum?:string): Promise<string> {
-  const runtime=await openFieldRuntime(context);
-  const metadata=await guarded(context,runtime,()=>crew.getFieldEvidenceReal(context.projectId,context.taskId,fileId));
-  if(metadata.fileId!==fileId || metadata.state!=='VERIFIED' || !['image/jpeg','image/png'].includes(metadata.mediaType))throw new Error('field_file_not_verified');
-  if(expectedChecksum && metadata.checksum.toLowerCase()!==expectedChecksum.toLowerCase())throw new Error('field_checksum_mismatch');
-  const bytes=await guarded(context,runtime,()=>crew.downloadFieldEvidenceReal(context.projectId,context.taskId,fileId));
-  if(bytes.length!==metadata.sizeBytes || await guarded(context,runtime,()=>runtime.hash(bytes))!==metadata.checksum)throw new Error('field_checksum_mismatch');
-  const file=new File(Paths.cache,`field-private-${randomUUID()}.${metadata.mediaType==='image/png'?'png':'jpg'}`);
-  await guarded(context,runtime,() => file.write(bytes));
-  return file.uri;
-}

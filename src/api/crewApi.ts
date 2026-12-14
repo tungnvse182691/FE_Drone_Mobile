@@ -213,12 +213,15 @@ export function fieldCapabilityBlock(task: FieldTaskViewFact, etag: string, acto
 export interface FieldTaskEvidence {
   fileId: string; state: string; checksum: string; mediaType: string; sizeBytes: number;
 }
-export async function getFieldEvidenceReal(projectId: string, taskId: string, fileId: string): Promise<FieldTaskEvidence> {
-  const response = await apiClient.get<FieldTaskEvidence>(`/projects/${projectId}/field-inspection-tasks/${taskId}/evidence/${fileId}`);
+export function fieldEvidencePath(projectId: string, taskId: string, fileId: string): string {
+  return `/projects/${projectId}/field-inspection-tasks/${taskId}/evidence/${fileId}`;
+}
+export async function getFieldEvidenceReal(projectId: string, taskId: string, fileId: string, signal?: AbortSignal): Promise<FieldTaskEvidence> {
+  const response = await apiClient.get<FieldTaskEvidence>(fieldEvidencePath(projectId, taskId, fileId), { signal });
   return response.data;
 }
 export async function downloadFieldEvidenceReal(projectId: string, taskId: string, fileId: string): Promise<Uint8Array> {
-  const response = await apiClient.get<ArrayBuffer>(`/projects/${projectId}/field-inspection-tasks/${taskId}/evidence/${fileId}/content`, { responseType: 'arraybuffer' });
+  const response = await apiClient.get<ArrayBuffer>(`${fieldEvidencePath(projectId, taskId, fileId)}/content`, { responseType: 'arraybuffer' });
   return new Uint8Array(response.data);
 }
 export interface FieldCommandRecord {
@@ -812,6 +815,14 @@ export interface FieldSubmissionViewFact {
   evidence: FieldEvidenceDeclaration[] | null;
   locationProof?: FieldPositionProofInput | null;
   evidenceReferences?: FieldEvidenceReference[] | null;
+  currentRepair?: {
+    itemId: string;
+    itemVersion: string;
+    bindingId: string | null;
+    attemptId: string | null;
+    effectiveSubmissionId: string | null;
+    isEffectiveSubmission: boolean;
+  } | null;
   captureType: string | null;
   repaired: boolean | null;
   unrepairedReason: string | null;

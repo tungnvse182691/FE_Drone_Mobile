@@ -36,8 +36,9 @@ import { repairSupplementBlock, crewLocalReadUnavailable, fieldCapabilityBlock, 
 import { chooseCrewPosition, crewPositionSources, crewPositionInputError } from '../../src/utils/crew-position-proof';
 import { currentFieldSupplementReason } from '../../src/utils/crew-field-supplement';
 import { prepareFieldRepairSupplement, reconcileFieldDraft, fieldVisitObservationAllowed, validateFieldVisitObservation, localFieldStartAllowsCapture, currentFieldContext, openFieldRuntime, loadFieldDraft, startNewFieldSessionDraft, canResumeUnsentFieldDraft, resumeUnsentFieldDraft, measurementTemplate, saveFieldMeasurements,
-  uploadFieldCapture, cancelFieldUpload, uploadAndSubmitFieldDraft, acknowledgeFieldResult, fieldDraftPending, fieldErrorMessage, downloadFieldPhoto, removeLocalFieldCapture,
+  uploadFieldCapture, cancelFieldUpload, uploadAndSubmitFieldDraft, acknowledgeFieldResult, fieldDraftPending, fieldErrorMessage, removeLocalFieldCapture,
   type FieldDraft } from '../../src/api/crewFieldDraft';
+import { createCrewEvidencePreviewCache, crewEvidencePreviewMessage } from '../../src/api/crewEvidencePreview';
 import { prepareRepairSupplement, dispatchRepair, readRepairHistory, repairRuntime, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
 import { currentRepairIdentity, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
@@ -53,6 +54,7 @@ import {
   fieldMissingReasonLabels,
   fieldNoticeModel,
   fieldPhotoFeedback,
+  fieldSubmissionLinked,
   fieldSubmissionReadinessLabel,
   fieldTaskReadOnly,
   fieldTaskStatusLabel,
@@ -226,12 +228,49 @@ function SubmissionMeasurements({ submission, awaitingReview }: { submission: Fi
   </>;
 }
 
-function SubmittedEvidence({ submission, draft, busy, onOpen }: {
-  submission: FieldSubmissionViewFact; draft?: FieldDraft | null; busy: boolean;
-  onOpen: (fileId: string, checksum: string) => void;
+type SubmittedPhoto = { fileId: string; checksum: string; caption: string };
+type SubmittedPreview = { photo: SubmittedPhoto; request: AbortController } & (
+  { phase: 'loading' } | { phase: 'decoding' | 'ready'; uri: string } | { phase: 'error'; message: string }
+);
+
+function SubmittedEvidence({ submission, projectId, draft, busy }: {
+  submission: FieldSubmissionViewFact; projectId: string; draft?: FieldDraft | null; busy: boolean;
 }) {
   const rows = fieldEvidenceForReadback(submission);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, true>>({});
+  const [cache] = useState(createCrewEvidencePreviewCache);
+  const [preview, setPreview] = useState<SubmittedPreview | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const { scope } = useCrewIdentity();
+  const reduced = useCrewReducedMotion();
+  const close = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
+    setPreview(null);
+  }, []);
+  useFocusEffect(useCallback(() => {
+    setPreview(null);
+    return () => {
+      close();
+      cache.release();
+    };
+  }, [scope, projectId, submission.taskId, submission.id, cache, close]));
+  const openPhoto = async (photo: SubmittedPhoto) => {
+    const context = currentFieldContext(projectId, submission.taskId);
+    if (!context || context.scope !== scope || busy) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setPreview({ photo, request: controller, phase: 'loading' });
+    try {
+      const uri = await cache.open(context, photo.fileId, photo.checksum, controller.signal);
+      if (request.current === controller) setPreview({ photo, request: controller, phase: 'decoding', uri });
+    } catch (error) {
+      if (request.current !== controller) return;
+      cache.discard(photo.fileId);
+      setPreview({ photo, request: controller, phase: 'error', message: crewEvidencePreviewMessage(error) });
+    }
+  };
   return <View style={styles.submissionSection}>
     <View style={styles.resultHeading}>
       <Text accessibilityRole="header" style={styles.submissionSectionTitle}>Ảnh bằng chứng</Text>
@@ -265,7 +304,7 @@ function SubmittedEvidence({ submission, draft, busy, onOpen }: {
       </>;
       return <View key={evidence.captureOriginId} style={styles.submissionPhotoItem}>
         {fileId ? <CrewPressable accessibilityRole="button" accessibilityLabel={`Xem ảnh ${index + 1}: ${label}`}
-          accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => onOpen(fileId, evidence.checksumSha256)}
+          accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => void openPhoto({ fileId, checksum: evidence.checksumSha256, caption })}
           style={({ pressed }) => [styles.submissionPhoto, pressed && styles.refreshPressed]}>{row}</CrewPressable> :
           <View style={styles.submissionPhoto}>{row}</View>}
         <View style={styles.submissionPhotoMetadata}>
@@ -273,6 +312,37 @@ function SubmittedEvidence({ submission, draft, busy, onOpen }: {
         </View>
       </View>;
     })}
+    <Modal visible={!!preview && !!scope} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={close}>
+      {preview ? <SafeAreaView style={styles.previewBackdrop} accessibilityViewIsModal>
+        <Text style={styles.previewCaption} accessibilityRole="header">{preview.photo.caption}</Text>
+        <View style={styles.previewBody}>
+          {preview.phase === 'decoding' || preview.phase === 'ready' ?
+            <Image accessibilityLabel={preview.photo.caption} source={{ uri: preview.uri }}
+              style={[styles.previewImage, preview.phase === 'decoding' && styles.previewDecoding]} resizeMode="contain"
+              onLoad={() => {
+                setPreview(active => active?.request === preview.request && active.phase === 'decoding'
+                  ? { ...active, phase: 'ready' } : active);
+              }}
+              onError={() => {
+                if (request.current !== preview.request) return;
+                cache.discard(preview.photo.fileId);
+                setPreview({ photo: preview.photo, request: preview.request, phase: 'error',
+                  message: crewEvidencePreviewMessage(Error('field_preview_decode')) });
+              }} /> : null}
+          {preview.phase === 'loading' || preview.phase === 'decoding' ? <View style={styles.previewStatus}>
+            <ActivityIndicator color={colors.brandGold} />
+            <Text accessibilityLiveRegion="polite" style={styles.previewCaption}>
+              {preview.phase === 'loading' ? 'Đang tải ảnh…' : 'Đang hiển thị ảnh…'}
+            </Text>
+          </View> : null}
+          {preview.phase === 'error' ? <View style={styles.previewStatus}>
+            <Text accessibilityRole="alert" style={styles.previewCaption}>{preview.message}</Text>
+            <Button appearance="warm" variant="secondary" title="Thử lại" onPress={() => void openPhoto(preview.photo)} />
+          </View> : null}
+        </View>
+        <Button appearance="warm" variant="secondary" title="Đóng ảnh" style={styles.previewClose} onPress={close} />
+      </SafeAreaView> : null}
+    </Modal>
   </View>;
 }
 
@@ -286,14 +356,10 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
   const [result, setResult] = useState<FieldSubmissionViewFact | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [opening, setOpening] = useState(false);
   const request = useRef(0);
-  const openingRef = useRef(false);
-  const reduced = useCrewReducedMotion();
   const load = useCallback(async () => {
     const sequence = ++request.current;
-    setResult(null); setPreview(null); setError(''); setLoading(true);
+    setResult(null); setError(''); setLoading(true);
     const context = currentFieldContext(task.projectId, task.id);
     const current = () => sequence === request.current &&
       JSON.stringify(currentFieldContext(task.projectId, task.id)) === JSON.stringify(context);
@@ -312,28 +378,11 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
     void load();
     return () => { request.current++; };
   }, [load]));
-  const openPhoto = async (fileId: string, checksum: string) => {
-    const context = currentFieldContext(task.projectId, task.id);
-    if (!context || openingRef.current) return;
-    const sequence = request.current;
-    const current = () => sequence === request.current &&
-      JSON.stringify(currentFieldContext(task.projectId, task.id)) === JSON.stringify(context);
-    openingRef.current = true; setOpening(true); setError('');
-    try {
-      const uri = await downloadFieldPhoto(context,fileId,checksum);
-      if (current()) setPreview(uri);
-    } catch (e) {
-      if (current()) setError(fieldErrorMessage(e));
-    } finally {
-      openingRef.current = false;
-      setOpening(false);
-    }
-  };
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ đã gửi" showBack/>}>
     <View style={styles.content}>
       {loading?<ActivityIndicator color={colors.brandGold}/>:null}
       {error?<Card style={styles.card}><Text accessibilityLiveRegion="polite" style={styles.errorTitle}>{error}</Text>
-        <Button appearance="warm" variant="secondary" title="Tải lại hồ sơ" disabled={loading || opening} onPress={()=>void load()}/></Card>:null}
+        <Button appearance="warm" variant="secondary" title="Tải lại hồ sơ" disabled={loading} onPress={()=>void load()}/></Card>:null}
       {result?<Card style={styles.card}>
         <View style={styles.resultHeading}>
           <Text accessibilityRole="header" style={styles.submissionTitle}>Hồ sơ đã gửi</Text>
@@ -341,16 +390,10 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
         </View>
         <SubmissionMeasurements submission={result}/>
         <SubmissionPosition proof={result.locationProof}/>
-        <SubmittedEvidence submission={result} busy={opening} onOpen={(fileId, checksum) => void openPhoto(fileId, checksum)}/>
+        <SubmittedEvidence key={result.id} submission={result} projectId={task.projectId} busy={loading}/>
         <EarlierSubmissionLink task={task} parentId={result.parentId === result.id ? null : result.parentId}/>
       </Card>:null}
     </View>
-    <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
-      <View style={styles.previewBackdrop} accessibilityViewIsModal>
-        {preview?<Image accessibilityLabel="Ảnh bằng chứng từ máy chủ" source={{uri:preview}} style={styles.previewImage} resizeMode="contain"/>:null}
-        <Button appearance="warm" variant="secondary" title="Đóng ảnh" style={styles.previewClose} onPress={()=>setPreview(null)}/>
-      </View>
-    </Modal>
   </SafeAreaScreen>;
 }
 function FieldEvidenceScreen({header,children}:{header:React.ReactNode;children:React.ReactNode}) {
@@ -433,7 +476,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [replayConfirmed,setReplayConfirmed]=useState<{key:string;context:string}|null>(null);
   const [repairRecovery,setRepairRecovery]=useState<RepairJournalRecord|null>(null);
   const [repairRecoveryConfirmed,setRepairRecoveryConfirmed]=useState<{key:string;context:string}|null>(null);
-  const [notice,setNoticeText]=useState(''),[noticeRevision,setNoticeRevision]=useState(0),[noticeDetail,setNoticeDetail]=useState(''),[preview,setPreview]=useState<string|null>(null);
+  const [notice,setNoticeText]=useState(''),[noticeRevision,setNoticeRevision]=useState(0),[noticeDetail,setNoticeDetail]=useState('');
   const setNotice=useCallback((message:string)=>{setNoticeText(message);setNoticeRevision(value=>value+1);},[]);
   const [fieldSupplementReason,setFieldSupplementReason]=useState<string|null>(null);
   const [localRecoveryBlocked,setLocalRecoveryBlocked]=useState(false);
@@ -477,7 +520,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     setOfflineMeasurementRules(null);
     const isLatest=()=>current(c)&&fieldRequestIsCurrent(sequence,loadSequence.current);
     setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setResumableScope(null);
-    if(!refresh){measurementPending.current=null;setMeasurementSaveState('idle');setDraft(null);setLatest(null);setPreview(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
+    if(!refresh){measurementPending.current=null;setMeasurementSaveState('idle');setDraft(null);setLatest(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
     let saved:FieldDraft|null=null, localError='', historical:FieldDraft|null=null;
     let revokedDraft=false;
     try {
@@ -621,6 +664,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const finalConfirmed=repairContext?.status==='Confirmed'&&repairContext.finalDecision?.result==='CONFIRMED';
   const repairAccepted=repairContext?.attempt?.review?.decision==='ACCEPT';
   const linkedSubmission=!!latest?.id&&!!repairContext?.attempt?.attemptId&&repairContext.attempt.effectiveSubmissionId===latest.id;
+  const displayedLink=!!latest&&fieldSubmissionLinked(latest,repairContext);
+  const unlinkedIntake=!!latest&&serverLoaded&&!displayedLink&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons);
   const frozen=!!draft?.command;
   const measurementFrozen=frozen||!!draft?.offlineRepair;
   const normalCaptureAvailable=!draft?.offlineRepair||draft.offlineRepair.operations.length===(draft.offlineRepair.fastTrack?2:3);
@@ -729,7 +774,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     }catch(e){if(current(c)){setNotice(fieldErrorMessage(e));setNoticeDetail(safeFieldErrorDetail(e));}}
     finally{busyRef.current=false;if(current(c))setBusy(false);}
   };
-  const run=async(action:'prepare-supplement'|'bind-supplement'|'save'|'camera'|'upload-all'|'submit'|'replay'|'reconcile'|'recover'|'new'|'download',fileId?:string,checksum?:string)=>{
+  const run=async(action:'prepare-supplement'|'bind-supplement'|'save'|'camera'|'upload-all'|'submit'|'replay'|'reconcile'|'recover'|'new')=>{
     if(busyRef.current||cancelRef.current)return;
     if(signedMode&&['submit','replay','bind-supplement','prepare-supplement'].includes(action))return;
     if(action==='upload-all'&&(!photoUploadAvailable||captureBlock||photoCancelPending||!pendingPhotos.length))return;
@@ -742,12 +787,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     busyRef.current=true;setBusy(true);setBusyAction(action);setTransferProgress(null);setNotice('');setNoticeDetail('');setShowErrorDetail(false);setReplayConfirmed(null);
     setRepairRecoveryConfirmed(null);
     try {
-      if(action==='download') {
-        if(!fileId||!checksum)return;
-        const uri=await downloadFieldPhoto(c,fileId,checksum);
-        if(current(c))setPreview(uri);
-        return;
-      }
       const runtime=await openFieldRuntime(c);
       let saved:FieldDraft;
       if(action==='prepare-supplement') {
@@ -995,7 +1034,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const showNotice=!busy&&!loading&&(notice||draft?.result)&&!(localRecoveryBlocked&&notice===`Không thể dùng nháp của phiên này: ${localRecoveryError} Dữ liệu cũ vẫn được giữ nguyên.`);
   const historicalNotice=fieldNoticeModel(notice,draft?.result,noticeDetail);
   const showRepairDecision=serverLoaded&&!!latest&&(finalConfirmed||repairAccepted)&&(!notice||notice.startsWith('Đã đọc'));
-  const showLinkedSubmission=serverLoaded&&linkedSubmission&&!showRepairDecision&&(!notice||notice.startsWith('Đã đọc'));
+  const showLinkedSubmission=serverLoaded&&displayedLink&&!showRepairDecision&&(!notice||notice.startsWith('Đã đọc'));
+  const showUnlinkedIntake=unlinkedIntake&&!showRepairDecision&&(!notice||notice.startsWith('Đã đọc'));
   const linkedReview=repairContext?.attempt?.review?.decision;
   const noticeModel=showRepairDecision?{
     title:finalConfirmed?'Đã nghiệm thu':'Hồ sơ đã được chấp nhận',
@@ -1006,6 +1046,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     title:'Đã nộp hồ sơ sửa chữa',tone:linkedReview==='SUPPLEMENT'?'pending' as const:'success' as const,
     summary:linkedReview==='SUPPLEMENT'?'Quản lý yêu cầu bổ sung':linkedReview?'Xem kết quả đánh giá':'Chờ quản lý đánh giá',
     detail:'Máy chủ đã liên kết hồ sơ ảnh với lượt sửa chữa. Không cần gửi lại ảnh. Kết quả kiểm tra lúc nộp được giữ trong lịch sử; chưa phải xác nhận nghiệm thu.',
+  }:showUnlinkedIntake?{
+    title:'Đã gửi hồ sơ hiện trường',tone:'pending' as const,
+    summary:'Ảnh sau sửa chưa liên kết được lượt sửa chữa',
+    detail:'Máy chủ đã nhận hồ sơ hiện trường. Trạng thái liên kết lượt sửa chữa và kết quả đánh giá được xác nhận riêng.',
   }:historicalNotice;
   const photoBatchActions=draft?<>{photoUploadAvailable&&draft.captures.length?<View style={styles.photoBatchActions}>
             <Text style={styles.muted} accessibilityLiveRegion="polite">{`Đã xác minh ${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh`}</Text>
@@ -1076,7 +1120,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     </View>
   </SafeAreaScreen>;
   return <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
-    {showNotice||showRepairDecision||showLinkedSubmission?<FieldNotice model={noticeModel} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
+    {showNotice||showRepairDecision||showLinkedSubmission||showUnlinkedIntake?<FieldNotice model={noticeModel} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
   </>}>
     <View style={styles.content}>
       <Card style={[styles.card,styles.taskSummary]}>
@@ -1087,7 +1131,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <CrewTaskStatus status={verifiedTask?.status ?? task.status} label={fieldTaskStatusLabel(verifiedTask?.status ?? task.status)} />
         </View>
         <View style={styles.summaryHeader}>
-          {serverLoaded&&latest?<Chip label={linkedSubmission&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons)?'Lần gửi trước: Đã liên kết lượt sửa chữa':`Lần gửi trước: ${fieldSubmissionReadinessLabel(latest.readiness,latest.missingReasons)}`} variant={latest.readiness==='READY'?'approved':'status-pending'} uppercase={false}/>:null}
+          {serverLoaded&&latest?<Chip label={displayedLink&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons)?'Lần gửi trước: Đã liên kết lượt sửa chữa':`Lần gửi trước: ${fieldSubmissionReadinessLabel(latest.readiness,latest.missingReasons)}`} variant={latest.readiness==='READY'?'approved':'status-pending'} uppercase={false}/>:null}
           <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại hồ sơ hiện trường" style={({pressed})=>[styles.refreshAction,pressed&&styles.refreshPressed,{opacity:busy||cancelling||loading?0.5:1}]} disabled={busy||cancelling||loading} onPress={()=>void load(true)}><MaterialIcons name="refresh" size={18} color={colors.secondary}/><Text style={styles.actionLabel}>Tải lại</Text></CrewPressable>
         </View>
         {serverLoaded&&latest&&(finalConfirmed||repairAccepted)?<Chip label={finalConfirmed?"Sửa chữa: Đã nghiệm thu":"Sửa chữa: Chờ xác nhận cuối"} variant={finalConfirmed?"approved":"status-pending"} uppercase={false}/>:null}
@@ -1131,18 +1175,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </View>
         {!frozen&&!taskReadOnly?<Text style={styles.muted}>Đây là kết quả lần gửi trước. Thông tin bên dưới là bản bổ sung đang soạn; chỉ cập nhật vào hồ sơ sau khi gửi và được máy chủ nhận.</Text>:null}
         <SubmissionMeasurements submission={latest}
-          awaitingReview={verifiedTask?.status === 'Submitted' && !linkedSubmission && !finalConfirmed && !repairAccepted} />
+          awaitingReview={verifiedTask?.status === 'Submitted' && !unlinkedIntake && !displayedLink && !finalConfirmed && !repairAccepted} />
         <SubmissionPosition proof={latest.locationProof}/>
-        {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
-        <SubmittedEvidence submission={latest} draft={draft} busy={busy} onOpen={(fileId,checksum)=>void run('download',fileId,checksum)}/>
+        {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&!showUnlinkedIntake&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
+        <SubmittedEvidence key={latest.id} submission={latest} projectId={task.projectId} draft={draft} busy={busy||loading}/>
         <EarlierSubmissionLink task={task} parentId={latest.parentId === latest.id ? null : latest.parentId}/>
       </Card>:serverLoaded&&!loading?<Card style={styles.card}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Chưa có hồ sơ đã gửi.</Text></Card>:null}
-      <Modal visible={!!preview} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setPreview(null)}>
-        <View style={styles.previewBackdrop} accessibilityViewIsModal>
-          {preview?<Image accessibilityLabel="Ảnh bằng chứng từ máy chủ" source={{uri:preview}} style={styles.previewImage} resizeMode="contain"/>:null}
-          <Button appearance="warm" variant="secondary" title="Đóng ảnh" style={styles.previewClose} onPress={()=>setPreview(null)}/>
-        </View>
-      </Modal>
       {localOnly ? (
         <View style={styles.localSnapshotNotice}>
           <MaterialIcons name="cloud-download" size={20} color={colors.primaryDark} accessible={false} />
@@ -1475,7 +1513,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {evidenceModel.canCapture&&!draft.repairClaim&&draft.command&&['confirmed','rejected'].includes(draft.command.phase)?<View style={styles.submitActions}><Button appearance="warm" variant="secondary" title="Đã xem kết quả — tạo nháp mới" disabled={busy} onPress={()=>void run('new')}/></View>:null}
 
       </>:null}
-      {serverLoaded&&latest&&repairContext?<Button appearance="warm" variant="secondary" title={linkedSubmission||finalConfirmed||repairAccepted?'Xem hồ sơ hoàn tất':'Tiếp tục hồ sơ hoàn tất'} disabled={busy||cancelling||loading} onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
+      {serverLoaded&&latest&&repairContext?<Button appearance="warm" variant="secondary" title={displayedLink||finalConfirmed||repairAccepted?'Xem hồ sơ hoàn tất':'Tiếp tục hồ sơ hoàn tất'} disabled={busy||cancelling||loading} onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
       <Modal visible={!!deleteTarget} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setDeleteTarget(null)}>
         <View style={styles.modalBackdrop}><View style={styles.confirmModal} accessibilityViewIsModal>
         <Text style={styles.sectionTitle}>Xóa ảnh khỏi nháp?</Text>
@@ -1563,6 +1601,10 @@ const styles = StyleSheet.create({
   previewBackdrop: {flex:1,backgroundColor:'#111111',padding:spacing.lg,paddingVertical:spacing.xl,justifyContent:'center',gap:spacing.md},
   previewClose: {backgroundColor:colors.surface},
   previewImage: {width:'100%',flex:1},
+  previewBody: {flex:1,justifyContent:'center'},
+  previewDecoding: {opacity:0},
+  previewStatus: {alignSelf:'center',position:'absolute',alignItems:'center',gap:spacing.md,padding:spacing.md},
+  previewCaption: {...typography.labelLg,color:colors.surface,textAlign:'center'},
   submissionTitle: {...typography.titleLg,color:colors.neutral},
   submissionSection: {gap:spacing.sm,marginTop:spacing.sm,paddingTop:spacing.md,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.border},
   submissionSectionTitle: {...typography.titleMd,color:colors.neutral,flexShrink:1},
