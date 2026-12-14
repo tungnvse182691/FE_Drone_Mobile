@@ -5,7 +5,8 @@ import { listOperatorSurveyTasksReal, type OperatorListQuery, type SurveyTaskV2R
 import { readOperatorSnapshot, operatorCachedNotice } from '../api/operatorOfflineCache';
 
 /** Bounded, explicit GET pages. Refresh supersedes in-flight reads, never commands. */
-export function useOperatorTaskPages(query: OperatorListQuery = {}) {
+export function useOperatorTaskPages(query: OperatorListQuery & { enabled?: boolean } = {}) {
+  const enabled = query.enabled !== false;
   const scope = useOperatorReadScope();
   const filters = { statusGroup: query.statusGroup, status: query.status, search: query.search?.trim() || undefined, limit: query.limit ?? 50 };
   const queryKey = JSON.stringify(filters);
@@ -17,6 +18,7 @@ export function useOperatorTaskPages(query: OperatorListQuery = {}) {
     nextCursor: null as string | null, seen: [] as string[], loading: false, error: null as string | null });
   const visible = state.scope === context && !!scope.key;
   const read = useCallback(async (reset: boolean) => {
+    if (!enabled) return;
     const sessionCurrent = scope.capture();
     const isCurrent = () => sessionCurrent() && currentContext.current === context;
     if (!isCurrent() || (!reset && (busy.current || !visible || !state.nextCursor))) return;
@@ -47,9 +49,10 @@ export function useOperatorTaskPages(query: OperatorListQuery = {}) {
   const latest = useRef(read); latest.current = read;
   const refresh = useCallback(() => latest.current(true), []);
   useFocusEffect(useCallback(() => {
+    if (!enabled) return () => { serial.current++; busy.current = false; };
     void refresh();
     return () => { serial.current++; busy.current = false; };
-  }, [context, refresh]));
+  }, [context, refresh, enabled]));
   return { tasks: visible ? state.items : [], nextCursor: visible ? state.nextCursor : null,
     loading: visible && state.loading, error: visible ? state.error : null, ready: visible,
     refresh, loadMore: () => read(false) };

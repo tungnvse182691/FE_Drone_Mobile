@@ -46,6 +46,7 @@ test('DRONE-ANDROID-01 advanced task lookup displays Vietnamese status without c
     modules: {
       '../../src/api/authApi': { passwordSessionIdentity: token => sessionIdentity(token) },
       '../../src/api/client': { apiClient: { defaults: { baseURL: null } } },
+      '../../src/components/drone/DroneMotion': { DroneContentTransition: ({ children }) => children },
       '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' },
     } });
   sessionIdentity = s.h.load('src/api/authApi.ts').passwordSessionIdentity;

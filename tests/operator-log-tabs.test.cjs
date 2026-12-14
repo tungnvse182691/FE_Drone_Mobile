@@ -8,7 +8,10 @@ test('Log tabs isolate visible sections without new reads or losing lookup input
     reads++; return { items: [task], nextCursor: 'next-page' };
   } }, {
     expose: ['DroneLogContent'], exportName: 'DroneLogContent', props: { scope: 'test' },
-    modules: { '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' } },
+    modules: {
+      '../../src/components/drone/DroneMotion': { DroneContentTransition: ({ children }) => children },
+      '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' },
+    },
   });
   s.render(); await s.flush();
   const screen = s.nodes().find(n => n.type === 'SafeAreaScreen');
@@ -45,7 +48,10 @@ test('Log reveals the last lookup field and action after keyboard resize only wh
   const listeners = new Map(); let removed = 0, scrolls = 0;
   const s = drone('log', {}, {
     expose: ['DroneLogContent'], exportName: 'DroneLogContent', props: { scope: 'test' },
-    modules: { '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' } },
+    modules: {
+      '../../src/components/drone/DroneMotion': { DroneContentTransition: ({ children }) => children },
+      '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' },
+    },
     moduleFactories: { 'react-native': ({ modules }) => ({ ...modules['react-native'], Keyboard: {
       addListener(name, fn) { listeners.set(name, fn); return { remove() { removed++; } }; },
     } }) },

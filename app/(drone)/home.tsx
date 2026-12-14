@@ -12,6 +12,12 @@ import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { listOperatorSurveyTasksReal, type SurveyTaskV2ResponseDto } from '../../src/api/droneApi';
+import {
+  DRONE_B6_INTEGRATION_STATUS,
+  droneB6MissionKey,
+  listDroneMissionsM15,
+  type DroneMissionSummaryM15,
+} from '../../src/api/droneB6Api';
 import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 
@@ -28,6 +34,35 @@ export default function DroneHomeScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const requestSerial = useRef(0);
+  const [b6Missions, setB6Missions] = useState<DroneMissionSummaryM15[]>([]);
+  const [b6Loading, setB6Loading] = useState(false);
+  const [b6Error, setB6Error] = useState<string | null>(null);
+  const b6Serial = useRef(0);
+
+  const fetchB6Missions = useCallback(async () => {
+    const inScope = scope.capture(), request = ++b6Serial.current;
+    const isCurrent = () => inScope() && request === b6Serial.current;
+    if (!isCurrent()) return;
+    setB6Loading(true);
+    setB6Error(null);
+    try {
+      const page = await listDroneMissionsM15(null, 20);
+      if (!isCurrent()) return;
+      const deduped = [
+        ...new Map(
+          (page.items || []).map((item) => [droneB6MissionKey(item.projectId, item.missionId), item]),
+        ).values(),
+      ];
+      setB6Missions(deduped);
+    } catch {
+      if (!isCurrent()) return;
+      // Tuyệt đối không tự fallback âm thầm sang /me/survey-tasks khi B6 lỗi.
+      setB6Missions([]);
+      setB6Error('Không thể tải chuyến bay B6 (M15). Vui lòng thử lại.');
+    } finally {
+      if (isCurrent()) setB6Loading(false);
+    }
+  }, [scope.capture]);
 
   const fetchTasks = useCallback(async () => {
     const inScope = scope.capture(), request = ++requestSerial.current;
@@ -56,8 +91,12 @@ export default function DroneHomeScreen() {
   useFocusEffect(
     useCallback(() => {
       void fetchTasks();
-      return () => { requestSerial.current++; };
-    }, [fetchTasks]),
+      void fetchB6Missions();
+      return () => {
+        requestSerial.current++;
+        b6Serial.current++;
+      };
+    }, [fetchTasks, fetchB6Missions]),
   );
 
   if (!scope.key || dataScope !== scope.key) return <SafeAreaScreen appearance="operator"><Text>Đang tải dữ liệu của phiên hiện tại…</Text></SafeAreaScreen>;
@@ -135,6 +174,97 @@ export default function DroneHomeScreen() {
             onPress={() => router.push({ pathname: '/(drone)/request-detail', params: { taskId: task.id, code: operatorTaskDisplayCode(task.id) } })} />)}
         </View>
       )}
+
+      {/* Section B6 Missions (M15 · MOCK_ONLY_B6) */}
+      <View style={styles.sectionHeader}>
+        <View style={styles.sectionHeading}>
+          <Text style={[typography.titleMd, styles.sectionTitle]}>Chuyến bay B6</Text>
+          <Text style={styles.b6Badge}>{DRONE_B6_INTEGRATION_STATUS}</Text>
+          {b6Loading ? <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay B6" /> : null}
+        </View>
+        <View style={styles.b6HeaderActions}>
+          <AnimatedPressable
+            testID="b6-home-refresh"
+            onPress={() => void fetchB6Missions()}
+            accessibilityRole="button"
+            accessibilityLabel="Làm mới chuyến bay B6"
+            android_ripple={{ color: colors.accentSoft }}
+            pressedScale={0.98}
+            style={styles.b6IconPress}
+          >
+            <MaterialIcons name="refresh" size={18} color={colors.primaryDark} />
+          </AnimatedPressable>
+          <AnimatedPressable
+            testID="open-b6-missions"
+            onPress={() => router.push({ pathname: '/(drone)/requests', params: { mode: 'b6' } })}
+            accessibilityRole="button"
+            accessibilityLabel="Xem danh sách chuyến bay B6"
+            android_ripple={{ color: colors.accentSoft }}
+            pressedScale={0.98}
+            style={styles.seeAllPress}
+          >
+            <Text style={[typography.caption, styles.seeAll]}>Danh sách B6</Text>
+            <MaterialIcons name="chevron-right" size={16} color={colors.primaryDark} />
+          </AnimatedPressable>
+        </View>
+      </View>
+
+      {b6Error ? (
+        <View style={styles.b6ErrorCard}>
+          <Text accessibilityRole="alert" style={styles.errorText}>{b6Error}</Text>
+          <AnimatedPressable
+            testID="b6-home-retry"
+            onPress={() => void fetchB6Missions()}
+            accessibilityRole="button"
+            accessibilityLabel="Thử lại chuyến bay B6"
+            android_ripple={{ color: colors.accentSoft }}
+            pressedScale={0.98}
+            style={styles.b6RetryBtn}
+          >
+            <Text style={styles.b6RetryText}>Thử lại</Text>
+          </AnimatedPressable>
+        </View>
+      ) : b6Missions.length > 0 ? (
+        <View style={styles.taskList}>
+          {b6Missions.slice(0, 5).map((mission) => {
+            const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
+            return (
+              <AnimatedPressable
+                key={compositeKey}
+                testID={`b6-home-mission-${mission.projectId}-${mission.missionId}`}
+                onPress={() =>
+                  router.push({
+                    pathname: '/(drone)/request-detail',
+                    params: { projectId: mission.projectId, missionId: mission.missionId, mode: 'b6' },
+                  })
+                }
+                style={styles.taskCard}
+                pressedScale={0.985}
+                android_ripple={{ color: colors.accentSoft }}
+                accessibilityRole="button"
+                accessibilityLabel={`Chuyến bay ${mission.missionId.slice(0, 8)}, dự án ${mission.projectId.slice(0, 8)}`}
+              >
+                <View style={styles.taskBody}>
+                  <View style={styles.taskMetadata}>
+                    <Text style={styles.taskCode}>Mission {mission.missionId.slice(0, 8)}</Text>
+                    <Text style={styles.taskCode}>Dự án {mission.projectId.slice(0, 8)}</Text>
+                    <Text style={styles.segmentText}>{mission.state}</Text>
+                  </View>
+                  <View style={styles.taskHeading}>
+                    <Text style={styles.taskTitle}>{mission.routeName?.trim() || `Tuyến ${mission.routeId.slice(0, 8)}`}</Text>
+                    <MaterialIcons name="chevron-right" size={22} color={colors.primary} accessible={false} />
+                  </View>
+                  <Text style={styles.segmentText}>{mission.legs.length} chặng bay · Phiên bản {mission.version}</Text>
+                </View>
+              </AnimatedPressable>
+            );
+          })}
+        </View>
+      ) : !b6Loading ? (
+        <View style={styles.b6EmptyCard}>
+          <Text style={styles.segmentText}>Chưa có chuyến bay B6 nào được giao.</Text>
+        </View>
+      ) : null}
     </SafeAreaScreen>
   );
 }
@@ -208,4 +338,11 @@ const styles = StyleSheet.create({
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusText: { ...typography.caption, lineHeight: 18, flexShrink: 1 },
   segmentText: { ...typography.caption, color: premium.muted, lineHeight: 18 },
+  b6Badge: { ...typography.caption, color: colors.primaryDark, backgroundColor: colors.accentSoft, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, overflow: 'hidden' },
+  b6HeaderActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  b6IconPress: { minHeight: 48, minWidth: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, overflow: 'hidden' },
+  b6ErrorCard: { ...operatorAppearance.card, marginHorizontal: 16, padding: 12, marginBottom: 16, gap: 8 },
+  b6RetryBtn: { alignSelf: 'flex-start', minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 10, backgroundColor: colors.accentSoft },
+  b6RetryText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.primaryDark },
+  b6EmptyCard: { marginHorizontal: 16, marginBottom: 24, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
 });

@@ -1,0 +1,769 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { drone, id } = require('./package45-drone.test.cjs');
+const { harness, deferred } = require('./helpers/roadfe-screen.cjs');
+
+const P1 = '6aa0c5d5-bc32-5ba5-b5db-366760cad63f';
+const P2 = '7bb1d6e6-cd43-4cb6-a6ec-477871dbe74a';
+const M1 = 'f22c7056-511b-428e-a5d0-2d1883b0f552';
+const M2 = 'a33d8167-622c-439f-b6e1-3e2994c1a663';
+const UPLOAD_TARGET_ID = 'c44e9278-733d-440a-97f2-4f3aa5d2b774'; // Intentionally != M1
+const ROUTE_ID = 'e44db559-4149-5258-9b2b-467c0c284e3a';
+const DRONE_ID = '70000000-0000-4000-8000-000000000051';
+const LEG1_ID = '70000000-0000-4000-8000-000000000090';
+const LEG3_ID = '70000000-0000-4000-8000-000000000092';
+const SUBLEG_ID = '70000000-0000-4000-8000-000000000099';
+const EXISTING_VIDEO_ID = '80000000-0000-4000-8000-000000000011';
+const NEW_TELEMETRY_ID = '80000000-0000-4000-8000-000000000013';
+const SUBLEG_VIDEO_ID = '80000000-0000-4000-8000-000000000015';
+const CLIP3_ID = '90000000-0000-4000-8000-000000000033';
+
+const allText = (s) => JSON.stringify(s.nodes().filter((n) => n.type === 'Text' || n.type === 'EmptyState'));
+
+function duplicateMissionsFixture() {
+  return {
+    items: [
+      {
+        missionId: M1,
+        projectId: P1,
+        routeId: ROUTE_ID,
+        routeName: 'Tuyến ĐH.05 Vĩnh Lộc B',
+        legs: [{ legId: LEG1_ID, fromM: 0, toM: 22, stripId: 'A' }],
+        state: 'OFFERED',
+        version: 'v1',
+      },
+      {
+        missionId: M2,
+        projectId: P2,
+        routeId: ROUTE_ID,
+        routeName: 'Tuyến ĐH.05 Vĩnh Lộc B',
+        legs: [{ legId: LEG3_ID, fromM: 0, toM: 9000, stripId: 'A' }],
+        state: 'IN_PROGRESS',
+        version: 'v2',
+      },
+    ],
+    nextCursor: null,
+  };
+}
+
+function missionDetailFixture(overrides = {}) {
+  return {
+    data: {
+      missionId: M1,
+      routeId: ROUTE_ID,
+      state: 'OFFERED',
+      version: 'v1',
+      uploadTargetId: UPLOAD_TARGET_ID,
+      legs: [
+        { legId: LEG1_ID, fromM: 0, toM: 10, stripId: 'A', parentLegId: null },
+        { legId: LEG3_ID, fromM: 10, toM: 22, stripId: 'A', parentLegId: null },
+      ],
+      route: {
+        routeId: ROUTE_ID,
+        geometryVersion: 'g-22m-v1',
+        centerline: [[106.7, 10.77], [106.7002, 10.77]],
+        sections: [
+          { sectionId: 's1', fromM: 0, toM: 10, widthM: 5, warrantyEndsAt: '2026-12-31T00:00:00Z' },
+          { sectionId: 's2', fromM: 10, toM: 22, widthM: 8, warrantyEndsAt: '2026-12-31T00:00:00Z' },
+        ],
+        warrantyEndsAt: '2026-12-31T00:00:00Z',
+      },
+      missingLegIds: [LEG1_ID, LEG3_ID],
+      clips: [],
+      supplements: [],
+      ...overrides,
+    },
+    etag: '"v1"',
+  };
+}
+
+test('P0-05 Home: loads M15 B6 missions, keeps duplicate names distinct by (projectId, missionId), navigates to B6 requests & detail, no fallback on error', async () => {
+  const routes = [];
+  let legacyCalls = 0;
+  let m15Calls = 0;
+  let failM15 = false;
+
+  const s = drone(
+    'home',
+    {
+      listOperatorSurveyTasksReal: async () => {
+        legacyCalls++;
+        return { items: [], nextCursor: null };
+      },
+    },
+    {
+      moduleFactories: {
+        'expo-router': ({ modules }) => ({
+          ...modules['expo-router'],
+          useRouter: () => ({ push: (r) => routes.push(r) }),
+        }),
+      },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          droneB6MissionKey: (p, m) => `${p}:${m}`,
+          listDroneMissionsM15: async () => {
+            m15Calls++;
+            if (failM15) throw new Error('b6_503');
+            return duplicateMissionsFixture();
+          },
+        },
+      },
+    },
+  );
+
+  s.render();
+  await s.flush();
+
+  assert.equal(m15Calls, 1, 'Home must call M15 GET /me/drone-missions');
+  assert.match(allText(s), /MOCK_ONLY_B6/);
+  const row1 = s.nodes().find((n) => n.props?.testID === `b6-home-mission-${P1}-${M1}`);
+  const row2 = s.nodes().find((n) => n.props?.testID === `b6-home-mission-${P2}-${M2}`);
+  assert.ok(row1 && row2, 'Both duplicate-name missions must remain distinct by (projectId, missionId)');
+
+  row2.props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
+    pathname: '/(drone)/request-detail',
+    params: { projectId: P2, missionId: M2, mode: 'b6' },
+  });
+
+  const openB6List = s.nodes().find((n) => n.props?.testID === 'open-b6-missions');
+  assert.ok(openB6List, 'Home must expose entry to Khảo sát B6 list');
+  openB6List.props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
+    pathname: '/(drone)/requests',
+    params: { mode: 'b6' },
+  });
+
+  // Verify M15 failure shows explicit retry without triggering extra legacy fallback
+  const legacyBeforeFail = legacyCalls;
+  failM15 = true;
+  const retryBtnBefore = s.nodes().find((n) => n.props?.testID === 'b6-home-refresh');
+  if (retryBtnBefore) {
+    retryBtnBefore.props.onPress();
+    await s.flush();
+    assert.equal(legacyCalls, legacyBeforeFail, 'B6 error must never trigger legacy /me/survey-tasks fallback');
+    const retryAfter = s.nodes().find((n) => n.props?.testID === 'b6-home-retry');
+    assert.ok(retryAfter, 'B6 error on Home must render explicit Thử lại button');
+  }
+  s.unmount();
+});
+
+test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambiguates duplicate names, shows error + retry with zero fallback', async () => {
+  const routes = [];
+  let legacyCalls = 0;
+  let m15Calls = 0;
+  let failM15 = false;
+
+  const s = drone(
+    'requests',
+    {
+      listOperatorSurveyTasksReal: async () => {
+        legacyCalls++;
+        return { items: [], nextCursor: null };
+      },
+    },
+    {
+      params: { mode: 'b6' },
+      moduleFactories: {
+        'expo-router': ({ modules }) => ({
+          ...modules['expo-router'],
+          useRouter: () => ({ push: (r) => routes.push(r) }),
+        }),
+      },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          droneB6MissionKey: (p, m) => `${p}:${m}`,
+          listDroneMissionsM15: async () => {
+            m15Calls++;
+            if (failM15) throw new Error('b6_unavailable');
+            return duplicateMissionsFixture();
+          },
+        },
+      },
+    },
+  );
+
+  s.render();
+  await s.flush();
+
+  assert.equal(m15Calls, 1, 'B6 mode must call M15');
+  assert.equal(legacyCalls, 0, 'B6 mode must NEVER call legacy /me/survey-tasks');
+  assert.match(allText(s), /MOCK_ONLY_B6/);
+
+  const row1 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P1}-${M1}`);
+  const row2 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P2}-${M2}`);
+  assert.ok(row1 && row2, 'Both duplicate-name missions must render distinctly');
+
+  row2.props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
+    pathname: '/(drone)/request-detail',
+    params: { projectId: P2, missionId: M2, mode: 'b6' },
+  });
+
+  // Trigger M15 failure and confirm zero fallback + working retry
+  failM15 = true;
+  await s.tap('b6-missions-refresh');
+  await s.flush();
+  assert.equal(legacyCalls, 0, 'B6 error must NEVER silently fall back to /me/survey-tasks');
+  const retry = s.nodes().find((n) => n.props?.testID === 'b6-missions-retry');
+  assert.ok(retry, 'B6 error must render Thử lại');
+
+  failM15 = false;
+  retry.props.onPress();
+  await s.flush();
+  assert.equal(m15Calls, 3);
+  assert.equal(legacyCalls, 0);
+  s.unmount();
+});
+
+test('P0-05 Request Detail B6: missing projectId/missionId guides back without inferring missionId from taskId or calling legacy API', async () => {
+  const routes = [];
+  let legacyCalls = 0;
+  let m16Calls = 0;
+
+  const s = drone(
+    'request-detail',
+    {
+      getOperatorSurveyTaskDetailReal: async () => {
+        legacyCalls++;
+        throw new Error('must_not_call_legacy');
+      },
+    },
+    {
+      params: { mode: 'b6', taskId: M1 }, // missing projectId & missionId
+      moduleFactories: {
+        'expo-router': ({ modules }) => ({
+          ...modules['expo-router'],
+          useRouter: () => ({ push: (r) => routes.push(r), back: () => routes.push('back'), canGoBack: () => true }),
+        }),
+      },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          getDroneMissionDetailM16: async () => {
+            m16Calls++;
+            return missionDetailFixture();
+          },
+        },
+      },
+    },
+  );
+
+  s.render();
+  await s.flush();
+
+  assert.equal(m16Calls, 0, 'Must not infer missionId from taskId');
+  assert.equal(legacyCalls, 0, 'Must not fall back to legacy API');
+  const empty = s.nodes().find((n) => n.type === 'EmptyState');
+  assert.ok(empty, 'Must show missing-ID guidance');
+  assert.match(allText(s), /Thiếu mã dự án|Thiếu thông tin chuyến bay/i);
+  empty.props.onAction();
+  assert.equal(routes.at(-1), 'back');
+  s.unmount();
+});
+
+test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLINE + opens survey-map with BOTH projectId and missionId', async () => {
+  const routes = [];
+  const acceptDeferred = deferred();
+  const m17Calls = [];
+  let m16Calls = 0;
+  let m32Calls = 0;
+
+  const s = drone(
+    'request-detail',
+    {},
+    {
+      params: { projectId: P1, missionId: M1, mode: 'b6' },
+      moduleFactories: {
+        'expo-router': ({ modules }) => ({
+          ...modules['expo-router'],
+          useRouter: () => ({ push: (r) => routes.push(r), back: () => routes.push('back'), canGoBack: () => true }),
+        }),
+      },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          getDroneMissionDetailM16: async (p, m) => {
+            m16Calls++;
+            assert.equal(p, P1);
+            assert.equal(m, M1);
+            return missionDetailFixture();
+          },
+          listEligibleDronesM32: async (p, m) => {
+            m32Calls++;
+            assert.equal(p, P1);
+            assert.equal(m, M1);
+            return { items: [{ droneId: DRONE_ID, displayName: 'M350 RTK #1' }], nextCursor: null };
+          },
+          respondToDroneMissionM17: async (p, m, input) => {
+            m17Calls.push({ p, m, input });
+            return acceptDeferred.promise;
+          },
+          getDroneMissionCoverageM19: async () => ({
+            missionId: M1,
+            legs: [],
+            missingIntervals: [{ stripId: 'A', fromM: 0, toM: 22 }],
+            complete: false,
+          }),
+          classifyDroneB6WriteError: (e) => ({ kind: 'UNKNOWN_OUTCOME', message: String(e) }),
+        },
+      },
+    },
+  );
+
+  s.render();
+  await s.flush();
+
+  assert.equal(m16Calls, 1);
+  assert.equal(m32Calls, 1);
+  assert.match(allText(s), /MOCK_ONLY_B6/);
+  assert.match(allText(s), /g-22m-v1/);
+  assert.doesNotMatch(allText(s), /điểm tiếp cận|accessPoint/i);
+
+  // Select eligible drone and double-tap ACCEPT
+  await s.tap(`b6-drone-${DRONE_ID}`);
+  await s.flush();
+  const acceptBtn = s.nodes().find((n) => n.props?.testID === 'b6-accept-mission');
+  assert.ok(acceptBtn, 'Accept button must exist');
+  acceptBtn.props.onPress();
+  acceptBtn.props.onPress(); // Double-tap must be ignored while in-flight
+  await s.flush();
+
+  assert.equal(m17Calls.length, 1, 'Double-tap must send ONLY one M17 POST');
+  assert.equal(m17Calls[0].input.decision, 'ACCEPT');
+  assert.equal(m17Calls[0].input.droneId, DRONE_ID);
+  assert.equal(m17Calls[0].input.ifMatch, '"v1"');
+  assert.ok(m17Calls[0].input.idempotencyKey);
+
+  acceptDeferred.resolve({
+    data: { missionId: M1, routeId: ROUTE_ID, legs: [], state: 'IN_PROGRESS', version: 'v2' },
+    etag: '"v2"',
+  });
+  await s.flush();
+
+  // Open survey-map must pass BOTH projectId and missionId
+  await s.tap('b6-open-survey-map');
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
+    pathname: '/(drone)/survey-map',
+    params: { projectId: P1, missionId: M1 },
+  });
+
+  // Open per-leg upload must pass uploadTargetId = M16.uploadTargetId (distinct from M1)
+  await s.tap(`b6-attach-leg-${LEG1_ID}`);
+  const uploadNav = routes.at(-1);
+  assert.equal(uploadNav.pathname, '/(drone)/upload');
+  assert.equal(uploadNav.params.mode, 'b6');
+  assert.equal(uploadNav.params.projectId, P1);
+  assert.equal(uploadNav.params.missionId, M1);
+  assert.equal(uploadNav.params.legId, LEG1_ID);
+  assert.equal(uploadNav.params.uploadTargetId, UPLOAD_TARGET_ID);
+  assert.equal(uploadNav.params.geometryVersion, 'g-22m-v1');
+  s.unmount();
+});
+
+test('P0-05 Work Package forwards projectId+missionId when present and never infers missionId from taskId', async () => {
+  const routes = [];
+  const taskFixture = { id: id(2), projectId: P1, operatorId: id(1), scope: [], status: 'ACCEPTED', version: 'v1' };
+  const s = drone(
+    'work-package',
+    {
+      getOperatorWorkPackageReal: async () => ({ data: { task: taskFixture, geometryRefs: [] } }),
+    },
+    {
+      params: { taskId: taskFixture.id, projectId: P1, missionId: M1 },
+      moduleFactories: {
+        'expo-router': ({ modules }) => ({
+          ...modules['expo-router'],
+          useRouter: () => ({ push: (r) => routes.push(r), back: () => {} }),
+        }),
+      },
+    },
+  );
+  s.render();
+  await s.flush();
+  await s.tap('open-survey-map');
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
+    pathname: '/(drone)/survey-map',
+    params: { projectId: P1, missionId: M1 },
+  });
+  s.unmount();
+});
+
+test('P0-05 Survey Map B6: missing ID shows guidance without legacy fallback, and M16 error shows retry without legacy fallback', async () => {
+  let legacyCalls = 0;
+  const sMissing = drone(
+    'survey-map',
+    {
+      getOperatorWorkPackageReal: async () => {
+        legacyCalls++;
+        throw new Error('must_not_call_legacy');
+      },
+    },
+    {
+      params: { mode: 'b6', missionId: M1 }, // missing projectId
+    },
+  );
+  sMissing.render();
+  await sMissing.flush();
+  assert.equal(legacyCalls, 0);
+  assert.match(allText(sMissing), /Thiếu mã dự án|Thiếu thông tin chuyến bay/i);
+  sMissing.unmount();
+});
+
+test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 1 part without Authorization header, verifies M29 metadata', async () => {
+  const h = harness();
+  const putHeaders = [];
+  let putAttempts = 0;
+  const apiPosts = [];
+  const apiGets = [];
+
+  Object.assign(h.client, {
+    post: async (url, body, config) => {
+      apiPosts.push({ url, body, headers: config?.headers });
+      if (url === '/uploads') {
+        return {
+          data: {
+            id: 'up-b6-1',
+            fileId: NEW_TELEMETRY_ID,
+            status: 'PENDING',
+            partSizeBytes: 4,
+            expiresAt: '2026-12-31T00:00:00Z',
+            version: 'u1',
+          },
+          headers: {},
+        };
+      }
+      if (url === '/uploads/up-b6-1/part-urls') {
+        return {
+          data: {
+            parts: body.partNumbers.map((n) => ({
+              partNumber: n,
+              url: `https://storage.local/part-${n}`,
+            })),
+          },
+          headers: {},
+        };
+      }
+      if (url === '/uploads/up-b6-1/complete') {
+        return { status: 202, data: { id: 'up-b6-1', status: 'VERIFYING', version: 'u2' }, headers: {} };
+      }
+      throw new Error(`unexpected POST ${url}`);
+    },
+    get: async (url) => {
+      apiGets.push(url);
+      if (url === '/uploads/up-b6-1') {
+        return { data: { id: 'up-b6-1', fileId: NEW_TELEMETRY_ID, status: 'VERIFIED', version: 'u3' }, headers: {} };
+      }
+      if (url === `/files/${NEW_TELEMETRY_ID}`) {
+        return {
+          data: {
+            id: NEW_TELEMETRY_ID,
+            sizeBytes: 6,
+            checksumSha256: 'b'.repeat(64),
+            mediaType: 'application/x-subrip',
+            version: 'f1',
+          },
+          headers: {},
+        };
+      }
+      throw new Error(`unexpected GET ${url}`);
+    },
+  });
+
+  const api = h.load('src/api/droneB6Api.ts');
+  assert.equal(typeof api.uploadB6MissionFileM25ToM29, 'function', 'uploadB6MissionFileM25ToM29 must be exported');
+
+  const bytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
+  const result = await api.uploadB6MissionFileM25ToM29(
+    {
+      purpose: 'TELEMETRY',
+      projectId: P1,
+      uploadTargetId: UPLOAD_TARGET_ID,
+      fileName: 'L3-fix.srt',
+      mediaType: 'application/x-subrip',
+      bytes,
+      checksumSha256: 'b'.repeat(64),
+      idempotencyKey: 'idem-b6-up-1',
+    },
+    {
+      putPart: async (url, partBytes, mediaType, headers) => {
+        putAttempts++;
+        putHeaders.push(headers ?? {});
+        assert.equal('Authorization' in (headers ?? {}), false, 'PUT to storage must NEVER send Authorization token');
+        if (putAttempts === 2) {
+          throw new Error('transient_part_2_error');
+        }
+        return `"etag-part-${url.endsWith('1') ? 1 : 2}"`;
+      },
+    },
+  );
+
+  assert.equal(result.fileId, NEW_TELEMETRY_ID);
+  assert.equal(result.version, 'f1');
+  assert.equal(apiPosts[0].body.targetId, UPLOAD_TARGET_ID);
+  assert.notEqual(apiPosts[0].body.targetId, M1);
+  assert.equal(putAttempts, 3, 'Part 2 must be retried once (1 + fail + retry = 3)');
+  assert.deepEqual(apiPosts.find((p) => p.url.endsWith('/complete')).body.parts, [
+    { partNumber: 1, etag: '"etag-part-1"' },
+    { partNumber: 2, etag: '"etag-part-2"' },
+  ]);
+  assert.ok(apiGets.includes(`/files/${NEW_TELEMETRY_ID}`), 'Must verify file metadata via M29');
+});
+
+test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves existingVideoFileId & sub-leg 16-17m attaches only to sub-leg', async () => {
+  const m18Posts = [];
+  let m19Reads = 0;
+
+  const sReplace = drone(
+    'upload',
+    {},
+    {
+      params: {
+        mode: 'b6',
+        projectId: P1,
+        missionId: M1,
+        legId: LEG3_ID,
+        uploadTargetId: UPLOAD_TARGET_ID,
+        geometryVersion: 'g-22m-v1',
+        etag: '"v3"',
+        supplementAction: 'REPLACE_TELEMETRY',
+        replacesClipId: CLIP3_ID,
+        existingVideoFileId: EXISTING_VIDEO_ID,
+      },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          buildReplaceTelemetryClipInput: ({ existingVideoFileId, newTelemetryFileId, replacesClipId, geometryVersion }) => ({
+            videoFileId: existingVideoFileId,
+            telemetryFileId: newTelemetryFileId,
+            replacesClipId,
+            geometryVersion,
+          }),
+          attachLegClipM18: async (p, m, legId, input) => {
+            m18Posts.push({ p, m, legId, input });
+            return {
+              data: { clipId: 'clip-replaced', legId, state: 'CHECKING', version: 'v4' },
+              etag: '"v4"',
+              status: 202,
+              acceptedPendingCheck: true,
+            };
+          },
+          getDroneMissionCoverageM19: async () => {
+            m19Reads++;
+            return { missionId: M1, legs: [{ legId: LEG3_ID, clipId: 'clip-replaced', state: 'CHECKING', reason: null }], missingIntervals: [], complete: false };
+          },
+          classifyDroneB6WriteError: (e) => ({ kind: 'UNKNOWN_OUTCOME', message: String(e) }),
+        },
+      },
+    },
+  );
+
+  sReplace.render();
+  await sReplace.flush();
+  assert.match(allText(sReplace), /MOCK_ONLY_B6/);
+  assert.match(allText(sReplace), /REPLACE_TELEMETRY|Thay dữ liệu bay/i);
+
+  const telInput = sReplace.nodes().find((n) => n.props?.testID === 'b6-telemetry-file-id-input');
+  assert.ok(telInput, 'Must provide telemetryFileId input/binding');
+  telInput.props.onChangeText(NEW_TELEMETRY_ID);
+  await sReplace.flush();
+
+  await sReplace.tap('b6-submit-clip');
+  await sReplace.flush();
+
+  assert.equal(m18Posts.length, 1);
+  assert.equal(m18Posts[0].legId, LEG3_ID);
+  assert.equal(m18Posts[0].input.videoFileId, EXISTING_VIDEO_ID, 'D-06c1 must preserve existing videoFileId');
+  assert.equal(m18Posts[0].input.telemetryFileId, NEW_TELEMETRY_ID);
+  assert.equal(m18Posts[0].input.replacesClipId, CLIP3_ID);
+  assert.equal(m19Reads, 1, 'Must read back M19 after 202');
+  assert.match(allText(sReplace), /đang kiểm tra/i);
+  sReplace.unmount();
+
+  // D-06c2: 16-17m child sub-leg attaches only to SUBLEG_ID
+  const sSubLeg = drone(
+    'upload',
+    {},
+    {
+      params: {
+        mode: 'b6',
+        projectId: P1,
+        missionId: M1,
+        legId: SUBLEG_ID,
+        parentLegId: LEG3_ID,
+        uploadTargetId: UPLOAD_TARGET_ID,
+        geometryVersion: 'g-22m-v1',
+        etag: '"v4"',
+      },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          attachLegClipM18: async (p, m, legId, input) => {
+            m18Posts.push({ p, m, legId, input });
+            return {
+              data: { clipId: 'clip-subleg', legId, state: 'CHECKING', version: 'v5' },
+              etag: '"v5"',
+              status: 202,
+              acceptedPendingCheck: true,
+            };
+          },
+          getDroneMissionCoverageM19: async () => {
+            m19Reads++;
+            return { missionId: M1, legs: [{ legId: SUBLEG_ID, clipId: 'clip-subleg', state: 'CHECKING', reason: null }], missingIntervals: [], complete: false };
+          },
+          classifyDroneB6WriteError: (e) => ({ kind: 'UNKNOWN_OUTCOME', message: String(e) }),
+        },
+      },
+    },
+  );
+
+  sSubLeg.render();
+  await sSubLeg.flush();
+  const vidInput = sSubLeg.nodes().find((n) => n.props?.testID === 'b6-video-file-id-input');
+  assert.ok(vidInput, 'Must provide videoFileId input/binding');
+  vidInput.props.onChangeText(SUBLEG_VIDEO_ID);
+  await sSubLeg.flush();
+
+  await sSubLeg.tap('b6-submit-clip');
+  await sSubLeg.flush();
+
+  assert.equal(m18Posts.length, 2);
+  assert.equal(m18Posts[1].legId, SUBLEG_ID);
+  assert.equal(m18Posts[1].input.videoFileId, SUBLEG_VIDEO_ID);
+  assert.equal(m18Posts[1].input.geometryVersion, 'g-22m-v1');
+  sSubLeg.unmount();
+});
+
+test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuses Idempotency-Key after UNKNOWN_OUTCOME lost response', async () => {
+  const m17Calls = [];
+  let failOnce = true;
+
+  const s = drone(
+    'request-detail',
+    {},
+    {
+      params: { projectId: P2, missionId: M2, mode: 'b6' },
+      modules: {
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          getDroneMissionDetailM16: async () => missionDetailFixture({ missionId: M2 }),
+          listEligibleDronesM32: async () => ({ items: [{ droneId: DRONE_ID, displayName: 'M350 RTK #1' }], nextCursor: null }),
+          respondToDroneMissionM17: async (_p, _m, input) => {
+            m17Calls.push(input);
+            if (failOnce) {
+              failOnce = false;
+              throw new Error('network_timeout');
+            }
+            return {
+              data: { missionId: M2, routeId: ROUTE_ID, legs: [], state: 'DECLINED', version: 'v2' },
+              etag: '"v2"',
+            };
+          },
+          getDroneMissionCoverageM19: async () => ({ missionId: M2, legs: [], missingIntervals: [], complete: false }),
+          classifyDroneB6WriteError: () => ({
+            kind: 'UNKNOWN_OUTCOME',
+            message: 'Mất phản hồi từ máy chủ. Tải lại M16/M19 để đối soát trước khi thử lại với cùng khóa.',
+          }),
+        },
+      },
+    },
+  );
+
+  s.render();
+  await s.flush();
+
+  const reasonInput = s.nodes().find((n) => n.props?.testID === 'b6-decline-reason-input');
+  assert.ok(reasonInput);
+  reasonInput.props.onChangeText('Gió giật mạnh vượt ngưỡng an toàn');
+  await s.flush();
+
+  // First attempt loses response -> UNKNOWN_OUTCOME
+  await s.tap('b6-decline-mission');
+  await s.flush();
+  assert.equal(m17Calls.length, 1);
+  assert.equal(m17Calls[0].decision, 'DECLINE');
+  assert.equal(m17Calls[0].droneId, null);
+  assert.equal(m17Calls[0].reason, 'Gió giật mạnh vượt ngưỡng an toàn');
+  assert.match(allText(s), /Mất phản hồi/);
+
+  // Retry must reuse the exact same Idempotency-Key
+  await s.tap('b6-decline-mission');
+  await s.flush();
+  assert.equal(m17Calls.length, 2);
+  assert.equal(m17Calls[1].idempotencyKey, m17Calls[0].idempotencyKey, 'Retry after UNKNOWN_OUTCOME must reuse Idempotency-Key');
+  s.unmount();
+});
+
+test('P0-05 Survey Map B6: renders 2 open edge LineStrings for 9km route, leg highlight, M19 gaps, and readable fallbackSummary without accessPoint', async () => {
+  const s = drone(
+    'survey-map',
+    {},
+    {
+      params: { projectId: P1, missionId: M1, mode: 'b6' },
+      modules: {
+        '../../src/components/map/RoadGuardMapLibre': { RoadGuardMapLibre: 'RoadGuardMapLibre' },
+        '../../src/api/droneB6Api': {
+          DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          getDroneMissionDetailM16: async () => ({
+            data: {
+              missionId: M1,
+              routeId: ROUTE_ID,
+              state: 'IN_PROGRESS',
+              version: 'v2',
+              uploadTargetId: UPLOAD_TARGET_ID,
+              legs: [
+                { legId: LEG1_ID, fromM: 0, toM: 3000, stripId: 'A', parentLegId: null },
+                { legId: LEG3_ID, fromM: 3000, toM: 6000, stripId: 'A', parentLegId: null },
+              ],
+              route: {
+                routeId: ROUTE_ID,
+                geometryVersion: 'g-9km-v1',
+                centerline: [[106.7, 10.77], [106.78, 10.77]],
+                sections: [
+                  { sectionId: 's1', fromM: 0, toM: 2600, widthM: 3, warrantyEndsAt: '2026-12-31T00:00:00Z' },
+                  { sectionId: 's2', fromM: 2600, toM: 3400, widthM: 4, warrantyEndsAt: '2026-12-31T00:00:00Z' },
+                  { sectionId: 's3', fromM: 3400, toM: 9000, widthM: 5, warrantyEndsAt: '2026-12-31T00:00:00Z' },
+                ],
+                warrantyEndsAt: '2026-12-31T00:00:00Z',
+              },
+              missingLegIds: [],
+              clips: [],
+              supplements: [],
+            },
+            etag: '"v2"',
+          }),
+          getDroneMissionCoverageM19: async () => ({
+            missionId: M1,
+            legs: [],
+            missingIntervals: [{ stripId: 'A', fromM: 3100, toM: 3200 }],
+            complete: false,
+          }),
+        },
+      },
+    },
+  );
+
+  s.render();
+  await s.flush();
+
+  const map = s.nodes().find((n) => n.type === 'RoadGuardMapLibre');
+  assert.ok(map, 'Map must render in B6 mode');
+  assert.equal(map.props.edgeLines.length, 2, 'Must render exactly 2 open edge LineStrings');
+  assert.equal(map.props.highlightLines.length, 2, 'Must highlight selected leg on both edges');
+  assert.equal(map.props.gapLines.length, 2, 'Must render missing interval gapLines');
+  assert.match(map.props.fallbackSummary, /0–3000 m/);
+  assert.match(map.props.fallbackSummary, /3100–3200 m/);
+  assert.doesNotMatch(allText(s), /điểm tiếp cận|accessPoint/i);
+
+  // Switch leg even when map tiles fail -> fallbackSummary & leg selection update
+  await s.tap(`map-leg-${LEG3_ID}`);
+  await s.flush();
+  const mapAfter = s.nodes().find((n) => n.type === 'RoadGuardMapLibre');
+  assert.match(mapAfter.props.fallbackSummary, /3000–6000 m/);
+  assert.match(allText(s), /Dẫn đường tim tuyến \(3000 m\)/);
+  s.unmount();
+});

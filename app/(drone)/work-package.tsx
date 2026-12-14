@@ -60,7 +60,7 @@ function compactTechnicalId(value: string): string {
 
 export default function DroneWorkPackageScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ code?: string; taskId?: string }>();
+  const params = useLocalSearchParams<{ code?: string; taskId?: string; projectId?: string; missionId?: string }>();
   const target = params.taskId || params.code || '';
   const { workPackage, geometries, loading, geometryError, error, cachedAt, reload: load } = useOperatorWorkPackage(target);
   const [technicalExpanded, setTechnicalExpanded] = useState(false);
@@ -123,7 +123,17 @@ export default function DroneWorkPackageScreen() {
         <Card style={styles.mapCard}>
           <AnimatedPressable testID="open-survey-map" accessibilityRole="button" accessibilityLabel="Mở bản đồ khảo sát"
             android_ripple={{ color: colors.accentSoft }} pressedScale={0.99}
-            onPress={() => router.push({ pathname: DRONE_SURVEY_MAP, params: { taskId: target } })}
+            onPress={() => {
+              // Truyền đủ cặp (projectId, missionId) khi đã có từ B6; tuyệt đối không suy missionId từ taskId.
+              if (params.projectId && params.missionId) {
+                router.push({
+                  pathname: DRONE_SURVEY_MAP,
+                  params: { projectId: params.projectId, missionId: params.missionId },
+                });
+              } else {
+                router.push({ pathname: DRONE_SURVEY_MAP, params: { taskId: target } });
+              }
+            }}
             style={styles.mapEntry}>
             <View style={styles.mapEntryIcon}><MaterialIcons name="map" size={26} color={colors.primary} /></View>
             <View style={{ flex: 1, gap: 4 }}>

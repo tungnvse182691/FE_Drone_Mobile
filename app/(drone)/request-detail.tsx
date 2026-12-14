@@ -1,8 +1,8 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { useAuthStore } from '../../src/store/auth';
-import React, { useCallback, useRef, useState } from 'react';
-import { ImageBackground, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ImageBackground, ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -10,7 +10,19 @@ import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
 import { EmptyState } from '../../src/components/EmptyState';
-import { DRONE_REQUEST_DECLINE, DRONE_WORK_PACKAGE, DRONE_UPLOAD, DRONE_REQUESTS } from '../../src/constants/routes';
+import { DRONE_REQUEST_DECLINE, DRONE_WORK_PACKAGE, DRONE_UPLOAD, DRONE_SURVEY_MAP } from '../../src/constants/routes';
+import {
+  DRONE_B6_INTEGRATION_STATUS,
+  classifyDroneB6WriteError,
+  getDroneMissionCoverageM19,
+  getDroneMissionDetailM16,
+  listEligibleDronesM32,
+  respondToDroneMissionM17,
+  type DroneMissionCoverageM19,
+  type DroneMissionDetailM16,
+  type EligibleDroneM32,
+} from '../../src/api/droneB6Api';
+import { buildLegNavigationTarget } from '../../src/api/droneB6Geometry';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 import {
@@ -45,8 +57,126 @@ function operatorErrorMessage(error: unknown): string {
 
 export default function DroneRequestDetailScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ code?: string; taskId?: string }>();
-  const target = params.taskId || params.code || '';
+  const params = useLocalSearchParams<{
+    code?: string;
+    taskId?: string;
+    projectId?: string;
+    missionId?: string;
+    mode?: string;
+  }>();
+  const isB6Mode = Boolean(params.projectId && params.missionId);
+  const missingB6Identity =
+    !isB6Mode && (params.mode === 'b6' || Boolean(params.missionId) || (Boolean(params.projectId) && !params.taskId && !params.code));
+  const b6ProjectId = params.projectId ?? '';
+  const b6MissionId = params.missionId ?? '';
+
+  // B6 mission state (only active when isB6Mode is true)
+  const b6Scope = useOperatorReadScope(isB6Mode ? `b6:${b6ProjectId}:${b6MissionId}` : '');
+  const [b6Mission, setB6Mission] = useState<DroneMissionDetailM16 | null>(null);
+  const [b6Etag, setB6Etag] = useState<string>('');
+  const [b6Coverage, setB6Coverage] = useState<DroneMissionCoverageM19 | null>(null);
+  const [b6Drones, setB6Drones] = useState<EligibleDroneM32[]>([]);
+  const [b6SelectedDroneId, setB6SelectedDroneId] = useState<string | null>(null);
+  const [b6DeclineReason, setB6DeclineReason] = useState('');
+  const [b6Loading, setB6Loading] = useState(false);
+  const [b6Error, setB6Error] = useState<string | null>(null);
+  const [b6ActionError, setB6ActionError] = useState<string | null>(null);
+  const [b6ActionNotice, setB6ActionNotice] = useState<string | null>(null);
+  const [b6Submitting, setB6Submitting] = useState(false);
+  const b6SubmittingLock = useRef(false);
+  const b6AcceptIdemKey = useRef<string | null>(null);
+  const b6DeclineIdemKey = useRef<string | null>(null);
+  const b6Serial = useRef(0);
+
+  const loadB6Mission = useCallback(async () => {
+    if (!isB6Mode || !b6ProjectId || !b6MissionId) return;
+    const isCurrent = b6Scope.capture();
+    const request = ++b6Serial.current;
+    if (!isCurrent()) return;
+    setB6Loading(true);
+    setB6Error(null);
+    try {
+      const detail = await getDroneMissionDetailM16(b6ProjectId, b6MissionId);
+      if (!isCurrent() || request !== b6Serial.current) return;
+      setB6Mission(detail.data);
+      setB6Etag(detail.etag);
+      if (detail.data.state === 'OFFERED') {
+        try {
+          const eligible = await listEligibleDronesM32(b6ProjectId, b6MissionId);
+          if (isCurrent() && request === b6Serial.current) {
+            setB6Drones(eligible.items);
+          }
+        } catch {
+          if (isCurrent() && request === b6Serial.current) setB6Drones([]);
+        }
+      }
+      try {
+        const cov = await getDroneMissionCoverageM19(b6ProjectId, b6MissionId);
+        if (isCurrent() && request === b6Serial.current) setB6Coverage(cov);
+      } catch {
+        if (isCurrent() && request === b6Serial.current) setB6Coverage(null);
+      }
+    } catch {
+      if (!isCurrent() || request !== b6Serial.current) return;
+      setB6Mission(null);
+      setB6Error('Không tải được chi tiết chuyến bay B6 (M16). Vui lòng thử lại.');
+    } finally {
+      if (isCurrent() && request === b6Serial.current) setB6Loading(false);
+    }
+  }, [isB6Mode, b6ProjectId, b6MissionId, b6Scope.capture]);
+
+  useEffect(() => {
+    if (!isB6Mode) return;
+    void loadB6Mission();
+    return () => {
+      b6Serial.current++;
+    };
+  }, [isB6Mode, loadB6Mission]);
+
+  const handleB6Respond = async (decision: 'ACCEPT' | 'DECLINE') => {
+    if (b6SubmittingLock.current || !b6Mission) return;
+    if (decision === 'ACCEPT' && !b6SelectedDroneId) {
+      setB6ActionError('Vui lòng chọn máy bay hợp lệ trước khi nhận chuyến bay.');
+      return;
+    }
+    if (decision === 'DECLINE' && !b6DeclineReason.trim()) {
+      setB6ActionError('Vui lòng nhập lý do từ chối chuyến bay.');
+      return;
+    }
+    b6SubmittingLock.current = true;
+    setB6Submitting(true);
+    setB6ActionError(null);
+    setB6ActionNotice(null);
+    const keyRef = decision === 'ACCEPT' ? b6AcceptIdemKey : b6DeclineIdemKey;
+    if (!keyRef.current) {
+      keyRef.current = `b6-m17-${decision.toLowerCase()}-${b6MissionId}-${Date.now()}`;
+    }
+    try {
+      const res = await respondToDroneMissionM17(b6ProjectId, b6MissionId, {
+        decision,
+        droneId: decision === 'ACCEPT' ? b6SelectedDroneId : null,
+        reason: decision === 'DECLINE' ? b6DeclineReason.trim() : null,
+        ifMatch: b6Etag || `"${b6Mission.version}"`,
+        idempotencyKey: keyRef.current,
+      });
+      keyRef.current = null;
+      setB6Etag(res.etag);
+      setB6ActionNotice(decision === 'ACCEPT' ? 'Đã nhận chuyến bay B6.' : 'Đã từ chối chuyến bay B6.');
+      await loadB6Mission();
+    } catch (err) {
+      const classified = classifyDroneB6WriteError(err);
+      setB6ActionError(classified.message);
+      if (classified.kind !== 'UNKNOWN_OUTCOME') {
+        keyRef.current = null;
+      }
+    } finally {
+      b6SubmittingLock.current = false;
+      setB6Submitting(false);
+    }
+  };
+
+  // Legacy survey-task state (skipped when in B6 mode or missing B6 identity)
+  const target = isB6Mode || missingB6Identity ? '' : (params.taskId || params.code || '');
   const scope = useOperatorReadScope(target);
   const [dataScope, setDataScope] = useState<string | null>(null);
 
@@ -106,9 +236,10 @@ export default function DroneRequestDetailScreen() {
   }, [target, scope.key, scope.capture, loadWorkPackage]);
 
   useFocusEffect(useCallback(() => {
+    if (isB6Mode || missingB6Identity) return () => { loadSerial.current++; workSerial.current++; };
     void loadTask();
     return () => { loadSerial.current++; workSerial.current++; };
-  }, [loadTask]));
+  }, [loadTask, isB6Mode, missingB6Identity]));
 
   const displayCode = dataScope === scope.key && scope.key && task ? operatorTaskDisplayCode(task.id, params.code) : 'Nhiệm vụ';
   const canOpenDecline = !!scope.key && dataScope === scope.key && !loading && !!task &&
@@ -287,6 +418,247 @@ export default function DroneRequestDetailScreen() {
     );
   };
 
+  if (missingB6Identity) {
+    return (
+      <SafeAreaScreen
+        appearance="operator"
+        header={
+          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
+            <Pressable style={styles.circleIconButton} onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại">
+              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
+            </Pressable>
+            <View style={styles.topBarCenter}>
+              <Text style={[typography.titleMd, styles.topBarTitle]}>Chi tiết chuyến bay B6</Text>
+            </View>
+          </ImageBackground>
+        }
+      >
+        <EmptyState
+          icon="error-outline"
+          title="Thiếu mã dự án hoặc mã chuyến bay"
+          message="Cần đủ cả projectId và missionId từ danh sách chuyến bay B6. Vui lòng quay lại danh sách để chọn đúng dòng."
+          actionLabel="Quay lại danh sách"
+          onAction={handleBack}
+        />
+      </SafeAreaScreen>
+    );
+  }
+
+  if (isB6Mode) {
+    return (
+      <SafeAreaScreen
+        appearance="operator"
+        scroll
+        header={
+          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
+            <Pressable style={styles.circleIconButton} onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại">
+              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
+            </Pressable>
+            <View style={styles.topBarCenter}>
+              <Text style={[typography.titleMd, styles.topBarTitle]}>Chi tiết chuyến bay B6</Text>
+            </View>
+            <Pressable
+              style={styles.circleIconButton}
+              accessibilityRole="button"
+              accessibilityLabel="Làm mới chuyến bay B6"
+              disabled={b6Loading}
+              onPress={() => void loadB6Mission()}
+            >
+              {b6Loading ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={22} color={reporterTerrain.onHeader} />}
+            </Pressable>
+          </ImageBackground>
+        }
+      >
+        {b6Loading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={[typography.caption, styles.loadingText]}>Đang đọc chi tiết chuyến bay B6 (M16)…</Text>
+          </View>
+        ) : b6Error || !b6Mission ? (
+          <EmptyState
+            icon="error-outline"
+            title="Không đọc được chuyến bay B6"
+            message={b6Error ?? 'Vui lòng thử lại.'}
+            actionLabel="Thử lại"
+            onAction={() => void loadB6Mission()}
+          />
+        ) : (
+          <>
+            <Card style={styles.heroCard}>
+              <View style={styles.headerTitleRow}>
+                <Text style={[typography.caption, styles.codeLabel]}>{DRONE_B6_INTEGRATION_STATUS}</Text>
+                <Text style={[typography.caption, styles.codeLabel]}>{b6Mission.state}</Text>
+              </View>
+              <Text style={[typography.titleLg, styles.heroTitle]}>Mission {b6Mission.missionId.slice(0, 8)}</Text>
+              <Text style={styles.infoText}>Dự án: {b6ProjectId.slice(0, 8)} · Phiên bản hình học: {b6Mission.route.geometryVersion}</Text>
+              <Text style={styles.infoText}>Đích tải lên: {b6Mission.uploadTargetId.slice(0, 8)} · ETag: {b6Etag || b6Mission.version}</Text>
+            </Card>
+
+            <Card style={styles.scopeCard}>
+              <AnimatedPressable
+                testID="b6-open-survey-map"
+                accessibilityRole="button"
+                accessibilityLabel="Mở bản đồ tuyến bay hai mép"
+                onPress={() =>
+                  router.push({
+                    pathname: DRONE_SURVEY_MAP,
+                    params: { projectId: b6ProjectId, missionId: b6MissionId },
+                  })
+                }
+                style={styles.b6PrimaryBtn}
+              >
+                <Text style={styles.b6PrimaryBtnText}>Mở bản đồ tuyến bay hai mép</Text>
+              </AnimatedPressable>
+            </Card>
+
+            {b6Mission.state === 'OFFERED' ? (
+              <Card style={styles.scopeCard}>
+                <Text style={[typography.titleMd, styles.sectionTitle]}>Nhận hoặc từ chối chuyến bay (M32 / M17)</Text>
+                {b6Drones.map((droneItem) => {
+                  const selected = b6SelectedDroneId === droneItem.droneId;
+                  return (
+                    <AnimatedPressable
+                      key={droneItem.droneId}
+                      testID={`b6-drone-${droneItem.droneId}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: selected }}
+                      onPress={() => setB6SelectedDroneId(droneItem.droneId)}
+                      style={[styles.b6ChoiceRow, selected && styles.b6ChoiceSelected]}
+                    >
+                      <Text style={typography.bodyMd}>{droneItem.displayName}</Text>
+                    </AnimatedPressable>
+                  );
+                })}
+                <View style={styles.b6ActionGap}>
+                  <AnimatedPressable
+                    testID="b6-accept-mission"
+                    accessibilityRole="button"
+                    accessibilityLabel="Nhận chuyến bay"
+                    disabled={b6Submitting}
+                    onPress={() => void handleB6Respond('ACCEPT')}
+                    style={styles.b6PrimaryBtn}
+                  >
+                    <Text style={styles.b6PrimaryBtnText}>Nhận chuyến bay</Text>
+                  </AnimatedPressable>
+                  <TextInput
+                    testID="b6-decline-reason-input"
+                    value={b6DeclineReason}
+                    onChangeText={setB6DeclineReason}
+                    placeholder="Lý do từ chối (bắt buộc nếu từ chối)"
+                    placeholderTextColor={colors.secondary}
+                    style={styles.b6Input}
+                  />
+                  <AnimatedPressable
+                    testID="b6-decline-mission"
+                    accessibilityRole="button"
+                    accessibilityLabel="Từ chối chuyến bay"
+                    disabled={b6Submitting}
+                    onPress={() => void handleB6Respond('DECLINE')}
+                    style={styles.b6SecondaryBtn}
+                  >
+                    <Text style={styles.b6SecondaryBtnText}>Từ chối chuyến bay</Text>
+                  </AnimatedPressable>
+                </View>
+              </Card>
+            ) : null}
+
+            {b6ActionError ? (
+              <Card style={styles.scopeCard}>
+                <Text accessibilityRole="alert" style={styles.infoText}>{b6ActionError}</Text>
+              </Card>
+            ) : null}
+            {b6ActionNotice ? (
+              <Card style={styles.scopeCard}>
+                <Text style={styles.infoText}>{b6ActionNotice}</Text>
+              </Card>
+            ) : null}
+
+            {b6Coverage ? (
+              <Card style={styles.scopeCard}>
+                <Text style={[typography.titleMd, styles.sectionTitle]}>Độ phủ chuyến bay (M19)</Text>
+                <Text style={styles.infoText}>
+                  {b6Coverage.complete && b6Coverage.missingIntervals.length === 0
+                    ? 'Đủ độ phủ sơ bộ theo M19 (chưa phải kết luận xác nhận bề rộng của PM hay duyệt AI).'
+                    : `Còn ${b6Coverage.missingIntervals.length} khoảng thiếu độ phủ.`}
+                </Text>
+                {b6Coverage.missingIntervals.map((gap, idx) => (
+                  <Text key={`${gap.stripId}-${gap.fromM}-${gap.toM}-${idx}`} style={styles.techNote}>
+                    • Thiếu dải {gap.stripId}: {gap.fromM}–{gap.toM} m
+                  </Text>
+                ))}
+              </Card>
+            ) : null}
+
+            <Card style={styles.scopeCard}>
+              <Text style={[typography.titleMd, styles.sectionTitle]}>Các chặng bay ({b6Mission.legs.length})</Text>
+              {b6Mission.legs.map((leg) => {
+                const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
+                const supplement = b6Mission.supplements.find((sup) => sup.legId === leg.legId);
+                const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg);
+                return (
+                  <View key={leg.legId} style={styles.b6LegCard}>
+                    <Text style={[typography.bodyMd, styles.medium]}>
+                      Dải {leg.stripId} · {leg.fromM}–{leg.toM} m{leg.parentLegId ? ' (Chặng con)' : ''}
+                    </Text>
+                    <Text style={styles.techNote}>
+                      Clip hiện hành: {clip ? `${clip.clipId.slice(0, 8)} (${clip.state})` : 'Chưa gắn clip'}
+                    </Text>
+                    {supplement ? (
+                      <Text style={styles.techNote}>
+                        Bổ sung ({supplement.action}): {supplement.reason}
+                      </Text>
+                    ) : null}
+                    <View style={styles.b6LegActions}>
+                      <AnimatedPressable
+                        testID={`b6-attach-leg-${leg.legId}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={supplement?.action === 'REPLACE_TELEMETRY' ? 'Thay telemetry chặng này' : 'Tải & gắn clip chặng này'}
+                        onPress={() =>
+                          router.push({
+                            pathname: DRONE_UPLOAD,
+                            params: {
+                              mode: 'b6',
+                              projectId: b6ProjectId,
+                              missionId: b6MissionId,
+                              legId: leg.legId,
+                              parentLegId: leg.parentLegId ?? '',
+                              uploadTargetId: b6Mission.uploadTargetId,
+                              geometryVersion: b6Mission.route.geometryVersion,
+                              etag: b6Etag || `"${b6Mission.version}"`,
+                              supplementAction: supplement?.action ?? '',
+                              replacesClipId: supplement?.replacesClipId ?? clip?.clipId ?? '',
+                              existingVideoFileId: clip?.videoFileId ?? '',
+                            },
+                          })
+                        }
+                        style={styles.b6PrimaryBtn}
+                      >
+                        <Text style={styles.b6PrimaryBtnText}>
+                          {supplement?.action === 'REPLACE_TELEMETRY' ? 'Thay telemetry chặng này' : 'Tải & gắn clip chặng này'}
+                        </Text>
+                      </AnimatedPressable>
+                      {nav ? (
+                        <AnimatedPressable
+                          testID={`b6-nav-leg-${leg.legId}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Dẫn đường tim tuyến (${leg.fromM} m)`}
+                          onPress={() => void Linking.openURL(nav.googleMapsUrl).catch(() => {})}
+                          style={styles.b6SecondaryBtn}
+                        >
+                          <Text style={styles.b6SecondaryBtnText}>{`Dẫn đường tim tuyến (${leg.fromM} m)`}</Text>
+                        </AnimatedPressable>
+                      ) : null}
+                    </View>
+                  </View>
+                );
+              })}
+            </Card>
+          </>
+        )}
+      </SafeAreaScreen>
+    );
+  }
+
   return (
     <SafeAreaScreen appearance="operator"
       scroll
@@ -377,4 +749,14 @@ const styles = StyleSheet.create({
   rejectButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 8, backgroundColor: colors.surface },
   rejectButtonText: { color: colors.neutral, textAlign: 'center', lineHeight: 21, flexShrink: 1 },
   syncFootnote: { textAlign: 'center', color: colors.secondary, marginTop: spacing.xs },
+  b6ChoiceRow: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, marginBottom: 8, backgroundColor: colors.surface },
+  b6ChoiceSelected: { borderColor: colors.primary, backgroundColor: colors.accentSoft },
+  b6ActionGap: { gap: 10, marginTop: 8 },
+  b6Input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, color: colors.neutral, backgroundColor: colors.surface },
+  b6LegCard: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 12, gap: 6 },
+  b6LegActions: { gap: 8, marginTop: 6 },
+  b6PrimaryBtn: { minHeight: 48, borderRadius: 12, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  b6PrimaryBtnText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.onPrimary },
+  b6SecondaryBtn: { minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.shell, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  b6SecondaryBtnText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral },
 });

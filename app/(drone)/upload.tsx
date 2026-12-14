@@ -2,7 +2,7 @@ import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useEffect, useRef, useState } from 'react';
 
-import { ImageBackground, ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
@@ -24,6 +24,14 @@ import { openDroneFileReader, openDroneLocalFiles, type DroneLocalFile } from '.
 import { openDroneSelectionJournal } from '../../src/api/droneSelectionJournal';
 import { openOperatorUploadDraft } from '../../src/api/operatorUploadDraft';
 import { useAuthStore } from '../../src/store/auth';
+import {
+  DRONE_B6_INTEGRATION_STATUS,
+  attachLegClipM18,
+  buildReplaceTelemetryClipInput,
+  classifyDroneB6WriteError,
+  getDroneMissionCoverageM19,
+  type DroneMissionCoverageM19,
+} from '../../src/api/droneB6Api';
 
 function parseRecordingTime(value: string): Date | null {
   const parts = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value);
@@ -38,10 +46,110 @@ function warrantyDateLabel(value: string): string {
   return value.split('-').reverse().join('/');
 }
 
+type B6UploadRouteParams = {
+  mode?: string;
+  projectId?: string;
+  missionId?: string;
+  legId?: string;
+  parentLegId?: string;
+  uploadTargetId?: string;
+  geometryVersion?: string;
+  etag?: string;
+  supplementAction?: string;
+  replacesClipId?: string;
+  existingVideoFileId?: string;
+};
+
 export default function DroneUploadScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ code?: string; taskId?: string; projectId?: string }>();
-  const scope = useOperatorReadScope(params.taskId ?? '');
+  const params = useLocalSearchParams<
+    { code?: string; taskId?: string; projectId?: string } & B6UploadRouteParams
+  >();
+  const isB6Mode = params.mode === 'b6';
+  const isB6ReplaceTelemetry = params.supplementAction === 'REPLACE_TELEMETRY';
+  const [b6VideoFileId, setB6VideoFileId] = useState(params.existingVideoFileId ?? '');
+  const [b6TelemetryFileId, setB6TelemetryFileId] = useState('');
+  const [b6Etag, setB6Etag] = useState(params.etag ?? '');
+  const [b6Submitting, setB6Submitting] = useState(false);
+  const [b6StatusMessage, setB6StatusMessage] = useState<string | null>(null);
+  const [b6ErrorMessage, setB6ErrorMessage] = useState<string | null>(null);
+  const [b6Coverage, setB6Coverage] = useState<DroneMissionCoverageM19 | null>(null);
+  const b6LockRef = useRef(false);
+  const b6IdemKeyRef = useRef<string | null>(null);
+
+  const b6MissingIdentity = !params.projectId || !params.missionId || !params.legId || !params.uploadTargetId;
+
+  const handleB6AttachClip = async () => {
+    if (b6LockRef.current || b6MissingIdentity || !params.projectId || !params.missionId || !params.legId) return;
+    const effectiveVideoId = isB6ReplaceTelemetry
+      ? (params.existingVideoFileId || b6VideoFileId).trim()
+      : b6VideoFileId.trim();
+    const effectiveTelemetryId = b6TelemetryFileId.trim();
+
+    if (!effectiveVideoId) {
+      setB6ErrorMessage('Cần mã video đã xác minh (M25–M29) trước khi gắn clip.');
+      return;
+    }
+    if (isB6ReplaceTelemetry && !effectiveTelemetryId) {
+      setB6ErrorMessage('Chế độ REPLACE_TELEMETRY bắt buộc nhập mã telemetry mới đã xác minh.');
+      return;
+    }
+
+    b6LockRef.current = true;
+    setB6Submitting(true);
+    setB6ErrorMessage(null);
+    setB6StatusMessage(null);
+    if (!b6IdemKeyRef.current) {
+      b6IdemKeyRef.current = `b6-m18-${params.missionId}-${params.legId}-${Date.now()}`;
+    }
+
+    try {
+      const payload =
+        isB6ReplaceTelemetry && params.replacesClipId
+          ? buildReplaceTelemetryClipInput({
+              existingVideoFileId: effectiveVideoId,
+              newTelemetryFileId: effectiveTelemetryId,
+              replacesClipId: params.replacesClipId,
+              geometryVersion: params.geometryVersion || '',
+            })
+          : {
+              videoFileId: effectiveVideoId,
+              telemetryFileId: effectiveTelemetryId || null,
+              replacesClipId: params.replacesClipId || null,
+              geometryVersion: params.geometryVersion || '',
+            };
+
+      const res = await attachLegClipM18(params.projectId, params.missionId, params.legId, {
+        ...payload,
+        ifMatch: b6Etag || '"v1"',
+        idempotencyKey: b6IdemKeyRef.current,
+      });
+      b6IdemKeyRef.current = null;
+      if (res.etag) setB6Etag(res.etag);
+      setB6StatusMessage(
+        res.acceptedPendingCheck
+          ? 'Đã tiếp nhận (202) — clip đang kiểm tra độ phủ, chưa phải kết luận đạt.'
+          : 'Đã gắn clip cho chặng.',
+      );
+      try {
+        const cov = await getDroneMissionCoverageM19(params.projectId, params.missionId);
+        setB6Coverage(cov);
+      } catch {
+        setB6Coverage(null);
+      }
+    } catch (err) {
+      const classified = classifyDroneB6WriteError(err);
+      setB6ErrorMessage(classified.message);
+      if (classified.kind !== 'UNKNOWN_OUTCOME') {
+        b6IdemKeyRef.current = null;
+      }
+    } finally {
+      b6LockRef.current = false;
+      setB6Submitting(false);
+    }
+  };
+
+  const scope = useOperatorReadScope(isB6Mode ? '' : (params.taskId ?? ''));
 
   const [uploadProgress, setUploadProgress] = useState(0);
   const [transferPhase, setTransferPhase] = useState<'UPLOAD' | 'VERIFY' | null>(null);
@@ -603,6 +711,117 @@ export default function DroneUploadScreen() {
     }
   };
 
+  if (isB6Mode) {
+    return (
+      <SafeAreaScreen
+        appearance="operator"
+        scroll
+        header={
+          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
+            <Pressable
+              style={[styles.iconButton, styles.headerBack]}
+              onPress={() => router.back()}
+              accessibilityRole="button"
+              accessibilityLabel="Quay lại"
+            >
+              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
+            </Pressable>
+            <View style={styles.topBarCenter}>
+              <Text style={[typography.titleMd, { color: reporterTerrain.onHeader }]}>Gắn clip chặng B6</Text>
+            </View>
+          </ImageBackground>
+        }
+      >
+        {b6MissingIdentity ? (
+          <Card style={styles.card}>
+            <Text style={styles.heading}>Thiếu thông tin chặng bay B6</Text>
+            <Text style={styles.caption}>Cần đủ projectId, missionId, legId và uploadTargetId từ M16.</Text>
+            <Button appearance="warm" variant="secondary" title="Quay lại" onPress={() => router.back()} />
+          </Card>
+        ) : (
+          <>
+            <Card style={styles.card}>
+              <Text style={styles.caption}>{DRONE_B6_INTEGRATION_STATUS}</Text>
+              <Text style={styles.heading}>
+                Chặng {params.legId?.slice(0, 8)}
+                {params.parentLegId ? ' (Chặng con bổ sung)' : ''}
+              </Text>
+              <Text style={styles.caption}>Đích tải M25 (uploadTargetId): {params.uploadTargetId}</Text>
+              <Text style={styles.caption}>Phiên bản hình học: {params.geometryVersion || '—'}</Text>
+              {isB6ReplaceTelemetry ? (
+                <Text style={styles.caption}>
+                  Chế độ bổ sung: REPLACE_TELEMETRY — giữ nguyên video cũ, chỉ thay tệp telemetry.
+                </Text>
+              ) : null}
+            </Card>
+
+            <Card style={styles.card}>
+              {!isB6ReplaceTelemetry ? (
+                <>
+                  <Text style={styles.heading}>Mã video đã xác minh (M25–M29)</Text>
+                  <TextInput
+                    testID="b6-video-file-id-input"
+                    value={b6VideoFileId}
+                    onChangeText={setB6VideoFileId}
+                    placeholder="Nhập videoFileId sau M29"
+                    placeholderTextColor={colors.secondary}
+                    style={styles.b6Input}
+                  />
+                </>
+              ) : (
+                <Text style={styles.caption}>Video giữ nguyên: {params.existingVideoFileId}</Text>
+              )}
+
+              <Text style={styles.heading}>
+                {isB6ReplaceTelemetry ? 'Mã telemetry mới đã xác minh (bắt buộc)' : 'Mã telemetry (tùy chọn)'}
+              </Text>
+              <TextInput
+                testID="b6-telemetry-file-id-input"
+                value={b6TelemetryFileId}
+                onChangeText={setB6TelemetryFileId}
+                placeholder="Nhập telemetryFileId sau M29"
+                placeholderTextColor={colors.secondary}
+                style={styles.b6Input}
+              />
+
+              <AnimatedPressable
+                testID="b6-submit-clip"
+                accessibilityRole="button"
+                accessibilityLabel="Gắn clip vào chặng (M18)"
+                disabled={b6Submitting}
+                onPress={() => void handleB6AttachClip()}
+                style={styles.b6SubmitBtn}
+              >
+                <Text style={styles.b6SubmitBtnText}>Gắn clip vào chặng (M18)</Text>
+              </AnimatedPressable>
+            </Card>
+
+            {b6ErrorMessage ? (
+              <Card style={styles.card}>
+                <Text accessibilityRole="alert" style={styles.error}>{b6ErrorMessage}</Text>
+              </Card>
+            ) : null}
+            {b6StatusMessage ? (
+              <Card style={styles.card}>
+                <Text style={styles.caption}>{b6StatusMessage}</Text>
+              </Card>
+            ) : null}
+            {b6Coverage ? (
+              <Card style={styles.card}>
+                <Text style={styles.heading}>Đối soát độ phủ (M19)</Text>
+                <Text style={styles.caption}>
+                  {b6Coverage.complete && b6Coverage.missingIntervals.length === 0
+                    ? 'Đủ độ phủ sơ bộ theo M19 (chưa phải kết luận PM/AI).'
+                    : `Còn ${b6Coverage.missingIntervals.length} khoảng thiếu độ phủ.`}
+                </Text>
+              </Card>
+            ) : null}
+          </>
+        )}
+      </SafeAreaScreen>
+    );
+  }
+
   if (!scope.key || previewScope !== scope.key) return <SafeAreaScreen appearance="operator"><Text>Cần phiên Operator hợp lệ để chọn tệp.</Text></SafeAreaScreen>;
 
   const submitRequirement = copying ? ''
@@ -745,4 +964,9 @@ const styles=StyleSheet.create({
   percentage:{...typography.titleMd,color:colors.neutral,fontFamily:'Roboto-Medium',fontVariant:['tabular-nums']},
   transferComplete:{borderColor:colors.success},
   completeIcon:{backgroundColor:colors.surfaceAlt},
+  topBar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.screenMargin,paddingVertical:spacing.sm,backgroundColor:reporterTerrain.header,borderBottomWidth:1,borderBottomColor:colors.border},
+  topBarCenter:{flex:1,minWidth:0,alignItems:'center'},
+  b6Input:{minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:10,paddingHorizontal:12,color:colors.neutral,backgroundColor:colors.surface},
+  b6SubmitBtn:{minHeight:48,borderRadius:12,backgroundColor:colors.primary,alignItems:'center',justifyContent:'center',paddingHorizontal:16},
+  b6SubmitBtnText:{...typography.bodyMd,fontFamily:'Roboto-Medium',color:colors.onPrimary},
 });

@@ -46,7 +46,10 @@ test('02B Detail keeps technical IDs collapsed, toggles them and preserves Work 
 test('02B Log separates local commands and server reads with advanced lookup initially hidden', async () => {
   const s = drone('log', { listOperatorSurveyTasksReal: async () => ({ items: [fixture], nextCursor: null }) }, {
     expose: ['DroneLogContent'], exportName: 'DroneLogContent', props: { scope: 'test' },
-    modules: { '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' } },
+    modules: {
+      '../../src/components/drone/DroneMotion': { DroneContentTransition: ({ children }) => children },
+      '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' },
+    },
   });
   s.render(); await s.flush();
   for (const heading of ['Lệnh trên thiết bị', 'Kết quả từ máy chủ']) assert.ok(text(s).includes(heading));

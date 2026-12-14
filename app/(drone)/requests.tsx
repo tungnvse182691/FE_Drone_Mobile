@@ -1,9 +1,10 @@
 import { useOperatorTaskPages } from '../../src/hooks/useOperatorTaskPages';
+import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { Button } from '../../src/components/Button';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
@@ -12,6 +13,12 @@ import { EmptyState } from '../../src/components/EmptyState';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
+import {
+  DRONE_B6_INTEGRATION_STATUS,
+  droneB6MissionKey,
+  listDroneMissionsM15,
+  type DroneMissionSummaryM15,
+} from '../../src/api/droneB6Api';
 
 type TabKey = 'pending' | 'ongoing' | 'submitted' | 'supplement' | 'completed' | 'other';
 
@@ -29,11 +36,57 @@ const STATUS_GROUP = { all: undefined, pending: 'WAITING', ongoing: 'IN_PROGRESS
 
 export default function DroneRequestsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const [listMode, setListMode] = useState<'b6' | 'legacy'>(params.mode === 'b6' ? 'b6' : 'legacy');
+  useEffect(() => {
+    if (params.mode === 'b6') setListMode('b6');
+  }, [params.mode]);
+
+  const b6Scope = useOperatorReadScope('b6-missions');
+  const [b6Missions, setB6Missions] = useState<DroneMissionSummaryM15[]>([]);
+  const [b6Loading, setB6Loading] = useState(false);
+  const [b6Error, setB6Error] = useState<string | null>(null);
+  const b6Serial = useRef(0);
+
+  const loadB6Missions = useCallback(async () => {
+    const inScope = b6Scope.capture();
+    const request = ++b6Serial.current;
+    const isCurrent = () => inScope() && request === b6Serial.current;
+    if (!isCurrent()) return;
+    setB6Loading(true);
+    setB6Error(null);
+    try {
+      const page = await listDroneMissionsM15(null, 50);
+      if (!isCurrent()) return;
+      const deduped = [
+        ...new Map(
+          (page.items || []).map((item) => [droneB6MissionKey(item.projectId, item.missionId), item]),
+        ).values(),
+      ];
+      setB6Missions(deduped);
+    } catch {
+      if (!isCurrent()) return;
+      // Tuyệt đối không tự fallback âm thầm sang /me/survey-tasks khi B6 lỗi.
+      setB6Missions([]);
+      setB6Error('Không tải được danh sách chuyến bay B6 (M15). Vui lòng kiểm tra kết nối và thử lại.');
+    } finally {
+      if (isCurrent()) setB6Loading(false);
+    }
+  }, [b6Scope.capture]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (listMode !== 'b6') return () => { b6Serial.current++; };
+      void loadB6Missions();
+      return () => { b6Serial.current++; };
+    }, [listMode, loadB6Missions]),
+  );
+
   const [activeTab, setActiveTab] = useState<TabKey | 'all'>('all');
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState(''), [debouncedSearch, setDebouncedSearch] = useState('');
   useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(search.trim()), 350); return () => clearTimeout(timer); }, [search]);
-  const pages = useOperatorTaskPages({ statusGroup: STATUS_GROUP[activeTab], search: debouncedSearch });
+  const pages = useOperatorTaskPages({ statusGroup: STATUS_GROUP[activeTab], search: debouncedSearch, enabled: listMode === 'legacy' });
   const { error } = pages;
   const loading = !pages.ready || pages.loading;
   const tasks = search.trim() === debouncedSearch ? pages.tasks : [];
@@ -57,8 +110,115 @@ export default function DroneRequestsScreen() {
 
   return (
     <ProviderInsetScreens>
-    <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Nhiệm vụ khảo sát" variant="operatorCompact" />}>
-      <Text style={[typography.titleLg, { color: colors.neutral, marginBottom: 16 }]}>Nhiệm vụ khảo sát</Text>
+      <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Nhiệm vụ khảo sát" variant="operatorCompact" />}>
+        <Text style={[typography.titleLg, { color: colors.neutral, marginBottom: 12 }]}>Nhiệm vụ khảo sát</Text>
+        <View style={styles.modeTabs}>
+          <AnimatedPressable
+            testID="requests-mode-b6"
+            accessibilityRole="tab"
+            accessibilityLabel="Chuyến bay B6"
+            accessibilityState={{ selected: listMode === 'b6' }}
+            onPress={() => setListMode('b6')}
+            style={[styles.modeTab, listMode === 'b6' && styles.modeTabActive]}
+          >
+            <Text style={[styles.modeTabText, listMode === 'b6' && styles.modeTabTextActive]}>Chuyến bay B6</Text>
+          </AnimatedPressable>
+          <AnimatedPressable
+            testID="requests-mode-legacy"
+            accessibilityRole="tab"
+            accessibilityLabel="Nhiệm vụ cũ"
+            accessibilityState={{ selected: listMode === 'legacy' }}
+            onPress={() => setListMode('legacy')}
+            style={[styles.modeTab, listMode === 'legacy' && styles.modeTabActive]}
+          >
+            <Text style={[styles.modeTabText, listMode === 'legacy' && styles.modeTabTextActive]}>Nhiệm vụ cũ</Text>
+          </AnimatedPressable>
+        </View>
+        {listMode === 'b6' ? (
+          <View style={styles.b6Container}>
+            <View style={styles.b6Toolbar}>
+              <Text style={styles.b6Badge}>{DRONE_B6_INTEGRATION_STATUS}</Text>
+              <Text style={[typography.caption, styles.resultSummary]}>{`${b6Missions.length} chuyến bay B6`}</Text>
+              <AnimatedPressable
+                testID="b6-missions-refresh"
+                android_ripple={{ color: operatorAppearance.pressed }}
+                accessibilityRole="button"
+                accessibilityLabel="Làm mới chuyến bay B6"
+                disabled={b6Loading}
+                style={styles.iconButton}
+                onPress={() => void loadB6Missions()}
+              >
+                {b6Loading ? (
+                  <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay B6" />
+                ) : (
+                  <MaterialIcons name="refresh" size={24} color={colors.secondary} />
+                )}
+              </AnimatedPressable>
+            </View>
+
+            {b6Loading && b6Missions.length === 0 ? (
+              <OperatorTaskSkeleton />
+            ) : b6Error ? (
+              <View style={styles.b6ErrorBox}>
+                <Text accessibilityRole="alert" style={styles.errorText}>{b6Error}</Text>
+                <AnimatedPressable
+                  testID="b6-missions-retry"
+                  accessibilityRole="button"
+                  accessibilityLabel="Thử lại tải chuyến bay B6"
+                  onPress={() => void loadB6Missions()}
+                  style={styles.b6RetryButton}
+                >
+                  <Text style={styles.b6RetryLabel}>Thử lại</Text>
+                </AnimatedPressable>
+              </View>
+            ) : b6Missions.length === 0 ? (
+              <EmptyState
+                icon="flight-takeoff"
+                title="Chưa có chuyến bay B6"
+                message="Hiện tại chưa có chuyến bay tuyến dài (M15) nào được giao."
+                actionLabel="Tải lại"
+                onAction={() => void loadB6Missions()}
+              />
+            ) : (
+              <View style={styles.listContainer}>
+                {b6Missions.map((mission) => {
+                  const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
+                  return (
+                    <AnimatedPressable
+                      key={compositeKey}
+                      testID={`b6-mission-${mission.projectId}-${mission.missionId}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Chuyến bay ${mission.missionId.slice(0, 8)}, dự án ${mission.projectId.slice(0, 8)}`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/(drone)/request-detail',
+                          params: { projectId: mission.projectId, missionId: mission.missionId, mode: 'b6' },
+                        })
+                      }
+                      style={styles.b6Card}
+                    >
+                      <View style={styles.b6MetaRow}>
+                        <Text style={styles.b6CodeChip}>Mission {mission.missionId.slice(0, 8)}</Text>
+                        <Text style={styles.b6CodeChip}>Dự án {mission.projectId.slice(0, 8)}</Text>
+                        <Text style={styles.b6StateText}>{mission.state}</Text>
+                      </View>
+                      <Text style={[typography.titleMd, { color: colors.neutral }]}>
+                        {mission.routeName?.trim() || `Tuyến ${mission.routeId.slice(0, 8)}`}
+                      </Text>
+                      {mission.projectName?.trim() ? (
+                        <Text style={[typography.caption, { color: colors.secondary }]}>Dự án: {mission.projectName}</Text>
+                      ) : null}
+                      <Text style={[typography.caption, { color: colors.secondary }]}>
+                        {`${mission.legs.length} chặng bay · Phiên bản ${mission.version}`}
+                      </Text>
+                    </AnimatedPressable>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        ) : (
+          <>
       <View style={styles.controls}>
       <View style={styles.toolbar}>
         <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel={`Lọc trạng thái: ${selectedLabel}`}
@@ -131,7 +291,9 @@ export default function DroneRequestsScreen() {
         </View>
       )}
       {search.trim() === debouncedSearch && pages.nextCursor ? <Button appearance="warm" style={styles.loadMore} icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />} title={error ? 'Thử lại tải thêm' : 'Tải thêm nhiệm vụ'} variant="secondary" disabled={loading} loading={loading} onPress={() => void pages.loadMore()} /> : !loading && !error ? <Text style={[typography.caption, styles.endOfList]}>Đã tải hết danh sách nhiệm vụ.</Text> : null}
-    </SafeAreaScreen>
+          </>
+        )}
+      </SafeAreaScreen>
     </ProviderInsetScreens>
   );
 }
@@ -190,4 +352,19 @@ const styles = StyleSheet.create({
   errorCard: { ...operatorAppearance.card, padding: 12, marginBottom: 12 },
   errorText: { ...typography.bodyMd, color: colors.secondary },
   listContainer: { gap: 12, paddingBottom: 24 },
+  modeTabs: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+  modeTab: { flex: 1, minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  modeTabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  modeTabText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral },
+  modeTabTextActive: { color: colors.onPrimary },
+  b6Container: { gap: 12 },
+  b6Toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  b6Badge: { ...typography.caption, color: colors.primaryDark, backgroundColor: colors.accentSoft, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden' },
+  b6ErrorBox: { ...operatorAppearance.card, padding: 14, gap: 10 },
+  b6RetryButton: { alignSelf: 'flex-start', minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 10, backgroundColor: colors.accentSoft },
+  b6RetryLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.primaryDark },
+  b6Card: { ...operatorAppearance.card, padding: 14, borderRadius: 16, gap: 6 },
+  b6MetaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  b6CodeChip: { ...typography.caption, fontFamily: 'Roboto-Medium', color: colors.neutral, backgroundColor: colors.shell, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+  b6StateText: { ...typography.caption, color: colors.primaryDark, marginLeft: 'auto' },
 });

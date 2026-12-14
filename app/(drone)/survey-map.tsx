@@ -8,6 +8,7 @@ import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { operatorMapSegments } from '../../src/api/operatorMapGeometry';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import {
+  DRONE_B6_INTEGRATION_STATUS,
   getDroneMissionCoverageM19,
   getDroneMissionDetailM16,
   type DroneMissionCoverageM19,
@@ -38,12 +39,16 @@ export default function DroneSurveyMapScreen() {
     code?: string;
     projectId?: string;
     missionId?: string;
+    legId?: string;
+    mode?: string;
   }>();
   const isB6Mode = Boolean(params.projectId && params.missionId);
+  const missingB6Identity =
+    !isB6Mode && (params.mode === 'b6' || Boolean(params.missionId) || (Boolean(params.projectId) && !params.taskId && !params.code));
   const target = params.taskId || params.code || '';
 
-  // Legacy work-package read (skipped when in B6 mission mode).
-  const legacy = useOperatorWorkPackage(isB6Mode ? '' : target);
+  // Legacy work-package read (skipped when in B6 mission mode or missing B6 identity).
+  const legacy = useOperatorWorkPackage(isB6Mode || missingB6Identity ? '' : target);
 
   // B6 mission read (M16 + M19).
   const b6Scope = useOperatorReadScope(isB6Mode ? `${params.projectId}:${params.missionId}` : '');
@@ -51,7 +56,7 @@ export default function DroneSurveyMapScreen() {
   const [coverage, setCoverage] = useState<DroneMissionCoverageM19 | null>(null);
   const [b6Loading, setB6Loading] = useState(false);
   const [b6Error, setB6Error] = useState<string | null>(null);
-  const [selectedLegId, setSelectedLegId] = useState<string | null>(null);
+  const [selectedLegId, setSelectedLegId] = useState<string | null>(params.legId ?? null);
   const b6Serial = useRef(0);
 
   const loadB6Mission = useCallback(async () => {
@@ -196,7 +201,17 @@ export default function DroneSurveyMapScreen() {
         </AnimatedPressable>
       </ImageBackground>
 
-      {loading ? (
+      {missingB6Identity ? (
+        <View style={styles.center}>
+          <EmptyState
+            icon="error-outline"
+            title="Thiếu mã dự án hoặc mã chuyến bay"
+            message="Cần đủ cả projectId và missionId từ danh sách chuyến bay B6 để mở bản đồ tuyến bay."
+            actionLabel="Quay lại"
+            onAction={() => router.back()}
+          />
+        </View>
+      ) : loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} />
           <Text style={styles.notice}>Đang đọc bản đồ khảo sát…</Text>
@@ -309,6 +324,7 @@ export default function DroneSurveyMapScreen() {
               {activeNavUrl ? <MaterialIcons name="open-in-new" size={18} color={colors.secondary} /> : null}
             </Pressable>
             <Text style={styles.notice}>{fallbackSummary}</Text>
+            {isB6Mode ? <Text style={styles.notice}>Chế độ tích hợp: {DRONE_B6_INTEGRATION_STATUS}</Text> : null}
             {navError ? (
               <Text accessibilityRole="alert" style={styles.notice}>
                 {navError}

@@ -12,10 +12,23 @@
 import axios, { type AxiosResponse } from 'axios';
 import { apiClient } from './client';
 import { parseProblemDetails } from './problemDetails';
-import { formatStrongIfMatch, extractEtagFromResponse, type UploadSessionResponseDto } from './droneApi';
+import {
+  formatStrongIfMatch,
+  extractEtagFromResponse,
+  getOperatorUploadPartUrlsReal,
+  completeOperatorUploadReal,
+  getOperatorUploadSessionReal,
+  getOperatorFileMetadataReal,
+  type UploadSessionResponseDto,
+} from './droneApi';
+import { putDroneStorageBytes } from './droneStorageTransfer';
 import type { DroneLegRange, DroneMissingInterval, Wgs84Coord } from './droneB6Geometry';
 
 export const DRONE_B6_INTEGRATION_STATUS = 'MOCK_ONLY_B6' as const;
+
+export function droneB6MissionKey(projectId: string, missionId: string): string {
+  return `${projectId.trim().toLowerCase()}:${missionId.trim().toLowerCase()}`;
+}
 
 // =============================================================================
 // DTOs (strictly matching docs/roadguard/r4/MOBILE/openapi.yaml)
@@ -25,6 +38,8 @@ export interface DroneMissionSummaryM15 {
   missionId: string;
   projectId: string;
   routeId: string;
+  routeName?: string | null;
+  projectName?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -56,6 +71,7 @@ export interface DroneMissionClipSummaryM16 {
   legId: string;
   clipId: string;
   state: string;
+  videoFileId?: string | null;
 }
 
 export type DroneSupplementAction =
@@ -186,6 +202,8 @@ export async function listDroneMissionsM15(
         missionId: item.missionId,
         projectId: item.projectId,
         routeId: item.routeId,
+        routeName: typeof item.routeName === 'string' ? item.routeName : null,
+        projectName: typeof item.projectName === 'string' ? item.projectName : null,
         legs: Array.isArray(item.legs) ? item.legs : [],
         state: item.state,
         version: item.version,
@@ -472,5 +490,156 @@ export function classifyDroneB6WriteError(error: unknown): {
     kind: 'UNKNOWN_OUTCOME',
     code: 'unknown_outcome',
     message: 'Không xác định được kết quả gửi. Tải lại M16/M19 để đối soát.',
+  };
+}
+
+export interface B6FullUploadInput {
+  purpose: 'SURVEY_VIDEO' | 'TELEMETRY';
+  projectId: string;
+  uploadTargetId: string;
+  fileName: string;
+  mediaType: string;
+  bytes: Uint8Array;
+  checksumSha256: string;
+  idempotencyKey: string;
+}
+
+export interface B6FullUploadOptions {
+  signal?: AbortSignal;
+  maxPartRetries?: number;
+  maxPollAttempts?: number;
+  putPart?: (
+    url: string,
+    bytes: Uint8Array,
+    mediaType: string,
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+  ) => Promise<string>;
+}
+
+/**
+ * Orchestrates M25 -> M26 -> PUT (no Authorization token, with single-part retry) -> M27 -> M28 -> M29
+ * for Drone B6 leg clip uploads (`targetId = M16.uploadTargetId`).
+ */
+export async function uploadB6MissionFileM25ToM29(
+  input: B6FullUploadInput,
+  options: B6FullUploadOptions = {},
+): Promise<{ uploadId: string; fileId: string; version: string }> {
+  const session = await createB6MissionUploadSessionM25(
+    {
+      purpose: input.purpose,
+      projectId: input.projectId,
+      uploadTargetId: input.uploadTargetId,
+      fileName: input.fileName,
+      mediaType: input.mediaType,
+      sizeBytes: input.bytes.byteLength,
+      checksumSha256: input.checksumSha256,
+    },
+    input.idempotencyKey,
+    options.signal,
+  );
+
+  const partSize = Math.max(1, session.partSizeBytes || input.bytes.byteLength || 1);
+  const totalParts = Math.max(1, Math.ceil(input.bytes.byteLength / partSize));
+  const partNumbers = Array.from({ length: totalParts }, (_, i) => i + 1);
+  const maxRetries = options.maxPartRetries ?? 1;
+
+  const initialUrls = await getOperatorUploadPartUrlsReal(
+    session.id,
+    partNumbers,
+    `${input.idempotencyKey}:part-urls`,
+    options.signal,
+  );
+  const urlMap = new Map<number, string>(initialUrls.parts.map((p) => [p.partNumber, p.url]));
+  const completedParts: Array<{ partNumber: number; etag: string }> = [];
+
+  for (const partNumber of partNumbers) {
+    const start = (partNumber - 1) * partSize;
+    const end = Math.min(input.bytes.byteLength, start + partSize);
+    const slice = input.bytes.subarray(start, end);
+    let lastError: unknown;
+    let uploaded = false;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      let url = urlMap.get(partNumber);
+      if (!url || attempt > 0) {
+        const refreshed = await getOperatorUploadPartUrlsReal(
+          session.id,
+          [partNumber],
+          `${input.idempotencyKey}:part-urls:${partNumber}:${attempt}`,
+          options.signal,
+        );
+        url = refreshed.parts.find((p) => p.partNumber === partNumber)?.url;
+        if (url) urlMap.set(partNumber, url);
+      }
+      if (!url) throw new Error(`b6_missing_part_url_${partNumber}`);
+
+      try {
+        // Storage PUT MUST NEVER carry Authorization or API credentials.
+        const headers: Record<string, string> = { 'Content-Type': input.mediaType };
+        const eTag = options.putPart
+          ? await options.putPart(url, slice, input.mediaType, headers, options.signal)
+          : await putDroneStorageBytes(url, slice, input.mediaType, options.signal);
+        completedParts.push({ partNumber, etag: eTag });
+        uploaded = true;
+        break;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    if (!uploaded) {
+      throw lastError ?? new Error(`b6_part_upload_failed_${partNumber}`);
+    }
+  }
+
+  completedParts.sort((a, b) => a.partNumber - b.partNumber);
+  await completeOperatorUploadReal(
+    session.id,
+    { parts: completedParts, checksumSha256: input.checksumSha256 },
+    session.version,
+    `${input.idempotencyKey}:complete`,
+    options.signal,
+  );
+
+  // M28: Poll until VERIFIED
+  const maxPolls = options.maxPollAttempts ?? 5;
+  let verifiedFileId = session.fileId;
+  let verified = false;
+  for (let i = 0; i < maxPolls; i++) {
+    const statusRes = await getOperatorUploadSessionReal(session.id, options.signal);
+    const st = String(statusRes.status ?? '').toUpperCase();
+    if (st === 'VERIFIED') {
+      verifiedFileId = statusRes.fileId || verifiedFileId;
+      verified = true;
+      break;
+    }
+    if (st === 'FAILED' || st === 'REJECTED' || st === 'CANCELLED') {
+      throw new Error(`b6_upload_verification_${st.toLowerCase()}`);
+    }
+  }
+  if (!verified) {
+    throw new Error('b6_upload_verification_pending');
+  }
+
+  // M29: Verify file metadata before attaching to M18
+  const meta = await getOperatorFileMetadataReal(verifiedFileId, options.signal);
+  if (meta.id !== verifiedFileId) {
+    throw new Error('b6_file_metadata_id_mismatch');
+  }
+  if (typeof meta.sizeBytes === 'number' && meta.sizeBytes !== input.bytes.byteLength) {
+    throw new Error('b6_file_metadata_size_mismatch');
+  }
+  if (
+    typeof meta.checksumSha256 === 'string' &&
+    meta.checksumSha256.toLowerCase() !== input.checksumSha256.toLowerCase()
+  ) {
+    throw new Error('b6_file_metadata_checksum_mismatch');
+  }
+
+  return {
+    uploadId: session.id,
+    fileId: meta.id,
+    version: meta.version,
   };
 }
