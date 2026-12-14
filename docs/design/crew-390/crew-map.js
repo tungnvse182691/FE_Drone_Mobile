@@ -29,19 +29,38 @@ function mapData(t) {
   const xy=([x,y])=>[106.57+x/109350,10.74+y/110610];
   const along=([x,y])=>xy([x*scale,y*scale]);
   const points=route.map(along);
-  const labels=survey?queuedFor(id).filter(d=>!d.summary).map(d=>types[d.type]):normal?bundle(id):[t.title];
+  const observations=survey?queuedFor(id).filter(d=>!d.summary):[];
+  const labels=survey?observations.map(d=>types[d.type]):normal?bundle(id):[t.title];
   const stops=labels.map((label,i)=>{
     const position=points[labels.length===1?5:[1,5,8][i]];
-    // Give each simulated observation a stable position, even on long surveys.
-    const alongRoute=(1-1/(i+2))*10;
-    const j=Math.floor(alongRoute);
-    const observation=points[j].map((value,n)=>value+(points[j+1][n]-value)*(alongRoute-j));
     const draft=normal?drafts.get(id+"-"+i):null;
-    return {label,position:survey?observation:position,photo:label==="Ổ gà"?"road.jpg":"crack.jpg",
+    return {label,position:survey?surveyPoint(points,i,observations[i].media.before[0].gps.distance):position,photo:label==="Ổ gà"?"road.jpg":"crack.jpg",
       status:survey||draft?.done?"Đã ghi":t.status==="supplement"?"Cần sửa lại":draft?.touched?"Đang làm":normal?"Chưa sửa":"Cần đo"};
   });
   const crew=along(survey?route[2]:labels.length===1?[-11,-14]:[-67,-155]);
   return {id,points,stops,crew,survey,along};
+}
+// Reuse the same fictional coordinates in the map and evidence viewer.
+function surveyPoint(points,i,distance) {
+  const along=(1-1/(i+2))*(points.length-1), j=Math.floor(along);
+  const [lon,lat]=points[j];
+  const dx=(points[j+1][0]-lon)*109350, dy=(points[j+1][1]-lat)*110610;
+  const offset=distance/Math.hypot(dx,dy);
+  return [lon+(dx*(along-j)-dy*offset)/109350,lat+(dy*(along-j)+dx*offset)/110610];
+}
+function crewOffset(center,distance) {
+  return [center[0]-.8*distance/109350,center[1]-.6*distance/110610];
+}
+function evidencePositions(d,gps) {
+  if(gps?.distance==null || gps.accuracy==null || gps.accuracy>60) return null;
+  const ctx=mapData(taskBy(d.id));
+  if(d.index==="new") {
+    // The initial observation defines a new defect. Distance here is to the route.
+    const defect=surveyPoint(ctx.points,Number(d.ref.split("-").at(-1)),gps.distance);
+    return {defect,crew:defect};
+  }
+  const defect=ctx.stops[Number(d.index)||0]?.position;
+  return defect?{defect,crew:crewOffset(defect,gps.distance)}:null;
 }
 function mapCard() {
   const {t,stops,selected,survey,id}=crewMap;
@@ -201,7 +220,7 @@ async function mountLocator(d) {
   const g=sampleGps(d,state.current.phase), center=ctx.stops[Number(d.index)||0].position;
   const known=g.accuracy!=null&&g.accuracy<=60;
   const offset=(x,y)=>[center[0]+x/109350,center[1]+y/110610];
-  const crew=offset(-.8*g.distance,-.6*g.distance);
+  const crew=crewOffset(center,g.distance);
   const ring=Array.from({length:65},(_,i)=>offset(60*Math.cos((i%64)*Math.PI/32),60*Math.sin((i%64)*Math.PI/32)));
   ctx.ring={type:"Feature",properties:{},geometry:{type:"Polygon",coordinates:[ring]}};
   const fail=()=>{

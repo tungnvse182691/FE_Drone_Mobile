@@ -58,10 +58,15 @@ function gpsText(g) {
 }
 function gpsPanel(d,phase) {
   const g=sampleGps(d,phase), editable=!g.locked&&!g.skip;
+  const title=editable && phase==="before" && g.tone==="success"?"Ảnh đầu sẽ chốt GPS":g.title;
+  const reading=gpsText(g).replace(/(\d) m\b/g,"$1\u00a0m");
   return `<section class="gps-box" data-tone="${g.tone}" aria-live="polite">
-    <div class="section-top"><b>${icon(g.tone==="success"?"check":"alert")}${g.title}</b>
-    ${editable?button("Thử GPS","gps-test","","gps-test"):""}</div>
-    ${g.skip?"":`<strong>${gpsText(g)}</strong>`}<small>${g.note}</small>
+    <div class="gps-reading">
+      <b>${icon(g.tone==="success"?"check":"alert")}${title}</b>
+      ${g.skip?"":`<span>${reading}</span>`}
+    </div>
+    ${editable?button("Thử GPS","gps-test","","gps-test"):""}
+    ${g.tone!=="success"||g.skip?`<small>${g.note}</small>`:""}
   </section>`;
 }
 function camera(d,phase) {
@@ -137,15 +142,54 @@ function thumbs(d,phase,action="inspect-photo") {
       action,phase+"-"+i,"thumb");
   }).join("")}</div>`;
 }
+function photoCoordinates(d,gps,beforeRepair) {
+  const positions=evidencePositions(d,gps);
+  if(!positions) return hint("Chưa có tọa độ để đối chiếu.");
+  const format=([lon,lat])=>lat.toFixed(6)+", "+lon.toFixed(6);
+  const fresh=d.index==="new";
+  const distance=fresh?"":`<b class="badge" data-tone="${gps.tone}">${gps.distance} m</b>`;
+  return `<section class="photo-gps" aria-label="Đối chiếu GPS mô phỏng">
+    <div class="gps-pair">
+      <span>${beforeRepair?"Crew trước sửa":"Crew"}</span><span>${format(positions.crew)}</span>
+      <span>${fresh?"Lỗi mới":"Lỗi gốc"}</span><span>${format(positions.defect)}</span>
+    </div>${distance}
+  </section>`+(gps.tone==="warning"?`<p class="photo-warning">${icon("alert")}${gps.note}</p>`:"");
+}
 function photoDetail(d,value,back="close-sheet") {
-  const [phase,index]=value.split("-"), photo=d.media[phase][index];
+  const [phase,key]=value.split("-"), index=Number(key), photos=d.media[phase], photo=photos[index];
   if(!photo) return;
-  const gps=photo.gps;
-  openSheet((phase==="after"?"Sau sửa":"Hiện trường")+" · Ảnh "+(Number(index)+1),
-    `<img class="zoom" src="${photoSrc(d,phase)}" alt="Mặt đường minh họa">`+
-    line("Chụp lúc",timedDate(photo.time))+hint(gps?gpsText(gps):"Dùng chung GPS với ảnh 1.")+
-    (gps?.tone==="warning"?hint(gps.note):"")+hint("Ảnh mẫu minh họa các góc chụp.")+
-    button("Quay lại",back,"","secondary-button"));
+  const stage=phase==="after"?"Sau sửa":d.repair||d.fast?"Trước sửa":"Hiện trường";
+  const src=photoSrc(d,phase);
+  const gps=phase==="before"||d.fast?d.media.before[0]?.gps:photo.gps;
+  const action=back==="review-back"?"review-photo":back==="photo-tray"?"tray-photo":"inspect-photo";
+  const step=(dir,n)=>button(icon(dir),action,phase+"-"+n,"album-step",
+    `aria-label="${dir==="left"?"Ảnh trước đó":"Ảnh tiếp theo"}" ${photos[n]?"":"disabled"}`);
+  const frames=photos.map((_,i)=>button(`<img src="${src}" alt="">`,action,phase+"-"+i,"album-frame",
+    `aria-label="Xem ảnh ${i+1}" aria-pressed="${i===index}"`)).join("");
+  const previous=sheet.querySelector(".photo-view")?document.activeElement?.getAttribute("aria-label"):null;
+  const album=photos.length>1?`<div class="album-nav">${step("left",index-1)}
+    <div class="album-strip">${frames}</div>${step("right",index+1)}</div>`:"";
+  const exit=back==="close-sheet"?"":button(icon("left")+(back==="review-back"?"Về hồ sơ lỗi":"Về bộ ảnh"),back,"","secondary-button");
+  openSheet(types[d.type],
+    `<div class="photo-view">
+      <div class="photo-meta"><b>${stage} · Ảnh ${index+1}/${photos.length}</b><span>${timedDate(photo.time)}</span></div>
+      <div class="photo-canvas">
+        <div class="photo-pan"><img src="${src}" alt="${types[d.type]} · ${stage} · Ảnh mẫu ${index+1}"></div>
+        ${button(icon("enlarge"),"zoom-photo","","zoom-toggle",'aria-label="Phóng to ảnh" aria-pressed="false"')}
+      </div>
+      ${album}
+      <div class="gps-caption">${icon("pin")}GPS mẫu${gps?.accuracy!=null?" · Sai số "+gps.accuracy+" m":""}</div>
+      ${photoCoordinates(d,gps,photo.gps?.skip)}
+    </div>`+exit);
+  const active=sheet.querySelector('.album-frame[aria-pressed="true"]');
+  if(active) {
+    const strip=active.parentElement;
+    strip.scrollLeft=active.offsetLeft-(strip.clientWidth-active.offsetWidth)/2;
+    if(previous) {
+      const same=[...sheet.querySelectorAll(".album-step:enabled")].find(b=>b.getAttribute("aria-label")===previous);
+      (same||active).focus({preventScroll:true});
+    }
+  }
 }
 function recordRow(d,source,filter="all") {
   const t=taskBy(d.id), label=d.fast?"Đã sửa nhanh":d.repair?"Đã sửa":"Đã ghi";
@@ -177,14 +221,25 @@ function proofSummary(d) {
   return hint(warning?warning+" ảnh sau sẽ gửi kèm cảnh báo cho PM.":"Ảnh sau được kiểm tra riêng theo lỗi gốc.");
 }
 Object.assign(iconPaths,{
+  enlarge:"M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
+  shrink:"M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5",
   photos:"M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm-2 12 5-5 4 4 3-3 6 6M14 9h.01M7 2h10"
 });
 Object.assign(actions,{
+  "zoom-photo"(b) {
+    const pan=b.closest(".photo-canvas").querySelector(".photo-pan");
+    const zoom=pan.classList.toggle("magnified");
+    b.setAttribute("aria-pressed",String(zoom));
+    b.setAttribute("aria-label",zoom?"Thu nhỏ ảnh":"Phóng to ảnh");
+    b.innerHTML=icon(zoom?"shrink":"enlarge");
+    pan.scrollTo((pan.scrollWidth-pan.clientWidth)/2,(pan.scrollHeight-pan.clientHeight)/2);
+    if(zoom) pan.scrollIntoView({block:"nearest"});
+  },
   "photo-tray":photoTray,
   "tray-photo":b=>photoDetail(currentDraft(),b.dataset.value,"photo-tray"),
   "gps-test"() {
     const d=currentDraft(), fresh=d.index==="new";
-    openSheet("Thử vị trí GPS",hint("Dữ liệu mẫu · Thử trước khi chụp. Không dùng GPS thiết bị.")+
+    openSheet("Thử vị trí GPS",hint(sampleGps(d,state.current.phase).note)+hint("Dữ liệu mẫu · Không dùng GPS thiết bị.")+
       gpsPresets.map(([dist,acc,label],i)=>i===7&&!fresh?"":button(`<b>${label}</b><small>${dist==null?"Chưa định vị":dist+" m · Sai số "+acc+" m"}</small>${i===d.preset?icon("check"):""}`,"set-gps",i,"sample-row")).join(""));
   },
   "set-gps"(b) {currentDraft().preset=Number(b.dataset.value);refreshForm();dismiss();},

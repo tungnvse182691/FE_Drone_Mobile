@@ -148,7 +148,7 @@ progress::-webkit-progress-bar { background:var(--surface-muted) }
 progress::-webkit-progress-value { background:var(--cta-bg); border-radius:99px }
 .quick-links,.pair,.choices { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .quick-links { margin:12px 0 4px }
-.dashed,.quick-link:not(.primary),.search-field,input,select {
+.dashed,.quick-link:not(.primary),.search-field,input {
   border:1px dashed var(--input); border-radius:16px; background:var(--surface);
 }
 .dashed { width:100% }
@@ -252,6 +252,40 @@ dialog::backdrop { background:var(--scrim) }
 .timeline li { position:relative; padding:8px 0 }
 .timeline li::before { content:""; position:absolute; top:14px; left:-23px; width:9px; height:9px; border-radius:50%; background:var(--accent) }
 label { display:grid; gap:6px; font-size:var(--type-meta); font-weight:600 }
+/* Keep select semantics, form events and keyboard navigation in every sheet. */
+select {
+  padding-inline:14px; border:1px solid var(--input); border-radius:15px;
+  background:var(--surface-subtle); cursor:pointer; font-weight:400
+}
+select:disabled { color:var(--muted); border-color:var(--line); cursor:default }
+@supports (appearance:base-select) {
+  summary { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-right:16px }
+  summary::after,select::picker-icon {
+    content:""; width:9px; height:9px; flex:none; border:solid currentColor; border-width:0 2px 2px 0;
+    color:var(--muted); transform:translateY(-2px) rotate(45deg)
+  }
+  details[open] summary::after,select:open::picker-icon {
+    color:var(--accent-ink); transform:translateY(2px) rotate(225deg)
+  }
+  select,select::picker(select) { appearance:base-select }
+  select { align-items:center; gap:12px; padding-right:18px }
+  select:open { border-color:var(--accent-ink) }
+  select::picker(select) {
+    margin-block:6px; border:1px solid var(--line); border-radius:18px; background:var(--surface);
+    color:var(--ink); padding:5px; box-shadow:var(--float); max-height:45dvh; overscroll-behavior:contain
+  }
+  option {
+    min-height:48px; padding:9px 12px; gap:10px; border-radius:12px; white-space:normal;
+    font:400 var(--type-section)/1.35 var(--ui); color:var(--ink); background:var(--surface)
+  }
+  option:hover { background:var(--surface-subtle) }
+  option:checked { color:var(--accent-ink); background:var(--accent-surface); font-weight:600 }
+  option:focus-visible { outline:2px solid var(--accent-ink); outline-offset:-2px }
+  option::checkmark {
+    content:""; order:1; margin-left:auto; width:7px; height:13px; flex:none;
+    border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-1px) rotate(45deg)
+  }
+}
 .sheet-field { margin-bottom:14px }
 .sheet-actions>* { flex:1 }
 summary,.check { cursor:pointer; min-height:48px; align-content:center; font-size:var(--type-body); font-weight:600 }
@@ -268,7 +302,40 @@ output { font-size:var(--type-section) }
 .thumb:nth-child(3n+2) img { transform-origin:center; transform:scale(1.15) }
 .thumb:nth-child(3n) img { transform-origin:right center }
 .thumb span { max-width:calc(100% - 12px); position:absolute; bottom:5px; left:6px; background:var(--surface); color:var(--ink); border-radius:99px; padding:2px 6px; font-size:var(--type-label) }
-.zoom { width:100%; border-radius:16px }
+/* Evidence detail uses the same sheet from the camera, record and queue. */
+.photo-view { min-width:0; container-type:inline-size }
+.photo-meta,.album-nav,.gps-caption,.photo-gps,.photo-warning { display:flex; align-items:center; gap:6px }
+.photo-meta { justify-content:space-between; flex-wrap:wrap; margin:0 0 12px; font-size:var(--type-meta) }
+.photo-meta span,.gps-caption { color:var(--muted) }
+.photo-canvas { position:relative; border-radius:18px; overflow:hidden; background:var(--surface-muted) }
+.photo-pan { aspect-ratio:16/9; overflow:auto; scrollbar-width:none; overscroll-behavior:contain }
+.photo-pan img { display:block; width:100%; height:100%; object-fit:contain }
+.photo-pan.magnified { aspect-ratio:auto; height:min(39dvh,334px) }
+.photo-pan.magnified img { width:200%; height:auto; min-height:100% }
+.zoom-toggle { position:absolute; right:3px; bottom:3px; padding:0; color:var(--ink) }
+.zoom-toggle .icon { width:34px; height:34px; padding:8px; border-radius:50%; background:var(--surface); box-shadow:var(--shadow) }
+.album-nav { margin:8px 0 2px; justify-content:space-between }
+.album-step { padding:0; flex:none; background:var(--surface-subtle) }
+.album-step:disabled { opacity:.38; background:transparent }
+.album-strip { position:relative; display:flex; align-items:center; min-width:0; gap:6px; overflow-x:auto; padding:4px; scrollbar-width:none }
+.album-frame { flex:none; padding:2px; border:2px solid transparent; width:56px; height:49px; border-radius:13px; overflow:hidden }
+.album-frame img { display:block; object-fit:cover; width:100%; height:100%; border-radius:9px }
+.album-frame:nth-child(3n+1) img { object-position:left }
+.album-frame:nth-child(3n) img { object-position:right }
+.album-frame[aria-pressed=true] { border-color:var(--selected) }
+.gps-caption { font-size:var(--type-label); margin:10px 0 5px }
+.gps-caption .icon,.photo-warning .icon { width:16px; height:16px }
+.photo-gps { background:var(--surface-subtle); border-radius:14px; padding:9px 12px; justify-content:space-between; flex-wrap:wrap }
+.gps-pair { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:var(--type-meta); font-variant-numeric:tabular-nums }
+.gps-pair span:nth-child(odd) { display:flex; align-items:center; gap:6px; font-weight:600 }
+.gps-pair span:nth-child(odd)::before { content:""; flex:none; width:8px; height:8px; background:var(--info); border-radius:50% }
+.gps-pair span:nth-child(3)::before { background:var(--accent-ink) }
+.photo-warning { font-size:var(--type-meta); color:var(--warning); margin-top:8px }
+@container (width < 18em) {
+  .gps-pair { grid-template-columns:1fr; gap:2px }
+  .gps-pair span:nth-child(3) { margin-top:5px }
+  .photo-gps { align-items:flex-start }
+}
 .angle-0 img { object-position:20% 50% }
 .angle-2 img { object-position:80% 50% }
 input::placeholder { color:var(--muted); opacity:1 }
@@ -317,14 +384,20 @@ input::placeholder { color:var(--muted); opacity:1 }
 .record-row b { font-size:var(--type-section) }
 .record-row+.record-row,.sample-row+.sample-row { border-top:1px solid var(--line) }
 .record-row small { color:var(--secondary); margin-top:2px }
-.gps-box { background:var(--signal-bg); color:var(--signal); border-radius:18px; padding:5px 14px 12px; min-height:113px }
+/* Compact reading, with a full-width reason whenever GPS needs attention. */
+.gps-box {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:6px;
+  background:var(--signal-bg); color:var(--signal); border-radius:16px; padding:5px 10px 5px 12px
+}
 .gps-box[data-tone=warning] { color:var(--warning); background:var(--warning-bg) }
 .gps-box[data-tone=danger],.draft-alert { color:var(--danger); background:var(--danger-bg) }
-.gps-box .section-top { min-height:48px; flex-wrap:wrap; gap:0 8px }
-.gps-box b { display:flex; align-items:center; gap:6px; font-size:var(--type-section) }
-.gps-box strong,.gps-box small { display:block; color:var(--ink); margin-top:1px }
-.gps-box small { color:var(--secondary) }
-.gps-test { padding:0 4px; text-decoration:underline; text-underline-offset:3px; font-size:var(--type-body) }
+.gps-reading { padding-block:4px; line-height:1.35 }
+.gps-reading b { display:flex; align-items:center; gap:5px; font-size:var(--type-body) }
+.gps-reading .icon,.draft-alert .icon { width:17px; height:17px; stroke-width:2.2 }
+.gps-reading span,.gps-box small { color:var(--secondary); font-size:var(--type-meta) }
+.gps-reading span { display:block; margin-top:2px; text-wrap:balance; font-variant-numeric:tabular-nums }
+.gps-box small { grid-column:1/-1; padding-bottom:4px }
+.gps-test { padding:0 5px; text-decoration:underline; text-underline-offset:3px; font-size:var(--type-meta) }
 .sample-row { justify-content:flex-start; flex-wrap:wrap; padding:9px 0 }
 .sample-row small { margin-left:auto }
 .sample-row>.icon { color:var(--signal) }
@@ -332,7 +405,6 @@ input::placeholder { color:var(--muted); opacity:1 }
 .camera .ref-shot { position:absolute; z-index:1; left:12px; bottom:12px; display:grid; grid-template-columns:minmax(70px,auto); border-radius:12px; padding:4px 5px; gap:3px; font-size:var(--type-label); background:var(--surface); color:var(--ink) }
 .camera .ref-shot img { width:70px; height:47px; border-radius:9px; object-fit:cover }
 [data-screen=viewfinder] #workspace { gap:8px }
-[data-screen=viewfinder] .section-top { flex-wrap:wrap }
 #sheet-content { overflow-wrap:anywhere }
 #sheet-content .line strong { text-align:right; margin-left:auto }
 
@@ -387,4 +459,4 @@ body[data-screen=viewfinder] main,body[data-screen=viewfinder] #workspace:not([h
 #locator,.maplibregl-map { font-family:var(--ui) }
 .topbar h1:focus { outline:none }
 .capture-tray .draft-alert { margin-block:-4px }
-.draft-alert { padding:8px; border-radius:14px }
+.draft-alert { justify-self:center; padding:0 12px; border-radius:14px; font-size:var(--type-meta) }
