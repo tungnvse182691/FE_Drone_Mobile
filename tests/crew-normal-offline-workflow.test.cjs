@@ -130,7 +130,8 @@ for(const fastTrack of [false,true])test(`${fastTrack?'FastTrack FINISH received
  const snapshot={...h.snapshot,originalActorId:h.identity.actor,deviceRegistrationId:p.registrationId,snapshot:{repair:forRepair}};
  h.rows.push({identity:copy(h.identity),projectId:h.project,phase:'RECONCILED',proof:{kind:'snapshot'},receipt:snapshot});
  const serverReceivedAt=new Date(Date.now()+1000).toISOString(),batchId=id();
- const receivedAt=index=>fastTrack&&index===2?new Date(Date.now()+3600000).toISOString():serverReceivedAt;
+ const lateFinishReceivedAt=new Date(Date.now()+3600000).toISOString();
+ const receivedAt=index=>fastTrack&&index===2?lateFinishReceivedAt:serverReceivedAt;
  const outcomes=[
   {readiness:'READY',stage:'PRE_EXECUTION',firstStartId:p.firstStartId},
   {assessmentId:assessment.effectId,firstStartId:p.firstStartId,claimedAt:start.repair.start.claimedAt},
