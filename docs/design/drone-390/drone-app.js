@@ -516,6 +516,12 @@ function renderMissionDetail() {
           <div class="line"><span>Hạn hoàn thành</span><strong>${m.dueAt ? fmtTimed(m.dueAt) : "Chưa có hạn"}</strong></div>
           <div class="line"><span>Tiến độ chặng</span><strong>${verifiedCount}/${m.legs.length} chặng đạt</strong></div>
         </div>
+        ${!canRespond && m.state !== "DECLINED" && m.state !== "CANCELLED"
+          ? `<div class="pair">
+               <button type="button" class="secondary-button" data-action="open-full-map">${icon("map")} Bản đồ</button>
+               <button type="button" class="primary" data-action="open-directions">${icon("arrow")} Chỉ đường</button>
+             </div>`
+          : ""}
       </div>
     </section>
 
@@ -651,9 +657,10 @@ function renderFullMap() {
       <span><i class="legend-gap"></i>Khoảng thiếu (M19)</span>
       <span>MapLibre</span>
     </div>
-    <section class="panel block" style="padding:14px">
+    <section class="panel block">
       <strong>${esc(m.routeLabel)}</strong>
       <p class="hint">${esc(gapText)}. Chỉ dẫn tới tuyến được giao, không tạo điểm tiếp cận Drone.</p>
+      <button type="button" class="primary" data-action="open-directions">${icon("arrow")} Chỉ đường Google Maps</button>
       <div class="chip-row">
         ${m.legs.map(l => `<button type="button" class="secondary-button" style="width:auto;min-height:44px;padding:6px 12px" data-action="open-leg" data-value="${esc(l.legId)}">Chặng ${l.order}</button>`).join("")}
       </div>
@@ -1386,6 +1393,26 @@ document.addEventListener("click", e => {
     state.screen = "map";
     window.scrollTo(0, 0);
     render();
+    return;
+  }
+  if (act === "open-directions") {
+    const m = missionById(state.missionId);
+    const pts = routePolylineForMission(m);
+    const [lon, lat] = pts[0];
+    const latStr = lat.toFixed(6);
+    const lonStr = lon.toFixed(6);
+    const startKm = m.legs[0] ? fmtKm(m.legs[0].fromM) : "Km0";
+    const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${latStr},${lonStr}&travelmode=driving`;
+    openSheet("Chỉ đường đến tuyến", `
+      <div class="panel block" style="background:var(--surface-subtle)">
+        <div class="line"><span>Chuyến bay</span><strong class="mono">${esc(m.code)}</strong></div>
+        <div class="line"><span>Tuyến được giao</span><strong>${esc(m.routeLabel)}</strong></div>
+        <div class="line"><span>Điểm đến</span><strong>Đầu tuyến (${startKm})</strong></div>
+        <div class="line"><span>Tọa độ (WGS84)</span><strong class="mono">${latStr}, ${lonStr}</strong></div>
+      </div>
+      <p class="hint">Dẫn đường trực tiếp tới tuyến được giao, không tạo điểm tiếp cận Drone. Tọa độ mẫu thuộc khu vực ĐH.05, Bình Chánh.</p>
+      <a class="primary" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">${icon("arrow")} Mở Google Maps dẫn đường</a>
+      <button type="button" class="secondary-button" data-action="close-sheet">Đóng</button>`, btn);
     return;
   }
 
