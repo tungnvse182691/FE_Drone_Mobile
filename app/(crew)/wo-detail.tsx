@@ -96,7 +96,11 @@ export function crewRepairPlanLabel(value?: string | null): string {
 }
 
 export default function CrewWoDetailScreen() {
-  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
+  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string;r4?:string}>();
+  if(params.r4==='1'){
+    const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+    return <CrewR4TaskWorkflowPanel key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
+  }
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
   return <CrewTaskBoundary operational={false} localDraft localDraftFallback={(task, refresh, refreshing) =>
     <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource, trace) => <CrewFieldActions

@@ -162,7 +162,7 @@ export default function CrewHomeScreen() {
               <CrewHomeTaskPressable
                 key={task.id}
                 disabled={!task.projectId || !task.version}
-                onPress={() => router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, ...crewTaskOpenParam('home') } })}
+                onPress={() => router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, r4: '1', ...crewTaskOpenParam('home') } })}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !task.projectId || !task.version }}
                 android_ripple={{ color: '#1A1D2029', foreground: true }}

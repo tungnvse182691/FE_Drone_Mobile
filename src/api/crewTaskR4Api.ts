@@ -557,7 +557,13 @@ export interface FastTrackEvaluationInput {
   code: string;
   measurements: CrewR4Measurements;
   windowStartBefore?: string | null;
+  fastTrackWindows?: readonly CrewR4FastTrackWindow[];
+  sectionId?: string | null;
+  warrantyEndsAt?: string | null;
+  expectedRevisionId?: string | null;
   performedAt?: string | null;
+  /** Signed BEFORE photos (3–5 with GPS); when supplied, `performedAt` is derived as max(capturedAt). */
+  beforePhotos?: readonly CrewR4PhotoEvidence[];
 }
 
 export interface FastTrackEvaluationResult {
@@ -565,32 +571,118 @@ export interface FastTrackEvaluationResult {
   reason: string | null;
   volumeM3?: string;
   methodRef?: string | null;
+  performedAt?: string | null;
+  canStart?: boolean;
+}
+
+function parseStrictTimestampMs(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // Require ISO-8601 date-time with explicit timezone (Z or +/-HH:MM) to avoid locale drift
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+    return null;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**
  * Evaluates Fast Track eligibility against the task's pinned policy revision (R4 — no 24h cap).
+ * Matches BE CrewResultRules.cs:118 & FieldInspectionWorkflowRepository.CrewSync.cs:179-180:
+ *   - Fail closed if policy.effectiveAt, windowStartBefore, or performedAt is missing/invalid
+ *   - effectiveAt <= performedAt < startBefore
+ *   - policy.validUntil == null || performedAt < policy.validUntil
+ *   - warrantyEndsAt == null || performedAt < warrantyEndsAt
  */
 export function evaluateFastTrackEligibilityR4(input: FastTrackEvaluationInput): FastTrackEvaluationResult {
-  const rule = input.policy.rules.find((r) => r.code === input.code);
-  if (!rule) {
-    return { eligible: false, reason: 'policy_rule_missing' };
+  if (!input.policy || !Array.isArray(input.policy.rules)) {
+    return { eligible: false, reason: 'policy_rule_missing', canStart: false };
   }
-  if (rule.mode !== 'CONDITIONAL') {
-    return { eligible: false, reason: `mode_${rule.mode.toLowerCase()}` };
+  if (input.expectedRevisionId && input.policy.revisionId !== input.expectedRevisionId) {
+    return { eligible: false, reason: 'policy_mismatch', canStart: false };
   }
 
-  if (input.windowStartBefore && input.performedAt) {
-    const startLimit = Date.parse(input.windowStartBefore);
-    const performed = Date.parse(input.performedAt);
-    if (Number.isFinite(startLimit) && Number.isFinite(performed) && performed > startLimit) {
-      return { eligible: false, reason: 'fast_track_window_expired' };
+  const rule = input.policy.rules.find((r) => r.code === input.code);
+  if (!rule) {
+    return { eligible: false, reason: 'policy_rule_missing', canStart: false };
+  }
+  if (rule.mode !== 'CONDITIONAL') {
+    return { eligible: false, reason: `mode_${rule.mode.toLowerCase()}`, canStart: false };
+  }
+
+  // Resolve performedAt from signed BEFORE photos when provided (max capturedAt, never upload time)
+  let resolvedPerformedAt: string | null = input.performedAt ?? null;
+  if (input.beforePhotos !== undefined) {
+    const photoCheck = validateCrewPhotoSet(input.beforePhotos, { requireGps: true });
+    if (!photoCheck.ok) {
+      return { eligible: false, reason: photoCheck.code ?? 'photo_set_incomplete', canStart: false };
+    }
+    for (const photo of input.beforePhotos) {
+      const capTs = photo.capture?.capturedAt ?? photo.capturedAt;
+      if (parseStrictTimestampMs(capTs) === null) {
+        return { eligible: false, reason: 'performed_at_invalid', canStart: false };
+      }
+    }
+    resolvedPerformedAt = computeSignedMaxCapturedAt(input.beforePhotos);
+  }
+
+  const effectiveMs = parseStrictTimestampMs(input.policy.effectiveAt);
+  if (effectiveMs === null) {
+    return { eligible: false, reason: 'policy_effective_at_invalid', canStart: false };
+  }
+
+  const performedMs = parseStrictTimestampMs(resolvedPerformedAt);
+  if (performedMs === null) {
+    return { eligible: false, reason: 'performed_at_invalid', canStart: false };
+  }
+
+  let resolvedWindowStartBefore = input.windowStartBefore ?? null;
+  if (resolvedWindowStartBefore == null && input.fastTrackWindows && input.sectionId) {
+    resolvedWindowStartBefore =
+      input.fastTrackWindows.find((w) => w.sectionId === input.sectionId)?.startBefore ?? null;
+  }
+  const startLimitMs = parseStrictTimestampMs(resolvedWindowStartBefore);
+  if (startLimitMs === null) {
+    return { eligible: false, reason: 'fast_track_window_invalid', canStart: false };
+  }
+
+  // effectiveAt <= performedAt
+  if (performedMs < effectiveMs) {
+    return { eligible: false, reason: 'policy_not_yet_effective', performedAt: resolvedPerformedAt, canStart: false };
+  }
+
+  // performedAt < startBefore
+  if (performedMs >= startLimitMs) {
+    return { eligible: false, reason: 'fast_track_window_expired', performedAt: resolvedPerformedAt, canStart: false };
+  }
+
+  // Optional policy.validUntil: if non-null, performedAt < policy.validUntil
+  if (input.policy.validUntil !== null && input.policy.validUntil !== undefined) {
+    const validUntilMs = parseStrictTimestampMs(input.policy.validUntil);
+    if (validUntilMs === null) {
+      return { eligible: false, reason: 'policy_valid_until_invalid', performedAt: resolvedPerformedAt, canStart: false };
+    }
+    if (performedMs >= validUntilMs) {
+      return { eligible: false, reason: 'policy_expired', performedAt: resolvedPerformedAt, canStart: false };
+    }
+  }
+
+  // Optional warrantyEndsAt: if non-null, performedAt < warrantyEndsAt
+  if (input.warrantyEndsAt !== null && input.warrantyEndsAt !== undefined) {
+    const warrantyMs = parseStrictTimestampMs(input.warrantyEndsAt);
+    if (warrantyMs === null) {
+      return { eligible: false, reason: 'warranty_invalid', performedAt: resolvedPerformedAt, canStart: false };
+    }
+    if (performedMs >= warrantyMs) {
+      return { eligible: false, reason: 'warranty_expired', performedAt: resolvedPerformedAt, canStart: false };
     }
   }
 
   const checklist = input.measurements.checklist ?? {};
   for (const checkId of rule.checkIds ?? []) {
     if (checklist[checkId] !== true) {
-      return { eligible: false, reason: `checklist_failed:${checkId}` };
+      return { eligible: false, reason: `checklist_failed:${checkId}`, performedAt: resolvedPerformedAt, canStart: false };
     }
   }
 
@@ -601,41 +693,68 @@ export function evaluateFastTrackEligibilityR4(input: FastTrackEvaluationInput):
       typeof widthMm !== 'number' ||
       typeof depthMm !== 'number'
     ) {
-      return { eligible: false, reason: 'pothole_dimensions_required' };
+      return { eligible: false, reason: 'pothole_dimensions_required', performedAt: resolvedPerformedAt, canStart: false };
     }
     const volumeM3 = calculatePotholeVolumeM3(lengthMm, widthMm, depthMm);
     if (rule.maxLengthMm != null && lengthMm > rule.maxLengthMm) {
-      return { eligible: false, reason: 'max_length_exceeded', volumeM3 };
+      return { eligible: false, reason: 'max_length_exceeded', volumeM3, performedAt: resolvedPerformedAt, canStart: false };
     }
     if (rule.maxWidthMm != null && widthMm > rule.maxWidthMm) {
-      return { eligible: false, reason: 'max_width_exceeded', volumeM3 };
+      return { eligible: false, reason: 'max_width_exceeded', volumeM3, performedAt: resolvedPerformedAt, canStart: false };
     }
     if (rule.maxDepthMm != null && depthMm > rule.maxDepthMm) {
-      return { eligible: false, reason: 'max_depth_exceeded', volumeM3 };
+      return { eligible: false, reason: 'max_depth_exceeded', volumeM3, performedAt: resolvedPerformedAt, canStart: false };
     }
     if (rule.maxVolumeM3 != null) {
       const actualVol = parseScaledDecimal(volumeM3, 9);
       const maxVol = parseScaledDecimal(rule.maxVolumeM3, 9);
       if (actualVol == null || maxVol == null || actualVol > maxVol) {
-        return { eligible: false, reason: 'max_volume_exceeded', volumeM3 };
+        return { eligible: false, reason: 'max_volume_exceeded', volumeM3, performedAt: resolvedPerformedAt, canStart: false };
       }
     }
-    return { eligible: true, reason: null, volumeM3, methodRef: rule.methodRef ?? null };
+    return {
+      eligible: true,
+      reason: null,
+      volumeM3,
+      methodRef: rule.methodRef ?? null,
+      performedAt: resolvedPerformedAt,
+      canStart: input.beforePhotos !== undefined,
+    };
   }
 
   if (rule.maxOpeningMmExclusive != null) {
     const rawOpening = input.measurements.maxOpeningMm;
     if (!rawOpening) {
-      return { eligible: false, reason: 'opening_mm_required' };
+      return { eligible: false, reason: 'opening_mm_required', performedAt: resolvedPerformedAt, canStart: false };
     }
     const actualOpening = parseScaledDecimal(rawOpening, 4);
     const maxExclusive = parseScaledDecimal(rule.maxOpeningMmExclusive, 4);
     if (actualOpening == null || maxExclusive == null || actualOpening >= maxExclusive) {
-      return { eligible: false, reason: 'max_opening_exceeded' };
+      return { eligible: false, reason: 'max_opening_exceeded', performedAt: resolvedPerformedAt, canStart: false };
     }
   }
 
-  return { eligible: true, reason: null, methodRef: rule.methodRef ?? null };
+  return {
+    eligible: true,
+    reason: null,
+    methodRef: rule.methodRef ?? null,
+    performedAt: resolvedPerformedAt,
+    canStart: input.beforePhotos !== undefined,
+  };
+}
+
+/**
+ * Preview-only Fast Track evaluation during measurement.
+ * Never grants start permission (`canStart: false`); actual start requires signed BEFORE photos with GPS.
+ */
+export function previewFastTrackEligibilityR4(
+  input: Omit<FastTrackEvaluationInput, 'beforePhotos' | 'performedAt'> & { previewAt?: string | null },
+): FastTrackEvaluationResult {
+  const res = evaluateFastTrackEligibilityR4({
+    ...input,
+    performedAt: input.previewAt ?? new Date().toISOString(),
+  });
+  return { ...res, canStart: false };
 }
 
 /**

@@ -16,10 +16,17 @@ import { useAuthStore } from '../../src/store/auth';
 import { apiClient } from '../../src/api/client';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import {
-  crewInboxOptions, crewTaskFromWire, crewTaskActionBlock,
+  crewTaskFromWire, crewTaskActionBlock,
   getFieldInspectionTaskDetailReal, isCrewResourceId, validateCrewTaskDetail,
   crewAssignmentCanOpen, crewLocalReadUnavailable, type CrewListQuery, type CrewTask, type OperationalCrewTask,
 } from '../../src/api/crewApi';
+import {
+  classifyCrewR4Error,
+  listMyCrewTasksR4,
+  type CrewR4TaskSummary,
+  type M01CrewTaskListResponse,
+} from '../../src/api/crewTaskR4Api';
+import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
 import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
@@ -45,9 +52,12 @@ type TaskSegment = 'active' | 'done' | 'other';
 /** Presentation only: unknown wire states never grant a capability. */
 export function crewStatusLabel(status: string): string {
   const labels: Record<string, string> = {
-    NEWASSIGNED: 'Chờ nhận nhiệm vụ', ASSIGNED: 'Chờ nhận nhiệm vụ', ACCEPTED: 'Đã nhận nhiệm vụ', INPROGRESS: 'Đang thực hiện',
+    OFFERED: 'Chờ nhận nhiệm vụ', AWAITING_REPLACEMENT: 'Chờ phân công thay thế',
+    NEWASSIGNED: 'Chờ nhận nhiệm vụ', ASSIGNED: 'Chờ nhận nhiệm vụ', ACCEPTED: 'Đã nhận nhiệm vụ',
+    INPROGRESS: 'Đang thực hiện', IN_PROGRESS: 'Đang thực hiện',
     STARTED: 'Đang thực hiện', SUBMITTED: 'Đã gửi hồ sơ', SUPPLEMENTREQUIRED: 'Cần bổ sung',
-    COMPLETED: 'Hoàn thành nhiệm vụ', REJECTED: 'Đã từ chối', CANCELLED: 'Đã hủy',
+    COMPLETED: 'Hoàn thành nhiệm vụ', REJECTED: 'Đã từ chối', DECLINED: 'Đã từ chối',
+    CANCELLED: 'Đã hủy', EXPIRED: 'Hết hạn',
   };
   return labels[status.toUpperCase()] ?? 'Trạng thái chưa được hỗ trợ';
 }
@@ -76,41 +86,90 @@ export function crewReadError(error: unknown): string {
     return 'Nháp và dữ liệu chưa đồng bộ vẫn được lưu trên thiết bị.';
   }
   const status = (error as { response?: { status?: number } })?.response?.status;
+  if (status === 503) return classifyCrewR4Error(error).message;
   if (status === 400) return 'Bộ lọc hoặc trang tiếp theo không còn hợp lệ. Tải lại danh sách từ đầu.';
   if (status === 401) return 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.';
   if (status === 403) return 'Bạn không có quyền hoặc không còn được giao nhiệm vụ này.';
   if (status === 409 || status === 412) return 'Dữ liệu nhiệm vụ vừa thay đổi. Vui lòng tải lại để xem phiên bản mới.';
   if (status === 404) return 'Không tìm thấy nhiệm vụ trong phạm vi của bạn.';
-  if (status === 503) return 'Dịch vụ nhiệm vụ tạm thời không khả dụng (503). Vui lòng thử lại sau.';
   return 'Không tải được dữ liệu nhiệm vụ. Vui lòng thử lại.';
 }
-export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true, trace?: CrewTaskOpenTrace) {
+
+function matchesCrewR4Filters(task: CrewTask, filters: CrewListQuery): boolean {
+  const upperStatus = task.status.toUpperCase();
+  if (filters.statusGroup === 'COMPLETED') {
+    if (upperStatus !== 'COMPLETED') return false;
+  } else if (filters.statusGroup === 'OTHER') {
+    if (!['DECLINED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'AWAITING_REPLACEMENT'].includes(upperStatus)) return false;
+  } else if (filters.statusGroup === 'INCOMPLETE') {
+    if (['COMPLETED', 'DECLINED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(upperStatus)) return false;
+  }
+  if (filters.status && upperStatus !== filters.status.toUpperCase()) return false;
+  if (filters.mode && task.task_mode !== filters.mode) return false;
+  if (filters.acceptance && task.acceptanceOutcome !== filters.acceptance) return false;
+  if (filters.search) {
+    const q = filters.search.trim().toLowerCase();
+    if (
+      q &&
+      !task.id.toLowerCase().includes(q) &&
+      !task.wo_code.toLowerCase().includes(q) &&
+      !task.title.toLowerCase().includes(q) &&
+      !task.route_code.toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true, _trace?: CrewTaskOpenTrace) {
   const client = useQueryClient();
   const identity = useCrewIdentity();
   const environment = apiClient.defaults?.baseURL ?? '';
-  const options = crewInboxOptions(identity.scope ?? '', {
-    actorId: identity.user?.id ?? '',
-    assertCurrent: () => {
-      const current = useAuthStore.getState();
-      if (!identity.enabled || passwordSessionIdentity(current.token) !== identity.scope ||
-          current.user?.id !== identity.user?.id || current.user?.role_code !== RoleCode.REPAIR_CREW ||
-          current.user.must_change_password || !['AUTHENTICATED', 'REFRESHING'].includes(current.status) ||
-          (apiClient.defaults?.baseURL ?? '') !== environment) throw Error('crew_inbox_session_changed');
+  const queryKey = ['crew-r4-inbox', identity.scope ?? '', environment];
+  const assertCurrent = () => {
+    const current = useAuthStore.getState();
+    if (
+      !identity.enabled ||
+      passwordSessionIdentity(current.token) !== identity.scope ||
+      current.user?.id !== identity.user?.id ||
+      current.user?.role_code !== RoleCode.REPAIR_CREW ||
+      current.user.must_change_password ||
+      !['AUTHENTICATED', 'REFRESHING'].includes(current.status) ||
+      (apiClient.defaults?.baseURL ?? '') !== environment
+    ) {
+      throw Error('crew_inbox_session_changed');
+    }
+  };
+  const inputValid = requested;
+  const query = useInfiniteQuery<M01CrewTaskListResponse & { asOf: string }>({
+    queryKey,
+    initialPageParam: undefined as string | undefined,
+    enabled: identity.enabled && inputValid,
+    retry: false,
+    refetchOnMount: false,
+    queryFn: async ({ pageParam }) => {
+      assertCurrent();
+      const res = await listMyCrewTasksR4({
+        cursor: typeof pageParam === 'string' && pageParam ? pageParam : undefined,
+      });
+      assertCurrent();
+      return { ...res, asOf: new Date().toISOString() };
     },
-  }, filters, trace);
-  const queryKey = [...options.queryKey, environment];
-  const inputValid = requested && options.enabled !== false;
-  const query = useInfiniteQuery({ ...options, queryKey, enabled: identity.enabled && inputValid, refetchOnMount: false });
-  const { refetch } = query;
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+  const { refetch, isFetched } = query;
   useFocusEffect(useCallback(() => {
     if (!identity.enabled || !inputValid) return;
-    void refetch({ cancelRefetch: false });
+    if (isFetched) {
+      void refetch({ cancelRefetch: false });
+    }
     if (!recoverConnection) return;
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') void refetch({ cancelRefetch: false });
     });
     return () => listener.remove();
-  }, [identity.enabled, inputValid, recoverConnection, refetch]));
+  }, [identity.enabled, inputValid, isFetched, recoverConnection, refetch]));
   const awaitingNetwork = crewLocalReadUnavailable(query.error);
   useFocusEffect(useCallback(() => {
     if (!identity.enabled || !inputValid || !recoverConnection || !awaitingNetwork) return;
@@ -123,28 +182,63 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
   let foreign = false;
   const status = (query.error as { response?: { status?: number } })?.response?.status;
   const transient = query.isError && (status == null || status === 408 || status === 429 || status >= 500);
-  if (identity.enabled && inputValid && (!query.isError || transient)) for (const page of query.data?.pages ?? []) for (const item of page.items) {
-    if (!item.crewId || item.crewId.toLowerCase() !== identity.user!.id.toLowerCase()) { foreign = true; continue; }
-    if (!isCrewResourceId(item.assignmentId)) { foreign = true; continue; }
-    const key = item.assignmentId.toLowerCase();
-    if (isCrewResourceId(item.id) && !items.has(key)) {
-      let task = crewTaskFromWire(item);
-      // Reuse verified detail only for location presentation within this session/environment.
-      // Keep API-037 paging and command authority unchanged; no detail fan-out.
-      for (const localDraft of [false, true]) {
-        const cached = client.getQueryData<CrewTask | null>(['crew-task', identity.scope, environment, task.projectId, task.id, localDraft]);
-        task = crewTaskWithCachedLocation(task, cached, identity.user!.id);
+  if (identity.enabled && inputValid && (!query.isError || transient)) {
+    for (const page of query.data?.pages ?? []) {
+      for (const item of (page.items ?? []) as CrewR4TaskSummary[]) {
+        if (!item.crewId || item.crewId.toLowerCase() !== identity.user!.id.toLowerCase()) {
+          foreign = true;
+          continue;
+        }
+        if (!isCrewResourceId(item.assignmentId)) {
+          foreign = true;
+          continue;
+        }
+        const key = item.assignmentId.toLowerCase();
+        if (isCrewResourceId(item.taskId) && !items.has(key)) {
+          let task = crewTaskFromR4Summary(item);
+          for (const localDraft of [false, true]) {
+            const cached = client.getQueryData<CrewTask | null>([
+              'crew-task',
+              identity.scope,
+              environment,
+              task.projectId,
+              task.id,
+              localDraft,
+            ]);
+            task = crewTaskWithCachedLocation(task, cached, identity.user!.id);
+          }
+          if (matchesCrewR4Filters(task, filters)) {
+            items.set(key, task);
+          }
+        }
       }
-      items.set(key, task);
     }
   }
-  const validationMessage = options.validationMessage ?? null;
-  const error = !identity.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : validationMessage ?? (foreign ? 'Dữ liệu phân công không khớp tài khoản hiện tại.' : query.isError ? crewReadError(query.error) : null);
+  const validationMessage: string | null = null;
+  const error = !identity.enabled
+    ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
+    : foreign
+      ? 'Dữ liệu phân công không khớp tài khoản hiện tại.'
+      : query.isError
+        ? crewReadError(query.error)
+        : null;
   const stale = !!(transient && !foreign && items.size && identity.enabled);
-  const refresh = () => !inputValid ? Promise.resolve() : status === 400
-    ? client.resetQueries({ queryKey: [...options.queryKey, environment], exact: true })
-    : query.refetch();
-  return { ...identity, environment, query, refresh, error, validationMessage, stale, tasks: (!identity.enabled || !inputValid || foreign || (query.isError && !transient)) ? [] : [...items.values()] };
+  const refresh = () =>
+    !inputValid
+      ? Promise.resolve()
+      : status === 400
+        ? client.resetQueries({ queryKey, exact: true })
+        : query.refetch();
+  return {
+    ...identity,
+    environment,
+    query,
+    refresh,
+    error,
+    validationMessage,
+    stale,
+    tasks: !identity.enabled || !inputValid || foreign || (query.isError && !transient) ? [] : [...items.values()],
+  };
 }
 function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = false) {
   if (!inbox.stale && !inbox.error) return null;
@@ -461,18 +555,25 @@ export default function CrewTasksScreen() {
     ? recoveryItems.filter(item => item.state !== 'acknowledged' && !list.some(task => task.id === item.taskId && task.projectId === item.projectId))
     : [];
   const tabCount = (key: TaskSegment) => {
-    const cached = inbox.enabled ? client.getQueryData?.<NonNullable<typeof inbox.query.data>>([
-      ...crewInboxOptions(inbox.scope ?? '', undefined, {
-        statusGroup: key === 'active' ? 'INCOMPLETE' : key === 'done' ? 'COMPLETED' : 'OTHER',
-        status: key === 'active' && statusFilter !== 'ALL' ? statusFilter : undefined,
-        mode: modeFilter === 'ALL' ? undefined : modeFilter,
-        acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
-      }).queryKey, inbox.environment,
-    ]) : undefined;
+    const cached = inbox.enabled
+      ? client.getQueryData?.<NonNullable<typeof inbox.query.data>>(['crew-r4-inbox', inbox.scope ?? '', inbox.environment])
+      : undefined;
     const assignments = new Map<string, CrewTask>();
-    for (const page of cached?.pages ?? []) for (const item of page.items) {
-      if (item.crewId?.toLowerCase() === inbox.user?.id.toLowerCase() && isCrewResourceId(item.assignmentId) && isCrewResourceId(item.id)) {
-        assignments.set(item.assignmentId!.toLowerCase(), crewTaskFromWire(item));
+    const targetFilters: CrewListQuery = {
+      statusGroup: key === 'active' ? 'INCOMPLETE' : key === 'done' ? 'COMPLETED' : 'OTHER',
+      status: key === 'active' && statusFilter !== 'ALL' ? statusFilter : undefined,
+      mode: modeFilter === 'ALL' ? undefined : modeFilter,
+      acceptance: acceptance === 'ALL' ? undefined : acceptance,
+      search: debouncedSearch,
+    };
+    for (const page of cached?.pages ?? []) {
+      for (const item of (page.items ?? []) as CrewR4TaskSummary[]) {
+        if (item.crewId?.toLowerCase() === inbox.user?.id.toLowerCase() && isCrewResourceId(item.assignmentId) && isCrewResourceId(item.taskId)) {
+          const mapped = crewTaskFromR4Summary(item);
+          if (matchesCrewR4Filters(mapped, targetFilters)) {
+            assignments.set(item.assignmentId.toLowerCase(), mapped);
+          }
+        }
       }
     }
     return crewTaskTabCount(key, segment, list, cached ? [...assignments.values()] : undefined,
@@ -535,7 +636,7 @@ export default function CrewTasksScreen() {
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
         </View>)}
-      </View> : inbox.error && !list.length ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={inbox.error} />
+      </View> : inbox.error && !list.length ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={inbox.error} actionLabel="Thử lại" onAction={() => { void inbox.refresh(); }} />
         : !list.length ? <EmptyState icon="check-circle" title="Không có công việc trong bộ lọc này" message="Chuyển sang bộ lọc khác để xem danh sách công việc." />
         : groups.map(group => <View key={group.label}>
           <View style={v2.groupHeading}><Text style={[typography.titleLg, v2.groupTitle]}>{group.label}</Text><Text style={[typography.bodyMd, v2.muted]}>{group.tasks.length} việc</Text></View>
@@ -553,7 +654,7 @@ export default function CrewTasksScreen() {
               disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
               onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
-                : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, ...crewTaskOpenParam('list') } })}>
+                : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, r4: '1', ...crewTaskOpenParam('list') } })}>
               <View style={v2.taskCardHeader}>
                 <View style={[v2.modeChip, { backgroundColor: crewHomeModeTone(task.task_mode).background }]}>
                   <Text style={[typography.labelSm, v2.modeChipText, { color: crewHomeModeTone(task.task_mode).foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>

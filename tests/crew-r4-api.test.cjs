@@ -556,3 +556,264 @@ test('[MOCK] M09 SURVEY zero-findings sends [] + zeroFindings=true, and M31 capt
   assert.equal(api.classifyNormalPhotoDistance(120), 'WARNING');
   assert.equal(api.classifyNormalPhotoDistance(120.1), 'BLOCKED_OUTSIDE');
 });
+
+// ---------------------------------------------------------------------------
+// 5. P0-03: Fast Track Time-Boundary, Signed Photo Timestamps & Fail-Closed Suite
+//    Matches BE CrewResultRules.cs:118 & CrewSync.cs:179-180:
+//    effectiveAt <= performedAt < startBefore && (validUntil == null || performedAt < validUntil)
+// ---------------------------------------------------------------------------
+
+test('[MOCK][P0-03] Fast Track enforces exact time boundaries (effectiveAt-1ms, ==effectiveAt, startBefore-1ms, ==startBefore, >startBefore, ==validUntil, null validUntil)', () => {
+  const { api } = loadCrewR4Api(async () => { throw new Error('no network'); });
+  const basePolicy = makePolicyV1(); // effectiveAt: '2026-12-12T23:45:00Z', validUntil: null
+  const pothole300 = {
+    lengthMm: 300,
+    widthMm: 200,
+    depthMm: 30,
+    // Even if a caller passes a bogus manual volumeM3, BigInt calculation MUST override it -> "0.001800000"
+    volumeM3: '0.000000001',
+    checklist: { LOCALIZED: true, BASE_SOUND: true, NO_JOINT_DAMAGE: true, SAFE: true, METHOD_READY: true },
+  };
+  const windowStartBefore = '2026-12-16T00:00:00.000Z';
+
+  // 1. effectiveAt - 1ms -> BLOCKED (fail closed)
+  const beforeEff = api.evaluateFastTrackEligibilityR4({
+    policy: basePolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-12T23:44:59.999Z',
+  });
+  assert.equal(beforeEff.eligible, false);
+  assert.equal(beforeEff.reason, 'policy_not_yet_effective');
+
+  // 2. performedAt == effectiveAt -> ELIGIBLE, and 300x200x30 -> "0.001800000"
+  const atEff = api.evaluateFastTrackEligibilityR4({
+    policy: basePolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-12T23:45:00.000Z',
+  });
+  assert.equal(atEff.eligible, true);
+  assert.equal(atEff.volumeM3, '0.001800000');
+
+  // 3. startBefore - 1ms -> ELIGIBLE
+  const beforeStart = api.evaluateFastTrackEligibilityR4({
+    policy: basePolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-15T23:59:59.999Z',
+  });
+  assert.equal(beforeStart.eligible, true);
+  assert.equal(beforeStart.volumeM3, '0.001800000');
+
+  // 4. performedAt == startBefore -> BLOCKED (strictly < startBefore)
+  const atStart = api.evaluateFastTrackEligibilityR4({
+    policy: basePolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-16T00:00:00.000Z',
+  });
+  assert.equal(atStart.eligible, false);
+  assert.equal(atStart.reason, 'fast_track_window_expired');
+
+  // 5. performedAt > startBefore -> BLOCKED
+  const afterStart = api.evaluateFastTrackEligibilityR4({
+    policy: basePolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-16T00:00:00.001Z',
+  });
+  assert.equal(afterStart.eligible, false);
+  assert.equal(afterStart.reason, 'fast_track_window_expired');
+
+  // 6. policy.validUntil set: performedAt == validUntil -> BLOCKED (strictly < validUntil)
+  const expiringPolicy = { ...basePolicy, validUntil: '2026-12-15T12:00:00.000Z' };
+  const atValidUntil = api.evaluateFastTrackEligibilityR4({
+    policy: expiringPolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-15T12:00:00.000Z',
+  });
+  assert.equal(atValidUntil.eligible, false);
+  assert.equal(atValidUntil.reason, 'policy_expired');
+
+  // 7. policy.validUntil - 1ms -> ELIGIBLE
+  const beforeValidUntil = api.evaluateFastTrackEligibilityR4({
+    policy: expiringPolicy,
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-15T11:59:59.999Z',
+  });
+  assert.equal(beforeValidUntil.eligible, true);
+
+  // 8. policy.validUntil === null -> ELIGIBLE (optional expiry)
+  const nullValidUntil = api.evaluateFastTrackEligibilityR4({
+    policy: { ...basePolicy, validUntil: null },
+    code: 'POTHOLE',
+    measurements: pothole300,
+    windowStartBefore,
+    performedAt: '2026-12-15T12:00:00.000Z',
+  });
+  assert.equal(nullValidUntil.eligible, true);
+});
+
+test('[MOCK][P0-03] Fast Track fails closed on missing/malformed timestamps, revision mismatch, warranty expiry, out-of-order signed photos, and allows late sync', () => {
+  const { api } = loadCrewR4Api(async () => { throw new Error('no network'); });
+  const policy = makePolicyV1();
+  const validMeasurements = {
+    lengthMm: 300,
+    widthMm: 200,
+    depthMm: 30,
+    checklist: { LOCALIZED: true, BASE_SOUND: true, NO_JOINT_DAMAGE: true, SAFE: true, METHOD_READY: true },
+  };
+  const windowStartBefore = '2026-12-16T00:00:00.000Z';
+
+  // Missing performedAt -> fail closed
+  const missingPerformed = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    performedAt: null,
+  });
+  assert.equal(missingPerformed.eligible, false);
+  assert.equal(missingPerformed.reason, 'performed_at_invalid');
+
+  // Malformed performedAt -> fail closed
+  const badPerformed = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    performedAt: 'not-a-timestamp',
+  });
+  assert.equal(badPerformed.eligible, false);
+  assert.equal(badPerformed.reason, 'performed_at_invalid');
+
+  // Missing windowStartBefore -> fail closed
+  const missingWindow = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore: null,
+    performedAt: '2026-12-14T10:00:00.000Z',
+  });
+  assert.equal(missingWindow.eligible, false);
+  assert.equal(missingWindow.reason, 'fast_track_window_invalid');
+
+  // Malformed windowStartBefore -> fail closed
+  const badWindow = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore: 'bad-date',
+    performedAt: '2026-12-14T10:00:00.000Z',
+  });
+  assert.equal(badWindow.eligible, false);
+  assert.equal(badWindow.reason, 'fast_track_window_invalid');
+
+  // Missing/malformed policy.effectiveAt -> fail closed
+  const badEffective = api.evaluateFastTrackEligibilityR4({
+    policy: { ...policy, effectiveAt: '' },
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    performedAt: '2026-12-14T10:00:00.000Z',
+  });
+  assert.equal(badEffective.eligible, false);
+  assert.equal(badEffective.reason, 'policy_effective_at_invalid');
+
+  // Malformed policy.validUntil -> fail closed
+  const badValidUntil = api.evaluateFastTrackEligibilityR4({
+    policy: { ...policy, validUntil: 'invalid-iso' },
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    performedAt: '2026-12-14T10:00:00.000Z',
+  });
+  assert.equal(badValidUntil.eligible, false);
+  assert.equal(badValidUntil.reason, 'policy_valid_until_invalid');
+
+  // Revision mismatch -> fail closed
+  const revMismatch = api.evaluateFastTrackEligibilityR4({
+    policy,
+    expectedRevisionId: '70000000-0000-4000-8000-000000000099',
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    performedAt: '2026-12-14T10:00:00.000Z',
+  });
+  assert.equal(revMismatch.eligible, false);
+  assert.equal(revMismatch.reason, 'policy_mismatch');
+
+  // Warranty expired -> fail closed
+  const warrantyExpired = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    warrantyEndsAt: '2026-12-14T10:00:00.000Z',
+    performedAt: '2026-12-14T10:00:00.000Z',
+  });
+  assert.equal(warrantyExpired.eligible, false);
+  assert.equal(warrantyExpired.reason, 'warranty_expired');
+
+  // Out-of-order signed BEFORE photos -> performedAt = max(capturedAt), NOT last element or upload time
+  const outOfOrderBefore = [
+    { ...makeBeforePhotos(1, 1, true)[0], capture: { latitude: 10.77, longitude: 106.7, accuracyMeters: 6, capturedAt: '2026-12-15T23:59:59.999Z' } },
+    { ...makeBeforePhotos(1, 2, true)[0], capture: { latitude: 10.77, longitude: 106.7, accuracyMeters: 7, capturedAt: '2026-12-15T10:00:00.000Z' } },
+    { ...makeBeforePhotos(1, 3, true)[0], capture: { latitude: 10.77, longitude: 106.7, accuracyMeters: 5, capturedAt: '2026-12-15T12:00:00.000Z' } },
+  ];
+  assert.equal(api.computeSignedMaxCapturedAt(outOfOrderBefore), '2026-12-15T23:59:59.999Z');
+
+  // Late sync: work performed inside window (max capturedAt = startBefore - 1ms), synced days later -> STILL eligible
+  const lateSyncAllowed = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    beforePhotos: outOfOrderBefore,
+    // Even if syncedAt is way past startBefore, signed performedAt is authoritative
+  });
+  assert.equal(lateSyncAllowed.eligible, true);
+  assert.equal(lateSyncAllowed.performedAt, '2026-12-15T23:59:59.999Z');
+  assert.equal(lateSyncAllowed.volumeM3, '0.001800000');
+
+  // Out-of-order signed BEFORE photos where one photo exceeds startBefore -> BLOCKED
+  const outOfOrderExpired = [
+    outOfOrderBefore[1],
+    { ...makeBeforePhotos(1, 4, true)[0], capture: { latitude: 10.77, longitude: 106.7, accuracyMeters: 6, capturedAt: '2026-12-16T00:00:00.000Z' } },
+    outOfOrderBefore[2],
+  ];
+  const lateBeforeBlocked = api.evaluateFastTrackEligibilityR4({
+    policy,
+    code: 'POTHOLE',
+    measurements: validMeasurements,
+    windowStartBefore,
+    beforePhotos: outOfOrderExpired,
+  });
+  assert.equal(lateBeforeBlocked.eligible, false);
+  assert.equal(lateBeforeBlocked.reason, 'fast_track_window_expired');
+
+  // Preview mode vs start authorization: preview does NOT grant start permission without valid BEFORE photos
+  const preview = api.previewFastTrackEligibilityR4({
+    policy,
+    code: 'LONGITUDINAL_CRACK',
+    measurements: {
+      maxOpeningMm: '2.50',
+      checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
+    },
+    windowStartBefore,
+    previewAt: '2026-12-14T08:00:00.000Z',
+  });
+  assert.equal(preview.eligible, true);
+  assert.equal(preview.canStart, false);
+  assert.equal(preview.volumeM3, undefined); // crack does not require m3
+});
