@@ -379,7 +379,8 @@ function renderMissions() {
   } else {
     const list = filteredMissions().sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
     if (!list.length) {
-      bodyHtml = `<section class="empty-state panel"><h3>Không có chuyến bay</h3><p>Danh sách hiện không có chuyến phù hợp bộ lọc.</p><button type="button" class="text-button" data-action="clear-filters">Xóa bộ lọc</button></section>`;
+      const hasSearchOnly = activeFilters.length === 0 && Boolean(state.filters.search.trim());
+      bodyHtml = `<section class="empty-state panel"><h3>Không có chuyến bay</h3><p>Danh sách hiện không có chuyến phù hợp bộ lọc.</p>${hasSearchOnly ? `<button type="button" class="text-button" data-action="clear-filters">Xóa bộ lọc</button>` : ""}</section>`;
     } else {
       const gapList = list.filter(m => m.state === "COVERAGE_GAP" || m.legs.some(l => l.state === "NEEDS_SUPPLEMENT"));
       const restList = list.filter(m => !gapList.includes(m));
@@ -418,7 +419,7 @@ function renderMissions() {
 
     <div class="active-filters"${activeFilters.length ? "" : " hidden"}>
       ${activeFilters.map(f => `<span class="badge">${esc(f)}</span>`).join("")}
-      ${activeFilters.length ? `<button type="button" class="text-button" data-action="clear-filters">Xóa lọc</button>` : ""}
+      ${activeFilters.length ? `<button type="button" class="text-button" data-action="clear-filters">Xóa bộ lọc</button>` : ""}
     </div>
 
     <div class="results">${bodyHtml}</div>`;
