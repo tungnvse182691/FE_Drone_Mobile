@@ -2,10 +2,11 @@
 
 /* MapLibre GL JS renderer for Reporter GPS locations.
    Displays ONLY the user's current GPS position or Reporter's own evidence[0] pins + accuracy ring
-   on a standard street basemap — NEVER renders project corridor / route polylines. */
+   on OpenStreetMap (standard) or Esri World Imagery (satellite) — NEVER renders project route polylines. */
 
 let activeReporterMap = null;
 let rptMapLibrePromise = null;
+let reporterMapMode = "standard"; // "standard" | "satellite"
 
 function loadReporterMapLibre() {
   if (typeof loadPreviewMapLibre === "function") return loadPreviewMapLibre();
@@ -35,6 +36,7 @@ function buildBasemapStyle(accuracyData, ringColor) {
   const cs = getComputedStyle(document.documentElement);
   const canvas = cs.getPropertyValue("--surface-muted").trim() || "#e6e0d7";
   const isDark = document.documentElement.dataset.theme === "dark";
+  const isSat = reporterMapMode === "satellite";
 
   return {
     version: 8,
@@ -45,6 +47,13 @@ function buildBasemapStyle(accuracyData, ringColor) {
         tileSize: 256,
         attribution: "© OpenStreetMap contributors"
       },
+      sat: {
+        type: "raster",
+        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: "© Esri World Imagery"
+      },
       accRing: { type: "geojson", data: accuracyData }
     },
     layers: [
@@ -53,20 +62,55 @@ function buildBasemapStyle(accuracyData, ringColor) {
         id: "basemap",
         type: "raster",
         source: "osm",
+        layout: { visibility: isSat ? "none" : "visible" },
         paint: isDark
           ? { "raster-opacity": 0.88, "raster-brightness-max": 0.72, "raster-saturation": -0.25 }
           : { "raster-opacity": 0.96 }
       },
-      { id: "acc-fill", type: "fill", source: "accRing", paint: { "fill-color": ringColor, "fill-opacity": 0.16 } },
-      { id: "acc-stroke", type: "line", source: "accRing", paint: { "line-color": ringColor, "line-width": 1.8 } }
+      {
+        id: "satellite",
+        type: "raster",
+        source: "sat",
+        layout: { visibility: isSat ? "visible" : "none" },
+        paint: { "raster-opacity": 1 }
+      },
+      { id: "acc-fill", type: "fill", source: "accRing", paint: { "fill-color": ringColor, "fill-opacity": 0.22 } },
+      { id: "acc-stroke", type: "line", source: "accRing", paint: { "line-color": ringColor, "line-width": 2 } }
     ]
   };
+}
+
+function attachReporterMapToggle(containerEl, map) {
+  const host = containerEl.parentElement;
+  if (!host) return;
+  host.querySelectorAll(".map-layer-toggle").forEach(n => n.remove());
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "map-layer-toggle";
+  const syncBtn = () => {
+    const isSat = reporterMapMode === "satellite";
+    btn.setAttribute("aria-pressed", String(isSat));
+    btn.setAttribute("aria-label", isSat ? "Chuyển sang chế độ bản đồ đường phố" : "Chuyển sang chế độ bản đồ vệ tinh");
+    btn.innerHTML = `${RG.icon("map")}<span>${isSat ? "Bản đồ" : "Vệ tinh"}</span>`;
+  };
+  syncBtn();
+  btn.addEventListener("click", ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    reporterMapMode = reporterMapMode === "satellite" ? "standard" : "satellite";
+    const isSat = reporterMapMode === "satellite";
+    if (map.getLayer("basemap")) map.setLayoutProperty("basemap", "visibility", isSat ? "none" : "visible");
+    if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", isSat ? "visible" : "none");
+    syncBtn();
+  });
+  host.appendChild(btn);
 }
 
 async function mountUserLocationMap(containerId, location, accuracyMeters = 18, interactive = true) {
   disposeReporterMap();
   const el = document.getElementById(containerId);
   if (!el) return;
+  el.parentElement?.querySelectorAll(".map-layer-toggle").forEach(n => n.remove());
 
   if (!Array.isArray(location) || location.length !== 2) {
     el.innerHTML = `<div class="map-fallback">${RG.icon("pin")}<strong>Chưa có tín hiệu GPS</strong><span>Di chuyển ra khu vực thoáng để định vị trên bản đồ</span></div>`;
@@ -96,6 +140,7 @@ async function mountUserLocationMap(containerId, location, accuracyMeters = 18, 
 
     map.on("error", () => { /* ignore offline basemap tile errors */ });
     activeReporterMap = map;
+    attachReporterMapToggle(el, map);
 
     map.on("load", () => {
       const dot = document.createElement("div");
@@ -113,6 +158,7 @@ async function mountReporterMap(containerId, reports, focusReportId = null, inte
   disposeReporterMap();
   const el = document.getElementById(containerId);
   if (!el) return;
+  el.parentElement?.querySelectorAll(".map-layer-toggle").forEach(n => n.remove());
 
   const valid = reports.filter(r => Array.isArray(r.location) && r.location.length === 2);
   if (!valid.length) {
@@ -139,6 +185,7 @@ async function mountReporterMap(containerId, reports, focusReportId = null, inte
 
     map.on("error", () => { /* ignore offline basemap tile errors */ });
     activeReporterMap = map;
+    attachReporterMapToggle(el, map);
 
     map.on("load", () => {
       valid.forEach((r, idx) => {

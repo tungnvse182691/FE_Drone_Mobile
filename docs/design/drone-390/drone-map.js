@@ -6,6 +6,33 @@
 
 let activeDroneMap = null;
 let mapLibrePromise = null;
+let droneMapMode = "standard"; // "standard" | "satellite"
+
+function attachDroneMapToggle(containerEl, map) {
+  const host = containerEl.parentElement;
+  if (!host) return;
+  host.querySelectorAll(".map-layer-toggle").forEach(n => n.remove());
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "map-layer-toggle";
+  const syncBtn = () => {
+    const isSat = droneMapMode === "satellite";
+    btn.setAttribute("aria-pressed", String(isSat));
+    btn.setAttribute("aria-label", isSat ? "Chuyển sang chế độ bản đồ đường phố" : "Chuyển sang chế độ bản đồ vệ tinh");
+    btn.innerHTML = `${typeof icon === "function" ? icon("map") : ""}<span>${isSat ? "Bản đồ" : "Vệ tinh"}</span>`;
+  };
+  syncBtn();
+  btn.addEventListener("click", ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    droneMapMode = droneMapMode === "satellite" ? "standard" : "satellite";
+    const isSat = droneMapMode === "satellite";
+    if (map.getLayer("basemap")) map.setLayoutProperty("basemap", "visibility", isSat ? "none" : "visible");
+    if (map.getLayer("satellite")) map.setLayoutProperty("satellite", "visibility", isSat ? "visible" : "none");
+    syncBtn();
+  });
+  host.appendChild(btn);
+}
 
 function loadMapLibre() {
   if (typeof loadPreviewMapLibre === "function") return loadPreviewMapLibre();
@@ -139,6 +166,9 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
     const lats = focusCoords.map(c => c[1]);
     const bounds = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
 
+    const isDark = document.documentElement.dataset.theme === "dark";
+    const isSat = droneMapMode === "satellite";
+
     const map = new gl.Map({
       container: el,
       interactive,
@@ -146,6 +176,19 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
       style: {
         version: 8,
         sources: {
+          osm: {
+            type: "raster",
+            tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+            tileSize: 256,
+            attribution: "© OpenStreetMap contributors"
+          },
+          sat: {
+            type: "raster",
+            tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+            tileSize: 256,
+            maxzoom: 19,
+            attribution: "© Esri World Imagery"
+          },
           baseRoute: {
             type: "geojson",
             data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: pts } }
@@ -161,6 +204,22 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
         },
         layers: [
           { id: "bg", type: "background", paint: { "background-color": canvas } },
+          {
+            id: "basemap",
+            type: "raster",
+            source: "osm",
+            layout: { visibility: isSat ? "none" : "visible" },
+            paint: isDark
+              ? { "raster-opacity": 0.88, "raster-brightness-max": 0.72, "raster-saturation": -0.25 }
+              : { "raster-opacity": 0.94 }
+          },
+          {
+            id: "satellite",
+            type: "raster",
+            source: "sat",
+            layout: { visibility: isSat ? "visible" : "none" },
+            paint: { "raster-opacity": 1 }
+          },
           {
             id: "route-casing",
             type: "line",
@@ -203,10 +262,12 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
     });
 
     activeDroneMap = map;
+    attachDroneMapToggle(el, map);
     map.on("load", () => {
       map.fitBounds(bounds, { padding: interactive ? 48 : 34, duration: 0, maxZoom: 15.2 });
     });
-    map.on("error", () => {
+    map.on("error", e => {
+      if (e?.sourceId === "osm" || e?.sourceId === "sat") return;
       if (activeDroneMap === map) {
         disposeDroneMap();
         renderMapFallback(el, mission, focusLeg);

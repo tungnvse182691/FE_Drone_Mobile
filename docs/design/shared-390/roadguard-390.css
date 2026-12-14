@@ -797,3 +797,15 @@ a.secondary-button { color:var(--ink) }
 textarea { width:100%; min-height:96px; padding:12px 14px; border:1px solid var(--input); border-radius:15px; background:var(--surface-subtle); color:var(--ink); font:400 var(--type-section)/1.4 var(--ui); resize:vertical }
 textarea:focus-visible { outline:2px solid var(--accent-ink); outline-offset:1px }
 .danger-button { background:var(--danger-bg); color:var(--danger); border:1px solid color-mix(in srgb,var(--danger) 28%,transparent) }
+.map-layer-toggle {
+  position:absolute; top:10px; right:10px; z-index:4;
+  min-height:36px; width:auto; padding:0 12px; border-radius:999px;
+  display:inline-flex; align-items:center; gap:6px;
+  background:color-mix(in srgb,var(--surface) 94%,transparent);
+  color:var(--ink); border:1px solid var(--line); box-shadow:var(--float);
+  font:600 var(--type-label)/1 var(--ui); cursor:pointer;
+}
+.map-layer-toggle[aria-pressed="true"] {
+  background:var(--selected); color:var(--on-selected); border-color:transparent;
+}
+.map-layer-toggle .icon { width:15px; height:15px }

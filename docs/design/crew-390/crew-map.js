@@ -119,6 +119,31 @@ Object.assign(actions,{
     focusStop(Number(b.dataset.value));
   }
 });
+let crewMapMode="standard";
+function attachCrewMapToggle(el,map) {
+  const host=el?.parentElement;
+  if (!host) return;
+  host.querySelectorAll(".map-layer-toggle").forEach(n=>n.remove());
+  const btn=document.createElement("button");
+  btn.type="button";
+  btn.className="map-layer-toggle";
+  const sync=()=>{
+    const isSat=crewMapMode==="satellite";
+    btn.setAttribute("aria-pressed",String(isSat));
+    btn.setAttribute("aria-label",isSat?"Chuyển sang chế độ bản đồ":"Chuyển sang chế độ vệ tinh");
+    btn.textContent=isSat?"Bản đồ":"Vệ tinh";
+  };
+  sync();
+  btn.addEventListener("click",ev=>{
+    ev.preventDefault();
+    ev.stopPropagation();
+    crewMapMode=crewMapMode==="satellite"?"standard":"satellite";
+    const isSat=crewMapMode==="satellite";
+    if (map.getLayer("satellite")) map.setLayoutProperty("satellite","visibility",isSat?"visible":"none");
+    sync();
+  });
+  host.appendChild(btn);
+}
 function routeStyle(el,ctx) {
     const color=name=>getComputedStyle(el).getPropertyValue("--"+name).trim();
     const path=(coordinates)=>({type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"LineString",coordinates}}});
@@ -130,12 +155,14 @@ function routeStyle(el,ctx) {
     const lineLayer=(id,source,paint,width)=>({id,type:"line",source,layout:{"line-cap":"round","line-join":"round"},
       paint:{"line-color":color(paint),"line-width":width}});
     return {version:8,sources:{
+        sat:{type:"raster",tiles:["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],tileSize:256,maxzoom:19},
         streets:{type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"MultiLineString",coordinates:streets}}},
         water:path([[-520,66],[-315,112],[-228,147],[-130,149],[-26,192],[320,301],[550,253]].map(ctx.along)),
         route:path(ctx.points),zone:{type:"geojson",data:ctx.ring}
       },layers:[
         {id:"base",type:"background",paint:{"background-color":color("surface-muted")}},
         lineLayer("water","water","water",32),lineLayer("streets","streets","canvas",8),
+        {id:"satellite",type:"raster",source:"sat",layout:{visibility:crewMapMode==="satellite"?"visible":"none"},paint:{"raster-opacity":1}},
         lineLayer("border","route","surface",15),lineLayer("road","route","selected",6),
         {id:"area",type:"fill",source:"zone",paint:{"fill-color":color("accent"),"fill-opacity":0.15}},
         {id:"radius",type:"line",source:"zone",paint:{"line-color":color("accent-ink"),"line-width":2,"line-dasharray":[3,3]}}
@@ -157,7 +184,7 @@ async function mountRepairMap(t) {
       container:el,center:ctx.points[5],zoom:16,interactive:false,attributionControl:false,
       refreshExpiredTiles:false,style:routeStyle(el,ctx)
     });
-    map.on("error",unavailable);
+    map.on("error",e=>{ if (e?.sourceId==="sat") return; unavailable(); });
     map.once("load",()=>{if(crewMap===ctx&&!el.dataset.ready) el.dataset.ready="true";});
     const [first,last]=[ctx.stops[0],ctx.stops.at(-1)];
     if(ctx.survey) {
@@ -199,13 +226,14 @@ async function mountCrewMap(t) {
       dragRotate:false,touchPitch:false,pitchWithRotate:false,refreshExpiredTiles:false,
       style:routeStyle(el,ctx)
     });
-    map.on("error",unavailable);
+    map.on("error",e=>{ if (e?.sourceId==="sat") return; unavailable(); });
     map.once("load",()=>{
       if (crewMap!==ctx) return;
       message.hidden=true;
       document.querySelector(".map-tools").hidden=false;
       el.dataset.ready="true";
     });
+    attachCrewMapToggle(el,map);
     const marker=(element,position)=>new gl.Marker({element}).setLngLat(position).addTo(map);
     for (const [text,point] of [["A",ctx.points[0]],["B",ctx.points.at(-1)],["",ctx.crew]]) {
       const node=document.createElement("span");
@@ -278,7 +306,8 @@ async function mountLocator(d) {
       style.layers.push({id:"toward",type:"line",source:"vector",paint:{"line-color":getComputedStyle(el).getPropertyValue("--info").trim(),"line-width":3,"line-dasharray":[2,1]}});
     }
     const map=ctx.map=new gl.Map({container:el,center,zoom:16,style,interactive:false,attributionControl:false,refreshExpiredTiles:false});
-    map.on("error",fail);
+    map.on("error",e=>{ if (e?.sourceId==="sat") return; fail(); });
+    attachCrewMapToggle(el,map);
     map.once("load",()=>{ if(el.dataset.ready!=="false") el.dataset.ready="true"; });
     const pin=(position,name)=>{
       const node=document.createElement("i");

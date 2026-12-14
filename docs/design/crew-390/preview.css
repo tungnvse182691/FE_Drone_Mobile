@@ -350,6 +350,17 @@ input::placeholder { color:var(--muted); opacity:1 }
 .map-tag { top:12px; left:12px; padding:8px 12px; border-radius:11px; font-size:var(--type-meta); font-weight:600; background:var(--surface); pointer-events:none }
 .map-tools { display:grid; gap:8px; top:12px; right:12px }
 .map-tools button { box-shadow:var(--float) }
+.map-layer-toggle {
+  position:absolute; bottom:12px; right:12px; z-index:4;
+  min-height:36px; width:auto; padding:0 12px; border-radius:999px;
+  display:inline-flex; align-items:center; gap:6px;
+  background:color-mix(in srgb, var(--surface) 94%, transparent);
+  color:var(--ink); border:1px solid var(--line); box-shadow:var(--float);
+  font:600 var(--type-label)/1 var(--ui); cursor:pointer;
+}
+.map-layer-toggle[aria-pressed="true"] {
+  background:var(--selected); color:var(--on-selected); border-color:transparent;
+}
 #map-loading { inset:42% 12px auto; padding:12px; border-radius:12px; background:var(--surface); text-align:center }
 .map-legend,.map-legend span { display:flex; align-items:center; gap:6px; color:var(--secondary); font-size:var(--type-meta) }
 .map-legend { justify-content:space-between; margin:2px 5px }
