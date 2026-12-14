@@ -7,16 +7,23 @@ const fixture=(status,n=2)=>({...task,id:id(n),status,scope:[{targetBand:'SURFAC
 const rows=s=>s.nodes().filter(n=>(n.type==='OperatorTaskRow'||n.type?.name==='OperatorTaskRow'));
 const tap=async(s,label)=>{s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();await s.flush();};
 
-test('UI05 Home compact summary counts loaded statuses, removes email and duplicate shortcuts',async()=>{
- const s=drone('home',{listOperatorSurveyTasksReal:async()=>({items:[fixture('Submitted'),fixture('Accepted',3),fixture('InProgress',4)],nextCursor:'more'})});
+test('UI05 Home M15 summary counts loaded mission statuses, removes email and legacy KPIs',async()=>{
+ const s=drone('home',{},{
+  modules:{'../../src/api/droneB6Api':{droneB6MissionKey:(p,m)=>`${p}:${m}`,listDroneMissionsM15:async()=>({
+   items:[
+    {missionId:id(2),projectId:id(10),routeId:id(20),routeName:'Tuyến 1',legs:[{legId:id(30),fromM:0,toM:100,stripId:'A'}],state:'COMPLETED',version:'v1'},
+    {missionId:id(3),projectId:id(10),routeId:id(20),routeName:'Tuyến 2',legs:[{legId:id(31),fromM:0,toM:100,stripId:'A'}],state:'OFFERED',version:'v1'},
+    {missionId:id(4),projectId:id(10),routeId:id(20),routeName:'Tuyến 3',legs:[{legId:id(32),fromM:0,toM:100,stripId:'A'}],state:'NEEDS_SUPPLEMENT',version:'v1'},
+   ],
+   nextCursor:null,
+  })}},
+ });
  s.render();await s.flush();
- assert.match(text(s),/Đã tải/);assert.match(text(s),/Đã nộp/);
- for(const [name,count] of [['loaded',3],['ongoing',2],['submitted',1]]) {
-  const n=s.nodes().find(n=>n.props.testID===`operator-kpi-${name}`);assert.ok(n);assert.equal(n.props.children[0],count);assert.equal(Object.assign({},...n.props.style.flat(Infinity).filter(Boolean)).fontSize,26);
- }
+ assert.match(text(s),/Tiến độ hôm nay/);
+ assert.match(text(s),/1\/3 chuyến đạt độ phủ/);
  assert.doesNotMatch(text(s),/@|nhiệm vụ trong danh sách đã tải/);
- assert.ok(!s.nodes().some(n=>n.type==='AnimatedPressable'&&/Đồng bộ|Nhiệm vụ"/.test(JSON.stringify(n.props.children))));
- assert.equal(rows(s).length,3);assert.match(text(s),/trang đầu/);s.unmount();
+ assert.equal(s.nodes().filter(n=>typeof n.props?.testID==='string'&&n.props.testID.startsWith('b6-home-mission-')).length,3);
+ s.unmount();
 });
 test('UI05 Requests keeps loaded rows while refreshing and reports an honest filtered count',async()=>{
  const d=deferred();let calls=0;const routes=[];

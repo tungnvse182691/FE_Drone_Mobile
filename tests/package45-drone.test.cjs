@@ -74,11 +74,11 @@ test('Drone sync local ACK is not a server receipt and raw payload/error is not 
 
 test('Drone read survives refresh status changes in same sid but not actor bounce',async()=>{
  for(const bounce of [false,true]) {
-  const d=deferred();let calls=0;const s=drone('home',{listOperatorSurveyTasksReal:()=>++calls===1?d.promise:new Promise(()=>{})});s.render();
+  const d=deferred();let calls=0;const s=drone('requests',{listOperatorSurveyTasksReal:()=>++calls===1?d.promise:new Promise(()=>{})},{params:{mode:'legacy'}});s.render();
   const initial=s.h.getAuth();
   if(bounce){s.h.login('DRONE_OPERATOR',id(7));s.h.changeAuth(initial);}
   else {s.h.changeAuth({...initial,status:'REFRESHING'});s.h.changeAuth(initial);}
-  d.resolve({items:[task]});await s.flush();
+  d.resolve({items:[task],nextCursor:null});await s.flush();
   if(bounce) assert.doesNotMatch(JSON.stringify(s.nodes()),/00000002/);
   else assert.match(JSON.stringify(s.nodes()),/00000002/);
   s.unmount();

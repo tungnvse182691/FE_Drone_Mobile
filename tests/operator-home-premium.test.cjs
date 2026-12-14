@@ -23,24 +23,37 @@ test('Home, detail, decline and work package share the server survey type withou
  }
 });
 
-test('Premium Home preserves real first-five ordering, case-insensitive dedupe, KPI and exact route identity',async()=>{
- const routes=[];const items=Array.from({length:7},(_,i)=>({...task,id:id(i+2),status:i===0?'SUBMITTED':'ACCEPTED'}));
- const s=drone('home',{listOperatorSurveyTasksReal:async(cursor,size)=>{assert.equal(cursor,null);assert.equal(size,50);return {items:[...items,items[0]],nextCursor:'more'};}},
- {moduleFactories:{'expo-router':({modules})=>({...modules['expo-router'],useRouter:()=>({push:r=>routes.push(r)})})}});
+test('Premium Home prioritizes M15 ordering, composite key dedupe, progress summary and B6 route identity',async()=>{
+ const routes=[];
+ const items=Array.from({length:5},(_,i)=>({missionId:id(i+2),projectId:id(10),routeId:id(20),routeName:`Tuyến #${i+1}`,legs:[{legId:id(30+i),fromM:0,toM:100,stripId:'A'}],state:i===0?'COMPLETED':'OFFERED',version:'v1'}));
+ const s=drone('home',{},{
+  moduleFactories:{'expo-router':({modules})=>({...modules['expo-router'],useRouter:()=>({push:r=>routes.push(r)})})},
+  modules:{'../../src/api/droneB6Api':{droneB6MissionKey:(p,m)=>`${p}:${m}`,listDroneMissionsM15:async(cursor,size)=>{assert.equal(cursor,null);assert.equal(size,50);return {items:[...items,items[0]],nextCursor:null};}}},
+ });
  s.render();await s.flush();
- const cards=s.nodes().filter(row);assert.equal(cards.length,5);
- assert.deepEqual(cards.map(n=>n.props.task.id),items.slice(0,5).map(t=>t.id));
- for(const [key,value] of [['loaded',7],['ongoing',6],['submitted',1]])assert.equal(s.nodes().find(n=>n.props.testID===`operator-kpi-${key}`).props.children[0],value);
- cards[0].props.onPress();assert.equal(routes[0].pathname,'/(drone)/request-detail');assert.equal(routes[0].params.taskId,items[0].id);assert.equal(routes[0].params.code,'00000002');
- s.nodes().find(n=>n.props.accessibilityLabel==='Xem tất cả nhiệm vụ khảo sát').props.onPress();assert.equal(routes[1],'/(drone)/requests');s.unmount();
+ const cards=s.nodes().filter(n=>typeof n.props?.testID==='string'&&n.props.testID.startsWith('b6-home-mission-'));
+ assert.equal(cards.length,5);
+ assert.match(texts(s),/1\/5 chuyến đạt độ phủ/);
+ cards[0].props.onPress();
+ assert.equal(routes[0].pathname,'/(drone)/request-detail');
+ assert.equal(routes[0].params.projectId,id(10));
+ assert.equal(routes[0].params.mode,'b6');
+ s.nodes().find(n=>n.props.testID==='open-b6-missions').props.onPress();
+ assert.deepEqual(JSON.parse(JSON.stringify(routes[1])),{pathname:'/(drone)/requests',params:{mode:'b6'}});
+ s.unmount();
 });
 
-test('Premium Home preserves initial loading, empty and error retry without fabricated tasks',async()=>{
+test('Premium Home preserves initial loading, empty and error retry on M15 without fabricated missions',async()=>{
  for(const mode of ['loading','empty','error']){
-  let calls=0;const s=drone('home',{listOperatorSurveyTasksReal:()=>{calls++;return mode==='loading'?new Promise(()=>{}):mode==='error'?Promise.reject(Error('offline')):Promise.resolve({items:[],nextCursor:null});}});
-  s.render();await s.flush();assert.equal(s.nodes().filter(row).length,0);
-  if(mode==='loading')assert.ok(s.nodes().some(n=>n.type==='OperatorTaskSkeleton'));
-  else {const e=s.nodes().find(n=>n.type==='EmptyState');assert.equal(e.props.title,mode==='error'?'Không tải được dữ liệu':'Chưa có nhiệm vụ');e.props.onAction();await s.flush();assert.equal(calls,2);}
+  let calls=0;
+  const s=drone('home',{},{
+   modules:{'../../src/api/droneB6Api':{droneB6MissionKey:(p,m)=>`${p}:${m}`,listDroneMissionsM15:()=>{calls++;return mode==='loading'?new Promise(()=>{}):mode==='error'?Promise.reject(Error('offline')):Promise.resolve({items:[],nextCursor:null});}}},
+  });
+  s.render();await s.flush();
+  assert.equal(s.nodes().filter(n=>typeof n.props?.testID==='string'&&n.props.testID.startsWith('b6-home-mission-')).length,0);
+  if(mode==='loading') assert.ok(s.nodes().some(n=>n.type==='OperatorTaskSkeleton'));
+  else if(mode==='error'){const retry=s.nodes().find(n=>n.props?.testID==='b6-home-retry');assert.ok(retry);retry.props.onPress();await s.flush();assert.equal(calls,2);}
+  else {const e=s.nodes().find(n=>n.type==='EmptyState');assert.equal(e.props.title,'Chưa có chuyến bay');e.props.onAction();await s.flush();assert.equal(calls,2);}
   s.unmount();
  }
 });

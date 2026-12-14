@@ -539,7 +539,7 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
   assert.ok(apiGets.includes(`/files/${NEW_TELEMETRY_ID}`), 'Must verify file metadata via M29');
 });
 
-test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves existingVideoFileId & sub-leg 16-17m attaches only to sub-leg', async () => {
+test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves existingVideoFileId & sub-leg 16-17m attaches only to sub-leg via file picker', async () => {
   const m18Posts = [];
   let m19Reads = 0;
 
@@ -547,6 +547,10 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
     'upload',
     {},
     {
+      pick: async () => ({
+        canceled: false,
+        assets: [{ uri: 'file:///sdcard/l3-fix.srt', name: 'l3-fix.srt', size: 3, mimeType: 'application/x-subrip' }],
+      }),
       params: {
         mode: 'b6',
         projectId: P1,
@@ -567,6 +571,11 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
             telemetryFileId: newTelemetryFileId,
             replacesClipId,
             geometryVersion,
+          }),
+          uploadB6MissionFileM25ToM29: async () => ({
+            uploadId: 'up-tel-1',
+            fileId: NEW_TELEMETRY_ID,
+            version: 'f1',
           }),
           attachLegClipM18: async (p, m, legId, input) => {
             m18Posts.push({ p, m, legId, input });
@@ -592,10 +601,9 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
   assertNoTechnicalUiLeaks(sReplace, 'Upload B6 REPLACE_TELEMETRY');
   assert.ok(sReplace.nodes().find((n) => n.props?.testID === 'b6-leg-timeline'), 'Upload B6 must render leg timeline');
   assert.match(allText(sReplace), /Thay dữ liệu đo bay/i);
+  assert.equal(sReplace.nodes().filter((n) => n.type === 'TextInput').length, 0, 'Upload B6 must not render manual ID inputs');
 
-  const telInput = sReplace.nodes().find((n) => n.props?.testID === 'b6-telemetry-file-id-input');
-  assert.ok(telInput, 'Must provide telemetryFileId input/binding');
-  telInput.props.onChangeText(NEW_TELEMETRY_ID);
+  await sReplace.tap('b6-pick-telemetry');
   await sReplace.flush();
 
   await sReplace.tap('b6-submit-clip');
@@ -615,6 +623,10 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
     'upload',
     {},
     {
+      pick: async () => ({
+        canceled: false,
+        assets: [{ uri: 'file:///sdcard/subleg.mp4', name: 'subleg.mp4', size: 3, mimeType: 'video/mp4' }],
+      }),
       params: {
         mode: 'b6',
         projectId: P1,
@@ -628,6 +640,11 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
       modules: {
         '../../src/api/droneB6Api': {
           DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+          uploadB6MissionFileM25ToM29: async () => ({
+            uploadId: 'up-sub-1',
+            fileId: SUBLEG_VIDEO_ID,
+            version: 'f2',
+          }),
           attachLegClipM18: async (p, m, legId, input) => {
             m18Posts.push({ p, m, legId, input });
             return {
@@ -649,9 +666,7 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
 
   sSubLeg.render();
   await sSubLeg.flush();
-  const vidInput = sSubLeg.nodes().find((n) => n.props?.testID === 'b6-video-file-id-input');
-  assert.ok(vidInput, 'Must provide videoFileId input/binding');
-  vidInput.props.onChangeText(SUBLEG_VIDEO_ID);
+  await sSubLeg.tap('b6-pick-video');
   await sSubLeg.flush();
 
   await sSubLeg.tap('b6-submit-clip');

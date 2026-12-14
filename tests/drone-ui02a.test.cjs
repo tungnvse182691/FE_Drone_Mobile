@@ -123,11 +123,23 @@ test('UI02A bounded band labels never mutate wire values and unknown has neutral
   } s.unmount();
 });
 
-test('UI02A Home uses neutral task heading and no Base64 version on card', async () => {
-  const t = fixture('SUBMITTED'); const s = drone('home', { listOperatorSurveyTasksReal: async () => ({ items: [t], nextCursor: null }) });
-  s.render(); await s.flush(); assert.match(text(s), /Nhiệm vụ khảo sát/); assert.equal(s.nodes().find(n => (n.type === 'OperatorTaskRow' || n.type?.name === 'OperatorTaskRow')).props.task.scope[0].targetBand, 'SURFACE');
-  assert.equal(s.nodes().find(n => (n.type === 'OperatorTaskRow' || n.type?.name === 'OperatorTaskRow')).props.task.status, 'SUBMITTED', 'Submitted remains distinct from Completed');
-  assert.doesNotMatch(JSON.stringify(s.nodes().filter(n => n.type === 'Text')), /Việc cần làm|AAAAAAAAAAE=/); s.unmount();
+test('UI02A Home uses neutral mission heading and no Base64 version on card', async () => {
+  const s = drone('home', {}, {
+    modules: {
+      '../../src/api/droneB6Api': {
+        droneB6MissionKey: (p, m) => `${p}:${m}`,
+        listDroneMissionsM15: async () => ({
+          items: [{ missionId: id(2), projectId: id(3), routeId: id(4), routeName: 'Tuyến ĐH.05', legs: [{ legId: id(5), fromM: 0, toM: 100, stripId: 'A' }], state: 'IN_PROGRESS', version: 'AAAAAAAAAAE=' }],
+          nextCursor: null,
+        }),
+      },
+    },
+  });
+  s.render(); await s.flush();
+  assert.match(text(s), /Chuyến bay khảo sát/);
+  assert.match(text(s), /Tuyến ĐH\.05/);
+  assert.doesNotMatch(JSON.stringify(s.nodes().filter(n => n.type === 'Text')), /Việc cần làm|AAAAAAAAAAE=/);
+  s.unmount();
 });
 
 test('UI02A Work Package shows video-only guidance; Profile labels local queue', async () => {

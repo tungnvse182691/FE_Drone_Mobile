@@ -21,19 +21,24 @@ test('Operator decline summary follows validated receipt without refetching a re
   s.unmount();
 });
 
-test('DRONE-ANDROID-01 Home names the task-list shortcut honestly and keeps its destination', async () => {
+test('DRONE-ANDROID-01 Home names the mission-list shortcut honestly and keeps its destination', async () => {
   const routes = [];
-  const s = drone('home', { listOperatorSurveyTasksReal: async () => ({ items: [], nextCursor: null }) }, {
+  const s = drone('home', {}, {
     moduleFactories: { 'expo-router': ({ modules }) => ({ ...modules['expo-router'], useRouter:()=>({ push: route => routes.push(route) }) }) },
+    modules: {
+      '../../src/api/droneB6Api': {
+        droneB6MissionKey: (p, m) => `${p}:${m}`,
+        listDroneMissionsM15: async () => ({ items: [], nextCursor: null }),
+      },
+    },
   });
   s.render(); await s.flush();
-  const shortcut = s.nodes().find(n => n.type === 'AnimatedPressable' && n.props.accessibilityLabel === 'Xem tất cả nhiệm vụ khảo sát');
-  assert.ok(shortcut, 'task-list shortcut must not promise SD ingestion');
+  const shortcut = s.nodes().find(n => n.type === 'AnimatedPressable' && n.props.testID === 'open-b6-missions');
+  assert.ok(shortcut, 'mission-list shortcut must not promise SD ingestion');
   assert.doesNotMatch(allText(s), /Nạp thẻ SD/);
-  // UI03 omits unavailable telemetry instead of repeating empty placeholders.
   assert.doesNotMatch(allText(s), /Thời tiết:|Thiết bị:|An toàn bay|Sẵn sàng bay/);
-  assert.match(allText(s), /Đã tải/);
-  shortcut.props.onPress(); assert.equal(routes.at(-1), '/(drone)/requests');
+  shortcut.props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), { pathname: '/(drone)/requests', params: { mode: 'b6' } });
   s.unmount();
 });
 

@@ -2,10 +2,11 @@ import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useEffect, useRef, useState } from 'react';
 
-import { ImageBackground, ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ImageBackground, ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { RecordingDateTimeField } from '../../src/components/drone/RecordingDateTimeField';
@@ -29,8 +30,84 @@ import {
   buildReplaceTelemetryClipInput,
   classifyDroneB6WriteError,
   getDroneMissionCoverageM19,
+  getDroneMissionDetailM16,
+  uploadB6MissionFileM25ToM29,
   type DroneMissionCoverageM19,
 } from '../../src/api/droneB6Api';
+
+function sha256HexBytes(input: Uint8Array): string {
+  const k = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bitLen = input.byteLength * 8;
+  const paddedLen = Math.ceil((input.byteLength + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(input);
+  buf[input.byteLength] = 0x80;
+  for (let i = 0; i < 8; i++) {
+    buf[paddedLen - 8 + i] = Math.floor(bitLen / 2 ** (56 - i * 8)) & 0xff;
+  }
+  const w = new Array<number>(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = ((buf[offset + i * 4] << 24) | (buf[offset + i * 4 + 1] << 16) | (buf[offset + i * 4 + 2] << 8) | buf[offset + i * 4 + 3]) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const x = w[i - 15];
+      const y = w[i - 2];
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (hh + S1 + ch + k[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      hh = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h[0] = (h[0] + a) >>> 0; h[1] = (h[1] + b) >>> 0; h[2] = (h[2] + c) >>> 0; h[3] = (h[3] + d) >>> 0;
+    h[4] = (h[4] + e) >>> 0; h[5] = (h[5] + f) >>> 0; h[6] = (h[6] + g) >>> 0; h[7] = (h[7] + hh) >>> 0;
+  }
+  return h.map((v) => v.toString(16).padStart(8, '0')).join('');
+}
+
+type B6PickedFile = {
+  uri: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  bytes: Uint8Array;
+  checksumSha256: string;
+};
+
+function b6UploadFailureMessage(error: unknown): string {
+  const code = (error as Error | null)?.message ?? '';
+  if (code === 'b6_upload_verification_pending') {
+    return 'Tệp đã tải lên nhưng máy chủ chưa xác minh xong. Chưa gắn clip; vui lòng thử lại sau ít giây.';
+  }
+  if (code.startsWith('b6_upload_verification_')) {
+    return 'Tệp chưa vượt qua bước xác minh toàn vẹn của máy chủ. Vui lòng chọn lại tệp hợp lệ và thử lại.';
+  }
+  if (code.startsWith('b6_file_metadata_')) {
+    return 'Thông tin đối chiếu tệp trên máy chủ không khớp. Vui lòng chọn lại tệp và thử lại.';
+  }
+  if (code === 'b6_etag_required') {
+    return 'Chưa lấy được phiên bản mới nhất của chuyến bay. Vui lòng tải lại chuyến bay trước khi nộp.';
+  }
+  return 'Quá trình tải tệp bị gián đoạn. Tệp đã chọn vẫn được giữ; bấm thử lại để tiếp tục.';
+}
 
 function parseRecordingTime(value: string): Date | null {
   const parts = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(value);
@@ -66,68 +143,209 @@ export default function DroneUploadScreen() {
   >();
   const isB6Mode = params.mode === 'b6';
   const isB6ReplaceTelemetry = params.supplementAction === 'REPLACE_TELEMETRY';
-  const [b6VideoFileId, setB6VideoFileId] = useState(params.existingVideoFileId ?? '');
-  const [b6TelemetryFileId, setB6TelemetryFileId] = useState('');
+  const [b6PickedVideo, setB6PickedVideo] = useState<B6PickedFile | null>(null);
+  const [b6PickedTelemetry, setB6PickedTelemetry] = useState<B6PickedFile | null>(null);
+  const [b6UploadedVideoFileId, setB6UploadedVideoFileId] = useState<string | null>(null);
+  const [b6UploadedTelemetryFileId, setB6UploadedTelemetryFileId] = useState<string | null>(null);
   const [b6Etag, setB6Etag] = useState(params.etag ?? '');
+  const [b6GeometryVersion, setB6GeometryVersion] = useState(params.geometryVersion ?? '');
+  const [b6UploadTargetId, setB6UploadTargetId] = useState(params.uploadTargetId ?? '');
+  const [b6PickingKind, setB6PickingKind] = useState<'VIDEO' | 'TELEMETRY' | null>(null);
   const [b6Submitting, setB6Submitting] = useState(false);
+  const [b6NeedsReload, setB6NeedsReload] = useState(false);
   const [b6StatusMessage, setB6StatusMessage] = useState<string | null>(null);
   const [b6ErrorMessage, setB6ErrorMessage] = useState<string | null>(null);
   const [b6Coverage, setB6Coverage] = useState<DroneMissionCoverageM19 | null>(null);
   const b6LockRef = useRef(false);
   const b6IdemKeyRef = useRef<string | null>(null);
 
-  const b6MissingIdentity = !params.projectId || !params.missionId || !params.legId || !params.uploadTargetId;
+  const b6MissingIdentity = !params.projectId || !params.missionId || !params.legId;
+
+  const pickB6LocalFile = async (kind: 'VIDEO' | 'TELEMETRY') => {
+    if (b6LockRef.current || b6PickingKind) return;
+    setB6PickingKind(kind);
+    setB6ErrorMessage(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: kind === 'VIDEO' ? ['video/*', 'video/mp4', 'video/quicktime'] : ['application/x-subrip', 'text/plain', '*/*'],
+        copyToCacheDirectory: false,
+      });
+      if (result.canceled || !result.assets || result.assets.length === 0) return;
+      const asset = result.assets[0];
+      const buffer = await new File(asset.uri).arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (bytes.byteLength <= 0) {
+        setB6ErrorMessage('Tệp được chọn đang rỗng. Vui lòng chọn tệp hợp lệ.');
+        return;
+      }
+      const picked: B6PickedFile = {
+        uri: asset.uri,
+        name: asset.name?.trim() || (kind === 'VIDEO' ? 'video.mp4' : 'telemetry.srt'),
+        size: typeof asset.size === 'number' && asset.size > 0 ? asset.size : bytes.byteLength,
+        mediaType: asset.mimeType?.trim() || (kind === 'VIDEO' ? 'video/mp4' : 'application/x-subrip'),
+        bytes,
+        checksumSha256: sha256HexBytes(bytes),
+      };
+      if (kind === 'VIDEO') {
+        setB6PickedVideo(picked);
+        setB6UploadedVideoFileId(null);
+      } else {
+        setB6PickedTelemetry(picked);
+        setB6UploadedTelemetryFileId(null);
+      }
+      setB6StatusMessage(null);
+      b6IdemKeyRef.current = null;
+    } catch {
+      setB6ErrorMessage('Không đọc được tệp đã chọn từ thiết bị. Vui lòng thử chọn lại.');
+    } finally {
+      setB6PickingKind(null);
+    }
+  };
+
+  const reloadB6MissionVersion = async (): Promise<{ etag: string; geometryVersion: string; uploadTargetId: string } | null> => {
+    if (!params.projectId || !params.missionId) return null;
+    try {
+      const detail = await getDroneMissionDetailM16(params.projectId, params.missionId);
+      const freshEtag = detail.etag?.trim() || '';
+      const freshGeom = detail.data?.route?.geometryVersion?.trim() || b6GeometryVersion;
+      const freshTarget = detail.data?.uploadTargetId?.trim() || b6UploadTargetId;
+      if (freshEtag) setB6Etag(freshEtag);
+      if (freshGeom) setB6GeometryVersion(freshGeom);
+      if (freshTarget) setB6UploadTargetId(freshTarget);
+      setB6NeedsReload(!freshEtag);
+      if (!freshEtag) return null;
+      return { etag: freshEtag, geometryVersion: freshGeom, uploadTargetId: freshTarget };
+    } catch {
+      setB6NeedsReload(true);
+      return null;
+    }
+  };
 
   const handleB6AttachClip = async () => {
     if (b6LockRef.current || b6MissingIdentity || !params.projectId || !params.missionId || !params.legId) return;
-    const effectiveVideoId = isB6ReplaceTelemetry
-      ? (params.existingVideoFileId || b6VideoFileId).trim()
-      : b6VideoFileId.trim();
-    const effectiveTelemetryId = b6TelemetryFileId.trim();
 
-    if (!effectiveVideoId) {
-      setB6ErrorMessage('Cần mã video đã xác minh trước khi gắn clip.');
+    if (!isB6ReplaceTelemetry && !b6PickedVideo && !b6UploadedVideoFileId) {
+      setB6ErrorMessage('Vui lòng chọn tệp video khảo sát trước khi nộp.');
       return;
     }
-    if (isB6ReplaceTelemetry && !effectiveTelemetryId) {
-      setB6ErrorMessage('Chế độ thay dữ liệu đo bay bắt buộc nhập tệp dữ liệu bay mới đã xác minh.');
-      return;
+    if (isB6ReplaceTelemetry) {
+      if (!params.existingVideoFileId?.trim()) {
+        setB6ErrorMessage('Thiếu thông tin video hiện hành để thay dữ liệu đo bay.');
+        return;
+      }
+      if (!b6PickedTelemetry && !b6UploadedTelemetryFileId) {
+        setB6ErrorMessage('Vui lòng chọn tệp dữ liệu đo bay mới trước khi nộp.');
+        return;
+      }
     }
 
     b6LockRef.current = true;
     setB6Submitting(true);
     setB6ErrorMessage(null);
     setB6StatusMessage(null);
-    if (!b6IdemKeyRef.current) {
-      b6IdemKeyRef.current = `b6-m18-${params.missionId}-${params.legId}-${Date.now()}`;
-    }
 
     try {
+      let effectiveEtag = b6Etag.trim();
+      let effectiveGeometryVersion = b6GeometryVersion.trim();
+      let effectiveUploadTargetId = b6UploadTargetId.trim();
+
+      if (!effectiveEtag || !effectiveUploadTargetId || !effectiveGeometryVersion) {
+        setB6StatusMessage('Đang tải phiên bản mới nhất của chuyến bay...');
+        const refreshed = await reloadB6MissionVersion();
+        if (!refreshed || !refreshed.etag) {
+          setB6StatusMessage(null);
+          setB6ErrorMessage('Chưa lấy được phiên bản mới nhất của chuyến bay. Vui lòng tải lại trước khi nộp.');
+          return;
+        }
+        effectiveEtag = refreshed.etag;
+        effectiveGeometryVersion = refreshed.geometryVersion;
+        effectiveUploadTargetId = refreshed.uploadTargetId;
+      }
+
+      if (!effectiveUploadTargetId) {
+        setB6StatusMessage(null);
+        setB6ErrorMessage('Thiếu đích tải tệp hợp lệ của chuyến bay. Vui lòng tải lại chuyến bay.');
+        return;
+      }
+
+      let effectiveVideoId = isB6ReplaceTelemetry
+        ? params.existingVideoFileId!.trim()
+        : (b6UploadedVideoFileId ?? '');
+
+      if (!isB6ReplaceTelemetry && !effectiveVideoId && b6PickedVideo) {
+        setB6StatusMessage('Đang tải tệp video lên máy chủ và chờ xác minh...');
+        try {
+          const uploadedVideo = await uploadB6MissionFileM25ToM29({
+            purpose: 'SURVEY_VIDEO',
+            projectId: params.projectId,
+            uploadTargetId: effectiveUploadTargetId,
+            fileName: b6PickedVideo.name,
+            mediaType: b6PickedVideo.mediaType,
+            bytes: b6PickedVideo.bytes,
+            checksumSha256: b6PickedVideo.checksumSha256,
+            idempotencyKey: `b6-up-vid-${params.missionId}-${params.legId}-${Date.now()}`,
+          });
+          effectiveVideoId = uploadedVideo.fileId;
+          setB6UploadedVideoFileId(uploadedVideo.fileId);
+        } catch (uploadErr) {
+          setB6StatusMessage(null);
+          setB6ErrorMessage(b6UploadFailureMessage(uploadErr));
+          return;
+        }
+      }
+
+      let effectiveTelemetryId = b6UploadedTelemetryFileId ?? '';
+      if (!effectiveTelemetryId && b6PickedTelemetry) {
+        setB6StatusMessage('Đang tải tệp dữ liệu đo bay lên máy chủ và chờ xác minh...');
+        try {
+          const uploadedTelemetry = await uploadB6MissionFileM25ToM29({
+            purpose: 'TELEMETRY',
+            projectId: params.projectId,
+            uploadTargetId: effectiveUploadTargetId,
+            fileName: b6PickedTelemetry.name,
+            mediaType: b6PickedTelemetry.mediaType,
+            bytes: b6PickedTelemetry.bytes,
+            checksumSha256: b6PickedTelemetry.checksumSha256,
+            idempotencyKey: `b6-up-tel-${params.missionId}-${params.legId}-${Date.now()}`,
+          });
+          effectiveTelemetryId = uploadedTelemetry.fileId;
+          setB6UploadedTelemetryFileId(uploadedTelemetry.fileId);
+        } catch (uploadErr) {
+          setB6StatusMessage(null);
+          setB6ErrorMessage(b6UploadFailureMessage(uploadErr));
+          return;
+        }
+      }
+
+      if (!b6IdemKeyRef.current) {
+        b6IdemKeyRef.current = `b6-m18-${params.missionId}-${params.legId}-${Date.now()}`;
+      }
+
       const payload =
         isB6ReplaceTelemetry && params.replacesClipId
           ? buildReplaceTelemetryClipInput({
               existingVideoFileId: effectiveVideoId,
               newTelemetryFileId: effectiveTelemetryId,
               replacesClipId: params.replacesClipId,
-              geometryVersion: params.geometryVersion || '',
+              geometryVersion: effectiveGeometryVersion,
             })
           : {
               videoFileId: effectiveVideoId,
               telemetryFileId: effectiveTelemetryId || null,
               replacesClipId: params.replacesClipId || null,
-              geometryVersion: params.geometryVersion || '',
+              geometryVersion: effectiveGeometryVersion,
             };
 
       const res = await attachLegClipM18(params.projectId, params.missionId, params.legId, {
         ...payload,
-        ifMatch: b6Etag || '"v1"',
+        ifMatch: effectiveEtag,
         idempotencyKey: b6IdemKeyRef.current,
       });
       b6IdemKeyRef.current = null;
       if (res.etag) setB6Etag(res.etag);
       setB6StatusMessage(
         res.acceptedPendingCheck
-          ? 'Đã tiếp nhận (202) — clip đang kiểm tra độ phủ, chưa phải kết luận đạt.'
+          ? 'Đã tiếp nhận — clip đang kiểm tra độ phủ, chưa phải kết luận đạt.'
           : 'Đã gắn clip cho chặng.',
       );
       try {
@@ -138,9 +356,21 @@ export default function DroneUploadScreen() {
       }
     } catch (err) {
       const classified = classifyDroneB6WriteError(err);
-      setB6ErrorMessage(classified.message);
-      if (classified.kind !== 'UNKNOWN_OUTCOME') {
+      if (classified.kind === 'PRECONDITION_FAILED') {
         b6IdemKeyRef.current = null;
+        const refreshed = await reloadB6MissionVersion();
+        setB6StatusMessage(null);
+        setB6ErrorMessage(
+          refreshed
+            ? 'Phiên bản chuyến bay đã thay đổi và vừa được cập nhật mới nhất. Vui lòng bấm nộp lại để tiếp tục.'
+            : 'Phiên bản chuyến bay đã thay đổi. Vui lòng bấm tải lại chuyến bay trước khi nộp.',
+        );
+      } else {
+        setB6StatusMessage(null);
+        setB6ErrorMessage(classified.message);
+        if (classified.kind !== 'UNKNOWN_OUTCOME') {
+          b6IdemKeyRef.current = null;
+        }
       }
     } finally {
       b6LockRef.current = false;
@@ -776,42 +1006,116 @@ export default function DroneUploadScreen() {
 
             <Card style={styles.card}>
               {!isB6ReplaceTelemetry ? (
-                <>
-                  <Text style={styles.heading}>Video khảo sát đã xác minh</Text>
-                  <TextInput
-                    testID="b6-video-file-id-input"
-                    value={b6VideoFileId}
-                    onChangeText={setB6VideoFileId}
-                    placeholder="Nhập mã tệp video đã xác minh"
-                    placeholderTextColor={colors.secondary}
-                    style={styles.b6Input}
-                  />
-                </>
+                <View style={styles.b6PickerBlock}>
+                  <View style={styles.row}>
+                    <View style={styles.fileIcon}>
+                      <MaterialIcons name="videocam" size={24} color={colors.secondary} />
+                    </View>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={styles.heading}>Video khảo sát (MP4)</Text>
+                      <Text style={styles.caption}>Bắt buộc · Chọn trực tiếp từ thiết bị</Text>
+                    </View>
+                    <AnimatedPressable
+                      testID="b6-pick-video"
+                      accessibilityRole="button"
+                      accessibilityLabel="Chọn tệp video khảo sát"
+                      disabled={b6Submitting || b6PickingKind !== null}
+                      onPress={() => void pickB6LocalFile('VIDEO')}
+                      android_ripple={{ color: operatorAppearance.pressed }}
+                      style={styles.chooseFile}
+                    >
+                      <MaterialIcons name={b6PickedVideo ? 'swap-horiz' : 'add'} size={20} color={colors.secondary} />
+                      <Text style={styles.chooseLabel}>{b6PickedVideo ? 'Đổi tệp' : 'Chọn tệp'}</Text>
+                    </AnimatedPressable>
+                  </View>
+                  {b6PickedVideo ? (
+                    <View style={styles.fileRow}>
+                      <MaterialIcons name="insert-drive-file" size={20} color={colors.secondary} />
+                      <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+                        <Text numberOfLines={2} ellipsizeMode="middle" style={typography.bodyMd}>
+                          {b6PickedVideo.name}
+                        </Text>
+                        <Text style={styles.caption}>
+                          {formatVideoBytes(b6PickedVideo.size)} · {b6UploadedVideoFileId ? 'Đã xác minh trên máy chủ' : 'Sẵn sàng tải lên'}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : (
+                    <Text style={styles.caption}>Chưa chọn tệp video khảo sát.</Text>
+                  )}
+                </View>
               ) : (
                 <Text style={styles.caption}>Video hiện hành được giữ nguyên, không cần tải lại video.</Text>
               )}
 
-              <Text style={styles.heading}>
-                {isB6ReplaceTelemetry ? 'Dữ liệu đo bay mới đã xác minh (bắt buộc)' : 'Dữ liệu đo bay (tùy chọn)'}
-              </Text>
-              <TextInput
-                testID="b6-telemetry-file-id-input"
-                value={b6TelemetryFileId}
-                onChangeText={setB6TelemetryFileId}
-                placeholder="Nhập mã tệp dữ liệu bay đã xác minh"
-                placeholderTextColor={colors.secondary}
-                style={styles.b6Input}
-              />
+              <View style={styles.b6PickerBlock}>
+                <View style={styles.row}>
+                  <View style={styles.fileIcon}>
+                    <MaterialIcons name="description" size={24} color={colors.secondary} />
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={styles.heading}>
+                      {isB6ReplaceTelemetry ? 'Dữ liệu đo bay mới (SRT · bắt buộc)' : 'Dữ liệu đo bay (SRT · tùy chọn)'}
+                    </Text>
+                    <Text style={styles.caption}>Chọn tệp dữ liệu bay từ thiết bị</Text>
+                  </View>
+                  <AnimatedPressable
+                    testID="b6-pick-telemetry"
+                    accessibilityRole="button"
+                    accessibilityLabel="Chọn tệp dữ liệu đo bay"
+                    disabled={b6Submitting || b6PickingKind !== null}
+                    onPress={() => void pickB6LocalFile('TELEMETRY')}
+                    android_ripple={{ color: operatorAppearance.pressed }}
+                    style={styles.chooseFile}
+                  >
+                    <MaterialIcons name={b6PickedTelemetry ? 'swap-horiz' : 'add'} size={20} color={colors.secondary} />
+                    <Text style={styles.chooseLabel}>{b6PickedTelemetry ? 'Đổi tệp' : 'Chọn tệp'}</Text>
+                  </AnimatedPressable>
+                </View>
+                {b6PickedTelemetry ? (
+                  <View style={styles.fileRow}>
+                    <MaterialIcons name="insert-drive-file" size={20} color={colors.secondary} />
+                    <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+                      <Text numberOfLines={2} ellipsizeMode="middle" style={typography.bodyMd}>
+                        {b6PickedTelemetry.name}
+                      </Text>
+                      <Text style={styles.caption}>
+                        {formatVideoBytes(b6PickedTelemetry.size)} · {b6UploadedTelemetryFileId ? 'Đã xác minh trên máy chủ' : 'Sẵn sàng tải lên'}
+                      </Text>
+                    </View>
+                  </View>
+                ) : (
+                  <Text style={styles.caption}>
+                    {isB6ReplaceTelemetry ? 'Chưa chọn tệp dữ liệu đo bay mới.' : 'Chưa chọn tệp dữ liệu đo bay.'}
+                  </Text>
+                )}
+              </View>
+
+              {b6NeedsReload ? (
+                <AnimatedPressable
+                  testID="b6-reload-mission"
+                  accessibilityRole="button"
+                  accessibilityLabel="Tải lại phiên bản chuyến bay"
+                  disabled={b6Submitting}
+                  onPress={() => void reloadB6MissionVersion()}
+                  style={styles.chooseFile}
+                >
+                  <MaterialIcons name="refresh" size={18} color={colors.secondary} />
+                  <Text style={styles.chooseLabel}>Tải lại phiên bản chuyến bay</Text>
+                </AnimatedPressable>
+              ) : null}
 
               <AnimatedPressable
                 testID="b6-submit-clip"
                 accessibilityRole="button"
                 accessibilityLabel="Gắn clip vào chặng bay"
-                disabled={b6Submitting}
+                disabled={b6Submitting || b6PickingKind !== null}
                 onPress={() => void handleB6AttachClip()}
                 style={styles.b6SubmitBtn}
               >
-                <Text style={styles.b6SubmitBtnText}>Gắn clip vào chặng bay</Text>
+                <Text style={styles.b6SubmitBtnText}>
+                  {b6Submitting ? 'Đang tải và xác minh...' : 'Gắn clip vào chặng bay'}
+                </Text>
               </AnimatedPressable>
             </Card>
 
@@ -985,7 +1289,7 @@ const styles=StyleSheet.create({
   completeIcon:{backgroundColor:colors.surfaceAlt},
   topBar:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.screenMargin,paddingVertical:spacing.sm,backgroundColor:reporterTerrain.header,borderBottomWidth:1,borderBottomColor:colors.border},
   topBarCenter:{flex:1,minWidth:0,alignItems:'center'},
-  b6Input:{minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:10,paddingHorizontal:12,color:colors.neutral,backgroundColor:colors.surface},
+  b6PickerBlock:{gap:8},
   b6SubmitBtn:{minHeight:48,borderRadius:12,backgroundColor:colors.primary,alignItems:'center',justifyContent:'center',paddingHorizontal:16},
   b6SubmitBtnText:{...typography.bodyMd,fontFamily:'Roboto-Medium',color:colors.onPrimary},
   b6TimelineBox:{borderTopWidth:1,borderTopColor:colors.border,paddingTop:10,gap:8},

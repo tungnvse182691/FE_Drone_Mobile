@@ -40,6 +40,7 @@ export interface DroneMissionSummaryM15 {
   routeId: string;
   routeName?: string | null;
   projectName?: string | null;
+  dueAt?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -208,6 +209,7 @@ export async function listDroneMissionsM15(
         routeId: item.routeId,
         routeName: typeof item.routeName === 'string' ? item.routeName : null,
         projectName: typeof item.projectName === 'string' ? item.projectName : null,
+        dueAt: typeof item.dueAt === 'string' ? item.dueAt : null,
         legs: Array.isArray(item.legs) ? item.legs : [],
         state: item.state,
         version: item.version,
@@ -335,6 +337,9 @@ export async function attachLegClipM18(
   legId: string,
   input: AttachLegClipInputM18,
 ): Promise<AttachLegClipResultM18> {
+  if (!input.ifMatch || !input.ifMatch.trim()) {
+    throw new Error('b6_etag_required');
+  }
   const body: Record<string, string> = {
     videoFileId: input.videoFileId,
     geometryVersion: input.geometryVersion,
