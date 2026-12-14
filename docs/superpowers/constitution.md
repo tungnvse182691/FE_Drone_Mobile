@@ -16,9 +16,9 @@ Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu c�
 | Analyze | Đối chiếu yêu cầu với mã FE, BE tại phiên bản đã xác định, quyền, hợp đồng và kiểm thử hiện hành. Xử lý mâu thuẫn trước khi sửa phần liên quan. |
 | Implement | Làm từng nhóm đã duyệt, kiểm thử, tự rà soát, lưu mốc cục bộ. Chỉ đẩy lên remote khi có yêu cầu. |
 
-### Điểm dừng của đợt Crew
+### Mốc duyệt và phạm vi tiếp theo
 
-Áp dụng [UI/UX Pro Max](../../.agents/skills/ui-ux-pro-max/SKILL.md) trước mọi công việc giao diện. Xem [thứ tự bàn giao](plans/2026-12-14-crew-home-tasks.md). Dừng trước khi viết code để trưởng nhóm đổi sang Sol 6.2. Khi được tiếp tục, tạo mẫu tương tác độc lập trên Chrome với dữ liệu minh họa. Đợi trưởng nhóm thử, góp ý và duyệt mẫu đã chỉnh trước khi sửa màn thật hoặc kết nối API.
+Mốc đổi model của Task 1 đã qua. Trưởng nhóm duyệt hướng thiết kế Crew tại `1b35a5a` ngày 14/12/2026. Các màn Mobile mới dùng [ảnh chuẩn](../design/crew-390/reference/README.md), [cách dựng](../../skills/DESIGN.md) và [phiếu theo vai trò](../../.agents/skills/roadguard-mobile-ui/assets/screen.md). Dùng [UI/UX Pro Max](../../.agents/skills/ui-ux-pro-max/SKILL.md) và Superpowers. [Kế hoạch ban đầu](plans/2026-12-14-crew-home-tasks.md) lưu thứ tự của đợt Crew. Chỉ dừng duyệt phần thiết kế mới, không lặp bước đổi model. Nghiệm thu mẫu tách riêng với việc giao tích hợp, kiểm API và thử thiết bị.
 
 ## 2. Bảo toàn hành trình và dữ liệu
 
@@ -35,7 +35,7 @@ Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu c�
 - Nền sáng Mineral Stone `#efece6`, nền tối Obsidian `#0e0c0d`, điểm nhấn Solar Orange `#f97316`. Dùng màu chữ, nút và trạng thái đúng từng nền. Màu cam dành cho hành động chính hoặc lựa chọn hiện hành. Kiểm độ tương phản ở cả hai chế độ.
 - Tham khảo Minimal Studio cho phân cấp, khoảng cách và nhóm điều khiển. Tham khảo Optical Frost cho điểm nhấn ngày và lớp nổi. Giữ icon MaterialIcons có nhãn, tránh lớp kính làm mờ chữ, emoji và thẻ lồng nhau. Không nhập màu, nội dung mẫu hay tài nguyên quảng cáo của hai prompt.
 - Mẫu mới ưu tiên phông hệ thống theo DESIGN, SF Pro cho chữ và SF Mono cho mã khi có. Nếu thiếu, ghi rõ phông thay thế và kiểm tra dấu tiếng Việt. Không tự thêm phụ thuộc hoặc tải phông ngoài.
-- Một vùng cuộn dọc chính. Vùng chạm ít nhất 48 × 48, ô nhập từ 16, tôn trọng cỡ chữ hệ thống, bàn phím và vùng an toàn. Giữ đủ bốn đích Trang chủ, Công việc, Đồng bộ, Hồ sơ. Đảm bảo nội dung cuối cuộn được qua thanh dưới.
+- Một vùng cuộn dọc chính. Vùng chạm ít nhất 48 × 48, ô nhập từ 16, tôn trọng cỡ chữ hệ thống, bàn phím và vùng an toàn. Riêng Crew giữ đủ bốn đích Trang chủ, Công việc, Đồng bộ, Hồ sơ. Vai trò khác dùng các đích đã xác nhận của vai trò đó. Đảm bảo nội dung cuối cuộn được qua thanh dưới.
 
 ## 4. Chrome và thiết bị
 
