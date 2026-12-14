@@ -2,6 +2,8 @@
 
 Dùng cho [phiếu dựng màn](../assets/screen.md) khi cần dữ liệu. Ví dụ dưới dựa trên **hợp đồng đích** `RoadGuard-B3-B4-20261214/MOBILE` ngày 14/12/2026. B3 có mã cục bộ, B4 là thiết kế, M10 thuộc B5. Các ví dụ không chứng minh server đã mở endpoint. Phiên mới cần tìm gói được giao và mã BE tương ứng, đọc [quy tắc triển khai](../../../../skills/roadguard/SKILL.md) và ghi SHA, phần chưa commit. Nếu thiếu, đánh dấu khoảng trống, tiếp tục mẫu độc lập. Không lấy payload từ ảnh.
 
+**Cách tra mã.** Trong gói này, `M14`, `M18` và các mã M khác chính là giá trị `operationId` trong OpenAPI. Ví dụ tìm `operationId: M18` để đọc yêu cầu nộp clip, sau đó tìm cùng giá trị trong `ui-flow.yaml`. Thao tác đồng bộ nguồn dùng tên đầy đủ `be_post_projects_projectId_offline_sync`.
+
 ## Quy trình nhỏ nhất cho một nút
 
 1. Xác định vai trò, nhóm route, nơi mở và ID tài nguyên. Mở màn thật và caller. Đọc `MOBILE.md` → `API-INDEX.md` → `openapi.yaml` (method, path, headers, required, nullable, schema thành công và lỗi) → `ui-flow.yaml` (operationId, quyền và nhánh phục hồi) → `test-cases.json`. So với controller, DTO, guard và workflow ở BE đã pin. Nếu gói đổi, tra lại theo chức năng, không dựa riêng vào số M.

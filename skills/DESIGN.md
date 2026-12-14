@@ -99,7 +99,7 @@ Clip hiện tại
 
 ### Nền tảng ứng dụng hiện hữu
 
-Các giá trị gold, Roboto và bo góc cũ dưới đây thuộc màn native chưa chuyển đổi. Màn mới dùng mục 1A–1B. Giữ quy tắc thương hiệu, component và quyền trên cả hai.
+Các giá trị gold, Roboto và bo góc cũ dưới đây thuộc màn native chưa chuyển đổi. Màn mới dùng mục 1A–1C. Giữ quy tắc thương hiệu, component và quyền trên cả hai.
 
 - Bê tông Hoàng Hải; Splash/Loading dùng `assets/logo_hoanghai.png` đầy đủ tên/slogan. Màn nội bộ/AppHeader/login/App Icon dùng `assets/logo_hoanghai_icon.png` chỉ biểu tượng xe bồn, không chữ.
 - Android-first, Expo Router hiện hành, shared `AppHeader`/`SafeAreaScreen`/`Card`/`Button`/`BottomNav`/badge. Tái dùng component/variant trước khi tạo mới; không đổi default toàn app để sửa riêng một màn.
@@ -162,7 +162,7 @@ Các giá trị gold, Roboto và bo góc cũ dưới đây thuộc màn native c
 
 ## 6. Quyết định cho các màn native chưa chuyển đổi
 
-OP-UI-05/06 giữ nguyên trong phạm vi cũ. Mẫu mới của Operator theo mục 1A–1B. Khi chuyển đổi, giữ guard, chức năng, quyền và dữ liệu của màn hiện hành đến khi có hợp đồng thay thế được xác nhận.
+OP-UI-05/06 giữ nguyên trong phạm vi cũ. Mẫu mới của Operator theo mục 1A–1C. Khi chuyển đổi, giữ guard, chức năng, quyền và dữ liệu của màn hiện hành đến khi có hợp đồng thay thế được xác nhận.
 
 ### Operator OP-UI-05 — owner 04/11/2026
 

@@ -4,7 +4,7 @@
 
 ## Trước khi dựng
 
-- [ ] Ghi vai trò, chế độ làm việc, ID, đường vào/ra và quyền trong [phiếu](../skills/roadguard-mobile-ui/assets/screen.md). Chọn một [ảnh chuẩn](../../docs/design/crew-390/reference/README.md) và nêu khác biệt theo công việc. Ưu tiên chuẩn mới trong DESIGN mục 1A–1B cho màn mới. Không đổi màn cũ ngoài phạm vi.
+- [ ] Ghi vai trò, chế độ làm việc, ID, đường vào/ra và quyền trong [phiếu](../skills/roadguard-mobile-ui/assets/screen.md). Chọn một [ảnh chuẩn](../../docs/design/crew-390/reference/README.md) và nêu khác biệt theo công việc. Ưu tiên chuẩn mới trong DESIGN mục 1A–1C cho màn mới. Không đổi màn cũ ngoài phạm vi.
 - [ ] Với mỗi số, nhãn và nút, xác định nguồn hoặc fixture. Đối chiếu [API](../skills/roadguard-mobile-ui/references/api.md), phiên bản, quyền, trạng thái khi thiếu dữ liệu và điều kiện xác nhận. Bỏ số không có nguồn. Không thêm tab, nút lưới demo, công cụ thử hoặc công tắc giao diện ở header.
 - [ ] Chọn sheet cho một quyết định ngắn. Chọn trang riêng khi cần nhiều bước, nhập dài, camera hoặc bản đồ chính. Không dùng popup chồng popup.
 
