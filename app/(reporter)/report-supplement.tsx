@@ -1,7 +1,7 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { preserveReporterPhoto } from '../../src/api/reporterLocalMedia';
 import { useReporterPhotoLocation } from '../../src/api/photoLocation';
-import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -31,7 +31,6 @@ import {
   type ReporterSupplementRequestDto,
 } from '../../src/api/reporterApi';
 import {
-  isValidCaptureAccuracy,
   supplementReasonLabel,
 } from '../../src/api/reporterR4Api';
 import {
@@ -64,17 +63,13 @@ function formatTime(iso: string) {
 
 export default function ReporterReportSupplementScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ reportId?: string; supplementRequestId?: string; reasonCode?: string; message?: string }>();
+  const params = useLocalSearchParams<{ reportId?: string; supplementRequestId?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
-  const [supplementRequest, setSupplementRequest] = useState<ReporterSupplementRequestDto | null>(() =>
-    typeof params.supplementRequestId === 'string' && params.supplementRequestId
-      ? {
-          requestId: params.supplementRequestId,
-          reasonCode: typeof params.reasonCode === 'string' && params.reasonCode ? params.reasonCode : 'UNKNOWN',
-          message: typeof params.message === 'string' && params.message ? params.message : null,
-        }
-      : null,
-  );
+  const requestedSupplementId = typeof params.supplementRequestId === 'string' && params.supplementRequestId.trim()
+    ? params.supplementRequestId.trim()
+    : null;
+  const [supplementRequest, setSupplementRequest] = useState<ReporterSupplementRequestDto | null>(null);
+  const [m13Status, setM13Status] = useState<'loading' | 'loaded' | 'error'>('loading');
   const [dispatchedLocked, setDispatchedLocked] = useState(false);
 
   const activeEmail = useAuthStore(state => isReporterSession(state) ? state.user?.phone_or_email : undefined);
@@ -130,6 +125,7 @@ export default function ReporterReportSupplementScreen() {
     if (!isCurrent()) return;
     setRestored(false); setReport(null); setExpectedVersion(null); setLoadedAt(null);
     setDescription(''); setPhotos([]); setCoords(null); setCameraOpen(false);
+    setSupplementRequest(null); setM13Status('loading');
     metadata.current = new Map(); completed.current = false; submittingRef.current = false;
     setPhase('loading'); setDataScope(scope.key);
     if (!reportId || !isReporterSession(useAuthStore.getState())) {
@@ -141,17 +137,27 @@ export default function ReporterReportSupplementScreen() {
     try {
       const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
-      const m13 = typeof getReporterProgressReal === 'function'
-        ? await getReporterProgressReal(reportId).catch(() => null)
-        : null;
+      let nextM13Status: 'loaded' | 'error' = 'loaded';
+      let nextSupplementRequest: ReporterSupplementRequestDto | null = null;
+      if (typeof getReporterProgressReal === 'function') {
+        try {
+          const m13 = await getReporterProgressReal(reportId);
+          nextSupplementRequest = m13?.supplementRequest ?? null;
+          nextM13Status = 'loaded';
+        } catch {
+          nextSupplementRequest = null;
+          nextM13Status = 'error';
+        }
+      } else if (requestedSupplementId) {
+        nextM13Status = 'error';
+      }
       if (!isCurrent()) return;
       const draft = await useReporterStore.getState().restoreStartedCommand();
       if (!isCurrent()) return;
       if (draft && draft.targetReportId !== reportId) throw { code: 'draft_locked' };
       setReport(found.report);
-      if (m13?.supplementRequest) {
-        setSupplementRequest(m13.supplementRequest);
-      }
+      setM13Status(nextM13Status);
+      setSupplementRequest(nextSupplementRequest);
       setDispatchedLocked(false);
       setExpectedVersion(draft?.ifMatch ?? found.etag);
       setDescription(draft?.description ?? '');
@@ -166,7 +172,23 @@ export default function ReporterReportSupplementScreen() {
       setPhase('failed');
       setError('Chưa đọc được phản ánh hoặc lệnh đang gửi. Dữ liệu cũ vẫn được giữ; thử tải lại khi kết nối sẵn sàng.');
     }
-  }, [reportId, activeEmail, scope.key]);
+  }, [reportId, activeEmail, scope.key, requestedSupplementId]);
+
+  const retryM13 = useCallback(async () => {
+    const isCurrent = scope.capture();
+    if (!isCurrent() || !reportId || typeof getReporterProgressReal !== 'function') return;
+    setM13Status('loading');
+    try {
+      const m13 = await getReporterProgressReal(reportId);
+      if (!isCurrent()) return;
+      setSupplementRequest(m13?.supplementRequest ?? null);
+      setM13Status('loaded');
+    } catch {
+      if (!isCurrent()) return;
+      setSupplementRequest(null);
+      setM13Status('error');
+    }
+  }, [reportId, scope.key]);
 
   useFocusEffect(useCallback(() => {
     if (pickerScope.current === scope.key) {
@@ -276,24 +298,22 @@ export default function ReporterReportSupplementScreen() {
     if (dispatchedLocked) {
       setError('Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.'); return;
     }
-    if (!draftLocked) {
-      const inputs = photoInputs();
-      const message = reporterCaptureError(inputs, true);
-      if (message) { setError(message); return; }
-      if (supplementRequest) {
-        const primary = inputs[0];
-        if (primary?.locationSource !== 'CAPTURE' || !isValidCaptureAccuracy(primary?.photoLocation?.accuracyMeters)) {
-          setError('Bổ sung theo yêu cầu W09 bắt buộc ảnh đầu tiên chụp mới tại hiện trường với sai số GPS từ 0 đến 60 m.');
-          return;
-        }
-      }
+    if (m13Status !== 'loaded') {
+      setError('Chưa xác nhận được yêu cầu bổ sung (M13). Vui lòng thử tải lại trước khi gửi để tránh sai điều kiện W09.');
+      return;
     }
+    const requiresW09Gps = Boolean(supplementRequest);
+    const inputs = photoInputs();
+    const message = draftLocked
+      ? (requiresW09Gps ? validatePrimaryCaptureEvidence(inputs[0]) : null)
+      : reporterCaptureError(inputs, true, { requirePrimaryGps: requiresW09Gps });
+    if (message) { setError(message); return; }
     submittingRef.current = true;
     setError(null); setPhase('submitting'); setSubmitProgress(null);
     try {
       if (!isCurrent()) return;
-      await useReporterStore.getState().savePendingDraft({ description: description.trim(), photos: photoInputs(), coords,
-        targetReportId: reportId, ifMatch: expectedVersion, capturePolicy: REPORTER_CAPTURE_POLICY, submitRequested: true });
+      await useReporterStore.getState().savePendingDraft({ description: description.trim(), photos: inputs, coords,
+        targetReportId: reportId, supplementRequestId: supplementRequest?.requestId, ifMatch: expectedVersion, capturePolicy: REPORTER_CAPTURE_POLICY, submitRequested: true });
       if (!isCurrent()) return;
       const id = await useReporterStore.getState().submitPendingDraft({ isCurrent,
         onProgress: progress => { if (isCurrent()) setSubmitProgress(progress); } });
@@ -308,6 +328,20 @@ export default function ReporterReportSupplementScreen() {
         setDispatchedLocked(true);
         setError('Phản ánh đã được điều phối xử lý (409), không thể gửi bổ sung thêm.');
         setPhase('ready');
+        void getOwnReportReal(reportId).then((latest) => {
+          if (isCurrent()) {
+            setReport(latest.report);
+            setLoadedAt(new Date().toISOString());
+          }
+        }).catch(() => {});
+        if (typeof getReporterProgressReal === 'function') {
+          void getReporterProgressReal(reportId).then((m13) => {
+            if (isCurrent()) {
+              setSupplementRequest(m13?.supplementRequest ?? null);
+              setM13Status('loaded');
+            }
+          }).catch(() => {});
+        }
         return;
       }
       const saved = useReporterStore.getState().pendingDraft;
@@ -329,16 +363,20 @@ export default function ReporterReportSupplementScreen() {
     if (!isCurrent()) return;
     setError(null);
     try {
-      const [found, m13] = await Promise.all([
-        getOwnReportReal(reportId),
-        typeof getReporterProgressReal === 'function'
-          ? getReporterProgressReal(reportId).catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
       setReport(found.report); setLoadedAt(new Date().toISOString());
-      if (m13) {
-        setSupplementRequest(m13.supplementRequest ?? null);
+      if (typeof getReporterProgressReal === 'function') {
+        try {
+          const m13 = await getReporterProgressReal(reportId);
+          if (!isCurrent()) return;
+          setSupplementRequest(m13?.supplementRequest ?? null);
+          setM13Status('loaded');
+        } catch {
+          if (!isCurrent()) return;
+          setSupplementRequest(null);
+          setM13Status('error');
+        }
       }
       setNotice('Đã đọc bản mới nhất để xem xét; dữ liệu này không xác nhận kết quả lệnh. Nội dung, phiên bản và khóa lệnh cũ vẫn được giữ; chưa thể gửi nội dung khác bằng lệnh này.');
     } catch {
@@ -377,7 +415,31 @@ export default function ReporterReportSupplementScreen() {
         </View>
       ) : null}
 
-      {supplementRequest ? (
+      {m13Status === 'loading' && report ? (
+        <View testID="m13-supplement-loading" style={styles.card}>
+          <Text style={[typography.caption, styles.cardMeta]}>Đang kiểm tra trạng thái yêu cầu bổ sung (M13)…</Text>
+        </View>
+      ) : null}
+
+      {m13Status === 'error' && report ? (
+        <View testID="m13-supplement-error" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="cloud-off" size={18} color={colors.warning} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>Không tải được yêu cầu bổ sung (M13)</Text>
+          </View>
+          <Text style={[typography.caption, styles.conflictText]}>
+            Chưa xác định được phản ánh có đang yêu cầu bổ sung W09 hay không. Không chuyển sang bổ sung tự nguyện; vui lòng thử lại.
+          </Text>
+          <Button
+            testID="retry-m13-supplement"
+            variant="secondary"
+            title="Thử lại"
+            onPress={() => void retryM13()}
+          />
+        </View>
+      ) : null}
+
+      {m13Status === 'loaded' && supplementRequest ? (
         <View testID="w09-request-context" style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
             <MaterialIcons name="warning-amber" size={18} color={colors.warning} />
@@ -454,35 +516,6 @@ export default function ReporterReportSupplementScreen() {
             Chỉ tạo bản mới sau khi máy chủ từ chối lần gửi đầu và dữ liệu hiện hành chứng minh chưa có ảnh của lệnh đó.
             Kết quả chưa rõ cần đối soát; không tự đổi khóa hay phiên bản.
           </Text> : null}
-        </View>
-      ) : null}
-
-      {supplementRequest ? (
-        <View testID="w09-request-context" style={styles.conflictCard}>
-          <View style={styles.conflictHeader}>
-            <MaterialIcons name="warning-amber" size={18} color={colors.warning} />
-            <Text style={[typography.labelLg, styles.conflictTitle]}>
-              {supplementReasonLabel(supplementRequest.reasonCode)}
-            </Text>
-          </View>
-          {supplementRequest.message ? (
-            <Text style={[typography.bodyMd, styles.conflictText]}>{supplementRequest.message}</Text>
-          ) : null}
-          <Text style={[typography.caption, styles.conflictText]}>
-            Chụp ảnh hiện trường mới với GPS từ 0 đến 60 m cho ảnh đầu tiên (không dùng lại ảnh cũ).
-          </Text>
-        </View>
-      ) : null}
-
-      {dispatchedLocked ? (
-        <View testID="supplement-dispatched-notice" style={styles.conflictCard}>
-          <View style={styles.conflictHeader}>
-            <MaterialIcons name="lock-outline" size={18} color={colors.warning} />
-            <Text style={[typography.labelLg, styles.conflictTitle]}>Phản ánh đã được điều phối</Text>
-          </View>
-          <Text style={[typography.caption, styles.conflictText]}>
-            Phản ánh này đã được điều phối xử lý nên chức năng gửi bổ sung đã đóng.
-          </Text>
         </View>
       ) : null}
 
@@ -576,7 +609,7 @@ export default function ReporterReportSupplementScreen() {
             onPress={() => void submit()}
             loading={phase === 'submitting'}
             progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
-            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict' || dispatchedLocked}
+            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict' || dispatchedLocked || m13Status !== 'loaded'}
           />
         </>
       ) : null}

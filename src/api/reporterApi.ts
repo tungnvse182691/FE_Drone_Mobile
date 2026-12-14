@@ -33,6 +33,7 @@ import type {
 } from '../types/reporterReport';
 import type { TokenPair } from './client';
 import { parseProblemDetails } from './problemDetails';
+import { validatePrimaryEvidenceList } from './reporterValidation';
 import { otpDeadlines, parseOtpExpiry } from './reporterOtp';
 import { authRequest } from './authRateLimit';
 import { AxiosError, AxiosHeaders, CanceledError, type AxiosResponse } from 'axios';
@@ -474,6 +475,10 @@ export async function submitReportReal(
   request: CreateReporterReportRequestDto,
   idempotencyKey: string,
 ): Promise<{ report: ReporterReportResponseDto; etag: string }> {
+  const primaryError = validatePrimaryEvidenceList(request.evidence);
+  if (primaryError) {
+    throw Object.assign(new Error(primaryError), { code: 'validation_error', status: 400 });
+  }
   const response = await apiClient.post<ReporterReportResponseDto>(
     '/reports',
     request,

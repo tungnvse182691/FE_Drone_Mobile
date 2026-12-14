@@ -1,4 +1,5 @@
 const {capturePhoto}=require('./helpers/roadfe-screen.cjs');
+const {validCaptureGpsMock}=require('./helpers/reporter-capture-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const flatten=s=>Array.isArray(s)?Object.assign({},...s.filter(Boolean).map(flatten)):s??{};
@@ -27,8 +28,8 @@ test('photo status link has breathing room and a trailing chevron',async()=>{
 
 test('submitting hides the status link until the operation settles',async()=>{
  const gate=deferred();
- const s=screen('app/(reporter)/report.tsx',{pick:async()=>({canceled:false,assets:[{uri:'content://qa/image.jpg',name:'image.jpg',mimeType:'image/jpeg'}]})});
- s.h.login();s.render();await s.flush();await capturePhoto(s);await s.flush();s.input('Mô tả hiện trạng','QA nứt tấm bê tông');
+ const s=screen('app/(reporter)/report.tsx',{gps:validCaptureGpsMock(),pick:async()=>({canceled:false,assets:[{uri:'content://qa/image.jpg',name:'image.jpg',mimeType:'image/jpeg'}]})});
+ s.h.login();s.render();await s.flush();await s.tap('add-photo');await s.flush();await capturePhoto(s);await s.flush();s.input('Mô tả hiện trạng','QA nứt tấm bê tông');
  s.reporter.useReporterStore.getState().submitPendingDraft=()=>gate.promise;
  const pending=s.press('Gửi phản ánh');await s.flush();
  assert.ok(!s.nodes().some(n=>n.props.testID==='open-photo-status'));

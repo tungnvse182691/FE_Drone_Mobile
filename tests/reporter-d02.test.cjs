@@ -1,4 +1,4 @@
-const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
+const {cameraDraftFixture,DEFAULT_CAPTURE_GPS}=require('./helpers/reporter-capture-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {harness,deferred,seedLegacyDraft}=require('./helpers/roadfe-screen.cjs');
 const input={description:'QA verification',photos:[{uri:'file://qa.png',fileName:'qa.png',mediaType:'image/png',capturedAt:'2026-11-02T00:00:00Z'}],coords:null,submitRequested:true};
@@ -25,7 +25,7 @@ test('one submit survives a temporary verification GET failure without replaying
 test('legacy three photos upload concurrently with at most two active transfers and one report dispatch',async()=>{
  const {h,store,uploads}=setup();const put=uploads.uploadTransport.putPart;const gate=deferred();let active=0,max=0,started=0;
  uploads.uploadTransport.putPart=async(...args)=>{active++;max=Math.max(max,active);started++;await gate.promise;try{return await put(...args);}finally{active--;}};
- await seedLegacyDraft(h,{...input,submitRequested:true,photos:Array.from({length:3},(_,i)=>({...input.photos[0],uri:`file://photo${i}.png`,fileName:`photo${i}.png`}))});
+ await seedLegacyDraft(h,{...input,coords:DEFAULT_CAPTURE_GPS,submitRequested:true,photos:Array.from({length:3},(_,i)=>({...input.photos[0],uri:`file://photo${i}.png`,fileName:`photo${i}.png`,...(i===0?{photoLocation:DEFAULT_CAPTURE_GPS,locationSource:'CAPTURE'}:{photoLocation:null,locationSource:'UNKNOWN'})}))});
  const pending=store.getState().submitPendingDraft();
  await new Promise(r=>setTimeout(r,80));const overlapping=started;gate.resolve();await pending;
  assert.equal(overlapping,2);assert.equal(max,2);
@@ -84,8 +84,8 @@ test('D02 new zero-photo submit rejects at admission and never calls report muta
 test('D02 legacy 1, 2, and 3 photos are verified and bound to report request evidence',async()=>{
  for(const count of [1,2,3]){
   const {h,store}=setup();
-  const photos=Array.from({length:count},(_,i)=>({uri:`file://photo_${i}.png`,fileName:`photo_${i}.png`,mediaType:'image/png',capturedAt:'2026-11-02T00:00:00Z'}));
-  await seedLegacyDraft(h,{...input,photos,submitRequested:true});
+  const photos=Array.from({length:count},(_,i)=>({uri:`file://photo_${i}.png`,fileName:`photo_${i}.png`,mediaType:'image/png',capturedAt:'2026-11-02T00:00:00Z',...(i===0?{photoLocation:DEFAULT_CAPTURE_GPS,locationSource:'CAPTURE'}:{photoLocation:null,locationSource:'UNKNOWN'})}));
+  await seedLegacyDraft(h,{...input,coords:DEFAULT_CAPTURE_GPS,photos,submitRequested:true});
   const reportId=await store.getState().submitPendingDraft();
   assert.equal(reportId,'report');
   const reportCalls=h.calls.filter(c=>c[0]==='report');

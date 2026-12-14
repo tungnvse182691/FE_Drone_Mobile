@@ -13,6 +13,12 @@
 
 import { apiClient } from './client';
 import { uuidv4 } from '../utils/uuid';
+import {
+  REPORTER_GPS_ACCURACY_MIN_METERS,
+  REPORTER_GPS_ACCURACY_MAX_METERS,
+  isValidPrimaryCaptureAccuracy,
+  validatePrimaryEvidenceList,
+} from './reporterValidation';
 import type {
   CreateReporterReportRequestDto,
   OwnReportDto,
@@ -26,8 +32,7 @@ import type { MapCircle, MapMarker } from '../components/map/RoadGuardMapLibre';
 // Constants & Types
 // ---------------------------------------------------------------------------
 
-export const REPORTER_GPS_ACCURACY_MIN_METERS = 0;
-export const REPORTER_GPS_ACCURACY_MAX_METERS = 60;
+export { REPORTER_GPS_ACCURACY_MIN_METERS, REPORTER_GPS_ACCURACY_MAX_METERS };
 
 export type M12RoutingStatus = 'UNASSIGNED' | 'ASSIGNED';
 
@@ -220,51 +225,19 @@ export function mergeReportPagesR4(pages: readonly OwnReportPageDto[]): OwnRepor
 // ---------------------------------------------------------------------------
 
 export function isValidCaptureAccuracy(accuracyMeters: unknown): accuracyMeters is number {
-  return (
-    typeof accuracyMeters === 'number' &&
-    Number.isFinite(accuracyMeters) &&
-    accuracyMeters >= REPORTER_GPS_ACCURACY_MIN_METERS &&
-    accuracyMeters <= REPORTER_GPS_ACCURACY_MAX_METERS
-  );
+  return isValidPrimaryCaptureAccuracy(accuracyMeters);
 }
 
 /**
- * Validates M11 primary evidence rule:
+ * Validates M11 primary evidence rule via the shared reporterValidation rule:
  * - At least 1 photo (NEVER enforces Crew's 3–5 photo rule).
  * - evidence[0] MUST have locationSource === 'CAPTURE' and finite coordinates
- *   with 0 <= accuracyMeters <= 60 (rejects 60.0001, negative, missing, EXIF, MANUAL).
+ *   with 0 <= accuracyMeters <= 60 (rejects 60.0001, negative, missing, EXIF, UNKNOWN, MANUAL).
  */
 export function validateM11PrimaryEvidence(
   evidence: readonly ReportEvidenceInputDto[] | null | undefined,
 ): string | null {
-  if (!Array.isArray(evidence) || evidence.length === 0) {
-    return 'Cần ít nhất một ảnh hiện trường cho phản ánh.';
-  }
-  const primary = evidence[0];
-  if (!primary?.fileId) {
-    return 'Ảnh đầu tiên thiếu mã tệp đã xác minh.';
-  }
-  if (primary.locationSource !== 'CAPTURE') {
-    return 'Ảnh đầu tiên bắt buộc chụp trực tiếp tại hiện trường (nguồn CAPTURE), không dùng EXIF hoặc nhập tay.';
-  }
-  const loc = primary.location;
-  if (
-    !loc ||
-    typeof loc.latitude !== 'number' ||
-    !Number.isFinite(loc.latitude) ||
-    loc.latitude < -90 ||
-    loc.latitude > 90 ||
-    typeof loc.longitude !== 'number' ||
-    !Number.isFinite(loc.longitude) ||
-    loc.longitude < -180 ||
-    loc.longitude > 180
-  ) {
-    return 'Ảnh đầu tiên thiếu tọa độ GPS hợp lệ.';
-  }
-  if (!isValidCaptureAccuracy(loc.accuracyMeters)) {
-    return 'Sai số GPS của ảnh đầu tiên phải nằm trong khoảng 0 đến 60 m.';
-  }
-  return null;
+  return validatePrimaryEvidenceList(evidence);
 }
 
 /**

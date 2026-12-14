@@ -59,8 +59,10 @@ function makeMockApiClient(handlers = {}) {
 function loadReporterR4(handlers = {}) {
   const { client, calls } = makeMockApiClient(handlers);
   let seq = 0;
+  const validationMod = loadTsModule('src/api/reporterValidation.ts');
   const mod = loadTsModule('src/api/reporterR4Api.ts', {
     './client': { apiClient: client },
+    './reporterValidation': validationMod,
     '../utils/uuid': { uuidv4: () => `00000000-0000-4000-8000-00000000000${++seq}` },
   });
   return { mod, calls };

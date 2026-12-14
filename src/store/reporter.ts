@@ -1,4 +1,4 @@
-import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY } from '../api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, validatePrimaryEvidenceList, REPORTER_CAPTURE_POLICY } from '../api/reporterValidation';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { appStorage } from './storage';
@@ -45,6 +45,7 @@ export interface ReporterDraft {
   photos: DraftPhoto[];
   coords: { latitude: number; longitude: number; accuracyMeters: number | null } | null;
   targetReportId?: string;
+  supplementRequestId?: string;
   ifMatch?: string;
   request?: CreateReporterReportRequestDto;
   resultReportId?: string;
@@ -55,8 +56,8 @@ export interface ReporterDraft {
 }
 
 type DraftInput = Pick<ReporterDraft, 'photos' | 'coords'> & { capturePolicy: typeof REPORTER_CAPTURE_POLICY } &
-  Pick<Partial<ReporterDraft>, 'description' | 'targetReportId' | 'ifMatch' | 'submitRequested'>;
-type DraftDescriptionEdit = { descriptionOnly: string } & Pick<ReporterDraft, 'targetReportId' | 'ifMatch'>;
+  Pick<Partial<ReporterDraft>, 'description' | 'targetReportId' | 'supplementRequestId' | 'ifMatch' | 'submitRequested'>;
+type DraftDescriptionEdit = { descriptionOnly: string } & Pick<ReporterDraft, 'targetReportId' | 'supplementRequestId' | 'ifMatch'>;
 
 type ReporterContext = ReturnType<typeof reporterContext>;
 const draftKey = (context: ReporterContext) => context.draftStorageKey ?? `reporter-pending-v3:${context.partition}`;
@@ -146,7 +147,11 @@ export function reporterFailureMessage(error: unknown): string {
   const e = error as { code?: string; stage?: string; status?: number; response?: { status?: number; data?: { code?: string } } };
   const status = e.response?.status ?? e.status;
   const code = e.response?.data?.code ?? e.code;
-  if (code === 'reporter_capture_invalid') return 'Chỉ dùng tối đa 2 ảnh chụp trong lượt này; chụp lại ảnh chính nếu đã xóa. Ảnh phụ không dùng GPS của ảnh khác.';
+  if (code === 'reporter_capture_invalid') {
+    const rawMsg = (error as { message?: unknown })?.message;
+    if (typeof rawMsg === 'string' && rawMsg.trim()) return rawMsg;
+    return 'Chỉ dùng tối đa 2 ảnh chụp trong lượt này; chụp lại ảnh chính với GPS từ 0 đến 60 m. Ảnh phụ không dùng GPS của ảnh khác.';
+  }
   if (code === 'verification_timeout') return 'Máy chủ chưa xác minh xong ảnh trong thời gian theo dõi. Chưa gửi phản ánh; ảnh và lệnh vẫn được giữ. Bạn có thể kiểm tra lại sau.';
   if (code === 'submission_paused') return 'Lần gửi đã tạm dừng khi ứng dụng bị gián đoạn. Ảnh và nội dung đã được giữ. Khi có mạng, bấm nút gửi để tiếp tục kiểm tra và gửi.';
   if (e.stage === 'upload_put' && status === 403) return 'Đường tải ảnh bị từ chối hoặc đã hết hạn. Ảnh vẫn được giữ; thử lại để kiểm tra đường tải mới.';
@@ -258,7 +263,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           previous = null;
         }
         const input: DraftInput = 'descriptionOnly' in change
-          ? { description: change.descriptionOnly, targetReportId: change.targetReportId, ifMatch: change.ifMatch,
+          ? { description: change.descriptionOnly, targetReportId: change.targetReportId, supplementRequestId: change.supplementRequestId ?? previous?.supplementRequestId, ifMatch: change.ifMatch,
             photos: previous?.photos ?? [], coords: previous?.coords ?? null, capturePolicy: REPORTER_CAPTURE_POLICY }
           : change;
         const description = input.description ?? previous?.description ?? '';
@@ -273,8 +278,9 @@ export const useReporterStore = create<ReporterSessionState>()(
         if (input.capturePolicy !== REPORTER_CAPTURE_POLICY) throw {code:'reporter_capture_invalid'};
         const capturePolicy = input.capturePolicy;
         if (capturePolicy === REPORTER_CAPTURE_POLICY) {
-          const message = reporterCaptureError(input.photos, input.submitRequested);
-          if (message) throw {code:'reporter_capture_invalid', message};
+          const requirePrimaryGps = !input.targetReportId || Boolean(input.supplementRequestId ?? previous?.supplementRequestId);
+          const message = reporterCaptureError(input.photos, input.submitRequested, { requirePrimaryGps });
+          if (message) throw {code:'reporter_capture_invalid', status: 400, message};
           // Retain removed/retaken media provenance; no file or historical row is deleted.
           if (previous?.capturePolicy && JSON.stringify(previous.photos) !== JSON.stringify(input.photos)) {
             const db = await draftDb(); assertReporterContext(context);
@@ -290,7 +296,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           description, photos: input.photos.map(photo => {
             return input.submitRequested ? { ...photo, uploadReservationId: uuidv4() } : photo;
           }),
-          coords: input.coords, targetReportId: input.targetReportId, ifMatch: input.ifMatch ?? previous?.ifMatch,
+          coords: input.coords, targetReportId: input.targetReportId, supplementRequestId: input.supplementRequestId ?? previous?.supplementRequestId, ifMatch: input.ifMatch ?? previous?.ifMatch,
           submitRequested: input.submitRequested ?? previous?.submitRequested ?? false,
         };
         await persistDraft(draft, context);
@@ -368,9 +374,18 @@ export const useReporterStore = create<ReporterSessionState>()(
           if (!isReporterSession(auth)) throw { code: 'auth_unauthorized', status: 401 };
           let draft = await get().bindPendingDraft();
           if (!draft || draft.photos.length === 0) throw { code: 'validation_error', status: 400 };
+          const requiresPrimaryPin = !draft.targetReportId || Boolean(draft.supplementRequestId);
+          if (requiresPrimaryPin && draft.request) {
+            const reqErr = validatePrimaryEvidenceList(draft.request.evidence);
+            if (reqErr) throw { code: 'reporter_capture_invalid', status: 400, message: reqErr };
+          }
           if (draft.capturePolicy === REPORTER_CAPTURE_POLICY && !draft.request && !draft.photos.some(p => p.itemId)) {
-            const message = reporterCaptureError(draft.photos, true);
-            if (message) throw {code:'reporter_capture_invalid',message};
+            const message = reporterCaptureError(draft.photos, true, { requirePrimaryGps: requiresPrimaryPin });
+            if (message) throw { code: 'reporter_capture_invalid', status: 400, message };
+          }
+          if (requiresPrimaryPin && !draft.request && !draft.photos[0].itemId) {
+            const primaryErr = validatePrimaryCaptureEvidence(draft.photos[0]);
+            if (primaryErr) throw { code: 'reporter_capture_invalid', status: 400, message: primaryErr };
           }
           if (reportDescriptionError(draft.request?.description ?? draft.description)) throw { code: 'validation_error', status: 400 };
           if (draft.commandOutcome === 'REJECTED') throw { status: 412, code: 'concurrency_conflict' };
@@ -383,6 +398,22 @@ export const useReporterStore = create<ReporterSessionState>()(
           const queue = useUploadsStore.getState();
           await queue.hydrate(context.partition);
           assertOwner();
+          if (requiresPrimaryPin && !draft.request && draft.photos[0].itemId) {
+            const linkedPrimary = useUploadsStore.getState().items.find(p => p.id === draft!.photos[0].itemId);
+            const primaryErr = validatePrimaryCaptureEvidence(
+              linkedPrimary
+                ? {
+                    locationSource: linkedPrimary.locationSource,
+                    location: {
+                      latitude: linkedPrimary.latitude,
+                      longitude: linkedPrimary.longitude,
+                      accuracyMeters: linkedPrimary.accuracyMeters,
+                    },
+                  }
+                : draft.photos[0],
+            );
+            if (primaryErr) throw { code: 'reporter_capture_invalid', status: 400, message: primaryErr };
+          }
           for (let index = 0; index < draft.photos.length && !draft.resultReportId; index++) {
             assertActive();
             assertOwner();
@@ -506,8 +537,15 @@ export const useReporterStore = create<ReporterSessionState>()(
               return { fileId: item.fileId!, fileVersion: item.verifiedVersion!, capturedAt: item.capturedAt,
                 locationSource: location ? item.locationSource : 'UNKNOWN' as const, ...(location ? { location } : {}) };
             });
+            if (requiresPrimaryPin) {
+              const evErr = validatePrimaryEvidenceList(evidence);
+              if (evErr) throw { code: 'reporter_capture_invalid', status: 400, message: evErr };
+            }
             await putDraft({ ...draft, request: { description: draft.description, evidence },
               commandOutcome: 'PREPARED' });
+          } else if (requiresPrimaryPin) {
+            const evErr = validatePrimaryEvidenceList(draft.request.evidence);
+            if (evErr) throw { code: 'reporter_capture_invalid', status: 400, message: evErr };
           }
           assertOwner();
           if (!draft.resultReportId) {

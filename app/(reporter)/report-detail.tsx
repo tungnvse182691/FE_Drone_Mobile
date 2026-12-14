@@ -129,8 +129,6 @@ export default function ReporterReportDetailScreen() {
                       params: {
                         reportId: report.id,
                         supplementRequestId: progressView.supplementRequest!.requestId,
-                        reasonCode: progressView.supplementRequest!.reasonCode,
-                        message: progressView.supplementRequest!.message ?? '',
                       },
                     })
                   }
@@ -291,16 +289,18 @@ export default function ReporterReportDetailScreen() {
               </Card>
             ) : null}
 
-            <Button
-              variant="primary"
-              title="Bổ sung thông tin"
-              onPress={() =>
-                router.push({
-                  pathname: REPORTER_REPORT_SUPPLEMENT,
-                  params: { reportId: report.id },
-                })
-              }
-            />
+            {!progressView?.showSupplementBanner ? (
+              <Button
+                variant="primary"
+                title="Bổ sung thông tin"
+                onPress={() =>
+                  router.push({
+                    pathname: REPORTER_REPORT_SUPPLEMENT,
+                    params: { reportId: report.id },
+                  })
+                }
+              />
+            ) : null}
           </>
         ) : null}
       </ScrollView>

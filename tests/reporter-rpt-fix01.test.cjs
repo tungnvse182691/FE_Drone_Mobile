@@ -11,14 +11,14 @@ test('RPT restore failure is actionable, retry reads only and empty restore open
  s.render();await s.flush();assert.match(text(s),/Chưa thể kiểm tra lệnh đang gửi/);assert.doesNotMatch(text(s),/private detail/);
  await s.press('Thử khôi phục lại');await s.flush();assert.match(text(s),/reporter-description/);assert.equal(s.h.calls.length,0);
 });
-test('RPT denied GPS keeps guest capture quarantined when login is required',async()=>{
+test('RPT denied GPS keeps guest capture quarantined and blocks submit before upload/login',async()=>{
  const s=screen(report,{pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
  s.render();await s.flush();s.input('Mô tả hiện trạng','Hiện trạng hư hại mặt đường');await capturePhoto(s);await s.flush();
- await s.press('Gửi phản ánh');await s.flush();assert.deepEqual(s.nav,['/(auth)']);assert.equal(s.reporter.useReporterStore.getState().pendingDraft.photos.length,1);assert.ok(s.h.rows.size>0);
+ await s.press('Gửi phản ánh');await s.flush();assert.equal(s.h.calls.length,0);assert.ok(s.nodes().some(n=>n.props?.testID==='reporter-photo-error'));assert.equal(s.reporter.useReporterStore.getState().pendingDraft.photos.length,1);assert.ok(s.h.rows.size>0);
 });
 test('RPT restore never automatically replays frozen uncertain command',async()=>{
  const s=screen(report);s.h.login();const st=s.reporter.useReporterStore.getState();
- await st.savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29'}],coords:{latitude:10,longitude:106,accuracyMeters:null},submitRequested:true}));
+ await st.savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29'}],coords:{latitude:10,longitude:106,accuracyMeters:12},submitRequested:true}));
  let sent=0;s.reporter.useReporterStore.getState().submitPendingDraft=async()=>{sent++;throw Error();};s.render();await s.flush();assert.equal(sent,0);
 });
 
@@ -75,25 +75,24 @@ test('RPT supplement conflict blocks handler replay until a supported reconcilia
  assert.ok(command.request,'first dispatch is recorded before the rejection');
 });
 
-for(const coords of [null,{latitude:0,longitude:0,accuracyMeters:1},{latitude:100,longitude:106,accuracyMeters:1}])test(`RPT wire UNKNOWN omits invalid/absent GPS ${JSON.stringify(coords)}`,async()=>{
+for(const coords of [null,{latitude:0,longitude:0,accuracyMeters:1},{latitude:100,longitude:106,accuracyMeters:1}])test(`RPT R4 blocks invalid/absent primary GPS before upload and POST ${JSON.stringify(coords)}`,async()=>{
  const h=harness();h.login();const st=h.load('src/store/reporter.ts').useReporterStore;
- await st.getState().savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29'}],coords}));
- await st.getState().submitPendingDraft();const evidence=h.calls.find(c=>c[0]==='report')[1].evidence[0];
- assert.equal(evidence.locationSource,'UNKNOWN');assert.equal('location' in evidence,false);
- const ledger=[...h.rows.values()].find(row=>row.location_source);assert.equal(ledger.location_source,'UNKNOWN');assert.equal(ledger.latitude??null,null);assert.equal(ledger.longitude??null,null);
+ await st.getState().savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29'}],coords,preserveNullCoords:true}));
+ await assert.rejects(st.getState().submitPendingDraft(),e=>e?.code==='reporter_capture_invalid');
+ assert.equal(h.calls.length,0);
 });
 
 test('RPT wire preserves selected ledger GPS rather than overwriting it from form',async()=>{
  const h=harness();h.login();const q=h.load('src/store/uploads.ts').useUploadsStore;
- const id=await q.getState().enqueuePhoto({uriLocal:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'a'.repeat(64),latitude:11,longitude:107,locationSource:'CAPTURE'});
+ const id=await q.getState().enqueuePhoto({uriLocal:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'a'.repeat(64),latitude:11,longitude:107,accuracyMeters:12,locationSource:'CAPTURE'});
  await q.getState().advanceItem(id);const st=h.load('src/store/reporter.ts').useReporterStore;
- await st.getState().savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29',itemId:id}],coords:{latitude:10,longitude:106,accuracyMeters:null}}));
+ await st.getState().savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29',itemId:id}],coords:{latitude:10,longitude:106,accuracyMeters:12}}));
  await st.getState().submitPendingDraft();const e=h.calls.find(c=>c[0]==='report')[1].evidence[0];assert.equal(e.location.latitude,11);assert.equal(e.location.longitude,107);assert.equal(h.calls.filter(c=>c[0]==='create').length,1);
 });
 
 test('RPT linked upload must match exact owned URI and media before any dispatch',async()=>{
  const h=harness();h.login();const q=h.load('src/store/uploads.ts').useUploadsStore;
- const id=await q.getState().enqueuePhoto({uriLocal:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'a'.repeat(64)});
+ const id=await q.getState().enqueuePhoto({uriLocal:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'a'.repeat(64),latitude:11,longitude:107,accuracyMeters:12,locationSource:'CAPTURE'});
  const st=h.load('src/store/reporter.ts').useReporterStore;
  await st.getState().savePendingDraft(cameraDraftFixture({description:'Hiện trạng hư hại',photos:[{uri:'other.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-10-29',itemId:id}],coords:null}));
  await assert.rejects(st.getState().submitPendingDraft(),e=>e.status===403);assert.equal(h.calls.length,0);assert.equal(h.rows.get(id).media_state,'LOCAL_READY');

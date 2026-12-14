@@ -1,5 +1,5 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -211,8 +211,9 @@ export default function ReporterReportScreen() {
       if (!isCurrent()) return;
       photoMeta.current.set(saved.uri, saved);
       updatePhotos(() => next.map(p => p.uri));
-      setErrors(current => ({ ...current, photos: reporterCaptureError(next, true) ?? '' }));
-      setCoords(nextCoords); setGpsStatus(nextCoords ? 'Vị trí ảnh chính' : 'Ảnh chính chưa có GPS; vẫn có thể gửi.');
+      const captureErr = reporterCaptureError(next, true);
+      setErrors(current => ({ ...current, photos: captureErr ?? '' }));
+      setCoords(nextCoords); setGpsStatus(captureErr ? 'Ảnh chính chưa đạt GPS (0–60 m); vui lòng chụp lại ảnh chính.' : 'Vị trí ảnh chính (GPS đạt 0–60 m)');
       setCameraOpen(false);
     }
     } catch (error) {
@@ -246,7 +247,9 @@ export default function ReporterReportScreen() {
     if (photos.length === 0) {
       next.photos = 'Vui lòng chụp ít nhất một ảnh hiện trường.';
     }
-    if (!draftLocked) { const message = reporterCaptureError(photoInputs(), true); if (message) next.photos = message; }
+    const inputs = photoInputs();
+    const message = draftLocked ? validatePrimaryCaptureEvidence(inputs[0]) : reporterCaptureError(inputs, true);
+    if (message) next.photos = message;
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -443,7 +446,7 @@ export default function ReporterReportScreen() {
           </Pressable> : null}
           </View>
           <View style={[styles.formSection, styles.gpsCard]}>
-            <Text style={[typography.labelLg, styles.label]}>Vị trí (không bắt buộc)</Text>
+            <Text style={[typography.labelLg, styles.label]}>Vị trí ảnh chính (bắt buộc 0–60 m)</Text>
             <View style={styles.gpsRow}>
               <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
               <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
