@@ -1,10 +1,11 @@
 import { AxiosError, AxiosHeaders, CanceledError, type AxiosResponse } from 'axios';
 import { randomUUID } from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { apiClient } from './client';
-import { fieldEvidencePath, getFieldEvidenceReal, isCrewResourceId, type FieldTaskEvidence } from './crewApi';
-import { currentFieldContext, type FieldContext } from './crewFieldDraft';
+import { fieldEvidencePath, getFieldEvidenceReal, isCrewResourceId, type FieldEvidenceDeclaration, type FieldTaskEvidence } from './crewApi';
+import { currentFieldContext, readFieldPreviewCapture, type FieldContext } from './crewFieldDraft';
+import { readCrewPhotoBytes } from './crewMediaVault';
 import { sha256HexOfBytes } from './uploads';
 import type { CrewEvidencePreviewTrace } from '../utils/crewEvidencePreviewTrace';
 
@@ -13,8 +14,13 @@ const PHOTO_MAX_BYTES = 20 * 1024 * 1024;
 const PROBLEM_MAX_BYTES = 16 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/i;
 
+export type CrewPreviewEvidence = Pick<FieldEvidenceDeclaration, 'captureOriginId' | 'checksumSha256' | 'mediaType' | 'sizeBytes' | 'purpose'> & {
+  fileId: string;
+  originalActorId?: string | null;
+};
+
 async function readBytes(
-  response: Response, buffer: Uint8Array<ArrayBuffer>, check: () => void,
+  response: Response, buffer: Uint8Array<ArrayBuffer>, check: () => void, progress?: (bytes: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (!response.body) throw Error('field_preview_empty');
   const reader = response.body.getReader();
@@ -28,6 +34,7 @@ async function readBytes(
       if (length + value.byteLength > buffer.byteLength) throw Error('field_preview_size');
       buffer.set(value, length);
       length += value.byteLength;
+      progress?.(length);
     }
   } finally {
     reader.releaseLock();
@@ -42,9 +49,11 @@ async function readContent(
     signal,
     // Keep auth/refresh, problem handling and session continuity in apiClient.
     adapter: async config => {
+      check();
       const attempt = ++attempts;
-      const retries = (config as typeof config & { __transportRetries?: number }).__transportRetries ?? 0;
-      trace?.log('API-086-attempt', { attempt, retries });
+      const retryConfig = config as typeof config & { __transportRetries?: number; __authRetried?: boolean };
+      trace?.log('API-086-attempt', { attempt, retries: retryConfig.__transportRetries ?? 0, authReplay: retryConfig.__authRetried === true });
+      let received = 0;
       const controller = new AbortController();
       const abort = () => controller.abort();
       const checkRequest = () => {
@@ -65,8 +74,9 @@ async function readContent(
         } catch {
           checkRequest();
           throw new AxiosError('field_preview_network', AxiosError.ERR_NETWORK, config);
+        } finally {
+          endHeaders?.();
         }
-        endHeaders?.();
         trace?.log('API-086-status', { attempt, status: response.status });
         checkRequest();
         const result: AxiosResponse = {
@@ -86,14 +96,21 @@ async function readContent(
         if (response.status !== 200 || mime !== metadata.mediaType) throw Error('field_preview_mime');
         const endBody = trace?.begin('API-086-body', { attempt, bytes: metadata.sizeBytes });
         try {
-          result.data = await readBytes(response, new Uint8Array(metadata.sizeBytes), checkRequest);
+          result.data = await readBytes(response, new Uint8Array(metadata.sizeBytes), checkRequest, bytes => { received = bytes; });
         } catch (error) {
           checkRequest();
           if (error instanceof Error && error.message.startsWith('field_preview_')) throw error;
           throw new AxiosError('field_preview_network', AxiosError.ERR_NETWORK, config);
+        } finally {
+          endBody?.();
         }
-        endBody?.();
+        trace?.log('API-086-result', { attempt, received, outcome: 'complete' });
         return result;
+      } catch (error) {
+        const outcome = signal.aborted ? 'cancelled' : controller.signal.aborted ? 'timeout' :
+          error instanceof AxiosError ? error.code : 'rejected';
+        trace?.log('API-086-result', { attempt, received, outcome });
+        throw error;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
         signal.removeEventListener('abort', abort);
@@ -105,8 +122,59 @@ async function readContent(
   return data;
 }
 
+async function readLocalPreview(
+  context: FieldContext, evidence: CrewPreviewEvidence, metadata: FieldTaskEvidence, checksum: string,
+  check: () => void, trace?: CrewEvidencePreviewTrace,
+): Promise<Uint8Array | undefined> {
+  if (evidence.originalActorId != null && evidence.originalActorId !== context.actor) return;
+  let bytes: Uint8Array | undefined;
+  try {
+    const endLookup = trace?.begin('local-lookup');
+    const capture = await readFieldPreviewCapture(context, evidence.captureOriginId, metadata.fileId, evidence.originalActorId, check)
+      .finally(() => endLookup?.());
+    check();
+    if (!capture || capture.verified !== true || capture.cancelState === 'CONFIRMED' ||
+        capture.upload?.status !== 'VERIFIED' || capture.purpose !== evidence.purpose ||
+        capture.mediaType !== metadata.mediaType || capture.size !== metadata.sizeBytes ||
+        capture.checksum?.toLowerCase() !== checksum) {
+      trace?.log('local-miss', { reason: capture ? 'provenance' : 'no-matching-capture' });
+      return;
+    }
+
+    const endRead = trace?.begin('local-read', { source: capture.vault === undefined ? 'capture' : 'vault' });
+    try {
+      if (capture.vault !== undefined) {
+        bytes = await readCrewPhotoBytes(context, capture, () => { check(); return true; });
+      } else {
+        // Only the app-private staged capture for this origin. Never open an
+        // arbitrary path from a historical draft or bypass a vault reference.
+        const ext = capture.mediaType === 'image/png' ? 'png' : 'jpg';
+        const file = new File(new Directory(Paths.document, 'crew-field'), `${capture.id}.${ext}`);
+        if (file.uri !== capture.uri || !file.exists || file.size !== metadata.sizeBytes) {
+          trace?.log('local-miss', { reason: 'capture-file' });
+          return;
+        }
+        bytes = new Uint8Array(await file.arrayBuffer());
+      }
+    } finally { endRead?.(); }
+    check();
+    if (bytes.byteLength !== metadata.sizeBytes) throw Error('field_preview_size');
+    const endHash = trace?.begin('sha256', { source: 'local' });
+    const digest = await sha256HexOfBytes(bytes).finally(() => endHash?.());
+    check();
+    if (digest !== checksum) throw Error('field_checksum_mismatch');
+    return bytes;
+  } catch {
+    bytes?.fill(0);
+    check();
+    trace?.log('local-miss', { reason: 'read-or-integrity' });
+    return;
+  }
+}
+
 interface CacheEntry {
   scope: string;
+  captureOriginId: string;
   checksum: string;
   mediaType: string;
   file: File;
@@ -115,6 +183,7 @@ interface CacheEntry {
 /** One focused review owns at most two generated, verified preview files. */
 export function createCrewEvidencePreviewCache() {
   const entries = new Map<string, CacheEntry>();
+  let generation = 0;
   const removeFile = (file: File) => { if (file.exists) file.delete(); };
   const discard = (fileId: string) => {
     const entry = entries.get(fileId);
@@ -124,38 +193,50 @@ export function createCrewEvidencePreviewCache() {
   };
   return {
     discard,
-    release() { for (const fileId of entries.keys()) discard(fileId); },
-    async open(context: FieldContext, fileId: string, expectedChecksum: string, signal: AbortSignal, trace?: CrewEvidencePreviewTrace) {
+    release() {
+      generation++;
+      for (const fileId of entries.keys()) discard(fileId);
+    },
+    async open(context: FieldContext, evidence: CrewPreviewEvidence, signal: AbortSignal, trace?: CrewEvidencePreviewTrace) {
+      const { fileId, captureOriginId, checksumSha256 } = evidence;
       const scope = JSON.stringify(context);
+      const opened = generation;
       const check = () => {
-        if (signal.aborted) throw new CanceledError('field_preview_cancelled');
+        if (signal.aborted || opened !== generation) throw new CanceledError('field_preview_cancelled');
         if (JSON.stringify(currentFieldContext(context.projectId, context.taskId)) !== scope) throw Error('field_session_changed');
       };
       check();
-      if (!isCrewResourceId(fileId) || !SHA256.test(expectedChecksum)) throw Error('field_checksum_mismatch');
+      if (!isCrewResourceId(fileId) || !isCrewResourceId(captureOriginId) || !SHA256.test(checksumSha256)) throw Error('field_checksum_mismatch');
       // Even on a cache hit, confirm the current actor still has access to this evidence.
       const endMetadata = trace?.begin('API-085');
       const metadata = await getFieldEvidenceReal(context.projectId, context.taskId, fileId, signal).finally(() => endMetadata?.());
       check();
       if (metadata?.fileId !== fileId || metadata.state !== 'VERIFIED') throw Error('field_file_not_verified');
-      if (metadata.mediaType !== 'image/jpeg' && metadata.mediaType !== 'image/png') throw Error('field_preview_mime');
-      if (!Number.isSafeInteger(metadata.sizeBytes) || metadata.sizeBytes <= 0 || metadata.sizeBytes > PHOTO_MAX_BYTES) throw Error('field_preview_size');
+      if (metadata.mediaType !== evidence.mediaType || (metadata.mediaType !== 'image/jpeg' && metadata.mediaType !== 'image/png')) throw Error('field_preview_mime');
+      if (!Number.isSafeInteger(metadata.sizeBytes) || metadata.sizeBytes <= 0 || metadata.sizeBytes > PHOTO_MAX_BYTES ||
+          (evidence.sizeBytes != null && evidence.sizeBytes !== metadata.sizeBytes)) throw Error('field_preview_size');
       const checksum = metadata.checksum?.toLowerCase();
-      if (checksum !== expectedChecksum.toLowerCase()) throw Error('field_checksum_mismatch');
+      if (checksum !== checksumSha256.toLowerCase()) throw Error('field_checksum_mismatch');
       const reusable = entries.get(fileId);
-      if (reusable && reusable.scope === scope && reusable.checksum === checksum && reusable.mediaType === metadata.mediaType &&
+      if (reusable && reusable.scope === scope && reusable.captureOriginId === captureOriginId &&
+          reusable.checksum === checksum && reusable.mediaType === metadata.mediaType &&
           reusable.file.exists && reusable.file.size === metadata.sizeBytes) {
         trace?.log('cache-hit', { bytes: metadata.sizeBytes });
         return reusable.file.uri;
       }
       trace?.log('cache-miss', { bytes: metadata.sizeBytes });
       discard(fileId);
-      const bytes = await readContent(context, metadata, signal, check, trace);
-      if (bytes.byteLength !== metadata.sizeBytes) throw Error('field_preview_size');
-      const endHash = trace?.begin('sha256');
-      const digest = await sha256HexOfBytes(bytes).finally(() => endHash?.());
+      const local = await readLocalPreview(context, evidence, metadata, checksum, check, trace);
       check();
-      if (digest !== checksum) throw Error('field_checksum_mismatch');
+      trace?.log(local ? 'local-first' : 'network-miss', { bytes: metadata.sizeBytes });
+      const bytes = local ?? await readContent(context, metadata, signal, check, trace);
+      if (!local) {
+        if (bytes.byteLength !== metadata.sizeBytes) throw Error('field_preview_size');
+        const endHash = trace?.begin('sha256', { source: 'network' });
+        const digest = await sha256HexOfBytes(bytes).finally(() => endHash?.());
+        check();
+        if (digest !== checksum) throw Error('field_checksum_mismatch');
+      }
       const file = new File(Paths.cache, `field-private-${randomUUID()}.${metadata.mediaType === 'image/png' ? 'png' : 'jpg'}`);
       const endWrite = trace?.begin('cache-write');
       try {
@@ -174,7 +255,7 @@ export function createCrewEvidencePreviewCache() {
         const oldest = entries.keys().next().value;
         if (oldest !== undefined) discard(oldest);
       }
-      entries.set(fileId, { scope, checksum, mediaType: metadata.mediaType, file });
+      entries.set(fileId, { scope, captureOriginId, checksum, mediaType: metadata.mediaType, file });
       return file.uri;
     },
   };

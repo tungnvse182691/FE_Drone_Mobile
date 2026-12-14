@@ -9,13 +9,14 @@ function backMeasurements(s){s.nodes().find(n=>n.type==='AppHeader'&&n.props.sub
 
 function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(row,label);row.props.onPress();s.render();}
 
-test('G03 submitted evidence keeps verified thumbnail, authenticated viewer arguments and server metadata together',()=>{
- const declaration={captureOriginId:'capture',purpose:'BEFORE',checksumSha256:'abc',coordinates:{latitude:10,longitude:106},capturedAt:'2026-12-09T01:00:00Z'};
+test('G03 submitted evidence opens only through the authorized viewer and keeps server metadata',async()=>{
+ const declaration={captureOriginId:'capture',purpose:'BEFORE',checksumSha256:'abc',mediaType:'image/jpeg',sizeBytes:100,
+  coordinates:{latitude:10,longitude:106},capturedAt:'2026-12-09T01:00:00Z'};
  const context={actor:'crew',scope:'session',environment:'test',projectId:'project',taskId:'task'};
  const calls=[];
  const s=screen('app/(crew)/field-review.tsx',{
   expose:'SubmittedEvidence',exportName:'SubmittedEvidence',
-  props:{projectId:'project',submission:{taskId:'task'},busy:false,draft:{captures:[{id:'capture',verified:true,uri:'file:///verified-photo',checksum:'ABC',upload:{fileId:'file'}}]}},
+  props:{projectId:'project',submission:{taskId:'task'},busy:false},
   modules:{'expo-crypto':{},'./tasks':{useCrewIdentity:()=>({scope:'session'})},
    '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
    '../../src/components/Chip':{Chip:'Chip'},'../../src/components/Toast':{Toast:'Toast'},
@@ -23,20 +24,21 @@ test('G03 submitted evidence keeps verified thumbnail, authenticated viewer argu
    '../../src/api/crewEvidencePreview':{createCrewEvidencePreviewCache:()=>({
     open:async (...args)=>{calls.push(args);return 'file:///cached-preview';},release(){},
    })},
-   '../../src/api/crewFieldReadback':{fieldEvidenceForReadback:()=>[{declaration,fileId:'file'}]}},
+   '../../src/api/crewFieldReadback':{fieldEvidenceForReadback:()=>[{declaration,reference:{originalActorId:'crew'},fileId:'file'}]}},
  });
  s.render();
- assert.equal(s.nodes().find(n=>n.type==='Image').props.source.uri,'file:///verified-photo');
+ assert.equal(s.nodes().some(n=>n.type==='Image'),false);
  const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem ảnh 1: Hiện trạng');
  action.props.onPress();
  assert.equal(calls.length,1);
- assert.deepEqual(calls[0].slice(0,3),[context,'file','abc']);
- assert.ok(calls[0][3] instanceof AbortSignal);
+ const [openedContext,evidence,signal]=calls[0];
+ assert.equal(openedContext,context);
+ assert.deepEqual({...evidence},{...declaration,fileId:'file',originalActorId:'crew',caption:'Ảnh 1 · Hiện trạng'});
+ assert.ok(signal instanceof AbortSignal);
  const metadata=s.nodes().find(n=>n.type==='CrewPhotoInfo');
  assert.equal(metadata.props.coordinates,declaration.coordinates);assert.equal(metadata.props.serverMetadata,true);
- s.nodes().find(n=>n.type==='Image').props.onError();s.render();
- assert.equal(s.nodes().some(n=>n.type==='Image'),false,'failed local thumbnail must fall back without changing the server viewer');
- assert.ok(s.nodes().some(n=>n.props.accessibilityLabel==='Xem ảnh 1: Hiện trạng'));
+ await s.flush();
+ assert.equal(s.nodes().find(n=>n.type==='Image').props.source.uri,'file:///cached-preview');
  s.unmount();
 });
 

@@ -1,4 +1,5 @@
-type Stage = 'API-085' | 'API-086-headers' | 'API-086-body' | 'sha256' | 'cache-write' | 'image-decode';
+type Stage = 'API-085' | 'API-086-headers' | 'API-086-body' | 'local-lookup' | 'local-read' |
+  'sha256' | 'cache-write' | 'image-decode';
 
 let sequence = 0;
 

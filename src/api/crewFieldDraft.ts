@@ -103,6 +103,46 @@ export function newFieldDraft(context: FieldContext): FieldDraft {
 function sameContext(a: FieldContext, b: FieldContext | null): boolean {
   return !!b && ['actor','scope','environment','projectId','taskId'].every(k => a[k as keyof FieldContext] === b[k as keyof FieldContext]);
 }
+function fieldDraftKey(context: FieldContext): string {
+  return `t05b:${JSON.stringify([context.environment,context.actor,context.projectId,context.taskId])}`;
+}
+function scopedFieldDraftKey(key: string, scope: string): string {
+  return `${key}:${JSON.stringify(scope)}`;
+}
+
+/** Preview provenance only. A previous login's row can be read if the current
+ * evidence readback names this actor as the original capturer. Its old sid
+ * is provenance only. MediaVault and API checks still use the live session. */
+export async function readFieldPreviewCapture(
+  context: FieldContext, captureOriginId: string, fileId: string, originalActorId: string | null | undefined, check: () => void,
+): Promise<FieldCapture | undefined> {
+  check();
+  if (originalActorId != null && originalActorId !== context.actor) return;
+  const owner = currentQueueIdentity();
+  if (!owner || owner.actor !== context.actor || owner.environment !== context.environment ||
+      owner.scope !== context.scope || owner.role !== 'REPAIR_CREW') return;
+  const db = openDatabase();
+  if (await hasCrewAssignmentEnded(owner, context.projectId, context.taskId, db)) return;
+  check();
+  const key = fieldDraftKey(context);
+  const mayReadHistorical = originalActorId === context.actor;
+  const prefix = mayReadHistorical ? key : scopedFieldDraftKey(key, context.scope);
+  // The primary key covers this task's legacy row and the permitted scope prefix.
+  const rows = await db.getAllAsync<{id: string; payload: string}>(
+    `SELECT id, payload FROM local_draft
+     WHERE kind = ? AND (id = ? OR id = ? OR (id >= ? AND id < ?))
+     ORDER BY rowid DESC`,
+    'T05B_FIELD', key, prefix, `${prefix}:`, `${prefix};`);
+  check();
+  for (const row of rows) {
+    const draft = decodeFieldDraft(row.payload);
+    if (!sameContext(draft, context) && !(mayReadHistorical && sameResource(draft, context))) continue;
+    const scoped = scopedFieldDraftKey(key, draft.scope);
+    if (row.id !== key && row.id !== scoped && !row.id.startsWith(`${scoped}:`)) continue;
+    const capture = draft.captures.find(c => c?.id === captureOriginId && c.upload?.fileId === fileId);
+    if (capture) return capture;
+  }
+}
 export function assertFieldContext(draft: FieldContext, runtime: FieldRuntime): void {
   if (!sameContext(draft, runtime.current())) throw new Error('field_session_changed');
 }
@@ -148,8 +188,8 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
   const current=()=>currentFieldContext(context.projectId,context.taskId);
   const check=()=>{if(!sameContext(authContext,current()))throw Error('field_session_changed');};
   check();const db = openDatabase(); await initDatabase(db);check();
-  const key = `t05b:${JSON.stringify([context.environment,context.actor,context.projectId,context.taskId])}`;
-  const scoped=(scope:string)=>key+':'+JSON.stringify(scope);
+  const key = fieldDraftKey(context);
+  const scoped=(scope:string)=>scopedFieldDraftKey(key,scope);
   const overlayRevisions = new WeakMap<FieldDraft,string | null>();
   const stored=async()=>{
     check();const rows=await db.getAllAsync<{id:string;payload:string}>(
