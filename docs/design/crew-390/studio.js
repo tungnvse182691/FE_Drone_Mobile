@@ -82,7 +82,7 @@ function continuations() {
 }
 function renderDock(tab) {
   const rows=continuations(), bar=byId("local-draft");
-  bar.hidden = !tab || !rows.length;
+  bar.hidden = !tab || state.current.screen==="sync" || !rows.length;
   if (!bar.hidden) {
     const one=rows.length===1;
     bar.innerHTML=`<span><b>${one?taskBy(rows[0].id).code:rows.length+" việc đang dở"}</b><small>${one?rows[0].label:"Chọn việc để tiếp tục"}</small></span><strong>Tiếp tục</strong>`;
@@ -106,6 +106,7 @@ function renderContents() {
   renderTasks();
   const {screen, id} = state.current;
   const tab = tabs.includes(screen);
+  if (id && ["field-review","report-defect","field-discovery","progress","complete","viewfinder"].includes(screen)) policyTaskId=id;
   byId("page-title").textContent = screen === "home" ? "Chào Minh!" : titles[screen];
   const date = (weekday(today)===6 ? "Chủ nhật" : weekdays[weekday(today)]) + ", " + shortDate(today);
   byId("subhead").textContent = (id ? taskBy(id).code : date) + " · " + (online ? "Bản mẫu" : "Mẫu ngoại tuyến");
@@ -358,8 +359,8 @@ const potholeCriteria={BASE_SOUND:"Nền ổn định",LOCALIZED:"Hư hỏng c�
 const crackCriteria={SINGLE:"Vết nứt đơn",NO_SPALL:"Không bong vỡ mép",NO_STEP:"Không chênh cao",STABLE:"Vết nứt ổn định",TREATMENT_NEEDED:"Cần xử lý",SAFE:"Đủ điều kiện thi công an toàn"};
 const isCrack=d=>d.type===1||d.type===2;
 const criteriaFor=d=>d.type===0?potholeCriteria:isCrack(d)?crackCriteria:{};
-const policyCopy=d=>d.type===0?"Ổ gà · Dài ≤ 50 cm, rộng ≤ 30 cm, sâu ≤ 4 cm và thể tích ≤ 0,006 m³.":
-  isCrack(d)?"Nứt dọc và ngang · Độ mở lớn nhất phải dưới 3 mm.":"Loại này không sửa nhanh theo chính sách mẫu.";
+const fastLimits={dimensionsMm:[500,300,40],volumeM3:0.006,openingMm:3};
+const volumeLimit=()=>fastLimits.volumeM3.toLocaleString("vi-VN",{maximumFractionDigits:9})+" m³";
 const lastShot=photos=>Math.max(...photos.map(p=>p.time));
 function validSet(d,phase) {
   const photos=d.media[phase];
@@ -375,7 +376,7 @@ function assessment(d) {
     numbers.every(n=>Number.isFinite(n)&&n>0&&n<=10000);
   const mm=numbers.map(v=>Math.round(v*10));
   const volume=crack?null:mm.reduce((a,b)=>a*b,1)/1e9;
-  const limits=[500,300,40], over=mm.findIndex((v,i)=>v>limits[i]);
+  const limits=fastLimits.dimensionsMm, over=mm.findIndex((v,i)=>v>limits[i]);
   const keys=Object.keys(criteriaFor(d));
   // In this fixture the section warranty and pinned revision cover the full task.
   const deadline=taskBy(d.id).due;
@@ -383,9 +384,9 @@ function assessment(d) {
   const reason=!valid?(crack?"Nhập chiều dài và độ mở dương.":"Nhập đủ ba số đo dương, tối đa 1 chữ số thập phân theo cm."):
     !keys.length?"Loại lỗi này không áp dụng sửa nhanh.":
     deadline!=null && start>=deadline?"Đã hết hạn bắt đầu sửa nhanh.":
-    crack?(numbers[1]>=3?"Độ mở phải nhỏ hơn 3 mm.":""):
+    crack?(numbers[1]>=fastLimits.openingMm?"Độ mở phải nhỏ hơn "+fastLimits.openingMm+" mm.":""):
     over!==-1?["Chiều dài","Chiều rộng","Độ sâu"][over]+" vượt giới hạn "+limits[over]/10+" cm.":
-    volume>0.006?"Thể tích vượt giới hạn 0,006 m³.":"";
+    volume>fastLimits.volumeM3?"Thể tích vượt giới hạn "+volumeLimit()+".":"";
   return {valid,eligible:!reason&&keys.every(k=>d.checks[k]),volume,reason};
 }
 function updateMeasure(d) {
@@ -429,8 +430,8 @@ function measure(d) {
     `<div class="feature"><img src="${photoFor(taskBy(d.id))}" alt=""><div><strong>${types[d.type]}</strong>${hint(taskBy(d.id).location)}</div></div>`;
   return panel("", type+`<div class="sizes${crack?" crack-sizes":""}">${fields}</div>`+
     (crack?"":line("Thể tích tự tính",'<output id="volume-value">—</output>'))+
-    (checks?`<details><summary>Chính sách Fast Track mẫu</summary>${hint(policyCopy(d))}</details>
-    <details id="technical"><summary>Điều kiện thi công <span id="checked-count"></span></summary>${checks}</details>`:"")+`
+    button(icon("book")+"Chính sách Fast Track"+icon("right"),"measure-policy",d.ref,"policy-open")+
+    (checks?`<details id="technical"><summary>Điều kiện thi công <span id="checked-count"></span></summary>${checks}</details>`:"")+`
     <p id="result" class="hint" aria-live="polite"></p>`)+
     panel("",evidence(d,"before",'<span id="before-title">Ảnh hiện trường</span>')+'<p class="hint" id="before-hint"></p>')+
     `<button class="primary" id="fast" data-action="fast" hidden>Bắt đầu sửa nhanh</button>
@@ -449,19 +450,12 @@ function completion(d) {
 function photoSrc(d,phase) {
   return phase==="after"?"repair.jpg":d.type===0?"road.jpg":"crack.jpg";
 }
-function syncPage() {
-  return panel(online?"Đang có mạng":"Đang ngoại tuyến",hint("Mô phỏng trên máy · Dữ liệu được xóa khi tải lại trang.")+
-    line("Chờ đồng bộ",queue.length+" mục")+button(online?"Thử mất mạng":"Bật kết nối mẫu","toggle-network","","plain")+
-    (queue.length ? button(syncFailed?"Bỏ mô phỏng lỗi":"Mô phỏng lỗi đồng bộ","sync-error","","plain") : "")+
-    (syncFailed?hint("Gửi lỗi · Hồ sơ vẫn còn trong hàng đợi mẫu."):""))+
-    panel("Trên thiết bị",item("sync","Hàng đợi",queue.length+" mục","queue-info","all")+
-      item("file","Bản nháp","Tiếp tục thao tác đang dở","drafts","")+
-      item("list","Chính sách","Xem quy tắc đã tải khi nhận việc","policy",""));
-}
 function queueInfo(ref) {
   const rows=ref==="all"?queue:queue.filter(d=>d.ref===ref);
-  openSheet("Hàng đợi",hint(online?"Bản mẫu dừng ở bước lưu cục bộ.":"Chờ kết nối · Chưa gửi lên máy chủ.")+
-    (rows.map(d=>d.summary?line(taskBy(d.id).code,d.summary):recordRow(d,"queue",ref)).join("") || hint("Chưa có hồ sơ trong hàng đợi.")));
+  if(!rows.length) return openSheet("Hàng đợi",emptySyncList("inbox","Hàng đợi trống","Khi bạn chốt hồ sơ, ảnh và kết quả sẽ xuất hiện tại đây."));
+  const title=syncFailed?"Chưa gửi được":online?"Đang chờ gửi":"Đang chờ mạng";
+  openSheet("Hàng đợi",`<div class="queue-note">${icon(syncFailed?"alert":online?"cloudUp":"offline")}<div><b>${title} · ${rows.length} mục</b>${hint("Hồ sơ đã lưu trên máy. Bản mẫu không gửi dữ liệu thật.")}</div></div>`+
+    rows.map(d=>d.summary?line(taskBy(d.id).code,d.summary):recordRow(d,"queue",ref)).join(""));
 }
 function profile() {
   return panel("",`<div class="feature"><img src="../../../assets/logo_hoanghai_icon.png" alt="Hoàng Hải"><div><strong>Nguyễn Văn Minh</strong>${hint("Đội sửa chữa · CREW-017")}</div></div>`+
@@ -560,7 +554,7 @@ Object.assign(actions,{
   "screen-picker": picker, receiving, notices, photo:photoMenu,
   jump:b=>jump(b.dataset.value),
   nav:b=>selectTab(b.dataset.value),
-  "sync-error"() { syncFailed=!syncFailed; renderContents(); },
+  "sync-error"() { syncFailed=!syncFailed; renderContents(); dismiss(); },
   continue() {
     const rows=continuations();
     if (rows.length!==1) return actions.drafts();
@@ -576,6 +570,7 @@ Object.assign(actions,{
     online=!online;
     renderContents();
     if(b.dataset.value==="receiving") receiving();
+    else if(b.dataset.value==="sync-demo") dismiss();
     else toast(online?"Mô phỏng có mạng":"Mô phỏng mất mạng");
   },
   accept(b) {
@@ -681,9 +676,8 @@ Object.assign(actions,{
   "confirm-end":b=>finishJob(b.dataset.value,"Đã kết thúc khảo sát"),
   "queue-info":b=>queueInfo(b.dataset.value),
   drafts() {
-    openSheet("Việc đang dở",continuations().map(r=>item("file",taskBy(r.id).code,r.label,r.action,r.value)).join("")||hint("Chưa có việc đang dở."));
+    openSheet("Việc đang dở",continuations().map(r=>item("file",taskBy(r.id).code,r.label,r.action,r.value)).join("")||emptySyncList("pencil","Không có việc đang dở","Bạn có thể mở nhiệm vụ đã nhận từ mục Công việc."));
   },
-  policy:()=>openSheet("Chính sách mẫu",hint("Áp dụng phiên bản đã giao theo nhiệm vụ. Xét từng lỗi độc lập.")+hint(policyCopy({type:0}))+hint(policyCopy({type:1}))+hint("Cần đạt đủ điều kiện kỹ thuật. Chỉ là ví dụ giao diện.")),
   appearance() {actions.theme();toast(document.documentElement.dataset.theme==="dark"?"Đã bật giao diện tối":"Đã bật giao diện sáng");}
 });
 
