@@ -4,6 +4,24 @@ Nguồn UI chính. Mọi task sửa hoặc kiểm thử/review UI đọc phần 
 
 ## 1. Nhận diện và nền tảng
 
+### Chuẩn chung cho thiết kế Mobile mới
+
+Đọc [skill RoadGuard Mobile UI](../.agents/skills/roadguard-mobile-ui/SKILL.md) và [checklist](../.agents/rules/mobile-ui.md). Áp dụng cho mọi vai trò. Các token native hiện hữu bên dưới giữ nguyên tại những màn chưa được duyệt chuyển đổi.
+
+- Mẫu dùng Mineral Stone `#efece6`, Obsidian `#0e0c0d` và Solar Orange `#f97316`. Lấy vai trò màu, độ tương phản, góc bo và khoảng cách từ [preview.css](../docs/design/crew-390/preview.css). Thanh dưới có thể dùng kính mờ. Giữ nội dung và thẻ dễ đọc ngoài trời.
+- Dùng phông hệ thống, ưu tiên SF Pro nếu có, Segoe UI hoặc system-ui khi thiếu. SF Mono hoặc monospace cho mã. Tiêu đề 20–24, nội dung 14–16, nhãn phụ 12–13. Không tải phông thương mại. Giữ dấu tiếng Việt. Cho chữ xuống dòng khi phóng lớn.
+- Lề 16, khoảng cách 8–16, một hành động chính. Mã và trạng thái ở đầu hàng, tiếp theo là tên và vị trí, thời gian giao, hạn và hành động. Đặt việc quá hạn trước, sau đó ngày hạn tăng dần, cuối cùng chưa có hạn. Chỉ hiển thị “Mới giao hôm nay” theo ngày giao tại Việt Nam.
+- Crew giữ Trang chủ, Công việc, Đồng bộ, Hồ sơ. Camera và bản đồ tập trung có nút quay lại. Dùng các đích sẵn có ở vai trò khác. Chi tiết ngắn dùng sheet. Hàng trong danh sách và hàng đợi cùng mở một bản ghi theo mã, có ảnh xem lớn và lối về đúng nguồn.
+- MapLibre dùng chung màu trong từng chế độ, phân biệt vị trí người dùng, đích và phạm vi. Không suy ra lộ trình từ đường thẳng. Khi mất GPS, ẩn hướng và vị trí chưa xác định.
+
+### Riêng preview Crew theo bàn giao RC3 ngày 14/12/2026
+
+- Một lỗi có một mốc từ ảnh đầu đạt của bộ hiện trường hoặc trước sửa. Ảnh 4, 5 không thay mốc. Sai số GPS tối đa 60 m. Lỗi mới trong hai đầu tuyến và cách tim tuyến tối đa 60 m. Khảo sát/đo tối thiểu 3 ảnh. Sửa tối thiểu 3 trước và 3 sau, có thể dùng lại bộ đo cùng lần đi.
+- NORMAL đối chiếu từng ảnh sau với **lỗi gốc** và lần sửa. Đến 60 m cho nộp, trên 60 đến hết 120 m cảnh báo PM và vẫn cho nộp. Trên 120 m, GPS thiếu hoặc yếu chỉ lưu nháp, không cộng số ảnh đạt. Hiện kết quả trước nút chụp, xem được ảnh trước. Fast Track dùng mốc trước sửa, không yêu cầu GPS mới cho bộ sau.
+- Dữ liệu và vị trí trong mẫu là mô phỏng. Đối chiếu lại BE đã pin trước khi tích hợp. Không dùng quy tắc Crew cho video Drone hoặc bằng chứng Reporter.
+
+### Nền tảng ứng dụng hiện hữu
+
 - Bê tông Hoàng Hải; Splash/Loading dùng `assets/logo_hoanghai.png` đầy đủ tên/slogan. Màn nội bộ/AppHeader/login/App Icon dùng `assets/logo_hoanghai_icon.png` chỉ biểu tượng xe bồn, không chữ.
 - Android-first, Expo Router hiện hành, shared `AppHeader`/`SafeAreaScreen`/`Card`/`Button`/`BottomNav`/badge. Tái dùng component/variant trước khi tạo mới; không đổi default toàn app để sửa riêng một màn.
 - `src/design-tokens.ts` là nguồn màu/typography/spacing/radius. Navy/secondary `#2D3748`, primary gold `#C9A227`, brandGold `#8C6D1F`, primaryDark `#6B5219`; chữ `#1A1D20`, surface trắng, nền `#F8F9FA`, border `#E2E5E9`. Giữ semantic success/warning/error/info hiện hành; không màu tím/Dynamic Color mặc định, gradient hoặc shadow đậm.
@@ -22,7 +40,7 @@ Nguồn UI chính. Mọi task sửa hoặc kiểm thử/review UI đọc phần 
 
 ## 3. CTA và hành trình
 
-- Mỗi trạng thái có một hành động chính rõ ràng; tối đa một CTA chính màu gold mỗi màn. Tab active/KPI dùng gold theo tokens. Giữ CTA phụ khi có mục đích nghiệp vụ khác; không hai nút cùng chức năng, không nút không handler hoặc dẫn tới màn không giải quyết được.
+- Mỗi trạng thái có tối đa một hành động chính. Nút chính và tab được chọn dùng Solar Orange trong mẫu mới. Gold chỉ áp dụng theo token của màn native chưa chuyển đổi. Giữ CTA phụ khi có mục đích nghiệp vụ khác; không hai nút cùng chức năng, không nút không handler hoặc dẫn tới màn không giải quyết được.
 - Mỗi CTA phải xác định: authority/precondition → handler → trạng thái đang làm → kết quả hoặc cách phục hồi. Busy guard chặn double tap; disabled có lý do ngắn cạnh nút và bước khắc phục có thật. Không chỉ giảm opacity hay đổi text để che logic sai.
 - Giữ chuẩn bị → xác nhận gửi khi workflow yêu cầu; không tự dispatch/replay mutation đã xử lý, không thêm Undo cho mutation server đã commit. Không dùng optimistic success cho gửi/hoàn tất/phê duyệt khi chưa có evidence tương ứng.
 - Navigation dùng routes tập trung và full group prefix; back/re-entry không mất form, ảnh hoặc pending command. Tránh vòng Sync → dữ liệu nhiệm vụ → offline → Sync không tạo bước tiến. Thiếu capability phải có điểm dừng với lý do, không CTA hứa gửi được.

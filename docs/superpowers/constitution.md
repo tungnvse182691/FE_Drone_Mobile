@@ -4,7 +4,7 @@ Ngày 14/12/2026 · Điểm bắt đầu trên nhánh `main` tại `5c8bcbe` · 
 
 ## 1. Phạm vi quyết định
 
-Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu cầu của trưởng nhóm ngày 14/12/2026. Áp dụng cùng [quy tắc repo](../../AGENTS.md), [thứ tự nguồn](../specs/00_Governance/01_Authority-and-Source-of-Truth.md) và [hướng dẫn giao diện](../../skills/DESIGN.md). Quyết định dùng màu Web Hoàng Hải có ưu tiên trong phạm vi màn được duyệt. Không đổi mặc định của Reporter, Drone Operator, Auth hay các màn Crew khác.
+Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu cầu của trưởng nhóm ngày 14/12/2026. Áp dụng cùng [quy tắc repo](../../AGENTS.md), [thứ tự nguồn](../specs/00_Governance/01_Authority-and-Source-of-Truth.md) và [hướng dẫn giao diện](../../skills/DESIGN.md). Quyết định dùng màu Web Hoàng Hải có ưu tiên trong phạm vi màn được duyệt. Quy trình [RoadGuard Mobile UI](../../.agents/skills/roadguard-mobile-ui/SKILL.md) và [checklist](../../.agents/rules/mobile-ui.md) áp dụng cho thiết kế mới ở tất cả vai trò. Giữ token ứng dụng hiện hữu cho đến khi duyệt từng phạm vi.
 
 | Bước | Điều kiện chuyển bước |
 | --- | --- |
@@ -34,7 +34,7 @@ Tài liệu này ghi nguyên tắc của đợt giao diện Mobile theo yêu c�
 - Nguồn nhận diện là SKILL.md Hoàng Hải do trưởng nhóm gửi và bộ màu Web đối chiếu tại `D:\Project FE\FE_Drone_Web\src\components\arc\foundation.css`. Dùng [design-tokens.ts](../../src/design-tokens.ts) làm đầu mối cho Mobile. Ánh xạ theo vai trò màu, không rải mã màu trong màn hình.
 - Nền sáng Mineral Stone `#efece6`, nền tối Obsidian `#0e0c0d`, điểm nhấn Solar Orange `#f97316`. Dùng màu chữ, nút và trạng thái đúng từng nền. Màu cam dành cho hành động chính hoặc lựa chọn hiện hành. Kiểm độ tương phản ở cả hai chế độ.
 - Tham khảo Minimal Studio cho phân cấp, khoảng cách và nhóm điều khiển. Tham khảo Optical Frost cho điểm nhấn ngày và lớp nổi. Giữ icon MaterialIcons có nhãn, tránh lớp kính làm mờ chữ, emoji và thẻ lồng nhau. Không nhập màu, nội dung mẫu hay tài nguyên quảng cáo của hai prompt.
-- Ưu tiên Be Vietnam Pro cho tiếng Việt và JetBrains Mono cho mã, số đo, ngày giờ khi đã nạp được phông. Nếu thiếu, ghi rõ phông thay thế và kiểm tra dấu tiếng Việt. Không tự thêm phụ thuộc hoặc tải phông ngoài.
+- Mẫu mới ưu tiên phông hệ thống theo DESIGN, SF Pro cho chữ và SF Mono cho mã khi có. Nếu thiếu, ghi rõ phông thay thế và kiểm tra dấu tiếng Việt. Không tự thêm phụ thuộc hoặc tải phông ngoài.
 - Một vùng cuộn dọc chính. Vùng chạm ít nhất 48 × 48, ô nhập từ 16, tôn trọng cỡ chữ hệ thống, bàn phím và vùng an toàn. Giữ đủ bốn đích Trang chủ, Công việc, Đồng bộ, Hồ sơ. Đảm bảo nội dung cuối cuộn được qua thanh dưới.
 
 ## 4. Chrome và thiết bị

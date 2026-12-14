@@ -11,7 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("maplibre_dist", type=Path, help="Path to maplibre-gl 6.11.2/dist")
 dist = parser.parse_args().maplibre_dist.resolve()
 files = {prefix: (base / "index.html", "text/html; charset=utf-8")}
-for name in ("index.html", "preview.css", "preview.js", "studio.js", "crew-map.js",
+for name in ("index.html", "preview.css", "preview.js", "studio.js", "crew-map.js", "field.js",
              "crack.jpg", "repair.jpg", "road.jpg"):
     files[prefix + name] = (base / name, None)
 for name in ("maplibre-gl.mjs", "maplibre-gl-worker.mjs", "maplibre-gl-shared.mjs", "maplibre-gl.css"):

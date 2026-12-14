@@ -1,0 +1,4 @@
+interface:
+  display_name: "RoadGuard Mobile UI"
+  short_description: "Thiết kế và kiểm thử màn hình RoadGuard Mobile"
+  default_prompt: "Use $roadguard-mobile-ui to design and verify this RoadGuard mobile screen."

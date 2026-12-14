@@ -3,6 +3,7 @@
 // Synthetic local geometry for the browser review. No device coordinates or remote tiles.
 let crewMap;
 function disposeCrewMap() {
+  disposeLocator();
   crewMap?.map?.remove();
   crewMap = undefined;
 }
@@ -98,6 +99,28 @@ Object.assign(actions,{
     focusStop(Number(b.dataset.value));
   }
 });
+function routeStyle(el,ctx) {
+    const color=name=>getComputedStyle(el).getPropertyValue("--"+name).trim();
+    const path=(coordinates)=>({type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"LineString",coordinates}}});
+    const streets=[];
+    for (let i=-8;i<=8;i++) {
+      streets.push([[-1200,i*94-370],[1200,i*94+370]].map(ctx.along));
+      streets.push([[i*118+240,-1200],[i*118-240,1200]].map(ctx.along));
+    }
+    const lineLayer=(id,source,paint,width)=>({id,type:"line",source,layout:{"line-cap":"round","line-join":"round"},
+      paint:{"line-color":color(paint),"line-width":width}});
+    return {version:8,sources:{
+        streets:{type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"MultiLineString",coordinates:streets}}},
+        water:path([[-520,66],[-315,112],[-228,147],[-130,149],[-26,192],[320,301],[550,253]].map(ctx.along)),
+        route:path(ctx.points),zone:{type:"geojson",data:ctx.ring}
+      },layers:[
+        {id:"base",type:"background",paint:{"background-color":color("surface-muted")}},
+        lineLayer("water","water","water",32),lineLayer("streets","streets","canvas",8),
+        lineLayer("border","route","surface",15),lineLayer("road","route","selected",6),
+        {id:"area",type:"fill",source:"zone",paint:{"fill-color":color("accent"),"fill-opacity":0.15}},
+        {id:"radius",type:"line",source:"zone",paint:{"line-color":color("accent-ink"),"line-width":2,"line-dasharray":[3,3]}}
+      ]};
+}
 async function mountCrewMap(t) {
   const ctx=crewMap={t,...mapData(t),pins:[],selected:-1};
   const el=byId("crew-map"), message=byId("map-loading");
@@ -112,29 +135,10 @@ async function mountCrewMap(t) {
   try {
     const gl=await import("./lib/maplibre-gl.mjs");
     if (crewMap!==ctx) return;
-    const color=name=>getComputedStyle(el).getPropertyValue("--"+name).trim();
-    const path=(coordinates)=>({type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"LineString",coordinates}}});
-    const streets=[];
-    for (let i=-8;i<=8;i++) {
-      streets.push([[-1200,i*94-370],[1200,i*94+370]].map(ctx.along));
-      streets.push([[i*118+240,-1200],[i*118-240,1200]].map(ctx.along));
-    }
-    const lineLayer=(id,source,paint,width)=>({id,type:"line",source,layout:{"line-cap":"round","line-join":"round"},
-      paint:{"line-color":color(paint),"line-width":width}});
     const map=ctx.map=new gl.Map({
       container:el,center:ctx.points[5],zoom:16,minZoom:10,maxZoom:19,attributionControl:false,
       dragRotate:false,touchPitch:false,pitchWithRotate:false,refreshExpiredTiles:false,
-      style:{version:8,sources:{
-        streets:{type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"MultiLineString",coordinates:streets}}},
-        water:path([[-520,66],[-315,112],[-228,147],[-130,149],[-26,192],[320,301],[550,253]].map(ctx.along)),
-        route:path(ctx.points),zone:{type:"geojson",data:ctx.ring}
-      },layers:[
-        {id:"base",type:"background",paint:{"background-color":color("surface-muted")}},
-        lineLayer("water","water","water",32),lineLayer("streets","streets","canvas",8),
-        lineLayer("border","route","surface",15),lineLayer("road","route","selected",6),
-        {id:"area",type:"fill",source:"zone",paint:{"fill-color":color("accent"),"fill-opacity":0.15}},
-        {id:"radius",type:"line",source:"zone",paint:{"line-color":color("accent-ink"),"line-width":2,"line-dasharray":[3,3]}}
-      ]}
+      style:routeStyle(el,ctx)
     });
     map.on("error",unavailable);
     map.once("load",()=>{
@@ -164,4 +168,73 @@ async function mountCrewMap(t) {
     });
     if (single) focusStop(0); else fitRoute();
   } catch { unavailable(); }
+}
+
+// Fixed-north mock. Distances use the selected defect, never a previously captured image.
+let locator;
+function disposeLocator() {
+  locator?.map?.remove();
+  locator=undefined;
+}
+function locatorView(d,phase) {
+  const g=sampleGps(d,phase);
+  const guidance=g.accuracy==null || g.accuracy>60 ? "Chờ định vị để xem hướng" :
+    g.distance>60 ? "↗ Đông bắc · "+(g.distance-60)+" m tới vòng 60 m" : "Trong vòng 60 m · Đối chiếu đúng lỗi";
+  return `<section class="locator-wrap">
+    <div id="locator" aria-hidden="true"></div>
+    <div class="locator-key"><span>${g.locked?"Ảnh 1":"Bạn"}</span><span>Lỗi ${(Number(d.index)||0)+1}</span></div>
+    ${button(icon("map"),"expand-locator","","icon-button",'aria-expanded="false" aria-label="Mở rộng bản đồ"')}
+    <b class="bearing">${guidance}</b>
+    <small hidden>Đường nét đứt chỉ hướng thẳng đến lỗi. Bản đồ mẫu hướng Bắc ở trên, không chỉ lối đi thực tế.</small>
+  </section>`;
+}
+actions["expand-locator"]=b=>{
+  const wrap=b.closest(".locator-wrap");
+  const wide=wrap.classList.toggle("wide");
+  b.setAttribute("aria-expanded",String(wide));
+  b.setAttribute("aria-label",wide?"Thu nhỏ bản đồ":"Mở rộng bản đồ");
+  wrap.querySelector("small").hidden=!wide;
+  locator?.fit?.();
+};
+async function mountLocator(d) {
+  const el=byId("locator"), ctx=locator=mapData(taskBy(d.id));
+  const g=sampleGps(d,state.current.phase), center=ctx.stops[Number(d.index)||0].position;
+  const known=g.accuracy!=null&&g.accuracy<=60;
+  const offset=(x,y)=>[center[0]+x/109350,center[1]+y/110610];
+  const crew=offset(-.8*g.distance,-.6*g.distance);
+  const ring=Array.from({length:65},(_,i)=>offset(60*Math.cos((i%64)*Math.PI/32),60*Math.sin((i%64)*Math.PI/32)));
+  ctx.ring={type:"Feature",properties:{},geometry:{type:"Polygon",coordinates:[ring]}};
+  const fail=()=>{
+    if(locator!==ctx) return;
+    el.dataset.ready="false";
+    el.style.visibility="hidden";
+    el.parentElement.querySelector(".locator-key").textContent="Bản đồ chưa sẵn sàng";
+  };
+  try {
+    const gl=await import("./lib/maplibre-gl.mjs");
+    if(locator!==ctx) return;
+    const style=routeStyle(el,ctx);
+    if(known) {
+      style.sources.vector={type:"geojson",data:{type:"Feature",properties:{},geometry:{type:"LineString",coordinates:[crew,center]}}};
+      style.layers.push({id:"toward",type:"line",source:"vector",paint:{"line-color":getComputedStyle(el).getPropertyValue("--info").trim(),"line-width":3,"line-dasharray":[2,1]}});
+    }
+    const map=ctx.map=new gl.Map({container:el,center,zoom:16,style,interactive:false,attributionControl:false,refreshExpiredTiles:false});
+    map.on("error",fail);
+    map.once("load",()=>{ if(el.dataset.ready!=="false") el.dataset.ready="true"; });
+    const pin=(position,name)=>{
+      const node=document.createElement("i");
+      node.className=name;
+      new gl.Marker({element:node}).setLngLat(position).addTo(map);
+    };
+    pin(center,"destination");
+    if(known) pin(crew,"crew-dot");
+    else el.parentElement.querySelector(".locator-key span").hidden=true;
+    ctx.fit=()=>{
+      map.resize();
+      const bounds=new gl.LngLatBounds(offset(-60,-60),offset(60,60));
+      if(known) bounds.extend(crew);
+      map.fitBounds(bounds,{padding:{left:44,right:52,top:12,bottom:13},duration:0});
+    };
+    ctx.fit();
+  } catch { fail(); }
 }

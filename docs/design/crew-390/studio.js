@@ -234,13 +234,7 @@ function detail(id,restore=false) {
   } else if (t.status==="queued") controls = primary("Xem hàng đợi","nav","sync");
   else if (t.status!=="rejected") controls = button("Xem nhật ký","timeline",id);
   openSheet(t.code,heading+line("Trạng thái",statusBadge(t))+line("Công việc",modes[t.mode] || "Lịch sử")+
-    line("Hạn nộp", t.due ? timedDate(t.due) : "Chưa có hạn")+controls,restore);
-}
-function receiving() {
-  const list = pending();
-  openSheet("Nhận việc",hint(online?"Chọn nhiệm vụ để xem phân công.":"Đang ngoại tuyến. Kết nối để nhận việc.")+
-    (list.map(t=>item("inbox",t.code+" · "+modes[t.mode], t.location,"detail",keyOf(t))).join("") || hint("Bạn đã xử lý hết phân công."))+
-    button(online?"Thử mất mạng":"Bật mạng mô phỏng","toggle-network","receiving","plain"));
+    (assignedAt(t)?line("Giao lúc",timedDate(assignedAt(t))):"")+line("Hạn nộp", t.due ? timedDate(t.due) : "Chưa có hạn")+controls,restore);
 }
 function notices() {
   const notes = [["044","Phân công khảo sát"],["038","PM yêu cầu sửa lại"],["042","Hồ sơ đang chờ duyệt"]];
@@ -269,7 +263,7 @@ function draftFor(id, index="main") {
   const ref = index==="new" ? newRef(id) : id+"-"+index;
   if (!drafts.has(ref)) {
     const type = index==="new" ? 0 : id==="041" ? 3 : id==="038" ? 2 : id==="046" ? 1 : 0;
-    drafts.set(ref,{id,ref,index,type,values:["","",""],note:"",checked:false,before:0,after:0,done:false,repair:taskBy(id).mode==="normal" && index!=="new"});
+    drafts.set(ref,{id,ref,index,type,preset:0,media:{before:[],after:[]},rejected:{before:[],after:[]},values:["","",""],note:"",checked:false,before:0,after:0,done:false,repair:taskBy(id).mode==="normal" && index!=="new"});
   }
   return drafts.get(ref);
 }
@@ -285,18 +279,13 @@ function start(id) {
   if (t.mode==="normal") return show({screen:"progress",id});
   resume(draftFor(id));
 }
-function photoMenu() {
-  const editable = buildDemoTasks(today).filter(t=>["working","accepted","supplement"].includes(t.status));
-  openSheet("Chọn việc để chụp",hint("Ảnh mẫu được lưu theo từng lỗi trong phiên xem thử.")+
-    (editable.map(t=>item("camera",t.code+" · "+modes[t.mode],t.location,"photo-job",keyOf(t))).join("") || hint("Chưa có việc có thể chụp.")));
-}
 const bundle = id => id==="038" ? ["Nứt ngang"] : ["Ổ gà","Nứt ngang","Nứt dọc"];
 const queuedFor = id => queue.filter(d=>d.id===id);
 function survey(t) {
   const id=keyOf(t), rows=queuedFor(id);
   return panel(t.location, hint("Khảo sát cả tuyến bảo hành. Có thể kết thúc khi không phát hiện lỗi.")+
     line("Lỗi đã ghi nhận",rows.length)+button(icon("map")+" Bản đồ tuyến","map",id,"plain"))+
-    panel("Ghi nhận hiện trường",rows.map(d=>line(types[d.type],d.fast?"Đã sửa nhanh":"Đã ghi")).join("")+
+    panel("Ghi nhận hiện trường",(rows.map(d=>recordRow(d,"survey")).join("")||hint("Chưa ghi nhận lỗi nào."))+
       button(icon("plus")+" Ghi lỗi mới","discover",id,"dashed"))+
     primary("Kết thúc chuyến","end-survey",id);
 }
@@ -332,7 +321,7 @@ function updateMeasure(d) {
 }
 function evidence(d, phase, title) {
   const n=d[phase];
-  return `<div class="proof"><div class="section-top"><h3>${title}</h3><b>${n}/3${n>3?" ảnh":""}</b></div>
+  return `<div class="proof"><div class="section-top"><h3>${title}</h3><b>${n<3?n+"/3":n+" ảnh"}</b></div>
     ${n ? thumbs(d,phase) : ""}
     ${button(icon("camera")+(n?" Chụp thêm":" Chụp tại hiện trường"),"camera",phase,"dashed")}</div>`;
 }
@@ -354,28 +343,14 @@ function measure(d) {
 function completion(d) {
   const ready=d.before>=3 && d.after>=3;
   return panel(types[d.type],hint(d.fast?"Fast Track · Dùng lại ảnh vừa đo.":"NORMAL · Thực hiện theo phương án PM đã giao.")+
-    (d.fast ? thumbs(d,"before") : evidence(d,"before","Trước sửa"))+
+    (d.fast || d.after ? "<h3>Trước sửa · "+d.before+" ảnh</h3>"+thumbs(d,"before") : evidence(d,"before","Trước sửa"))+
     (d.before>=3 ? evidence(d,"after","Sau sửa") : hint("Chụp đủ 3 ảnh trước khi sửa."))+
-    line("Vị trí mẫu", "Cách điểm gốc 18 m"))+
+    proofSummary(d))+
     hint("Cần ít nhất 3 ảnh trước và 3 ảnh sau. Kiểm tra độ rõ trước khi xác nhận.")+
     primary("Xác nhận hoàn thành","finish",d.ref,!ready);
 }
 function photoSrc(d,phase) {
   return phase==="after"?"repair.jpg":d.type===0?"road.jpg":"crack.jpg";
-}
-function thumbs(d,phase) {
-  const n=d[phase];
-  return `<div class="thumbs">${Array.from({length:n},(_,i)=>button(
-    `<img src="${photoSrc(d,phase)}" alt="Xem ảnh mẫu ${i+1}"><span>${i+1}</span>`,
-    "inspect-photo",phase+"-"+i,"thumb")).join("")}</div>`;
-}
-function camera(d,phase) {
-  const n=d[phase];
-  const label=phase==="after"?"Sau sửa":d.repair?"Trước sửa":"Đo đạc";
-  return `<div class="camera angle-${n%3}"><img src="${photoSrc(d,phase)}" alt="Ảnh mặt đường minh họa"><span>${label} · ${types[d.type]}</span><i></i></div>
-    <div class="section-top"><b>${n} ảnh · cần ít nhất 3</b>${button("Chụp lại","undo-photo","","plain",n?"":"disabled")}</div>
-    <div class="shutter-row">${button("Quay lại","back","","plain")}${button(icon("camera"),"capture","","shutter",'aria-label="Chụp ảnh mẫu"')}${button("Dùng ảnh","use-photos","","plain",n>=3?"":"disabled")}</div>
-    ${thumbs(d,phase)}${hint("Mô phỏng 3 góc xem từ một ảnh · Cách điểm gốc 18 m.")}`;
 }
 function syncPage() {
   return panel(online?"Đang có mạng":"Đang ngoại tuyến",hint("Mô phỏng trên máy · Dữ liệu được xóa khi tải lại trang.")+
@@ -389,7 +364,7 @@ function syncPage() {
 function queueInfo(ref) {
   const rows=ref==="all"?queue:queue.filter(d=>d.ref===ref);
   openSheet("Hàng đợi",hint(online?"Bản mẫu dừng ở bước lưu cục bộ.":"Chờ kết nối · Chưa gửi lên máy chủ.")+
-    (rows.map(d=>line(taskBy(d.id).code, d.summary || `${types[d.type]} · ${d.before+d.after} ảnh`)).join("") || hint("Chưa có hồ sơ trong hàng đợi.")));
+    (rows.map(d=>d.summary?line(taskBy(d.id).code,d.summary):recordRow(d,"queue",ref)).join("") || hint("Chưa có hồ sơ trong hàng đợi.")));
 }
 function profile() {
   return panel("",`<div class="feature"><img src="../../../assets/logo_hoanghai_icon.png" alt="Hoàng Hải"><div><strong>Nguyễn Văn Minh</strong>${hint("Đội sửa chữa · CREW-017")}</div></div>`+
@@ -429,8 +404,15 @@ function unfinishedDiscovery(id) {
 function enqueue(d) {
   if (d.done) return;
   if (d.index==="main" && unfinishedDiscovery(d.id)) return;
+  if(d.before<3 || (d.repair && d.after<3)) return;
   d.done=true;
-  queue.push(d);
+  d.savedAt=Date.now();
+  const extras=queuedFor(d.id).filter(row=>row.index==="new").length;
+  const reserved=taskBy(d.id).mode==="normal"?bundle(d.id).length:taskBy(d.id).mode==="measure"?1:0;
+  d.number=d.index==="new"?reserved+extras+1:d.index==="main"?1:Number(d.index)+1;
+  // Only accepted captures travel with the queued record. Rejected shots stay on this device.
+  const {rejected,...accepted}=d;
+  queue.push(accepted);
   record(d.id,`${types[d.type]} · ${d.before+d.after} ảnh mẫu`);
   const id=d.id, mode=taskBy(id).mode;
   let next={screen:"progress",id};
@@ -541,29 +523,22 @@ Object.assign(actions,{
   "photo-job"(b) {
     const id=b.dataset.value;
     if (taskBy(id).mode==="normal") return start(id);
-    const d=draftFor(id,taskBy(id).mode==="survey"?"new":"main");
+    if(taskBy(id).mode==="survey") return resume(draftFor(id,"new"));
+    const d=draftFor(id);
     openCamera(d,d.repair && d.before>=3?"after":"before",true);
   },
-  "inspect-photo"(b) {
-    const [phase,index]=b.dataset.value.split("-");
-    openSheet("Ảnh mẫu "+(Number(index)+1),`<img class="zoom" src="${photoSrc(currentDraft(),phase)}" alt="Toàn cảnh mặt đường">`+
-      hint("Bản mẫu dùng các vùng khác nhau của cùng một ảnh để thử bố cục.")+primary("Đóng","close-sheet"));
-  },
+  "inspect-photo":b=>photoDetail(currentDraft(),b.dataset.value,false),
   camera:b=>openCamera(currentDraft(),b.dataset.value),
-  capture() {
-    const d=currentDraft();
-    if(d.done) return;
-    d[state.current.phase]++;
-    d.touched=true;
-    refreshForm();
-    announce("Đã thêm ảnh mẫu thứ "+d[state.current.phase]);
-  },
+  capture:takeSample,
   "undo-photo"() {
-    const d=currentDraft();
-    if(!d.done && d[state.current.phase]>0) d[state.current.phase]--;
-    refreshForm();
+    const d=currentDraft(),phase=state.current.phase;
+    if(d.done || !d[phase]) return;
+    d.media[phase].pop();
+    d[phase]=d.media[phase].length;
+    refreshCapture(d,phase);
   },
   "use-photos"() {
+    if (currentDraft()[state.current.phase]<3) return;
     if (state.current.quick) {
       const d=currentDraft();
       const next={id:d.id,ref:d.ref,screen:d.repair?"complete":d.index==="new"?"report-defect":"field-review"};
@@ -610,6 +585,7 @@ function refreshForm() {
   disposeCrewMap();
   byId("workspace").innerHTML=workspace(screen,id);
   if (byId("crew-map")) mountCrewMap(taskBy(id));
+  if (byId("locator")) mountLocator(currentDraft());
   if (byId("volume-value")) updateMeasure(currentDraft());
 }
 byId("workspace").addEventListener("input",event=>{

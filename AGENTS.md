@@ -81,6 +81,8 @@ Thực hiện **Implement → Verify → Review → Commit**, rồi chủ độn
 
 ### Quy tắc bắt buộc cho giao diện Mobile từ 14/12/2026
 
+- Mọi màn, sheet, bản đồ, camera và điều hướng Mobile của **tất cả vai trò** dùng [RoadGuard Mobile UI](.agents/skills/roadguard-mobile-ui/SKILL.md), [checklist](.agents/rules/mobile-ui.md) và [DESIGN](skills/DESIGN.md) cùng Superpowers và UI/UX Pro Max. Đi theo constitution → specify → clarify → plan → tasks → analyze → implement. Thiết kế mới cần bản mẫu tương tác để người dùng thử trước khi tích hợp. Quy tắc UI chung không cấp quyền nghiệp vụ giữa các vai trò.
+
 - Trước khi thiết kế, tạo mẫu, viết hoặc sửa code giao diện, đọc và áp dụng [UI/UX Pro Max](.agents/skills/ui-ux-pro-max/SKILL.md) cùng [DESIGN.md](skills/DESIGN.md). Quy tắc này áp dụng cho mọi vai trò Mobile và cả các phiên Codex tiếp theo. Chọn thêm skill chuyên biệt theo bảng dưới. Không áp dụng máy móc màu, phông hay thư viện do công cụ tìm kiếm gợi ý.
 - Xác định tác vụ chính, trạng thái dữ liệu, thành phần sẵn có và thứ tự đọc. Kiểm tra phản hồi khi nhấn, vùng chạm từ 48 dp, nhãn cho icon, chữ tiếng Việt dài, tương phản, bàn phím, cuộn và khoảng đệm thanh dưới. Ghi kết quả kiểm tra và giới hạn thực tế khi bàn giao.
 - Đợt [Crew Home và Công việc](docs/superpowers/specs/2026-12-14-crew-home-tasks-design.md) dùng màu Web Hoàng Hải theo [nguyên tắc đã ghi](docs/superpowers/constitution.md). Chỉ kiểm giao diện Chrome ở chiều rộng **390 CSS px**, sáng và tối. Không chạy máy ảo. Phạm vi kiểm tra này thay yêu cầu đa chiều rộng và ảnh Android của đợt này. Không suy ra nghiệm thu native.

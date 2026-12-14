@@ -283,8 +283,8 @@ input::placeholder { color:var(--muted); opacity:1 }
 #map-card .feature img { width:62px; height:62px }
 #map-card .primary { font-size:min(.9rem,17px) }
 .camera img { display:block; width:100%; height:clamp(240px,44dvh,395px); object-fit:cover }
-.camera span { position:absolute; inset:14px auto auto 14px; background:var(--surface); padding:7px 14px; border-radius:99px; font-weight:600 }
-.camera i { position:absolute; inset:22% 12%; border:2px solid white; border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,.1) }
+.camera span { position:absolute; z-index:1; inset:10px auto auto 10px; max-width:calc(100% - 20px); background:var(--surface); padding:7px 14px; border-radius:99px; font-weight:600 }
+.camera i { position:absolute; inset:max(23%,calc(2rem + 13px)) 12% 22%; border:2px solid white; border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,.1) }
 .shutter { width:72px; height:72px; background:var(--cta-bg); color:var(--on-selected); border:4px solid var(--canvas); outline:2px solid var(--accent-ink) }
 .shutter-row { margin:8px 6px }
 .toast { position:fixed; bottom:var(--dock-room); left:50%; transform:translateX(-50%); width:max-content; max-width:90%; padding:12px 18px; background:var(--rail); color:var(--rail-ink); box-shadow:var(--float); border-radius:18px }
@@ -293,3 +293,54 @@ input::placeholder { color:var(--muted); opacity:1 }
   dialog[open] { animation:rise .18s ease-out }
   @keyframes rise { from { opacity:0; transform:translateY(15px) } }
 }
+
+/* Shared selectors for picking work, reviewing evidence and checking a capture. */
+.task-choice,.record-row,.sample-row { width:100%; text-align:left; border-radius:0; padding:12px 0; overflow-wrap:anywhere }
+.task-choice { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; border-radius:17px; padding:13px; background:var(--surface-subtle); border:1px solid var(--line) }
+.first-choice { border-color:var(--accent-line); background:var(--accent-surface) }
+.task-choice strong { font-size:1rem; letter-spacing:-.01em }
+.choice-place,.choice-meta { font-size:.815rem; color:var(--secondary); font-weight:450 }
+.choice-meta { margin-top:5px }
+.task-choice .row-meta .icon,.record-row>.icon { width:17px; color:var(--accent-ink) }
+.record-row { display:flex; gap:10px; padding:8px 0; border-radius:10px }
+.record-row img { width:56px; height:60px; object-fit:cover; border-radius:13px; flex:none }
+.record-row b { font-size:.94rem }
+.record-row+.record-row,.sample-row+.sample-row { border-top:1px solid var(--line) }
+.record-row small { color:var(--secondary); margin-top:2px }
+.gps-box { background:var(--signal-bg); color:var(--signal); border-radius:18px; padding:5px 14px 12px; min-height:113px }
+.gps-box[data-tone=warning] { color:var(--warning); background:var(--warning-bg) }
+.gps-box[data-tone=danger],.draft-alert { color:var(--danger); background:var(--danger-bg) }
+.gps-box .section-top { min-height:48px; flex-wrap:wrap; gap:0 8px }
+.gps-box b { display:flex; align-items:center; gap:6px; font-size:.955rem }
+.gps-box strong,.gps-box small { display:block; color:var(--ink); margin-top:1px }
+.gps-box small { color:var(--secondary) }
+.gps-test { padding:0 4px; text-decoration:underline; text-underline-offset:3px; font-size:.82rem }
+.sample-row { justify-content:flex-start; flex-wrap:wrap; padding:9px 0 }
+.sample-row small { margin-left:auto }
+.sample-row>.icon { color:var(--signal) }
+.camera>img { height:clamp(200px,33dvh,300px) }
+.camera .ref-shot { position:absolute; z-index:1; left:12px; bottom:12px; display:grid; border-radius:12px; padding:4px; gap:3px; font-size:.72rem; background:var(--surface); color:var(--ink) }
+.camera .ref-shot img { width:70px; height:47px; border-radius:9px; object-fit:cover }
+.shutter-row { display:grid; grid-template-columns:1fr 72px 1fr; gap:10px; margin:0 }
+[data-screen=viewfinder] #workspace { gap:8px }
+[data-screen=viewfinder] .thumb { height:62px }
+[data-screen=viewfinder] .section-top { flex-wrap:wrap }
+#sheet-content { overflow-wrap:anywhere }
+#sheet-content .line strong { text-align:right; margin-left:auto }
+#sheet-content .thumb span { font-size:min(.72rem,14px) }
+
+#capture-body { display:grid; gap:8px; min-width:0 }
+.locator-wrap { position:relative; background:var(--surface-muted); border-radius:18px; overflow:hidden }
+#locator { height:122px }
+.wide #locator { height:clamp(275px,42dvh,420px) }
+.locator-wrap small { display:block; padding:8px 12px; color:var(--secondary) }
+.locator-wrap .icon-button { position:absolute; right:6px; top:6px; color:var(--accent-ink) }
+.locator-key,.bearing { position:absolute; left:8px; font-size:.79rem; background:var(--surface); border-radius:12px; padding:5px 9px }
+.locator-key { top:8px; display:grid; gap:3px; font-weight:600 }
+.bearing { position:relative; text-wrap:balance; display:block; width:fit-content; max-width:calc(100% - 16px); margin:0 0 6px; line-height:1.3 }
+
+.locator-key span::before,.destination { content:""; display:inline-block; border-radius:50%; background:var(--info); width:10px; height:10px; margin-right:5px }
+.locator-key span+span::before,.destination { background:var(--accent-ink) }
+.destination,#locator .crew-dot { width:14px; height:14px; border:2px solid var(--surface); box-shadow:0 0 0 1px var(--ink); margin:0 }
+#workspace:has(#locator) .camera>img { height:clamp(159px,24dvh,228px) }
+@media (max-height:750px) { .locator-wrap:not(.wide) #locator { height:108px } }
