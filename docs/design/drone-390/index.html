@@ -19,7 +19,8 @@
   <title>RoadGuard · Điều khiển Drone</title>
   <link rel="icon" href="../../../assets/logo_hoanghai_icon.png">
   <link rel="stylesheet" href="lib/maplibre-gl.css">
-  <link rel="stylesheet" href="preview.css">
+  <link rel="stylesheet" href="../shared-390/roadguard-390.css">
+  <link rel="stylesheet" href="drone.css">
   <script src="drone-data.js" defer></script>
   <script src="drone-map.js" defer></script>
   <script src="drone-app.js" defer></script>
@@ -41,8 +42,8 @@
     <main id="main">
       <section class="screen" id="home" aria-label="Trang chủ"></section>
       <section class="screen" id="missions" aria-label="Khảo sát" hidden></section>
-      <section class="screen" id="sync" aria-label="Đồng bộ" hidden></section>
-      <section class="screen" id="profile" aria-label="Hồ sơ" hidden></section>
+      <section class="screen screen-stack" id="sync" aria-label="Đồng bộ" hidden></section>
+      <section class="screen screen-stack" id="profile" aria-label="Hồ sơ" hidden></section>
       <section class="screen" id="workspace" aria-labelledby="page-title" hidden></section>
     </main>
 

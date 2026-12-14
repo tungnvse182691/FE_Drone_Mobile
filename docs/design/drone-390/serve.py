@@ -14,8 +14,9 @@ args = parser.parse_args()
 dist = args.maplibre_dist.resolve()
 
 files = {prefix: (base / "index.html", "text/html; charset=utf-8")}
-for name in ("index.html", "preview.css", "drone-data.js", "drone-map.js", "drone-app.js"):
+for name in ("index.html", "drone.css", "drone-data.js", "drone-map.js", "drone-app.js"):
     files[prefix + name] = (base / name, None)
+files["/docs/design/shared-390/roadguard-390.css"] = (base.parent / "shared-390" / "roadguard-390.css", "text/css")
 for name in ("maplibre-gl.mjs", "maplibre-gl-worker.mjs", "maplibre-gl-shared.mjs", "maplibre-gl.css"):
     files[prefix + "lib/" + name] = (dist / name, None)
 logo = "/assets/logo_hoanghai_icon.png"

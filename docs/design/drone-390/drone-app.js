@@ -55,7 +55,7 @@ function esc(str) {
 }
 
 function chip(statusObj) {
-  return `<span class="chip ${statusObj.tone}">${icon(statusObj.icon)}<span>${esc(statusObj.title)}</span></span>`;
+  return `<span class="badge" data-tone="${esc(statusObj.tone)}">${icon(statusObj.icon)}<span>${esc(statusObj.title)}</span></span>`;
 }
 
 function missionById(id) {
@@ -205,7 +205,7 @@ function missionCardHtml(m) {
     : "";
 
   const gapNote = gapCount > 0
-    ? `<div class="leg-gap-note">${icon("alert")}<span>Cần bổ sung ${gapCount} khoảng thiếu độ phủ (${m.missingIntervals.map(iv => `${fmtKm(iv.fromM)}–${fmtKm(iv.toM)}`).join(", ")})</span></div>`
+    ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>Cần bổ sung ${gapCount} khoảng thiếu độ phủ (${m.missingIntervals.map(iv => `${fmtKm(iv.fromM)}–${fmtKm(iv.toM)}`).join(", ")})</span></div>`
     : "";
 
   return `<button type="button" class="task-row panel" data-action="open-mission" data-value="${esc(m.missionId)}">
@@ -248,12 +248,13 @@ function renderHome() {
         <div><span>Chưa có chuyến đến hạn</span></div>
       </div>`;
 
+  const WEEKDAYS_SHORT = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
   const weekButtons = Array.from({ length: 7 }, (_, i) => {
     const d = state.weekStart + i;
     const hasDue = state.missions.some(m => m.dueDay === d && MISSION_STATUS[m.state]?.group !== "other");
     const pressed = state.scope.kind === "date" && state.scope.day === d;
-    return `<button type="button" class="day${hasDue ? " has-due" : ""}" data-action="pick-day" data-value="${d}" aria-pressed="${pressed}">
-      <small>${WEEKDAYS[i]}</small><b>${asDate(d).slice(0, 2)}</b>
+    return `<button type="button" class="day${hasDue ? " has-due" : ""}" data-action="pick-day" data-value="${d}" aria-pressed="${pressed}"${d === TODAY ? ' aria-current="date"' : ""}>
+      <span class="weekday">${WEEKDAYS[i]}</span><span class="weekday-short">${WEEKDAYS_SHORT[i]}</span><span class="number">${asDate(d).slice(0, 2)}</span>
     </button>`;
   }).join("");
 
@@ -476,57 +477,57 @@ function renderMissionDetail() {
   const legsHtml = m.legs.map(leg => {
     const lst = LEG_STATUS[leg.state] || LEG_STATUS.PENDING;
     const legGaps = m.missingIntervals.filter(iv => iv.legId === leg.legId);
-    return `<button type="button" class="leg-card" data-action="open-leg" data-value="${esc(leg.legId)}" ${canRespond ? "disabled" : ""}>
-      <div class="leg-card-top">
-        <div>
-          <div class="leg-card-title">Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</div>
-          <div class="leg-card-sub">Dải ${esc(leg.stripId)} · ${leg.clip ? esc(leg.clip.fileName) : "Chưa có clip"}</div>
-        </div>
-        ${chip(lst)}
-      </div>
-      ${leg.reason ? `<div class="leg-gap-note">${icon("alert")}<span>${esc(leg.reason)}</span></div>` : ""}
-      ${!leg.reason && legGaps.length ? `<div class="leg-gap-note">${icon("alert")}<span>Thiếu đoạn ${legGaps.map(g => `${fmtKm(g.fromM)} – ${fmtKm(g.toM)}`).join(", ")}</span></div>` : ""}
+    const rowState = leg.state === "VERIFIED" ? "success" : leg.state === "NEEDS_SUPPLEMENT" ? "danger" : leg.state === "CHECKING" ? "info" : "warning";
+    return `<button type="button" class="repair-row" data-state="${rowState}" data-action="open-leg" data-value="${esc(leg.legId)}" ${canRespond ? "disabled" : ""}>
+      <span class="repair-symbol">${icon(lst.icon)}</span>
+      <span class="repair-copy">
+        <span class="row-meta"><strong>Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</strong>${chip(lst)}</span>
+        <small>Dải ${esc(leg.stripId)} · ${leg.clip ? esc(leg.clip.fileName) : "Chưa có clip"}</small>
+        ${leg.reason ? `<span class="repair-note" data-tone="danger">${icon("alert")}<span>${esc(leg.reason)}</span></span>` : ""}
+        ${!leg.reason && legGaps.length ? `<span class="repair-note" data-tone="danger">${icon("alert")}<span>Thiếu đoạn ${legGaps.map(g => `${fmtKm(g.fromM)} – ${fmtKm(g.toM)}`).join(", ")}</span></span>` : ""}
+      </span>
+      ${icon("right")}
     </button>`;
   }).join("");
 
   byId("workspace").innerHTML = `<div class="stack-gap">
-    <section class="panel stack-gap" style="padding:16px">
-      <div class="row-between">
-        <span class="mono task-code">${esc(m.code)}</span>
-        ${chip(st)}
-      </div>
-      <h2 style="font-size:var(--type-sheet);line-height:1.25">${esc(m.title)}</h2>
-      <p class="hint">${esc(m.routeLabel)} · Chỉ dẫn tới tuyến được giao</p>
-      <div class="map-mini-wrap">
+    <section class="panel repair-overview">
+      <div class="repair-map">
         <div id="drone-map-mini" class="map-canvas" aria-label="Bản đồ tuyến ${esc(m.code)}"></div>
-        <span class="map-mini-pill">${icon("pin")}<span>${m.legs.length} chặng · ${m.lengthKm} km</span></span>
-        <button type="button" class="map-expand-btn" data-action="open-full-map" aria-label="Mở rộng bản đồ">${icon("expand")}<span>Bản đồ</span></button>
+        <span class="repair-place">${icon("pin")}<span>${m.legs.length} chặng · ${m.lengthKm} km</span></span>
+        <button type="button" class="repair-expand" data-action="open-full-map" aria-label="Mở rộng bản đồ">${icon("expand")}<span>Bản đồ</span></button>
       </div>
-      <div class="map-legend-drone">
-        <span><i class="legend-ok"></i>Đạt</span>
-        <span><i class="legend-pending"></i>Cần xử lý</span>
-        <span><i class="legend-gap"></i>Thiếu độ phủ</span>
-      </div>
-      ${gapSummary}
-      ${declineInfo}
-      <div class="task-facts">
-        <div class="line"><span>Thiết bị bay</span><strong>${esc(m.droneName || "Chưa chọn")}</strong></div>
-        <div class="line"><span>Thời gian giao</span><strong>${fmtTimed(m.assignedAt)}</strong></div>
-        <div class="line"><span>Hạn hoàn thành</span><strong>${m.dueAt ? fmtTimed(m.dueAt) : "Chưa có hạn"}</strong></div>
-        <div class="line"><span>Tiến độ chặng</span><strong>${verifiedCount}/${m.legs.length} chặng đạt</strong></div>
+      <div class="repair-stats">
+        <div class="row-meta">
+          <span class="mono task-code">${esc(m.code)}</span>
+          ${chip(st)}
+        </div>
+        <strong>${esc(m.title)}</strong>
+        <p class="hint">${esc(m.routeLabel)} · Chỉ dẫn tới tuyến được giao</p>
+        <div class="map-legend-drone">
+          <span><i class="legend-ok"></i>Đạt</span>
+          <span><i class="legend-pending"></i>Cần xử lý</span>
+          <span><i class="legend-gap"></i>Thiếu độ phủ</span>
+        </div>
+        ${gapSummary}
+        ${declineInfo}
+        <div class="task-facts">
+          <div class="line"><span>Thiết bị bay</span><strong>${esc(m.droneName || "Chưa chọn")}</strong></div>
+          <div class="line"><span>Thời gian giao</span><strong>${fmtTimed(m.assignedAt)}</strong></div>
+          <div class="line"><span>Hạn hoàn thành</span><strong>${m.dueAt ? fmtTimed(m.dueAt) : "Chưa có hạn"}</strong></div>
+          <div class="line"><span>Tiến độ chặng</span><strong>${verifiedCount}/${m.legs.length} chặng đạt</strong></div>
+        </div>
       </div>
     </section>
 
     ${responseCard}
 
-    <section aria-labelledby="legs-heading">
-      <div class="row-between" style="margin-bottom:8px">
-        <h2 id="legs-heading">Các chặng trên tuyến (${m.legs.length})</h2>
-        ${!canRespond && m.state !== "DECLINED" ? `<button type="button" class="text-button" data-action="refresh-coverage">Đọc lại M19</button>` : ""}
-      </div>
-      ${canRespond ? `<p class="hint" style="margin-bottom:8px">Nhận chuyến bay trước để mở chi tiết và nộp clip từng chặng.</p>` : ""}
-      <div class="leg-list">${legsHtml}</div>
-    </section>
+    <div class="section-top repair-heading">
+      <h2 id="legs-heading">Các chặng trên tuyến (${m.legs.length})</h2>
+      ${!canRespond && m.state !== "DECLINED" ? `<button type="button" class="text-button" data-action="refresh-coverage">Đọc lại M19</button>` : ""}
+    </div>
+    ${canRespond ? `<p class="hint">Nhận chuyến bay trước để mở chi tiết và nộp clip từng chặng.</p>` : ""}
+    <section class="panel repair-list" aria-labelledby="legs-heading">${legsHtml}</section>
   </div>`;
 
   mountDroneMap("drone-map-mini", m, null, false);
@@ -597,18 +598,20 @@ function renderLegDetail() {
   }
 
   byId("workspace").innerHTML = `<div class="stack-gap">
-    <section class="panel stack-gap" style="padding:16px">
-      <div class="row-between">
-        <strong style="font-size:var(--type-section)">${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</strong>
-        ${chip(lst)}
-      </div>
-      <div class="map-mini-wrap">
+    <section class="panel repair-overview">
+      <div class="repair-map">
         <div id="drone-map-leg" class="map-canvas" aria-label="Bản đồ chặng ${leg.order}"></div>
-        <span class="map-mini-pill">${icon("pin")}<span>Chặng ${leg.order} · Dải ${esc(leg.stripId)}</span></span>
-        <button type="button" class="map-expand-btn" data-action="open-full-map" aria-label="Mở rộng bản đồ">${icon("expand")}<span>Bản đồ</span></button>
+        <span class="repair-place">${icon("pin")}<span>Chặng ${leg.order} · Dải ${esc(leg.stripId)}</span></span>
+        <button type="button" class="repair-expand" data-action="open-full-map" aria-label="Mở rộng bản đồ">${icon("expand")}<span>Bản đồ</span></button>
       </div>
-      ${gaps.length ? `<div class="leg-gap-note">${icon("alert")}<span>Thiếu đoạn ${gaps.map(g => `${fmtKm(g.fromM)} – ${fmtKm(g.toM)} (${esc(g.stripId)})`).join(" · ")}</span></div>` : ""}
-      ${leg.reason ? `<p class="hint" style="color:var(--secondary)">${esc(leg.reason)}</p>` : ""}
+      <div class="repair-stats">
+        <div class="row-meta">
+          <strong>${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</strong>
+          ${chip(lst)}
+        </div>
+        ${gaps.length ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>Thiếu đoạn ${gaps.map(g => `${fmtKm(g.fromM)} – ${fmtKm(g.toM)} (${esc(g.stripId)})`).join(" · ")}</span></div>` : ""}
+        ${leg.reason ? `<p class="hint" style="color:var(--secondary)">${esc(leg.reason)}</p>` : ""}
+      </div>
     </section>
 
     <section class="stack-gap" aria-labelledby="current-clip-title">
@@ -641,7 +644,7 @@ function renderFullMap() {
   byId("workspace").innerHTML = `<div class="stack-gap">
     <div class="map-full">
       <div id="drone-map-full" class="map-canvas" aria-label="Bản đồ toàn tuyến ${esc(m.code)}"></div>
-      <span class="map-mini-pill">${icon("map")}<span>${esc(m.code)} · ${m.lengthKm} km</span></span>
+      <span class="repair-place">${icon("map")}<span>${esc(m.code)} · ${m.lengthKm} km</span></span>
     </div>
     <div class="map-legend-drone">
       <span><i class="legend-ok"></i>Chặng đạt</span>
@@ -1548,13 +1551,12 @@ document.addEventListener("click", e => {
     openSheet("Hàng đợi clip", items.length
       ? `<div class="stack-gap">${items.map(({ mission, leg, upload }) => {
           const lst = LEG_STATUS[leg.state] || LEG_STATUS.PENDING;
-          return `<button type="button" class="leg-card" data-action="open-mission-leg" data-mission="${esc(mission.missionId)}" data-leg="${esc(leg.legId)}">
-            <div class="leg-card-top">
-              <div><span class="mono task-code">${esc(mission.code)}</span>
-              <div class="leg-card-title">Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</div>
-              <div class="leg-card-sub">${esc(upload?.clip?.fileName || leg.clip?.fileName || "Clip thay thế")}</div></div>
-              ${chip(lst)}
+          return `<button type="button" class="task-choice" data-action="open-mission-leg" data-mission="${esc(mission.missionId)}" data-leg="${esc(leg.legId)}">
+            <div class="row-meta">
+              <span class="mono task-code">${esc(mission.code)}</span>${chip(lst)}
             </div>
+            <strong>Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</strong>
+            <span class="choice-place">${esc(upload?.clip?.fileName || leg.clip?.fileName || "Clip thay thế")}</span>
           </button>`;
         }).join("")}</div>`
       : `<div class="sync-empty"><span class="glyph">${icon("inbox")}</span><h3>Hàng đợi trống</h3><p class="hint">Chọn chặng cần nộp trong Khảo sát để đưa clip vào hàng đợi.</p></div>
@@ -1668,7 +1670,7 @@ document.addEventListener("click", e => {
   }
   if (act === "profile-phone" || act === "edit-profile") {
     const u = state.profile;
-    openSheet("Sửa hồ sơ", `<form id="edit-drone-form" novalidate>
+    openSheet("Sửa hồ sơ", `<form id="edit-drone-form" class="account-form" novalidate>
       <div class="edit-identity"><div class="edit-portrait">${portraitContent()}</div><div><b>${esc(u.username)}</b><small>${esc(u.email)}</small></div></div>
       <label>Tên hiển thị<input name="displayName" required maxlength="200" autocomplete="off" value="${esc(u.fullName)}"></label>
       <label>Số điện thoại<input name="phoneNumber" type="tel" autocomplete="off" placeholder="Thêm số điện thoại" value="${esc(u.phone || "")}"></label>
