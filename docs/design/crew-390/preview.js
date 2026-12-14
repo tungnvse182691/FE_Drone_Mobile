@@ -292,9 +292,7 @@ function applyTheme(theme, save = false) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.classList.toggle("dark", theme === "dark");
   byId("theme-color").content = getComputedStyle(document.documentElement).getPropertyValue("--canvas").trim();
-  const button = byId("theme-toggle");
-  if (button) button.innerHTML = icon(theme === "dark" ? "sun" : "moon");
-  button?.setAttribute("aria-label", theme === "dark" ? "Đổi sang giao diện sáng" : "Đổi sang giao diện tối");
+  byId("profile-theme")?.setAttribute("aria-checked",String(theme==="dark"));
   if (save) {
     try { localStorage.setItem("roadguard.theme", theme); } catch { /* Theme still works in this tab. */ }
   }

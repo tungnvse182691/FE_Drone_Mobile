@@ -82,7 +82,7 @@ function continuations() {
 }
 function renderDock(tab) {
   const rows=continuations(), bar=byId("local-draft");
-  bar.hidden = !tab || state.current.screen==="sync" || !rows.length;
+  bar.hidden = !tab || ["sync","profile"].includes(state.current.screen) || !rows.length;
   if (!bar.hidden) {
     const one=rows.length===1;
     bar.innerHTML=`<span><b>${one?taskBy(rows[0].id).code:rows.length+" việc đang dở"}</b><small>${one?rows[0].label:"Chọn việc để tiếp tục"}</small></span><strong>Tiếp tục</strong>`;
@@ -107,7 +107,7 @@ function renderContents() {
   const {screen, id} = state.current;
   const tab = tabs.includes(screen);
   if (id && ["field-review","report-defect","field-discovery","progress","complete","viewfinder"].includes(screen)) policyTaskId=id;
-  byId("page-title").textContent = screen === "home" ? "Chào Minh!" : titles[screen];
+  byId("page-title").textContent = screen === "home" ? "Chào "+crewProfile.displayName.split(" ").at(-1)+"!" : titles[screen];
   const date = (weekday(today)===6 ? "Chủ nhật" : weekdays[weekday(today)]) + ", " + shortDate(today);
   byId("subhead").textContent = (id ? taskBy(id).code : date) + " · " + (online ? "Bản mẫu" : "Mẫu ngoại tuyến");
   document.body.dataset.screen = screen;
@@ -115,7 +115,6 @@ function renderContents() {
   byId("go-back").hidden = tab;
   const activeTab = tab ? screen : "tasks";
   document.querySelector(".dock").hidden = ["viewfinder", "task-map"].includes(screen);
-  byId("theme-toggle").hidden = !tab;
   for (const el of main.querySelectorAll(".screen")) el.hidden = el.id !== (["home","tasks"].includes(screen) ? screen : "workspace");
   for (const el of document.querySelectorAll(".dock button")) {
     if (el.dataset.value === activeTab) el.setAttribute("aria-current","page");
@@ -456,14 +455,6 @@ function queueInfo(ref) {
   const title=syncFailed?"Chưa gửi được":online?"Đang chờ gửi":"Đang chờ mạng";
   openSheet("Hàng đợi",`<div class="queue-note">${icon(syncFailed?"alert":online?"cloudUp":"offline")}<div><b>${title} · ${rows.length} mục</b>${hint("Hồ sơ đã lưu trên máy. Bản mẫu không gửi dữ liệu thật.")}</div></div>`+
     rows.map(d=>d.summary?line(taskBy(d.id).code,d.summary):recordRow(d,"queue",ref)).join(""));
-}
-function profile() {
-  return panel("",`<div class="feature"><img src="../../../assets/logo_hoanghai_icon.png" alt="Hoàng Hải"><div><strong>Nguyễn Văn Minh</strong>${hint("Đội sửa chữa · CREW-017")}</div></div>`+
-    line("Đã hoàn thành",buildDemoTasks(today).filter(t=>t.status==="completed").length+" việc"))+
-    panel("Tùy chọn",item("moon","Giao diện","Chuyển giữa sáng và tối","appearance","")+
-      item("sync","Đồng bộ",queue.length+" mục đang chờ","nav","sync")+
-      item("grid","Màn hình Crew","18 mục minh họa","screen-picker","")+
-      item("flask","Dữ liệu mẫu","Đổi tình huống danh sách","scenarios",""));
 }
 function workspace(screen,id) {
   const d=currentDraft();
