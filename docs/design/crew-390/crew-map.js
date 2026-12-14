@@ -56,8 +56,9 @@ function evidencePositions(d,gps) {
   const ctx=mapData(taskBy(d.id));
   if(d.index==="new") {
     // The initial observation defines a new defect. Distance here is to the route.
-    const defect=surveyPoint(ctx.points,Number(d.ref.split("-").at(-1)),gps.distance);
-    return {defect,crew:defect};
+    const index=Number(d.ref.split("-").at(-1));
+    const defect=surveyPoint(ctx.points,index,d.media.before[0]?.gps?.distance??gps.distance);
+    return {defect,crew:surveyPoint(ctx.points,index,gps.distance)};
   }
   const defect=ctx.stops[Number(d.index)||0]?.position;
   return defect?{defect,crew:crewOffset(defect,gps.distance)}:null;
@@ -140,6 +141,37 @@ function routeStyle(el,ctx) {
         {id:"radius",type:"line",source:"zone",paint:{"line-color":color("accent-ink"),"line-width":2,"line-dasharray":[3,3]}}
       ]};
 }
+// Static overview opens the existing interactive map. Row and pin numbers stay aligned.
+async function mountRepairMap(t) {
+  const el=byId("repair-map");
+  const ctx=crewMap={...mapData(t),ring:{type:"FeatureCollection",features:[]}};
+  const unavailable=()=>{
+    if(crewMap!==ctx) return;
+    el.dataset.ready="false";
+    el.parentElement.classList.add("no-map");
+  };
+  try {
+    const gl=await import("./lib/maplibre-gl.mjs");
+    if(crewMap!==ctx) return;
+    const map=ctx.map=new gl.Map({
+      container:el,center:ctx.points[5],zoom:16,interactive:false,attributionControl:false,
+      refreshExpiredTiles:false,style:routeStyle(el,ctx)
+    });
+    map.on("error",unavailable);
+    map.once("load",()=>{if(crewMap===ctx&&!el.dataset.ready) el.dataset.ready="true";});
+    const [first,last]=[ctx.stops[0],ctx.stops.at(-1)];
+    if(first===last) map.jumpTo({center:first.position,bearing:-28,zoom:16.6});
+    else map.fitBounds([first.position,last.position],{bearing:-28,padding:{left:48,right:48,top:19,bottom:19},duration:0});
+    ctx.stops.forEach((stop,i)=>{
+      const pin=document.createElement("span");
+      pin.className="repair-pin";
+      pin.textContent=String(i+1);
+      if(drafts.get(ctx.id+"-"+i)?.done) pin.classList.add("recorded");
+      new gl.Marker({element:pin}).setLngLat(stop.position).addTo(map);
+    });
+  } catch { unavailable(); }
+}
+
 async function mountCrewMap(t) {
   const ctx=crewMap={t,...mapData(t),pins:[],selected:-1};
   const el=byId("crew-map"), message=byId("map-loading");
@@ -201,7 +233,7 @@ function locatorView(d,phase) {
     g.distance>60 ? "↗ Đông bắc · "+(g.distance-60)+" m tới vòng 60 m" : "Trong vòng 60 m · Đối chiếu đúng lỗi";
   return `<section class="locator-wrap">
     <div id="locator" aria-hidden="true"></div>
-    <div class="locator-key"><span>${g.locked?"Ảnh 1":"Bạn"}</span><span>Lỗi ${(Number(d.index)||0)+1}</span></div>
+    <div class="locator-key"><span>Bạn</span><span>Lỗi ${(Number(d.index)||0)+1}</span></div>
     ${button(icon("map"),"expand-locator","","icon-button",'aria-expanded="false" aria-label="Mở rộng bản đồ"')}
     <b class="bearing">${guidance}</b>
     <small hidden>Đường nét đứt chỉ hướng thẳng đến lỗi. Bản đồ mẫu hướng Bắc ở trên, không chỉ lối đi thực tế.</small>

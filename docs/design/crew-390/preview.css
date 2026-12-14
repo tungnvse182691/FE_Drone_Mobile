@@ -292,9 +292,15 @@ summary,.check { cursor:pointer; min-height:48px; align-content:center; font-siz
 .check { display:flex; align-items:center; gap:10px; font-size:var(--type-meta); font-weight:400 }
 .check input { flex:none; width:24px; min-height:24px; accent-color:var(--selected) }
 .sizes label { min-width:0 }
+.crack-sizes { grid-template-columns:1fr 1.65fr }
+#checked-count { color:var(--accent-ink); padding-left:5px; font-variant-numeric:tabular-nums }
+#technical:has(:disabled) summary { color:var(--muted) }
 .sizes input { background:var(--canvas); font-weight:400 }
 output { font-size:var(--type-section) }
 #result { color:var(--secondary); font-weight:600 }
+.check:has(:disabled) { color:var(--muted); cursor:default }
+#result[data-tone=warning] { color:var(--warning) }
+#result[data-tone=success] { color:var(--signal) }
 .proof { display:grid; gap:10px }
 .thumbs:empty { display:none }
 .thumb { position:relative; padding:0; overflow:hidden; height:74px; border-radius:14px }
@@ -435,9 +441,9 @@ body[data-screen=viewfinder] main,body[data-screen=viewfinder] #workspace:not([h
 
 .capture-tray { background:var(--surface); border:1px solid var(--line); border-radius:24px; padding:14px 12px 12px; display:grid; gap:14px }
 .capture-progress,.capture-steps { display:flex; align-items:center; gap:6px }
-.capture-progress { justify-content:center; font-size:var(--type-body); font-variant-numeric:tabular-nums }
+.capture-progress { flex-wrap:wrap; justify-content:center; font-size:var(--type-body); font-variant-numeric:tabular-nums }
 .capture-steps { gap:4px; margin-right:4px }
-.capture-steps i { width:22px; height:5px; background:var(--surface-muted); border-radius:8px }
+.capture-steps i { width:15px; height:5px; background:var(--surface-muted); border-radius:8px }
 .capture-steps .filled { background:var(--selected) }
 .capture-progress .icon { color:var(--signal); width:18px; height:18px; stroke-width:2.4 }
 .shutter-row { container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr) 72px minmax(0,1fr); gap:12px }
@@ -460,3 +466,57 @@ body[data-screen=viewfinder] main,body[data-screen=viewfinder] #workspace:not([h
 .topbar h1:focus { outline:none }
 .capture-tray .draft-alert { margin-block:-4px }
 .draft-alert { justify-self:center; padding:0 12px; border-radius:14px; font-size:var(--type-meta) }
+
+/* Repair package — the route, evidence and next step share stable defect numbers. */
+.repair-overview { overflow:hidden }
+.repair-map {
+  display:block; position:relative; width:100%; height:148px; border-radius:0; padding:0;
+  background:var(--surface-muted); text-align:left; isolation:isolate
+}
+.repair-map:focus-visible { outline-offset:-3px }
+#repair-map { position:absolute; inset:0; pointer-events:none; font-family:var(--ui) }
+.repair-place,.repair-expand {
+  position:absolute; display:inline-flex; align-items:center; gap:5px; padding:7px 10px; border-radius:13px;
+  background:var(--surface); box-shadow:var(--shadow); font-size:var(--type-meta); line-height:1.25
+}
+.repair-place { top:10px; left:10px; max-width:72% }
+.repair-expand { right:10px; bottom:10px }
+.repair-place .icon,.repair-expand .icon { width:16px; height:16px; stroke-width:2 }
+.repair-place .icon { color:var(--accent-ink) }
+.repair-map.no-map #repair-map { visibility:hidden }
+.repair-map.no-map::after { content:"Chưa tải được bản đồ"; position:absolute; left:20px; top:47%; font-size:var(--type-meta) }
+.repair-pin {
+  display:grid; place-items:center; width:29px; height:29px; border-radius:50%; border:2px solid var(--surface);
+  font:700 var(--type-body)/1 var(--ui); color:var(--on-selected); background:var(--selected); box-shadow:var(--float)
+}
+.repair-pin.recorded { color:var(--signal-bg); background:var(--signal) }
+.repair-stats { display:grid; gap:11px; padding:14px 16px 17px }
+.repair-stats strong,.repair-copy strong { font-size:var(--type-section); letter-spacing:-.01em }
+.repair-due,.repair-step,.repair-note { display:flex; align-items:center; gap:5px; color:var(--muted); font-size:var(--type-meta); font-weight:400 }
+.repair-due .icon,.repair-step .icon,.repair-note .icon { width:16px; height:16px }
+.repair-due.overdue { color:var(--danger); font-weight:600 }
+.repair-stats progress { height:7px }
+.repair-note { padding:10px 12px; border-radius:14px; gap:8px; background:var(--warning-bg); color:var(--warning); font-weight:600 }
+.repair-heading { margin:0 3px -5px 5px; flex-wrap:wrap; row-gap:0 }
+.repair-heading button { gap:4px }
+.repair-heading .icon { width:18px; height:18px; stroke-width:2 }
+.repair-list { padding:0 14px }
+.repair-row { width:100%; text-align:left; padding:16px 0; border-radius:0; gap:11px }
+.repair-row+.repair-row { border-top:1px solid var(--line) }
+.repair-row>.icon { width:16px; height:16px; color:var(--muted) }
+.repair-symbol { flex:none; display:grid; place-items:center; width:49px; height:49px; border-radius:16px; background:var(--surface-subtle); color:var(--secondary) }
+.repair-symbol .icon { width:27px; height:27px; stroke-width:1.5 }
+.repair-row[data-state=success] .repair-symbol { color:var(--signal); background:var(--signal-bg) }
+.repair-row[data-state=warning] .repair-symbol { color:var(--accent-ink); background:var(--accent-surface) }
+.repair-copy { display:grid; gap:7px; flex:1; min-width:0 }
+.repair-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:9px; margin-top:6px }
+.repair-actions button { padding:10px 16px; border-radius:16px; min-height:52px }
+.repair-actions .icon { width:18px; height:18px }
+.repair-actions+.hint { text-align:center; padding-inline:5px }
+.repair-overview,.repair-list { container-type:inline-size }
+@container (width < 18em) {
+  .repair-map { height:190px }
+  .repair-pin { width:34px; height:34px }
+  .repair-row { gap:8px }
+  .repair-copy .row-meta { align-items:flex-start; flex-direction:column }
+}

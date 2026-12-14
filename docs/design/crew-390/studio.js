@@ -2,6 +2,9 @@
 
 // Local preview only. No browser permissions, transport, or application storage.
 Object.assign(iconPaths, {
+  pothole:"M3 10 7 6l5 1 4-2 5 5-2 6-6 3-8-3zM7 11l3 3 5-1 2-3",
+  crosswise:"M3 5h18M3 19h18M2 12l5-2 4 3 4-3 3 2h4M11 13l-2 3",
+  lengthwise:"M5 3v18M19 3v18M11 2l2 6-3 4 3 4-2 6M10 12l-2-2",
   grid:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   map:"m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15",
   plus:"M5 12h14m-7-7v14", arrow:"m3 10 18-7-7 18-3-8-8-3Z",
@@ -197,14 +200,22 @@ window.addEventListener("popstate", e=>{
     history.replaceState(state.current,"");
     return;
   }
+  // Forward navigation must not reopen an abandoned Fast Track session.
+  if(old && next.screen==="viewfinder" && next.phase==="before" && (old.fast || old.after)) {
+    show({screen:"complete",id:old.id,ref:old.ref},false);
+    history.replaceState(state.current,"");
+    return;
+  }
+  if (old && !old.repair && (next.screen==="complete" || (next.screen==="viewfinder" && next.phase==="after"))) {
+    const review={screen:old.index==="new"?"report-defect":"field-review",id:old.id,ref:old.ref};
+    show(review,false);
+    history.replaceState(state.current,"");
+    return;
+  }
   if (old?.fast && ["field-review","report-defect"].includes(next.screen)) {
-    if (old.after) {
-      show({screen:"complete",id:old.id,ref:old.ref},false);
-      history.replaceState(state.current,"");
-      return;
-    }
-    old.fast=false;
-    old.repair=false;
+    show({screen:"complete",id:old.id,ref:old.ref},false);
+    history.replaceState(state.current,"");
+    return;
   }
   if (next.overlay) { history.back(); return; }
   show(next,false);
@@ -263,7 +274,7 @@ function draftFor(id, index="main") {
   const ref = index==="new" ? newRef(id) : id+"-"+index;
   if (!drafts.has(ref)) {
     const type = index==="new" ? 0 : id==="041" ? 3 : id==="038" ? 2 : id==="046" ? 1 : 0;
-    drafts.set(ref,{id,ref,index,type,preset:0,media:{before:[],after:[]},rejected:{before:[],after:[]},values:["","",""],note:"",checked:false,before:0,after:0,done:false,repair:taskBy(id).mode==="normal" && index!=="new"});
+    drafts.set(ref,{id,ref,index,type,preset:0,media:{before:[],after:[]},rejected:{before:[],after:[]},values:["","",""],note:"",checks:{},before:0,after:0,done:false,repair:taskBy(id).mode==="normal" && index!=="new"});
   }
   return drafts.get(ref);
 }
@@ -289,64 +300,150 @@ function survey(t) {
       button(icon("plus")+" Ghi lỗi mới","discover",id,"dashed"))+
     primary("Kết thúc chuyến","end-survey",id);
 }
+// The queue is local. A photo set alone never completes a repair.
+function repairRow(d,i,correction) {
+  const ready=validSet(d,"before")&&validSet(d,"after");
+  const active=d.touched||d.before||d.after;
+  const [status,tone]=d.done?["Đã ghi","success"]:ready?["Chờ xác nhận","info"]:
+    active?["Đang làm","warning"]:correction?["Sửa lại","warning"]:["Chưa làm","neutral"];
+  let step="Chụp 3–5 ảnh trước sửa";
+  if(d.done) step=d.before+" ảnh trước · "+d.after+" ảnh sau";
+  else if(ready) step="Đã đủ ảnh trước và sau";
+  else if(d.before>=3) step="Ảnh sau sửa · "+d.after+"/5";
+  else if(active) step="Ảnh trước sửa · "+d.before+"/5";
+  const symbol=d.done?"check":ready?"file":"camera";
+  const label=types[d.type];
+  return button(`<span class="repair-symbol">${icon(["pothole","lengthwise","crosswise"][d.type]||"tool")}</span>
+    <span class="repair-copy">
+      <span class="row-meta"><strong>${i+1}. ${label}</strong><span class="badge" data-tone="${tone}">${status}</span></span>
+      <span class="repair-step">${icon(symbol)}${step}</span>
+    </span>${icon("right")}`,d.done?"queue-info":"repair",d.ref,"repair-row",`data-state="${tone}"`);
+}
 function progress(t) {
-  const id=keyOf(t), labels=bundle(id);
-  const count=labels.filter((_,i)=>draftFor(id,String(i)).done).length;
-  return panel(t.location,line("Đã xử lý",`${count}/${labels.length} lỗi`)+`<progress value="${count}" max="${labels.length}"></progress>`+
-    hint("PM xem xét khi đủ toàn bộ gói NORMAL.")+button(icon("map")+" Xem vị trí lỗi","map",id,"plain"))+
-    panel("Lỗi cần sửa",labels.map((label,i)=>{
-      const d=draftFor(id,String(i));
-      d.type=types.indexOf(label);
-      return item(d.done?"check":"tool",`${i+1}. ${label}`,d.done?"Đã ghi vào gói":`${d.before} ảnh trước · ${d.after} ảnh sau`,d.done?"queue-info":"repair",d.ref);
-    }).join("")) + button(icon("plus")+" Báo lỗi mới","discover",id,"dashed")+
-    (count===labels.length ? primary("Đưa gói vào hàng đợi","finish-package",id) : button("Xem nhật ký","timeline",id,"plain"));
+  const id=keyOf(t), correction=t.status==="supplement";
+  const repairs=bundle(id).map((label,i)=>{
+    const d=draftFor(id,String(i));
+    d.type=types.indexOf(label);
+    return d;
+  });
+  const count=repairs.filter(d=>d.done).length;
+  const next=repairs.find(d=>!d.done&&d.touched)||repairs.find(d=>!d.done);
+  const late=t.due!=null&&t.due<Date.now();
+  const due=t.due==null?"Chưa có hạn":(late?"Quá hạn ":"Hạn ")+timeFormat.format(t.due)+" · "+shortDate(vietnamDay(t.due));
+  const cta=next?button((next.touched?"Tiếp tục":"Bắt đầu")+" · Lỗi "+(Number(next.index)+1)+icon("right"),"continue-repair",next.ref,"primary"):
+    primary(icon("sync")+"Đưa gói vào hàng đợi","finish-package",id);
+  const route=`<section class="panel repair-overview">
+    <button type="button" class="repair-map" data-action="map" data-value="${id}" aria-label="Xem vị trí lỗi trên bản đồ ${t.location}">
+      <span id="repair-map" aria-hidden="true"></span>
+      <span class="repair-place">${icon("pin")}${t.location}</span>
+      <span class="repair-expand">${icon("enlarge")}Bản đồ</span>
+    </button>
+    <div class="repair-stats">
+      <div class="row-meta"><strong>${count}/${repairs.length} lỗi đã sửa</strong>
+        <span class="repair-due${late?" overdue":""}">${icon("clock")}${due}</span>
+      </div>
+      <progress aria-label="Số lỗi đã sửa trong gói" value="${count}" max="${repairs.length}"></progress>
+    </div>
+  </section>`;
+  const reminder=correction&&next?`<div class="repair-note">${icon("alert")}PM yêu cầu sửa lại phần mép còn hở.</div>`:"";
+  return route+reminder+
+    `<div class="section-top repair-heading"><h2>Vị trí cần sửa</h2>${button(icon("plus")+"Báo lỗi mới","discover",id,"plain")}</div>
+    <section class="panel repair-list" aria-label="Các lỗi trong gói">${repairs.map((d,i)=>repairRow(d,i,correction)).join("")}</section>
+    <div class="repair-actions">${button(icon("clock")+"Nhật ký","timeline",id,"secondary-button")}${cta}</div>`+
+    hint(next?"PM duyệt từng lỗi sau khi nhận đủ cả gói.":"Đã đủ hồ sơ. Đưa gói vào hàng đợi để đồng bộ.");
 }
 
-// Policy values are illustrative only. They are never written to an application contract.
+// B3 M05 sample revision only. No device signing, file upload or server decision.
+const potholeCriteria={BASE_SOUND:"Nền ổn định",LOCALIZED:"Hư hỏng cục bộ",NO_JOINT_DAMAGE:"Không hỏng khe nối",SAFE:"Đủ điều kiện thi công an toàn",METHOD_READY:"Đã có phương án phù hợp"};
+const crackCriteria={SINGLE:"Vết nứt đơn",NO_SPALL:"Không bong vỡ mép",NO_STEP:"Không chênh cao",STABLE:"Vết nứt ổn định",TREATMENT_NEEDED:"Cần xử lý",SAFE:"Đủ điều kiện thi công an toàn"};
+const isCrack=d=>d.type===1||d.type===2;
+const criteriaFor=d=>d.type===0?potholeCriteria:isCrack(d)?crackCriteria:{};
+const policyCopy=d=>d.type===0?"Ổ gà · Dài ≤ 50 cm, rộng ≤ 30 cm, sâu ≤ 4 cm và thể tích ≤ 0,006 m³.":
+  isCrack(d)?"Nứt dọc và ngang · Độ mở lớn nhất phải dưới 3 mm.":"Loại này không sửa nhanh theo chính sách mẫu.";
+const lastShot=photos=>Math.max(...photos.map(p=>p.time));
+function validSet(d,phase) {
+  const photos=d.media[phase];
+  return photos.length>=3 && photos.length<=5 && photos.length===d[phase] &&
+    new Set(photos.map(p=>p.id)).size===photos.length &&
+    photos.every(p=>phase==="after" && d.fast ? !p.gps && p.time>=d.performedAt :
+      !p.gps?.blocked && p.gps?.accuracy>=0 && p.gps.accuracy<=60);
+}
 function assessment(d) {
-  const numbers=d.values.map(v=>Number(v.trim().replace(",",".")));
-  const valid=d.values.every(v=>/^\d+(?:[.,]\d{1,3})?$/.test(v.trim())) && numbers.every(n=>Number.isFinite(n)&&n>0 && n<=10000);
-  const volume=numbers.reduce((a,b)=>a*b,1)/1e6;
-  const eligible=valid && d.type===0 && d.checked && numbers.every((v,i)=>v<=[50,40,5][i]) && volume<=0.008;
-  return {valid,eligible,volume};
+  const crack=isCrack(d), data=d.values.slice(0,crack?2:3);
+  const numbers=data.map(v=>Number(v.trim().replace(",",".")));
+  const valid=data.every(v=>(crack?/^\d+(?:[.,]\d{1,3})?$/:/^\d+(?:[.,]\d)?$/).test(v.trim())) &&
+    numbers.every(n=>Number.isFinite(n)&&n>0&&n<=10000);
+  const mm=numbers.map(v=>Math.round(v*10));
+  const volume=crack?null:mm.reduce((a,b)=>a*b,1)/1e9;
+  const limits=[500,300,40], over=mm.findIndex((v,i)=>v>limits[i]);
+  const keys=Object.keys(criteriaFor(d));
+  // In this fixture the section warranty and pinned revision cover the full task.
+  const deadline=taskBy(d.id).due;
+  const start=d.before>=3?lastShot(d.media.before):Date.now();
+  const reason=!valid?(crack?"Nhập chiều dài và độ mở dương.":"Nhập đủ ba số đo dương, tối đa 1 chữ số thập phân theo cm."):
+    !keys.length?"Loại lỗi này không áp dụng sửa nhanh.":
+    deadline!=null && start>=deadline?"Đã hết hạn bắt đầu sửa nhanh.":
+    crack?(numbers[1]>=3?"Độ mở phải nhỏ hơn 3 mm.":""):
+    over!==-1?["Chiều dài","Chiều rộng","Độ sâu"][over]+" vượt giới hạn "+limits[over]/10+" cm.":
+    volume>0.006?"Thể tích vượt giới hạn 0,006 m³.":"";
+  return {valid,eligible:!reason&&keys.every(k=>d.checks[k]),volume,reason};
 }
 function updateMeasure(d) {
-  const {valid,eligible,volume}=assessment(d);
-  byId("volume-value").textContent=valid ? volume.toLocaleString("vi-VN",{maximumFractionDigits:10})+" m³" : "—";
-  byId("result").textContent=!valid ? "Nhập số đo dương theo cm, tối đa 3 số thập phân." : eligible ? "Đạt Fast Track · Có thể sửa ngay." :
-    d.type===0 && !d.checked ? "Kiểm tra điều kiện kỹ thuật để xét sửa nhanh." : "Chuyển PM xem xét theo quy trình thường.";
+  const {valid,eligible,volume,reason}=assessment(d);
+  const result=byId("result");
+  if(reason) d.checks={};
+  const checks=document.querySelectorAll("[data-criterion]");
+  for(const check of checks) {
+    check.disabled=Boolean(reason);
+    check.checked=Boolean(d.checks[check.dataset.criterion]);
+  }
+  if(checks.length) {
+    byId("checked-count").textContent=Object.values(d.checks).filter(Boolean).length+"/"+checks.length;
+    if(reason) byId("technical").open=false;
+  }
+  if(byId("volume-value")) byId("volume-value").textContent=valid ? volume.toLocaleString("vi-VN",{maximumFractionDigits:9})+" m³" : "—";
+  result.dataset.tone=reason&&valid?"warning":eligible?"success":"neutral";
+  result.textContent=reason ? reason+(valid?" Lưu kết quả đo để PM xem xét.":"") :
+    !eligible?"Số đo đạt. Kiểm tra đủ các điều kiện thi công.":
+    d.before<3?"Cần đủ 3 ảnh trước sửa để bắt đầu.":"Đủ điều kiện bắt đầu sửa nhanh.";
+  byId("before-title").textContent=eligible?"Trước sửa":"Ảnh hiện trường";
+  byId("before-hint").textContent=eligible?"Dùng bộ ảnh vừa đo làm ảnh trước sửa. Sau khi sửa, chụp thêm 3–5 ảnh.":"Chụp 3–5 ảnh khi đo tại hiện trường.";
   byId("fast").hidden=!eligible;
-  byId("fast").disabled=d.before<3;
-  byId("save-measure").disabled=!valid||d.before<3;
+  byId("fast").disabled=!eligible||!validSet(d,"before");
+  byId("save-measure").disabled=!valid||!validSet(d,"before");
 }
 function evidence(d, phase, title) {
   const n=d[phase];
-  return `<div class="proof"><div class="section-top"><h3>${title}</h3><b>${n<3?n+"/3":n+" ảnh"}</b></div>
+  return `<div class="proof"><div class="section-top"><h3>${title}</h3><b>${n}/5 ảnh</b></div>
     ${n ? thumbs(d,phase) : ""}
-    ${button(icon("camera")+(n?" Chụp thêm":" Chụp tại hiện trường"),"camera",phase,"dashed")}</div>`;
+    ${button(icon("camera")+(n===5?" Xem và thay ảnh":n?" Chụp thêm":" Chụp tại hiện trường"),"camera",phase,"dashed")}</div>`;
 }
 function measure(d) {
   const fresh=d.index==="new";
-  const fields=["Dài","Rộng","Sâu"].map((label,i)=>`<label>${label} (cm)<input data-size="${i}" inputmode="decimal" maxlength="10" placeholder="0" value="${escapeText(d.values[i])}"></label>`).join("");
+  const crack=isCrack(d);
+  const labels=crack?["Dài (m)","Độ mở lớn nhất (mm)"]:["Dài (cm)","Rộng (cm)","Sâu (cm)"];
+  const fields=labels.map((label,i)=>`<label>${label}<input data-size="${i}" inputmode="decimal" maxlength="10" placeholder="0" value="${escapeText(d.values[i])}"></label>`).join("");
+  const checks=Object.entries(criteriaFor(d)).map(([key,label],i)=>`<label class="check"><input ${i?"":'id="check"'} type="checkbox" data-criterion="${key}" disabled aria-describedby="result">${label}</label>`).join("");
   const type=fresh ? `<label>Loại lỗi<select id="defect-type">${types.map((v,i)=>`<option value="${i}" ${i===d.type?"selected":""}>${v}</option>`).join("")}</select></label>
     <label>Ghi chú<input id="note" maxlength="160" value="${escapeText(d.note)}" placeholder="Vị trí, dấu hiệu nhận biết"></label>` :
     `<div class="feature"><img src="${photoFor(taskBy(d.id))}" alt=""><div><strong>${types[d.type]}</strong>${hint(taskBy(d.id).location)}</div></div>`;
-  return panel("", type+`<div class="sizes">${fields}</div>`+line("Thể tích tự tính",'<output id="volume-value">—</output>')+
-    `<details><summary>Chính sách Fast Track mẫu</summary>${hint("Ổ gà · Dài ≤ 50 cm, rộng ≤ 40 cm, sâu ≤ 5 cm và thể tích ≤ 0,008 m³. Ngưỡng minh họa của nhiệm vụ.")}</details>
-    <label class="check"><input id="check" type="checkbox" ${d.checked?"checked":""}>Đã kiểm tra nền ổn định và đủ điều kiện thi công theo chính sách mẫu.</label>
+  return panel("", type+`<div class="sizes${crack?" crack-sizes":""}">${fields}</div>`+
+    (crack?"":line("Thể tích tự tính",'<output id="volume-value">—</output>'))+
+    (checks?`<details><summary>Chính sách Fast Track mẫu</summary>${hint(policyCopy(d))}</details>
+    <details id="technical"><summary>Điều kiện thi công <span id="checked-count"></span></summary>${checks}</details>`:"")+`
     <p id="result" class="hint" aria-live="polite"></p>`)+
-    panel("",evidence(d,"before","Ảnh đo · tối thiểu 3")+hint("Dùng lại bộ ảnh này nếu sửa ngay."))+
-    `<button class="primary" id="fast" data-action="fast" hidden>Sửa nhanh tại chỗ</button>
+    panel("",evidence(d,"before",'<span id="before-title">Ảnh hiện trường</span>')+'<p class="hint" id="before-hint"></p>')+
+    `<button class="primary" id="fast" data-action="fast" hidden>Bắt đầu sửa nhanh</button>
     <button class="secondary-button" id="save-measure" data-action="save-measure">Lưu kết quả đo</button>`+
     (!fresh?button(icon("plus")+" Báo lỗi mới","discover",d.id,"plain"):"");
 }
 function completion(d) {
-  const ready=d.before>=3 && d.after>=3;
-  return panel(types[d.type],hint(d.fast?"Fast Track · Dùng lại ảnh vừa đo.":"NORMAL · Thực hiện theo phương án PM đã giao.")+
+  const ready=validSet(d,"before") && validSet(d,"after");
+  return panel(types[d.type],hint(d.fast?"Fast Track · Đã lưu ảnh trước sửa từ lần đo này.":"NORMAL · Thực hiện theo phương án PM đã giao.")+
     (d.fast || d.after ? "<h3>Trước sửa · "+d.before+" ảnh</h3>"+thumbs(d,"before") : evidence(d,"before","Trước sửa"))+
     (d.before>=3 ? evidence(d,"after","Sau sửa") : hint("Chụp đủ 3 ảnh trước khi sửa."))+
     proofSummary(d))+
-    hint("Cần ít nhất 3 ảnh trước và 3 ảnh sau. Kiểm tra độ rõ trước khi xác nhận.")+
+    hint("Cần 3–5 ảnh trước và 3–5 ảnh sau. Không thể thay ảnh sau khi xác nhận.")+
     primary("Xác nhận hoàn thành","finish",d.ref,!ready);
 }
 function photoSrc(d,phase) {
@@ -404,9 +501,11 @@ function unfinishedDiscovery(id) {
 function enqueue(d) {
   if (d.done) return;
   if (d.index==="main" && unfinishedDiscovery(d.id)) return;
-  if(d.before<3 || (d.repair && d.after<3)) return;
+  if(!validSet(d,"before") || (d.repair && !validSet(d,"after"))) return;
+  if(d.fast && (!d.repair || !assessment(d).eligible)) return;
   d.done=true;
   d.savedAt=Date.now();
+  if(d.fast) d.finishedAt=lastShot(d.media.after);
   const extras=queuedFor(d.id).filter(row=>row.index==="new").length;
   const reserved=taskBy(d.id).mode==="normal"?bundle(d.id).length:taskBy(d.id).mode==="measure"?1:0;
   d.number=d.index==="new"?reserved+extras+1:d.index==="main"?1:Number(d.index)+1;
@@ -447,7 +546,7 @@ function jump(route) {
     case "sync-details": return queueInfo("all");
     case "field-review": return resume(first);
     case "report-defect": return resume(draftFor("041","new"));
-    case "viewfinder": return first.done ? queueInfo(first.ref) : openCamera(first,"before",true);
+    case "viewfinder": return first.done ? queueInfo(first.ref) : openCamera(first,first.repair?"after":"before",true);
     case "complete": return resume(draftFor("058","0"));
     case "field-discovery": {
       const id = "032";
@@ -520,6 +619,7 @@ Object.assign(actions,{
     toast("Đã bỏ bản nháp lỗi mới");
   },
   repair:b=>resume(drafts.get(b.dataset.value)),
+  "continue-repair":b=>actions.repair(b),
   "photo-job"(b) {
     const id=b.dataset.value;
     if (taskBy(id).mode==="normal") return start(id);
@@ -532,7 +632,8 @@ Object.assign(actions,{
   capture:takeSample,
   "undo-photo"() {
     const d=currentDraft(),phase=state.current.phase;
-    if(d.done || !d[phase]) return;
+    if(d.done || !d[phase] || (phase==="before"&&(d.fast||d.after))) return;
+    delete state.current.retake;
     d.media[phase].pop();
     d[phase]=d.media[phase].length;
     refreshCapture(d,phase);
@@ -540,7 +641,7 @@ Object.assign(actions,{
     if (sheet.open) photoTray();
   },
   "use-photos"() {
-    if (currentDraft()[state.current.phase]<3) return;
+    if (state.current.retake!=null || !validSet(currentDraft(),state.current.phase)) return;
     if (state.current.quick) {
       const d=currentDraft();
       const next={id:d.id,ref:d.ref,screen:d.repair?"complete":d.index==="new"?"report-defect":"field-review"};
@@ -551,18 +652,22 @@ Object.assign(actions,{
   },
   fast() {
     const d=currentDraft();
-    if(!assessment(d).eligible || d.before<3) return;
+    if(!assessment(d).eligible || !validSet(d,"before")) return;
+    d.performedAt=lastShot(d.media.before);
     d.fast=true;
     d.repair=true;
-    resume(d);
+    // Starting fixes the before set. Back returns to the job, not to editable measurements.
+    const next={...state.current,screen:"complete",top:0};
+    history.replaceState(next,"");
+    show(next,false);
   },
   "save-measure"() {
     const d=currentDraft();
-    if (assessment(d).valid && d.before>=3) enqueue(d);
+    if (!d.repair && assessment(d).valid && validSet(d,"before")) enqueue(d);
   },
   finish() {
     const d=currentDraft();
-    if(d.before>=3 && d.after>=3) enqueue(d);
+    if(d.repair && d.before>=3 && d.after>=3) enqueue(d);
   },
   "finish-package"(b) {
     const id=b.dataset.value;
@@ -578,7 +683,7 @@ Object.assign(actions,{
   drafts() {
     openSheet("Việc đang dở",continuations().map(r=>item("file",taskBy(r.id).code,r.label,r.action,r.value)).join("")||hint("Chưa có việc đang dở."));
   },
-  policy:()=>openSheet("Chính sách mẫu",hint("Áp dụng phiên bản đã giao theo nhiệm vụ. Xét từng lỗi độc lập.")+line("Loại lỗi","Ổ gà")+line("Dài × rộng × sâu tối đa","50 × 40 × 5 cm")+line("Thể tích tối đa","0,008 m³")+hint("Cần đạt cả bốn giới hạn và điều kiện kỹ thuật. Chỉ là ví dụ giao diện.")),
+  policy:()=>openSheet("Chính sách mẫu",hint("Áp dụng phiên bản đã giao theo nhiệm vụ. Xét từng lỗi độc lập.")+hint(policyCopy({type:0}))+hint(policyCopy({type:1}))+hint("Cần đạt đủ điều kiện kỹ thuật. Chỉ là ví dụ giao diện.")),
   appearance() {actions.theme();toast(document.documentElement.dataset.theme==="dark"?"Đã bật giao diện tối":"Đã bật giao diện sáng");}
 });
 
@@ -587,16 +692,25 @@ function refreshForm() {
   disposeCrewMap();
   byId("workspace").innerHTML=workspace(screen,id);
   if (byId("crew-map")) mountCrewMap(taskBy(id));
+  if (byId("repair-map")) mountRepairMap(taskBy(id));
   if (byId("locator")) mountLocator(currentDraft());
-  if (byId("volume-value")) updateMeasure(currentDraft());
+  if (byId("result")) updateMeasure(currentDraft());
 }
 byId("workspace").addEventListener("input",event=>{
   const d=currentDraft(), el=event.target;
   if (!d || d.done) return;
   if (el.dataset.size!==undefined) d.values[Number(el.dataset.size)]=el.value;
   else if(el.id==="note") d.note=el.value;
-  else if(el.id==="defect-type") {d.type=Number(el.value); d.checked=false;byId("check").checked=false;}
-  else if(el.id==="check") d.checked=el.checked;
+  else if(el.id==="defect-type") {
+    d.type=Number(el.value);
+    d.checks={};
+    d.values=["","",""];
+    d.touched=true;
+    refreshForm();
+    byId("defect-type").focus({preventScroll:true});
+    return;
+  }
+  else if(el.dataset.criterion) d.checks[el.dataset.criterion]=el.checked;
   else return;
   d.touched=true;
   updateMeasure(d);

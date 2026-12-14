@@ -35,10 +35,9 @@ const gpsPresets=[
   [18,8,"Trong vùng"],[60,12,"Đúng 60 m"],[80,15,"Cần đối chiếu"],[120,20,"Đúng 120 m"],
   [132,9,"Ngoài vùng"],[18,75,"GPS yếu"],[null,null,"Mất GPS"],[10,8,"Qua đầu tuyến"]
 ];
+let sampleNumber=0;
 function sampleGps(d,phase) {
   if(phase==="after" && d.fast) return {tone:"success",title:"Dùng GPS trước sửa",note:"Fast Track · Ảnh sau chỉ ghi giờ và lần sửa.",skip:true};
-  const anchor=d.media.before[0]?.gps;
-  if(phase==="before" && anchor) return {...anchor,locked:true,title:"Đã chốt GPS ảnh 1",note:"Các góc chụp sau dùng chung mốc này."};
   const [distance,accuracy]=gpsPresets[d.preset];
   const point={distance,accuracy,base:d.index==="new"?"tim tuyến":"lỗi gốc"};
   const draft=note=>({...point,tone:"danger",blocked:true,title:"Chỉ lưu nháp",note});
@@ -50,15 +49,15 @@ function sampleGps(d,phase) {
     if(distance>60) return {...point,tone:"warning",title:"Nộp kèm cảnh báo",note:"Trên 60 đến 120 m · PM cần đối chiếu ảnh."};
   }
   return {...point,tone:"success",title:phase==="after"?"Trong vùng nộp":"Sẵn sàng lấy GPS",
-    note:phase==="after"?"Trong 60 m · Kiểm tra riêng từng ảnh sau.":"Ảnh đầu tiên sẽ chốt vị trí cho cả bộ."};
+    note:phase==="after"?"Trong 60 m · Kiểm tra riêng từng ảnh sau.":"Kiểm tra GPS mỗi ảnh. Ảnh đầu là mốc vị trí."};
 }
 function gpsText(g) {
   if(g.skip) return "Dùng mốc trước sửa";
   return g.accuracy==null?"Chưa có tín hiệu GPS":`${g.distance} m tới ${g.base} · Sai số ${g.accuracy} m`;
 }
 function gpsPanel(d,phase) {
-  const g=sampleGps(d,phase), editable=!g.locked&&!g.skip;
-  const title=editable && phase==="before" && g.tone==="success"?"Ảnh đầu sẽ chốt GPS":g.title;
+  const g=sampleGps(d,phase), editable=!g.skip;
+  const title=editable && phase==="before" && g.tone==="success"?(d.before?"GPS hợp lệ":"Ảnh đầu làm mốc"):g.title;
   const reading=gpsText(g).replace(/(\d) m\b/g,"$1\u00a0m");
   return `<section class="gps-box" data-tone="${g.tone}" aria-live="polite">
     <div class="gps-reading">
@@ -75,35 +74,34 @@ function camera(d,phase) {
     '<div id="capture-body">'+captureBody(d,phase)+'</div>';
 }
 function refreshCapture(d,phase) {
-  if (phase==="before") {
-    document.querySelector(".gps-box").outerHTML=gpsPanel(d,phase);
-    const key=document.querySelector(".locator-key span");
-    if (key) key.textContent=d.before?"Ảnh 1":"Bạn";
-  }
+  if (phase==="before") document.querySelector(".gps-box").outerHTML=gpsPanel(d,phase);
   const keepFocus=document.activeElement?.dataset.action==="capture";
   byId("capture-body").innerHTML=captureBody(d,phase);
   if(keepFocus) byId("capture-body").querySelector(".shutter").focus({preventScroll:true});
 }
 function captureBody(d,phase) {
   const n=d[phase], after=phase==="after";
-  const label=after?"Sau sửa":d.repair?"Trước sửa":d.index==="new"?"Lỗi mới":"Đo đạc";
+  const label=after?"Sau sửa":(d.repair||assessment(d).eligible)?"Trước sửa":d.index==="new"?"Lỗi mới":"Đo đạc";
   const ref=after?button(`<img src="${photoSrc(d,"before")}" alt="">Ảnh trước`,"inspect-photo","before-0","ref-shot"):"";
-  const ready=n>=3;
+  const ready=validSet(d,phase);
+  const replacement=state.current.retake;
+  const replacing=Number.isInteger(replacement)&&Boolean(d.media[phase][replacement]);
+  const full=n>=5&&!replacing;
   const preview=n?`<img src="${photoSrc(d,phase)}" alt=""><b>${n}</b>`:icon("photos");
-  const progress=[1,2,3].map(i=>`<i class="${n>=i?"filled":""}"></i>`).join("");
+  const progress=[1,2,3,4,5].map(i=>`<i class="${n>=i?"filled":""}"></i>`).join("");
   return `<div class="camera angle-${n%3}"><img src="${photoSrc(d,phase)}" alt="Mặt đường minh họa"><span>${label} · ${types[d.type]}</span><i></i>${ref}</div>
     <div class="capture-tray">
       <div class="capture-progress" role="status">
         <span class="capture-steps" aria-hidden="true">${progress}</span>
-        <b>${ready?n+" ảnh đạt":"Cần thêm "+(3-n)+" ảnh"}</b>
+        <b>${n}/5 · ${replacing?"Chụp lại ảnh "+(replacement+1):ready?"Đủ ảnh":"Cần thêm "+(3-n)}</b>
         ${ready?icon("check"):""}
       </div>
       <div class="shutter-row">
         ${button(preview,"photo-tray",phase,"latest-photo",n?'aria-label="Xem '+n+' ảnh đã chụp"':'aria-label="Chưa có ảnh" disabled')}
-        ${button(icon("camera"),"capture","","shutter",'aria-label="Chụp ảnh mẫu"')}
-        ${button(icon("check")+"Dùng ảnh","use-photos","","use-selection",ready?"":"disabled")}
+        ${button(icon("camera"),"capture","","shutter",full?'aria-label="Đã đủ 5 ảnh" disabled':'aria-label="Chụp ảnh mẫu"')}
+        ${button(icon("check")+"Dùng ảnh","use-photos","","use-selection",ready&&!replacing?"":"disabled")}
       </div>
-      ${draftNotice(d,phase)||hint(n?"Ảnh mẫu · Chạm ảnh để xem lại":"Ảnh và GPS mô phỏng")}
+      ${replacing?button("Giữ ảnh cũ","cancel-retake","","plain"):draftNotice(d,phase)||hint(full?"Chạm bộ ảnh bên trái để thay ảnh mờ.":n?"Chạm bộ ảnh để xem hoặc thay ảnh":"Ảnh và GPS mô phỏng")}
     </div>`;
 }
 function photoTray() {
@@ -114,7 +112,7 @@ function photoTray() {
     thumbs(d,phase,"tray-photo")+
     (phase==="before"&&d[phase]===1?hint("Bỏ ảnh này sẽ xóa mốc GPS. Lần chụp tiếp theo sẽ lấy lại vị trí."):"")+
     button("Bỏ ảnh cuối","undo-photo","","remove-last")+
-    button("Tiếp tục chụp","close-sheet","","secondary-button"));
+    button(d[phase]>=5?"Về máy ảnh":"Tiếp tục chụp","close-sheet","","secondary-button"));
 }
 function draftNotice(d,phase) {
   const list=d.rejected[phase];
@@ -124,16 +122,23 @@ function draftNotice(d,phase) {
 function takeSample() {
   const d=currentDraft(),phase=state.current.phase;
   if(!d||d.done) return;
+  if(phase==="before"&&(d.fast||d.after)) return;
+  if(phase==="after"&&(!d.repair||!validSet(d,"before"))) return;
+  const index=state.current.retake;
+  const replacing=Number.isInteger(index)&&Boolean(d.media[phase][index]);
+  if(d[phase]>=5&&!replacing) return;
   const gps=sampleGps(d,phase);
-  const photo={time:Date.now(),gps:gps.locked?null:gps};
+  const photo={id:++sampleNumber,time:Date.now(),gps:gps.skip?null:gps};
   d.touched=true;
   if(gps.blocked) d.rejected[phase].push(photo);
   else {
-    d.media[phase].push(photo);
+    if(replacing) d.media[phase][index]=photo;
+    else d.media[phase].push(photo);
+    delete state.current.retake;
     d[phase]=d.media[phase].length;
   }
   refreshCapture(d,phase);
-  announce(gps.blocked?"Chỉ lưu ảnh nháp. "+gps.note:"Đã thêm ảnh thứ "+d[phase]);
+  announce(gps.blocked?"Chỉ lưu ảnh nháp. "+gps.note:replacing?"Đã thay ảnh "+(index+1):"Đã thêm ảnh thứ "+d[phase]);
 }
 function thumbs(d,phase,action="inspect-photo") {
   return `<div class="thumbs">${d.media[phase].map(({gps},i)=>{
@@ -160,7 +165,8 @@ function photoDetail(d,value,back="close-sheet") {
   if(!photo) return;
   const stage=phase==="after"?"Sau sửa":d.repair||d.fast?"Trước sửa":"Hiện trường";
   const src=photoSrc(d,phase);
-  const gps=phase==="before"||d.fast?d.media.before[0]?.gps:photo.gps;
+  const reference=phase==="after"&&d.fast;
+  const gps=reference?d.media.before[0]?.gps:photo.gps;
   const action=back==="review-back"?"review-photo":back==="photo-tray"?"tray-photo":"inspect-photo";
   const step=(dir,n)=>button(icon(dir),action,phase+"-"+n,"album-step",
     `aria-label="${dir==="left"?"Ảnh trước đó":"Ảnh tiếp theo"}" ${photos[n]?"":"disabled"}`);
@@ -179,8 +185,8 @@ function photoDetail(d,value,back="close-sheet") {
       </div>
       ${album}
       <div class="gps-caption">${icon("pin")}GPS mẫu${gps?.accuracy!=null?" · Sai số "+gps.accuracy+" m":""}</div>
-      ${photoCoordinates(d,gps,photo.gps?.skip)}
-    </div>`+exit);
+      ${photoCoordinates(d,gps,reference)}
+    </div>`+(back==="photo-tray"?button(icon("camera")+" Chụp lại ảnh "+(index+1),"retake",index,"primary"):"")+exit);
   const active=sheet.querySelector('.album-frame[aria-pressed="true"]');
   if(active) {
     const strip=active.parentElement;
@@ -196,7 +202,7 @@ function recordRow(d,source,filter="all") {
   return button(`<img src="${photoSrc(d,"before")}" alt=""><span class="grow">
     <span class="row-meta"><b>${types[d.type]}</b><span class="badge" data-tone="info">${label}</span></span>
     <small>${t.code} · Lỗi ${d.number} · ${d.before+d.after} ảnh</small>
-    <small>${d.values.every(Boolean)?d.values.map(escapeText).join(" × ")+" cm · ":""}${timeFormat.format(d.savedAt)}</small></span>${icon("right")}`,
+    <small>${isCrack(d)&&d.values[0]?escapeText(d.values[0])+" m · ":d.values.every(Boolean)?d.values.map(escapeText).join(" × ")+" cm · ":""}${timeFormat.format(d.savedAt)}</small></span>${icon("right")}`,
     "record-info",d.ref,"record-row",`data-source="${source}" data-filter="${filter}"`);
 }
 let reviewing;
@@ -207,7 +213,8 @@ function reviewRecord() {
     hint(t.code+" · "+t.location)+line("Ghi nhận",timedDate(d.savedAt))+
     line("Xử lý",d.fast?"Fast Track":d.repair?"NORMAL":"Chờ PM xem xét")+
     line("Đồng bộ",syncFailed?"Lỗi gửi mẫu":"Chờ đồng bộ")+
-    (d.values.every(Boolean)?line("Dài × rộng × sâu",d.values.map(escapeText).join(" × ")+" cm")+
+    (d.fast?line("Bắt đầu",timedDate(d.performedAt))+line("Kết thúc",timedDate(d.finishedAt)):"")+
+    (isCrack(d)&&d.values[0]?line("Dài · Độ mở lớn nhất",escapeText(d.values[0])+" m · "+escapeText(d.values[1])+" mm"):d.values.every(Boolean)?line("Dài × rộng × sâu",d.values.map(escapeText).join(" × ")+" cm")+
     line("Thể tích",assessment(d).volume.toLocaleString("vi-VN",{maximumFractionDigits:10})+" m³"):"")+
     (d.note?line("Ghi chú",escapeText(d.note)):"")+
     hint("GPS ảnh 1 · "+gpsText(anchor))+
@@ -216,7 +223,7 @@ function reviewRecord() {
     button(source==="survey"?"Về khảo sát":"Về hàng đợi",source==="survey"?"close-sheet":"back-to-queue","all","secondary-button"));
 }
 function proofSummary(d) {
-  if(d.fast) return hint("Fast Track · Dùng GPS ảnh đầu trước sửa.");
+  if(d.fast) return hint("Fast Track · Kiểm tra GPS từng ảnh trước. Ảnh sau chỉ ghi thời gian.");
   const warning=d.media.after.filter(p=>p.gps.tone==="warning").length;
   return hint(warning?warning+" ảnh sau sẽ gửi kèm cảnh báo cho PM.":"Ảnh sau được kiểm tra riêng theo lỗi gốc.");
 }
@@ -236,6 +243,15 @@ Object.assign(actions,{
     if(zoom) pan.scrollIntoView({block:"nearest"});
   },
   "photo-tray":photoTray,
+  retake(b) {
+    state.current.retake=Number(b.dataset.value);
+    refreshCapture(currentDraft(),state.current.phase);
+    dismiss();
+  },
+  "cancel-retake"() {
+    delete state.current.retake;
+    refreshCapture(currentDraft(),state.current.phase);
+  },
   "tray-photo":b=>photoDetail(currentDraft(),b.dataset.value,"photo-tray"),
   "gps-test"() {
     const d=currentDraft(), fresh=d.index==="new";
