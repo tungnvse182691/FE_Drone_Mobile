@@ -254,8 +254,15 @@ function renderHome() {
 
 /* ---------- Screen: Report Form (M11 + M20-M24 · R3 1 Report = 1 Defect = 1 GPS) ---------- */
 
+function draftGpsState(mode) {
+  if (mode === "weak") return { location: [106.568120, 10.740380], accuracyMeters: 75, tone: "danger", icon: "alert", label: "GPS ±75 m · Lệch" };
+  if (mode === "none") return { location: null, accuracyMeters: null, tone: "danger", icon: "alert", label: "Mất GPS" };
+  return { location: [106.567546, 10.739963], accuracyMeters: 18, tone: "success", icon: "pin", label: "GPS ±18 m" };
+}
+
 function renderReportForm() {
   const d = state.draft;
+  const gps = draftGpsState(d.gpsMode);
   const firstPhoto = d.photos[0];
   const firstGpsOk = firstPhoto && firstPhoto.locationSource === "CAPTURE" && firstPhoto.accuracyMeters != null && firstPhoto.accuracyMeters <= 60;
   const allVerified = d.photos.length > 0 && d.photos.every(p => p.verified);
@@ -287,7 +294,24 @@ function renderReportForm() {
       </div>`
     : "";
 
+  const coordText = gps.location
+    ? `${gps.location[1].toFixed(6)}, ${gps.location[0].toFixed(6)}`
+    : "Chưa có tọa độ";
+
   byId("report").innerHTML = `
+    <section class="panel block">
+      <div class="row-meta">
+        <h2>Vị trí hiện tại</h2>
+        ${RG.badge(gps.tone, gps.icon, gps.label)}
+      </div>
+      <div class="map-frame draft-map"><div id="draft-location-map" class="map-canvas"></div></div>
+      <div class="gps-bar">
+        <span class="mono">${coordText}</span>
+        <button type="button" class="secondary-button" data-action="recenter-draft-gps">${RG.icon("pin")}Định vị lại</button>
+      </div>
+      <p class="hint">Kiểm tra chấm vị trí trên bản đồ khớp con đường bạn đang đứng trước khi chụp ảnh và gửi phản ánh.</p>
+    </section>
+
     <section class="panel block">
       <div class="row-meta">
         <h2>Bằng chứng hiện trường</h2>
@@ -330,7 +354,10 @@ function renderReportForm() {
 
   byId("gps-sim-select")?.addEventListener("change", ev => {
     state.draft.gpsMode = ev.target.value;
+    render();
   });
+
+  requestAnimationFrame(() => mountUserLocationMap("draft-location-map", gps.location, gps.accuracyMeters, true));
 }
 
 /* ---------- Screen: Track (be_get_reports) ---------- */
@@ -885,6 +912,13 @@ document.addEventListener("click", e => {
   if (act === "select-rpt-pin") { state.mapFocusReportId = val; renderReporterMap(); return; }
   if (act === "fit-all-rpt-pins") { state.mapFocusReportId = null; renderReporterMap(); return; }
 
+  if (act === "recenter-draft-gps") {
+    const gps = draftGpsState(state.draft.gpsMode);
+    mountUserLocationMap("draft-location-map", gps.location, gps.accuracyMeters, true);
+    showToast(gps.location ? "Đã cập nhật và căn giữa vị trí GPS hiện tại." : "Chưa có tín hiệu GPS.");
+    return;
+  }
+
   /* Report capture & submit (M11 + M20-M24) */
   if (act === "capture-first") {
     const mode = state.draft.gpsMode;
@@ -952,8 +986,8 @@ document.addEventListener("click", e => {
         code,
         title: state.draft.description.trim().slice(0, 64),
         description: state.draft.description.trim(),
-        locationLabel: "ĐH.05 · Bình Chánh (GPS hiện trường)",
-        location: [106.569120, 10.741450],
+        locationLabel: "Vị trí GPS hiện trường",
+        location: draftGpsState(state.draft.gpsMode).location || [106.567546, 10.739963],
         createdAt: Date.now(),
         dueAt: null,
         version: "1",

@@ -1,7 +1,8 @@
 "use strict";
 
-/* Local synthetic MapLibre GL JS renderer for Reporter's own GPS defect locations.
-   Displays captured evidence[0] coordinates [lon, lat] and accuracy circle (0-60 m). */
+/* MapLibre GL JS renderer for Reporter GPS locations.
+   Displays ONLY the user's current GPS position or Reporter's own evidence[0] pins + accuracy ring
+   on a standard street basemap — NEVER renders project corridor / route polylines. */
 
 let activeReporterMap = null;
 let rptMapLibrePromise = null;
@@ -30,6 +31,84 @@ function circleGeoJson(center, radiusM) {
   return { type: "FeatureCollection", features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring] } }] };
 }
 
+function buildBasemapStyle(accuracyData, ringColor) {
+  const cs = getComputedStyle(document.documentElement);
+  const canvas = cs.getPropertyValue("--surface-muted").trim() || "#e6e0d7";
+  const isDark = document.documentElement.dataset.theme === "dark";
+
+  return {
+    version: 8,
+    sources: {
+      osm: {
+        type: "raster",
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tileSize: 256,
+        attribution: "© OpenStreetMap contributors"
+      },
+      accRing: { type: "geojson", data: accuracyData }
+    },
+    layers: [
+      { id: "bg", type: "background", paint: { "background-color": canvas } },
+      {
+        id: "basemap",
+        type: "raster",
+        source: "osm",
+        paint: isDark
+          ? { "raster-opacity": 0.88, "raster-brightness-max": 0.72, "raster-saturation": -0.25 }
+          : { "raster-opacity": 0.96 }
+      },
+      { id: "acc-fill", type: "fill", source: "accRing", paint: { "fill-color": ringColor, "fill-opacity": 0.16 } },
+      { id: "acc-stroke", type: "line", source: "accRing", paint: { "line-color": ringColor, "line-width": 1.8 } }
+    ]
+  };
+}
+
+async function mountUserLocationMap(containerId, location, accuracyMeters = 18, interactive = true) {
+  disposeReporterMap();
+  const el = document.getElementById(containerId);
+  if (!el) return;
+
+  if (!Array.isArray(location) || location.length !== 2) {
+    el.innerHTML = `<div class="map-fallback">${RG.icon("pin")}<strong>Chưa có tín hiệu GPS</strong><span>Di chuyển ra khu vực thoáng để định vị trên bản đồ</span></div>`;
+    return;
+  }
+
+  try {
+    const gl = await loadReporterMapLibre();
+    const cs = getComputedStyle(document.documentElement);
+    const isBad = accuracyMeters == null || accuracyMeters > 60;
+    const ringColor = isBad
+      ? (cs.getPropertyValue("--danger").trim() || "#b42318")
+      : (cs.getPropertyValue("--info").trim() || "#075985");
+
+    const accuracyData = accuracyMeters != null
+      ? circleGeoJson(location, accuracyMeters)
+      : { type: "FeatureCollection", features: [] };
+
+    const map = new gl.Map({
+      container: el,
+      interactive,
+      attributionControl: false,
+      center: location,
+      zoom: 16.8,
+      style: buildBasemapStyle(accuracyData, ringColor)
+    });
+
+    map.on("error", () => { /* ignore offline basemap tile errors */ });
+    activeReporterMap = map;
+
+    map.on("load", () => {
+      const dot = document.createElement("div");
+      dot.className = `user-gps-dot${isBad ? " bad" : ""}`;
+      dot.setAttribute("role", "img");
+      dot.setAttribute("aria-label", `Vị trí hiện tại của bạn · Sai số ${accuracyMeters} mét`);
+      new gl.Marker({ element: dot }).setLngLat(location).addTo(map);
+    });
+  } catch {
+    el.innerHTML = `<div class="map-fallback">${RG.icon("map")}<strong>Chế độ chữ dự phòng khi WebGL không khả dụng</strong></div>`;
+  }
+}
+
 async function mountReporterMap(containerId, reports, focusReportId = null, interactive = false, onSelect = null) {
   disposeReporterMap();
   const el = document.getElementById(containerId);
@@ -44,15 +123,8 @@ async function mountReporterMap(containerId, reports, focusReportId = null, inte
   try {
     const gl = await loadReporterMapLibre();
     const cs = getComputedStyle(document.documentElement);
-    const canvas = cs.getPropertyValue("--surface-muted").trim() || "#e6e0d7";
-    const roadBase = cs.getPropertyValue("--surface").trim() || "#ffffff";
-    const accent = cs.getPropertyValue("--accent").trim() || "#f97316";
     const info = cs.getPropertyValue("--info").trim() || "#075985";
 
-    const roadLine = [
-      [106.5645, 10.7372], [106.5675, 10.7399], [106.5702, 10.7426],
-      [106.5728, 10.7461], [106.5756, 10.7490]
-    ];
     const focusRep = focusReportId ? valid.find(r => r.id === focusReportId) : null;
     const accuracyData = focusRep && focusRep.evidence[0]?.accuracyMeters
       ? circleGeoJson(focusRep.location, focusRep.evidence[0].accuracyMeters)
@@ -62,23 +134,12 @@ async function mountReporterMap(containerId, reports, focusReportId = null, inte
       container: el,
       interactive,
       attributionControl: false,
-      style: {
-        version: 8,
-        sources: {
-          road: { type: "geojson", data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: roadLine } } },
-          accRing: { type: "geojson", data: accuracyData }
-        },
-        layers: [
-          { id: "bg", type: "background", paint: { "background-color": canvas } },
-          { id: "road-casing", type: "line", source: "road", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": roadBase, "line-width": 14, "line-opacity": 0.9 } },
-          { id: "road-line", type: "line", source: "road", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": accent, "line-width": 4, "line-opacity": 0.55 } },
-          { id: "acc-fill", type: "fill", source: "accRing", paint: { "fill-color": info, "fill-opacity": 0.16 } },
-          { id: "acc-stroke", type: "line", source: "accRing", paint: { "line-color": info, "line-width": 1.8 } }
-        ]
-      }
+      style: buildBasemapStyle(accuracyData, info)
     });
 
+    map.on("error", () => { /* ignore offline basemap tile errors */ });
     activeReporterMap = map;
+
     map.on("load", () => {
       valid.forEach((r, idx) => {
         const pin = document.createElement("button");
@@ -94,13 +155,13 @@ async function mountReporterMap(containerId, reports, focusReportId = null, inte
       });
 
       if (focusRep) {
-        map.jumpTo({ center: focusRep.location, zoom: 16.2 });
+        map.jumpTo({ center: focusRep.location, zoom: 16.4 });
       } else if (valid.length === 1) {
-        map.jumpTo({ center: valid[0].location, zoom: 15.8 });
+        map.jumpTo({ center: valid[0].location, zoom: 16.0 });
       } else {
         const lons = valid.map(r => r.location[0]);
         const lats = valid.map(r => r.location[1]);
-        map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 52, duration: 0, maxZoom: 15.4 });
+        map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 52, duration: 0, maxZoom: 15.6 });
       }
     });
   } catch {
