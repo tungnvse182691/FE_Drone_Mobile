@@ -150,3 +150,8 @@ Khớp đúng `studio.js` trong `RoadGuard-Crew-Preview-390.html` (tiêu đề 1
 ```
 - **Không dùng danh sách dọc 1 cột có mũi tên `>`** cho menu chọn màn hình.
 - Các kịch bản dữ liệu (`Đầy đủ`, `Đang tải`, `Rỗng`, `Lỗi mạng`, `Lỗi 403`, `Cỡ chữ 100/150%`, `Mất mạng`, `Lỗi WebGL`) đặt riêng trong sheet **Dữ liệu** (mở từ nút `Dữ liệu` ở trên) bằng `.scenario-options`.
+
+### G. Sheet Nhận việc / Nhận chuyến (`receiving`) & Sheet Bộ lọc (`#filter-form`)
+- **Nhận việc / Nhận chuyến:** Không mở thẳng vào 1 bản ghi. Luôn mở sheet danh sách các mục chờ nhận **xếp theo hạn gần nhất lên đầu** (`dueAt` tăng dần, chưa có hạn xếp cuối), dùng `.task-choice` (thẻ đầu tiên gắn `.first-choice`), chạm vào mới mở chi tiết bản ghi đó.
+- **Bộ lọc:** Dùng `<form id="filter-form">` với thẻ `<select>` chuẩn (`appearance: base-select`, `border-radius: 15px`, `min-height: 48px`) bọc trong `<label class="sheet-field">`, cuối form là `<div class="sheet-actions">` gồm nút `Áp dụng` (`.sheet-button.primary`) và `Đặt lại` (`.sheet-button`).
+- **Danh sách nhiệm vụ / chuyến bay:** Luôn bọc trong `<ul class="task-list"><li><button class="task-row panel">...` với `<strong class="task-code mono">`, `<span class="task-title">`, `<span class="task-location">`, `<span class="deadline">`, `<span class="assigned-label">` và tiêu đề nhóm `<h3 class="group-title">`.

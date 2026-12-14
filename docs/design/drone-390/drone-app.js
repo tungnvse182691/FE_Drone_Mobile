@@ -67,7 +67,9 @@ function legById(mission, legId) {
 }
 
 function waitingMissions() {
-  return state.missions.filter(m => m.state === "ASSIGNED" || m.state === "REASSIGNED");
+  return state.missions
+    .filter(m => m.state === "ASSIGNED" || m.state === "REASSIGNED")
+    .sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
 }
 
 function gapMissions() {
@@ -194,37 +196,31 @@ function missionCardHtml(m) {
   const st = MISSION_STATUS[m.state] || MISSION_STATUS.ACCEPTED;
   const verifiedLegs = m.legs.filter(l => l.state === "VERIFIED").length;
   const gapCount = m.missingIntervals.length;
-  const dueText = m.dueAt
-    ? (m.dueDay < TODAY && st.group === "active"
-      ? `<span class="late">${icon("clock")}<span>Trễ hạn · ${fmtTimed(m.dueAt)}</span></span>`
-      : `<span>${icon("clock")}<span>Hạn ${m.dueDay === TODAY ? fmtTime.format(m.dueAt) : fmtTimed(m.dueAt)}</span></span>`)
-    : `<span>${icon("calendar")}<span>Chưa có hạn</span></span>`;
-
-  const assignedToday = vnDay(m.assignedAt) === TODAY
-    ? `<div class="assigned-label">${icon("inbox")}<span>Mới giao hôm nay · ${fmtTime.format(m.assignedAt)}</span></div>`
+  const late = m.dueAt != null && m.dueDay < TODAY && st.group === "active";
+  const dueStr = m.dueAt === null
+    ? "Chưa có hạn"
+    : fmtTime.format(m.dueAt) + (m.dueDay === TODAY ? "" : " · " + shortDate(m.dueDay));
+  const assignedLine = (m.state === "ASSIGNED" || m.state === "REASSIGNED")
+    ? `<span class="assigned-label">${icon("inbox")}Giao ${fmtTime.format(m.assignedAt)} · ${vnDay(m.assignedAt) === TODAY ? "Hôm nay" : shortDate(vnDay(m.assignedAt))}</span>`
     : "";
 
-  const gapNote = gapCount > 0
-    ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>Cần bổ sung ${gapCount} khoảng thiếu độ phủ (${m.missingIntervals.map(iv => `${fmtKm(iv.fromM)}–${fmtKm(iv.toM)}`).join(", ")})</span></div>`
-    : "";
-
-  return `<button type="button" class="task-row panel" data-action="open-mission" data-value="${esc(m.missionId)}">
-    <div class="task-visual" style="background:var(--surface-subtle);border-radius:15px;display:grid;place-items:center;color:var(--accent-ink)">
+  return `<li><button type="button" class="task-row panel" data-action="open-mission" data-value="${esc(m.missionId)}">
+    <span class="task-visual" style="background:var(--surface-subtle);border-radius:15px;display:grid;place-items:center;color:var(--accent-ink)">
       ${icon("drone")}
       <i>${icon(gapCount > 0 ? "alert" : "map")}</i>
-    </div>
-    <div class="task-info grow">
-      <div class="row-meta">
-        <span class="mono task-code">${esc(m.code)}</span>
-        ${chip(st)}
-      </div>
-      <div class="task-title">${esc(m.title)}</div>
-      <div class="task-location">${icon("pin")}<span>${esc(m.routeLabel)}</span></div>
-      <div class="deadline">${icon("video")}<span>${verifiedLegs}/${m.legs.length} chặng đạt</span> · ${dueText}</div>
-      ${assignedToday}
-      ${gapNote}
-    </div>
-  </button>`;
+    </span>
+    <span class="task-info">
+      <span class="row-meta"><strong class="task-code mono">${esc(m.code)}</strong>${chip(st)}</span>
+      <span class="task-title">${esc(m.title)}</span>
+      <span class="task-location">${icon("pin")}<span>${esc(m.routeLabel)}</span></span>
+      <span class="deadline${late ? " late" : ""}">${icon("clock")}${late ? "Trễ hạn · " : m.dueAt ? "Hạn " : ""}${dueStr} · ${verifiedLegs}/${m.legs.length} chặng</span>
+      ${assignedLine}
+    </span>
+  </button></li>`;
+}
+
+function missionListHtml(list) {
+  return `<ul class="task-list">${list.map(missionCardHtml).join("")}</ul>`;
 }
 
 /* ---------- Screen: Home ---------- */
@@ -285,13 +281,13 @@ function renderHome() {
       </div>
       <div class="summary">
         <button type="button" class="stat" data-action="scope-gap" aria-pressed="${state.scope.kind === "gap"}">
-          <b>${icon("alert")}<span>${gapCount}</span></b><span>Cần nộp bù</span>
+          <b>${icon("alert")}${gapCount}</b>Cần nộp bù
         </button>
         <button type="button" class="stat" data-action="scope-waiting" aria-pressed="${state.scope.kind === "waiting"}">
-          <b>${icon("inbox")}<span>${waitingCount}</span></b><span>Chờ nhận</span>
+          <b>${icon("inbox")}${waitingCount}</b>Chờ nhận
         </button>
         <button type="button" class="stat" data-action="scope-nodue" aria-pressed="${state.scope.kind === "nodue"}">
-          <b>${icon("calendar")}<span>${noDueCount}</span></b><span>Chưa có hạn</span>
+          <b>${icon("file")}${noDueCount}</b>Chưa có hạn
         </button>
       </div>
     </section>
@@ -308,24 +304,24 @@ function renderHome() {
       <div class="week" role="group" aria-label="Lịch theo hạn chuyến bay">${weekButtons}</div>
     </section>
 
-    <div class="quick-links" style="margin-top:12px">
-      <button type="button" class="quick-link primary" data-action="quick-receive">
-        ${icon("inbox")}<span>Nhận chuyến</span>${waitingCount > 0 ? `<b id="waiting-count">${waitingCount}</b>` : ""}
+    <div class="quick-links">
+      <button type="button" class="quick-link primary" data-action="open-waiting-sheet">
+        ${icon("inbox")}Nhận chuyến${waitingCount > 0 ? `<b id="waiting-count">${waitingCount}</b>` : ""}
       </button>
       <button type="button" class="quick-link" data-action="quick-supplement" ${firstGapLeg ? "" : "disabled"}>
-        ${icon("upload")}<span>Nộp clip bù</span>
+        ${icon("upload")}Nộp clip bù
       </button>
     </div>
 
-    <section class="home-tasks" style="margin-top:16px" aria-labelledby="home-list-title">
+    <section class="home-tasks" aria-labelledby="home-list-title">
       <div class="section-top list-heading">
         <h2 id="home-list-title">${esc(heading)}</h2>
         <button type="button" class="text-button" data-action="all-missions">Xem tất cả</button>
       </div>
       <div class="results">
         ${scopedList.length
-          ? scopedList.map(missionCardHtml).join("")
-          : `<div class="panel" style="padding:18px;text-align:center"><p>Không có chuyến bay trong mục này.</p><p class="hint" style="margin-top:4px">Chọn ngày khác hoặc mở toàn bộ danh sách Khảo sát.</p></div>`}
+          ? missionListHtml([...scopedList].sort((a, b) => (a.state === "COMPLETED") - (b.state === "COMPLETED") || (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity)))
+          : `<section class="empty-state panel"><h3>Không có chuyến bay</h3><p>Không có chuyến trong phạm vi đang xem.</p><button type="button" class="text-button" data-action="all-missions">Xem tất cả</button></section>`}
       </div>
     </section>`;
 }
@@ -354,49 +350,49 @@ function filteredMissions() {
 
 function renderMissions() {
   const waiting = waitingMissions();
+  const earliest = waiting[0]?.dueAt;
   const inboxHtml = waiting.length && state.scenario === "ready"
     ? `<div id="task-inbox">
-        <button type="button" class="intake" data-action="open-waiting-sheet">
-          <span class="glyph" style="background:var(--accent-surface);color:var(--accent-ink);display:grid;place-items:center">${icon("inbox")}</span>
-          <span class="grow" style="text-align:left"><b>${waiting.length} chuyến chờ nhận</b><br><small>Chọn Drone hợp lệ (M32) để xác nhận</small></span>
+        <button type="button" class="panel item intake" data-action="open-waiting-sheet">
+          <span class="glyph">${icon("inbox")}</span>
+          <span class="grow"><b>${waiting.length} chuyến chờ nhận</b><small>${earliest ? `Hạn gần nhất · ${fmtTime.format(earliest)} ngày ${shortDate(waiting[0].dueDay)}` : "Chưa có hạn nộp"}</small></span>
           ${icon("right")}
         </button>
       </div>`
     : "";
 
+  const statusLabels = { waiting: "Chờ tiếp nhận", gap: "Cần nộp bù", accepted: "Đang thực hiện" };
+  const covLabels = { missing: "Còn thiếu độ phủ", complete: "Đạt đủ độ phủ" };
   const activeFilters = [];
-  if (state.filters.status !== "all") activeFilters.push(`Trạng thái: ${state.filters.status}`);
-  if (state.filters.coverage !== "all") activeFilters.push(`Độ phủ: ${state.filters.coverage === "missing" ? "Còn thiếu" : "Đạt đủ"}`);
+  if (state.filters.status !== "all") activeFilters.push(statusLabels[state.filters.status] || state.filters.status);
+  if (state.filters.coverage !== "all") activeFilters.push(covLabels[state.filters.coverage] || state.filters.coverage);
 
   let bodyHtml = "";
   if (state.scenario === "loading") {
-    bodyHtml = [1, 2, 3].map(() => `<div class="skeleton-card"><div class="skeleton-line short"></div><div class="skeleton-line tall"></div><div class="skeleton-line mid"></div></div>`).join("");
+    bodyHtml = `<div class="loading panel" role="status"><p>Đang tải chuyến bay…</p><span class="skeleton-line"></span><span class="skeleton-line"></span><button type="button" class="text-button" data-action="reset-scenario">Xem kết quả tải mẫu</button></div>`;
   } else if (state.scenario === "forbidden") {
-    bodyHtml = `<div class="repair-note" data-tone="danger">${icon("lock")}<div><strong>Không có quyền truy cập danh sách chuyến bay (403)</strong><br>Tài khoản hoặc phiên làm việc đã thay đổi. Dữ liệu phiên cũ đã được xóa khỏi màn hình.</div></div>
-      <button type="button" class="secondary-button" data-action="reset-scenario" style="margin-top:12px">Khôi phục phiên Operator mẫu</button>`;
+    bodyHtml = `<section class="empty-state panel"><h3>Không có quyền truy cập (403)</h3><p>Tài khoản hoặc phiên làm việc đã thay đổi. Dữ liệu phiên cũ đã được xóa khỏi màn hình.</p><button type="button" class="secondary-button" data-action="reset-scenario">Khôi phục phiên Operator mẫu</button></section>`;
   } else if (state.scenario === "error") {
-    bodyHtml = `<div class="repair-note" data-tone="danger">${icon("alert")}<div><strong>Không tải được danh sách chuyến bay (M15)</strong><br>Kết nối máy chủ bị gián đoạn. Không hiển thị nhầm là danh sách trống.</div></div>
-      <button type="button" class="primary" data-action="reset-scenario" style="margin-top:12px">Thử tải lại</button>`;
+    bodyHtml = `<section class="empty-state panel"><h3>Chưa tải được chuyến bay</h3><p>Kết nối máy chủ bị gián đoạn. Bạn có thể thử tải lại danh sách.</p><button type="button" class="primary" data-action="reset-scenario">Thử lại</button></section>`;
   } else if (state.scenario === "empty") {
-    bodyHtml = `<div class="panel" style="padding:20px;text-align:center"><strong>Chưa có chuyến bay được giao</strong><p class="hint" style="margin-top:6px">Khi PM phân công tuyến khảo sát Drone mới, chuyến bay sẽ xuất hiện tại đây.</p></div>`;
+    bodyHtml = `<section class="empty-state panel"><h3>Chưa có chuyến bay</h3><p>Khi PM phân công tuyến khảo sát Drone mới, chuyến bay sẽ xuất hiện tại đây.</p></section>`;
   } else {
-    const list = filteredMissions();
+    const list = filteredMissions().sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
     if (!list.length) {
-      bodyHtml = `<div class="panel" style="padding:20px;text-align:center"><strong>Không có chuyến bay khớp bộ lọc</strong><p class="hint" style="margin-top:6px">Thử xóa từ khóa hoặc đặt lại bộ lọc để xem toàn bộ chuyến.</p>
-        <button type="button" class="secondary-button" data-action="clear-filters" style="margin-top:12px">Xóa bộ lọc</button></div>`;
+      bodyHtml = `<section class="empty-state panel"><h3>Không có chuyến bay</h3><p>Danh sách hiện không có chuyến phù hợp bộ lọc.</p><button type="button" class="text-button" data-action="clear-filters">Xóa bộ lọc</button></section>`;
     } else {
       const gapList = list.filter(m => m.state === "COVERAGE_GAP" || m.legs.some(l => l.state === "NEEDS_SUPPLEMENT"));
       const restList = list.filter(m => !gapList.includes(m));
       const parts = [];
       if (gapList.length && state.filters.group === "active") {
-        parts.push(`<div class="group-title">${icon("alert")}<strong>Cần nộp bù độ phủ</strong><span>${gapList.length}</span></div>`);
-        parts.push(gapList.map(missionCardHtml).join(""));
+        parts.push(`<section><h3 class="group-title late">Cần nộp bù <span>${gapList.length}</span></h3>${missionListHtml(gapList)}</section>`);
       }
       if (restList.length) {
         if (gapList.length && state.filters.group === "active") {
-          parts.push(`<div class="group-title">${icon("drone")}<strong>Chuyến bay khác</strong><span>${restList.length}</span></div>`);
+          parts.push(`<section><h3 class="group-title">Đang mở <span>${restList.length}</span></h3>${missionListHtml(restList)}</section>`);
+        } else {
+          parts.push(missionListHtml(restList));
         }
-        parts.push(restList.map(missionCardHtml).join(""));
       }
       bodyHtml = parts.join("");
     }
@@ -407,11 +403,11 @@ function renderMissions() {
     <div class="search-controls">
       <label class="search-field">
         <span class="sr-only">Tìm mã chuyến, tuyến hoặc dải bay</span>
-        ${icon("search")}
-        <input id="mission-search" type="search" value="${esc(state.filters.search)}" placeholder="Tìm mã, tuyến hoặc dải bay" autocomplete="off" maxlength="100">
+        <span>${icon("search")}</span>
+        <input id="mission-search" type="search" value="${esc(state.filters.search)}" placeholder="Tìm mã, tuyến hoặc dải" autocomplete="off" maxlength="100">
       </label>
-      <button type="button" class="icon-button control" data-action="refresh-missions" aria-label="Tải lại danh sách">${icon("refresh")}</button>
-      <button type="button" class="icon-button control" data-action="open-filters" aria-label="Bộ lọc">${icon("filter")}</button>
+      <button type="button" class="icon-button control" data-action="refresh-missions" aria-label="Tải lại">${icon("refresh")}</button>
+      <button type="button" class="icon-button control${activeFilters.length ? " is-filtered" : ""}" id="filter-toggle" data-action="open-filters" aria-label="Bộ lọc">${icon("filter")}</button>
     </div>
 
     <div class="segments" role="group" aria-label="Nhóm chuyến bay">
@@ -420,7 +416,10 @@ function renderMissions() {
       <button type="button" data-action="segment" data-value="other" aria-pressed="${state.filters.group === "other"}">Khác</button>
     </div>
 
-    ${activeFilters.length ? `<div class="active-filters" style="margin-bottom:10px">${activeFilters.map(f => `<span class="chip info">${esc(f)}</span>`).join("")}<button type="button" class="text-button" data-action="clear-filters">Đặt lại</button></div>` : ""}
+    <div class="active-filters"${activeFilters.length ? "" : " hidden"}>
+      ${activeFilters.map(f => `<span class="badge">${esc(f)}</span>`).join("")}
+      ${activeFilters.length ? `<button type="button" class="text-button" data-action="clear-filters">Xóa lọc</button>` : ""}
+    </div>
 
     <div class="results">${bodyHtml}</div>`;
 }
@@ -1290,38 +1289,63 @@ document.addEventListener("click", e => {
 
   /* Missions list */
   if (act === "segment") { state.filters.group = val; render(); return; }
-  if (act === "clear-filters") { state.filters = { group: "active", status: "all", coverage: "all", search: "" }; render(); return; }
+  if (act === "clear-filters") {
+    state.filters = { group: "active", status: "all", coverage: "all", search: "" };
+    if (sheet.open) closeSheet();
+    render();
+    return;
+  }
   if (act === "refresh-missions") { showToast("Đã làm mới danh sách chuyến bay (M15)."); render(); return; }
   if (act === "reset-scenario") { state.scenario = "ready"; render(); return; }
   if (act === "open-waiting-sheet") {
     const list = waitingMissions();
-    openSheet("Chuyến chờ tiếp nhận", `<div class="screen-stack">${list.map(m =>
-      `<button type="button" class="choice-option" data-action="jump-mission" data-value="${esc(m.missionId)}">
-        <span class="grow"><strong class="mono">${esc(m.code)}</strong> · ${esc(m.title)}<br><small>${m.reassigned ? "Chuyển giao lại · Chỉ nhận" : "Giao mới · Nhận hoặc từ chối"}</small></span>
-        ${icon("right")}
-      </button>`).join("")}</div>`, btn);
+    openSheet("Nhận chuyến", list.length
+      ? `<p class="hint">Sắp xếp theo hạn hoàn thành gần nhất. Chọn một chuyến để xem tuyến và phản hồi (M32 → M17).</p>` +
+        list.map((m, i) => {
+          const dueStr = m.dueAt
+            ? `Hạn ${fmtTime.format(m.dueAt)} · ${m.dueDay === TODAY ? "Hôm nay" : shortDate(m.dueDay)}`
+            : "Chưa có hạn";
+          const assignedStr = `Giao ${fmtTime.format(m.assignedAt)} · ${vnDay(m.assignedAt) === TODAY ? "Hôm nay" : shortDate(vnDay(m.assignedAt))}`;
+          return `<button type="button" class="task-choice${i === 0 ? " first-choice" : ""}" data-action="jump-mission" data-value="${esc(m.missionId)}">
+            <span class="row-meta"><strong class="task-code mono">${esc(m.code)}</strong>${chip(MISSION_STATUS[m.state])}</span>
+            <strong>${esc(m.title)}</strong>
+            <span class="choice-place">${esc(m.routeLabel)} · ${m.legs.length} chặng</span>
+            <span class="row-meta choice-meta"><span>${icon("clock")}${dueStr} · ${assignedStr}</span>${icon("right")}</span>
+          </button>`;
+        }).join("") +
+        `<button type="button" class="plain" data-action="toggle-offline">${state.offline ? "Bật mạng mô phỏng" : "Thử mất mạng"}</button>`
+      : `<p class="hint">Hiện không có chuyến bay chờ tiếp nhận.</p><button type="button" class="secondary-button" data-action="jump-screen" data-value="missions">Xem danh sách Khảo sát</button>`, btn);
     return;
   }
   if (act === "open-filters") {
-    openSheet("Lọc chuyến bay", `<div class="screen-stack">
-      <div>
-        <span class="field-label">Trạng thái tiếp nhận</span>
-        <div class="screen-stack">
-          ${[["all","Tất cả"],["waiting","Chờ nhận"],["gap","Cần nộp bù"],["accepted","Đang thực hiện"]].map(([k, lbl]) =>
-            `<button type="button" class="choice-option" data-action="apply-filter-status" data-value="${k}" aria-selected="${state.filters.status === k}"><span>${lbl}</span>${state.filters.status === k ? icon("check") : ""}</button>`
-          ).join("")}
-        </div>
+    const statusOpts = [["all", "Tất cả tiếp nhận"], ["waiting", "Chờ tiếp nhận"], ["gap", "Cần nộp bù"], ["accepted", "Đang thực hiện"]];
+    const covOpts = [["all", "Tất cả độ phủ"], ["missing", "Còn thiếu độ phủ"], ["complete", "Đạt đủ độ phủ"]];
+    openSheet("Bộ lọc", `<form id="filter-form">
+      <label class="sheet-field">Tiếp nhận
+        <select name="status">
+          ${statusOpts.map(([k, lbl]) => `<option value="${k}"${state.filters.status === k ? " selected" : ""}>${lbl}</option>`).join("")}
+        </select>
+      </label>
+      <label class="sheet-field">Độ phủ (M19)
+        <select name="coverage">
+          ${covOpts.map(([k, lbl]) => `<option value="${k}"${state.filters.coverage === k ? " selected" : ""}>${lbl}</option>`).join("")}
+        </select>
+      </label>
+      <div class="sheet-actions">
+        <button class="sheet-button primary" type="submit">Áp dụng</button>
+        <button type="button" class="sheet-button" data-action="clear-filters">Đặt lại</button>
       </div>
-      <div>
-        <span class="field-label">Độ phủ (M19)</span>
-        <div class="screen-stack">
-          ${[["all","Tất cả"],["missing","Còn thiếu độ phủ"],["complete","Đạt đủ độ phủ"]].map(([k, lbl]) =>
-            `<button type="button" class="choice-option" data-action="apply-filter-cov" data-value="${k}" aria-selected="${state.filters.coverage === k}"><span>${lbl}</span>${state.filters.coverage === k ? icon("check") : ""}</button>`
-          ).join("")}
-        </div>
-      </div>
-      <button type="button" class="primary" data-action="close-sheet">Áp dụng</button>
-    </div>`, btn);
+    </form>`, btn);
+    byId("filter-form")?.addEventListener("submit", ev => {
+      ev.preventDefault();
+      const f = ev.target;
+      state.filters.status = f.elements.status.value;
+      state.filters.coverage = f.elements.coverage.value;
+      if (state.filters.status === "waiting" || state.filters.status === "gap") state.filters.group = "active";
+      closeSheet();
+      render();
+      showToast("Đã áp dụng bộ lọc.");
+    });
     return;
   }
   if (act === "apply-filter-status") { state.filters.status = val; closeSheet(); render(); return; }
@@ -1578,7 +1602,7 @@ document.addEventListener("click", e => {
   if (act === "sync-drafts") {
     const unfinished = state.missions.filter(m => m.state === "COVERAGE_GAP" || m.state === "ACCEPTED" || m.state === "CHECKING");
     openSheet("Chuyến đang dở", unfinished.length
-      ? `<div class="screen-stack">${unfinished.map(m => missionCardHtml(m)).join("")}</div>`
+      ? missionListHtml(unfinished)
       : `<div class="sync-empty"><span class="glyph">${icon("pencil")}</span><h3>Không có chuyến đang dở</h3><p class="hint">Tất cả chuyến đã nhận đều đã đạt độ phủ.</p></div>`, btn);
     return;
   }
@@ -1649,10 +1673,10 @@ document.addEventListener("click", e => {
   if (act === "profile-bucket") {
     const g = PROFILE_BUCKETS[Number(val)];
     if (!g) return;
-    const rows = state.missions.filter(m => g.states.includes(m.state));
+    const rows = state.missions.filter(m => g.states.includes(m.state)).sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
     openSheet(g.title, rows.length
-      ? `<div class="screen-stack">${rows.map(m => missionCardHtml(m)).join("")}</div>`
-      : `<p class="hint">Không có chuyến bay trong mục ${esc(g.title)}.</p><button type="button" class="secondary-button" data-action="jump-screen" data-value="missions" style="margin-top:10px">Xem danh sách Khảo sát</button>`, btn);
+      ? missionListHtml(rows)
+      : `<p class="hint">Không có chuyến bay trong mục ${esc(g.title)}.</p><button type="button" class="secondary-button" data-action="jump-screen" data-value="missions">Xem danh sách Khảo sát</button>`, btn);
     return;
   }
   if (act === "toggle-theme-switch") {
