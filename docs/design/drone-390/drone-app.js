@@ -541,6 +541,7 @@ function renderLegDetail() {
   const gaps = m.missingIntervals.filter(iv => iv.legId === leg.legId);
   const up = state.pendingUploadByLeg[leg.legId];
 
+  const isDeclinedOrCancelled = m.state === "DECLINED" || m.state === "CANCELLED";
   const isLockedVerified = leg.state === "VERIFIED" || m.state === "COMPLETED";
   const isChecking = leg.state === "CHECKING";
   const isUnknown = leg.state === "UNKNOWN_OUTCOME";
@@ -573,7 +574,9 @@ function renderLegDetail() {
   }
 
   let ctaBlock = "";
-  if (isLockedVerified) {
+  if (isDeclinedOrCancelled) {
+    ctaBlock = `<div class="notice-box warn">${icon("lock")}<span>Chuyến bay đã ${m.state === "DECLINED" ? "từ chối" : "hủy"} · Không cho phép nộp clip (A49).</span></div>`;
+  } else if (isLockedVerified) {
     ctaBlock = `<div class="notice-box success">${icon("check")}<span>Chặng ${leg.order} đã đạt độ phủ. Không còn quyền thay thế clip.</span></div>`;
   } else if (isChecking) {
     ctaBlock = `<div class="stack-gap">
@@ -658,119 +661,353 @@ function renderFullMap() {
   mountDroneMap("drone-map-full", m, null, true);
 }
 
-/* ---------- Screen: Sync (M25-M29, M18, M19 Queue) ---------- */
+/* ---------- Screen: Sync (Crew 1b35a5a visual standard · Drone B3/B4 queue & standards) ---------- */
+
+let droneGuideMissionId = "m-021-uuid";
+let syncSimulatedError = false;
+let previewPortrait = "";
+let portraitSource = null;
+
+const DRONE_GUIDE_TABS = ["Độ phủ dải", "Telemetry GPS", "Thay clip M18"];
+
+function droneRoadSample(i) {
+  const marks = [
+    '<path d="m14 27 24-11 20 9-24 11Z" fill="var(--signal-bg)" stroke="var(--signal)" stroke-width="1.4"/><path d="m32 19 8-4 10 5-8 4Z" fill="var(--danger-bg)" stroke="var(--danger)" stroke-dasharray="2 2"/>',
+    '<circle cx="36" cy="23" r="6" fill="var(--accent-surface)" stroke="var(--accent-ink)" stroke-width="1.6"/><circle cx="36" cy="23" r="2" fill="var(--accent-ink)"/><path d="M24 23h5m14 0h5M36 11v5m0 14v5" stroke="var(--accent-ink)" stroke-width="1.4"/>',
+    '<rect x="22" y="15" width="28" height="16" rx="3" fill="var(--info-bg)" stroke="var(--info)" stroke-width="1.5"/><path d="m33 20 7 3-7 3Z" fill="var(--info)"/>'
+  ];
+  return `<svg class="road-sample" viewBox="0 0 72 48" fill="none" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+    <path d="M4 24 39 8l29 14v7L33 45 4 31Z" fill="var(--input)"/>
+    <path d="M4 24 39 8l29 14-35 16Z" fill="var(--surface)" stroke="var(--input)"/>
+    <path d="m11 24 29-13m-8 24 29-13" stroke="var(--muted)" stroke-width="1.4" stroke-dasharray="6 4"/>
+    ${marks[i]}</svg>`;
+}
+
+function droneGuideContent(tabIdx) {
+  if (tabIdx === 0) {
+    return `<div class="policy-limits">
+      <div>${icon("map")}<span><small>Độ phủ tuyến</small><b>Theo từng dải</b></span></div>
+      <div>${icon("video")}<span><small>Khảo sát</small><b>4K RGB</b></span></div>
+      <div>${icon("check")}<span><small>Kết luận</small><b>M19 complete</b></span></div>
+      <div>${icon("pin")}<span><small>Dẫn đường</small><b>Tới tuyến giao</b></span></div>
+    </div>
+    <p class="hint">Không chia đều chiều dài tuyến và không kết luận đủ chỉ bằng số lượng clip. Nếu bề rộng yêu cầu nhiều dải, máy chủ kiểm từng dải (stripId).</p>
+    <h3>Quy tắc ghép độ phủ (BE B6)</h3>
+    <ul class="policy-checks">
+      <li>Hợp các khoảng giao sau khi cắt theo từng đoạn và dải bay.</li>
+      <li>Khi thay clip, loại bỏ độ phủ cũ của đúng chặng, không cộng chồng.</li>
+      <li>Không tạo điểm tiếp cận (approach point) cho Drone.</li>
+    </ul>`;
+  }
+  if (tabIdx === 1) {
+    return `<div class="policy-limits single">
+      <div>${icon("pin")}<span><small>Nguồn tọa độ</small><b>GPS nhúng hoặc .SRT</b></span></div>
+    </div>
+    <p class="hint">Tệp telemetry có thể null khi GPS nhúng trong video đạt yêu cầu. Không tự chạy suy luận độ phủ khi thiếu GPS khả dụng.</p>
+    <h3>Kiểm tra trước khi nộp</h3>
+    <ul class="policy-checks">
+      <li>Giữ nguyên byte gốc video 4K RGB và tải qua M25 → M26 → PUT → M27.</li>
+      <li>Chỉ nộp M18 sau khi M28/M29 xác nhận tệp đạt trạng thái VERIFIED.</li>
+      <li>Không dùng luồng ảnh Reporter (M20) hoặc Crew (M30/M31).</li>
+    </ul>`;
+  }
+  return `<div class="policy-limits single">
+    <div>${icon("sync")}<span><small>Nộp bù chặng</small><b>M18 → 202 → M19</b></span></div>
+  </div>
+  <p class="hint">Khi thay clip một chặng, gửi đúng legId, geometryVersion và replacesClipId từ M19. Ba chặng còn lại được giữ nguyên.</p>
+  <h3>Xử lý phản hồi & lỗi</h3>
+  <ul class="policy-checks">
+    <li>HTTP 202 chỉ hiện “Đang kiểm tra clip”, không báo hoàn tất trước M19.</li>
+    <li>Lỗi stale_clip: tải lại chặng và xác nhận lại mã clip mới trước khi gửi.</li>
+    <li>Timeout sau POST: giữ UNKNOWN_OUTCOME, đối chiếu M19 không gửi trùng.</li>
+  </ul>`;
+}
+
+function openDroneGuideSheet(tabIdx = 0) {
+  const activeList = state.missions.filter(m => ["ACCEPTED", "COVERAGE_GAP", "CHECKING"].includes(m.state));
+  const m = activeList.find(x => x.missionId === droneGuideMissionId) || activeList[0] || state.missions[0];
+  droneGuideMissionId = m.missionId;
+  const options = activeList.map(row => `<option value="${esc(row.missionId)}" ${row.missionId === m.missionId ? "selected" : ""}>${esc(row.code)} · ${esc(row.routeLabel)}</option>`).join("");
+
+  openSheet("Tiêu chuẩn bay & độ phủ", `<div class="policy-sheet">
+    ${activeList.length ? `<select id="drone-guide-mission" aria-label="Chọn chuyến bay">${options}</select>` : `<strong class="fixed-policy">${esc(m.code)} · ${esc(m.routeLabel)}</strong>`}
+    <div class="policy-meta"><span class="badge" data-tone="neutral">${esc(m.geometryVersion)}</span>
+      <span>${icon("map")}${m.legs.length} chặng · ${m.lengthKm} km</span></div>
+    <div class="rule-tabs" role="group" aria-label="Nhóm tiêu chuẩn">
+      ${DRONE_GUIDE_TABS.map((lbl, i) => `<button type="button" class="rule-tab" data-action="drone-guide-tab" data-value="${i}" aria-pressed="${i === tabIdx}">${lbl}</button>`).join("")}
+    </div>
+    <div id="drone-guide-body">${droneGuideContent(tabIdx)}</div>
+    <p class="hint">Đối chiếu hợp đồng B3/B4 (M15–M19, M25–M29, M32). Không áp dụng quy tắc Crew.</p>
+  </div>`);
+
+  byId("drone-guide-mission")?.addEventListener("change", ev => {
+    droneGuideMissionId = ev.target.value;
+    if (state.screen === "sync") renderSync();
+  });
+}
 
 function renderSync() {
   const items = queueItems();
-  const drafts = items.filter(i => i.leg.state === "LOCAL_DRAFT").length;
-  const checking = items.filter(i => i.leg.state === "CHECKING").length;
-  const unknown = items.filter(i => i.leg.state === "UNKNOWN_OUTCOME").length;
+  const pending = items.filter(i => i.leg.state === "LOCAL_DRAFT" || i.leg.state === "CHECKING" || i.leg.state === "UNKNOWN_OUTCOME");
+  const unfinished = state.missions.filter(m => m.state === "COVERAGE_GAP" || m.state === "ACCEPTED" || m.state === "CHECKING");
+  const hasError = syncSimulatedError || pending.some(i => i.leg.state === "UNKNOWN_OUTCOME" || i.upload?.error);
+  const tone = hasError ? "danger" : state.offline ? "warning" : pending.length ? "pending" : "success";
+  const title = hasError ? "Gửi chưa thành công" : pending.length ? `${pending.length} chặng chờ xử lý` : "Hàng đợi trống";
+  const note = hasError
+    ? "Các tệp và khóa gửi vẫn giữ trên máy. Mở hàng đợi để đối chiếu M19 hoặc thử lại."
+    : state.offline
+      ? (pending.length ? "Các clip nháp sẽ chờ đến khi có kết nối mạng." : "Bạn vẫn có thể xem tuyến đã tải và lưu nháp clip trên máy.")
+      : pending.length
+        ? "Tách riêng trạng thái tải tệp (M25–M29), tiếp nhận clip (202) và kết quả độ phủ (M19)."
+        : "Chọn chặng cần nộp trong Khảo sát để tải video 4K RGB vào hàng đợi.";
 
-  byId("sync").innerHTML = `<div class="stack-gap">
-    <section class="panel stack-gap" style="padding:16px">
-      <div class="row-between">
-        <span class="chip ${state.offline ? "warning" : "success"}">${icon(state.offline ? "wifiOff" : "wifi")}<span>${state.offline ? "Mất mạng" : "Có mạng"}</span></span>
-        <button type="button" class="text-button" data-action="toggle-offline">${state.offline ? "Bật mạng mẫu" : "Thử mất mạng"}</button>
+  const guideMission = state.missions.find(m => m.missionId === droneGuideMissionId) || unfinished[0] || state.missions[0];
+
+  const entry = (sym, name, sub, action, count) =>
+    `<button type="button" class="item sync-entry" data-action="${action}">
+      <span class="glyph">${icon(sym)}</span>
+      <span class="grow"><b>${name}</b><small>${sub}</small></span>
+      <span class="local-count">${count}</span>${icon("right")}
+    </button>`;
+
+  byId("sync").innerHTML = `
+    <section class="panel sync-overview">
+      <div class="sync-intro" data-tone="${tone}" role="status">
+        <span class="sync-emblem">${icon(hasError ? "alert" : state.offline ? "offline" : pending.length ? "cloudUp" : "cloudDone")}</span>
+        <div>
+          <span class="badge" data-tone="${state.offline ? "warning" : "success"}">${icon(state.offline ? "offline" : "wifi")}${state.offline ? "Ngoại tuyến" : "Có mạng"}</span>
+          <h2>${title}</h2>
+        </div>
       </div>
-      <h2 style="font-size:var(--type-sheet)">${items.length ? `${items.length} chặng đang xử lý` : "Hàng đợi clip trống"}</h2>
-      <p class="hint">Tách riêng tiến độ tải tệp (M25–M29), trạng thái tiếp nhận clip (M18 · 202) và kết quả độ phủ (M19).</p>
-      <div class="summary" style="border-top:1px solid var(--line);padding-top:10px">
-        <div class="stat"><b>${drafts}</b><span>Lưu trên máy</span></div>
-        <div class="stat"><b>${checking}</b><span>Đang kiểm tra</span></div>
-        <div class="stat"><b>${unknown}</b><span>Chưa xác nhận</span></div>
-      </div>
+      <p class="hint">${note}</p>
+      ${entry("inbox", "Hàng đợi clip", pending.length ? `${pending.length} chặng · M25–M29 / M18` : "Tệp video và clip đã chọn", "sync-queue", pending.length)}
+      ${entry("pencil", "Chuyến đang dở", unfinished.length ? `${unfinished[0].code} · ${unfinished[0].legs.filter(l => l.state === "VERIFIED").length}/${unfinished[0].legs.length} chặng đạt` : "Chặng chưa nộp hoặc thiếu độ phủ", "sync-drafts", unfinished.length)}
     </section>
 
-    <section class="stack-gap">
-      <h2>Hàng đợi theo chặng</h2>
-      ${items.length
-        ? items.map(({ mission, leg, upload }) => {
-          const lst = LEG_STATUS[leg.state] || LEG_STATUS.PENDING;
-          return `<button type="button" class="leg-card" data-action="open-mission-leg" data-mission="${esc(mission.missionId)}" data-leg="${esc(leg.legId)}">
-            <div class="leg-card-top">
-              <div>
-                <span class="mono task-code">${esc(mission.code)}</span>
-                <div class="leg-card-title">Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</div>
-                <div class="leg-card-sub">${upload?.clip ? esc(upload.clip.fileName) : esc(leg.clip?.fileName || "Clip thay thế")}</div>
-              </div>
-              ${chip(lst)}
-            </div>
-          </button>`;
-        }).join("")
-        : `<div class="panel" style="padding:18px;text-align:center"><p>Không có tệp video hoặc clip chờ đồng bộ.</p><p class="hint" style="margin-top:4px">Chọn một chặng cần nộp bù trong Khảo sát để thử luồng tải và xác minh.</p></div>`}
+    <section class="panel policy-preview">
+      <button type="button" class="policy-open" data-action="drone-guide" data-value="0">
+        ${icon("book")}<strong>Tiêu chuẩn bay & độ phủ</strong>${icon("right")}
+      </button>
+      <div class="policy-context"><b class="mono">${esc(guideMission.code)}</b><span>·</span>${esc(guideMission.routeLabel)}</div>
+      <div class="rule-shortcuts">
+        ${DRONE_GUIDE_TABS.map((name, i) => `<button type="button" class="rule-shortcut" data-action="drone-guide" data-value="${i}">${droneRoadSample(i)}${name}</button>`).join("")}
+      </div>
+      <small class="offline-note">${icon("saved")}Có thể tra cứu khi mất mạng</small>
     </section>
 
-    <section class="panel stack-gap" style="padding:14px">
-      <strong>Mô phỏng ngoại lệ đồng bộ (chỉ bản mẫu)</strong>
-      <p class="hint">Kiểm tra phản hồi giao diện khi timeout sau POST hoặc xung đột phiên bản clip.</p>
-      <div class="stack-gap">
-        <button type="button" class="secondary-cta" data-action="sim-unknown">Giả lập Timeout sau POST (UNKNOWN_OUTCOME)</button>
-        <button type="button" class="secondary-cta" data-action="sim-stale">Giả lập lỗi stale_clip ở Chặng 3 (DRN-021)</button>
-      </div>
-    </section>
-  </div>`;
+    <div class="sync-tools">
+      <button type="button" class="plain" data-action="sync-demo">${icon("flask")}Thử trạng thái đồng bộ</button>
+      <p class="hint">Bản mẫu lưu tạm trên máy đến khi tải lại trang.</p>
+    </div>`;
 }
 
-/* ---------- Screen: Profile ---------- */
+/* ---------- Screen: Profile (Crew 1b35a5a visual standard · Drone Operator account) ---------- */
+
+function droneProfileLandscape() {
+  return `<svg class="profile-cover" viewBox="0 0 360 106" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="drone-sky" x2="0" y2="1"><stop stop-color="var(--sky)"/><stop offset="1" stop-color="var(--horizon)"/></linearGradient>
+      <g id="drone-tree"><path d="M-1 0v-9h2v9" fill="var(--pines)"/><path d="M0-26-5-15h2l-5 9H8l-5-9h2Z" fill="var(--pines)"/></g>
+      <g id="drone-post"><path d="M0 0v-9h3v9" fill="#fff4dc"/><path d="M0-7h3v3H0z" fill="#e35c1c"/></g>
+    </defs>
+    <path fill="url(#drone-sky)" d="M0 0h360v106H0z"/>
+    <circle class="day-sky" cx="238" cy="35" r="21" fill="var(--sun)"/>
+    <path class="night-sky" fill="var(--sun)" d="M239 14a21 21 0 1 0 19 30 22 22 0 0 1-19-30Z"/>
+    <path class="night-sky" stroke="#ffebcb" stroke-linecap="round" stroke-width="1.7" d="M38 23h.1M93 36h.1M158 14h.1M192 29h.1M278 20h.1M322 10h.1"/>
+    <path d="M26 34h82m-51-6h23m203-8h36m-189 23h67m-50-5h17" fill="none" stroke="var(--sun)" stroke-opacity=".65" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M0 40 31 24l34 22 27-8 28 13 25-8 44 16 23-11 26 10 48-29 24 8 29-17 21 14v72H0Z" fill="var(--distant)"/>
+    <path d="m0 33 34 9 63 24 29-12 23 4 16-6 38 12 25-3 39-9 35-9 36-12 22 3v72H0Z" fill="var(--ridge)"/>
+    <path d="M0 52q44-11 105 4t124 10q55-13 131-17v57H0Z" fill="var(--field)"/>
+    <path d="M0 44q43 4 86 21t106 13l58-6q46-7 110-15v49H0Z" fill="var(--slope)"/>
+    <path d="M0 68q75-9 132 12l55 8 85-2 88-16v36H0Z" fill="var(--bank)"/>
+    <path d="M164 106q9-21 75-29c33-4 30-10-9-12 57 0 60 10 21 16q-26 6 23 25Z" fill="var(--asphalt)" stroke="var(--sun)" stroke-width="1.6"/>
+    <path d="M217 106c-24-18 18-23 38-28 24-6 15-10-11-12" fill="none" stroke="#fff2cd" stroke-width="1.65" stroke-dasharray="11 6 6 5 4 3 3 3"/>
+    <g transform="translate(152 14) scale(.75)">
+      <path d="M8 10h24M4 8h10M26 8h10" stroke="var(--pines)" stroke-width="2" stroke-linecap="round"/>
+      <rect x="14" y="9" width="12" height="5" rx="2.5" fill="var(--accent)"/>
+      <path d="M16 14 8 28h24l-8-14Z" fill="var(--sun)" opacity=".28"/>
+    </g>
+    <g><use href="#drone-tree" transform="translate(13 79) scale(1.8)"/><use href="#drone-tree" transform="translate(32 76) scale(1.3)"/>
+    <use href="#drone-tree" transform="translate(108 73) scale(.75)"/><use href="#drone-tree" transform="translate(120 76) scale(1.1)"/>
+    <use href="#drone-tree" transform="translate(303 70) scale(.75)"/><use href="#drone-tree" transform="translate(322 76) scale(1.25)"/><use href="#drone-tree" transform="translate(343 81) scale(2.05)"/></g>
+    <use href="#drone-post" transform="translate(148 103) scale(1.6)"/><use href="#drone-post" transform="translate(178 88) scale(.92)"/>
+    <use href="#drone-post" transform="translate(286 101) scale(1.4)"/><use href="#drone-post" transform="translate(270 86) scale(.85)"/>
+  </svg>`;
+}
+
+function defaultDronePortrait() {
+  return `<svg class="crew-portrait" viewBox="0 0 96 96" aria-hidden="true">
+    <circle cx="48" cy="48" r="48" fill="#ffe0b9"/>
+    <path d="M9 100q2-24 29-29h20q25 4 29 29" fill="#2b3440"/>
+    <path d="m37 71-11 5-9 23h23zm22 0 11 5 9 23H56" fill="#f47524"/>
+    <path d="M31 75 28 97m37-22 3 22" stroke="#fff1b1" stroke-width="4.5"/>
+    <path d="M39 60h18v14l-9 8-9-8" fill="#e89b62"/>
+    <path d="m23 36 2 21 9 4h28l9-5 2-22Z" fill="#362620"/>
+    <path d="M30 48q-10-6-7 5 1 6 8 6m35-11q10-6 7 5-1 6-8 6" fill="#e99c65"/>
+    <path d="M28 38h40v13c0 12-11 21-20 21S28 63 28 51Z" fill="#ffbd80"/>
+    <path fill="#38251f" d="M27 36q3-15 21-15t21 15v8l-5-4-4-5-24 1-9 8Z"/>
+    <rect x="31" y="45" width="14" height="9" rx="4" fill="#2b3440" opacity=".88"/>
+    <rect x="51" y="45" width="14" height="9" rx="4" fill="#2b3440" opacity=".88"/>
+    <path d="M45 49h6" stroke="#2b3440" stroke-width="2.5"/>
+    <path d="M43 61q5 4 10 0" stroke="#8b3d24" fill="none" stroke-linecap="round" stroke-width="2"/>
+  </svg>`;
+}
+
+function portraitContent() {
+  return previewPortrait ? `<img alt="Ảnh đại diện" src="${previewPortrait}">` : defaultDronePortrait();
+}
+
+const PROFILE_BUCKETS = [
+  { title: "Chờ nhận", symbol: "inbox", states: ["ASSIGNED", "REASSIGNED"] },
+  { title: "Cần làm", symbol: "drone", states: ["ACCEPTED", "COVERAGE_GAP", "CHECKING"] },
+  { title: "Hoàn thành", symbol: "checkCircle", states: ["COMPLETED"] }
+];
 
 function renderProfile() {
-  const waitingCount = waitingMissions().length;
-  const todoCount = state.missions.filter(m => ["ACCEPTED", "COVERAGE_GAP", "CHECKING"].includes(m.state)).length;
-  const doneCount = state.missions.filter(m => m.state === "COMPLETED").length;
-  const isDark = document.documentElement.dataset.theme === "dark";
-  const isLarge = document.documentElement.dataset.fontScale === "150";
+  const u = state.profile;
+  const dark = document.documentElement.dataset.theme === "dark";
+  const qCount = queueItems().length;
+  const stats = PROFILE_BUCKETS.map((g, i) => {
+    const count = ["loading", "error", "forbidden"].includes(state.scenario)
+      ? "–"
+      : state.missions.filter(m => g.states.includes(m.state)).length;
+    return `<button type="button" class="profile-stat" data-action="profile-bucket" data-value="${i}"><span>${icon(g.symbol)}<b>${count}</b></span>${g.title}</button>`;
+  }).join("");
 
-  byId("profile").innerHTML = `<div class="stack-gap">
-    <section class="profile-banner">
-      <div class="profile-avatar" aria-hidden="true">${esc(state.profile.shortName.slice(0, 1).toUpperCase())}</div>
-      <div class="grow">
-        <h2>${esc(state.profile.fullName)}</h2>
-        <p>${esc(state.profile.roleLabel)}</p>
-        <p>${esc(state.profile.team)}</p>
-      </div>
-    </section>
+  const phoneText = u.phone ? esc(u.phone) : "Thêm số điện thoại";
+  const verified = u.phoneNumberConfirmed ? "Đã xác minh" : "Chưa xác minh";
 
-    <section class="panel" style="padding:8px 4px">
-      <div class="summary">
-        <button type="button" class="stat" data-action="profile-jump" data-value="waiting"><b>${waitingCount}</b><span>Chờ nhận</span></button>
-        <button type="button" class="stat" data-action="profile-jump" data-value="todo"><b>${todoCount}</b><span>Cần làm</span></button>
-        <button type="button" class="stat" data-action="profile-jump" data-value="done"><b>${doneCount}</b><span>Đạt độ phủ</span></button>
+  byId("profile").innerHTML = `
+    <section class="panel profile-hero">
+      ${droneProfileLandscape()}
+      <div class="profile-controls">
+        <button type="button" class="profile-avatar" data-action="portrait" aria-label="Xem và chỉnh sửa ảnh đại diện">
+          ${portraitContent()}<span>${icon("camera")}</span>
+        </button>
+        <button type="button" class="edit-account" data-action="edit-profile">${icon("pencil")}Sửa hồ sơ</button>
       </div>
-    </section>
-
-    <section class="panel stack-gap" style="padding:16px">
-      <div class="row-between">
-        <h2>Thông tin tài khoản</h2>
-        <button type="button" class="text-button" data-action="edit-profile" ${state.offline ? "disabled" : ""}>Chỉnh sửa</button>
-      </div>
-      <div class="task-facts">
-        <div class="line"><span>Họ tên</span><strong>${esc(state.profile.fullName)}</strong></div>
-        <div class="line"><span>Email nội bộ</span><strong>${esc(state.profile.email)}</strong></div>
-        <div class="line"><span>Số điện thoại</span><strong>${esc(state.profile.phone)}</strong></div>
-        <div class="line"><span>Đơn vị</span><strong>Bê tông Hoàng Hải</strong></div>
-      </div>
-      ${state.offline ? `<p class="hint">Đang mất mạng · Chỉ xem thông tin tài khoản.</p>` : ""}
-    </section>
-
-    <section class="panel stack-gap" style="padding:16px">
-      <h2>Hiển thị</h2>
-      <div class="switch-row">
-        <span>Giao diện</span>
-        <div class="seg-mini" role="group" aria-label="Chế độ màu">
-          <button type="button" data-action="set-theme" data-value="light" aria-pressed="${!isDark}">Sáng</button>
-          <button type="button" data-action="set-theme" data-value="dark" aria-pressed="${isDark}">Tối</button>
+      <div class="profile-name">
+        <h2>${esc(u.fullName)}</h2>
+        <div>
+          <span>${esc(u.roleLabel)}</span>
+          <span class="profile-status">${u.status === "ACTIVE" ? "Đang hoạt động" : esc(u.status)}</span>
         </div>
       </div>
-      <div class="switch-row" style="border-top:1px solid var(--line)">
-        <span>Cỡ chữ kiểm thử</span>
-        <div class="seg-mini" role="group" aria-label="Tỷ lệ cỡ chữ">
-          <button type="button" data-action="set-font" data-value="100" aria-pressed="${!isLarge}">100%</button>
-          <button type="button" data-action="set-font" data-value="150" aria-pressed="${isLarge}">150%</button>
-        </div>
-      </div>
-      <p class="hint">Thiết lập giao diện được lưu cục bộ. Dữ liệu chuyến bay mẫu sẽ đặt lại khi tải lại trang.</p>
+      <div class="profile-stats" role="group" aria-label="Chuyến bay của tôi">${stats}</div>
     </section>
-  </div>`;
+
+    <section class="panel profile-info" aria-label="Thông tin cá nhân">
+      <div class="contact-row"><span class="glyph">${icon("person")}</span><div><small>Tên đăng nhập</small><b>${esc(u.username)}</b></div></div>
+      <div class="contact-row"><span class="glyph">${icon("mail")}</span><div><small>Email đăng nhập</small><b>${esc(u.email)}</b></div></div>
+      <button type="button" class="contact-row${u.phone ? "" : " missing-phone"}" data-action="profile-phone">
+        <span class="glyph">${icon("phone")}</span>
+        <span class="grow"><small>${u.phone ? "Điện thoại · " + verified : "Điện thoại"}</small><b>${phoneText}</b></span>
+        ${icon(u.phone ? "right" : "plus")}
+      </button>
+    </section>
+
+    <section class="panel profile-settings" aria-label="Tùy chọn">
+      <button type="button" class="item" id="profile-theme" role="switch" aria-checked="${dark}" data-action="toggle-theme-switch">
+        <span class="glyph">${icon("moon")}</span>
+        <span class="grow"><b>Chế độ tối</b></span>
+        <span class="theme-switch"></span>
+      </button>
+      <button type="button" class="item" data-action="nav" data-value="sync">
+        <span class="glyph">${icon("sync")}</span>
+        <span class="grow"><b>Đồng bộ</b></span>
+        <small>${qCount ? qCount + " chờ xử lý" : "Hàng đợi trống"}</small>
+        ${icon("right")}
+      </button>
+    </section>`;
+}
+
+function openPortraitSheet() {
+  openSheet("Ảnh đại diện", `<div class="portrait-editor">
+    <div class="portrait-large">${portraitContent()}</div>
+    <p class="hint">Ảnh chỉ hiển thị trong bản mẫu đến khi tải lại trang.</p>
+    <input id="portrait-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    <small id="portrait-message" role="status" hidden></small>
+    <button type="button" class="primary" data-action="portrait-pick">${icon("portrait")}${previewPortrait ? "Chọn ảnh khác" : "Chọn ảnh từ máy"}</button>
+    ${previewPortrait ? `<button type="button" data-action="portrait-adjust">${icon("pencil")}Căn chỉnh ảnh</button><button type="button" class="plain" data-action="portrait-remove">Gỡ ảnh đại diện</button>` : ""}
+    <small>JPG, PNG hoặc WebP</small>
+  </div>`);
+  const input = byId("portrait-file");
+  const msg = byId("portrait-message");
+  input.onchange = async () => {
+    const file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    msg.hidden = false;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      msg.textContent = "Chọn tệp JPG, PNG hoặc WebP.";
+      return;
+    }
+    msg.textContent = "Đang mở ảnh…";
+    try { await cropDronePortrait({ file }, input); }
+    catch { msg.textContent = "Không đọc được ảnh. Hãy chọn ảnh khác."; }
+  };
+}
+
+async function cropDronePortrait(source, origin) {
+  const photo = new Image();
+  const url = URL.createObjectURL(source.file);
+  try { photo.src = url; await photo.decode(); }
+  finally { URL.revokeObjectURL(url); }
+  if (!sheet.open || !origin.isConnected) return;
+  openSheet("Căn chỉnh ảnh", `<div class="portrait-editor">
+    <canvas id="portrait-crop" width="512" height="512" tabindex="0" aria-label="Kéo ảnh hoặc dùng phím mũi tên để căn chỉnh"></canvas>
+    <p class="hint">Kéo ảnh để căn vào khung tròn.</p>
+    <div class="portrait-tools">
+      <input id="portrait-zoom" aria-label="Phóng to ảnh" type="range" min="1" max="4" step="0.05" value="1">
+      <button type="button" class="secondary-button" data-action="portrait-rotate" aria-label="Xoay ảnh 90 độ">${icon("refresh")}</button>
+    </div>
+    <div class="pair">
+      <button type="button" data-action="portrait">Quay lại</button>
+      <button type="button" class="primary" data-action="portrait-save">Dùng ảnh</button>
+    </div>
+  </div>`);
+  const canvas = byId("portrait-crop");
+  const ctx = canvas.getContext("2d");
+  const zoom = byId("portrait-zoom");
+  const size = canvas.width, half = size / 2;
+  let { x = 0, y = 0, turn = 0 } = source, drag = null;
+  zoom.value = source.zoom || 1;
+  function draw() {
+    const scale = size / Math.min(photo.width, photo.height) * Number(zoom.value);
+    const bound = (v, dim) => Math.sign(v) * Math.min(Math.abs(v), Math.max(0, (dim * scale - size) / 2));
+    x = bound(x, turn % 2 ? photo.height : photo.width);
+    y = bound(y, turn % 2 ? photo.width : photo.height);
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.translate(half + x, half + y);
+    ctx.rotate(turn * Math.PI / 2);
+    ctx.scale(scale, scale);
+    ctx.drawImage(photo, -photo.width / 2, -photo.height / 2);
+    ctx.restore();
+  }
+  draw();
+  zoom.oninput = draw;
+  canvas.onpointerdown = ev => { canvas.setPointerCapture(ev.pointerId); drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY }; };
+  canvas.onlostpointercapture = () => { drag = null; };
+  canvas.onpointermove = ev => {
+    if (drag?.id !== ev.pointerId) return;
+    x += (ev.clientX - drag.x) * size / canvas.clientWidth;
+    y += (ev.clientY - drag.y) * size / canvas.clientWidth;
+    drag.x = ev.clientX; drag.y = ev.clientY; draw();
+  };
+  canvas.onkeydown = ev => {
+    const delta = { ArrowLeft: [-8, 0], ArrowRight: [8, 0], ArrowUp: [0, -8], ArrowDown: [0, 8] }[ev.key];
+    if (!delta) return;
+    ev.preventDefault(); x += delta[0]; y += delta[1]; draw();
+  };
+  sheet.querySelector('[data-action="portrait-rotate"]').onclick = () => { turn = (turn + 1) % 4; x = y = 0; draw(); };
+  sheet.querySelector('[data-action="portrait-save"]').onclick = () => {
+    previewPortrait = canvas.toDataURL("image/png");
+    portraitSource = { file: source.file, x, y, turn, zoom: zoom.value };
+    closeSheet();
+    showToast("Đã đổi ảnh đại diện trong bản mẫu.");
+    render();
+  };
 }
 
 /* ---------- Master Render ---------- */
@@ -910,9 +1147,11 @@ function openM19ResultSheet() {
   const m = missionById(state.missionId);
   const leg = legById(m, state.legId);
   openSheet("Mô phỏng kết quả đọc lại M19", `<div class="stack-gap">
-    <p class="hint">Chọn kết quả máy chủ trả về cho <strong>Chặng ${leg.order} (${esc(m.code)})</strong> khi gọi M19:</p>
+    <p class="hint">Chọn kết quả máy chủ trả về cho <strong>Chặng ${leg.order} (${esc(m.code)})</strong> khi gọi M19 (BE B6):</p>
     <button type="button" class="primary-cta" data-action="resolve-m19-ok">Đạt độ phủ (complete = true)</button>
     <button type="button" class="secondary-cta" data-action="resolve-m19-stale">Lỗi stale_clip (clip đã đổi ở thiết bị khác)</button>
+    <button type="button" class="secondary-cta" data-action="resolve-m19-gps">GPS đứt / thiếu telemetry khả dụng</button>
+    <button type="button" class="secondary-cta" data-action="resolve-m19-strip">Khác dải bay (strip mismatch)</button>
     <button type="button" class="secondary-cta" data-action="resolve-m19-gap">Vẫn còn thiếu độ phủ (50 m cuối)</button>
   </div>`);
 }
@@ -976,7 +1215,7 @@ document.addEventListener("click", e => {
   if (act === "screen-picker") { openScreenPickerSheet(); return; }
   if (act === "notices") {
     openSheet("Thông báo chuyến bay", `<div class="stack-gap">
-      <div class="notice-box danger">${icon("alert")}<div><strong>DRN-021 · Thiếu độ phủ Chặng 3</strong><br>Cần nộp bù đoạn Km6+200 – Km6+450 (dải S1-R).</div></div>
+      <div class="notice-box danger">${icon("alert")}<div><strong>DRN-021 · Thiếu độ phủ Chặng 3</strong><br>Cần nộp bù đoạn Km7+200 – Km7+450 (dải S1-R).</div></div>
       <div class="notice-box warn">${icon("inbox")}<div><strong>DRN-028 · Chuyến chuyển giao lại</strong><br>Cần xác nhận nhận chuyến trước 21:00 hôm nay.</div></div>
     </div>`, btn);
     return;
@@ -1075,6 +1314,7 @@ document.addEventListener("click", e => {
 
   /* Open mission / leg / map */
   if (act === "open-mission") {
+    if (sheet.open) closeSheet();
     if (state.screen === "home" || state.screen === "missions") {
       state.prevTab = state.screen;
       state.prevScrollY = window.scrollY;
@@ -1093,6 +1333,7 @@ document.addEventListener("click", e => {
     return;
   }
   if (act === "open-mission-leg") {
+    if (sheet.open) closeSheet();
     state.prevTab = "sync";
     state.prevScrollY = window.scrollY;
     state.missionId = btn.dataset.mission;
@@ -1254,6 +1495,28 @@ document.addEventListener("click", e => {
     render();
     return;
   }
+  if (act === "resolve-m19-gps") {
+    const m = missionById(state.missionId);
+    const leg = legById(m, state.legId);
+    leg.state = "NEEDS_SUPPLEMENT";
+    leg.reason = "Thiếu dữ liệu GPS/telemetry khả dụng trong clip mới. Không thể suy luận độ phủ theo quy tắc BE B6.";
+    delete state.pendingUploadByLeg[leg.legId];
+    closeSheet();
+    showToast(`Chặng ${leg.order} bị từ chối do thiếu GPS/telemetry.`);
+    render();
+    return;
+  }
+  if (act === "resolve-m19-strip") {
+    const m = missionById(state.missionId);
+    const leg = legById(m, state.legId);
+    leg.state = "NEEDS_SUPPLEMENT";
+    leg.reason = `Clip nộp lên không khớp dải bay ${leg.stripId} được giao cho Chặng ${leg.order}.`;
+    delete state.pendingUploadByLeg[leg.legId];
+    closeSheet();
+    showToast(`Chặng ${leg.order} lệch dải bay ${leg.stripId}.`);
+    render();
+    return;
+  }
   if (act === "resolve-m19-gap") {
     const m = missionById(state.missionId);
     const leg = legById(m, state.legId);
@@ -1276,6 +1539,55 @@ document.addEventListener("click", e => {
     }
     showToast("Đã đối chiếu M19: clip đã được tiếp nhận, đang chờ kiểm tra.");
     render();
+    return;
+  }
+
+  /* Sync sheets & actions */
+  if (act === "sync-queue") {
+    const items = queueItems();
+    openSheet("Hàng đợi clip", items.length
+      ? `<div class="stack-gap">${items.map(({ mission, leg, upload }) => {
+          const lst = LEG_STATUS[leg.state] || LEG_STATUS.PENDING;
+          return `<button type="button" class="leg-card" data-action="open-mission-leg" data-mission="${esc(mission.missionId)}" data-leg="${esc(leg.legId)}">
+            <div class="leg-card-top">
+              <div><span class="mono task-code">${esc(mission.code)}</span>
+              <div class="leg-card-title">Chặng ${leg.order} · ${fmtKm(leg.fromM)} → ${fmtKm(leg.toM)}</div>
+              <div class="leg-card-sub">${esc(upload?.clip?.fileName || leg.clip?.fileName || "Clip thay thế")}</div></div>
+              ${chip(lst)}
+            </div>
+          </button>`;
+        }).join("")}</div>`
+      : `<div class="sync-empty"><span class="glyph">${icon("inbox")}</span><h3>Hàng đợi trống</h3><p class="hint">Chọn chặng cần nộp trong Khảo sát để đưa clip vào hàng đợi.</p></div>
+         <button type="button" class="secondary-button" data-action="jump-screen" data-value="missions">Xem danh sách Khảo sát</button>`, btn);
+    return;
+  }
+  if (act === "sync-drafts") {
+    const unfinished = state.missions.filter(m => m.state === "COVERAGE_GAP" || m.state === "ACCEPTED" || m.state === "CHECKING");
+    openSheet("Chuyến đang dở", unfinished.length
+      ? `<div class="stack-gap">${unfinished.map(m => missionCardHtml(m)).join("")}</div>`
+      : `<div class="sync-empty"><span class="glyph">${icon("pencil")}</span><h3>Không có chuyến đang dở</h3><p class="hint">Tất cả chuyến đã nhận đều đã đạt độ phủ.</p></div>`, btn);
+    return;
+  }
+  if (act === "drone-guide") { openDroneGuideSheet(Number(val) || 0); return; }
+  if (act === "drone-guide-tab") {
+    sheet.querySelectorAll(".rule-tab").forEach(t => t.setAttribute("aria-pressed", String(t === btn)));
+    const body = byId("drone-guide-body");
+    if (body) body.innerHTML = droneGuideContent(Number(val) || 0);
+    return;
+  }
+  if (act === "sync-demo") {
+    openSheet("Thử trạng thái đồng bộ", `<div class="stack-gap">
+      <p class="hint">Chỉ thay đổi bản mẫu trên máy. Không gửi tệp hay yêu cầu thật.</p>
+      <button type="button" class="select-option" data-action="toggle-offline">
+        <span class="grow"><strong>${state.offline ? "Bật lại kết nối mạng" : "Thử mất mạng"}</strong><br><small>${state.offline ? "Đang ngoại tuyến" : "Đang có mạng"}</small></span>${icon(state.offline ? "wifi" : "offline")}
+      </button>
+      <button type="button" class="select-option" data-action="sim-unknown">
+        <span class="grow"><strong>Mô phỏng Timeout sau POST (UNKNOWN_OUTCOME)</strong><br><small>Giữ khóa gửi cũ, yêu cầu đối chiếu M19</small></span>${icon("alert")}
+      </button>
+      <button type="button" class="select-option" data-action="sim-stale">
+        <span class="grow"><strong>Mô phỏng lỗi stale_clip ở Chặng 3 (DRN-021)</strong><br><small>Nạp lại mã clip mới trước khi thay</small></span>${icon("refresh")}
+      </button>
+    </div>`, btn);
     return;
   }
 
@@ -1319,47 +1631,81 @@ document.addEventListener("click", e => {
     return;
   }
 
-  /* Profile & Settings */
-  if (act === "profile-jump") {
-    state.screen = "missions";
-    state.prevTab = "missions";
-    if (val === "waiting") { state.filters = { group: "active", status: "waiting", coverage: "all", search: "" }; }
-    else if (val === "todo") { state.filters = { group: "active", status: "all", coverage: "all", search: "" }; }
-    else { state.filters = { group: "done", status: "all", coverage: "all", search: "" }; }
-    window.scrollTo(0, 0);
+  /* Profile & Settings (Crew 1b35a5a parity) */
+  if (act === "profile-bucket") {
+    const g = PROFILE_BUCKETS[Number(val)];
+    if (!g) return;
+    const rows = state.missions.filter(m => g.states.includes(m.state));
+    openSheet(g.title, rows.length
+      ? `<div class="stack-gap">${rows.map(m => missionCardHtml(m)).join("")}</div>`
+      : `<p class="hint">Không có chuyến bay trong mục ${esc(g.title)}.</p><button type="button" class="secondary-cta" data-action="jump-screen" data-value="missions" style="margin-top:10px">Xem danh sách Khảo sát</button>`, btn);
+    return;
+  }
+  if (act === "toggle-theme-switch") {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    document.documentElement.classList.toggle("dark", next === "dark");
+    byId("theme-color")?.setAttribute("content", next === "dark" ? "#0e0c0d" : "#efece6");
+    try { localStorage.setItem("roadguard.drone.theme", next); } catch { /* ignore */ }
     render();
     return;
   }
-  if (act === "edit-profile") {
-    openSheet("Sửa hồ sơ mẫu", `<div class="stack-gap">
-      <div>
-        <label class="field-label" for="prof-name">Họ tên</label>
-        <input id="prof-name" class="text-input" value="${esc(state.profile.fullName)}" aria-describedby="prof-err">
-      </div>
-      <div>
-        <label class="field-label" for="prof-phone">Số điện thoại</label>
-        <input id="prof-phone" class="text-input" value="${esc(state.profile.phone)}" inputmode="tel">
-      </div>
-      <div id="prof-err" class="field-error" hidden></div>
-      <button type="button" class="primary-cta" data-action="save-profile">Lưu thay đổi</button>
-    </div>`, btn);
+  if (act === "portrait") { openPortraitSheet(); return; }
+  if (act === "portrait-pick") { byId("portrait-file")?.click(); return; }
+  if (act === "portrait-adjust") {
+    if (portraitSource) cropDronePortrait(portraitSource, btn).catch(() => showToast("Không mở được ảnh gốc."));
     return;
   }
-  if (act === "save-profile") {
-    const name = (byId("prof-name")?.value || "").trim();
-    const phone = (byId("prof-phone")?.value || "").trim();
-    const err = byId("prof-err");
-    if (!name || !/^[0-9\s+]{9,15}$/.test(phone)) {
-      err.hidden = false;
-      err.innerHTML = `${icon("alert")}<span>Vui lòng nhập họ tên và số điện thoại hợp lệ.</span>`;
-      return;
-    }
-    state.profile.fullName = name;
-    state.profile.shortName = name.split(/\s+/).at(-1) || name;
-    state.profile.phone = phone;
-    closeSheet();
-    showToast("Đã cập nhật hồ sơ trong phiên mẫu.");
-    render();
+  if (act === "portrait-remove") {
+    openSheet("Gỡ ảnh đại diện?", `<p class="hint">Hồ sơ sẽ dùng lại hình đại diện mặc định.</p>
+      <div class="pair" style="margin-top:12px"><button type="button" data-action="portrait">Hủy</button><button type="button" class="primary" data-action="portrait-clear">Gỡ ảnh</button></div>`);
+    return;
+  }
+  if (act === "portrait-clear") {
+    previewPortrait = ""; portraitSource = null;
+    closeSheet(); showToast("Đã gỡ ảnh đại diện trong bản mẫu."); render();
+    return;
+  }
+  if (act === "profile-phone" || act === "edit-profile") {
+    const u = state.profile;
+    openSheet("Sửa hồ sơ", `<form id="edit-drone-form" novalidate>
+      <div class="edit-identity"><div class="edit-portrait">${portraitContent()}</div><div><b>${esc(u.username)}</b><small>${esc(u.email)}</small></div></div>
+      <label>Tên hiển thị<input name="displayName" required maxlength="200" autocomplete="off" value="${esc(u.fullName)}"></label>
+      <label>Số điện thoại<input name="phoneNumber" type="tel" autocomplete="off" placeholder="Thêm số điện thoại" value="${esc(u.phone || "")}"></label>
+      <small id="prof-err" role="alert" hidden></small>
+      <details class="account-readonly"><summary>Mã người dùng</summary><small>${esc(u.userId)}</small></details>
+      <p class="hint">${state.offline ? "Bạn đang ngoại tuyến. Kết nối mạng để sửa thông tin." : "Thay đổi chỉ giữ đến khi tải lại bản mẫu."}</p>
+      <div class="pair"><button type="button" data-action="close-sheet">Hủy</button><button type="submit" class="primary" disabled>Lưu thay đổi</button></div>
+    </form>`, btn);
+    const form = byId("edit-drone-form");
+    const nameIn = form.elements.displayName;
+    const phoneIn = form.elements.phoneNumber;
+    const errEl = byId("prof-err");
+    const subBtn = form.querySelector("button[type=submit]");
+    const validate = () => {
+      const n = nameIn.value.trim(), p = phoneIn.value.trim();
+      const badPhone = p !== (u.phone || "") && p !== "" && !/^\+?[0-9\s]{7,15}$/.test(p);
+      errEl.textContent = !n ? "Nhập tên hiển thị." : badPhone ? "Nhập từ 7 đến 15 chữ số, có thể bắt đầu bằng dấu +." : "";
+      errEl.hidden = !errEl.textContent;
+      subBtn.disabled = state.offline || !errEl.hidden || (n === u.fullName && p === (u.phone || ""));
+    };
+    form.addEventListener("input", validate);
+    if (state.offline) { nameIn.disabled = true; phoneIn.disabled = true; }
+    else if (act === "profile-phone") phoneIn.focus();
+    form.addEventListener("submit", ev => {
+      ev.preventDefault();
+      validate();
+      if (subBtn.disabled) return;
+      u.fullName = nameIn.value.trim().replace(/\s+/g, " ");
+      u.shortName = u.fullName.split(/\s+/).at(-1) || u.fullName;
+      if (phoneIn.value.trim() !== (u.phone || "")) {
+        u.phone = phoneIn.value.trim() || null;
+        u.phoneNumberConfirmed = false;
+      }
+      closeSheet();
+      showToast("Đã cập nhật hồ sơ mẫu.");
+      render();
+    });
     return;
   }
 

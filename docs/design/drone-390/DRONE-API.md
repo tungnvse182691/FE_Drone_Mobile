@@ -21,3 +21,12 @@ Nguồn đối chiếu: [API-INDEX.md](../../roadguard/b3-b4/MOBILE/API-INDEX.md
 ## Giới hạn bản mẫu
 - Dữ liệu chuyến bay, tệp 4K RGB, tọa độ ĐH.05 và quá trình tải multipart là mô phỏng trong bộ nhớ trình duyệt; tải lại trang sẽ đặt lại dữ liệu mẫu (chỉ lưu sáng/tối và cỡ chữ trong `localStorage`).
 - Không chứng minh HTTP thật, khả năng ký/upload native hay nghiệm thu Android.
+
+## Đối chiếu kịch bản nghiệm thu BE (RC4.1 `05-ACCEPTANCE.json` & `01-BE-SPEC.md` B6)
+
+| Ca BE | Yêu cầu từ báo cáo BE | Trạng thái trong preview `drone-390` |
+| --- | --- | --- |
+| `A12` | Tuyến 10 km chia 4 chặng không đều `[0,3000)`, `[3000,6000)`, `[6000,9000)`, `[9000,10000]`. Thiếu Chặng 3 (`Km7+200 – Km7+450`). Thay đúng clip Chặng 3 (`replacesClipId`), giữ nguyên 3 chặng còn lại, chặn `stale_clip` / GPS đứt / khác dải. | Đã đủ tại `DRN-021` · Chặng 3 → `Chọn clip thay thế` → `M18 (202)` → `M19`. |
+| `A46` | Nhận chuyến bằng Drone hợp lệ (`M32` → `M17`), tải 1 clip (`M25–M29` → `M18`), đọc `M19`: `completeAfterOneClip = false`, `accessPointRequired = false`. | Đã đủ tại `DRN-025` / `DRN-019` (chưa kết luận hoàn tất theo số clip, không có điểm tiếp cận Drone). |
+| `A49` | Từ chối chuyến (`M17 DECLINE`, `droneId: null`, bắt buộc lý do), `allowClipSubmission = false`. | Đã đủ tại `DRN-025` (nút Từ chối) & `DRN-011` (chuyến đã từ chối khóa nộp clip). |
+| Hồ sơ | `GET /api/v1/profile`, `PATCH /api/v1/me`, `GET/PATCH /api/v1/me/phone-number` (tương đương Crew `1b35a5a`; ảnh đại diện chỉ ở bộ nhớ phiên mẫu). | Đã đủ trong tab `Hồ sơ` (khớp chuẩn `Ho-so.png`, gồm chỉnh sửa tên/SĐT khi online và trình căn chỉnh ảnh đại diện mẫu). |

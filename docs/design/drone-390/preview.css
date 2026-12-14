@@ -860,10 +860,6 @@ html[data-font-scale="150"] .day small { font-size:var(--type-label) }
 .stack-gap { display:grid; gap:12px }
 .row-between { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
 .chip-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
-.profile-banner { background:var(--cta-bg); border-radius:22px; padding:18px 16px; color:var(--on-selected); display:flex; align-items:center; gap:14px }
-.profile-avatar { width:56px; height:56px; border-radius:18px; background:rgba(255,255,255,.22); display:grid; place-items:center; font-size:var(--type-sheet); font-weight:700; flex:none }
-.profile-banner h2 { font-size:var(--type-sheet); font-weight:700; color:inherit }
-.profile-banner p { font-size:var(--type-meta); opacity:.92; margin-top:2px }
 .switch-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; padding:6px 0 }
 .seg-mini { display:inline-grid; grid-auto-flow:column; gap:4px; padding:3px; border-radius:12px; background:var(--surface-subtle); border:1px solid var(--line) }
 .seg-mini button { min-height:38px; min-width:56px; padding:4px 10px; border-radius:9px; font-size:var(--type-label); font-weight:600 }

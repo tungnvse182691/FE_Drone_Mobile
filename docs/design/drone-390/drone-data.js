@@ -53,7 +53,21 @@ const ICONS = {
   wifi: "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 20h.01",
   chevronDown: "m6 9 6 6 6-6",
   file: "M6 3h8l4 4v14H6V3Zm8 0v5h4m-9 4h6m-6 4h6",
-  lock: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5V11Z"
+  lock: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5V11Z",
+  cloudUp: "M6 17a5 5 0 0 1-.5-9.97 7 7 0 0 1 13.45 1.5A4.5 4.5 0 0 1 19 17h-1M12 21V10m-4 4 4-4 4 4",
+  cloudDone: "M7 18H6a5 5 0 0 1-.5-9.97 7 7 0 0 1 13.45 1.5A4.5 4.5 0 0 1 19 18h-1m-9-3 2.5 2.5 5-5",
+  offline: "M2 2l20 20M3 8a16 16 0 0 1 2-1m4-2a16 16 0 0 1 12 3M6 12a10 10 0 0 1 3-1.5M15 10a9 9 0 0 1 3 2m-9 4a5 5 0 0 1 6 0m-3 4h.01",
+  pencil: "m15 5 4 4M4 20l5-1L21 7l-4-4L5 15zM14 20h7",
+  saved: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9h4m-4 4h4m6-4h4m-4 4h4",
+  mail: "M3 5h18v14H3zM3 6l9 7 9-7",
+  phone: "M7 3H4a1 1 0 0 0-1 1 17 17 0 0 0 17 17 1 1 0 0 0 1-1v-4l-5-2-2 2a15 15 0 0 1-6-6l2-2-2-5z",
+  portrait: "M3 4h18v16H3zM3 16l6-6 6 6 3-3 3 3M17 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z",
+  plus: "M12 5v14M5 12h14",
+  checkCircle: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 0 3 3 5-6",
+  flask: "M9 3h6m-5 0v6l-5 8a2 2 0 0 0 2 4h10a2 2 0 0 0 2-4l-5-8V3M8 14h8",
+  moon: "M20.8 15.4A9 9 0 0 1 8.6 3.2a9 9 0 1 0 12.2 12.2Z",
+  camera: "M4 7h4l2-2h4l2 2h4v13H4V7Zm11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"
 };
 
 const icon = name =>
@@ -129,29 +143,29 @@ function createInitialMissions() {
       complete: false,
       legs: [
         {
-          legId: "leg-021-1", order: 1, fromM: 0, toM: 2500, stripId: "S1-L",
+          legId: "leg-021-1", order: 1, fromM: 0, toM: 3000, stripId: "S1-L",
           state: "VERIFIED", reason: null,
           clip: { clipId: "clip-021-1-v1", fileName: "DJI_DH05_Leg1_4K.MP4", sizeMb: 380, duration: "04:02", uploadedAt: vnTime(TODAY - 1, 14, 10), gpsMode: "GPS nhúng đạt", version: "1" }
         },
         {
-          legId: "leg-021-2", order: 2, fromM: 2500, toM: 5000, stripId: "S1-L",
+          legId: "leg-021-2", order: 2, fromM: 3000, toM: 6000, stripId: "S1-L",
           state: "VERIFIED", reason: null,
           clip: { clipId: "clip-021-2-v1", fileName: "DJI_DH05_Leg2_4K.MP4", sizeMb: 394, duration: "04:15", uploadedAt: vnTime(TODAY - 1, 14, 48), gpsMode: "GPS nhúng đạt", version: "1" }
         },
         {
-          legId: "leg-021-3", order: 3, fromM: 5000, toM: 7500, stripId: "S1-R",
+          legId: "leg-021-3", order: 3, fromM: 6000, toM: 9000, stripId: "S1-R",
           state: "NEEDS_SUPPLEMENT",
-          reason: "Thiếu độ phủ 250 m do bóng mây và mất khung hình đoạn Km6+200 – Km6+450.",
+          reason: "Thiếu độ phủ 250 m do bóng mây và mất khung hình đoạn Km7+200 – Km7+450.",
           clip: { clipId: "clip-021-3-v1", fileName: "DJI_DH05_Leg3_4K.MP4", sizeMb: 362, duration: "03:54", uploadedAt: vnTime(TODAY - 1, 15, 22), gpsMode: "GPS nhúng đạt", version: "1" }
         },
         {
-          legId: "leg-021-4", order: 4, fromM: 7500, toM: 10000, stripId: "S1-R",
+          legId: "leg-021-4", order: 4, fromM: 9000, toM: 10000, stripId: "S1-R",
           state: "VERIFIED", reason: null,
-          clip: { clipId: "clip-021-4-v1", fileName: "DJI_DH05_Leg4_4K.MP4", sizeMb: 405, duration: "04:20", uploadedAt: vnTime(TODAY - 1, 16, 5), gpsMode: "GPS nhúng đạt", version: "1" }
+          clip: { clipId: "clip-021-4-v1", fileName: "DJI_DH05_Leg4_4K.MP4", sizeMb: 218, duration: "02:14", uploadedAt: vnTime(TODAY - 1, 16, 5), gpsMode: "GPS nhúng đạt", version: "1" }
         }
       ],
       missingIntervals: [
-        { legId: "leg-021-3", stripId: "S1-R", fromM: 6200, toM: 6450 }
+        { legId: "leg-021-3", stripId: "S1-R", fromM: 7200, toM: 7450 }
       ]
     },
     {
@@ -299,10 +313,15 @@ function createInitialMissions() {
 }
 
 const DRONE_PROFILE = {
+  userId: "00000000-0000-4000-8000-000000000009",
+  username: "drone.009",
   fullName: "Trần Quang Huy",
   shortName: "Huy",
-  roleLabel: "Điều khiển Drone · DRONE_OPERATOR",
+  roleCode: "DRONE_OPERATOR",
+  roleLabel: "Điều khiển Drone",
+  status: "ACTIVE",
   email: "huy.tran@hoanghai.vn",
-  phone: "0908 412 889",
+  phone: null,
+  phoneNumberConfirmed: false,
   team: "Tổ Bay Khảo Sát 4K RGB · Bình Chánh"
 };
