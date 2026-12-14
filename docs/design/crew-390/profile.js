@@ -147,7 +147,6 @@ function editProfile() {
     <label>Tên hiển thị<input name="displayName" required maxlength="200" autocomplete="off" value="${escapeText(u.displayName)}"></label>
     <label>Số điện thoại<input name="phoneNumber" type="tel" autocomplete="off" placeholder="Thêm số điện thoại" value="${escapeText(u.phoneNumber||"")}"></label>
     <small id="profile-warning" role="alert" hidden></small>
-    <details class="account-readonly"><summary>Mã người dùng</summary><small>${u.userId}</small></details>
     ${hint(online?"Thay đổi chỉ giữ đến khi tải lại bản mẫu.":"Bạn đang ngoại tuyến. Kết nối mạng để sửa thông tin.")}
     <div class="pair">${button("Hủy","close-sheet")}<button type="submit" class="primary" disabled>Lưu thay đổi</button></div>
   </form>`);

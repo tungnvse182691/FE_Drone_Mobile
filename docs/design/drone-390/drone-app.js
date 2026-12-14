@@ -1812,7 +1812,6 @@ document.addEventListener("click", e => {
       <label>Tên hiển thị<input name="displayName" required maxlength="200" autocomplete="off" value="${esc(u.fullName)}"></label>
       <label>Số điện thoại<input name="phoneNumber" type="tel" autocomplete="off" placeholder="Thêm số điện thoại" value="${esc(u.phone || "")}"></label>
       <small id="prof-err" role="alert" hidden></small>
-      <details class="account-readonly"><summary>Mã người dùng</summary><small>${esc(u.userId)}</small></details>
       <p class="hint">${state.offline ? "Bạn đang ngoại tuyến. Kết nối mạng để sửa thông tin." : "Thay đổi chỉ giữ đến khi tải lại bản mẫu."}</p>
       <div class="pair"><button type="button" data-action="close-sheet">Hủy</button><button type="submit" class="primary" disabled>Lưu thay đổi</button></div>
     </form>`, btn);
