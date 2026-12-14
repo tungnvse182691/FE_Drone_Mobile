@@ -361,7 +361,13 @@ const crackCriteria={SINGLE:"Vết nứt đơn",NO_SPALL:"Không bong vỡ mép"
 const isCrack=d=>d.type===1||d.type===2;
 const criteriaFor=d=>d.type===0?potholeCriteria:isCrack(d)?crackCriteria:{};
 const fastLimits={dimensionsMm:[500,300,40],volumeM3:0.006,openingMm:3};
-const volumeLimit=()=>fastLimits.volumeM3.toLocaleString("vi-VN",{maximumFractionDigits:9})+" m³";
+function formatVolumeM3(mm) {
+  const prod=mm.reduce((a,b)=>a*BigInt(b),1n);
+  const whole=prod/1000000000n;
+  const frac=(prod%1000000000n).toString().padStart(9,"0");
+  return whole+"."+frac;
+}
+const volumeLimit=()=>fastLimits.volumeM3.toFixed(9)+" m³";
 const lastShot=photos=>Math.max(...photos.map(p=>p.time));
 function validSet(d,phase) {
   const photos=d.media[phase];
@@ -377,6 +383,7 @@ function assessment(d) {
     numbers.every(n=>Number.isFinite(n)&&n>0&&n<=10000);
   const mm=numbers.map(v=>Math.round(v*10));
   const volume=crack?null:mm.reduce((a,b)=>a*b,1)/1e9;
+  const volumeText=crack||!valid?null:formatVolumeM3(mm);
   const limits=fastLimits.dimensionsMm, over=mm.findIndex((v,i)=>v>limits[i]);
   const keys=Object.keys(criteriaFor(d));
   // In this fixture the section warranty and pinned revision cover the full task.
@@ -388,10 +395,10 @@ function assessment(d) {
     crack?(numbers[1]>=fastLimits.openingMm?"Độ mở phải nhỏ hơn "+fastLimits.openingMm+" mm.":""):
     over!==-1?["Chiều dài","Chiều rộng","Độ sâu"][over]+" vượt giới hạn "+limits[over]/10+" cm.":
     volume>fastLimits.volumeM3?"Thể tích vượt giới hạn "+volumeLimit()+".":"";
-  return {valid,eligible:!reason&&keys.every(k=>d.checks[k]),volume,reason};
+  return {valid,eligible:!reason&&keys.every(k=>d.checks[k]),volume,volumeText,reason};
 }
 function updateMeasure(d) {
-  const {valid,eligible,volume,reason}=assessment(d);
+  const {valid,eligible,volumeText,reason}=assessment(d);
   const result=byId("result");
   if(reason) d.checks={};
   const checks=document.querySelectorAll("[data-criterion]");
@@ -403,7 +410,7 @@ function updateMeasure(d) {
     byId("checked-count").textContent=Object.values(d.checks).filter(Boolean).length+"/"+checks.length;
     if(reason) byId("technical").open=false;
   }
-  if(byId("volume-value")) byId("volume-value").textContent=valid ? volume.toLocaleString("vi-VN",{maximumFractionDigits:9})+" m³" : "—";
+  if(byId("volume-value")) byId("volume-value").textContent=valid && volumeText ? volumeText+" m³" : "—";
   result.dataset.tone=reason&&valid?"warning":eligible?"success":"neutral";
   result.textContent=reason ? reason+(valid?(isTarget(d)?" Gửi kết luận để PM xem xét.":" Lưu kết quả đo để PM xem xét."):"") :
     !eligible?"Số đo đạt. Kiểm tra đủ các điều kiện thi công.":

@@ -124,6 +124,46 @@ const SAMPLE_CLIPS = [
 function createInitialMissions() {
   return [
     {
+      missionId: "70000000-0000-4000-8000-000000009040",
+      projectId: "proj-dh05",
+      code: "DRN-905",
+      title: "Khảo sát tuyến dài 9 km · Ca B6 (H-M05)",
+      routeId: "route-b6-9km",
+      routeLabel: "Tuyến ĐH.05 mở rộng · 9 km (3 m / 4 m / 5 m)",
+      lengthKm: 9,
+      state: "ACCEPTED",
+      etag: '"v1-b6-905"',
+      geometryVersion: "geom-b6-9km-v1",
+      uploadTargetId: "ut-b6-905-video",
+      assignedAt: vnTime(TODAY, 7, 30),
+      dueDay: TODAY,
+      dueAt: vnTime(TODAY, 16, 0),
+      droneId: "d-m350-01",
+      droneName: "DJI Matrice 350 RTK · HH-DRN-01",
+      reassigned: false,
+      complete: false,
+      sections: [
+        { fromM: 0, toM: 2600, widthM: 3 },
+        { fromM: 2600, toM: 3400, widthM: 4 },
+        { fromM: 3400, toM: 9000, widthM: 5 }
+      ],
+      legs: [
+        {
+          legId: "70000000-0000-4000-8000-000000009041", order: 1, fromM: 0, toM: 3000, stripId: "S1",
+          state: "PENDING", reason: null, clip: null
+        },
+        {
+          legId: "70000000-0000-4000-8000-000000009042", order: 2, fromM: 3000, toM: 6000, stripId: "S1",
+          state: "PENDING", reason: null, clip: null
+        },
+        {
+          legId: "70000000-0000-4000-8000-000000009043", order: 3, fromM: 6000, toM: 9000, stripId: "S1",
+          state: "PENDING", reason: null, clip: null
+        }
+      ],
+      missingIntervals: []
+    },
+    {
       missionId: "m-021-uuid",
       projectId: "proj-dh05",
       code: "DRN-021",
@@ -131,6 +171,11 @@ function createInitialMissions() {
       routeId: "route-dh05-vlb",
       routeLabel: "Tuyến ĐH.05 · Vĩnh Lộc B (10 km)",
       lengthKm: 10,
+      sections: [
+        { fromM: 0, toM: 3000, widthM: 3.5 },
+        { fromM: 3000, toM: 7000, widthM: 4 },
+        { fromM: 7000, toM: 10000, widthM: 5 }
+      ],
       state: "COVERAGE_GAP",
       etag: '"v4-m021"',
       geometryVersion: "geom-2026-12-v3",

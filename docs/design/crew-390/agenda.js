@@ -88,7 +88,7 @@ function prepareBundle(id) {
 function verificationPanel(d) {
   const options=Object.entries(outcomes).map(([key,name])=>button(icon(d.outcome===key?"checkCircle":"pin")+name,
     "outcome",key,"outcome",`aria-pressed="${key===d.outcome}"`)).join("");
-  return panel("Xác minh điểm 01",hint("Kết quả được gắn với điểm PM đã giao.")+routePreview(taskBy(d.id),"Km05+480")+referenceButton(taskBy(d.id),"form")+
+  return panel("Xác minh điểm 01",hint("Kết quả gắn đúng điểm PM giao (M07 FIELD gửi outcome; NORMAL gửi round + verificationTargetId, không trộn hai nhánh).")+routePreview(taskBy(d.id),"Km05+480")+referenceButton(taskBy(d.id),"form")+
     `<div class="outcomes" role="group" aria-label="Kết quả xác minh">${options}</div>`);
 }
 function recordSteps(steps,current) {
@@ -110,7 +110,7 @@ function receiptDemo(id,phase="source") {
     retry:["Một dòng cần gửi lại","Tệp chưa sẵn sàng. Giữ nguyên các dòng đã nhận, chỉ thử lại dòng bị lỗi.","Kiểm tra lại tệp","results"],
     unknown:["Chưa nhận được phản hồi","Tra tiến độ để tránh gửi trùng kết quả.","Tra tiến độ mẫu","results"],
     zero:["Không phát hiện lỗi","Kết thúc khảo sát mà không gửi ảnh hoặc tạo lỗi giả.","Giả lập kết thúc","done"],
-    done:[closed?normal?"Đã nộp gói mẫu":"Đã kết thúc mẫu":"Đã nhận các dòng mẫu",closed?normal?"Chờ PM xem xét cả gói. Nghiệm thu NORMAL thuộc B5.":"Đã đối chiếu đủ kết quả.":"Chuyến vẫn mở, tiếp tục làm các mục còn lại."]
+    done:[closed?normal?"Đã nộp gói NORMAL (M10)":"Đã kết thúc mẫu":"Đã nhận các dòng mẫu",closed?normal?"Đã nộp đúng requiredResultIds của vòng hiện hành (M08/M10). Chờ PM duyệt và Supervisor xác nhận W31 trước khi mở khóa tuyến.":"Đã đối chiếu đủ kết quả.":"Chuyến vẫn mở, tiếp tục làm các mục còn lại."]
   };
   const [title,note,label,value]=info[!photoCount&&phase!=="done"?"zero":phase];
   openSheet("Thử luồng đồng bộ",hint(task.code+" · Mô phỏng riêng, hàng đợi được giữ nguyên.")+

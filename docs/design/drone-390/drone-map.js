@@ -1,8 +1,9 @@
 "use strict";
 
-/* Local synthetic MapLibre GL JS renderer for Drone missions and legs.
-   Shows assigned route, legs by status, and missing coverage intervals.
-   No external tile requests, no approach points, graceful fallback when WebGL is disabled. */
+/* MapLibre GL JS renderer for Drone missions and legs (R4 B6 compliant).
+   Renders EXACTLY TWO open LineString road edges (left & right offset by widthM / 2 from centerline)
+   with smooth render-only width transitions (e.g., 3 m / 4 m / 5 m at 2.600 m & 3.400 m).
+   No fill, no closed polygon, no end caps, no approach points. */
 
 let activeDroneMap = null;
 let mapLibrePromise = null;
@@ -50,7 +51,7 @@ function disposeDroneMap() {
 }
 
 function routePolylineForMission(mission) {
-  /* Synthetic route geometry in WGS84 [lon, lat] around pilot ĐH.05 (Bình Chánh) */
+  /* Synthetic route centerline in WGS84 [lon, lat] around pilot ĐH.05 (Bình Chánh) */
   const base = [
     [-260, -320], [-195, -230], [-120, -170], [-55, -105],
     [-10, -25], [35, 55], [105, 115], [175, 180], [235, 255], [290, 320]
@@ -65,66 +66,149 @@ function routePolylineForMission(mission) {
   ]);
 }
 
-function slicePolyline(points, ratioStart, ratioEnd) {
-  const n = points.length - 1;
-  const interp = r => {
-    const clamped = Math.max(0, Math.min(1, r));
-    const idx = clamped * n;
-    const i = Math.min(n - 1, Math.floor(idx));
-    const t = idx - i;
-    return [
-      points[i][0] + (points[i + 1][0] - points[i][0]) * t,
-      points[i][1] + (points[i + 1][1] - points[i][1]) * t
-    ];
-  };
-  const out = [interp(ratioStart)];
-  for (let i = 1; i < n; i++) {
-    const r = i / n;
-    if (r > ratioStart && r < ratioEnd) out.push(points[i]);
+function missionSections(mission, totalM) {
+  if (Array.isArray(mission.sections) && mission.sections.length) return mission.sections;
+  return [{ fromM: 0, toM: totalM, widthM: 4 }];
+}
+
+function widthAtChainage(sections, chainageM) {
+  /* Smooth render-only width interpolation over +/- 60 m around section transitions (e.g. 2600 m, 3400 m) */
+  const halfBlend = 60;
+  for (let i = 0; i < sections.length; i++) {
+    const cur = sections[i];
+    const next = sections[i + 1];
+    if (next && Math.abs(chainageM - cur.toM) <= halfBlend) {
+      const t = (chainageM - (cur.toM - halfBlend)) / (2 * halfBlend);
+      const smooth = t * t * (3 - 2 * t);
+      return cur.widthM + (next.widthM - cur.widthM) * smooth;
+    }
+    if (chainageM >= cur.fromM && chainageM <= cur.toM) return cur.widthM;
   }
-  out.push(interp(ratioEnd));
-  return out;
+  return sections[sections.length - 1]?.widthM || 4;
+}
+
+function resampleCenterlineWithMeters(pts, totalM, sampleCount = 96) {
+  const refLon = pts[0][0], refLat = pts[0][1];
+  const cosLat = Math.cos((refLat * Math.PI) / 180);
+  const mPerLon = 111320 * cosLat;
+  const mPerLat = 110540;
+  const xy = pts.map(([lon, lat]) => [(lon - refLon) * mPerLon, (lat - refLat) * mPerLat]);
+  const cum = [0];
+  for (let i = 1; i < xy.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]));
+  }
+  const geomLen = cum[cum.length - 1] || 1;
+  const samples = [];
+  for (let s = 0; s <= sampleCount; s++) {
+    const ratio = s / sampleCount;
+    const dist = ratio * geomLen;
+    let i = 0;
+    while (i < cum.length - 2 && cum[i + 1] < dist) i++;
+    const segLen = Math.max(1e-6, cum[i + 1] - cum[i]);
+    const t = (dist - cum[i]) / segLen;
+    const x = xy[i][0] + (xy[i + 1][0] - xy[i][0]) * t;
+    const y = xy[i][1] + (xy[i + 1][1] - xy[i][1]) * t;
+    const dx = xy[i + 1][0] - xy[i][0];
+    const dy = xy[i + 1][1] - xy[i][1];
+    const len = Math.hypot(dx, dy) || 1;
+    /* Unit normal (-ty, tx) pointing left of travel */
+    const nx = -dy / len;
+    const ny = dx / len;
+    samples.push({
+      m: ratio * totalM,
+      x, y, nx, ny,
+      lon: refLon + x / mPerLon,
+      lat: refLat + y / mPerLat
+    });
+  }
+  return { samples, refLon, refLat, mPerLon, mPerLat };
+}
+
+function buildTwoEdgeLines(mission, minM, maxM, visualExaggeration = 4.5) {
+  /* R4 B6 rule: EXACTLY 2 open LineStrings (left & right), offset by widthM / 2 per side.
+     Note: At city-scale zoom (9 km), 1.5-2.5 m is ~1 px; visualExaggeration keeps both open edges
+     clearly legible on 390 px screen while preserving exact 1.5 : 2.0 : 2.5 proportional ratio! */
+  const pts = routePolylineForMission(mission);
+  const totalM = Math.max(1, maxM - minM);
+  const sections = missionSections(mission, maxM);
+  const { samples, refLon, refLat, mPerLon, mPerLat } = resampleCenterlineWithMeters(pts, totalM, 120);
+
+  const left = [];
+  const right = [];
+  for (const s of samples) {
+    const chainageM = minM + s.m;
+    const halfW = (widthAtChainage(sections, chainageM) / 2) * visualExaggeration;
+    left.push({
+      m: chainageM,
+      coord: [refLon + (s.x + s.nx * halfW) / mPerLon, refLat + (s.y + s.ny * halfW) / mPerLat]
+    });
+    right.push({
+      m: chainageM,
+      coord: [refLon + (s.x - s.nx * halfW) / mPerLon, refLat + (s.y - s.ny * halfW) / mPerLat]
+    });
+  }
+  return { pts, samples, left, right };
+}
+
+function sliceEdgeByRange(edgeSamples, fromM, toM) {
+  const out = edgeSamples.filter(s => s.m >= fromM && s.m <= toM).map(s => s.coord);
+  if (out.length >= 2) return out;
+  return edgeSamples.slice(0, 2).map(s => s.coord);
+}
+
+function centerlinePointAtM(mission, targetM = 0) {
+  const minM = Math.min(...mission.legs.map(l => l.fromM));
+  const maxM = Math.max(...mission.legs.map(l => l.toM));
+  const totalM = Math.max(1, maxM - minM);
+  const pts = routePolylineForMission(mission);
+  const { samples } = resampleCenterlineWithMeters(pts, totalM, 120);
+  const clamped = Math.max(minM, Math.min(maxM, targetM));
+  let best = samples[0];
+  let bestDiff = Infinity;
+  for (const s of samples) {
+    const diff = Math.abs(minM + s.m - clamped);
+    if (diff < bestDiff) { bestDiff = diff; best = s; }
+  }
+  return [best.lon, best.lat];
 }
 
 function buildDroneGeoJson(mission, focusLegId = null) {
-  const pts = routePolylineForMission(mission);
   const minM = Math.min(...mission.legs.map(l => l.fromM));
   const maxM = Math.max(...mission.legs.map(l => l.toM));
-  const span = Math.max(1, maxM - minM);
+  const { pts, left, right } = buildTwoEdgeLines(mission, minM, maxM);
 
-  const legFeatures = mission.legs.map(leg => {
-    const r0 = (leg.fromM - minM) / span;
-    const r1 = (leg.toM - minM) / span;
+  /* Exactly 2 open LineStrings for the full route edges (no fill, no closed ring, no end caps) */
+  const edgeFeatures = [
+    { type: "Feature", properties: { side: "left" }, geometry: { type: "LineString", coordinates: left.map(s => s.coord) } },
+    { type: "Feature", properties: { side: "right" }, geometry: { type: "LineString", coordinates: right.map(s => s.coord) } }
+  ];
+
+  /* Highlighted leg segments on BOTH open edges (left + right) */
+  const legFeatures = [];
+  let focusCoords = pts;
+  mission.legs.forEach(leg => {
     const isFocused = !focusLegId || focusLegId === leg.legId;
-    return {
-      type: "Feature",
-      properties: {
-        legId: leg.legId,
-        order: leg.order,
-        state: leg.state,
-        focused: isFocused ? 1 : 0
-      },
-      geometry: { type: "LineString", coordinates: slicePolyline(pts, r0, r1) }
-    };
+    const lCoords = sliceEdgeByRange(left, leg.fromM, leg.toM);
+    const rCoords = sliceEdgeByRange(right, leg.fromM, leg.toM);
+    if (focusLegId && focusLegId === leg.legId) focusCoords = [...lCoords, ...rCoords];
+    legFeatures.push(
+      { type: "Feature", properties: { legId: leg.legId, side: "left", state: leg.state, focused: isFocused ? 1 : 0 }, geometry: { type: "LineString", coordinates: lCoords } },
+      { type: "Feature", properties: { legId: leg.legId, side: "right", state: leg.state, focused: isFocused ? 1 : 0 }, geometry: { type: "LineString", coordinates: rCoords } }
+    );
   });
 
-  const gapFeatures = (mission.missingIntervals || [])
+  /* Missing intervals highlighted on both edges */
+  const gapFeatures = [];
+  (mission.missingIntervals || [])
     .filter(iv => !focusLegId || iv.legId === focusLegId)
-    .map(iv => {
-      const r0 = (iv.fromM - minM) / span;
-      const r1 = (iv.toM - minM) / span;
-      return {
-        type: "Feature",
-        properties: { stripId: iv.stripId, fromM: iv.fromM, toM: iv.toM },
-        geometry: { type: "LineString", coordinates: slicePolyline(pts, r0, r1) }
-      };
+    .forEach(iv => {
+      gapFeatures.push(
+        { type: "Feature", properties: { stripId: iv.stripId, side: "left" }, geometry: { type: "LineString", coordinates: sliceEdgeByRange(left, iv.fromM, iv.toM) } },
+        { type: "Feature", properties: { stripId: iv.stripId, side: "right" }, geometry: { type: "LineString", coordinates: sliceEdgeByRange(right, iv.fromM, iv.toM) } }
+      );
     });
 
-  const focusCoords = focusLegId
-    ? (legFeatures.find(f => f.properties.legId === focusLegId)?.geometry.coordinates || pts)
-    : pts;
-
-  return { pts, legFeatures, gapFeatures, focusCoords };
+  return { pts, edgeFeatures, legFeatures, gapFeatures, focusCoords };
 }
 
 function renderMapFallback(container, mission, focusLeg) {
@@ -143,6 +227,7 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
   disposeDroneMap();
   const el = document.getElementById(containerId);
   if (!el) return;
+  el.parentElement?.querySelectorAll(".map-layer-toggle").forEach(n => n.remove());
   const focusLeg = focusLegId ? mission.legs.find(l => l.legId === focusLegId) : null;
 
   if (window.droneState?.simulateWebGLError) {
@@ -154,18 +239,17 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
     const gl = await loadMapLibre();
     const cs = getComputedStyle(document.documentElement);
     const canvas = cs.getPropertyValue("--surface-muted").trim() || "#e6e0d7";
-    const roadBase = cs.getPropertyValue("--surface").trim() || "#ffffff";
+    const roadCasing = cs.getPropertyValue("--surface").trim() || "#ffffff";
     const signal = cs.getPropertyValue("--signal").trim() || "#146c35";
     const danger = cs.getPropertyValue("--danger").trim() || "#b41538";
     const warning = cs.getPropertyValue("--warning").trim() || "#9a4106";
     const accent = cs.getPropertyValue("--accent").trim() || "#f97316";
     const info = cs.getPropertyValue("--info").trim() || "#075985";
 
-    const { pts, legFeatures, gapFeatures, focusCoords } = buildDroneGeoJson(mission, focusLegId);
+    const { edgeFeatures, legFeatures, gapFeatures, focusCoords } = buildDroneGeoJson(mission, focusLegId);
     const lons = focusCoords.map(c => c[0]);
     const lats = focusCoords.map(c => c[1]);
     const bounds = [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]];
-
     const isDark = document.documentElement.dataset.theme === "dark";
     const isSat = droneMapMode === "satellite";
 
@@ -189,9 +273,9 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
             maxzoom: 19,
             attribution: "© Esri World Imagery"
           },
-          baseRoute: {
+          edges: {
             type: "geojson",
-            data: { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: pts } }
+            data: { type: "FeatureCollection", features: edgeFeatures }
           },
           legs: {
             type: "geojson",
@@ -221,20 +305,20 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
             paint: { "raster-opacity": 1 }
           },
           {
-            id: "route-casing",
+            id: "edges-casing",
             type: "line",
-            source: "baseRoute",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": roadBase, "line-width": 14, "line-opacity": 0.9 }
+            source: "edges",
+            layout: { "line-cap": "butt", "line-join": "round" },
+            paint: { "line-color": roadCasing, "line-width": 5, "line-opacity": 0.88 }
           },
           {
             id: "legs-line",
             type: "line",
             source: "legs",
-            layout: { "line-cap": "round", "line-join": "round" },
+            layout: { "line-cap": "butt", "line-join": "round" },
             paint: {
-              "line-width": ["case", ["==", ["get", "focused"], 1], 7, 4],
-              "line-opacity": ["case", ["==", ["get", "focused"], 1], 1, 0.35],
+              "line-width": ["case", ["==", ["get", "focused"], 1], 3.4, 2],
+              "line-opacity": ["case", ["==", ["get", "focused"], 1], 1, 0.3],
               "line-color": [
                 "match", ["get", "state"],
                 "VERIFIED", signal,
@@ -253,8 +337,8 @@ async function mountDroneMap(containerId, mission, focusLegId = null, interactiv
             layout: { "line-cap": "butt", "line-join": "round" },
             paint: {
               "line-color": danger,
-              "line-width": 9,
-              "line-dasharray": [1.6, 1.2]
+              "line-width": 4.2,
+              "line-dasharray": [1.8, 1.2]
             }
           }
         ]

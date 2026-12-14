@@ -217,7 +217,7 @@ function reviewRecord() {
     line("Đồng bộ",syncFailed?"Lỗi gửi mẫu":"Chờ đồng bộ")+
     (d.fast?line("Bắt đầu",timedDate(d.performedAt))+line("Kết thúc",timedDate(d.finishedAt)):"")+
     (isCrack(d)&&d.values[0]?line("Dài · Độ mở lớn nhất",escapeText(d.values[0])+" m · "+escapeText(d.values[1])+" mm"):d.values.every(Boolean)?line("Dài × rộng × sâu",d.values.map(escapeText).join(" × ")+" cm")+
-    line("Thể tích",assessment(d).volume.toLocaleString("vi-VN",{maximumFractionDigits:10})+" m³"):"")+
+    line("Thể tích",assessment(d).volumeText+" m³"):"")+
     (d.note?line("Ghi chú",escapeText(d.note)):"")+
     hint("GPS ảnh 1 · "+gpsText(anchor))+
     photos("before",d.repair?"Trước sửa":"Hiện trường")+

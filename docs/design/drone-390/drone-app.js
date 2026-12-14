@@ -689,6 +689,7 @@ function renderLegDetail() {
         </div>
         ${gaps.length ? `<div class="repair-note" data-tone="danger">${icon("alert")}<span>Thiếu đoạn ${gaps.map(g => `${fmtKm(g.fromM)} – ${fmtKm(g.toM)} (${esc(g.stripId)})`).join(" · ")}</span></div>` : ""}
         ${leg.reason ? `<p class="hint" style="color:var(--secondary)">${esc(leg.reason)}</p>` : ""}
+        <button type="button" class="secondary-button" data-action="open-directions" data-value="${esc(leg.legId)}">${icon("arrow")}Chỉ đường tới đầu chặng (${fmtKm(leg.fromM)})</button>
       </div>
     </section>
 
@@ -1276,6 +1277,7 @@ function openScreenPickerSheet() {
     ["Chặng & Clip", [
       ["Chi tiết chặng", "jump-leg", "m-021-uuid|leg-021-3"],
       ["Thay clip M18", "jump-clip-picker", "m-021-uuid|leg-021-3"],
+      ["Tuyến 9 km (H-M05)", "jump-mission", "70000000-0000-4000-8000-000000009040"],
       ["Đọc lại M19", "jump-m19", "m-021-uuid|leg-021-3"],
       ["Tiêu chuẩn bay", "drone-guide", "0"]
     ]],
@@ -1470,20 +1472,21 @@ document.addEventListener("click", e => {
   }
   if (act === "open-directions") {
     const m = missionById(state.missionId);
-    const pts = routePolylineForMission(m);
-    const [lon, lat] = pts[0];
+    const activeLeg = (val && m.legs.find(l => l.legId === val)) || (state.screen === "leg" && m.legs.find(l => l.legId === state.legId)) || m.legs[0];
+    const targetM = activeLeg ? activeLeg.fromM : 0;
+    const [lon, lat] = centerlinePointAtM(m, targetM);
     const latStr = lat.toFixed(6);
     const lonStr = lon.toFixed(6);
-    const startKm = m.legs[0] ? fmtKm(m.legs[0].fromM) : "Km0";
+    const targetKm = fmtKm(targetM);
     const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${latStr},${lonStr}&travelmode=driving`;
     openSheet("Chỉ đường đến tuyến", `
       <div class="panel block" style="background:var(--surface-subtle)">
         <div class="line"><span>Chuyến bay</span><strong class="mono">${esc(m.code)}</strong></div>
         <div class="line"><span>Tuyến được giao</span><strong>${esc(m.routeLabel)}</strong></div>
-        <div class="line"><span>Điểm đến</span><strong>Đầu tuyến (${startKm})</strong></div>
+        <div class="line"><span>Điểm đến (tim tuyến)</span><strong>${activeLeg ? `Chặng ${activeLeg.order} · ${targetKm}` : `Đầu tuyến (${targetKm})`}</strong></div>
         <div class="line"><span>Tọa độ (WGS84)</span><strong class="mono">${latStr}, ${lonStr}</strong></div>
       </div>
-      <p class="hint">Dẫn đường trực tiếp tới tuyến được giao, không tạo điểm tiếp cận Drone. Tọa độ mẫu thuộc khu vực ĐH.05, Bình Chánh.</p>
+      <p class="hint">Lấy điểm trên tim tuyến tại lý trình fromM của chặng (chỉ dùng cho UI dẫn đường; M16/M18 không có trường điểm tiếp cận).</p>
       <a class="primary" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">${icon("arrow")} Mở Google Maps dẫn đường</a>
       <button type="button" class="secondary-button" data-action="close-sheet">Đóng</button>`, btn);
     return;
