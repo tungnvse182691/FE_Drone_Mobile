@@ -213,7 +213,7 @@ test('T06A deep links to legacy execution screens never mount even with complete
   assert.equal(a.crewTaskActionBlock(task), null); // Presentation guard alone would allow it.
   let pathname = '/progress', mounted = 0, verifiedDetail = null;
   const react = { createElement: (type, props, ...children) => ({type, props, children}), useCallback: f => f,
-    useMemo: f => f(), useState: value => [value === null ? verifiedDetail : value, () => {}] };
+    useMemo: f => f(), useRef: value => ({ current: value }), useState: value => [value === null ? verifiedDetail : value, () => {}] };
   const m = load('app/(crew)/tasks.tsx', {
     react,
     'react-native': { StyleSheet: { create: x => x }, Platform: { select: x => x.default } },

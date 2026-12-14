@@ -45,6 +45,10 @@ export async function fresh(i: RepairIdentity,r: RepairRuntime,expected?: Repair
     const end=trace?.begin('API-080');
     return r.api.getFieldInspectionTaskDetailReal(i.projectId,i.taskId).finally(() => end?.());
   });
+  return validateRepairRead(i, r, response, expected);
+}
+function validateRepairRead(i: RepairIdentity, r: RepairRuntime, response: Awaited<ReturnType<typeof api.getFieldInspectionTaskDetailReal>>,
+  expected?: RepairCommandIdentity) {
   r.api.validateCrewTaskDetail(response.data,response.etag,i.projectId,i.taskId,i.actor);
   const block=r.api.repairExecutionBlock(response.data,response.etag,i.actor,'bootstrap');
   if(block)throw Error(block);
@@ -104,12 +108,15 @@ export async function readRepairHistory(i: RepairIdentity,r=repairRuntime(i),inc
 }
 
 /** Overview only. Commands and recovery keep their own fresh reads and receipt reconciliation. */
-export async function readRepairHistoryOverview(i: RepairIdentity, r=repairRuntime(i), trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+export async function readRepairHistoryOverview(i: RepairIdentity, r=repairRuntime(i),
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace, presentation?: api.CrewRepairPresentationSource) {
   const pin = (read: Awaited<ReturnType<typeof fresh>>) => {
     const ctx = read.data.repairContext!;
     return JSON.stringify([read.etag, read.data.assignmentId, ctx.packageId, ctx.itemId, ctx.bindingId, ctx.itemVersion, ctx.status]);
   };
-  const before = await fresh(i, r, undefined, trace);
+  guard(i, r);
+  const before = presentation ? validateRepairRead(i, r, r.api.crewRepairPresentationRead(presentation, i))
+    : await fresh(i, r, undefined, trace);
   const expected = pin(before);
   const j = await guarded(i, r, () => r.journal(i));
   const endJournal = trace?.begin('repair-history-journal');

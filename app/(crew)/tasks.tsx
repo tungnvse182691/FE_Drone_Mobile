@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -198,7 +198,7 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
   </Card>;
 }
 /** Mount children only after an owner-scoped detail read. A new sid unmounts old task UI. */
-type TaskBoundaryProps = { operational: false; localDraft?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number, onlineSource?: CrewRepairPresentationSource, trace?: CrewTaskOpenTrace) => React.ReactNode } |
+type TaskBoundaryProps = { operational: false; localDraft?: boolean; retainPresentation?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number, onlineSource?: CrewRepairPresentationSource, trace?: CrewTaskOpenTrace, revalidation?: { unavailable: boolean; refresh: () => void }) => React.ReactNode } |
   { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
 function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
 const onlineTaskReads = new WeakSet<CrewTask>();
@@ -207,7 +207,12 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const router = useRouter();
   const operational = props.operational !== false;
   const localDraft = props.operational === false && props.localDraft === true;
+  const retainPresentation = props.operational === false && props.retainPresentation === true;
   const [detailRead, setDetailRead] = useState<{ key: string; task: CrewTask; online: boolean } | null>(null);
+  const [focusRead, setFocusRead] = useState<{ task: CrewTask } | null>(null);
+  const currentFocusRead = useRef<typeof focusRead>(null);
+  const focusLifetime = useRef<object | null>(null);
+  const refreshSequence = useRef(0);
   const [editorRevision, setEditorRevision] = useState(0);
   const client = useQueryClient();
   const pathname = usePathname();
@@ -215,8 +220,8 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const explicitLocal = localDraft && (params.local === '1' || params.signed === '1');
   const id = typeof params.id === 'string' ? params.id : '';
   const needsProject = isCrewResourceId(id) && params.projectId == null;
-  const trace = useMemo(() => pathname.endsWith('/wo-detail') ? createCrewTaskOpenTrace(params.openTrace) : undefined,
-    [pathname, params.openTrace, params.id, params.projectId]);
+  const trace = useMemo(() => retainPresentation ? createCrewTaskOpenTrace(params.openTrace) : undefined,
+    [retainPresentation, params.openTrace, params.id, params.projectId]);
   const inbox = useCrewInbox({}, false, needsProject, trace);
   const matches = needsProject ? inbox.tasks.filter(t => t.id.toLowerCase() === id.toLowerCase()) : [];
   const item = matches.length === 1 ? matches[0] : undefined;
@@ -280,6 +285,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
           } catch (savedError) {
             if ((savedError as Error)?.message === 'field_assignment_reassigned') {
               assertCurrent();
+              setDetailRead(null);
               client.setQueryData(queryKey, null);
               throw savedError;
             }
@@ -287,6 +293,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
         }
         if (!cancelled && !crewLocalReadUnavailable(error)) {
           assertCurrent();
+          setDetailRead(null);
           client.setQueryData(queryKey, null);
         }
         throw error;
@@ -294,27 +301,61 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
     },
   });
   const { refetch } = query;
-  useFocusEffect(useCallback(() => {
-    if (!inbox.enabled || !validIds) return;
-    let active = true;
+  const refresh = useCallback(() => {
+    const lifetime = focusLifetime.current;
+    const sequence = ++refreshSequence.current;
+    if (retainPresentation) {
+      currentFocusRead.current = null;
+      setFocusRead(null);
+    }
     // When another observer owns the in-flight query, adopt only the completed
     // scoped read, never the cache value that preceded it.
     void refetch({ cancelRefetch: false }).then(result => {
-      if (!active || !result.isSuccess || !result.data) return;
-      setDetailRead({ key: detailReadKey, task: result.data, online: onlineTaskReads.has(result.data) });
+      if (!lifetime || focusLifetime.current !== lifetime || refreshSequence.current !== sequence) return;
+      if (!result.isSuccess || !result.data) {
+        if (result.isError && !crewLocalReadUnavailable(result.error)) setDetailRead(null);
+        return;
+      }
+      const online = onlineTaskReads.has(result.data);
+      setDetailRead({ key: detailReadKey, task: result.data, online });
+      if (retainPresentation && online) {
+        const read = { task: result.data };
+        currentFocusRead.current = read;
+        setFocusRead(read);
+      }
     });
-    return () => { active = false; };
-  }, [inbox.enabled, validIds, detailReadKey, refetch]));
+  }, [detailReadKey, refetch, retainPresentation]);
+  useFocusEffect(useCallback(() => {
+    if (!inbox.enabled || !validIds) return;
+    focusLifetime.current = {};
+    trace?.focus();
+    refresh();
+    return () => {
+      focusLifetime.current = null;
+      currentFocusRead.current = null;
+      if (retainPresentation) setFocusRead(null);
+    };
+  }, [inbox.enabled, validIds, refresh, retainPresentation, trace]));
   const task = inbox.enabled && validIds && (!query.isError || localDraft && crewLocalReadUnavailable(query.error)) ? query.data : undefined;
   const verified = task && detailRead?.key === detailReadKey && detailRead.task === task ? detailRead : null;
-  const onlineTask = verified?.online ? verified.task : undefined;
+  const snapshot = retainPresentation && !explicitLocal && task && detailRead?.key === detailReadKey && detailRead.online &&
+    task.detail?.assignmentId === detailRead.task.detail?.assignmentId ? detailRead.task : null;
+  const onlineTask = verified?.online && (!retainPresentation ||
+    (focusRead?.task === verified.task && !query.isFetching && !query.isError && query.fetchStatus !== 'paused')) ? verified.task : undefined;
   const actor = inbox.user?.id;
   const onlineSource = useMemo(() => onlineTask && inbox.scope && actor ? {
     task: onlineTask, identity: { actor, scope: inbox.scope, environment: inbox.environment, projectId, taskId: id },
-  } : undefined, [onlineTask, inbox.scope, actor, inbox.environment, projectId, id]);
-  const retainTask = localDraft && verified?.online && !query.isFetching && !query.isError ? verified.task : null;
+    isCurrent: retainPresentation ? () => {
+      if (!focusRead || currentFocusRead.current !== focusRead) return false;
+      const current = useAuthStore.getState();
+      return current.user?.id === actor && current.user.role_code === RoleCode.REPAIR_CREW && !current.user.must_change_password &&
+        ['AUTHENTICATED', 'REFRESHING'].includes(current.status) && passwordSessionIdentity(current.token) === inbox.scope &&
+        (apiClient.defaults?.baseURL ?? '') === inbox.environment;
+    } : undefined,
+  } : undefined, [onlineTask, inbox.scope, actor, inbox.environment, projectId, id, retainPresentation, focusRead]);
+  const retainTask = localDraft && !query.isFetching && !query.isError ? onlineTask : undefined;
   useFocusEffect(useCallback(() => {
-    if (!retainTask) return;
+    if (!retainTask || onlineSource?.isCurrent?.() === false) return;
     const owner = currentQueueIdentity();
     if (!owner) return;
     const lifetime = new AbortController();
@@ -324,7 +365,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
       // Offline status is independently read from verified durable storage.
     });
     return () => lifetime.abort();
-  }, [retainTask, trace]));
+  }, [retainTask, trace, onlineSource]));
   const executionRoute = /\/(progress|complete|repair-correction)$/.test(pathname);
   const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
   const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
@@ -339,12 +380,13 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
       <Button appearance="warm" variant="secondary" title="Xem nháp đã lưu" onPress={() => router.push({ pathname: CREW_SYNC_DETAILS, params: { section: 'drafts' } })}/>
     </Card>
   </SafeAreaScreen>;
-  if (!task || blocked) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
+  const retryPresentation = refresh;
+  if (!task || blocked || (retainPresentation && !verified && !snapshot)) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.md, marginBottom: spacing.md }}>
       <MaterialIcons name={readUnavailable ? 'cloud-off' : 'assignment'} size={28} color={colors.secondary} />
       <Text style={[typography.titleLg, { color: colors.neutral }]}>{reassigned ? CREW_ASSIGNMENT_ENDED : blocked ? 'Chưa thể thao tác' : readUnavailable ? 'Chưa có dữ liệu để mở nhiệm vụ' : query.isError ? 'Chưa mở được nhiệm vụ' : 'Thông tin nhiệm vụ'}</Text>
       <Text style={[typography.bodyMd, { color: colors.secondary }]}>{blocked ?? (!inbox.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : !id ? 'Chưa chọn nhiệm vụ.' : !validIds ? 'Chưa xác định được dự án của nhiệm vụ. Chọn nhiệm vụ trong danh sách.' : readUnavailable ? 'Chưa kết nối được máy chủ và chưa có dữ liệu hợp lệ trong phiên này. Kết nối mạng rồi thử lại.' : query.isError ? crewReadError(query.error) : 'Đang tải nhiệm vụ…')}</Text>
-      {query.isError || readUnavailable ? <Button appearance="warm" variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={() => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
+      {query.isError || readUnavailable ? <Button appearance="warm" variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={retainPresentation ? retryPresentation : () => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
     </Card>
     {needsProject && !validIds ? <CrewInboxState inbox={inbox} /> : null}
     <Button appearance="warm" variant="secondary" title="Danh sách nhiệm vụ" onPress={() => router.replace('/(crew)/tasks')} />
@@ -352,8 +394,10 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   return <React.Fragment key={`${inbox.environment}:${inbox.scope}:${projectId}:${id}`}>{props.operational === false
     // Cached query objects may be structurally shared or survive a route remount.
     // Only this mounted boundary's current online read enables online actions.
-    ? localDraft && props.localDraftFallback && (readUnavailable || (verified && !verified.online))
-      ? props.localDraftFallback(task, () => { void refetch({ cancelRefetch: false }); }, query.isFetching)
+    ? localDraft && props.localDraftFallback && ((readUnavailable && !snapshot) || (verified && !verified.online))
+      ? props.localDraftFallback(task, retainPresentation ? retryPresentation : () => { void refetch({ cancelRefetch: false }); }, query.isFetching)
+      : snapshot ? props.children(snapshot, editorRevision, onlineSource, trace,
+        onlineSource ? undefined : { unavailable: readUnavailable, refresh: retryPresentation })
       : verified ? props.children(task, editorRevision, onlineSource, trace) : <ActivityIndicator color={colors.secondary} />
     : verified?.online && isOperational(task) ? props.children(task) : null}</React.Fragment>;
 }

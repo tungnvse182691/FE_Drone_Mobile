@@ -21,6 +21,25 @@ test('repair overview history uses two reads for many rows and drops a supersede
  changed=false;rows[5].identity.assignmentId='other';
  await assert.rejects(readRepairHistoryOverview(identity,runtime),/binding_changed/);assert.equal(gets,5);
 });
+test('repair overview reuses the verified opening read and still rejects a changed final binding',async()=>{
+ const context={packageId:'package',itemId:'item',bindingId:'binding',itemVersion:version,status:'Assigned'};
+ const identity={actor:'crew',projectId:'project',taskId:'task'};
+ const data={assignmentId:'assignment',repairContext:context};
+ const presentation={data,etag:'"task-version"'};
+ let gets=0,bindingId=context.bindingId;
+ const api={crewRepairPresentationRead:source=>source,validateCrewTaskDetail(){},repairExecutionBlock:()=>null,
+  getFieldInspectionTaskDetailReal:async()=>{
+   gets++;return {...presentation,data:{...data,repairContext:{...context,bindingId}}};
+  }};
+ const {readRepairHistoryOverview}=load('src/api/crewRepairHistory.ts',{'./crewApi':api,'./crewRepairDraft':{sameRepairIdentity:(a,b)=>a===b}});
+ const rows=[{identity:{...identity,...context,assignmentId:data.assignmentId},phase:'UNKNOWN_OUTCOME'}];
+ const runtime={current:()=>identity,api,journal:async()=>({history:async()=>rows})};
+ assert.equal((await readRepairHistoryOverview(identity,runtime,undefined,presentation)).length,1);
+ assert.equal(gets,1);
+ bindingId='reassigned';
+ await assert.rejects(readRepairHistoryOverview(identity,runtime,undefined,presentation),/binding_changed/);
+ assert.equal(gets,2);
+});
 for(const phase of ['PREPARED','PENDING','ACKNOWLEDGED','CONFIRMED','REJECTED'])test('HARDEN recovery immutable original '+phase,async()=>{
  const h=fixture(),j=await h.runtime.journal(),c=await j.prepare(h.command());
  if(phase!=='PREPARED')await j.transition(c.key,'PENDING');

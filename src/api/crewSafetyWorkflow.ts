@@ -74,13 +74,15 @@ export async function listCrewSafetyMeasures(identity:QueueIdentity,r:Omit<Repai
 }
 
 /** Read API080 twice: never attach monitoring or decisions to a replaced assignment/binding. */
-export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:string,taskId:string,trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
+export async function readAssignedRepairFacts(identity:QueueIdentity,projectId:string,taskId:string,
+  trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace, presentation?: api.CrewRepairPresentationSource) {
   crewReadGuard(identity);
   const readTask=()=>{
     const end=trace?.begin('API-080');
     return api.getFieldInspectionTaskDetailReal(projectId,taskId).finally(() => end?.());
   };
-  const before=await readTask();crewReadGuard(identity);
+  const before=presentation ? api.crewRepairPresentationRead(presentation, { ...identity, projectId, taskId }) : await readTask();
+  crewReadGuard(identity);
   api.validateCrewTaskDetail(before.data,before.etag,projectId,taskId,identity.actor);
   const context=before.data.repairContext;
   if(!context)return null;

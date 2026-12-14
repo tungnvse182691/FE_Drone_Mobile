@@ -60,6 +60,24 @@ export type CrewTask = Omit<CrewFieldTaskCard, 'coordinates' | 'task_mode' | 'de
   acceptedAt?: string | null; rejectedAt?: string | null; isHistory?: boolean;
 };
 export type OperationalCrewTask = CrewTask & CrewFieldTaskCard;
+type CrewDetailIdentity = { actor: string; scope: string; environment: string; projectId: string; taskId: string };
+export interface CrewRepairPresentationSource {
+  identity: CrewDetailIdentity;
+  task: CrewTask;
+  isCurrent?: () => boolean;
+}
+
+/** Used by presentation readers with an online result from this focus, never by dispatch. */
+export function crewRepairPresentationRead(source: CrewRepairPresentationSource, identity: CrewDetailIdentity) {
+  const { task } = source;
+  const fields = ['actor', 'scope', 'environment', 'projectId', 'taskId'] as const;
+  if (source.isCurrent?.() === false || fields.some(field => source.identity[field] !== identity[field]) || !task.detail || !task.etag ||
+      task.projectId !== identity.projectId || task.id !== identity.taskId || task.version !== task.detail.version) {
+    throw Error('crew_repair_presentation_changed');
+  }
+  validateCrewTaskDetail(task.detail, task.etag, identity.projectId, identity.taskId, identity.actor);
+  return { data: task.detail, etag: task.etag };
+}
 /** Only transport failures allow local draft work; HTTP/validation failures never do. */
 export function crewLocalReadUnavailable(error: unknown): boolean {
   return axios.isAxiosError(error) && !error.response &&
@@ -1226,9 +1244,11 @@ export async function getFieldSubmissionDetailReal(
   projectId: string,
   taskId: string,
   submissionId: string,
+  signal?: AbortSignal,
 ): Promise<{ data: FieldSubmissionViewFact; etag: string }> {
   const response = await apiClient.get<FieldSubmissionViewFact>(
     `/projects/${projectId}/field-inspection-tasks/${taskId}/submissions/${submissionId}`,
+    signal ? { signal } : undefined,
   );
   const etag = extractEtagFromResponse(response);
   return { data: response.data, etag };

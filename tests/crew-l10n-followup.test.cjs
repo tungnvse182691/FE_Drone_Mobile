@@ -43,6 +43,7 @@ async function detail(instructions, description, readError) {
       '../../src/api/authApi':{passwordSessionIdentity:()=>scope},
       '../../src/offline/database':{openDatabase:()=>({getFirstAsync:async()=>null}),initDatabase:async()=>{}},
       '../../src/api/crewApi':{fieldCapabilityBlock:()=>null,fieldCommandBlock:()=>null,
+        isCrewResourceId:value=>typeof value==='string'&&/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value),
         isConcurrencyConflict:()=>false,isPreconditionRequired:()=>false,
         getFieldInspectionTaskDetailReal:async()=>{throw readError??Error('Network Error');},
         executeFieldCommand:async()=>{mutations++;}},

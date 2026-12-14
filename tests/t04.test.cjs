@@ -47,8 +47,15 @@ function screenHarness(file,options={}){
  const detail={...wire(),assignedToUserId:actor,defectId:id};
  const task=api.crewTaskFromWire(wire(),detail,'"'+detail.version+'"');
  let queryData=options.noTask?undefined:task;
- const states=[];let stateCursor=0;
+ const states=[],refs=[],focusEffects=[];let stateCursor=0,refCursor=0,fetching=false,readError=options.readError,lastView;
+ async function refetch(){
+  fetching=true;readError=undefined;
+  try {await readDetail();return {isSuccess:true,data:queryData};}
+  catch(error){readError=error;return {isError:true,error};}
+  finally {fetching=false;}
+ }
  const react={Fragment:'Fragment',createElement:(type,props,...children)=>({type,props:{...props,children:children.length===1?children[0]:children}}),
+  useRef:v=>{const i=refCursor++;return refs[i]??={current:v};},
   useState:v=>{const i=stateCursor++;if(!(i in states))states[i]=typeof v==='function'?v():v;return[states[i],next=>{states[i]=next;}];},useCallback:f=>f,useMemo:f=>f(),useEffect:f=>effects.push(f)};
  const cache=new Map();
  function load(relative){
@@ -57,8 +64,8 @@ function screenHarness(file,options={}){
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'..',relative),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{module,exports:module.exports,require:n=>{
    if(n==='react')return react;
    if(n==='react-native')return {StyleSheet:{create:o=>o},Platform:{select:o=>o.default},View:'View',Text:'Text',Pressable:'Pressable'};
-   if(n==='expo-router')return {useRouter:()=>({replace(){}}),useLocalSearchParams:()=>params,usePathname:()=>`/(crew)/${file}`,useFocusEffect:()=>{}};
-   if(n==='@tanstack/react-query')return {useQueryClient:()=>options.client??({resetQueries(){},setQueryData(_key,data){queryData=data;}}),useInfiniteQuery:c=>{configs.push(c);return {data:{pages:[]},isPending:false,refetch(){}};},useQuery:c=>{configs.push(c);return {data:queryData,isPending:!!options.noTask,isError:!!options.readError,error:options.readError,refetch(){}};}};
+   if(n==='expo-router')return {useRouter:()=>({replace(){}}),useLocalSearchParams:()=>params,usePathname:()=>`/(crew)/${file}`,useFocusEffect:fn=>focusEffects.push(fn)};
+   if(n==='@tanstack/react-query')return {useQueryClient:()=>options.client??({resetQueries(){},setQueryData(_key,data){queryData=data;}}),useInfiniteQuery:c=>{configs.push(c);return {data:{pages:[]},isPending:false,refetch(){}};},useQuery:c=>{configs.push(c);return {data:queryData,isPending:!!options.noTask,isError:!!readError,error:readError,isFetching:fetching,refetch};}};
    if(n.endsWith('/store/auth'))return {useAuthStore:Object.assign(s=>s(state),{getState:()=>state})};
    if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',partition:'test-crew',scope:'test-session',environment:'http://fixture/api/v1'})};
    if(n.endsWith('/api/crewOfflineEditorSource'))return {readCrewEditorSource:async()=>{if(!options.savedSource)throw Error('no_valid_saved_source');return task;},retainCrewEditorSource:async()=>{}};
@@ -76,9 +83,15 @@ function screenHarness(file,options={}){
  }
  const route=load('app/(crew)/'+file+'.tsx'),shared=load('app/(crew)/tasks.tsx');
  const tree=route.default({});
- function guard(operational=true,localDraft=false,localDraftFallback){stateCursor=0;return shared.CrewTaskBoundary({operational,localDraft,localDraftFallback,children:()=>{mounted++;return 'PRIVATE';}});}
+ function guard(operational=true,localDraft=false,localDraftFallback,retainPresentation=false){
+  stateCursor=0;refCursor=0;focusEffects.length=0;lastView=undefined;
+  return shared.CrewTaskBoundary({operational,localDraft,localDraftFallback,retainPresentation,children:(task,_revision,source,_trace,revalidation)=>{
+   lastView={task,source,revalidation};mounted++;return 'PRIVATE';
+  }});
+ }
  async function readDetail(){queryData=await configs.at(-1).queryFn({signal:new AbortController().signal});return queryData;}
- return {tree,state,params,configs,effects,guard,readDetail,shared,get mounted(){return mounted;}};
+ return {tree,state,params,configs,effects,guard,readDetail,shared,
+  focus:()=>focusEffects.at(-2)(),get lastView(){return lastView;},get mounted(){return mounted;}};
 }
 for(const file of ['report-defect','viewfinder','progress','complete','field-review','repair-correction']){
  test('T04 '+file+' missing task/GPS/project/session never mounts legacy operations',()=>{
@@ -107,6 +120,55 @@ test('T04 read-only detail mounts real task without GPS; signed-out session hide
  const h=screenHarness('progress');h.guard(false);assert.equal(h.mounted,0,'old query data is not a current read');
  await h.readDetail();h.guard(false);assert.equal(h.mounted,1);
  h.state.token=null;h.guard(false);assert.equal(h.mounted,1);assert.equal(h.configs.at(-1).enabled,false);
+});
+test('Crew Back retains verified detail while revoking the previous focus authority immediately',async()=>{
+ const {deferred}=require('./helpers/roadfe-screen.cjs');
+ let reply;
+ const h=screenHarness('wo-detail',{read:async value=>{await reply?.promise;return value;}});
+ const render=()=>h.guard(false,true,undefined,true);
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ render();
+ assert.equal(h.lastView,undefined);
+ const blur=h.focus();await settle();render();
+ const verified=h.lastView.task,source=h.lastView.source;
+ assert.equal(source.isCurrent(),true);
+ blur();
+ assert.equal(source.isCurrent(),false);
+ reply=deferred();
+ const leave=h.focus();render();
+ assert.equal(h.lastView.task,verified);
+ assert.equal(h.lastView.source,undefined);
+ assert.ok(h.lastView.revalidation);
+ reply.resolve();await settle();render();
+ assert.equal(h.lastView.source.isCurrent(),true);
+ leave();
+ reply=deferred();
+ h.focus();render();
+ reply.reject(new (require('axios').AxiosError)('offline','ERR_NETWORK'));
+ await settle();render();
+ assert.equal(h.lastView.source,undefined);
+ assert.equal(h.lastView.revalidation.unavailable,true);
+ reply=deferred();
+ h.lastView.revalidation.refresh();
+ reply.reject(Object.assign(Error('assignment denied'),{response:{status:403}}));
+ await settle();render();
+ assert.equal(h.lastView,undefined);
+ h.state.token=null;render();
+ assert.equal(h.lastView,undefined);
+});
+test('Crew latest and historical submitted routes skip local editor preparation',()=>{
+ const task={detail:{assignmentId:'assignment',latestSubmissionId:id}};
+ for(const params of [{submitted:'1'},{submissionId:project}]){
+  const {tree}=screenHarness('field-review',{params});
+  assert.equal(tree.props.localDraft,false);
+  const revision=tree.props.children(task);
+  assert.equal(revision.type.name,'SubmittedRevisionScreen');
+  assert.equal(revision.props.submissionId,params.submissionId??id);
+  assert.equal(revision.props.latest,!params.submissionId);
+ }
+ const {tree}=screenHarness('field-review');
+ assert.equal(tree.props.localDraft,true);
+ assert.equal(tree.props.children(task).type.name,'CrewFieldReviewScreenContent');
 });
 test('T04 API080 returns actual strong ETag and never synthesizes it from version',async()=>{
  const h=harness();h.respond(async()=>({data:{...wire(),assignedToUserId:actor},headers:{etag:'"wire-tag"'}}));

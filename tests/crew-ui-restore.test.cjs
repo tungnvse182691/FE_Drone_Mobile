@@ -115,7 +115,11 @@ test('Crew valid server coordinates alone provide map destination; opening it do
 test('Crew FIELD preparation retains baseline guards, reads and navigation after presentation changes',()=>{
  const file='app/(crew)/wo-detail.tsx',old=cp.execFileSync('git',['show',`5ffba7e:${file}`],{encoding:'utf8'});
  function declaration(source,name){const s=ts.createSourceFile(file,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let found;function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText()===name)found=n.getText().replace(/\r\n/g,'\n').replace('Không xác nhận được điều kiện đo kiểm.','Không xác nhận được điều kiện FIELD.').replace('Đã lưu biên nhận máy chủ và đối chiếu hạng mục.','Đã lưu receipt máy chủ và đối chiếu ngữ cảnh hạng mục.').replace('First-start không khớp nhiệm vụ.','Mốc bắt đầu đầu tiên không khớp nhiệm vụ.').replace("(error as Error).message || 'Không xác nhận được điều kiện FIELD.'","fieldTaskActionMessage(error, 'read')");ts.forEachChild(n,visit);}visit(s);return found;}
- for(const name of ['openField','blocked'])assert.equal(declaration(read(file),name),declaration(old,name),name);
+ const current=read(file);
+ assert.match(declaration(current,'authorityCurrent'),/currentCrewScope\(\) === scope/);
+ assert.equal(declaration(current,'openField').replace(' || !authorityCurrent()', '').replaceAll('!authorityCurrent()', 'currentCrewScope()!==scope'),declaration(old,'openField'));
+ assert.match(declaration(current,'blocked'),/checkingAuthority \|\|/);
+ assert.equal(declaration(current,'blocked').replace('checkingAuthority || ', ''),declaration(old,'blocked'));
 });
 
 

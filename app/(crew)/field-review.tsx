@@ -39,6 +39,7 @@ import { prepareFieldRepairSupplement, reconcileFieldDraft, fieldVisitObservatio
   uploadFieldCapture, cancelFieldUpload, uploadAndSubmitFieldDraft, acknowledgeFieldResult, fieldDraftPending, fieldErrorMessage, removeLocalFieldCapture,
   type FieldDraft } from '../../src/api/crewFieldDraft';
 import { createCrewEvidencePreviewCache, crewEvidencePreviewMessage } from '../../src/api/crewEvidencePreview';
+import { createCrewEvidencePreviewTrace, type CrewEvidencePreviewTrace } from '../../src/utils/crewEvidencePreviewTrace';
 import { prepareRepairSupplement, dispatchRepair, readRepairHistory, repairRuntime, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
 import { currentRepairIdentity, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
@@ -129,12 +130,13 @@ function chainageValidationMessage(value: string): string | null {
 }
 
 export default function CrewFieldReviewScreen() {
-  const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{submissionId?:string|string[]}>():{};
-  const submissionId = params.submissionId;
-  return <CrewTaskBoundary operational={false} localDraft={submissionId == null}>{task => submissionId == null
-    ? <CrewFieldReviewScreenContent task={task} />
-    : <SubmittedRevisionScreen key={String(submissionId)} task={task} submissionId={submissionId} />
-  }</CrewTaskBoundary>;
+  const params=typeof useLocalSearchParams==='function'?useLocalSearchParams<{submissionId?:string|string[]; submitted?:string}>():{};
+  const readOnly = params.submitted === '1' || params.submissionId != null;
+  return <CrewTaskBoundary operational={false} localDraft={!readOnly}>{task => {
+    if (!readOnly) return <CrewFieldReviewScreenContent task={task} />;
+    const submissionId = params.submissionId ?? task.detail?.latestSubmissionId;
+    return <SubmittedRevisionScreen key={JSON.stringify([task.detail?.assignmentId, submissionId])} task={task} submissionId={submissionId} latest={params.submissionId == null} />;
+  }}</CrewTaskBoundary>;
 }
 
 function SubmissionFact({ label, value }: { label: string; value: string }) {
@@ -229,8 +231,8 @@ function SubmissionMeasurements({ submission, awaitingReview }: { submission: Fi
 }
 
 type SubmittedPhoto = { fileId: string; checksum: string; caption: string };
-type SubmittedPreview = { photo: SubmittedPhoto; request: AbortController } & (
-  { phase: 'loading' } | { phase: 'decoding' | 'ready'; uri: string } | { phase: 'error'; message: string }
+type SubmittedPreview = { photo: SubmittedPhoto; request: AbortController; trace?: CrewEvidencePreviewTrace } & (
+  { phase: 'loading' } | { phase: 'decoding' | 'ready'; uri: string; endDecode?: () => void } | { phase: 'error'; message: string }
 );
 
 function SubmittedEvidence({ submission, projectId, draft, busy }: {
@@ -261,12 +263,14 @@ function SubmittedEvidence({ submission, projectId, draft, busy }: {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setPreview({ photo, request: controller, phase: 'loading' });
+    const trace = createCrewEvidencePreviewTrace();
+    setPreview({ photo, request: controller, phase: 'loading', trace });
     try {
-      const uri = await cache.open(context, photo.fileId, photo.checksum, controller.signal);
-      if (request.current === controller) setPreview({ photo, request: controller, phase: 'decoding', uri });
+      const uri = await cache.open(context, photo.fileId, photo.checksum, controller.signal, trace);
+      if (request.current === controller) setPreview({ photo, request: controller, phase: 'decoding', uri, trace, endDecode: trace?.begin('image-decode') });
     } catch (error) {
       if (request.current !== controller) return;
+      trace?.log('open-error');
       cache.discard(photo.fileId);
       setPreview({ photo, request: controller, phase: 'error', message: crewEvidencePreviewMessage(error) });
     }
@@ -312,7 +316,8 @@ function SubmittedEvidence({ submission, projectId, draft, busy }: {
         </View>
       </View>;
     })}
-    <Modal visible={!!preview && !!scope} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={close}>
+    <Modal visible={!!preview && !!scope} transparent animationType={reduced ? 'none' : 'fade'} onRequestClose={close}
+      onShow={() => { if (preview && request.current === preview.request) preview.trace?.log('viewer-shown'); }}>
       {preview ? <SafeAreaView style={styles.previewBackdrop} accessibilityViewIsModal>
         <Text style={styles.previewCaption} accessibilityRole="header">{preview.photo.caption}</Text>
         <View style={styles.previewBody}>
@@ -320,11 +325,15 @@ function SubmittedEvidence({ submission, projectId, draft, busy }: {
             <Image accessibilityLabel={preview.photo.caption} source={{ uri: preview.uri }}
               style={[styles.previewImage, preview.phase === 'decoding' && styles.previewDecoding]} resizeMode="contain"
               onLoad={() => {
+                if (request.current !== preview.request || preview.phase !== 'decoding') return;
+                preview.endDecode?.();
+                preview.trace?.log('image-on-load');
                 setPreview(active => active?.request === preview.request && active.phase === 'decoding'
                   ? { ...active, phase: 'ready' } : active);
               }}
               onError={() => {
                 if (request.current !== preview.request) return;
+                preview.trace?.log('decode-error');
                 cache.discard(preview.photo.fileId);
                 setPreview({ photo: preview.photo, request: preview.request, phase: 'error',
                   message: crewEvidencePreviewMessage(Error('field_preview_decode')) });
@@ -352,22 +361,26 @@ function EarlierSubmissionLink({ task, parentId }: { task: CrewTask; parentId: s
     onPress={() => router.push({ pathname: CREW_FIELD_REVIEW, params: { id: task.id, projectId: task.projectId, submissionId: parentId } })} /> : null;
 }
 
-function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submissionId: string | string[] }) {
-  const [result, setResult] = useState<FieldSubmissionViewFact | null>(null);
+function SubmittedRevisionScreen({ task, submissionId, latest = false }: { task: CrewTask; submissionId?: string | string[] | null; latest?: boolean }) {
+  const router = useRouter();
+  const [verified, setVerified] = useState<{ data: FieldSubmissionViewFact; scope: string } | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const request = useRef(0);
+  const request = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
-    const sequence = ++request.current;
-    setResult(null); setError(''); setLoading(true);
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setVerified(null); setError(''); setLoading(true);
     const context = currentFieldContext(task.projectId, task.id);
-    const current = () => sequence === request.current &&
-      JSON.stringify(currentFieldContext(task.projectId, task.id)) === JSON.stringify(context);
+    const scope = JSON.stringify(context);
+    const current = () => !controller.signal.aborted && controller === request.current &&
+      JSON.stringify(currentFieldContext(task.projectId, task.id)) === scope;
     try {
       if (!context || !isCrewResourceId(submissionId)) throw Error('field_lineage_invalid');
-      const { data } = await getFieldSubmissionDetailReal(task.projectId, task.id, submissionId);
-      if (data.id !== submissionId || data.taskId !== task.id) throw Error('field_lineage_invalid');
-      if (current()) setResult(data);
+      const { data } = await getFieldSubmissionDetailReal(task.projectId, task.id, submissionId, controller.signal);
+      if (data?.id !== submissionId || data.taskId !== task.id) throw Error('field_lineage_invalid');
+      if (current()) setVerified({ data, scope });
     } catch (e) {
       if (current()) setError(fieldErrorMessage(e));
     } finally {
@@ -376,8 +389,13 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
   }, [submissionId, task.projectId, task.id]);
   useFocusEffect(useCallback(() => {
     void load();
-    return () => { request.current++; };
+    return () => { request.current?.abort(); };
   }, [load]));
+  const result = verified?.scope === JSON.stringify(currentFieldContext(task.projectId, task.id)) ? verified?.data : null;
+  const repair = task.detail?.repairContext;
+  const linked = !!result && latest && fieldSubmissionLinked(result, repair);
+  const repairDecided = repair?.attempt?.review?.decision === 'ACCEPT' ||
+    (repair?.status === 'Confirmed' && repair.finalDecision?.result === 'CONFIRMED');
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ đã gửi" showBack/>}>
     <View style={styles.content}>
       {loading?<ActivityIndicator color={colors.brandGold}/>:null}
@@ -388,10 +406,20 @@ function SubmittedRevisionScreen({ task, submissionId }: { task: CrewTask; submi
           <Text accessibilityRole="header" style={styles.submissionTitle}>Hồ sơ đã gửi</Text>
           <Text style={styles.submissionRevision}>Lần nộp {result.revision}</Text>
         </View>
-        <SubmissionMeasurements submission={result}/>
+        {latest ? <Chip label={linked && fieldAwaitingRepairLink(result.readiness, result.missingReasons)
+          ? 'Đã liên kết lượt sửa chữa' : fieldSubmissionReadinessLabel(result.readiness, result.missingReasons)}
+          variant={result.readiness === 'READY' ? 'approved' : 'status-pending'} uppercase={false} /> : null}
+        <SubmissionMeasurements submission={result} awaitingReview={latest && task.status === 'Submitted' && !linked}/>
         <SubmissionPosition proof={result.locationProof}/>
+        {result.missingReasons?.length ? <View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(result.missingReasons).map(reason => <Text style={styles.muted} key={reason}>• {reason}</Text>)}</View> : null}
         <SubmittedEvidence key={result.id} submission={result} projectId={task.projectId} busy={loading}/>
         <EarlierSubmissionLink task={task} parentId={result.parentId === result.id ? null : result.parentId}/>
+        {latest && repair ? <Button appearance="warm" variant="secondary"
+          title={linked || repairDecided ? 'Xem hồ sơ hoàn tất' : 'Tiếp tục hồ sơ hoàn tất'}
+          onPress={() => {
+            if (request.current?.signal.aborted || verified?.scope !== JSON.stringify(currentFieldContext(task.projectId, task.id))) return;
+            router.push({ pathname: '/(crew)/complete', params: { id: task.id, projectId: task.projectId } });
+          }} /> : null}
       </Card>:null}
     </View>
   </SafeAreaScreen>;

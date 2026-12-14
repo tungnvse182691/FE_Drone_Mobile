@@ -29,6 +29,9 @@ export class CrewTaskOpenTrace {
   private readonly marks = new Set<Mark>();
   private readonly panels = new Set<CrewOpenPanel>();
   private expectedPanels?: readonly CrewOpenPanel[];
+  private focusedAt = 0;
+  private focusCount = 0;
+  private presentedFocus = 0;
 
   constructor(private readonly id: number, private readonly start: number, entry: Entry | 'direct') {
     this.mark('navigation');
@@ -47,6 +50,18 @@ export class CrewTaskOpenTrace {
     if (this.marks.has(stage)) return;
     this.marks.add(stage);
     this.log({ stage });
+  }
+
+  focus() {
+    this.focusedAt = performance.now();
+    this.focusCount++;
+    this.log({ stage: 'detail-focus', focus: this.focusCount });
+  }
+
+  presented() {
+    if (this.presentedFocus === this.focusCount) return;
+    this.presentedFocus = this.focusCount;
+    this.log({ stage: 'detail-presented', focus: this.focusCount, focusMs: Math.round(performance.now() - this.focusedAt) });
   }
 
   begin(stage: Span) {

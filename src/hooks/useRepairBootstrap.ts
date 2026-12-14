@@ -12,8 +12,9 @@ import {
 import { currentRepairIdentity, sameRepairIdentity, type RepairIdentity } from '../api/crewRepairDraft';
 import { useAuthStore } from '../store/auth';
 import { passwordSessionIdentity } from '../api/authApi';
-import type { CrewRepairContext, CrewTask, FieldTaskViewFact, RepairAssessmentView, RepairAttemptIntakeView,
+import type { CrewRepairContext, CrewRepairPresentationSource, FieldTaskViewFact, RepairAssessmentView, RepairAttemptIntakeView,
   RepairExecutionFinishView, RepairExecutionStartView } from '../api/crewApi';
+export type { CrewRepairPresentationSource } from '../api/crewApi';
 
 /** Ngữ cảnh sửa chữa đọc từ API-080 (nhánh nullable `repairContext` cho Crew NORMAL). */
 export type RepairContext = CrewRepairContext;
@@ -25,11 +26,6 @@ export interface RepairBootstrap {
   /** Rowversion NGOÀI của task (API-095 dùng giá trị này), KHÔNG dùng cho lệnh sửa chữa. */
   taskVersion: string;
   repairContext: RepairContext | null;
-}
-
-export interface CrewRepairPresentationSource {
-  identity: RepairIdentity;
-  task: CrewTask;
 }
 
 /** Header bắt buộc cho mọi lệnh sửa chữa: If-Match = itemVersion của RepairItem. */
@@ -198,7 +194,7 @@ export interface UseRepairBootstrapResult {
  */
 export function useRepairBootstrap(
   taskId: string,
-  options: { projectId?: string; presentation?: CrewRepairPresentationSource } = {},
+  options: { projectId?: string; presentation?: CrewRepairPresentationSource; checkingAuthority?: boolean; authorityCurrent?: () => boolean } = {},
 ): UseRepairBootstrapResult {
   const projectId = options.projectId ?? '';
   const token = useAuthStore(s => s.token), user = useAuthStore(s => s.user);
@@ -206,6 +202,8 @@ export function useRepairBootstrap(
   const scope = passwordSessionIdentity(token);
   const identity = currentRepairIdentity(projectId, taskId);
   const presentation = options.presentation;
+  const checkingAuthority = options.checkingAuthority === true;
+  const authorityCurrent = options.authorityCurrent;
   const [status, setStatus] = useState<RepairBootstrapStatus>('loading');
   const [bootstrap, setBootstrap] = useState<RepairBootstrap | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -214,8 +212,9 @@ export function useRepairBootstrap(
   const sequence = useRef(0);
   const mounted = useRef(false);
   const load = useCallback(async (reusePresentation: boolean) => {
+    if (checkingAuthority || authorityCurrent?.() === false) return;
     const request = ++sequence.current;
-    const valid = () => mounted.current && sequence.current === request && !!identity && sameRepairIdentity(identity, currentRepairIdentity(projectId, taskId));
+    const valid = () => mounted.current && sequence.current === request && authorityCurrent?.() !== false && !!identity && sameRepairIdentity(identity, currentRepairIdentity(projectId, taskId));
     setBootstrap(null);
     setStatus('loading');
     setErrorMessage(null);
@@ -241,23 +240,24 @@ export function useRepairBootstrap(
       setErrorMessage(repairCommandErrorMessage(error));
       setStatus('error');
     }
-  }, [taskId, projectId, scope, user?.id, user?.role_code, user?.must_change_password, authenticated, identity?.environment, presentation]);
+  }, [taskId, projectId, scope, user?.id, user?.role_code, user?.must_change_password, authenticated, identity?.environment, presentation, checkingAuthority, authorityCurrent]);
   const reload = useCallback(() => load(false), [load]);
 
   useEffect(() => {
     mounted.current = true;
-    void load(true);
+    if (!checkingAuthority) void load(true);
     return () => {
       mounted.current = false;
       sequence.current++;
     };
-  }, [load]);
+  }, [load, checkingAuthority]);
 
   // Hide cached data immediately on actor/sid/environment change, before the next effect.
-  const visible = bootstrap && identity && loadedPresentation === presentation && sameRepairIdentity(bootstrap.identity, identity) ? bootstrap : null;
+  const samePresentation = loadedPresentation === presentation || checkingAuthority && presentation == null;
+  const visible = bootstrap && identity && samePresentation && sameRepairIdentity(bootstrap.identity, identity) ? bootstrap : null;
 
   return {
-    status: (status === 'ready' && !visible) || loadedPresentation !== presentation ? 'loading' : status,
+    status: (status === 'ready' && !visible) || !samePresentation ? 'loading' : status,
     bootstrap: visible,
     repairContext: visible?.repairContext ?? null,
     itemVersion: visible?.repairContext?.itemVersion ?? null,

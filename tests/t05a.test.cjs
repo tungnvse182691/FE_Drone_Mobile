@@ -116,13 +116,14 @@ test('T05A definitively rejected command allows current reassignment readback',a
 
 // Execute the real screen function/hooks and click real handlers. Native rendering remains NOT RUN.
 function uiHarness(options={}){
- const h=harness(),slots=[],effects=[],deps=[],journal=new Map();let cursor=0,ec=0;
+ const h=harness(),slots=[],refs=[],effects=[],deps=[],journal=new Map();let cursor=0,refCursor=0,ec=0;
  const auth={user:{id:actor,role_code:'REPAIR_CREW'},token:'token',status:'AUTHENTICATED'};
  const scope=()=>auth.token?JSON.stringify([auth.user.id,'sid']):null;
  if(options.saved)journal.set(`t05a-field:${actor}:${project}:${id}`,JSON.stringify(options.saved));
  const useAuthStore=selector=>selector(auth);useAuthStore.getState=()=>auth;
  const react={createElement:(type,props,...children)=>({type,props:{...props,children:children.length===1?children[0]:children}}),
   useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v]},
+  useRef:initial=>{const i=refCursor++;return refs[i]??={current:initial};},
   useMemo:f=>f(),useCallback:f=>f,useEffect:(f,d)=>{const i=ec++;if(!deps[i]||d.some((v,j)=>v!==deps[i][j])){deps[i]=d;effects.push(f)}}};
  // useCallback must retain identity, matching React for stable effect dependencies.
  const callbacks=[],callbackDeps=[];let cc=0;react.useCallback=(f,d)=>{const i=cc++;if(!callbackDeps[i]||d.some((v,j)=>v!==callbackDeps[i][j])){callbacks[i]=f;callbackDeps[i]=d}return callbacks[i]};
@@ -132,7 +133,7 @@ function uiHarness(options={}){
   if(n.endsWith('/utils/crew-chainage'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-chainage.ts');
   if(n.endsWith('/utils/crew-task-location'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-task-location.ts');
   if(n.endsWith('/utils/crew-map-geometry'))return require('./helpers/roadfe-screen.cjs').harness().load('src/utils/crew-map-geometry.ts');
-  if(n==='expo-router')return {useLocalSearchParams:()=>({}),useRouter:()=>({push(){throw Error('unexpected navigation');},replace(){throw Error('unexpected navigation');},back(){throw Error('unexpected navigation');}})};
+  if(n==='expo-router')return {useFocusEffect:()=>{},useLocalSearchParams:()=>({}),useRouter:()=>({push(){throw Error('unexpected navigation');},replace(){throw Error('unexpected navigation');},back(){throw Error('unexpected navigation');}})};
   if(n.endsWith('/offline/upload-queue'))return {currentQueueIdentity:()=>({actor,role:'REPAIR_CREW',scope:scope()}),sameQueueIdentity:owner=>owner.scope===scope()};
   if(n.endsWith('/hooks/useCrewFieldTaskRecovery'))return {useCrewFieldTaskRecovery:()=>({items:[],failed:false})};
   if(n.endsWith('/api/crewFieldTaskRecovery'))return {fieldRecoveryForTask:()=>undefined,readCrewFieldTaskRecovery:async()=>[]};
@@ -151,7 +152,7 @@ function uiHarness(options={}){
  }});
  const task={...h.api.crewTaskFromWire({...detail(),crewId:actor,mode:'NORMAL',defectIds:[]},detail(),etag)};
  const component=module.exports.default().props.children(task).type;
- function render(){cursor=0;ec=0;cc=0;return component({task})}
+ function render(){cursor=0;refCursor=0;ec=0;cc=0;return component({task})}
  function nodes(tree){return !tree||typeof tree!=='object'?[]:[tree,...[tree.props?.children].flat(Infinity).flatMap(nodes)]}
  function button(tree,title){const b=nodes(tree).find(x=>x.type==='Button'&&x.props.title===title);assert.ok(b,title);return b.props}
  return {...h,auth,render,button,nodes,async settle(){for(const f of effects.splice(0))f();await new Promise(r=>setImmediate(r));},task};

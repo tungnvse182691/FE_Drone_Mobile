@@ -6,6 +6,7 @@ import { apiClient } from './client';
 import { fieldEvidencePath, getFieldEvidenceReal, isCrewResourceId, type FieldTaskEvidence } from './crewApi';
 import { currentFieldContext, type FieldContext } from './crewFieldDraft';
 import { sha256HexOfBytes } from './uploads';
+import type { CrewEvidencePreviewTrace } from '../utils/crewEvidencePreviewTrace';
 
 // UploadAdmissionPolicy.PhotoMaxBytes at the pinned BE contract.
 const PHOTO_MAX_BYTES = 20 * 1024 * 1024;
@@ -34,12 +35,16 @@ async function readBytes(
 }
 
 async function readContent(
-  context: FieldContext, metadata: FieldTaskEvidence, signal: AbortSignal, check: () => void,
+  context: FieldContext, metadata: FieldTaskEvidence, signal: AbortSignal, check: () => void, trace?: CrewEvidencePreviewTrace,
 ): Promise<Uint8Array> {
+  let attempts = 0;
   const { data } = await apiClient.get<Uint8Array>(`${fieldEvidencePath(context.projectId, context.taskId, metadata.fileId)}/content`, {
     signal,
     // Keep auth/refresh, problem handling and session continuity in apiClient.
     adapter: async config => {
+      const attempt = ++attempts;
+      const retries = (config as typeof config & { __transportRetries?: number }).__transportRetries ?? 0;
+      trace?.log('API-086-attempt', { attempt, retries });
       const controller = new AbortController();
       const abort = () => controller.abort();
       const checkRequest = () => {
@@ -51,6 +56,7 @@ async function readContent(
       try {
         checkRequest();
         let response: Awaited<ReturnType<typeof expoFetch>>;
+        const endHeaders = trace?.begin('API-086-headers', { attempt });
         try {
           response = await expoFetch(apiClient.getUri(config), {
             method: 'GET', headers: config.headers.toJSON(true) as Record<string, string>,
@@ -60,6 +66,8 @@ async function readContent(
           checkRequest();
           throw new AxiosError('field_preview_network', AxiosError.ERR_NETWORK, config);
         }
+        endHeaders?.();
+        trace?.log('API-086-status', { attempt, status: response.status });
         checkRequest();
         const result: AxiosResponse = {
           status: response.status, statusText: response.statusText,
@@ -76,6 +84,7 @@ async function readContent(
         }
         const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
         if (response.status !== 200 || mime !== metadata.mediaType) throw Error('field_preview_mime');
+        const endBody = trace?.begin('API-086-body', { attempt, bytes: metadata.sizeBytes });
         try {
           result.data = await readBytes(response, new Uint8Array(metadata.sizeBytes), checkRequest);
         } catch (error) {
@@ -83,6 +92,7 @@ async function readContent(
           if (error instanceof Error && error.message.startsWith('field_preview_')) throw error;
           throw new AxiosError('field_preview_network', AxiosError.ERR_NETWORK, config);
         }
+        endBody?.();
         return result;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
@@ -115,7 +125,7 @@ export function createCrewEvidencePreviewCache() {
   return {
     discard,
     release() { for (const fileId of entries.keys()) discard(fileId); },
-    async open(context: FieldContext, fileId: string, expectedChecksum: string, signal: AbortSignal) {
+    async open(context: FieldContext, fileId: string, expectedChecksum: string, signal: AbortSignal, trace?: CrewEvidencePreviewTrace) {
       const scope = JSON.stringify(context);
       const check = () => {
         if (signal.aborted) throw new CanceledError('field_preview_cancelled');
@@ -124,7 +134,8 @@ export function createCrewEvidencePreviewCache() {
       check();
       if (!isCrewResourceId(fileId) || !SHA256.test(expectedChecksum)) throw Error('field_checksum_mismatch');
       // Even on a cache hit, confirm the current actor still has access to this evidence.
-      const metadata = await getFieldEvidenceReal(context.projectId, context.taskId, fileId, signal);
+      const endMetadata = trace?.begin('API-085');
+      const metadata = await getFieldEvidenceReal(context.projectId, context.taskId, fileId, signal).finally(() => endMetadata?.());
       check();
       if (metadata?.fileId !== fileId || metadata.state !== 'VERIFIED') throw Error('field_file_not_verified');
       if (metadata.mediaType !== 'image/jpeg' && metadata.mediaType !== 'image/png') throw Error('field_preview_mime');
@@ -133,14 +144,20 @@ export function createCrewEvidencePreviewCache() {
       if (checksum !== expectedChecksum.toLowerCase()) throw Error('field_checksum_mismatch');
       const reusable = entries.get(fileId);
       if (reusable && reusable.scope === scope && reusable.checksum === checksum && reusable.mediaType === metadata.mediaType &&
-          reusable.file.exists && reusable.file.size === metadata.sizeBytes) return reusable.file.uri;
+          reusable.file.exists && reusable.file.size === metadata.sizeBytes) {
+        trace?.log('cache-hit', { bytes: metadata.sizeBytes });
+        return reusable.file.uri;
+      }
+      trace?.log('cache-miss', { bytes: metadata.sizeBytes });
       discard(fileId);
-      const bytes = await readContent(context, metadata, signal, check);
+      const bytes = await readContent(context, metadata, signal, check, trace);
       if (bytes.byteLength !== metadata.sizeBytes) throw Error('field_preview_size');
-      const digest = await sha256HexOfBytes(bytes);
+      const endHash = trace?.begin('sha256');
+      const digest = await sha256HexOfBytes(bytes).finally(() => endHash?.());
       check();
       if (digest !== checksum) throw Error('field_checksum_mismatch');
       const file = new File(Paths.cache, `field-private-${randomUUID()}.${metadata.mediaType === 'image/png' ? 'png' : 'jpg'}`);
+      const endWrite = trace?.begin('cache-write');
       try {
         file.create();
         await file.write(bytes);
@@ -150,6 +167,8 @@ export function createCrewEvidencePreviewCache() {
         try { removeFile(file); } catch { /* Do not touch existing evidence or journal files. */ }
         check();
         throw error instanceof CanceledError ? error : Error('field_preview_write');
+      } finally {
+        endWrite?.();
       }
       if (entries.size >= 2) {
         const oldest = entries.keys().next().value;
