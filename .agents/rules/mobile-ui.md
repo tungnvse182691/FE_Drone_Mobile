@@ -7,6 +7,7 @@
 - [ ] Ghi vai trò, chế độ làm việc, ID, đường vào/ra và quyền trong [phiếu](../skills/roadguard-mobile-ui/assets/screen.md). Chọn một [ảnh chuẩn](../../docs/design/crew-390/reference/README.md) và nêu khác biệt theo công việc. Ưu tiên chuẩn mới trong DESIGN mục 1A–1C cho màn mới. Không đổi màn cũ ngoài phạm vi.
 - [ ] Với mỗi số, nhãn và nút, xác định nguồn hoặc fixture. Đối chiếu [API](../skills/roadguard-mobile-ui/references/api.md), phiên bản, quyền, trạng thái khi thiếu dữ liệu và điều kiện xác nhận. Bỏ số không có nguồn. Không thêm tab, nút lưới demo, công cụ thử hoặc công tắc giao diện ở header.
 - [ ] Chọn sheet cho một quyết định ngắn. Chọn trang riêng khi cần nhiều bước, nhập dài, camera hoặc bản đồ chính. Không dùng popup chồng popup.
+- [ ] Preview vai trò mới nạp trực tiếp `docs/design/shared-390/roadguard-390.css` và `roadguard-shell.js` (`RG.*`). Menu `Màn hình <Vai trò>` dùng `.pair` (`Dữ liệu` + `Sáng / tối`) và lưới 2 cột `.choices`/`.choice`; nút nhận việc/chuyến mở sheet danh sách chờ nhận xếp theo hạn gần nhất (`.task-choice.first-choice`); `Bộ lọc` dùng `<form id="filter-form">` với `<select>` chuẩn và không lặp 2 nút `Xóa bộ lọc` cùng lúc; `Đồng bộ` và `Hồ sơ` giữ đúng cấu trúc `.sync-overview`/`.policy-preview` và `.profile-hero`/`.profile-info`/`.profile-settings` theo vai trò.
 
 ## Khi thử như người dùng
 

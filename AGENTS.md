@@ -8,7 +8,7 @@ Entrypoint cho mọi agent. Chỉ đọc thêm nguồn đúng task; không nạp
 
 **Chuẩn đã duyệt 14/12/2026** dùng [Crew tại `1b35a5a`](docs/design/crew-390/reference/README.md) làm mẫu chung cho Crew, Drone Operator, Reporter và Auth. Mở [$roadguard-mobile-ui](.agents/skills/roadguard-mobile-ui/SKILL.md) trước khi thiết kế, sửa UI hay gắn API vào màn. Nếu phiên không tự nạp skill, mở trực tiếp file đã liên kết.
 
-1. Đọc [DESIGN mục 1A–1C](skills/DESIGN.md) và mở ảnh gần nhất trong gallery. Chọn kiểu màn theo quyết định người dùng cần đưa ra. Giữ bảng màu Web Hoàng Hải, kiểu chữ, mật độ, thanh dưới và cách phản hồi tương ứng. Không sao chép quyền, tab, KPI hoặc trạng thái Crew sang vai trò khác.
+1. Đọc [DESIGN mục 1A–1C](skills/DESIGN.md), [bộ layout dùng chung 390 px](docs/design/shared-390/LAYOUT-GUIDE.md) và mở ảnh gần nhất trong gallery. Chọn kiểu màn theo quyết định người dùng cần đưa ra. Nạp trực tiếp `docs/design/shared-390/roadguard-390.css` + `roadguard-shell.js` cho bản preview mới để giữ đồng bộ bảng màu Web Hoàng Hải, kiểu chữ, khoảng cách, mật độ, thanh dưới và các sheet chuẩn. Không sao chép quyền, tab, KPI hoặc trạng thái Crew sang vai trò khác.
 2. Dùng [phiếu và prompt mẫu](.agents/skills/roadguard-mobile-ui/assets/screen.md). Nếu có dữ liệu, đối chiếu [API theo vai trò](.agents/skills/roadguard-mobile-ui/references/api.md) với [chỉ mục nguồn BE RC4.1 & B3/B4](docs/roadguard/CURRENT.md) và BE đã pin trước khi nối màn. Mọi nhãn, số và nút phải có nguồn hoặc được ghi rõ là mô phỏng.
 3. Áp dụng [rule kiểm UI](.agents/rules/mobile-ui.md). Màn mới làm preview Chrome 390 px để duyệt trước. Chỉ tích hợp thật khi được giao. Phân biệt kết quả kiểm preview, HTTP và native. Không yêu cầu duyệt lại phần đã chốt.
 

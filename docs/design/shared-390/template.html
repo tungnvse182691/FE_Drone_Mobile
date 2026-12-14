@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="vi" data-theme="light" data-accent="orange">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#efece6" id="theme-color">
+  <script>
+    try {
+      const k = "roadguard.role";
+      if (localStorage.getItem(k + ".theme") === "dark") {
+        document.documentElement.dataset.theme = "dark";
+        document.documentElement.classList.add("dark");
+        document.getElementById("theme-color")?.setAttribute("content", "#0e0c0d");
+      }
+      if (localStorage.getItem(k + ".fontScale") === "150") {
+        document.documentElement.dataset.fontScale = "150";
+      }
+    } catch { /* Keep default Mineral Stone palette. */ }
+  </script>
+  <title>RoadGuard · Mẫu vai trò 390 px</title>
+  <link rel="icon" href="../../../assets/logo_hoanghai_icon.png">
+  <link rel="stylesheet" href="../shared-390/roadguard-390.css">
+  <!-- Add role-specific CSS (< 50 lines) and scripts below -->
+  <script src="../shared-390/roadguard-shell.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <button type="button" id="back-btn" class="icon-button" data-action="back" aria-label="Quay lại" data-icon="back" hidden></button>
+      <div class="identity">
+        <h1 id="page-title" tabindex="-1">RoadGuard</h1>
+        <p id="subhead"></p>
+      </div>
+      <button type="button" id="notices-btn" class="icon-button" data-action="notices" aria-label="Thông báo" data-icon="bell"></button>
+      <button type="button" id="picker-btn" class="icon-button" data-action="screen-picker" aria-label="Màn hình minh họa" data-icon="grid"></button>
+    </header>
+
+    <div id="offline-banner" class="offline-strip" role="status" hidden></div>
+
+    <main id="main">
+      <!-- Replace section IDs with the role's real tabs -->
+      <section class="screen" id="home" aria-label="Trang chủ"></section>
+      <section class="screen" id="list" aria-label="Danh sách" hidden></section>
+      <section class="screen screen-stack" id="sync" aria-label="Đồng bộ" hidden></section>
+      <section class="screen screen-stack" id="profile" aria-label="Hồ sơ" hidden></section>
+      <section class="screen" id="workspace" aria-labelledby="page-title" hidden></section>
+    </main>
+
+    <nav class="dock" id="dock" aria-label="Điều hướng">
+      <button type="button" data-action="nav" data-value="home" aria-label="Trang chủ" aria-current="page"><span data-icon="home"></span><span>Trang chủ</span></button>
+      <button type="button" data-action="nav" data-value="list" aria-label="Danh sách"><span data-icon="list"></span><span>Danh sách</span></button>
+      <button type="button" data-action="nav" data-value="sync" aria-label="Đồng bộ"><span data-icon="sync"><b id="queue-count" hidden></b></span><span>Đồng bộ</span></button>
+      <button type="button" data-action="nav" data-value="profile" aria-label="Hồ sơ"><span data-icon="person"></span><span>Hồ sơ</span></button>
+    </nav>
+  </div>
+
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <div class="sheet-top">
+      <h2 id="sheet-title"></h2>
+      <button type="button" class="icon-button" data-action="close-sheet" aria-label="Đóng" data-icon="close"></button>
+    </div>
+    <div id="sheet-content"></div>
+  </dialog>
+  <div class="sr-only" id="announcer" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" hidden></div>
+</body>
+</html>

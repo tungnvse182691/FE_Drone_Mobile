@@ -130,9 +130,9 @@ Thay vì tách nhiều thẻ nổi nặng nề cho từng mục con, gộp các 
 
 ## 4. Cách gắn vào một thư mục preview mới
 
-1. Trong `index.html`: nạp `../shared-390/roadguard-390.css` trước, sau đó nạp `role.css` (chỉ chứa phần đặc thù vai trò, giữ gọn dưới ~60 dòng).
-2. Trong `serve.py` và `pack.cjs`: ánh xạ thêm đường dẫn `../shared-390/roadguard-390.css` để cả server cục bộ lẫn file HTML độc lập offline đều nhúng đúng CSS dùng chung.
-3. Không chép đè toàn bộ `roadguard-390.css` vào từng thư mục vai trò nữa.
+1. Bắt đầu từ [template.html](template.html): nạp `../shared-390/roadguard-390.css` trước, sau đó nạp `role.css` (chỉ chứa phần đặc thù vai trò, giữ gọn dưới ~50 dòng), và nạp `../shared-390/roadguard-shell.js` (`RG.*`) để tái sử dụng trực tiếp: `RG.screenPickerHtml`, `RG.scenariosSheetHtml`, `RG.filterFormHtml`, `RG.receivingListHtml`, `RG.activeFiltersHtml`, `RG.syncScreenHtml`, `RG.profileScreenHtml`, `RG.badge`, `RG.line`, `RG.note`, `RG.emptyState`.
+2. Trong `serve.py` và `pack.cjs`: ánh xạ thêm `../shared-390/roadguard-390.css` và `../shared-390/roadguard-shell.js` để cả server cục bộ lẫn file HTML độc lập offline đều nhúng đúng bộ dùng chung.
+3. Tuyệt đối không tạo lại class CSS trùng lặp (`.chip`, `.primary-cta`, `.secondary-cta`, `.select-option`, `.notice-box`) và không chép đè `roadguard-390.css` vào thư mục từng vai trò.
 
 ### F. Menu chọn màn hình mẫu (`Màn hình <Vai trò>`) & Sheet `Dữ liệu`
 Khớp đúng `studio.js` trong `RoadGuard-Crew-Preview-390.html` (tiêu đề 1 dòng, hàng `.pair` 2 nút pill đầu sheet, sau đó nhóm `<h3>` + lưới 2 cột `.choices` / `.choice`):
