@@ -515,6 +515,7 @@ export default function CrewTasksScreen() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUPPLEMENTREQUIRED'>('ALL');
   const [acceptance, setAcceptance] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'REJECTED'>('ALL');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string } | null>(null);
   const [reduceMotion, setReduceMotion] = useState(true);
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -654,7 +655,7 @@ export default function CrewTasksScreen() {
               disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
               onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
-                : crewAssignmentCanOpen(task) && router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, r4: '1', ...crewTaskOpenParam('list') } })}>
+                : crewAssignmentCanOpen(task) && setSelectedDetail({ id: task.id, projectId: task.projectId })}>
               <View style={v2.taskCardHeader}>
                 <View style={[v2.modeChip, { backgroundColor: crewHomeModeTone(task.task_mode).background }]}>
                   <Text style={[typography.labelSm, v2.modeChipText, { color: crewHomeModeTone(task.task_mode).foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>
@@ -684,6 +685,20 @@ export default function CrewTasksScreen() {
         </View>)}
       {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
     </SafeAreaScreen>
+    {selectedDetail ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setSelectedDetail(null)}>
+      <View style={v2.modalRoot}>
+        <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Đóng chi tiết nhiệm vụ" onPress={() => setSelectedDetail(null)} />
+        {(() => {
+          const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+          return <CrewR4TaskWorkflowPanel
+            projectId={selectedDetail.projectId}
+            taskId={selectedDetail.id}
+            presentation="sheet"
+            onClose={() => setSelectedDetail(null)}
+          />;
+        })()}
+      </View>
+    </Modal> : null}
     {filterOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setFilterOpen(false)}>
       <View style={v2.modalRoot}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Đóng bộ lọc" onPress={() => setFilterOpen(false)} />

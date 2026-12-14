@@ -93,7 +93,7 @@ export function crewTaskFromR4Summary(summary: CrewR4TaskSummary): CrewTask {
     crewId: summary.crewId,
     wo_code: summary.taskId,
     title,
-    route_code: summary.routeId ? `Tuyến ${summary.routeId.slice(0, 8).toUpperCase()}` : '',
+    route_code: '',
     section_name: '',
     chainage: '',
     locality: '',
@@ -507,8 +507,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         setEtag(res.etag);
         setNotice(
           res.reconciledFromM02
-            ? 'Đã đối soát từ máy chủ: nhiệm vụ đã được nhận. Hãy tải gói M05/M06.'
-            : 'Đã nhận nhiệm vụ. Tiếp tục tải gói M05 và ảnh tham chiếu M06.',
+            ? 'Đã đối soát từ máy chủ: nhiệm vụ đã được nhận. Hãy chuẩn bị dữ liệu ngoại tuyến.'
+            : 'Đã nhận nhiệm vụ. Tiếp tục chuẩn bị dữ liệu ngoại tuyến trước khi ra hiện trường.',
         );
         await refresh();
       } catch (err) {
@@ -569,8 +569,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         setMissingFileIds([...res.missingFileIds, ...res.mismatchedFileIds]);
         setNotice(
           res.offlineReady
-            ? 'Gói nhiệm vụ M05 và toàn bộ ảnh tham chiếu M06 đã sẵn sàng ngoại tuyến.'
-            : `Thiếu hoặc sai mã băm ${res.missingFileIds.length + res.mismatchedFileIds.length} tệp tham chiếu. Vui lòng tải lại M05/M06.`,
+            ? 'Dữ liệu nhiệm vụ và toàn bộ ảnh đối chiếu đã sẵn sàng ngoại tuyến.'
+            : `Thiếu hoặc chưa xác minh ${res.missingFileIds.length + res.mismatchedFileIds.length} ảnh đối chiếu. Vui lòng thử chuẩn bị lại.`,
         );
       } catch (err) {
         if (mounted.current) setError(classifyCrewR4Error(err));
@@ -648,8 +648,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         setEtag(res.etag);
         setNotice(
           res.data.routeReleased
-            ? 'Đã nộp vòng sửa chữa và tuyến đã mở khóa.'
-            : 'Đã nộp vòng sửa chữa. Tuyến vẫn khóa cho đến khi Giám sát xác nhận (W31).',
+            ? 'Đã nộp kết quả sửa chữa và tuyến đã mở khóa.'
+            : 'Đã nộp kết quả sửa chữa. Tuyến vẫn khóa cho đến khi Giám sát xác nhận.',
         );
         await refresh();
       } catch (err) {

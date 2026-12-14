@@ -283,9 +283,12 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A) {
         if (name === 'axios') return axios;
         if (name === 'node:fs') return fs;
         if (name === 'node:crypto') return crypto;
+        if (name === 'expo-file-system') return { documentDirectory: '/tmp/', makeDirectoryAsync: async () => {}, writeAsStringAsync: async () => {} };
+        if (name === 'expo-crypto') return { CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digestStringAsync: async () => 'a'.repeat(64) };
         if (name === '../offline/database' || name.endsWith('/offline/database')) {
           return { openDatabase: () => ({}), initDatabase: async () => {} };
         }
+        if (name.endsWith('/components/InputField')) return { InputField: (p) => react.createElement('InputField', p) };
         if (name === '@tanstack/react-query') return { useInfiniteQuery, useQuery, useQueryClient: () => queryClient };
         if (name === 'expo-router') {
           return {
@@ -302,15 +305,16 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A) {
         if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: () => JSON.stringify([actorId, 'sid-1']) };
         if (name.endsWith('/utils/uuid')) return { uuidv4: () => `00000000-0000-4000-8000-${String(uuidSeq++).padStart(12, '0')}` };
         if (name.endsWith('/design-tokens')) return require('./helpers/design-tokens.cjs');
-        if (name.endsWith('/components/SafeAreaScreen')) return { SafeAreaScreen: ({ children }) => react.createElement('SafeAreaScreen', {}, children) };
-        if (name.endsWith('/components/AppHeader')) return { AppHeader: 'AppHeader' };
-        if (name.endsWith('/components/Card')) return { Card: ({ children, ...p }) => react.createElement('Card', p, children) };
-        if (name.endsWith('/components/Chip')) return { Chip: 'Chip' };
-        if (name.endsWith('/components/EmptyState')) return { EmptyState: (p) => react.createElement('EmptyState', p) };
-        if (name.endsWith('/components/FAB')) return { FAB: 'FAB' };
-        if (name.endsWith('/components/Button')) return { Button: (p) => react.createElement('Button', p) };
-        if (name.endsWith('/components/CrewTaskStatus')) return { CrewTaskStatus: 'CrewTaskStatus' };
-        if (name.endsWith('/components/DisplayCodeText')) return { DisplayCodeText: (p) => react.createElement('DisplayCodeText', p) };
+        if (name.endsWith('/SafeAreaScreen')) return { SafeAreaScreen: ({ children }) => react.createElement('SafeAreaScreen', {}, children) };
+        if (name.endsWith('/AppHeader')) return { AppHeader: 'AppHeader' };
+        if (name.endsWith('/Card')) return { Card: ({ children, ...p }) => react.createElement('Card', p, children) };
+        if (name.endsWith('/Chip')) return { Chip: 'Chip' };
+        if (name.endsWith('/EmptyState')) return { EmptyState: (p) => react.createElement('EmptyState', p) };
+        if (name.endsWith('/FAB')) return { FAB: 'FAB' };
+        if (name.endsWith('/Button')) return { Button: (p) => react.createElement('Button', p) };
+        if (name.endsWith('/InputField')) return { InputField: (p) => react.createElement('InputField', p) };
+        if (name.endsWith('/CrewTaskStatus')) return { CrewTaskStatus: 'CrewTaskStatus' };
+        if (name.endsWith('/DisplayCodeText')) return { DisplayCodeText: (p) => react.createElement('DisplayCodeText', p) };
         if (name.endsWith('/components/crew/CrewMotion')) return { CrewPressable: 'CrewPressable', CrewContentTransition: ({ children }) => react.createElement('CrewContentTransition', {}, children) };
         if (name.endsWith('/components/crew/CrewHomeTaskPressable')) return { CrewHomeTaskPressable: 'CrewHomeTaskPressable' };
         if (name.endsWith('/components/crew/crewHomeTones')) return { crewHomeModeTone: () => ({ border: '#000', background: '#fff', foreground: '#000' }) };
@@ -391,13 +395,16 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A) {
 //    handles 503 with error + Retry button, then 200 renders real row and opens M02
 // ---------------------------------------------------------------------------
 
-test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/inspection-tasks), shows 503 + Retry, retries M01 -> 200, opens wo-detail with same (projectId, taskId)', async () => {
+test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/inspection-tasks), shows 503 + Retry, retries M01 -> 200, opens detail sheet calling M02 with same (projectId, taskId)', async () => {
   let attempt = 0;
   const h = createCrewUiHarness(async (config) => {
     if (config.url === '/me/crew-tasks') {
       attempt += 1;
       if (attempt === 1) throw problem(config, 503, 'service_unavailable');
       return ok(config, { items: [makeR4TaskSummary()], nextCursor: null });
+    }
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
+      return ok(config, { ...makeR4TaskSummary(), defects: [] }, 200, '"AAAAAAAAAAE="');
     }
     throw new Error(`FORBIDDEN LEGACY OR UNEXPECTED URL: ${config.method} ${config.url}`);
   });
@@ -412,7 +419,7 @@ test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/insp
   assert.equal(h.httpCalls[0].url, '/me/crew-tasks');
   assert.equal(h.httpCalls.some((c) => c.url.includes('inspection-tasks')), false);
 
-  // 503 MUST render clear error and Retry action (EmptyState actionLabel='Thử lại' or retry button)
+  // 503 MUST render clear error and Retry action (EmptyState actionLabel='Thử lại')
   const nodesAfter503 = h.collectNodes();
   const emptyError = nodesAfter503.find((n) => n.type === 'EmptyState' && /503|không khả dụng/i.test(String(n.props?.message ?? '')));
   assert.ok(emptyError, 'Expected EmptyState with 503 error message on CrewTasksScreen');
@@ -426,15 +433,22 @@ test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/insp
   assert.equal(h.httpCalls.length, 2);
   assert.equal(h.httpCalls[1].url, '/me/crew-tasks');
 
-  // Real row is rendered and tapping it navigates to wo-detail with exact (projectId, taskId)
+  // Real row is rendered and tapping it opens the detail bottom sheet & calls M02 with exact (projectId, taskId)
   const taskButton = h.collectNodes().find((n) => n.type === 'CrewHomeTaskPressable' && typeof n.props?.onPress === 'function');
   assert.ok(taskButton, 'Expected real R4 task row to render after M01 200');
   taskButton.props.onPress();
+  await h.flush();
 
-  assert.equal(h.navPushes.length, 1);
-  assert.equal(h.navPushes[0].pathname, '/(crew)/wo-detail');
-  assert.equal(h.navPushes[0].params.id, TASK_ID);
-  assert.equal(h.navPushes[0].params.projectId, PROJECT_ID);
+  const m02Call = h.httpCalls.find((c) => c.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`);
+  assert.ok(m02Call, 'Expected M02 GET /projects/{projectId}/crew-tasks/{taskId} when opening detail sheet');
+  assert.equal(m02Call.method, 'GET');
+
+  // Closing the detail sheet returns to the list without losing state
+  const closeBtn = h.collectNodes().find((n) => n.props?.accessibilityLabel === 'Đóng chi tiết nhiệm vụ' && typeof n.props?.onPress === 'function');
+  assert.ok(closeBtn, 'Expected close button on detail sheet');
+  closeBtn.props.onPress();
+  await h.flush();
+  assert.ok(h.collectNodes().some((n) => n.type === 'CrewHomeTaskPressable'), 'List row remains mounted after closing sheet');
 });
 
 // ---------------------------------------------------------------------------
@@ -708,4 +722,128 @@ test('[MOCK][P0-01] finalizeCrewTaskR4 enforces SURVEY zeroFindings M09, NORMAL 
   assert.equal(badAccuracy.accuracyOk, false);
   assert.equal(badAccuracy.allowSubmit, false);
   assert.equal(badAccuracy.keepDraft, true);
+});
+
+// ---------------------------------------------------------------------------
+// 5. Preview 390px UI Alignment: Zero technical leakage + exact single CTA per state
+//    Matches RoadGuard-Crew-Preview-390.html lines 2550–2577, 2913–2937
+// ---------------------------------------------------------------------------
+
+test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API codes and renders exact Vietnamese CTA per state', () => {
+  const h = createCrewUiHarness(async () => {
+    throw new Error('no network');
+  });
+  const panelMod = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+
+  const makeFlow = (detail, bundleRecord = null, progress = null) => ({
+    detail: { ...makeR4TaskSummary(), defects: [], ...detail },
+    etag: '"AAAAAAAAAAE="',
+    bundleRecord,
+    missingFileIds: bundleRecord && !bundleRecord.offlineReady ? [REF_FILE_1] : [],
+    progress,
+    loading: false,
+    busy: false,
+    error: null,
+    notice: null,
+    refresh: async () => {},
+    accept: async () => {},
+    decline: async () => {},
+    downloadBundle: async () => {},
+    loadProgress: async () => {},
+    completeSurveyZeroFindings: async () => {},
+    submitNormalRound: async () => {},
+  });
+
+  const makeReadyBundle = (kind) => ({
+    offlineReady: true,
+    readinessStatus: 'OFFLINE_READY',
+    bundle: {
+      task: makeR4TaskSummary({ kind, state: 'ACCEPTED' }),
+      route: { routeId: ROUTE_ID, geometryVersion: 'v1', centerline: [], sections: [{ sectionId: 's1', fromM: 0, toM: 500, widthM: 5 }] },
+      policy: { revisionId: REV_V1, revisionNo: 1, effectiveAt: '2026-12-12T23:45:00Z', rules: [], methods: [], validUntil: null },
+      evidenceRefs: kind === 'SURVEY' ? [] : [{ fileId: REF_FILE_1, sourceId: 'src-1' }],
+    },
+  });
+
+  const assertNoTechLeak = (label) => {
+    const text = h.allText();
+    const buttonTitles = h.collectNodes()
+      .filter((n) => n.type === 'Button' && n.props?.title)
+      .map((n) => String(n.props.title))
+      .join(' ');
+    const combined = `${text} ${buttonTitles}`;
+    assert.doesNotMatch(combined, new RegExp(TASK_ID, 'i'), `${label}: raw taskId UUID leaked`);
+    assert.doesNotMatch(combined, new RegExp(REV_V1, 'i'), `${label}: raw revisionId UUID leaked`);
+    assert.doesNotMatch(combined, new RegExp(REF_FILE_1, 'i'), `${label}: raw fileId UUID leaked`);
+    assert.doesNotMatch(combined, /\b(M0[1-9]|M10|M31|R4|B3\/B4|ETag|revisionId|taskId)\b/, `${label}: technical API code leaked`);
+    return { text, buttonTitles };
+  };
+
+  // 1. OFFERED (Crew A: ACCEPT + DECLINE)
+  h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+    flowOverride: makeFlow({ state: 'OFFERED', actions: ['ACCEPT', 'DECLINE'] }),
+  }));
+  let out = assertNoTechLeak('OFFERED-A');
+  assert.match(out.buttonTitles, /Nhận nhiệm vụ/);
+  assert.match(out.buttonTitles, /Từ chối/);
+
+  // 2. OFFERED (Replacement Crew B: ACCEPT only, no Decline)
+  h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+    flowOverride: makeFlow({ state: 'OFFERED', transferCount: 1, actions: ['ACCEPT'] }),
+  }));
+  out = assertNoTechLeak('OFFERED-B');
+  assert.match(out.buttonTitles, /Nhận nhiệm vụ/);
+  assert.doesNotMatch(out.buttonTitles, /Từ chối/);
+  assert.match(out.text, /Phân công thay thế/);
+
+  // 3. ACCEPTED without offline bundle -> Chuẩn bị ngoại tuyến
+  h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+    flowOverride: makeFlow({ state: 'ACCEPTED', actions: ['DOWNLOAD', 'WORK'] }, { offlineReady: false, readinessStatus: 'INCOMPLETE', bundle: { route: { sections: [] }, evidenceRefs: [{ fileId: REF_FILE_1 }] } }),
+  }));
+  out = assertNoTechLeak('AWAITING-BUNDLE');
+  assert.match(out.buttonTitles, /Chuẩn bị ngoại tuyến/);
+
+  // 4. ACCEPTED + OFFLINE_READY for each kind (SURVEY, MEASURE, FIELD, NORMAL)
+  const expectedByKind = [
+    ['SURVEY', 'Mở chuyến khảo sát', '/(crew)/field-discovery'],
+    ['MEASURE', 'Đo tại hiện trường', '/(crew)/field-review'],
+    ['FIELD', 'Xác minh điểm', '/(crew)/field-review'],
+    ['NORMAL', 'Xem gói sửa chữa', '/(crew)/progress'],
+  ];
+  for (const [kind, expectedLabel, expectedRoute] of expectedByKind) {
+    const resolved = panelMod.resolveCrewR4PrimaryAction(
+      { state: 'ACCEPTED', kind, actions: ['WORK'] },
+      { offlineReady: true },
+    );
+    assert.equal(resolved.kind, 'work');
+    assert.equal(resolved.label, expectedLabel);
+    assert.equal(resolved.route, expectedRoute);
+
+    h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+      projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+      flowOverride: makeFlow({ state: 'ACCEPTED', kind, actions: ['WORK'] }, makeReadyBundle(kind)),
+    }));
+    out = assertNoTechLeak(`READY-${kind}`);
+    assert.match(out.buttonTitles, new RegExp(expectedLabel));
+    assert.match(out.text, /Bản đồ/);
+    assert.match(out.text, /Nhật ký/);
+    if (kind === 'MEASURE' || kind === 'FIELD') {
+      assert.match(out.text, /Ảnh đối chiếu/);
+    }
+  }
+
+  // 5. SUBMITTED -> Xem hàng đợi (navigates to /(crew)/sync)
+  h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+    flowOverride: makeFlow({ state: 'SUBMITTED', actions: [] }, makeReadyBundle('NORMAL')),
+  }));
+  out = assertNoTechLeak('SUBMITTED');
+  assert.match(out.buttonTitles, /Xem hàng đợi/);
+  const queueBtn = h.collectNodes().find((n) => n.type === 'Button' && n.props?.title === 'Xem hàng đợi');
+  assert.ok(queueBtn);
+  queueBtn.props.onPress();
+  assert.equal(h.navPushes[h.navPushes.length - 1], '/(crew)/sync');
 });
