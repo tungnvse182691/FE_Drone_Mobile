@@ -120,9 +120,7 @@ export default function DroneRequestDeclineScreen() {
     void loadDetail();
   }, [loadDetail]);
 
-  const point = workPackage?.accessPoint?.point;
-  const accessPoint = point && Number.isFinite(point.latitude) && Math.abs(point.latitude)<=90 &&
-    Number.isFinite(point.longitude) && Math.abs(point.longitude)<=180 ? point : null;
+  const hasDueAt = Boolean(workPackage?.dueAt);
 
   const renderBody = () => {
     if (!scope.key || dataScope !== scope.key || loading) {
@@ -189,15 +187,7 @@ export default function DroneRequestDeclineScreen() {
           <View style={styles.infoRow}>
             <Text style={[typography.caption, styles.infoLabel]}>Hạn bay</Text>
             <Text style={[typography.bodyMd, styles.infoValue]}>
-              {formatDateTime(workPackage?.dueAt ?? null)}
-            </Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={[typography.caption, styles.infoLabel]}>Điểm tiếp cận</Text>
-            <Text style={[typography.bodyMd, styles.infoValue]}>
-              {accessPoint
-                ? `${accessPoint.latitude.toFixed(6)}, ${accessPoint.longitude.toFixed(6)}`
-                  : 'Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.'}
+              {hasDueAt ? formatDateTime(workPackage?.dueAt ?? null) : 'Chưa đặt hạn'}
             </Text>
           </View>
         </Card>

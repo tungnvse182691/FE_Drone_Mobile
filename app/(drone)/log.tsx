@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
-import { CrewContentTransition } from '../../src/components/crew/CrewMotion';
+import { DroneContentTransition } from '../../src/components/drone/DroneMotion';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -120,18 +120,18 @@ function DroneLogContent({ scope }: { scope: string }) {
     <ScrollView testID="log-panel-commands" style={[styles.panel, activeTab !== 'commands' && styles.hidden]}
       accessibilityElementsHidden={activeTab !== 'commands'} importantForAccessibility={activeTab === 'commands' ? 'auto' : 'no-hide-descendants'}
       contentContainerStyle={styles.panelContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-    <CrewContentTransition ready={activeTab === 'commands'}>
+    <DroneContentTransition ready={activeTab === 'commands'}>
     <View style={styles.tabs}>
       <Text style={[typography.bodyMd, styles.sectionLabel]}>Lệnh trên thiết bị</Text>
       <AnimatedPressable style={styles.taskLink} android_ripple={{ color: operatorAppearance.pressed }} onPress={() => router.push('/(drone)/requests')} accessibilityRole="button"><Text style={[typography.labelSm, styles.tabLabel]}>Tất cả nhiệm vụ</Text></AnimatedPressable>
     </View>
     <DroneTaskRecoveryList />
-    </CrewContentTransition>
+    </DroneContentTransition>
     </ScrollView>
     <ScrollView ref={lookupScroll} onLayout={revealDataset} testID="log-panel-lookup" style={[styles.panel, activeTab !== 'lookup' && styles.hidden]}
       accessibilityElementsHidden={activeTab !== 'lookup'} importantForAccessibility={activeTab === 'lookup' ? 'auto' : 'no-hide-descendants'}
       contentContainerStyle={styles.panelContent} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-    <CrewContentTransition ready={activeTab === 'lookup'}>
+    <DroneContentTransition ready={activeTab === 'lookup'}>
     <View style={styles.lookupSection}>
     <View style={styles.sectionHeading}><Text style={styles.lookupHeading}>Kết quả từ máy chủ</Text></View>
     <Button appearance="warm" style={styles.lookupButton} title={advanced ? 'Ẩn tra cứu nâng cao' : 'Tra cứu nâng cao bằng mã máy chủ'} variant="secondary" onPress={() => setAdvanced(v => !v)} />
@@ -141,19 +141,19 @@ function DroneLogContent({ scope }: { scope: string }) {
       <Text style={styles.inputLabel}>Mã nhiệm vụ máy chủ</Text>
       <TextInput style={styles.input} accessibilityLabel="Mã nhiệm vụ máy chủ" placeholder="UUID nhiệm vụ" value={taskId} editable={!busy} autoCapitalize="none" onChangeText={value => { setTaskId(value); setTaskText(null); setError(null); }} />
       <Button appearance="warm" style={styles.lookupAction} title="Đọc trạng thái nhiệm vụ" variant="secondary" disabled={busy || !uuid(taskId.trim())} onPress={() => void check('task')} />
-      {taskText ? <CrewContentTransition ready>
+      {taskText ? <DroneContentTransition ready>
         <View style={styles.readback} accessibilityLiveRegion="polite">
           <View style={styles.readbackHeading}><MaterialIcons name="fact-check" size={18} color={colors.secondary} /><Text style={styles.readbackLabel}>Trạng thái từ máy chủ</Text></View>
           <Text style={styles.readbackValue}>{taskText}</Text>
         </View>
-      </CrewContentTransition> : null}
+      </DroneContentTransition> : null}
     </Card>
     <Card style={styles.lookupCard}>
       <Text style={styles.lookupTitle}>Kiểm tra tải lên</Text>
       <Text style={styles.inputLabel}>Mã phiên tải lên máy chủ</Text>
       <TextInput style={styles.input} accessibilityLabel="Mã phiên tải lên máy chủ" placeholder="UUID phiên tải lên" value={uploadId} editable={!busy} autoCapitalize="none" onChangeText={value => { setUploadId(value); setUploadText(null); setError(null); }} />
       <Button appearance="warm" style={styles.lookupAction} title="Kiểm tra trạng thái tệp" variant="secondary" disabled={busy || !uuid(uploadId.trim())} onPress={() => void check('upload')} />
-      {uploadText ? <CrewContentTransition ready>
+      {uploadText ? <DroneContentTransition ready>
       <View style={styles.readback} accessibilityLiveRegion="polite">
         <View style={styles.readbackHeading}><MaterialIcons name="insert-drive-file" size={18} color={colors.secondary} /><Text style={styles.readbackLabel}>Trạng thái từ máy chủ</Text></View>
         <Text style={styles.readbackValue}>{showFullUploadId ? `Mã phiên đầy đủ: ${uploadId.trim()}` : uploadText}</Text>
@@ -162,14 +162,14 @@ function DroneLogContent({ scope }: { scope: string }) {
           <Text style={[typography.caption, styles.revealIdText]}>{showFullUploadId ? 'Ẩn mã phiên' : 'Hiện mã phiên đầy đủ để đối soát'}</Text>
         </Pressable>
       </View>
-      </CrewContentTransition> : null}
+      </DroneContentTransition> : null}
     </Card>
     <DroneDatasetReadbackPanel compact onInputFocusChange={focused => { datasetFocused.current = focused; revealDataset(); }} />
     </> : null}
     {busy ? <Text>Đang đọc dữ liệu máy chủ…</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
     </View>
-    </CrewContentTransition>
+    </DroneContentTransition>
     </ScrollView>
   </SafeAreaScreen>
   </KeyboardAvoidingView>;

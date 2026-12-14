@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -9,6 +9,11 @@ import { Card } from '../../src/components/Card';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
+import {
+  getMyPhoneNumberReal,
+  getMyProfileReal,
+  saveMyProfileSequential,
+} from '../../src/api/profileApi';
 
 function normalizeName(name: string): string {
   return name.replace(/\s*\([^)]*\)/g, '').trim();
@@ -22,10 +27,92 @@ export default function DroneProfileScreen() {
   const employeeCode = user?.employee_code?.trim() || '';
 
   const [infoVisible, setInfoVisible] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileEtag, setProfileEtag] = useState<string | null>(null);
+  const [currentDisplayName, setCurrentDisplayName] = useState(normalizeName(user?.full_name ?? ''));
+  const [draftDisplayName, setDraftDisplayName] = useState(normalizeName(user?.full_name ?? ''));
+  const [currentPhoneNumber, setCurrentPhoneNumber] = useState('');
+  const [draftPhoneNumber, setDraftPhoneNumber] = useState('');
+  const [profileMessage, setProfileMessage] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [pendingKeys, setPendingKeys] = useState<{ displayNameKey: string; phoneNumberKey: string } | undefined>(
+    undefined,
+  );
+
+  const loadRemoteProfile = useCallback(async () => {
+    setProfileLoading(true);
+    setProfileError(null);
+    setProfileMessage(null);
+    try {
+      const [profileRes, phoneRes] = await Promise.all([getMyProfileReal(), getMyPhoneNumberReal()]);
+      const name = profileRes.data?.displayName?.trim() || normalizeName(user?.full_name ?? '');
+      const phone = phoneRes.data?.phoneNumber?.trim() || '';
+      setCurrentDisplayName(name);
+      setDraftDisplayName(name);
+      setCurrentPhoneNumber(phone);
+      setDraftPhoneNumber(phone);
+      setProfileEtag(profileRes.etag ?? phoneRes.etag ?? null);
+      setPendingKeys(undefined);
+    } catch {
+      setProfileError('Chưa tải được thông tin hồ sơ từ máy chủ. Bạn có thể thử tải lại.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [user?.full_name]);
+
+  const handleOpenInfo = () => {
+    setInfoVisible(true);
+    void loadRemoteProfile();
+  };
+
+  const handleSaveProfile = async () => {
+    if (profileSaving) return;
+    setProfileSaving(true);
+    setProfileError(null);
+    setProfileMessage(null);
+    try {
+      const result = await saveMyProfileSequential({
+        initialEtag: profileEtag ?? '',
+        currentDisplayName,
+        nextDisplayName: draftDisplayName,
+        currentPhoneNumber,
+        nextPhoneNumber: draftPhoneNumber,
+        displayNameKey: pendingKeys?.displayNameKey,
+        phoneNumberKey: pendingKeys?.phoneNumberKey,
+      });
+      setCurrentDisplayName(result.displayName);
+      setDraftDisplayName(result.displayName);
+      setCurrentPhoneNumber(result.phoneNumber);
+      setDraftPhoneNumber(result.phoneNumber);
+      if (result.latestEtag) setProfileEtag(result.latestEtag);
+
+      if (result.ok) {
+        setPendingKeys(undefined);
+        setProfileMessage(
+          result.savedDisplayName || result.savedPhoneNumber
+            ? 'Đã cập nhật hồ sơ thành công.'
+            : 'Không có thay đổi cần lưu.',
+        );
+      } else {
+        if (result.uncertainStep && result.idempotencyKeys) {
+          setPendingKeys(result.idempotencyKeys);
+        } else {
+          setPendingKeys(undefined);
+        }
+        setProfileError(result.message ?? 'Không thể cập nhật hồ sơ lúc này.');
+      }
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   const handleLogout = () => {
     logout();
     router.replace('/(auth)');
   };
+
+  const shownName = currentDisplayName || normalizeName(user?.full_name ?? '') || 'Phi công hiện trường';
 
   return (
     <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Hồ sơ" variant="operatorCompact" />}>
@@ -33,13 +120,10 @@ export default function DroneProfileScreen() {
       <View style={styles.profileHeader}>
         <View style={styles.avatarCircle}>
           <MaterialIcons name="person" size={40} color={colors.primary} />
-
         </View>
 
         <View style={styles.profileIdentity}>
-          <Text style={[typography.titleLg, styles.userName]}>
-            {normalizeName(user?.full_name ?? '') || 'Phi công hiện trường'}
-          </Text>
+          <Text style={[typography.titleLg, styles.userName]}>{shownName}</Text>
 
           {employeeCode ? <Text style={[typography.caption, styles.userSub]}>Mã NV: {employeeCode}</Text> : null}
 
@@ -55,7 +139,7 @@ export default function DroneProfileScreen() {
         <Pressable
           style={({ pressed }) => [styles.menuItem, pressed && { backgroundColor: operatorAppearance.pressed }]}
           android_ripple={{ color: operatorAppearance.pressed }}
-          onPress={() => setInfoVisible(true)}
+          onPress={handleOpenInfo}
           accessibilityRole="button"
         >
           <View style={styles.menuItemLeft}>
@@ -106,12 +190,10 @@ export default function DroneProfileScreen() {
           <Text style={[typography.labelLg, styles.logoutText]}>Đăng xuất tài khoản</Text>
         </Pressable>
 
-        <Text style={[typography.caption, styles.versionFootnote]}>
-          RoadGuard • Bê tông Hoàng Hải
-        </Text>
+        <Text style={[typography.caption, styles.versionFootnote]}>RoadGuard • Bê tông Hoàng Hải</Text>
       </View>
 
-      {/* Pilot Information Modal */}
+      {/* Pilot Profile Edit Modal (shared profileApi, UUID hidden) */}
       <Modal
         visible={infoVisible}
         transparent
@@ -121,7 +203,7 @@ export default function DroneProfileScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.infoModalCard, { paddingBottom: Math.max(spacing.lg, insets.bottom), marginTop: insets.top }]}>
             <View style={styles.infoModalHeader}>
-              <Text style={[typography.titleMd, styles.infoModalTitle]}>Thông tin phi công</Text>
+              <Text style={[typography.titleMd, styles.infoModalTitle]}>Sửa hồ sơ phi công</Text>
               <Pressable
                 style={styles.infoModalCloseBtn}
                 onPress={() => setInfoVisible(false)}
@@ -132,32 +214,95 @@ export default function DroneProfileScreen() {
               </Pressable>
             </View>
 
-            <ScrollView style={styles.infoModalScroll} contentContainerStyle={styles.infoModalBody}>
+            <ScrollView style={styles.infoModalScroll} contentContainerStyle={styles.infoModalBody} keyboardShouldPersistTaps="handled">
+              {profileLoading ? (
+                <View style={styles.loadingRow}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={[typography.caption, styles.infoLabel]}>Đang tải hồ sơ…</Text>
+                </View>
+              ) : null}
+
               <View style={styles.infoRow}>
                 <Text style={[typography.caption, styles.infoLabel]}>Họ và tên</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {normalizeName(user?.full_name ?? '') || 'Phi công hiện trường'}
-                </Text>
+                <TextInput
+                  style={styles.profileInput}
+                  accessibilityLabel="Họ và tên"
+                  value={draftDisplayName}
+                  editable={!profileSaving && !profileLoading}
+                  onChangeText={(value) => {
+                    setDraftDisplayName(value);
+                    setProfileError(null);
+                    setProfileMessage(null);
+                  }}
+                  placeholder="Nhập họ và tên"
+                  placeholderTextColor={colors.secondary}
+                />
               </View>
 
-              {employeeCode ? <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Mã nhân viên</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>{employeeCode}</Text>
-              </View> : null}
+              <View style={styles.infoRow}>
+                <Text style={[typography.caption, styles.infoLabel]}>Số điện thoại</Text>
+                <TextInput
+                  style={styles.profileInput}
+                  accessibilityLabel="Số điện thoại"
+                  keyboardType="phone-pad"
+                  value={draftPhoneNumber}
+                  editable={!profileSaving && !profileLoading}
+                  onChangeText={(value) => {
+                    setDraftPhoneNumber(value);
+                    setProfileError(null);
+                    setProfileMessage(null);
+                  }}
+                  placeholder="Nhập số điện thoại"
+                  placeholderTextColor={colors.secondary}
+                />
+              </View>
+
+              {employeeCode ? (
+                <View style={styles.infoRow}>
+                  <Text style={[typography.caption, styles.infoLabel]}>Mã nhân viên</Text>
+                  <Text style={[typography.bodyMd, styles.infoValue]}>{employeeCode}</Text>
+                </View>
+              ) : null}
+
               <View style={styles.infoRow}>
                 <Text style={[typography.caption, styles.infoLabel]}>Vai trò</Text>
                 <Text style={[typography.bodyMd, styles.infoValue]}>Phi công hiện trường</Text>
               </View>
 
+              {profileError ? (
+                <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>
+                  {profileError}
+                </Text>
+              ) : null}
+              {profileMessage ? (
+                <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.successText]}>
+                  {profileMessage}
+                </Text>
+              ) : null}
             </ScrollView>
 
-            <Pressable
-              style={styles.infoModalFooterBtn}
-              onPress={() => setInfoVisible(false)}
-              accessibilityRole="button"
-            >
-              <Text style={[typography.labelLg, styles.infoModalFooterText]}>Đóng</Text>
-            </Pressable>
+            <View style={styles.modalActions}>
+              <Pressable
+                style={[styles.infoModalSecondaryBtn, (profileLoading || profileSaving) && styles.disabledBtn]}
+                disabled={profileLoading || profileSaving}
+                onPress={() => void loadRemoteProfile()}
+                accessibilityRole="button"
+                accessibilityLabel="Tải lại hồ sơ"
+              >
+                <Text style={[typography.labelLg, styles.infoModalSecondaryText]}>Tải lại</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.infoModalFooterBtn, (profileLoading || profileSaving) && styles.disabledBtn]}
+                disabled={profileLoading || profileSaving}
+                onPress={() => void handleSaveProfile()}
+                accessibilityRole="button"
+                accessibilityLabel="Lưu hồ sơ"
+              >
+                <Text style={[typography.labelLg, styles.infoModalFooterText]}>
+                  {profileSaving ? 'Đang lưu…' : 'Lưu thay đổi'}
+                </Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>
@@ -166,20 +311,6 @@ export default function DroneProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  toast: {
-    backgroundColor: colors.neutral,
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  toastText: {
-    color: colors.surface,
-    fontSize: 12,
-    flex: 1,
-  },
   profileHeader: {
     alignItems: 'center',
     padding: 20,
@@ -199,19 +330,6 @@ const styles = StyleSheet.create({
     position: 'relative',
     flexShrink: 0,
     marginBottom: 12,
-  },
-  verifiedCheck: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 22,
-    height: 22,
-    borderRadius: radius.full,
-    backgroundColor: colors.success,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.surface,
   },
   userName: {
     color: colors.neutral,
@@ -244,62 +362,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     fontFamily: 'Roboto',
-  },
-  statsCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    marginBottom: spacing.sm,
-    ...operatorAppearance.card,
-  },
-  statItem: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  statNumber: {
-    color: colors.neutral,
-  },
-  statSuccess: {
-    color: colors.success,
-  },
-  statLabel: {
-    color: colors.secondary,
-    marginTop: 2,
-  },
-  statDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: colors.border,
-  },
-  deviceCard: {
-    marginBottom: spacing.sm,
-    gap: spacing.xs,
-  },
-  deviceHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: spacing.xs,
-  },
-  deviceTitle: {
-    color: colors.secondary,
-  },
-  deviceList: {
-    gap: 8,
-  },
-  deviceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceAlt,
-    padding: spacing.xs,
-    borderRadius: radius.sm,
-  },
-  deviceName: {
-    color: colors.neutral,
-    fontSize: 13,
-    flex: 1,
   },
   menuCard: {
     ...operatorAppearance.card,
@@ -409,21 +471,65 @@ const styles = StyleSheet.create({
   infoModalBody: {
     gap: spacing.sm,
   },
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
   infoRow: {
     borderBottomWidth: 1,
     borderBottomColor: colors.surfaceAlt,
     paddingBottom: spacing.xs,
+    gap: 4,
   },
   infoLabel: {
     color: colors.secondary,
-    marginBottom: 2,
   },
   infoValue: {
     color: colors.neutral,
     fontVariant: ['tabular-nums'],
     fontFamily: 'Roboto-Medium',
   },
+  profileInput: {
+    ...typography.bodyMd,
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    backgroundColor: colors.surface,
+    color: colors.neutral,
+  },
+  errorText: {
+    color: colors.error,
+    lineHeight: 19,
+  },
+  successText: {
+    color: colors.success,
+    lineHeight: 19,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  infoModalSecondaryBtn: {
+    flex: 1,
+    minHeight: 48,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoModalSecondaryText: {
+    color: colors.neutral,
+    fontFamily: 'Roboto-Medium',
+  },
   infoModalFooterBtn: {
+    flex: 2,
     minHeight: 48,
     backgroundColor: colors.primary,
     borderWidth: 1,
@@ -432,10 +538,12 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: spacing.xs,
   },
   infoModalFooterText: {
     color: colors.onPrimary,
     fontFamily: 'Roboto-Medium',
+  },
+  disabledBtn: {
+    opacity: 0.6,
   },
 });

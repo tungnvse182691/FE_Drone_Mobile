@@ -2,7 +2,7 @@ import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { useAuthStore } from '../../src/store/auth';
 import React, { useCallback, useRef, useState } from 'react';
-import { ImageBackground, ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ImageBackground, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -33,18 +33,6 @@ import { parseProblemDetails } from '../../src/api/problemDetails';
 import { DroneTaskCommandPanel } from '../../src/components/drone/DroneTaskCommandPanel';
 import { OperatorSubmittedVideos } from '../../src/components/drone/OperatorSubmittedVideos';
 
-const ACCESS_POINT_SOURCE_LABEL: Record<string, string> = {
-  PLANNED_RENDEZVOUS: 'Theo kế hoạch',
-  MANUAL: 'Điểm tiếp cận do quản lý cung cấp',
-  SURVEY: 'Theo khảo sát',
-  EXIF: 'Theo thông tin ảnh',
-  DERIVED: 'Theo dữ liệu tính toán',
-};
-
-function formatCoordinates(longitude: number, latitude: number): string {
-  return `${Math.abs(latitude).toFixed(6)}°${latitude < 0 ? 'N' : 'B'}, ${Math.abs(longitude).toFixed(6)}°${longitude < 0 ? 'T' : 'Đ'}`;
-}
-
 function operatorErrorMessage(error: unknown): string {
   const response = (error as { response?: { status?: number; data?: unknown } }).response;
   const code = parseProblemDetails(response?.data).code;
@@ -69,7 +57,6 @@ export default function DroneRequestDetailScreen() {
   const [workCachedAt, setWorkCachedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [acceptError, setAcceptError] = useState<string | null>(null);
   const [workError, setWorkError] = useState<string | null>(null);
   const [workLoading, setWorkLoading] = useState(false);
   const loadSerial = useRef(0);
@@ -127,17 +114,6 @@ export default function DroneRequestDetailScreen() {
   const canOpenDecline = !!scope.key && dataScope === scope.key && !loading && !!task &&
     task.id === target && task.operatorId === useAuthStore.getState().user?.id &&
     !!task.version && etag === `"${task.version}"` && operatorTaskCanRespond(task.status);
-  const point = workPackage?.accessPoint?.point;
-  const accessPoint = point && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90 && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180 ? workPackage!.accessPoint : null;
-
-  const handleOpenGoogleMaps = () => {
-    if (!scope.capture()() || !accessPoint) {
-      return;
-    }
-    // US-40, BR-38: Dẫn đường WGS84 tới Điểm tiếp cận cất/hạ cánh (Access Point)
-    const url = `https://www.google.com/maps/dir/?api=1&destination=${accessPoint.point.latitude},${accessPoint.point.longitude}`;
-    Linking.openURL(url).catch(() => { if (scope.capture()()) setAcceptError('Không mở được ứng dụng bản đồ.'); });
-  };
 
 /**
  * Từ chối nhiệm vụ được tách sang màn O-04 (`request-decline`) để gọi đúng contract
@@ -251,55 +227,11 @@ export default function DroneRequestDetailScreen() {
             }} /> : null}
         </Card> : null}
 
-        {workLoading || workError || workPackage?.accessPoint != null ? <Card style={styles.accessPointCard}>
-          <View style={styles.accessPointHeader}>
-            <View style={styles.accessPointHeaderLeft}>
-              <Text style={[typography.titleMd, styles.accessPointHeaderTitle]}>
-                Điểm tiếp cận
-              </Text>
-            </View>
-          </View>
-
-          {workLoading ? <Text>Đang đọc gói công việc…</Text> : workError ? <View>
-            <Text accessibilityRole="alert">{workError}</Text>
+        {workLoading || workError ? <Card style={styles.scopeCard}>
+          {workLoading ? <Text style={typography.bodyMd}>Đang đọc gói công việc…</Text> : <View style={{ gap: 8 }}>
+            <Text accessibilityRole="alert" style={typography.bodyMd}>{workError}</Text>
             <Button appearance="warm" title="Thử lại gói công việc" variant="secondary" onPress={() => void loadWorkPackage()} />
-          </View> : accessPoint ? (
-            <>
-              <View style={styles.accessPointBody}>
-                <View style={styles.accessPointDetailRow}>
-                  <Text style={[typography.caption, styles.accessPointCoord]}>
-                    Tọa độ WGS84:{' '}
-                    <Text style={styles.boldCoord}>
-                      {formatCoordinates(accessPoint.point.longitude, accessPoint.point.latitude)}
-                    </Text>
-                  </Text>
-                </View>
-                <View style={styles.accessPointDetailRow}>
-                  <Text style={[typography.caption, styles.accessPointDesc]}>
-                    {ACCESS_POINT_SOURCE_LABEL[accessPoint.source] ?? 'Theo dữ liệu máy chủ'}
-                  </Text>
-                </View>
-              </View>
-
-              <AnimatedPressable
-                android_ripple={{ color: operatorAppearance.pressed }}
-                style={styles.navMapButton}
-                onPress={handleOpenGoogleMaps}
-                accessibilityRole="button"
-              >
-                <MaterialIcons name="near-me" size={18} color="#526170" />
-                <Text style={[typography.labelLg, styles.navMapButtonText]}>
-                  Dẫn đường bằng Google Maps
-                </Text>
-              </AnimatedPressable>
-            </>
-          ) : (
-            <View style={styles.accessPointBody}>
-              <Text style={[typography.caption, styles.accessPointDesc]}>
-                Tọa độ điểm tiếp cận không hợp lệ. Không thể mở dẫn đường; vui lòng liên hệ PM.
-              </Text>
-            </View>
-          )}
+          </View>}
         </Card> : null}
 
         <View style={styles.actionContainer}>
@@ -396,7 +328,6 @@ export default function DroneRequestDetailScreen() {
           <MaterialIcons name={commandsExpanded ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
         </Pressable> : null}
       </> : null}
-      {acceptError ? <Text accessibilityRole="alert">{acceptError}</Text> : null}
     </SafeAreaScreen>
   );
 }
@@ -430,17 +361,6 @@ const styles = StyleSheet.create({
   sectionTitle: { color: colors.neutral, marginBottom: spacing.sm },
   supplementText: { color: colors.secondary, marginVertical: spacing.sm },
   scopeCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12 },
-  accessPointCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, padding: 16 },
-  accessPointHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.xs },
-  accessPointHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flex: 1 },
-  accessPointHeaderTitle: { flex: 1, color: colors.neutral, lineHeight: 24 },
-  accessPointBody: { gap: 8, marginVertical: 8 },
-  accessPointDetailRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  accessPointDesc: { ...typography.bodyMd, color: colors.secondary, flex: 1, lineHeight: 21 },
-  accessPointCoord: { ...typography.bodyMd, color: colors.secondary, flex: 1, lineHeight: 21 },
-  boldCoord: { color: colors.neutral, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'] },
-  navMapButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.shell, marginTop: 4, overflow: 'hidden' },
-  navMapButtonText: { ...typography.bodyMd, color: colors.neutral, flexShrink: 1, lineHeight: 21, textAlign: 'center' },
   technicalCard: { ...operatorAppearance.card, borderRadius: 16, borderColor: colors.border, marginBottom: 12, paddingVertical: 4 },
   techDetailBox: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16, paddingBottom: 16, marginTop: 4, gap: 12 },
   techRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12, rowGap: 4 },

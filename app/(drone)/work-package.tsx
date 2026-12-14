@@ -36,18 +36,6 @@ function formatDateTime(iso: string | null): string {
   })}`;
 }
 
-function formatCoord(longitude: number, latitude: number): string {
-  return `${Math.abs(latitude).toFixed(6)}°${latitude < 0 ? 'N' : 'B'}, ${Math.abs(longitude).toFixed(6)}°${longitude < 0 ? 'T' : 'Đ'}`;
-}
-
-const ACCESS_POINT_SOURCE_LABEL: Record<string, string> = {
-  PLANNED_RENDEZVOUS: 'Theo kế hoạch',
-  MANUAL: 'Do quản lý cung cấp',
-  SURVEY: 'Theo khảo sát',
-  EXIF: 'Theo thông tin ảnh',
-  DERIVED: 'Theo dữ liệu tính toán',
-};
-
 const METADATA_STATUS_LABEL: Record<string, string> = {
   Approved: 'Đã duyệt',
   Pending: 'Chờ duyệt',
@@ -101,11 +89,6 @@ export default function DroneWorkPackageScreen() {
       );
     }
 
-    const point = workPackage.accessPoint?.point;
-    const accessPoint = point && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90 && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180 ? workPackage.accessPoint : null;
-    const accessSourceLabel = accessPoint
-      ? ACCESS_POINT_SOURCE_LABEL[accessPoint.source]
-      : undefined;
     const geometryGroups = workPackage.geometryRefs.map(ref => {
       const geometry = geometries.find(entry => entry.route.routeVersionId === ref.routeVersionId && entry.segmentSet.id === ref.segmentSetId);
       const pinnedIds = new Set(ref.segmentIds);
@@ -145,49 +128,18 @@ export default function DroneWorkPackageScreen() {
             <View style={styles.mapEntryIcon}><MaterialIcons name="map" size={26} color={colors.primary} /></View>
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={[typography.titleMd, { color: colors.primary }]}>Mở bản đồ</Text>
-              <Text style={[typography.caption, { color: colors.secondary }]}>Phân đoạn khảo sát và điểm tiếp cận</Text>
+              <Text style={[typography.caption, { color: colors.secondary }]}>Xem tuyến hai mép và các chặng bay được giao</Text>
             </View>
             <MaterialIcons name="chevron-right" size={24} color={colors.primary} />
           </AnimatedPressable>
         </Card>
 
         <Card style={styles.card}>
-          <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Hạn bay và điểm tiếp cận</Text></View>
-          <Text style={styles.groupLabel}>Thời hạn</Text>
+          <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Thời hạn bay</Text></View>
           <View style={styles.infoRow}>
             <Text style={[typography.bodyMd, styles.infoLabel]}>Hạn bay</Text>
             <Text style={[typography.bodyMd, styles.infoValue]}>{formatDateTime(workPackage.dueAt ?? null)}</Text>
           </View>
-          <View style={styles.divider} />
-          <Text style={styles.groupLabel}>Điểm tiếp cận</Text>
-          {accessPoint ? (
-            <>
-              <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Toạ độ WGS84</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {formatCoord(accessPoint.point.longitude, accessPoint.point.latitude)}
-                </Text>
-              </View>
-              {accessSourceLabel ? (
-                <View style={styles.infoRow}>
-                  <Text style={[typography.caption, styles.infoLabel]}>Nguồn</Text>
-                  <Text style={[typography.bodyMd, styles.infoValue]}>{accessSourceLabel}</Text>
-                </View>
-              ) : null}
-              <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Độ chính xác vị trí</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {typeof accessPoint.accuracyMeters === 'number' && Number.isFinite(accessPoint.accuracyMeters) && accessPoint.accuracyMeters >= 0
-                    ? `${accessPoint.accuracyMeters} m`
-                    : 'Chưa có dữ liệu độ chính xác'}
-                </Text>
-              </View>
-            </>
-          ) : (
-            <Text style={[typography.bodyMd, { color: colors.secondary }]}>
-              Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.
-            </Text>
-          )}
         </Card>
 
         {geometryGroups.some(group => group.geometry) ? (
