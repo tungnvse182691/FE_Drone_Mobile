@@ -39,8 +39,12 @@ export default function ReporterReportDetailScreen() {
   const query = useQuery({
     queryKey: ['reporter-detail', scope, reportId], enabled, retry: false, gcTime: 0,
     queryFn: async ({ signal }) => {
-      const result = await getOwnReportReal(reportId, signal);
-      return { ...result, report: { ...result.report, evidence: await resolveReporterEvidence(result.report) } };
+      const trace = createCrewEvidencePreviewTrace('Reporter');
+      const endReport = trace?.begin('report-detail');
+      const result = await getOwnReportReal(reportId, signal).finally(() => endReport?.());
+      const endBinding = trace?.begin('local-binding');
+      const evidence = await resolveReporterEvidence(result.report).finally(() => endBinding?.());
+      return { ...result, report: { ...result.report, evidence } };
     },
   });
   const { refetch } = query;
@@ -218,7 +222,7 @@ function EvidenceGallery({ items, scope, reportId, viewer, checking }: {
 function EvidencePreview({ scope, reportId, evidenceId, publication, source, viewer, checking }: {
   scope: string; reportId: string; evidenceId: string;
   publication?: { id: string; report: OwnReportDto };
-  source?: Pick<ReporterEvidence, 'fileId' | 'fileVersion'>;
+  source?: Pick<ReporterEvidence, 'fileId' | 'fileVersion' | 'localPreview'>;
   viewer: EvidenceViewer;
   checking?: boolean;
 }) {
@@ -273,7 +277,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication, source, vie
       const result = await (publication
         ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal, onProgress, trace)
         : source?.fileVersion && source.fileId
-          ? openPrivateReportPreview(reportId, evidenceId, { scope, fileId: source.fileId, fileVersion: source.fileVersion }, controller.signal, onProgress, trace)
+          ? openPrivateReportPreview(reportId, evidenceId, { scope, fileId: source.fileId, fileVersion: source.fileVersion, localPreview: source.localPreview }, controller.signal, onProgress, trace)
           : downloadReportEvidenceReal(reportId, evidenceId, controller.signal, onProgress, trace));
       if (!isCurrent()) { if (result.discard) result.discard(); else result.release(); return; }
       preview.current = result;

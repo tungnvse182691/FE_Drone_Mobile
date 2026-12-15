@@ -32,6 +32,19 @@ test('roles survive restart and a new login of the same owner without borrowing 
  const result=await f.resolve()({id:'report',evidence:[f.secondary,f.primary]});
  assert.equal(result[0].captureRole,'PRIMARY');assert.equal(result[0].location,null);
 });
+test('only a verified plaintext original with matching draft and upload lineage is offered for playback',async()=>{
+ const f=fixture();
+ const original={uri:'file:///private/original.jpg',fileName:'original.jpg',mediaType:'image/jpeg',sizeBytes:20,checksumSha256:'a'.repeat(64)};
+ Object.assign(f.draft.photos[0],original,{storagePolicy:'REPORTER_PRIVATE_PLAINTEXT_V1'});
+ Object.assign(f.ledger[0],{uri_local:original.uri,file_name:original.fileName,media_type:original.mediaType,size_bytes:original.sizeBytes,
+   checksum_sha256:original.checksumSha256,media_state:'VERIFIED',media_vault:'"REPORTER_PRIVATE_PLAINTEXT_V1"'});
+ const resolve=()=>f.resolve()({id:'report',evidence:[f.primary]});
+ assert.deepEqual((await resolve())[0].localPreview,original);
+ f.ledger[0].media_vault='{}';
+ assert.equal((await resolve())[0].localPreview,undefined);
+ f.ledger[0].media_vault='"REPORTER_PRIVATE_PLAINTEXT_V1"';f.ledger[0].checksum_sha256='b'.repeat(64);
+ assert.equal((await resolve())[0].localPreview,undefined);
+});
 for(const gap of ['owner','environment','unretired','version','item','report','conflict'])test('unproven local binding stays neutral: '+gap,async()=>{
  const f=fixture();
  if(gap==='owner')f.draft.ownerId='someone-else';

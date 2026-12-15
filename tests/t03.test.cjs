@@ -63,6 +63,55 @@ test('T03 list sends opaque cursor, page size and cancellation signal',async()=>
   await h.api.listMyReportsReal({cursor:'opaque+/=',pageSize:20,signal});
   assert.equal(h.calls[0][0],'/reports');assert.equal(h.calls[0][1].params.cursor,'opaque+/=');assert.equal(h.calls[0][1].signal,signal);
 });
+test('T03 uses the enrolled app-private original only after both current permissions and checksum match', async () => {
+  const h = harness(), bytes = Uint8Array.of(1, 2, 3);
+  const mediaType = 'image/jpeg', fileId = 'file', fileVersion = 'version';
+  const checksumSha256 = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const scope = JSON.stringify(['actor-a', 'session-a']);
+  const auth = { token: scope, user: { id: 'actor-a' } };
+  const fileName = '320d4411-abcd-4333-aabc-8841e1b63c4e.jpg';
+  const localPreview = { uri: 'file:///private/documents/reporter-photos-v1/' + fileName,
+    fileName, mediaType, sizeBytes: bytes.length, checksumSha256 };
+  const { File, Paths } = h.modules['expo-file-system'];
+  h.files.set(localPreview.uri, Buffer.from(bytes));
+  const cache = loadPreviewModule('reporterEvidencePreview', {
+    ...h.modules,
+    'expo-file-system': {
+      File: class extends File {
+        constructor(...segments) { super(segments.join('/')); }
+      },
+      Paths: { ...Paths, document: 'file:///private/documents' },
+    },
+    '../store/auth': { useAuthStore: { getState: () => auth, subscribe() {} } },
+    './authApi': { passwordSessionIdentity: token => token },
+    './client': { apiClient: { defaults: { baseURL: 'qa' } } },
+    './reporterApi': h.api,
+    './uploads': {
+      isReporterSession: () => true,
+      getReporterFileMetadata: async () => ({ id: fileId, status: 'VERIFIED', version: fileVersion, mediaType, sizeBytes: bytes.length, checksumSha256 }),
+      sha256HexOfBytes: async value => require('node:crypto').createHash('sha256').update(value).digest('hex'),
+    },
+  });
+  let allowed = true;
+  h.respond(async path => path === '/reports/r' ?
+    { data: { id: 'r', evidence: allowed ? [{ id: 'e', fileId, fileVersion }] : [] }, headers: {} } :
+    { status: 200, data: bytes.buffer, headers: { 'content-type': mediaType } });
+  const open = () => cache.openPrivateReportPreview('r', 'e', { scope, fileId, fileVersion, localPreview });
+  const local = await open();
+  assert.equal(local.uri, localPreview.uri);
+  local.release();
+  assert.equal(h.fetchCalls.length, 0);
+  allowed = false;
+  await assert.rejects(open(), /reporter_preview_access/);
+  assert.equal(h.fetchCalls.length, 0);
+  allowed = true;
+  h.files.set(localPreview.uri, Buffer.from([4, 5, 6]));
+  const remote = await open();
+  assert.notEqual(remote.uri, localPreview.uri);
+  assert.equal(h.fetchCalls.length, 1);
+  remote.discard();
+  assert.deepEqual(h.files.get(localPreview.uri), Buffer.from([4, 5, 6]));
+});
 test('T03 pagination loads second page, deduplicates IDs, refreshes and isolates sessions',async()=>{
   const h=harness();let revision=1;
   h.respond(async(_,{params})=>({data:params.cursor?{items:[{id:'b'},{id:'a'}],nextCursor:null}:{items:[{id:'a',revision}],nextCursor:'page2'}}));

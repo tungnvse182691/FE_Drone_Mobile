@@ -21,7 +21,7 @@ export function sweepEvidencePreviewFiles() {
   } catch { /* A missing/unavailable cache is handled by the normal preview write. */ }
 }
 
-export function createEvidencePreviewFiles<T>(dispose: (value: T) => void) {
+export function createEvidencePreviewFiles<T>(dispose: (value: T) => void, retentionMs = RETENTION_MS) {
   const entries = new Map<string, { value: T; expires: number; timer: ReturnType<typeof setTimeout> }>();
   const take = (key: string) => {
     const entry = entries.get(key);
@@ -45,8 +45,8 @@ export function createEvidencePreviewFiles<T>(dispose: (value: T) => void) {
       discard(key);
       const oldest = entries.keys().next().value;
       if (entries.size >= MAX_RETAINED && oldest !== undefined) discard(oldest);
-      const timer = setTimeout(() => discard(key), RETENTION_MS);
-      entries.set(key, { value, timer, expires: Date.now() + RETENTION_MS });
+      const timer = setTimeout(() => discard(key), retentionMs);
+      entries.set(key, { value, timer, expires: Date.now() + retentionMs });
     },
   };
 }

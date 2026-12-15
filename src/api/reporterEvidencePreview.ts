@@ -1,5 +1,6 @@
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { useAuthStore } from '../store/auth';
+import type { ReporterLocalPreview } from '../store/reporterEvidence';
 import type { CrewEvidencePreviewTrace } from '../utils/crewEvidencePreviewTrace';
 import { passwordSessionIdentity } from './authApi';
 import { apiClient } from './client';
@@ -16,12 +17,37 @@ function reporterPartition() {
 }
 
 type Retained = { partition: string; preview: ReporterEvidencePreview };
-const previews = createEvidencePreviewFiles<Retained>(entry => entry.preview.release());
+const previews = createEvidencePreviewFiles<Retained>(entry => entry.preview.release(), 10 * 60_000);
 useAuthStore.subscribe(() => previews.clear(entry => entry.partition !== JSON.stringify(reporterPartition())));
+
+function originalFile(original?: ReporterLocalPreview): File | undefined {
+  if (!original || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(jpg|png)$/i.test(original.fileName) ||
+      !Number.isSafeInteger(original.sizeBytes) || original.sizeBytes <= 0 || original.sizeBytes > EVIDENCE_PHOTO_MAX_BYTES) return;
+  try {
+    const file = new File(Paths.document, 'reporter-photos-v1', original.fileName);
+    if (file.uri === original.uri && file.exists && file.size === original.sizeBytes) return file;
+  } catch { /* An unavailable original can be fetched through the report. */ }
+}
+
+async function matchesBytes(file: File, size: number, digest: string, check: () => void, trace?: CrewEvidencePreviewTrace) {
+  try {
+    if (!file.exists || file.size !== size) return false;
+    const endRead = trace?.begin('file-read', { bytes: size });
+    const bytes = await file.bytes().finally(() => endRead?.());
+    try {
+      check();
+      if (bytes.byteLength !== size) return false;
+      const endHash = trace?.begin('file-checksum');
+      const checksum = await sha256HexOfBytes(bytes).finally(() => endHash?.());
+      check();
+      return checksum === digest;
+    } finally { bytes.fill(0); }
+  } catch { check(); return false; }
+}
 
 /** Only the direct, versioned evidence of an owned report has a metadata-only recheck. */
 export async function openPrivateReportPreview(reportId: string, evidenceId: string,
-  source: { scope: string; fileId: string; fileVersion: string }, signal?: AbortSignal,
+  source: { scope: string; fileId: string; fileVersion: string; localPreview?: ReporterLocalPreview }, signal?: AbortSignal,
   onProgress?: (percent: number) => void, trace?: CrewEvidencePreviewTrace): Promise<ReporterEvidencePreview> {
   const context = reporterPartition();
   const partition = JSON.stringify(context);
@@ -32,43 +58,46 @@ export async function openPrivateReportPreview(reportId: string, evidenceId: str
   const retained = previews.take(key);
   let preview = retained?.preview;
   try {
-    if (preview) {
+    const original = source.localPreview;
+    const originalBytes = originalFile(original);
+    if (preview || originalBytes) {
       const end = trace?.begin('cache-authority');
       try {
-        const { report } = await getOwnReportReal(reportId, signal, evidenceMetadataRequest);
+        const endReport = trace?.begin('report-authority');
+        const endMetadata = trace?.begin('file-metadata');
+        const [{ report }, metadata] = await Promise.all([
+          getOwnReportReal(reportId, signal, evidenceMetadataRequest).finally(() => endReport?.()),
+          getReporterFileMetadata(source.fileId, { ...evidenceMetadataRequest, signal }).finally(() => endMetadata?.()),
+        ]);
         check();
         if (report.id !== reportId || !report.evidence?.some(item =>
           item.id === evidenceId && item.fileId === source.fileId && item.fileVersion === source.fileVersion)) {
           throw Error('reporter_preview_access');
         }
-        const metadata = await getReporterFileMetadata(source.fileId, { ...evidenceMetadataRequest, signal });
-        check();
         if (metadata?.id !== source.fileId || metadata.status !== 'VERIFIED' || metadata.version !== source.fileVersion ||
             !metadata.checksumSha256 || !/^[a-f0-9]{64}$/i.test(metadata.checksumSha256)) {
           throw Error('reporter_preview_access');
         }
-        const file = new File(preview.uri);
-        let matches = false;
-        if (metadata.mediaType === preview.mediaType && Number.isSafeInteger(metadata.sizeBytes) &&
-            metadata.sizeBytes > 0 && metadata.sizeBytes <= EVIDENCE_PHOTO_MAX_BYTES) {
-          try {
-            if (file.exists && file.size === metadata.sizeBytes) {
-              const bytes = await file.bytes();
-              try {
-                check();
-                matches = bytes.byteLength === metadata.sizeBytes &&
-                  await sha256HexOfBytes(bytes) === metadata.checksumSha256.toLowerCase();
-              } finally { bytes.fill(0); }
-            }
-          } catch { check(); }
+        const { sizeBytes, mediaType } = metadata;
+        const digest = metadata.checksumSha256.toLowerCase();
+        if (original && originalBytes && original.mediaType === mediaType && original.sizeBytes === sizeBytes &&
+            original.checksumSha256 === digest && await matchesBytes(originalBytes, sizeBytes, digest, check, trace)) {
+          check();
+          preview?.release();
+          trace?.log('local-hit', { bytes: sizeBytes });
+          // The upload original outlives the viewer. Only disposable copies are evicted.
+          return { uri: originalBytes.uri, mediaType, release() {} };
         }
         check();
-        if (!matches) {
+        if (preview && (mediaType !== preview.mediaType || !Number.isSafeInteger(sizeBytes) ||
+            sizeBytes <= 0 || sizeBytes > EVIDENCE_PHOTO_MAX_BYTES ||
+            !await matchesBytes(new File(preview.uri), sizeBytes, digest, check, trace))) {
           preview.release();
           preview = undefined;
         }
       } finally { end?.(); }
     }
+    check();
     trace?.log(preview ? 'cache-hit' : 'cache-miss');
     const result = preview ?? await downloadReportEvidenceReal(reportId, evidenceId, signal, onProgress, trace);
     preview = result;
