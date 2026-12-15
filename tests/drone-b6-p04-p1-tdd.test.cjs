@@ -107,7 +107,7 @@ function mountDroneScreen(file, options = {}) {
 // P0.4 · Drone nộp clip thật từ bộ chọn tệp (UI-driven TDD)
 // =============================================================================
 
-test('P0.4 Android storage mock resumes acknowledged parts and the exact pending M18 after fresh runtimes', withTestFixture('b6-restart', async fixture => {
+for (const remoteAccepted of [false, true]) test(`B6 same-account restart resumes multipart and ${remoteAccepted ? 'observes M18 without a second POST' : 'replays the exact pending M18'}`, withTestFixture('b6-restart', async fixture => {
   const databasePath = path.join(fixture.directory(), 'journal.db');
   const bytes = originalMp4Bytes(0, 17, 42, 255, 127);
   const sourceUri = 'content://fixture/drone.mp4';
@@ -119,12 +119,14 @@ test('P0.4 Android storage mock resumes acknowledged parts and the exact pending
   const calls = [];
   let rejectPartTwo = true;
   let lostAttach = true;
+  let multipartComplete = false;
+  let showServerClip = false;
 
-  function launch({ name, etag = '"e1"', recoverPendingClip } = {}) {
+  function launch({ name, etag = '"e1"', recoverPendingClip, sid = 'fixture-session' } = {}) {
     const disk = fixture.openDatabase(databasePath);
     disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
     const db = {
-      getFirstAsync: async (sql, ...values) => disk.prepare(sql).get(...values),
+      getAllAsync: async (sql, ...values) => disk.prepare(sql).all(...values),
       runAsync: async (sql, ...values) => disk.prepare(sql).run(...values),
     };
     const h = harness({ verifiedR4BaseURL: 'fixture-env', modules: {
@@ -144,7 +146,10 @@ test('P0.4 Android storage mock resumes acknowledged parts and the exact pending
       calls.push(['POST', url, JSON.parse(JSON.stringify(body)), config.headers]);
       if (url === '/uploads') return { data: { ...session, status: 'UPLOADING' } };
       if (url.endsWith('/part-urls')) return { data: { parts: body.partNumbers.map(partNumber => ({ partNumber, url: `https://storage.invalid/${partNumber}` })) } };
-      if (url.endsWith('/complete')) return { data: { ...session, status: 'VERIFYING' } };
+      if (url.endsWith('/complete')) {
+        multipartComplete = true;
+        return { data: { ...session, status: 'VERIFYING' } };
+      }
       if (url === clipPath) {
         if (lostAttach) {
           lostAttach = false;
@@ -155,10 +160,13 @@ test('P0.4 Android storage mock resumes acknowledged parts and the exact pending
       throw Error(`unexpected POST ${url}`);
     };
     h.client.get = async (url) => {
-      if (url === `/uploads/${uploadId}`) return { data: { ...session, status: 'VERIFIED' } };
+      if (url === `/uploads/${uploadId}`) {
+        calls.push(['GET', url]);
+        return { data: { ...session, status: multipartComplete ? 'VERIFIED' : 'UPLOADING' } };
+      }
       if (url === `/files/${fileId}`) return { data: { id: fileId, version: 'fv1', status: 'VERIFIED', mediaType: 'video/mp4', sizeBytes: bytes.length, checksumSha256 } };
-      if (url === `${missionPath}/coverage`) return { data: { missionId: M1, legs: [], missingIntervals: [], complete: false } };
-      if (url === missionPath) return { headers: { etag }, data: { missionId: M1, state: 'IN_PROGRESS', version: 'mv1', uploadTargetId: UPLOAD_TARGET_ID, route: { geometryVersion: 'g-1' }, legs: [{ legId: LEG1_ID }], clips: [], supplements: [] } };
+      if (url === `${missionPath}/coverage`) return { data: { missionId: M1, legs: showServerClip ? [{ legId: LEG1_ID, clipId: CLIP3_ID, state: 'VALIDATING' }] : [], missingIntervals: [], complete: false } };
+      if (url === missionPath) return { headers: { etag }, data: { missionId: M1, state: 'IN_PROGRESS', version: 'mv1', uploadTargetId: UPLOAD_TARGET_ID, route: { geometryVersion: 'g-1' }, legs: [{ legId: LEG1_ID }], clips: showServerClip ? [{ legId: LEG1_ID, clipId: CLIP3_ID, videoFileId: fileId, state: 'VALIDATING' }] : [], supplements: [] } };
       throw Error(`unexpected GET ${url}`);
     };
     const current = () => h.getAuth().user?.id === OPERATOR_ID;
@@ -173,6 +181,7 @@ test('P0.4 Android storage mock resumes acknowledged parts and the exact pending
       },
       modules: { '../../src/hooks/useOperatorReadScope': { useOperatorReadScope: () => ({ key: 'drone', capture }) } },
     });
+    h.changeAuth({ ...h.getAuth(), token: h.jwt(OPERATOR_ID, sid) });
     s.render();
     return { s, disk };
   }
@@ -189,7 +198,7 @@ test('P0.4 Android storage mock resumes acknowledged parts and the exact pending
   first.s.unmount();
 
   rejectPartTwo = false;
-  const second = launch({ name: 'renamed.mp4' });
+  const second = launch({ name: 'renamed.mp4', sid: 'relogin-1' });
   await second.s.flush();
   await second.s.tap('b6-pick-video');
   await second.s.flush();
@@ -202,19 +211,21 @@ test('P0.4 Android storage mock resumes acknowledged parts and the exact pending
   assert.equal(calls.filter(call => call[0] === 'PUT' && call[1] === 1).length, 1);
   const complete = calls.find(call => call[1] === `/uploads/${uploadId}/complete`);
   assert.deepEqual(complete[2].parts.map(part => part.partNumber), [1, 2, 3]);
+  assert.ok(calls.findIndex(call => call[0] === 'GET' && call[1] === `/uploads/${uploadId}`) < calls.indexOf(complete));
   assert.doesNotMatch(second.disk.prepare('SELECT payload FROM local_draft').all().map(row => row.payload).join(''), /content:\/\/|storage\.invalid|signedUrl/i);
   second.s.unmount();
 
-  const third = launch({ etag: '"new-etag"', recoverPendingClip: 'yes' });
+  showServerClip = remoteAccepted;
+  const third = launch({ etag: '"new-etag"', recoverPendingClip: 'yes', sid: 'relogin-2' });
   await third.s.flush();
   assert.match(allText(third.s), /Kiểm tra lại yêu cầu/);
   assert.equal(calls.filter(call => call[1] === clipPath).length, 1, 'opening recovery never auto-sends');
   await third.s.tap('b6-submit-clip');
   await third.s.flush();
   const attaches = calls.filter(call => call[1] === clipPath);
-  assert.equal(attaches.length, 2);
-  assert.deepEqual(attaches[1], attaches[0]);
-  assert.match(allText(third.s), /Đã tiếp nhận/);
+  assert.equal(attaches.length, remoteAccepted ? 1 : 2);
+  if (!remoteAccepted) assert.deepEqual(attaches[1], attaches[0]);
+  assert.match(allText(third.s), remoteAccepted ? /Đã ghi nhận clip/ : /Đã tiếp nhận/);
   third.s.unmount();
 }));
 

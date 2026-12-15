@@ -584,7 +584,8 @@ export async function uploadB6MissionFileM25ToM29(
   const sizeBytes = input.source?.sizeBytes ?? input.bytes!.byteLength;
   assertCurrent();
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('b6_file_size_invalid');
-  const session = progress.session ?? await createB6MissionUploadSessionM25(
+  const savedSession = progress.session;
+  const session = savedSession ?? await createB6MissionUploadSessionM25(
     {
       purpose: input.purpose,
       projectId: input.projectId,
@@ -646,6 +647,15 @@ export async function uploadB6MissionFileM25ToM29(
   report('TRANSFER', transferStarted);
   const pending = Array.from({ length: totalParts }, (_, i) => i + 1).filter((n) => !acknowledged.has(n));
   if ((progress.completed || progress.completion) && pending.length > 0) throw new Error('b6_upload_ack_invalid');
+  let receipt: UploadSessionResponseDto | undefined;
+  if (savedSession && pending.length > 0) {
+    const current = await readSession();
+    if (current.status === 'VERIFYING' || current.status === 'VERIFIED') {
+      receipt = current;
+    } else if (current.status !== 'PENDING' && current.status !== 'UPLOADING') {
+      throw new Error('b6_upload_verification_pending');
+    }
+  }
 
   const prepareUrls = async (partNumbers: number[]) => {
     for (let attempt = 0; ; attempt++) {
@@ -719,7 +729,7 @@ export async function uploadB6MissionFileM25ToM29(
     }
   };
 
-  for (let start = 0; start < pending.length; start += PART_URL_WINDOW) {
+  for (let start = 0; !receipt && start < pending.length; start += PART_URL_WINDOW) {
     const batch = pending.slice(start, start + PART_URL_WINDOW);
     const urls = await prepareUrls(batch);
     let cursor = 0;
@@ -742,11 +752,10 @@ export async function uploadB6MissionFileM25ToM29(
     if (rejected) throw rejected.reason;
   }
 
-  if (acknowledgedBytes !== sizeBytes || acknowledged.size !== totalParts) throw new Error('b6_upload_ack_invalid');
+  if (!receipt && (acknowledgedBytes !== sizeBytes || acknowledged.size !== totalParts)) throw new Error('b6_upload_ack_invalid');
   const verificationStarted = Date.now();
   report('VERIFY', verificationStarted);
-  let receipt: UploadSessionResponseDto | undefined;
-  if (!progress.completed) {
+  if (!receipt && !progress.completed) {
     const current = progress.completion ? await readSession() : undefined;
     if (current?.status === 'VERIFYING' || current?.status === 'VERIFIED') {
       receipt = current;

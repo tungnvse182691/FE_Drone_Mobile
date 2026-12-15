@@ -23,7 +23,7 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
     const disk = fixture.openDatabase(dbPath);
     disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
     const db = {
-      getFirstAsync: async (sql, ...args) => disk.prepare(sql).get(...args),
+      getAllAsync: async (sql, ...args) => disk.prepare(sql).all(...args),
       runAsync: async (sql, ...args) => disk.prepare(sql).run(...args),
     };
     const h = harness({ modules: {
@@ -65,7 +65,13 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
   restarted.h.client.defaults.baseURL = 'fixture-env';
   restarted.h.changeAuth({ ...session, token: restarted.h.jwt(actor, 'other-password-session') });
   await assert.rejects(restored.readAttach(), /b6_journal_scope_changed/);
-  assert.equal(await restarted.api.openDroneB6Journal(scope, () => {}).readAttach(), null);
+  const relogged = restarted.api.openDroneB6Journal(scope, () => {});
+  assert.deepEqual(await relogged.readAttach(), { state: 'PENDING', request });
+  assert.equal((await relogged.readTransfer(scope, file)).idempotencyKey, uploadKey);
+  await relogged.saveAttach({ state: 'ACCEPTED', request });
+  const originalRows = restarted.disk.prepare('SELECT id FROM local_draft').all();
+  assert.equal(originalRows.length, 2);
+  assert.ok(originalRows.every(row => !row.id.includes('other-password-session')));
   restarted.h.logout();
   await assert.rejects(restored.readAttach(), /b6_journal_scope_changed/);
   restarted.h.login('DRONE_OPERATOR', '10000000-0000-4000-8000-000000000003');

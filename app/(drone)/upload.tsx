@@ -138,6 +138,7 @@ export default function DroneUploadScreen() {
   const [b6Timing, setB6Timing] = useState<B6UploadTiming | null>(null);
   const [b6Rate, setB6Rate] = useState<UploadRateSample | null>(null);
   const [b6Submitting, setB6Submitting] = useState(false);
+  const [b6Paused, setB6Paused] = useState(false);
   const [b6NeedsReload, setB6NeedsReload] = useState(false);
   const [b6RouteChanged, setB6RouteChanged] = useState(false);
   const [b6AttachAccepted, setB6AttachAccepted] = useState(false);
@@ -169,6 +170,7 @@ export default function DroneUploadScreen() {
     setB6RouteChanged(false);
     setB6AttachAccepted(false);
     setB6OutcomeUnknown(false);
+    setB6Paused(false);
     setB6StatusMessage(null);
     setB6ErrorMessage(null);
     setB6Coverage(null);
@@ -329,8 +331,32 @@ export default function DroneUploadScreen() {
     let replaying = false;
     b6LockRef.current = true;
     setB6Submitting(true);
+    setB6Paused(false);
     setB6ErrorMessage(null);
     setB6StatusMessage(null);
+
+    const observeAttach = async (request: AttachLegClipInputM18) => {
+      const [mission, coverage] = await Promise.all([
+        getDroneMissionDetailM16(projectId, missionId), readB6Coverage(),
+      ]);
+      assertCurrent();
+      if (mission.data.missionId !== missionId || mission.data.route.geometryVersion !== request.geometryVersion) return 'changed';
+      const clip = mission.data.clips.find(item => item.legId === legId);
+      if (clip && clip.videoFileId === request.videoFileId && clip.clipId !== request.replacesClipId) {
+        const observed = coverage?.missionId === missionId && coverage.legs.some(item => item.legId === legId && item.clipId === clip.clipId);
+        if (!observed) return 'unconfirmed';
+        await journal.saveAttach({ state: 'ACCEPTED', request });
+        assertCurrent();
+        b6PendingAttach.current = null;
+        setB6OutcomeUnknown(false);
+        setB6AttachAccepted(true);
+        setB6ErrorMessage(null);
+        setB6StatusMessage('Đã ghi nhận clip trên chặng. Xem kết quả ở phần đối soát độ phủ.');
+        return 'accepted';
+      }
+      const target = getDroneB6LegUpload(mission.data, legId, coverage ?? null);
+      return target && (target.replacesClipId ?? null) === (request.replacesClipId ?? null) ? 'writable' : 'changed';
+    };
 
     try {
       releaseJournal = journal.acquire();
@@ -372,6 +398,16 @@ export default function DroneUploadScreen() {
       }
       if (pending) {
         replaying = true;
+        let observed;
+        try { observed = await observeAttach(pending); }
+        catch (error) {
+          if (isCurrent() && !transfer.signal.aborted) setB6ErrorMessage(b6UploadFailureMessage(error));
+          return;
+        }
+        if (observed !== 'writable') {
+          if (observed !== 'accepted') setB6ErrorMessage('Chưa đối soát được yêu cầu với chặng hiện tại. Lệnh đã lưu vẫn được giữ.');
+          return;
+        }
         await dispatch(pending);
         return;
       }
@@ -389,7 +425,7 @@ export default function DroneUploadScreen() {
       let effectiveGeometryVersion = b6GeometryVersion.trim();
       let effectiveUploadTargetId = b6UploadTargetId.trim();
 
-      if (!isDroneB6MissionEtag(effectiveEtag) || !effectiveUploadTargetId || !effectiveGeometryVersion) {
+      if (previous?.state === 'REJECTED' || !isDroneB6MissionEtag(effectiveEtag) || !effectiveUploadTargetId || !effectiveGeometryVersion) {
         setB6StatusMessage('Đang tải phiên bản mới nhất của chuyến bay...');
         const refreshed = await reloadB6MissionVersion();
         assertCurrent();
@@ -476,27 +512,8 @@ export default function DroneUploadScreen() {
       } else if (pending && (replaying || classified.kind === 'UNKNOWN_OUTCOME')) {
         setB6OutcomeUnknown(true);
         setB6ErrorMessage('Chưa rõ máy chủ đã nhận clip. Đang đọc lại chuyến bay và độ phủ để đối soát.');
-        const [missionRead, coverageRead] = await Promise.allSettled([
-          getDroneMissionDetailM16(params.projectId, params.missionId),
-          readB6Coverage(),
-        ]);
-        if (!isCurrent()) return;
-        const clip = missionRead.status === 'fulfilled'
-          ? missionRead.value.data.clips.find((item) => item.legId === params.legId)
-          : undefined;
-        const coveredClip = coverageRead.status === 'fulfilled'
-          ? coverageRead.value?.legs.find((item) => item.legId === params.legId)
-          : undefined;
-        if (
-          !pending.telemetryFileId && clip?.videoFileId === pending.videoFileId &&
-          clip.clipId !== pending.replacesClipId && coveredClip?.clipId === clip.clipId
-        ) {
-          if (!(await recordB6Outcome(journal, 'ACCEPTED', pending))) return;
-          setB6OutcomeUnknown(false);
-          setB6AttachAccepted(true);
-          setB6ErrorMessage(null);
-          setB6StatusMessage('Đã ghi nhận clip trên chặng. Xem kết quả ở phần đối soát độ phủ.');
-        } else {
+        const observed = await observeAttach(pending).catch(() => null);
+        if (isCurrent() && !transfer.signal.aborted && observed !== 'accepted') {
           setB6ErrorMessage('Chưa xác nhận được kết quả gửi. Bạn có thể kiểm tra lại bằng cùng yêu cầu.');
         }
       } else {
@@ -1186,6 +1203,18 @@ export default function DroneUploadScreen() {
               </View>
 
               {b6Submitting && b6Timing?.phase === 'TRANSFER' && <UploadTransferRate sample={b6Rate} />}
+              {b6Submitting && !b6Paused ? (
+                <AnimatedPressable accessibilityRole="button" testID="b6-pause-upload" style={styles.chooseFile}
+                  onPress={() => {
+                    b6TransferAbort.current?.abort();
+                    setB6Paused(true);
+                    setB6OutcomeUnknown(Boolean(b6PendingAttach.current));
+                    setB6StatusMessage('Đã tạm dừng. Dữ liệu đã lưu được giữ để tiếp tục khi bạn chọn.');
+                  }}>
+                  <MaterialIcons name="pause" size={18} color={colors.secondary} />
+                  <Text style={styles.chooseLabel}>Tạm dừng</Text>
+                </AnimatedPressable>
+              ) : null}
               {b6NeedsReload && !b6RouteChanged ? (
                 <AnimatedPressable
                   testID="b6-reload-mission"
@@ -1210,7 +1239,7 @@ export default function DroneUploadScreen() {
               >
                 <Text style={styles.b6SubmitBtnText}>
                   {b6RecoveryLoading ? 'Đang đọc yêu cầu đã lưu...' : b6Submitting ? 'Đang xử lý…'
-                    : b6OutcomeUnknown || b6RecoveryOnly ? 'Kiểm tra lại yêu cầu' : 'Gắn clip vào chặng bay'}
+                    : b6OutcomeUnknown || b6RecoveryOnly ? 'Kiểm tra lại yêu cầu' : b6Paused ? 'Tiếp tục tải clip' : 'Gắn clip vào chặng bay'}
                 </Text>
               </AnimatedPressable>
             </Card>

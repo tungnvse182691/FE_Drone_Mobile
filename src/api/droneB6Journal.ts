@@ -73,6 +73,8 @@ function attachRecord(record: DroneB6AttachRecord): DroneB6AttachRecord {
 export function openDroneB6Journal(leg: Leg, assertCurrent: () => void) {
   const resource = JSON.stringify([leg.projectId, leg.missionId, leg.legId]);
   const scope = operatorReadScope(resource);
+  const [environment, identity] = scope ? JSON.parse(scope) as [string, string] : ['', ''];
+  const actorId = identity ? (JSON.parse(identity) as [string, string])[0] : '';
   const guard = () => {
     if (!scope || operatorReadScope(resource) !== scope) throw new DroneB6JournalError('b6_journal_scope_changed');
     assertCurrent();
@@ -94,14 +96,25 @@ export function openDroneB6Journal(leg: Leg, assertCurrent: () => void) {
     }
   };
   const rowId = (...key: string[]) => JSON.stringify([KIND, scope, ...key]);
-  async function read<T>(id: string, normalize: (payload: T) => T) {
+  async function readRows<T>(key: string[], normalize: (payload: T) => T) {
     guard();
-    if (!persistent) return null;
+    if (!persistent) return [];
     const db = await getDatabase();
     try {
-      const row = await db.getFirstAsync<{ payload: string }>('SELECT payload FROM local_draft WHERE id = ? AND kind = ?', id, KIND);
+      const suffix = ',' + JSON.stringify(key).slice(1);
+      const rows = await db.getAllAsync<{ id: string; payload: string }>(
+        'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, -length(?)) = ? ORDER BY updated_at DESC, id',
+        KIND, suffix, suffix,
+      );
       guard();
-      return row ? { payload: row.payload, value: normalize(JSON.parse(row.payload)) } : null;
+      return rows.flatMap(row => {
+        const [kind, savedScope] = JSON.parse(row.id);
+        const [savedEnvironment, savedIdentity, savedResource] = JSON.parse(savedScope);
+        if (kind !== KIND || savedEnvironment !== environment || savedResource !== resource) return [];
+        const [savedActorId, savedSid] = JSON.parse(savedIdentity);
+        if (savedActorId !== actorId || typeof savedSid !== 'string' || !savedSid) return [];
+        return [{ ...row, value: normalize(JSON.parse(row.payload)) }];
+      });
     } catch (error) {
       if (error instanceof DroneB6JournalError) throw error;
       throw new DroneB6JournalError('b6_journal_read_failed');
@@ -142,40 +155,65 @@ export function openDroneB6Journal(leg: Leg, assertCurrent: () => void) {
         !/^[0-9a-f]{64}$/i.test(file.checksumSha256) || !Number.isSafeInteger(file.sizeBytes) || file.sizeBytes <= 0) {
       throw new DroneB6JournalError('b6_journal_transfer_invalid');
     }
-    return rowId('transfer', context.uploadTargetId, context.geometryVersion, file.purpose,
-      file.checksumSha256.toLowerCase(), String(file.sizeBytes), file.mediaType);
+    return ['transfer', context.uploadTargetId, context.geometryVersion, file.purpose,
+      file.checksumSha256.toLowerCase(), String(file.sizeBytes), file.mediaType];
   };
   const attachKey = rowId('attach');
+  const activeLeg = JSON.stringify([environment, actorId, resource]);
+  const transferRows = new Map<string, string>();
+  const findTransfer = async (key: string[], file: FileIdentity) => {
+    const rows = await readRows(key, (value: DroneB6TransferRecord) => transferRecord(value, file));
+    if (rows.length > 1) throw new DroneB6JournalError('b6_journal_transfer_ambiguous');
+    return rows[0];
+  };
+  const findAttach = async () => {
+    const rows = await readRows(['attach'], attachRecord);
+    const pending = rows.filter(row => row.value.state === 'PENDING');
+    if (pending.length > 1) throw new DroneB6JournalError('b6_journal_attach_ambiguous');
+    return { pending: pending[0], current: rows.find(row => row.id === attachKey), latest: rows[0] };
+  };
   return {
     persistent,
     acquire() {
       guard();
-      if (busyLegs.has(attachKey)) throw new DroneB6JournalError('b6_journal_busy');
-      busyLegs.add(attachKey);
-      return () => busyLegs.delete(attachKey);
+      if (busyLegs.has(activeLeg)) throw new DroneB6JournalError('b6_journal_busy');
+      busyLegs.add(activeLeg);
+      return () => busyLegs.delete(activeLeg);
     },
     async readTransfer(context: TransferContext, file: FileIdentity) {
       if (!persistent) return null;
-      return (await read(transferKey(context, file), (value: DroneB6TransferRecord) => transferRecord(value, file)))?.value ?? null;
+      const key = transferKey(context, file);
+      const row = await findTransfer(key, file);
+      guard();
+      const id = rowId(...key);
+      transferRows.set(id, row?.id ?? id);
+      return row?.value ?? null;
     },
     async saveTransfer(context: TransferContext, file: FileIdentity, record: DroneB6TransferRecord) {
       if (!persistent) return;
-      await write(transferKey(context, file), transferRecord(record, file));
+      const key = transferKey(context, file);
+      const id = rowId(...key);
+      const originalId = transferRows.get(id) ?? (await findTransfer(key, file))?.id ?? id;
+      await write(originalId, transferRecord(record, file));
+      transferRows.set(id, originalId);
     },
     async readAttach() {
-      return (await read(attachKey, attachRecord))?.value ?? null;
+      const rows = await findAttach();
+      guard();
+      return (rows.pending ?? rows.current ?? rows.latest)?.value ?? null;
     },
     async saveAttach(record: DroneB6AttachRecord) {
       if (!persistent) return;
       const next = attachRecord(record);
-      const current = await read(attachKey, attachRecord);
+      const rows = await findAttach();
+      const current = rows.pending ?? rows.current;
       const prior = current?.value;
       const sameRequest = prior && JSON.stringify(prior.request) === JSON.stringify(next.request);
       if (
         (prior?.state === 'PENDING' && !sameRequest) ||
         (next.state !== 'PENDING' && (prior?.state !== 'PENDING' || !sameRequest))
       ) throw new DroneB6JournalError('b6_journal_attach_changed');
-      await write(attachKey, next, current?.payload ?? null);
+      await write(current?.id ?? attachKey, next, current?.payload ?? null);
     },
   };
 }

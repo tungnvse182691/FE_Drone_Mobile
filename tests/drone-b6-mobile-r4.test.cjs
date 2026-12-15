@@ -66,6 +66,7 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
   let peak = 0;
   let writing = false;
   let completeBody;
+  let sessionReads = 0;
   let releasePart2;
   const part2Gate = new Promise(resolve => { releasePart2 = resolve; });
 
@@ -81,7 +82,7 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
     throw Error('Unexpected POST ' + url);
   };
   h.client.get = async (url) => ({
-    data: url.startsWith('/uploads/') ? { ...session, status: 'VERIFIED' } : metadata,
+    data: url.startsWith('/uploads/') ? { ...session, status: ++sessionReads === 1 ? 'UPLOADING' : 'VERIFIED' } : metadata,
   });
 
   const api = h.load('src/api/droneB6Api.ts');
@@ -276,6 +277,10 @@ test('M26 session expiry stops retries and keeps the existing upload and its ack
   const h = harness({ verifiedR4BaseURL: 'fixture-env' });
   const progress = { session, parts: [{ partNumber: 1, etag: '"stored"' }] };
   let calls = 0;
+  h.client.get = async url => {
+    assert.equal(url, '/uploads/' + session.id);
+    return { data: session };
+  };
   h.client.post = async (url) => {
     calls++;
     assert.equal(url, '/uploads/' + session.id + '/part-urls');
@@ -288,4 +293,20 @@ test('M26 session expiry stops retries and keeps the existing upload and its ack
   assert.equal(calls, 1);
   assert.equal(progress.session.id, session.id);
   assert.deepEqual(progress.parts, [{ partNumber: 1, etag: '"stored"' }]);
+});
+
+test('M28/M29 recover a verified saved upload with incomplete local ACKs without another mutation', async () => {
+  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const progress = { session, parts: [{ partNumber: 1, etag: '"stored"' }] };
+  const reads = [];
+  h.client.post = async () => assert.fail('Verified uploads must never send parts or Complete again');
+  h.client.get = async url => {
+    reads.push(url);
+    return { data: url.startsWith('/uploads/') ? { ...session, status: 'VERIFIED' } : metadata };
+  };
+  const result = await h.load('src/api/droneB6Api.ts').uploadB6MissionFileM25ToM29(input, { progress });
+  assert.deepEqual(reads, ['/uploads/' + session.id, '/files/' + session.fileId]);
+  assert.equal(result.fileId, session.fileId);
+  assert.deepEqual(progress.parts, [{ partNumber: 1, etag: '"stored"' }]);
+  assert.equal(progress.completion, undefined);
 });
