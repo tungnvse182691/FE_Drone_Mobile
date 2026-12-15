@@ -49,8 +49,8 @@ test('inbox reads cached coordinates from the current session/environment withou
  const context={...harness().load('src/utils/crew-task-location.ts'),
   useQueryClient:()=>({getQueryData:key=>{keys.push(key);return cache.get(JSON.stringify(key));}}),
   apiClient:{get defaults(){return {baseURL:environment};}},useCrewIdentity:()=>identity,
-  crewInboxOptions:()=>({queryKey:['crew-inbox',identity.scope]}),
-  useInfiniteQuery:()=>({data:{pages:[{items:[{...task,taskId:task.id,state:"ACCEPTED"}]}]},refetch(){}}),useFocusEffect(){},useCallback:f=>f,
+  crewInboxOptions:()=>({enabled:true,queryKey:['crew-inbox',identity.scope]}),
+  useInfiniteQuery:()=>({data:{pages:[{source:'r4',items:[{...task,taskId:task.id,state:'ACCEPTED'}]}]},refetch(){}}),useFocusEffect(){},useCallback:f=>f,
   crewLocalReadUnavailable:()=>false,isCrewAssignmentEnded:()=>false,isCrewResourceId:()=>true,crewTaskFromR4Summary:t=>({...t,id:t.taskId,status:t.state})};
  const read=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';useCrewInbox',context);
  const shown=read().tasks[0];assert.deepEqual(shown.coordinates,cached.coordinates);assert.equal(shown.detail,undefined);

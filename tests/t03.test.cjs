@@ -343,7 +343,8 @@ function screenHarness(file,overrides={}){
     useMemo:compute=>compute(),useEffect:()=>{ /* Static rendering. Focus and network transitions are driven explicitly below. */ }};
   const auth=selector=>selector(state);
   const stubs={react,
-    'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',Alert:{alert(){}}},
+    'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',
+      useWindowDimensions:()=>({width:390,height:844,fontScale:1,scale:3}),Alert:{alert(){}}},
     'expo-router':{useRouter:()=>({push(){},replace(){}}),useLocalSearchParams:()=>({reportId:'r'}),useFocusEffect:fn=>focus.push(fn)},
     '@tanstack/react-query':{useInfiniteQuery:config=>{configs.push(config);return result;},useQuery:config=>{
       configs.push(config);if(config.queryKey[0]==='reporter-profile')return {...result,data:profile,...overrides.profile};
