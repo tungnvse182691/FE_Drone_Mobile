@@ -1,0 +1,7 @@
+interface:
+  display_name: "RoadGuard Mobile UI"
+  short_description: "Dựng màn theo mẫu Crew và đối chiếu API theo vai trò"
+  brand_color: "#F97316"
+  default_prompt: "Dùng $roadguard-mobile-ui để dựng màn Mobile theo mẫu Crew đã duyệt, đối chiếu API đúng vai trò và kiểm tra ở 390 px."
+policy:
+  allow_implicit_invocation: true

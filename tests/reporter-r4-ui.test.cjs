@@ -1,0 +1,1341 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const { screen, harness, capturePhoto, seedLegacyDraft } = require('./helpers/roadfe-screen.cjs');
+
+const textOf = (s) =>
+  s
+    .nodes()
+    .filter((n) => n.type === 'Text')
+    .map((n) => (Array.isArray(n.props.children) ? n.props.children.flat(Infinity).join('') : String(n.props.children ?? '')))
+    .join(' ');
+
+function makeGpsMock(fix) {
+  let sendFix = null;
+  const gps = {
+    Accuracy: { High: 4, Balanced: 3 },
+    getForegroundPermissionsAsync: async () => ({ status: 'granted' }),
+    requestForegroundPermissionsAsync: async () => ({ status: 'granted' }),
+    watchPositionAsync: async (_, fn) => {
+      sendFix = fn;
+      if (fix) {
+        fn({ timestamp: Date.now(), coords: fix });
+      }
+      return { remove() {} };
+    },
+  };
+  return {
+    gps,
+    pushFix: (nextFix) => {
+      if (sendFix && nextFix) sendFix({ timestamp: Date.now(), coords: nextFix });
+    },
+  };
+}
+
+// ===========================================================================
+// P0-04: Chặn ảnh đầu không hợp lệ trên đúng đường gửi (UI -> Store -> API)
+// ===========================================================================
+
+test('P0-04 RED/GREEN: report.tsx blocks submit when primary photo has UNKNOWN GPS (no fix), accuracy 60.0001m, or 150m -> 0 upload, 0 POST, keeps draft', async () => {
+  const cases = [
+    { name: 'no GPS (UNKNOWN)', fix: null },
+    { name: 'accuracy 60.0001m', fix: { latitude: 10.77, longitude: 106.7, accuracy: 60.0001 } },
+    { name: 'accuracy 150m', fix: { latitude: 10.77, longitude: 106.7, accuracy: 150 } },
+    { name: 'negative accuracy -1m', fix: { latitude: 10.77, longitude: 106.7, accuracy: -1 } },
+    { name: 'NaN accuracy', fix: { latitude: 10.77, longitude: 106.7, accuracy: Number.NaN } },
+  ];
+
+  for (const tc of cases) {
+    let uploadCalls = 0;
+    let postCalls = 0;
+    const { gps } = makeGpsMock(tc.fix);
+    const s = screen('app/(reporter)/report.tsx', { gps });
+    s.h.login();
+    const origEnqueue = s.uploads.useUploadsStore.getState().enqueuePhoto;
+    s.uploads.useUploadsStore.getState().enqueuePhoto = async (...args) => {
+      uploadCalls++;
+      return origEnqueue(...args);
+    };
+    s.h.api.submitReportReal = async (...args) => {
+      postCalls++;
+      throw new Error('POST /api/v1/reports must not be called for invalid primary evidence');
+    };
+
+    s.render();
+    await s.flush();
+
+    s.input('Mô tả hiện trạng', `Ổ gà nguy hiểm (${tc.name})`);
+    await s.tap('add-photo');
+    await s.flush();
+    await capturePhoto(s, 'file://cache/bad-primary.jpg');
+    await s.flush();
+
+    // Must NOT tell user "vẫn có thể gửi"
+    assert.doesNotMatch(textOf(s), /vẫn có thể gửi/i, `${tc.name}: must not say still submittable`);
+
+    await s.press('Gửi phản ánh');
+    await s.flush();
+
+    assert.equal(uploadCalls, 0, `${tc.name}: expected 0 upload calls`);
+    assert.equal(postCalls, 0, `${tc.name}: expected 0 POST /api/v1/reports calls`);
+    assert.equal(
+      s.h.calls.filter((c) => c[0] === 'create' || c[0] === 'report').length,
+      0,
+      `${tc.name}: expected 0 create/report wire calls`,
+    );
+
+    // Must show error telling user to retake primary photo and preserve draft description
+    const photoErr = s.nodes().find((n) => n.props?.testID === 'reporter-photo-error');
+    assert.ok(photoErr, `${tc.name}: expected reporter-photo-error node`);
+    assert.match(textOf(s), /0.*60|chụp lại|CAPTURE/i, `${tc.name}: expected actionable retake message`);
+    const descField = s.nodes().find((n) => n.props?.testID === 'reporter-description');
+    assert.equal(descField.props.value, `Ổ gà nguy hiểm (${tc.name})`, `${tc.name}: draft description must be preserved`);
+
+    s.unmount();
+  }
+});
+
+test('P0-04 RED/GREEN: good second photo does NOT rescue invalid primary photo on report.tsx -> 0 upload, 0 POST', async () => {
+  let uploadCalls = 0;
+  let postCalls = 0;
+  const { gps, pushFix } = makeGpsMock({ latitude: 10.77, longitude: 106.7, accuracy: 150 });
+  const s = screen('app/(reporter)/report.tsx', { gps });
+  s.h.login();
+  s.uploads.useUploadsStore.getState().enqueuePhoto = async () => {
+    uploadCalls++;
+    throw new Error('Must not enqueue');
+  };
+  s.h.api.submitReportReal = async () => {
+    postCalls++;
+    throw new Error('Must not POST');
+  };
+
+  s.render();
+  await s.flush();
+  s.input('Mô tả hiện trạng', 'Nứt tấm bê tông');
+
+  // Photo 1: bad GPS (150m)
+  await s.tap('add-photo');
+  await s.flush();
+  await capturePhoto(s, 'file://cache/p1-bad.jpg');
+  await s.flush();
+
+  // Photo 2: good GPS arrives later (10m) — secondary must NOT rescue primary
+  pushFix({ latitude: 10.77, longitude: 106.7, accuracy: 10 });
+  await s.tap('add-photo');
+  await s.flush();
+  await capturePhoto(s, 'file://cache/p2-good.jpg');
+  await s.flush();
+
+  await s.press('Gửi phản ánh');
+  await s.flush();
+
+  assert.equal(uploadCalls, 0, '0 uploads when primary photo is invalid even with 2nd photo');
+  assert.equal(postCalls, 0, '0 POST when primary photo is invalid even with 2nd photo');
+  s.unmount();
+});
+
+test('P0-04 RED/GREEN: reporterValidation.reporterCaptureError enforces shared primary rule (0m and 60m pass; 60.0001m, 150m, negative, NaN, missing, EXIF, UNKNOWN, MANUAL fail)', () => {
+  const h = harness();
+  const val = h.load('src/api/reporterValidation.ts');
+
+  const valid0 = [{ captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 0 } }];
+  const valid60 = [{ captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 60 } }];
+  assert.equal(val.reporterCaptureError(valid0, true), null, '0m CAPTURE passes');
+  assert.equal(val.reporterCaptureError(valid60, true), null, '60m CAPTURE passes');
+
+  const invalidCases = [
+    { label: '60.0001m', p: { captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 60.0001 } } },
+    { label: '150m', p: { captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 150 } } },
+    { label: 'negative', p: { captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: -0.5 } } },
+    { label: 'NaN', p: { captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: Number.NaN } } },
+    { label: 'missing accuracy', p: { captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: null } } },
+    { label: 'Null Island (0,0)', p: { captureRole: 'PRIMARY', locationSource: 'CAPTURE', photoLocation: { latitude: 0, longitude: 0, accuracyMeters: 10 } } },
+    { label: 'UNKNOWN', p: { captureRole: 'PRIMARY', locationSource: 'UNKNOWN', photoLocation: null } },
+    { label: 'EXIF', p: { captureRole: 'PRIMARY', locationSource: 'EXIF', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 10 } } },
+    { label: 'MANUAL', p: { captureRole: 'PRIMARY', locationSource: 'MANUAL', photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 10 } } },
+  ];
+
+  for (const tc of invalidCases) {
+    const err = val.reporterCaptureError([tc.p], true);
+    assert.ok(err, `Expected error for ${tc.label}`);
+  }
+});
+
+test('P0-04 RED/GREEN: store.submitPendingDraft blocks retry of legacy/restored draft with invalid primary evidence (0 upload, 0 POST)', async () => {
+  const h = harness();
+  h.login();
+  const st = h.load('src/store/reporter.ts').useReporterStore.getState();
+  let uploadCalls = 0;
+  h.load('src/store/uploads.ts').useUploadsStore.getState().enqueuePhoto = async () => {
+    uploadCalls++;
+    throw new Error('Must not enqueue');
+  };
+
+  // Seed a legacy/restored draft with UNKNOWN / 150m primary photo
+  await seedLegacyDraft(h, {
+    description: 'Nháp cũ lỗi GPS',
+    coords: { latitude: 10.77, longitude: 106.7, accuracyMeters: 150 },
+    photos: [
+      {
+        captureRole: 'PRIMARY',
+        uri: 'file://a.jpg',
+        fileName: 'a.jpg',
+        mediaType: 'image/jpeg',
+        capturedAt: '2026-12-14T01:00:00Z',
+        photoLocation: { latitude: 10.77, longitude: 106.7, accuracyMeters: 150 },
+        locationSource: 'CAPTURE',
+      },
+    ],
+    submitRequested: true,
+  });
+
+  await assert.rejects(
+    st.submitPendingDraft(),
+    (e) => e?.code === 'reporter_capture_invalid' || e?.code === 'validation_error',
+  );
+  assert.equal(uploadCalls, 0, 'legacy retry must not start uploads');
+  assert.equal(h.calls.filter((c) => c[0] === 'report').length, 0, 'legacy retry must not POST /api/v1/reports');
+});
+
+test('P0-04 RED/GREEN: reporterApi.submitReportReal rejects invalid evidence[0] right before POST (0 POST calls)', async () => {
+  const h = harness();
+  h.login();
+  let postCalls = 0;
+  h.client.post = async () => {
+    postCalls++;
+    return { data: { id: 'r1', version: 'v1' }, headers: {} };
+  };
+  const api = h.load('src/api/reporterApi.ts');
+
+  const badRequests = [
+    {
+      description: 'Test UNKNOWN',
+      evidence: [{ fileId: 'f1', fileVersion: 'v1', capturedAt: '2026-12-14T01:00:00Z', locationSource: 'UNKNOWN' }],
+    },
+    {
+      description: 'Test 60.0001m',
+      evidence: [{ fileId: 'f1', fileVersion: 'v1', capturedAt: '2026-12-14T01:00:00Z', locationSource: 'CAPTURE', location: { latitude: 10.77, longitude: 106.7, accuracyMeters: 60.0001 } }],
+    },
+    {
+      description: 'Test EXIF',
+      evidence: [{ fileId: 'f1', fileVersion: 'v1', capturedAt: '2026-12-14T01:00:00Z', locationSource: 'EXIF', location: { latitude: 10.77, longitude: 106.7, accuracyMeters: 5 } }],
+    },
+  ];
+
+  for (const req of badRequests) {
+    await assert.rejects(api.submitReportReal(req, 'idem-key-1'), (e) => e?.status === 400);
+  }
+  assert.equal(postCalls, 0, 'submitReportReal must block before hitting apiClient.post');
+});
+
+// ===========================================================================
+// P1-01: Một yêu cầu W09 chỉ xuất hiện một lần + URL tối thiểu + M13 error guard
+// ===========================================================================
+
+test('P1-01 RED/GREEN: report-detail.tsx passes ONLY minimal IDs (reportId, supplementRequestId) without free-text message/reasonCode and no duplicate supplement CTA', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const reqId = 'w09-req-001';
+  const secretFreeText = 'Vui lòng chụp lại rõ ổ gà ở Km02+100 sát mép trái';
+  const report = {
+    id: reportId,
+    description: 'Ổ gà trên tuyến ĐH.05',
+    createdAt: '2026-12-14T01:00:00Z',
+    version: 'v1',
+    routingStatus: 'UNASSIGNED',
+    evidence: [{ id: 'e1', fileId: 'f1', fileVersion: 'v1' }],
+    supplements: [],
+    publicUpdates: [],
+  };
+  const m13 = {
+    reportId,
+    supplementRequest: { requestId: reqId, reasonCode: 'OUTSIDE_ROUTE', message: secretFreeText },
+    completed: 0,
+    total: 0,
+    items: [],
+    complete: false,
+  };
+
+  const s = screen('app/(reporter)/report-detail.tsx', {
+    params: { reportId },
+    modules: {
+      '@tanstack/react-query': {
+        useQuery: (cfg) => {
+          const isM13 = cfg.queryKey[0] === 'reporter-progress-m13';
+          return {
+            data: isM13 ? m13 : { report, etag: '"v1"' },
+            isPending: false,
+            isError: false,
+            isFetching: false,
+            refetch: async () => {},
+          };
+        },
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+    },
+  });
+  s.h.login();
+  s.render();
+
+  // W09 banner visible immediately even when total === 0 (before W45)
+  const banners = s.nodes().filter((n) => n.props?.testID === 'w09-supplement-banner');
+  assert.equal(banners.length, 1, 'exactly 1 W09 banner on report-detail');
+
+  // Must NOT render duplicate bottom "Bổ sung thông tin" CTA when W09 CTA is already shown
+  const supplementButtons = s.nodes().filter(
+    (n) => n.type === 'Button' && /Bổ sung/.test(String(n.props?.title ?? '')),
+  );
+  assert.equal(supplementButtons.length, 1, 'no duplicate supplement CTA button on report-detail when W09 is active');
+
+  // Press W09 CTA -> inspect route params
+  await s.press('Bổ sung theo yêu cầu');
+  assert.equal(s.nav.length, 1);
+  const navParams = s.nav[0].params;
+  assert.equal(navParams.reportId, reportId);
+  assert.equal(navParams.supplementRequestId, reqId);
+  assert.equal('message' in navParams, false, 'URL params MUST NOT include free-text message');
+  assert.equal('reasonCode' in navParams, false, 'URL params MUST NOT include reasonCode');
+
+  s.unmount();
+});
+
+test('P1-01 RED/GREEN: report-supplement.tsx renders EXACTLY ONE W09 banner loaded from M13 (reason message appears once)', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const w09Message = 'Ảnh hiện trường bị mờ, vui lòng chụp lại sát vị trí nứt tấm.';
+  const s = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId, supplementRequestId: 'w09-req-001' },
+    api: {
+      getOwnReportReal: async () => ({
+        report: {
+          id: reportId,
+          description: 'Nứt tấm bê tông',
+          createdAt: '2026-12-14T01:00:00Z',
+          version: 'v1',
+          routingStatus: 'UNASSIGNED',
+          evidence: [{ id: 'e1', fileId: 'f1', fileVersion: 'v1' }],
+          supplements: [],
+          publicUpdates: [],
+        },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => ({
+        reportId,
+        supplementRequest: {
+          requestId: 'w09-req-001',
+          reasonCode: 'UNCLEAR_PHOTO',
+          message: w09Message,
+        },
+        completed: 0,
+        total: 0,
+        items: [],
+        complete: false,
+      }),
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+
+  const w09Blocks = s.nodes().filter((n) => n.props?.testID === 'w09-request-context');
+  assert.equal(w09Blocks.length, 1, 'w09-request-context MUST appear exactly ONCE');
+
+  const fullText = textOf(s);
+  const occurrences = fullText.split(w09Message).length - 1;
+  assert.equal(occurrences, 1, 'W09 message MUST appear exactly once on supplement screen');
+
+  s.unmount();
+});
+
+test('P1-01 RED/GREEN: report-supplement.tsx on M13 failure shows retry button and NEVER downgrades W09 to voluntary supplement', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  let m13Calls = 0;
+  let shouldFailM13 = true;
+  let submitCalls = 0;
+
+  const { gps } = makeGpsMock(null); // no GPS
+  const s = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId, supplementRequestId: 'w09-req-001' },
+    gps,
+    api: {
+      getOwnReportReal: async () => ({
+        report: {
+          id: reportId,
+          description: 'Nứt tấm bê tông',
+          createdAt: '2026-12-14T01:00:00Z',
+          version: 'v1',
+          routingStatus: 'UNASSIGNED',
+          evidence: [],
+          supplements: [],
+          publicUpdates: [],
+        },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => {
+        m13Calls++;
+        if (shouldFailM13) {
+          throw { status: 503, code: 'service_unavailable' };
+        }
+        return {
+          reportId,
+          supplementRequest: {
+            requestId: 'w09-req-001',
+            reasonCode: 'MISSING_GPS',
+            message: 'Thiếu tọa độ GPS chuẩn',
+          },
+          completed: 0,
+          total: 0,
+          items: [],
+          complete: false,
+        };
+      },
+    },
+  });
+  s.h.login();
+  s.reporter.useReporterStore.getState().submitPendingDraft = async () => {
+    submitCalls++;
+    return reportId;
+  };
+
+  s.render();
+  await s.flush();
+
+  // M13 failed: must show M13 error state and retry button, NOT empty/voluntary
+  assert.equal(m13Calls, 1);
+  const m13ErrNode = s.nodes().find((n) => n.props?.testID === 'm13-supplement-error');
+  assert.ok(m13ErrNode, 'must render m13-supplement-error when M13 fails');
+  const retryBtn = s.nodes().find((n) => n.props?.testID === 'retry-m13-supplement');
+  assert.ok(retryBtn, 'must render retry button for M13 failure');
+
+  // Attempt to fill and submit while M13 is in error state -> MUST be blocked (never downgrade W09 to voluntary!)
+  s.input('Nội dung bổ sung', 'Bổ sung thử khi M13 lỗi');
+  await capturePhoto(s, 'file://cache/no-gps.jpg');
+  await s.flush();
+
+  const submitBtn = s.nodes().find((n) => n.type === 'Button' && n.props?.title === 'Gửi bổ sung');
+  assert.equal(submitBtn.props.disabled, true, 'submit button MUST be disabled while M13 failed');
+  await submitBtn.props.onPress();
+  await s.flush();
+  assert.equal(submitCalls, 0, 'MUST NOT submit voluntary supplement when M13 failed');
+
+  // Now retry M13 -> succeeds and loads W09 banner once
+  shouldFailM13 = false;
+  await retryBtn.props.onPress();
+  await s.flush();
+
+  assert.equal(m13Calls, 2, 'retry button re-fetches M13');
+  assert.equal(s.nodes().filter((n) => n.props?.testID === 'w09-request-context').length, 1, 'W09 banner appears once after retry');
+  assert.equal(s.nodes().filter((n) => n.props?.testID === 'm13-supplement-error').length, 0, 'M13 error clears after retry');
+
+  s.unmount();
+});
+
+test('a closed supplement request never becomes a voluntary supplement when opening its old shortcut', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const { gps } = makeGpsMock({ latitude: 10.74, longitude: 106.56, accuracy: 15 });
+  const s = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId, supplementRequestId: 'closed-request' },
+    gps,
+    api: {
+      getOwnReportReal: async () => ({
+        report: {
+          id: reportId,
+          description: 'Nứt tấm bê tông',
+          createdAt: '2026-12-14T01:00:00Z',
+          version: 'v1',
+          routingStatus: 'UNASSIGNED',
+          evidence: [],
+          supplements: [],
+          publicUpdates: [],
+        },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => ({
+        reportId, supplementRequest: null, completed: 0, total: 0, items: [], complete: false,
+      }),
+    },
+  });
+  let submissions = 0;
+  s.h.login();
+  s.reporter.useReporterStore.getState().submitPendingDraft = async () => { submissions++; return reportId; };
+  s.render();
+  await s.flush();
+  s.input('Nội dung bổ sung', 'Ảnh bổ sung cho yêu cầu ban đầu');
+  await capturePhoto(s, 'file://cache/supplement-closed-request.jpg');
+  await s.flush();
+  const submit = s.nodes().find(n => n.type === 'Button' && n.props?.title === 'Gửi bổ sung');
+  assert.equal(submit.props.disabled, true);
+  await submit.props.onPress();
+  await s.flush();
+  assert.equal(submissions, 0);
+  assert.match(textOf(s), /Yêu cầu bổ sung đã thay đổi/);
+  s.unmount();
+});
+
+test('P0-04 GREEN: report.tsx accepts valid CAPTURE 0m and 60m primary photo and submits with exact evidence[0]', async () => {
+  for (const accuracy of [0, 60]) {
+    let submittedReq = null;
+    const { gps } = makeGpsMock({ latitude: 10.7712, longitude: 106.7012, accuracy });
+    const s = screen('app/(reporter)/report.tsx', { gps });
+    s.h.login();
+    s.h.api.submitReportReal = async (req, key) => {
+      submittedReq = { req, key };
+      return { report: { id: 'rep-ok-1', version: 'v1' }, etag: '"v1"' };
+    };
+    s.h.api.getOwnReportReal = async (id) => ({
+      report: {
+        id,
+        evidence: submittedReq.req.evidence.map((e, i) => ({ id: `ev-${i}`, fileId: e.fileId, fileVersion: e.fileVersion })),
+      },
+      etag: '"v1"',
+    });
+
+    s.render();
+    await s.flush();
+    s.input('Mô tả hiện trạng', `Ổ gà chuẩn GPS ${accuracy}m`);
+    await s.tap('add-photo');
+    await s.flush();
+    await capturePhoto(s, `file://cache/valid-${accuracy}.jpg`);
+    await s.flush();
+
+    await s.press('Gửi phản ánh');
+    await s.flush();
+
+    assert.ok(submittedReq, `accuracy ${accuracy}m must reach POST /api/v1/reports`);
+    assert.equal(submittedReq.req.evidence[0].locationSource, 'CAPTURE');
+    assert.equal(submittedReq.req.evidence[0].location.accuracyMeters, accuracy);
+    s.unmount();
+  }
+});
+
+test('P1-01 GREEN: report-supplement.tsx distinguishes M13 loading vs no-request voluntary mode and locks cleanly on 409 with single notice', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  let resolveM13;
+  const m13Promise = new Promise((r) => { resolveM13 = r; });
+
+  const s = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId },
+    api: {
+      getOwnReportReal: async () => ({
+        report: {
+          id: reportId,
+          description: 'Nứt tấm bê tông',
+          createdAt: '2026-12-14T01:00:00Z',
+          version: 'v1',
+          routingStatus: 'UNASSIGNED',
+          evidence: [],
+          supplements: [],
+          publicUpdates: [],
+        },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => m13Promise,
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+
+  // While M13 is pending, screen stays in loading phase (not voluntary)
+  assert.equal(s.nodes().filter((n) => n.props?.testID === 'w09-request-context').length, 0);
+  assert.equal(s.nodes().filter((n) => n.props?.testID === 'm13-supplement-error').length, 0);
+
+  // Resolve M13 with null supplementRequest -> voluntary mode, 0 W09 banners, 0 M13 errors
+  resolveM13({ reportId, supplementRequest: null, completed: 0, total: 0, items: [], complete: false });
+  await s.flush();
+
+  assert.equal(s.nodes().filter((n) => n.props?.testID === 'w09-request-context').length, 0);
+  assert.equal(s.nodes().filter((n) => n.props?.testID === 'm13-supplement-error').length, 0);
+
+  // Simulate 409 after W08 dispatch -> locks submit and renders EXACTLY ONE supplement-dispatched-notice
+  s.input('Nội dung bổ sung', 'Bổ sung sau điều phối');
+  await capturePhoto(s, 'file://cache/supp-409.jpg');
+  await s.flush();
+  s.reporter.useReporterStore.getState().submitPendingDraft = async () => {
+    throw { status: 409, code: 'already_dispatched' };
+  };
+  await s.press('Gửi bổ sung');
+  await s.flush();
+
+  const notices = s.nodes().filter((n) => n.props?.testID === 'supplement-dispatched-notice');
+  assert.equal(notices.length, 1, 'exactly 1 supplement-dispatched-notice on 409');
+  const submitBtn = s.nodes().find((n) => n.type === 'Button' && n.props?.title === 'Gửi bổ sung');
+  assert.equal(submitBtn.props.disabled, true, 'submit button locked after 409');
+
+  s.unmount();
+});
+
+test('Preview 390 alignment RED/GREEN: report.tsx renders Location+Map -> Evidence -> Description order and hides all API/technical codes', async () => {
+  const s = screen('app/(reporter)/report.tsx');
+  s.h.login();
+  s.render();
+  await s.flush();
+
+  const nodes = s.nodes();
+  const locIdx = nodes.findIndex((n) => n.props?.testID === 'reporter-location-section');
+  const evIdx = nodes.findIndex((n) => n.props?.testID === 'reporter-evidence-section');
+  const descIdx = nodes.findIndex((n) => n.props?.testID === 'description-section');
+
+  assert.ok(locIdx >= 0, 'reporter-location-section must exist');
+  assert.ok(evIdx >= 0, 'reporter-evidence-section must exist');
+  assert.ok(descIdx >= 0, 'description-section must exist');
+  assert.ok(locIdx < evIdx, 'Location+Map section MUST render before Evidence section (Preview 1970-2015)');
+  assert.ok(evIdx < descIdx, 'Evidence section MUST render before Description section (Preview 1970-2015)');
+
+  const visibleText = textOf(s);
+  assert.match(visibleText, /Vị trí hiện tại/, 'Location heading matches Preview 1970');
+  assert.match(visibleText, /Bằng chứng hiện trường/, 'Evidence heading matches Preview 1983');
+  assert.doesNotMatch(
+    visibleText,
+    /\b(M1[1-4]|M2[0-4]|W0[89]|W45|R4|R3|ETag|CAPTURE)\b|evidence\[0\]/,
+    'report.tsx must not expose API/technical codes in user-facing text',
+  );
+  s.unmount();
+});
+
+test('Preview 390 alignment RED/GREEN: report-supplement.tsx and report-detail.tsx expose zero API/technical codes or raw UUID in user-facing text', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const techPattern = /\b(M1[1-4]|M2[0-4]|W0[89]|W45|R4|R3|ETag|CAPTURE)\b|\(409\)|\(412\)/;
+
+  // 1) report-supplement.tsx with M13 failure
+  const sErr = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId, supplementRequestId: 'req-1' },
+    api: {
+      getOwnReportReal: async () => ({
+        report: { id: reportId, description: 'Ổ gà', createdAt: '2026-12-14T01:00:00Z', version: 'v1', routingStatus: 'UNASSIGNED', evidence: [], supplements: [], publicUpdates: [] },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => { throw { status: 503 }; },
+    },
+  });
+  sErr.h.login();
+  sErr.render();
+  await sErr.flush();
+  const errText = textOf(sErr);
+  assert.doesNotMatch(errText, techPattern, 'report-supplement error UI must not leak M13/W09/status codes');
+  assert.ok(!errText.includes(reportId), 'report-supplement must not leak raw UUID');
+  sErr.unmount();
+
+  // 2) report-detail.tsx with W09 + M13 loaded
+  const sDet = screen('app/(reporter)/report-detail.tsx', {
+    params: { reportId },
+    modules: {
+      '@tanstack/react-query': {
+        useQuery: (cfg) => ({
+          data: cfg.queryKey[0] === 'reporter-progress-m13'
+            ? { reportId, supplementRequest: { requestId: 'req-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Ảnh mờ' }, completed: 0, total: 0, items: [], complete: false }
+            : { report: { id: reportId, description: 'Ổ gà', createdAt: '2026-12-14T01:00:00Z', version: 'v1', routingStatus: 'UNASSIGNED', evidence: [], supplements: [], publicUpdates: [] }, etag: '"v1"' },
+          isPending: false, isError: false, isFetching: false, refetch: async () => {},
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+    },
+  });
+  sDet.h.login();
+  sDet.render();
+  const detText = textOf(sDet);
+  assert.doesNotMatch(detText, techPattern, 'report-detail UI must not leak M12/M13/W09/W45 codes');
+  assert.ok(!detText.includes(reportId), 'report-detail must not leak raw UUID');
+  sDet.unmount();
+});
+
+// ===========================================================================
+// P1 Reporter Home (RoadGuard-Reporter-Preview-390.html)
+// ===========================================================================
+
+test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement shortcut, evidence thumbnails (and honest empty state), per-report progress, and zero technical codes', async () => {
+  const repSupp = {
+    id: '11111111-1111-4111-8111-111111111111',
+    description: 'Ổ gà mép phải đường ĐH.05',
+    createdAt: '2026-12-14T08:15:00Z',
+    version: 'v1',
+    routingStatus: 'UNASSIGNED',
+    evidence: [{ id: 'ev-1', fileId: 'f-1', fileVersion: 'fv-1', supplementId: null, capturedAt: '2026-12-14T08:14:00Z', locationSource: 'CAPTURE', location: { latitude: 10.74, longitude: 106.56, accuracyMeters: 15 } }],
+    supplements: [],
+    publicUpdates: [],
+  };
+  const repProg = {
+    id: '22222222-2222-4222-8222-222222222222',
+    description: 'Nứt dọc tấm bê tông gần cầu Bà Lát',
+    createdAt: '2026-12-13T09:00:00Z',
+    version: 'v2',
+    routingStatus: 'ASSIGNED',
+    evidence: [{ id: 'ev-2', fileId: 'f-2', fileVersion: 'fv-2', supplementId: null, capturedAt: '2026-12-13T08:59:00Z', locationSource: 'CAPTURE', location: { latitude: 10.741, longitude: 106.561, accuracyMeters: 12 } }],
+    supplements: [],
+    publicUpdates: [],
+  };
+  const repDone = {
+    id: '33333333-3333-4333-8333-333333333333',
+    description: 'Lún mối nối ngang Km03+100',
+    createdAt: '2026-12-12T07:30:00Z',
+    version: 'v3',
+    routingStatus: 'ASSIGNED',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  };
+
+  const progressMap = {
+    [repSupp.id]: {
+      reportId: repSupp.id,
+      supplementRequest: { requestId: 'w09-home-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Ảnh gốc bị mờ' },
+      completed: 0,
+      total: 0,
+      items: [],
+      complete: false,
+    },
+    [repProg.id]: {
+      reportId: repProg.id,
+      supplementRequest: null,
+      completed: 1,
+      total: 2,
+      items: [
+        { publicRef: 'Mục #1', status: 'COMPLETED' },
+        { publicRef: 'Mục #2', status: 'IN_PROGRESS' },
+      ],
+      complete: false,
+    },
+    [repDone.id]: {
+      reportId: repDone.id,
+      supplementRequest: null,
+      completed: 2,
+      total: 2,
+      items: [
+        { publicRef: 'Mục #1', status: 'COMPLETED' },
+        { publicRef: 'Mục #2', status: 'COMPLETED' },
+      ],
+      complete: true,
+    },
+  };
+
+  const released = [];
+  const query = {
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    refetch: async () => {},
+    data: { pages: [{ items: [repSupp, repProg, repDone], nextCursor: null }] },
+  };
+
+  const s = screen('app/(reporter)/home.tsx', {
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => query },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}),
+        canShowReportPages: () => true,
+        reportItemsFromPages: (pages) => (pages ?? []).flatMap((p) => p.items),
+        getReporterProgressReal: async (id) => progressMap[id],
+        downloadReportEvidenceReal: async (reportId, evidenceId) => ({
+          uri: `file://cache/thumb-${reportId}-${evidenceId}.jpg`,
+          release: () => released.push(`${reportId}:${evidenceId}`),
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => [],
+        openHistoricalReporterCommand: async () => ({ kind: 'create', isCurrent: () => true }),
+      },
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+
+  // 1) Tổng quan tiến độ (real counts: 1/3 done, 1 Cần bổ sung, 1 Đang xử lý, 1 Hoàn tất)
+  const overview = s.nodes().find((n) => n.props?.testID === 'reporter-home-overview');
+  assert.ok(overview, 'Home must render reporter-home-overview progress summary');
+  const fullText = textOf(s);
+  assert.match(fullText, /1\/3/, 'Overview must show real completed/total ratio 1/3');
+  assert.match(fullText, /Cần bổ sung/, 'Overview must include Cần bổ sung counter');
+  assert.match(fullText, /Đang xử lý/, 'Overview must include Đang xử lý counter');
+  assert.match(fullText, /Hoàn tất/, 'Overview must include Hoàn tất counter');
+
+  // 2) Lối tắt Bổ sung opens the single needing-supplement report directly with minimal IDs
+  const suppShortcut = s.nodes().find((n) => n.props?.testID === 'reporter-action-supplement');
+  assert.ok(suppShortcut, 'Home must render reporter-action-supplement shortcut');
+  assert.notEqual(suppShortcut.props.disabled, true, 'Supplement shortcut must be enabled when 1 report needs supplement');
+  await s.tap('reporter-action-supplement');
+  assert.equal(s.nav.length, 1);
+  assert.equal(s.nav[0].pathname, '/(reporter)/report-supplement');
+  assert.equal(s.nav[0].params.reportId, repSupp.id);
+  assert.equal(s.nav[0].params.supplementRequestId, 'w09-home-1');
+  assert.equal('message' in s.nav[0].params, false, 'Must not pass free-text message in URL');
+
+  // 3) Ảnh thu nhỏ (real downloaded evidence thumbnails; honest empty placeholder when report has 0 photos)
+  const thumb1 = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-${repSupp.id}`);
+  assert.ok(thumb1 && thumb1.type === 'Image', 'Report 1 must render evidence thumbnail Image');
+  assert.equal(thumb1.props.source.uri, `file://cache/thumb-${repSupp.id}-ev-1.jpg`);
+
+  const thumb2 = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-${repProg.id}`);
+  assert.ok(thumb2 && thumb2.type === 'Image', 'Report 2 must render evidence thumbnail Image');
+  assert.equal(thumb2.props.source.uri, `file://cache/thumb-${repProg.id}-ev-2.jpg`);
+
+  const thumb3Img = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-${repDone.id}`);
+  assert.equal(thumb3Img, undefined, 'Report 3 with no evidence must NOT render fake thumbnail Image');
+  const thumb3Empty = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-empty-${repDone.id}`);
+  assert.ok(thumb3Empty, 'Report 3 with no evidence must render honest empty thumbnail placeholder');
+
+  // 4) Tiến độ từng phản ánh ngay trên danh sách ở Trang chủ
+  assert.ok(s.nodes().find((n) => n.props?.testID === `reporter-home-progress-${repSupp.id}`), 'Report 1 progress row');
+  assert.ok(s.nodes().find((n) => n.props?.testID === `reporter-home-progress-${repProg.id}`), 'Report 2 progress row');
+  assert.ok(s.nodes().find((n) => n.props?.testID === `reporter-home-progress-${repDone.id}`), 'Report 3 progress row');
+  assert.match(fullText, /1\/2 hoàn tất/, 'Report 2 must show 1/2 hoàn tất');
+  assert.match(fullText, /2\/2 hoàn tất/, 'Report 3 must show 2/2 hoàn tất');
+
+  // 5) Zero API/technical codes or raw UUIDs in visible text
+  const techPattern = /\b(M1[1-4]|M2[0-4]|W0[89]|W45|R4|R3|ETag|CAPTURE)\b/;
+  assert.doesNotMatch(fullText, techPattern, 'Home UI must not leak API/technical codes');
+  assert.ok(!fullText.includes(repSupp.id), 'Home UI must not leak raw report UUID');
+  assert.ok(!fullText.includes(repProg.id), 'Home UI must not leak raw report UUID');
+
+  s.unmount();
+  assert.ok(released.length >= 2, 'Downloaded thumbnails must be released on unmount');
+});
+
+test('P1 Reporter Home RED/GREEN: Supplement shortcut opens filtered track list when multiple reports need supplement, and stays disabled with honest 0/0 when empty', async () => {
+  const makeReport = (id, desc) => ({
+    id,
+    description: desc,
+    createdAt: '2026-12-14T08:00:00Z',
+    version: 'v1',
+    routingStatus: 'UNASSIGNED',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  });
+  const r1 = makeReport('44444444-4444-4444-8444-444444444444', 'Ổ gà 1');
+  const r2 = makeReport('55555555-5555-4555-8555-555555555555', 'Ổ gà 2');
+
+  const query = {
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    refetch: async () => {},
+    data: { pages: [{ items: [r1, r2], nextCursor: null }] },
+  };
+
+  const s = screen('app/(reporter)/home.tsx', {
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => query },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}),
+        canShowReportPages: () => true,
+        reportItemsFromPages: (pages) => (pages ?? []).flatMap((p) => p.items),
+        getReporterProgressReal: async (id) => ({
+          reportId: id,
+          supplementRequest: { requestId: `req-${id}`, reasonCode: 'MISSING_GPS', message: 'Thiếu GPS' },
+          completed: 0,
+          total: 0,
+          items: [],
+          complete: false,
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => [],
+        openHistoricalReporterCommand: async () => ({ kind: 'create', isCurrent: () => true }),
+      },
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+
+  await s.tap('reporter-action-supplement');
+  assert.equal(s.nav.length, 1);
+  assert.equal(s.nav[0].pathname, '/(reporter)/track');
+  assert.equal(s.nav[0].params.filter, 'supplement');
+  s.unmount();
+
+  // Empty reports case -> honest 0/0, supplement shortcut disabled
+  const emptyQuery = { ...query, data: { pages: [{ items: [], nextCursor: null }] } };
+  const sEmpty = screen('app/(reporter)/home.tsx', {
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => emptyQuery },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}),
+        canShowReportPages: () => true,
+        reportItemsFromPages: () => [],
+        getReporterProgressReal: async () => { throw new Error('must not call M13 when 0 reports'); },
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => [],
+        openHistoricalReporterCommand: async () => ({ kind: 'create', isCurrent: () => true }),
+      },
+    },
+  });
+  sEmpty.h.login();
+  sEmpty.render();
+  await sEmpty.flush();
+  const emptyBtn = sEmpty.nodes().find((n) => n.props?.testID === 'reporter-action-supplement');
+  assert.ok(emptyBtn, 'Supplement shortcut still renders when empty');
+  assert.equal(emptyBtn.props.disabled, true, 'Supplement shortcut disabled when 0 reports need supplement');
+  assert.match(textOf(sEmpty), /0\/0/, 'Honest 0/0 overview when user has 0 reports');
+  sEmpty.unmount();
+});
+
+// ===========================================================================
+// P1 Real SQLite E2E: Create (M11) + Supplement (M14) on the SAME report
+// without disabling LOCAL_STORAGE_PROTECTION_UNAVAILABLE fail-closed guard
+// ===========================================================================
+
+function reporterProgressListScreen(file, options = {}) {
+  const reports = Array.from({ length: options.count ?? 1 }, (_, index) => ({
+    id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    description: `Vết nứt mặt đường ${index + 1}`,
+    createdAt: '2026-12-14T08:00:00Z',
+    version: 'v1',
+    routingStatus: 'UNASSIGNED',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  }));
+  const emptyProgress = (id) => ({ reportId: id, supplementRequest: null, completed: 0, total: 0, items: [], complete: false });
+  const progress = new Map(reports.map(({ id }) => [id, emptyProgress(id)]));
+  const requestSupplement = (id) => progress.set(id, {
+    ...emptyProgress(id),
+    supplementRequest: { requestId: 'request-verified', reasonCode: 'UNCLEAR_PHOTO', message: 'Ảnh đầu bị mờ' },
+  });
+  const query = {
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: options.hasNextPage ?? false,
+    refetch: async () => {},
+    data: { pages: [{ items: reports.slice(0, 20) }, { items: reports.slice(20) }] },
+  };
+  const s = screen(`app/(reporter)/${file}.tsx`, {
+    params: { filter: options.filter },
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => query },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'reporter:session' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}),
+        canShowReportPages: () => true,
+        reportItemsFromPages: (pages) => pages.flatMap((page) => page.items),
+        getReporterProgressReal: async (id) => {
+          if (!progress.has(id)) throw new Error('503');
+          return progress.get(id);
+        },
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/EmptyState': { EmptyState: 'EmptyState' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => [],
+      },
+    },
+  });
+  s.h.login();
+  return { s, reports, progress, requestSupplement };
+}
+
+test('Home refresh checks for new and resolved supplement requests when report IDs are unchanged', async () => {
+  const { s, reports: [report], progress, requestSupplement } = reporterProgressListScreen('home');
+  s.render();
+  await s.flush();
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, true);
+  const noRequest = progress.get(report.id);
+  const refresh = () => s.nodes().find(n => n.props?.accessibilityLabel === 'Làm mới phản ánh').props.onPress();
+
+  requestSupplement(report.id);
+  await refresh();
+  await s.flush();
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, false);
+  await s.tap('reporter-action-supplement');
+  assert.equal(s.nav.at(-1).params.reportId, report.id);
+
+  progress.set(report.id, noRequest);
+  await refresh();
+  await s.flush();
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, true);
+  s.unmount();
+});
+
+test('Track supplement filter shows a request from the second page and opens that report by ID', async () => {
+  const { s, reports, requestSupplement } = reporterProgressListScreen('track', { count: 21, filter: 'supplement' });
+  requestSupplement(reports[20].id);
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Vết nứt mặt đường 21/);
+  const rows = s.nodes().filter(n => n.type === 'AnimatedPressable');
+  assert.equal(rows.length, 1);
+  rows[0].props.onPress();
+  assert.equal(s.nav.at(-1).params.reportId, reports[20].id);
+  s.unmount();
+});
+
+test('Track searches loaded descriptions without accents and keeps the load-more action', async () => {
+  const { s } = reporterProgressListScreen('track', { count: 3, hasNextPage: true });
+  s.render();
+  await s.flush();
+  const search = () => s.nodes().find(n => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
+  search().props.onChangeText('vet nut mat duong 2');
+  s.render();
+  assert.match(textOf(s), /Vết nứt mặt đường 2/);
+  assert.doesNotMatch(textOf(s), /Vết nứt mặt đường [13]/);
+  assert.ok(s.nodes().some(n => n.props?.title === 'Tải thêm phản ánh'));
+  s.nodes().find(n => n.props?.accessibilityLabel === 'Xóa tìm kiếm').props.onPress();
+  s.render();
+  assert.equal(search().props.value, '');
+  assert.match(textOf(s), /Vết nứt mặt đường 1/);
+  s.unmount();
+});
+
+test('Home displays unavailable progress and withholds full-account totals when the list is incomplete', async () => {
+  const { s, reports: [report], progress } = reporterProgressListScreen('home', { hasNextPage: true });
+  progress.delete(report.id);
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Chưa tải được tiến độ/);
+  assert.doesNotMatch(textOf(s), /0\/1|Chưa có yêu cầu bổ sung/);
+  const shortcut = s.nodes().find(n => n.props?.testID === 'reporter-action-supplement');
+  assert.equal(shortcut.props.disabled, false);
+  await s.tap('reporter-action-supplement');
+  assert.equal(s.nav.at(-1).params.filter, 'supplement');
+  s.unmount();
+});
+
+test('Home puts the overview before quick actions and provides a visible link from recent reports', async () => {
+  const { s } = reporterProgressListScreen('home');
+  s.render();
+  await s.flush();
+  const nodes = s.nodes();
+  const overview = nodes.findIndex(n => n.props?.testID === 'reporter-home-overview');
+  const create = nodes.findIndex(n => n.props?.testID === 'reporter-action-report');
+  assert.ok(overview >= 0 && create > overview);
+  const seeAll = nodes.find(n => n.props?.accessibilityLabel === 'Xem tất cả phản ánh');
+  assert.ok(seeAll);
+  seeAll.props.onPress();
+  assert.equal(s.nav.at(-1), '/(reporter)/track');
+  s.unmount();
+});
+
+function createRealSqliteExpoAdapter(dbFilePath) {
+  const native = new DatabaseSync(dbFilePath);
+  const adapter = {
+    databasePath: dbFilePath,
+    execSync: (sql) => native.exec(sql),
+    getFirstSync: (sql, ...args) => native.prepare(sql).get(...args) ?? null,
+    getAllSync: (sql, ...args) => native.prepare(sql).all(...args),
+    closeSync: () => native.close(),
+    execAsync: async (sql) => { native.exec(sql); },
+    getFirstAsync: async (sql, ...args) => native.prepare(sql).get(...args) ?? null,
+    getAllAsync: async (sql, ...args) => native.prepare(sql).all(...args),
+    runAsync: async (sql, ...args) => native.prepare(sql).run(...args),
+    closeAsync: async () => { native.close(); },
+    withExclusiveTransactionAsync: async (task) => {
+      native.exec('BEGIN');
+      try {
+        await task(adapter);
+        native.exec('COMMIT');
+      } catch (err) {
+        native.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  };
+  return { native, adapter };
+}
+
+test('P1 Real SQLite E2E: M11 create + M14 supplement on the SAME report with real node:sqlite while LOCAL_STORAGE_PROTECTION_UNAVAILABLE remains fail-closed', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rg-reporter-sqlite-'));
+  const dbPath = path.join(tmpDir, 'roadguard.test.db');
+  const probePath = path.join(tmpDir, 'probe.db');
+  let nativeDb = null;
+
+  try {
+    // 1) Prove data protection is NOT disabled: openProtectedDatabase fails closed when allowPlaintext=false and SQLCipher is absent
+    const hGuard = harness();
+    const { openProtectedDatabase } = hGuard.load('src/offline/encryptedDatabase.ts');
+    assert.throws(
+      () => openProtectedDatabase({
+        allowPlaintext: false,
+        open: () => createRealSqliteExpoAdapter(probePath).adapter,
+        exists: () => false,
+        read: () => null,
+        save: () => {},
+        randomHex: () => 'a'.repeat(64),
+      }),
+      /LOCAL_STORAGE_PROTECTION_UNAVAILABLE/,
+      'Unsupported storage without SQLCipher MUST fail closed with LOCAL_STORAGE_PROTECTION_UNAVAILABLE',
+    );
+
+    // 2) Run real node:sqlite backed by real src/offline/database.ts DDL & draft helpers
+    const { native, adapter } = createRealSqliteExpoAdapter(dbPath);
+    nativeDb = native;
+
+    const hDbLoader = harness({
+      modules: {
+        'expo-sqlite': {
+          openDatabaseSync: () => adapter,
+          defaultDatabaseDirectory: tmpDir,
+        },
+        'expo-secure-store': {
+          getItem: () => null,
+          setItem: () => {},
+          WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+        },
+        'expo-constants': {
+          __esModule: true,
+          default: { executionEnvironment: 'storeClient' },
+          ExecutionEnvironment: { StoreClient: 'storeClient' },
+        },
+        'expo-file-system': {
+          File: class {
+            constructor(...parts) { this.uri = parts.join('/'); }
+            get exists() { return fs.existsSync(this.uri.replace(/^file:\/\//, '')); }
+          },
+        },
+      },
+    });
+    const realDatabaseModule = hDbLoader.load('src/offline/database.ts');
+
+    const reportId = '89e9b452-9999-4999-8999-123456789abc';
+    let uploadSeq = 0;
+    const serverState = {
+      reports: new Map(),
+      m11Calls: [],
+      m14Calls: [],
+    };
+
+    const apiOverrides = {
+      submitReportReal: async (req, key) => {
+        serverState.m11Calls.push({ req, key });
+        const created = {
+          id: reportId,
+          description: req.description,
+          createdAt: '2026-12-14T09:00:00Z',
+          version: 'v1',
+          routingStatus: 'UNASSIGNED',
+          evidence: req.evidence.map((e, idx) => ({
+            id: `ev-orig-${idx}`,
+            fileId: e.fileId,
+            fileVersion: e.fileVersion,
+            supplementId: null,
+            capturedAt: e.capturedAt,
+            locationSource: e.locationSource,
+            location: e.location,
+          })),
+          supplements: [],
+          publicUpdates: [],
+        };
+        serverState.reports.set(reportId, created);
+        return { report: { id: reportId, description: created.description, createdAt: created.createdAt, version: 'v1', evidenceIds: created.evidence.map((e) => e.id) }, etag: '"v1"' };
+      },
+      getOwnReportReal: async (id) => {
+        const r = serverState.reports.get(id);
+        if (!r) throw { status: 404 };
+        return { report: r, etag: `"${r.version}"` };
+      },
+      submitReportSupplementReal: async (id, req, key, ifMatch) => {
+        serverState.m14Calls.push({ id, req, key, ifMatch });
+        const existing = serverState.reports.get(id);
+        assert.equal(ifMatch, `"${existing.version}"`, 'M14 must send matching strong ETag from M12');
+        const suppId = 'supp-1';
+        const updated = {
+          ...existing,
+          version: 'v2',
+          evidence: [
+            ...existing.evidence,
+            ...req.evidence.map((e, idx) => ({
+              id: `ev-supp-${idx}`,
+              fileId: e.fileId,
+              fileVersion: e.fileVersion,
+              supplementId: suppId,
+              capturedAt: e.capturedAt,
+              locationSource: e.locationSource,
+              location: e.location,
+            })),
+          ],
+          supplements: [...existing.supplements, { id: suppId, description: req.description, createdAt: '2026-12-14T09:05:00Z' }],
+        };
+        serverState.reports.set(id, updated);
+        return { report: updated, etag: '"v2"' };
+      },
+      getReporterProgressReal: async (id) => ({
+        reportId: id,
+        supplementRequest: { requestId: 'w09-e2e-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Chụp lại rõ mốc tuyến' },
+        completed: 0,
+        total: 0,
+        items: [],
+        complete: false,
+      }),
+    };
+
+    const mediaRuntime = require('./helpers/reporter-media.cjs').mediaRuntime({ autoSources: true });
+    const localMediaMod = mediaRuntime.load();
+
+    const makeSqliteStoreFactories = () => {
+      let scopedHarness = null;
+      const getScopedHarness = (react) => {
+        if (!scopedHarness) {
+          scopedHarness = harness({
+            db: adapter,
+            verifiedR4BaseURL: 'fixture-env',
+            modules: {
+              react,
+              '../offline/database': realDatabaseModule,
+              'expo-file-system': {
+                File: class {
+                  constructor(uri) { this.uri = uri; }
+                  async arrayBuffer() { return (mediaRuntime.files.get(this.uri) ?? Uint8Array.from([1, 2, 3])).buffer; }
+                },
+              },
+            },
+          });
+          const uploadedMetaByFileId = new Map();
+          scopedHarness.transport.createSession = async (body) => {
+            uploadSeq++;
+            const fileId = `file-${uploadSeq}`;
+            uploadedMetaByFileId.set(fileId, {
+              checksumSha256: body.checksumSha256,
+              sizeBytes: body.sizeBytes,
+              version: `fv-${uploadSeq}`,
+            });
+            return { id: `sess-${uploadSeq}`, fileId, status: 'UPLOADING', version: 'v1', partSizeBytes: 1024 * 1024 };
+          };
+          scopedHarness.transport.getFileMetadata = async (fileId) => {
+            const targetId = fileId ?? `file-${uploadSeq}`;
+            const meta = uploadedMetaByFileId.get(targetId);
+            return {
+              id: targetId,
+              status: 'VERIFIED',
+              version: meta?.version ?? `fv-${uploadSeq}`,
+              checksumSha256: meta?.checksumSha256 ?? require('node:crypto').createHash('sha256').update(Buffer.from([1, 2, 3])).digest('hex'),
+              sizeBytes: meta?.sizeBytes ?? 3,
+            };
+          };
+          Object.assign(scopedHarness.api, apiOverrides);
+          scopedHarness.login();
+        }
+        return scopedHarness;
+      };
+      return {
+        '../../src/store/reporter': ({ react }) => getScopedHarness(react).load('src/store/reporter.ts'),
+        '../../src/store/uploads': ({ react }) => getScopedHarness(react).load('src/store/uploads.ts'),
+      };
+    };
+
+    // --- STEP 1: Create report (M11) via report.tsx using real SQLite ---
+    const { gps: gpsCreate } = makeGpsMock({ latitude: 10.7401, longitude: 106.5675, accuracy: 18 });
+    const sCreate = screen('app/(reporter)/report.tsx', {
+      gps: gpsCreate,
+      api: apiOverrides,
+      modules: { '../../src/api/reporterLocalMedia': localMediaMod },
+      moduleFactories: makeSqliteStoreFactories(),
+    });
+    sCreate.h.login();
+    sCreate.render();
+    await sCreate.flush();
+    sCreate.input('Mô tả hiện trạng', 'Ổ gà sâu mặt đường BTXM Km01+850');
+    await sCreate.tap('add-photo');
+    await sCreate.flush();
+    await capturePhoto(sCreate, 'file://cache/e2e-create.jpg');
+    await sCreate.flush();
+    await sCreate.press('Gửi phản ánh');
+    await sCreate.flush();
+    sCreate.unmount();
+
+    assert.equal(serverState.m11Calls.length, 1, 'M11 POST /reports called once');
+    assert.equal(serverState.m11Calls[0].req.evidence[0].locationSource, 'CAPTURE');
+    assert.equal(serverState.m11Calls[0].req.evidence[0].location.accuracyMeters, 18);
+
+    const ledgerAfterCreate = native.prepare('SELECT id, file_id, verified_version FROM upload_ledger').all();
+    assert.equal(ledgerAfterCreate.length, 1, 'Real SQLite upload_ledger has 1 row after M11');
+    const draftsAfterCreate = native.prepare('SELECT id, kind, payload FROM local_draft WHERE kind = ?').all('reporter_pending_v1');
+    assert.ok(
+      draftsAfterCreate.some((row) => {
+        const p = JSON.parse(row.payload);
+        return p.retired === true && p.resultReportId === reportId && !p.targetReportId;
+      }),
+      'Real SQLite local_draft archived retired M11 create command',
+    );
+
+    // --- STEP 2: Supplement SAME report (M14) via report-supplement.tsx using real SQLite ---
+    const { gps: gpsSupp } = makeGpsMock({ latitude: 10.7402, longitude: 106.5676, accuracy: 12 });
+    const sSupp = screen('app/(reporter)/report-supplement.tsx', {
+      gps: gpsSupp,
+      api: apiOverrides,
+      params: { reportId, supplementRequestId: 'w09-e2e-1' },
+      modules: { '../../src/api/reporterLocalMedia': localMediaMod },
+      moduleFactories: makeSqliteStoreFactories(),
+    });
+    sSupp.h.login();
+    sSupp.render();
+    await sSupp.flush();
+    assert.equal(sSupp.nodes().filter((n) => n.props?.testID === 'w09-request-context').length, 1, 'W09 context loaded once');
+    sSupp.input('Nội dung bổ sung', 'Ảnh góc rộng rõ mốc Km01+850');
+    await sSupp.tap('add-photo');
+    await sSupp.flush();
+    await capturePhoto(sSupp, 'file://cache/e2e-supplement.jpg');
+    await sSupp.flush();
+    await sSupp.press('Gửi bổ sung');
+    await sSupp.flush();
+    sSupp.unmount();
+
+    assert.equal(serverState.m14Calls.length, 1, 'M14 POST /reports/{reportId}/supplements called once');
+    assert.equal(serverState.m14Calls[0].id, reportId, 'M14 targets the EXACT SAME reportId');
+    assert.equal(serverState.m14Calls[0].ifMatch, '"v1"', 'M14 sends strong If-Match from M12');
+    assert.equal(serverState.m14Calls[0].req.evidence[0].locationSource, 'CAPTURE');
+    assert.equal(serverState.m14Calls[0].req.evidence[0].location.accuracyMeters, 12);
+    assert.notEqual(
+      serverState.m14Calls[0].req.evidence[0].fileId,
+      serverState.m11Calls[0].req.evidence[0].fileId,
+      'M14 uses a fresh uploaded fileId',
+    );
+
+    const ledgerAfterSupp = native.prepare('SELECT id, file_id, verified_version FROM upload_ledger').all();
+    assert.equal(ledgerAfterSupp.length, 2, 'Real SQLite upload_ledger has 2 distinct rows after M11 + M14');
+    const draftsAfterSupp = native.prepare('SELECT id, kind, payload FROM local_draft WHERE kind = ?').all('reporter_pending_v1');
+    assert.ok(
+      draftsAfterSupp.some((row) => {
+        const p = JSON.parse(row.payload);
+        return p.retired === true && p.targetReportId === reportId && p.resultReportId === reportId;
+      }),
+      'Real SQLite local_draft archived retired M14 supplement command for the same reportId',
+    );
+  } finally {
+    try { nativeDb?.close(); } catch { /* ignore */ }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('R4 Reporter never claims the draft was saved when protected storage is unavailable', async () => {
+  const s = screen('app/(reporter)/home.tsx', {
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => ({ data: { pages: [] }, hasNextPage: false, refetch: async () => {} }) },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}), canShowReportPages: () => true, reportItemsFromPages: () => [],
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => { throw Error('LOCAL_STORAGE_PROTECTION_UNAVAILABLE'); },
+      },
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /kho lưu trữ bảo mật/);
+  assert.doesNotMatch(textOf(s), /vẫn được giữ|LOCAL_STORAGE/);
+  s.unmount();
+});

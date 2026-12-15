@@ -38,7 +38,7 @@ function CrewExecutionTimelineContent({ task }: { task: CrewTask }) {
     <SafeAreaScreen
       appearance="crew"
       scroll
-      header={<AppHeader subtitle="Thời gian và kết quả duyệt" showBack onBack={goBack} />}
+      header={<AppHeader title="Thời gian và kết quả duyệt" subtitle="" showBack onBack={goBack} />}
     >
       <View style={styles.content}>
         <Card style={styles.summaryCard}>

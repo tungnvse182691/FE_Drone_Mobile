@@ -102,7 +102,7 @@ export default function ReporterLayout() {
       });
     }}>
       <View style={[styles.stackArea, { marginBottom: !keyboardVisible && !keyboardOpening ? navigationHeight : 0 }]}>
-        <StatusBar style="light" />
+        <StatusBar style="auto" />
         <Stack screenOptions={{ headerShown: false }} />
       </View>
       {/* Keep the dock at the unresized bottom. Android clips it immediately
@@ -110,7 +110,7 @@ export default function ReporterLayout() {
       {!leaving && !keyboardVisible && !keyboardOpening ? <View testID="reporter-navigation-dock" pointerEvents="box-none"
         style={[styles.navigationDock, { height: viewport.height || '100%' }]}>
         <Dock
-          {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.surface } } : { edges: ['bottom'] as const })}
+          {...(android ? { style: { paddingBottom: insets.bottom, backgroundColor: colors.background } } : { edges: ['bottom'] as const })}
           onLayout={event => setNavigationHeight(event.nativeEvent.layout.height)}
         >
         <BottomNav tabs={TABS} activeRoute={activeRoute} onNavigate={navigate} appearance="reporter" activeColor={colors.brandGold} />
@@ -127,6 +127,7 @@ export default function ReporterLayout() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: colors.background,
     overflow: 'hidden',
   },
   navigationDock: {

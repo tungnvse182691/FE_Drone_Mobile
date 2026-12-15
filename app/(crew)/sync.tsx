@@ -7,7 +7,6 @@ import * as SQLite from 'expo-sqlite';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
-import { Toast } from '../../src/components/Toast';
 import { initDatabase, openDatabase } from '../../src/offline/database';
 import { decodeOutboxPayload, currentQueueIdentity, sameQueueIdentity, createQueueReader, type QueueIdentity, type OutboxItem } from '../../src/offline/upload-queue';
 import { isLegacyRepairQueueEntry } from '../../src/api/crewApi';
@@ -56,12 +55,12 @@ const SECTION_TITLES: Record<CrewSyncSection, string> = { overview: 'Đồng b�
 export default function CrewSyncScreen({ section = 'overview', recordId }: { section?: CrewSyncSection; recordId?: string }) {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
-  if(!identity||identity.role!=='REPAIR_CREW')return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Đồng bộ" />}><View style={styles.sessionNotice}><MaterialIcons name="lock-outline" size={24} color={colors.secondary}/><Text style={styles.sessionText}>Cần phiên đội sửa chữa hợp lệ.</Text></View></SafeAreaScreen>;
+  if(!identity||identity.role!=='REPAIR_CREW')return <SafeAreaScreen appearance="crew" header={<AppHeader title="Đồng bộ" subtitle="" />}><View style={styles.sessionNotice}><MaterialIcons name="lock-outline" size={24} color={colors.secondary}/><Text style={styles.sessionText}>Cần phiên đội sửa chữa hợp lệ.</Text></View></SafeAreaScreen>;
   return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} recordId={recordId} />;
 }
 function CrewSyncContent({ identity, section = 'overview', recordId }: { identity: QueueIdentity; section?: CrewSyncSection; recordId?: string }) {
   const router = useRouter();
-  const [toast, setToast] = useState<string | null>(null);
+  const [legacyError, setLegacyError] = useState<string | null>(null);
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
   const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
@@ -84,7 +83,7 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
         await initDatabase(database);
         if (!cancelled && active()) setDb(database);
       } catch {
-        if (!cancelled && active()) setToast('Không đọc được hồ sơ cũ trên thiết bị.');
+        if (!cancelled && active()) setLegacyError('Không đọc được hồ sơ cũ trên thiết bị.');
       }
     };
     void open();
@@ -95,9 +94,9 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
     if (!db || !active()) return;
     try {
       const rows = await reader.read(db);
-      if (rows && active()) setOutboxRows(rows);
+      if (rows && active()) { setOutboxRows(rows); setLegacyError(null); }
     } catch {
-      if (active()) setToast('Không đọc được hồ sơ cũ. Dữ liệu vẫn được giữ trên máy.');
+      if (active()) setLegacyError('Không đọc được hồ sơ cũ. Dữ liệu vẫn được giữ trên máy.');
     }
   }, [db, reader, active]);
 
@@ -116,13 +115,9 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
   };
 
   return (
-    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle={section === 'overview' ? 'Đồng bộ' : SECTION_TITLES[section]} showBack={section !== 'overview'} fallbackRoute={CREW_SYNC} />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader title={SECTION_TITLES[section]} subtitle={section === 'overview' ? 'Hàng đợi trên thiết bị' : ''} showBack={section !== 'overview'} fallbackRoute={CREW_SYNC} />}>
       <CrewContentTransition ready>
         <View style={styles.titleRow}>
-          <View style={styles.titleGroup}>
-            <Text style={styles.pageTitle}>{SECTION_TITLES[section]}</Text>
-            {section === 'overview' ? <Text style={styles.caption}>Dữ liệu và hàng đợi trên thiết bị</Text> : null}
-          </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
             accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
             {refreshing ? <ActivityIndicator size="small" color={colors.brandGold} /> : <MaterialIcons name="refresh" size={20} color={colors.brandGold} />}
@@ -150,9 +145,12 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
                 {!/^[a-f0-9]{64}$/i.test(row.checksum_sha256 ?? '') ? <Text style={styles.caption}>Cần kiểm tra tính toàn vẹn của hồ sơ.</Text> : null}
               </View>)}
             </View> : null}
-          </> : section === 'legacy' ? <Text style={styles.caption}>Chưa có hồ sơ cũ cần đối soát.</Text> : null}
+          </> : section === 'legacy' && !legacyError ? <Text style={styles.caption}>Chưa có hồ sơ cũ cần đối soát.</Text> : null}
         </Card> : null}
-        {toast ? <Toast type="info" message={toast} /> : null}
+        {legacyError ? <View style={styles.sessionNotice}>
+          <MaterialIcons name="error-outline" size={20} color={colors.negative} />
+          <Text accessibilityLiveRegion="polite" style={styles.sessionText}>{legacyError}</Text>
+        </View> : null}
       </CrewContentTransition>
     </SafeAreaScreen>
   );
@@ -161,9 +159,7 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
 const styles = StyleSheet.create({
   sessionNotice: { padding: spacing.md, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
   sessionText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
-  titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
-  titleGroup: { flexGrow: 1, flexBasis: 170, flexShrink: 1, gap: spacing.xs },
-  pageTitle: { ...typography.titleLg, color: colors.neutral },
+  titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'flex-end', marginBottom: spacing.sm },
   refresh: { minWidth: 48, minHeight: 48, flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   support: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },
   supportIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle },

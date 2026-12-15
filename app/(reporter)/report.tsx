@@ -1,5 +1,5 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, isValidPrimaryCaptureAccuracy, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,8 +22,11 @@ import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisib
 import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { ReporterCameraModal } from '../../src/components/reporter/ReporterCameraModal';
+import { ReporterLocationMap } from '../../src/components/reporter/ReporterLocationMap';
+import { createIndependentReporterDraft } from '../../src/api/reporterR4Api';
+import { startNewReporterForm } from '../../src/store/uploads';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -208,8 +211,9 @@ export default function ReporterReportScreen() {
       if (!isCurrent()) return;
       photoMeta.current.set(saved.uri, saved);
       updatePhotos(() => next.map(p => p.uri));
-      setErrors(current => ({ ...current, photos: reporterCaptureError(next, true) ?? '' }));
-      setCoords(nextCoords); setGpsStatus(nextCoords ? 'Vị trí ảnh chính' : 'Ảnh chính chưa có GPS; vẫn có thể gửi.');
+      const captureErr = reporterCaptureError(next, true);
+      setErrors(current => ({ ...current, photos: captureErr ?? '' }));
+      setCoords(nextCoords); setGpsStatus(captureErr ? 'Ảnh chính chưa đạt GPS (0–60 m); vui lòng chụp lại ảnh chính.' : 'GPS chốt từ ảnh đầu (đạt 0–60 m)');
       setCameraOpen(false);
     }
     } catch (error) {
@@ -243,7 +247,9 @@ export default function ReporterReportScreen() {
     if (photos.length === 0) {
       next.photos = 'Vui lòng chụp ít nhất một ảnh hiện trường.';
     }
-    if (!draftLocked) { const message = reporterCaptureError(photoInputs(), true); if (message) next.photos = message; }
+    const inputs = photoInputs();
+    const message = draftLocked ? validatePrimaryCaptureEvidence(inputs[0]) : reporterCaptureError(inputs, true);
+    if (message) next.photos = message;
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -280,7 +286,7 @@ export default function ReporterReportScreen() {
   if (dataScope !== scope.key) {
     return (
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-        <ReporterHeader title="Gửi phản ánh" />
+        <ReporterHeader title="Gửi phản ánh" subtitle="" />
         <ScrollView
           style={{ backgroundColor: colors.background }} contentContainerStyle={styles.recoveryScroll}
           showsVerticalScrollIndicator={false}
@@ -289,7 +295,7 @@ export default function ReporterReportScreen() {
           <View style={styles.recoveryCard}>
             {restoreFailed ? (
               <View style={styles.recoveryIconCircle}>
-                <MaterialIcons name="error-outline" size={32} color={colors.warning} />
+                <MaterialIcons name="error-outline" size={32} color={colors.attention} />
               </View>
             ) : (
               <ActivityIndicator size="large" color={colors.primary} style={styles.recoverySpinner} />
@@ -341,7 +347,7 @@ export default function ReporterReportScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      <ReporterHeader title="Gửi phản ánh" />
+      <ReporterHeader title="Gửi phản ánh" subtitle="" />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -353,11 +359,47 @@ export default function ReporterReportScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.formSection}>
+          <View testID="reporter-location-section" style={[styles.formSection, styles.gpsCard]}>
+            <View style={styles.sectionHeading}>
+              <Text style={[typography.labelLg, styles.label]}>Vị trí hiện tại</Text>
+              <Text
+                style={[
+                  typography.caption,
+                  coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters)
+                    ? styles.gpsBadgeOk
+                    : styles.gpsBadgeWarn,
+                ]}
+              >
+                {coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters) ? 'GPS ảnh đầu đạt' : 'Cần GPS ≤ 60 m'}
+              </Text>
+            </View>
+            <ReporterLocationMap coords={coords} height={200} />
+            <View style={styles.gpsRow}>
+              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
+              <Text style={[typography.caption, styles.gpsText]}>
+                {gpsLoading ? 'Đang lấy vị trí…' : coords ? gpsStatus : 'Vị trí ảnh chính (bắt buộc 0–60 m)'}
+              </Text>
+            </View>
+            {coords ? (
+              <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>
+                {coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}
+                {coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}
+              </Text>
+            ) : (
+              <Text style={[typography.caption, styles.fieldHint]}>
+                Chụp ảnh chính để xác nhận vị trí hiện trường.
+              </Text>
+            )}
+            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
+          </View>
+          <View testID="reporter-evidence-section" style={styles.formSection}>
           <View style={styles.sectionHeading}>
-            <Text style={[typography.labelLg, styles.label]}>Ảnh hiện trường</Text>
+            <Text style={[typography.labelLg, styles.label]}>Bằng chứng hiện trường</Text>
             <Text testID="reporter-photo-count" style={[typography.caption, styles.muted]}>{photos.length}/{MAX_PHOTOS} ảnh</Text>
           </View>
+          <Text style={[typography.caption, styles.fieldHint, { marginBottom: spacing.sm }]}>
+            Ảnh chính ghi vị trí hiện trường với sai số 0–60 m.
+          </Text>
           <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
               <View key={`${uri}-${index}`} style={styles.photoWrapper}>
@@ -394,7 +436,7 @@ export default function ReporterReportScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.secondary} />
-                <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>{photos.length === 0 ? 'Chụp ảnh chính' : 'Chụp ảnh phụ'}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -439,20 +481,11 @@ export default function ReporterReportScreen() {
             <Text style={[typography.caption, styles.error]}>Chưa lưu được mô tả. Chạm để thử lại.</Text>
           </Pressable> : null}
           </View>
-          <View style={[styles.formSection, styles.gpsCard]}>
-            <Text style={[typography.labelLg, styles.label]}>Vị trí (không bắt buộc)</Text>
-            <View style={styles.gpsRow}>
-              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
-              <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
-            </View>
-            {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
-            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
-          </View>
           {draftLocked && !submitting && !submitError ? <Text style={typography.caption}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
 
           {submitError ? (
             <View style={styles.errorRow}>
-              <MaterialIcons name="error-outline" size={16} color={colors.error} />
+              <MaterialIcons name="error-outline" size={16} color={colors.negative} />
               <Text style={[typography.caption, styles.error]}>{submitError}</Text>
             </View>
           ) : null}
@@ -467,6 +500,25 @@ export default function ReporterReportScreen() {
               progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
               disabled={!restored || submitting}
             />
+            {!draftLocked && !submitting && (photos.length > 0 || description.trim().length > 0) ? (
+              <View testID="add-another-defect">
+              <Button
+                variant="secondary"
+                title="Thêm lỗi phản ánh"
+                onPress={() => {
+                  createIndependentReporterDraft();
+                  startNewReporterForm();
+                  setDescription('');
+                  updatePhotos(() => []);
+                  photoMeta.current = new Map();
+                  setCoords(null);
+                  setErrors({});
+                  setSubmitError(null);
+                  setGpsStatus('GPS sẽ được lấy khi chụp ảnh chính.');
+                }}
+              />
+              </View>
+            ) : null}
             {!submitError && !submitting && !isReporterSession(useAuthStore.getState()) ? <Text style={[typography.caption, styles.submitHint]}>Đăng nhập để gửi phản ánh.</Text> : null}
           </View>
         </ScrollView>
@@ -490,13 +542,12 @@ export default function ReporterReportScreen() {
 const styles = StyleSheet.create({
   recoveryScroll: {
     flexGrow: 1,
-    justifyContent: 'center',
     padding: spacing.screenMargin,
     paddingBottom: spacing.xl,
   },
   recoveryCard: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
@@ -539,10 +590,10 @@ const styles = StyleSheet.create({
     minHeight: 48,
     width: '100%',
   },
-  safe: { flex: 1, backgroundColor: reporterTerrain.header },
+  safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.md },
-  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: radius.xl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  content: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: 22, padding: 12, borderWidth: 1, borderColor: colors.border },
   statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   statusLinkLabel: { flex: 1 },
   photoActionsDisabled: { opacity: 0.45 },
@@ -553,7 +604,7 @@ const styles = StyleSheet.create({
   candidateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   candidatePhoto: { width: 56, height: 56, borderRadius: radius.md },
   candidateAction: { flex: 1 },
-  submitButton: { minHeight: 52, borderRadius: radius.lg },
+  submitButton: { minHeight: 52, borderRadius: 24 },
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
   label: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
@@ -571,6 +622,14 @@ const styles = StyleSheet.create({
   chipTextSelected: { color: colors.onPrimary },
   gpsCard: {
     gap: spacing.xs,
+  },
+  gpsBadgeOk: {
+    color: colors.positive,
+    fontFamily: 'Roboto-Medium',
+  },
+  gpsBadgeWarn: {
+    color: colors.attention,
+    fontFamily: 'Roboto-Medium',
   },
   gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   gpsText: { color: colors.secondary, flex: 1 },
@@ -601,17 +660,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.lg,
     borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.accentSubtle,
+    borderColor: colors.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
   },
   photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.secondary },
+  photoAddText: { color: colors.primary },
   permissionRow: { gap: spacing.sm, marginBottom: spacing.md },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
-  error: { color: colors.error, flexShrink: 1 },
+  error: { color: colors.negative, flexShrink: 1 },
   submitWrapper: { gap: spacing.sm, marginTop: spacing.sm },
   submitHint: { color: colors.secondary, textAlign: 'center' },
   fieldHint: { color: colors.secondary },

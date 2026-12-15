@@ -36,11 +36,17 @@ test('Reporter background and blur release preview GPS and foreground creates a 
  s.appState('background');assert.equal(removed,1);s.appState('active');await s.flush();assert.equal(watches,2);
  s.blur();assert.equal(removed,2);s.unmount();assert.equal(removed,2);
 });
-for(const location of [null,fix])test('enqueue uses per-photo GPS instead of shared coordinates: '+Boolean(location),async()=>{
+for(const [source,location,allowed] of [['UNKNOWN',null,false],['EXIF',fix,false],['CAPTURE',fix,true]])test(`enqueue enforces R4 CAPTURE pin and uses per-photo GPS instead of shared coordinates: ${source}`,async()=>{
  const h=harness();h.login();const st=h.load('src/store/reporter.ts').useReporterStore.getState();let input;
  h.load('src/store/uploads.ts').useUploadsStore.getState().enqueuePhoto=async value=>{input=value;throw {code:'fixture_stop'};};
- await seedLegacyDraft(h,{description:'test',coords:{latitude:1,longitude:2,accuracyMeters:9},photos:[{uri:'file://a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-11-23T00:00:00Z',photoLocation:location,locationSource:location?'EXIF':'UNKNOWN'}],submitRequested:true});
- await assert.rejects(st.submitPendingDraft());assert.ok(input);assert.equal(input.latitude,location?.latitude);assert.equal(input.longitude,location?.longitude);assert.equal(input.locationSource,location?'EXIF':'UNKNOWN');
+ await seedLegacyDraft(h,{description:'test',coords:{latitude:1,longitude:2,accuracyMeters:9},photos:[{uri:'file://a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-11-23T00:00:00Z',photoLocation:location,locationSource:source}],submitRequested:true});
+ if(allowed){
+  await assert.rejects(st.submitPendingDraft(),e=>e?.code==='fixture_stop');assert.ok(input);
+  assert.equal(input.latitude,location.latitude);assert.equal(input.longitude,location.longitude);assert.equal(input.locationSource,'CAPTURE');
+ }else{
+  await assert.rejects(st.submitPendingDraft(),e=>e?.code==='reporter_capture_invalid');
+  assert.equal(input,undefined,'invalid EXIF/UNKNOWN primary photo must be blocked before enqueuePhoto');
+ }
 });
 test('GPS permission denial/session change never starts native watch',async()=>{
  let watches=0,current=true;const d=deferred();

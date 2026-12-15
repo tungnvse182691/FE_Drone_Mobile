@@ -1,0 +1,1958 @@
+{
+  "contract": "RG-1214-RC4",
+  "client": "MOBILE",
+  "status": "SPEC_ONLY_NOT_EXECUTED",
+  "usage": "Mỗi ca độc lập. order là thứ tự liên nhóm. Khoảng trống do vai trò khác, dùng trạng thái giả lập ở test. Với thao tác bị cấm, kiểm UI không gọi và kiểm riêng BE từ chối. exampleRefs chỉ định mẫu của một phía trong content.application/json.examples. Thay mã thật và phiên bản từ bước trước. Không phát lại mù các mẫu standard.",
+  "scenarios": [
+    {
+      "id": "A01",
+      "scenario": "Giao V1, phát hành V2 thành công. Chuyển sang B trước nhận, B vẫn tải V1.",
+      "steps": [
+        {
+          "order": 6,
+          "operationId": "M02",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "replacementB"
+          }
+        },
+        {
+          "order": 7,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "replacementB",
+            "request": "replacementB"
+          }
+        },
+        {
+          "order": 8,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "replacementB"
+          }
+        }
+      ],
+      "expected": {
+        "revisionId": "70000000-0000-4000-8000-000000000010",
+        "transferCount": 1,
+        "crewId": "70000000-0000-4000-8000-000000000005",
+        "assignmentId": "70000000-0000-4000-8000-000000000072",
+        "beforeAccept": [
+          "ACCEPT"
+        ],
+        "afterAccept": [
+          "DOWNLOAD",
+          "WORK"
+        ]
+      }
+    },
+    {
+      "id": "A06",
+      "scenario": "M07 gửi hai lỗi NORMAL. M10 chỉ sau biên nhận đủ.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "normal",
+            "response": "normal"
+          }
+        },
+        {
+          "order": 2,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "accepted": 2,
+        "normalReviewReadyBeforeSubmit": false,
+        "normalReviewReadyAfterSubmit": true
+      }
+    },
+    {
+      "id": "A07",
+      "scenario": "Khảo sát toàn tuyến không phát hiện. Không tự kết luận Case.",
+      "steps": [
+        {
+          "order": 3,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "emptySurvey"
+          }
+        },
+        {
+          "order": 5,
+          "operationId": "M09",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "emptySurvey"
+          }
+        }
+      ],
+      "expected": {
+        "createdDefects": 0,
+        "caseClosed": false
+      }
+    },
+    {
+      "id": "A08",
+      "scenario": "FIELD trả NO_DEFECT về đúng điểm R17. PM kiểm chứng cứ rồi chốt Case một lần. Không tạo lỗi giả. Nhánh phát hiện lỗi xem B4-UX trong gói Web.",
+      "steps": [
+        {
+          "order": 3,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 5,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "field"
+          }
+        }
+      ],
+      "expected": {
+        "ready": true,
+        "autoConcluded": false
+      }
+    },
+    {
+      "id": "A09",
+      "scenario": "Lỗi mới được sửa ngay trong một chuyến. Tạo đúng một hồ sơ.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "newFastTrack"
+          }
+        }
+      ],
+      "expected": {
+        "localDefectId": "70000000-0000-4000-8000-000000000075",
+        "defectId": "70000000-0000-4000-8000-000000000016",
+        "createdCountAfterReplay": 1
+      }
+    },
+    {
+      "id": "A10",
+      "scenario": "Hai dòng một lần gửi. Lỗi tạm thời chỉ thử lại dòng còn thiếu.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "mixed",
+            "response": "mixed"
+          }
+        },
+        {
+          "order": 2,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "mixed"
+          }
+        }
+      ],
+      "expected": {
+        "accepted": 1,
+        "retryOnlyMissing": true
+      }
+    },
+    {
+      "id": "A11",
+      "scenario": "Bổ sung định vị và trở lại hàng chờ Sup.",
+      "steps": [
+        {
+          "order": 2,
+          "operationId": "M13",
+          "roles": [
+            "Reporter"
+          ],
+          "exampleRefs": {
+            "response": "supplement"
+          }
+        },
+        {
+          "order": 3,
+          "operationId": "M12",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M14",
+          "roles": [
+            "Reporter"
+          ]
+        }
+      ],
+      "expected": {
+        "keepReportId": true,
+        "recheckLocation": true
+      }
+    },
+    {
+      "id": "A12",
+      "scenario": "Thiếu chặng 3. Thay đúng clip lỗi, giữ ba chặng khác.",
+      "steps": [
+        {
+          "order": 2,
+          "operationId": "M19",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M16",
+          "roles": [
+            "Operator"
+          ],
+          "exampleRefs": {
+            "response": "replacement"
+          }
+        },
+        {
+          "order": 4,
+          "operationId": "M18",
+          "roles": [
+            "Operator"
+          ],
+          "exampleRefs": {
+            "request": "replaceLeg3",
+            "response": "replaceLeg3"
+          }
+        },
+        {
+          "order": 5,
+          "operationId": "M19",
+          "roles": [
+            "Operator"
+          ]
+        }
+      ],
+      "expected": {
+        "revalidatedLegIds": [
+          "70000000-0000-4000-8000-000000000092"
+        ],
+        "retainedLegIds": [
+          "70000000-0000-4000-8000-000000000090",
+          "70000000-0000-4000-8000-000000000091",
+          "70000000-0000-4000-8000-000000000093"
+        ]
+      }
+    },
+    {
+      "id": "A13",
+      "scenario": "PM nhận khảo sát thường. Dữ liệu nứt không yêu cầu m³.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "observation"
+          }
+        }
+      ],
+      "expected": {
+        "volumeRequired": false,
+        "acceptObservation": true
+      }
+    },
+    {
+      "id": "A14",
+      "scenario": "Mất quyền dù có ảnh cũ, khóa đồng bộ.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M31",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "status": 409,
+        "code": "assignment_revoked",
+        "correlationId": "70000000-0000-4000-8000-000000000142"
+      }
+    },
+    {
+      "id": "A15",
+      "scenario": "PM trả đúng một dòng đã quá hạn. Cùng Crew tải vòng hai với hạn mới. Vẫn khóa tuyến.",
+      "steps": [
+        {
+          "order": 2,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "rework"
+          }
+        },
+        {
+          "order": 3,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "reworkAfterWarranty"
+          }
+        },
+        {
+          "order": 4,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "round2",
+            "response": "round2"
+          }
+        },
+        {
+          "order": 5,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "rework",
+            "response": "rework"
+          }
+        }
+      ],
+      "expected": {
+        "round": 2,
+        "reworkDefectIds": [
+          "70000000-0000-4000-8000-000000000016"
+        ],
+        "retainedDefectIds": [
+          "70000000-0000-4000-8000-000000000015"
+        ],
+        "routeReleased": false,
+        "nextEndsAt": "2026-12-18T00:00:00Z",
+        "crewChanged": false,
+        "normalReviewReady": true
+      }
+    },
+    {
+      "id": "A16",
+      "scenario": "Tách đúng nguồn khi PM xác nhận hai lỗi riêng.",
+      "steps": [
+        {
+          "order": 3,
+          "operationId": "M13",
+          "roles": [
+            "Reporter"
+          ]
+        }
+      ],
+      "expected": {
+        "distinctCount": 2,
+        "completed": 1,
+        "total": 2,
+        "complete": false
+      }
+    },
+    {
+      "id": "A17",
+      "scenario": "Nhiệm vụ quá hạn trước khi Crew nhận. PM chỉnh hạn và ghi lý do.",
+      "steps": [
+        {
+          "order": 3,
+          "operationId": "M02",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "revisionUnchanged": true,
+        "transferCountUnchanged": true,
+        "historyPreserved": true
+      }
+    },
+    {
+      "id": "A18",
+      "scenario": "NORMAL giao trong hạn, hết bảo hành trước khi nhận hoặc khi PM trả D2. Tiếp tục cùng gói đến khi Sup xác nhận.",
+      "steps": [
+        {
+          "order": 2,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "normal"
+          }
+        },
+        {
+          "order": 3,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "normal"
+          }
+        },
+        {
+          "order": 4,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "normal",
+            "response": "normal"
+          }
+        },
+        {
+          "order": 5,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 8,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "rework"
+          }
+        },
+        {
+          "order": 9,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "reworkAfterWarranty"
+          }
+        },
+        {
+          "order": 10,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "round2",
+            "response": "round2"
+          }
+        },
+        {
+          "order": 11,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "rework",
+            "response": "rework"
+          }
+        },
+        {
+          "order": 15,
+          "operationId": "M13",
+          "roles": [
+            "Reporter"
+          ]
+        }
+      ],
+      "expected": {
+        "keepAssignment": true,
+        "retainPassedRows": true,
+        "rework": [
+          "D2"
+        ],
+        "allowNewFastTrackOnExpiredSection": false,
+        "routeReleasedBeforeSupervisor": false,
+        "routeReleasedAfterSupervisor": true
+      }
+    },
+    {
+      "id": "A19",
+      "scenario": "Đã làm đúng hạn, gửi dữ liệu sau hạn. Lưu biên nhận đúng một lần. Chưa kết thúc chuyến thì tuyến vẫn bận.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "receipt": "ACCEPTED",
+        "syncLate": true,
+        "workLate": false,
+        "reviewBlocked": false,
+        "historyCountAfterRetry": 1,
+        "routeReleased": false
+      },
+      "timing": {
+        "dueAt": "2026-12-16T00:00:00Z",
+        "finishedAt": "2026-12-13T02:00:00Z",
+        "receivedAt": "2026-12-16T01:20:00Z",
+        "workLate": false,
+        "syncLate": true,
+        "lateReason": null
+      }
+    },
+    {
+      "id": "A20",
+      "scenario": "Crew hoàn tất trễ và nộp đủ NORMAL. PM và Sup thấy trễ. PM có thể duyệt dù lý do còn trống.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "normal",
+            "response": "normal"
+          }
+        },
+        {
+          "order": 2,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "receipt": "ACCEPTED",
+        "workLate": true,
+        "normalReviewReady": true,
+        "autoApproved": false,
+        "reasonRequired": false,
+        "routeReleased": false
+      },
+      "timing": {
+        "dueAt": "2026-12-16T00:00:00Z",
+        "finishedAt": "2026-12-16T01:10:00Z",
+        "receivedAt": "2026-12-16T01:20:00Z",
+        "workLate": true,
+        "syncLate": true,
+        "lateReason": null
+      }
+    },
+    {
+      "id": "A21",
+      "scenario": "Ảnh không đủ rõ sau khi chốt. PM xác minh lại theo điểm, giữ nguyên bộ ảnh cũ.",
+      "steps": [
+        {
+          "order": 5,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 6,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 7,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "field"
+          }
+        }
+      ],
+      "expected": {
+        "state": "VERIFICATION_REQUIRED",
+        "oldPhotosMutable": false,
+        "allowNewVisitWhenRouteFree": true
+      }
+    },
+    {
+      "id": "A22",
+      "scenario": "Máy gửi lại đúng ảnh đã chụp khi mất mạng. Thử thêm tệp mới sau khi đóng bộ ảnh.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M31",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M30",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "sameCaptureRetry": "IDEMPOTENT",
+        "newCapture": "photo_set_locked",
+        "additionalVolume": false
+      }
+    },
+    {
+      "id": "A23",
+      "scenario": "Gửi thiếu ảnh rồi thử lặp một ảnh để đủ số lượng.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "canSeal": false,
+        "code": "photo_set_incomplete",
+        "unrelatedRowsSaved": true
+      }
+    },
+    {
+      "id": "A24",
+      "scenario": "Chuyến khảo sát không có phát hiện. Không buộc Crew dựng lỗi hoặc chụp ảnh cho lỗi giả.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M09",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "emptySurvey"
+          }
+        }
+      ],
+      "expected": {
+        "zeroFindings": true,
+        "requiredDefectPhotos": 0,
+        "createdDefects": 0
+      }
+    },
+    {
+      "id": "A25",
+      "scenario": "PM xác nhận mức trên ảnh trước sửa. Không yêu cầu Crew chọn mức và không đổi quyền Fast Track.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "severity": "MEDIUM",
+        "crewSeverityRequired": false,
+        "fastTrackEligibilityChanged": false
+      }
+    },
+    {
+      "id": "A26",
+      "scenario": "Độ mở mẫu 2,99 và 3,00 mm. So cận trên loại trừ và bảng kiểm cùng chiều.",
+      "steps": [
+        {
+          "order": 2,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "below": true,
+        "equal": false,
+        "missingCheck": false,
+        "failedCheck": false
+      }
+    },
+    {
+      "id": "A27",
+      "scenario": "Đã quá hạn, máy Crew chưa gửi gì. PM thử giao chuyến nữa trên cùng tuyến.",
+      "steps": [
+        {
+          "order": 4,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "noResults"
+          }
+        }
+      ],
+      "expected": {
+        "overdue": true,
+        "routeReleased": false,
+        "code": "route_busy",
+        "visibleTo": [
+          "PM",
+          "Supervisor"
+        ],
+        "autoSubmit": false
+      },
+      "timing": {
+        "dueAt": "2026-12-16T00:00:00Z",
+        "finishedAt": null,
+        "receivedAt": null,
+        "workLate": null,
+        "syncLate": null,
+        "lateReason": null
+      },
+      "checkedAt": "2026-12-16T00:05:00Z"
+    },
+    {
+      "id": "A28",
+      "scenario": "Đã có mọi biên nhận lẻ nhưng Crew chưa nộp kết thúc chuyến. Sau đó Crew nộp trễ và thử gửi lại.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M09",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "releasedBeforeSubmit": false,
+        "releaseCountAfterRetry": 1,
+        "syncLate": true,
+        "lateReason": null,
+        "routeReleased": true
+      }
+    },
+    {
+      "id": "A29",
+      "scenario": "Nộp đủ NORMAL muộn. PM chấm đạt toàn gói. Chỉ Sup xác nhận mới nhả tuyến.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "releasedAtSubmit": false,
+        "releasedAfterPm": false,
+        "releasedAfterSupervisor": true,
+        "releaseCount": 1
+      }
+    },
+    {
+      "id": "A30",
+      "scenario": "Đo rồi sửa ngay cùng lỗi trong cùng chuyến. Dùng lại đúng ba ảnh trước, chụp ba ảnh sau.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M31",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "distinctFiles": 6,
+        "duplicateBeforeUploads": 0,
+        "afterGpsRequired": false,
+        "kind": "FAST_TRACK"
+      }
+    },
+    {
+      "id": "A31",
+      "scenario": "Ba ảnh đo lần trước không thay thế bộ trước của lần sửa mới. Hai ảnh sau vẫn thiếu dù có bốn ảnh trước.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "previousVisitReusable": false,
+        "canSeal": false,
+        "code": "photo_set_incomplete"
+      }
+    },
+    {
+      "id": "A32",
+      "scenario": "Một lỗi có bốn ảnh trước và năm ảnh sau hợp lệ. Nộp đúng hạn, trả biên nhận muộn rồi gửi lại.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "acceptedFiles": 9,
+        "syncLate": false,
+        "sameFirstReceipt": true
+      },
+      "timing": {
+        "dueAt": "2026-12-16T00:00:00Z",
+        "finishedAt": "2026-12-15T23:50:00Z",
+        "receivedAt": "2026-12-16T00:00:00Z",
+        "workLate": false,
+        "syncLate": false,
+        "lateReason": null
+      },
+      "retryAt": "2026-12-16T01:00:00Z"
+    },
+    {
+      "id": "A33",
+      "scenario": "K17 có R17 → D1, R18 → D2, R19 → D1. Công bố D1 đã xong, D2 chưa xong.",
+      "steps": [
+        {
+          "order": 4,
+          "operationId": "M13",
+          "roles": [
+            "Reporter"
+          ]
+        }
+      ],
+      "expected": {
+        "R17": "1/1",
+        "R18": "0/1",
+        "R19": "1/1",
+        "distinctDefects": 2
+      }
+    },
+    {
+      "id": "A34",
+      "scenario": "Hồ sơ sửa NORMAL đủ số ảnh nhưng không rõ. Kiểm tra hiện trạng trong chính gói, không sửa thay bộ ảnh cũ.",
+      "steps": [
+        {
+          "order": 3,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "verify"
+          }
+        },
+        {
+          "order": 4,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "field"
+          }
+        },
+        {
+          "order": 5,
+          "operationId": "M10",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "routeReleased": false,
+        "newTask": false,
+        "oldPhotosMutable": false,
+        "repairRequired": false
+      }
+    },
+    {
+      "id": "A35",
+      "scenario": "Crew chốt khảo sát đúng hạn. Sau hạn máy mới gửi lệnh kết thúc, không có lý do.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M09",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "syncLate": true,
+        "workLate": false,
+        "routeReleased": true,
+        "reasonRequired": false
+      },
+      "timing": {
+        "dueAt": "2026-12-16T00:00:00Z",
+        "finishedAt": "2026-12-13T02:00:00Z",
+        "receivedAt": "2026-12-16T01:20:00Z",
+        "workLate": false,
+        "syncLate": true,
+        "lateReason": null
+      }
+    },
+    {
+      "id": "A37",
+      "scenario": "Khi đang NORMAL phát hiện D4. PM chuyển kết quả sửa nhanh không đạt về kho đợt sau.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "newFastTrack"
+          }
+        }
+      ],
+      "expected": {
+        "normalDenominatorUnchanged": true,
+        "sameDefectId": true,
+        "allowSecondFastTrack": false
+      }
+    },
+    {
+      "id": "A38",
+      "scenario": "Mất phản hồi, mã máy và BE khác nhau. Chỉ thử lại dòng chưa xong.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M09",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "duplicateResults": 0,
+        "doubleCountVolume": false,
+        "releaseCount": 1
+      }
+    },
+    {
+      "id": "A39",
+      "scenario": "PM yêu cầu xác minh lại kết quả Crew độc lập, không có Reporter.",
+      "steps": [
+        {
+          "order": 4,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 5,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 6,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "request": "field"
+          }
+        },
+        {
+          "order": 7,
+          "operationId": "M09",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "fakeReport": false,
+        "originalMediaUnchanged": true
+      }
+    },
+    {
+      "id": "A40",
+      "scenario": "Một PM chuyển A sang B khi A đồng thời nhận. Tải lại quyền sau tranh chấp.",
+      "steps": [
+        {
+          "order": 3,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M02",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 5,
+          "operationId": "M31",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "successfulMutations": 1,
+        "activeAssignments": 1,
+        "oldSourceRejectedIfTransferred": true
+      }
+    },
+    {
+      "id": "A43",
+      "scenario": "Reporter tạo báo cáo. Sup điều phối trong tuyến, PM nhận đúng Case. Thử lại với điểm vượt tim tuyến.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M20",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M21",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M22",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M23",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 5,
+          "operationId": "M24",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 6,
+          "operationId": "M11",
+          "roles": [
+            "Reporter"
+          ]
+        },
+        {
+          "order": 7,
+          "operationId": "M12",
+          "roles": [
+            "Reporter"
+          ]
+        }
+      ],
+      "expected": {
+        "duplicateReports": 0,
+        "within60mAndEnds": true,
+        "outsideDispatchAllowed": false
+      }
+    },
+    {
+      "id": "A45",
+      "scenario": "A từ chối. PM xác nhận liên hệ một lần. B nhận và tải ảnh nguồn. Thử lại từ A.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M01",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M02",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M04",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 7,
+          "operationId": "M02",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "replacementB"
+          }
+        },
+        {
+          "order": 8,
+          "operationId": "M03",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "replacementB",
+            "request": "replacementB"
+          }
+        },
+        {
+          "order": 9,
+          "operationId": "M05",
+          "roles": [
+            "Crew"
+          ],
+          "exampleRefs": {
+            "response": "replacementB"
+          }
+        },
+        {
+          "order": 10,
+          "operationId": "M06",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "transferCount": 1,
+        "canDeclineB": false,
+        "allowOldCrew": false
+      }
+    },
+    {
+      "id": "A46",
+      "scenario": "Tạo chuyến bốn chặng. Operator nhận bằng Drone hợp lệ, tải một clip và theo dõi phần thiếu.",
+      "steps": [
+        {
+          "order": 5,
+          "operationId": "M15",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 6,
+          "operationId": "M16",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 7,
+          "operationId": "M32",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 8,
+          "operationId": "M17",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 9,
+          "operationId": "M25",
+          "roles": [
+            "Crew",
+            "Operator"
+          ],
+          "exampleRefs": {
+            "request": "video"
+          }
+        },
+        {
+          "order": 10,
+          "operationId": "M26",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 11,
+          "operationId": "M27",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 12,
+          "operationId": "M28",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 13,
+          "operationId": "M29",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 14,
+          "operationId": "M18",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 15,
+          "operationId": "M19",
+          "roles": [
+            "Operator"
+          ]
+        }
+      ],
+      "expected": {
+        "expectedLegs": 4,
+        "completeAfterOneClip": false,
+        "accessPointRequired": false
+      }
+    },
+    {
+      "id": "A48",
+      "scenario": "Đã nhận online, chụp khi mất mạng. Có mạng lại, đối soát nguồn ký, tải ảnh từng phần rồi gửi dòng.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "be_post_projects_projectId_offline_sync",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M31",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M30",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 4,
+          "operationId": "M26",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 5,
+          "operationId": "M27",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 6,
+          "operationId": "M28",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 7,
+          "operationId": "M29",
+          "roles": [
+            "Crew",
+            "Operator"
+          ]
+        },
+        {
+          "order": 8,
+          "operationId": "M07",
+          "roles": [
+            "Crew"
+          ]
+        },
+        {
+          "order": 9,
+          "operationId": "M08",
+          "roles": [
+            "Crew"
+          ]
+        }
+      ],
+      "expected": {
+        "sourceVerified": true,
+        "duplicatePhotos": 0,
+        "routeReleased": false
+      }
+    },
+    {
+      "id": "A49",
+      "scenario": "Operator từ chối vì không thể thực hiện. Kiểm sau đăng nhập lại.",
+      "steps": [
+        {
+          "order": 1,
+          "operationId": "M15",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 2,
+          "operationId": "M16",
+          "roles": [
+            "Operator"
+          ]
+        },
+        {
+          "order": 3,
+          "operationId": "M17",
+          "roles": [
+            "Operator"
+          ],
+          "exampleRefs": {
+            "request": "decline"
+          }
+        },
+        {
+          "order": 4,
+          "operationId": "M15",
+          "roles": [
+            "Operator"
+          ]
+        }
+      ],
+      "expected": {
+        "droneId": null,
+        "reasonRequired": true,
+        "allowClipSubmission": false
+      }
+    }
+  ],
+  "potholeVectors": [
+    {
+      "id": "BOUNDARY",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 500,
+        "widthMm": 300,
+        "depthMm": 40,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.006000000",
+        "eligible": true,
+        "reason": "PASS"
+      }
+    },
+    {
+      "id": "L_ONLY",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 501,
+        "widthMm": 100,
+        "depthMm": 10,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.000501000",
+        "eligible": false,
+        "reason": "LENGTH"
+      }
+    },
+    {
+      "id": "W_ONLY",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 400,
+        "widthMm": 301,
+        "depthMm": 10,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.001204000",
+        "eligible": false,
+        "reason": "WIDTH"
+      }
+    },
+    {
+      "id": "H_ONLY",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 200,
+        "widthMm": 100,
+        "depthMm": 41,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.000820000",
+        "eligible": false,
+        "reason": "DEPTH"
+      }
+    },
+    {
+      "id": "V_ONLY",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.005999999",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 500,
+        "widthMm": 300,
+        "depthMm": 40,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.006000000",
+        "eligible": false,
+        "reason": "VOLUME"
+      }
+    },
+    {
+      "id": "ZERO",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 0,
+        "widthMm": 100,
+        "depthMm": 10,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": null,
+        "eligible": false,
+        "reason": "INPUT"
+      }
+    },
+    {
+      "id": "MISSING",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 200,
+        "widthMm": 100,
+        "depthMm": null,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": true,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": null,
+        "eligible": false,
+        "reason": "INPUT"
+      }
+    },
+    {
+      "id": "CHECK_NO",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 200,
+        "widthMm": 100,
+        "depthMm": 10,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": false,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.000200000",
+        "eligible": false,
+        "reason": "CHECKLIST"
+      }
+    },
+    {
+      "id": "CHECK_UNKNOWN",
+      "rule": {
+        "code": "POTHOLE",
+        "mode": "CONDITIONAL",
+        "maxLengthMm": 500,
+        "maxWidthMm": 300,
+        "maxDepthMm": 40,
+        "maxVolumeM3": "0.006000000",
+        "checkIds": [
+          "LOCALIZED",
+          "BASE_SOUND",
+          "NO_JOINT_DAMAGE",
+          "SAFE",
+          "METHOD_READY"
+        ],
+        "methodRef": "DEMO-PATCH-01"
+      },
+      "input": {
+        "lengthMm": 200,
+        "widthMm": 100,
+        "depthMm": 10,
+        "checklist": {
+          "LOCALIZED": true,
+          "BASE_SOUND": null,
+          "NO_JOINT_DAMAGE": true,
+          "SAFE": true,
+          "METHOD_READY": true
+        }
+      },
+      "expected": {
+        "volumeM3": "0.000200000",
+        "eligible": false,
+        "reason": "CHECKLIST"
+      }
+    }
+  ],
+  "gpsVectors": [
+    {
+      "metric": "accuracy",
+      "metres": 60,
+      "expected": "VALID"
+    },
+    {
+      "metric": "accuracy",
+      "metres": 60.01,
+      "expected": "RETRY"
+    },
+    {
+      "metric": "accuracy",
+      "metres": null,
+      "expected": "RETRY"
+    },
+    {
+      "metric": "centerlineWithinEnds",
+      "metres": 60,
+      "expected": "IN"
+    },
+    {
+      "metric": "centerlineWithinEnds",
+      "metres": 60.01,
+      "expected": "OUT"
+    },
+    {
+      "metric": "centerlineBeyondEnds",
+      "metres": 1,
+      "expected": "OUT"
+    },
+    {
+      "metric": "normalAfter",
+      "metres": 60,
+      "expected": "MATCH"
+    },
+    {
+      "metric": "normalAfter",
+      "metres": 60.01,
+      "expected": "WARNING"
+    },
+    {
+      "metric": "normalAfter",
+      "metres": 120,
+      "expected": "WARNING"
+    },
+    {
+      "metric": "normalAfter",
+      "metres": 120.01,
+      "expected": "DRAFT_ONLY"
+    }
+  ],
+  "contractRevision": "B3-B4-20261214-R3",
+  "designChecks": [
+    {
+      "id": "B3-PHOTO",
+      "counts": [
+        2,
+        3,
+        5,
+        6
+      ],
+      "expected": [
+        "photo_set_incomplete",
+        "valid_count",
+        "valid_count",
+        "photo_set_incomplete"
+      ]
+    },
+    {
+      "id": "B4-REPORT",
+      "expected": "Sau công bố, R17 và R19 cùng D1 hiện 1/1, R18 thuộc D2 hiện 0/1. Không lộ dữ liệu người khác."
+    },
+    {
+      "id": "M11-FIRST",
+      "expected": "Thử ảnh đầu UNKNOWN, EXIF, MANUAL, thiếu accuracy hoặc 60.0001 m dù ảnh sau hợp lệ. Phải trả 400. Đúng 60 m hợp lệ. Upload thứ hai xong trước không đổi vị trí."
+    },
+    {
+      "id": "M11-NEW",
+      "expected": "Gửi lại cùng khóa giữ R17. Nếu cả hai thứ tự đều hợp lệ, đổi thứ tự với khóa cũ trả 409. Ảnh đầu sai GPS bị chặn 400 trước khi so khóa. Thêm lỗi phản ánh tạo R18, trạng thái riêng. M14 chỉ bổ sung cùng reportId."
+    },
+    {
+      "id": "M14-PIN",
+      "expected": "Bổ sung theo W09 phải có GPS ảnh đầu mới. Sau W08 chặn ghi muộn. Bổ sung tự nguyện không đổi vị trí gốc."
+    }
+  ]
+}

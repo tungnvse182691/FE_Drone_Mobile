@@ -1,4 +1,4 @@
-import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY } from '../api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, validatePrimaryEvidenceList, REPORTER_CAPTURE_POLICY } from '../api/reporterValidation';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { appStorage } from './storage';
@@ -11,6 +11,7 @@ import { useUploadsStore, reporterContext, assertReporterContext, uploadedRatio 
 import { isReporterSession, MAX_PHOTO_BYTES, sha256HexOfBytes, strongUploadETag, uploadFailureMessage, UPLOAD_FAILURE_STAGES, type UploadFailureStage } from '../api/uploads';
 import { REPORTER_PRIVATE_PLAINTEXT, reporterPhotoFailureMessage } from '../api/reporterLocalMedia';
 import { submitReportReal, submitReportSupplementReal, getOwnReportReal } from '../api/reporterApi';
+import { hasMobileR4Contract } from '../api/mobileR4Contract';
 import { uuidv4 } from '../utils/uuid';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
@@ -45,6 +46,7 @@ export interface ReporterDraft {
   photos: DraftPhoto[];
   coords: { latitude: number; longitude: number; accuracyMeters: number | null } | null;
   targetReportId?: string;
+  supplementRequestId?: string;
   ifMatch?: string;
   request?: CreateReporterReportRequestDto;
   resultReportId?: string;
@@ -55,8 +57,8 @@ export interface ReporterDraft {
 }
 
 type DraftInput = Pick<ReporterDraft, 'photos' | 'coords'> & { capturePolicy: typeof REPORTER_CAPTURE_POLICY } &
-  Pick<Partial<ReporterDraft>, 'description' | 'targetReportId' | 'ifMatch' | 'submitRequested'>;
-type DraftDescriptionEdit = { descriptionOnly: string } & Pick<ReporterDraft, 'targetReportId' | 'ifMatch'>;
+  Pick<Partial<ReporterDraft>, 'description' | 'targetReportId' | 'supplementRequestId' | 'ifMatch' | 'submitRequested'>;
+type DraftDescriptionEdit = { descriptionOnly: string } & Pick<ReporterDraft, 'targetReportId' | 'supplementRequestId' | 'ifMatch'>;
 
 type ReporterContext = ReturnType<typeof reporterContext>;
 const draftKey = (context: ReporterContext) => context.draftStorageKey ?? `reporter-pending-v3:${context.partition}`;
@@ -146,9 +148,14 @@ export function reporterFailureMessage(error: unknown): string {
   const e = error as { code?: string; stage?: string; status?: number; response?: { status?: number; data?: { code?: string } } };
   const status = e.response?.status ?? e.status;
   const code = e.response?.data?.code ?? e.code;
-  if (code === 'reporter_capture_invalid') return 'Chỉ dùng tối đa 2 ảnh chụp trong lượt này; chụp lại ảnh chính nếu đã xóa. Ảnh phụ không dùng GPS của ảnh khác.';
+  if (code === 'reporter_capture_invalid') {
+    const rawMsg = (error as { message?: unknown })?.message;
+    if (typeof rawMsg === 'string' && rawMsg.trim()) return rawMsg;
+    return 'Chỉ dùng tối đa 2 ảnh chụp trong lượt này; chụp lại ảnh chính với GPS từ 0 đến 60 m. Ảnh phụ không dùng GPS của ảnh khác.';
+  }
   if (code === 'verification_timeout') return 'Máy chủ chưa xác minh xong ảnh trong thời gian theo dõi. Chưa gửi phản ánh; ảnh và lệnh vẫn được giữ. Bạn có thể kiểm tra lại sau.';
   if (code === 'submission_paused') return 'Lần gửi đã tạm dừng khi ứng dụng bị gián đoạn. Ảnh và nội dung đã được giữ. Khi có mạng, bấm nút gửi để tiếp tục kiểm tra và gửi.';
+  if (code === 'mobile_r4_contract_unverified') return 'Môi trường hiện tại chưa xác nhận hỗ trợ bổ sung R4. Nháp vẫn được giữ.';
   if (e.stage === 'upload_put' && status === 403) return 'Đường tải ảnh bị từ chối hoặc đã hết hạn. Ảnh vẫn được giữ; thử lại để kiểm tra đường tải mới.';
   if (status === 401 || code === 'auth_unauthorized') return 'Vui lòng đăng nhập lại. Nháp và ảnh vẫn được giữ.';
   if (status === 403 || code === 'access_forbidden') return 'Tài khoản không có quyền gửi nháp này.';
@@ -258,7 +265,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           previous = null;
         }
         const input: DraftInput = 'descriptionOnly' in change
-          ? { description: change.descriptionOnly, targetReportId: change.targetReportId, ifMatch: change.ifMatch,
+          ? { description: change.descriptionOnly, targetReportId: change.targetReportId, supplementRequestId: change.supplementRequestId ?? previous?.supplementRequestId, ifMatch: change.ifMatch,
             photos: previous?.photos ?? [], coords: previous?.coords ?? null, capturePolicy: REPORTER_CAPTURE_POLICY }
           : change;
         const description = input.description ?? previous?.description ?? '';
@@ -273,8 +280,9 @@ export const useReporterStore = create<ReporterSessionState>()(
         if (input.capturePolicy !== REPORTER_CAPTURE_POLICY) throw {code:'reporter_capture_invalid'};
         const capturePolicy = input.capturePolicy;
         if (capturePolicy === REPORTER_CAPTURE_POLICY) {
-          const message = reporterCaptureError(input.photos, input.submitRequested);
-          if (message) throw {code:'reporter_capture_invalid', message};
+          const requirePrimaryGps = !input.targetReportId || Boolean(input.supplementRequestId ?? previous?.supplementRequestId);
+          const message = reporterCaptureError(input.photos, input.submitRequested, { requirePrimaryGps });
+          if (message) throw {code:'reporter_capture_invalid', status: 400, message};
           // Retain removed/retaken media provenance; no file or historical row is deleted.
           if (previous?.capturePolicy && JSON.stringify(previous.photos) !== JSON.stringify(input.photos)) {
             const db = await draftDb(); assertReporterContext(context);
@@ -290,7 +298,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           description, photos: input.photos.map(photo => {
             return input.submitRequested ? { ...photo, uploadReservationId: uuidv4() } : photo;
           }),
-          coords: input.coords, targetReportId: input.targetReportId, ifMatch: input.ifMatch ?? previous?.ifMatch,
+          coords: input.coords, targetReportId: input.targetReportId, supplementRequestId: input.supplementRequestId ?? previous?.supplementRequestId, ifMatch: input.ifMatch ?? previous?.ifMatch,
           submitRequested: input.submitRequested ?? previous?.submitRequested ?? false,
         };
         await persistDraft(draft, context);
@@ -319,7 +327,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           if (!context.ownerId || submission) throw { code: 'draft_locked' };
           const old = await readPending(context);
           assertReporterContext(context);
-          if (!old?.targetReportId || !old.request || old.resultReportId || old.commandOutcome !== 'REJECTED' ||
+          if (!old?.targetReportId || old.supplementRequestId || !old.request || old.resultReportId || old.commandOutcome !== 'REJECTED' ||
               old.rejection?.status !== 412 || old.rejection.code !== 'concurrency_conflict') throw { code: 'draft_locked' };
           const found = await getOwnReportReal(old.targetReportId);
           assertReporterContext(context);
@@ -358,7 +366,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           assertReporterContext(context);
           if (interrupted || options.isCurrent?.() === false) throw { code: 'submission_paused' };
         };
-        const timing = { uploadMs: 0, verificationObservedMs: 0, submitMs: 0, readbackMs: 0 };
+        const timing = { putBytes: 0, putMs: 0, uploadMs: 0, verificationObservedMs: 0, submitMs: 0, readbackMs: 0 };
         const progress = (phase: ReporterSubmissionProgress['phase'], index: number, total: number, elapsedMs = 0) => {
           assertActive(); options.onProgress?.({ phase, index, total, elapsedMs });
         };
@@ -368,12 +376,22 @@ export const useReporterStore = create<ReporterSessionState>()(
           if (!isReporterSession(auth)) throw { code: 'auth_unauthorized', status: 401 };
           let draft = await get().bindPendingDraft();
           if (!draft || draft.photos.length === 0) throw { code: 'validation_error', status: 400 };
+          const r4Supplement = Boolean(draft.supplementRequestId);
+          if (r4Supplement && !draft.resultReportId && !hasMobileR4Contract(context.environment))
+            throw { code: 'mobile_r4_contract_unverified' };
+          const requiresPrimaryPin = !draft.targetReportId || r4Supplement;
+          if (draft.resultReportId && !draft.request?.evidence?.length)
+            throw { code: 'source_not_ready', stage: 'readback' };
           if (draft.capturePolicy === REPORTER_CAPTURE_POLICY && !draft.request && !draft.photos.some(p => p.itemId)) {
-            const message = reporterCaptureError(draft.photos, true);
-            if (message) throw {code:'reporter_capture_invalid',message};
+            const message = reporterCaptureError(draft.photos, true, { requirePrimaryGps: requiresPrimaryPin });
+            if (message) throw { code: 'reporter_capture_invalid', status: 400, message };
           }
-          if (reportDescriptionError(draft.request?.description ?? draft.description)) throw { code: 'validation_error', status: 400 };
-          if (draft.commandOutcome === 'REJECTED') throw { status: 412, code: 'concurrency_conflict' };
+          if (requiresPrimaryPin && !draft.request && !draft.photos[0].itemId) {
+            const primaryErr = validatePrimaryCaptureEvidence(draft.photos[0]);
+            if (primaryErr) throw { code: 'reporter_capture_invalid', status: 400, message: primaryErr };
+          }
+          if (!draft.request && reportDescriptionError(draft.description)) throw { code: 'validation_error', status: 400 };
+          if (!draft.resultReportId && draft.commandOutcome === 'REJECTED') throw { status: 412, code: 'concurrency_conflict' };
           const assertOwner = () => assertReporterContext(context);
           assertOwner();
           const putDraft = async (next: ReporterDraft) => {
@@ -381,9 +399,25 @@ export const useReporterStore = create<ReporterSessionState>()(
             set({ pendingDraft: next, pendingDraftId: next.id });
           };
           const queue = useUploadsStore.getState();
-          await queue.hydrate(context.partition);
+          if (!draft.request) await queue.hydrate(context.partition);
           assertOwner();
-          for (let index = 0; index < draft.photos.length && !draft.resultReportId; index++) {
+          if (requiresPrimaryPin && !draft.request && draft.photos[0].itemId) {
+            const linkedPrimary = useUploadsStore.getState().items.find(p => p.id === draft!.photos[0].itemId);
+            const primaryErr = validatePrimaryCaptureEvidence(
+              linkedPrimary
+                ? {
+                    locationSource: linkedPrimary.locationSource,
+                    location: {
+                      latitude: linkedPrimary.latitude,
+                      longitude: linkedPrimary.longitude,
+                      accuracyMeters: linkedPrimary.accuracyMeters,
+                    },
+                  }
+                : draft.photos[0],
+            );
+            if (primaryErr) throw { code: 'reporter_capture_invalid', status: 400, message: primaryErr };
+          }
+          for (let index = 0; index < draft.photos.length && !draft.request; index++) {
             assertActive();
             assertOwner();
             const photo = draft.photos[index];
@@ -454,7 +488,7 @@ export const useReporterStore = create<ReporterSessionState>()(
                 [item!.id, Math.floor(Math.min(1, (transferred.get(item!.id) ?? 0) / item!.sizeBytes) * 100)])),
             });
           };
-          for (let start = 0; start < draft.photos.length && !draft.resultReportId; start += 2) {
+          for (let start = 0; start < draft.photos.length && !draft.request; start += 2) {
             const uploadStarted = Date.now();
             const batch = draft.photos.slice(start, start + 2);
             const results = await Promise.allSettled(batch.map(async (photo, offset) => {
@@ -463,6 +497,9 @@ export const useReporterStore = create<ReporterSessionState>()(
               const id = photo.itemId!;
               await queue.advanceItem(id, 'explicit', assertActive, loaded => {
                 transferred.set(id, loaded); uploadProgress(start + offset + 1);
+              }, sample => {
+                timing.putBytes += sample.putBytes;
+                timing.putMs += sample.putMs;
               });
               assertActive();
               const item = useUploadsStore.getState().items.find(p => p.id === id);
@@ -478,7 +515,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           // Upload all selected bytes before waiting; the server may verify them
           // independently. Every observation below is GET-only, with no replay.
           const verificationStarted = Date.now();
-          try { for (let index = 0; index < draft.photos.length && !draft.resultReportId; index++) {
+          try { for (let index = 0; index < draft.photos.length && !draft.request; index++) {
             const id = draft.photos[index].itemId!;
             const ready = () => {
               assertActive();
@@ -506,6 +543,10 @@ export const useReporterStore = create<ReporterSessionState>()(
               return { fileId: item.fileId!, fileVersion: item.verifiedVersion!, capturedAt: item.capturedAt,
                 locationSource: location ? item.locationSource : 'UNKNOWN' as const, ...(location ? { location } : {}) };
             });
+            if (requiresPrimaryPin) {
+              const evErr = validatePrimaryEvidenceList(evidence);
+              if (evErr) throw { code: 'reporter_capture_invalid', status: 400, message: evErr };
+            }
             await putDraft({ ...draft, request: { description: draft.description, evidence },
               commandOutcome: 'PREPARED' });
           }
@@ -519,8 +560,9 @@ export const useReporterStore = create<ReporterSessionState>()(
             const submitStarted = Date.now();
             try {
               result = draft.targetReportId
-                ? await submitReportSupplementReal(draft.targetReportId, draft.request!, draft.commandKey, strongUploadETag(draft.ifMatch ?? ''))
-                : await submitReportReal(draft.request!, draft.commandKey);
+                ? await submitReportSupplementReal(draft.targetReportId, draft.request!, draft.commandKey,
+                  strongUploadETag(draft.ifMatch ?? ''), { r4: r4Supplement })
+                : await submitReportReal(draft.request!, draft.commandKey, { frozen: true });
             } catch (error) {
               assertOwner();
               const e = error as { status?: number; code?: string; response?: { status?: number; data?: { code?: string } } };
@@ -548,7 +590,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           finally { timing.readbackMs = Date.now() - readbackStarted; }
           assertOwner();
           if ((draft.targetReportId && draft.resultReportId !== draft.targetReportId) ||
-            found.report.id !== draft.resultReportId || !draft.request!.evidence?.every(expected =>
+            found.report.id !== draft.resultReportId || !draft.request?.evidence?.length || !draft.request.evidence.every(expected =>
             found.report.evidence.some(actual => actual.fileId === expected.fileId && actual.fileVersion === expected.fileVersion))) {
             throw { code: 'source_not_ready', stage: 'readback' };
           }

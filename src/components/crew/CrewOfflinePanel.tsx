@@ -126,6 +126,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
   const [closedDossiers,setClosedDossiers] = useState<Set<string>>(new Set());
   const [taskPresentation,setTaskPresentation] = useState<Record<string,{taskCode:string|null;taskKind:string|null}>>({});
   const [loaded, setLoaded] = useState(false);
+  const [journalAvailable, setJournalAvailable] = useState(false);
   const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
   const [expandedRecords, setExpandedRecords] = useState<string[]>([]);
   const [progress,setProgress]=useState('');
@@ -152,6 +153,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       setClosedDossiers(new Set(confirmed.filter((id):id is string=>id!==null)));
       setTaskPresentation(Object.fromEntries(presentations.filter((value):value is NonNullable<typeof value>=>value!==null)));
       setRecords(visible);
+      setJournalAvailable(true);
     }
   },[identity]);
   const refresh=useCallback(async function readJournal(interactive=true){
@@ -503,7 +505,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
   const notices = <>
     {error&&!error.recordId ? <CrewOfflineNotice tone="error" title={error.title} summary={error.summary} /> : null}
     {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
-    {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
+    {!loaded && busy && section !== 'overview' ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
   const nativeBlock = probe?.capability ? offlineNativeBlock(identity,probe.capability,true) : 'MODULE_UNAVAILABLE';
   const qaWrapped = probe?.capability?.securityProfile==='WRAPPED_SOFTWARE' && !nativeBlock && offlineQaWrappedSoftwareAllowed(identity);
@@ -512,21 +514,36 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     summary={nativeBlock==='KEY_LOST'
       ? 'Không tìm thấy khóa ngoại tuyến đã dùng trước đây. Hồ sơ trên máy vẫn được giữ.'
       : 'Chưa xác nhận được khả năng ký ngoại tuyến trên thiết bị. Bạn vẫn có thể lưu nháp.'} /> : null;
-  if (section === 'overview') return <>
+  if (section === 'overview') {
+    const failed = error && !error.recordId;
+    const heading = failed ? 'Chưa đọc được hàng đợi'
+      : !journalAvailable ? 'Đang đọc hàng đợi…'
+      : waiting ? 'Có hồ sơ chờ xử lý'
+      : attention ? 'Có hồ sơ cần kiểm tra'
+      : 'Hàng đợi trống';
+    const emblem = failed || attention ? 'error-outline' : !loaded ? 'cloud-queue' : waiting ? 'cloud-upload' : 'cloud-done';
+    return <>
     <View style={styles.overview}>
-      <Text style={styles.overline}>HÀNG ĐỢI HỒ SƠ</Text>
       <View style={styles.summaryTop}>
-        <View style={styles.summaryCount}><Text style={styles.largeValue}>{loaded ? waiting : '–'}</Text><Text style={styles.summaryLabel}>Đang chờ xử lý</Text></View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Xem hàng đợi" style={styles.primaryLink} onPress={() => openSection('queue')}>
-          <Text style={styles.primaryLinkText}>Xem hàng đợi</Text><MaterialIcons name="arrow-forward" size={20} color={colors.surface}/>
-        </Pressable>
-      </View>
-      <View style={styles.summaryBottom}>
-        <View style={styles.metric}><Text style={[styles.metricValue, attention > 0 && styles.error]}>{loaded ? attention : '–'}</Text><Text style={styles.description}>Cần xử lý</Text></View>
-        <View style={styles.metric}><Text style={styles.metricValue}>{loaded ? confirmedCount : '–'}</Text><Text style={styles.description}>Đã xác nhận</Text></View>
+        <View style={styles.syncEmblem}><MaterialIcons name={emblem} size={28} color={failed ? colors.negative : colors.accentText} /></View>
+        <Text style={styles.summaryTitle} accessibilityLiveRegion="polite" accessibilityRole="header">{heading}</Text>
       </View>
       {notices}
-      {loaded && !error ? <Text style={styles.description}>{attention ? 'Có hồ sơ cần kiểm tra. Mở hàng đợi để xem lý do và cách xử lý.' : waiting ? 'Mở hàng đợi để xem trạng thái và bước tiếp theo của từng hồ sơ.' : 'Không có hồ sơ đang chờ hoặc cần xử lý.'}</Text> : null}
+      {journalAvailable && !error ? <Text style={styles.description}>{attention ? 'Mở hàng đợi để xem lý do và cách xử lý.' : waiting ? 'Mở hàng đợi để xem trạng thái và bước tiếp theo của từng hồ sơ.' : 'Không có hồ sơ đang chờ hoặc cần xử lý.'}</Text> : null}
+      <View style={styles.summaryBottom}>
+        <View style={styles.metric}><Text style={styles.metricValue}>{journalAvailable ? waiting : '–'}</Text><Text style={styles.description}>Đang chờ xử lý</Text></View>
+        <View style={styles.metric}><Text style={[styles.metricValue, attention > 0 && styles.error]}>{journalAvailable ? attention : '–'}</Text><Text style={styles.description}>Cần xử lý</Text></View>
+        <View style={styles.metric}><Text style={styles.metricValue}>{journalAvailable ? confirmedCount : '–'}</Text><Text style={styles.description}>Đã xác nhận</Text></View>
+      </View>
+      <View style={styles.linkDivider} />
+      <Pressable accessibilityRole="button" accessibilityLabel="Xem hàng đợi" onPress={() => openSection('queue')} style={styles.queueLink}>
+        <View style={styles.linkIcon}><MaterialIcons name="inbox" size={22} color={colors.accentText} /></View>
+        <View style={styles.linkBody}>
+          <Text style={styles.recordName}>Hàng đợi &amp; lịch sử</Text>
+          <Text style={styles.description}>Hồ sơ và ảnh đã chốt</Text>
+        </View>
+        <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+      </Pressable>
     </View>
     <Text style={styles.sectionHeading}>Làm việc ngoại tuyến</Text>
     <View style={styles.linkGroup}>
@@ -534,7 +551,8 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       <View style={styles.linkDivider}/>
       {link('Thiết bị & nhật ký', 'Đăng ký, xác nhận và thông tin kỹ thuật', 'phonelink-lock', 'device')}
     </View>
-  </>;
+    </>;
+  }
   if (section === 'device') return <View style={styles.panel}>
     <Text style={styles.title}>Thiết bị và bảo mật</Text>
     {notices}{securityNotice}
@@ -575,12 +593,12 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     <Card style={styles.panel}>
       {section==='all'?<Text style={styles.title}>Hàng đợi hồ sơ</Text>:null}
       <View style={styles.stateRow}>
-        <View style={styles.stateCell}><Text style={styles.value}>{loaded ? waiting : '–'}</Text><Text style={styles.label}>Đang chờ</Text></View>
-        <View style={styles.stateCell}><Text style={styles.value}>{loaded ? confirmedCount : '–'}</Text><Text style={styles.label}>Đã xác nhận</Text></View>
-        <View style={styles.stateCell}><Text style={styles.value}>{loaded ? attention : '–'}</Text><Text style={styles.label}>Cần xử lý</Text></View>
+        <View style={styles.stateCell}><Text style={styles.value}>{journalAvailable ? waiting : '–'}</Text><Text style={styles.label}>Đang chờ</Text></View>
+        <View style={styles.stateCell}><Text style={styles.value}>{journalAvailable ? confirmedCount : '–'}</Text><Text style={styles.label}>Đã xác nhận</Text></View>
+        <View style={styles.stateCell}><Text style={styles.value}>{journalAvailable ? attention : '–'}</Text><Text style={styles.label}>Cần xử lý</Text></View>
       </View>
       {notices}
-      {loaded && !error && activeRecords.length === 0 ? <Text style={styles.description}>Không có hồ sơ đang chờ hoặc cần xử lý.</Text> : null}
+      {journalAvailable && !error && activeRecords.length === 0 ? <Text style={styles.description}>Không có hồ sơ đang chờ hoặc cần xử lý.</Text> : null}
       {selected ? renderRecord(selected) : null}
       {activeRecords.filter(r => r.id !== selected?.id).map(r => renderRecord(r))}
       {historyRecords.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Lịch sử đã xác nhận" accessibilityState={{expanded:showHistory}} onPress={()=>setShowHistory(v=>!v)} style={styles.diagnosticToggle}><Text style={styles.toggleLabel}>Lịch sử đã xác nhận</Text><MaterialIcons name={showHistory?'expand-less':'expand-more'} size={20} color={colors.secondary}/></Pressable> : null}
@@ -609,15 +627,12 @@ const styles = StyleSheet.create({
   progressRow: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
   progressText: {...typography.bodyMd,color:colors.secondary,flex:1},
   overview: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.lg },
-  overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
-  summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
-  summaryCount: { flexGrow: 1, flexShrink: 1, flexBasis: 120, minWidth: 120, gap: spacing.xs },
-  summaryLabel: { ...typography.labelLg, color: colors.neutral },
-  largeValue: { ...typography.headlineLg, fontFamily: typography.titleLg.fontFamily, fontSize: 48, lineHeight: 56, color: colors.primaryDark, fontVariant: ['tabular-nums'] },
-  primaryLink: { minHeight: 48, maxWidth: '100%', flexShrink: 1, backgroundColor: colors.brandGold, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  primaryLinkText: { ...typography.labelLg, color: colors.surface, flexShrink: 1 },
-  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.lg, borderTopWidth: 1, borderColor: colors.divider, paddingTop: spacing.md },
-  metric: { flex: 1, minWidth: 80, gap: spacing.xs },
+  summaryTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  summaryTitle: { ...typography.titleLg, color: colors.neutral, flex: 1, minWidth: 0 },
+  syncEmblem: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle },
+  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  metric: { flex: 1, minWidth: 76, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
+  queueLink: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm },
   metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },
   sectionHeading: { ...typography.titleMd, color: colors.neutral, marginBottom: spacing.sm, marginTop: spacing.sm },
   linkGroup: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: spacing.md, marginBottom: spacing.md },

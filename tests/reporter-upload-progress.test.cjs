@@ -70,3 +70,12 @@ for(const code of ['ERR_NETWORK','submission_paused'])test('one explicit retry r
  assert.equal(mod.useUploadsStore.getState().items[0].uploadId,item.uploadId);
  assert.equal(mod.useUploadsStore.getState().items[0].uriLocal,retained.photos[0].uri);
 });
+
+test('M20–M24 record acknowledged PUT bytes separately from verification without identifiers',async()=>{
+ const {q,id}=await fixture(),samples=[];
+ await q.getState().advanceItem(id,'explicit',undefined,undefined,m=>samples.push(m));
+ assert.equal(samples.reduce((n,m)=>n+m.putBytes,0),3);
+ assert.ok(samples.every(m=>m.putMs>=0&&Object.keys(m).sort().join(',')==='putBytes,putMs'));
+ await q.getState().advanceItem(id,'observe',undefined,undefined,m=>samples.push(m));
+ assert.equal(samples.reduce((n,m)=>n+m.putBytes,0),3);
+});

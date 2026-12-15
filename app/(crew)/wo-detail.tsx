@@ -96,7 +96,11 @@ export function crewRepairPlanLabel(value?: string | null): string {
 }
 
 export default function CrewWoDetailScreen() {
-  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
+  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string;r4?:string}>();
+  if(params.r4==='1'){
+    const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+    return <CrewR4TaskWorkflowPanel key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
+  }
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
   return <CrewTaskBoundary operational={false} localDraft retainPresentation localDraftFallback={(task, refresh, refreshing) =>
     <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource, trace, revalidation) => <CrewFieldActions
@@ -144,7 +148,7 @@ function CrewLocalDraftContinuation({ task, refresh, refreshing }: { task: CrewT
     } catch { if (current === generation.current) setState('unavailable'); }
     finally { openingRef.current = false; if (current === generation.current) setOpening(false); }
   };
-  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ đã tải" showBack fallbackRoute="/(crew)/tasks" />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Nhiệm vụ đã tải" subtitle="" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.md }}>
       <MaterialIcons name="cloud-off" size={28} color={colors.secondary} />
       <Text style={[typography.titleLg, { color: colors.neutral }]}>{recovery ? fieldRecoveryTitle(recovery) : 'Hồ sơ trên thiết bị'}</Text>
@@ -377,7 +381,7 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
   const chainage=crewTaskChainage(fresh.detail,!fresh.isHistory&&fresh.detail?.assignedToUserId===actor&&
     fresh.detail?.id===task.id&&fresh.detail?.projectId===task.projectId&&fresh.etag===`"${fresh.detail?.version}"`);
   return (
-    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Chi tiết nhiệm vụ" subtitle="" />}>
       <CrewContentTransition ready>
       <CrewPressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách" testID="crew-detail-back" style={styles.backRow} onPress={() => router.replace('/(crew)/tasks')}>
         <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>

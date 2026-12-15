@@ -98,7 +98,12 @@ test('resend confirmed after back resumes the newest generation without calling 
   await form.press(resumeTitle);
   const reopened = open(t, 'app/(auth)/otp-verify.tsx', { harness: form.h, params: form.nav.at(-1).params });
   await reopened.flush();
-  assert.ok(button(reopened, 'Gửi lại sau 123 giây'));
+  const resendCooldown = reopened.nodes()
+    .map(node => /^Gửi lại sau (\d+) giây$/.exec(node.props?.title ?? ''))
+    .find(Boolean);
+  assert.ok(resendCooldown, 'reopening must show a cooldown');
+  assert.ok(Number(resendCooldown[1]) > 0 && Number(resendCooldown[1]) <= 123);
+  assert.equal(form.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery().intent.resendAtMs, newer.resendAtMs);
   assert.equal(form.h.load('src/api/reporterRegistrationRecovery.ts').getRegistrationRecovery().intent.expiresAt, newer.expiresAt);
   assert.deepEqual([registers, resends], [1, 1]);
 });

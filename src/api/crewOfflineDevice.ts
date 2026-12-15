@@ -1,8 +1,9 @@
 import { apiClient } from './client';
+import { requireMobileR4Contract, r4WriteConfig } from './mobileR4Contract';
 import { crewReadGuard } from './crewSafetyWorkflow';
-import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, validateCrewTaskDetail, isCrewResourceId } from './crewApi';
+import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, validateCrewTaskDetail, isCrewResourceId, isRepairItemVersion } from './crewApi';
 import { offlineP1363, offlineSigningPublicKey } from './crewOfflineCrypto';
-import { assertOfflineSourceIdentity, openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
+import { assertOfflineSourceIdentity, openOfflineJournal, sameOfflinePartition, type CrewR4VerifiedSource } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
 import type { DeviceRecoveryBinding, OfflineJournalRecord, OfflineSourceRows } from './crewOfflineJournal';
 import type { QueueIdentity } from '../offline/upload-queue';
@@ -75,6 +76,161 @@ export async function prepareDeviceEnrollment(identity:QueueIdentity,projectId:s
   crewReadGuard(identity);
   return j.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/devices',key:uuidv4(),
     body:JSON.stringify({deviceId,...keys}),proof:{kind:'enrollment',taskId,assignmentId:detail.data.assignmentId,taskVersion:detail.data.version}});
+}
+
+export interface CrewR4BundlePayload {
+  task: {
+    taskId: string;
+    projectId: string;
+    routeId: string;
+    kind: string;
+    state: string;
+    assignmentId: string;
+    crewId: string;
+    revisionId: string;
+    version: string;
+  };
+  deviceId: string;
+  snapshotId: string;
+  timeAnchorId: string;
+  serverTime?: string | null;
+  round: number;
+}
+
+/** R4 device registration directly via POST /projects/{projectId}/offline/devices without legacy FieldInspectionTasks. */
+export async function prepareCrewR4DeviceEnrollment(identity: QueueIdentity, projectId: string) {
+  const offlineNative = crewOfflineNative(identity);
+  const { deviceId, capability } = await inspectOfflineDevice(identity);
+  await requireOfflineNativeAcceptance(identity, capability, true);
+  crewReadGuard(identity);
+  if (!deviceId || !offlineNative) throw Error('BLOCKED_NATIVE');
+  const j = await openOfflineJournal(identity);
+  const rows = await j.list();
+  crewReadGuard(identity);
+  if (rows.some(r => r.projectId === projectId && r.proof.kind === 'enrollment'))
+    throw Error('offline_existing_intent_reconciliation_required');
+  if (capability.keysetStatus === 'MISSING' && rows.some(r => sameOfflinePartition(r.identity, identity) && r.proof.kind === 'enrollment'))
+    throw Error('KEY_LOSS_RECOVERY_REQUIRED');
+  const binding = deviceBinding(identity, deviceId);
+  const cap = capability.keysetStatus === 'MISSING' ? await offlineNative.createKeys(binding) : capability;
+  await requireOfflineNativeAcceptance(identity, cap);
+  crewReadGuard(identity);
+  const keys = await offlineNative.publicKeys(binding);
+  crewReadGuard(identity);
+  offlineSigningPublicKey(keys.signingPublicKey);
+  offlineSigningPublicKey(keys.encryptionPublicKey);
+  const challenge = `roadguard.offline.enrollment.v1:${uuidv4()}`;
+  const signature = await offlineNative.signManifest(binding, challenge);
+  crewReadGuard(identity);
+  offlineP1363(signature);
+  if (!await offlineNative.verifyManifest(keys.signingPublicKey, challenge, signature))
+    throw Error('offline_signature_self_verify_failed');
+  crewReadGuard(identity);
+  return j.prepare({
+    id: uuidv4(),
+    identity,
+    projectId,
+    path: `${offlineProjectPath(projectId)}/devices`,
+    key: uuidv4(),
+    body: JSON.stringify({ deviceId, ...keys }),
+    proof: { kind: 'enrollment', r4: true },
+  });
+}
+
+/** Validates an M05 bundle payload against verified actor/project/device without any P1 FieldInspectionTasks dependency. */
+export function validateCrewR4BundlePayload(
+  bundle: CrewR4BundlePayload,
+  identity: QueueIdentity,
+  projectId: string,
+  registrationId: string,
+  deviceId: string,
+  expectedEtag?: string | null,
+): Omit<CrewR4VerifiedSource, 'ownerScope'> {
+  const t = bundle?.task;
+  if (
+    !t ||
+    !isCrewResourceId(t.taskId) ||
+    t.projectId !== projectId ||
+    !isCrewResourceId(t.routeId) ||
+    typeof t.kind !== 'string' || !t.kind.trim() ||
+    typeof t.state !== 'string' || !t.state.trim() ||
+    !isCrewResourceId(t.assignmentId) ||
+    t.crewId !== identity.actor ||
+    !isCrewResourceId(t.revisionId) ||
+    !isRepairItemVersion(t.version) ||
+    (expectedEtag != null && expectedEtag.trim() !== `"${t.version}"`) ||
+    bundle.deviceId !== deviceId ||
+    !isCrewResourceId(bundle.snapshotId) ||
+    !isCrewResourceId(bundle.timeAnchorId) ||
+    !isCrewResourceId(registrationId) ||
+    typeof bundle.round !== 'number' || !Number.isSafeInteger(bundle.round) || bundle.round < 1
+  ) {
+    throw Error('offline_r4_source_invalid');
+  }
+  const rawServerTime = bundle.serverTime ?? null;
+  if (rawServerTime !== null && (typeof rawServerTime !== 'string' || !Number.isFinite(Date.parse(rawServerTime)))) {
+    throw Error('offline_r4_source_invalid');
+  }
+  return {
+    projectId,
+    taskId: t.taskId,
+    routeId: t.routeId,
+    kind: t.kind,
+    assignmentId: t.assignmentId,
+    revisionId: t.revisionId,
+    deviceRegistrationId: registrationId,
+    deviceId,
+    snapshotId: bundle.snapshotId,
+    timeAnchorId: bundle.timeAnchorId,
+    taskVersion: t.version,
+    round: bundle.round,
+    state: t.state,
+    acceptedAt: rawServerTime,
+    downloadedAt: new Date().toISOString(),
+  };
+}
+
+/** Persists a verified R4 M05 bundle durably in SQLite (works offline after restart & supports NORMAL round transitions). */
+export async function saveCrewR4BundleSource(
+  identity: QueueIdentity,
+  projectId: string,
+  registrationId: string,
+  bundle: CrewR4BundlePayload,
+  expectedEtag?: string | null,
+): Promise<CrewR4VerifiedSource> {
+  crewReadGuard(identity);
+  const probe = await inspectOfflineDevice(identity);
+  await requireOfflineNativeAcceptance(identity, probe.capability);
+  crewReadGuard(identity);
+  if (!probe.deviceId) throw Error('BLOCKED_NATIVE');
+  const local = await readLocalOfflineSources(identity, projectId, registrationId, probe.deviceId);
+  crewReadGuard(identity);
+  validateDevice(local.device, identity, registrationId, probe.deviceId);
+  const verified = validateCrewR4BundlePayload(bundle, identity, projectId, registrationId, probe.deviceId, expectedEtag);
+  const j = await openOfflineJournal(identity);
+  return j.saveR4TaskSource(verified);
+}
+
+/** Reads verified R4 device + persisted M05 source from SQLite without depending on legacy P1 snapshots. */
+export async function readCrewR4OfflineSource(
+  identity: QueueIdentity,
+  projectId: string,
+  taskId: string,
+  registrationId: string,
+  deviceId: string,
+): Promise<{ device: DeviceRegistration; source: CrewR4VerifiedSource }> {
+  crewReadGuard(identity);
+  const local = await readLocalOfflineSources(identity, projectId, registrationId, deviceId);
+  crewReadGuard(identity);
+  validateDevice(local.device, identity, registrationId, deviceId);
+  const j = await openOfflineJournal(identity);
+  const source = await j.readR4TaskSource(projectId, taskId);
+  crewReadGuard(identity);
+  if (!source) throw Error('offline_r4_source_required');
+  if (source.deviceRegistrationId !== registrationId || source.deviceId !== deviceId) {
+    throw Error('offline_r4_source_invalid');
+  }
+  return { device: local.device, source };
 }
 export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:string,taskId:string,registrationId:string,previousSnapshotIntentId?:string) {
   const offlineNative=crewOfflineNative(identity);
@@ -193,10 +349,13 @@ export async function recoverInterruptedDeviceIntent(record:OfflineJournalRecord
   const transition=(phase:Parameters<typeof journal.transitionDeviceRecovery>[1],receipt?:unknown)=>journal.transitionDeviceRecovery(next,phase,binding,receipt);
   if(next.phase==='IN_FLIGHT')next=await transition(isCrewResourceId((next.receipt as {id?:string})?.id)?'RECEIVED':'UNKNOWN_OUTCOME');
   if(['PREPARED','UNKNOWN_OUTCOME'].includes(next.phase)){
+    const r4 = next.proof.kind === 'enrollment' && next.proof.r4 === true;
+    if (r4) requireMobileR4Contract(authority.environment);
     next=await transition('IN_FLIGHT');
     try {
       crewReadGuard(authority);
-      const result=await apiClient.post(next.path,next.body,{headers:{'Content-Type':'application/json','Idempotency-Key':next.key},transformRequest:[data=>data]});
+      const result=await apiClient.post(next.path,next.body,{...(r4 ? r4WriteConfig : {}),
+        headers:{'Content-Type':'application/json','Idempotency-Key':next.key},transformRequest:[data=>data]});
       crewReadGuard(authority);next=await transition('RECEIVED',result.data);
     }catch(error){
       try{crewReadGuard(authority);await transition('UNKNOWN_OUTCOME');}catch{/* Preserve IN_FLIGHT when authority changes. */}

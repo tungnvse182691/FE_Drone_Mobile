@@ -22,6 +22,7 @@ function harness(env = {}, platform = 'web') {
       if(name==='axios') return axios;
       if(name==='react-native') return {Platform:{select:options=>options[platform]??options.default}};
       if(name==='./problemDetails') return load('src/api/problemDetails.ts');
+      if(name==='./mobileR4Contract') return load('src/api/mobileR4Contract.ts');
       throw new Error('Unexpected dependency '+name);
     }};
     vm.runInNewContext(js,context,{filename:relative}); return module.exports;
@@ -36,6 +37,26 @@ function harness(env = {}, platform = 'web') {
   async function until(predicate) {for(let i=0;i<60&&!predicate();i++)await new Promise(resolve=>setImmediate(resolve));assert.ok(predicate(),'expected async boundary reached');}
   return {...client,calls,events,timers,login,logout(){credentials={access:null,refresh:null};},get credentials(){return credentials;},ok,fail,record,until};
 }
+
+test('R4 write gating leaves legacy and readback available, and holds incomplete M03 on verified hosts', async () => {
+  const base = 'https://verified-r4.invalid/api/v1';
+  const h = harness({ EXPO_PUBLIC_R4_VERIFIED_API_BASE_URL: base });
+  h.apiClient.defaults.adapter = async config => { h.record(config); return h.ok(config); };
+  const task = '/projects/fixture/crew-tasks/fixture';
+  const batch = task + '/result-batches';
+  const write = { roadguardR4Write: true, headers: { 'Idempotency-Key': 'r4-fixture' } };
+  await h.apiClient.post('/reports', { evidence: [] });
+  await h.apiClient.get(task + '/progress');
+  await assert.rejects(h.apiClient.post(batch, {}, write), /mobile_r4_contract_unverified/);
+  await assert.rejects(h.apiClient.post('/uploads', {}, write), /mobile_r4_contract_unverified/);
+  assert.equal(h.calls.length, 2);
+  h.apiClient.defaults.baseURL = base;
+  await assert.rejects(h.apiClient.post(task + '/accept', {}, write), /crew_r4_preparation_required/);
+  await assert.rejects(h.apiClient.post('https://other.invalid/uploads', {}, write), /mobile_r4_contract_unverified/);
+  await h.apiClient.post(batch, { batchId: 'persisted' }, write);
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls.at(-1).key, 'r4-fixture');
+});
 
 for(const outcome of ['success','failed-refresh','still-unauthorized'])test(`G01 notification auth_unauthorized ${outcome} is bounded and login can recover`,async()=>{
  const h=harness();let refreshed=false,refreshes=0;

@@ -1,7 +1,9 @@
+import { reporterReportCode } from '../../src/api/report-display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { preserveReporterPhoto } from '../../src/api/reporterLocalMedia';
 import { useReporterPhotoLocation } from '../../src/api/photoLocation';
-import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -26,8 +28,13 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { ReporterCameraModal } from '../../src/components/reporter/ReporterCameraModal';
 import {
   getOwnReportReal,
+  getReporterProgressReal,
   type OwnReportDto,
+  type ReporterSupplementRequestDto,
 } from '../../src/api/reporterApi';
+import {
+  supplementReasonLabel,
+} from '../../src/api/reporterR4Api';
 import {
   isReporterSession,
   normalizePhotoMediaType,
@@ -58,8 +65,16 @@ function formatTime(iso: string) {
 
 export default function ReporterReportSupplementScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ reportId?: string }>();
+  const params = useLocalSearchParams<{ reportId?: string; supplementRequestId?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
+  const requestedSupplementId = typeof params.supplementRequestId === 'string' && params.supplementRequestId.trim()
+    ? params.supplementRequestId.trim()
+    : null;
+  const [supplementRequest, setSupplementRequest] = useState<ReporterSupplementRequestDto | null>(null);
+  const [m13Status, setM13Status] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const requestChanged = Boolean(requestedSupplementId && m13Status === 'loaded' &&
+    requestedSupplementId !== supplementRequest?.requestId);
+  const [dispatchedLocked, setDispatchedLocked] = useState(false);
 
   const activeEmail = useAuthStore(state => isReporterSession(state) ? state.user?.phone_or_email : undefined);
   const pendingDraft = useReporterStore(state => state.pendingDraft);
@@ -114,6 +129,7 @@ export default function ReporterReportSupplementScreen() {
     if (!isCurrent()) return;
     setRestored(false); setReport(null); setExpectedVersion(null); setLoadedAt(null);
     setDescription(''); setPhotos([]); setCoords(null); setCameraOpen(false);
+    setSupplementRequest(null); setM13Status('loading');
     metadata.current = new Map(); completed.current = false; submittingRef.current = false;
     setPhase('loading'); setDataScope(scope.key);
     if (!reportId || !isReporterSession(useAuthStore.getState())) {
@@ -125,10 +141,28 @@ export default function ReporterReportSupplementScreen() {
     try {
       const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
+      let nextM13Status: 'loaded' | 'error' = 'loaded';
+      let nextSupplementRequest: ReporterSupplementRequestDto | null = null;
+      if (typeof getReporterProgressReal === 'function') {
+        try {
+          const m13 = await getReporterProgressReal(reportId);
+          nextSupplementRequest = m13?.supplementRequest ?? null;
+          nextM13Status = 'loaded';
+        } catch {
+          nextSupplementRequest = null;
+          nextM13Status = 'error';
+        }
+      } else if (requestedSupplementId) {
+        nextM13Status = 'error';
+      }
+      if (!isCurrent()) return;
       const draft = await useReporterStore.getState().restoreStartedCommand();
       if (!isCurrent()) return;
       if (draft && draft.targetReportId !== reportId) throw { code: 'draft_locked' };
       setReport(found.report);
+      setM13Status(nextM13Status);
+      setSupplementRequest(nextSupplementRequest);
+      setDispatchedLocked(false);
       setExpectedVersion(draft?.ifMatch ?? found.etag);
       setDescription(draft?.description ?? '');
       setPhotos(draft?.photos.map(p => p.uri) ?? []);
@@ -137,12 +171,30 @@ export default function ReporterReportSupplementScreen() {
       setRestored(true);
       setLoadedAt(new Date().toISOString());
       setPhase(draft?.commandOutcome === 'REJECTED' ? 'conflict' : 'ready');
-    } catch {
+    } catch (failure) {
       if (!isCurrent()) return;
       setPhase('failed');
-      setError('Chưa đọc được phản ánh hoặc lệnh đang gửi. Dữ liệu cũ vẫn được giữ; thử tải lại khi kết nối sẵn sàng.');
+      setError((failure as { message?: string } | null)?.message === 'LOCAL_STORAGE_PROTECTION_UNAVAILABLE'
+        ? 'Thiết bị này không mở được kho lưu trữ bảo mật. Hãy thử lại trên thiết bị hỗ trợ để tiếp tục bổ sung.'
+        : 'Chưa đọc được phản ánh hoặc lệnh đang gửi. Vui lòng thử tải lại.');
     }
-  }, [reportId, activeEmail, scope.key]);
+  }, [reportId, activeEmail, scope.key, requestedSupplementId]);
+
+  const retryM13 = useCallback(async () => {
+    const isCurrent = scope.capture();
+    if (!isCurrent() || !reportId || typeof getReporterProgressReal !== 'function') return;
+    setM13Status('loading');
+    try {
+      const m13 = await getReporterProgressReal(reportId);
+      if (!isCurrent()) return;
+      setSupplementRequest(m13?.supplementRequest ?? null);
+      setM13Status('loaded');
+    } catch {
+      if (!isCurrent()) return;
+      setSupplementRequest(null);
+      setM13Status('error');
+    }
+  }, [reportId, scope.key]);
 
   useFocusEffect(useCallback(() => {
     if (pickerScope.current === scope.key) {
@@ -244,18 +296,31 @@ export default function ReporterReportSupplementScreen() {
   const submit = async () => {
     const isCurrent = scope.capture();
     if (!isCurrent() || photoBusy.current || dataScope !== scope.key || submittingRef.current || phase === 'conflict' || !restored || !expectedVersion) return;
+    if (requestChanged) return;
     const descriptionError = reportDescriptionError(description);
     if (descriptionError) { setError(descriptionError); return; }
     if (!photos.length) {
       setError('Vui lòng nhập nội dung và chọn ít nhất một ảnh bổ sung.'); return;
     }
-    if (!draftLocked) { const message = reporterCaptureError(photoInputs(), true); if (message) { setError(message); return; } }
+    if (dispatchedLocked) {
+      setError('Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.'); return;
+    }
+    if (m13Status !== 'loaded') {
+      setError('Chưa xác nhận được trạng thái yêu cầu bổ sung. Vui lòng thử tải lại trước khi gửi.');
+      return;
+    }
+    const requiresW09Gps = Boolean(supplementRequest);
+    const inputs = photoInputs();
+    const message = draftLocked
+      ? (requiresW09Gps ? validatePrimaryCaptureEvidence(inputs[0]) : null)
+      : reporterCaptureError(inputs, true, { requirePrimaryGps: requiresW09Gps });
+    if (message) { setError(message); return; }
     submittingRef.current = true;
     setError(null); setPhase('submitting'); setSubmitProgress(null);
     try {
       if (!isCurrent()) return;
-      await useReporterStore.getState().savePendingDraft({ description: description.trim(), photos: photoInputs(), coords,
-        targetReportId: reportId, ifMatch: expectedVersion, capturePolicy: REPORTER_CAPTURE_POLICY, submitRequested: true });
+      await useReporterStore.getState().savePendingDraft({ description: description.trim(), photos: inputs, coords,
+        targetReportId: reportId, supplementRequestId: supplementRequest?.requestId, ifMatch: expectedVersion, capturePolicy: REPORTER_CAPTURE_POLICY, submitRequested: true });
       if (!isCurrent()) return;
       const id = await useReporterStore.getState().submitPendingDraft({ isCurrent,
         onProgress: progress => { if (isCurrent()) setSubmitProgress(progress); } });
@@ -264,6 +329,28 @@ export default function ReporterReportSupplementScreen() {
       router.replace({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: id } });
     } catch (error) {
       if (!isCurrent()) return;
+      const errStatus = (error as { response?: { status?: number }; status?: number })?.response?.status
+        ?? (error as { status?: number })?.status;
+      if (errStatus === 409) {
+        setDispatchedLocked(true);
+        setError('Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.');
+        setPhase('ready');
+        void getOwnReportReal(reportId).then((latest) => {
+          if (isCurrent()) {
+            setReport(latest.report);
+            setLoadedAt(new Date().toISOString());
+          }
+        }).catch(() => {});
+        if (typeof getReporterProgressReal === 'function') {
+          void getReporterProgressReal(reportId).then((m13) => {
+            if (isCurrent()) {
+              setSupplementRequest(m13?.supplementRequest ?? null);
+              setM13Status('loaded');
+            }
+          }).catch(() => {});
+        }
+        return;
+      }
       const saved = useReporterStore.getState().pendingDraft;
       const rejected = saved?.commandOutcome === 'REJECTED' &&
         saved.rejection?.status === 412 && saved.rejection.code === 'concurrency_conflict';
@@ -286,6 +373,18 @@ export default function ReporterReportSupplementScreen() {
       const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
       setReport(found.report); setLoadedAt(new Date().toISOString());
+      if (typeof getReporterProgressReal === 'function') {
+        try {
+          const m13 = await getReporterProgressReal(reportId);
+          if (!isCurrent()) return;
+          setSupplementRequest(m13?.supplementRequest ?? null);
+          setM13Status('loaded');
+        } catch {
+          if (!isCurrent()) return;
+          setSupplementRequest(null);
+          setM13Status('error');
+        }
+      }
       setNotice('Đã đọc bản mới nhất để xem xét; dữ liệu này không xác nhận kết quả lệnh. Nội dung, phiên bản và khóa lệnh cũ vẫn được giữ; chưa thể gửi nội dung khác bằng lệnh này.');
     } catch {
       if (isCurrent()) setError('Chưa đọc được bản mới nhất. Nội dung và lệnh cũ được giữ nguyên; có thể thử tải lại.');
@@ -308,18 +407,76 @@ export default function ReporterReportSupplementScreen() {
 
   const busy = phase === 'loading' || phase === 'submitting';
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung phản ánh" subtitle="" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <SafeAreaScreen appearance="reporter" scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
-      <Text style={[typography.caption, styles.subtitle]}>Thêm mô tả và ảnh hiện trường cho phản ánh này.</Text>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<><ReporterHeader title="Bổ sung phản ánh" subtitle={report ? reporterReportCode(report.id) : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
       {phase === 'failed' ? <Button title="Thử tải lại" variant="secondary" onPress={() => void loadReport()} /> : null}
 
       {phase === 'failed' && pendingDraft && pendingDraft.targetReportId !== reportId ? (
         <View>
           <Text style={typography.caption}>Bạn có lệnh gửi khác cần kiểm tra. Hãy mở lại lệnh để tiếp tục.</Text>
           <Button variant="secondary" title="Mở lệnh đang gửi" onPress={() => router.replace('/(reporter)/report')} />
+        </View>
+      ) : null}
+
+      {m13Status === 'loading' && report ? (
+        <View testID="m13-supplement-loading" style={styles.card}>
+          <Text style={[typography.caption, styles.cardMeta]}>Đang kiểm tra trạng thái yêu cầu bổ sung…</Text>
+        </View>
+      ) : null}
+
+      {m13Status === 'error' && report ? (
+        <View testID="m13-supplement-error" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="cloud-off" size={18} color={colors.attention} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>Không tải được trạng thái yêu cầu bổ sung</Text>
+          </View>
+          <Text style={[typography.caption, styles.conflictText]}>
+            Chưa xác định được phản ánh có đang yêu cầu bổ sung từ đơn vị tiếp nhận hay không. Không chuyển sang bổ sung tự nguyện; vui lòng thử lại.
+          </Text>
+          <Button
+            testID="retry-m13-supplement"
+            variant="secondary"
+            title="Thử lại"
+            onPress={() => void retryM13()}
+          />
+        </View>
+      ) : null}
+
+      {requestChanged ? (
+        <View style={styles.conflictCard} accessibilityRole="alert">
+          <Text style={[typography.labelLg, styles.conflictTitle]}>Yêu cầu bổ sung đã thay đổi</Text>
+          <Text style={[typography.caption, styles.conflictText]}>Quay lại chi tiết phản ánh để xem yêu cầu hiện tại.</Text>
+        </View>
+      ) : null}
+      {m13Status === 'loaded' && supplementRequest && !requestChanged ? (
+        <View testID="w09-request-context" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="warning-amber" size={18} color={colors.attention} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>
+              {supplementReasonLabel(supplementRequest.reasonCode)}
+            </Text>
+          </View>
+          {supplementRequest.message ? (
+            <Text style={[typography.bodyMd, styles.conflictText]}>{supplementRequest.message}</Text>
+          ) : null}
+          <Text style={[typography.caption, styles.conflictText]}>
+            Chụp ảnh hiện trường mới với GPS từ 0 đến 60 m cho ảnh đầu tiên (không dùng lại ảnh cũ).
+          </Text>
+        </View>
+      ) : null}
+
+      {dispatchedLocked ? (
+        <View testID="supplement-dispatched-notice" style={styles.conflictCard}>
+          <View style={styles.conflictHeader}>
+            <MaterialIcons name="lock-outline" size={18} color={colors.attention} />
+            <Text style={[typography.labelLg, styles.conflictTitle]}>Phản ánh đã được điều phối</Text>
+          </View>
+          <Text style={[typography.caption, styles.conflictText]}>
+            Phản ánh này đã được điều phối xử lý nên chức năng gửi bổ sung đã đóng.
+          </Text>
         </View>
       ) : null}
 
@@ -331,10 +488,12 @@ export default function ReporterReportSupplementScreen() {
               Phản ánh gốc
             </Text>
           </View>
+          <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.reportCode]} />
           <Text style={[typography.bodyMd, styles.cardText]} numberOfLines={2}>
             {report.description?.trim() || 'Chưa có mô tả'}
           </Text>
-          <Text style={[typography.caption, styles.cardMeta]}>Đã gửi lúc {formatTime(report.createdAt)}</Text>
+          <Text style={[typography.caption, styles.cardMeta]}>Đã gửi lúc {formatTime(report.createdAt)}
+            {report.evidence ? ` · ${report.evidence.filter(item => !item.supplementId).length} ảnh gốc` : ''}</Text>
           {loadedAt ? (
             <Text style={[typography.caption, styles.cardMeta]}>
               Bản đang xem tải lúc {formatTime(loadedAt)}
@@ -346,7 +505,7 @@ export default function ReporterReportSupplementScreen() {
       {phase === 'conflict' || (restored && needsReconciliation) ? (
         <View style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
-            <MaterialIcons name="sync-problem" size={18} color={colors.warning} />
+            <MaterialIcons name="sync-problem" size={18} color={colors.attention} />
             <Text style={[typography.labelLg, styles.conflictTitle]}>
               {provenRejection ? 'Phát hiện xung đột phiên bản'
                 : pendingDraft?.resultReportId ? 'Đang kiểm tra phản hồi gửi' : 'Kết quả gửi chưa được xác nhận'}
@@ -376,37 +535,6 @@ export default function ReporterReportSupplementScreen() {
 
       {report ? (
         <>
-          <View style={styles.card} pointerEvents={busy || draftLocked ? "none" : "auto"}>
-          {draftLocked ? (
-            <View testID="supplement-frozen-content" style={styles.frozenContent}>
-              <Text style={[typography.labelLg, styles.sectionLabel]}>Nội dung bổ sung</Text>
-              <Text style={[typography.bodyMd, styles.cardTitle]}>{description}</Text>
-              <View style={styles.frozenNote}>
-                <MaterialIcons name="lock-outline" size={18} color={colors.secondary} />
-                <Text style={[typography.caption, styles.frozenNoteText]}>Nội dung và ảnh được giữ nguyên để tiếp tục lần gửi này.</Text>
-              </View>
-            </View>
-          ) : <InputField appearance="warm" labelStyle={styles.sectionLabel}
-            onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
-            onFocus={() => useReporterKeyboard.getState().setOpening(true)}
-            onBlur={() => useReporterKeyboard.getState().setOpening(false)}
-            label="Nội dung bổ sung"
-            value={description}
-            onChangeText={(text) => {
-              const isCurrent = scope.capture();
-              if (!isCurrent() || !restored || !expectedVersion || draftLocked || submittingRef.current) return;
-              setDescription(text);
-              setError(null);
-              void useReporterStore.getState().savePendingDraft({ descriptionOnly: text, targetReportId: reportId, ifMatch: expectedVersion })
-                .catch(() => { if (isCurrent()) setError('Chưa lưu được nội dung. Chỉnh lại mô tả để thử lưu.'); });
-            }}
-            placeholder="Mô tả thêm hiện trạng hoặc vị trí cần làm rõ…"
-            multiline
-            numberOfLines={5}
-            testID="supplement-description-input"
-          />}
-          </View>
-
           <View style={styles.card}>
           <Text style={[typography.labelLg, styles.sectionLabel]}>
             Ảnh hiện trường bổ sung ({photos.length}/{MAX_PHOTOS})
@@ -444,14 +572,45 @@ export default function ReporterReportSupplementScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.brandGold} />
-                <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>{photos.length === 0 ? 'Chụp ảnh bổ sung có GPS' : 'Chụp thêm ảnh'}</Text>
               </Pressable>
             ) : null}
           </View> : null}
           </View>
+          <View style={styles.card} pointerEvents={busy || draftLocked ? "none" : "auto"}>
+          {draftLocked ? (
+            <View testID="supplement-frozen-content" style={styles.frozenContent}>
+              <Text style={[typography.labelLg, styles.sectionLabel]}>Nội dung bổ sung</Text>
+              <Text style={[typography.bodyMd, styles.cardTitle]}>{description}</Text>
+              <View style={styles.frozenNote}>
+                <MaterialIcons name="lock-outline" size={18} color={colors.secondary} />
+                <Text style={[typography.caption, styles.frozenNoteText]}>Nội dung và ảnh được giữ nguyên để tiếp tục lần gửi này.</Text>
+              </View>
+            </View>
+          ) : <InputField appearance="warm" labelStyle={styles.sectionLabel}
+            onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
+            onFocus={() => useReporterKeyboard.getState().setOpening(true)}
+            onBlur={() => useReporterKeyboard.getState().setOpening(false)}
+            label="Nội dung bổ sung"
+            value={description}
+            onChangeText={(text) => {
+              const isCurrent = scope.capture();
+              if (!isCurrent() || !restored || !expectedVersion || draftLocked || submittingRef.current) return;
+              setDescription(text);
+              setError(null);
+              void useReporterStore.getState().savePendingDraft({ descriptionOnly: text, targetReportId: reportId, ifMatch: expectedVersion })
+                .catch(() => { if (isCurrent()) setError('Chưa lưu được nội dung. Chỉnh lại mô tả để thử lưu.'); });
+            }}
+            placeholder="Mô tả thêm hiện trạng hoặc vị trí cần làm rõ…"
+            multiline
+            numberOfLines={5}
+            testID="supplement-description-input"
+          />}
+          </View>
+
           {error ? (
             <View style={styles.errorRow} accessibilityRole="alert">
-              <MaterialIcons name="error-outline" size={20} color={colors.error} />
+              <MaterialIcons name="error-outline" size={20} color={colors.negative} />
               <Text style={[typography.caption, styles.errorText]}>{error}</Text>
             </View>
           ) : null}
@@ -464,7 +623,7 @@ export default function ReporterReportSupplementScreen() {
             onPress={() => void submit()}
             loading={phase === 'submitting'}
             progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
-            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict'}
+            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict' || dispatchedLocked || m13Status !== 'loaded' || requestChanged}
           />
         </>
       ) : null}
@@ -486,14 +645,14 @@ export default function ReporterReportSupplementScreen() {
 
       {notice ? (
         <View style={styles.noticeRow}>
-          <MaterialIcons name="info-outline" size={16} color={colors.info} />
+          <MaterialIcons name="info-outline" size={16} color={colors.informative} />
           <Text style={[typography.caption, styles.noticeText]}>{notice}</Text>
         </View>
       ) : null}
 
       {error && !report ? (
         <View style={styles.errorRow}>
-          <MaterialIcons name="error-outline" size={16} color={colors.error} />
+          <MaterialIcons name="error-outline" size={16} color={colors.negative} />
           <Text style={[typography.caption, styles.errorText]}>{error}</Text>
         </View>
       ) : null}
@@ -521,13 +680,12 @@ export default function ReporterReportSupplementScreen() {
 }
 
 const styles = StyleSheet.create({
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.md },
   card: {
     backgroundColor: colors.surfaceWarm,
     borderRadius: radius.xl,
-    padding: spacing.cardPadding,
+    padding: 14,
     gap: spacing.xs,
-    marginBottom: spacing.md,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -535,17 +693,18 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.neutral, flex: 1 },
   cardText: { color: colors.secondary },
   cardMeta: { color: colors.secondary },
+  reportCode: { color: colors.accentText },
   frozenContent: { gap: spacing.sm },
   frozenNote: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingTop: spacing.sm },
   frozenNoteText: { color: colors.secondary, flex: 1 },
   conflictCard: {
-    backgroundColor: '#FFF8E6',
-    borderRadius: radius.lg,
+    backgroundColor: colors.accentSubtle,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: colors.warning,
-    padding: spacing.cardPadding,
+    borderColor: colors.accentBorder,
+    padding: 14,
     gap: spacing.sm,
-    marginBottom: spacing.md,
+    marginBottom: 10,
   },
   conflictHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   conflictTitle: { color: colors.neutral, flex: 1 },
@@ -578,18 +737,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.md,
     borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.accentSubtle,
+    borderColor: colors.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.secondary },
+  photoAddText: { color: colors.primary },
   doneWrapper: { marginTop: spacing.md },
   noticeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
-  noticeText: { color: colors.info, flex: 1 },
+  noticeText: { color: colors.informative, flex: 1 },
   errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.md },
-  errorText: { color: colors.error, flex: 1 },
+  errorText: { color: colors.negative, flex: 1 },
   busyText: { color: colors.secondary, marginTop: spacing.sm },
 });

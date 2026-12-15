@@ -350,6 +350,25 @@ export async function writeOnlineFieldJournal(db:SQLiteDatabase,record:FieldComm
 
 export interface DeviceRecoveryBinding {deviceId:string;signingPublicKey:string;encryptionPublicKey:string}
 
+export interface CrewR4VerifiedSource {
+  projectId: string;
+  taskId: string;
+  routeId: string;
+  kind: string;
+  assignmentId: string;
+  revisionId: string;
+  deviceRegistrationId: string;
+  deviceId: string;
+  snapshotId: string;
+  timeAnchorId: string;
+  taskVersion: string;
+  round: number;
+  state: string;
+  acceptedAt: string | null;
+  downloadedAt: string;
+  ownerScope: string;
+}
+
 export type OfflinePhase='PREPARED'|'IN_FLIGHT'|'UNKNOWN_OUTCOME'|'RECEIVED'|'RECONCILED'|'REJECTED'|'CONFLICT';
 export interface OfflineIntent {
   id:string;identity:QueueIdentity;projectId:string;path:string;key:string;body:string;proof:Record<string,unknown>;
@@ -374,6 +393,56 @@ export function fastTrackExpiryCheckpoint(record: OfflineJournalRecord) {
 export type OfflinePrepareGuard=(transaction:SQLiteDatabase)=>Promise<()=>void>;
 const KIND='C10BC_IMMUTABLE_COMMAND_V1';
 const ARTIFACT_KIND='C10BC_HANDOVER_ARTIFACT_V1';
+const R4_SOURCE_KIND='R4_CREW_TASK_SOURCE_V1';
+const r4SourceRowId=(prefix:string,projectId:string,taskId:string)=>`r4src:${prefix}${projectId}:${taskId}`;
+const DEFAULT_EPOCH_MS = Date.parse('0001-01-01T00:00:00Z');
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+export function decodeTaskVersionBigEndian(version: string): bigint {
+  if (!/^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(version)) throw Error('offline_r4_source_invalid');
+  const bytes: number[] = [];
+  for (let i = 0; i < 12; i += 4) {
+    const a = B64_ALPHABET.indexOf(version[i]), b = B64_ALPHABET.indexOf(version[i + 1]);
+    const c = version[i + 2] === '=' ? 0 : B64_ALPHABET.indexOf(version[i + 2]);
+    const d = version[i + 3] === '=' ? 0 : B64_ALPHABET.indexOf(version[i + 3]);
+    bytes.push((a << 2) | (b >> 4));
+    if (version[i + 2] !== '=') bytes.push(((b & 15) << 4) | (c >> 2));
+    if (version[i + 3] !== '=') bytes.push(((c & 3) << 6) | d);
+  }
+  if (bytes.length !== 8) throw Error('offline_r4_source_invalid');
+  let val = 0n;
+  for (const byte of bytes) val = (val << 8n) | BigInt(byte);
+  return val >= (1n << 63n) ? val - (1n << 64n) : val;
+}
+function sameR4BusinessFacts(a: CrewR4VerifiedSource, b: CrewR4VerifiedSource): boolean {
+  return (
+    a.projectId === b.projectId &&
+    a.taskId === b.taskId &&
+    a.routeId === b.routeId &&
+    a.kind === b.kind &&
+    a.assignmentId === b.assignmentId &&
+    a.revisionId === b.revisionId &&
+    a.deviceRegistrationId === b.deviceRegistrationId &&
+    a.deviceId === b.deviceId &&
+    a.snapshotId === b.snapshotId &&
+    a.timeAnchorId === b.timeAnchorId &&
+    a.round === b.round &&
+    a.state === b.state &&
+    a.acceptedAt === b.acceptedAt
+  );
+}
+function decodeR4TaskSource(payload:string):CrewR4VerifiedSource {
+  const s=JSON.parse(payload) as CrewR4VerifiedSource;
+  safe(s);
+  if(!guid(s.projectId)||!guid(s.taskId)||!guid(s.routeId)||typeof s.kind!=='string'||!s.kind.trim()||
+    !guid(s.assignmentId)||!guid(s.revisionId)||!guid(s.deviceRegistrationId)||!guid(s.deviceId)||
+    !guid(s.snapshotId)||!guid(s.timeAnchorId)||typeof s.taskVersion!=='string'||!/^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(s.taskVersion)||
+    typeof s.round!=='number'||!Number.isSafeInteger(s.round)||s.round<1||
+    typeof s.state!=='string'||!s.state.trim()||
+    (s.acceptedAt!==null&&(typeof s.acceptedAt!=='string'||!Number.isFinite(Date.parse(s.acceptedAt))))||
+    typeof s.downloadedAt!=='string'||!Number.isFinite(Date.parse(s.downloadedAt))||
+    typeof s.ownerScope!=='string'||!s.ownerScope.trim())throw Error('offline_r4_source_invalid');
+  return s;
+}
 const rowKind=(r:OfflineIntent)=>r.proof.kind==='handover-artifact'?ARTIFACT_KIND:KIND;
 const guid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
 function safe(value:unknown,depth=0,seen=new Set<object>()):void {
@@ -413,9 +482,18 @@ export function decodeOfflineJournalRecord(payload:string, onBody?: (record: Off
   if(['RECEIVED','RECONCILED','REJECTED','CONFLICT'].includes(r.phase)&&r.receipt===undefined)throw Error('offline_receipt_missing');
   if(r.receipt!==undefined)safe(r.receipt);
   if(r.verifiedItems!==undefined){
-    if(!Array.isArray(r.verifiedItems)||new Set(r.verifiedItems.map(i=>i.originId)).size!==r.verifiedItems.length||r.verifiedItems.some(i=>
-      !guid(i.originId)||!guid(i.effectId)||!guid(i.canonicalOriginId)||(i.serverBatchId!==null&&!guid(i.serverBatchId))||
-      !['COMMITTED','REPLAYED'].includes(i.state)||!['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION','REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].includes(i.kind)||!Number.isFinite(Date.parse(i.serverReceivedAt))))throw Error('offline_checkpoint_invalid');
+    const isV3CaptureBatch = r.proof.kind === 'signed-crew-capture-v3-batch';
+    const descriptors = Array.isArray(r.proof.descriptors) ? r.proof.descriptors as {originId?:string;effectId?:string;kind?:string}[] : null;
+    if(!Array.isArray(r.verifiedItems)||new Set(r.verifiedItems.map(i=>i.originId)).size!==r.verifiedItems.length||
+      (isV3CaptureBatch && !descriptors) ||
+      r.verifiedItems.some(i=>
+        !guid(i.originId)||!guid(i.effectId)||!guid(i.canonicalOriginId)||
+        (isV3CaptureBatch ? (i.serverBatchId===null||!guid(i.serverBatchId)) : (i.serverBatchId!==null&&!guid(i.serverBatchId)))||
+        !['COMMITTED','REPLAYED'].includes(i.state)||
+        (isV3CaptureBatch
+          ? (i.kind!=='CREW_TASK_CAPTURE'||!descriptors!.some(d=>d.originId===i.originId&&d.effectId===i.effectId&&d.kind==='CREW_TASK_CAPTURE'))
+          : !['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION','REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].includes(i.kind))||
+        !Number.isFinite(Date.parse(i.serverReceivedAt))))throw Error('offline_checkpoint_invalid');
     safe(r.verifiedItems);
   }
   if(r.terminalItems!==undefined){
@@ -464,14 +542,14 @@ export function assertOfflineSourceIdentity(source: OfflineSourceRows, identity:
 export function subscribeOfflineJournal(owner: QueueIdentity, onChange: (record: OfflineJournalRecord) => void, includePreparation = false) {
   const listener = (changed: QueueIdentity, record: OfflineJournalRecord) => {
     if (!sameOfflinePartition(owner, changed) || !sameQueueIdentity(owner)) return;
-    if (includePreparation || ['signed-field-batch','session-confirm','revocation'].includes(String(record.proof.kind))) onChange(record);
+    if (includePreparation || ['signed-field-batch','signed-crew-capture-v3-batch','session-confirm','revocation'].includes(String(record.proof.kind))) onChange(record);
   };
   journalListeners.add(listener);
   return () => { journalListeners.delete(listener); };
 }
 
 export function publishQueueChange(record: OfflineJournalRecord) {
-  if (!['signed-field-batch','session-confirm','revocation','enrollment','snapshot'].includes(String(record.proof.kind))) return;
+  if (!['signed-field-batch','signed-crew-capture-v3-batch','session-confirm','revocation','enrollment','snapshot'].includes(String(record.proof.kind))) return;
   const key = partition(record.identity);
   sourceRevisions.set(key, (sourceRevisions.get(key) ?? 0) + 1);
   for (const listener of journalListeners) {
@@ -489,7 +567,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     if(!sameOfflinePartition(old.identity,owner))return false;
     const all=await rows(tx);
     let regId='';
-    if(['signed-field-batch','handover-export','handover-import','handover-artifact'].includes(String(old.proof.kind)))regId=String(old.proof.registrationId??'');
+    if(['signed-field-batch','signed-crew-capture-v3-batch','handover-export','handover-import','handover-artifact'].includes(String(old.proof.kind)))regId=String(old.proof.registrationId??'');
     else if(old.proof.kind==='admission-upload'){
       const parent=all.find(r=>r.id===old.proof.batchIntentId&&r.projectId===old.projectId&&
         ['signed-field-batch','handover-import'].includes(String(r.proof.kind))&&sameOfflinePartition(r.identity,owner));
@@ -513,7 +591,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
   const sourceRead = (raw: Awaited<ReturnType<typeof readRows>>, revision: number): OfflineSourceRows => {
     const bodies = new Map<OfflineJournalRecord, OfflineRecord>();
     const records = decodeRows(raw, (record, body) => {
-      if (['enrollment', 'snapshot', 'signed-field-batch'].includes(String(record.proof.kind))) bodies.set(record, body);
+      if (['enrollment', 'snapshot', 'signed-field-batch', 'signed-crew-capture-v3-batch'].includes(String(record.proof.kind))) bodies.set(record, body);
     });
     const assertCurrent = () => {
       guard();
@@ -714,6 +792,47 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
           const online=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=?',`t05a-field:${copy.identity.actor}:${copy.projectId}:${taskId}`);guard();
           if(online){const command=JSON.parse(online.payload);if(!['confirmed','rejected'].includes(command.phase)||command.readbackStatus!==200)throw Error('offline_online_command_reconciliation_required');}
         }
+        if(copy.proof.kind==='signed-crew-capture-v3-batch'){
+          const regId=String(copy.proof.registrationId??'');
+          if(copy.path!==`/projects/${copy.projectId}/offline/sync`||!guid(regId))throw Error('offline_capture_v3_source_invalid');
+          if(records.some(r=>r.projectId===copy.projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===regId))
+            throw Error('offline_device_revocation_requires_online_check');
+          const ops=(JSON.parse(copy.body) as {operations?:OfflineRecord[]}).operations;
+          if(!Array.isArray(ops)||ops.length<1||ops.length>1000)throw Error('offline_capture_v3_source_invalid');
+          const nextOrigins=new Set<string>(),nextCaptures=new Set<string>();
+          for(const op of ops){
+            const oid=String(op.originId??''),cid=String((op.crewCapture as {captureOriginId?:unknown}|undefined)?.captureOriginId??'');
+            if(op.schemaVersion!==3||op.kind!=='CREW_TASK_CAPTURE'||!guid(oid)||!guid(cid)||nextOrigins.has(oid)||nextCaptures.has(cid))
+              throw Error('offline_capture_v3_source_invalid');
+            nextOrigins.add(oid);nextCaptures.add(cid);
+          }
+          for(const r of records){
+            if(r.projectId!==copy.projectId||r.proof.kind!=='signed-crew-capture-v3-batch')continue;
+            const prevOps=(JSON.parse(r.body) as {operations?:OfflineRecord[]}).operations??[];
+            for(const prev of prevOps){
+              const prevCid=String((prev.crewCapture as {captureOriginId?:unknown}|undefined)?.captureOriginId??'');
+              if(nextOrigins.has(String(prev.originId??''))||nextCaptures.has(prevCid))
+                throw Error('offline_capture_v3_duplicate_pending');
+            }
+          }
+          for(const op of ops){
+            const srcRow=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',r4SourceRowId(prefix,copy.projectId,String(op.taskId)),R4_SOURCE_KIND);
+            guard();
+            if(!srcRow)throw Error('offline_r4_source_required');
+            const src=decodeR4TaskSource(srcRow.payload);
+            const confirmedReg=records.some(r=>r.projectId===copy.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&sameQueueIdentity(r.identity,owner)&&r.proof.registrationId===src.deviceRegistrationId);
+            if(src.ownerScope!==owner.scope&&!confirmedReg)throw Error('offline_session_changed');
+            if(src.state!=='ACCEPTED')throw Error('offline_capture_v3_task_not_accepted');
+            if(src.acceptedAt===null||Date.parse(src.acceptedAt)<=DEFAULT_EPOCH_MS)throw Error('offline_capture_v3_accepted_at_required');
+            const cap=op.crewCapture as {revisionId?:unknown;timeAnchorId?:unknown;round?:unknown;capturedAt?:unknown};
+            if(Date.parse(String(cap.capturedAt??''))<Date.parse(src.acceptedAt))throw Error('offline_capture_v3_captured_before_accept');
+            if(src.projectId!==copy.projectId||src.taskId!==op.taskId||src.assignmentId!==op.assignmentId||
+              src.snapshotId!==op.snapshotId||src.taskVersion!==op.taskVersion||
+              src.deviceRegistrationId!==regId||src.deviceId!==op.sourceDeviceId||
+              src.revisionId!==cap.revisionId||src.timeAnchorId!==cap.timeAnchorId||src.round!==cap.round)
+              throw Error('offline_capture_v3_source_invalid');
+          }
+        }
         if(copy.proof.kind==='signed-field-batch'){
           if(copy.proof.fastTrackP1===true&&!p1BatchParts(parseOfflineAttachedPreservingDecimals(copy.body).operations as OfflineRecord[]))
             throw Error('fast_track_offline_batch_invalid');
@@ -848,5 +967,62 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     transition:(old:OfflineJournalRecord,phase:OfflinePhase,receipt?:unknown)=>transitionRecord(old,phase,receipt),
     // Dedicated recovery only; ordinary dispatch authority remains unchanged.
     transitionDeviceRecovery:(old:OfflineJournalRecord,phase:OfflinePhase,binding:DeviceRecoveryBinding,receipt?:unknown)=>transitionRecord(old,phase,receipt,binding),
+    async saveR4TaskSource(source: Omit<CrewR4VerifiedSource, 'ownerScope'>): Promise<CrewR4VerifiedSource> {
+      guard();
+      const next = decodeR4TaskSource(JSON.stringify({ ...source, ownerScope: owner.scope }));
+      const rowId = r4SourceRowId(prefix, next.projectId, next.taskId);
+      await db.withExclusiveTransactionAsync(async tx => {
+        guard();
+        const records = await rows(tx);
+        if (records.some(r => r.projectId === next.projectId && r.proof.kind === 'revocation' && r.proof.registrationId === next.deviceRegistrationId))
+          throw Error('offline_device_revocation_requires_online_check');
+        const existingRow = await tx.getFirstAsync<{ payload: string }>('SELECT payload FROM local_draft WHERE id=? AND kind=?', rowId, R4_SOURCE_KIND);
+        guard();
+        if (existingRow) {
+          const prev = decodeR4TaskSource(existingRow.payload);
+          if (prev.assignmentId === next.assignmentId) {
+            if (next.round < prev.round) throw Error('offline_r4_source_stale_round');
+            if (next.round === prev.round) {
+              const prevVer = decodeTaskVersionBigEndian(prev.taskVersion);
+              const nextVer = decodeTaskVersionBigEndian(next.taskVersion);
+              if (nextVer < prevVer) throw Error('offline_r4_source_stale_version');
+              if (nextVer === prevVer && !sameR4BusinessFacts(prev, next))
+                throw Error('offline_r4_source_version_conflict');
+              if ((prev.state === 'SUBMITTED' && next.state === 'ACCEPTED') ||
+                  (prev.state === 'COMPLETED' && next.state !== 'COMPLETED'))
+                throw Error('offline_r4_source_state_regression');
+            }
+          }
+          const res = await tx.runAsync('UPDATE local_draft SET payload=?,updated_at=? WHERE id=? AND kind=? AND payload=?',
+            JSON.stringify(next), new Date().toISOString(), rowId, R4_SOURCE_KIND, existingRow.payload);
+          guard();
+          if (res.changes !== 1) throw Error('offline_journal_cas_failed');
+        } else {
+          const now = new Date().toISOString();
+          await tx.runAsync('INSERT INTO local_draft (id,kind,payload,created_at,updated_at) VALUES (?,?,?,?,?)',
+            rowId, R4_SOURCE_KIND, JSON.stringify(next), now, now);
+          guard();
+        }
+      });
+      guard();
+      return next;
+    },
+    async readR4TaskSource(projectId: string, taskId: string): Promise<CrewR4VerifiedSource | null> {
+      guard();
+      if (!guid(projectId) || !guid(taskId)) throw Error('offline_r4_source_invalid');
+      const rowId = r4SourceRowId(prefix, projectId, taskId);
+      const row = await db.getFirstAsync<{ payload: string }>('SELECT payload FROM local_draft WHERE id=? AND kind=?', rowId, R4_SOURCE_KIND);
+      guard();
+      if (!row) return null;
+      const src = decodeR4TaskSource(row.payload);
+      if (src.projectId !== projectId || src.taskId !== taskId) throw Error('offline_r4_source_invalid');
+      const records = await rows(db);
+      if (records.some(r => r.projectId === projectId && r.proof.kind === 'revocation' && r.proof.registrationId === src.deviceRegistrationId))
+        throw Error('offline_device_revocation_requires_online_check');
+      const confirmedReg = records.some(r => r.projectId === projectId && r.phase === 'RECONCILED' &&
+        r.proof.kind === 'session-confirm' && sameQueueIdentity(r.identity, owner) && r.proof.registrationId === src.deviceRegistrationId);
+      if (src.ownerScope !== owner.scope && !confirmedReg) throw Error('offline_session_changed');
+      return src;
+    },
   };
 }

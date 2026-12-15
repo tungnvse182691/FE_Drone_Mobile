@@ -1,4 +1,4 @@
-const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
+const {cameraDraftFixture,validCaptureGpsMock}=require('./helpers/reporter-capture-fixture.cjs');
 const {capturePhoto}=require('./helpers/roadfe-screen.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 const {screen,harness,deferred,seedLegacyDraft}=require('./helpers/roadfe-screen.cjs');
@@ -65,10 +65,10 @@ test('D guest, other actor, environment and unsent-only history stay hidden',asy
  h.setContext({ownerId:null});await assert.rejects(h.api.listHistoricalReporterCommands());
 });
 const reportPage='app/(reporter)/report.tsx',supplementPage='app/(reporter)/report-supplement.tsx';
-const fixtureOptions={api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})};
+const fixtureOptions={gps:validCaptureGpsMock(),api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})};
 for(const [page,label,button] of [[reportPage,'Mô tả hiện trạng','Gửi phản ánh'],[supplementPage,'Nội dung bổ sung','Gửi bổ sung']]){
  for(const count of [1,9,10,1000,1001])test(`B ${page} ${count} chars validates before Send intent/upload`,async()=>{
-  const s=screen(page,fixtureOptions);s.h.login();s.render();await s.flush();s.input(label,'x'.repeat(count));await capturePhoto(s);await s.flush();
+  const s=screen(page,fixtureOptions);s.h.login();s.render();await s.flush();s.input(label,'x'.repeat(count));await s.tap('add-photo');await s.flush();await capturePhoto(s);await s.flush();
   assert.equal(s.reporter.useReporterStore.getState().pendingDraft.photos.length,1);
   let sends=0;s.reporter.useReporterStore.getState().submitPendingDraft=async()=>{sends++;throw {code:'ERR_NETWORK'};};
   await s.press(button);await s.flush();assert.equal(sends,count<=1000?1:0);

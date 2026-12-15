@@ -1,0 +1,44 @@
+# Crew Mobile · Bản đồ tích hợp ngày 14/12/2026
+
+Phạm vi là 17 thao tác Crew trong gói `RoadGuard-B3-B4-20261214/MOBILE`. Mẫu HTML dùng dữ liệu cục bộ và không gửi yêu cầu. Không dùng việc chạy được bản mẫu để bật chức năng trên máy chủ. B3 có mã cục bộ. B4 là thiết kế theo gói bàn giao. M10 và nghiệm thu NORMAL thuộc B5.
+
+## Kết quả đối chiếu
+
+- Mobile `1d85bf33` trước thay đổi. [crewApi.ts](../../../src/api/crewApi.ts#L86) vẫn có đường dẫn `field-inspection-tasks`, lệnh `reject` và `start`. [Danh sách cũ](../../../src/api/crewApi.ts#L1050) dùng `/me/inspection-tasks`. Không thấy chuỗi `crew-tasks`, `capture-admissions`, `result-batches`, `CREW_TASK_CAPTURE` hoặc `verificationTargetId` trong `app` và `src`. Cần adapter CrewTask riêng trước khi nối màn thật. Giữ hàng đợi cũ theo đúng phiên bản của nó.
+- [Nhật ký](../../../src/api/crewOfflineJournal.ts#L618), [cấp quyền tải](../../../src/api/crewOfflineAdmission.ts#L189) và [khôi phục](../../../src/api/crewSyncRecovery.ts#L19) đã có phần tương tự. Cùng path không chứng minh cùng chữ ký, receipt hay mục đích tệp. [CrewOfflineFieldTask](../../../src/components/crew/CrewOfflineFieldTask.tsx#L404) kiểm cửa sổ bằng 86.400.000 ms cho bằng chứng Fast Track P1. Không mang quy tắc này sang CrewTask B3. Không thay toàn bộ số 24 giờ ở tính năng khác.
+- BE nhánh `anh`, HEAD `add85b31` **kèm thay đổi cục bộ ngoài commit**. Đã đọc `RoadGuardSystem.API/Controllers/CrewTasksController.cs` dòng 19–94, các phần `.CrewResults.cs` và `.CrewCapture.cs`, cùng `RoadGuardSystem.Repositories/Implementations/Inspections/FieldInspectionWorkflowRepository.CrewSync.cs` dòng 114–165 và `.CrewFinish.cs` dòng 44–72. Có khai báo route, không xác nhận đã deploy hay test HTTP.
+- Nguồn giao diện và trường dữ liệu là `MOBILE.md`, `API-INDEX.md`, `openapi.yaml`, `ui-flow.yaml` và fixture `crew-task-capture-v3.json` trong gói Mobile. Đối chiếu `MOBILE.md` trước khi dùng ví dụ lịch sử. M11–M24 và M32 thuộc Reporter hoặc Drone Operator. M25 không dùng để mở phiên ảnh CrewTask mới.
+
+## Gắn theo chức năng
+
+Mọi đường dẫn tính từ `/api/v1`. Quy ước `T` là `/projects/{projectId}/crew-tasks/{taskId}`. Dùng Bearer theo phiên Crew. Mỗi POST trong bảng có `Idempotency-Key`. Giữ cùng khóa, body và mục đích khi phát lại đúng yêu cầu. Dùng `If-Match` bắt buộc ở M03, M04, M09, M10 và M27. Không suy ra quyền từ mã hiển thị.
+
+| ID và phương thức | Điểm gắn và hành vi | Tình trạng trong preview |
+| --- | --- | --- |
+| M01 GET `/me/crew-tasks` | Home, Công việc và số liệu Hồ sơ dùng một nguồn. Đọc `cursor`, `limit`, `nextCursor`. Gộp theo ID, giữ trang đã có nếu tải tiếp lỗi. | Có lịch, ưu tiên hạn, tìm cục bộ, tình huống thiếu trang, không chốt tổng khi thiếu trang. |
+| M02 GET `T` | Mở chi tiết từ danh sách hoặc thông báo. Dùng `actions`, `state`, `assignedAt`, `endsAt`, `transferCount` và phiên bản mới nhất. | Có ngày giao, hạn, trạng thái, nhật ký và lối vào bản đồ. Phân công trong mẫu là cố định. |
+| M03 POST `T/accept` | Chỉ online. Gửi `assignmentId` và `deviceId`. Thành công mới vào M05, khi tải dở không nhận lần hai. | FIELD-044 và 046. Có thử ngắt mạng rồi tải tiếp. |
+| M04 POST `T/decline` | Chỉ A được quyền mới hiện Từ chối. Gửi `assignmentId` và `reason`. B chỉ nhận. Tải lại danh sách khi đổi phân công. | 044 có chọn lý do. 046 chỉ nhận. |
+| M05 GET `T/bundle?assignmentId=…` | Tải tuyến, mục tiêu, phương án, quy tắc ảnh, cửa sổ Fast Track, bản chính sách lúc giao và mốc thời gian. Chỉ sẵn sàng khi đã lưu đủ. | Mô phỏng gói theo từng việc. Nhiệm vụ đã nhận từ đầu có sẵn dữ liệu mẫu. |
+| M06 GET `T/evidence/{fileId}` | Chỉ tải tham chiếu được phép, theo `contentUrl`, `expiresAt` và `checksumSha256`. Không lưu URL vào log. Xin lại khi hết hạn. | Ảnh PM ở đo và xác minh có thể mở rộng, không cộng vào 3–5 ảnh. Chưa có tải tệp thật. |
+| `be_post_projects_projectId_offline_sync` POST `/projects/{projectId}/offline/sync` | Gửi nguồn đã ký, lưu receipt bền. Chỉ qua M31 khi `durableAcknowledgment` và `COMMITTED` hoặc `REPLAYED`. | Có bước thử xác nhận nguồn, chưa ký hoặc ghi bền. |
+| M31 POST `T/capture-admissions` | Gắn từng `captureOriginId`, `originId`, `clientResultId`, mục đích và mã băm với lần nhận. Lưu `admissionId` của từng ảnh. | Gộp trong bước mô phỏng ảnh. |
+| M30 POST `/offline/uploads` | Mở phiên theo admission. Lưu uploadId, phiên bản và tiến độ trước khi rời màn. | Chưa upload tệp thật. |
+| M26 POST `/uploads/{uploadId}/part-urls` | Xin URL rồi PUT đúng byte từng phần. Giữ ETag từng part, không gửi Bearer ứng dụng đến kho tệp. | Gộp trong bước kiểm tra ảnh. |
+| M27 POST `/uploads/{uploadId}/complete` | Gửi danh sách phần và checksum theo phiên upload. 202 nghĩa là đang xử lý. | Tách bước chờ xác minh. |
+| M28 GET `/uploads/{uploadId}` | Đọc lại phiên khi gián đoạn hoặc sau 202. | Chưa polling thật. |
+| M29 GET `/files/{fileId}` | Kiểm đúng chủ và VERIFIED trước M07. | Có tình huống tệp chưa sẵn sàng. |
+| M07 POST `T/result-batches` | Gửi `entries` đúng nhánh. Đọc từng `receipts[]` kể cả HTTP 200. | Có thử lỗi một dòng và giữ các dòng đã nhận. |
+| M08 GET `T/progress` | Tra theo lần giao, vòng hoặc batch. Đọc `receivedIds`, `pendingDefectIds`, `reworkDefectIds`, `history` và `nextRound`. | Mô phỏng mất phản hồi và đối chiếu tiến độ. |
+| M09 POST `T/complete` | MEASURE, FIELD hoặc SURVEY đủ kết quả. Gửi đúng `resultIds`, `finishedAt`, `assignmentId` và `zeroFindings`. Chỉ SURVEY được kết thúc 0 lỗi. | Có khảo sát trống, đo và xác minh một điểm. |
+| M10 POST `T/submit-normal` | Gửi đúng `round` và toàn bộ ID kết quả NORMAL của vòng, loại dòng phát hiện thêm. Chưa mở thật khi chưa xác nhận B5. | Chỉ mô phỏng chốt đủ gói, chờ PM. |
+
+## Các điểm dễ gắn sai
+
+1. **Danh sách.** M01 không cam kết tên thân thiện, mã FIELD-xxx, ảnh, tên tuyến hay tìm kiếm toàn máy chủ. Các nhãn này là dữ liệu minh họa. Khi chưa có nguồn hiển thị, dùng loại công việc và đoạn ID có nhãn rõ, ảnh thay bằng biểu tượng. Không tải M05/M06 hàng loạt để vẽ danh sách. `endsAt` là trường bắt buộc trong mẫu schema, “Chưa có hạn” chỉ là trạng thái phòng vệ. Không tự gọi thêm API lịch sử từ chối của luồng cũ.
+2. **Lưu trên máy.** Phân vùng theo tài khoản, dự án, task, assignment, thiết bị, vòng, điểm/lỗi và giai đoạn ảnh. Lưu `snapshotId`, `timeAnchorId`, `policy.revisionId`, ETag và giờ máy chủ. Không thay revision khi PM ban hành mới. Khi đổi phiên hoặc nhận `assignment_revoked`, dừng gửi, tách bản nháp khỏi nhiệm vụ mới. Khi 412, tải lại phiên bản và quyền, không tự đổi khóa rồi ghi đè.
+3. **Xác minh.** FIELD-045 mô phỏng một điểm. Mỗi `verificationTargets[].pointId` thành đúng `verificationTargetId`. `VERIFICATION` cho phép `CONFIRMED`, `NO_DEFECT`, `INSUFFICIENT` với ảnh, ghi chú. Schema không nhận `code` hoặc `measurements` trong nhánh này. Nếu thực sự sửa nhanh, dùng đúng nhánh `FAST_TRACK` có mục tiêu. Không gửi hai kết quả cạnh tranh cho cùng điểm. Phát hiện khác dùng `localDefectId` riêng, xong quay lại điểm cũ. Khi nối thật cần lặp cho mọi điểm M05 và đối chiếu đủ bằng M08.
+4. **Ảnh và GPS.** Mỗi bộ có 3–5 ảnh riêng. NORMAL và sửa nhanh cần hai bộ. GPS ảnh đầu làm mốc, giữ metadata bắt buộc của từng ảnh. Sau NORMAL gắn theo `defectId`, ≤60 m bình thường, trên 60 đến 120 m cảnh báo, trên 120 m chỉ nháp. Sau Fast Track chỉ giờ ký, không gửi GPS. Ảnh trước Fast Track có sai số ≤60 m từng ảnh. Chỉ dùng lại bộ đo đúng lần đi. Đã có OBSERVATION riêng thì đồng bộ nó trước, giữ nguyên fileId và captureOriginId.
+5. **Sửa nhanh.** Dùng quy tắc và phương án từ M05. Ổ gà nhập ba kích thước, đổi sang mm nguyên, nhân rồi chia 1.000.000.000, gửi `volumeM3` dạng chuỗi 9 chữ số thập phân. Không nhập tay. So cả bốn giới hạn và checklist. Nứt dọc/ngang dùng độ mở nhỏ hơn ngưỡng. Bắt đầu bằng giờ ký muộn nhất bộ trước, trước cả hạn việc, bảo hành đoạn và hiệu lực chính sách. Kết thúc bằng giờ ký muộn nhất bộ sau. Không lấy giờ upload. Giữ dữ liệu nộp trễ, đọc `workLate` và `syncLate` riêng.
+6. **Nguồn ảnh và phục hồi.** Một `CREW_TASK_CAPTURE` cho một ảnh gốc. `operation.schemaVersion=3`, `manifest.schemaVersion=1`, `effectId=originId`, `dependencies=[]`, `taskVersion` bỏ dấu nháy ETag. Kiểm byte, SHA-256 và P-256 trên thiết bị đã đăng ký. Mất phản hồi M07 thì M08 hoặc phát lại nguyên batch. Với `RETRY/file_not_ready`, kiểm lại tệp rồi gửi riêng dòng đó trong batch mới, giữ clientResultId và nội dung. Không tự cắt bộ 6 ảnh đã ký xuống 5. Không tự đánh dấu hoàn thành từ nút chụp hay từ mạng vừa phục hồi.
+7. **Còn cần xác minh khi tích hợp.** Thử đổi tài khoản, mở lại sau tắt app, mất mạng giữa các phần, hết hạn URL, hai lần nhấn Nhận, 409/412, ảnh trùng, nhiều điểm, nhiều vòng và dữ liệu quá hạn trên BE đã xác định phiên bản. Chưa kiểm thử Android, camera/GPS thật, chữ ký, lưu bền, upload hoặc deploy trong đợt duyệt HTML. Hồ sơ, ảnh đại diện và thông báo không được gói 17 thao tác này cấp API mới. Xem [giới hạn hồ sơ](README.md).

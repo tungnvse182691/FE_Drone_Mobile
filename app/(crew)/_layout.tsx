@@ -47,7 +47,7 @@ export default function CrewLayout() {
 
   return (
     <ProviderInsetScreens>
-      <StatusBar style="light" />
+      <StatusBar style="auto" />
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
           <Stack screenOptions={{ headerShown: false }}>
@@ -57,7 +57,7 @@ export default function CrewLayout() {
               ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
           </Stack>
         </View>
-        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.surfaceWarm }}>
+        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.background }}>
           <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew"
             activeColor={colors.primary} />
         </SafeAreaView>

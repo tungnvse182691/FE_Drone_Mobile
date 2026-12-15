@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StatusBar } from 'expo-status-bar';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { AppFontGate } from '../src/components/AppFontGate';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../src/design-tokens';
+import { webSchemeStyles, warmColors as colors, radius, spacing, warmTypography as typography } from '../src/design-tokens';
 import { Button } from '../src/components/Button';
 import { OperatorLocalTasks } from '../src/components/OperatorLocalTasks';
 import { LocalSavedDrafts } from '../src/components/LocalSavedDrafts';
@@ -28,6 +28,14 @@ const queryClient = new QueryClient();
 const fontScreenLayout = ({ children }: { children: ReactNode }) => <AppFontGate>{children}</AppFontGate>;
 
 export default function RootLayout() {
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const sheet = document.createElement('style');
+    sheet.textContent = webSchemeStyles;
+    document.head.appendChild(sheet);
+    return () => sheet.remove();
+  }, []);
+
   useEffect(() => {
     void useAuthStore.getState().restoreRefreshToken();
   }, []);

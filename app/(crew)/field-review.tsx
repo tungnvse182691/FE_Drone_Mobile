@@ -396,7 +396,7 @@ function SubmittedRevisionScreen({ task, submissionId, latest = false }: { task:
   const linked = !!result && latest && fieldSubmissionLinked(result, repair);
   const repairDecided = repair?.attempt?.review?.decision === 'ACCEPT' ||
     (repair?.status === 'Confirmed' && repair.finalDecision?.result === 'CONFIRMED');
-  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ đã gửi" showBack/>}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Hồ sơ đã gửi" subtitle="" showBack/>}>
     <View style={styles.content}>
       {loading?<ActivityIndicator color={colors.brandGold}/>:null}
       {error?<Card style={styles.card}><Text accessibilityLiveRegion="polite" style={styles.errorTitle}>{error}</Text>
@@ -1133,7 +1133,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </View>;})}
           </View>)}</View>
         </Card>:null;
-  if(assignmentEnded)return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />}>
+  if(assignmentEnded)return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Hồ sơ hiện trường" subtitle="" showBack onBack={()=>router.back()} />}>
     <View style={styles.content}>
       <Card style={[styles.card,styles.recoveryCard]}>
         <View style={styles.recoveryHeading}>
@@ -1147,7 +1147,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       </Card>
     </View>
   </SafeAreaScreen>;
-  return <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
+  return <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader title="Hồ sơ hiện trường" subtitle="" showBack onBack={()=>router.back()} />
     {showNotice||showRepairDecision||showLinkedSubmission||showUnlinkedIntake?<FieldNotice model={noticeModel} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
   </>}>
     <View style={styles.content}>
@@ -1292,7 +1292,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         <Modal visible={showMeasurements} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>void closeMeasurements()}>
           <SafeAreaProvider>
           <SafeAreaScreen appearance="crew" scroll keyboardAware header={<>
-                <AppHeader subtitle="Số đo hiện trường" showBack showProfile={false} onBack={()=>void closeMeasurements()}/>
+                <AppHeader title="Số đo hiện trường" subtitle="" showBack showProfile={false} onBack={()=>void closeMeasurements()}/>
                 {!compactSignedMeasurements?measurementSaveIndicator:null}
           </>}>
             <CrewContentTransition ready={showMeasurements}><View style={styles.measurementBody}>
@@ -1456,7 +1456,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </Card>
         <Modal visible={showPosition} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}>
           <SafeAreaProvider>
-          <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader subtitle="Vị trí quan sát" showBack onBack={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}/>}>
+          <SafeAreaScreen appearance="crew" scroll keyboardAware header={<AppHeader title="Vị trí quan sát" subtitle="" showBack onBack={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}/>}>
             <CrewContentTransition ready={showPosition}><View style={styles.positionEditor} pointerEvents={busy||measurementFrozen?'none':'auto'}>
               <View style={styles.positionIntro}><Text style={styles.sectionTitle}>Đối chiếu vị trí thực tế</Text><Text style={styles.muted}>Chọn dấu mốc đã đối chiếu.</Text></View>
               <CrewChainageCard view={pmChainage} comparison={positionComparison}/>
@@ -1488,7 +1488,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
         </CrewPressable>
         {showEvidenceSection?<Modal visible presentationStyle="fullScreen" animationType={reduced?'none':'slide'} onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
-          <SafeAreaProvider><FieldEvidenceScreen header={<><AppHeader subtitle="Ảnh bằng chứng" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>
+          <SafeAreaProvider><FieldEvidenceScreen header={<><AppHeader title="Ảnh bằng chứng" subtitle="" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>
             {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
           </>}>
             <ScrollView testID="field-evidence-scroll" style={styles.evidenceScroll} contentContainerStyle={styles.evidenceScrollContent} showsVerticalScrollIndicator={false}>

@@ -30,6 +30,16 @@ export function useOperatorWorkPackage(target: string) {
   const load = useCallback(async () => {
     const isCurrent = scope.capture();
     if (!isCurrent()) return;
+    if (!target.trim()) {
+      setDataScope(scope.key);
+      setWorkPackage(null);
+      setGeometries([]);
+      setLoading(false);
+      setError(null);
+      setCachedAt(null);
+      setGeometryError(null);
+      return;
+    }
     setDataScope(scope.key);
     setWorkPackage(null);
     setGeometries([]);

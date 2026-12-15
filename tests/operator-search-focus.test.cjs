@@ -31,7 +31,7 @@ test('Operator search input survives debounce, pending results, response, and cl
     calls.push(query.search);
     if (calls.length === 1) return Promise.resolve({ items: [task], nextCursor: 'page2' });
     const d = deferred(); pending.push(d); return d.promise;
-  } });
+  } }, { params: { mode: 'legacy' } });
   try {
     s.render(); await s.flush();
     const path = inputPath(s);
@@ -61,7 +61,7 @@ test('Operator search input survives debounce, pending results, response, and cl
 test('Operator search retains its input through filter changes and failed reads', async () => {
   const pending = deferred(); let reads = 0;
   const s = drone('requests', { listOperatorSurveyTasksReal: () => ++reads === 1
-    ? Promise.resolve({ items: [task], nextCursor: null }) : pending.promise });
+    ? Promise.resolve({ items: [task], nextCursor: null }) : pending.promise }, { params: { mode: 'legacy' } });
   try {
     s.render(); await s.flush();
     const path = inputPath(s);

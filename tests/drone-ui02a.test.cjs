@@ -7,11 +7,11 @@ const fixture = status => ({ ...task, status, version: 'AAAAAAAAAAE=', scope: [{
 const apiFor = t => ({ getOperatorSurveyTaskDetailReal: async () => ({ data: t, etag: `"${t.version}"` }), getOperatorWorkPackageReal: async () => ({ data: { task: t, geometryRefs: [] } }) });
 const routeSpy = routes => ({ 'expo-router': ({ modules }) => ({ ...modules['expo-router'], useRouter:()=>({ push: route => routes.push(route) }) }) });
 
-test('Requests selector queries server and retains all filter choices including empty results', async () => {
+test('Legacy Requests selector queries server and retains all filter choices including empty results', async () => {
   const states = ['NEW_ASSIGNED', 'Reassigned', 'ACCEPTED', 'InProgress', 'SUBMITTED', 'Submitted', 'SUPPLEMENT_REQUIRED', 'SupplementRequired', 'COMPLETED', 'UnknownFuture'];
   const items = states.map((status, i) => ({ ...fixture(status), id: id(20 + i) }));
   const groups={WAITING:[0,1],IN_PROGRESS:[2,3],SUBMITTED:[4,5],SUPPLEMENT_REQUIRED:[6,7],COMPLETED:[8],OTHER:[9]};
-  const s = drone('requests', { listOperatorSurveyTasksReal: async (cursor,_limit,q={}) => q.statusGroup ? {items:groups[q.statusGroup].map(i=>items[i]),nextCursor:null} : cursor ? { items: items.slice(5), nextCursor: null } : { items: items.slice(0, 5), nextCursor: 'next' } });
+  const s = drone('requests', { listOperatorSurveyTasksReal: async (cursor,_limit,q={}) => q.statusGroup ? {items:groups[q.statusGroup].map(i=>items[i]),nextCursor:null} : cursor ? { items: items.slice(5), nextCursor: null } : { items: items.slice(0, 5), nextCursor: 'next' } }, { params: { mode: 'legacy' } });
   s.render(); await s.flush();
   const tap = async label => {
     const button = s.nodes().find(n => ['Pressable', 'AnimatedPressable'].includes(n.type) && n.props.accessibilityLabel === label);
@@ -34,9 +34,9 @@ test('Requests selector queries server and retains all filter choices including 
   assert.match(text(s), /đã tải/); s.unmount();
 });
 
-test('Requests card uses one server status and no overlapping current-task badge or inert new-task tab', async () => {
+test('Legacy Requests card uses one server status and no overlapping current-task badge or inert new-task tab', async () => {
   const routes = [];
-  const s = drone('requests', { listOperatorSurveyTasksReal: async () => ({ items: [fixture('ACCEPTED')], nextCursor: null }) }, { moduleFactories: routeSpy(routes) });
+  const s = drone('requests', { listOperatorSurveyTasksReal: async () => ({ items: [fixture('ACCEPTED')], nextCursor: null }) }, { params: { mode: 'legacy' }, moduleFactories: routeSpy(routes) });
   s.render(); await s.flush();
   assert.equal(s.nodes().filter(n => n.type === 'OperatorTaskRow' && n.props.task.status === 'ACCEPTED').length, 1);
   assert.doesNotMatch(text(s), /ĐANG THỰC HIỆN|Yêu cầu mới/);
@@ -48,9 +48,9 @@ test('Requests card uses one server status and no overlapping current-task badge
   s.unmount();
 });
 
-test('Requests refresh retains selected server filter when result becomes empty', async () => {
+test('Legacy Requests refresh retains selected server filter when result becomes empty', async () => {
   let current = [fixture('SUBMITTED')];
-  const s = drone('requests', { listOperatorSurveyTasksReal: async (_c,_l,q={}) => ({ items: q.statusGroup ? current.filter(t=>t.status===q.statusGroup) : current, nextCursor: null }) });
+  const s = drone('requests', { listOperatorSurveyTasksReal: async (_c,_l,q={}) => ({ items: q.statusGroup ? current.filter(t=>t.status===q.statusGroup) : current, nextCursor: null }) }, { params: { mode: 'legacy' } });
   s.render(); await s.flush();
   const tap = async label => { s.nodes().find(n => n.props.accessibilityLabel === label).props.onPress(); await s.flush(); };
   await tap('Lọc trạng thái: Tất cả trạng thái'); await tap('Đã nộp');
@@ -123,11 +123,23 @@ test('UI02A bounded band labels never mutate wire values and unknown has neutral
   } s.unmount();
 });
 
-test('UI02A Home uses neutral task heading and no Base64 version on card', async () => {
-  const t = fixture('SUBMITTED'); const s = drone('home', { listOperatorSurveyTasksReal: async () => ({ items: [t], nextCursor: null }) });
-  s.render(); await s.flush(); assert.match(text(s), /Nhiệm vụ khảo sát/); assert.equal(s.nodes().find(n => (n.type === 'OperatorTaskRow' || n.type?.name === 'OperatorTaskRow')).props.task.scope[0].targetBand, 'SURFACE');
-  assert.equal(s.nodes().find(n => (n.type === 'OperatorTaskRow' || n.type?.name === 'OperatorTaskRow')).props.task.status, 'SUBMITTED', 'Submitted remains distinct from Completed');
-  assert.doesNotMatch(JSON.stringify(s.nodes().filter(n => n.type === 'Text')), /Việc cần làm|AAAAAAAAAAE=/); s.unmount();
+test('UI02A Home uses neutral mission heading and no Base64 version on card', async () => {
+  const s = drone('home', {}, {
+    modules: {
+      '../../src/api/droneB6Api': {
+        droneB6MissionKey: (p, m) => `${p}:${m}`,
+        listDroneMissionsM15: async () => ({
+          items: [{ missionId: id(2), projectId: id(3), routeId: id(4), routeName: 'Tuyến ĐH.05', legs: [{ legId: id(5), fromM: 0, toM: 100, stripId: 'A' }], state: 'IN_PROGRESS', version: 'AAAAAAAAAAE=' }],
+          nextCursor: null,
+        }),
+      },
+    },
+  });
+  s.render(); await s.flush();
+  assert.match(text(s), /Chuyến bay khảo sát/);
+  assert.match(text(s), /Tuyến ĐH\.05/);
+  assert.doesNotMatch(JSON.stringify(s.nodes().filter(n => n.type === 'Text')), /Việc cần làm|AAAAAAAAAAE=/);
+  s.unmount();
 });
 
 test('UI02A Work Package shows video-only guidance; Profile labels local queue', async () => {

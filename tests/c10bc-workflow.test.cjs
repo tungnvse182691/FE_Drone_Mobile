@@ -44,7 +44,7 @@ test('signed NORMAL checks failed evidence by origin without POST, even when ano
  assert.deepEqual(calls,Array.from({length:4},()=>[identity,projectId,'origins',originId]));
  assert.equal(JSON.stringify(record),original);
 });
-function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(n==='../api/crewFieldReadback'&&file==='src/offline/crewSignedSync.ts')return load('src/api/crewFieldReadback.ts',{});if(n==='../utils/crew-chainage')return load('src/utils/crew-chainage.ts',{});if(n in deps)return deps[n];const fallback=p1Dependency(n);if(fallback)return fallback;throw Error('unmocked '+n);},Date,URL});return m.exports;}
+function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,{module:m,exports:m.exports,require:n=>{if(n==='../api/crewFieldReadback'&&file==='src/offline/crewSignedSync.ts')return load('src/api/crewFieldReadback.ts',{});if(n==='../utils/crew-chainage')return load('src/utils/crew-chainage.ts',{});if(n in deps)return deps[n];const fallback=p1Dependency(n);if(fallback)return fallback;throw Error('unmocked '+n);},Date,URL,process:{env:{}}});return m.exports;}
 const {isCrewResourceId}=load('src/api/crewApi.ts',{'axios':axios,'./client':{},'./problemDetails':{},'../offline/upload-queue':{},'./crewAssignmentAuthority':{}});
 const {discoveryRequiresOnlineStart}=load('src/api/crewOfflineField.ts',{
  './crewApi':{isCrewResourceId},'./crewEvidenceCoordinates':{},'./crewOfflineEditorStorage':{},'./crewSafetyWorkflow':{},
@@ -59,11 +59,24 @@ function setup(native=true){const project=randomUUID(),actor=randomUUID(),scope=
  const provider=bridge(device);
  if(!native)provider.offlineNative=null;
  const deps={'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':api,'./crewOfflineJournal':{openOfflineJournal:async()=>journal},'../../modules/roadguard-offline-crypto':provider};
+ deps['./mobileR4Contract']=load('src/api/mobileR4Contract.ts',{});
  const w=load('src/api/crewOfflineWorkflow.ts',deps);
  const record={schema:1,phase:'PREPARED',id:randomUUID(),identity:i,projectId:project,path:`/projects/${project}/offline/devices`,key:randomUUID(),body:'{"deviceId":"synthetic-only"}',proof:{kind:'enrollment'}};
  return {w,i,project,record,phases,calls,deps,setError:e=>error=e,switchDuring:()=>switchDuring=true,switch:()=>current={...i,scope:'B'}};
 }
 test('C10BC native acceptance gate denies every POST before journal/network',async()=>{const h=setup(false);await assert.rejects(h.w.dispatchOfflineIntent(h.record),/BLOCKED_NATIVE/);assert.equal(h.calls.length,0);assert.equal(h.phases.length,0);});
+test('legacy enrollment can replay on a legacy API while R4 enrollment stays prepared', async () => {
+ const h = setup();
+ const r4 = { ...h.record, proof: { ...h.record.proof, r4: true } };
+ await assert.rejects(h.w.dispatchOfflineIntent(r4), /mobile_r4_contract_unverified/);
+ assert.deepEqual(h.phases, []);
+ assert.deepEqual(h.calls, []);
+
+ const legacy = { ...h.record, phase: 'UNKNOWN_OUTCOME' };
+ assert.equal((await h.w.dispatchOfflineIntent(legacy)).phase, 'RECEIVED');
+ assert.equal(h.calls[0].data, legacy.body);
+ assert.equal(h.calls[0].headers.get('Idempotency-Key'), legacy.key);
+});
 test('Android 9 admits only reported Keystore custody, permits fresh provisioning and blocks lost keys before POST',async()=>{
  const h=setup(), provider=h.deps['../../modules/roadguard-offline-crypto'].offlineNative;
  assert.equal(h.w.offlineNativeBlock(h.i,ready),null);

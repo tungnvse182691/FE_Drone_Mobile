@@ -69,7 +69,7 @@ async function mounted(options={}){
 }
 
 function evidenceModal(h){return h.s.nodes().find(n=>n.type==='Modal'&&n.props.visible&&n.props.presentationStyle==='fullScreen');}
-function measurementHeader(h){return h.s.nodes().find(n=>n.type==='AppHeader'&&n.props.subtitle==='Số đo hiện trường');}
+function measurementHeader(h){return h.s.nodes().find(n=>n.type==='AppHeader'&&n.props.title==='Số đo hiện trường');}
 function measurementState(h){return h.s.nodes().find(n=>n.props.testID==='measurement-save-state')?.props.children.join('');}
 function editMeasurement(h){
  h.s.press('Chỉnh số đo');h.s.render();

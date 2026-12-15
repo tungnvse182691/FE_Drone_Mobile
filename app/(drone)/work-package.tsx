@@ -3,14 +3,15 @@ import { DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import React, { useState } from 'react';
-import { ImageBackground, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
+import { AppHeader } from '../../src/components/AppHeader';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Card } from '../../src/components/Card';
 import { Chip } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
@@ -36,18 +37,6 @@ function formatDateTime(iso: string | null): string {
   })}`;
 }
 
-function formatCoord(longitude: number, latitude: number): string {
-  return `${Math.abs(latitude).toFixed(6)}°${latitude < 0 ? 'N' : 'B'}, ${Math.abs(longitude).toFixed(6)}°${longitude < 0 ? 'T' : 'Đ'}`;
-}
-
-const ACCESS_POINT_SOURCE_LABEL: Record<string, string> = {
-  PLANNED_RENDEZVOUS: 'Theo kế hoạch',
-  MANUAL: 'Do quản lý cung cấp',
-  SURVEY: 'Theo khảo sát',
-  EXIF: 'Theo thông tin ảnh',
-  DERIVED: 'Theo dữ liệu tính toán',
-};
-
 const METADATA_STATUS_LABEL: Record<string, string> = {
   Approved: 'Đã duyệt',
   Pending: 'Chờ duyệt',
@@ -72,7 +61,7 @@ function compactTechnicalId(value: string): string {
 
 export default function DroneWorkPackageScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ code?: string; taskId?: string }>();
+  const params = useLocalSearchParams<{ code?: string; taskId?: string; projectId?: string; missionId?: string }>();
   const target = params.taskId || params.code || '';
   const { workPackage, geometries, loading, geometryError, error, cachedAt, reload: load } = useOperatorWorkPackage(target);
   const [technicalExpanded, setTechnicalExpanded] = useState(false);
@@ -101,11 +90,6 @@ export default function DroneWorkPackageScreen() {
       );
     }
 
-    const point = workPackage.accessPoint?.point;
-    const accessPoint = point && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90 && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180 ? workPackage.accessPoint : null;
-    const accessSourceLabel = accessPoint
-      ? ACCESS_POINT_SOURCE_LABEL[accessPoint.source]
-      : undefined;
     const geometryGroups = workPackage.geometryRefs.map(ref => {
       const geometry = geometries.find(entry => entry.route.routeVersionId === ref.routeVersionId && entry.segmentSet.id === ref.segmentSetId);
       const pinnedIds = new Set(ref.segmentIds);
@@ -140,54 +124,33 @@ export default function DroneWorkPackageScreen() {
         <Card style={styles.mapCard}>
           <AnimatedPressable testID="open-survey-map" accessibilityRole="button" accessibilityLabel="Mở bản đồ khảo sát"
             android_ripple={{ color: colors.accentSoft }} pressedScale={0.99}
-            onPress={() => router.push({ pathname: DRONE_SURVEY_MAP, params: { taskId: target } })}
+            onPress={() => {
+              // Truyền đủ cặp (projectId, missionId) khi đã có từ B6; tuyệt đối không suy missionId từ taskId.
+              if (params.projectId && params.missionId) {
+                router.push({
+                  pathname: DRONE_SURVEY_MAP,
+                  params: { projectId: params.projectId, missionId: params.missionId },
+                });
+              } else {
+                router.push({ pathname: DRONE_SURVEY_MAP, params: { taskId: target } });
+              }
+            }}
             style={styles.mapEntry}>
             <View style={styles.mapEntryIcon}><MaterialIcons name="map" size={26} color={colors.primary} /></View>
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={[typography.titleMd, { color: colors.primary }]}>Mở bản đồ</Text>
-              <Text style={[typography.caption, { color: colors.secondary }]}>Phân đoạn khảo sát và điểm tiếp cận</Text>
+              <Text style={[typography.caption, { color: colors.secondary }]}>Xem tuyến hai mép và các chặng bay được giao</Text>
             </View>
             <MaterialIcons name="chevron-right" size={24} color={colors.primary} />
           </AnimatedPressable>
         </Card>
 
         <Card style={styles.card}>
-          <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Hạn bay và điểm tiếp cận</Text></View>
-          <Text style={styles.groupLabel}>Thời hạn</Text>
+          <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Thời hạn bay</Text></View>
           <View style={styles.infoRow}>
             <Text style={[typography.bodyMd, styles.infoLabel]}>Hạn bay</Text>
             <Text style={[typography.bodyMd, styles.infoValue]}>{formatDateTime(workPackage.dueAt ?? null)}</Text>
           </View>
-          <View style={styles.divider} />
-          <Text style={styles.groupLabel}>Điểm tiếp cận</Text>
-          {accessPoint ? (
-            <>
-              <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Toạ độ WGS84</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {formatCoord(accessPoint.point.longitude, accessPoint.point.latitude)}
-                </Text>
-              </View>
-              {accessSourceLabel ? (
-                <View style={styles.infoRow}>
-                  <Text style={[typography.caption, styles.infoLabel]}>Nguồn</Text>
-                  <Text style={[typography.bodyMd, styles.infoValue]}>{accessSourceLabel}</Text>
-                </View>
-              ) : null}
-              <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Độ chính xác vị trí</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {typeof accessPoint.accuracyMeters === 'number' && Number.isFinite(accessPoint.accuracyMeters) && accessPoint.accuracyMeters >= 0
-                    ? `${accessPoint.accuracyMeters} m`
-                    : 'Chưa có dữ liệu độ chính xác'}
-                </Text>
-              </View>
-            </>
-          ) : (
-            <Text style={[typography.bodyMd, { color: colors.secondary }]}>
-              Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.
-            </Text>
-          )}
         </Card>
 
         {geometryGroups.some(group => group.geometry) ? (
@@ -291,18 +254,7 @@ export default function DroneWorkPackageScreen() {
       <SafeAreaScreen appearance="operator"
         scroll
         header={
-          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              accessibilityLabel="Quay lại"
-              hitSlop={8}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            >
-              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
-            </Pressable>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Gói công việc</Text>
-          </ImageBackground>
+          <AppHeader title="Gói công việc" subtitle="" variant="operatorCompact" showBack showProfile={false} onBack={() => router.back()} />
         }
       >
         {renderBody()}
@@ -407,38 +359,11 @@ const styles = StyleSheet.create({
   infoValue: {
     color:colors.neutral, flexGrow:1, flexBasis:160, flexShrink:1, fontFamily:'Roboto-Medium', textAlign:'right',
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.sm,
-    backgroundColor: reporterTerrain.header,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  topBarTitle: {
-    flex: 1, minWidth: 0,
-    color: reporterTerrain.onHeader,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: reporterTerrain.headerPressed,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
   technicalToggle: {
     minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });

@@ -1,0 +1,209 @@
+import { apiClient } from './client';
+import { requireMobileR4Contract, r4WriteConfig } from './mobileR4Contract';
+import * as crew from './crewApi';
+import { sha256BytesStrict } from './crewTaskR4BundleStore';
+import { openDatabase, initDatabase } from '../offline/database';
+import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
+import { uuidv4 } from '../utils/uuid';
+
+export interface CrewR4EvidenceUpload {
+  identity: QueueIdentity;
+  projectId: string;
+  uploadTargetId: string;
+  purpose: string;
+  admissionId: string;
+  captureOriginId: string;
+  mediaType: string;
+  checksumSha256: string;
+  bytes: Uint8Array;
+  assertCurrent: () => void;
+  measure?: (sample: { putMs: number; putBytes: number }) => void;
+}
+
+type Transfer = {
+  request: string;
+  key: string;
+  session?: Pick<crew.CrewUploadSessionDto, 'id' | 'fileId' | 'partSizeBytes'>;
+  parts: crew.CrewCompletedPartDto[];
+  issuance?: { key: string; expiresAt?: string };
+  completion?: { key: string; version: string };
+};
+
+const active = new Set<string>();
+const kind = 'crew-r4-admitted-upload';
+
+/** An M30 receipt binds an upload session. Only verified M29 metadata can release a result to M07. */
+export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
+  const { identity, admissionId, captureOriginId, projectId, uploadTargetId, mediaType, purpose } = input;
+  const check = () => {
+    input.assertCurrent();
+    if (identity.role !== 'REPAIR_CREW' || !sameQueueIdentity(identity)) throw Error('crew_r4_session_changed');
+  };
+  check();
+  requireMobileR4Contract(identity.environment);
+  if (![admissionId, captureOriginId, projectId, uploadTargetId].every(crew.isCrewResourceId) ||
+      !['BEFORE', 'AFTER'].includes(purpose) || !['image/jpeg', 'image/png'].includes(mediaType) ||
+      !input.bytes.length) throw Error('crew_r4_capture_invalid');
+  const id = kind + ':' + JSON.stringify([identity.partition, projectId, captureOriginId]);
+  if (active.has(id)) throw Error('crew_r4_upload_busy');
+  active.add(id);
+  try {
+    // Snapshot the exact byte range, including when the caller supplies a view into a larger buffer.
+    const bytes = new Uint8Array(input.bytes);
+    const checksumSha256 = await sha256BytesStrict(bytes);
+    check();
+    if (input.checksumSha256 !== checksumSha256) throw Error('crew_r4_checksum_mismatch');
+    const upload = { projectId, targetId: uploadTargetId, purpose, mediaType, sizeBytes: bytes.length,
+      checksumSha256, fileName: captureOriginId + (mediaType === 'image/png' ? '.png' : '.jpg') };
+    const request = JSON.stringify({ admissionId, captureOriginId, upload });
+    const db = openDatabase();
+    await initDatabase(db);
+    check();
+    const now = new Date().toISOString();
+    const first: Transfer = { request, key: uuidv4(), parts: [] };
+    await db.runAsync('INSERT OR IGNORE INTO local_draft(id,kind,payload,created_at,updated_at) VALUES(?,?,?,?,?)',
+      id, kind, JSON.stringify(first), now, now);
+    check();
+    const row = await db.getFirstAsync<{payload: string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?', id, kind);
+    check();
+    if (!row) throw Error('crew_r4_upload_record_missing');
+    let previous = row.payload;
+    const record: Transfer = JSON.parse(previous);
+    if (record.request !== request || !record.key || !Array.isArray(record.parts)) throw Error('crew_r4_capture_changed');
+    const save = async () => {
+      check();
+      const next = JSON.stringify(record);
+      const result = await db.runAsync('UPDATE local_draft SET payload=?, updated_at=? WHERE id=? AND kind=? AND payload=?',
+        next, new Date().toISOString(), id, kind, previous);
+      check();
+      if (result.changes !== 1) throw Error('crew_r4_upload_changed');
+      previous = next;
+    };
+
+    if (!record.session) {
+      const { data } = await apiClient.post<crew.CrewUploadSessionDto>('/offline/uploads',
+        JSON.parse(record.request), { ...r4WriteConfig, headers: { 'Idempotency-Key': record.key } });
+      check();
+      if (!crew.isCrewResourceId(data.id) || !crew.isCrewResourceId(data.fileId) ||
+          !Number.isSafeInteger(data.partSizeBytes) || data.partSizeBytes <= 0) throw Error('crew_r4_upload_invalid');
+      record.session = { id: data.id, fileId: data.fileId, partSizeBytes: data.partSizeBytes };
+      await save();
+    }
+    const session = record.session;
+    const read = async () => {
+      check();
+      const status = await crew.getCrewUploadSession(session.id);
+      check();
+      if (status.id !== session.id || status.fileId !== session.fileId || !status.version ||
+          status.partSizeBytes !== session.partSizeBytes) throw Error('crew_r4_upload_mismatch');
+      return status;
+    };
+    let current = await read();
+    const writable = () => current.status === 'PENDING' || current.status === 'UPLOADING';
+    if (writable()) {
+      const count = Math.ceil(bytes.length / session.partSizeBytes);
+      if (count > 10000 || record.parts.length > count ||
+          record.parts.some((part,i) => part.partNumber !== i + 1 || !part.etag)) throw Error('crew_r4_parts_invalid');
+      for (let n = record.parts.length + 1; n <= count; n++) {
+        if (!record.issuance || (record.issuance.expiresAt && Date.parse(record.issuance.expiresAt) <= Date.now())) {
+          record.issuance = { key: uuidv4() };
+          await save();
+        }
+        const { parts } = await crew.requestCrewUploadPartUrls(session.id, [n], record.issuance.key);
+        check();
+        const part = parts[0];
+        if (parts.length !== 1 || part.partNumber !== n || !Number.isFinite(Date.parse(part.expiresAt)))
+          throw Error('crew_r4_part_invalid');
+        record.issuance.expiresAt = part.expiresAt;
+        await save(); // Never persist the presigned URL.
+        if (Date.parse(part.expiresAt) <= Date.now()) throw Error('crew_r4_part_expired');
+        const chunk = bytes.slice((n - 1) * session.partSizeBytes, n * session.partSizeBytes);
+        const started = Date.now();
+        const { etag } = await crew.putCrewUploadPartBytes(part.url, chunk, mediaType);
+        input.measure?.({ putMs: Date.now() - started, putBytes: chunk.byteLength });
+        check();
+        if (!etag?.trim()) throw Error('crew_r4_part_etag_missing');
+        record.parts.push({ partNumber: n, etag });
+        delete record.issuance;
+        await save();
+      }
+      current = await read();
+      if (writable()) {
+        if (!record.completion) {
+          record.completion = { key: uuidv4(), version: current.version };
+          await save();
+        }
+        await crew.completeCrewUpload(session.id, record.parts, checksumSha256,
+          record.completion.version, record.completion.key);
+        current = await read();
+      }
+    }
+    return { session, status: current.status, checksumSha256, mediaType, sizeBytes: bytes.length };
+  } finally {
+    active.delete(id);
+  }
+}
+
+type Ticket = Awaited<ReturnType<typeof transferCrewR4Evidence>>;
+
+/** Only small tickets survive Complete. One backoff clock serves all pending photos. */
+export async function verifyCrewR4Transfers(tickets: Ticket[], check: () => void) {
+  for (let attempt = 0; attempt < 3 && tickets.some(t => t.status === 'VERIFYING'); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+    for (const ticket of tickets) {
+      if (ticket.status !== 'VERIFYING') continue;
+      check();
+      const current = await crew.getCrewUploadSession(ticket.session.id);
+      check();
+      if (current.id !== ticket.session.id || current.fileId !== ticket.session.fileId || !current.version ||
+          current.partSizeBytes !== ticket.session.partSizeBytes) throw Error('crew_r4_upload_mismatch');
+      ticket.status = current.status;
+    }
+  }
+  const verified = [];
+  for (const { status, session, checksumSha256, sizeBytes, mediaType } of tickets) {
+    check();
+    if (status !== 'VERIFIED') throw Error(status === 'FAILED' ? 'crew_r4_upload_failed' : 'crew_r4_verification_pending');
+    const file = await crew.getCrewFileMetadata(session.fileId);
+    check();
+    if (file.id !== session.fileId || file.status !== 'VERIFIED' || file.checksumSha256 !== checksumSha256 ||
+        file.mediaType !== mediaType || file.sizeBytes !== sizeBytes || !file.version?.trim())
+      throw Error('crew_r4_file_not_verified');
+    verified.push({ fileId: file.id, fileVersion: file.version });
+  }
+  return verified;
+}
+
+export async function uploadCrewR4Evidence(input: CrewR4EvidenceUpload) {
+  const ticket = await transferCrewR4Evidence(input);
+  return (await verifyCrewR4Transfers([ticket], () => {
+    input.assertCurrent();
+    if (!sameQueueIdentity(input.identity)) throw Error('crew_r4_session_changed');
+  }))[0];
+}
+
+/** Serial signed admission, at most two independent transfers in flight, output in capture order. */
+export async function runCrewR4Transfers<T, U, R>(
+  photos: readonly T[], admit: (photo: T) => Promise<() => Promise<U>>,
+  verify: (tickets: U[]) => Promise<R>, concurrency: 1 | 2 = 2,
+): Promise<R> {
+  const activeTransfers = new Set<Promise<void>>();
+  const tickets: U[] = [];
+  const failures: unknown[] = [];
+  try {
+    for (const [index, photo] of photos.entries()) {
+      if (activeTransfers.size >= concurrency) await Promise.race(activeTransfers);
+      if (failures.length) break;
+      const transfer = await admit(photo);
+      if (failures.length) break;
+      const pending = transfer().then(ticket => { tickets[index] = ticket; })
+        .catch(error => { failures.push(error); })
+        .finally(() => { activeTransfers.delete(pending); });
+      activeTransfers.add(pending);
+    }
+  } finally {
+    await Promise.all(activeTransfers);
+  }
+  if (failures.length) throw failures[0];
+  return verify(tickets);
+}

@@ -21,19 +21,24 @@ test('Operator decline summary follows validated receipt without refetching a re
   s.unmount();
 });
 
-test('DRONE-ANDROID-01 Home names the task-list shortcut honestly and keeps its destination', async () => {
+test('DRONE-ANDROID-01 Home names the mission-list shortcut honestly and keeps its destination', async () => {
   const routes = [];
-  const s = drone('home', { listOperatorSurveyTasksReal: async () => ({ items: [], nextCursor: null }) }, {
+  const s = drone('home', {}, {
     moduleFactories: { 'expo-router': ({ modules }) => ({ ...modules['expo-router'], useRouter:()=>({ push: route => routes.push(route) }) }) },
+    modules: {
+      '../../src/api/droneB6Api': {
+        droneB6MissionKey: (p, m) => `${p}:${m}`,
+        listDroneMissionsM15: async () => ({ items: [], nextCursor: null }),
+      },
+    },
   });
   s.render(); await s.flush();
-  const shortcut = s.nodes().find(n => n.type === 'AnimatedPressable' && n.props.accessibilityLabel === 'Xem tất cả nhiệm vụ khảo sát');
-  assert.ok(shortcut, 'task-list shortcut must not promise SD ingestion');
+  const shortcut = s.nodes().find(n => n.type === 'AnimatedPressable' && n.props.testID === 'open-b6-missions');
+  assert.ok(shortcut, 'mission-list shortcut must not promise SD ingestion');
   assert.doesNotMatch(allText(s), /Nạp thẻ SD/);
-  // UI03 omits unavailable telemetry instead of repeating empty placeholders.
   assert.doesNotMatch(allText(s), /Thời tiết:|Thiết bị:|An toàn bay|Sẵn sàng bay/);
-  assert.match(allText(s), /Đã tải/);
-  shortcut.props.onPress(); assert.equal(routes.at(-1), '/(drone)/requests');
+  shortcut.props.onPress();
+  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), { pathname: '/(drone)/requests', params: { mode: 'b6' } });
   s.unmount();
 });
 
@@ -46,6 +51,7 @@ test('DRONE-ANDROID-01 advanced task lookup displays Vietnamese status without c
     modules: {
       '../../src/api/authApi': { passwordSessionIdentity: token => sessionIdentity(token) },
       '../../src/api/client': { apiClient: { defaults: { baseURL: null } } },
+      '../../src/components/drone/DroneMotion': { DroneContentTransition: ({ children }) => children },
       '../../src/components/drone/DroneTaskCommandPanel': { DroneTaskRecoveryList: 'DroneTaskRecoveryList' },
     } });
   sessionIdentity = s.h.load('src/api/authApi.ts').passwordSessionIdentity;
@@ -68,16 +74,18 @@ test('DRONE-ANDROID-01 Sync describes a local queue and gives its summary separa
     '../../src/offline/upload-queue': { currentQueueIdentity: () => identity, sameQueueIdentity: () => true, createQueueReader: () => ({ cancel() {}, read: async () => rows }), queueChecksumLabel: () => '' },
   } });
   s.render(); await s.flush();
-  assert.equal(s.nodes().find(n => n.type === 'SafeAreaScreen').props.header.props.subtitle, 'Đồng bộ');
+  assert.equal(s.nodes().find(n => n.type === 'SafeAreaScreen').props.header.props.title, 'Đồng bộ clip');
   assert.doesNotMatch(allText(s), /ĐỒNG BỘ NỀN|DANH SÁCH TỆP CHỜ TẢI|Không có tệp nào/);
   assert.equal(s.nodes().filter(n => n.props.accessibilityRole === 'tab').length, 0);
   assert.doesNotMatch(allText(s), /0 mục ghi nhận cục bộ|BẢO TOÀN DỮ LIỆU TRÊN THIẾT BỊ/);
   assert.ok(s.nodes().some(n => n.type === 'DroneTaskRecoveryList'));
   assert.ok(s.nodes().some(n => n.type === 'DroneUploadRecoveryList'));
-  const summary = s.nodes().find(n => n.type === 'Text' && JSON.stringify(n.props.children).includes('Dữ liệu lưu trên thiết bị'));
-  const row = s.nodes().find(n => n.type === 'View' && n.props.children?.some?.(child => child?.props?.children?.includes?.(summary)));
-  assert.ok(row); assert.equal(row.props.style.flexDirection, 'column');
-  s.nodes().find(n => n.type === 'Pressable' && n.props.accessibilityLabel === 'Đọc lại hàng đợi').props.onPress(); await s.flush();
+  const summary = s.nodes().find(n => n.type === 'Card' && JSON.stringify(n.props.children).includes('Không có mục chờ xử lý'));
+  const reload = s.nodes().find(n => n.type === 'Pressable' && n.props.accessibilityLabel === 'Đọc lại hàng đợi');
+  assert.ok(summary);
+  assert.ok(summary.props.children.includes(reload), 'Readback is its own action inside the queue summary');
+  assert.ok(reload.props.style({ pressed: false }).some(style => style?.minHeight >= 48));
+  await reload.props.onPress(); await s.flush();
   assert.match(allText(s), /không gửi dữ liệu/);
   rows = [{ id: 'retained', kind: 'submit_dataset', status: 'UNKNOWN_OUTCOME', attempt: 1 }];
   await s.nodes().find(n => n.props.accessibilityLabel === 'Đọc lại hàng đợi').props.onPress(); await s.flush();

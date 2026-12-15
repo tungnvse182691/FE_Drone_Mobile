@@ -32,6 +32,8 @@ import type {
 } from '../types/reporterReport';
 import type { TokenPair } from './client';
 import { parseProblemDetails } from './problemDetails';
+import { validatePrimaryEvidenceList } from './reporterValidation';
+import { r4WriteConfig } from './mobileR4Contract';
 import { otpDeadlines, parseOtpExpiry } from './reporterOtp';
 import { authRequest } from './authRateLimit';
 import type { AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios';
@@ -50,6 +52,12 @@ export type {
   OwnReportResult,
   ReportEvidenceInputDto,
 } from '../types/reporterReport';
+export {
+  M13_getReportProgress as getReporterProgressReal,
+  type ReporterProgressResponseDto,
+  type ReporterSupplementRequestDto,
+  type ReporterProgressItemDto,
+} from './reporterR4Api';
 
 // ---------------------------------------------------------------------------
 // Registration DTOs (wire)
@@ -407,7 +415,12 @@ async function saveEvidencePreview(
 export async function submitReportReal(
   request: CreateReporterReportRequestDto,
   idempotencyKey: string,
+  options: { frozen?: boolean } = {},
 ): Promise<{ report: ReporterReportResponseDto; etag: string }> {
+  const primaryError = options.frozen ? null : validatePrimaryEvidenceList(request.evidence);
+  if (primaryError) {
+    throw Object.assign(new Error(primaryError), { code: 'validation_error', status: 400 });
+  }
   const response = await apiClient.post<ReporterReportResponseDto>(
     '/reports',
     request,
@@ -438,11 +451,13 @@ export async function submitReportSupplementReal(
   request: CreateReporterReportRequestDto,
   idempotencyKey: string,
   ifMatch: string,
+  options: { r4?: boolean } = {},
 ): Promise<OwnReportResult> {
   const response = await apiClient.post<OwnReportDto>(
     `/reports/${reportId}/supplements`,
     request,
     {
+      ...(options.r4 ? r4WriteConfig : {}),
       headers: {
         'Idempotency-Key': idempotencyKey,
         'If-Match': ifMatch,

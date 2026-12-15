@@ -3,7 +3,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAuthStore } from '../../store/auth';
 import { Card } from '../Card';
 import { Button } from '../Button';
-import { CrewContentTransition } from '../crew/CrewMotion';
+import { DroneContentTransition } from './DroneMotion';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { isDroneResourceId, operatorDatasetScope, readOperatorDatasetReadback } from '../../api/droneDatasetWorkflow';
 
@@ -53,7 +53,7 @@ function DatasetContent({ scope, compact = false, onInputFocusChange }: PanelPro
     <Button appearance="warm" style={compact ? styles.action : undefined} title="Tra cứu" variant="secondary" disabled={busy || !isDroneResourceId(datasetId.trim())} loading={busy} onPress={() => void read()} />
     {datasetId.trim() && !isDroneResourceId(datasetId.trim()) ? <Text accessibilityRole="alert" style={[typography.caption, compact && styles.caption]}>Mã bộ dữ liệu phải có định dạng UUID.</Text> : null}
     {error ? <Text accessibilityRole="alert">{error}</Text> : null}
-    {result ? <CrewContentTransition ready={compact}>
+    {result ? <DroneContentTransition ready={compact}>
     <View style={[{ gap: spacing.sm }, compact && styles.readback]} accessibilityLiveRegion="polite">
       {compact ? <Text style={styles.caption}>Kết quả từ máy chủ</Text> : null}
       <Text style={[typography.bodyMd, compact && styles.resultId]}>Bộ dữ liệu: {result.dataset.id}</Text>
@@ -64,7 +64,7 @@ function DatasetContent({ scope, compact = false, onInputFocusChange }: PanelPro
       </Text>)}
       {result.coverage.items.length > 20 ? <Text style={typography.caption}>Hiển thị 20/{result.coverage.items.length} phạm vi.</Text> : null}
     </View>
-    </CrewContentTransition> : null}
+    </DroneContentTransition> : null}
   </Card>;
 }
 const styles = StyleSheet.create({

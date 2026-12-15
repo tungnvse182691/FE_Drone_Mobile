@@ -6,14 +6,14 @@ interface Props {
   variant: 'primary' | 'secondary' | 'text'; title: string; onPress: () => void;
   disabled?: boolean; loading?: boolean; icon?: ReactNode; style?: StyleProp<ViewStyle>;
   disabledStyle?: StyleProp<ViewStyle>; disabledTextStyle?: StyleProp<TextStyle>;
-  progressPercent?: number;
+  progressPercent?: number; testID?: string;
 }
 /** Reporter-only contrast and wrapping; shared Crew/Operator buttons stay independent. */
-export function Button({ variant, title, onPress, disabled, loading, icon, style, disabledStyle, disabledTextStyle, progressPercent }: Props) {
+export function Button({ variant, title, onPress, disabled, loading, icon, style, disabledStyle, disabledTextStyle, progressPercent, testID }: Props) {
   const blocked = !!disabled || !!loading;
   const percent = Number.isFinite(progressPercent) ? Math.max(0, Math.min(100, Math.floor(progressPercent!))) : undefined;
   const foreground = disabled ? colors.disabledText : variant === 'primary' ? colors.onPrimary : colors.accentText;
-  return <Pressable accessibilityRole="button" accessibilityLabel={title}
+  return <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={title}
     accessibilityState={{ disabled: blocked, busy: !!loading }} disabled={blocked} onPress={onPress}
     style={({ pressed }) => [styles.base, styles[variant], pressed && !blocked && styles.pressed,
       disabled && styles.disabled, disabled && disabledStyle, style]}>

@@ -1,4 +1,5 @@
 import { reporterCard } from '../../src/components/reporter/appearance';
+import { ReporterProfileArt } from '../../src/components/reporter/ReporterR4Art';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -16,6 +17,7 @@ import {
   AUTH_REGISTER,
   AUTH_FORCE_CHANGE_PASSWORD,
   REPORTER_PROFILE,
+  REPORTER_UPLOADS,
 } from '../../src/constants/routes';
 
 const ROLE_LABELS: Record<RoleCode, string> = {
@@ -47,7 +49,7 @@ export default function ReporterAccountScreen() {
   if (leaving) return null;
 
   if (!reporterSession) return (
-    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Tài khoản" />}>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<ReporterHeader title="Tài khoản" subtitle="" />}>
       <View style={styles.card}>
         <Text style={typography.labelLg}>Khách</Text>
         <Text style={[typography.caption, styles.sectionText]}>
@@ -60,27 +62,22 @@ export default function ReporterAccountScreen() {
   );
 
   return (
-    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Tài khoản" />}>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<ReporterHeader title="Tài khoản" subtitle={roleLabel} />}>
       <View style={[styles.card, styles.identityCard]}>
-        <View style={styles.identityRow}>
-          <View style={styles.avatar}>
-            <MaterialIcons name="person" size={22} color={colors.neutral} />
+        <ReporterProfileArt />
+        <View style={styles.identityBody}>
+          <View style={styles.identityRow}>
+            <View style={styles.avatar}>
+              <MaterialIcons name="person" size={32} color={colors.primary} />
+            </View>
+            <AnimatedPressable style={styles.profileLink} accessibilityRole="button" onPress={() => router.push(REPORTER_PROFILE)}>
+              <MaterialIcons name="edit" size={17} color={colors.primary} />
+              <Text style={[typography.labelLg, styles.profileLinkText]}>Xem hồ sơ phản ánh</Text>
+            </AnimatedPressable>
           </View>
-          <View style={styles.identityText}>
-            <Text style={[typography.labelLg, styles.name]}>
-              {user?.full_name ?? 'Khách'}
-            </Text>
-            <Text style={[typography.caption, styles.meta]}>
-              {user?.phone_or_email ?? 'Chưa đăng nhập'}
-            </Text>
-          </View>
+          <Text style={[typography.titleLg, styles.name]}>{user?.full_name || 'Người phản ánh'}</Text>
+          <Text style={[typography.caption, styles.meta]}>{user?.phone_or_email || roleLabel}</Text>
         </View>
-        <View style={styles.divider} />
-        <View style={styles.infoRow}>
-          <Text style={[typography.caption, styles.infoLabel]}>Vai trò</Text>
-          <Text style={[typography.caption, styles.infoValue]}>{roleLabel}</Text>
-        </View>
-
       </View>
 
       <Text style={[typography.titleMd, styles.sectionTitle]}>Tài khoản và bảo mật</Text>
@@ -93,9 +90,9 @@ export default function ReporterAccountScreen() {
         </AnimatedPressable>
         <View style={styles.actionDivider} />
         <AnimatedPressable style={styles.actionRow} android_ripple={{ color: colors.surfaceAlt }}
-          accessibilityRole="button" onPress={() => router.push(REPORTER_PROFILE)}>
-          <View style={styles.actionIcon}><MaterialIcons name="person-outline" size={22} color={colors.brandGold} /></View>
-          <Text style={[typography.bodyMd, styles.actionLabel]}>Xem hồ sơ phản ánh</Text>
+          accessibilityRole="button" onPress={() => router.push(REPORTER_UPLOADS)}>
+          <View style={styles.actionIcon}><MaterialIcons name="photo-library" size={22} color={colors.brandGold} /></View>
+          <Text style={[typography.bodyMd, styles.actionLabel]}>Trạng thái ảnh</Text>
           <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
         </AnimatedPressable>
       </View>
@@ -114,30 +111,31 @@ const styles = StyleSheet.create({
     marginBottom: spacing.lg,
     ...reporterCard,
   },
-  identityCard: { ...reporterCard, backgroundColor: colors.surfaceWarm, padding: spacing.md },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  identityCard: { ...reporterCard, padding: 0, gap: 0, overflow: 'hidden', marginBottom: 12 },
+  identityBody: { paddingHorizontal: 16, paddingBottom: 14, gap: 3, marginTop: -28 },
+  identityRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 },
+  profileLink: { flexDirection: 'row', flexShrink: 1, minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10, gap: 6, borderRadius: radius.full, backgroundColor: colors.accentSubtle },
+  profileLinkText: { color: colors.primary, flexShrink: 1 },
   avatar: {
-    width: 56,
-    height: 56,
+    width: 72,
+    height: 72,
+    borderWidth: 3,
+    borderColor: colors.surface,
+    flexShrink: 0,
     borderRadius: radius.full,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  identityText: { flex: 1, minWidth: 0, gap: 2 },
   name: { ...typography.titleLg, color: colors.neutral },
   meta: { color: colors.secondary },
-  divider: { height: 1, backgroundColor: colors.border },
-  infoRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  infoLabel: { color: colors.secondary },
-  infoValue: { color: colors.neutral },
   sectionTitle: { ...typography.titleLg, color: colors.neutral, marginBottom: spacing.sm },
   sectionText: { color: colors.secondary },
   actionGroup: { ...reporterCard, overflow: 'hidden', marginBottom: spacing.lg },
-  actionRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  actionRow: { minHeight: 60, padding: 10, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   actionIcon: { width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   actionLabel: { ...typography.bodyLg, color: colors.neutral, flex: 1, fontFamily: 'Roboto-Medium' },
   actionDivider: { height: 1, backgroundColor: colors.border, marginLeft: 64 },
-  logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: `${colors.error}0D`, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
+  logout: { minHeight: 52, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: spacing.sm },
   logoutLabel: { color: colors.error },
 });

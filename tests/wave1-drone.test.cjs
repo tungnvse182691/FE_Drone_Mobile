@@ -28,14 +28,14 @@ function drone(file,api={},extra={}){
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>JSON.stringify(n.props.children)).join(' ');
 test('W1-02 Requests offers page 2 even when current status filter is empty',async()=>{
  let calls=[];
- const f=drone('app/(drone)/requests.tsx',{listOperatorSurveyTasksReal:async(cursor)=>{calls.push(cursor);return cursor?{items:[task(51)],nextCursor:null}:{items:Array.from({length:50},(_,i)=>task(i+1)),nextCursor:'page2'};}});
+ const f=drone('app/(drone)/requests.tsx',{listOperatorSurveyTasksReal:async(cursor)=>{calls.push(cursor);return cursor?{items:[task(51)],nextCursor:null}:{items:Array.from({length:50},(_,i)=>task(i+1)),nextCursor:'page2'};}},{params:{mode:'legacy'}});
  f.s.render();await f.s.flush();
  f.s.press('Tải thêm nhiệm vụ');await f.s.flush();assert.deepEqual(calls,[null,'page2']);
  assert.doesNotMatch(text(f.s),/tối đa 50/);assert.match(text(f.s),/Đã tải hết/);f.s.unmount();
 });
 test('W1-05 Requests preserves AppHeader with correct page title',async()=>{
  const f=drone('app/(drone)/requests.tsx',{listOperatorSurveyTasksReal:async()=>({items:[],nextCursor:null})});
- f.s.render();await f.s.flush();assert.equal(f.s.nodes().find(n=>n.type==='SafeAreaScreen').props.header.props.subtitle,'Nhiệm vụ khảo sát');f.s.unmount();
+ f.s.render();await f.s.flush();assert.equal(f.s.nodes().find(n=>n.type==='SafeAreaScreen').props.header.props.title,'Khảo sát Drone');f.s.unmount();
 });
 for(const [name,error,message] of [['403',{response:{status:403}},'không có quyền'],['404',{response:{status:404}},'Không tìm thấy gói'],['401',{response:{status:401}},'Phiên hết hạn'],['500',{response:{status:500}},'Chưa đọc được gói'],['timeout',Error('timeout'),'Chưa đọc được gói']])test('W1-03 WP '+name+' is distinct from absent point and retries only GET',async()=>{
  let bad=true,details=0,works=0;
@@ -45,20 +45,17 @@ for(const [name,error,message] of [['403',{response:{status:403}},'không có qu
  });f.s.render();await f.s.flush();assert.match(text(f.s),new RegExp(message));assert.doesNotMatch(text(f.s),/Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này./);
  bad=false;f.s.press('Thử lại gói công việc');await f.s.flush();assert.equal(details,1);assert.equal(works,2);assert.doesNotMatch(text(f.s),/Điểm tiếp cận|Dẫn đường bằng Google Maps/);f.s.unmount();
 });
-for(const [name,point,expected] of [['null',null,null],['missing',undefined,null],['valid',{point:{latitude:10,longitude:106}},'Dẫn đường bằng Google Maps'],['invalid',{point:{latitude:91,longitude:106}},'Tọa độ điểm tiếp cận không hợp lệ']])test('W1-03 point '+name,async()=>{
+for(const [name,point] of [['null',null],['missing',undefined],['valid',{point:{latitude:10,longitude:106}}],['invalid',{point:{latitude:91,longitude:106}}]])test('R4 ignores retired access point '+name,async()=>{
  const opened=[];
  const f=drone('app/(drone)/request-detail.tsx',{
   getOperatorSurveyTaskDetailReal:async()=>({data:task(1),etag:'"v1"'}),
   getOperatorWorkPackageReal:async()=>({data:point===undefined?{}:{accessPoint:point}}),
  },{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],Linking:{openURL:async url=>opened.push(url)}})}});
  f.s.render();await f.s.flush();
- if(expected)assert.match(text(f.s),new RegExp(expected));
- else assert.doesNotMatch(text(f.s),/Điểm tiếp cận|Máy chủ chưa cung cấp/);
- if(name==='valid'){
-  const maps=f.s.nodes().find(n=>n.type==='AnimatedPressable'&&JSON.stringify(n.props.children).includes('Dẫn đường bằng Google Maps'));
-  assert.ok(maps);maps.props.onPress();
-  assert.deepEqual(opened,['https://www.google.com/maps/dir/?api=1&destination=10,106']);
- }else assert.doesNotMatch(text(f.s),/Dẫn đường bằng Google Maps/);
+ assert.match(text(f.s),/Chi tiết nhiệm vụ/);
+ assert.doesNotMatch(text(f.s),/điểm tiếp cận|Dẫn đường bằng Google Maps|destination=10,106/i);
+ assert.ok(!f.s.nodes().some(n=>n.props?.accessibilityLabel?.includes('Google Maps')));
+ assert.deepEqual(opened,[]);
  f.s.unmount();
 });
 test('W1-03 late WP after session switch cannot render or enable Maps',async()=>{
@@ -71,11 +68,11 @@ test('W1-04 integrity PASSED has its own label while coverage remains UNKNOWN',a
  s.render();s.press('Tra cứu');await s.flush();assert.match(text(s),new RegExp({PASSED:'Đạt kiểm tra toàn vẹn',FAIL:'Chưa đạt',UNKNOWN:'Chưa xác định',NEW_STATUS:'Chưa có nhãn trạng thái'}[status]));assert.match(text(s),/Thiếu dữ liệu/);assert.match(text(s),/Chưa xác định/);s.unmount();
  }
 });
-test('W1-06 accuracy is a position precision, including zero and unavailable values',async()=>{
- const source=fs.readFileSync('app/(drone)/work-package.tsx','utf8');assert.match(source,/Độ chính xác vị trí/);assert.doesNotMatch(source,/Bán kính an toàn|Theo quy định an toàn hiện trường/);
+test('R4 does not present retired access point precision as route guidance',async()=>{
  for(const accuracyMeters of [0,3.5,null,-1,NaN]){
- const f={s:scopedDrone('work-package',{getOperatorWorkPackageReal:async()=>({data:{task:task(1),geometryRefs:[],accessPoint:{point:{latitude:10,longitude:106},accuracyMeters}}})})};
- f.s.render();await f.s.flush();assert.match(text(f.s),new RegExp(Number.isFinite(accuracyMeters)&&accuracyMeters>=0?String(accuracyMeters)+' m':'Chưa có dữ liệu độ chính xác'));f.s.unmount();
+ const f={s:scopedDrone('work-package',{getOperatorWorkPackageReal:async()=>({data:{task:{...task(2),operatorId:id(1)},geometryRefs:[],accessPoint:{point:{latitude:10,longitude:106},accuracyMeters}}})},{params:{taskId:id(2)}})};
+ f.s.render();await f.s.flush();assert.doesNotMatch(text(f.s),/Độ chính xác vị trí|Chưa có dữ liệu độ chính xác|điểm tiếp cận|Bán kính an toàn/i);
+ assert.ok(f.s.nodes().some(n=>n.props?.testID==='open-survey-map'));f.s.unmount();
  }
 });
 function pagesHarness(read){
@@ -122,9 +119,18 @@ test('W1-02 actor change and ABA bounce reject late page, no cross-session tasks
  d.resolve({items:[task(99)],nextCursor:'p2'});await f.s.flush();assert.equal(f.state().tasks.length,0);f.s.unmount();
  }
 });
-test('W1-02 Home marks first page and links to remaining tasks',async()=>{
- const f=drone('app/(drone)/home.tsx',{listOperatorSurveyTasksReal:async()=>({items:[task(1)],nextCursor:'p2'})});
- f.s.render();await f.s.flush();assert.match(text(f.s),/trang đầu/);assert.ok(f.s.nodes().some(n=>n.type==='AnimatedPressable'&&n.props.accessibilityLabel==='Xem tất cả nhiệm vụ khảo sát'));f.s.unmount();
+test('R4 Home loads M15 cursor pages and links to Khảo sát',async()=>{
+ const calls=[];
+ const f=drone('app/(drone)/home.tsx',{}, {modules:{'../../src/api/droneB6Api':{
+  listDroneMissionsM15:async cursor=>{
+   calls.push(cursor);
+   return {items:[{projectId:id(98),missionId:id(cursor ? 2 : 1),routeName:cursor ? 'Tuyến trang hai' : 'Tuyến trang một',state:'ACCEPTED',legs:[],dueAt:null}],nextCursor:cursor ? null : 'p2'};
+  },
+  droneB6MissionKey:(projectId,missionId)=>`${projectId}:${missionId}`,
+ }}});
+ f.s.render();await f.s.flush();assert.deepEqual(calls,[null,'p2']);
+ assert.match(text(f.s),/Tuyến trang một/);assert.match(text(f.s),/Tuyến trang hai/);
+ assert.ok(f.s.nodes().some(n=>n.props.testID==='open-b6-missions'));f.s.unmount();
 });
 
 test('W1-02 Log keeps recovery reachable without duplicating the survey list read',async()=>{

@@ -10,7 +10,8 @@ type Field = readonly [string, string];
 const fields = (text:string):Field[] => text.split(' ').map(x=>x.split(':') as unknown as Field);
 const schemas:Record<string,Field[]> = {
  attached: fields('batchId:guid sourceDeviceRegistrationId:guid operations:operation[] signature:string'),
- operation: fields('schemaVersion:int originId:guid effectId:guid kind:string originalActorId:guid sourceDeviceId:guid snapshotId:guid taskId:guid assignmentId:guid taskVersion:string corePayloadHash:string dependencies:guid[] claimedFinishedAt:date? fieldStart:start? fieldSubmission:submission? repair:repair? fieldAction:action? timeObservation:timeObservation?'),
+ operation: fields('schemaVersion:int originId:guid effectId:guid kind:string originalActorId:guid sourceDeviceId:guid snapshotId:guid taskId:guid assignmentId:guid taskVersion:string corePayloadHash:string dependencies:guid[] claimedFinishedAt:date? fieldStart:start? fieldSubmission:submission? repair:repair? fieldAction:action? timeObservation:timeObservation? crewCapture:crewCapture?'),
+ crewCapture: fields('revisionId:guid timeAnchorId:guid round:int clientResultId:guid captureOriginId:guid purpose:string capturedAt:date latitude:gpsDouble? longitude:gpsDouble? accuracyMeters:gpsDouble? mediaType:string sizeBytes:int checksumSha256:string'),
  timeObservation: fields('anchorId:guid anchorVersion:string unit:string anchorReceivedMonotonicMilliseconds:int? eventMonotonicMilliseconds:int? continuityKind:string continuityValue:string? originalExchangeObserved:bool'),
  descriptor: fields('originId:guid effectId:guid kind:string envelopeHash:string corePayloadHash:string taskId:guid assignmentId:guid snapshotId:guid repairResourceId:guid?'),
  action: fields('reason:string assignedToUserId:guid? handover:handover?'),
@@ -89,7 +90,7 @@ function value(type:string,v:unknown):string {
  if(Object.keys(r).some(k=>!fs.some(([name])=>name===k)))return fail();
  return '{'+fs.filter(([name])=>!(((type==='assessment'&&name==='stopConditions')||
    (type==='evidence'&&(name==='sizeBytes'||name==='coordinates'))||
-   (type==='operation'&&name==='timeObservation')||
+   (type==='operation'&&(name==='timeObservation'||name==='crewCapture'))||
    (type==='submission'&&name==='visitObservation'))&&r[name]==null))
   .map(([name,t])=>offlineWebString(name)+':'+value(t,r[name])).join(',')+'}';
 }
@@ -164,6 +165,14 @@ export async function repairCoreHash(operation:OfflineRecord,sha:Sha256):Promise
  return hash('{"schemaVersion":1,"kind":'+value('string',o.kind)+',"taskId":'+value('guid',o.taskId)+
   ',"itemId":'+value('guid',r.resourceId)+',"originalActorId":'+value('guid',o.originalActorId)+',"input":'+value(pair[1]==='start'?'repairStart':pair[1]==='finish'?'repairFinish':'assessment',r[pair[1]])+'}',sha);
 }
+export function crewCaptureCoreCanonical(operation:OfflineRecord):string {
+ const o=snapshotRecord(operation);
+ if(o.kind!=='CREW_TASK_CAPTURE'||o.crewCapture==null)return fail();
+ return value('crewCapture',o.crewCapture);
+}
+export async function crewCaptureCoreHash(operation:OfflineRecord,sha:Sha256):Promise<string> {
+ return hash(crewCaptureCoreCanonical(operation),sha);
+}
 /** NEW intents only. Historical descriptors and signed replay retain their original contract and bytes. */
 export function validateNewOfflineOperation(input:OfflineRecord):void {
  if(input.kind==='FIELD_ACCEPT') {
@@ -176,8 +185,10 @@ export async function describeOfflineOperation(input:OfflineRecord,sha:Sha256):P
  const snapshot=snapshotRecord(input);
  const serialized=serializeOfflineOperation(snapshot),o=JSON.parse(serialized) as OfflineRecord;
  const origin=offlineGuid(o.originId);if(offlineGuid(o.effectId)!==origin||typeof o.corePayloadHash!=='string'||! /^[a-f0-9]{64}$/.test(o.corePayloadHash))return fail();
- if (o.schemaVersion === 2) {
-  if (o.kind !== 'REPAIR_EXECUTION_START' && o.kind !== 'REPAIR_EXECUTION_FINISH') return fail();
+ if (o.schemaVersion === 3) {
+  if (o.kind !== 'CREW_TASK_CAPTURE' || o.timeObservation != null || o.crewCapture == null) return fail();
+ } else if (o.schemaVersion === 2) {
+  if (o.crewCapture != null || (o.kind !== 'REPAIR_EXECUTION_START' && o.kind !== 'REPAIR_EXECUTION_FINISH')) return fail();
   if (o.timeObservation != null) {
    const observation = record(o.timeObservation);
    if (!/^[a-f0-9]{64}$/.test(String(observation.anchorVersion)) || observation.unit !== 'MILLISECONDS' ||
@@ -186,13 +197,29 @@ export async function describeOfflineOperation(input:OfflineRecord,sha:Sha256):P
            Number(observation.continuityValue) > 2147483647
          : observation.continuityKind !== 'UNAVAILABLE' || observation.continuityValue !== null)) return fail();
   }
- } else if (o.schemaVersion !== 1 || o.timeObservation != null) return fail();
+ } else if (o.schemaVersion !== 1 || o.timeObservation != null || o.crewCapture != null) return fail();
  if(typeof o.taskVersion!=='string'||! /^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(o.taskVersion))return fail();
  const dependencies=o.dependencies as string[];
  if(dependencies.length>1000||new Set(dependencies).size!==dependencies.length||dependencies.includes(origin))return fail();
  const kind=o.kind;
  if(typeof kind!=='string')return fail();
- if(kind.startsWith('FIELD_')) {
+ if(kind==='CREW_TASK_CAPTURE') {
+  if(o.fieldAction!==null||o.fieldStart!==null||o.fieldSubmission!==null||o.repair!==null||o.timeObservation!=null||o.claimedFinishedAt!==null||dependencies.length!==0)return fail();
+  const c=record(o.crewCapture);
+  if(origin===c.clientResultId)return fail();
+  if(typeof c.round!=='number'||!Number.isSafeInteger(c.round)||c.round<1)return fail();
+  if(typeof c.sizeBytes!=='number'||!Number.isSafeInteger(c.sizeBytes)||c.sizeBytes<=0||c.sizeBytes>20*1024*1024)return fail();
+  if(typeof c.checksumSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.checksumSha256))return fail();
+  if(c.purpose!=='BEFORE'&&c.purpose!=='AFTER')return fail();
+  if(c.mediaType!=='image/jpeg'&&c.mediaType!=='image/png')return fail();
+  if(typeof c.capturedAt!=='string'||Date.parse(c.capturedAt)<=Date.parse('0001-01-01T00:00:00Z'))return fail();
+  const allGpsNull=c.latitude===null&&c.longitude===null&&c.accuracyMeters===null;
+  const allGpsValid=typeof c.latitude==='number'&&Number.isFinite(c.latitude)&&c.latitude>=-90&&c.latitude<=90&&
+   typeof c.longitude==='number'&&Number.isFinite(c.longitude)&&c.longitude>=-180&&c.longitude<=180&&
+   typeof c.accuracyMeters==='number'&&Number.isFinite(c.accuracyMeters)&&c.accuracyMeters>=0&&c.accuracyMeters<=60;
+  if(!((c.purpose==='AFTER'&&allGpsNull)||allGpsValid))return fail();
+  if(await crewCaptureCoreHash(snapshot,sha)!==o.corePayloadHash)return fail();
+ } else if(kind.startsWith('FIELD_')) {
   if(o.repair!==null)return fail();
   if(kind==='FIELD_ACCEPT') {
    const a=record(o.fieldAction);if(o.fieldStart!==null||o.fieldSubmission!==null||a.assignedToUserId!==null||a.handover!==null||typeof a.reason!=='string'||!a.reason.trim()||a.reason.length>2000)return fail();
@@ -216,7 +243,16 @@ export function canonicalOfflineManifest(projectId:string,batchId:string,registr
  if(items.length<1||items.length>1000)return fail();
  const sorted=items.map(i=>JSON.parse(value('descriptor',i)) as OfflineRecord).sort((a,b)=>String(a.originId).replace(/-/g,'')<String(b.originId).replace(/-/g,'')?-1:1);
  if(new Set(sorted.map(x=>x.originId)).size!==sorted.length)return fail();
- for(const d of sorted) { if(d.originId!==d.effectId||!['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION','REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].includes(String(d.kind))||! /^[a-f0-9]{64}$/.test(String(d.envelopeHash))||! /^[a-f0-9]{64}$/.test(String(d.corePayloadHash)))return fail(); }
+ const legacyKinds=['FIELD_ACCEPT','FIELD_START','FIELD_SUBMISSION','REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'];
+ let hasCapture=false,hasLegacy=false;
+ for(const d of sorted) {
+  const k=String(d.kind);
+  if(k==='CREW_TASK_CAPTURE')hasCapture=true;
+  else if(legacyKinds.includes(k))hasLegacy=true;
+  else return fail();
+  if(d.originId!==d.effectId||! /^[a-f0-9]{64}$/.test(String(d.envelopeHash))||! /^[a-f0-9]{64}$/.test(String(d.corePayloadHash)))return fail();
+ }
+ if(hasCapture&&hasLegacy)return fail();
  return '{"schemaVersion":1,"projectId":'+value('guid',projectId)+',"sourceBatchId":'+value('guid',batchId)+',"sourceDeviceRegistrationId":'+value('guid',registrationId)+',"items":['+sorted.map(d=>value('descriptor',d)).join(',')+']}';
 }
 export async function canonicalOfflineAttached(batchId:string,registrationId:string,operations:OfflineRecord[],signature:string,sha:Sha256):Promise<string> {
@@ -225,6 +261,13 @@ export async function canonicalOfflineAttached(batchId:string,registrationId:str
  const bytes=snapshots.map(serializeOfflineOperation);
  const copies=bytes.map(s=>JSON.parse(s) as OfflineRecord);
  if(new Set(copies.map(o=>o.originId)).size!==copies.length)return fail();
+ const hasCapture=copies.some(o=>o.kind==='CREW_TASK_CAPTURE');
+ const hasLegacy=copies.some(o=>o.kind!=='CREW_TASK_CAPTURE');
+ if(hasCapture&&hasLegacy)return fail();
+ if(hasCapture) {
+  const captureOrigins=copies.map(o=>record(o.crewCapture).captureOriginId);
+  if(new Set(captureOrigins).size!==captureOrigins.length)return fail();
+ }
  // Validate each source snapshot, preserving lexical tokens in the serialized bytes.
  for(const snapshot of snapshots)await describeOfflineOperation(snapshot,sha);
  return '{"batchId":'+value('guid',batchId)+',"sourceDeviceRegistrationId":'+value('guid',registrationId)+',"operations":['+bytes.join(',')+'],"signature":'+offlineWebString(signature)+'}';

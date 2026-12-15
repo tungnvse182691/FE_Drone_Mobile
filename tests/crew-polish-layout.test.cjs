@@ -13,25 +13,39 @@ test('Crew tabs grow with font size; filter and refresh controls retain 48dp tar
  assert.ok(s.refresh.minWidth>=48);assert.ok(s.refresh.minHeight>=48);assert.equal(s.refresh.height,undefined);assert.equal(s.titleRow.flexWrap,'wrap');assert.ok(styles('navigation').floatingBack.width>=48);
 });
 
-test('Tasks retain semantic summary surfaces and visible selection without duplicate KPIs',()=>{
+test('Tasks tabs use a filled selection and compact touch targets without duplicate summary styles',()=>{
  const task=styles('tasks','v2');
- assert.equal(task.tabActive.backgroundColor,undefined);assert.equal(task.tabActive.borderColor,'#C44D0A');assert.equal(task.tabTextActive.color,'#241D19');assert.equal(task.tabCountRow.flexWrap,'wrap');
- assert.ok(task.tab.minHeight>=76);assert.ok(task.tabs.gap>=8);
- assert.equal(task.tabs.backgroundColor,undefined);assert.equal(task.tabBadge,undefined);
- assert.equal(task.tab.borderBottomWidth,undefined);assert.equal(task.tab.borderRightWidth,undefined);
- assert.equal(task.summary,undefined);assert.equal(task.summaryColumn,undefined);
- assert.ok(task.tabCount.fontVariant.includes('tabular-nums'));
-});
-test('Crew long badge/deadline rows wrap instead of forcing cards wider',()=>{
- for(const [name,rows] of [['home',['taskCardHeader','taskCardFooter','footerLeftMeta']],['receiving',['rowHeader','infoRow']]])for(const row of rows)assert.equal(styles(name)[row].flexWrap,'wrap',`${name}.${row}`);
- const task=styles('tasks','v2');for(const row of ['taskIdentity','taskCardHeader','taskCardFooter'])assert.equal(task[row].flexWrap,'wrap');assert.equal(task.codeText.flexShrink,1);assert.equal(task.acceptance.flexShrink,1);assert.equal(task.taskTitle.numberOfLines,undefined);assert.equal(styles('home').sectionTitle.flexShrink,1);
+ assert.ok(task.tabActive.backgroundColor);
+ assert.notEqual(task.tabActive.backgroundColor,task.tabs.backgroundColor);
+ assert.notEqual(task.tabTextActive.color,task.tabText.color);
+ assert.ok(task.tab.minHeight>=48);
+ assert.equal(task.tabsStacked.flexDirection,'column');
+ assert.equal(task.tab.borderBottomWidth,undefined);
+ assert.equal(task.tab.borderRightWidth,undefined);
+ assert.equal(task.summary,undefined);
+ assert.equal(task.summaryColumn,undefined);
 });
 
-test('Tasks cards retain the approved Home typography, chip, deadline and footer dimensions',()=>{
+test('Crew long badge and deadline rows wrap instead of forcing cards wider',()=>{
+ for(const [name,rows] of [['home',['taskIdentity','taskCardFooter']],['receiving',['rowHeader','infoRow']]])for(const row of rows)assert.equal(styles(name)[row].flexWrap,'wrap',name+'.'+row);
+ const task=styles('tasks','v2');
+ for(const row of ['taskIdentity','taskCardHeader','taskCardFooter','footerLeftMeta'])assert.equal(task[row].flexWrap,'wrap');
+ for(const item of ['codeText','acceptance','dueWrap','modeChip'])assert.equal(task[item].flexShrink,1);
+ assert.equal(task.taskInfo.minWidth,0);
+ assert.equal(styles('home').taskInfo.minWidth,0);
+ assert.equal(styles('home').woCodeText.flexShrink,1);
+});
+
+test('Tasks and Home cards use compact consistent titles and keep copy separate from the detail target',()=>{
  const task=styles('tasks','v2'),home=styles('home');
- for(const key of ['taskCardHeader','modeChip','modeChipText','dueWrap','dueText','dueTextUrgent','taskTitle','locationRow','locationText','taskCardFooter','footerLeftMeta','actionPrompt','actionPromptText'])assert.deepEqual(JSON.parse(JSON.stringify(task[key])),JSON.parse(JSON.stringify(home[key])),key);
- for(const key of ['backgroundColor','borderWidth','borderColor','borderRadius'])assert.equal(task.taskRow[key],home.taskCard[key]);
- assert.equal(task.taskBody.paddingHorizontal,home.taskCard.padding);assert.equal(task.taskRow.borderLeftWidth,2);assert.equal(task.taskRow.marginBottom,12);assert.ok(task.copyCode.minHeight>=48);
+ for(const key of ['color','fontSize','lineHeight'])assert.equal(task.taskTitle[key],home.taskTitle[key],key);
+ assert.equal(task.taskRow.borderRadius,home.taskCard.borderRadius);
+ assert.equal(task.modeTile.width,home.modeTile.width);
+ assert.equal(task.modeTile.borderRadius,home.modeTile.borderRadius);
+ assert.equal(task.taskBody.paddingHorizontal,home.taskCard.padding);
+ assert.ok(task.taskBody.minHeight>=48);
+ assert.ok(task.copyCode.minHeight>=48);
+ assert.equal(task.modeChip.maxWidth,'100%');
 });
 const task={id:'task',projectId:'project',status:'Submitted',task_mode:'MEASURE_ONLY',title:'Rất dài '.repeat(50),description:'Backend FIELD text',detail:{instructions:'Backend text'},coordinates:null};
 const common={'../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},'../../src/components/Chip':{Chip:'Chip'},'./tasks':{CrewTaskBoundary:'Boundary',crewStatusLabel:()=> 'Đã gửi hồ sơ',useCrewIdentity:()=>({})},'expo-router':{useRouter:()=>({back(){},replace(){}}),useFocusEffect:()=>{}}};

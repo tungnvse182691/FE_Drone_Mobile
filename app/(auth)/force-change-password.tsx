@@ -221,6 +221,7 @@ const styles = StyleSheet.create({
     minWidth: 48,
     minHeight: 48,
     alignSelf: 'flex-start',
+    backgroundColor: colors.surface, borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -252,7 +253,7 @@ const styles = StyleSheet.create({
   },
   form: {
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-    borderRadius: radius.lg, padding: spacing.md, gap: spacing.sm,
+    borderRadius: 22, padding: spacing.md, gap: spacing.sm,
   },
   hintText: {
     color: colors.secondary,

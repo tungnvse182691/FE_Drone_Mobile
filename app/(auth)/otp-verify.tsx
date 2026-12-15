@@ -245,7 +245,7 @@ export default function OtpVerifyScreen() {
         <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <Image source={require('../../assets/logo_hoanghai_icon.png')} style={styles.logoImage} resizeMode="contain" />
           <View style={styles.titleBlock}>
-            <Text style={[typography.titleLg, styles.title]}>Xác thực phản ánh dân sinh</Text>
+            <Text style={[typography.headlineLg, styles.title]}>Xác thực phản ánh dân sinh</Text>
             <Text style={[typography.caption, styles.subtitle]}>
               {intentUnavailable ? 'Kiểm tra trạng thái phiên xác thực bên dưới.' :
                 `Kiểm tra email ${email || 'của bạn'} để lấy mã xác thực 6 số.`}
@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   title: {
-    color: colors.brandGold,
+    color: colors.neutral,
     textAlign: 'center',
   },
   subtitle: {
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
     maxWidth: 46,
     minHeight: 56,
     paddingVertical: 8,
-    borderRadius: radius.md,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
@@ -382,7 +382,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   otpBoxActive: {
-    borderColor: colors.primary,
+    borderColor: colors.primary, backgroundColor: colors.accentSubtle,
   },
   otpBoxFocused: {
     borderWidth: 2,

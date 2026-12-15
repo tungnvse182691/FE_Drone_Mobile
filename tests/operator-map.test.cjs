@@ -39,9 +39,9 @@ test('Work package opens a dedicated map instead of embedding gesture content',a
  await s.tap('open-survey-map');assert.equal(nav[0].pathname,'/(drone)/survey-map');assert.equal(nav[0].params.taskId,task.id);s.unmount();
 });
 
-test('Map can focus a server-provided access point and return to the pinned line',async()=>{
+test('R4 Drone map omits legacy accessPoint focus control and stays on the pinned line',async()=>{
  const s=drone('survey-map',{getOperatorWorkPackageReal:async()=>({data:{task,geometryRefs:[ref],accessPoint:{point:{longitude:108.33333333333333,latitude:15.883333333333333}}}}),getOperatorGeometryPackageReal:async()=>({data:gp})},{params:{taskId:task.id}});
- s.render();await s.flush();await s.tap('focus-map-access');await s.flush();
- let map=s.nodes().find(n=>n.type==='RoadGuardMapLibre');assert.equal(JSON.stringify(map.props.center),'[108.33333333333333,15.883333333333333]');assert.equal(map.props.routeCoordinates.length,0);
- await s.tap('map-segment-'+id(6));await s.flush();map=s.nodes().find(n=>n.type==='RoadGuardMapLibre');assert.equal(map.props.routeCoordinates.length,2);s.unmount();
+ s.render();await s.flush();
+ assert.ok(!s.nodes().some(n=>n.props?.testID==='focus-map-access'),'R4 forbids accessPoint focus control');
+ const map=s.nodes().find(n=>n.type==='RoadGuardMapLibre');assert.ok(map);assert.equal(map.props.routeCoordinates.length,2);s.unmount();
 });

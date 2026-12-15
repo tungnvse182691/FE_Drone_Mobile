@@ -1,6 +1,6 @@
 import React, { ReactNode } from 'react';
 import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
-import { colors, radius, spacing } from '../design-tokens';
+import { warmColors as colors, radius, spacing } from '../design-tokens';
 
 interface CardProps {
   children: ReactNode;
@@ -14,7 +14,14 @@ export function Card({ children, style }: CardProps) {
 const styles = StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: '#392815',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.055,
+    shadowRadius: 5,
+    elevation: 1,
     padding: spacing.cardPadding,
   },
 });

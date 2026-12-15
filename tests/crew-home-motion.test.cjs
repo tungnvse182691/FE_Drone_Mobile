@@ -94,9 +94,10 @@ test('Mode colors differ by work type, meet readable contrast and never supply a
 
 function home(inbox, dimensions={width:411,height:891,scale:1,fontScale:1}) {
  const nav=[];
- const s=screen('app/(crew)/home.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],useWindowDimensions:()=>dimensions})},modules:{
-  './tasks':{useCrewInbox:()=>inbox,CrewInboxState:'CrewInboxState',TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}},crewStatusLabel:s=>'Trạng thái: '+s,crewDateTime:s=>s,crewTaskCodePreview:s=>s.length>16?s.slice(0,14)+'…':s},
-  '../../src/api/crewApi':{crewTaskIsComplete:t=>t.status==='Completed'},
+ const s=screen('app/(crew)/home.tsx',{timers:{setInterval:()=>1,clearInterval:()=>{}},moduleFactories:{'react-native':({modules})=>({...modules['react-native'],useWindowDimensions:()=>dimensions})},modules:{
+  './tasks':{useCrewInbox:()=>inbox,CrewInboxState:'CrewInboxState',CrewReceivingChoices:'CrewReceivingChoices',TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}},crewStatusLabel:s=>'Trạng thái: '+s,crewDateTime:s=>s,crewTaskCodePreview:s=>s.length>16?s.slice(0,14)+'…':s},
+  '../../src/api/crewApi':{crewTaskIsComplete:t=>t.status.toUpperCase()==='COMPLETED'},
+  '../../src/components/crew/CrewR4TaskWorkflowPanel':{CrewR4TaskWorkflowPanel:'R4Sheet'},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
   '../../src/components/CrewTaskStatus':{CrewTaskStatus:'CrewTaskStatus'},
   '../../src/components/crew/CrewMotion':{CrewPressable:'CrewPressable',CrewContentTransition:'CrewContentTransition'},
@@ -105,51 +106,44 @@ function home(inbox, dimensions={width:411,height:891,scale:1,fontScale:1}) {
  }});return {s,nav};
 }
 
-test('Home status cards match task icons, keep real counts and wrap at large text',()=>{
- const dimensions={width:430,height:891,scale:1,fontScale:1};
+test('R4 Home metrics filter by due date, exclude history, and distinguish loading from zero',()=>{
  const inbox={enabled:true,tasks:[],query:{}};
- const {s}=home(inbox,dimensions);
- const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
- for(const [width,fontScale,stacked] of [[430,1,false],[390,1,false],[360,1,false],[360,1.15,false],[320,1,false],[320,1.3,true],[360,1.3,false]]){
-  Object.assign(dimensions,{width,fontScale});s.render();
-  for(const [label,icon] of [['Chưa hoàn thành','list'],['Hoàn thành','check-circle-outline']]){
-   const card=s.nodes().find(n=>n.type==='View'&&n.props.children.flat(Infinity).some(c=>c?.type==='Text'&&c.props.children.includes(label)));
-   assert.ok(card,label);
-   const row=card.props.children.flat(Infinity).find(n=>n?.type==='View');
-   assert.ok(row,`${label}: icon and count row`);
-   assert.equal(flatten(row.props.style).flexDirection,'row');
-   assert.ok(row.props.children.flat(Infinity).some(n=>n?.props.name===icon));
-   assert.equal(flatten(card.props.style).flexBasis==='100%',stacked);
-   const text=card.props.children.flat(Infinity).find(c=>c?.type==='Text');
-   assert.notEqual(text.props.allowFontScaling,false);assert.equal(text.props.numberOfLines,undefined);
-  }
- }
- inbox.tasks=['InProgress','Completed','Completed'].map((status,i)=>({id:String(i),status,task_mode:'MEASURE_ONLY'}));s.render();
- for(const [label,count] of [['Chưa hoàn thành','1'],['Hoàn thành','2']]){
-  const card=s.nodes().find(n=>n.type==='View'&&n.props.children.flat(Infinity).some(c=>c?.type==='Text'&&c.props.children.includes(label)));
-  const row=card.props.children.flat(Infinity).find(n=>n?.type==='View');
-  assert.ok(row.props.children.flat(Infinity).some(n=>n?.type==='Text'&&n.props.children.includes(count)));
- }
+ const {s}=home(inbox);
+ const count=label=>s.nodes().find(n=>n.props.accessibilityLabel===label).props.children.flat(Infinity).find(n=>n.type==='Text').props.children.join('');
+ const now=new Date().toISOString();
+ inbox.tasks=['ACCEPTED','COMPLETED','ACCEPTED','DECLINED','ACCEPTED'].map((status,i)=>({
+   id:String(i),status,task_mode:'MEASURE_ONLY',due_label:[now,now,'2020-01-01',now,''][i],
+ }));
+ s.render();
+ assert.equal(count('Hôm nay'),'2');assert.equal(count('Chưa có hạn'),'1');
+ assert.ok(Number(count('Quá hạn'))>=1);
+ assert.ok(JSON.stringify(s.nodes()).includes('1/2 đã nộp'));
+ inbox.tasks=[{...inbox.tasks[0],status:'SUBMITTED'},{...inbox.tasks[1],status:'OFFERED'}];s.render();
+ assert.ok(JSON.stringify(s.nodes()).includes('1/2 đã nộp'));
+ assert.ok(!JSON.stringify(s.nodes()).includes('1/2 hoàn thành'));
  inbox.query.isPending=true;s.render();
- assert.equal(s.nodes().filter(n=>n.type==='Text'&&n.props.children.includes('—')).length,2);
+ for(const label of ['Hôm nay','Quá hạn','Chưa có hạn']) assert.equal(count(label),'—');
  assert.equal(s.h.calls.length,0);s.unmount();
 });
 
-test('Home responds to narrow width and large text without changing quick action routes',()=>{
+test('R4 quick actions stack at narrow effective widths and remain usable in the same inbox',()=>{
  const dimensions={width:430,height:891,scale:1,fontScale:1};
  const {s,nav}=home({enabled:true,tasks:[],query:{}},dimensions);
  const flatten=value=>Object.assign({},...value.flat(Infinity).filter(Boolean));
- for(const [width,fontScale,stacked] of [[430,1,true],[320,1,true],[360,1.15,true],[430,1.3,true],[430,1,true]]){
+ for(const [width,fontScale,stacked] of [[430,1,false],[320,1,false],[360,1.15,false],[320,1.3,true],[390,1.6,true]]){
   Object.assign(dimensions,{width,fontScale});s.render();
-  for(const label of ['Chọn nhiệm vụ để chụp ảnh','Nhận việc cần xác nhận']){
+  assert.equal(flatten(s.nodes().find(n=>n.props.testID==='crew-home-actions').props.style).flexDirection,stacked?'column':'row');
+  for(const label of ['Chọn nhiệm vụ để chụp ảnh','Nhận việc']){
    const action=s.nodes().find(n=>n.props.accessibilityLabel===label);
-   assert.equal(flatten(action.props.style({pressed:false})).alignSelf==='stretch',stacked,`${width}dp/${fontScale}`);
-   action.props.onPress();
+   assert.ok(flatten(action.props.style({pressed:false})).minHeight>=48);
+   action.props.onPress();s.render();
+   assert.ok(s.nodes().find(n=>n.props.accessibilityLabel===label).props.accessibilityState.selected);
+   if (label==='Nhận việc') s.nodes().find(n=>n.type==='CrewReceivingChoices').props.onClose();
+   else s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();
+   s.render();
   }
  }
- assert.equal(nav.length,10);
- for(let i=0;i<nav.length;i+=2){assert.equal(nav[i],'/(crew)/tasks');assert.equal(nav[i+1],'/(crew)/receiving');}
- assert.equal(s.h.calls.length,0);s.unmount();
+ assert.deepEqual(nav,[]);assert.equal(s.h.calls.length,0);s.unmount();
 });
 test('Home reserves reading space for its list heading at large text and keeps see-all reachable',()=>{
  const dimensions={width:360,height:800,scale:2,fontScale:1.15};
@@ -157,7 +151,7 @@ test('Home reserves reading space for its list heading at large text and keeps s
  const flatten=value=>Object.assign({},...[value].flat(Infinity).filter(Boolean));
  for(const [width,fontScale,stacked] of [[360,1.15,false],[320,1.3,true],[430,1,false]]){
   Object.assign(dimensions,{width,fontScale});s.render();
-  const title=s.nodes().find(n=>n.type==='Text'&&String(n.props.children)==='Nhiệm vụ được giao'&&flatten(n.props.style).fontFamily==='Roboto-Bold');
+  const title=s.nodes().find(n=>n.type==='Text'&&String(n.props.children)==='Nhiệm vụ được giao');
   assert.equal(flatten(title.props.style).flex,stacked ? 0 : 1);assert.equal(title.props.numberOfLines,undefined);
   const action=s.nodes().find(n=>n.props.accessibilityLabel==='Xem tất cả nhiệm vụ');
   assert.equal(flatten(action.props.style({pressed:false})).alignSelf==='flex-end',stacked);
@@ -169,9 +163,11 @@ test('Home reserves reading space for its list heading at large text and keeps s
 test('Crew home motion does not change task identity, disabled navigation or API calls',()=>{
  const task={id:'actual-task',projectId:'actual-project',version:'actual-version',title:'Nhiệm vụ thật',status:'InProgress',task_mode:'MEASURE_ONLY'};
  const {s,nav}=home({enabled:true,tasks:[task,{...task,id:'incomplete',version:null}],query:{}});s.render();
- const rows=s.nodes().filter(n=>n.type==='Pressable'&&n.props.accessibilityRole==='button');
+ const rows=s.nodes().filter(n=>n.props.testID?.startsWith('crew-home-task-'));
  rows.find(n=>!n.props.disabled).props.onPress();
- assert.equal(nav[0].pathname,'/(crew)/wo-detail');assert.equal(nav[0].params.id,task.id);
+ s.render();
+ const sheet=s.nodes().find(n=>n.type==='R4Sheet');
+ assert.equal(sheet.props.taskId,task.id);assert.equal(sheet.props.projectId,task.projectId);assert.equal(nav.length,0);
  assert.equal(rows.find(n=>n.props.disabled).props.disabled,true);
  assert.ok(s.nodes().some(n=>n.type==='CrewTaskStatus'&&n.props.status==='InProgress'&&n.props.label==='Trạng thái: InProgress'));
  assert.equal(s.h.calls.length,0);assert.equal(task.version,'actual-version');s.unmount();
@@ -186,7 +182,7 @@ test('Home uses loading placeholders only while initial real query is pending',(
 });
 
 test('Home uses one list heading and leaves the loaded-scope note only in the overview',()=>{
- const {s}=home({enabled:true,tasks:[],query:{}});s.render();
+ const {s}=home({enabled:true,tasks:[],query:{hasNextPage:true}});s.render();
  const text=JSON.stringify(s.nodes());
  assert.equal(s.nodes().filter(n=>n.type==='Text'&&String(n.props.children)==='Thống kê trong các nhiệm vụ đã tải').length,1);
  assert.ok(text.includes('Nhiệm vụ được giao'));
@@ -200,8 +196,59 @@ test('Home exposes loading and pagination controls before any task cards, includ
   const {s}=home(inbox,{width,height:891,scale:1,fontScale});s.render();
   const nodes=s.nodes(),controls=nodes.filter(n=>n.type==='CrewInboxState');
   assert.equal(controls.length,1);assert.equal(controls[0].props.inbox,inbox);
-  const firstTask=nodes.findIndex(n=>n.type==='Pressable'&&n.props.accessibilityRole==='button');
+  const firstTask=nodes.findIndex(n=>n.props.testID?.startsWith('crew-home-task-'));
   assert.ok(firstTask>=0);assert.ok(nodes.indexOf(controls[0])<firstTask,'load more must not require scrolling past 45 task cards');
   s.unmount();
  }
+});
+
+test('R4 Home opens pending M01 assignments without changing the selected calendar day',()=>{
+ const day=(offset)=>new Date(Date.now()+offset*86400000).toISOString();
+ const tasks=['OFFERED','ACCEPTED','COMPLETED','DECLINED','AWAITING_REPLACEMENT'].map((status,i)=>({
+   id:'task-'+i,projectId:'project',version:'v',status,task_mode:'MEASURE_ONLY',
+   due_label:day(i===1?-1:1),title:'Row '+i,acceptanceOutcome:i===0||i===4?'PENDING':'ACCEPTED',
+ }));
+ const {s,nav}=home({enabled:true,tasks,query:{}});
+ const press=label=>{s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();s.render();};
+ const rows=()=>s.nodes().filter(n=>n.props.testID?.startsWith('crew-home-task-')).map(n=>n.props.testID);
+ s.render();
+ assert.ok(JSON.stringify(s.nodes()).includes('0/0 đã nộp'));
+ press('Chọn nhiệm vụ để chụp ảnh');assert.deepEqual(rows(),['crew-home-task-task-1']);
+ press('Về hôm nay');assert.deepEqual(rows(),[]);
+ press('Nhận việc');
+ const sheet=s.nodes().find(n=>n.type==='CrewReceivingChoices');
+ assert.ok(sheet,'the receive action opens a sheet above the existing calendar selection');
+ assert.deepEqual(Array.from(sheet.props.tasks,t=>t.id),['task-0']);
+ sheet.props.onSelect(sheet.props.tasks[0]);s.render();
+ const detail=s.nodes().find(n=>n.type==='R4Sheet');
+ assert.equal(detail.props.taskId,'task-0');
+ detail.props.onClose();s.render();
+ assert.deepEqual(rows(),[]);
+ assert.ok(s.nodes().some(n=>n.props.accessibilityLabel?.startsWith('Hôm nay, ')&&n.props.accessibilityState.selected));
+ assert.deepEqual(nav,[]);s.unmount();
+});
+
+
+test('R4 Home places the true daily progress in an illustrated overview and keeps the week on one row at 390 px',()=>{
+ const today=new Date().toISOString();
+ const {s}=home({enabled:true,query:{},tasks:[
+  {id:'a',status:'COMPLETED',task_mode:'MEASURE_ONLY',due_label:today},
+  {id:'b',status:'ACCEPTED',task_mode:'MEASURE_ONLY',due_label:today},
+ ]},{width:390,height:844,scale:1,fontScale:1});
+ s.render();
+ const overview=s.nodes().find(n=>n.props.testID==='crew-home-agenda');
+ assert.ok(overview,'the daily total needs a specific visible overview');
+ const art=s.nodes().find(n=>n.props.testID==='crew-home-agenda-art');
+ assert.ok(art,'the decorative road scene must render with the overview');
+ assert.equal(art.props.importantForAccessibility,'no-hide-descendants');
+ const bar=s.nodes().find(n=>n.props.accessibilityRole==='progressbar');
+ assert.equal(bar.props.accessibilityValue.now,50);
+ const weekdays=s.nodes().filter(n=>n.props.accessibilityLabel?.match(/(?:T[2-7]|CN) \d\d\/\d\d$/));
+ assert.equal(weekdays.length,7);
+ for(const day of weekdays){
+  const style=Object.assign({},...day.props.style.flat(Infinity).filter(Boolean));
+  assert.equal(style.flexBasis,0);
+  assert.ok(style.minWidth>=48&&style.minHeight>=48);
+ }
+ s.unmount();
 });

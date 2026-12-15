@@ -1,0 +1,1313 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { MaterialIcons } from '@expo/vector-icons';
+import { SafeAreaScreen } from '../SafeAreaScreen';
+import { AppHeader } from '../AppHeader';
+import { Card } from '../Card';
+import { Button } from '../Button';
+import { InputField } from '../InputField';
+import { ViewFinder, type CaptureMetadata } from '../ViewFinder';
+import type { CameraCapturedPicture } from 'expo-camera';
+import { CrewTaskStatus } from '../CrewTaskStatus';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { detectCrewR4Online, useCrewR4TaskFlow, type UseCrewR4TaskFlowState } from '../../hooks/useCrewR4TaskFlow';
+import {
+  downloadCrewR4EvidenceContent,
+  calculatePotholeVolumeM3,
+  computeSignedMaxCapturedAt,
+  crewFastTrackSectionAtPoint,
+  crewGpsDistanceMeters,
+  classifyNormalPhotoDistance,
+  evaluateFastTrackEligibilityR4,
+  validateCrewPhotoSet,
+  type CrewR4TaskDetail,
+  type M07ResultEntry,
+  type M08ProgressResponse,
+} from '../../api/crewTaskR4Api';
+import type { CrewR4StoredBundleRecord } from '../../api/crewTaskR4BundleStore';
+import {
+  crewR4WorkPhotoMax, isCrewR4LegacyRepairDraft,
+  type CrewR4WorkDraft, type CrewR4WorkFields,
+} from '../../api/crewR4WorkDraft';
+import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
+import { displayCode } from '../../utils/display-code';
+import { CREW_FIELD_REVIEW, CREW_SYNC } from '../../constants/routes';
+
+function formatDateTimeVn(value?: string | null): string {
+  if (!value || !Number.isFinite(Date.parse(value))) return 'Chưa có hạn';
+  try {
+    return new Intl.DateTimeFormat('vi-VN', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(value));
+  } catch {
+    return 'Chưa có hạn';
+  }
+}
+
+function r4StateLabel(state: string): string {
+  const map: Record<string, string> = {
+    OFFERED: 'Chờ nhận nhiệm vụ',
+    AWAITING_REPLACEMENT: 'Chờ phân công thay thế',
+    ACCEPTED: 'Đã nhận nhiệm vụ',
+    IN_PROGRESS: 'Đang thực hiện',
+    SUPPLEMENTREQUIRED: 'Cần sửa lại',
+    SUBMITTED: 'Chờ gửi / Đã nộp',
+    COMPLETED: 'Hoàn thành nhiệm vụ',
+    DECLINED: 'Đã từ chối',
+    REJECTED: 'Đã từ chối',
+    CANCELLED: 'Đã hủy',
+  };
+  return map[state.toUpperCase()] ?? 'Đang cập nhật';
+}
+
+function r4KindLabel(kind: string): string {
+  const map: Record<string, string> = {
+    SURVEY: 'Khảo sát tuyến',
+    MEASURE: 'Đo kiểm hiện trường',
+    FIELD: 'Xác minh hiện trường',
+    NORMAL: 'Sửa chữa theo kế hoạch',
+  };
+  return map[kind.toUpperCase()] ?? 'Nhiệm vụ hiện trường';
+}
+
+function r4KindIcon(kind: string): keyof typeof MaterialIcons.glyphMap {
+  switch (kind.toUpperCase()) {
+    case 'SURVEY':
+      return 'explore';
+    case 'MEASURE':
+      return 'straighten';
+    case 'FIELD':
+      return 'fact-check';
+    case 'NORMAL':
+      return 'construction';
+    default:
+      return 'assignment';
+  }
+}
+
+export type CrewR4ActionDescriptor =
+  | { kind: 'accept'; label: 'Nhận nhiệm vụ'; allowDecline: boolean }
+  | { kind: 'prepare_offline'; label: 'Chuẩn bị ngoại tuyến' }
+  | {
+      kind: 'work';
+      label:
+        | 'Xem yêu cầu sửa lại'
+        | 'Mở chuyến khảo sát'
+        | 'Xem gói sửa chữa'
+        | 'Xác minh điểm'
+        | 'Đo tại hiện trường';
+      route: string;
+    }
+  | { kind: 'sync_queue'; label: 'Xem hàng đợi'; route: string }
+  | { kind: 'timeline'; label: 'Xem nhật ký' }
+  | { kind: 'none'; label: null };
+
+/**
+ * Pure state-to-CTA resolver matching RoadGuard-Crew-Preview-390.html lines 2913–2924.
+ * Exactly ONE primary action per task state.
+ */
+export function resolveCrewR4PrimaryAction(
+  detail: Pick<CrewR4TaskDetail, 'state' | 'kind' | 'actions'> & Partial<Pick<CrewR4TaskDetail, 'assignmentId' | 'transferCount'>>,
+  bundleRecord: Pick<CrewR4StoredBundleRecord, 'offlineReady'> & Partial<Pick<CrewR4StoredBundleRecord, 'assignmentId' | 'round'>> | null,
+  progress: Pick<M08ProgressResponse, 'reworkDefectIds'> & Partial<Pick<M08ProgressResponse, 'round'>> | null = null,
+): CrewR4ActionDescriptor {
+  const upperState = detail.state.toUpperCase();
+  const upperKind = detail.kind.toUpperCase();
+  const actions = detail.actions ?? [];
+
+  if (upperState === 'OFFERED' && actions.includes('ACCEPT')) {
+    return {
+      kind: 'accept',
+      label: 'Nhận nhiệm vụ',
+      allowDecline: (detail.transferCount ?? 0) === 0 && actions.includes('DECLINE'),
+    };
+  }
+
+  const editable = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(upperState);
+  if (editable && (actions.includes('DOWNLOAD') || actions.includes('WORK'))) {
+    if (!bundleRecord?.offlineReady ||
+      (bundleRecord.assignmentId != null && detail.assignmentId !== bundleRecord.assignmentId) ||
+      (progress?.round != null && progress.round !== bundleRecord.round)) {
+      return { kind: 'prepare_offline', label: 'Chuẩn bị ngoại tuyến' };
+    }
+    if (!actions.includes('WORK')) return { kind: 'timeline', label: 'Xem nhật ký' };
+    if (upperState === 'SUPPLEMENTREQUIRED' || (progress?.reworkDefectIds?.length ?? 0) > 0) {
+      return { kind: 'work', label: 'Xem yêu cầu sửa lại', route: '/(crew)/repair-correction' };
+    }
+    if (upperKind === 'SURVEY') {
+      return { kind: 'work', label: 'Mở chuyến khảo sát', route: '/(crew)/field-discovery' };
+    }
+    if (upperKind === 'NORMAL') {
+      return { kind: 'work', label: 'Xem gói sửa chữa', route: '/(crew)/progress' };
+    }
+    if (upperKind === 'FIELD') {
+      return { kind: 'work', label: 'Xác minh điểm', route: CREW_FIELD_REVIEW };
+    }
+    return { kind: 'work', label: 'Đo tại hiện trường', route: CREW_FIELD_REVIEW };
+  }
+
+  if (upperState === 'SUBMITTED' || upperState === 'QUEUED') {
+    return { kind: 'sync_queue', label: 'Xem hàng đợi', route: CREW_SYNC };
+  }
+
+  if (upperState === 'DECLINED' || upperState === 'REJECTED') {
+    return { kind: 'none', label: null };
+  }
+
+  return { kind: 'timeline', label: 'Xem nhật ký' };
+}
+
+function buildTimelineSteps(
+  detail: CrewR4TaskDetail,
+  bundleRecord: CrewR4StoredBundleRecord | null,
+): string[] {
+  const steps = ['PM giao nhiệm vụ'];
+  const upper = detail.state.toUpperCase();
+  if (!['OFFERED', 'DECLINED', 'REJECTED', 'CANCELLED'].includes(upper)) {
+    steps.push(
+      bundleRecord?.offlineReady
+        ? 'Crew nhận việc và đã tải đủ dữ liệu ngoại tuyến'
+        : 'Crew đã nhận việc',
+    );
+  }
+  if (upper === 'SUPPLEMENTREQUIRED') {
+    steps.push('PM yêu cầu sửa lại');
+  }
+  if (['DECLINED', 'REJECTED', 'CANCELLED', 'SUBMITTED', 'COMPLETED'].includes(upper)) {
+    steps.push(r4StateLabel(detail.state));
+  }
+  return steps;
+}
+
+export interface CrewR4TaskWorkflowPanelProps {
+  projectId: string;
+  taskId: string;
+  presentation?: 'screen' | 'sheet';
+  onClose?: () => void;
+  flowOverride?: UseCrewR4TaskFlowState;
+}
+
+const REJECTION_REASON_LABELS: Readonly<Record<string, string | undefined>> = {
+  assignment_revoked: 'Phân công hiện tại đã bị thu hồi.',
+  file_not_ready: 'Tệp chưa được xác minh.',
+  gps_invalid: 'GPS của ảnh không hợp lệ.',
+  idempotency_conflict: 'Mã hồ sơ đã được dùng với nội dung khác.',
+  normal_photo_outside: 'Ảnh sau sửa cách điểm giao trên 120 m.',
+  photo_set_incomplete: 'Bộ ảnh thiếu hoặc không hợp lệ.',
+  photo_set_locked: 'Máy chủ đã khóa bộ ảnh của hồ sơ này.',
+  policy_mismatch: 'Phiên bản chính sách không khớp nhiệm vụ.',
+  source_mismatch: 'Ảnh không khớp nguồn của nhiệm vụ.',
+  validation_error: 'Thông tin hồ sơ không đáp ứng yêu cầu.',
+};
+
+const EMPTY_WORK_FIELDS: CrewR4WorkFields = {
+  defectCode: 'POTHOLE', lengthMm: '', widthMm: '', depthMm: '', maxOpeningMm: '', lengthM: '',
+  fieldOutcome: null, fastTrackEnabled: false, checklist: {}, note: '', showDiscoveryMeasurements: false,
+};
+
+export function CrewR4TaskWorkflowPanel({
+  projectId,
+  taskId,
+  presentation = 'screen',
+  onClose,
+  flowOverride,
+}: CrewR4TaskWorkflowPanelProps) {
+  const router = useRouter();
+  const hookFlow = useCrewR4TaskFlow(flowOverride ? '' : projectId, flowOverride ? '' : taskId);
+  const source = flowOverride ?? hookFlow;
+  const cachedTask = source.bundleRecord?.bundle.task;
+  const currentTask = source.detail;
+  const staleBundle = source.bundleRecord?.offlineReady && currentTask && (
+    !cachedTask || cachedTask.crewId !== currentTask.crewId ||
+    cachedTask.projectId !== currentTask.projectId || cachedTask.taskId !== currentTask.taskId ||
+    cachedTask.assignmentId !== currentTask.assignmentId ||
+    source.bundleRecord.assignmentId !== currentTask.assignmentId || cachedTask.version !== currentTask.version
+  );
+  const flow = staleBundle ? { ...source, bundleRecord: null } : source;
+  const [online, setOnline] = useState(() => detectCrewR4Online());
+  useEffect(() => {
+    const update = () => setOnline(detectCrewR4Online());
+    globalThis.addEventListener?.('online', update);
+    globalThis.addEventListener?.('offline', update);
+    return () => {
+      globalThis.removeEventListener?.('online', update);
+      globalThis.removeEventListener?.('offline', update);
+    };
+  }, []);
+  const [downloadProgress, setDownloadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [declineOpen, setDeclineOpen] = useState(false);
+  const [declineReason, setDeclineReason] = useState('');
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [cameraPhase, setCameraPhase] = useState<'before' | 'after' | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoLock = useRef(false);
+  const [selectedRow, setSelectedRow] = useState<string | null>(null);
+  const [surveyRow, setSurveyRow] = useState(0);
+  const [discoveryRow, setDiscoveryRow] = useState(0);
+  const [loadedDraft, setLoadedDraft] = useState<{ scope: string; value: CrewR4WorkDraft | null } | null>(null);
+  const [loadedFields, setLoadedFields] = useState<{ scope: string; value: CrewR4WorkFields } | null>(null);
+  const fieldsRef = useRef(loadedFields);
+  const fieldWrites = useRef<Promise<boolean> | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  const detail = flow.detail;
+  const codeLabel = detail ? displayCode(detail.taskId, { prefix: 'FIELD' }) : 'Chi tiết nhiệm vụ';
+  const primaryAction = detail
+    ? resolveCrewR4PrimaryAction(detail, flow.bundleRecord, flow.progress)
+    : null;
+  const upperState = (detail?.state ?? '').toUpperCase();
+  const upperKind = (detail?.kind ?? '').toUpperCase();
+  const editable = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(upperState);
+  const dueMs = detail?.endsAt ? Date.parse(detail.endsAt) : NaN;
+  const isOverdue = Number.isFinite(dueMs) && dueMs < Date.now() && !['COMPLETED', 'DECLINED', 'REJECTED', 'CANCELLED'].includes(upperState);
+  const needsExtension = upperState === 'OFFERED' && isOverdue && ['SURVEY', 'MEASURE', 'FIELD'].includes(upperKind);
+  const refCount = flow.bundleRecord?.bundle.evidenceRefs.length ?? 0;
+  const showReferenceButton =
+    editable &&
+    Boolean(flow.bundleRecord?.offlineReady) &&
+    flow.bundleRecord?.assignmentId === detail?.assignmentId && flow.bundleRecord?.bundle.task?.version === detail?.version &&
+    ['MEASURE', 'FIELD'].includes(upperKind) &&
+    refCount > 0;
+  const sectionCount = flow.bundleRecord?.bundle.route.sections.length ?? 0;
+
+  const bundle = flow.bundleRecord?.bundle;
+  const progress = flow.progress?.assignmentId === detail?.assignmentId && flow.progress?.round === flow.bundleRecord?.round
+    ? flow.progress : null;
+  const targets = (upperKind === 'FIELD' || upperKind === 'NORMAL' ? bundle?.verificationTargets ?? [] : [])
+    .filter((target) => !progress || progress.pendingVerificationTargetIds.includes(target.pointId));
+  const repairs = upperKind === 'NORMAL'
+    ? (bundle?.approvedItems ?? []).filter((item) => !progress ||
+      progress.pendingDefectIds.includes(item.defectId) || progress.reworkDefectIds.includes(item.defectId))
+    : [];
+  const choices = [
+    ...targets.map((item) => ({ key: `point:${item.pointId}`, label: item.note || displayCode(item.pointId, { prefix: 'POINT' }) })),
+    ...repairs.map((item) => ({ key: `repair:${item.defectId}`, label: displayCode(item.defectId, { prefix: 'DEFECT' }) })),
+    ...(upperKind === 'MEASURE' ? [
+      ...(bundle?.defects ?? []).map((item) => ({ key: `defect:${item.defectId}`,
+        label: `${defectTypeLabel(item.code)} · ${displayCode(item.defectId, { prefix: 'DEFECT' })}` })),
+      { key: 'new-defect', label: 'Đo lỗi mới' },
+    ] : []),
+    ...(upperKind === 'NORMAL' ? [{ key: 'new-defect', label: 'Ghi nhận lỗi mới' }] : []),
+  ];
+  const selectedChoice = choices.find((item) => item.key === selectedRow)?.key ?? (choices.length === 1 ? choices[0].key : '');
+  const rowKey = upperKind === 'SURVEY' ? `survey:${surveyRow}`
+    : selectedChoice === 'new-defect' ? `new-defect:${discoveryRow}` : selectedChoice;
+  const isNewDiscovery = upperKind === 'SURVEY' || selectedChoice === 'new-defect';
+  const isRegularRepair = upperKind === 'NORMAL' && rowKey.startsWith('repair:');
+  const rowScope = JSON.stringify([projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
+  const draftLoaded = loadedDraft?.scope === rowScope;
+  const fieldsLoaded = loadedFields?.scope === rowScope;
+  const { defectCode, lengthMm, widthMm, depthMm, maxOpeningMm, lengthM, fieldOutcome, fastTrackEnabled, checklist, note, showDiscoveryMeasurements } =
+    fieldsLoaded ? loadedFields.value : EMPTY_WORK_FIELDS;
+  const showMeasurements = upperKind === 'MEASURE' || (isNewDiscovery && showDiscoveryMeasurements);
+  const workDraft = draftLoaded ? loadedDraft.value : null;
+  const beforePhotos = workDraft?.captures.filter((photo) => photo.phase === 'before').map((photo) => photo.evidence) ?? [];
+  const afterPhotos = workDraft?.captures.filter((photo) => photo.phase === 'after').map((photo) => photo.evidence) ?? [];
+  const isVerification = rowKey.startsWith('point:');
+  const existingDefect = bundle?.defects?.find((item) => rowKey === `defect:${item.defectId}` || rowKey === `repair:${item.defectId}`);
+  const normalDistances = rowKey.startsWith('repair:') && existingDefect?.point
+    ? afterPhotos.map((photo) => photo.capture ? crewGpsDistanceMeters(existingDefect.point, photo.capture) : NaN)
+    : [];
+  const blockedNormalPhoto = normalDistances.some((distance) => classifyNormalPhotoDistance(distance) === 'BLOCKED_OUTSIDE');
+  const warnNormalPhoto = normalDistances.some((distance) => classifyNormalPhotoDistance(distance) === 'WARNING');
+  const selectedCode = existingDefect?.code ?? defectCode;
+  const checkIds = bundle?.policy?.rules?.find((rule) => rule.code === selectedCode)?.checkIds ?? [];
+  const pending = workDraft?.submission && !workDraft.terminal;
+  const rejected = workDraft?.submission?.receipts?.find((receipt) => receipt.status === 'REJECTED');
+  const rejectionReason = rejected?.code && Object.hasOwn(REJECTION_REASON_LABELS, rejected.code)
+    ? REJECTION_REASON_LABELS[rejected.code] : null;
+  const legacyRepair = !workDraft?.submission && isCrewR4LegacyRepairDraft(workDraft);
+  const repair = workDraft?.repair;
+  const repairMode = repair?.mode ?? (isRegularRepair ? 'NORMAL' : fastTrackEnabled ? 'FAST_TRACK' : undefined);
+  const photoLocked = !!pending || !!workDraft?.terminal || legacyRepair;
+  const photoActionsReady = draftLoaded && fieldsLoaded && !!rowKey && !photoLocked && !flow.busy && !photoBusy;
+  const beforeMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'before', repairMode) : 5;
+  const afterMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'after', repairMode) : 5;
+  const canCaptureBefore = photoActionsReady && !repair && beforePhotos.length < beforeMax;
+  const canCaptureAfter = photoActionsReady && !!repair?.completedAt && afterPhotos.length < afterMax;
+
+  useEffect(() => {
+    if (!workspaceOpen || !rowKey || !flow.readWorkDraft || primaryAction?.kind !== 'work') return;
+    let current = true;
+    const readWorkDraft = flow.readWorkDraft;
+    void Promise.resolve(fieldWrites.current).then(() => Promise.all([readWorkDraft(rowKey), flow.readWorkFields?.(rowKey) ?? null])).then(([value, fields]) => {
+      if (!current) return;
+      setLoadedDraft({ scope: rowScope, value });
+      if (fieldsRef.current?.scope !== rowScope) {
+        const activeFields = { scope: rowScope, value: fields ?? EMPTY_WORK_FIELDS };
+        fieldsRef.current = activeFields;
+        setLoadedFields(activeFields);
+      }
+    }, (error) => {
+      if (current) setWorkspaceError(flow.describeWorkPhotoError?.(error) ?? 'Chưa thể đọc hồ sơ đã lưu trên thiết bị.');
+    });
+    return () => { current = false; };
+  }, [workspaceOpen, rowKey, rowScope, primaryAction?.kind, flow.readWorkDraft, flow.readWorkFields, flow.describeWorkPhotoError]);
+
+  const queueFieldWrite = (value: CrewR4WorkFields) => {
+    const saveWorkFields = flow.saveWorkFields;
+    if (!saveWorkFields) return;
+    const write = Promise.resolve(fieldWrites.current).then(async () => {
+      try {
+        await saveWorkFields(rowKey, value);
+        return true;
+      } catch {
+        setWorkspaceError('Không thể lưu nội dung nháp trên thiết bị. Hãy thử lại trước khi rời hồ sơ.');
+        return false;
+      }
+    });
+    fieldWrites.current = write;
+    void write.then((saved) => {
+      if (saved && fieldWrites.current === write) fieldWrites.current = null;
+    });
+  };
+
+  const updateFields = (patch: Partial<CrewR4WorkFields>) => {
+    const current = fieldsRef.current;
+    if (current?.scope !== rowScope || photoLock.current || flow.busy || photoLocked || (repair && Object.keys(patch).some((key) => key !== 'note'))) return;
+    const value = { ...current.value, ...patch };
+    const activeFields = { scope: rowScope, value };
+    fieldsRef.current = activeFields;
+    setLoadedFields(activeFields);
+    setWorkspaceError(null);
+    queueFieldWrite(value);
+  };
+
+  const ensureFieldsSaved = async () => {
+    if (!fieldWrites.current || await fieldWrites.current) return true;
+    const current = fieldsRef.current;
+    if (current?.scope !== rowScope) return false;
+    queueFieldWrite(current.value);
+    return (await fieldWrites.current) !== false;
+  };
+
+  const afterFieldsSaved = async (action: () => void) => {
+    if (!fieldWrites.current || await ensureFieldsSaved()) action();
+  };
+
+  const autoVolumeM3 = useMemo(() => {
+    if (selectedCode !== 'POTHOLE') return null;
+    const l = Number(lengthMm);
+    const w = Number(widthMm);
+    const d = Number(depthMm);
+    if (![l, w, d].every((value) => Number.isInteger(value) && value > 0 && value <= 2_147_483_647) || l < w) {
+      return null;
+    }
+    try {
+      return calculatePotholeVolumeM3(l, w, d);
+    } catch {
+      return null;
+    }
+  }, [selectedCode, lengthMm, widthMm, depthMm]);
+
+  const isCrack = selectedCode.endsWith('_CRACK');
+  const positiveMeasurement = (value: string) =>
+    /^\d{1,9}(?:\.\d{1,9})?$/.test(value.trim()) && Number(value) > 0;
+  const measurements = selectedCode === 'POTHOLE'
+    ? { lengthMm: Number(lengthMm), widthMm: Number(widthMm), depthMm: Number(depthMm), volumeM3: autoVolumeM3 ?? undefined }
+    : isCrack ? { lengthM: lengthM.trim(), maxOpeningMm: maxOpeningMm.trim() } : undefined;
+  const measurementValid = selectedCode === 'POTHOLE' ? autoVolumeM3 != null
+    : !isCrack || (positiveMeasurement(lengthM) && positiveMeasurement(maxOpeningMm));
+  const beforeForCheck = beforePhotos.map((photo) => ({ ...photo, fileId: photo.captureOriginId }));
+  const afterForCheck = afterPhotos.map((photo) => ({ ...photo, fileId: photo.captureOriginId }));
+  const fastTrackSection = bundle?.route.centerline && crewFastTrackSectionAtPoint(bundle, existingDefect?.point ?? beforePhotos[0]?.capture, !existingDefect);
+  const fastTrackPreview = bundle && showMeasurements && beforePhotos.length >= 3
+    ? evaluateFastTrackEligibilityR4({
+        policy: bundle.policy,
+        code: selectedCode,
+        measurements: { ...measurements, checklist },
+        fastTrackWindows: bundle.fastTrackWindows,
+        sectionId: fastTrackSection?.sectionId ?? null,
+        warrantyEndsAt: fastTrackSection?.warrantyEndsAt ?? null,
+        expectedRevisionId: bundle.task.revisionId,
+        beforePhotos: beforeForCheck,
+      })
+    : null;
+
+  const selectRow = (row: string) => {
+    setSelectedRow(row);
+    setCameraPhase(null);
+    setWorkspaceError(null);
+  };
+
+  const updatePhotoDraft = async (update: () => Promise<CrewR4WorkDraft>) => {
+    if (photoLock.current || !rowKey) return;
+    photoLock.current = true;
+    setPhotoBusy(true);
+    setWorkspaceError(null);
+    try {
+      const value = await update();
+      setLoadedDraft({ scope: rowScope, value });
+      setCameraPhase(null);
+    } catch (error) {
+      setWorkspaceError(flow.describeWorkPhotoError?.(error) ?? 'Không thể cập nhật bộ ảnh hiện trường.');
+    } finally {
+      photoLock.current = false;
+      setPhotoBusy(false);
+    }
+  };
+
+  const capturePhoto = (photo: CameraCapturedPicture, metadata?: CaptureMetadata) => {
+    const captureWorkPhoto = flow.captureWorkPhoto;
+    if (!captureWorkPhoto || !cameraPhase || (cameraPhase === 'before' ? !canCaptureBefore : !canCaptureAfter)) return;
+    void updatePhotoDraft(() => captureWorkPhoto(photo, metadata, cameraPhase, cameraPhase === 'after' && repair?.mode === 'FAST_TRACK', rowKey));
+  };
+
+  const removePhoto = (captureOriginId: string) => {
+    const removeWorkPhoto = flow.removeWorkPhoto;
+    if (!photoActionsReady || !removeWorkPhoto) return;
+    void updatePhotoDraft(() => removeWorkPhoto(rowKey, captureOriginId));
+  };
+
+  const confirmBefore = () => {
+    const confirmBeforePhotos = flow.confirmBeforePhotos;
+    if (!photoActionsReady || !confirmBeforePhotos || !repairMode || repair || beforePhotos.length < 3 ||
+      beforePhotos.length > beforeMax || (repairMode === 'FAST_TRACK' && !fastTrackPreview?.canStart)) return;
+    void afterFieldsSaved(() => { void updatePhotoDraft(() => confirmBeforePhotos(rowKey, repairMode)); });
+  };
+
+  const markRepairCompleted = () => {
+    const completeRepair = flow.completeRepair;
+    if (!photoActionsReady || !completeRepair || !repair || repair.completedAt) return;
+    void updatePhotoDraft(() => completeRepair(rowKey));
+  };
+
+  const handleSubmitWorkspace = async () => {
+    if (!bundle || !workDraft || workDraft.terminal || !rowKey || rejected || legacyRepair || photoLock.current) return;
+    if (!await ensureFieldsSaved()) return;
+    setWorkspaceError(null);
+    const submit = async (entries: M07ResultEntry[]) => {
+      const sent = await flow.submitWorkResult({ entries, rowKey, skipFinalize: upperKind === 'SURVEY' || isNewDiscovery });
+      if (sent) {
+        if (upperKind === 'SURVEY') setSurveyRow((index) => index + 1);
+        if (selectedChoice === 'new-defect') setDiscoveryRow((index) => index + 1);
+        selectRow(selectedChoice === 'new-defect' ? selectedChoice : '');
+      } else if (flow.readWorkDraft) {
+        void flow.readWorkDraft(rowKey).then((value) => setLoadedDraft({ scope: rowScope, value }), () => {});
+      }
+    };
+    if (workDraft.submission) {
+      await submit(workDraft.submission.entries);
+      return;
+    }
+    const beforeCheck = validateCrewPhotoSet(beforeForCheck, { requireGps: true, max: beforeMax });
+    if (!beforeCheck.ok) {
+      setWorkspaceError('Cần đủ 3–5 ảnh hiện trường có GPS hợp lệ trước khi nộp.');
+      return;
+    }
+
+    const common = { clientResultId: workDraft.clientResultId, before: beforePhotos, note: note.trim() || null };
+    let entry: M07ResultEntry;
+    if (isVerification) {
+      const targetId = rowKey.slice('point:'.length);
+      if (upperKind === 'FIELD' && !fieldOutcome) {
+        setWorkspaceError('Chọn kết quả xác minh cho điểm được giao.');
+        return;
+      }
+      entry = {
+        ...common,
+        kind: 'VERIFICATION',
+        verificationTargetId: targetId,
+        ...(upperKind === 'NORMAL' ? { round: bundle.round } : { outcome: fieldOutcome ?? undefined }),
+      };
+    } else if (repairMode) {
+      if (!repair?.completedAt) {
+        setWorkspaceError('Xác nhận bộ ảnh trước và đánh dấu đã sửa xong trước khi nộp.');
+        return;
+      }
+      const afterCheck = validateCrewPhotoSet(afterForCheck, {
+        ...(repairMode === 'FAST_TRACK' ? { forbidGps: true } : { requireGps: true }),
+        max: afterMax,
+      });
+      const performedAt = computeSignedMaxCapturedAt(beforePhotos);
+      const finishedAt = computeSignedMaxCapturedAt(afterPhotos);
+      if (!afterCheck.ok || !performedAt || !finishedAt || afterPhotos.some((photo) =>
+        Date.parse(photo.capture?.capturedAt ?? photo.capturedAt ?? '') < Date.parse(performedAt))) {
+        setWorkspaceError(repairMode === 'FAST_TRACK' ? 'Cần 3–5 ảnh sau sửa chụp sau bộ ảnh trước và không gắn GPS.' :
+          'Cần 3–5 ảnh sau sửa có GPS, chụp sau khi hoàn tất bộ ảnh trước.');
+        return;
+      }
+      if (repairMode === 'FAST_TRACK') {
+        if (!measurementValid || !fastTrackPreview?.canStart) {
+          setWorkspaceError('Sửa nhanh cần số đo và bộ ảnh đáp ứng chính sách đã tải về.');
+          return;
+        }
+        entry = {
+          ...common, kind: 'FAST_TRACK', code: selectedCode, after: afterPhotos, performedAt, finishedAt,
+          ...(existingDefect ? { defectId: existingDefect.defectId } : { localDefectId: workDraft.localDefectId }),
+          point: beforePhotos[0].capture,
+          measurements: { ...measurements, checklist },
+        };
+      } else {
+        if (!existingDefect) {
+          setWorkspaceError('Chọn hạng mục sửa chữa đã giao.');
+          return;
+        }
+        if (blockedNormalPhoto) {
+          setWorkspaceError('Bộ ảnh vẫn được giữ trên thiết bị. Thay ảnh sau sửa chụp cách điểm giao hơn 120 m để gửi.');
+          return;
+        }
+        entry = { ...common, kind: 'NORMAL', defectId: existingDefect.defectId, round: bundle.round, after: afterPhotos, performedAt, finishedAt };
+      }
+    } else {
+      if (upperKind === 'MEASURE' && !measurementValid) {
+        setWorkspaceError('Nhập đủ số đo hợp lệ trước khi gửi.');
+        return;
+      }
+      entry = {
+        ...common, kind: 'OBSERVATION', code: selectedCode,
+        ...(existingDefect ? { defectId: existingDefect.defectId } : { localDefectId: workDraft.localDefectId }),
+        point: beforePhotos[0].capture,
+        ...(showMeasurements && measurementValid ? { measurements } : {}),
+      };
+    }
+    await submit([entry]);
+  };
+
+  const navigateWithTask = (pathname: string) => {
+    void afterFieldsSaved(() => {
+      onClose?.();
+      router.push({ pathname: pathname as never, params: { id: taskId, projectId } });
+    });
+  };
+
+  const body = (
+    <View style={styles.bodyWrap}>
+      {flow.loading && !detail && !flow.bundleRecord ? (
+        <Card style={styles.card}>
+          <ActivityIndicator color={colors.secondary} />
+          <Text style={[typography.bodyMd, styles.muted]}>Đang tải thông tin nhiệm vụ…</Text>
+        </Card>
+      ) : null}
+
+      {flow.error ? (
+        <Card style={[styles.card, styles.errorCard]}>
+          <View style={styles.row}>
+            <MaterialIcons name="error-outline" size={22} color={colors.error} />
+            <Text style={[typography.bodyMd, styles.errorText]} accessibilityRole="alert">
+              {flow.error.message}
+            </Text>
+          </View>
+          <Button
+            appearance="warm"
+            variant="primary"
+            title="Thử lại"
+            loading={flow.loading}
+            disabled={flow.loading || flow.busy}
+            onPress={() => {
+              void flow.refresh();
+            }}
+          />
+        </Card>
+      ) : null}
+
+      {flow.notice ? (
+        <Card style={[styles.card, styles.noticeCard]}>
+          <Text style={[typography.bodyMd, styles.noticeText]} accessibilityLiveRegion="polite">
+            {flow.notice}
+          </Text>
+        </Card>
+      ) : null}
+
+      {detail ? (
+        <>
+          {/* Header: icon + mode + title (matching RoadGuard-Crew-Preview-390.html line 2550) */}
+          <Card style={[styles.card, presentation === 'sheet' && styles.sheetBody]}>
+            <View style={styles.assignmentHeader}>
+              <View style={styles.glyphBox}>
+                <MaterialIcons name={r4KindIcon(detail.kind)} size={22} color={colors.primaryDark} />
+              </View>
+              <View style={styles.headerTextCol}>
+                {presentation !== 'sheet' ? <Text style={[typography.caption, styles.muted]}>{codeLabel}</Text> : null}
+                <Text style={[typography.titleMd, styles.title]}>{r4KindLabel(detail.kind)}</Text>
+                {sectionCount > 0 ? (
+                  <Text style={[typography.caption, styles.muted]}>
+                    Tuyến được giao · {sectionCount} đoạn tuyến
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+
+            {/* Task facts (matching RoadGuard-Crew-Preview-390.html line 2555) */}
+            <View style={styles.factsBox}>
+              <View style={styles.factRow}>
+                <Text style={[typography.bodyMd, styles.muted]}>Trạng thái</Text>
+                <CrewTaskStatus status={detail.state} label={r4StateLabel(detail.state)} />
+              </View>
+              {detail.assignedAt ? (
+                <View style={styles.factRow}>
+                  <Text style={[typography.bodyMd, styles.muted]}>Giao lúc</Text>
+                  <Text style={[typography.bodyMd, styles.factValue]}>
+                    {formatDateTimeVn(detail.assignedAt)}
+                  </Text>
+                </View>
+              ) : null}
+              <View style={styles.factRow}>
+                <Text style={[typography.bodyMd, styles.muted]}>
+                  {isOverdue ? 'Quá hạn' : 'Hạn nộp'}
+                </Text>
+                <Text style={[typography.bodyMd, isOverdue ? styles.lateValue : styles.factValue]}>
+                  {formatDateTimeVn(detail.endsAt)}
+                </Text>
+              </View>
+              {editable ? (
+                <View style={styles.factRow}>
+                  <Text style={[typography.bodyMd, styles.muted]}>Ngoại tuyến</Text>
+                  <Text
+                    style={[
+                      typography.labelSm,
+                      flow.bundleRecord?.offlineReady ? styles.readyValue : styles.pendingValue,
+                    ]}
+                  >
+                    {flow.bundleRecord?.offlineReady ? 'Sẵn sàng' : 'Chưa tải đủ'}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {isOverdue && editable ? (
+              <Text style={[typography.caption, styles.muted]}>
+                Vẫn có thể nộp kết quả. Thời gian trễ sẽ được ghi nhận.
+              </Text>
+            ) : null}
+
+            {/* Reference photo button (matching line 2564) */}
+            {showReferenceButton ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Xem ảnh đối chiếu của quản lý"
+                accessibilityState={{ expanded: referenceOpen }}
+                style={({ pressed }) => [styles.referenceLink, pressed && styles.pressed]}
+                onPress={() => setReferenceOpen((v) => !v)}
+              >
+                <MaterialIcons name="photo-library" size={22} color={colors.primaryDark} />
+                <View style={styles.headerTextCol}>
+                  <Text style={[typography.labelLg, styles.title]}>Ảnh đối chiếu</Text>
+                  <Text style={[typography.caption, styles.muted]}>
+                    PM gửi ({refCount} ảnh) · Không tính vào bộ ảnh
+                  </Text>
+                </View>
+                <MaterialIcons name={referenceOpen ? 'expand-less' : 'open-in-full'} size={18} color={colors.secondary} />
+              </Pressable>
+            ) : null}
+
+            {referenceOpen && showReferenceButton ? (
+              <View style={styles.subPanel}>
+                {Object.values(flow.bundleRecord?.verifiedEvidence ?? {}).map((reference, index) => (
+                  <View key={reference.fileId} style={styles.referenceFigure}>
+                    <Image source={{ uri: reference.localPath }} resizeMode="contain"
+                      accessibilityLabel={`Ảnh đối chiếu ${index + 1}`} style={styles.referenceImage} />
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {/* Offline prep checklist when awaiting bundle (matching line 2572) */}
+            {primaryAction?.kind === 'prepare_offline' ? (
+              <View style={styles.prepList}>
+                <View style={styles.prepRow}>
+                  <MaterialIcons name="map" size={18} color={colors.secondary} />
+                  <Text style={[typography.bodyMd, styles.factValue]}>Tuyến và điểm được giao</Text>
+                </View>
+                <View style={styles.prepRow}>
+                  <MaterialIcons name="menu-book" size={18} color={colors.secondary} />
+                  <Text style={[typography.bodyMd, styles.factValue]}>Chính sách lúc giao</Text>
+                </View>
+                {upperKind !== 'SURVEY' ? (
+                  <View style={styles.prepRow}>
+                    <MaterialIcons name="photo-camera" size={18} color={colors.secondary} />
+                    <Text style={[typography.bodyMd, styles.factValue]}>
+                      {flow.missingFileIds.length > 0
+                        ? `Ảnh đối chiếu của PM (còn thiếu ${flow.missingFileIds.length} ảnh)`
+                        : 'Ảnh đối chiếu của PM'}
+                    </Text>
+                  </View>
+                ) : null}
+                <Text style={[typography.caption, styles.muted]}>
+                  Tải đủ dữ liệu trước khi ra hiện trường.
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Primary CTA strictly matching RoadGuard-Crew-Preview-390.html lines 2913-2924 */}
+            <View style={styles.actionsWrap}>
+              {primaryAction?.kind === 'accept' ? (
+                <>
+                  <Text style={[typography.caption, styles.muted]}>
+                    {needsExtension ? 'Đã quá hạn nhận. Liên hệ quản lý để gia hạn rồi tải lại nhiệm vụ.'
+                      : online ? 'Nhận khi có mạng. Tải đủ dữ liệu để làm ngoại tuyến.'
+                        : 'Đang ngoại tuyến. Kết nối mạng để nhận nhiệm vụ.'}
+                  </Text>
+                  <Button
+                    appearance="warm"
+                    variant="primary"
+                    title={primaryAction.label}
+                    loading={flow.busy}
+                    disabled={flow.busy || !online || needsExtension}
+                    onPress={() => {
+                      void flow.accept();
+                    }}
+                  />
+                  {primaryAction.allowDecline ? (
+                    !declineOpen ? (
+                      <Button
+                        appearance="warm"
+                        variant="text"
+                        title="Từ chối"
+                        disabled={flow.busy}
+                        onPress={() => setDeclineOpen(true)}
+                      />
+                    ) : (
+                      <View style={styles.declineBox}>
+                        <InputField
+                          label="Lý do từ chối"
+                          value={declineReason}
+                          onChangeText={setDeclineReason}
+                          placeholder="Nhập lý do không thể nhận nhiệm vụ"
+                        />
+                        <Button
+                          appearance="warm"
+                          variant="primary"
+                          title="Xác nhận từ chối"
+                          loading={flow.busy}
+                          disabled={flow.busy || !declineReason.trim()}
+                          onPress={() => {
+                            void flow.decline(declineReason.trim()).then(() => {
+                              setDeclineOpen(false);
+                              setDeclineReason('');
+                            });
+                          }}
+                        />
+                      </View>
+                    )
+                  ) : (
+                    <Text style={[typography.caption, styles.muted]}>
+                      Phân công thay thế · Chỉ nhận việc.
+                    </Text>
+                  )}
+                </>
+              ) : null}
+
+              {primaryAction?.kind === 'prepare_offline' ? (
+                <>
+                {downloadProgress && downloadProgress.total > 0 ? (
+                  <View accessibilityRole="progressbar" accessibilityLabel="Ảnh đối chiếu đã lưu"
+                    accessibilityValue={{ min: 0, max: downloadProgress.total, now: downloadProgress.done }}>
+                    <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.muted]}>
+                      {flow.busy ? 'Đang tải' : 'Đã lưu'} {downloadProgress.done}/{downloadProgress.total} ảnh đối chiếu
+                    </Text>
+                    <View style={{ marginTop: 6, height: 4, borderRadius: 2, backgroundColor: colors.surfaceAlt }}>
+                      <View style={{ height: 4, borderRadius: 2, backgroundColor: colors.primary, width: `${100 * downloadProgress.done / downloadProgress.total}%` }} />
+                    </View>
+                  </View>
+                ) : null}
+                <Button
+                  appearance="warm"
+                  variant="primary"
+                  title={primaryAction.label}
+                  loading={flow.busy}
+                  disabled={flow.busy || !online}
+                  onPress={() => {
+                    setDownloadProgress(null);
+                    void flow.downloadBundle({
+                      downloadBytes: downloadCrewR4EvidenceContent,
+                      onProgress: (done, total) => setDownloadProgress({ done, total }),
+                    });
+                  }}
+                />
+                </>
+              ) : null}
+
+              {primaryAction?.kind === 'work' ? (
+                <>
+                  <Button
+                    appearance="warm"
+                    variant="primary"
+                    title={primaryAction.label}
+                    disabled={flow.busy}
+                    onPress={() => { void afterFieldsSaved(() => setWorkspaceOpen((v) => !v)); }}
+                  />
+                  {workspaceOpen ? (
+                    <View style={styles.subPanel}>
+                      <View style={styles.assignmentHeader}>
+                        <View style={styles.glyphBox}>
+                          <MaterialIcons name={r4KindIcon(detail.kind)} size={20} color={colors.accentText} />
+                        </View>
+                        <Text accessibilityRole="header" style={[typography.titleMd, styles.title, styles.headerTextCol]}>
+                          {upperKind === 'SURVEY'
+                            ? 'Ghi nhận lỗi khảo sát'
+                            : upperKind === 'FIELD'
+                              ? 'Xác minh điểm hiện trường'
+                              : upperKind === 'NORMAL'
+                                ? `Nộp kết quả sửa chữa (Vòng ${flow.bundleRecord?.round ?? 1})`
+                                : 'Đo kiểm & đánh giá sửa nhanh'}
+                        </Text>
+                      </View>
+
+                      {choices.length > 0 ? (
+                        <View style={styles.choiceRow}>
+                          {choices.map((item) => (
+                            <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: selectedChoice === item.key }}
+                              disabled={photoBusy || flow.busy} onPress={() => { void afterFieldsSaved(() => selectRow(item.key)); }}
+                              style={[styles.pairBtn, styles.wrappedChoice, selectedChoice === item.key && styles.pairBtnSelected]}>
+                              <Text style={[typography.labelSm, styles.pairBtnText]}>{item.label}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {isNewDiscovery ? (
+                        <View style={styles.pairRow}>
+                          {(upperKind === 'SURVEY' ? surveyRow : discoveryRow) > 0 ? (
+                            <Button appearance="warm" variant="text" title="Lỗi trước" disabled={photoBusy || flow.busy}
+                              onPress={() => { void afterFieldsSaved(() => {
+                                selectRow(selectedChoice);
+                                (upperKind === 'SURVEY' ? setSurveyRow : setDiscoveryRow)((index) => index - 1);
+                              }); }} />
+                          ) : null}
+                          <Text style={typography.labelSm}>{`Lỗi mới ${(upperKind === 'SURVEY' ? surveyRow : discoveryRow) + 1}`}</Text>
+                          {pending || workDraft?.terminal ? (
+                            <Button appearance="warm" variant="text" title="Lỗi tiếp theo" disabled={photoBusy || flow.busy}
+                              onPress={() => { void afterFieldsSaved(() => {
+                                selectRow(selectedChoice);
+                                (upperKind === 'SURVEY' ? setSurveyRow : setDiscoveryRow)((index) => index + 1);
+                              }); }} />
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      {fieldsLoaded && isNewDiscovery && !photoLocked && !repair ? (
+                        <View style={styles.choiceRow}>
+                          {DEFECT_TYPE_OPTIONS.map(({ code, label }) => (
+                            <Pressable key={code} accessibilityRole="button" accessibilityLabel={label}
+                              accessibilityState={{ selected: defectCode === code }} disabled={photoBusy || flow.busy}
+                              style={[styles.pairBtn, styles.wrappedChoice, defectCode === code && styles.pairBtnSelected]}
+                              onPress={() => updateFields({ defectCode: code, checklist: {}, fastTrackEnabled: false })}>
+                              <Text style={[typography.labelSm, styles.pairBtnText]}>{label}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {fieldsLoaded && isNewDiscovery && upperKind !== 'MEASURE' && !photoLocked && !repair ? (
+                        <Button appearance="warm" variant="text"
+                          title={showDiscoveryMeasurements ? 'Ẩn số đo sửa nhanh' : 'Đo và kiểm tra sửa nhanh'}
+                          onPress={() => updateFields({ showDiscoveryMeasurements: !showDiscoveryMeasurements, fastTrackEnabled: false })} />
+                      ) : null}
+
+                      {fieldsLoaded && showMeasurements && rowKey && !photoLocked && !repair && selectedCode === 'POTHOLE' ? (
+                        <>
+                          <InputField label="Chiều dài (mm)" value={lengthMm} onChangeText={(value) => updateFields({ lengthMm: value })} />
+                          <InputField label="Chiều rộng (mm)" value={widthMm} onChangeText={(value) => updateFields({ widthMm: value })} />
+                          <InputField label="Chiều sâu (mm)" value={depthMm} onChangeText={(value) => updateFields({ depthMm: value })} />
+                          {autoVolumeM3 ? (
+                            <Text style={[typography.caption, styles.readyValue]}>
+                              Thể tích tính tự động: {autoVolumeM3} m³
+                            </Text>
+                          ) : null}
+                        </>
+                      ) : null}
+
+                      {fieldsLoaded && showMeasurements && rowKey && !photoLocked && !repair && isCrack ? (
+                        <>
+                          <InputField label="Chiều dài vết nứt (m)" value={lengthM} onChangeText={(value) => updateFields({ lengthM: value })} />
+                          <InputField label="Bề rộng khe nứt tối đa (mm)" value={maxOpeningMm} onChangeText={(value) => updateFields({ maxOpeningMm: value })} />
+                        </>
+                      ) : null}
+
+                      {fieldsLoaded && showMeasurements && rowKey && !photoLocked && !repair ? (
+                        <View style={styles.prepList}>
+                          {checkIds.map((checkId) => (
+                            <Pressable key={checkId} accessibilityRole="checkbox" accessibilityState={{ checked: Boolean(checklist[checkId]) }}
+                              onPress={() => updateFields({ checklist: { ...checklist, [checkId]: !checklist[checkId] } })}>
+                              <Text style={typography.labelSm}>{checklist[checkId] ? '☑' : '☐'} {checkId}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {fieldsLoaded && showMeasurements && !photoLocked && !repair && fastTrackPreview ? (
+                        <View style={styles.prepList}>
+                          <Text style={[typography.caption, fastTrackPreview.eligible ? styles.readyValue : styles.muted]}>
+                            {fastTrackPreview.eligible
+                              ? 'Đủ điều kiện Sửa nhanh theo chính sách đã ghim (không cần lệnh sửa riêng).'
+                              : 'Chưa đủ điều kiện Sửa nhanh — nộp kết quả đo kiểm thông thường.'}
+                          </Text>
+                          {fastTrackPreview.eligible ? (
+                            <Button
+                              appearance="warm"
+                              variant="secondary"
+                              title={fastTrackEnabled ? 'Đang chọn Sửa nhanh (dùng lại ảnh trước)' : 'Chuyển sang Sửa nhanh tại chỗ'}
+                              onPress={() => updateFields({ fastTrackEnabled: !fastTrackEnabled })}
+                            />
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      {fieldsLoaded && upperKind === 'FIELD' && isVerification && !photoLocked ? (
+                        <View style={styles.pairRow}>
+                          {([
+                            ['CONFIRMED', 'Có lỗi'],
+                            ['NO_DEFECT', 'Không có lỗi'],
+                            ['INSUFFICIENT', 'Chưa đủ dữ liệu'],
+                          ] as const).map(([val, lbl]) => (
+                            <Pressable
+                              key={val}
+                              accessibilityRole="button"
+                              accessibilityLabel={lbl}
+                              accessibilityState={{ selected: fieldOutcome === val }}
+                              style={[styles.pairBtn, fieldOutcome === val && styles.pairBtnSelected]}
+                              onPress={() => updateFields({ fieldOutcome: val })}
+                            >
+                              <Text style={[typography.labelSm, styles.pairBtnText]}>{lbl}</Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      ) : null}
+
+                      {rowKey ? (
+                        <View style={styles.photoPanel}>
+                          <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>Ảnh hiện trường</Text>
+                          {repair || photoLocked ? (
+                            <Text style={[typography.caption, styles.muted]}>
+                              {repair || legacyRepair ? 'Ảnh trước sửa đã khóa' : 'Ảnh hiện trường đã lưu'} ({beforePhotos.length}/{beforeMax})
+                            </Text>
+                          ) : (
+                            <Button
+                              appearance="warm" variant="secondary"
+                              icon={<MaterialIcons name="photo-camera" size={19} color={colors.accentText} />}
+                              title={repairMode ? 'Thêm ảnh trước sửa (' + beforePhotos.length + '/' + beforeMax + ')' :
+                                'Thêm ảnh hiện trường (' + beforePhotos.length + '/' + beforeMax + ')'}
+                              disabled={!canCaptureBefore || !flow.captureWorkPhoto}
+                              onPress={() => setCameraPhase('before')}
+                            />
+                          )}
+                          {repairMode && !repair && !photoLocked ? (
+                            <Button
+                              appearance="warm" variant="secondary" title="Xác nhận ảnh trước sửa"
+                              disabled={!photoActionsReady || !flow.confirmBeforePhotos || beforePhotos.length < 3 ||
+                                beforePhotos.length > beforeMax || (repairMode === 'FAST_TRACK' && !fastTrackPreview?.canStart)}
+                              onPress={confirmBefore}
+                            />
+                          ) : null}
+                          {repair && !repair.completedAt && !photoLocked ? (
+                            <Button
+                              appearance="warm" variant="secondary" title="Đánh dấu đã sửa xong"
+                              disabled={!photoActionsReady || !flow.completeRepair}
+                              onPress={markRepairCompleted}
+                            />
+                          ) : null}
+                          {repair?.completedAt && !photoLocked ? (
+                            <Button
+                              appearance="warm" variant="secondary"
+                              icon={<MaterialIcons name="photo-camera" size={19} color={colors.accentText} />}
+                              title={'Thêm ảnh sau sửa (' + afterPhotos.length + '/' + afterMax + ')'}
+                              disabled={!canCaptureAfter || !flow.captureWorkPhoto}
+                              onPress={() => setCameraPhase('after')}
+                            />
+                          ) : null}
+                          {photoLocked && afterPhotos.length ? (
+                            <Text style={[typography.caption, styles.muted]}>Ảnh sau sửa đã lưu ({afterPhotos.length}/{afterMax})</Text>
+                          ) : null}
+                          {!photoLocked && flow.removeWorkPhoto && !!workDraft?.captures.length ? (
+                            <View style={styles.choiceRow}>
+                              {!repair ? beforePhotos.map((photo, index) => (
+                                <Button key={photo.captureOriginId} appearance="warm" variant="text"
+                                  title={'Bỏ ảnh ' + (repairMode ? 'trước ' : '') + (index + 1)}
+                                  disabled={!photoActionsReady} onPress={() => removePhoto(photo.captureOriginId)} />
+                              )) : null}
+                              {afterPhotos.map((photo, index) => (
+                                <Button key={photo.captureOriginId} appearance="warm" variant="text"
+                                  title={'Bỏ ảnh sau ' + (index + 1)}
+                                  disabled={!photoActionsReady} onPress={() => removePhoto(photo.captureOriginId)} />
+                              ))}
+                            </View>
+                          ) : null}
+                        </View>
+                      ) : null}
+
+                      {blockedNormalPhoto || warnNormalPhoto ? (
+                        <Text accessibilityRole="alert" style={[typography.caption, blockedNormalPhoto ? styles.errorText : styles.muted]}>
+                          {blockedNormalPhoto ? 'Ảnh sau sửa cách điểm giao hơn 120 m.' : 'Ảnh sau sửa cách điểm giao trên 60 m. PM sẽ nhận cảnh báo khi nộp.'}
+                        </Text>
+                      ) : null}
+
+                      {cameraPhase && rowKey && !photoLocked && (cameraPhase === 'before' ? !repair : repair?.completedAt) ? (
+                        <View style={styles.prepList}>
+                          <View style={styles.camera}>
+                            <ViewFinder
+                              appearance="crew"
+                              taskKey={JSON.stringify([rowScope, cameraPhase])}
+                              disabled={photoBusy || flow.busy}
+                              defectType={r4KindLabel(detail.kind)}
+                              freshLocationOnCapture
+                              onCapture={(photo, metadata) => { void capturePhoto(photo, metadata); }}
+                            />
+                          </View>
+                          <Button appearance="warm" variant="text" title="Đóng máy ảnh" disabled={photoBusy} onPress={() => setCameraPhase(null)} />
+                        </View>
+                      ) : null}
+
+                      {fieldsLoaded && !photoLocked ? (
+                        <InputField label="Ghi chú hiện trường" value={note} onChangeText={(value) => updateFields({ note: value.slice(0, 1000) })} placeholder="Tùy chọn" />
+                      ) : null}
+
+                      {workspaceError ? (
+                        <Text style={[typography.caption, styles.errorText]} accessibilityRole="alert">
+                          {workspaceError}
+                        </Text>
+                      ) : null}
+
+                      {legacyRepair ? (
+                        <Text style={[typography.caption, styles.errorText]} accessibilityRole="alert">
+                          Hồ sơ cũ đã có ảnh sau sửa. Bản gốc được giữ chỉ đọc. Báo trưởng nhóm để đối soát.
+                        </Text>
+                      ) : rejected ? (
+                        <Text style={[typography.caption, styles.errorText]} accessibilityRole="alert">
+                          {'Máy chủ đã từ chối hồ sơ. ' + (rejectionReason ? rejectionReason + ' ' : '') + 'Bản gốc được giữ chỉ đọc.'}
+                        </Text>
+                      ) : rowKey ? (
+                        <Button
+                          appearance="warm" variant="primary"
+                          title={pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
+                          loading={flow.busy}
+                          disabled={flow.busy || photoBusy || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
+                            (!pending && (beforePhotos.length < 3 || (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}
+                          onPress={() => { void handleSubmitWorkspace(); }}
+                        />
+                      ) : null}
+                    </View>
+                  ) : null}
+                  <View style={styles.pairRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Bản đồ"
+                      style={({ pressed }) => [styles.pairBtn, pressed && styles.pressed]}
+                      onPress={() => navigateWithTask('/(crew)/task-map')}
+                    >
+                      <MaterialIcons name="map" size={18} color={colors.neutral} />
+                      <Text style={[typography.labelLg, styles.pairBtnText]}>Bản đồ</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Nhật ký"
+                      style={({ pressed }) => [styles.pairBtn, pressed && styles.pressed]}
+                      onPress={() => setTimelineOpen((v) => !v)}
+                    >
+                      <MaterialIcons name="schedule" size={18} color={colors.neutral} />
+                      <Text style={[typography.labelLg, styles.pairBtnText]}>Nhật ký</Text>
+                    </Pressable>
+                  </View>
+                  {upperKind === 'SURVEY' || upperKind === 'MEASURE' || (['FIELD', 'NORMAL'].includes(upperKind) && workspaceOpen) ? (
+                    <Button
+                      appearance="warm"
+                      variant="text"
+                      title={upperKind === 'FIELD' ? 'Kết thúc xác minh hiện trường' : upperKind === 'NORMAL' ? 'Nộp kết quả sửa chữa' : upperKind === 'MEASURE' ? 'Kết thúc nhiệm vụ đo kiểm' :
+                        surveyRow || progress?.receivedIds.length || workDraft?.terminal
+                          ? 'Kết thúc chuyến khảo sát' : 'Kết thúc chuyến không phát hiện lỗi'}
+                      loading={flow.busy}
+                      disabled={flow.busy || photoBusy || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
+                        (upperKind === 'FIELD' && (!progress || targets.length > 0))}
+                      onPress={() => {
+                        void afterFieldsSaved(() => { void flow.finishWork(); });
+                      }}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+
+              {primaryAction?.kind === 'sync_queue' ? (
+                <>
+                  <Button
+                    appearance="warm"
+                    variant="primary"
+                    title={primaryAction.label}
+                    onPress={() => {
+                      onClose?.();
+                      router.push(CREW_SYNC);
+                    }}
+                  />
+                  <Button
+                    appearance="warm"
+                    variant="secondary"
+                    title="Xem nhật ký"
+                    onPress={() => setTimelineOpen((v) => !v)}
+                  />
+                </>
+              ) : null}
+
+              {primaryAction?.kind === 'timeline' ? (
+                <Button
+                  appearance="warm"
+                  variant="secondary"
+                  title={primaryAction.label}
+                  onPress={() => setTimelineOpen((v) => !v)}
+                />
+              ) : null}
+            </View>
+
+            {/* Inline timeline matching RoadGuard-Crew-Preview-390.html line 2930 */}
+            {timelineOpen ? (
+              <View style={styles.subPanel}>
+                <Text style={[typography.labelLg, styles.title]}>Nhật ký thực hiện</Text>
+                {buildTimelineSteps(detail, flow.bundleRecord).map((step, idx) => (
+                  <View key={`${idx}-${step}`} style={styles.timelineRow}>
+                    <View style={styles.timelineDot} />
+                    <Text style={[typography.bodyMd, styles.factValue]}>{step}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </Card>
+        </>
+      ) : null}
+    </View>
+  );
+
+  if (presentation === 'sheet') {
+    return (
+      <View style={styles.sheetContainer} accessibilityViewIsModal>
+        <View style={styles.sheetTopBar}>
+          <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{codeLabel}</Text>
+          {onClose ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Đóng chi tiết nhiệm vụ"
+              style={styles.sheetCloseBtn}
+              onPress={() => { void afterFieldsSaved(onClose); }}
+            >
+              <MaterialIcons name="close" size={22} color={colors.neutral} />
+            </Pressable>
+          ) : null}
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetScroll}>
+          {body}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  return (
+    <SafeAreaScreen
+      appearance="crew"
+      scroll
+      header={<AppHeader subtitle={codeLabel} showBack fallbackRoute="/(crew)/tasks" />}
+    >
+      {body}
+    </SafeAreaScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  camera: { minHeight: 320, overflow: 'hidden', borderRadius: radius.lg },
+  photoPanel: { padding: spacing.sm, gap: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  referenceFigure: { overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
+  referenceImage: { width: '100%', height: 160 },
+  bodyWrap: { gap: spacing.sm },
+  card: { gap: spacing.sm, marginBottom: spacing.md },
+  sheetBody: { padding: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0, marginBottom: 0 },
+  errorCard: { borderLeftWidth: 3, borderLeftColor: colors.error },
+  noticeCard: { borderLeftWidth: 3, borderLeftColor: colors.primary },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  assignmentHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 13, backgroundColor: colors.accentSubtle, borderRadius: 16 },
+  glyphBox: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  title: { color: colors.neutral, flexShrink: 1 },
+  muted: { color: colors.secondary },
+  errorText: { color: colors.error, flex: 1 },
+  noticeText: { color: colors.neutral },
+  factsBox: { gap: 0, paddingVertical: 1, borderBottomWidth: 1, borderBottomColor: colors.border },
+  factRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: colors.border },
+  factValue: { color: colors.neutral, flexShrink: 1, fontFamily: 'Roboto-Medium' },
+  lateValue: { color: colors.error, fontFamily: 'Roboto-Medium' },
+  readyValue: { color: colors.success },
+  pendingValue: { color: colors.primaryDark },
+  referenceLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 56,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+  },
+  prepList: {
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+  },
+  prepRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  actionsWrap: { gap: spacing.sm, marginTop: spacing.xs },
+  pairRow: { flexDirection: 'row', gap: spacing.sm },
+  choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  pairBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceAlt,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm,
+  },
+  pairBtnText: { color: colors.neutral },
+  wrappedChoice: { flexBasis: '45%', minWidth: 96 },
+  pairBtnSelected: { borderColor: colors.primary, backgroundColor: colors.accentSoft },
+  declineBox: { gap: spacing.sm, paddingTop: spacing.xs },
+  subPanel: {
+    gap: spacing.xs,
+    padding: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt,
+  },
+  timelineRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  timelineDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.primary },
+  pressed: { opacity: 0.85 },
+  sheetContainer: {
+    width: '95%',
+    alignSelf: 'center',
+    maxWidth: 370,
+    maxHeight: '89%',
+    backgroundColor: colors.surface,
+    borderRadius: 26,
+    marginBottom: 8,
+    paddingTop: 8,
+    overflow: 'hidden',
+  },
+  sheetTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 18,
+  },
+  sheetCloseBtn: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetScroll: { paddingHorizontal: 18, paddingBottom: 18 },
+});

@@ -31,7 +31,7 @@ export function CorrectionReadOnly({ task }: { task: CrewTask }) {
   const review = repairReviewPresentation(task.detail?.repairContext?.attempt);
   const accepted=task.detail?.repairContext?.attempt?.review?.decision==='ACCEPT';
   const tone=accepted?'#166534':review.canSupplement?'#9A3412':colors.secondary;
-  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Kết quả hồ sơ sửa chữa" showBack onBack={()=>router.back()} />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Kết quả hồ sơ sửa chữa" subtitle="" showBack onBack={()=>router.back()} />}>
     <View style={{gap:spacing.md}}>
     <Card style={styles.summary}>
       <View style={[styles.badge,{backgroundColor:accepted?'#E8F5E9':review.canSupplement?'#FFF0E8':colors.surfaceAlt}]}>

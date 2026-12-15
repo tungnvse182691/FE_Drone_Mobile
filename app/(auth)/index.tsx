@@ -157,7 +157,7 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Brand asset and form hierarchy; authentication flow stays unchanged. */}
-          <LoginMotionView style={[styles.header, { minHeight: Math.min(350, Math.max(230, height * 0.38)) }, motion.brand]}>
+          <LoginMotionView style={[styles.header, { minHeight: Math.min(300, Math.max(194, height * 0.32)) }, motion.brand]}>
             <View style={styles.logoCircle}>
               <Image
                 source={require('../../assets/logo_hoanghai.png')}
@@ -278,13 +278,13 @@ export default function LoginScreen() {
           <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView contentContainerStyle={styles.recoveryContent} keyboardShouldPersistTaps="handled">
           <View style={[styles.loginCard, styles.recoveryCard]}>
-            <Text style={typography.titleMd}>Quên mật khẩu</Text>
+            <Text accessibilityRole="header" style={[typography.headlineLg, { color: colors.neutral }]}>Quên mật khẩu</Text>
             {recoveryFlow === 'choice' && <>
-              <Text style={typography.bodyMd}>Bạn đang dùng loại tài khoản nào?</Text>
+              <Text style={[typography.bodyMd, { color: colors.secondary }]}>Bạn đang dùng loại tài khoản nào?</Text>
               <Button appearance="warm" variant="secondary" title="Người phản ánh" onPress={() => setRecoveryFlow('reporter')} />
               <Button appearance="warm" variant="secondary" title="Nhân viên" onPress={() => setRecoveryFlow('employee')} />
             </>}
-            {recoveryFlow === 'employee' && <Text style={typography.bodyMd}>
+            {recoveryFlow === 'employee' && <Text style={[typography.bodyMd, { color: colors.secondary }]}>
               Nhân viên hãy liên hệ quản trị viên hoặc giám sát viên phụ trách để được đặt lại mật khẩu.
             </Text>}
             {recoveryFlow === 'reporter' && <ReporterPasswordReset onComplete={() => {
@@ -319,41 +319,44 @@ const styles = StyleSheet.create({
     maxWidth: 440,
     alignSelf: 'center',
     paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.lg,
+    paddingVertical: spacing.lg, justifyContent: 'center',
   },
-  recoveryCard: { gap: spacing.sm },
+  recoveryCard: { gap: 10 },
   cinematicSafe: { flex: 1, backgroundColor: '#241D19' },
   background: { width: '100%', height: '68%' },
   scrim: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
   scrollContent: {
     flexGrow: 1, width: '100%', maxWidth: 440, alignSelf: 'center',
-    paddingHorizontal: 28, paddingTop: 0, paddingBottom: 12,
+    paddingHorizontal: 16, paddingTop: 0, paddingBottom: 12,
   },
   header: { alignItems: 'center', gap: spacing.sm, paddingTop: spacing.sm },
   logoCircle: { width: 120, height: 120, alignItems: 'center', justifyContent: 'center' },
   logoImage: { width: 112, height: 112 },
-  brandTitle: { ...typography.titleLg, fontSize: 24, lineHeight: 32, color: '#241D19', textAlign: 'center' },
-  loginCard: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
-  cinematicForm: { paddingBottom: 0 },
-  cardTitle: { ...typography.headlineLg, fontSize: 28, lineHeight: 36, color: '#FFF6ED', marginBottom: 8 },
+  brandTitle: { ...typography.titleLg, fontSize: 22, lineHeight: 28, color: '#241D19', textAlign: 'center' },
+  loginCard: { backgroundColor: colors.surface, borderRadius: 22, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  cinematicForm: {
+    backgroundColor: 'rgba(34,26,22,0.94)', borderRadius: 24, padding: 16, paddingBottom: 4,
+    borderWidth: 1, borderColor: 'rgba(255,238,221,0.22)',
+  },
+  cardTitle: { ...typography.headlineLg, fontSize: 22, lineHeight: 28, color: '#FFF6ED', marginBottom: 14 },
   pendingNoticeText: { color: '#FFD7AD', flexShrink: 1, marginBottom: spacing.sm },
   errorSlot: { paddingBottom: spacing.sm },
   errorBox: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   errorText: { color: '#FFB4A8', flex: 1 },
-  submitButton: { minHeight: 52, borderRadius: radius.lg, width: '100%', backgroundColor: colors.primary },
+  submitButton: { minHeight: 52, borderRadius: 16, width: '100%', backgroundColor: '#ba400b' },
   submitDisabled: { backgroundColor: '#AD450B', borderColor: '#B6A08D' },
-  submitText: { ...typography.titleLg, color: '#FFF6ED' },
+  submitText: { ...typography.titleMd, color: '#FFF6ED' },
   submitDisabledText: { color: '#E8D6C6' },
   actionPressed: { opacity: 0.8, transform: [{ scale: 0.99 }], backgroundColor: '#4B3628' },
   linkText: { ...typography.titleMd, color: '#FFB676' },
   linkDisabled: { backgroundColor: 'transparent', borderColor: 'transparent' },
   linkDisabledText: { color: '#CEC2B9' },
-  reporterSection: { gap: 4, borderTopWidth: 1, borderColor: '#9D826C', paddingTop: 12 },
+  reporterSection: { marginTop: 10, paddingHorizontal: 12, paddingBottom: 4 },
   reporterCard: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8 },
   reporterCardPressed: { opacity: 0.8, backgroundColor: '#4B3628' },
   reporterIconCircle: { width: 40, height: 40, borderRadius: radius.full, backgroundColor: '#FEE9D5', alignItems: 'center', justifyContent: 'center' },
   reporterCardText: { flex: 1, minWidth: 0 },
-  reporterCardTitle: { ...typography.titleMd, fontSize: 18, lineHeight: 26, color: '#FFF6ED' },
+  reporterCardTitle: { ...typography.titleMd, fontSize: 16, lineHeight: 22, color: '#FFF6ED' },
   registerLink: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingVertical: spacing.sm },
   registerLinkText: { ...typography.labelLg, color: '#FFB676', textAlign: 'center' },
 });

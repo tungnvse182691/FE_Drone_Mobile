@@ -131,7 +131,7 @@ export function canAcknowledgeReceiving(request: Pick<BusinessDutyView, 'acknowl
 export default function CrewReceivingScreen() {
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
   const identity=currentReceivingIdentity();
-  if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}><Text>Cần phiên đăng nhập đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
+  if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader title="Yêu cầu cần tiếp nhận" subtitle="" showBack fallbackRoute="/(crew)/home" />}><Text>Cần phiên đăng nhập đội sửa chữa hợp lệ.</Text></SafeAreaScreen>;
   return <ReceivingProjects key={JSON.stringify(identity)} identity={identity} />;
 }
 function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
@@ -156,7 +156,7 @@ function ReceivingProjects({identity}:{identity:ReceivingIdentity}) {
     finally{if(mounted.current&&n===sequence.current)setLoading(false);}
   },[identity,cursor]);
   useFocusEffect(useCallback(()=>{void load(false);},[identity]));
-  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Yêu cầu cần tiếp nhận" showBack fallbackRoute="/(crew)/home" />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Yêu cầu cần tiếp nhận" subtitle="" showBack fallbackRoute="/(crew)/home" />}>
     <CrewContentTransition ready={!loading} replayOnFocus>
     <Pressable onPress={()=>setShowHelp(value=>!value)} accessibilityRole="button" accessibilityState={{expanded:showHelp}} style={styles.helpToggle}>
       <MaterialIcons name="help-outline" size={18} color={colors.brandGold}/><Text style={styles.helpLabel}>Trợ giúp và cập nhật dự án</Text>

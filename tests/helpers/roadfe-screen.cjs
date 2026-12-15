@@ -120,6 +120,23 @@ function screen(file, options = {}) {
       }});
       return factoryModules[name]=loaded.exports;
     }
+    // Use the real R4 TSX module rather than guessing the .ts suffix.
+    // Only native image assets and platform hooks cross the test boundary.
+    if (/\/(?:DroneMotion|DroneSheet|DroneR4Art|ReporterR4Art|CrewR4Art|TerrainHomeHero)$/.test(name)) {
+      const base = path.resolve(__dirname, '../..', path.dirname(file), name);
+      const component = fs.existsSync(base+'.tsx') ? base+'.tsx' : base+'.ts';
+      const loaded = {exports:{}};
+      const source = ts.transpileModule(fs.readFileSync(component,'utf8'), {compilerOptions:{
+        module:ts.ModuleKind.CommonJS, jsx:ts.JsxEmit.React, esModuleInterop:true,
+      }}).outputText;
+      vm.runInNewContext(source,{module:loaded,exports:loaded.exports,React:react,require:n=>{
+        if (/\.png$/.test(n)) return 0;
+        if (n.endsWith('/design-tokens')) return h.load('src/design-tokens.ts');
+        if (n==='react-native') return {useColorScheme:()=> 'light',...modules[n]};
+        return modules[n];
+      }});
+      return factoryModules[name]=loaded.exports;
+    }
     if(name.endsWith('/DisplayCodeText')) {
       const loaded={exports:{}};
       const source=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../../src/components/DisplayCodeText.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText;

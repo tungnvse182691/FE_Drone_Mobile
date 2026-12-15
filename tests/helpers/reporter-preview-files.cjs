@@ -56,10 +56,13 @@ function previewFiles() {
     }
     delete() { assert.ok(files.delete(this.uri)); modified.delete(this.uri); }
   }
+  const view = require('./roadfe-screen.cjs').harness();
+  const validation = view.load('src/api/reporterValidation.ts');
+  const r4 = view.load('src/api/reporterR4Api.ts');
   return { files, modified, modules: { 'expo-file-system': { File, Paths }, 'expo-crypto': {
     randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
     digestStringAsync: async (algorithm, text) => require('node:crypto').createHash(algorithm).update(text).digest('hex'),
-  } } };
+  }, './reporterValidation': validation, './reporterR4Api': r4 } };
 }
 
 function previewTransport(respond, calls) {

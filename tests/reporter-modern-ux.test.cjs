@@ -1,15 +1,16 @@
 const {capturePhoto}=require('./helpers/roadfe-screen.cjs');
+const {validCaptureGpsMock}=require('./helpers/reporter-capture-fixture.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const flatten=s=>Array.isArray(s)?Object.assign({},...s.filter(Boolean).map(flatten)):s??{};
 
 test('MUI10 report counters follow selected photos and validated description length',async()=>{
- const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
+ const s=screen('app/(reporter)/report.tsx',{gps:validCaptureGpsMock()});s.h.login();s.render();await s.flush();
  const label=id=>s.nodes().find(n=>n.props.testID===id).props.children.flat(Infinity).join('');
  assert.equal(label('reporter-photo-count'),'0/2 ảnh');
  assert.equal(label('reporter-description-count'),'0/1.000 ký tự');
  await s.press('Gửi phản ánh');await s.flush();assert.ok(s.nodes().some(n=>n.props.testID==='reporter-photo-error'));
- await capturePhoto(s);await s.flush();assert.equal(label('reporter-photo-count'),'1/2 ảnh');
+ await s.tap('add-photo');await s.flush();await capturePhoto(s);await s.flush();assert.equal(label('reporter-photo-count'),'1/2 ảnh');
  assert.ok(!s.nodes().some(n=>n.props.testID==='reporter-photo-error'),'photo feedback clears when the missing primary photo has been captured');
  s.input('Mô tả hiện trạng','  Nứt tấm  ');await s.flush();assert.equal(label('reporter-description-count'),'7/1.000 ký tự');
  await s.tap('remove-photo-0');await s.flush();assert.equal(label('reporter-photo-count'),'0/2 ảnh');
@@ -93,7 +94,7 @@ test('UX01/02 description scrolls into the resized viewport on focus and resize;
 test('UX01 photo remove has 48dp target and the form presents a concise optional location',async()=>{
  const s=screen('app/(reporter)/report.tsx',{pick:async()=>({canceled:false,assets:[{uri:'content://qa/image.jpg',name:'image.jpg',mimeType:'image/jpeg'}]})});s.render();await s.flush();await capturePhoto(s);await s.flush();
  const style=flatten(s.nodes().find(n=>n.props.testID==='remove-photo-0').props.style);assert.ok(style.width>=48&&style.height>=48);
- const text=JSON.stringify(s.nodes());assert.match(text,/Vị trí \(không bắt buộc\)/);assert.match(text,/1.000/);
+ const text=JSON.stringify(s.nodes());assert.match(text,/Vị trí ảnh chính \(bắt buộc 0–60 m\)/);assert.match(text,/1.000/);
  await s.tap('remove-photo-0');await s.flush();assert.ok(!s.nodes().some(n=>n.props.testID==='remove-photo-0'));assert.equal(s.h.calls.length,0);s.unmount();
 });
 test('UX05 Login begins at a scroll-safe top and uses a single short credential placeholder',()=>{
@@ -126,8 +127,8 @@ for(const publication of [undefined,{id:'p',report:{id:'r'}}])test('UX04 preview
 
 
 test('UX01 pending verification shows one actionable status and never success',async()=>{
- const s=screen('app/(reporter)/report.tsx',{pick:async()=>({canceled:false,assets:[{uri:'content://qa/image.jpg',name:'image.jpg',mimeType:'image/jpeg'}]})});
- s.h.login();s.render();await s.flush();await capturePhoto(s);await s.flush();s.input('Mô tả hiện trạng','QA road');
+ const s=screen('app/(reporter)/report.tsx',{gps:validCaptureGpsMock(),pick:async()=>({canceled:false,assets:[{uri:'content://qa/image.jpg',name:'image.jpg',mimeType:'image/jpeg'}]})});
+ s.h.login();s.render();await s.flush();await s.tap('add-photo');await s.flush();await capturePhoto(s);await s.flush();s.input('Mô tả hiện trạng','QA road');
  s.reporter.useReporterStore.getState().submitPendingDraft=async()=>{throw {code:'source_not_ready'};};
  await s.press('Gửi phản ánh');await s.flush();const text=JSON.stringify(s.nodes());
  assert.match(text,/Ảnh đang chờ xác minh/);assert.doesNotMatch(text,/Ảnh cần được xác minh trước/);assert.doesNotMatch(text,/Bấm gửi lại để kiểm tra kết quả/);
@@ -136,8 +137,8 @@ test('UX01 pending verification shows one actionable status and never success',a
 
 
 test('D02 pending send keeps progress compact without a growing header',async()=>{
- const s=screen('app/(reporter)/report.tsx',{pick:async()=>({canceled:false,assets:[{uri:'content://qa/progress.png',name:'progress.png',mimeType:'image/png'}]})});
- s.h.login();s.render();await s.flush();await capturePhoto(s);await s.flush();s.input('Mô tả hiện trạng','QA progress');
+ const s=screen('app/(reporter)/report.tsx',{gps:validCaptureGpsMock(),pick:async()=>({canceled:false,assets:[{uri:'content://qa/progress.png',name:'progress.png',mimeType:'image/png'}]})});
+ s.h.login();s.render();await s.flush();await s.tap('add-photo');await s.flush();await capturePhoto(s);await s.flush();s.input('Mô tả hiện trạng','QA progress');
  let release;s.reporter.useReporterStore.getState().submitPendingDraft=async options=>{options.onProgress({phase:'verifying',index:1,total:1,elapsedMs:1000});await new Promise(r=>release=r);throw {code:'verification_timeout'};};
  const send=s.press('Gửi phản ánh');await s.flush();
  assert.equal(s.nodes().some(n=>n.props?.testID==='submission-progress'),false,'progress must not grow the header');
