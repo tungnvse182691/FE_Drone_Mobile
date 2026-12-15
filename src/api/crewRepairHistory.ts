@@ -64,7 +64,9 @@ export function validateRepairReceipt(c: RepairJournalRecord,data: Record<string
   const itemVersion=version(etag);
   if(c.operation==='attempt' || c.operation==='supplement') {
     if(![data.attemptId,data.linkId,data.reviewClockId].every(api.isCrewResourceId)||data.itemId!==c.identity.itemId||
-      data.submissionId!==c.payload.fieldSubmissionId||!timestamp(data.originalReviewDueAt)||!['READY','INCOMPLETE'].includes(String(data.intakeReadiness)))throw Error('repair_receipt_invalid');
+      data.submissionId!==c.payload.fieldSubmissionId||!timestamp(data.originalReviewDueAt)||
+      (c.fieldReviewDueAt!==undefined&&Date.parse(data.originalReviewDueAt)!==Date.parse(c.fieldReviewDueAt))||
+      !['READY','INCOMPLETE'].includes(String(data.intakeReadiness)))throw Error('repair_receipt_invalid');
     return {data,itemVersion};
   }
   if(!api.isCrewResourceId(data.id)||data.itemId!==c.identity.itemId||data.taskId!==c.identity.taskId||

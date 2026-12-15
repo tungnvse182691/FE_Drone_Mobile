@@ -10,7 +10,7 @@ import type { CrewOpenPanel, CrewTaskOpenTrace } from '../../src/utils/crewTaskO
 import { readRepairHistoryOverview } from '../../src/api/crewRepairHistory';
 import { CrewRepairFacts } from '../../src/components/crew/CrewRepairFacts';
 import { currentRepairIdentity, sameRepairIdentity, repairAssessmentMatchesDraft, type RepairJournalRecord } from '../../src/api/crewRepairDraft';
-import { prepareRepairAssessment, prepareRepairStart, prepareRepairFinish, prepareRepairAttempt, dispatchRepair, resolveRepairRejection, readRepairFieldDraft, readRepairHistory, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
+import { prepareRepairAssessment, prepareRepairStart, prepareRepairFinish, prepareRepairAttempt, prepareRecoveredRepairAttempt, readRecoveredRepairAttempt, dispatchRepair, resolveRepairRejection, readRepairFieldDraft, readRepairHistory, repairErrorMessage } from '../../src/api/crewRepairWorkflow';
 import { prepareFieldRepairClaim, currentFieldContext, openFieldRuntime, loadFieldDraft, type FieldDraft } from '../../src/api/crewFieldDraft';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -613,6 +613,7 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
   const [signedStarted,setSignedStarted]=useState(false);
   const [signedFinished,setSignedFinished]=useState(false);
   const [signedAssessmentId,setSignedAssessmentId]=useState<string|null>(null);
+  const [recoveredAttempt,setRecoveredAttempt]=useState<Awaited<ReturnType<typeof readRecoveredRepairAttempt>> | null>(null);
   const live=currentRepairIdentity(task.projectId,task.id);
   const history=sameRepairIdentity(historyIdentity??{actor:'',scope:'',environment:'',projectId:'',taskId:''},live)?storedHistory:[];
   const draft=sameRepairIdentity(historyIdentity??{actor:'',scope:'',environment:'',projectId:'',taskId:''},live)?storedDraft:null;
@@ -624,7 +625,7 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
     const i=currentRepairIdentity(task.projectId,task.id);if(!i)return;
     const generation = ++loadSequence.current;
     const valid = () => active.current && generation === loadSequence.current && authorityCurrent?.() !== false && sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id));
-    setLoaded(false);setBusy(false);setSignedStarted(false);setSignedFinished(false);setSignedAssessmentId(null);setHistory([]);setHistoryIdentity(null);setConfirmation(null);setDraft(null);setNotice('');
+    setLoaded(false);setBusy(false);setSignedStarted(false);setSignedFinished(false);setSignedAssessmentId(null);setHistory([]);setHistoryIdentity(null);setConfirmation(null);setDraft(null);setNotice('');setRecoveredAttempt(null);
     try {
       const rows=overviewRead ? await readRepairHistoryOverview(i,undefined,trace,reusePresentation ? presentation : undefined) : await readRepairHistory(i,undefined,true);
       if(!valid())return;
@@ -657,15 +658,27 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
         }catch{/* No signed proof: existing online guards remain closed. */}
       }
       if(!valid())return;
+      let field: FieldDraft | null = null;
       try {
-        const field=await readRepairFieldDraft(i);
+        field=await readRepairFieldDraft(i);
         if(valid())setDraft(field);
       }catch{
         if(valid())setNotice('Nháp đo kiểm cũ được giữ riêng để đối soát. Lịch sử sửa chữa không bị xóa; không tự nhận nháp phiên cũ.');
       }
+      if(!valid())return;
+      const submitted = task.detail;
+      if ((stage==='closeout'||stage==='all') && submitted?.mode==='NORMAL' && submitted.status==='Submitted' &&
+          submitted.repairContext?.status==='InProgress' && isCrewResourceId(submitted.latestSubmissionId) &&
+          !submitted.repairContext.attempt && activeRows.every(row=>row.phase==='CONFIRMED' && row.operation!=='attempt' && row.operation!=='supplement') &&
+          (field?.command?.phase!=='confirmed' || !field.repairClaim)) {
+        try {
+          const source=await readRecoveredRepairAttempt(i);
+          if(valid()){setRecoveredAttempt(source);setNotice('');}
+        }catch(e){if(valid())setNotice(repairErrorMessage(e));}
+      }
       if(valid())setLoaded(true);
     }catch(e){if(valid())setNotice(repairErrorMessage(e));}
-  },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment,overviewRead,trace,presentation,checkingAuthority,authorityCurrent]);
+  },[task.id,task.projectId,task.detail,identity.scope,identity.user?.id,live?.environment,overviewRead,stage,trace,presentation,checkingAuthority,authorityCurrent]);
   useFocusEffect(useCallback(()=>{active.current=true;void load(true);return()=>{active.current=false;++loadSequence.current;};},[load]));
   useEffect(() => { if (loaded && result.status === 'ready') trace?.ready('repair-overview'); }, [loaded,result.status,trace]);
   const pending=history.find(c=>!['CONFIRMED','REJECTED'].includes(c.phase));
@@ -691,6 +704,13 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
   // Server readback is available across devices; it does not grant mutation authority.
   const serverSubmitted=!!currentContext?.attempt?.attemptId&&!!currentContext.attempt.effectiveSubmissionId;
   const hasSubmittedField=isCrewResourceId(detail?.latestSubmissionId);
+  const hasSubmittedCloseout=hasSubmittedField && detail?.status==='Submitted';
+  const recoveredSubmissionId=recoveredAttempt && sameRepairIdentity(recoveredAttempt.identity,live) &&
+    recoveredAttempt.payload.fieldSubmissionId===detail?.latestSubmissionId && recoveredAttempt.identity.assignmentId===detail.assignmentId &&
+    recoveredAttempt.identity.bindingId===currentContext?.bindingId && recoveredAttempt.identity.packageId===currentContext.packageId &&
+    recoveredAttempt.identity.itemId===currentContext.itemId && recoveredAttempt.itemVersion===currentContext.itemVersion &&
+    currentContext.status==='InProgress' && !currentContext.attempt ? recoveredAttempt.payload.fieldSubmissionId : null;
+  const localIntakeReady=!!finished&&draft?.command?.phase==='confirmed'&&!!draft.repairClaim;
   const hasLocalFieldEvidence=!!(draft?.measurements.length||draft?.captures.length);
   const showLocalCloseoutCounts=!serverSubmitted&&(!hasSubmittedField||hasLocalFieldEvidence);
   const preferSubmittedField=hasSubmittedField&&!hasLocalFieldEvidence;
@@ -709,6 +729,8 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
     pmAccepted?(fastTrack?'PM đã chấp nhận hồ sơ. Đây chưa phải xác nhận đóng hạng mục.':'PM đã chấp nhận hồ sơ. Đang chờ xác nhận nghiệm thu cuối.'):
     !currentContext?'Tải lại để xem kết quả đánh giá mới nhất.':
     serverSubmitted||intake?'Đang chờ PM đánh giá.':
+    hasSubmittedCloseout?(recoveredSubmissionId||localIntakeReady?'Đã gửi hồ sơ hiện trường. Chờ gửi hồ sơ hoàn tất cho quản lý.':
+      loaded?'Đã gửi hồ sơ hiện trường. Cần đối soát trước khi gửi hồ sơ hoàn tất.':'Đã gửi hồ sơ hiện trường. Đang đối chiếu điều kiện gửi hồ sơ hoàn tất.'):
     executionFinished?'Đã kết thúc thi công. Cần gửi hồ sơ để quản lý đánh giá.':'Chưa kết thúc thi công.';
   const activeHistory=history.filter(c=>!c.rejectionResolved);
   const rejectedCommand=activeHistory.find(c=>c.phase==='REJECTED');
@@ -735,6 +757,7 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
   };
   const run=async(action:'assessment'|'start'|'finish'|'claim'|'attempt'|'replay'|'resolve')=>{
     if(checkingAuthority||authorityCurrent?.()===false||lock.current)return;const i=currentRepairIdentity(task.projectId,task.id);if(!i)return;
+    if(action==='attempt'&&(!loaded||!!pending||rejected||!!intake||serverSubmitted||(!localIntakeReady&&!recoveredSubmissionId)))return;
     if(action==='assessment'&&fastTrack&&(!showAssessmentSubmit||assessmentDisabled||!historyIdentity||!sameRepairIdentity(historyIdentity,i)))return;
     if(action==='replay'&&(!confirmation||confirmation.key!==pending?.key||!sameRepairIdentity(confirmation.identity,i)))return;
     if(action==='resolve'&&(!confirmation||confirmation.kind!=='resolve'||confirmation.key!==rejectedCommand?.key||!sameRepairIdentity(confirmation.identity,i)))return;
@@ -760,7 +783,8 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
         }
         command=await prepareRepairAssessment(i,field);
       }else{
-        command=action==='replay'?pending:action==='start'?await prepareRepairStart(i):action==='finish'?await prepareRepairFinish(i):await prepareRepairAttempt(i);
+        command=action==='replay'?pending:action==='start'?await prepareRepairStart(i):action==='finish'?await prepareRepairFinish(i):
+          recoveredSubmissionId?await prepareRecoveredRepairAttempt(i,recoveredSubmissionId):await prepareRepairAttempt(i);
       }
       if(!command)throw Error('repair_command_missing');
       const receipt=await dispatchRepair(i,command.key);
@@ -775,8 +799,9 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
         setBusy(false);
         try{
           const rows=await readRepairHistory(i,undefined,true);
-          const field=await readRepairFieldDraft(i);
-          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id))){setHistory(rows);setDraft(field);}
+          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setHistory(rows);
+          const field=await readRepairFieldDraft(i).catch(()=>null);
+          if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))setDraft(field);
         }catch{/* Keep the error and disable new commands on failed reload. */if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id))){setLoaded(false);}}
         if(active.current&&sameRepairIdentity(i,currentRepairIdentity(task.projectId,task.id)))void result.reload();
       }
@@ -888,17 +913,17 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
     </>:null}
     {stage!=='progress'&&stage!=='overview'?<>
     <Card style={styles.repairWorkCard}>
-    <View style={styles.closeoutHeading}><View style={[styles.closeoutIcon,{backgroundColor:colors.accentSubtle}]}><MaterialIcons name={finalConfirmed?'verified':needsSupplement?'edit-note':pmAccepted?'check-circle':serverSubmitted||intake?'upload-file':'construction'} size={24} color={needsSupplement?colors.error:finalConfirmed||pmAccepted?colors.success:colors.primaryDark}/></View><Text style={[styles.progressTitle,styles.flex]}>{finalConfirmed?'Đã nghiệm thu cuối':needsSupplement?'Cần bổ sung':pmAccepted?'PM đã đánh giá':serverSubmitted||intake?'Đã gửi hồ sơ':draft?.command?.phase==='confirmed'?'Gửi hồ sơ hoàn tất':draft?.repairClaim?'Hoàn thiện ảnh sau sửa':'Thêm ảnh sau sửa'}</Text></View>
+    <View style={styles.closeoutHeading}><View style={[styles.closeoutIcon,{backgroundColor:colors.accentSubtle}]}><MaterialIcons name={finalConfirmed?'verified':needsSupplement?'edit-note':pmAccepted?'check-circle':serverSubmitted||intake||hasSubmittedCloseout?'upload-file':'construction'} size={24} color={needsSupplement?colors.error:finalConfirmed||pmAccepted?colors.success:colors.primaryDark}/></View><Text style={[styles.progressTitle,styles.flex]}>{finalConfirmed?'Đã nghiệm thu cuối':needsSupplement?'Cần bổ sung':pmAccepted?'PM đã đánh giá':serverSubmitted||intake?'Đã nộp cho quản lý đánh giá':hasSubmittedCloseout?'Đã gửi hồ sơ hiện trường':draft?.repairClaim?'Hoàn thiện ảnh sau sửa':'Thêm ảnh sau sửa'}</Text></View>
     <Text style={styles.hint}>{closeoutMessage}</Text>
     {stage==='closeout'&&currentContext?<CrewRepairExecutionReadback embedded showTechnicalDetails={false} context={currentContext} taskId={task.id} assignmentId={task.detail?.assignmentId}/>:null}
-    {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
+    {!finalConfirmed&&!pmAccepted&&!serverSubmitted&&!hasSubmittedCloseout?<>
     {!finished?<Text style={styles.hint}>{finishedOnServer?'Các bước thi công đã được máy chủ xác nhận. Tiếp tục gửi hồ sơ tại mục Đồng bộ.':'Ảnh sau sửa sẽ mở khi kết thúc thi công.'}</Text>:!intake&&!draft?.command&&!draft?.repairClaim?<Button appearance="warm" variant="primary" title="Chụp ảnh sau sửa" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||!!draft?.command} onPress={()=>void run('claim')}/>:null}
     </>:null}
-    {finishedOnServer&&!finished&&!serverSubmitted?<Button appearance="warm" title="Mở hàng đợi đồng bộ" variant="primary" disabled={busy}
+    {finishedOnServer&&!finished&&!serverSubmitted&&!hasSubmittedCloseout?<Button appearance="warm" title="Mở hàng đợi đồng bộ" variant="primary" disabled={busy}
       onPress={()=>router.push({pathname:CREW_SYNC_DETAILS,params:{section:'queue'}})}/>:null}
     {draft?.repairClaim&&!intake&&!serverSubmitted?<Button appearance="warm" variant={draft.command?.phase==='confirmed'?'text':'primary'} title="Mở ảnh và hồ sơ" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/field-review',params:{id:task.id,projectId:task.projectId}})}/>:null}
     {!finalConfirmed&&!pmAccepted&&!serverSubmitted?<>
-    {finished&&draft?.command?.phase==='confirmed'&&draft.repairClaim&&!intake?<Button appearance="warm" variant="primary" title="Gửi hồ sơ hoàn tất" disabled={busy||!loaded||!finished||!!pending||rejected||!!intake||draft?.command?.phase!=='confirmed'||!draft?.repairClaim} onPress={()=>void run('attempt')}/>:null}
+    {(localIntakeReady||recoveredSubmissionId)&&!intake?<Button appearance="warm" variant="primary" title="Gửi hồ sơ hoàn tất" disabled={busy||!loaded||checkingAuthority||!!pending||rejected} onPress={()=>void run('attempt')}/>:null}
     </>:null}
     </Card>
     </>:null}

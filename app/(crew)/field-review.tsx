@@ -415,7 +415,7 @@ function SubmittedRevisionScreen({ task, submissionId, latest = false }: { task:
         <SubmittedEvidence key={result.id} submission={result} projectId={task.projectId} busy={loading}/>
         <EarlierSubmissionLink task={task} parentId={result.parentId === result.id ? null : result.parentId}/>
         {latest && repair ? <Button appearance="warm" variant="secondary"
-          title={linked || repairDecided ? 'Xem hồ sơ hoàn tất' : 'Tiếp tục hồ sơ hoàn tất'}
+          title={linked || repairDecided ? 'Xem hồ sơ hoàn tất' : 'Kiểm tra và gửi hồ sơ hoàn tất'}
           onPress={() => {
             if (request.current?.signal.aborted || verified?.scope !== JSON.stringify(currentFieldContext(task.projectId, task.id))) return;
             router.push({ pathname: '/(crew)/complete', params: { id: task.id, projectId: task.projectId } });
@@ -1541,7 +1541,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {evidenceModel.canCapture&&!draft.repairClaim&&draft.command&&['confirmed','rejected'].includes(draft.command.phase)?<View style={styles.submitActions}><Button appearance="warm" variant="secondary" title="Đã xem kết quả — tạo nháp mới" disabled={busy} onPress={()=>void run('new')}/></View>:null}
 
       </>:null}
-      {serverLoaded&&latest&&repairContext?<Button appearance="warm" variant="secondary" title={displayedLink||finalConfirmed||repairAccepted?'Xem hồ sơ hoàn tất':'Tiếp tục hồ sơ hoàn tất'} disabled={busy||cancelling||loading} onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
+      {serverLoaded&&latest&&repairContext?<Button appearance="warm" variant="secondary" title={displayedLink||finalConfirmed||repairAccepted?'Xem hồ sơ hoàn tất':'Kiểm tra và gửi hồ sơ hoàn tất'} disabled={busy||cancelling||loading} onPress={()=>router.push({pathname:'/(crew)/complete',params:{id:task.id,projectId:task.projectId}})}/>:null}
       <Modal visible={!!deleteTarget} transparent animationType={reduced?'none':'fade'} onRequestClose={()=>setDeleteTarget(null)}>
         <View style={styles.modalBackdrop}><View style={styles.confirmModal} accessibilityViewIsModal>
         <Text style={styles.sectionTitle}>Xóa ảnh khỏi nháp?</Text>

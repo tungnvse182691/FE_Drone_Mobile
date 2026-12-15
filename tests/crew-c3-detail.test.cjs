@@ -116,7 +116,7 @@ test('C3 closeout reads submitted server attempt without a journal from another 
  const f=repairOverview({status:'Submitted',attempt:{attemptId:'attempt',effectiveSubmissionId:'submission',review:null}},[],'closeout');
  f.s.render();await f.s.flush();
  const text=JSON.stringify(f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children));
- assert.match(text,/Đã gửi hồ sơ/);assert.match(text,/Đang chờ PM đánh giá/);
+ assert.match(text,/Đã nộp cho quản lý đánh giá/);assert.match(text,/Đang chờ PM đánh giá/);
  assert.doesNotMatch(text,/Chưa kết thúc thi công|0 ảnh đã xác minh|Chưa có số đo/);
  for(const title of ['Chụp ảnh sau sửa','Gửi hồ sơ hoàn tất'])assert.equal(f.s.nodes().some(n=>n.props.title===title),false);
  assert.equal(f.mutations,0);f.s.unmount();

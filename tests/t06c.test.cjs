@@ -156,6 +156,110 @@ test('T06C attempt uses confirmed root claim GET hash and finish receipt, never 
  assert.equal(c.payload.executionFinishId,'11111111-1111-4111-8111-111111111111');
  const result=await h.workflow.dispatchRepair(h.identity,c.key,h.runtime);assert.equal(result.phase,'CONFIRMED');assert.equal(result.receipt.data.intakeReadiness,'INCOMPLETE');assert.equal(h.task.repairContext.status,'Submitted');
 });
+async function readyForRecovery() {
+ const h = await finishedForIntake();
+ const journal = load('src/api/crewRepairDraft.ts',{
+  './crewApi':h.api, './crewOfflineProtocol':load('src/api/crewOfflineProtocol.ts'),
+  '../offline/database':{openDatabase:()=>h.port,initDatabase:async()=>{}},
+ });
+ h.runtime.journal = i => journal.openRepairJournal(i,h.runtime.current);
+ const identity = h.switch();
+ const [, , finish] = await (await h.runtime.journal(identity)).history();
+ const finishAt = finish.receipt.data.verifiedOriginalAt;
+ const after = new Date(Date.parse(finishAt) + 1000).toISOString();
+ const received = new Date(Date.parse(after) + 1000).toISOString();
+ const due = new Date(Date.parse(received) + 86400000).toISOString();
+ h.claim.command.body.evidence[0].capturedAt = after;
+ const event = effectId => ({effectId,originalActorId:ids.actor,timeProvenance:'VERIFIED_ONLINE',verifiedOriginalAt:finishAt});
+ const ctx = h.task.repairContext;
+ ctx.executionTime = {bindingId:ids.bindingId,assignmentId:ids.assignmentId,taskId:ids.taskId,
+  start:event(ids.start),finish:event(finish.receipt.data.id),missingReasons:[]};
+ const read = {id:h.submissionId,taskId:ids.taskId,rootId:h.submissionId,parentId:null,revision:1,
+  contentHash:h.claim.result.contentHash,serverReceivedAt:received,originalReviewDueAt:due,
+  readiness:'INCOMPLETE',missingReasons:['AFTER_ATTEMPT_BINDING_UNAVAILABLE'],
+  captureType:'REPAIR_CLAIM',repaired:true,unrepairedReason:null,measurements:h.body.measurements,evidence:h.body.evidence,
+  evidenceReferences:[{evidenceLinkId:ids.upload,captureOriginId:ids.capture,fileId:ids.file,
+   originalActorId:ids.actor,checksumSha256:'a'.repeat(64),offlineAdmissionId:null,grantId:null}]};
+ h.runtime.api.getFieldSubmissionDetailReal = async () => ({data:{currentRepair:{itemId:ctx.itemId,bindingId:ctx.bindingId,
+  itemVersion:ctx.itemVersion,attemptId:ctx.attempt?.attemptId??null,effectiveSubmissionId:ctx.attempt?.effectiveSubmissionId??null,
+  isEffectiveSubmission:!!ctx.attempt},...structuredClone(read)}});
+ const send = h.runtime.api.submitRepairAttemptReal;
+ h.runtime.api.submitRepairAttemptReal = async (...args) => {
+  const response = await send(...args);
+  ctx.attempt = {attemptId:response.data.attemptId,effectiveSubmissionId:h.submissionId,review:null};
+  response.data.originalReviewDueAt = due;
+  return response;
+ };
+ return {...h,identity,read,due};
+}
+for(const retained of ['archived','absent'])test('T06C recovered intake uses the server root with '+retained+' FIELD draft',async()=>{
+ const h = await readyForRecovery();
+ if(retained==='absent') h.runtime.fieldDraft = async () => null;
+ await assert.rejects(h.workflow.prepareRepairAttempt(h.identity,h.runtime),/repair_claim_required/);
+ const read = await h.workflow.readRecoveredRepairAttempt(h.identity,h.runtime);
+ assert.equal(h.attemptCalls.length,0);
+ const c = await h.workflow.prepareRecoveredRepairAttempt(h.identity,h.submissionId,h.runtime);
+ const saved = await (await h.runtime.journal(h.identity)).read(c.key);
+ assert.equal(saved.phase,'PREPARED');
+ assert.equal(saved.fieldReviewDueAt,h.due);
+ assert.equal(saved.ifMatch,'"AAAAAAAAAAM="');
+ assert.deepEqual({...saved.payload},{...read.payload});
+ const result = await h.workflow.dispatchRepair(h.identity,c.key,h.runtime);
+ assert.equal(result.phase,'CONFIRMED');
+ assert.equal(h.task.repairContext.attempt.effectiveSubmissionId,h.submissionId);
+ assert.equal(h.task.repairContext.attempt.review,null);
+ assert.equal(h.attemptCalls.length,1);
+});
+test('T06C recovered intake reconciles before exact replay and keeps a real receipt',async()=>{
+ const h = await readyForRecovery(), send = h.runtime.api.submitRepairAttemptReal;
+ const c = await h.workflow.prepareRecoveredRepairAttempt(h.identity,h.submissionId,h.runtime);
+ let receipt;
+ h.runtime.api.submitRepairAttemptReal = async (...args) => {receipt=await send(...args);throw Error('lost response');};
+ await assert.rejects(h.workflow.dispatchRepair(h.identity,c.key,h.runtime),/lost response/);
+ assert.equal((await (await h.runtime.journal(h.identity)).read(c.key)).phase,'PENDING');
+ await assert.rejects(h.workflow.prepareRecoveredRepairAttempt(h.identity,h.submissionId,h.runtime),/repair_history_requires_reconciliation/);
+ h.runtime.api.submitRepairAttemptReal = async (...args) => {assert.deepEqual(structuredClone(args),structuredClone(h.attemptCalls[0]));return receipt;};
+ assert.equal((await h.workflow.dispatchRepair(h.identity,c.key,h.runtime)).phase,'CONFIRMED');
+});
+for(const [label,change] of [
+ ['assignment binding',h=>h.read.currentRepair={...h.task.repairContext,bindingId:ids.first}],
+ ['root revision',h=>h.read.revision=2],
+ ['content hash',h=>h.read.contentHash='c'.repeat(64)],
+ ['evidence actor',h=>h.read.evidenceReferences[0].originalActorId=ids.first],
+ ['finish identity',h=>h.task.repairContext.executionTime.finish.effectId=ids.first],
+ ['review clock',h=>h.read.originalReviewDueAt=h.read.serverReceivedAt],
+ ['pending FIELD',h=>h.claim.command.phase='acknowledged'],
+])test('T06C recovered intake blocks '+label,async()=>{
+ const h = await readyForRecovery();
+ change(h);
+ await assert.rejects(h.workflow.prepareRecoveredRepairAttempt(h.identity,h.submissionId,h.runtime));
+ assert.equal(h.attemptCalls.length,0);
+ assert.equal((await (await h.runtime.journal(h.identity)).history()).length,3);
+});
+test('T06C recovered intake never confirms a receipt with different attempt readback',async()=>{
+ const h = await readyForRecovery(), send = h.runtime.api.submitRepairAttemptReal;
+ const c = await h.workflow.prepareRecoveredRepairAttempt(h.identity,h.submissionId,h.runtime);
+ h.runtime.api.submitRepairAttemptReal = async (...args) => {
+  const response = await send(...args);
+  h.task.repairContext.attempt.attemptId = ids.first;
+  return response;
+ };
+ await assert.rejects(h.workflow.dispatchRepair(h.identity,c.key,h.runtime),/repair_reconciliation_pending/);
+ assert.equal((await (await h.runtime.journal(h.identity)).read(c.key)).phase,'ACKNOWLEDGED');
+ await assert.rejects(h.workflow.dispatchRepair(h.identity,c.key,h.runtime),/repair_reconciliation_pending/);
+ assert.equal(h.attemptCalls.length,1);
+});
+for(const [label,change] of [
+ ['changed FIELD content hash',h=>{h.read.contentHash='c'.repeat(64);h.claim.result.contentHash=h.read.contentHash;}],
+ ['changed item version',h=>h.task.repairContext.itemVersion='AAAAAAAAAAQ='],
+])test('T06C recovered intake blocks first dispatch with '+label,async()=>{
+ const h = await readyForRecovery();
+ const c = await h.workflow.prepareRecoveredRepairAttempt(h.identity,h.submissionId,h.runtime);
+ change(h);
+ await assert.rejects(h.workflow.dispatchRepair(h.identity,c.key,h.runtime),/repair_claim_source_changed|repair_stale_assessment/);
+ assert.equal((await (await h.runtime.journal(h.identity)).read(c.key)).phase,'PREPARED');
+ assert.equal(h.attemptCalls.length,0);
+});
 for(const [label,change] of [
  ['MEASUREMENT',h=>h.claim.command.body.captureType='MEASUREMENT'],['wrong hash',h=>h.claim.result.contentHash='c'.repeat(64)],
  ['wrong binding',h=>h.task.repairContext.bindingId=ids.first],['not submitted',h=>h.task.status='InProgress'],

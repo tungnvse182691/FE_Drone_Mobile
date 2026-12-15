@@ -18,6 +18,8 @@ export type RepairOperation = 'assessment' | 'start' | 'finish' | 'attempt' | 's
 export interface RepairIntent {
   identity: RepairCommandIdentity; operation: RepairOperation; key: string;
   itemVersion: string; payload: Record<string, unknown>;
+  /** Original PM deadline observed in API-096 when recovering an online FIELD submission. */
+  fieldReviewDueAt?: string;
 }
 export interface RepairJournalRecord extends RepairIntent {
   schema: 1; phase: 'PREPARED' | 'PENDING' | 'ACKNOWLEDGED' | 'CONFIRMED' | 'REJECTED'; ifMatch: string;
@@ -168,11 +170,14 @@ function snapshot(intent: RepairIntent): RepairJournalRecord {
   if (![intent.identity.packageId,intent.identity.itemId,intent.identity.bindingId,intent.identity.assignmentId].every(isCrewResourceId) ||
       !isRepairItemVersion(intent.itemVersion) || !/^[A-Za-z0-9._:-]{1,128}$/.test(intent.key) ||
       !['assessment','start','finish','attempt','supplement'].includes(intent.operation) ||
-      !intent.payload || Array.isArray(intent.payload) || typeof intent.payload !== 'object') throw new Error('repair_intent_invalid');
+      !intent.payload || Array.isArray(intent.payload) || typeof intent.payload !== 'object' ||
+      (intent.fieldReviewDueAt !== undefined && (intent.operation !== 'attempt' ||
+        typeof intent.fieldReviewDueAt !== 'string' || !Number.isFinite(Date.parse(intent.fieldReviewDueAt))))) throw new Error('repair_intent_invalid');
   // Select fields explicitly; callers cannot persist arbitrary auth state alongside an intent.
   const { actor,scope,environment,projectId,taskId,packageId,itemId,bindingId,assignmentId } = intent.identity;
   return JSON.parse(canonical({ schema: 1, phase: 'PREPARED', identity: { actor,scope,environment,projectId,taskId,packageId,itemId,bindingId,assignmentId },
-    operation: intent.operation, key: intent.key, itemVersion: intent.itemVersion, ifMatch: `"${intent.itemVersion}"`, payload: intent.payload }));
+    operation: intent.operation, key: intent.key, itemVersion: intent.itemVersion, ifMatch: `"${intent.itemVersion}"`, payload: intent.payload,
+    ...(intent.fieldReviewDueAt !== undefined ? { fieldReviewDueAt: intent.fieldReviewDueAt } : {}) }));
 }
 function decode(payload: string): RepairJournalRecord {
   try {
@@ -331,7 +336,7 @@ export async function openRepairJournal(identity: RepairIdentity,
               (v.outcome as OfflineRecord)?.stage==='PRE_EXECUTION'&&(v.outcome as OfflineRecord)?.firstStartId===
                 (record.operation==='start'?record.payload.fieldFirstStartId:stored.find(r=>r.operation==='start')?.payload.fieldFirstStartId)));
         });
-        if (signedRepair.some(r => r.phase !== 'RECONCILED')) throw Error('repair_signed_command_pending');
+        if (signedRepair.some(r => r.phase !== 'RECONCILED') || (record.fieldReviewDueAt && signedRepair.length)) throw Error('repair_signed_command_pending');
         if (!onlineFollowup && !hybridAssessment && signedRepair.length && record.operation !== 'finish')
           throw Error('repair_signed_command_pending');
         const existing = stored.find(r => !['CONFIRMED','REJECTED'].includes(r.phase));

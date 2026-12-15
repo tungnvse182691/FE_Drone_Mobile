@@ -328,7 +328,7 @@ test('FIELD Completed alone never implies final repair acceptance',async()=>{
 
 test('FIELD a saved claim awaiting formal intake offers the existing closeout route without resubmitting',async()=>{
  const h=await mounted({previous:true,incomplete:true,repairContext:{status:'InProgress'}});
- const action=h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Tiếp tục hồ sơ hoàn tất');
+ const action=h.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Kiểm tra và gửi hồ sơ hoàn tất');
  assert.ok(action);assert.equal(action.props.disabled,false);
  h.s.unmount();
 });
