@@ -50,3 +50,65 @@ export function createEvidencePreviewFiles<T>(dispose: (value: T) => void, reten
     },
   };
 }
+
+const REPORTER_RETAINED_PREFIX = 'reporter-retained-v1-';
+const REPORTER_TEMP_NAME = /^reporter-preview-v1-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg))$/i;
+const REPORTER_RETAINED_NAME = /^reporter-retained-v1-[a-f0-9]{64}-[a-f0-9]{64}-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg)$/i;
+
+/** App-cache copies of private Reporter downloads. Age is measured from the
+ * download write so opening the file cannot extend its lifetime. */
+export function createReporterPreviewFiles(maxBytes: number, retentionMs = 10 * 60_000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function sweep(partition?: string, limit = MAX_RETAINED) {
+    clearTimeout(timer);
+    const now = Date.now();
+    const kept: { file: File; expires: number }[] = [];
+    let trimmed = true;
+    const remove = (file: File) => {
+      removeEvidencePreviewFile(file);
+      if (file.exists) trimmed = false;
+    };
+    try {
+      for (const file of Paths.cache.list()) {
+        if (!(file instanceof File) || !REPORTER_RETAINED_NAME.test(file.name)) continue;
+        const modified = file.modificationTime ?? 0;
+        const size = file.size;
+        const expires = modified + retentionMs;
+        if (modified <= 0 || modified > now || expires <= now || size <= 0 || size > maxBytes ||
+            (partition && !file.name.startsWith(REPORTER_RETAINED_PREFIX + partition + '-'))) {
+          remove(file);
+        } else kept.push({ file, expires });
+      }
+      kept.sort((a, b) => b.expires - a.expires);
+      for (const { file } of kept.splice(limit)) remove(file);
+    } catch { trimmed = false; }
+    const oldest = kept.at(-1);
+    if (oldest) timer = setTimeout(() => sweep(), Math.max(1, oldest.expires - Date.now()));
+    if (trimmed) return kept.map(({ file }) => file);
+  }
+
+  const prefix = (partition: string, key: string) => `${REPORTER_RETAINED_PREFIX}${partition}-${key}-`;
+  return {
+    sweep,
+    find(partition: string, key: string) {
+      return sweep(partition)?.find(file => file.name.startsWith(prefix(partition, key)));
+    },
+    keep(partition: string, key: string, file: File) {
+      const name = REPORTER_TEMP_NAME.exec(file.name)?.[1];
+      if (!name || file.size <= 0 || file.size > maxBytes) return;
+      try {
+        if (!sweep(partition, MAX_RETAINED - 1)) return;
+        // Same-directory rename keeps the original bytes and avoids a second copy.
+        file.rename(prefix(partition, key) + name);
+        sweep(partition);
+        return file;
+      } catch { /* The caller can still use the transient download. */ }
+    },
+    discard(file: File) {
+      removeEvidencePreviewFile(file);
+      sweep();
+    },
+    clear() { sweep(undefined, 0); },
+  };
+}

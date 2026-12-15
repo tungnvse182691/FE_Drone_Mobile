@@ -21,11 +21,17 @@ function loadPreviewModule(name, modules, timers = {}) {
 
 function previewFiles() {
   const files = new Map();
-  const Paths = { cache: 'file:///private/cache/' };
+  const cache = 'file:///private/cache/';
+  const modified = new Map();
+  const Paths = { cache: { toString: () => cache, list: () =>
+    [...files.keys()].filter(uri => uri.startsWith(cache)).map(uri => new File(uri)) } };
   class File {
     constructor(directory, name) {
       this.uri = name === undefined ? directory : directory + name;
     }
+    get name() { return this.uri.split('/').at(-1); }
+    get extension() { return path.extname(this.name); }
+    get modificationTime() { return modified.get(this.uri) ?? 0; }
     get exists() { return files.has(this.uri); }
     get size() { return files.get(this.uri)?.length ?? 0; }
     async bytes() { return Uint8Array.from(files.get(this.uri)); }
@@ -35,13 +41,25 @@ function previewFiles() {
       await Promise.resolve();
       assert.ok(this.exists);
       files.set(this.uri, Buffer.concat([files.get(this.uri), Buffer.from(bytes)]));
+      modified.set(this.uri, Date.now());
     }
     writableStream() {
       return new WritableStream({ write: chunk => this.write(chunk) });
     }
-    delete() { assert.ok(files.delete(this.uri)); }
+    rename(name) {
+      const destination = this.uri.slice(0, this.uri.lastIndexOf('/') + 1) + name;
+      assert.ok(this.exists && !files.has(destination));
+      files.set(destination, files.get(this.uri));
+      modified.set(destination, this.modificationTime);
+      this.delete();
+      this.uri = destination;
+    }
+    delete() { assert.ok(files.delete(this.uri)); modified.delete(this.uri); }
   }
-  return { files, modules: { 'expo-file-system': { File, Paths }, 'expo-crypto': { randomUUID } } };
+  return { files, modified, modules: { 'expo-file-system': { File, Paths }, 'expo-crypto': {
+    randomUUID, CryptoDigestAlgorithm: { SHA256: 'sha256' },
+    digestStringAsync: async (algorithm, text) => require('node:crypto').createHash(algorithm).update(text).digest('hex'),
+  } } };
 }
 
 function previewTransport(respond, calls) {

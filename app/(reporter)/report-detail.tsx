@@ -233,7 +233,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication, source, vie
   const focused = useRef<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const preview = useRef<ReporterEvidencePreview | null>(null);
-  const decode = useRef<(() => void) | undefined>(undefined);
+  const decode = useRef<((dimensions?: { width: number; height: number }) => void) | undefined>(undefined);
   const reset = useCallback(() => {
     if (viewer.current === reset) viewer.current = null;
     requestRef.current?.abort(); requestRef.current = null;
@@ -297,7 +297,13 @@ function EvidencePreview({ scope, reportId, evidenceId, publication, source, vie
       failed ? <><MaterialIcons name="refresh" size={22} color={colors.error} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>{failed} Thử lại</Text></> : <>
         {uri ? <Image source={{ uri }}
           style={styles.previewImage} resizeMode="cover" accessibilityLabel={publication ? 'Ảnh bằng chứng được chia sẻ cho phản ánh này' : 'Ảnh bằng chứng riêng tư'}
-          onLoad={() => { if (preview.current?.uri === uri) { decode.current?.(); decode.current = undefined; setImageLoaded(true); } }}
+          onLoad={(event) => {
+            if (preview.current?.uri !== uri) return;
+            const image = event?.nativeEvent?.source;
+            decode.current?.(image && { width: image.width, height: image.height });
+            decode.current = undefined;
+            setImageLoaded(true);
+          }}
           onError={failDecode} /> : null}
         {!imageLoaded ? <View style={styles.previewLoading}><ActivityIndicator color={colors.secondary} /><Text accessibilityLiveRegion="polite" style={typography.caption}>{!uri && state.percent ? `Đang tải ảnh… ${state.percent}%` : 'Đang tải ảnh…'}</Text></View> : null}
       </>}

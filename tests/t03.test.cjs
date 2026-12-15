@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=r
 const {QueryClient,InfiniteQueryObserver}=require('@tanstack/react-query');
 const {loadPreviewModule,previewFiles,previewTransport}=require('./helpers/reporter-preview-files.cjs');
 function harness(){
-  const {files,modules}=previewFiles();
+  const {files,modified:previewModified,modules}=previewFiles();
   const calls=[];let respond=async()=>({data:{items:[],nextCursor:null},headers:{}});
   const {apiClient,fetch,fetchCalls}=previewTransport((...args)=>respond(...args),calls);
   modules['expo/fetch']={fetch};
@@ -21,15 +21,16 @@ function harness(){
     if(name==='./authRateLimit')return require('./helpers/roadfe-screen.cjs').harness().load('src/api/authRateLimit.ts');
     throw Error(name);
   }});
-  return {api:module.exports,calls,files,modules,fetchCalls,respond:fn=>{respond=fn;}};
+  return {api:module.exports,calls,files,modified: previewModified,modules,fetchCalls,respond:fn=>{respond=fn;}};
 }
 test('T03 retains only authorized versioned private bytes and discards them on authority loss',async()=>{
   const h=harness(), bytes=Uint8Array.of(1,2,3);
   const checksumSha256=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
   const scope=JSON.stringify(['actor-a','session-a']), source={scope,fileId:'file',fileVersion:'version'};
   let auth={token:scope,user:{id:'actor-a'}}, notify, reads=0, status='VERIFIED';
-  const cache=loadPreviewModule('reporterEvidencePreview',{
+  const restartCache = () => loadPreviewModule('reporterEvidencePreview',{
     ...h.modules,
+    './evidencePreviewFiles': loadPreviewModule('evidencePreviewFiles', h.modules, { setTimeout() {}, clearTimeout() {} }),
     '../store/auth':{useAuthStore:{getState:()=>auth,subscribe:fn=>{notify=fn;}}},
     './authApi':{passwordSessionIdentity:token=>token},
     './client':{apiClient:{defaults:{baseURL:'qa'}}},
@@ -42,8 +43,11 @@ test('T03 retains only authorized versioned private bytes and discards them on a
   });
   h.respond(async path=>path==='/reports/r' ? {data:{id:'r',evidence:[{id:'e',...source}]},headers:{}} :
     {status:200,data:bytes.buffer,headers:{'content-type':'image/jpeg'}});
+  let cache = restartCache();
   const open=()=>cache.openPrivateReportPreview('r','e',source);
-  const first=await open();first.release();
+  const first=await open();
+  assert.match(first.uri, /\/reporter-retained-v1-/);
+  cache = restartCache();
   const second=await open();second.release();
   assert.equal(second.uri,first.uri);
   assert.equal(h.fetchCalls.length,1);
@@ -53,7 +57,16 @@ test('T03 retains only authorized versioned private bytes and discards them on a
   assert.equal(h.files.size,0);
   assert.equal(h.fetchCalls.length,1);
   status='VERIFIED';
+  const corrupt = await open();
+  h.files.set(corrupt.uri, Buffer.from([3, 2, 1]));
+  const repaired = await open();
+  assert.notEqual(repaired.uri, corrupt.uri);
+  assert.equal(h.files.has(corrupt.uri), false);
+  h.modified.set(repaired.uri, Date.now() - 11 * 60_000);
   const last=await open();last.release();
+  assert.notEqual(last.uri, repaired.uri);
+  assert.equal(h.files.has(repaired.uri), false);
+  assert.equal(h.fetchCalls.length,4);
   auth={token:JSON.stringify(['actor-b','session-b']),user:{id:'actor-b'}};notify();
   await assert.rejects(open(),/reporter_preview_cancelled/);
   assert.equal(h.files.size,0);

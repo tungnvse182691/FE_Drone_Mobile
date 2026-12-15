@@ -1,10 +1,11 @@
 import { File, Paths } from 'expo-file-system';
+import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import { useAuthStore } from '../store/auth';
 import type { ReporterLocalPreview } from '../store/reporterEvidence';
 import type { CrewEvidencePreviewTrace } from '../utils/crewEvidencePreviewTrace';
 import { passwordSessionIdentity } from './authApi';
 import { apiClient } from './client';
-import { createEvidencePreviewFiles } from './evidencePreviewFiles';
+import { createReporterPreviewFiles } from './evidencePreviewFiles';
 import { EVIDENCE_PHOTO_MAX_BYTES, evidenceMetadataRequest } from './evidencePreviewTransport';
 import { downloadReportEvidenceReal, getOwnReportReal, type ReporterEvidencePreview } from './reporterApi';
 import { getReporterFileMetadata, isReporterSession, sha256HexOfBytes } from './uploads';
@@ -16,9 +17,26 @@ function reporterPartition() {
     ? { scope, environment: apiClient.defaults.baseURL ?? '' } : null;
 }
 
-type Retained = { partition: string; preview: ReporterEvidencePreview };
-const previews = createEvidencePreviewFiles<Retained>(entry => entry.preview.release(), 10 * 60_000);
-useAuthStore.subscribe(() => previews.clear(entry => entry.partition !== JSON.stringify(reporterPartition())));
+const previews = createReporterPreviewFiles(EVIDENCE_PHOTO_MAX_BYTES);
+let previousPartition = JSON.stringify(reporterPartition());
+let initialized = false;
+function updatePreviewSession() {
+  const context = reporterPartition();
+  const partition = JSON.stringify(context);
+  if (previousPartition !== 'null' && previousPartition !== partition) previews.clear();
+  previousPartition = partition;
+  if (!initialized && useAuthStore.getState().authReady) {
+    initialized = true;
+    if (context) previews.sweep();
+    else previews.clear();
+  }
+}
+useAuthStore.subscribe(updatePreviewSession);
+updatePreviewSession();
+
+function retainedPreview(file: File, mediaType: string): ReporterEvidencePreview {
+  return { uri: file.uri, mediaType, release() {}, discard: () => previews.discard(file) };
+}
 
 function originalFile(original?: ReporterLocalPreview): File | undefined {
   if (!original || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(jpg|png)$/i.test(original.fileName) ||
@@ -54,13 +72,19 @@ export async function openPrivateReportPreview(reportId: string, evidenceId: str
   const sameSession = () => context?.scope === source.scope && JSON.stringify(reporterPartition()) === partition;
   const check = () => { if (signal?.aborted || !sameSession()) throw Error('reporter_preview_cancelled'); };
   check();
-  const key = JSON.stringify([partition, reportId, evidenceId, source.fileId, source.fileVersion]);
-  const retained = previews.take(key);
-  let preview = retained?.preview;
+  const endLookup = trace?.begin('cache-lookup');
+  const [partitionKey, key] = await Promise.all([
+    digestStringAsync(CryptoDigestAlgorithm.SHA256, partition),
+    digestStringAsync(CryptoDigestAlgorithm.SHA256, JSON.stringify([reportId, evidenceId, source.fileId, source.fileVersion])),
+  ]);
+  check();
+  let cached = previews.find(partitionKey, key);
+  const original = source.localPreview;
+  const originalBytes = originalFile(original);
+  endLookup?.();
+  let download: ReporterEvidencePreview | undefined;
   try {
-    const original = source.localPreview;
-    const originalBytes = originalFile(original);
-    if (preview || originalBytes) {
+    if (cached || originalBytes) {
       const end = trace?.begin('cache-authority');
       try {
         const endReport = trace?.begin('report-authority');
@@ -75,7 +99,8 @@ export async function openPrivateReportPreview(reportId: string, evidenceId: str
           throw Error('reporter_preview_access');
         }
         if (metadata?.id !== source.fileId || metadata.status !== 'VERIFIED' || metadata.version !== source.fileVersion ||
-            !metadata.checksumSha256 || !/^[a-f0-9]{64}$/i.test(metadata.checksumSha256)) {
+            !metadata.checksumSha256 || !/^[a-f0-9]{64}$/i.test(metadata.checksumSha256) ||
+            (metadata.mediaType !== 'image/jpeg' && metadata.mediaType !== 'image/png')) {
           throw Error('reporter_preview_access');
         }
         const { sizeBytes, mediaType } = metadata;
@@ -83,43 +108,34 @@ export async function openPrivateReportPreview(reportId: string, evidenceId: str
         if (original && originalBytes && original.mediaType === mediaType && original.sizeBytes === sizeBytes &&
             original.checksumSha256 === digest && await matchesBytes(originalBytes, sizeBytes, digest, check, trace)) {
           check();
-          preview?.release();
+          if (cached) previews.discard(cached);
           trace?.log('local-hit', { bytes: sizeBytes });
           // The upload original outlives the viewer. Only disposable copies are evicted.
           return { uri: originalBytes.uri, mediaType, release() {} };
         }
         check();
-        if (preview && (mediaType !== preview.mediaType || !Number.isSafeInteger(sizeBytes) ||
-            sizeBytes <= 0 || sizeBytes > EVIDENCE_PHOTO_MAX_BYTES ||
-            !await matchesBytes(new File(preview.uri), sizeBytes, digest, check, trace))) {
-          preview.release();
-          preview = undefined;
+        if (cached) {
+          if (cached.extension === (mediaType === 'image/png' ? '.png' : '.jpg') &&
+              Number.isSafeInteger(sizeBytes) && sizeBytes > 0 && sizeBytes <= EVIDENCE_PHOTO_MAX_BYTES &&
+              await matchesBytes(cached, sizeBytes, digest, check, trace) && cached.exists) {
+            check();
+            trace?.log('cache-hit');
+            return retainedPreview(cached, mediaType);
+          }
+          previews.discard(cached);
+          cached = undefined;
         }
       } finally { end?.(); }
     }
     check();
-    trace?.log(preview ? 'cache-hit' : 'cache-miss');
-    const result = preview ?? await downloadReportEvidenceReal(reportId, evidenceId, signal, onProgress, trace);
-    preview = result;
+    trace?.log('cache-miss');
+    download = await downloadReportEvidenceReal(reportId, evidenceId, signal, onProgress, trace);
     check();
-    let released = false;
-    return {
-      uri: result.uri,
-      mediaType: result.mediaType,
-      release() {
-        if (released) return;
-        released = true;
-        if (sameSession()) previews.keep(key, { partition, preview: result });
-        else result.release();
-      },
-      discard() {
-        if (released) return;
-        released = true;
-        result.release();
-      },
-    };
+    const retained = previews.keep(partitionKey, key, new File(download.uri));
+    return retained ? retainedPreview(retained, download.mediaType) : download;
   } catch (error) {
-    preview?.release();
+    if (cached) previews.discard(cached);
+    download?.release();
     throw error;
   }
 }

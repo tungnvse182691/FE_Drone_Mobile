@@ -12,7 +12,7 @@ export function createCrewEvidencePreviewTrace(role: 'Crew' | 'Reporter' = 'Crew
     log,
     begin(stage: string, fields: object = {}) {
       const started = performance.now();
-      return () => log(stage, { ...fields, durationMs: Math.round(performance.now() - started) });
+      return (result: object = {}) => log(stage, { ...fields, ...result, durationMs: Math.round(performance.now() - started) });
     },
   };
 }
