@@ -5,6 +5,7 @@ import {
   sameOfflinePartition,
   type CrewR4VerifiedSource,
   type OfflineJournalRecord,
+  type TerminalOfflineItem,
   type VerifiedOfflineItem,
 } from '../api/crewOfflineJournal';
 import {
@@ -192,7 +193,7 @@ function isDurableV3Item(
   item: OfflineItemReceipt | undefined,
   descriptor: OfflineRecord,
   operation: OfflineRecord,
-): item is OfflineItemReceipt {
+): boolean {
   if (!item) return false;
   const capture = operation.crewCapture as { captureOriginId?: string; clientResultId?: string } | undefined;
   const outcome = item.outcome as { captureOriginId?: string; clientResultId?: string } | null | undefined;
@@ -221,6 +222,17 @@ function toVerifiedObservation(item: OfflineItemReceipt, serverBatchId: string):
     serverReceivedAt: item.serverReceivedAt,
     serverBatchId,
   };
+}
+
+function isUncommittedV3Item(item: OfflineItemReceipt, descriptor: OfflineRecord): boolean {
+  return item.originId === descriptor.originId && item.kind === descriptor.kind &&
+    (item.effectId === null || item.effectId === descriptor.effectId) &&
+    item.canonicalOriginId === null && item.durableAcknowledgment === false &&
+    Number.isFinite(Date.parse(item.serverReceivedAt));
+}
+
+function v3TerminalState(state: string): state is TerminalOfflineItem['state'] {
+  return state === 'REJECTED' || state === 'CONFLICT' || state === 'STALE_SNAPSHOT';
 }
 
 /**
@@ -380,20 +392,44 @@ export async function reconcileSignedCrewCaptureBatch(
 
   const journal = await openOfflineJournal(authority);
   let next = record;
-  let verifiedCount = 0;
+  let resolvedCount = 0;
 
   for (const d of descriptors) {
     const op = operationsByOrigin.get(String(d.originId))!;
     const a = received.items.find((i) => i.originId === d.originId);
     const b = readback.items.find((i) => i.originId === d.originId);
-    if (!isDurableV3Item(a, d, op) || !isDurableV3Item(b, d, op) || a.canonicalOriginId !== b.canonicalOriginId) {
-      throw Error('offline_capture_v3_readback_mismatch');
+    if (!a || !b) throw Error('offline_capture_v3_readback_mismatch');
+    const wasPending = a.state === 'PENDING_DEPENDENCY' && isUncommittedV3Item(a, d);
+    if (isDurableV3Item(b, d, op)) {
+      if (!wasPending && (!isDurableV3Item(a, d, op) || a.canonicalOriginId !== b.canonicalOriginId)) {
+        throw Error('offline_capture_v3_readback_mismatch');
+      }
+      next = await journal.checkpoint(next, [toVerifiedObservation(b, received.batchId)]);
+    } else {
+      if (!isUncommittedV3Item(a, d) || !isUncommittedV3Item(b, d)) {
+        throw Error('offline_capture_v3_readback_mismatch');
+      }
+      if (wasPending && b.state === 'PENDING_DEPENDENCY') continue;
+      if (!v3TerminalState(b.state) || (!wasPending && (a.state !== b.state || a.code !== b.code))) {
+        throw Error('offline_capture_v3_readback_mismatch');
+      }
+      const origin = await readOfflineResource<OfflineItemReceipt>(authority, record.projectId, 'origins', String(d.originId));
+      crewReadGuard(authority);
+      if (!origin || !isUncommittedV3Item(origin, d) || origin.state !== b.state || origin.code !== b.code ||
+        Date.parse(origin.serverReceivedAt) !== Date.parse(b.serverReceivedAt) ||
+        (origin.admission && origin.admission.batchId !== received.batchId)) {
+        throw Error('offline_origin_readback_mismatch');
+      }
+      next = await journal.checkpointTerminal(next, {
+        originId: b.originId, kind: b.kind, effectId: String(d.effectId), serverBatchId: received.batchId,
+        state: b.state, code: b.code, serverReceivedAt: b.serverReceivedAt,
+      });
     }
-    next = await journal.checkpoint(next, [toVerifiedObservation(b, received.batchId)]);
-    verifiedCount += 1;
+    resolvedCount += 1;
   }
 
-  return verifiedCount === descriptors.length ? journal.transition(next, 'RECONCILED', readback) : next;
+  // Batch reconciliation can include terminal refusals. Only verifiedItems authorize evidence admission.
+  return resolvedCount === descriptors.length ? journal.transition(next, 'RECONCILED', readback) : next;
 }
 
 /**
@@ -439,7 +475,7 @@ export async function sendSignedCrewCaptureBatch(
     }
 
     if (current.phase === 'RECONCILED') return current;
-    if (current.phase === 'RECEIVED') return reconcileSignedCrewCaptureBatch(current, authority);
+    if (current.phase === 'RECEIVED') return await reconcileSignedCrewCaptureBatch(current, authority);
     if (current.phase === 'IN_FLIGHT') {
       if (options.recoverOrphanedInFlight !== true) {
         throw Error('offline_capture_v3_in_flight_active');
@@ -452,7 +488,7 @@ export async function sendSignedCrewCaptureBatch(
 
     const received = await dispatchOfflineIntent(current, authority);
     crewReadGuard(authority);
-    return reconcileSignedCrewCaptureBatch(received, authority);
+    return await reconcileSignedCrewCaptureBatch(received, authority);
   } finally {
     inFlightV3SendKeys.delete(sendKey);
   }

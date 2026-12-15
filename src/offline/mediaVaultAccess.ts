@@ -106,11 +106,11 @@ export function openMediaVaultAccess(identity: MediaVaultIdentity, current: () =
     } catch (error) { bytes.fill(0); throw error; }
   };
   return {
-    seal: async (sourceUri: string, expected: {sizeBytes: number; checksumSha256: string}): Promise<MediaVaultReference> => {
+    seal: async (sourceUri: string, expected: {sizeBytes: number; checksumSha256: string}, reservedAssetId?: string): Promise<MediaVaultReference> => {
       guard(); const {sizeBytes,checksumSha256} = expected;
       if (!hash(checksumSha256) || typeof sourceUri !== 'string' || !sourceUri.startsWith('file:///') || !size(sizeBytes))
         throw Error('media_source_invalid');
-      const assetId = ports.uuid();
+      const assetId = reservedAssetId ?? ports.uuid();
       if (!uuid(assetId)) throw Error('media_reference_invalid');
       const capability = await ports.native.prepareMediaKey(binding); guard();
       if (capability.available !== true) throw Error('media_key_unavailable');

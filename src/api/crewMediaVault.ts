@@ -29,11 +29,11 @@ async function withVault<T>(owner: Owner, isCurrent: () => boolean,
   } finally { unsubscribe(); }
 }
 /** Seal new copies only. Preserve originals and historical drafts for recovery. */
-export async function sealCrewPhoto(owner: Owner, photo: Photo, isCurrent: () => boolean): Promise<MediaVaultReference | undefined> {
+export async function sealCrewPhoto(owner: Owner, photo: Photo, isCurrent: () => boolean, assetId?: string): Promise<MediaVaultReference | undefined> {
   // Missing providers retain the existing custody path without an encryption claim.
   // A present provider must succeed; errors never silently downgrade storage.
   if (!offlineNative) return undefined;
-  return withVault(owner,isCurrent,access => access.seal(photo.uri,{sizeBytes:photo.size,checksumSha256:photo.checksum}));
+  return withVault(owner,isCurrent,access => access.seal(photo.uri,{sizeBytes:photo.size,checksumSha256:photo.checksum},assetId));
 }
 /** Recorded references are authoritative for bytes, never for HTTP permissions. */
 export async function readCrewPhotoBytes(owner: Owner, photo: Photo, isCurrent: () => boolean): Promise<Uint8Array> {

@@ -965,6 +965,12 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return { status, code, correlationId: parsed.correlationId, retryable: true,
       message: 'Chưa xác minh được dữ liệu ngoại tuyến hoặc chữ ký của bộ ảnh. Kiểm tra gói nhiệm vụ và thử lại.' };
   }
+  if (code === 'crew_signed_photo_terminal' || code === 'crew_r4_legacy_batch_unresolved') {
+    return { status, code, correlationId: parsed.correlationId, retryable: false,
+      message: code === 'crew_signed_photo_terminal'
+        ? 'Máy chủ đã từ chối bản ký của ảnh. Ảnh gốc được giữ để đối soát.'
+        : 'Chưa tìm thấy biên nhận của đợt gửi cũ. Hồ sơ gốc được giữ để đối soát.' };
+  }
   if (['crew_r4_retry_file_check_required', 'file_not_ready'].includes(code)) {
     return { status, code, correlationId: parsed.correlationId, retryable: true,
       message: 'Chờ kiểm tra tệp. Hiện chưa có xác nhận lỗi tệp đã được xử lý. Hồ sơ gốc vẫn được giữ để đối soát.' };

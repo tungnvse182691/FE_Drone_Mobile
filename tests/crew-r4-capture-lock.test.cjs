@@ -22,13 +22,21 @@ function setup(t, kind = 'NORMAL') {
   t.after(() => sqlite.close());
   sqlite.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
   const db = {
-    runAsync: async (sql, ...args) => sqlite.prepare(sql).run(...args),
+    runAsync: async (sql, ...args) => {
+      if (publishError && sql.startsWith('UPDATE local_draft') && !JSON.parse(args[0]).pendingCapture) {
+        throw Error('interrupted_after_signing');
+      }
+      return sqlite.prepare(sql).run(...args);
+    },
     getFirstAsync: async (sql, ...args) => sqlite.prepare(sql).get(...args),
+    getAllAsync: async (sql, ...args) => sqlite.prepare(sql).all(...args),
   };
   const photos = new Map();
   const signed = [];
+  const sealed = new Map();
   let signError = false;
   let writeError = false;
+  let publishError = false;
   const identity = { actor: randomUUID(), partition: randomUUID(), environment: 'test-alias', role: 'REPAIR_CREW' };
   const bundle = {
     task: { projectId: randomUUID(), taskId: randomUUID(), assignmentId: randomUUID(), crewId: identity.actor,
@@ -57,6 +65,7 @@ function setup(t, kind = 'NORMAL') {
     './client': {}, './problemDetails': {}, '../utils/uuid': { uuidv4: randomUUID },
   });
   const imports = {
+    '../utils/base64': load('src/utils/base64.ts', {}),
     'expo-file-system': {
       File: class { constructor(uri) { this.uri = uri; } async arrayBuffer() { return photos.get(this.uri).slice().buffer; } },
     },
@@ -91,15 +100,17 @@ function setup(t, kind = 'NORMAL') {
     './crewOfflineProtocol': protocol,
     './crewOfflineWorkflow': { requireOfflineNativeAcceptance: async () => {} },
     './crewMediaVault': {
-      sealCrewPhoto: async (owner, photo) => {
+      sealCrewPhoto: async (owner, photo, _guard, assetId) => {
         if (writeError) throw Error('media_write_failed');
+        assert.equal(sealed.has(assetId), false, 'never overwrite a sealed asset');
+        sealed.set(assetId, photo.uri);
         return {
-          version: 1, actor: owner.actor, environment: owner.environment, role: owner.role, assetId: photo.uri,
+          version: 1, actor: owner.actor, environment: owner.environment, role: owner.role, assetId,
           sizeBytes: photo.size, checksumSha256: photo.checksum,
         };
       },
       readCrewPhotoBytes: async (owner, photo) => {
-        const bytes = photos.get(photo.vault.assetId);
+        const bytes = photos.get(sealed.get(photo.vault.assetId));
         if (!bytes) throw Error('media_file_missing');
         return bytes.slice();
       },
@@ -125,6 +136,9 @@ function setup(t, kind = 'NORMAL') {
     reopen, bundle, rowKey, identity, photos, signed, read, capture, confirm, complete, api,
     failSigning: () => { signError = true; },
     failSaving: () => { writeError = true; },
+    interruptPublish: () => { publishError = true; },
+    resume: () => { signError = writeError = publishError = false; },
+    recover: () => reopen().recoverCrewR4WorkDraft(identity, bundle, rowKey),
   };
 }
 
@@ -145,7 +159,52 @@ test('a failed third file save leaves two signed captures and confirmation locke
   await assert.rejects(ctx.capture(3), /media_write_failed/);
   assert.equal(ctx.signed.length, 2);
   assert.equal((await ctx.read()).captures.length, 2);
-  await assert.rejects(ctx.confirm(), /photo_set_incomplete/);
+  await assert.rejects(ctx.confirm(), /crew_capture_recovery_pending/);
+  ctx.resume();
+  assert.equal((await ctx.recover()).captures.length, 3);
+});
+
+test('recovers the same sealed capture and signed bytes after restart without signing again', async (t) => {
+  const ctx = setup(t);
+  ctx.interruptPublish();
+  await assert.rejects(ctx.capture(1), /interrupted_after_signing/);
+  const pending = (await ctx.read()).pendingCapture;
+  assert.equal(ctx.signed.length, 1);
+  const body = ctx.signed[0].body;
+  const otherSnapshot = { ...ctx.bundle, snapshotId: randomUUID(), round: 2 };
+  assert.equal(await ctx.reopen().recoverCrewR4WorkDraft(ctx.identity, otherSnapshot, ctx.rowKey), null);
+  assert.equal(await ctx.reopen().countCrewR4HistoricalDrafts(ctx.identity, otherSnapshot), 1);
+  const otherAccount = { ...ctx.identity, actor: randomUUID(), partition: randomUUID() };
+  assert.equal(await ctx.reopen().countCrewR4HistoricalDrafts(otherAccount, otherSnapshot), 0);
+  ctx.resume();
+  ctx.signed[0].body = body.replace(/"signature":"[^"]+"/, `"signature":"${Buffer.alloc(64).toString('base64')}"`);
+  await assert.rejects(ctx.recover(), /crew_signed_photo_required/);
+  assert.equal((await ctx.read()).captures.length, 0);
+  assert.deepEqual((await ctx.read()).pendingCapture, pending);
+  ctx.signed[0].body = body;
+  const recovered = await ctx.recover();
+  assert.deepEqual(recovered.captures, [pending.capture]);
+  assert.equal(recovered.pendingCapture, undefined);
+  assert.equal((await ctx.recover()).captures.length, 1);
+  assert.equal(ctx.signed.length, 1);
+  assert.equal(ctx.signed[0].body, body);
+  const store = ctx.reopen();
+  const captureId = pending.capture.evidence.captureOriginId;
+  const preview = await store.readCrewR4WorkPhotoPreview(ctx.identity, ctx.bundle, ctx.rowKey, captureId);
+  assert.equal(preview, `data:image/jpeg;base64,${Buffer.from(ctx.photos.get('photo:1')).toString('base64')}`);
+  await assert.rejects(store.readCrewR4WorkPhotoPreview(otherAccount, ctx.bundle, ctx.rowKey, captureId), /crew_signed_photo_required/);
+  await assert.rejects(store.readCrewR4WorkPhotoPreview(ctx.identity, otherSnapshot, ctx.rowKey, captureId), /crew_signed_photo_required/);
+  assert.deepEqual(await store.listCrewR4SubmittedPhotos(ctx.identity, ctx.bundle.task), []);
+  const saved = await ctx.read(store);
+  const entry = { clientResultId: saved.clientResultId, before: [saved.captures[0].evidence] };
+  await store.writeCrewR4WorkDraft(ctx.identity, ctx.bundle, ctx.rowKey, { ...saved, terminal: true, submission: {
+    batchId: randomUUID(), entries: [entry], receipts: [{ clientResultId: entry.clientResultId, status: 'ACCEPTED', resultId: randomUUID() }],
+  } }, saved);
+  const [submitted] = await store.listCrewR4SubmittedPhotos(ctx.identity, ctx.bundle.task);
+  assert.equal(submitted.captureOriginId, captureId);
+  assert.equal(await store.readCrewR4SubmittedPhotoPreview(ctx.identity, ctx.bundle.task, submitted.id, captureId), preview);
+  await assert.rejects(store.readCrewR4SubmittedPhotoPreview(otherAccount, ctx.bundle.task, submitted.id, captureId), /crew_signed_photo_required/);
+  await assert.rejects(store.readCrewR4SubmittedPhotoPreview(ctx.identity, { ...ctx.bundle.task, assignmentId: randomUUID() }, submitted.id, captureId), /crew_signed_photo_required/);
 });
 
 test('after photos are unavailable before confirming the before set and marking repair completed', async (t) => {

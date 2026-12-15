@@ -1056,13 +1056,21 @@ test('[MOCK][P0.1] Crew accept resolves real registered deviceId (never random U
   const flowA = hA.loadTs('src/hooks/useCrewR4TaskFlow.ts', mocksA.extraMocks);
 
   assert.equal(typeof flowA.resolveRegisteredCrewR4Device, 'function', 'resolveRegisteredCrewR4Device must be exported');
+  await assert.rejects(
+    () => flowA.resolveRegisteredCrewR4Device(PROJECT_ID, { expectedRegistrationId: REG_ID_A }),
+    /offline_registration_reconciliation_required/,
+  );
   const dev1 = await flowA.resolveRegisteredCrewR4Device(PROJECT_ID);
   assert.equal(dev1.deviceId, DEV_ID_A);
   assert.equal(dev1.registrationId, REG_ID_A);
   assert.notEqual(dev1.deviceId, dev1.registrationId, 'deviceId must be distinct from registrationId');
 
   // Reopen: resolves exact same deviceId
-  const dev2 = await flowA.resolveRegisteredCrewR4Device(PROJECT_ID);
+  await assert.rejects(
+    () => flowA.resolveRegisteredCrewR4Device(PROJECT_ID, { expectedRegistrationId: REG_ID_B }),
+    /offline_registration_reconciliation_required/,
+  );
+  const dev2 = await flowA.resolveRegisteredCrewR4Device(PROJECT_ID, { expectedRegistrationId: REG_ID_A });
   assert.equal(dev2.deviceId, DEV_ID_A);
   assert.equal(dev2.registrationId, REG_ID_A);
 
@@ -1549,12 +1557,12 @@ test('[MOCK NATIVE + SQLITE][P0.3] Camera JPEG is sealed and signed through the 
     './crewOfflineDevice': offlineDevice, '../api/crewOfflineDevice': offlineDevice,
     './crewOfflineWorkflow': workflow, '../api/crewOfflineWorkflow': workflow,
     './crewOfflineJournal': journalMock, '../api/crewOfflineJournal': journalMock,
-    './crewMediaVault': { readCrewPhotoBytes: async () => jpeg.slice(), sealCrewPhoto: async (_actor, file, isCurrent) => {
+    './crewMediaVault': { readCrewPhotoBytes: async () => jpeg.slice(), sealCrewPhoto: async (_actor, file, isCurrent, assetId) => {
       assert.equal(file.checksum, hash);
       assert.equal(file.uri, 'file:///camera.jpg');
       assert.equal(isCurrent(), true);
       sealed++;
-      return { vaultId: 'protected-media', sizeBytes: file.size, checksumSha256: file.checksum };
+      return { assetId, sizeBytes: file.size, checksumSha256: file.checksum };
     } },
   });
   try {
@@ -1726,6 +1734,28 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
   }
 });
 
+test('[MOCK][M03] the Lần 2 Crew screen blocks acceptance and enrollment without preparation proof', async () => {
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const h = createCrewUiHarness(async (config) => {
+    assert.equal(config.method, 'get');
+    assert.equal(config.url, taskUrl);
+    return ok(config, { ...makeR4TaskSummary({ state: 'OFFERED', actions: ['ACCEPT'] }), defects: [] });
+  }, CREW_A, { globals: { navigator: { onLine: true } } });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx', {
+    '../api/crewOfflineDevice': {
+      inspectOfflineDevice: async () => assert.fail('A preparation block cannot trigger enrollment'),
+    },
+  });
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await h.flush();
+  const accept = h.collectNodes().find((node) => node.type === 'Button' && node.props.title === 'Nhận nhiệm vụ');
+  assert.equal(accept?.props.disabled, true);
+  accept.props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /gói chuẩn bị/i);
+  assert.deepEqual(h.httpCalls.map(({ method, url }) => [method, url]), [['GET', taskUrl]]);
+});
+
 test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending rows sync', async (t) => {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
@@ -1777,6 +1807,7 @@ test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending
       listCrewR4WorkDrafts: async () => localDrafts,
       listCrewR4WorkDraftRows: async () => localDrafts.map((draft) => ({ rowKey: 'local-discovery', draft })),
       readCrewR4WorkDraft: async () => null,
+      recoverCrewR4WorkDraft: async () => null,
     },
   });
   h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
@@ -1803,6 +1834,7 @@ test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending
   submitRound();
   await h.flush();
   assert.deepEqual(reads()[1].params, { assignmentId: ASSIGN_A, round });
+  assert.deepEqual(reads()[2].params, { assignmentId: ASSIGN_A, round });
   assert.equal(writes().length, 1);
   assert.equal(sqlite.prepare('SELECT count(*) AS count FROM local_draft').get().count, 1);
   assert.equal(writes()[0].ifMatch, `"${progressVersion}"`);
@@ -1811,7 +1843,7 @@ test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending
   hideWorkOnRefresh = true;
   submitRound();
   await h.flush();
-  assert.equal(reads().length, 3);
+  assert.ok(reads().slice(2).every(({ params }) => params.round === round && params.assignmentId === ASSIGN_A));
   assert.equal(writes().length, 1, 'M08 reconciles a lost response before attempting another M10');
   assert.match(h.allText(), /Đã nộp kết quả sửa chữa/);
 });
@@ -1971,7 +2003,7 @@ test('[MOCK][M07/M08] retries only restored rows, replays ambiguous C exactly, p
 
 test('[MOCK][M08] legacy FIELD recovery subtracts only accepted results tied to each target', () => {
   const h = createCrewUiHarness(() => assert.fail('FIELD readback operates on scoped M08 data'));
-  const { withCrewFieldProgress } = h.loadTs('src/api/crewR4SubmissionJournal.ts');
+  const { withCrewFieldProgress, readCrewR4DraftReceipts } = h.loadTs('src/api/crewR4SubmissionJournal.ts');
   const bundle = syncFieldBundle();
   const accepted = syncReceipt('client-P1', 'ACCEPTED', 'result-P1');
   const pending = withCrewFieldProgress(bundle, syncProgress({
@@ -1983,6 +2015,15 @@ test('[MOCK][M08] legacy FIELD recovery subtracts only accepted results tied to 
     receivedIds: ['different-result'], batches: [{ batchId: 'A', receipts: [accepted] }],
   }), [{ clientResultId: 'client-P1', submission: { batchId: 'A', entries: [verificationSyncEntry('P1')] } }]);
   assert.deepEqual([...unproven.pendingVerificationTargetIds], ['P1', 'P2']);
+  const conflicting = syncReceipt('client-P1', 'ACCEPTED', 'different-result');
+  const prior = { batchId: 'A', entries: [verificationSyncEntry('P1')], receipts: [accepted] };
+  const readback = syncProgress({
+    receivedIds: ['different-result'], batches: [{ batchId: 'A', receipts: [conflicting] }],
+  });
+  assert.equal(readCrewR4DraftReceipts(prior, readback)[0].resultId, 'result-P1');
+  assert.throws(() => readCrewR4DraftReceipts(prior, {
+    ...readback, batches: [...readback.batches, { batchId: 'A', receipts: [accepted] }],
+  }), /crew_results_pending/);
   const corrected = withCrewFieldProgress(bundle, syncProgress({ pendingVerificationTargetIds: ['P1'] }), []);
   assert.deepEqual([...corrected.pendingVerificationTargetIds], ['P1']);
 });
@@ -2022,7 +2063,9 @@ test('[MOCK][M08/M09] recovers finalization across reopen with a durable exact r
   currentTargets = [];
   await assert.rejects(finish(), /lost M09 response/);
   progressVersion = 'AAAAAAAAAAM=';
-  await assert.rejects(finish(), /lost M09 response/);
+  const reconciled = await finish();
+  assert.equal(reconciled.progress.submitted, true);
+  assert.equal(reconciled.completion, null);
   assert.deepEqual(writes[0], writes[1]);
   assert.equal(writes[0].body.zeroFindings, false);
   assert.deepEqual(writes[0].body.resultIds, ['result-P1', 'result-P2']);

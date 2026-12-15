@@ -374,7 +374,7 @@ export interface OfflineIntent {
   id:string;identity:QueueIdentity;projectId:string;path:string;key:string;body:string;proof:Record<string,unknown>;
 }
 export interface VerifiedOfflineItem {originId:string;effectId:string;canonicalOriginId:string;kind:string;serverBatchId:string|null;state:string;serverReceivedAt:string}
-export interface TerminalOfflineItem {originId:string;kind:string;serverBatchId:string;state:'REJECTED'|'CONFLICT'|'STALE_SNAPSHOT';code:string|null;serverReceivedAt:string}
+export interface TerminalOfflineItem {originId:string;kind:string;serverBatchId:string;state:'REJECTED'|'CONFLICT'|'STALE_SNAPSHOT';code:string|null;serverReceivedAt:string;effectId?:string}
 export interface OfflineJournalRecord extends OfflineIntent {
   schema:1;phase:OfflinePhase;receipt?:unknown;verifiedItems?:VerifiedOfflineItem[];terminalItems?:TerminalOfflineItem[];
   fastTrackExpiryHistory?:TerminalOfflineItem[];
@@ -497,12 +497,16 @@ export function decodeOfflineJournalRecord(payload:string, onBody?: (record: Off
     safe(r.verifiedItems);
   }
   if(r.terminalItems!==undefined){
-    const descriptors=r.proof.descriptors as {originId:string;kind:string}[];
-    if(!['signed-field-batch','handover-import'].includes(String(r.proof.kind))||!Array.isArray(descriptors)||!Array.isArray(r.terminalItems)||
+    const v3=r.proof.kind==='signed-crew-capture-v3-batch';
+    const descriptors=r.proof.descriptors as {originId:string;kind:string;effectId?:string}[];
+    if(!['signed-field-batch','handover-import','signed-crew-capture-v3-batch'].includes(String(r.proof.kind))||!Array.isArray(descriptors)||!Array.isArray(r.terminalItems)||
       new Set(r.terminalItems.map(i=>i.originId)).size!==r.terminalItems.length||r.terminalItems.some(i=>
         !guid(i.originId)||!guid(i.serverBatchId)||!['REJECTED','CONFLICT','STALE_SNAPSHOT'].includes(i.state)||
         !(i.code===null||typeof i.code==='string')||!Number.isFinite(Date.parse(i.serverReceivedAt))||
-        !descriptors.some(d=>d.originId===i.originId&&d.kind===i.kind)||(r.verifiedItems??[]).some(v=>v.originId===i.originId)))throw Error('offline_terminal_checkpoint_invalid');
+        (v3&&(i.kind!=='CREW_TASK_CAPTURE'||typeof i.effectId!=='string'||!guid(i.effectId)||
+          i.serverBatchId!==(r.receipt as {batchId?:string})?.batchId))||
+        !descriptors.some(d=>d.originId===i.originId&&d.kind===i.kind&&(!v3||d.effectId===i.effectId))||
+        (r.verifiedItems??[]).some(v=>v.originId===i.originId)))throw Error('offline_terminal_checkpoint_invalid');
     safe(r.terminalItems);
   }
   if (r.fastTrackExpiryHistory !== undefined) {
@@ -630,7 +634,8 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       const transitions:Record<OfflinePhase,OfflinePhase[]>={PREPARED:['IN_FLIGHT'],IN_FLIGHT:['UNKNOWN_OUTCOME','RECEIVED','REJECTED','CONFLICT'],
         UNKNOWN_OUTCOME:['IN_FLIGHT','RECEIVED','CONFLICT'],RECEIVED:['RECONCILED','IN_FLIGHT'],RECONCILED:[],REJECTED:[],CONFLICT:[]};
       if(!transitions[old.phase]?.includes(phase))throw Error('offline_transition_invalid');
-      if((old.proof.kind==='signed-field-batch'||(old.proof.kind==='handover-import'&&phase==='IN_FLIGHT'))&&old.terminalItems?.length)throw Error('offline_terminal_batch_retained');
+      if(old.terminalItems?.length&&(old.proof.kind==='signed-field-batch'||
+        (['handover-import','signed-crew-capture-v3-batch'].includes(String(old.proof.kind))&&phase==='IN_FLIGHT')))throw Error('offline_terminal_batch_retained');
       const next=decode(JSON.stringify({...old,phase,...(receipt===undefined?{}:{receipt})}));
       await db.withExclusiveTransactionAsync(async tx=>{
         guard();if(binding)await validateDeviceRecovery(tx,old,binding);
@@ -718,7 +723,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     },
     /** Only the signed-batch reconciler supplies authenticated batch + origin GET facts. */
     async checkpointTerminal(old:OfflineJournalRecord,item:TerminalOfflineItem):Promise<OfflineJournalRecord>{
-      guard();if(old.phase!=='RECEIVED'||!['signed-field-batch','handover-import'].includes(String(old.proof.kind))||!sameOfflinePartition(old.identity,owner))throw Error('offline_checkpoint_phase');
+      guard();if(old.phase!=='RECEIVED'||!['signed-field-batch','handover-import','signed-crew-capture-v3-batch'].includes(String(old.proof.kind))||!sameOfflinePartition(old.identity,owner))throw Error('offline_checkpoint_phase');
       if((old.receipt as {batchId?:string})?.batchId!==item.serverBatchId)throw Error('offline_terminal_checkpoint_invalid');
       const merged=new Map((old.terminalItems??[]).map(i=>[i.originId,i])),prior=merged.get(item.originId);
       if(prior&&JSON.stringify(prior)!==JSON.stringify(item))throw Error('offline_checkpoint_conflict');

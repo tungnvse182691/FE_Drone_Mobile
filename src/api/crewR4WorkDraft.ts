@@ -7,8 +7,9 @@ import type { MediaVaultReference } from '../offline/mediaVaultAccess';
 import type { QueueIdentity } from '../offline/upload-queue';
 import type { DefectTypeCode } from '../constants/defect-types';
 import { uuidv4 } from '../utils/uuid';
+import { bytesToBase64 } from '../utils/base64';
 import { crewOfflineNative, inspectOfflineDevice, readCrewR4OfflineSource } from './crewOfflineDevice';
-import { openOfflineJournal } from './crewOfflineJournal';
+import { openOfflineJournal, type OfflineJournalRecord } from './crewOfflineJournal';
 import { canonicalOfflineAttached, canonicalOfflineManifest, crewCaptureCoreHash, describeOfflineOperation, type OfflineRecord } from './crewOfflineProtocol';
 import { offlineP1363 } from './crewOfflineCrypto';
 import { requireOfflineNativeAcceptance } from './crewOfflineWorkflow';
@@ -46,6 +47,7 @@ export interface CrewR4WorkDraft {
   clientResultId: string;
   localDefectId: string;
   captures: StoredCapture[];
+  pendingCapture?: { capture: StoredCapture; sourceUri: string };
   repair?: CrewR4RepairProgress;
   submission?: CrewR4WorkSubmission;
   terminal?: boolean;
@@ -68,6 +70,25 @@ export interface CrewR4WorkFields {
 function draftId(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string, namespace = 'crew-r4-work') {
   const { task, round } = bundle;
   return JSON.stringify([namespace, identity.partition, task.projectId, task.taskId, task.assignmentId, round, bundle.snapshotId, rowKey]);
+}
+
+type CrewR4AssignmentScope = Pick<M05CrewTaskBundleResponse['task'], 'projectId' | 'taskId' | 'assignmentId'>;
+
+function workAssignmentPrefix(identity: QueueIdentity, task: CrewR4AssignmentScope) {
+  return JSON.stringify(['crew-r4-work', identity.partition, task.projectId, task.taskId, task.assignmentId]).slice(0, -1) + ',';
+}
+
+export async function countCrewR4HistoricalDrafts(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse) {
+  crewReadGuard(identity);
+  const assignmentPrefix = workAssignmentPrefix(identity, bundle.task);
+  const snapshotPrefix = draftId(identity, bundle, '').slice(0, -3);
+  const db = await openDefaultCrewR4SqlitePort();
+  const row = await db.getFirstAsync<{ count: number }>(
+    'SELECT count(*) AS count FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? AND substr(id, 1, ?) <> ?',
+    'crew_r4_work', assignmentPrefix.length, assignmentPrefix, snapshotPrefix.length, snapshotPrefix,
+  );
+  crewReadGuard(identity);
+  return row?.count ?? 0;
 }
 
 export async function listCrewR4WorkDraftRows(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse) {
@@ -172,6 +193,7 @@ export function crewR4WorkPhotoMax(
 
 function assertEditableDraft(draft: CrewR4WorkDraft) {
   if (draft.submission || draft.terminal) throw Error('photo_set_locked');
+  if (draft.pendingCapture) throw Error('crew_capture_recovery_pending');
   if (isCrewR4LegacyRepairDraft(draft)) throw Error('crew_legacy_repair_requires_review');
 }
 
@@ -181,13 +203,23 @@ export const emptyCrewR4WorkDraft = (): CrewR4WorkDraft => ({
   captures: [],
 });
 
-async function locateSignedCapture(identity: QueueIdentity, projectId: string, capture: StoredCapture) {
+async function locateSignedCapture(identity: QueueIdentity, projectId: string, capture: StoredCapture, allowPrepare = false) {
   const journal = await openOfflineJournal(identity);
   const rows = await journal.list();
   crewReadGuard(identity);
   const existing = rows.find((r) => r.projectId === projectId && r.proof.kind === 'signed-crew-capture-v3-batch' &&
     Array.isArray(r.proof.descriptors) && r.proof.descriptors.some((d) => d.originId === capture.originId));
-  return existing ?? prepareSignedCrewCaptureBatch(identity, projectId, capture.registrationId, [capture.operation], generateChecksum);
+  if (!existing) {
+    if (!allowPrepare) throw Error('crew_signed_photo_required');
+    return prepareSignedCrewCaptureBatch(identity, projectId, capture.registrationId, [capture.operation], generateChecksum);
+  }
+  const descriptor = await describeOfflineOperation(capture.operation, generateChecksum);
+  crewReadGuard(identity);
+  if (existing.proof.registrationId !== capture.registrationId || existing.proof.deviceId !== capture.operation.sourceDeviceId ||
+    !(existing.proof.descriptors as OfflineRecord[]).some((item) => JSON.stringify(item) === JSON.stringify(descriptor))) {
+    throw Error('crew_signed_photo_required');
+  }
+  return existing;
 }
 
 async function verifyStoredCrewR4Capture(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, stored: StoredCapture) {
@@ -209,24 +241,27 @@ async function verifyStoredCrewR4Capture(identity: QueueIdentity, bundle: M05Cre
     signedCapture.longitude !== (evidence.capture?.longitude ?? null) ||
     signedCapture.accuracyMeters !== (evidence.capture?.accuracyMeters ?? null)) throw Error('crew_signed_photo_required');
 
-  const journal = await openOfflineJournal(identity);
-  const prepared = (await journal.list()).find((row) => row.projectId === projectId &&
-    row.proof.kind === 'signed-crew-capture-v3-batch' && row.proof.registrationId === registrationId &&
-    row.proof.deviceId === deviceId && Array.isArray(row.proof.descriptors) &&
-    row.proof.descriptors.some((descriptor) => descriptor?.originId === stored.originId));
+  const prepared = await locateSignedCapture(identity, projectId, stored);
+  const { device } = await readCrewR4OfflineSource(identity, projectId, taskId, registrationId, deviceId);
+  await verifySignedCapture(identity, stored, prepared, device.signingPublicKey);
+  await assertStoredCrewR4PhotoBytes(identity, stored);
+}
+
+async function verifySignedCapture(
+  identity: QueueIdentity, capture: StoredCapture, prepared: OfflineJournalRecord, signingPublicKey: string,
+) {
   crewReadGuard(identity);
+  const { operation, registrationId } = capture;
   const native = crewOfflineNative(identity);
-  if (!prepared || typeof prepared.proof.sourceBatchId !== 'string' || !native) throw Error('crew_signed_photo_required');
+  if (typeof prepared.proof.sourceBatchId !== 'string' || !native) throw Error('crew_signed_photo_required');
   const { signature } = JSON.parse(prepared.body) as { signature: string };
   offlineP1363(signature);
   const descriptor = await describeOfflineOperation(operation, generateChecksum);
-  const manifest = canonicalOfflineManifest(projectId, prepared.proof.sourceBatchId, registrationId, [descriptor]);
-  const { device } = await readCrewR4OfflineSource(identity, projectId, taskId, registrationId, deviceId);
+  const manifest = canonicalOfflineManifest(prepared.projectId, prepared.proof.sourceBatchId, registrationId, [descriptor]);
   if (prepared.proof.manifest !== manifest ||
     prepared.body !== await canonicalOfflineAttached(prepared.proof.sourceBatchId, registrationId, [operation], signature, generateChecksum) ||
-    !await native.verifyManifest(device.signingPublicKey, manifest, signature)) throw Error('crew_signed_photo_required');
+    !await native.verifyManifest(signingPublicKey, manifest, signature)) throw Error('crew_signed_photo_required');
   crewReadGuard(identity);
-  await assertStoredCrewR4PhotoBytes(identity, stored);
 }
 
 async function assertStoredCrewR4PhotoBytes(identity: QueueIdentity, stored: StoredCapture) {
@@ -238,6 +273,134 @@ async function assertStoredCrewR4PhotoBytes(identity: QueueIdentity, stored: Sto
     crewReadGuard(identity);
   } finally {
     bytes.fill(0);
+  }
+}
+
+export async function readCrewR4WorkPhotoPreview(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse,
+  rowKey: string, captureOriginId: string) {
+  const draft = await readCrewR4WorkDraft(identity, bundle, rowKey);
+  const vault = draft?.captures.find(({ evidence }) => evidence.captureOriginId === captureOriginId)?.vault;
+  if (!vault) throw Error('crew_signed_photo_required');
+  return readCrewR4PhotoPreview(identity, vault);
+}
+
+async function readCrewR4PhotoPreview(identity: QueueIdentity, vault: MediaVaultReference) {
+  const guard = () => { crewReadGuard(identity); return true; };
+  const bytes = await readCrewPhotoBytes(identity, { uri: '', size: vault.sizeBytes, checksum: vault.checksumSha256, vault }, guard);
+  try {
+    guard();
+    return `data:image/jpeg;base64,${bytesToBase64(bytes)}`;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+function acceptedCrewR4DraftPhotos(draft: CrewR4WorkDraft) {
+  if (draft.terminal !== true || !draft.submission) return [];
+  const accepted = new Set(draft.submission.receipts?.filter(({ status, resultId }) => status === 'ACCEPTED' && !!resultId)
+    .map(({ clientResultId }) => clientResultId));
+  return draft.captures.filter(({ clientResultId, evidence, phase }) => accepted.has(clientResultId) &&
+    draft.submission?.entries.some((entry) => entry.clientResultId === clientResultId &&
+      entry[phase]?.some(({ captureOriginId }) => captureOriginId === evidence.captureOriginId)));
+}
+
+export async function listCrewR4SubmittedPhotos(identity: QueueIdentity, task: CrewR4AssignmentScope) {
+  crewReadGuard(identity);
+  const prefix = workAssignmentPrefix(identity, task);
+  const db = await openDefaultCrewR4SqlitePort();
+  const rows = await db.getAllAsync<{ id: string; payload: string }>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY updated_at DESC',
+    'crew_r4_work', prefix.length, prefix,
+  );
+  crewReadGuard(identity);
+  return rows.flatMap(({ id, payload }) => {
+    const [, , , , , round] = JSON.parse(id);
+    if (!Number.isInteger(round)) return [];
+    return acceptedCrewR4DraftPhotos(JSON.parse(payload) as CrewR4WorkDraft).map(({ phase, evidence }) => ({
+      id, round: round as number, phase, captureOriginId: evidence.captureOriginId,
+    }));
+  });
+}
+
+export async function readCrewR4SubmittedPhotoPreview(identity: QueueIdentity, task: CrewR4AssignmentScope, id: string, captureOriginId: string) {
+  crewReadGuard(identity);
+  if (!id.startsWith(workAssignmentPrefix(identity, task))) throw Error('crew_signed_photo_required');
+  const db = await openDefaultCrewR4SqlitePort();
+  const row = await db.getFirstAsync<{ payload: string }>(
+    'SELECT payload FROM local_draft WHERE id = ? AND kind = ?', id, 'crew_r4_work',
+  );
+  crewReadGuard(identity);
+  const capture = row && acceptedCrewR4DraftPhotos(JSON.parse(row.payload) as CrewR4WorkDraft)
+    .find(({ evidence }) => evidence.captureOriginId === captureOriginId);
+  if (!capture) throw Error('crew_signed_photo_required');
+  return readCrewR4PhotoPreview(identity, capture.vault);
+}
+
+const activeCaptures = new Set<string>();
+
+async function finishStagedCrewR4Photo(
+  identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string,
+  draft: CrewR4WorkDraft, recovering: boolean,
+) {
+  const pending = draft.pendingCapture;
+  if (!pending) return draft;
+  const { capture, sourceUri } = pending;
+  const { projectId, taskId, assignmentId, revisionId, version } = bundle.task;
+  const { deviceId, snapshotId, timeAnchorId, round } = bundle;
+  const { operation, vault } = capture;
+  const proof = operation.crewCapture as OfflineRecord;
+  const { device, source } = await readCrewR4OfflineSource(identity, projectId, taskId, capture.registrationId, deviceId);
+  crewReadGuard(identity);
+  if (source.state !== 'ACCEPTED' || source.snapshotId !== snapshotId || source.assignmentId !== assignmentId ||
+    source.round !== round || source.revisionId !== revisionId || source.timeAnchorId !== timeAnchorId || source.taskVersion !== version ||
+    operation.snapshotId !== snapshotId || operation.assignmentId !== assignmentId || operation.taskId !== taskId ||
+    operation.originalActorId !== identity.actor || operation.sourceDeviceId !== deviceId || operation.taskVersion !== version ||
+    proof.revisionId !== revisionId || proof.timeAnchorId !== timeAnchorId || proof.round !== round ||
+    proof.clientResultId !== draft.clientResultId || capture.clientResultId !== draft.clientResultId) {
+    throw Error('offline_r4_source_invalid');
+  }
+
+  const seal = async () => {
+    const saved = await sealCrewPhoto(identity, { uri: sourceUri, size: vault.sizeBytes, checksum: vault.checksumSha256 },
+      () => { crewReadGuard(identity); return true; }, vault.assetId);
+    if (!saved) throw Error('BLOCKED_NATIVE');
+    if (saved.assetId !== vault.assetId || saved.sizeBytes !== vault.sizeBytes || saved.checksumSha256 !== vault.checksumSha256) {
+      throw Error('crew_capture_file_invalid');
+    }
+  };
+  if (recovering) {
+    try {
+      await assertStoredCrewR4PhotoBytes(identity, capture);
+    } catch {
+      crewReadGuard(identity);
+      // Native publication is no-replace. An existing unreadable vault asset stays intact.
+      const original = await readCrewR4JpegProof(sourceUri);
+      if (original.checksum !== vault.checksumSha256 || original.sizeBytes !== vault.sizeBytes) {
+        throw Error('crew_capture_file_invalid');
+      }
+      await seal();
+    }
+  } else {
+    await seal();
+  }
+
+  const prepared = await locateSignedCapture(identity, projectId, capture, true);
+  if (recovering) await verifySignedCapture(identity, capture, prepared, device.signingPublicKey);
+  const updated = { ...draft, captures: [...draft.captures, capture], pendingCapture: undefined };
+  await writeCrewR4WorkDraft(identity, bundle, rowKey, updated, draft);
+  return updated;
+}
+
+export async function recoverCrewR4WorkDraft(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string) {
+  const draft = await readCrewR4WorkDraft(identity, bundle, rowKey);
+  if (!draft?.pendingCapture) return draft;
+  const key = draftId(identity, bundle, rowKey);
+  if (activeCaptures.has(key)) throw Error('crew_work_busy');
+  activeCaptures.add(key);
+  try {
+    return await finishStagedCrewR4Photo(identity, bundle, rowKey, draft, true);
+  } finally {
+    activeCaptures.delete(key);
   }
 }
 
@@ -425,9 +588,6 @@ export async function stageCrewR4WorkPhoto(params: {
   const { checksum, sizeBytes } = await readCrewR4JpegProof(photo.uri);
   if (draft.captures.some((capture) => capture.vault.checksumSha256 === checksum)) throw Error('photo_set_incomplete');
   crewReadGuard(identity);
-  const vault = await sealCrewPhoto(identity, { uri: photo.uri, size: sizeBytes, checksum }, () => { crewReadGuard(identity); return true; });
-  if (!vault) throw Error('BLOCKED_NATIVE');
-
   const originId = uuidv4();
   const captureOriginId = uuidv4();
   const purpose = phase === 'before' ? 'BEFORE' : 'AFTER';
@@ -442,6 +602,10 @@ export async function stageCrewR4WorkPhoto(params: {
     },
   };
   operation.corePayloadHash = await crewCaptureCoreHash(operation, generateChecksum);
+  const vault: MediaVaultReference = {
+    version: 1, actor: identity.actor, environment: identity.environment, role: 'REPAIR_CREW',
+    assetId: uuidv4(), sizeBytes, checksumSha256: checksum,
+  };
   const stored: StoredCapture = {
     admissionKey: uuidv4(), clientResultId: draft.clientResultId, originId, operation, phase, registrationId, vault,
     evidence: {
@@ -449,12 +613,16 @@ export async function stageCrewR4WorkPhoto(params: {
       ...(gps?.accuracyMeters != null ? { capture: { ...gps, accuracyMeters: gps.accuracyMeters, capturedAt } } : { capturedAt }),
     },
   };
-  const updated = { ...draft, captures: [...draft.captures, stored] };
-  await assertStoredCrewR4PhotoBytes(identity, stored);
-  await locateSignedCapture(identity, projectId, stored);
-  await writeCrewR4WorkDraft(identity, bundle, rowKey, updated, currentDraft);
-  crewReadGuard(identity);
-  return updated;
+  const staged = { ...draft, pendingCapture: { capture: stored, sourceUri: photo.uri } };
+  const key = draftId(identity, bundle, rowKey);
+  if (activeCaptures.has(key)) throw Error('crew_work_busy');
+  activeCaptures.add(key);
+  try {
+    await writeCrewR4WorkDraft(identity, bundle, rowKey, staged, currentDraft);
+    return await finishStagedCrewR4Photo(identity, bundle, rowKey, staged, false);
+  } finally {
+    activeCaptures.delete(key);
+  }
 }
 
 export function crewR4WorkPhotoError(error: unknown): string {
@@ -463,6 +631,9 @@ export function crewR4WorkPhotoError(error: unknown): string {
     case 'photo_set_incomplete': return 'Mỗi bộ cần 3–5 ảnh khác nhau. Chọn vị trí chụp khác hoặc thay ảnh mờ.';
     case 'crew_capture_time_invalid': return 'Thời gian ảnh không hợp lệ. Kiểm tra giờ thiết bị rồi thử lại.';
     case 'photo_set_locked': return 'Bộ ảnh đã khóa và không thể thay đổi.';
+    case 'crew_capture_recovery_pending': return 'Có ảnh chụp đang lưu dở. Mở lại hồ sơ để phục hồi ảnh.';
+    case 'offline_session_changed': return 'Kết nối mạng và mở lại bằng tài khoản đã chụp để xác nhận thiết bị.';
+    case 'crew_signed_photo_terminal': return 'Máy chủ đã từ chối bản ký của ảnh. Ảnh gốc được giữ để đối soát.';
     case 'crew_before_photo_unavailable': return 'Không đọc được ảnh gốc hoặc chữ ký đã lưu. Kiểm tra bộ trước sửa trước khi tiến hành.';
     case 'crew_legacy_repair_requires_review': return 'Hồ sơ cũ đã có ảnh sau sửa. Bản gốc được giữ chỉ đọc. Báo trưởng nhóm để đối soát.';
     case 'crew_before_confirmation_required': return 'Xác nhận bộ ảnh trước sửa trước khi tiếp tục.';
@@ -498,41 +669,58 @@ async function admitCrewR4WorkPhoto(
     if (phase === 'before' && draft.repair?.completedAt) throw Error('crew_r4_locked_before_unreadable');
     throw error;
   }
-  const prepared = await locateSignedCapture(identity, projectId, stored);
-  const receipt = await sendSignedCrewCaptureBatch(prepared, identity, { recoverOrphanedInFlight: true });
-  crewReadGuard(identity);
-  if (receipt.phase !== 'RECONCILED' || !receipt.verifiedItems?.some((i) =>
-    i.originId === stored.originId && i.effectId === stored.operation.effectId && i.kind === 'CREW_TASK_CAPTURE')) {
-    throw Error('crew_signed_photo_receipt_required');
+  try {
+    const prepared = await locateSignedCapture(identity, projectId, stored);
+    const receipt = await sendSignedCrewCaptureBatch(prepared, identity, { recoverOrphanedInFlight: true });
+    crewReadGuard(identity);
+    if (receipt.terminalItems?.some((item) => item.originId === stored.originId && item.effectId === stored.operation.effectId)) {
+      throw Error('crew_signed_photo_terminal');
+    }
+    if (receipt.phase !== 'RECONCILED' || !receipt.verifiedItems?.some((i) =>
+      i.originId === stored.originId && i.effectId === stored.operation.effectId && i.kind === 'CREW_TASK_CAPTURE')) {
+      throw Error('crew_signed_photo_receipt_required');
+    }
+    const capturedAt = stored.evidence.capture?.capturedAt ?? stored.evidence.capturedAt;
+    if (!capturedAt) throw Error('crew_capture_time_invalid');
+    const checksumSha256 = stored.vault.checksumSha256;
+    const { data: admission } = await createCrewCaptureAdmissionR4(projectId, taskId, {
+      assignmentId, deviceId, snapshotId, revisionId, timeAnchorId, originId: stored.originId,
+      captureOriginId: photo.captureOriginId, clientResultId: entry.clientResultId, purpose, capturedAt, checksumSha256,
+    }, stored.admissionKey);
+    crewReadGuard(identity);
+    if (!admission.admissionId || admission.captureOriginId !== photo.captureOriginId ||
+      admission.uploadTargetId !== taskId) throw Error('crew_capture_admission_mismatch');
+    return { projectId, admissionId: admission.admissionId, uploadTargetId: admission.uploadTargetId,
+      captureOriginId: photo.captureOriginId, purpose, mediaType: 'image/jpeg', checksumSha256, bytes, identity, assertCurrent };
+  } catch (error) {
+    bytes.fill(0);
+    throw error;
   }
-  const capturedAt = stored.evidence.capture?.capturedAt ?? stored.evidence.capturedAt;
-  if (!capturedAt) throw Error('crew_capture_time_invalid');
-  const checksumSha256 = stored.vault.checksumSha256;
-  const { data: admission } = await createCrewCaptureAdmissionR4(projectId, taskId, {
-    assignmentId, deviceId, snapshotId, revisionId, timeAnchorId, originId: stored.originId,
-    captureOriginId: photo.captureOriginId, clientResultId: entry.clientResultId, purpose, capturedAt, checksumSha256,
-  }, stored.admissionKey);
-  crewReadGuard(identity);
-  if (!admission.admissionId || admission.captureOriginId !== photo.captureOriginId ||
-    admission.uploadTargetId !== taskId) throw Error('crew_capture_admission_mismatch');
-  return { projectId, admissionId: admission.admissionId, uploadTargetId: admission.uploadTargetId,
-    captureOriginId: photo.captureOriginId, purpose, mediaType: 'image/jpeg', checksumSha256, bytes, identity, assertCurrent };
 }
 
 export async function verifyAndUploadCrewR4WorkPhotos(
   identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, draft: CrewR4WorkDraft, entry: M07ResultEntry,
+  onTransfer?: (done: number, total: number) => void,
 ) {
   const { transferCrewR4Evidence, runCrewR4Transfers, verifyCrewR4Transfers } = await import('./crewR4EvidenceUpload');
   const check = () => crewReadGuard(identity);
   const group = (phase: CrewR4CapturePhase) => (entry[phase] ?? []).map(photo => ({ photo, phase }));
   const photos = [...group('before'), ...group('after')];
   const metrics = { photos: photos.length, putBytes: 0, putMs: 0, verificationObservedMs: 0 };
+  let transferred = 0;
+  if (photos.length) onTransfer?.(transferred, photos.length);
   const files = await runCrewR4Transfers(photos, async ({ photo, phase }) => {
     const input = await admitCrewR4WorkPhoto(identity, bundle, draft, entry, photo, phase);
-    return () => transferCrewR4Evidence({ ...input, measure: m => {
-      metrics.putBytes += m.putBytes;
-      metrics.putMs += m.putMs;
-    } });
+    return async () => {
+      const ticket = await transferCrewR4Evidence({ ...input, measure: m => {
+        metrics.putBytes += m.putBytes;
+        metrics.putMs += m.putMs;
+      } });
+      check();
+      transferred += 1;
+      onTransfer?.(transferred, photos.length);
+      return ticket;
+    };
   }, async tickets => {
     const started = Date.now();
     try { return await verifyCrewR4Transfers(tickets, check); }

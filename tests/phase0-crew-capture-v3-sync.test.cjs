@@ -659,6 +659,55 @@ test('Phase 0.3 P1-03 RED/GREEN (real SQLite): concurrent send produces ONLY 1 H
   }
 }));
 
+test('V3 reconciles pending and terminal origins in a retained batch after restart without another POST', withTestFixture('v3-terminal', async (temp) => {
+  const h = makeRealR4SqliteHarness(path.join(temp.directory(), 'v3-terminal.db'), (file) => temp.openDatabase(file));
+  try {
+    await h.registerR4DeviceAndPersistM05();
+    const second = structuredClone(vector.operation);
+    second.originId = second.effectId = '44444444-4444-4444-8444-444444444799';
+    second.crewCapture.captureOriginId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaa799';
+    second.corePayloadHash = await h.protocol.crewCaptureCoreHash(second, sha256);
+    const ok = h.validReceipt();
+    const pending = { ...ok.items[0], state: 'PENDING_DEPENDENCY', effectId: null, canonicalOriginId: null,
+      durableAcknowledgment: false, outcome: null };
+    const stale = { ...h.validReceipt(second).items[0], state: 'STALE_SNAPSHOT', code: 'stale_snapshot',
+      effectId: null, canonicalOriginId: null, durableAcknowledgment: false, outcome: null };
+    let result = { ...ok, items: [pending, stale] };
+    let origin = { ...stale, effectId: vector.operation.effectId };
+    h.setHttpPost(async (url, body, config) => {
+      h.dispatched.push({ url, body, key: config.headers['Idempotency-Key'] });
+      return { data: result };
+    });
+    h.setHttpGet(async (url) => ({ data: url.includes('/origins/') ? origin : result }));
+    const prepared = await h.syncMod.prepareSignedCrewCaptureBatch(
+      h.identityA, vector.projectId, vector.sourceDeviceRegistrationId, [vector.operation, second], sha256,
+    );
+    await assert.rejects(h.syncMod.sendSignedCrewCaptureBatch(prepared, h.identityA), /offline_origin_readback_mismatch/);
+    const journal = await h.journalMod.openOfflineJournal(h.identityA, h.db);
+    const received = (await journal.list()).find((row) => row.id === prepared.id);
+    assert.equal(received.phase, 'RECEIVED');
+    origin = stale;
+    const partial = await h.syncMod.sendSignedCrewCaptureBatch(received, h.identityA);
+    assert.equal(partial.phase, 'RECEIVED');
+    assert.equal(partial.terminalItems[0].effectId, second.effectId);
+    assert.equal(partial.verifiedItems, undefined);
+    await assert.rejects(journal.transition(partial, 'IN_FLIGHT'), /offline_terminal_batch_retained/);
+    h.restart();
+    result = { ...ok, items: [ok.items[0], stale] };
+    const reconciled = await h.syncMod.sendSignedCrewCaptureBatch(partial, h.identityA);
+    assert.equal(reconciled.phase, 'RECONCILED');
+    assert.deepEqual(Array.from(reconciled.verifiedItems, ({ originId }) => originId), [vector.operation.originId]);
+    assert.deepEqual(Array.from(reconciled.terminalItems, ({ originId }) => originId), [second.originId]);
+    assert.equal(reconciled.body, prepared.body);
+    assert.equal(reconciled.key, prepared.key);
+    assert.equal(h.dispatched.length, 1);
+    assert.equal((await h.syncMod.sendSignedCrewCaptureBatch(reconciled, h.identityA)).phase, 'RECONCILED');
+    assert.equal(h.dispatched.length, 1);
+  } finally {
+    h.close();
+  }
+}));
+
 test('Phase 0.3 Regression (real SQLite): concurrent prepare race, cross-session confirmSession, revocation, and session switch mid-prepare', withTestFixture('v3-p0-reg', async (temp) => {
   const dbPath = path.join(temp.directory(), 'r4-reg.db');
   const h = makeRealR4SqliteHarness(dbPath, (f) => temp.openDatabase(f));

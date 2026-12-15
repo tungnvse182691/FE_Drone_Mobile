@@ -15,6 +15,7 @@ import {
   type M10SubmitNormalRequest,
 } from './crewTaskR4Api';
 import { openDefaultCrewR4SqlitePort } from './crewTaskR4BundleStore';
+import { isMobileR4ContractBlock } from './mobileR4Contract';
 
 export interface CrewR4ResultAttempt {
   request: M07ResultBatchRequest;
@@ -34,15 +35,23 @@ export interface CrewR4WorkSubmission {
   receipts?: M07Receipt[];
 }
 
-type WorkDraft = { submission?: CrewR4WorkSubmission; terminal?: boolean; captures?: unknown[] };
+type WorkDraft = { submission?: CrewR4WorkSubmission; terminal?: boolean; captures?: unknown[]; pendingCapture?: unknown };
 
 export function mergeCrewR4Receipts(previous: M07Receipt[], next: M07Receipt[]): M07Receipt[] {
   const receipts = new Map(previous.map((receipt) => [receipt.clientResultId, receipt]));
   for (const item of next) {
     const prior = receipts.get(item.clientResultId);
-    if (!prior || prior.status === 'RETRY' || item.status === 'ACCEPTED') receipts.set(item.clientResultId, item);
+    if (!prior || prior.status === 'RETRY' || (prior.status === 'REJECTED' && item.status === 'ACCEPTED')) {
+      receipts.set(item.clientResultId, item);
+    }
   }
   return [...receipts.values()];
+}
+
+export function findCrewR4ProgressBatch(progress: M08ProgressResponse, batchId: string) {
+  const batches = (progress.batches ?? []).filter((item) => item.batchId === batchId);
+  if (batches.length > 1) throw Error('crew_results_pending');
+  return batches[0];
 }
 
 export function readCrewR4DraftReceipts(submission: CrewR4WorkSubmission, progress: M08ProgressResponse) {
@@ -52,9 +61,10 @@ export function readCrewR4DraftReceipts(submission: CrewR4WorkSubmission, progre
     receiptScopes.set(submission.batchId, submission.entries);
     if (submission.retryBatchId) receiptScopes.set(submission.retryBatchId, submission.entries);
   }
-  const receipts = (progress.batches ?? []).flatMap(({ batchId, receipts }) => {
-    const scope = receiptScopes.get(batchId);
-    if (!scope) return [];
+  const receipts = [...receiptScopes].flatMap(([batchId, scope]) => {
+    const batch = findCrewR4ProgressBatch(progress, batchId);
+    if (!batch) return [];
+    const { receipts } = batch;
     const clientIds = new Set(scope.map(({ clientResultId }) => clientResultId));
     const matching = receipts.filter((receipt) => clientIds.has(receipt.clientResultId));
     if (matching.length !== receipts.length || new Set(matching.map(r => r.clientResultId)).size !== matching.length) return [];
@@ -150,7 +160,7 @@ export function latestCrewProvenFinish(progress: M08ProgressResponse, resultIds:
 }
 
 export function crewR4HasPendingWork(drafts: WorkDraft[]) {
-  return drafts.some((draft) => !draft.terminal && (draft.submission || draft.captures?.length));
+  return drafts.some((draft) => !draft.terminal && (draft.submission || draft.pendingCapture || draft.captures?.length));
 }
 
 export async function finishCrewWorkR4(options: {
@@ -168,7 +178,12 @@ export async function finishCrewWorkR4(options: {
   const scoped = await readScopedCrewR4Progress(bundle, assertCurrent);
   const progress = withCrewFieldProgress(bundle, scoped.data, drafts);
   const resultIds = kind === 'NORMAL' ? progress.requiredResultIds : progress.receivedIds;
-  if (progress.submitted) return { progress, etag: scoped.etag, completion: null };
+  if (progress.submitted === true) {
+    if (prior && !prior.request.resultIds.every((id) => progress.receivedIds.includes(id))) {
+      throw Error('crew_results_pending');
+    }
+    return { progress, etag: scoped.etag, completion: null };
+  }
 
   if (progress.nextRound != null || progress.pendingDefectIds.length || progress.pendingVerificationTargetIds.length ||
     (!resultIds.length && kind !== 'SURVEY')) throw Error('crew_results_pending');
@@ -184,13 +199,30 @@ export async function finishCrewWorkR4(options: {
   });
   if (request.request.assignmentId !== assignmentId ||
     (request.operation === 'M10' ? kind !== 'NORMAL' || request.request.round !== bundle.round : kind === 'NORMAL') ||
+    new Set(request.request.resultIds).size !== request.request.resultIds.length ||
     request.request.resultIds.length !== resultIds.length ||
     !request.request.resultIds.every((id) => resultIds.includes(id))) throw Error('crew_results_pending');
   if (!prior) await journal.save(request);
   assertCurrent();
-  const completion = request.operation === 'M10'
-    ? await submitNormalCrewTaskR4(projectId, taskId, request.request, request.ifMatch, request.idempotencyKey, progress)
-    : await completeCrewTaskR4(projectId, taskId, request.request, request.ifMatch, request.idempotencyKey);
+  let completion;
+  try {
+    completion = request.operation === 'M10'
+      ? await submitNormalCrewTaskR4(projectId, taskId, request.request, request.ifMatch, request.idempotencyKey, progress)
+      : await completeCrewTaskR4(projectId, taskId, request.request, request.ifMatch, request.idempotencyKey);
+  } catch (error) {
+    assertCurrent();
+    const status = (error as { response?: { status?: number } })?.response?.status;
+    if (isMobileR4ContractBlock(error) || (status != null && status !== 408 && status !== 409 && status !== 412 && status < 500)) {
+      throw error;
+    }
+    // The durable command remains available if readback is unavailable or inconclusive.
+    const readback = await readScopedCrewR4Progress(bundle, assertCurrent).catch(() => null);
+    assertCurrent();
+    if (readback?.data.submitted !== true || !request.request.resultIds.every((id) => readback.data.receivedIds.includes(id))) {
+      throw error;
+    }
+    return { progress: readback.data, etag: readback.etag, completion: null };
+  }
   assertCurrent();
   if (completion.data.taskId !== taskId) throw Error('crew_results_pending');
   return { progress, etag: completion.etag, completion };

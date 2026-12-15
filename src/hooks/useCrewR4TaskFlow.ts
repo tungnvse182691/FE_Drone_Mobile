@@ -76,6 +76,8 @@ import { apiClient } from '../api/client';
 import { getCrewFileMetadata } from '../api/crewApi';
 import {
   crewR4FinalJournal,
+  crewR4HasPendingWork,
+  findCrewR4ProgressBatch,
   finishCrewWorkR4,
   latestCrewProvenFinish,
   mergeCrewR4Receipts,
@@ -91,10 +93,15 @@ import {
   assertCrewR4NewWorkSubmission,
   completeCrewR4Repair,
   confirmCrewR4BeforePhotos,
+  countCrewR4HistoricalDrafts,
   crewR4WorkPhotoError,
+  listCrewR4SubmittedPhotos,
   listCrewR4WorkDraftRows,
   listCrewR4WorkDrafts,
+  readCrewR4SubmittedPhotoPreview,
   readCrewR4WorkDraft,
+  readCrewR4WorkPhotoPreview,
+  recoverCrewR4WorkDraft,
   readCrewR4WorkFields,
   removeCrewR4WorkPhoto,
   stageCrewR4WorkPhoto,
@@ -213,7 +220,7 @@ export function detectCrewR4Online(): boolean {
  */
 export async function resolveRegisteredCrewR4Device(
   projectId: string,
-  options: { isOnline?: boolean; identity?: QueueIdentity | null } = {},
+  options: { isOnline?: boolean; identity?: QueueIdentity | null; expectedRegistrationId?: string } = {},
 ): Promise<CrewR4ResolvedDevice> {
   const online = options.isOnline ?? detectCrewR4Online();
   if (!online) {
@@ -249,6 +256,10 @@ export async function resolveRegisteredCrewR4Device(
   }
 
   let registrationRecord = projectEnrollments[0] ?? null;
+  if (options.expectedRegistrationId && (registrationRecord?.phase !== 'RECONCILED' ||
+    (registrationRecord.receipt as DeviceRegistration | null)?.id !== options.expectedRegistrationId)) {
+    throw Error('offline_registration_reconciliation_required');
+  }
   if (!registrationRecord) {
     const prepared = await prepareCrewR4DeviceEnrollment(identity, projectId);
     const dispatched = await dispatchOfflineIntent(prepared, identity);
@@ -289,7 +300,7 @@ export async function resolveRegisteredCrewR4Device(
     throw new Error('offline_device_revocation_requires_online_check');
   }
 
-  // Always verify live registration status against BE before M03 so revoked registrations are caught.
+  // Verify the registration with BE before using it for a Crew command.
   const liveDevice = await readOfflineResource<DeviceRegistration>(
     identity,
     projectId,
@@ -590,9 +601,10 @@ export async function submitBatchAndInspectReceiptsR4(
     return progress;
   };
   let prog = reconcileFirst ? await readProgress() : null;
-  let confirmed = prog?.data.batches.find((item) => item.batchId === batch.batchId) ??
+  let confirmed = (prog && findCrewR4ProgressBatch(prog.data, batch.batchId)) ??
     (persistedReceipts ? { batchId: batch.batchId, receipts: persistedReceipts } : undefined);
   if (!confirmed) {
+    if (prog?.data.submitted === true) throw Error('crew_results_pending');
     await beforeDispatch?.();
     assertCurrent();
     try {
@@ -609,7 +621,7 @@ export async function submitBatchAndInspectReceiptsR4(
         assertCurrent();
         throw err;
       }
-      confirmed = prog.data.batches.find((item) => item.batchId === batch.batchId);
+      confirmed = findCrewR4ProgressBatch(prog.data, batch.batchId);
       if (!confirmed) throw err;
     }
   }
@@ -618,6 +630,11 @@ export async function submitBatchAndInspectReceiptsR4(
   if (confirmed.batchId !== batch.batchId || receipts.length !== expected.size ||
     receipts.some((r) => !expected.delete(r.clientResultId) ||
       !['ACCEPTED', 'RETRY', 'REJECTED'].includes(r.status) || (r.status === 'ACCEPTED' && !r.resultId))) {
+    throw Error('crew_results_pending');
+  }
+  if (persistedReceipts?.some((prior) => prior.status === 'ACCEPTED' &&
+    !receipts.some((receipt) => receipt.status === 'ACCEPTED' &&
+      receipt.clientResultId === prior.clientResultId && receipt.resultId === prior.resultId))) {
     throw Error('crew_results_pending');
   }
   if (saveReceipts && !persistedReceipts) await saveReceipts(receipts);
@@ -873,7 +890,7 @@ export async function syncAndSubmitCrewTaskR4(params: SyncAndSubmitCrewTaskR4Par
     scoped = await readScopedCrewR4Progress(bundle, assertCurrent, previousAttempt.request.batchId);
     await save({ ...submission, receipts: readCrewR4DraftReceipts(submission, scoped.data) });
     const retryFileVersion = params.readRetryFileVersion;
-    if (retryFileVersion && outstanding().length) {
+    if (retryFileVersion && !scoped.data.submitted && outstanding().length) {
       const entries: M07ResultEntry[] = [];
       const fileVersions: CrewR4ResultAttempt['fileVersions'] = {};
       for (const receipt of outstanding()) {
@@ -908,6 +925,8 @@ export async function syncAndSubmitCrewTaskR4(params: SyncAndSubmitCrewTaskR4Par
       }
     }
     if (!(submission.receipts?.length)) {
+      if (params.journal && submission.retryBatchId) throw Error('crew_r4_legacy_batch_unresolved');
+      if (scoped?.data.submitted === true) throw Error('crew_results_pending');
       await params.assertDevice?.();
       assertCurrent();
       preparedEntries = await prepareEntries(submission.entries);
@@ -1005,7 +1024,13 @@ export interface UseCrewR4TaskFlowState {
   registeredDevice: CrewR4ResolvedDevice | null;
   loading: boolean;
   busy: boolean;
+  acceptancePreparationRequired?: boolean;
+  historicalDraftCount?: number;
+  workSessionScope?: string | null;
   readWorkDraft?: (rowKey: string) => Promise<CrewR4WorkDraft | null>;
+  readWorkPhotoPreview?: (rowKey: string, captureOriginId: string) => Promise<string>;
+  readSubmittedPhotos?: () => ReturnType<typeof listCrewR4SubmittedPhotos>;
+  readSubmittedPhotoPreview?: (id: string, captureOriginId: string) => Promise<string>;
   readWorkFields?: (rowKey: string) => Promise<CrewR4WorkFields | null>;
   saveWorkFields?: (rowKey: string, fields: CrewR4WorkFields) => Promise<void>;
   captureWorkPhoto?: (photo: CameraCapturedPicture, metadata: CaptureMetadata | undefined, phase: CrewR4CapturePhase, omitGps: boolean, rowKey: string) => Promise<CrewR4WorkDraft>;
@@ -1026,6 +1051,7 @@ export interface UseCrewR4TaskFlowState {
     rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
+    onTransfer?: (done: number, total: number) => void;
   }) => Promise<boolean>;
 }
 
@@ -1041,11 +1067,22 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CrewR4ClassifiedError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [historicalDrafts, setHistoricalDrafts] = useState<{ scope: string; bundle: M05CrewTaskBundleResponse; count: number } | null>(null);
   const mounted = useRef(true);
   const operationLock = useRef(false);
   const refreshGeneration = useRef(0);
   const authScope = useAuthStore((state) => state.token ? currentQueueIdentity()?.scope ?? null : null);
-  const pendingAccept = useRef<{ assignmentId: string; key: string } | null>(null);
+  const currentBundle = bundleRecord?.bundle;
+
+  useEffect(() => {
+    const identity = currentQueueIdentity();
+    if (!currentBundle || !identity || currentBundle.task.crewId !== identity.actor) return;
+    let current = true;
+    void Promise.resolve().then(() => countCrewR4HistoricalDrafts(identity, currentBundle)).then((count) => {
+      if (current && sameQueueIdentity(identity)) setHistoricalDrafts({ scope: identity.scope, bundle: currentBundle, count });
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [authScope, currentBundle]);
 
   useEffect(() => {
     mounted.current = true;
@@ -1154,60 +1191,15 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     setMissingFileIds([]);
     setRegisteredDevice(null);
     setNotice(null);
-    pendingAccept.current = null;
     void refresh();
     return () => { refreshGeneration.current++; };
   }, [authScope, refresh]);
 
-  const accept = useCallback(
-    async (options: { isOnline?: boolean } = {}) => {
-      if (!detail || busy || operationLock.current || !detail.actions.includes('ACCEPT') || detail.state !== 'OFFERED') return;
-      operationLock.current = true;
-      setBusy(true);
-      setError(null);
-      setNotice(null);
-      try {
-        const online = options.isOnline ?? detectCrewR4Online();
-        if (!online) {
-          throw new Error('crew_r4_accept_online_only');
-        }
-        const identity = currentQueueIdentity();
-        if (!identity || detail.crewId !== identity.actor) throw Error('crew_session_invalid');
-        const resolved = await resolveRegisteredCrewR4Device(projectId, { isOnline: online, identity });
-        crewReadGuard(identity);
-        if (!mounted.current) return;
-        pendingAccept.current ??= { assignmentId: detail.assignmentId, key: uuidv4() };
-        if (pendingAccept.current.assignmentId !== detail.assignmentId) pendingAccept.current = { assignmentId: detail.assignmentId, key: uuidv4() };
-        setRegisteredDevice(resolved);
-        const res = await acceptAndReconcileCrewTaskR4({
-          projectId,
-          taskId,
-          assignmentId: detail.assignmentId,
-          deviceId: resolved.deviceId,
-          etag,
-          isOnline: online,
-          idempotencyKey: pendingAccept.current.key,
-          assertCurrent: () => crewReadGuard(identity),
-        });
-        crewReadGuard(identity);
-        pendingAccept.current = null;
-        if (!mounted.current) return;
-        setEtag(res.etag);
-        setNotice(
-          res.reconciledFromM02
-            ? 'Đã đối soát từ máy chủ: nhiệm vụ đã được nhận. Hãy chuẩn bị dữ liệu ngoại tuyến.'
-            : 'Đã nhận nhiệm vụ. Tiếp tục chuẩn bị dữ liệu ngoại tuyến trước khi ra hiện trường.',
-        );
-        await refresh();
-      } catch (err) {
-        if (mounted.current) setError(classifyCrewR4Error(err));
-      } finally {
-        operationLock.current = false;
-        if (mounted.current) setBusy(false);
-      }
-    },
-    [detail, busy, projectId, taskId, etag, refresh],
-  );
+  // Until the Lần 2 preparation contract is available, do not enroll a device
+  // or prepare the older M03 request from this entry point.
+  const accept = useCallback(async () => {
+    setError(classifyCrewR4Error(Error('crew_r4_preparation_required')));
+  }, []);
 
   const decline = useCallback(
     async (reason: string) => {
@@ -1272,6 +1264,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         });
         crewReadGuard(identity);
         if (!mounted.current) return;
+        setRegisteredDevice(device);
         setBundleRecord(res.record);
         setDetail((prev) => prev ?? detailFromStoredBundle(res.record));
         setMissingFileIds([...res.missingFileIds, ...res.mismatchedFileIds]);
@@ -1367,13 +1360,50 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
 
   const readWorkDraft = useCallback(async (rowKey: string) => {
     const { identity, bundle } = getWorkContext();
-    return readCrewR4WorkDraft(identity, bundle, rowKey);
+    try {
+      return await recoverCrewR4WorkDraft(identity, bundle, rowKey);
+    } catch (error) {
+      crewReadGuard(identity);
+      const code = (error as Error)?.message;
+      if (code !== 'offline_session_changed' && code !== 'offline_verified_device_not_downloaded') throw error;
+      if (!detectCrewR4Online()) throw Error('offline_session_changed');
+      const pending = (await readCrewR4WorkDraft(identity, bundle, rowKey))?.pendingCapture;
+      if (!pending) throw error;
+      const device = await resolveRegisteredCrewR4Device(bundle.task.projectId, {
+        identity, expectedRegistrationId: pending.capture.registrationId,
+      });
+      crewReadGuard(identity);
+      if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
+      return recoverCrewR4WorkDraft(identity, bundle, rowKey);
+    }
   }, [getWorkContext]);
 
   const readWorkFields = useCallback(async (rowKey: string) => {
     const { identity, bundle } = getWorkContext();
     return readCrewR4WorkFields(identity, bundle, rowKey);
   }, [getWorkContext]);
+
+  const readWorkPhotoPreview = useCallback(async (rowKey: string, captureOriginId: string) => {
+    const { identity, bundle } = getWorkContext();
+    return readCrewR4WorkPhotoPreview(identity, bundle, rowKey, captureOriginId);
+  }, [getWorkContext]);
+
+  const getSubmittedContext = useCallback(() => {
+    const identity = currentQueueIdentity();
+    if (!identity || !detail || detail.crewId !== identity.actor || detail.projectId !== projectId || detail.taskId !== taskId ||
+      !['SUBMITTED', 'COMPLETED', 'SUPPLEMENTREQUIRED'].includes(detail.state.toUpperCase())) throw Error('offline_r4_source_required');
+    return { identity, detail };
+  }, [detail, projectId, taskId]);
+
+  const readSubmittedPhotos = useCallback(async () => {
+    const { identity, detail } = getSubmittedContext();
+    return listCrewR4SubmittedPhotos(identity, detail);
+  }, [getSubmittedContext]);
+
+  const readSubmittedPhotoPreview = useCallback(async (id: string, captureOriginId: string) => {
+    const { identity, detail } = getSubmittedContext();
+    return readCrewR4SubmittedPhotoPreview(identity, detail, id, captureOriginId);
+  }, [getSubmittedContext]);
 
   const getEditableWorkContext = useCallback(async () => {
     const { identity, bundle } = getWorkContext();
@@ -1438,6 +1468,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
+    onTransfer?: (done: number, total: number) => void;
   }) => {
     if (busy || operationLock.current) return false;
     operationLock.current = true;
@@ -1460,6 +1491,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       if (await crewR4FinalJournal(identity, bundle).read()) throw Error('crew_r4_finish_pending');
       const existing = await readCrewR4WorkDraft(identity, bundle, rowKey);
       if (!existing || existing.terminal) throw Error('crew_signed_photo_required');
+      if (existing.pendingCapture) throw Error('crew_capture_recovery_pending');
       if (!existing.submission) assertCrewR4NewWorkSubmission(bundle, rowKey, existing, params.entries);
       const submission = existing.submission ?? { batchId: uuidv4(), entries: params.entries, lateReason: params.lateReason ?? null };
       let draft = existing.submission ? existing : { ...existing, submission };
@@ -1474,17 +1506,17 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       const result = await syncAndSubmitCrewTaskR4({
         bundle, verifiedDeviceId: bundle.deviceId, etag, entries: submission.entries,
         lateReason: submission.lateReason, skipFinalize: true,
-        reconcileFirst: !!existing.submission && !existing.submission.attempts?.length &&
-          !!existing.submission.retryBatchId,
+        reconcileFirst: !!existing.submission && !existing.submission.attempts?.length,
         assertCurrent,
         assertDevice: async () => {
           if (deviceVerified) return;
-          const device = await resolveRegisteredCrewR4Device(projectId, { identity: work.identity });
+          const expectedRegistrationId = draft.captures[0]?.registrationId;
+          const device = await resolveRegisteredCrewR4Device(projectId, { identity: work.identity, expectedRegistrationId });
           assertCurrent();
           if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
           deviceVerified = true;
         },
-        resolvePhotos: entry => verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry),
+        resolvePhotos: entry => verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry, params.onTransfer),
         readRetryFileVersion: async (photo) => {
           assertCurrent();
           const capture = draft.captures.find(({ evidence }) => evidence.captureOriginId === photo.captureOriginId);
@@ -1517,7 +1549,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       const timing = draft.submission?.receipts?.find((receipt) => receipt.timing?.workLate || receipt.timing?.syncLate)?.timing;
       setNotice('Đã gửi kết quả và đối soát tiến độ.' + crewR4LateNotice(timing));
       if (!params.skipFinalize && latest.pendingDefectIds.length === 0 && latest.pendingVerificationTargetIds.length === 0 &&
-        !allDrafts.some((item) => !item.terminal && (item.submission || item.captures.length))) {
+        !crewR4HasPendingWork(allDrafts)) {
         try {
           const finished = await finishCrewWorkR4({
             bundle, drafts: allDrafts, journal: crewR4FinalJournal(identity, bundle), assertCurrent,
@@ -1554,7 +1586,14 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     registeredDevice,
     loading,
     busy,
+    acceptancePreparationRequired: true,
+    workSessionScope: authScope,
+    historicalDraftCount: historicalDrafts && historicalDrafts.scope === authScope && historicalDrafts.bundle === currentBundle
+      ? historicalDrafts.count : 0,
     readWorkDraft,
+    readWorkPhotoPreview,
+    readSubmittedPhotos,
+    readSubmittedPhotoPreview,
     readWorkFields,
     saveWorkFields,
     captureWorkPhoto,
