@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -8,11 +9,13 @@ import {
   StyleSheet,
   Text,
   View,
+  type ScrollViewInstance,
   type TextInputInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { Button } from '../../src/components/Button';
 import { InputField } from '../../src/components/InputField';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
@@ -31,6 +34,7 @@ export default function ForceChangePasswordScreen() {
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const oldRef = useRef<TextInputInstance>(null), newRef = useRef<TextInputInstance>(null), confirmRef = useRef<TextInputInstance>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const fieldErrors = {
     old: !oldPassword.trim() ? 'Vui lòng nhập mật khẩu hiện tại.' : oldPassword.length > 1024 ? 'Mật khẩu tối đa 1024 ký tự.' : undefined,
     next: !newPassword.trim() ? 'Vui lòng nhập mật khẩu mới.' : newPassword.length < 6 || newPassword.length > 1024 ? 'Mật khẩu cần từ 6 đến 1024 ký tự.' : newPassword === oldPassword ? 'Mật khẩu mới phải khác mật khẩu hiện tại.' : undefined,
@@ -48,6 +52,17 @@ export default function ForceChangePasswordScreen() {
 
   const hasSession = !!user && !!token && (status === 'AUTHENTICATED' || status === 'REFRESHING');
   const isForced = user?.must_change_password === true || !!forcedUsername;
+
+  const revealInput = () => {
+    const input = [oldRef.current, newRef.current, confirmRef.current].find(field => field?.isFocused());
+    if (input) {
+      scrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(input, spacing.lg, true);
+    }
+  };
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', revealInput);
+    return () => show.remove();
+  }, []);
 
   const handleChangePassword = async () => {
     if (busy.current) return;
@@ -102,25 +117,22 @@ export default function ForceChangePasswordScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={isForced ? ['top', 'left', 'right', 'bottom'] : ['left', 'right', 'bottom']}>
-      {!isForced && (
-        <SafeAreaView edges={['top']} style={styles.header}>
-          <Pressable
-            style={styles.backButton}
-            onPress={() => router.back()}
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-          >
-            <MaterialIcons name="arrow-back" size={24} color={colors.neutral} />
-          </Pressable>
-        </SafeAreaView>
-      )}
-
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={styles.safe} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <SafeAreaView style={styles.flex} edges={isForced ? ['top', 'left', 'right', 'bottom'] : ['left', 'right', 'bottom']}>
+        <StatusBar style="dark" />
+        {!isForced && (
+          <SafeAreaView edges={['top']} style={styles.header}>
+            <Pressable
+              style={styles.backButton}
+              onPress={() => router.back()}
+              accessibilityRole="button"
+              accessibilityLabel="Quay lại"
+            >
+              <MaterialIcons name="arrow-back" size={24} color={colors.neutral} />
+            </Pressable>
+          </SafeAreaView>
+        )}
+        <ScrollView ref={scrollRef} onLayout={revealInput} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
           <Image
             source={require('../../assets/logo_hoanghai_icon.png')}
             style={styles.logoImage}
@@ -140,6 +152,7 @@ export default function ForceChangePasswordScreen() {
               label="Mật khẩu cũ"
               value={oldPassword}
               onChangeText={setOldPassword}
+              onFocus={revealInput}
               placeholder="Mật khẩu cũ"
               secureTextEntry={!showPassword}
             />
@@ -148,6 +161,7 @@ export default function ForceChangePasswordScreen() {
               label="Mật khẩu mới"
               value={newPassword}
               onChangeText={setNewPassword}
+              onFocus={revealInput}
               placeholder="Mật khẩu mới"
               secureTextEntry={!showPassword}
             />
@@ -157,6 +171,7 @@ export default function ForceChangePasswordScreen() {
               label="Xác nhận mật khẩu mới"
               value={confirmPassword}
               onChangeText={setConfirmPassword}
+              onFocus={revealInput}
               placeholder="Xác nhận mật khẩu mới"
               secureTextEntry={!showPassword}
             />
@@ -198,8 +213,8 @@ export default function ForceChangePasswordScreen() {
             />
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      </SafeAreaView>
+    </KeyboardAvoidingView>
   );
 }
 

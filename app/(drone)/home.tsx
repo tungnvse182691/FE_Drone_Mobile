@@ -5,7 +5,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
-import { TerrainHomeHero } from '../../src/components/TerrainHomeHero';
+import { OverviewRoadImage } from '../../src/components/OverviewRoadImage';
 import { operatorTaskVisual, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
@@ -23,7 +23,7 @@ import {
   operatorTaskTargetBand,
 } from '../../src/api/operator-task-view';
 import { useAuthStore } from '../../src/store/auth';
-import { DroneMissionArt, DroneOverviewArt } from '../../src/components/drone/DroneR4Art';
+import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 
@@ -134,6 +134,7 @@ export default function DroneHomeScreen() {
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380 || fontScale >= 1.35;
   const operator = useAuthStore(state => state.user);
+  const firstName = operator?.full_name?.trim().split(/\s+/).at(-1);
   const scope = useOperatorReadScope();
   const loadedScope = useRef<string | null>(null);
   const [dataScope, setDataScope] = useState<string | null>(null);
@@ -280,15 +281,13 @@ export default function DroneHomeScreen() {
   };
 
   return (
-    <SafeAreaScreen appearance="operator" scroll contentContainerStyle={styles.screenContent}>
-      <TerrainHomeHero testID="operator-home-terrain-hero" source={require('../../assets/drone/terrain-hero.jpg')}
-        header={<AppHeader subtitle="Phi công hiện trường" variant="operatorHero" />}
-        name={operator?.full_name?.trim()} account={operator?.employee_code?.trim() || operator?.phone_or_email}
-        date={new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(today)} />
+    <SafeAreaScreen appearance="operator" scroll contentContainerStyle={styles.screenContent}
+      header={<AppHeader title={firstName ? `Chào ${firstName}!` : 'Trang chủ'} variant="operatorCompact"
+        subtitle={new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(today)} />}>
       <View testID="b6-home-progress" style={[styles.panel, styles.agenda]}>
         <View style={styles.progressHeader}>
-          {!compact && <DroneOverviewArt />}
-          <View style={[styles.progressOverview, compact && styles.progressFull]}>
+          <OverviewRoadImage testID="operator-home-progress-art" compact={compact} source={require('../../assets/drone/terrain-hero.jpg')} />
+          <View style={[styles.progressOverview, compact && styles.progressCompact]}>
             <Text style={styles.progressTitle}>{progressTotal > 0 ? 'Tiến độ hôm nay' : 'Lịch bay hôm nay'}</Text>
             {hasMissionData && !b6Error && progressTotal > 0 ? (
               <Text style={styles.progressCount} accessibilityLabel={`${progressDone}/${progressTotal} chuyến đạt độ phủ`}>
@@ -412,7 +411,6 @@ export default function DroneHomeScreen() {
                 accessibilityLabel={`${day.label} ngày ${day.dayNum}`}
                 style={[
                   styles.dayBtn,
-                  width < 380 && styles.narrowDay,
                   day.isToday && styles.dayBtnToday,
                   selected && styles.dayBtnSelected,
                 ]}
@@ -427,7 +425,7 @@ export default function DroneHomeScreen() {
       </View>
 
       {/* 2 lối tắt: Nhận chuyến & Nộp clip bù */}
-      <View style={styles.quickLinks}>
+      <View style={[styles.quickLinks, width / fontScale < 270 && styles.quickLinksStack]}>
         <AnimatedPressable
           testID="b6-quick-accept"
           onPress={() => setReceivingOpen(true)}
@@ -656,8 +654,8 @@ const styles = StyleSheet.create({
   },
   agenda: { padding: 0, overflow: 'hidden', gap: 0 },
   progressHeader: { minHeight: 98, overflow: 'hidden', backgroundColor: colors.hero, justifyContent: 'center' },
-  progressOverview: { paddingHorizontal: 16, paddingVertical: 12, width: '57%', gap: 4 },
-  progressFull: { width: '100%' },
+  progressOverview: { paddingHorizontal: 16, paddingVertical: 12, width: '52%', gap: 4 },
+  progressCompact: { width: '67%' },
   progressTitle: { ...typography.labelLg, color: colors.heroInk },
   progressCount: { ...typography.subtitle, color: colors.heroInk },
   progressMetric: { fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -674,12 +672,11 @@ const styles = StyleSheet.create({
   calendarTop: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   weekActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   calTodayBtn: { minHeight: 48, paddingHorizontal: 10, justifyContent: 'center', alignItems: 'center' },
-  weekRow: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -9, gap: 1 },
-  narrowDay: { flexBasis: '23%' },
+  weekRow: { flexDirection: 'row', marginHorizontal: -12 },
   dayBtn: {
     flexGrow: 1,
     flexBasis: 0,
-    minWidth: 48,
+    minWidth: 0,
     minHeight: 48,
     borderRadius: 17,
     borderWidth: 1,
@@ -691,13 +688,14 @@ const styles = StyleSheet.create({
   },
   dayBtnToday: { borderColor: colors.accentBorder },
   dayBtnSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  dayWeekday: { ...typography.caption, color: colors.secondary },
-  dayNumber: { fontSize: 14, color: colors.neutral, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  dayWeekday: { ...typography.caption, color: colors.secondary, textAlign: 'center' },
+  dayNumber: { fontSize: 14, color: colors.neutral, fontWeight: '600', fontVariant: ['tabular-nums'], textAlign: 'center' },
   dayTextSelected: { color: colors.onPrimary },
   dueDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.primary },
   dueDotSelected: { backgroundColor: colors.onPrimary },
   dueDotHidden: { opacity: 0 },
   quickLinks: { flexDirection: 'row', gap: 10, marginHorizontal: 16, marginTop: 2 },
+  quickLinksStack: { flexDirection: 'column' },
   quickLink: {
     flex: 1,
     minHeight: 48,

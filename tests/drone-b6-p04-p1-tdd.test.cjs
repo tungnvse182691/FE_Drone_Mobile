@@ -1023,7 +1023,19 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
   // Preview 390 layout: Tiến độ hôm nay, Lịch tuần, 2 quick links (Nhận chuyến, Nộp clip bù), mission list
   assert.match(txt, /Tiến độ hôm nay/);
   assert.match(txt, /1\/2/); // 1 completed of 2 due today
-  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-week-calendar'), 'Must render week calendar');
+  const header = s.nodes().find(n => n.props?.header?.props?.variant === 'operatorCompact');
+  assert.ok(header?.props.header.props.subtitle);
+  assert.ok(!s.nodes().some(n => n.props?.testID === 'operator-home-terrain-hero'));
+  const progress = s.nodes().find(n => n.props?.testID === 'b6-home-progress');
+  const progressHeader = [progress.props.children].flat(Infinity)[0];
+  assert.ok([progressHeader.props.children].flat(Infinity).some(n => n.props?.testID === 'operator-home-progress-art'));
+  const calendar = s.nodes().find(n => n.props?.testID === 'b6-week-calendar');
+  const week = [calendar.props.children].flat(Infinity).find(n =>
+    [n.props?.children].flat(Infinity).some(child => child?.props?.testID === 'b6-cal-day-0'));
+  const days = [week.props.children].flat(Infinity);
+  assert.equal(days.length, 7);
+  assert.notEqual(week.props.style.flexWrap, 'wrap');
+  assert.match(days.at(-1).props.accessibilityLabel, /^CN ngày /);
   assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-quick-accept'), 'Must render Nhận chuyến shortcut');
   assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-quick-supplement'), 'Must render Nộp clip bù shortcut');
   assert.match(txt, /Nhận chuyến/);

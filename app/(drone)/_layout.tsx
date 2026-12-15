@@ -70,7 +70,7 @@ export default function DroneLayout() {
         return previous.width === layout.width && previous.height === height ? previous : { width: layout.width, height };
       });
     }}>
-      <StatusBar style="auto" />
+      <StatusBar style="dark" />
       <View style={[styles.stackArea, { marginBottom: keyboardVisible || focusedMap ? 0 : navigationHeight }]}>
         <Stack screenOptions={{ headerShown: false }} />
       </View>

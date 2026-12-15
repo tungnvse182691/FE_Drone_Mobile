@@ -122,7 +122,7 @@ function screen(file, options = {}) {
     }
     // Use the real R4 TSX module rather than guessing the .ts suffix.
     // Only native image assets and platform hooks cross the test boundary.
-    if (/\/(?:DroneMotion|DroneSheet|DroneR4Art|ReporterR4Art|CrewR4Art|TerrainHomeHero)$/.test(name)) {
+    if (/\/(?:DroneMotion|DroneSheet|DroneR4Art|ReporterR4Art|CrewR4Art|TerrainHomeHero|OverviewRoadImage)$/.test(name)) {
       const base = path.resolve(__dirname, '../..', path.dirname(file), name);
       const component = fs.existsSync(base+'.tsx') ? base+'.tsx' : base+'.ts';
       const loaded = {exports:{}};
@@ -209,7 +209,7 @@ function screen(file, options = {}) {
     if (!n) return [];
     if (Array.isArray(n)) return n.flatMap(walk);
     if (typeof n !== 'object') return [];
-    if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type) || (m.ReporterCameraModal && m.ReporterCameraModal === n.type)))
+    if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type) || (m.ReporterCameraModal && m.ReporterCameraModal === n.type) || (m.OverviewRoadImage && m.OverviewRoadImage === n.type)))
       return [n, ...walk(n.type(n.props))];
     return [n, ...walk(n.type === 'SafeAreaScreen' ? n.props?.header : null), ...walk(n.props?.children)];
   };

@@ -238,17 +238,19 @@ test('R4 Home places the true daily progress in an illustrated overview and keep
  s.render();
  const overview=s.nodes().find(n=>n.props.testID==='crew-home-agenda');
  assert.ok(overview,'the daily total needs a specific visible overview');
- const art=s.nodes().find(n=>n.props.testID==='crew-home-agenda-art');
+ const art=s.nodes().find(n=>n.type==='View'&&n.props.testID==='crew-home-agenda-art');
  assert.ok(art,'the decorative road scene must render with the overview');
  assert.equal(art.props.importantForAccessibility,'no-hide-descendants');
  const bar=s.nodes().find(n=>n.props.accessibilityRole==='progressbar');
  assert.equal(bar.props.accessibilityValue.now,50);
  const weekdays=s.nodes().filter(n=>n.props.accessibilityLabel?.match(/(?:T[2-7]|CN) \d\d\/\d\d$/));
  assert.equal(weekdays.length,7);
+ assert.notEqual(s.nodes().find(n=>n.props.accessibilityLabel==='Lịch theo hạn nhiệm vụ').props.style.flexWrap,'wrap');
  for(const day of weekdays){
   const style=Object.assign({},...day.props.style.flat(Infinity).filter(Boolean));
   assert.equal(style.flexBasis,0);
-  assert.ok(style.minWidth>=48&&style.minHeight>=48);
+  assert.equal(style.flexGrow,1);
+  assert.ok(style.minHeight>=48);
  }
  s.unmount();
 });

@@ -47,7 +47,7 @@ export default function CrewLayout() {
 
   return (
     <ProviderInsetScreens>
-      <StatusBar style="auto" />
+      <StatusBar style="dark" />
       <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
           <Stack screenOptions={{ headerShown: false }}>

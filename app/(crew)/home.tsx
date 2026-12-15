@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Image, Modal, Pressable, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
-import { TerrainHomeHero } from '../../src/components/TerrainHomeHero';
+import { OverviewRoadImage } from '../../src/components/OverviewRoadImage';
 import { Card } from '../../src/components/Card';
 import { CrewPressable, CrewContentTransition } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
@@ -64,7 +64,7 @@ export default function CrewHomeScreen() {
   const { width, fontScale } = useWindowDimensions();
   const { inset } = crewAdaptiveLayout(width, fontScale);
   const dark = useColorScheme?.() === 'dark';
-  const narrowWeek = width < 384;
+  const narrowWeek = width < 384 || fontScale > 1;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 60_000);
@@ -183,17 +183,14 @@ export default function CrewHomeScreen() {
       <SafeAreaScreen
         appearance="crew"
         scroll
+        header={<AppHeader title={inbox.enabled && user?.full_name?.trim() ? `Chào ${displayName}!` : 'Trang chủ'}
+          subtitle={dateLabel} onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}
         contentContainerStyle={styles.scrollContent}
       >
-        <TerrainHomeHero testID="crew-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')}
-          header={<AppHeader subtitle="Đội sửa chữa" variant="crewHero" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}
-          name={inbox.enabled ? displayName : null} account={inbox.enabled ? user?.employee_code?.trim() : null} date={dateLabel} />
         <View style={[styles.body, { paddingHorizontal: inset }]}>
           <Card style={styles.agendaCard}>
             <View testID="crew-home-agenda" style={styles.agenda}>
-              <View testID="crew-home-agenda-art" pointerEvents="none" importantForAccessibility="no-hide-descendants" style={[styles.agendaArt, stacked && styles.smallArt]}>
-                <Image source={dark ? require("../../assets/crew/r4-overview-dark.png") : require("../../assets/crew/r4-overview-light.png")} resizeMode="contain" style={styles.art} />
-              </View>
+              <OverviewRoadImage testID="crew-home-agenda-art" compact={stacked} source={require('../../assets/reporter/terrain-road.png')} />
               <View style={[styles.agendaTop, stacked && styles.wideAgendaTop]}>
                 <Text style={[typography.labelLg, styles.agendaTitle]}>Tiến độ hôm nay</Text>
                 <Text style={[typography.caption, styles.agendaRatio]} accessibilityLabel={progressKnown ? `${progressDone}/${progressTotal} đã nộp` : undefined}>
@@ -284,7 +281,6 @@ export default function CrewHomeScreen() {
                     accessibilityState={{ selected: isSelected }}
                     style={[
                       styles.dayCell,
-                      narrowWeek && styles.narrowDay,
                       isToday && styles.dayCellToday,
                       highlighted && styles.dayCellSelected,
                     ]}
@@ -473,9 +469,6 @@ const styles = StyleSheet.create({
   body: { gap: 12 },
   agendaCard: { padding: 0, borderRadius: 22, overflow: 'hidden', gap: 0 },
   agenda: { minHeight: 98, backgroundColor: colors.hero, justifyContent: 'center' },
-  agendaArt: { position: 'absolute', right: 0, bottom: 0, width: '51%', height: '100%' },
-  smallArt: { width: '39%' },
-  art: { position: 'absolute', right: 0, bottom: 0, width: '100%', height: 102 },
   agendaTop: { width: '52%', paddingVertical: 13, paddingLeft: 16, gap: 3 },
   wideAgendaTop: { width: '65%' },
   agendaTitle: { color: colors.heroInk },
@@ -497,12 +490,11 @@ const styles = StyleSheet.create({
   todayBtn: { minHeight: 48, paddingHorizontal: 6, justifyContent: 'center' },
   todayBtnText: { color: colors.accentText },
   weekIconBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
-  weekStrip: { flexDirection: 'row', flexWrap: 'wrap' },
-  narrowDay: { flexBasis: '23%' },
+  weekStrip: { flexDirection: 'row', marginHorizontal: -7 },
   dayCell: {
     flexGrow: 1,
     flexBasis: 0,
-    minWidth: 48,
+    minWidth: 0,
     minHeight: 54,
     borderRadius: 16,
     alignItems: 'center',
@@ -513,7 +505,7 @@ const styles = StyleSheet.create({
   },
   dayCellToday: { borderColor: colors.primary, backgroundColor: colors.accentSubtle },
   dayCellSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
-  dayDow: { color: colors.secondary, fontSize: 11 },
+  dayDow: { color: colors.secondary, fontSize: 11, textAlign: 'center' },
   dayNum: { color: colors.neutral, fontVariant: ['tabular-nums'] },
   dayTextSelected: { color: colors.onPrimary },
   dueDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.primaryDark },

@@ -752,6 +752,10 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   // 1) Tổng quan tiến độ (real counts: 1/3 done, 1 Cần bổ sung, 1 Đang xử lý, 1 Hoàn tất)
   const overview = s.nodes().find((n) => n.props?.testID === 'reporter-home-overview');
   assert.ok(overview, 'Home must render reporter-home-overview progress summary');
+  assert.ok(s.nodes().some(n => n.props?.testID === 'reporter-home-overview-art'));
+  const header = s.nodes().find(n => n.props?.header?.props?.rightAction?.props?.accessibilityLabel === 'Hồ sơ tài khoản');
+  assert.ok(header?.props.header.props.subtitle);
+  assert.ok(!s.nodes().some(n => n.props?.testID === 'reporter-home-terrain-hero'));
   const fullText = textOf(s);
   assert.match(fullText, /1\/3/, 'Overview must show real completed/total ratio 1/3');
   assert.match(fullText, /Cần bổ sung/, 'Overview must include Cần bổ sung counter');

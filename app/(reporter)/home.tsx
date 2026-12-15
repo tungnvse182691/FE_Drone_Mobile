@@ -6,13 +6,12 @@ import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import { TerrainHomeHero } from '../../src/components/TerrainHomeHero';
+import { OverviewRoadImage } from '../../src/components/OverviewRoadImage';
 import { Card } from '../../src/components/Card';
-import { ReporterOverviewArt } from '../../src/components/reporter/ReporterR4Art';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
@@ -39,6 +38,8 @@ import {
 } from '../../src/constants/routes';
 
 export default function ReporterHomeScreen() {
+  const { width, fontScale } = useWindowDimensions();
+  const compactOverview = width / fontScale < 310;
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
@@ -51,8 +52,8 @@ export default function ReporterHomeScreen() {
     () => (enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : []),
     [enabled, query.isError, query.isFetchNextPageError, query.error, query.data?.pages],
   );
-  const name = enabled ? user?.full_name?.trim() : undefined;
-  const date = new Date().toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  const name = enabled ? user?.full_name?.trim().split(/\s+/).at(-1) : undefined;
+  const date = new Date().toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
   const activeEmail = enabled ? user?.phone_or_email : null;
   const { byId: progressById, pending: progressPending, failed: progressFailed, reload } =
     useReporterListProgress(enabled ? scope : null, reports, getReporterProgressReal);
@@ -196,23 +197,21 @@ export default function ReporterHomeScreen() {
 
   return (
     <ProviderInsetScreens>
-    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
-      <TerrainHomeHero testID="reporter-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')}
-        name={name} account={activeEmail} date={date}
-        header={<ReporterHeader title="Cổng phản ánh dân sinh" variant="hero" rightAction={
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}
+      header={<ReporterHeader title={name ? `Chào ${name}!` : 'Trang chủ'} subtitle={date} rightAction={
         <Pressable onPress={() => router.push(REPORTER_PROFILE)}
           style={({ pressed }) => [styles.profileBtn, pressed && styles.pressed]}
           accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
           <MaterialIcons name="person-outline" size={22} color={colors.onSurface} />
         </Pressable>
-        } />} />
+        } />}>
       <View style={styles.homeBody}>
       {enabled && !query.isPending && !query.isError ? (
         <View testID="reporter-home-overview">
         <Card style={styles.overviewCard}>
           <View style={styles.overviewHeader}>
-            <ReporterOverviewArt />
-            <View style={styles.overviewTitleBlock}>
+            <OverviewRoadImage testID="reporter-home-overview-art" compact={compactOverview} source={require('../../assets/reporter/terrain-road.png')} />
+            <View style={[styles.overviewTitleBlock, compactOverview && styles.overviewTitleCompact]}>
               <Text style={[typography.titleMd, styles.overviewTitle]}>Phản ánh của tôi</Text>
               {summaryReady ? <View style={styles.overviewRatioRow}>
                 <Text style={[typography.headlineLg, styles.overviewFraction]}>
@@ -496,8 +495,9 @@ const styles = StyleSheet.create({
   homeScroll: { backgroundColor: colors.background, padding: 0, flexGrow: 1 },
   homeBody: { flexGrow: 1, paddingHorizontal: spacing.screenMargin, paddingBottom: spacing.lg, gap: 10 },
   overviewCard: { padding: 0, overflow: 'hidden', borderRadius: 22 },
-  overviewHeader: { minHeight: 98, justifyContent: 'center', padding: spacing.md, backgroundColor: colors.hero },
-  overviewTitleBlock: { alignSelf: 'flex-start', maxWidth: '65%', minWidth: 0, gap: 2 },
+  overviewHeader: { minHeight: 98, justifyContent: 'center', backgroundColor: colors.hero },
+  overviewTitleBlock: { width: '52%', padding: spacing.md, minWidth: 0, gap: 2 },
+  overviewTitleCompact: { width: '67%' },
   overviewTitle: { ...typography.labelLg, color: colors.heroInk, fontFamily: 'Roboto-Bold' },
   overviewRatioRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.xs, flexWrap: 'wrap' },
   overviewFraction: { color: colors.heroInk, fontFamily: 'Roboto-Bold' },

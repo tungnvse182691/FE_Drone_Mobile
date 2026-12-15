@@ -1435,11 +1435,8 @@ test('[MOCK][P1] CrewHomeScreen renders compact progress, week calendar, 2 quick
   const text = h.allText();
   const nodes = h.collectNodes();
 
-  assert.equal(
-    nodes.some((n) => n.props?.testID === 'crew-home-terrain-hero'),
-    true,
-    'CrewHomeScreen retains Terrain Hero above the R4 agenda',
-  );
+  assert.ok(nodes.some((n) => n.props?.testID === 'crew-home-agenda-art'));
+  assert.ok(!nodes.some((n) => n.props?.testID === 'crew-home-terrain-hero'));
   // Has today progress, week calendar, and 2 quick links
   assert.match(text, /Tiến độ hôm nay/);
   assert.match(text, /Hôm nay/);

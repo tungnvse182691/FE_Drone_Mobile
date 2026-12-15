@@ -64,7 +64,8 @@ function screenHarness(relative, initial, methods={}) {
     useState:initial=>{const i=index++;if(!(i in slots))slots[i]=initial;return [slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
     useRef:initial=>{const i=index++;if(!(i in slots))slots[i]={current:initial};return slots[i];},useCallback:fn=>fn,useEffect:()=>{},useSyncExternalStore:(_,snapshot)=>snapshot()};
   const api={...apiHarness().api,changePasswordReal:async(...a)=>calls.push(['004',...a]),forcedChangePasswordReal:async(...a)=>calls.push(['005',...a]),requestPasswordRecoveryReal:async(...a)=>calls.push(['008',...a]),...methods};
-  const native={Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',useWindowDimensions:()=>({width:411,height:891,fontScale:1})};
+  const native={Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',
+    KeyboardAvoidingView:'KeyboardAvoidingView',ScrollView:'ScrollView',useWindowDimensions:()=>({width:411,height:891,fontScale:1})};
   const stubs={react,'react-native':native,'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},'@expo/vector-icons':{},
     'expo-router':{useRouter:()=>({replace:p=>navigations.push(p),back:()=>navigations.push('back'),canGoBack:()=>true}),useLocalSearchParams:()=>({}),useFocusEffect:()=>{}},
     '../../src/api/client':{bareClient:{defaults:{baseURL:'fixture-env'}}},
@@ -87,6 +88,26 @@ function screenHarness(relative, initial, methods={}) {
   render();return {auth,calls,navigations,render,input,press,nodes};
 }
 function fill(h){h.input('Mật khẩu cũ','oldpass');h.input('Mật khẩu mới','newpass');h.input('Xác nhận mật khẩu mới','newpass');}
+test('password form scrolls the currently focused field after focus and layout changes',()=>{
+  const h=screenHarness('app/(auth)/force-change-password.tsx');
+  const keyboardView=h.nodes().find(n=>n.type==='KeyboardAvoidingView');
+  assert.equal(keyboardView.props.behavior,'height');
+  const scroll=h.nodes().find(n=>n.type==='ScrollView');
+  const revealed=[];
+  scroll.props.ref.current={scrollResponderScrollNativeHandleToKeyboard:input=>revealed.push(input)};
+  const fields=h.nodes().filter(n=>n.type==='InputField');
+  let focused=null;
+  for(const field of fields) field.props.inputRef.current={isFocused:()=>focused===field};
+  scroll.props.onLayout();
+  assert.deepEqual(revealed,[]);
+  focused=fields[0];
+  focused.props.onFocus();
+  focused=fields.find(n=>n.props.label==='Xác nhận mật khẩu mới');
+  scroll.props.onLayout();
+  assert.deepEqual(revealed,[fields[0].props.inputRef.current,focused.props.inputRef.current]);
+  assert.equal(scroll.props.keyboardShouldPersistTaps,'handled');
+  assert.ok(h.nodes().some(n=>n.type==='Button'&&n.props.title==='Đổi mật khẩu'));
+});
 test('session password success logs out and requires login, never reuses old token',async()=>{
   const h=screenHarness('app/(auth)/force-change-password.tsx');fill(h);await h.press('Đổi mật khẩu');
   assert.equal(h.calls[0][0],'004');assert.ok(h.calls.includes('logout'));assert.ok(!h.calls.includes('login'));assert.ok(h.navigations.length);

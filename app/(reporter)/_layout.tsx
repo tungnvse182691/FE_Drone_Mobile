@@ -102,7 +102,7 @@ export default function ReporterLayout() {
       });
     }}>
       <View style={[styles.stackArea, { marginBottom: !keyboardVisible && !keyboardOpening ? navigationHeight : 0 }]}>
-        <StatusBar style="auto" />
+        <StatusBar style="dark" />
         <Stack screenOptions={{ headerShown: false }} />
       </View>
       {/* Keep the dock at the unresized bottom. Android clips it immediately
