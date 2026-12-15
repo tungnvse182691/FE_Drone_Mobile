@@ -109,7 +109,8 @@ export function VideoPreview({
     width: Math.min(viewport.width, viewport.height * longSideRatio),
     height: Math.min(viewport.height, viewport.width * longSideRatio),
   } : null;
-  const loadingText = lease.streamHeaders ? 'Đang mở video…' : 'Đang chuẩn bị phát video…';
+  const loadingText = wasReady.current ? 'Đang tải tiếp video…'
+    : lease.streamHeaders ? 'Đang mở video…' : 'Đang chuẩn bị phát video…';
   return <View style={[styles.container, fillsViewport && styles.viewportContainer, immersive && styles.immersive]}
     onLayout={fillsViewport ? ({ nativeEvent: { layout: { width, height } } }) => {
       if (width > 0 && height > 0) setViewport(previous => previous?.width === width && previous.height === height ? previous : { width, height });
@@ -144,7 +145,7 @@ export function VideoPreview({
         allowsPictureInPicture={false}
         onFirstFrameRender={() => setFirstFrame(true)}
       />
-      {fillsViewport ? (
+      {fillsViewport && !lease.isPreview ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}

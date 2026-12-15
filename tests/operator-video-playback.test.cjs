@@ -3,15 +3,19 @@ const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 
 function cacheFixture(options={}) {
   const events=[],listeners=new Set();let valid=true,reads=0;
-  const file={fileId:'video-id',sizeBytes:options.size??5,checksumSha256:'fixture-hash'};
+  const file={fileId:'video-id',sizeBytes:options.size??5,checksumSha256:options.preview?'a'.repeat(64):'fixture-hash'};
+  const preview={status:'READY',profile:'silent-h264-1080-half-v2',sourceVideoFileId:file.fileId,sourceChecksumSha256:file.checksumSha256,
+    checksumSha256:'b'.repeat(64),sizeBytes:3,mediaType:'video/mp4',contentPath:'https://untrusted.invalid/video',...options.preview};
   const mod={exports:{}};
   const deps={
     'expo-crypto':{randomUUID:()=> 'test-preview'},
     'expo/fetch':{fetch:async (uri,init)=>{
       events.push(['probe',uri,init]);
       await options.duringProbe?.(init.signal);
-      const status=options.probeStatus??206;
-      const headers=new Map([['content-type','video/mp4'],['content-range',options.contentRange??`bytes 0-0/${file.sizeBytes}`],['content-length',String(status===206?1:file.sizeBytes)]]);
+      const isPreview=uri.endsWith('/preview/content');
+      const status=(isPreview?options.previewRangeStatus:options.probeStatus)??206;
+      const size=isPreview?preview.sizeBytes:file.sizeBytes;
+      const headers=new Map([['content-type','video/mp4'],['content-range',options.contentRange??`bytes 0-0/${size}`],['content-length',String(status===206?1:size)],['etag',options.etag??`"${preview.checksumSha256}"`]]);
       let consumed=false;
       return {status,headers,body:{getReader:()=>({
         read:async()=>{events.push(['probe-read']);if(consumed)return {done:true};consumed=true;return {done:false,value:new Uint8Array(options.probeBytes??1)};},
@@ -19,7 +23,13 @@ function cacheFixture(options={}) {
       })}};
     }},
     '../store/auth':{useAuthStore:{getState:()=>({token:'secret-test-bearer'}),subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);}}},
-    './client':{apiClient:{defaults:{baseURL:'http://192.168.1.2:18181/api/v1'}}},
+    './client':{apiClient:{defaults:{baseURL:'http://192.168.1.2:18181/api/v1'},get:async (path,config)=>{
+      events.push(['metadata',path]);assert.equal(config.signal.aborted,false);
+      if(options.metadataTimeout)throw {code:'ECONNABORTED'};
+      const status=options.metadataStatus??200;
+      if(!config.validateStatus(status))throw {response:{status}};
+      return {status,data:preview};
+    }}},
     './operatorVideoReadback':{operatorVideoGuard:()=>({check(){if(!valid)throw Error('session changed');},close(){}}),readOperatorVideos:async()=>{
       if(++reads===2&&options.denyAfter)throw {response:{status:403}};
       return {videos:[{...file,checksumSha256:reads===2&&options.changed?'changed':file.checksumSha256}]};
@@ -38,8 +48,8 @@ function cacheFixture(options={}) {
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/operatorVideoCache.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,
     {module:mod,exports:mod.exports,setTimeout,clearTimeout,AbortController,require:n=>deps[n]});
-  const call=(method,signal,onProgress=()=>{})=>mod.exports[method]('scope','task','project','dataset',file.fileId,signal??new AbortController().signal,onProgress);
-  return {events,listeners,api:mod.exports,open:signal=>call('downloadOperatorVideo',signal),play:(signal,onProgress)=>call('openOperatorVideo',signal,onProgress)};
+  const call=(method,signal,onProgress=()=>{},original)=>mod.exports[method]('scope','task','project','dataset',file.fileId,signal??new AbortController().signal,onProgress,original);
+  return {events,listeners,readCount:()=>reads,api:mod.exports,open:signal=>call('downloadOperatorVideo',signal),play:(signal,onProgress,original)=>call('openOperatorVideo',signal,onProgress,original)};
 }
 
 test('verified byte range opens a Bearer progressive source with no disk writes and detaches once',async()=>{
@@ -56,8 +66,40 @@ test('server ignoring Range cancels the probe body, falls back once and reports 
   const h=cacheFixture({probeStatus:200,expected:-1}),progress=[],lease=await h.play(undefined,p=>progress.push(p));
   assert.ok(h.events[0][2].signal.aborted);assert.ok(!h.events.some(e=>e[0]==='probe-read'));
   assert.equal(h.events.filter(e=>e[0]==='download').length,1);
+  assert.equal(h.readCount(),2,'reuse the authorized file before download and revalidate it afterward');
   assert.deepEqual(progress,[null,100]);
   assert.match(lease.videoUri,/^file:/);await lease.dispose();
+});
+
+test('READY preview streams the smaller authorized representation with its strong ETag and an explicit original option',async()=>{
+  const h=cacheFixture({preview:{}});
+  const lease=await h.play();
+  assert.equal(lease.isPreview,true);
+  assert.equal(lease.videoUri,'http://192.168.1.2:18181/api/v1/files/video-id/preview/content');
+  assert.equal(lease.streamHeaders['If-Match'],`"${'b'.repeat(64)}"`);
+  assert.deepEqual(h.events.map(e=>e[0]),['metadata','probe','probe-read','probe-read']);
+  await lease.dispose();
+  const original=await h.play(undefined,undefined,true);
+  assert.match(original.videoUri,/\/files\/video-id\/content$/);
+  assert.equal(h.events.filter(e=>e[0]==='metadata').length,1);
+  await original.dispose();
+});
+
+test('missing, processing, or changed preview falls back to original only when original Range is authorized',async()=>{
+  for(const opts of [{metadataStatus:404},{metadataStatus:503},{metadataTimeout:true},{preview:{status:'PROCESSING'}},{previewRangeStatus:409},{previewRangeStatus:412},{previewRangeStatus:200}]){
+    const h=cacheFixture({preview:{},...opts}), lease=await h.play();
+    assert.match(lease.videoUri,/\/files\/video-id\/content$/);
+    assert.ok(!h.events.some(e=>e[0]==='download'));
+    await lease.dispose();
+  }
+});
+
+test('denied or mismatched preview never supplies a source or falls back',async()=>{
+  for(const opts of [{metadataStatus:401},{metadataStatus:403},{previewRangeStatus:403},{preview:{sourceChecksumSha256:'stale'}},{etag:'"unexpected"'}]){
+    const h=cacheFixture({preview:{},...opts});
+    await assert.rejects(h.play());
+    assert.ok(!h.events.some(e=>e[0]==='download'||e[0]==='probe'&&e[1].endsWith('/files/video-id/content')));
+  }
 });
 
 test('access denied, malformed range and oversized probe body never start playback or fallback',async()=>{

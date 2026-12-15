@@ -1,9 +1,9 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 
-function fixture({duringOpen}={}){
+function fixture({duringOpen,preview=false}={}){
  const orientations=[];let disposed=0,downloads=0,background,scope='owner';const subscribers=new Set();
- const lease={videoUri:'file:///private/preview/video.mp4',dispose:async()=>{disposed++;}};
+ const lease={videoUri:'file:///private/preview/video.mp4',isPreview:preview,dispose:async()=>{disposed++;}};
  const auth=()=>null;auth.subscribe=fn=>{subscribers.add(fn);return()=>subscribers.delete(fn);};
  const ui=screen('src/components/drone/OperatorSubmittedVideos.tsx',{exportName:'SubmittedVideos',expose:'SubmittedVideos',props:{scope:'owner',taskId:'task',projectId:'project'},modules:{
   'react-native':{Text:'Text',View:'View',Modal:'Modal',Pressable:'Pressable',StyleSheet:{create:s=>s},Platform:{OS:'android'},AppState:{addEventListener:(_,fn)=>{background=fn;return{remove(){}};}}},
@@ -11,7 +11,7 @@ function fixture({duringOpen}={}){
   'react-native-safe-area-context':{SafeAreaProvider:'SafeAreaProvider',SafeAreaView:'SafeAreaView'},
   'expo-status-bar':{StatusBar:'StatusBar'},
   '../../store/auth':{useAuthStore:auth},'../../api/droneDatasetWorkflow':{operatorDatasetScope:()=>scope},
-  '../../api/operatorVideoCache':{openOperatorVideo:async(...args)=>{downloads++;assert.deepEqual(args.slice(0,5),['owner','task','project','dataset','video']);await duringOpen?.(args[5],args[6]);return lease;}},
+  '../../api/operatorVideoCache':{openOperatorVideo:async(...args)=>{downloads++;assert.deepEqual(args.slice(0,5),['owner','task','project','dataset','video']);await duringOpen?.(args[5],args[6],args[7]);return lease;}},
   '../../api/operatorVideoReadback':{operatorVideoError:()=> 'SAFE ERROR',listOperatorVideos:async()=>({items:[{id:'dataset',versionNo:1}],nextCursor:null}),readOperatorVideos:async()=>({videos:[{fileId:'video',sizeBytes:1048576}],dataset:{telemetryStatus:'MISSING'}})},
  }});
  ui.render();
@@ -49,17 +49,26 @@ test('authorized preview opens a dedicated full-screen viewer; Android Back clos
   assert.ok(ui.nodes().some(n=>n.props.title==='Mở video 1 · 1,0 MB'));assert.equal(ui.nav.length,0);
  }finally{ui.unmount();await new Promise(resolve=>setImmediate(resolve));}
 });
-test('opening a video never starts a duplicate; cancelling the loading row returns to the same selection',async()=>{
+test('viewer opens before the source resolves; cancelling releases a late lease and preserves selection',async()=>{
  let finish;
  const ui=fixture({duringOpen:(_,progress)=>{progress(16);return new Promise(resolve=>{finish=resolve;});}});
  try {
   ui.press('Xem video đã gửi');await ui.flush();ui.press('Lần nộp 1');await ui.flush();
   const action=ui.nodes().find(n=>n.props.title==='Mở video 1 · 1,0 MB').props.onPress;
   action();action();await ui.flush();assert.equal(ui.downloads(),1);
+  assert.ok(ui.nodes().some(n=>n.type==='Modal'));
+  assert.ok(!ui.nodes().some(n=>n.type==='VideoPreview'));
   const row=ui.nodes().find(n=>n.props.onCancel&&n.props.percent===16);assert.ok(row);
   row.props.onCancel();finish();await ui.flush();
   assert.ok(!ui.nodes().some(n=>n.type==='Modal'));assert.equal(ui.disposed(),1);
   assert.ok(ui.nodes().some(n=>n.props.title==='Mở video 1 · 1,0 MB'));
+ } finally {ui.unmount();}
+});
+test('the preview viewer keeps an explicit action to play the original file',async()=>{
+ const originals=[],ui=fixture({preview:true,duringOpen:(_,__,original)=>originals.push(original)});
+ try {
+  await open(ui);ui.press('Xem video gốc');await ui.flush();
+  assert.deepEqual(originals,[false,true]);assert.equal(ui.disposed(),1);
  } finally {ui.unmount();}
 });
 for(const close of ['header','blur','background','invalidate'])test('viewer closes and disposes authorized lease on '+close,async()=>{

@@ -23,17 +23,20 @@ async function readTask(taskId: string, projectId: string, check: () => void, si
       !task.data.version || task.etag !== `"${task.data.version}"`) throw Error('operator_video_assignment_changed');
   return task.data;
 }
-export async function listOperatorVideos(scope: string, taskId: string, projectId: string, cursor?: string | null): Promise<OperatorDatasetPage> {
+export async function listOperatorVideos(scope: string, taskId: string, projectId: string, cursor?: string | null, signal?: AbortSignal): Promise<OperatorDatasetPage> {
   const guard = operatorVideoGuard(scope);
+  const check = () => { guard.check(); if (signal?.aborted) throw Error('operator_video_cancelled'); };
   try {
-    await readTask(taskId, projectId, guard.check);
+    check();
+    if (!isDroneResourceId(taskId) || !isDroneResourceId(projectId)) throw Error('operator_video_task_invalid');
     if (cursor !== undefined && cursor !== null && (!cursor || cursor.length > 4096)) throw Error('operator_video_cursor_invalid');
-    const result = await apiClient.get<OperatorDatasetPage>(`/survey-tasks/${encodeURIComponent(taskId)}/datasets?limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
-    guard.check();
+    // The list endpoint enforces current assignment itself. Confirm task/project before presenting the list.
+    const result = await apiClient.get<OperatorDatasetPage>(`/survey-tasks/${encodeURIComponent(taskId)}/datasets?limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { signal });
+    check();
     const page = result.data;
     if (!page || !Array.isArray(page.items) || page.items.length > 25 || page.items.some(row => !row || !isDroneResourceId(row.id) || row.surveyTaskId !== taskId || !row.version) ||
         !(page.nextCursor === null || typeof page.nextCursor === 'string' && page.nextCursor.length > 0 && page.nextCursor.length <= 4096)) throw Error('operator_video_page_invalid');
-    await readTask(taskId, projectId, guard.check);
+    await readTask(taskId, projectId, check, signal);
     for (const row of page.items) {
       if (row.assessmentId != null && !isDroneResourceId(row.assessmentId)) throw Error('operator_assessment_id_invalid');
       operatorProcessingText(row.processingCounts);
@@ -71,9 +74,11 @@ export async function readOperatorVideos(scope: string, taskId: string, projectI
   const guard = operatorVideoGuard(scope);
   const check = () => { guard.check(); if (signal?.aborted) throw Error('operator_video_cancelled'); };
   try {
-    await readTask(taskId, projectId, check, signal);
+    check();
+    if (!isDroneResourceId(taskId) || !isDroneResourceId(projectId)) throw Error('operator_video_task_invalid');
     if (!isDroneResourceId(datasetId)) throw Error('operator_video_dataset_invalid');
-    const response = await apiClient.get<DatasetDetailViewDto>(`/datasets/${encodeURIComponent(datasetId)}`, signal ? { signal } : undefined); check();
+    // The detail endpoint checks project membership and active assignment independently.
+    const response = await apiClient.get<DatasetDetailViewDto>(`/datasets/${encodeURIComponent(datasetId)}`, { signal }); check();
     const dataset = response.data;
     if (!dataset || dataset.id !== datasetId || dataset.surveyTaskId !== taskId || dataset.projectId !== projectId || !Array.isArray(dataset.sourceFiles)) throw Error('operator_video_source_mismatch');
     const videos = dataset.sourceFiles.filter(source => source.purpose === 'SURVEY_VIDEO');

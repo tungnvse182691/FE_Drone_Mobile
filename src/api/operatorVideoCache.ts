@@ -3,12 +3,14 @@ import { randomUUID } from 'expo-crypto';
 import { fetch } from 'expo/fetch';
 import { useAuthStore } from '../store/auth';
 import { apiClient } from './client';
-import { operatorVideoGuard, readOperatorVideos } from './operatorVideoReadback';
+import { operatorVideoGuard, readOperatorVideos, type OperatorVideoSource } from './operatorVideoReadback';
 
 const STORAGE_RESERVE_BYTES = 64 * 1024 * 1024;
 let occupied = false;
 export type OperatorVideoLease = {
   videoUri: string;
+  file: OperatorVideoSource;
+  isPreview?: true;
   /** In-memory only. The source is the configured API, never a public object URL. */
   streamHeaders?: Record<string, string>;
   /** Stop and detach the native source synchronously, before cache deletion. */
@@ -16,10 +18,48 @@ export type OperatorVideoLease = {
   dispose: () => Promise<void>;
 };
 
-function videoContentSource(fileId: string) {
+function videoContentSource(fileId: string, previewEtag?: string) {
   const base = apiClient.defaults.baseURL, token = useAuthStore.getState().token;
   if (!base || !/^https?:\/\/[^@?#\s]+$/.test(base) || !token) throw Error('operator_video_transport_invalid');
-  return { uri: `${base.replace(/\/$/, '')}/files/${encodeURIComponent(fileId)}/content`, headers: { Authorization: `Bearer ${token}` } };
+  const path = previewEtag ? 'preview/content' : 'content';
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (previewEtag) headers['If-Match'] = previewEtag;
+  return { uri: `${base.replace(/\/$/, '')}/files/${encodeURIComponent(fileId)}/${path}`, headers };
+}
+
+type PreviewMetadata = {
+  status: string;
+  profile: string;
+  sourceVideoFileId: string;
+  sourceChecksumSha256: string;
+  checksumSha256: string;
+  sizeBytes: number;
+  mediaType: string;
+};
+const sha256Pattern = /^[0-9a-f]{64}$/i;
+
+async function readVideoPreview(file: OperatorVideoSource, signal: AbortSignal) {
+  if (!sha256Pattern.test(file.checksumSha256)) return null;
+  const response = await apiClient.get<PreviewMetadata>(`/files/${encodeURIComponent(file.fileId)}/preview`, {
+    signal,
+    // Preview discovery is optional. Bound it independently of original playback.
+    timeout: 4000,
+    validateStatus: status => status === 200 || status === 404 || status >= 500,
+  }).catch((error: unknown) => {
+    const code = (error as { code?: string })?.code;
+    if (code !== 'ECONNABORTED' && code !== 'ETIMEDOUT') throw error;
+    return null;
+  });
+  if (response?.status !== 200) return null;
+  const preview = response.data;
+  if (preview?.status !== 'READY' || preview.profile !== 'silent-h264-1080-half-v2') return null;
+  if (preview.sourceVideoFileId !== file.fileId || typeof preview.sourceChecksumSha256 !== 'string' ||
+      preview.sourceChecksumSha256.toLowerCase() !== file.checksumSha256.toLowerCase() ||
+      typeof preview.checksumSha256 !== 'string' || !sha256Pattern.test(preview.checksumSha256) || preview.mediaType !== 'video/mp4' ||
+      !Number.isSafeInteger(preview.sizeBytes) || preview.sizeBytes <= 0 || preview.sizeBytes >= file.sizeBytes) {
+    throw Error('operator_video_preview_mismatch');
+  }
+  return { etag: `"${preview.checksumSha256}"`, sizeBytes: preview.sizeBytes };
 }
 
 async function verifyProbeByte(response: Awaited<ReturnType<typeof fetch>>) {
@@ -39,56 +79,73 @@ async function verifyProbeByte(response: Awaited<ReturnType<typeof fetch>>) {
 
 /** Verify the deployed endpoint and exact authorized MP4 before handing it to the native player. */
 export async function openOperatorVideo(scope: string, taskId: string, projectId: string, datasetId: string, fileId: string,
-  signal: AbortSignal, onProgress: (percent: number | null) => void): Promise<OperatorVideoLease> {
+  signal: AbortSignal, onProgress: (percent: number | null) => void, original = false): Promise<OperatorVideoLease> {
   const guard = operatorVideoGuard(scope);
-  const probe = new AbortController();
-  const cancelProbe = () => probe.abort();
-  signal.addEventListener('abort', cancelProbe);
-  const unsubscribe = useAuthStore.subscribe(() => { try { guard.check(); } catch { cancelProbe(); } });
-  const check = () => { guard.check(); if (signal.aborted) throw Error('operator_video_cancelled'); };
-  try {
-    check();
-    const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, signal); check();
-    const file = detail.videos.find(source => source.fileId === fileId);
-    if (!file) throw Error('operator_video_source_mismatch');
-    const source = videoContentSource(fileId);
-    const timeout = setTimeout(cancelProbe, 10000);
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel);
+  const unsubscribe = useAuthStore.subscribe(() => { try { guard.check(); } catch { cancel(); } });
+  const check = () => { guard.check(); if (signal.aborted || controller.signal.aborted) throw Error('operator_video_cancelled'); };
+  async function probeSource(file: OperatorVideoSource, preview?: { etag: string; sizeBytes: number }) {
+    const probe = new AbortController();
+    const cancelProbe = () => probe.abort();
+    const source = videoContentSource(fileId, preview?.etag);
+    controller.signal.addEventListener('abort', cancelProbe);
+    const timer = setTimeout(cancelProbe, 10000);
     try {
       const response = await fetch(source.uri, {
         headers: { ...source.headers, Range: 'bytes=0-0' },
         credentials: 'omit', redirect: 'error', signal: probe.signal,
       });
       check();
-      const mime = response.headers.get('content-type')?.split(';')[0].trim();
+      const size = preview?.sizeBytes ?? file.sizeBytes;
+      if (preview && [404, 409, 412].includes(response.status)) return null;
       if (response.status !== 200 && response.status !== 206) throw { response: { status: response.status } };
-      if (mime !== 'video/mp4') throw Error('operator_video_bytes_invalid');
-      if (response.status === 206) {
-        if (response.headers.get('content-range') !== `bytes 0-0/${file.sizeBytes}` ||
-            response.headers.get('content-length') !== '1') throw Error('operator_video_range_invalid');
-        await verifyProbeByte(response);
-        check();
-        let detachPlayer: (() => void) | undefined, disposed = false;
-        return {
-          videoUri: source.uri, streamHeaders: source.headers,
-          attachPlayer(detach) {
-            if (disposed || detachPlayer) throw Error('operator_video_lease_unavailable');
-            const stop = () => { if (detachPlayer === stop) { detachPlayer = undefined; detach(); } };
-            detachPlayer = stop;
-            return stop;
-          },
-          async dispose() { disposed = true; detachPlayer?.(); },
-        };
+      if (response.headers.get('content-type')?.split(';')[0].trim() !== 'video/mp4') throw Error('operator_video_bytes_invalid');
+      if (response.status === 200) {
+        if (response.headers.get('content-length') !== String(size)) throw Error('operator_video_bytes_invalid');
+        return null;
       }
-      // Old deployments may ignore Range. Abort the body before using the existing verified download.
-      if (response.headers.get('content-length') !== String(file.sizeBytes)) throw Error('operator_video_bytes_invalid');
+      if (response.headers.get('content-range') !== `bytes 0-0/${size}` || response.headers.get('content-length') !== '1' ||
+          preview && response.headers.get('etag') !== preview.etag) throw Error('operator_video_range_invalid');
+      await verifyProbeByte(response);
+      check();
+      let detachPlayer: (() => void) | undefined, disposed = false;
+      const lease: OperatorVideoLease = {
+        file, isPreview: preview ? true : undefined, videoUri: source.uri, streamHeaders: source.headers,
+        attachPlayer(detach) {
+          if (disposed || detachPlayer) throw Error('operator_video_lease_unavailable');
+          const stop = () => { if (detachPlayer === stop) { detachPlayer = undefined; detach(); } };
+          detachPlayer = stop;
+          return stop;
+        },
+        async dispose() { disposed = true; detachPlayer?.(); },
+      };
+      return lease;
     } finally {
-      clearTimeout(timeout);
+      clearTimeout(timer);
+      controller.signal.removeEventListener('abort', cancelProbe);
       cancelProbe();
     }
+  }
+  try {
     check();
-    return await downloadOperatorVideo(scope, taskId, projectId, datasetId, fileId, signal, onProgress);
+    const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, controller.signal); check();
+    const file = detail.videos.find(source => source.fileId === fileId);
+    if (!file) throw Error('operator_video_source_mismatch');
+    if (!original) {
+      const preview = await readVideoPreview(file, controller.signal); check();
+      if (preview) {
+        const lease = await probeSource(file, preview); check();
+        if (lease) return lease;
+      }
+    }
+    const lease = await probeSource(file); check();
+    if (lease) return lease;
+    // Range was ignored. Reuse the current readback and revalidate after transfer.
+    return await downloadVideoFile(scope, taskId, projectId, datasetId, file, controller.signal, onProgress);
   } finally {
-    signal.removeEventListener('abort', cancelProbe);
+    signal.removeEventListener('abort', cancel);
     unsubscribe();
     guard.close();
   }
@@ -96,6 +153,15 @@ export async function openOperatorVideo(scope: string, taskId: string, projectId
 
 /** One preview only; dedicated disposable cache never references upload/draft/source directories. */
 export async function downloadOperatorVideo(scope: string, taskId: string, projectId: string, datasetId: string, fileId: string,
+  signal: AbortSignal, onProgress: (percent: number | null) => void): Promise<OperatorVideoLease> {
+  if (occupied) throw Error('operator_video_busy');
+  const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, signal);
+  const file = detail.videos.find(source => source.fileId === fileId);
+  if (!file) throw Error('operator_video_source_mismatch');
+  return downloadVideoFile(scope, taskId, projectId, datasetId, file, signal, onProgress);
+}
+
+async function downloadVideoFile(scope: string, taskId: string, projectId: string, datasetId: string, file: OperatorVideoSource,
   signal: AbortSignal, onProgress: (percent: number | null) => void): Promise<OperatorVideoLease> {
   if (occupied) throw Error('operator_video_busy');
   occupied = true;
@@ -129,10 +195,7 @@ export async function downloadOperatorVideo(scope: string, taskId: string, proje
   let timeout = setTimeout(cancel, 180000), lastBytesWritten = 0;
   try {
     guard = operatorVideoGuard(scope); check();
-    const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, signal); check();
-    const file = detail.videos.find(source => source.fileId === fileId);
-    if (!file) throw Error('operator_video_source_mismatch');
-    const source = videoContentSource(fileId);
+    const source = videoContentSource(file.fileId);
     if (!FileSystem.cacheDirectory) throw Error('operator_video_transport_invalid');
     const root = `${FileSystem.cacheDirectory}roadguard-operator-video-preview-v1/`;
     // Remove leftovers from a terminated app. This namespace contains previews only.
@@ -163,10 +226,10 @@ export async function downloadOperatorVideo(scope: string, taskId: string, proje
     if (mime !== 'video/mp4' || !info.exists || info.isDirectory || info.size !== file.sizeBytes) throw Error('operator_video_bytes_invalid');
     // Recheck server authority after the potentially long transfer, before any playback.
     const current = await readOperatorVideos(scope, taskId, projectId, datasetId, signal); check();
-    const currentFile = current.videos.find(source => source.fileId === fileId);
+    const currentFile = current.videos.find(source => source.fileId === file.fileId);
     if (!currentFile || currentFile.sizeBytes !== file.sizeBytes || currentFile.checksumSha256 !== file.checksumSha256) throw Error('operator_video_source_changed');
     check(); onProgress(100);
-    return { videoUri, attachPlayer, dispose };
+    return { videoUri, file, attachPlayer, dispose };
   } catch (error) { await transfer?.cancelAsync().catch(() => undefined); await dispose(); throw error; }
   finally { clearTimeout(timeout); signal.removeEventListener('abort', cancel); authUnsubscribe(); guard?.close(); }
 }

@@ -56,8 +56,8 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   const [selected, setSelected] = useState<{ id: string; videos: OperatorVideoSource[]; telemetryStatus: string } | null>(null);
   const [assessment, setAssessment] = useState<SurveyAssessmentView | null>(null);
   const [preview, setPreview] = useState<OperatorVideoLease | null>(null), [progress, setProgress] = useState<number | null>(null), [busy, setBusy] = useState(false);
-  const [openingFileId, setOpeningFileId] = useState<string | null>(null);
-  const [previewInfo, setPreviewInfo] = useState<{ fileId: string; title: string; sizeText: string } | null>(null);
+  const [previewInfo, setPreviewInfo] = useState<{ fileId: string; title: string; sizeText: string; original: boolean } | null>(null);
+  const [previewError, setPreviewError] = useState('');
   const [previewMeta, setPreviewMeta] = useState<VideoPreviewMetadata | null>(null);
   const [immersive, setImmersive] = useState(false);
   const [orientationError, setOrientationError] = useState('');
@@ -84,6 +84,8 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     abort.current?.abort(); abort.current = null;
     const prior = lease.current; lease.current = null;
     setPreview(null);
+    setPreviewInfo(null);
+    setPreviewError('');
     setPreviewMeta(null);
     setImmersive(false);
     cleanup.current = cleanup.current.then(() => prior?.dispose()).then(() => undefined).catch(() => undefined);
@@ -91,7 +93,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   };
   useFocusEffect(useCallback(() => {
     alive.current = !sessionInvalid.current;
-    const invalidate = () => { serial.current++; stopPreview(); setPage(null); setSelected(null); setAssessment(null); setOpeningFileId(null); setBusy(false); };
+    const invalidate = () => { serial.current++; stopPreview(); setPage(null); setSelected(null); setAssessment(null); setBusy(false); };
     const unsubscribe = useAuthStore.subscribe(() => { if (operatorDatasetScope() !== scope) { sessionInvalid.current = true; alive.current = false; invalidate(); } });
     const app = AppState.addEventListener('change', state => { if (state !== 'active') { alive.current = false; invalidate(); } else { alive.current = !sessionInvalid.current; } });
     return () => { alive.current = false; invalidate(); unsubscribe(); app.remove(); };
@@ -107,46 +109,47 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
   };
   const load = (more = false) => run(async current => {
     stopPreview(); setSelected(null); setAssessment(null);
-    const next = await listOperatorVideos(scope, taskId, projectId, more ? page?.nextCursor : undefined);
-    if (current()) setPage(old => ({ items: more && old ? [...old.items, ...next.items.filter(row => !old.items.some(prior => prior.id === row.id))] : next.items, nextCursor: next.nextCursor }));
+    const controller = new AbortController(); abort.current = controller;
+    try {
+      const next = await listOperatorVideos(scope, taskId, projectId, more ? page?.nextCursor : undefined, controller.signal);
+      if (current()) setPage(old => ({ items: more && old ? [...old.items, ...next.items.filter(row => !old.items.some(prior => prior.id === row.id))] : next.items, nextCursor: next.nextCursor }));
+    } finally { if (abort.current === controller) abort.current = null; }
   });
   const select = (id: string) => run(async current => {
     stopPreview(); setSelected(null); setAssessment(null);
-    const detail = await readOperatorVideos(scope, taskId, projectId, id);
-    if (current()) setSelected({ id, videos: detail.videos, telemetryStatus: detail.dataset.telemetryStatus });
+    const controller = new AbortController(); abort.current = controller;
+    try {
+      const detail = await readOperatorVideos(scope, taskId, projectId, id, controller.signal);
+      if (current()) setSelected({ id, videos: detail.videos, telemetryStatus: detail.dataset.telemetryStatus });
+    } finally { if (abort.current === controller) abort.current = null; }
   });
   const inspectAssessment = (datasetId: string, assessmentId: string) => run(async current => {
     setAssessment(null);
     const result = await readOperatorAssessment(scope, taskId, projectId, datasetId, assessmentId);
     if (current()) setAssessment(result);
   });
-  const play = (fileId: string) => run(async current => {
+  const play = (fileId: string, original = false) => run(async current => {
     if (!selected || Platform.OS === 'web') { setError('Chức năng phát video hiện dành cho ứng dụng Android/iPhone.'); return; }
+    const index = selected.videos.findIndex(file => file.fileId === fileId);
+    const file = selected.videos[index];
+    if (!file) return;
     const cleanupPreview = stopPreview();
     const controller = new AbortController(); abort.current = controller;
-    setOpeningFileId(fileId); setProgress(null);
+    setProgress(null);
+    setOrientationError('');
+    setPreviewInfo({ fileId, title: `Video ${index + 1}`, sizeText: formatVideoBytes(file.sizeBytes), original });
     try {
       await cleanupPreview;
       if (!current() || controller.signal.aborted) return;
       const next = await openOperatorVideo(scope, taskId, projectId, selected.id, fileId, controller.signal, percent => {
         if (current() && !controller.signal.aborted) setProgress(percent);
-      });
+      }, original);
       if (!current() || controller.signal.aborted) { await next.dispose(); return; }
-      const index = selected.videos.findIndex(file => file.fileId === fileId);
-      const file = selected.videos[index];
-      setPreviewInfo({
-        fileId,
-        title: file ? `Video ${index + 1}` : 'Video đã gửi',
-        sizeText: file ? formatVideoBytes(file.sizeBytes) : '',
-      });
-      setPreviewMeta(null);
-      setOrientationError('');
       lease.current = next; setPreview(next);
     } catch (e) {
-      if (current() && !controller.signal.aborted) setError(operatorVideoError(e));
+      if (current() && !controller.signal.aborted) setPreviewError(operatorVideoError(e));
     } finally {
       if (abort.current === controller) abort.current = null;
-      if (current()) setOpeningFileId(null);
     }
   });
   // Recheck authority for buffered playback as well as the temporary-file fallback.
@@ -156,7 +159,12 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     const controller = new AbortController();
     const timer = setInterval(() => {
       if (reading) return; reading = true;
-      void readOperatorVideos(scope, taskId, projectId, selected.id, controller.signal).catch(e => {
+      void readOperatorVideos(scope, taskId, projectId, selected.id, controller.signal).then(({ videos }) => {
+        const file = videos.find(candidate => candidate.fileId === preview.file.fileId);
+        if (!file || file.sizeBytes !== preview.file.sizeBytes || file.checksumSha256 !== preview.file.checksumSha256) {
+          throw Error('operator_video_source_changed');
+        }
+      }).catch(e => {
         if (!stopped && active()) { stopPreview(); setSelected(null); setPage(null); setAssessment(null); setError(operatorVideoError(e)); }
       }).finally(() => { reading = false; });
     }, 30000);
@@ -185,11 +193,9 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     {page?.nextCursor ? <Button appearance="warm" variant="secondary" title="Xem thêm lần nộp" disabled={busy} onPress={() => void load(true)} /> : null}
     {selected ? <View style={styles.fileList}>
       {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) =>
-        openingFileId === file.fileId
-          ? <VideoLoadingRow key={file.fileId} percent={progress} onCancel={() => abort.current?.abort()} />
-          : <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />)}
+        <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />)}
     </View> : null}
-    {preview ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => immersive ? setImmersive(false) : void stopPreview()}>
+    {previewInfo ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => immersive ? setImmersive(false) : void stopPreview()}>
       <StatusBar style="light" />
       <SafeAreaProvider>
       <SafeAreaView style={[styles.viewer, immersive && { backgroundColor: '#000000' }]}>
@@ -207,14 +213,14 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
         </ImageBackground>
         <View style={[styles.viewerBody, immersive && { backgroundColor: '#000000' }]} >
         {orientationError ? <Text accessibilityRole="alert" style={[typography.bodyMd, { padding: spacing.md, color: reporterTerrain.onHeader, backgroundColor: '#1E1612' }]}>{orientationError}</Text> : null}
-        <View testID="operator-video-frame" style={styles.videoFrame}>
+        {preview ? <View testID="operator-video-frame" style={styles.videoFrame}>
           <VideoPreview
             key={preview.videoUri}
             lease={preview}
             expanded
             immersive={immersive}
             onMetadata={setPreviewMeta}
-            onRetry={previewInfo ? () => void play(previewInfo.fileId) : undefined}
+            onRetry={() => void play(previewInfo.fileId, previewInfo.original)}
           />
           <Pressable accessibilityRole="button" accessibilityLabel={immersive ? 'Thoát toàn màn hình' : 'Xem toàn màn hình'}
             onPress={() => { setOrientationError(''); setImmersive(value => !value); }} android_ripple={{ color: operatorAppearance.border }}
@@ -223,8 +229,13 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
               <MaterialIcons name={immersive ? 'fullscreen-exit' : 'fullscreen'} size={24} color="#FFFFFF" />
             </View>
           </Pressable>
-        </View>
-        {!immersive && previewInfo ? (
+        </View> : <View style={styles.viewerPending}>
+          {previewError ? <View style={styles.viewerError}>
+            <Text accessibilityRole="alert" style={typography.bodyMd}>{previewError}</Text>
+            <Button appearance="warm" variant="secondary" title="Thử lại" disabled={busy} onPress={() => void play(previewInfo.fileId, previewInfo.original)} />
+          </View> : <VideoLoadingRow percent={progress} onCancel={() => void stopPreview()} />}
+        </View>}
+        {!immersive ? (
           <View style={styles.viewerMetaBar}>
             <Text style={[typography.titleMd, styles.viewerMetaTitle]} numberOfLines={1}>
               {previewInfo.sizeText ? `${previewInfo.title} · ${previewInfo.sizeText}` : previewInfo.title}
@@ -233,7 +244,7 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
               <View style={styles.viewerMetaChip}>
                 <MaterialIcons name="sd-storage" size={16} color={colors.secondary} />
                 <Text style={[typography.caption, styles.viewerMetaChipText]}>
-                  Dung lượng: {previewInfo.sizeText || 'Chưa rõ'}
+                  {preview?.isPreview ? 'Dung lượng gốc' : 'Dung lượng'}: {previewInfo.sizeText || 'Chưa rõ'}
                 </Text>
               </View>
               <View style={styles.viewerMetaChip}>
@@ -243,6 +254,10 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
                 </Text>
               </View>
             </View>
+            {preview?.isPreview ? <>
+              <Text style={typography.caption}>Bản xem nhanh không có âm thanh.</Text>
+              <Button appearance="warm" variant="secondary" title="Xem video gốc" disabled={busy} onPress={() => void play(previewInfo.fileId, true)} />
+            </> : null}
           </View>
         ) : null}
         </View>
@@ -261,6 +276,8 @@ const styles = StyleSheet.create({
   viewerHeading: { flex: 1, minWidth: 0, gap: spacing.xs },
   viewerTitle: { color: reporterTerrain.onHeader, lineHeight: 24 },
   viewerBody: { flex: 1, backgroundColor: reporterTerrain.header },
+  viewerPending: { flex: 1, justifyContent: 'center', padding: spacing.md },
+  viewerError: { padding: spacing.md, gap: spacing.sm, backgroundColor: colors.surface, borderRadius: radius.lg },
   viewerMetaBar: { backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.xs },
   viewerMetaTitle: { color: colors.neutral, fontVariant: ['tabular-nums'] },
   viewerMetaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
