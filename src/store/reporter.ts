@@ -269,14 +269,17 @@ export const useReporterStore = create<ReporterSessionState>()(
             photos: previous?.photos ?? [], coords: previous?.coords ?? null, capturePolicy: REPORTER_CAPTURE_POLICY }
           : change;
         const description = input.description ?? previous?.description ?? '';
-        if (input.submitRequested && reportDescriptionError(description)) throw { code: 'validation_error', status: 400 };
         if (previous?.request || (previous && isStartedReporterCommand(previous))) {
           const same = previous.targetReportId === input.targetReportId &&
+            (input.supplementRequestId === undefined || previous.supplementRequestId === input.supplementRequestId) &&
             JSON.stringify(previous.coords) === JSON.stringify(input.coords) && previous.description === description &&
             previous.photos.map(p => p.uri).join('\n') === input.photos.map(p => p.uri).join('\n');
           if (!same) throw { code: 'draft_locked' };
           return previous;
         }
+        if (input.submitRequested && reportDescriptionError(description)) throw { code: 'validation_error', status: 400 };
+        if (previous?.supplementRequestId && input.supplementRequestId &&
+            previous.supplementRequestId !== input.supplementRequestId) throw { code: 'draft_locked' };
         if (input.capturePolicy !== REPORTER_CAPTURE_POLICY) throw {code:'reporter_capture_invalid'};
         const capturePolicy = input.capturePolicy;
         if (capturePolicy === REPORTER_CAPTURE_POLICY) {
@@ -375,7 +378,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           const auth = useAuthStore.getState();
           if (!isReporterSession(auth)) throw { code: 'auth_unauthorized', status: 401 };
           let draft = await get().bindPendingDraft();
-          if (!draft || draft.photos.length === 0) throw { code: 'validation_error', status: 400 };
+          if (!draft || (!draft.request && draft.photos.length === 0)) throw { code: 'validation_error', status: 400 };
           const r4Supplement = Boolean(draft.supplementRequestId);
           if (r4Supplement && !draft.resultReportId && !hasMobileR4Contract(context.environment))
             throw { code: 'mobile_r4_contract_unverified' };

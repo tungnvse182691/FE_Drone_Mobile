@@ -65,6 +65,38 @@ test('D guest, other actor, environment and unsent-only history stay hidden',asy
  h.setContext({ownerId:null});await assert.rejects(h.api.listHistoricalReporterCommands());
 });
 const reportPage='app/(reporter)/report.tsx',supplementPage='app/(reporter)/report-supplement.tsx';
+for (const supplement of [false, true]) test(`legacy ${supplement ? 'supplement' : 'report'} with known result uses GET even without local GPS or photos`, async t => {
+  const reportId = 'fixture-report';
+  const evidence = [{fileId: 'fixture-file', fileVersion: 'v1'}];
+  const reads = [];
+  const getOwnReportReal = async id => {
+    reads.push(id);
+    return {report: {id, evidence, createdAt: '2026-12-16T00:00:00Z'}, etag: '"v2"'};
+  };
+  const s = screen(supplement ? supplementPage : reportPage, {
+    params: supplement ? {reportId, supplementRequestId: 'original-request'} : undefined,
+    api: {getOwnReportReal},
+  });
+  t.after(() => s.unmount());
+  s.h.login();
+  s.h.api.getOwnReportReal = getOwnReportReal;
+  await seedLegacyDraft(s.h, {
+    description: '', photos: [], coords: null, resultReportId: reportId,
+    request: {description: 'Saved body', evidence}, commandOutcome: 'UNKNOWN_OUTCOME',
+    ...(supplement ? {targetReportId: reportId, supplementRequestId: 'original-request', ifMatch: '"v1"'} : {}),
+  });
+  s.render();
+  await s.flush();
+  reads.length = 0;
+  await s.press(supplement ? 'Đối soát hồ sơ đã gửi' : 'Gửi phản ánh');
+  await s.flush();
+  assert.deepEqual(reads, [reportId]);
+  assert.equal(s.h.calls.length, 0);
+  const archived = [...s.h.rows].find(([key]) => key.startsWith('reporter-history-v1:'));
+  const saved = JSON.parse(archived[1].payload);
+  assert.equal(saved.commandKey, 'legacy-fixture-key');
+  assert.equal(saved.supplementRequestId, supplement ? 'original-request' : undefined);
+});
 const fixtureOptions={gps:validCaptureGpsMock(),api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})};
 for(const [page,label,button] of [[reportPage,'Mô tả hiện trạng','Gửi phản ánh'],[supplementPage,'Nội dung bổ sung','Gửi bổ sung']]){
  for(const count of [1,9,10,1000,1001])test(`B ${page} ${count} chars validates before Send intent/upload`,async()=>{

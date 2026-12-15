@@ -132,7 +132,9 @@ export default function ReporterReportScreen() {
     void useReporterStore.getState().restoreStartedCommand().then(draft => {
       if (!active || !isCurrent()) return;
       if (draft?.targetReportId) {
-        router.replace({ pathname: '/(reporter)/report-supplement', params: { reportId: draft.targetReportId } });
+        router.replace({ pathname: '/(reporter)/report-supplement', params: {
+          reportId: draft.targetReportId, supplementRequestId: draft.supplementRequestId,
+        } });
         return;
       }
       setDescription(draft?.description ?? '');
@@ -257,7 +259,8 @@ export default function ReporterReportScreen() {
   const handleSubmit = async () => {
     const isCurrent = scope.capture();
     if (captureInFlight.current) return;
-    if (!isCurrent() || dataScope !== scope.key || submitted.current || !restored || !validate()) return;
+    if (!isCurrent() || dataScope !== scope.key || submitted.current || !restored) return;
+    if (!pendingDraft?.request && !validate()) return;
       if (!isReporterSession(useAuthStore.getState())) {
         router.push('/(auth)');
         return;

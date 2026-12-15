@@ -56,7 +56,8 @@ test('RPT supplement 412 exposes GET review without rebasing command',async()=>{
  s.h.api.submitReportSupplementReal=async()=>{throw {response:{status:412,data:{code:'concurrency_conflict'}}};};
  await s.press('Gửi bổ sung');await s.flush();assert.match(text(s),/Phát hiện xung đột/);
  assert.equal(s.reporter.useReporterStore.getState().pendingDraft.commandOutcome,'REJECTED');
- const before=JSON.stringify(s.reporter.useReporterStore.getState().pendingDraft);await s.press('Tải bản mới nhất');await s.flush();assert.equal(reads,2);assert.equal(JSON.stringify(s.reporter.useReporterStore.getState().pendingDraft),before);
+ assert.equal(reads,2,'412 reloads the latest report once');
+ const before=JSON.stringify(s.reporter.useReporterStore.getState().pendingDraft);await s.press('Tải bản mới nhất');await s.flush();assert.equal(reads,3);assert.equal(JSON.stringify(s.reporter.useReporterStore.getState().pendingDraft),before);
 });
 
 for(const page of ['report','report-supplement'])test(`RPT ${page} camera exception shows safe actionable error`,async()=>{
