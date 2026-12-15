@@ -71,7 +71,9 @@ export interface CrewR4EvidenceSyncDeps {
     taskId: string,
     fileId: string,
   ) => Promise<M06EvidenceDownloadResponse>;
-  downloadBytes: (contentUrl: string) => Promise<Uint8Array>;
+  downloadBytes: (contentUrl: string, context: { projectId: string; taskId: string; fileId: string }) => Promise<Uint8Array>;
+  onProgress?: (verified: number, total: number) => void;
+  assertCurrent?: () => void;
   writeLocalFile: (fileId: string, bytes: Uint8Array, mediaType: string) => Promise<string>;
   sha256Bytes: (bytes: Uint8Array) => Promise<string>;
   fileExists?: (localPath: string) => Promise<boolean>;
@@ -252,33 +254,13 @@ function sha256PureJs(bytes: Uint8Array): string {
  * Computes real SHA-256 directly over raw bytes (NEVER over a hex string) and returns 64-char lowercase hex.
  */
 export async function sha256BytesStrict(bytes: Uint8Array): Promise<string> {
+  // Metro only resolves literal require calls. Aliasing require works in Node but not in a native bundle.
   try {
-    const dynamicRequire = typeof require === 'function' ? require : null;
-    const nodeCrypto = dynamicRequire?.('node:crypto') as
-      | { createHash?: (alg: string) => { update(data: Uint8Array): { digest(enc: 'hex'): string } } }
-      | undefined;
-    if (nodeCrypto && typeof nodeCrypto.createHash === 'function') {
-      return nodeCrypto.createHash('sha256').update(bytes).digest('hex').toLowerCase();
-    }
+    const crypto = require('expo-crypto') as typeof import('expo-crypto');
+    const digest = await crypto.digest(crypto.CryptoDigestAlgorithm.SHA256, new Uint8Array(bytes));
+    return bytesToHexLower(new Uint8Array(digest));
   } catch {
-    // Fallback to Expo Crypto / WebCrypto / pure-JS SHA-256.
-  }
-
-  try {
-    const dynamicRequire = typeof require === 'function' ? require : null;
-    const expoCrypto = dynamicRequire?.('expo-crypto') as
-      | {
-          CryptoDigestAlgorithm?: { SHA256?: string };
-          digest?: (alg: string, data: Uint8Array) => Promise<ArrayBuffer>;
-        }
-      | undefined;
-    if (expoCrypto && typeof expoCrypto.digest === 'function') {
-      const alg = expoCrypto.CryptoDigestAlgorithm?.SHA256 ?? 'SHA-256';
-      const buf = await expoCrypto.digest(alg, bytes);
-      return bytesToHexLower(new Uint8Array(buf));
-    }
-  } catch {
-    // Fallback to WebCrypto / pure-JS SHA-256.
+    // A sandbox without the Expo module can still use WebCrypto or the byte-for-byte fallback.
   }
 
   try {
@@ -309,61 +291,12 @@ export function createDefaultCrewR4LocalFileWriter(
   return async (fileId, bytes, mediaType) => {
     const safeExt = mediaType.includes('png') ? 'png' : mediaType.includes('webp') ? 'webp' : 'jpg';
     const scopeTag = (await sha256BytesStrict(new TextEncoder().encode(accountScope))).slice(0, 16);
-    const dynamicRequire = typeof require === 'function' ? require : null;
-
-    // 1. Expo SDK 58 File/Directory API (never calls throwing root legacy functions).
-    try {
-      const expoFs = dynamicRequire?.('expo-file-system') as
-        | {
-            Paths?: { document?: unknown; cache?: unknown };
-            Directory?: new (...uris: unknown[]) => {
-              uri: string;
-              exists?: boolean;
-              create?: (opts?: { intermediates?: boolean; idempotent?: boolean }) => void;
-            };
-            File?: new (...uris: unknown[]) => {
-              uri: string;
-              write: (content: Uint8Array) => void;
-            };
-          }
-        | undefined;
-      const base = expoFs?.Paths?.document ?? expoFs?.Paths?.cache;
-      if (expoFs?.Directory && expoFs?.File && base) {
-        const dir = new expoFs.Directory(
-          base,
-          'crew-r4-cache',
-          scopeTag,
-          projectId,
-          taskId,
-          assignmentId,
-          `r${round}`,
-        );
-        if (!dir.exists && typeof dir.create === 'function') {
-          dir.create({ intermediates: true, idempotent: true });
-        }
-        const file = new expoFs.File(dir, `${fileId}.${safeExt}`);
-        file.write(bytes);
-        return file.uri;
-      }
-    } catch {
-      // Fall through to Node fs in test/CLI environments.
-    }
-
-    // 2. Node runtime fallback (for tests/CLI).
-    const nodeFs = dynamicRequire?.('node:fs') as
-      | { mkdirSync?: (p: string, o?: { recursive?: boolean }) => void; writeFileSync?: (p: string, b: Uint8Array) => void }
-      | undefined;
-    const nodeOs = dynamicRequire?.('node:os') as { tmpdir?: () => string } | undefined;
-    const nodePath = dynamicRequire?.('node:path') as { join?: (...parts: string[]) => string } | undefined;
-    if (nodeFs?.mkdirSync && nodeFs?.writeFileSync && nodeOs?.tmpdir && nodePath?.join) {
-      const dir = nodePath.join(nodeOs.tmpdir(), 'crew-r4-cache', scopeTag, projectId, taskId, assignmentId, `r${round}`);
-      nodeFs.mkdirSync(dir, { recursive: true });
-      const target = nodePath.join(dir, `${fileId}.${safeExt}`);
-      nodeFs.writeFileSync(target, bytes);
-      return target;
-    }
-
-    throw new Error('crew_r4_local_file_storage_unavailable');
+    const { Paths, Directory, File } = require('expo-file-system') as typeof import('expo-file-system');
+    const dir = new Directory(Paths.document, 'crew-r4-cache', scopeTag, projectId, taskId, assignmentId, `r${round}`);
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    const file = new File(dir, `${fileId}.${safeExt}`);
+    file.write(bytes);
+    return file.uri;
   };
 }
 
@@ -550,7 +483,7 @@ async function defaultVerifyLocalFile(localPath: string, expectedSha256: string)
 
   // 2. React Native / Expo SDK 58 runtime: use `File` class to read real bytes and verify SHA-256.
   try {
-    const expoFs = dynamicRequire?.('expo-file-system') as
+    const expoFs = require('expo-file-system') as
       | {
           File?: new (uri: string) => {
             exists?: boolean;
@@ -757,40 +690,19 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
     timeAnchorId: existing.bundle.timeAnchorId,
   };
 
-  const downloadMissing: string[] = [];
+  const check = () => deps.assertCurrent?.();
   const mismatchedFileIds: string[] = [];
-  const downloadedRecords: CrewR4VerifiedEvidenceRecord[] = [];
+  const total = existing.bundle.evidenceRefs.length;
+  const options = { fileExists: deps.fileExists, verifyFile: deps.verifyFile };
+  const cached = await computeReadiness(port, accountScope, existing.bundle, options);
+  check();
+  let verified = total - cached.missingFileIds.length;
+  deps.onProgress?.(verified, total);
 
-  for (const ref of existing.bundle.evidenceRefs) {
-    try {
-      const meta = await deps.fetchEvidenceMeta(projectId, taskId, ref.fileId);
-      const expectedHash = normalizeSha256(meta.checksumSha256);
-      if (!expectedHash || !meta.contentUrl) {
-        downloadMissing.push(ref.fileId);
-        continue;
-      }
-      const bytes = await deps.downloadBytes(meta.contentUrl);
-      const actualHash = normalizeSha256(await deps.sha256Bytes(bytes));
-      if (!actualHash || actualHash !== expectedHash) {
-        mismatchedFileIds.push(ref.fileId);
-        continue;
-      }
-      const localPath = await deps.writeLocalFile(ref.fileId, bytes, meta.mediaType);
-      downloadedRecords.push({
-        fileId: ref.fileId,
-        sourceId: ref.sourceId ?? null,
-        mediaType: meta.mediaType,
-        checksumSha256: actualHash,
-        localPath,
-        sizeBytes: bytes.byteLength,
-        verifiedAt: new Date().toISOString(),
-      });
-    } catch {
-      downloadMissing.push(ref.fileId);
-    }
-  }
-
-  return withTransaction(port, async (tx) => {
+  // Each durable file can be reused after losing connectivity or restarting. Verify
+  // the bundle generation in the same transaction as every evidence write.
+  const currentBundle = async (tx: CrewR4SqlitePort) => {
+    check();
     const current = await readLocalDraft<CrewR4StoredBundleRecord>(tx, key);
     if (!current || current.accountScope !== accountScope) {
       throw new Error('crew_r4_bundle_not_found');
@@ -805,22 +717,70 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       throw new Error('crew_r4_evidence_stale_bundle');
     }
 
-    for (const evRecord of downloadedRecords) {
-      await upsertLocalDraft(
-        tx,
-        evidenceRowId(
-          accountScope,
-          projectId,
-          taskId,
-          current.assignmentId,
-          current.round,
-          evRecord.fileId,
-        ),
-        EVIDENCE_DRAFT_KIND,
-        evRecord,
-      );
+    return current;
+  };
+  const statusOf = (error: unknown) => (error as { response?: { status?: number } })?.response?.status;
+  for (const ref of existing.bundle.evidenceRefs) {
+    if (cached.verifiedEvidence[ref.fileId]) continue;
+    check();
+    let record: CrewR4VerifiedEvidenceRecord;
+    try {
+      let meta = await deps.fetchEvidenceMeta(projectId, taskId, ref.fileId);
+      check();
+      const context = { projectId, taskId, fileId: ref.fileId };
+      const refresh = async () => {
+        check();
+        const next = await deps.fetchEvidenceMeta(projectId, taskId, ref.fileId);
+        check();
+        return next;
+      };
+      const renewed = Date.parse(meta.expiresAt) <= Date.now();
+      if (renewed) meta = await refresh();
+      let bytes: Uint8Array;
+      try {
+        bytes = await deps.downloadBytes(meta.contentUrl, context);
+      } catch (error) {
+        // The controller masks expired proofs as 404. An authenticated metadata
+        // read checks permission again. A second failure never loops.
+        if (renewed || statusOf(error) !== 404) throw error;
+        meta = await refresh();
+        bytes = await deps.downloadBytes(meta.contentUrl, context);
+      }
+      check();
+      const expectedHash = normalizeSha256(meta.checksumSha256);
+      const actualHash = normalizeSha256(await deps.sha256Bytes(bytes));
+      check();
+      if (!expectedHash || !bytes.byteLength || expectedHash !== actualHash) {
+        mismatchedFileIds.push(ref.fileId);
+        continue;
+      }
+      const localPath = await deps.writeLocalFile(ref.fileId, bytes, meta.mediaType);
+      check();
+      const intact = deps.verifyFile ? await deps.verifyFile(localPath, actualHash)
+        : deps.fileExists ? await deps.fileExists(localPath) : await defaultVerifyLocalFile(localPath, actualHash);
+      if (!intact) continue;
+      record = { fileId: ref.fileId, sourceId: ref.sourceId ?? null, mediaType: meta.mediaType,
+        checksumSha256: actualHash, localPath, sizeBytes: bytes.byteLength, verifiedAt: new Date().toISOString() };
+    } catch (error) {
+      check();
+      const status = statusOf(error);
+      if (status === 401 || status === 404) throw error;
+      if (status === 403 || (error as Error)?.message === 'assignment_revoked')
+        throw Error('assignment_revoked');
+      continue;
     }
+    await withTransaction(port, async (tx) => {
+      const current = await currentBundle(tx);
+      check();
+      await upsertLocalDraft(tx, evidenceRowId(accountScope, projectId, taskId, current.assignmentId,
+        current.round, ref.fileId), EVIDENCE_DRAFT_KIND, record);
+    });
+    check();
+    deps.onProgress?.(++verified, total);
+  }
 
+  return withTransaction(port, async (tx) => {
+    const current = await currentBundle(tx);
     const readiness = await computeReadiness(tx, accountScope, current.bundle, {
       fileExists: deps.fileExists,
       verifyFile: deps.verifyFile,

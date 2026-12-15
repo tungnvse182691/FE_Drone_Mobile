@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import * as SQLite from 'expo-sqlite';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { operatorAppearance } from '../../src/components/drone/appearance';
-import { Button } from '../../src/components/Button';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 
 import { initDatabase, openDatabase } from '../../src/offline/database';
@@ -81,15 +81,17 @@ function describeItem(row: OutboxItem): SyncItem {
 export default function DroneSyncScreen() {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
-  if(!identity||identity.role!=='DRONE_OPERATOR')return <SafeAreaScreen appearance="operator" header={<AppHeader subtitle="Đồng bộ" variant="operatorCompact" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
+  if(!identity||identity.role!=='DRONE_OPERATOR')return <SafeAreaScreen appearance="operator" header={<AppHeader title="Đồng bộ clip" subtitle="" variant="operatorCompact" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
   return <DroneSyncContent key={JSON.stringify(identity)} identity={identity} />;
 }
 function DroneSyncContent({identity}:{identity:QueueIdentity}) {
+  const router = useRouter();
   const scope = useOperatorReadScope();
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [queueTab, setQueueTab] = useState<'pending' | 'completed'>('pending');
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [queueState, setQueueState] = useState<'loading' | 'ready' | 'error'>('loading');
   const purgedCount = 0;
   const reader=useMemo(()=>createQueueReader(identity),[identity]),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;reader.cancel();};},[reader]);
@@ -113,6 +115,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
         }
       } catch {
         if (!cancelled && isCurrent()) {
+          setQueueState('error');
           setToastMsg('Không mở được kho dữ liệu cục bộ.');
         }
       }
@@ -125,8 +128,8 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
   const reload=useCallback(async(database:SQLite.SQLiteDatabase|null=db)=>{
     const isCurrent=scope.capture();
     if(!database||!isCurrent())return false;
-    try{const rows=await reader.read(database);if(rows&&active()&&isCurrent()){setOutboxRows(rows);return true;}}
-    catch{if(active()&&isCurrent())setToastMsg('Không đọc được hàng đợi; dữ liệu vẫn được giữ.');}
+    try{const rows=await reader.read(database);if(rows&&active()&&isCurrent()){setOutboxRows(rows);setQueueState('ready');return true;}}
+    catch{if(active()&&isCurrent()){setQueueState('error');setToastMsg('Không đọc được hàng đợi; dữ liệu vẫn được giữ.');}}
     return false;
   },[db,reader,scope.capture]);
   useEffect(()=>{if(db)void reload();},[reload,db]);
@@ -148,14 +151,14 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
       if(!database){database=openDatabase();await initDatabase(database);if(!isCurrent())return;setDb(database);}
       const read=await reload(database);
       if(read&&active()&&isCurrent())showToast('Đã làm mới danh sách trên thiết bị. Chưa gửi dữ liệu lên máy chủ.');
-    }catch{if(active()&&isCurrent())setToastMsg('Không mở được kho dữ liệu cục bộ. Có thể thử đọc lại; dữ liệu vẫn được giữ.');}
+    }catch{if(active()&&isCurrent()){setQueueState('error');setToastMsg('Không mở được kho dữ liệu cục bộ. Có thể thử đọc lại; dữ liệu vẫn được giữ.');}}
     finally{if(active()&&isCurrent())setSyncing(false);}
   },[db,reload,showToast,identity,syncing,scope.capture]);
   const handleSafePurge=()=>{if(active())showToast('Chưa có receipt đối soát hợp lệ. Không xóa bản sao cục bộ.');};
 
 
   return (
-    <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Đồng bộ" variant="operatorCompact" />}>
+    <SafeAreaScreen appearance="operator" scroll header={<AppHeader title="Đồng bộ clip" subtitle="" variant="operatorCompact" />}>
       {/* Toast Notification */}
       {toastMsg && (
         <View style={styles.toast}>
@@ -175,6 +178,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
             style={[styles.toggleBtn, queueTab === 'pending' && styles.toggleBtnActive]}
             accessibilityRole="tab"
             accessibilityState={{ selected: queueTab === 'pending' }}
+            aria-selected={queueTab === 'pending'}
             onPress={() => setQueueTab('pending')}
           >
             <Text
@@ -188,6 +192,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
             style={[styles.toggleBtn, queueTab === 'completed' && styles.toggleBtnActive]}
             accessibilityRole="tab"
             accessibilityState={{ selected: queueTab === 'completed' }}
+            aria-selected={queueTab === 'completed'}
             onPress={() => setQueueTab('completed')}
           >
             <Text
@@ -201,26 +206,26 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
 
       {/* Summary & Single CTA */}
       <Card style={styles.summaryCard}>
-        <View style={styles.summaryInfo}>
-          <View style={styles.syncPulseRow}>
-            <View
-              style={[
-                styles.pulseDot,
-                { backgroundColor: colors.primary },
-              ]}
-            />
-            <Text style={[typography.bodyMd, styles.summaryCount]}>
-              {pendingQueue.length > 0
-                ? `${pendingQueue.length} mục chờ xử lý`
-                : 'Dữ liệu lưu trên thiết bị'}
+        <View style={styles.syncPulseRow}>
+          <View style={styles.queueIcon}>
+            <MaterialIcons name={queueState === 'error' ? 'cloud-off' : 'cloud-queue'} size={28}
+              color={queueState === 'ready' ? colors.positive : colors.accentText} />
+          </View>
+          <View style={styles.summaryInfo}>
+            <Text style={[typography.caption, styles.totalSize]}>Hàng đợi trên thiết bị</Text>
+            <Text accessibilityLiveRegion="polite" style={[typography.titleMd, styles.summaryCount]}>
+              {queueState === 'error' ? 'Chưa đọc được kho dữ liệu' : queueState === 'loading' ? 'Đang đọc hàng đợi…'
+                : pendingQueue.length > 0 ? `${pendingQueue.length} mục chờ xử lý` : 'Không có mục chờ xử lý'}
             </Text>
           </View>
-          {outboxRows.length > 0 ? <Text style={[typography.caption, styles.totalSize]}>
-            {pendingQueue.length > 0
-              ? `${pendingQueue.length} mục được giữ trên thiết bị`
-              : `${completedQueue.length} mục ghi nhận cục bộ`}
-          </Text> : null}
         </View>
+        <Text style={[typography.caption, styles.totalSize]}>Chọn chặng trong Khảo sát để nộp video 4K RGB.</Text>
+        <Pressable testID="b6-sync-open-survey" accessibilityRole="button" onPress={() => router.push({ pathname: '/(drone)/requests', params: { mode: 'b6' } })}
+          style={styles.summaryLink}>
+          <MaterialIcons name="flight-takeoff" size={22} color={colors.accentText} />
+          <Text style={styles.summaryLinkText}>Xem các chuyến khảo sát</Text>
+          <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+        </Pressable>
 
         <Pressable
           accessibilityRole="button"
@@ -393,24 +398,42 @@ const styles = StyleSheet.create({
     ...operatorAppearance.card,
     backgroundColor: colors.surface,
     borderColor: colors.border,
-    padding: 20,
-    gap: 12,
+    borderRadius: 22,
+    padding: 16,
+    gap: 10,
   },
   summaryInfo: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: spacing.xs,
+    gap: 3,
+    flex: 1,
+    minWidth: 0,
   },
   syncPulseRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 12,
+  },
+  queueIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    backgroundColor: colors.accentSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryLink: {
+    minHeight: 48,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: colors.accentSubtle,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
   },
-  pulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-    backgroundColor: colors.primary,
+  summaryLinkText: {
+    ...typography.labelLg,
+    color: colors.accentText,
+    flex: 1,
   },
   summaryCount: {
     ...typography.titleMd,

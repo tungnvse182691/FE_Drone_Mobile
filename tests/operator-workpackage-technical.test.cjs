@@ -11,6 +11,7 @@ function mount(scopeVersion = 'AAAA+scope/==', withGeometry = true) {
   const s = screen('app/(drone)/work-package.tsx', { params: { taskId: uuid(90) }, modules: {
     '../../src/hooks/useOperatorWorkPackage': { useOperatorWorkPackage: () => ({ workPackage, geometries, reload() {} }) },
     '../../src/components/Card': { Card: 'Card' }, '../../src/components/Chip': { Chip: 'Chip' },
+    '../../src/components/AppHeader': { AppHeader: 'AppHeader' },
     '../../src/components/EmptyState': { EmptyState: 'EmptyState' },
     '../../src/components/AnimatedPressable': { AnimatedPressable: 'AnimatedPressable' },
     '../../src/api/operatorMapGeometry': { operatorMapSegments: () => [] },

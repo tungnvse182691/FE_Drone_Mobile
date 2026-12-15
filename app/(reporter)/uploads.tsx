@@ -152,17 +152,17 @@ export default function ReporterUploadsScreen() {
     );
   };
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Trạng thái ảnh" subtitle="" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
     <View style={styles.card}>
       {!hydrateFailed ? <ActivityIndicator color={colors.neutral} /> : null}
       <Text style={typography.labelLg}>{hydrateFailed ? 'Chưa tải được hàng đợi' : 'Đang đọc trạng thái ảnh'}</Text>
-      <Text style={[typography.caption, styles.cardMeta]}>Ảnh và dữ liệu tải lên trên thiết bị vẫn được giữ.</Text>
+      <Text style={[typography.caption, styles.cardMeta]}>Thử tải lại để kiểm tra trạng thái trên thiết bị.</Text>
     </View>
     {hydrateFailed ? <Button variant="primary" title="Thử tải lại" onPress={() => setHydrateAttempt(value => value + 1)} /> : null}
     <Button title="Về trang chủ" variant="secondary" onPress={() => router.replace('/(reporter)/home')} />
   </SafeAreaScreen>;
   return (
-    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Trạng thái ảnh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<ReporterHeader title="Trạng thái ảnh" subtitle="" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_REPORT)} />}>
       <View style={styles.gateCard}>
         <Text style={[typography.labelLg, styles.gateTitle]}>{verifiedCount}/{items.length} ảnh sẵn sàng</Text>
         <Text style={[typography.caption, styles.gateText]}>Ảnh sẵn sàng chưa có nghĩa phản ánh đã được nộp.</Text>
@@ -212,7 +212,9 @@ export default function ReporterUploadsScreen() {
 const styles = StyleSheet.create({
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
   gateCard: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.accentSubtle,
+    borderWidth: 1,
+    borderColor: colors.accentBorder,
     borderRadius: radius.lg,
     padding: spacing.cardPadding,
     marginBottom: spacing.lg,

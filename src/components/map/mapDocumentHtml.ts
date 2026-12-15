@@ -1,5 +1,5 @@
 import { mapCoordinate, mapMarkers, mapScriptJson } from './mapWebViewSafety';
-import { colors, warmColors } from '../../design-tokens';
+import { colors, mapPaintColors } from '../../design-tokens';
 import type { MapMarker } from './RoadGuardMapLibre';
 
 export interface MapCircle {
@@ -77,8 +77,8 @@ export function buildRoadGuardMapHtml(input: BuildMapHtmlInput): string {
   const gapLinesJson = mapScriptJson(safeGaps);
   const circlesJson = mapScriptJson(safeCircles);
 
-  const routeCasingColor = appearance === 'operator' ? warmColors.primaryDark : '#8C6D1F';
-  const routeLineColor = appearance === 'operator' ? warmColors.primary : '#C9A227';
+  const routeCasingColor = appearance === 'operator' ? mapPaintColors.casing : '#8C6D1F';
+  const routeLineColor = appearance === 'operator' ? mapPaintColors.route : '#C9A227';
   const gapLineColor = colors.error || '#B41538';
 
   return `

@@ -106,8 +106,8 @@ const styles = StyleSheet.create({
 });
 
 const warmStyles = StyleSheet.create({
-  primary: { backgroundColor: warmColors.primary, borderRadius: radius.lg },
-  secondary: { backgroundColor: warmColors.surface, borderColor: warmColors.accentBorder, borderRadius: radius.lg },
+  primary: { backgroundColor: warmColors.primary, borderRadius: 16 },
+  secondary: { backgroundColor: warmColors.surface, borderColor: warmColors.border, borderRadius: 16 },
   text: { backgroundColor: 'transparent' },
   primaryPressed: { backgroundColor: warmColors.primaryDark },
   pressed: { backgroundColor: warmColors.surfaceHover },

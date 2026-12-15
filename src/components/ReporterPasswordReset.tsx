@@ -64,7 +64,7 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
     finally { lock.current = false; if (alive.current) setBusy(false); }
   };
   return <View style={{ gap: spacing.md }}>
-    <Text style={typography.caption}>Chỉ người phản ánh được tự khôi phục mật khẩu. Nhân viên vui lòng liên hệ quản trị viên.</Text>
+    <Text style={[typography.caption, { color: colors.secondary }]}>Chỉ người phản ánh được tự khôi phục mật khẩu. Nhân viên vui lòng liên hệ quản trị viên.</Text>
     <InputField appearance="warm" inputRef={emailRef} error={submitted ? emailError : undefined} label="Email người phản ánh" value={email} keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
       onChangeText={value => { if (!busy && !invalid && !requested) setEmail(value); }} />
     {requested ? <>
@@ -72,7 +72,7 @@ export function ReporterPasswordReset({ onComplete }: { onComplete: () => void }
       <InputField appearance="warm" inputRef={passwordRef} error={submitted ? passwordError : undefined} label="Mật khẩu mới" value={password} secureTextEntry={!showPassword} autoCorrect={false} onChangeText={value => { if (!busy && !invalid) setPassword(value); }}
         trailingAction={<Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onPress={() => setShowPassword(value => !value)} style={{ minWidth: 48, minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.sm }}><Text style={{ ...typography.labelLg, color: colors.accentText }}>{showPassword ? 'Ẩn' : 'Hiện'}</Text></Pressable>} />
       <Button appearance="warm" variant="primary" title={confirmSeconds > 0 ? `Xác nhận sau ${confirmSeconds} giây` : 'Đổi mật khẩu'} onPress={() => void run(true)} disabled={busy || invalid || confirmSeconds > 0} loading={busy} />
-      <Text style={typography.caption}>Dùng mã mới nhất trong email. Máy chủ quyết định thời hạn và giới hạn thử mã.</Text>
+      <Text style={[typography.caption, { color: colors.secondary }]}>Dùng mã mới nhất trong email. Máy chủ quyết định thời hạn và giới hạn thử mã.</Text>
     </> : null}
     {message ? <AuthNotice message={message} waiting={seconds > 0 || confirmSeconds > 0} /> : null}
     <Button appearance="warm" variant={requested ? 'secondary' : 'primary'} title={seconds > 0 ? `Gửi lại sau ${seconds} giây` : requested ? 'Gửi mã mới' : 'Gửi mã OTP'} onPress={() => void run(false)} disabled={busy || invalid || seconds > 0} />

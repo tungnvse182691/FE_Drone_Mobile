@@ -1,4 +1,5 @@
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
+import { ReporterProfileArt } from '../../src/components/reporter/ReporterR4Art';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
@@ -11,7 +12,7 @@ import { Button } from '../../src/components/reporter/Button';
 import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { useReporterStore } from '../../src/store/reporter';
 import { startNewReporterForm } from '../../src/store/uploads';
@@ -167,14 +168,16 @@ export default function ReporterProfileScreen() {
   if (leaving) return null;
 
   return (
-    <SafeAreaScreen appearance="reporter" scroll header={<ReporterHeader title="Hồ sơ cá nhân" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<ReporterHeader title="Hồ sơ cá nhân" subtitle="" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_ACCOUNT)}
       rightAction={<Pressable testID="refresh-profile" accessibilityRole="button" accessibilityLabel="Làm mới hồ sơ"
         accessibilityState={{ disabled: !enabled || refreshing, busy: refreshing }} disabled={!enabled || refreshing}
         onPress={() => { void refreshProfile(); void refreshReports(); }}
-        style={{ width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', opacity: !enabled ? 0.4 : 1 }}>
-        {refreshing ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
+        style={{ width: 48, minHeight: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', opacity: !enabled ? 0.4 : 1 }}>
+        {refreshing ? <ActivityIndicator size="small" color={colors.neutral} /> : <MaterialIcons name="refresh" size={24} color={colors.neutral} />}
       </Pressable>} />}>
       <View style={styles.profileHeader}>
+        <ReporterProfileArt />
+        <View style={styles.profileBody}>
         <View style={styles.identityRow}>
           <View style={styles.avatar}>
             <MaterialIcons name="person" size={32} color={colors.secondary} />
@@ -193,10 +196,18 @@ export default function ReporterProfileScreen() {
             {profile ? (profile.status === 'ACTIVE' ? 'Tài khoản đang hoạt động' : 'Tài khoản chưa ở trạng thái hoạt động') : 'Chưa xác nhận trạng thái tài khoản'}
           </Text>
         </View>
+        </View>
       </View>
 
+      {profile?.username ? <View style={styles.identityDetail}>
+        <MaterialIcons name="badge" size={20} color={colors.primary} />
+        <View style={styles.menuTextWrap}>
+          <Text style={[typography.caption, styles.menuSub]}>Tên đăng nhập</Text>
+          <Text style={[typography.bodyMd, styles.menuLabel]}>{profile.username}</Text>
+        </View>
+      </View> : null}
       {!enabled ? <Text>Vui lòng đăng nhập để xem hồ sơ.</Text> : null}
-      {enabled && (profileQuery.isError || reportQuery.isError) ? <Text style={{ color: colors.error }}>{reportQuery.isFetchNextPageError && canShowReportPages(reportQuery) && !profileQuery.isError ? 'Không tải thêm được. Thống kê hiện chỉ gồm các phản ánh đã tải.' : 'Không tải được dữ liệu. Vui lòng làm mới để thử lại.'}</Text> : null}
+      {enabled && (profileQuery.isError || reportQuery.isError) ? <Text style={{ color: colors.negative }}>{reportQuery.isFetchNextPageError && canShowReportPages(reportQuery) && !profileQuery.isError ? 'Không tải thêm được. Thống kê hiện chỉ gồm các phản ánh đã tải.' : 'Không tải được dữ liệu. Vui lòng làm mới để thử lại.'}</Text> : null}
       {enabled && (profileQuery.isPending || reportQuery.isPending) ? <Text>Đang tải hồ sơ…</Text> : null}
       <Text style={[typography.caption, styles.statsCaption]}>Trong các phản ánh đã tải</Text>
       <Card style={styles.statsRow}>
@@ -268,7 +279,7 @@ export default function ReporterProfileScreen() {
                         accessibilityLiveRegion="polite"
                         style={[
                           typography.caption,
-                          { color: editFeedback.type === 'error' ? colors.error : editFeedback.type === 'success' ? colors.success : colors.info },
+                          { color: editFeedback.type === 'error' ? colors.negative : editFeedback.type === 'success' ? colors.positive : colors.informative },
                         ]}
                       >
                         {editFeedback.message}
@@ -359,7 +370,7 @@ export default function ReporterProfileScreen() {
           title="Đăng xuất tài khoản"
           style={styles.logoutButton}
           onPress={handleLogout}
-          icon={<MaterialIcons name="logout" size={18} color={colors.error} />}
+          icon={<MaterialIcons name="logout" size={18} color={colors.negative} />}
         />
       </View>
 
@@ -371,20 +382,23 @@ export default function ReporterProfileScreen() {
 const styles = StyleSheet.create({
   profileHeader: {
     ...reporterCard,
-    padding: spacing.md,
-    gap: spacing.md,
-    marginBottom: spacing.md,
+    overflow: 'hidden',
+    marginBottom: 10,
     backgroundColor: colors.surfaceWarm,
     borderWidth: 1,
     borderColor: colors.border,
   },
+  identityDetail: { ...reporterCard, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8, marginBottom: 10 },
+  profileBody: { padding: 14, marginTop: -22, gap: 6 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   identityText: { flex: 1, minWidth: 0 },
   avatar: {
     width: 64,
     height: 64,
+    borderWidth: 3,
+    borderColor: colors.surface,
     borderRadius: radius.full,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -416,19 +430,19 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   statusDotGreen: {
-    backgroundColor: colors.success,
+    backgroundColor: colors.positive,
   },
   statusDotYellow: {
-    backgroundColor: colors.warning,
+    backgroundColor: colors.attention,
   },
   statusTextGreen: {
     flexShrink: 1,
-    color: colors.success,
+    color: colors.positive,
     fontFamily: 'Roboto-Medium',
   },
   statusTextYellow: {
     flexShrink: 1,
-    color: colors.warning,
+    color: colors.attention,
     fontFamily: 'Roboto-Medium',
   },
   statsRow: {
@@ -438,7 +452,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     flexDirection: 'row',
     flexWrap: 'wrap',
-    marginBottom: spacing.lg,
+    marginBottom: 12,
   },
   statCard: {
     flex: 1,
@@ -484,7 +498,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
-    minHeight: 72,
+    minHeight: 60,
     gap: spacing.sm,
   },
   menuIconWrap: {
@@ -540,7 +554,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
     marginLeft: 56,
   },
-  logoutButton: { backgroundColor: `${colors.error}0D`, borderWidth: 0 },
+  logoutButton: { backgroundColor: `${colors.negative}0D`, borderWidth: 0 },
   logoutWrapper: {
     marginTop: spacing.sm,
     marginBottom: spacing.xl,

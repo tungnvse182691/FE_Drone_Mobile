@@ -129,7 +129,7 @@ export default function ReporterRegisterScreen() {
             >
               <MaterialIcons name="arrow-back" size={20} color={colors.secondary} />
             </Pressable>
-            <Text style={[typography.titleMd, styles.headerTitle]}>Đăng ký người phản ánh</Text>
+            <Text style={[typography.headlineLg, styles.headerTitle]}>Đăng ký người phản ánh</Text>
           </View>
 
           <View style={styles.card}>
@@ -249,7 +249,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     width: '100%', maxWidth: 480, alignSelf: 'center',
     paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.lg,
+    paddingVertical: spacing.md,
   },
   headerRow: {
     flexDirection: 'row',
@@ -269,11 +269,11 @@ const styles = StyleSheet.create({
   headerTitle: {
     flex: 1,
     marginLeft: spacing.sm,
-    color: colors.secondary,
+    color: colors.neutral,
   },
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.md,
@@ -296,18 +296,18 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: radius.lg,
+    borderRadius: 16,
     padding: spacing.sm,
   },
   typeCardActive: {
     borderColor: colors.primary,
-    backgroundColor: colors.surfaceAlt,
+    backgroundColor: colors.accentSubtle,
   },
   typeText: {
     flex: 1,
   },
   typeTitle: {
-    color: colors.secondary,
+    color: colors.neutral,
   },
   typeHint: {
     color: colors.secondary,

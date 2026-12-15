@@ -1,0 +1,181 @@
+import Constants, { ExecutionEnvironment } from 'expo-constants';
+import { Platform } from 'react-native';
+import { operatorReadScope } from '../hooks/useOperatorReadScope';
+import { initDatabase, openDatabase } from '../offline/database';
+import type { AttachLegClipInputM18, B6FullUploadInput, B6UploadProgress } from './droneB6Api';
+import { isDroneB6MissionEtag } from './droneB6Etag';
+
+const KIND = 'DRONE_B6_UPLOAD_V1';
+const busyLegs = new Set<string>();
+export const hasNativeDroneB6Journal = Platform.OS === 'android' || Platform.OS === 'ios';
+const uuid = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+const wireValue = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 256 &&
+  !/[\s\u0000-\u001f\\]/.test(value) && !value.includes('://');
+
+type Leg = { projectId: string; missionId: string; legId: string };
+type TransferContext = { uploadTargetId: string; geometryVersion: string };
+type FileIdentity = Pick<B6FullUploadInput, 'purpose' | 'checksumSha256' | 'mediaType'> & { sizeBytes: number };
+export type DroneB6TransferRecord = { fileName: string; idempotencyKey: string; progress: B6UploadProgress };
+export type DroneB6AttachRecord = {
+  state: 'PENDING' | 'ACCEPTED' | 'ACCEPTED_PENDING_CHECK' | 'REJECTED';
+  request: AttachLegClipInputM18;
+};
+
+export class DroneB6JournalError extends Error {}
+
+export function b6UploadFileName(name: string) {
+  return name.replace(/[/\\\u0000-\u001f\u007f]/g, '_').slice(-255);
+}
+
+function transferRecord(record: DroneB6TransferRecord, file: FileIdentity): DroneB6TransferRecord {
+  const { fileName, idempotencyKey, progress } = record;
+  const { session, parts, completion, completed } = progress;
+  const totalParts = session ? Math.ceil(file.sizeBytes / session.partSizeBytes) : 0;
+  if (
+    typeof fileName !== 'string' || !fileName.trim() || fileName !== b6UploadFileName(fileName) || !uuid(idempotencyKey) ||
+    (session && (
+      !uuid(session.id) || !uuid(session.fileId) || !wireValue(session.version) ||
+      !Number.isSafeInteger(session.partSizeBytes) || session.partSizeBytes <= 0 ||
+      session.partSizeBytes > 64 * 1024 * 1024 || totalParts > 10_000
+    )) ||
+    !Array.isArray(parts) || parts.length > totalParts ||
+    new Set(parts.map(part => part.partNumber)).size !== parts.length ||
+    parts.some(part => !Number.isInteger(part.partNumber) || part.partNumber < 1 ||
+      part.partNumber > totalParts || !wireValue(part.etag)) ||
+    (completed !== undefined && typeof completed !== 'boolean') ||
+    (completed && !completion) ||
+    (completion && (!session || totalParts !== parts.length || !uuid(completion.key) || !wireValue(completion.version)))
+  ) throw new DroneB6JournalError('b6_journal_transfer_invalid');
+  return {
+    fileName,
+    idempotencyKey,
+    progress: {
+      session: session && { id: session.id, fileId: session.fileId, partSizeBytes: session.partSizeBytes, version: session.version },
+      parts: parts.map(({ partNumber, etag }) => ({ partNumber, etag })),
+      completion: completion && { key: completion.key, version: completion.version },
+      completed,
+    },
+  };
+}
+
+function attachRecord(record: DroneB6AttachRecord): DroneB6AttachRecord {
+  const { state, request } = record;
+  const { videoFileId, telemetryFileId, replacesClipId, geometryVersion, ifMatch, idempotencyKey } = request;
+  if (
+    !['PENDING', 'ACCEPTED', 'ACCEPTED_PENDING_CHECK', 'REJECTED'].includes(state) ||
+    !uuid(videoFileId) || (telemetryFileId != null && !uuid(telemetryFileId)) ||
+    (replacesClipId != null && !uuid(replacesClipId)) || !wireValue(geometryVersion) ||
+    !isDroneB6MissionEtag(ifMatch) || !uuid(idempotencyKey)
+  ) throw new DroneB6JournalError('b6_journal_attach_invalid');
+  return { state, request: { videoFileId, telemetryFileId, replacesClipId, geometryVersion, ifMatch, idempotencyKey } };
+}
+
+export function openDroneB6Journal(leg: Leg, assertCurrent: () => void) {
+  const resource = JSON.stringify([leg.projectId, leg.missionId, leg.legId]);
+  const scope = operatorReadScope(resource);
+  const guard = () => {
+    if (!scope || operatorReadScope(resource) !== scope) throw new DroneB6JournalError('b6_journal_scope_changed');
+    assertCurrent();
+  };
+  const persistent = hasNativeDroneB6Journal;
+  const getDatabase = async () => {
+    guard();
+    if (
+      !Constants || !ExecutionEnvironment || Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+      ![leg.projectId, leg.missionId, leg.legId].every(uuid)
+    ) throw new DroneB6JournalError('b6_journal_unavailable');
+    try {
+      const db = openDatabase();
+      await initDatabase(db);
+      guard();
+      return db;
+    } catch {
+      throw new DroneB6JournalError('b6_journal_unavailable');
+    }
+  };
+  const rowId = (...key: string[]) => JSON.stringify([KIND, scope, ...key]);
+  async function read<T>(id: string, normalize: (payload: T) => T) {
+    guard();
+    if (!persistent) return null;
+    const db = await getDatabase();
+    try {
+      const row = await db.getFirstAsync<{ payload: string }>('SELECT payload FROM local_draft WHERE id = ? AND kind = ?', id, KIND);
+      guard();
+      return row ? { payload: row.payload, value: normalize(JSON.parse(row.payload)) } : null;
+    } catch (error) {
+      if (error instanceof DroneB6JournalError) throw error;
+      throw new DroneB6JournalError('b6_journal_read_failed');
+    }
+  }
+  const write = async (id: string, value: unknown, expected?: string | null) => {
+    guard();
+    if (!persistent) return;
+    const db = await getDatabase();
+    const now = new Date().toISOString();
+    const payload = JSON.stringify(value);
+    let result;
+    try {
+      if (expected === undefined) {
+        result = await db.runAsync(
+          'INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at',
+          id, KIND, payload, now, now,
+        );
+      } else if (expected === null) {
+        result = await db.runAsync(
+          'INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
+          id, KIND, payload, now, now,
+        );
+      } else {
+        result = await db.runAsync(
+          'UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ? AND payload = ?',
+          payload, now, id, KIND, expected,
+        );
+      }
+    } catch {
+      throw new DroneB6JournalError('b6_journal_write_failed');
+    }
+    guard();
+    if (result.changes !== 1) throw new DroneB6JournalError('b6_journal_write_conflict');
+  };
+  const transferKey = (context: TransferContext, file: FileIdentity) => {
+    if (!uuid(context.uploadTargetId) || !wireValue(context.geometryVersion) ||
+        !/^[0-9a-f]{64}$/i.test(file.checksumSha256) || !Number.isSafeInteger(file.sizeBytes) || file.sizeBytes <= 0) {
+      throw new DroneB6JournalError('b6_journal_transfer_invalid');
+    }
+    return rowId('transfer', context.uploadTargetId, context.geometryVersion, file.purpose,
+      file.checksumSha256.toLowerCase(), String(file.sizeBytes), file.mediaType);
+  };
+  const attachKey = rowId('attach');
+  return {
+    persistent,
+    acquire() {
+      guard();
+      if (busyLegs.has(attachKey)) throw new DroneB6JournalError('b6_journal_busy');
+      busyLegs.add(attachKey);
+      return () => busyLegs.delete(attachKey);
+    },
+    async readTransfer(context: TransferContext, file: FileIdentity) {
+      if (!persistent) return null;
+      return (await read(transferKey(context, file), (value: DroneB6TransferRecord) => transferRecord(value, file)))?.value ?? null;
+    },
+    async saveTransfer(context: TransferContext, file: FileIdentity, record: DroneB6TransferRecord) {
+      if (!persistent) return;
+      await write(transferKey(context, file), transferRecord(record, file));
+    },
+    async readAttach() {
+      return (await read(attachKey, attachRecord))?.value ?? null;
+    },
+    async saveAttach(record: DroneB6AttachRecord) {
+      if (!persistent) return;
+      const next = attachRecord(record);
+      const current = await read(attachKey, attachRecord);
+      const prior = current?.value;
+      const sameRequest = prior && JSON.stringify(prior.request) === JSON.stringify(next.request);
+      if (
+        (prior?.state === 'PENDING' && !sameRequest) ||
+        (next.state !== 'PENDING' && (prior?.state !== 'PENDING' || !sameRequest))
+      ) throw new DroneB6JournalError('b6_journal_attach_changed');
+      await write(attachKey, next, current?.payload ?? null);
+    },
+  };
+}

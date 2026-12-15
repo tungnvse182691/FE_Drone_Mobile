@@ -1,13 +1,14 @@
 import React from 'react';
-import { Alert, Image, ImageBackground, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography, reporterTerrain, warmColors, warmTypography, crewCompact } from '../design-tokens';
+import { radius, spacing, warmColors, warmTypography, crewCompact } from '../design-tokens';
 import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 import { useAuthStore } from '../store/auth';
 import { RoleCode } from '../types/enums';
 
 interface AppHeaderProps {
+  title?: string;
   subtitle: string;
   variant?: 'operatorCompact' | 'operatorHero' | 'crewHero';
   showBack?: boolean;
@@ -17,7 +18,7 @@ interface AppHeaderProps {
   fallbackRoute?: string;
 }
 
-export function AppHeader({ subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
+export function AppHeader({ title, subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
   const router = useRouter();
   const role = useAuthStore((state) => state.role);
 
@@ -26,12 +27,8 @@ export function AppHeader({ subtitle, showBack = false, showProfile = true, onBa
   const compact = crew || operatorCompact;
   const { width, fontScale } = useWindowDimensions();
   const narrowCrew = (crew || operatorCompact) && crewAdaptiveLayout(width, fontScale).compact;
-  const actionWidth = (!compact || onNotifications ? 56 : 0) + (showProfile ? 48 : 0);
-  const logoWidth = (crew || operatorCompact) ? (narrowCrew ? crewCompact.logo : 44) : operatorCompact ? 40 : 36;
-  const textWidth = width - (narrowCrew ? crewCompact.inset : spacing.md) * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
-  // Reserve readable brand space without reducing the user's text size.
-  const stackedHeader = textWidth / fontScale < 112;
-  const balancedBrand = crew && !stackedHeader && textWidth / fontScale < 190;
+  const compactTitle = title !== undefined;
+  const stackActions = showBack && onNotifications && showProfile && width / fontScale < 330;
 
   const handleBack = () => {
     if (onBack) {
@@ -53,196 +50,64 @@ export function AppHeader({ subtitle, showBack = false, showProfile = true, onBa
     }
   };
 
-  const handleNotificationPress = () => {
-    Alert.alert(
-      'Thông báo hệ thống',
-      'Hiện tại không có cảnh báo mới. Tất cả các tuyến đường đang trong tầm kiểm soát.',
-      [{ text: 'Đóng' }],
-    );
-  };
-
-  if (crew || operatorCompact) return (
-    <ImageBackground source={(variant === 'crewHero' || variant === 'operatorHero') ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
-      style={[styles.crewBackground, (variant === 'crewHero' || variant === 'operatorHero') && styles.crewHeroBackground]}>
-      <View style={[styles.container, styles.crewContainer, narrowCrew && styles.narrowCrewContainer, stackedHeader && styles.stackedContainer]}>
-        <View style={[styles.brandGroup, styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
-          {showBack ? <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại"
-            style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
-            <MaterialIcons name="arrow-back" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
-          </Pressable> : null}
-          <View style={[styles.crewLogoBacking, narrowCrew && styles.narrowCrewLogo]}><Image source={require('../../assets/logo_hoanghai_icon.png')}
-            style={styles.crewLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
-          <View style={styles.compactBrandText}>
-            <Text accessibilityLabel="BÊ TÔNG HOÀNG HẢI" style={[warmTypography.labelLg, styles.crewBrand, narrowCrew && crewCompact.headerText]}>BÊ TÔNG HOÀNG HẢI</Text>
-            <Text style={[warmTypography.bodyMd, styles.crewSubtitle, narrowCrew && crewCompact.headerText]}>{subtitle}</Text>
-          </View>
-        </View>
-        {onNotifications||showProfile?<View style={[styles.actionGroup, stackedHeader && styles.stackedActions]}>
-          {onNotifications ? <Pressable onPress={onNotifications} accessibilityRole="button" accessibilityLabel="Thông báo"
-            style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
-            <MaterialIcons name="notifications-none" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
-          </Pressable> : null}
-          {showProfile?<Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel="Trang cá nhân"
-            style={({ pressed }) => [styles.crewAction, styles.crewAvatar, pressed && styles.crewPressed]}>
-            <MaterialIcons name="person" size={narrowCrew ? crewCompact.headerIcon : 24} color={reporterTerrain.onHeader} />
-          </Pressable>:null}
-        </View>:null}
-      </View>
-    </ImageBackground>
-  );
-
   return (
-    <View style={[styles.container, operatorCompact && styles.operatorContainer, stackedHeader && styles.stackedContainer]}>
-      <View style={[styles.brandGroup, compact && styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
-        {showBack ? (
-          <Pressable
-            onPress={handleBack}
-            style={({ pressed }) => [styles.backButton, crew && styles.compactAvatar, operatorCompact && styles.operatorBackButton, pressed && styles.backButtonPressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-            hitSlop={8}
-          >
-            <MaterialIcons name="arrow-back" size={20} color={colors.neutral} />
-          </Pressable>
-        ) : null}
-        <Image source={require('../../assets/logo_hoanghai_icon.png')} style={[styles.logo, compact && styles.compactLogo, operatorCompact && styles.operatorLogo]} resizeMode="contain" />
-        <View style={styles.compactBrandText}>
-          <Text accessibilityLabel={crew ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'} style={[typography.titleMd, styles.brand, operatorCompact && styles.operatorBrand]}>{crew ? (balancedBrand ? 'BÊ TÔNG\nHOÀNG HẢI' : 'BÊ TÔNG HOÀNG HẢI') : 'HOÀNG HẢI'}</Text>
-          <Text style={[typography.caption, styles.subtitle, operatorCompact && styles.operatorSubtitle]}>{subtitle}</Text>
+    <View style={[styles.container, stackActions && styles.wrap]}>
+      <View style={[styles.group, stackActions && styles.expanded]}>
+        {showBack && <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại"
+          style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+          <MaterialIcons name="arrow-back" size={22} color={warmColors.neutral} />
+        </Pressable>}
+        {!compactTitle && <View style={[styles.logoBacking, narrowCrew && styles.smallLogo]}>
+          <Image source={require('../../assets/logo_hoanghai_icon.png')} resizeMode="contain"
+            style={compact ? styles.logo : styles.defaultLogo} accessibilityLabel="Logo Bê tông Hoàng Hải" />
+        </View>}
+        <View style={styles.text}>
+          {compactTitle ? <>
+            <Text accessibilityRole="header" style={styles.title}>{title}</Text>
+            {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
+          </> : <>
+            <Text accessibilityLabel="BÊ TÔNG HOÀNG HẢI" style={[styles.brand, !compact && styles.defaultBrand, narrowCrew && crewCompact.headerText]}>
+              {compact ? 'BÊ TÔNG HOÀNG HẢI' : 'HOÀNG HẢI'}
+            </Text>
+            <Text accessibilityRole="header" style={[styles.inner, !compact && styles.defaultInner]}>{subtitle}</Text>
+          </>}
         </View>
       </View>
-
-      <View style={[styles.actionGroup, operatorCompact && styles.operatorActions, stackedHeader && styles.stackedActions]}>
-        {!compact || onNotifications ? <Pressable
-          style={({ pressed }) => [styles.iconButton, pressed && styles.actionPressed]}
-          onPress={onNotifications ?? handleNotificationPress}
-          accessibilityRole="button"
-          accessibilityLabel="Thông báo"
-        >
-          <MaterialIcons name="notifications-none" size={20} color={colors.secondary} />
-          {!compact ? <View style={styles.dot} /> : null}
-        </Pressable> : null}
-        {showProfile?<Pressable
-          style={({ pressed }) => [styles.avatar, compact && styles.compactAvatar, pressed && styles.actionPressed]}
-          onPress={handleAvatarPress}
-          accessibilityRole="button"
-          accessibilityLabel="Trang cá nhân"
-        >
-          <MaterialIcons name="person" size={18} color={colors.primaryDark} />
-        </Pressable>:null}
+      <View style={[styles.actions, stackActions && styles.fullActions]}>
+        {onNotifications && <Pressable onPress={onNotifications}
+          accessibilityRole="button" accessibilityLabel="Thông báo" style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+          <MaterialIcons name="notifications-none" size={22} color={warmColors.neutral} />
+        </Pressable>}
+        {showProfile && <Pressable onPress={handleAvatarPress} accessibilityRole="button" accessibilityLabel="Trang cá nhân"
+          style={({ pressed }) => [styles.action, pressed && styles.pressed]}>
+          <MaterialIcons name="person-outline" size={22} color={warmColors.neutral} />
+        </Pressable>}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  crewBackground: { backgroundColor: reporterTerrain.header },
-  crewHeroBackground: { backgroundColor: 'transparent' },
-  crewContainer: { backgroundColor: 'transparent', borderBottomWidth: 0, paddingVertical: spacing.md, minHeight: 88 },
-  narrowCrewContainer: { paddingHorizontal: crewCompact.inset, paddingVertical: spacing.sm, minHeight: 72 },
-  narrowCrewLogo: { width: crewCompact.logo, height: crewCompact.logo },
-  crewLogoBacking: { width: 44, height: 44, padding: 3, borderRadius: radius.lg, backgroundColor: warmColors.shell, flexShrink: 0 },
-  crewLogo: { width: '100%', height: '100%' },
-  crewBrand: { color: reporterTerrain.onHeader },
-  crewSubtitle: { color: reporterTerrain.onHeaderMuted, marginTop: spacing.xs },
-  crewAction: { width: 48, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  crewAvatar: { backgroundColor: warmColors.primary },
-  crewPressed: { backgroundColor: reporterTerrain.headerPressed },
-  stackedContainer: { flexWrap: 'wrap', rowGap: spacing.xs },
-  stackedBrand: { flexBasis: '100%' },
-  stackedActions: { width: '100%', justifyContent: 'flex-end' },
-  operatorContainer: { columnGap: 8 },
-  operatorLogo: { width: 40, height: 40, flexShrink: 0 },
-  operatorBrand: { fontSize: 18, lineHeight: 24 },
-  operatorSubtitle: { fontSize: 13, lineHeight: 18 },
-  operatorBackButton: { width: 48, height: 48, flexShrink: 0 },
-  operatorActions: { flexShrink: 0 },
-  compactBrandGroup: { flex: 1, minWidth: 0 },
-  compactBrandText: { flex: 1, minWidth: 0 },
-  compactLogo: { width: 32, height: 32 },
-  compactAvatar: { width: 48, height: 48 },
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    columnGap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  brandGroup: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    flexShrink: 0,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  backButtonPressed: {
-    opacity: 0.7,
-    backgroundColor: colors.border,
-  },
-  logo: {
-    width: 36,
-    height: 36,
-    flexShrink: 0,
-  },
-  brand: {
-    fontFamily: 'Sansation',
-    color: colors.brandGold,
-  },
-  subtitle: {
-    color: colors.secondary,
-  },
-  actionGroup: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  iconButton: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  dot: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-    backgroundColor: colors.error,
-  },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  actionPressed: {
-    opacity: 0.7,
-    backgroundColor: colors.border,
-  },
+  container: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: 16,
+    paddingTop: 16, paddingBottom: 14, backgroundColor: warmColors.background },
+  wrap: { flexWrap: 'wrap' },
+  expanded: { flexBasis: '100%' },
+  group: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 },
+  text: { flex: 1, minWidth: 0, gap: 4 },
+  title: { ...warmTypography.headlineLg, color: warmColors.neutral },
+  subtitle: { ...warmTypography.subtitle, color: warmColors.muted },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  fullActions: { width: '100%', justifyContent: 'flex-end' },
+  action: { width: 48, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: warmColors.surface, borderWidth: 1, borderColor: warmColors.border },
+  pressed: { backgroundColor: warmColors.accentSoft },
+  logoBacking: { width: 44, height: 44, padding: 3, alignItems: 'center', justifyContent: 'center',
+    borderRadius: radius.lg, backgroundColor: warmColors.shell },
+  smallLogo: { width: crewCompact.logo, height: crewCompact.logo },
+  logo: { width: '100%', height: '100%' },
+  defaultLogo: { width: 36, height: 36 },
+  brand: { ...warmTypography.labelLg, color: warmColors.muted },
+  defaultBrand: { fontSize: 16, fontFamily: 'Sansation' },
+  inner: { ...warmTypography.labelLg, fontFamily: 'Roboto-Bold', color: warmColors.neutral },
+  defaultInner: { ...warmTypography.caption, color: warmColors.neutral },
 });

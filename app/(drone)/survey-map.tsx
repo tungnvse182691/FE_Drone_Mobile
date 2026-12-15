@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, ImageBackground, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -21,7 +21,7 @@ import {
 } from '../../src/api/droneB6Geometry';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
 /**
@@ -51,8 +51,11 @@ export default function DroneSurveyMapScreen() {
 
   // B6 mission read (M16 + M19).
   const b6Scope = useOperatorReadScope(isB6Mode ? `${params.projectId}:${params.missionId}` : '');
-  const [mission, setMission] = useState<DroneMissionDetailM16 | null>(null);
-  const [coverage, setCoverage] = useState<DroneMissionCoverageM19 | null>(null);
+  const [dataScope, setDataScope] = useState<string | null>(null);
+  const [loadedMission, setMission] = useState<DroneMissionDetailM16 | null>(null);
+  const [loadedCoverage, setCoverage] = useState<DroneMissionCoverageM19 | null>(null);
+  const mission = dataScope && dataScope === b6Scope.key ? loadedMission : null;
+  const coverage = dataScope && dataScope === b6Scope.key ? loadedCoverage : null;
   const [b6Loading, setB6Loading] = useState(false);
   const [b6Error, setB6Error] = useState<string | null>(null);
   const [selectedLegId, setSelectedLegId] = useState<string | null>(params.legId ?? null);
@@ -65,10 +68,12 @@ export default function DroneSurveyMapScreen() {
     if (!isCurrent()) return;
     setB6Loading(true);
     setB6Error(null);
+    setCoverage(null);
     try {
       const detail = await getDroneMissionDetailM16(params.projectId, params.missionId);
       if (!isCurrent() || request !== b6Serial.current) return;
       setMission(detail.data);
+      setDataScope(b6Scope.key);
       setSelectedLegId((prev) =>
         prev && detail.data.legs.some((l) => l.legId === prev)
           ? prev
@@ -177,17 +182,20 @@ export default function DroneSurveyMapScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.screen}>
-      <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.header}>
+      <View style={styles.header}>
         <AnimatedPressable
           android_ripple={{ color: colors.accentSoft }}
           accessibilityRole="button"
-          accessibilityLabel="Quay lại gói công việc"
+          accessibilityLabel={isB6Mode ? "Quay lại chi tiết chuyến bay" : "Quay lại gói công việc"}
           onPress={() => router.back()}
           style={styles.iconButton}
         >
-          <MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader} />
+          <MaterialIcons name="arrow-back" size={23} color={colors.neutral} />
         </AnimatedPressable>
-        <Text style={[typography.titleMd, styles.title, { color: reporterTerrain.onHeader }]}>Bản đồ khảo sát</Text>
+        <View style={styles.headerCopy}>
+          <Text accessibilityRole="header" style={styles.headerTitle}>{isB6Mode ? 'Bản đồ tuyến bay' : 'Bản đồ khảo sát'}</Text>
+          {!!mission?.routeName?.trim() && <Text style={styles.notice}>{mission.routeName}</Text>}
+        </View>
         <AnimatedPressable
           android_ripple={{ color: colors.accentSoft }}
           accessibilityRole="button"
@@ -196,9 +204,9 @@ export default function DroneSurveyMapScreen() {
           onPress={() => void reload()}
           style={styles.iconButton}
         >
-          <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />
+          <MaterialIcons name="refresh" size={23} color={colors.neutral} />
         </AnimatedPressable>
-      </ImageBackground>
+      </View>
 
       {missingB6Identity ? (
         <View style={styles.center}>
@@ -238,9 +246,10 @@ export default function DroneSurveyMapScreen() {
                       testID={`map-leg-${leg.legId}`}
                       android_ripple={{ color: colors.accentSoft }}
                       pressedScale={0.98}
-                      accessibilityRole="button"
+                      accessibilityRole="tab"
                       accessibilityLabel={`Chặng dải ${leg.stripId} từ ${leg.fromM} đến ${leg.toM} mét`}
                       accessibilityState={{ selected: active }}
+                      aria-selected={active}
                       onPress={() => setSelectedLegId(leg.legId)}
                       style={[styles.segment, active && styles.activeSegment]}
                     >
@@ -282,7 +291,7 @@ export default function DroneSurveyMapScreen() {
             </View>
           ) : null}
 
-          <View testID="survey-map-canvas" style={styles.canvas}>
+          <View testID="survey-map-canvas" style={styles.mapFrame}>
             {mapCenter ? (
               <RoadGuardMapLibre
                 appearance="operator"
@@ -309,6 +318,23 @@ export default function DroneSurveyMapScreen() {
           </View>
 
           <View style={styles.footer}>
+            {isB6Mode && <View style={styles.legendLabels}>
+              <Text style={styles.notice}><Text style={styles.goodMark}>━</Text> Chặng đạt</Text>
+              <Text style={styles.notice}><Text style={styles.activeMark}>━</Text> Chặng đang xử lý</Text>
+              <Text style={styles.notice}><Text style={styles.gapMark}>┄</Text> Khoảng thiếu</Text>
+            </View>}
+            <ScrollView style={styles.mapInfo} contentContainerStyle={styles.mapInfoContent}>
+              <Text style={styles.notice}>{fallbackSummary}</Text>
+              {navError ? <Text accessibilityRole="alert" style={styles.notice}>{navError}</Text> : null}
+              {!isB6Mode && (legacy.geometryError || legacyCoordinates.length === 0 || legacy.cachedAt) ? (
+                <Text accessibilityRole="alert" style={styles.notice}>
+                  {legacy.geometryError ??
+                    (legacyCoordinates.length === 0
+                      ? 'Đoạn này chưa có hình học WGS84.'
+                      : operatorCachedNotice(legacy.cachedAt!))}
+                </Text>
+              ) : null}
+            </ScrollView>
             <Pressable
               testID="navigate-leg-centerline"
               accessibilityRole="button"
@@ -318,24 +344,10 @@ export default function DroneSurveyMapScreen() {
               android_ripple={{ color: colors.accentSoft }}
               style={[styles.legend, !activeNavUrl && styles.unavailableLegend]}
             >
-              <MaterialIcons name="near-me" size={22} color={activeNavUrl ? colors.primary : colors.secondary} />
-              <Text style={[typography.bodyMd, styles.title]}>{activeNavLabel}</Text>
-              {activeNavUrl ? <MaterialIcons name="open-in-new" size={18} color={colors.secondary} /> : null}
+              <MaterialIcons name="near-me" size={22} color={activeNavUrl ? colors.onPrimary : colors.secondary} />
+              <Text style={[styles.navigationLabel, !activeNavUrl && styles.navigationUnavailable]}>{activeNavLabel}</Text>
+              {activeNavUrl ? <MaterialIcons name="open-in-new" size={18} color={colors.onPrimary} /> : null}
             </Pressable>
-            <Text style={styles.notice}>{fallbackSummary}</Text>
-            {navError ? (
-              <Text accessibilityRole="alert" style={styles.notice}>
-                {navError}
-              </Text>
-            ) : null}
-            {!isB6Mode && (legacy.geometryError || legacyCoordinates.length === 0 || legacy.cachedAt) ? (
-              <Text accessibilityRole="alert" style={styles.notice}>
-                {legacy.geometryError ??
-                  (legacyCoordinates.length === 0
-                    ? 'Đoạn này chưa có hình học WGS84.'
-                    : operatorCachedNotice(legacy.cachedAt!))}
-              </Text>
-            ) : null}
           </View>
         </>
       )}
@@ -344,33 +356,34 @@ export default function DroneSurveyMapScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: reporterTerrain.header },
+  screen: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingTop: 16,
+    paddingBottom: 14,
     gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-    backgroundColor: reporterTerrain.header,
+    backgroundColor: colors.background,
   },
   iconButton: {
     width: 48,
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: reporterTerrain.headerPressed,
+    backgroundColor: colors.surface,
     overflow: 'hidden',
   },
-  title: { flex: 1, color: colors.neutral, fontFamily: 'Roboto-Medium', lineHeight: 24 },
+  headerCopy: { flex: 1, minWidth: 0, gap: 2 },
+  headerTitle: { ...typography.headlineLg, color: colors.neutral },
   center: { backgroundColor: colors.background, flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20, gap: 12 },
   canvas: { flex: 1 },
-  selector: { backgroundColor: colors.background, borderBottomWidth: 1, borderBottomColor: colors.border },
-  segmentList: { paddingHorizontal: 16, paddingVertical: 10, gap: 8 },
+  mapFrame: { flex: 1, marginHorizontal: 16, borderWidth: 1, borderColor: colors.border, borderRadius: 22, overflow: 'hidden' },
+  selector: { backgroundColor: colors.background },
+  segmentList: { paddingHorizontal: 16, paddingBottom: 8, gap: 8 },
   segment: {
     minHeight: 48,
     paddingHorizontal: 14,
@@ -379,24 +392,33 @@ const styles = StyleSheet.create({
     gap: 6,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 12,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
     overflow: 'hidden',
   },
   segmentLabel: { color: colors.neutral, paddingVertical: 10, fontVariant: ['tabular-nums'] },
-  activeLabel: { color: '#FFFFFF' },
+  activeLabel: { color: colors.onPrimary },
   activeSegment: { backgroundColor: colors.primary, borderColor: colors.primary },
-  footer: { backgroundColor: colors.background, padding: 16, gap: 8, borderTopWidth: 1, borderTopColor: colors.border },
+  footer: { backgroundColor: colors.background, padding: 16, gap: 8 },
+  legendLabels: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  goodMark: { color: colors.positive },
+  activeMark: { color: colors.accentText },
+  gapMark: { color: colors.negative },
+  mapInfo: { flexGrow: 0, maxHeight: 100, backgroundColor: colors.surface, borderRadius: 14 },
+  mapInfoContent: { gap: 4, padding: 10 },
   legend: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     minHeight: 48,
     padding: 12,
-    borderRadius: 12,
-    backgroundColor: colors.shell,
+    borderRadius: 16,
+    backgroundColor: colors.primary,
     borderWidth: 1,
     borderColor: colors.border,
   },
   unavailableLegend: { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+  navigationLabel: { ...typography.labelLg, flex: 1, color: colors.onPrimary },
+  navigationUnavailable: { color: colors.secondary },
   notice: { ...typography.caption, color: colors.secondary, lineHeight: 19 },
 });

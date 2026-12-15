@@ -19,12 +19,7 @@ function loadMapHtmlBuilder() {
       exports: mod.exports,
       require: (name) => {
         if (name === './mapWebViewSafety') return load('src/components/map/mapWebViewSafety.ts');
-        if (name === '../../design-tokens') {
-          return {
-            colors: { primary: '#C9A227', error: '#B41538', border: '#E4D8CC', info: '#075985' },
-            warmColors: { primary: '#f97316', primaryDark: '#b53808', danger: '#b41538', info: '#075985' },
-          };
-        }
+        if (name === '../../design-tokens') return load('src/design-tokens.ts');
         throw new Error(`Unexpected import: ${name}`);
       },
     }, { filename: rel });

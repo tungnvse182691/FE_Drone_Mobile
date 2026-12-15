@@ -25,7 +25,7 @@ test('Home, detail, decline and work package share the server survey type withou
 
 test('Premium Home prioritizes M15 ordering, composite key dedupe, progress summary and B6 route identity',async()=>{
  const routes=[];
- const items=Array.from({length:5},(_,i)=>({missionId:id(i+2),projectId:id(10),routeId:id(20),routeName:`Tuyến #${i+1}`,legs:[{legId:id(30+i),fromM:0,toM:100,stripId:'A'}],state:i===0?'COMPLETED':'OFFERED',version:'v1'}));
+ const items=Array.from({length:5},(_,i)=>({missionId:id(i+2),projectId:id(10),routeId:id(20),routeName:`Tuyến #${i+1}`,legs:[{legId:id(30+i),fromM:0,toM:100,stripId:'A'}],state:i===0?'COMPLETED':'OFFERED',dueAt:new Date().toISOString(),version:'v1'}));
  const s=drone('home',{},{
   moduleFactories:{'expo-router':({modules})=>({...modules['expo-router'],useRouter:()=>({push:r=>routes.push(r)})})},
   modules:{'../../src/api/droneB6Api':{droneB6MissionKey:(p,m)=>`${p}:${m}`,listDroneMissionsM15:async(cursor,size)=>{assert.equal(cursor,null);assert.equal(size,50);return {items:[...items,items[0]],nextCursor:null};}}},
@@ -33,7 +33,7 @@ test('Premium Home prioritizes M15 ordering, composite key dedupe, progress summ
  s.render();await s.flush();
  const cards=s.nodes().filter(n=>typeof n.props?.testID==='string'&&n.props.testID.startsWith('b6-home-mission-'));
  assert.equal(cards.length,5);
- assert.match(texts(s),/1\/5 chuyến đạt độ phủ/);
+ assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '1/5 chuyến đạt độ phủ'));
  cards[0].props.onPress();
  assert.equal(routes[0].pathname,'/(drone)/request-detail');
  assert.equal(routes[0].params.projectId,id(10));

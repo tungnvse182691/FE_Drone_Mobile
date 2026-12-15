@@ -14,7 +14,7 @@ export default function ReporterFeedbackScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      <ReporterHeader title="Đánh giá phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)} />
+      <ReporterHeader title="Đánh giá phản ánh" subtitle="" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)} />
       <View style={styles.centered}>
         <Card style={styles.card}>
           <MaterialIcons name="construction" size={48} color={colors.brandGold} />

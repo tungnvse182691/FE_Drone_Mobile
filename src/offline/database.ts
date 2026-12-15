@@ -1,4 +1,4 @@
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
 import type { SQLiteBindValue } from 'expo-sqlite';
 import * as SecureStore from 'expo-secure-store';
 import { getRandomBytes } from 'expo-crypto';
@@ -7,19 +7,28 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { openProtectedDatabase } from './encryptedDatabase';
 import type { FastTrackPolicyVersion, RepairWorkOrder } from '../types/domain';
 
+// Importing expo-sqlite starts its Web worker. Load it only after the protected store can be read.
+const sqlite = (): typeof import('expo-sqlite') => require('expo-sqlite');
+
 let database: SQLite.SQLiteDatabase | undefined;
 const initialization = new WeakMap<SQLite.SQLiteDatabase, Promise<void>>();
 
 export function openDatabase(): SQLite.SQLiteDatabase {
+  // Web has neither device-bound key storage nor the native SQLCipher driver.
+  if (typeof process !== 'undefined' && process.env.EXPO_OS === 'web') {
+    throw new Error('LOCAL_STORAGE_PROTECTION_UNAVAILABLE');
+  }
   // Android's cached native handle may have been released by another JS wrapper.
   // Own one dedicated connection per runtime, after protected migration if available.
   // Callers borrow it: do not close/recreate it on navigation or account changes.
   return database ??= openProtectedDatabase({
     allowPlaintext: Constants.executionEnvironment === ExecutionEnvironment.StoreClient,
-    open: name => SQLite.openDatabaseSync(name, { useNewConnection: true }),
+    open: name => sqlite().openDatabaseSync(name, { useNewConnection: true }),
     // Android SQLite exposes a bare path; Expo File's native Java URI requires a scheme.
-    exists: name => new File(SQLite.defaultDatabaseDirectory.startsWith('/')
-      ? `file://${SQLite.defaultDatabaseDirectory}` : SQLite.defaultDatabaseDirectory, name).exists,
+    exists: name => {
+      const directory = sqlite().defaultDatabaseDirectory;
+      return new File(directory.startsWith('/') ? 'file://' + directory : directory, name).exists;
+    },
     read: () => SecureStore.getItem('roadguard.database.protection.v1'),
     save: value => SecureStore.setItem('roadguard.database.protection.v1', value,
       { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY }),

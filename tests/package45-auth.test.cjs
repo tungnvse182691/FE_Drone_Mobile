@@ -9,7 +9,7 @@ test('default Login omits guest draft notice and uses the responsive mobile layo
   assert.ok(nodes.some(n=>n.type==='Text'&&n.props.children.includes('Đăng nhập')));
   const scroll=nodes.find(n=>n.type==='ScrollView');
   assert.equal(scroll.props.contentContainerStyle.height,undefined);
-  assert.equal(scroll.props.contentContainerStyle.paddingHorizontal,28);
+  assert.equal(scroll.props.contentContainerStyle.paddingHorizontal,16);
   const image=nodes.find(n=>n.type==='Image'&&n.props.accessibilityLabel==='Logo Bê tông Hoàng Hải');
   assert.equal(image.props.style.width,112);
   assert.equal(image.props.style.height,112);

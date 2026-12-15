@@ -24,7 +24,10 @@ function previewFiles() {
     }
     delete() { assert.ok(files.delete(this.uri)); }
   }
-  return { files, modules: { 'expo-file-system': { File, Paths }, 'expo-crypto': { randomUUID } } };
+  const view = require('./roadfe-screen.cjs').harness();
+  const validation = view.load('src/api/reporterValidation.ts');
+  const r4 = view.load('src/api/reporterR4Api.ts');
+  return { files, modules: { 'expo-file-system': { File, Paths }, 'expo-crypto': { randomUUID }, './reporterValidation': validation, './reporterR4Api': r4 } };
 }
 
 function previewTransport(respond, calls) {

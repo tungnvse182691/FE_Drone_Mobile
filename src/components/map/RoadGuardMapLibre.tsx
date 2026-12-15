@@ -73,8 +73,8 @@ export function RoadGuardMapLibre({
     setBasemapFailed(false);
     setReloadRevision(revision => revision + 1);
   };
-  const compactToolbar = interactive && controlsBottomOffset > 0 && containerHeight > 0 &&
-    (containerHeight - controlsTopOffset - controlsBottomOffset - spacing.sm) < (appearance === 'crew' ? 316 : 256);
+  const compactToolbar = interactive && containerHeight > 0 &&
+    (containerHeight - controlsTopOffset - controlsBottomOffset - spacing.sm) < 316;
   const effectivePadding = useMemo(() => {
     const defaultRight = interactive && appearance === 'crew'
       ? Math.max(60, (toolbarSize.width || (compactToolbar ? 108 : 56)) + 36)
@@ -123,9 +123,16 @@ export function RoadGuardMapLibre({
   };
   const renderOfflineFallback = () => (
     <View style={styles.offlineContainer} accessibilityLabel="Bản đồ chưa khả dụng">
-      <MaterialIcons name="cloud-off" size={24} color={colors.neutral} />
-      <Text style={typography.labelSm}>{offlineBannerText}</Text>
-      {fallbackSummary ? <Text style={typography.labelSm}>{fallbackSummary}</Text> : null}
+      <MaterialIcons name="cloud-off" size={24} color={warmColors.neutral} />
+      <Text style={styles.unavailable}>{offlineBannerText}</Text>
+      {fallbackSummary ? <Text style={styles.unavailable}>{fallbackSummary}</Text> : null}
+      {interactive && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Thử tải lại bản đồ"
+          onPress={reloadMap} style={({ pressed }) => [styles.retry, pressed && styles.pressed]}>
+          <MaterialIcons name="refresh" size={20} color={warmColors.accentText} />
+          <Text style={styles.retryLabel}>Thử lại</Text>
+        </Pressable>
+      )}
     </View>
   );
 
@@ -174,7 +181,7 @@ export function RoadGuardMapLibre({
       ) : null}
 
       {/* Overlay Map Controls Toolbar */}
-      {interactive && (
+      {interactive && !loadError && (
         <View
           onLayout={event => {
             const w = Math.round(event.nativeEvent.layout.width);
@@ -187,7 +194,8 @@ export function RoadGuardMapLibre({
           <View style={styles.controlGroup}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Chuyển lớp bản đồ vệ tinh"
+              accessibilityLabel={layerType === 'satellite' ? 'Chuyển sang bản đồ đường phố' : 'Chuyển lớp bản đồ vệ tinh'}
+              accessibilityState={{ selected: layerType === 'satellite' }}
               onPress={() => {
                 const next = layerType === 'streets' ? 'satellite' : 'streets';
                 setLayerType(next);
@@ -199,7 +207,7 @@ export function RoadGuardMapLibre({
               <MaterialIcons
                 name={layerType === 'satellite' ? 'map' : 'public'}
                 size={18}
-                color={layerType === 'satellite' ? (appearance === 'operator' ? warmColors.primary : colors.primary) : colors.neutral}
+                color={layerType === 'satellite' ? warmColors.accentText : warmColors.neutral}
               />
             </Pressable>
 
@@ -227,7 +235,7 @@ export function RoadGuardMapLibre({
               onPress={() => webViewRef.current?.injectJavaScript('window.recenter && window.recenter(); true;')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
-              <MaterialIcons name="my-location" size={18} color={appearance === 'operator' ? warmColors.primary : colors.primary} />
+              <MaterialIcons name="my-location" size={18} color={warmColors.accentText} />
             </Pressable>
 
             <View style={styles.divider} />
@@ -238,7 +246,7 @@ export function RoadGuardMapLibre({
               onPress={() => webViewRef.current?.injectJavaScript('window.resetNorth && window.resetNorth(); true;')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
-              <MaterialIcons name="explore" size={18} color={colors.neutral} />
+              <MaterialIcons name="explore" size={18} color={warmColors.neutral} />
             </Pressable>
           </View>
 
@@ -250,7 +258,7 @@ export function RoadGuardMapLibre({
               onPress={() => webViewRef.current?.injectJavaScript('window.zoomIn && window.zoomIn(); true;')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
-              <MaterialIcons name="add" size={20} color={colors.neutral} />
+              <MaterialIcons name="add" size={20} color={warmColors.neutral} />
             </Pressable>
 
             <View style={styles.divider} />
@@ -261,7 +269,7 @@ export function RoadGuardMapLibre({
               onPress={() => webViewRef.current?.injectJavaScript('window.zoomOut && window.zoomOut(); true;')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
-              <MaterialIcons name="remove" size={20} color={colors.neutral} />
+              <MaterialIcons name="remove" size={20} color={warmColors.neutral} />
             </Pressable>
           </View>
         </View>
@@ -269,7 +277,7 @@ export function RoadGuardMapLibre({
 
       {/* Brand Badge */}
       <View style={styles.brandBadge}>
-        <MaterialIcons name="navigation" size={12} color={appearance === 'operator' ? warmColors.primary : colors.primary} />
+        <MaterialIcons name="navigation" size={12} color={warmColors.accentText} />
         <Text style={[typography.labelSm, styles.brandBadgeText]}>MapLibre &bull; Ho&agrave;ng Hải GIS</Text>
       </View>
     </View>
@@ -282,7 +290,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: warmColors.border,
     position: 'relative',
     minHeight: 220,
   },
@@ -303,9 +311,9 @@ const styles = StyleSheet.create({
   },
   controlGroup: {
     backgroundColor: colors.surface,
-    borderRadius: radius.md,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: warmColors.border,
     flexDirection: 'column',
     overflow: 'hidden',
     shadowColor: '#000',
@@ -316,15 +324,15 @@ const styles = StyleSheet.create({
   },
   crewControl: { width: 48, height: 48 },
   controlBtn: {
-    width: 38,
-    height: 38,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
   },
   divider: {
     height: 1,
-    backgroundColor: colors.border,
+    backgroundColor: warmColors.border,
   },
   pressed: {
     backgroundColor: colors.surfaceAlt,
@@ -338,7 +346,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: radius.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: warmColors.border,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -350,9 +358,12 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   // Offline Schematic Fallback Styles
+  retry: { minHeight: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 16, backgroundColor: warmColors.surface },
+  retryLabel: { ...typography.labelSm, color: warmColors.accentText },
+  unavailable: { ...typography.bodyMd, textAlign: 'center', color: warmColors.secondary, flexShrink: 1 },
   offlineContainer: {
     flex: 1,
-    backgroundColor: '#EEF2F6',
+    backgroundColor: warmColors.shell,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.md,
@@ -366,12 +377,12 @@ const styles = StyleSheet.create({
     borderColor: colors.warning,
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
-    borderRadius: radius.md,
+    borderRadius: 15,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     zIndex: 5,
   },
   bannerWithControls: { right: 48 + spacing.sm * 2 },
-  offlineBannerText: { ...typography.labelSm, color: colors.primaryDark, flexShrink: 1 },
+  offlineBannerText: { ...typography.labelSm, color: warmColors.attention, flexShrink: 1 },
 });

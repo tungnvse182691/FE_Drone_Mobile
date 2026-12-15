@@ -99,7 +99,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const openingDenied = isCrewAssignmentEnded(opening.error);
   const canOpenTask = target && !openingDenied &&
     (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
-  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Thông báo" showBack fallbackRoute={CREW_TASKS} />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Thông báo" subtitle="" showBack fallbackRoute={CREW_TASKS} />}>
     <View style={styles.list}>
       {feed.isPending || feed.isError || !items.length ? <Card style={styles.emptyCard}>
         <View style={styles.emptyIcon}><MaterialIcons name={feed.isError ? 'cloud-off' : 'notifications-none'} size={28} color={colors.accentText} accessible={false}/></View>

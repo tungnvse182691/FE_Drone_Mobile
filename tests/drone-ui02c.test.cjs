@@ -6,7 +6,7 @@ const walk=n=>!n?[]:Array.isArray(n)?n.flatMap(walk):typeof n==='object'?[n,...w
 test('02C Profile wraps menus, preserves queue route and avoids empty fake KPI cards',async()=>{
  const routes=[];const s=drone('profile',{}, {moduleFactories:{'expo-router':({modules})=>({...modules['expo-router'],useRouter:()=>({push:r=>routes.push(r)})})}});
  s.render();await s.flush();
- assert.equal(s.nodes().find(n=>n.type==='SafeAreaScreen').props.header?.props.subtitle,'Hồ sơ');
+ assert.equal(s.nodes().find(n=>n.type==='SafeAreaScreen').props.header?.props.title,'Hồ sơ');
  assert.doesNotMatch(text(s),/Giờ bay|Sự cố/);
  const queue=s.nodes().find(n=>n.type==='Pressable'&&JSON.stringify(n.props.children).includes('Hàng đợi trên thiết bị'));
  const menuStyle=queue.props.style({pressed:false});assert.ok(menuStyle.some(v=>v?.minHeight>=48));assert.ok(queue.props.style({pressed:true}).some(v=>v?.backgroundColor));queue.props.onPress();assert.equal(routes.at(-1),'/(drone)/sync');
@@ -17,7 +17,10 @@ test('02C Sync gives queue priority and keeps UNKNOWN and local ACK distinct wit
  const rows=['UNKNOWN_OUTCOME','ACKED'].map((status,i)=>({id:String(i),kind:'submit_dataset',status,attempt:1,checksum_sha256:null}));
  const s=drone('sync',{}, {expose:'DroneSyncContent',exportName:'DroneSyncContent',props:{identity},modules:{'expo-sqlite':{},'../../src/components/drone/DroneTaskCommandPanel':{DroneTaskRecoveryList:'DroneTaskRecoveryList'},'../../src/offline/database':{openDatabase:()=>({}),initDatabase:async()=>{}},'../../src/offline/upload-queue':{currentQueueIdentity:()=>identity,sameQueueIdentity:()=>true,createQueueReader:()=>({cancel(){},read:async()=>rows}),queueChecksumLabel:()=>''}}});
  s.render();await s.flush();
- const nodes=s.nodes();assert.ok(nodes.findIndex(n=>n.type==='Button')<nodes.findIndex(n=>n.type==='DroneTaskRecoveryList'));
+ const nodes=s.nodes();
+ const reloadIndex=nodes.findIndex(n=>n.props.accessibilityLabel==='Đọc lại hàng đợi');
+ const recoveryIndex=nodes.findIndex(n=>n.type==='DroneTaskRecoveryList');
+ assert.ok(reloadIndex >= 0 && recoveryIndex > reloadIndex);
  assert.match(text(s),/Chưa rõ kết quả/);
  const tabs=()=>s.nodes().filter(n=>n.type==='Pressable'&&n.props.accessibilityRole==='tab');
  assert.equal(tabs().length,2);for(const t of tabs())assert.ok(t.props.style.some(v=>v?.minHeight>=48));
@@ -27,7 +30,8 @@ test('02C Sync gives queue priority and keeps UNKNOWN and local ACK distinct wit
 test('02C Work Package shows only pinned segments, truthful revision and collapsed technical metadata',async()=>{
  const ref={routeVersionId:id(4),segmentSetId:id(5),segmentIds:[id(6)]};
  const geometry={projectId:task.projectId,route:{routeVersionId:id(4),versionNo:7,isCurrent:false,effectiveFrom:null,surveyWidthMeters:4,lengthMeters:100,metadataStatus:'PARTIAL'},segmentSet:{id:id(5),routeVersionId:id(4),segments:[{id:id(6),code:'',chainageStart:0,chainageEnd:100,lengthMeters:100},{id:id(7),code:'OUTSIDE-SCOPE'}]}};
- const s=drone('work-package',{getOperatorWorkPackageReal:async()=>({data:{task,geometryRefs:[ref]}}),getOperatorGeometryPackageReal:async()=>({data:geometry})},{params:{taskId:task.id}});
+ let backs=0;
+ const s=drone('work-package',{getOperatorWorkPackageReal:async()=>({data:{task,geometryRefs:[ref]}}),getOperatorGeometryPackageReal:async()=>({data:geometry})},{params:{taskId:task.id},moduleFactories:{'expo-router':({modules})=>({...modules['expo-router'],useRouter:()=>({back:()=>{backs++}})})}});
  s.render();await s.flush();assert.match(text(s),/Phân đoạn chưa có mã/);assert.doesNotMatch(text(s),/OUTSIDE-SCOPE/);
  assert.ok(!s.nodes().some(n=>n.type==='Chip'&&n.props.label==='Bản hiện hành'));
  assert.doesNotMatch(text(s),/điểm tiếp cận|accessPoint/i);
@@ -36,5 +40,14 @@ test('02C Work Package shows only pinned segments, truthful revision and collaps
  const toggle=()=>s.nodes().find(n=>n.props.accessibilityLabel==='Thông tin kỹ thuật');
  assert.ok(toggle());assert.equal(toggle().props.accessibilityState.expanded,false);toggle().props.onPress();await s.flush();assert.match(text(s),/00000004…11111111/);
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem mã đầy đủ').props.onPress();await s.flush();assert.match(text(s),new RegExp(id(4)));
- const back=walk(s.nodes().find(n=>n.type==='SafeAreaScreen').props.header).find(n=>n.props.accessibilityLabel==='Quay lại');assert.ok(back.props.style({pressed:false})[0].width>=48);s.unmount();
+ const header=s.nodes().find(n=>n.type==='SafeAreaScreen').props.header;
+ assert.equal(header.props.showBack,true);
+ assert.equal(typeof header.props.onBack,'function');
+ const view=require('./helpers/roadfe-screen.cjs').screen('src/components/AppHeader.tsx',{exportName:'AppHeader',props:header.props});
+ view.h.login('DRONE_OPERATOR',id(1));view.render();
+ const back=view.nodes().find(n=>n.props.accessibilityLabel==='Quay lại');
+ assert.equal(back.props.accessibilityRole,'button');
+ const style=Object.assign({},...back.props.style({pressed:false}).filter(Boolean));
+ assert.ok(style.width>=48&&style.minHeight>=48);
+ back.props.onPress();assert.equal(backs,1);view.unmount();s.unmount();
 });

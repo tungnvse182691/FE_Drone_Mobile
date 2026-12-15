@@ -1,0 +1,93 @@
+purpose: "Giao việc và nghiệm thu Mobile R4. Không dùng để sinh API client."
+baseline: "4.1.0-fe-handoff.4"
+baseline_status: DESIGN_AND_MOCK_ONLY
+server_verified: false
+groups:
+  - id: CREW_INBOX
+    operationIds: [M01, M02, M03, M04, M05, M06]
+    now: "Ánh xạ assignedAt, kiểm actions, xác thực GET nội dung M06 trên đúng API, lưu gói và kiểm hash."
+    mock_until_be: "Chuẩn bị khi OFFERED, bằng chứng chuẩn bị và kích hoạt M03. Không đổi thứ tự gọi thật trên BE cũ."
+    tests:
+      - "Không có ảnh bắt buộc nhưng đủ dữ liệu gói vẫn cho nhận online. Thiếu tệp cuối, sai hash hoặc mất mạng thì khóa Nhận."
+      - "Hết hạn proof thì xin mới một lần. Đổi A sang B khi đang tải thì A không nhận, không xem hoặc tiếp tục dùng dữ liệu đã lưu."
+      - "Mất phản hồi M03 thì kiểm M02. Vòng mới của NORMAL không nhận lại. B chỉ có nút Nhận."
+  - id: CREW_CAPTURE
+    operationIds: [M05, be_post_projects_projectId_offline_sync, M31, M30, M26, M27, M28, M29]
+    now: "Khóa ảnh tại nơi lưu và giao diện. Kiểm chữ ký, byte, thứ tự, nguồn và phạm vi. Giữ luồng đăng ký nguồn trước upload."
+    mock_until_be: "Giữ tương thích M05 thiếu Max, đối chiếu schema mới trước khi sinh kiểu. Không thêm trường ký mới."
+    tests:
+      - "Thử 0, 2, 3, 5, 6 ảnh. Tệp thứ ba lưu lỗi không mở xác nhận. Khởi động lại sau xác nhận không sửa được ảnh trước."
+      - "Sau khi hoàn thành sửa mới mở bộ sau. Fast Track không gửi GPS sau. NORMAL 60 m hợp lệ, 120 m cảnh báo, trên 120 m không nộp."
+      - "Sau nhận online, tắt mạng, chụp đủ và mở lại. Không mất bản ký và không đếm trùng ảnh."
+  - id: CREW_SYNC
+    operationIds: [M07, M08, M09, M10]
+    now: "Lưu lô trước gửi, đọc biên nhận từng dòng, khôi phục trước đọc lại ảnh, giữ khóa cho yêu cầu cũ."
+    mock_until_be: "Phân loại lỗi vĩnh viễn mới ở M07 và danh sách điểm FIELD chính xác ở M08."
+    tests:
+      - "A rồi B cùng RETRY. Chỉ sau khi nguyên nhân được xử lý mới lập C cho dòng chờ. Nếu C mất phản hồi tra M08 trước."
+      - "ACCEPTED không tải lại dù tệp cục bộ hỏng. REJECTED hiển thị lý do và dừng tự gửi. M08 mất kết nối thì giữ chờ."
+      - "FIELD có P1, P2. Nộp P1 rồi mở lại phải còn P2. Đủ hai điểm mới chốt M09. Mất phản hồi M09 không gửi lại M07."
+      - "NORMAL vòng 2 chỉ nộp requiredResultIds của vòng 2 khi đủ cả lỗi và điểm yêu cầu. Không nộp thay bằng chuyến 0 lỗi."
+  - id: REPORTER
+    operationIds: [M11, M12, M13, M14, M20, M21, M22, M23, M24]
+    now: "Dùng API riêng, bảo toàn thứ tự chụp và GPS ảnh đầu. Dùng đường tải ảnh được xác thực của chính chủ."
+    mock_until_be: "Không phụ thuộc mã công khai, địa danh hoặc thumbnail chưa cam kết."
+    tests:
+      - "Ảnh thứ hai tải xong trước không đổi GPS ảnh đầu. Thêm lỗi tạo R18. Bổ sung R17 vẫn đúng R17."
+      - "Đổi tài khoản hoặc fileVersion thì không dùng lại ảnh sai quyền hoặc phiên bản."
+  - id: DRONE_B6
+    operationIds: [M15, M16, M17, M18, M19, M25, M26, M27, M28, M29, M32]
+    now: "Dựng giao diện và chạy mock B6. Phân trang máy, vẽ hai mép mở, chọn MP4 gốc và giữ đúng legId."
+    mock_until_be: "Giữ MOCK_ONLY_B6 cho đến khi xác nhận hợp đồng và môi trường. Kiểm chuyển yêu cầu cũ sang thay MP4 và worker GPS thật."
+    tests:
+      - "Chọn máy thứ 26, gửi đúng droneId. Tách danh sách rỗng khỏi lỗi mạng. Hai máy cùng model có thể phân biệt khi BE cấp nhãn."
+      - "Tuyến 9 km một dải có 3 chặng. Chặng 2 đổi rộng ở 3.400 m. Không nối kín hai mép."
+      - "SUPPLEMENT_REQUIRED có yêu cầu thay hợp lệ thì chọn MP4 với replacesClipId. Bay bù giữ clip cha và dùng legId con."
+      - "M18 trả 202 hoặc một clip PASSED chưa đủ kết luận. Chỉ M19 complete=true xác nhận đủ phủ."
+  - id: UPLOAD
+    operationIds: [M20, M21, M22, M23, M24, M25, M26, M27, M28, M29, M30, M31]
+    now: "Đo thời gian từng bước, thử hai lượt truyền độc lập và lưu ACK theo phiên. Giữ nguyên byte đã ký."
+    mock_until_be: "Đo lại trên bản BE có worker mới. Không dùng thời gian mock làm cam kết hiệu năng."
+    tests:
+      - "Ảnh đầu VERIFYING không giữ chỗ truyền. Lần lượt thử 3, 6, 10 ảnh và tải cùng MP4."
+      - "Với 800.000.000 byte ở 8 MiB, đã lưu 71 ACK trên 96 phần thì chỉ còn 25 phần. Khi truyền song song dựa vào danh sách ACK thật."
+      - "Mất phản hồi Complete, URL hết hạn, tắt ứng dụng và mở lại. Không gửi khóa API cho storage hoặc tải lại phần đã xác nhận."
+outside_baseline:
+  - "GET /api/v1/reports"
+  - "GET /api/v1/reports/{reportId}/evidence/{evidenceId}/download"
+  - "GET nội dung theo contentUrl M06 có xác thực trên API tin cậy"
+  - "Hồ sơ và điện thoại theo profileApi hiện có"
+operation_index:
+  M01: "GET /api/v1/me/crew-tasks"
+  M02: "GET /api/v1/projects/{projectId}/crew-tasks/{taskId}"
+  M03: "POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/accept"
+  M04: "POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/decline"
+  M05: "GET /api/v1/projects/{projectId}/crew-tasks/{taskId}/bundle"
+  M06: "GET /api/v1/projects/{projectId}/crew-tasks/{taskId}/evidence/{fileId}"
+  M07: "POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/result-batches"
+  M08: "GET /api/v1/projects/{projectId}/crew-tasks/{taskId}/progress"
+  M09: "POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/complete"
+  M10: "POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/submit-normal"
+  M11: "POST /api/v1/reports"
+  M12: "GET /api/v1/reports/{reportId}"
+  M13: "GET /api/v1/me/reports/{reportId}/progress"
+  M14: "POST /api/v1/reports/{reportId}/supplements"
+  M15: "GET /api/v1/me/drone-missions"
+  M16: "GET /api/v1/projects/{projectId}/drone-missions/{missionId}"
+  M17: "POST /api/v1/projects/{projectId}/drone-missions/{missionId}/response"
+  M18: "POST /api/v1/projects/{projectId}/drone-missions/{missionId}/legs/{legId}/clips"
+  M19: "GET /api/v1/projects/{projectId}/drone-missions/{missionId}/coverage"
+  M20: "POST /api/v1/reporter-evidence/uploads"
+  M21: "POST /api/v1/reporter-evidence/uploads/{uploadId}/part-urls"
+  M22: "POST /api/v1/reporter-evidence/uploads/{uploadId}/complete"
+  M23: "GET /api/v1/reporter-evidence/uploads/{uploadId}"
+  M24: "GET /api/v1/reporter-evidence/files/{fileId}"
+  M25: "POST /api/v1/uploads"
+  M26: "POST /api/v1/uploads/{uploadId}/part-urls"
+  M27: "POST /api/v1/uploads/{uploadId}/complete"
+  M28: "GET /api/v1/uploads/{uploadId}"
+  M29: "GET /api/v1/files/{fileId}"
+  M30: "POST /api/v1/offline/uploads"
+  M31: "POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/capture-admissions"
+  M32: "GET /api/v1/projects/{projectId}/drone-missions/{missionId}/eligible-drones"
+  be_post_projects_projectId_offline_sync: "POST /api/v1/projects/{projectId}/offline/sync"

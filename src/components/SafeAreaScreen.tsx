@@ -1,7 +1,7 @@
 import React, { ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, warmColors, reporterTerrain } from '../design-tokens';
+import { colors, spacing, warmColors } from '../design-tokens';
 import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 
 interface SafeAreaScreenProps {
@@ -34,7 +34,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
   const Container = useProviderPadding ? View : SafeAreaView;
   const screen = (
     <Container
-      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: reporterTerrain.header }, useProviderPadding && {
+      style={[styles.safeArea, appearance === 'warm' && { backgroundColor: warmColors.background }, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: warmColors.background }, useProviderPadding && {
         paddingTop: insets.top,
         paddingLeft: insets.left,
         paddingRight: insets.right,

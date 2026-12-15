@@ -376,6 +376,7 @@ test('[MOCK] Fast Track policy evaluation: pothole 4 thresholds, crack 2.99 vs 3
     policy,
     code: 'LONGITUDINAL_CRACK',
     measurements: {
+      lengthM: '2.4',
       maxOpeningMm: '2.99',
       checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
     },
@@ -389,6 +390,7 @@ test('[MOCK] Fast Track policy evaluation: pothole 4 thresholds, crack 2.99 vs 3
     policy,
     code: 'LONGITUDINAL_CRACK',
     measurements: {
+      lengthM: '2.4',
       maxOpeningMm: '3.00',
       checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
     },
@@ -807,6 +809,7 @@ test('[MOCK][P0-03] Fast Track fails closed on missing/malformed timestamps, rev
     policy,
     code: 'LONGITUDINAL_CRACK',
     measurements: {
+      lengthM: '2.4',
       maxOpeningMm: '2.50',
       checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
     },
@@ -816,4 +819,14 @@ test('[MOCK][P0-03] Fast Track fails closed on missing/malformed timestamps, rev
   assert.equal(preview.eligible, true);
   assert.equal(preview.canStart, false);
   assert.equal(preview.volumeM3, undefined); // crack does not require m3
+  assert.equal(api.previewFastTrackEligibilityR4({
+    policy,
+    code: 'LONGITUDINAL_CRACK',
+    measurements: {
+      maxOpeningMm: '2.50',
+      checklist: { SINGLE: true, NO_SPALL: true, NO_STEP: true, STABLE: true, TREATMENT_NEEDED: true, SAFE: true },
+    },
+    windowStartBefore,
+    previewAt: '2026-12-14T08:00:00.000Z',
+  }).reason, 'crack_length_required');
 });

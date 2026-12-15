@@ -1,3 +1,5 @@
+import { reporterReportCode } from '../../src/api/report-display-code';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { preserveReporterPhoto } from '../../src/api/reporterLocalMedia';
 import { useReporterPhotoLocation } from '../../src/api/photoLocation';
@@ -70,6 +72,8 @@ export default function ReporterReportSupplementScreen() {
     : null;
   const [supplementRequest, setSupplementRequest] = useState<ReporterSupplementRequestDto | null>(null);
   const [m13Status, setM13Status] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const requestChanged = Boolean(requestedSupplementId && m13Status === 'loaded' &&
+    requestedSupplementId !== supplementRequest?.requestId);
   const [dispatchedLocked, setDispatchedLocked] = useState(false);
 
   const activeEmail = useAuthStore(state => isReporterSession(state) ? state.user?.phone_or_email : undefined);
@@ -167,10 +171,12 @@ export default function ReporterReportSupplementScreen() {
       setRestored(true);
       setLoadedAt(new Date().toISOString());
       setPhase(draft?.commandOutcome === 'REJECTED' ? 'conflict' : 'ready');
-    } catch {
+    } catch (failure) {
       if (!isCurrent()) return;
       setPhase('failed');
-      setError('Chưa đọc được phản ánh hoặc lệnh đang gửi. Dữ liệu cũ vẫn được giữ; thử tải lại khi kết nối sẵn sàng.');
+      setError((failure as { message?: string } | null)?.message === 'LOCAL_STORAGE_PROTECTION_UNAVAILABLE'
+        ? 'Thiết bị này không mở được kho lưu trữ bảo mật. Hãy thử lại trên thiết bị hỗ trợ để tiếp tục bổ sung.'
+        : 'Chưa đọc được phản ánh hoặc lệnh đang gửi. Vui lòng thử tải lại.');
     }
   }, [reportId, activeEmail, scope.key, requestedSupplementId]);
 
@@ -290,6 +296,7 @@ export default function ReporterReportSupplementScreen() {
   const submit = async () => {
     const isCurrent = scope.capture();
     if (!isCurrent() || photoBusy.current || dataScope !== scope.key || submittingRef.current || phase === 'conflict' || !restored || !expectedVersion) return;
+    if (requestChanged) return;
     const descriptionError = reportDescriptionError(description);
     if (descriptionError) { setError(descriptionError); return; }
     if (!photos.length) {
@@ -400,12 +407,11 @@ export default function ReporterReportSupplementScreen() {
 
   const busy = phase === 'loading' || phase === 'submitting';
 
-  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
+  if (dataScope !== scope.key) return <SafeAreaScreen appearance="reporter" header={<ReporterHeader title="Bổ sung phản ánh" subtitle="" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} />}><Text>Đang tải dữ liệu của phiên hiện tại...</Text></SafeAreaScreen>;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <SafeAreaScreen appearance="reporter" scroll header={<><ReporterHeader title="Bổ sung thông tin phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
-      <Text style={[typography.caption, styles.subtitle]}>Thêm mô tả và ảnh hiện trường cho phản ánh này.</Text>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<><ReporterHeader title="Bổ sung phản ánh" subtitle={report ? reporterReportCode(report.id) : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
       {phase === 'failed' ? <Button title="Thử tải lại" variant="secondary" onPress={() => void loadReport()} /> : null}
 
       {phase === 'failed' && pendingDraft && pendingDraft.targetReportId !== reportId ? (
@@ -424,7 +430,7 @@ export default function ReporterReportSupplementScreen() {
       {m13Status === 'error' && report ? (
         <View testID="m13-supplement-error" style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
-            <MaterialIcons name="cloud-off" size={18} color={colors.warning} />
+            <MaterialIcons name="cloud-off" size={18} color={colors.attention} />
             <Text style={[typography.labelLg, styles.conflictTitle]}>Không tải được trạng thái yêu cầu bổ sung</Text>
           </View>
           <Text style={[typography.caption, styles.conflictText]}>
@@ -439,10 +445,16 @@ export default function ReporterReportSupplementScreen() {
         </View>
       ) : null}
 
-      {m13Status === 'loaded' && supplementRequest ? (
+      {requestChanged ? (
+        <View style={styles.conflictCard} accessibilityRole="alert">
+          <Text style={[typography.labelLg, styles.conflictTitle]}>Yêu cầu bổ sung đã thay đổi</Text>
+          <Text style={[typography.caption, styles.conflictText]}>Quay lại chi tiết phản ánh để xem yêu cầu hiện tại.</Text>
+        </View>
+      ) : null}
+      {m13Status === 'loaded' && supplementRequest && !requestChanged ? (
         <View testID="w09-request-context" style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
-            <MaterialIcons name="warning-amber" size={18} color={colors.warning} />
+            <MaterialIcons name="warning-amber" size={18} color={colors.attention} />
             <Text style={[typography.labelLg, styles.conflictTitle]}>
               {supplementReasonLabel(supplementRequest.reasonCode)}
             </Text>
@@ -459,7 +471,7 @@ export default function ReporterReportSupplementScreen() {
       {dispatchedLocked ? (
         <View testID="supplement-dispatched-notice" style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
-            <MaterialIcons name="lock-outline" size={18} color={colors.warning} />
+            <MaterialIcons name="lock-outline" size={18} color={colors.attention} />
             <Text style={[typography.labelLg, styles.conflictTitle]}>Phản ánh đã được điều phối</Text>
           </View>
           <Text style={[typography.caption, styles.conflictText]}>
@@ -476,10 +488,12 @@ export default function ReporterReportSupplementScreen() {
               Phản ánh gốc
             </Text>
           </View>
+          <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.reportCode]} />
           <Text style={[typography.bodyMd, styles.cardText]} numberOfLines={2}>
             {report.description?.trim() || 'Chưa có mô tả'}
           </Text>
-          <Text style={[typography.caption, styles.cardMeta]}>Đã gửi lúc {formatTime(report.createdAt)}</Text>
+          <Text style={[typography.caption, styles.cardMeta]}>Đã gửi lúc {formatTime(report.createdAt)}
+            {report.evidence ? ` · ${report.evidence.filter(item => !item.supplementId).length} ảnh gốc` : ''}</Text>
           {loadedAt ? (
             <Text style={[typography.caption, styles.cardMeta]}>
               Bản đang xem tải lúc {formatTime(loadedAt)}
@@ -491,7 +505,7 @@ export default function ReporterReportSupplementScreen() {
       {phase === 'conflict' || (restored && needsReconciliation) ? (
         <View style={styles.conflictCard}>
           <View style={styles.conflictHeader}>
-            <MaterialIcons name="sync-problem" size={18} color={colors.warning} />
+            <MaterialIcons name="sync-problem" size={18} color={colors.attention} />
             <Text style={[typography.labelLg, styles.conflictTitle]}>
               {provenRejection ? 'Phát hiện xung đột phiên bản'
                 : pendingDraft?.resultReportId ? 'Đang kiểm tra phản hồi gửi' : 'Kết quả gửi chưa được xác nhận'}
@@ -521,37 +535,6 @@ export default function ReporterReportSupplementScreen() {
 
       {report ? (
         <>
-          <View style={styles.card} pointerEvents={busy || draftLocked ? "none" : "auto"}>
-          {draftLocked ? (
-            <View testID="supplement-frozen-content" style={styles.frozenContent}>
-              <Text style={[typography.labelLg, styles.sectionLabel]}>Nội dung bổ sung</Text>
-              <Text style={[typography.bodyMd, styles.cardTitle]}>{description}</Text>
-              <View style={styles.frozenNote}>
-                <MaterialIcons name="lock-outline" size={18} color={colors.secondary} />
-                <Text style={[typography.caption, styles.frozenNoteText]}>Nội dung và ảnh được giữ nguyên để tiếp tục lần gửi này.</Text>
-              </View>
-            </View>
-          ) : <InputField appearance="warm" labelStyle={styles.sectionLabel}
-            onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
-            onFocus={() => useReporterKeyboard.getState().setOpening(true)}
-            onBlur={() => useReporterKeyboard.getState().setOpening(false)}
-            label="Nội dung bổ sung"
-            value={description}
-            onChangeText={(text) => {
-              const isCurrent = scope.capture();
-              if (!isCurrent() || !restored || !expectedVersion || draftLocked || submittingRef.current) return;
-              setDescription(text);
-              setError(null);
-              void useReporterStore.getState().savePendingDraft({ descriptionOnly: text, targetReportId: reportId, ifMatch: expectedVersion })
-                .catch(() => { if (isCurrent()) setError('Chưa lưu được nội dung. Chỉnh lại mô tả để thử lưu.'); });
-            }}
-            placeholder="Mô tả thêm hiện trạng hoặc vị trí cần làm rõ…"
-            multiline
-            numberOfLines={5}
-            testID="supplement-description-input"
-          />}
-          </View>
-
           <View style={styles.card}>
           <Text style={[typography.labelLg, styles.sectionLabel]}>
             Ảnh hiện trường bổ sung ({photos.length}/{MAX_PHOTOS})
@@ -589,14 +572,45 @@ export default function ReporterReportSupplementScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.brandGold} />
-                <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>{photos.length === 0 ? 'Chụp ảnh bổ sung có GPS' : 'Chụp thêm ảnh'}</Text>
               </Pressable>
             ) : null}
           </View> : null}
           </View>
+          <View style={styles.card} pointerEvents={busy || draftLocked ? "none" : "auto"}>
+          {draftLocked ? (
+            <View testID="supplement-frozen-content" style={styles.frozenContent}>
+              <Text style={[typography.labelLg, styles.sectionLabel]}>Nội dung bổ sung</Text>
+              <Text style={[typography.bodyMd, styles.cardTitle]}>{description}</Text>
+              <View style={styles.frozenNote}>
+                <MaterialIcons name="lock-outline" size={18} color={colors.secondary} />
+                <Text style={[typography.caption, styles.frozenNoteText]}>Nội dung và ảnh được giữ nguyên để tiếp tục lần gửi này.</Text>
+              </View>
+            </View>
+          ) : <InputField appearance="warm" labelStyle={styles.sectionLabel}
+            onPressIn={() => useReporterKeyboard.getState().setOpening(true)}
+            onFocus={() => useReporterKeyboard.getState().setOpening(true)}
+            onBlur={() => useReporterKeyboard.getState().setOpening(false)}
+            label="Nội dung bổ sung"
+            value={description}
+            onChangeText={(text) => {
+              const isCurrent = scope.capture();
+              if (!isCurrent() || !restored || !expectedVersion || draftLocked || submittingRef.current) return;
+              setDescription(text);
+              setError(null);
+              void useReporterStore.getState().savePendingDraft({ descriptionOnly: text, targetReportId: reportId, ifMatch: expectedVersion })
+                .catch(() => { if (isCurrent()) setError('Chưa lưu được nội dung. Chỉnh lại mô tả để thử lưu.'); });
+            }}
+            placeholder="Mô tả thêm hiện trạng hoặc vị trí cần làm rõ…"
+            multiline
+            numberOfLines={5}
+            testID="supplement-description-input"
+          />}
+          </View>
+
           {error ? (
             <View style={styles.errorRow} accessibilityRole="alert">
-              <MaterialIcons name="error-outline" size={20} color={colors.error} />
+              <MaterialIcons name="error-outline" size={20} color={colors.negative} />
               <Text style={[typography.caption, styles.errorText]}>{error}</Text>
             </View>
           ) : null}
@@ -609,7 +623,7 @@ export default function ReporterReportSupplementScreen() {
             onPress={() => void submit()}
             loading={phase === 'submitting'}
             progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}
-            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict' || dispatchedLocked || m13Status !== 'loaded'}
+            disabled={!description.trim() || photos.length === 0 || busy || phase === 'conflict' || dispatchedLocked || m13Status !== 'loaded' || requestChanged}
           />
         </>
       ) : null}
@@ -631,14 +645,14 @@ export default function ReporterReportSupplementScreen() {
 
       {notice ? (
         <View style={styles.noticeRow}>
-          <MaterialIcons name="info-outline" size={16} color={colors.info} />
+          <MaterialIcons name="info-outline" size={16} color={colors.informative} />
           <Text style={[typography.caption, styles.noticeText]}>{notice}</Text>
         </View>
       ) : null}
 
       {error && !report ? (
         <View style={styles.errorRow}>
-          <MaterialIcons name="error-outline" size={16} color={colors.error} />
+          <MaterialIcons name="error-outline" size={16} color={colors.negative} />
           <Text style={[typography.caption, styles.errorText]}>{error}</Text>
         </View>
       ) : null}
@@ -666,13 +680,12 @@ export default function ReporterReportSupplementScreen() {
 }
 
 const styles = StyleSheet.create({
-  subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.md },
   card: {
     backgroundColor: colors.surfaceWarm,
     borderRadius: radius.xl,
-    padding: spacing.cardPadding,
+    padding: 14,
     gap: spacing.xs,
-    marginBottom: spacing.md,
+    marginBottom: 10,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -680,17 +693,18 @@ const styles = StyleSheet.create({
   cardTitle: { color: colors.neutral, flex: 1 },
   cardText: { color: colors.secondary },
   cardMeta: { color: colors.secondary },
+  reportCode: { color: colors.accentText },
   frozenContent: { gap: spacing.sm },
   frozenNote: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingTop: spacing.sm },
   frozenNoteText: { color: colors.secondary, flex: 1 },
   conflictCard: {
-    backgroundColor: '#FFF8E6',
-    borderRadius: radius.lg,
+    backgroundColor: colors.accentSubtle,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: colors.warning,
-    padding: spacing.cardPadding,
+    borderColor: colors.accentBorder,
+    padding: 14,
     gap: spacing.sm,
-    marginBottom: spacing.md,
+    marginBottom: 10,
   },
   conflictHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   conflictTitle: { color: colors.neutral, flex: 1 },
@@ -723,18 +737,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.md,
     borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.accentSubtle,
+    borderColor: colors.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.secondary },
+  photoAddText: { color: colors.primary },
   doneWrapper: { marginTop: spacing.md },
   noticeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.md },
-  noticeText: { color: colors.info, flex: 1 },
+  noticeText: { color: colors.informative, flex: 1 },
   errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.md },
-  errorText: { color: colors.error, flex: 1 },
+  errorText: { color: colors.negative, flex: 1 },
   busyText: { color: colors.secondary, marginTop: spacing.sm },
 });

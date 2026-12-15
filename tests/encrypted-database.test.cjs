@@ -88,3 +88,20 @@ test('transaction failure rolls back and closes the dedicated keyed handle while
  const h=fixture(),db=load().openProtectedDatabase(h.ports);await assert.rejects(db.withExclusiveTransactionAsync(async()=>{throw Error('original failure');}),/original failure/);
  const tx=h.calls.filter(x=>x[0]===h.handles.at(-1).id).map(x=>x[1]);assert.ok(tx.includes('ROLLBACK'));assert.equal(tx.at(-1),'CLOSE_ASYNC');assert.equal(h.calls.some(x=>x[0]===db.id&&x[1]==='CLOSE_ASYNC'),false);
 });
+
+test('Web without device key storage rejects drafts before starting an unusable SQLite worker',()=>{
+ const m={exports:{}}, loaded=[];
+ let reads=0;
+ const modules={
+   'expo-constants':{default:{},ExecutionEnvironment:{StoreClient:'storeClient'}},
+   './encryptedDatabase':load(),
+   'expo-secure-store':{getItem(){reads++;throw Error('unsupported secure store');}},
+ };
+ const code=ts.transpileModule(fs.readFileSync('src/offline/database.ts','utf8'),{compilerOptions:{module:1}}).outputText;
+ vm.runInNewContext(code,{module:m,exports:m.exports,process:{env:{EXPO_OS:'web'}},require:name=>{
+   loaded.push(name);return modules[name]??{};
+ }});
+ assert.throws(()=>m.exports.openDatabase(),/LOCAL_STORAGE_PROTECTION_UNAVAILABLE/);
+ assert.equal(reads,0,'do not start a native migration on unsupported Web');
+ assert.equal(loaded.includes('expo-sqlite'),false,'loading SQLite already starts its WASM worker');
+});

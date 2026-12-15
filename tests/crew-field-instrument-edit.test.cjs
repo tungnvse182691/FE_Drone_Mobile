@@ -5,7 +5,7 @@ const fs=require('node:fs'),vm=require('node:vm');
 const templateScope={require,setTimeout,clearTimeout,Uint8Array,AbortController,URL};
 vm.runInNewContext(fs.readFileSync('tests/t05b.test.cjs','utf8').split("test('T05B FIELD")[0]+";globalThis.template=load('src/api/crewFieldDraft.ts').measurementTemplate;",templateScope);
 
-function backMeasurements(s){s.nodes().find(n=>n.type==='AppHeader'&&n.props.subtitle==='Số đo hiện trường').props.onBack();}
+function backMeasurements(s){s.nodes().find(n=>n.type==='AppHeader'&&n.props.title==='Số đo hiện trường').props.onBack();}
 
 function expand(s,label){const row=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(row,label);row.props.onPress();s.render();}
 

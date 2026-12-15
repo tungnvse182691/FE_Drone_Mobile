@@ -56,8 +56,10 @@ test('owner new policy admission/submit rejects third/foreign/ambiguous role and
  const photo={uri:'file://a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',capturedAt:'2026-11-27T00:00:00Z',captureRole:'PRIMARY',photoLocation:null,locationSource:'UNKNOWN'};
  for(const photos of [[photo,photo,photo],[{...photo,captureRole:undefined}],[{...photo,captureRole:'FOREIGN'}],[{...photo,locationSource:'EXIF'}],[photo,{...photo,captureRole:'SECONDARY',photoLocation:fix}]])await assert.rejects(st.getState().savePendingDraft({description:'Ảnh hiện trường',photos,coords:null,capturePolicy:validation.REPORTER_CAPTURE_POLICY}),e=>e.code==='reporter_capture_invalid');
  await assert.rejects(st.getState().savePendingDraft({description:'Unmarked caller',photos:[photo],coords:null}),e=>e.code==='reporter_capture_invalid');
- const legacy=await seedLegacyDraft(h,{description:'old 3',photos:[0,1,2].map(i=>({...photo,captureRole:undefined,uri:`file://old${i}.jpg`})),coords:null,submitRequested:true});const before=JSON.stringify(legacy);
- const restored=await st.getState().restoreStartedCommand();assert.equal(JSON.stringify(restored),before);await st.getState().submitPendingDraft();assert.equal(h.calls.find(c=>c[0]==='report')[1].evidence.length,3);
+ const legacy=await seedLegacyDraft(h,{description:'old 3',photos:[0,1,2].map(i=>({...photo,captureRole:undefined,...(i===0?{photoLocation:fix,locationSource:'CAPTURE'}:{}),uri:`file://old${i}.jpg`})),coords:null,submitRequested:true});const before=JSON.stringify(legacy);
+ const restored=await st.getState().restoreStartedCommand();assert.equal(JSON.stringify(restored),before);await st.getState().submitPendingDraft();const evidence=h.calls.find(c=>c[0]==='report')[1].evidence;assert.equal(evidence.length,3);
+ assert.equal(evidence[0].locationSource,'CAPTURE');
+ assert.ok(evidence.slice(1).every(item=>item.locationSource==='UNKNOWN'&&!item.location));
 });
 test('owner second photo wire stays UNKNOWN with no location even with primary/screen GPS and restart exact replay',async()=>{
  const h=harness();h.login();const st=h.load('src/store/reporter.ts').useReporterStore;

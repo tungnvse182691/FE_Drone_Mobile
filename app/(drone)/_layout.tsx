@@ -70,7 +70,7 @@ export default function DroneLayout() {
         return previous.width === layout.width && previous.height === height ? previous : { width: layout.width, height };
       });
     }}>
-      <StatusBar style="light" />
+      <StatusBar style="auto" />
       <View style={[styles.stackArea, { marginBottom: keyboardVisible || focusedMap ? 0 : navigationHeight }]}>
         <Stack screenOptions={{ headerShown: false }} />
       </View>
@@ -88,6 +88,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     overflow: 'hidden',
+    backgroundColor: warmColors.background,
   },
   navigationDock: { position: 'absolute', top: 0, left: 0, right: 0, justifyContent: 'flex-end' },
   stackArea: {

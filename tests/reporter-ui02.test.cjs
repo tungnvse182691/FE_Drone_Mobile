@@ -17,7 +17,7 @@ test('UI02 Reporter button uses white text on warm primary, wraps and blocks dup
  const s=screen('src/components/reporter/Button.tsx',{exportName:'Button',props:{variant:'primary',title:'Gửi phản ánh',loading:true,onPress(){}}});s.render();
  const flatten=v=>Array.isArray(v)?Object.assign({},...v.filter(Boolean).map(flatten)):v??{};
  const button=s.nodes().find(n=>n.type==='Pressable');assert.equal(button.props.disabled,true);
- assert.equal(flatten(button.props.style({pressed:false})).backgroundColor,'#C44D0A');
+ assert.equal(flatten(button.props.style({pressed:false})).backgroundColor,require('./helpers/design-tokens.cjs').warmColors.primary);
  const label=s.nodes().find(n=>n.type==='Text');assert.equal(flatten(label.props.style).color,'#FFFFFF');assert.equal(flatten(label.props.style).flexShrink,1);s.unmount();
 });
 

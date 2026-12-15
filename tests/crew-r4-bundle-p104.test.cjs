@@ -571,3 +571,76 @@ test('P0.2: sha256BytesStrict hashes raw bytes directly (abc -> ba7816bf...), de
   assert.equal(savedReassigned.readinessStatus, 'INCOMPLETE');
   assert.equal(savedReassigned.offlineReady, false);
 });
+
+test('Metro resolves the installed native file and digest modules for the default Crew bundle', () => {
+  const source = fs.readFileSync('src/api/crewTaskR4BundleStore.ts', 'utf8');
+  const code = ts.transpile(source, {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022});
+  const ast = require('@babel/parser').parse(code, {sourceType:'script'});
+  const {dependencies} = require('metro/private/ModuleGraph/worker/collectDependencies').default(ast, {
+    inlineableCalls: [], dynamicRequires:'reject', asyncRequireModulePath:'metro-runtime/src/modules/asyncRequire',
+  });
+  const names = dependencies.map(d=>d.name);
+  assert.ok(names.includes('expo-file-system'), 'Metro cannot resolve Expo File/Directory via aliased require');
+  assert.ok(names.includes('expo-crypto'), 'Metro cannot resolve Expo digest via aliased require');
+  assert.ok(!names.some(name=>name.startsWith('node:')), 'mobile bundle must not include Node built-ins');
+});
+
+test('M06 partial progress survives stop, retry skips intact bytes and renews expired proof once', async (t)=>{
+ const store=loadBundleStore(), port=createSqlitePort(':memory:');
+ t.after(()=>port.close());
+ const scope=store.buildCrewR4AccountScope({environment:'https://example.test', actorId:CREW_A,role:'REPAIR_CREW'});
+ await store.saveCrewR4FullBundle(port,scope,makeM05Bundle());
+ const saved=new Map(), log=[], progress=[];
+ let stop=true, expired=true;
+ const deps={
+   fetchEvidenceMeta:async (p,t,id)=>{
+     log.push(id);
+     if(id===FILE_REF_2 && stop) throw Error('offline');
+     const stale=id===FILE_REF_2 && expired;
+     if(stale) expired=false;
+     return {contentUrl:id,mediaType:'image/jpeg',checksumSha256:await sha256Bytes(Buffer.from(id)),expiresAt:stale?'2000-01-01T00:00:00Z':'2099-01-01T00:00:00Z'};
+   },
+   downloadBytes:async (id,context)=>{assert.equal(id,context.fileId);return Buffer.from(id);},
+   sha256Bytes, writeLocalFile:async (id,b)=>{saved.set(id,b);return id;},
+   verifyFile:async (id,hash)=>saved.has(id) && await sha256Bytes(saved.get(id))===hash,
+   onProgress:(done,total)=>progress.push([done,total]),
+ };
+ const run=()=>store.downloadAndVerifyCrewR4EvidenceRefs(port,scope,PROJECT_ID,TASK_ID,deps);
+ assert.equal((await run()).offlineReady,false);
+ assert.deepEqual(progress.at(-1),[1,2]);
+ stop=false;
+ assert.equal((await run()).offlineReady,true);
+ assert.deepEqual(log,[FILE_REF_1,FILE_REF_2,FILE_REF_2,FILE_REF_2]);
+ assert.deepEqual(progress.at(-1),[2,2]);
+ saved.clear();
+ let attempts=0;
+ for(const status of [401,404]){
+   let calls=0;
+   await assert.rejects(store.downloadAndVerifyCrewR4EvidenceRefs(port,scope,PROJECT_ID,TASK_ID,{
+     ...deps,downloadBytes:async()=>{calls++;throw {response:{status}}}
+   }),error=>error.response?.status===status);
+   assert.equal(calls,status===404?2:1);
+ }
+ await assert.rejects(runWithRevocation(),/assignment_revoked/);
+ function runWithRevocation(){return store.downloadAndVerifyCrewR4EvidenceRefs(port,scope,PROJECT_ID,TASK_ID,{...deps,downloadBytes:async()=>{attempts++;throw {response:{status:403}}}})}
+ assert.equal(attempts,1);
+});
+test('M06 binary GET stays on configured API, bound to these IDs, and preserves proof bytes',async()=>{
+ const calls=[], api={get:async (...args)=>{calls.push(args);return {data:Uint8Array.of(7,8).buffer}}};
+ const js=ts.transpileModule(fs.readFileSync('src/api/crewTaskR4Api.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
+ const mod={exports:{}};
+ vm.runInNewContext(js,{module:mod,exports:mod.exports,URL,ArrayBuffer,Uint8Array,require:n=>n==='./client'?{apiClient:api,API_BASE_URL:'https://api.test/api/v1'}:{}});
+ const {downloadCrewR4EvidenceContent:download}=mod.exports;
+ const ctx={projectId:PROJECT_ID,taskId:TASK_ID,fileId:FILE_REF_1};
+ const route='/projects/'+PROJECT_ID+'/crew-tasks/'+TASK_ID+'/evidence/'+FILE_REF_1+'/content?proof=abc%2B%3D';
+ const url='/api/v1'+route;
+ for(const ok of [url,'https://api.test'+url]){
+  assert.deepEqual([...await download(ok,ctx)],[7,8]);
+  assert.equal(calls.at(-1)[0],route);
+  assert.equal(calls.at(-1)[1].responseType,'arraybuffer');
+ }
+ for(const bad of ['https://evil.test'+url,'//evil.test'+url,'https://user@api.test'+url,url.replace(FILE_REF_1,FILE_REF_2),url.split('?')[0],url+'#x','http://api.test'+url]){
+   await assert.rejects(download(bad,ctx),/evidence_url_invalid/);
+ }
+ assert.equal(calls.length,2);
+});

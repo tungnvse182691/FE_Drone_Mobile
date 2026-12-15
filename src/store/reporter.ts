@@ -364,7 +364,7 @@ export const useReporterStore = create<ReporterSessionState>()(
           assertReporterContext(context);
           if (interrupted || options.isCurrent?.() === false) throw { code: 'submission_paused' };
         };
-        const timing = { uploadMs: 0, verificationObservedMs: 0, submitMs: 0, readbackMs: 0 };
+        const timing = { putBytes: 0, putMs: 0, uploadMs: 0, verificationObservedMs: 0, submitMs: 0, readbackMs: 0 };
         const progress = (phase: ReporterSubmissionProgress['phase'], index: number, total: number, elapsedMs = 0) => {
           assertActive(); options.onProgress?.({ phase, index, total, elapsedMs });
         };
@@ -494,6 +494,9 @@ export const useReporterStore = create<ReporterSessionState>()(
               const id = photo.itemId!;
               await queue.advanceItem(id, 'explicit', assertActive, loaded => {
                 transferred.set(id, loaded); uploadProgress(start + offset + 1);
+              }, sample => {
+                timing.putBytes += sample.putBytes;
+                timing.putMs += sample.putMs;
               });
               assertActive();
               const item = useUploadsStore.getState().items.find(p => p.id === id);

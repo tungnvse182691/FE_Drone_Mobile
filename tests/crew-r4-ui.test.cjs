@@ -228,6 +228,8 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
   };
   const useAuthStore = Object.assign((sel) => sel(authState), { getState: () => authState });
 
+  const queueIdentity = { actor: actorId, role: 'REPAIR_CREW', environment: client.defaults.baseURL,
+    scope: JSON.stringify([actorId, 'sid-1']), partition: `part-${actorId}` };
   const modules = new Map();
   let uuidSeq = 1;
 
@@ -281,7 +283,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
       AbortController,
       setTimeout,
       clearTimeout,
-      setInterval,
+      setInterval: (...args) => setInterval(...args).unref(),
       clearInterval,
       ...(harnessOpts.globals || {}),
       require: (name) => {
@@ -295,10 +297,20 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name === 'node:crypto') return crypto;
         if (name === 'expo-file-system') {
           if (harnessOpts.expoFsMock) return harnessOpts.expoFsMock;
+          if (!harnessOpts.documentPath) return {};
           return {
-            documentDirectory: '/tmp/',
-            makeDirectoryAsync: async () => { throw new Error('expo-file-system legacy makeDirectoryAsync removed in SDK 58'); },
-            writeAsStringAsync: async () => { throw new Error('expo-file-system legacy writeAsStringAsync removed in SDK 58'); },
+            Paths: { document: harnessOpts.documentPath },
+            Directory: class {
+              constructor(...segments) { this.uri = path.join(...segments); }
+              get exists() { return fs.existsSync(this.uri); }
+              create() { fs.mkdirSync(this.uri, { recursive: true }); }
+            },
+            File: class {
+              constructor(parent, name) { this.uri = name ? path.join(parent.uri, name) : parent; }
+              get exists() { return fs.existsSync(this.uri); }
+              write(bytes) { fs.writeFileSync(this.uri, bytes); }
+              async arrayBuffer() { const bytes = fs.readFileSync(this.uri); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); }
+            },
           };
         }
         if (name === 'expo-modules-core') return { requireOptionalNativeModule: () => null };
@@ -334,6 +346,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name.endsWith('/EmptyState')) return { EmptyState: (p) => react.createElement('EmptyState', p) };
         if (name.endsWith('/FAB')) return { FAB: 'FAB' };
         if (name.endsWith('/Button')) return { Button: (p) => react.createElement('Button', p) };
+        if (name.endsWith('/ViewFinder')) return { ViewFinder: 'ViewFinder' };
         if (name.endsWith('/InputField')) return { InputField: (p) => react.createElement('InputField', p) };
         if (name.endsWith('/CrewTaskStatus')) return { CrewTaskStatus: 'CrewTaskStatus' };
         if (name.endsWith('/DisplayCodeText')) return { DisplayCodeText: (p) => react.createElement('DisplayCodeText', p) };
@@ -341,7 +354,10 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name.endsWith('/components/crew/CrewHomeTaskPressable')) return { CrewHomeTaskPressable: 'CrewHomeTaskPressable' };
         if (name.endsWith('/components/crew/crewHomeTones')) return { crewHomeModeTone: () => ({ border: '#000', background: '#fff', foreground: '#000' }) };
         if (name.endsWith('/components/crew/crewAdaptiveLayout')) return { crewAdaptiveLayout: () => ({ compact: false, inset: 16, stackedHomeMetrics: false }) };
-        if (name.endsWith('/offline/upload-queue')) return { currentQueueIdentity: () => null };
+        if (name.endsWith('/offline/upload-queue') || name === './upload-queue') return {
+          currentQueueIdentity: () => queueIdentity,
+          sameQueueIdentity: (expected, actual = queueIdentity) => expected?.actor === actual?.actor && expected?.scope === actual?.scope,
+        };
         if (name.endsWith('/api/crewOfflineEditorSource')) return { retainCrewEditorSource: async () => false, readCrewEditorSource: async () => { throw new Error('unused'); } };
         if (name.endsWith('/hooks/useCrewFieldTaskRecovery')) return { useCrewFieldTaskRecovery: () => ({ items: [] }) };
         if (name.endsWith('/api/crewFieldTaskRecovery')) return { fieldRecoveryDestination: () => ({}), fieldRecoveryForTask: () => null, fieldRecoverySummary: () => '', fieldRecoveryTitle: () => '' };
@@ -440,6 +456,12 @@ test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/insp
   assert.equal(h.httpCalls[0].method, 'GET');
   assert.equal(h.httpCalls[0].url, '/me/crew-tasks');
   assert.equal(h.httpCalls.some((c) => c.url.includes('inspection-tasks')), false);
+
+  const listControls = h.collectNodes();
+  const searchIndex = listControls.findIndex(n => n.props?.placeholder === 'Tìm mã, tên hoặc tuyến');
+  assert.ok(searchIndex >= 0, 'Search must advertise the code, title and route supported by the Crew query');
+  const tabIndex = listControls.findIndex(n => n.props?.accessibilityRole === 'tab');
+  assert.ok(tabIndex > searchIndex, 'The search and filters must appear before the task segments');
 
   // 503 MUST render clear error and Retry action (EmptyState actionLabel='Thử lại')
   const nodesAfter503 = h.collectNodes();
@@ -772,11 +794,11 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
     decline: async () => {},
     downloadBundle: async () => {},
     loadProgress: async () => {},
-    completeSurveyZeroFindings: async () => {},
-    submitNormalRound: async () => {},
+    finishWork: async () => {},
   });
 
   const makeReadyBundle = (kind) => ({
+    assignmentId: ASSIGN_A,
     offlineReady: true,
     readinessStatus: 'OFFLINE_READY',
     bundle: {
@@ -857,6 +879,15 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
     }
   }
 
+  for (const changed of [{ assignmentId: ASSIGN_B, crewId: CREW_B }, { crewId: CREW_B }, { version: 'AAAAAAAAAAI=' }]) {
+    h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+      projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+      flowOverride: makeFlow({ state: 'ACCEPTED', kind: 'FIELD', actions: ['WORK'], ...changed }, makeReadyBundle('FIELD')),
+    }));
+    assert.doesNotMatch(assertNoTechLeak('STALE-REFERENCE').text, /Sẵn sàng/);
+    assert.ok(!h.collectNodes().some(n => n.props?.accessibilityLabel === 'Xem ảnh đối chiếu của quản lý'));
+  }
+
   // 5. SUBMITTED -> Xem hàng đợi (navigates to /(crew)/sync)
   h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
     projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
@@ -921,7 +952,7 @@ test('[MOCK][P0.1] Crew accept resolves real registered deviceId (never random U
       extraMocks: {
         '../offline/upload-queue': {
           currentQueueIdentity: () => identity,
-          sameQueueIdentity: (a, b) => a?.actor === b?.actor && a?.scope === b?.scope,
+          sameQueueIdentity: (a, b = identity) => a?.actor === b?.actor && a?.scope === b?.scope,
         },
         '../api/crewOfflineJournal': {
           openOfflineJournal: async () => journal,
@@ -1115,7 +1146,7 @@ test('[MOCK][P0.2] Crew bundle download uses default sha256BytesStrict & createD
     let currentVersion = 'AAAAAAAAAAI=';
 
     const makeBundle = (round, version) => ({
-      task: makeR4TaskSummary({ kind: 'MEASURE', state: 'ACCEPTED', version }),
+      task: makeR4TaskSummary({ kind: 'MEASURE', state: 'ACCEPTED', version, actions: ['WORK', 'DOWNLOAD'] }),
       route: { routeId: ROUTE_ID, geometryVersion: 'v1', centerline: [[106.6, 10.7]], sections: [{ sectionId: 's1', fromM: 0, toM: 500, widthM: 5 }] },
       policy: { revisionId: REV_V1, revisionNo: 1, effectiveAt: '2026-12-12T23:45:00Z', rules: [], methods: [], validUntil: null },
       defects: [{ defectId: '70000000-0000-4000-8000-000000000055', code: 'POTHOLE', point: { latitude: 10.7, longitude: 106.6, accuracyMeters: 5 }, photoFileIds: [REF_FILE_1] }],
@@ -1149,6 +1180,7 @@ test('[MOCK][P0.2] Crew bundle download uses default sha256BytesStrict & createD
 
     const h1 = createCrewUiHarness(adapter, CREW_A, {
       sqlitePort: port,
+      documentPath: tmpDir,
       globals: {
         fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => imgBytes.buffer.slice(imgBytes.byteOffset, imgBytes.byteOffset + imgBytes.byteLength) }),
       },
@@ -1174,7 +1206,7 @@ test('[MOCK][P0.2] Crew bundle download uses default sha256BytesStrict & createD
 
     // Cold-start offline with intact file -> restores BOTH bundleRecord AND detail!
     offline = true;
-    const hCold = createCrewUiHarness(adapter, CREW_A, { sqlitePort: port });
+    const hCold = createCrewUiHarness(adapter, CREW_A, { sqlitePort: port, documentPath: tmpDir });
     const panelMod = hCold.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
     hCold.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
     await hCold.flush(6);
@@ -1185,7 +1217,7 @@ test('[MOCK][P0.2] Crew bundle download uses default sha256BytesStrict & createD
 
     // Cold-start offline with SAME-SIZE TAMPERED file ("abd" vs "abc") -> INCOMPLETE, detail still restored, local drafts preserved
     fs.writeFileSync(localPath, Buffer.from('abd'));
-    const hTamper = createCrewUiHarness(adapter, CREW_A, { sqlitePort: port });
+    const hTamper = createCrewUiHarness(adapter, CREW_A, { sqlitePort: port, documentPath: tmpDir });
     const panelTamper = hTamper.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
     hTamper.renderComponent(() => panelTamper.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
     await hTamper.flush(6);
@@ -1223,30 +1255,12 @@ test('[MOCK][P0.2] Crew bundle download uses default sha256BytesStrict & createD
 });
 
 // ---------------------------------------------------------------------------
-// 8. P0.3 RED/GREEN: End-to-end Crew submission pipeline (offline/sync -> M31 -> M30 -> M07 -> M08 -> M09/M10)
-//    No duplicate evidence on mid-flight network drop + retry; Fast Track auto-volume + signed timestamps
-// ---------------------------------------------------------------------------
-
-test('[MOCK][P0.3] End-to-end R4 submission: offline/sync -> M31 -> M30 -> M07 -> M08 -> M09/M10 with retry idempotency and Fast Track auto-volume', async () => {
-  const m31Calls = [];
-  const m30Calls = [];
+// 8. P0.3 Mock transport at the signed-photo verification boundary. Native signing and
+//    the M30 transfer are exercised separately using their own explicit mocks.
+test('[MOCK][P0.3] Verified photos produce exact M07 replay, M08 readback and M09 Fast Track completion', async () => {
   const m07Calls = [];
   let failFirstM07 = true;
-
   const h = createCrewUiHarness(async (config) => {
-    if (config.url === `/projects/${PROJECT_ID}/offline/sync`) {
-      return ok(config, { batchId: 'sync-1', items: [{ originId: 'orig-1', state: 'ADMITTED', durableAcknowledgment: true }] });
-    }
-    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/capture-admissions`) {
-      const body = JSON.parse(config.data);
-      m31Calls.push({ body, key: config.headers['Idempotency-Key'] });
-      return ok(config, { admissionId: `adm-${body.captureOriginId}`, captureOriginId: body.captureOriginId, uploadTargetId: `tgt-${body.captureOriginId}` }, 201);
-    }
-    if (config.url === '/offline/uploads') {
-      const body = JSON.parse(config.data);
-      m30Calls.push({ body, key: config.headers['Idempotency-Key'] });
-      return ok(config, { uploadId: `up-${body.captureOriginId}`, fileId: `file-${body.captureOriginId}`, status: 'VERIFIED' }, 201);
-    }
     if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/result-batches`) {
       const body = JSON.parse(config.data);
       m07Calls.push({ body, key: config.headers['Idempotency-Key'] });
@@ -1302,7 +1316,7 @@ test('[MOCK][P0.3] End-to-end R4 submission: offline/sync -> M31 -> M30 -> M07 -
 
   const bundle = {
     task: makeR4TaskSummary({ kind: 'MEASURE', state: 'ACCEPTED', version: 'AAAAAAAAAAI=' }),
-    route: { routeId: ROUTE_ID, geometryVersion: 'v1', centerline: [], sections: [{ sectionId: 's1', fromM: 0, toM: 500, widthM: 5 }] },
+    route: { routeId: ROUTE_ID, geometryVersion: 'v1', centerline: [[106.599, 10.7], [106.601, 10.7]], sections: [{ sectionId: 's1', fromM: 0, toM: 500, widthM: 5, warrantyEndsAt: '2026-12-20T00:00:00Z' }] },
     policy: {
       revisionId: REV_V1, revisionNo: 1, effectiveAt: '2026-12-12T23:45:00Z', validUntil: null,
       rules: [{ code: 'POTHOLE', mode: 'CONDITIONAL', maxLengthMm: 500, maxWidthMm: 500, maxDepthMm: 100, maxVolumeM3: '0.025000000', checkIds: ['dry_base'], methodRef: 'M-FT-1' }],
@@ -1323,157 +1337,65 @@ test('[MOCK][P0.3] End-to-end R4 submission: offline/sync -> M31 -> M30 -> M07 -
     serverTime: '2026-12-14T00:00:00Z',
   };
 
-  const sessionCache = new Map();
+  const resolvePhoto = async (_entry, photo) => ({ ...photo, fileId: `file-${photo.captureOriginId}` });
   const submissionArgs = {
-    bundle,
-    verifiedDeviceId: DEVICE_ID,
-    etag: '"AAAAAAAAAAI="',
-    batchId: '70000000-0000-4000-8000-000000000901',
-    idempotencyKey: '70000000-0000-4000-8000-000000000902',
-    admittedPhotos: sessionCache,
-    syncOfflineJournal: async () => {
-      await h.apiClient.post(`/projects/${PROJECT_ID}/offline/sync`, { batchId: 'sync-1' });
-    },
-    entries: [
-      {
-        clientResultId: '70000000-0000-4000-8000-000000000910',
-        kind: 'FAST_TRACK',
-        defectId: '70000000-0000-4000-8000-000000000055',
-        code: 'POTHOLE',
-        measurements: { lengthMm: 300, widthMm: 200, depthMm: 50, checklist: { dry_base: true } },
-        before: beforePhotos,
-        after: afterPhotos,
-      },
-    ],
+    bundle, verifiedDeviceId: DEVICE_ID, etag: '"AAAAAAAAAAI="',
+    batchId: '70000000-0000-4000-8000-000000000901', idempotencyKey: '70000000-0000-4000-8000-000000000902', resolvePhoto,
+    entries: [{
+      clientResultId: '70000000-0000-4000-8000-000000000910',
+      kind: 'FAST_TRACK', defectId: bundle.defects[0].defectId, code: 'POTHOLE',
+      measurements: { lengthMm: 300, widthMm: 200, depthMm: 50, checklist: { dry_base: true } },
+      before: beforePhotos, after: afterPhotos,
+    }],
   };
-
-  // Attempt 1: drops network on M07 after M31/M30 completed
+  await assert.rejects(() => flowMod.syncAndSubmitCrewTaskR4({ ...submissionArgs, resolvePhoto: undefined }), /crew_signed_photo_required/);
+  assert.equal(m07Calls.length, 0);
   await assert.rejects(() => flowMod.syncAndSubmitCrewTaskR4(submissionArgs), /Network Error/);
-  assert.equal(m31Calls.length, 6, '6 photos admitted once via M31');
-  assert.equal(m30Calls.length, 6, '6 photos uploaded once via M30');
-  assert.equal(m07Calls.length, 1);
-
-  // Attempt 2: retry must NOT duplicate M31/M30 and must reuse exact same M07 batchId + Idempotency-Key
-  const done = await flowMod.syncAndSubmitCrewTaskR4(submissionArgs);
-  assert.equal(m31Calls.length, 6, 'Retry must NOT duplicate M31 admissions');
-  assert.equal(m30Calls.length, 6, 'Retry must NOT duplicate M30 uploads');
+  assert.deepEqual(h.httpCalls.map((call) => call.method), ['POST', 'GET']);
+  const done = await flowMod.syncAndSubmitCrewTaskR4({ ...submissionArgs, reconcileFirst: true });
+  assert.deepEqual(h.httpCalls.map((call) => call.method), ['POST', 'GET', 'GET', 'POST', 'GET', 'POST']);
   assert.equal(m07Calls.length, 2);
-  assert.equal(m07Calls[0].body.batchId, m07Calls[1].body.batchId, 'Retry M07 must keep same batchId');
-  assert.equal(m07Calls[0].key, m07Calls[1].key, 'Retry M07 must keep same Idempotency-Key');
-  // Auto-computed pothole volumeM3 (300*200*50 / 1e9 = 0.003000000) + signed photo max timestamps
+  assert.deepEqual(m07Calls[0], m07Calls[1], 'Ambiguous response preserves the original full request');
   const sentEntry = m07Calls[1].body.entries[0];
   assert.equal(sentEntry.measurements.volumeM3, '0.003000000');
   assert.equal(sentEntry.performedAt, '2026-12-14T09:03:00Z');
   assert.equal(sentEntry.finishedAt, '2026-12-14T09:23:00Z');
+  assert.ok(sentEntry.before.every((photo) => photo.fileId.startsWith('file-') && !('checksumSha256' in photo)));
   assert.equal(done.finalized.data.state, 'COMPLETED');
-
-  // Device mismatch after app reopen -> fails closed before any HTTP call
   await assert.rejects(
     () => flowMod.syncAndSubmitCrewTaskR4({ ...submissionArgs, verifiedDeviceId: '70000000-0000-4000-8000-000000009999' }),
     /offline_device_mismatch/,
   );
+});
 
-  // UI-driven submission via CrewR4TaskWorkflowPanel: open workspace -> add 3 before photos -> submit -> calls M31/M30/M07/M08/M09
-  const uiCalls = [];
-  const hUi = createCrewUiHarness(async (config) => {
-    uiCalls.push(config.url);
-    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
-      return ok(config, { ...makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', version: 'AAAAAAAAAAI=' }), defects: [] }, 200, '"AAAAAAAAAAI="');
-    }
-    if (config.url.endsWith('/capture-admissions')) {
-      const body = JSON.parse(config.data);
-      return ok(config, { admissionId: `adm-${body.captureOriginId}`, captureOriginId: body.captureOriginId, uploadTargetId: `tgt-${body.captureOriginId}` }, 201);
-    }
-    if (config.url === '/offline/uploads') {
-      const body = JSON.parse(config.data);
-      return ok(config, { uploadId: `up-${body.captureOriginId}`, fileId: `file-${body.captureOriginId}`, status: 'VERIFIED' }, 201);
-    }
-    if (config.url.endsWith('/result-batches')) {
-      const body = JSON.parse(config.data);
-      return ok(config, {
-        batchId: body.batchId,
-        receipts: body.entries.map((e) => ({ clientResultId: e.clientResultId, resultId: 'res-field-1', defectId: null, status: 'ACCEPTED', code: null, localDefectId: null, timing: null })),
-        normalReviewReady: false, routeReleased: false,
-      });
-    }
-    if (config.url.endsWith('/progress')) {
-      return ok(config, {
-        taskId: TASK_ID, assignmentId: ASSIGN_A, round: 1,
-        receivedIds: ['res-field-1'], pendingDefectIds: [], pendingVerificationTargetIds: [],
-        reworkDefectIds: [], requiredResultIds: ['res-field-1'], submitted: false,
-        version: 'AAAAAAAAAAN=', nextRound: null, nextEndsAt: null, routeReleased: false,
-        roundDueAt: '2026-12-18T00:00:00Z', batches: [], history: [], timing: null,
-      }, 200, '"AAAAAAAAAAN="');
-    }
-    if (config.url.endsWith('/complete')) {
-      return ok(config, { taskId: TASK_ID, state: 'COMPLETED', version: 'AAAAAAAAAAO=', routeReleased: true, timing: { dueAt: '2026-12-18T00:00:00Z', finishedAt: '2026-12-14T10:00:00Z', receivedAt: '2026-12-14T10:01:00Z', workLate: false, syncLate: false, lateReason: null } }, 200, '"AAAAAAAAAAO="');
-    }
-    throw new Error(`Unexpected ${config.url}`);
-  });
-  const panelUiMod = hUi.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
-  const flowUiMod = hUi.loadTs('src/hooks/useCrewR4TaskFlow.ts');
-  const fieldBundle = {
-    ...bundle,
-    task: makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', version: 'AAAAAAAAAAI=' }),
-    verificationTargets: [{ pointId: '70000000-0000-4000-8000-000000000088' }],
+test('[MOCK][P0.3] A lost M07 response reconciles exact M08 round and batch receipts without another write', async () => {
+  const batch = {
+    assignmentId: ASSIGN_A, deviceId: DEVICE_ID, snapshotId: SNAPSHOT_1, revisionId: REV_V1,
+    timeAnchorId: ANCHOR_1, batchId: 'batch-1', entries: [{
+      clientResultId: 'client-row', kind: 'OBSERVATION',
+      before: [1, 2, 3].map((index) => ({ fileId: `file-${index}`, captureOriginId: `origin-${index}`,
+        capture: { latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-14T09:0${index}:00Z` } })),
+    }],
   };
-  let submittedEntries = null;
-  hUi.renderComponent(() => panelUiMod.CrewR4TaskWorkflowPanel({
-    projectId: PROJECT_ID,
-    taskId: TASK_ID,
-    presentation: 'sheet',
-    flowOverride: {
-      detail: { ...fieldBundle.task, defects: [], actions: ['WORK'] },
-      etag: '"AAAAAAAAAAI="',
-      bundleRecord: { offlineReady: true, readinessStatus: 'OFFLINE_READY', round: 1, bundle: fieldBundle },
-      missingFileIds: [],
-      progress: null,
-      registeredDevice: { deviceId: DEVICE_ID, registrationId: 'reg-1' },
-      loading: false,
-      busy: false,
-      error: null,
-      notice: null,
-      refresh: async () => {},
-      accept: async () => {},
-      decline: async () => {},
-      downloadBundle: async () => {},
-      loadProgress: async () => {},
-      completeSurveyZeroFindings: async () => {},
-      submitNormalRound: async () => {},
-      submitWorkResult: async ({ entries }) => {
-        submittedEntries = entries;
-        await flowUiMod.syncAndSubmitCrewTaskR4({
-          bundle: fieldBundle,
-          verifiedDeviceId: DEVICE_ID,
-          etag: '"AAAAAAAAAAI="',
-          entries,
-        });
-      },
-    },
-  }));
-  const openBtn = hUi.collectNodes().find((n) => n.type === 'Button' && n.props?.title === 'Xác minh điểm');
-  assert.ok(openBtn, 'Must render Xác minh điểm CTA');
-  openBtn.props.onPress();
-  await hUi.flush();
-  for (let i = 0; i < 3; i += 1) {
-    const addBtn = hUi.collectNodes().find((n) => n.type === 'Button' && String(n.props?.title).startsWith('Thêm ảnh trước'));
-    assert.ok(addBtn);
-    addBtn.props.onPress();
-    await hUi.flush();
-  }
-  const submitBtn = hUi.collectNodes().find((n) => n.type === 'Button' && n.props?.title === 'Gửi và chốt hồ sơ');
-  assert.ok(submitBtn, 'Must render Gửi và chốt hồ sơ CTA');
-  await submitBtn.props.onPress();
-  await hUi.flush();
-  assert.ok(Array.isArray(submittedEntries) && submittedEntries.length === 1);
-  assert.equal(submittedEntries[0].kind, 'VERIFICATION');
-  assert.equal(submittedEntries[0].outcome, 'DEFECT_FOUND');
-  assert.equal(submittedEntries[0].round, undefined, 'FIELD verification must NEVER send round');
-  assert.ok(uiCalls.some((u) => u.endsWith('/capture-admissions')));
-  assert.ok(uiCalls.includes('/offline/uploads'));
-  assert.ok(uiCalls.some((u) => u.endsWith('/result-batches')));
-  assert.ok(uiCalls.some((u) => u.endsWith('/progress')));
-  assert.ok(uiCalls.some((u) => u.endsWith('/complete')));
+  const receipt = { clientResultId: 'client-row', resultId: 'server-row', status: 'ACCEPTED' };
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  let round = 2;
+  const h = createCrewUiHarness(async (config) => {
+    if (config.url === `${taskUrl}/result-batches`) throw Error('network_timeout_after_m07');
+    if (config.url === `${taskUrl}/progress`) return ok(config, {
+      taskId: TASK_ID, assignmentId: ASSIGN_A, round, receivedIds: ['server-row'],
+      batches: [{ batchId: batch.batchId, receipts: [receipt] }],
+    });
+    throw Error(`Unexpected HTTP ${config.method} ${config.url}`);
+  });
+  const { submitBatchAndInspectReceiptsR4 } = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const sent = await submitBatchAndInspectReceiptsR4(PROJECT_ID, TASK_ID, batch, 'request-key', () => {}, 2);
+  assert.equal(sent.accepted[0].resultId, 'server-row');
+  assert.deepEqual(h.httpCalls.map((call) => call.method), ['POST', 'GET']);
+  assert.deepEqual(h.httpCalls[1].params, { assignmentId: ASSIGN_A, round: 2, batchId: batch.batchId });
+  round = 1;
+  await assert.rejects(() => submitBatchAndInspectReceiptsR4(PROJECT_ID, TASK_ID, batch, 'request-key', () => {}, 2, true), /crew_results_pending/);
+  assert.deepEqual(h.httpCalls.map((call) => call.method), ['POST', 'GET', 'GET']);
 });
 
 // ---------------------------------------------------------------------------
@@ -1535,4 +1457,620 @@ test('[MOCK][P1] CrewHomeScreen renders compact progress, week calendar, 2 quick
     h.httpCalls.some((c) => c.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`),
     'Opening unified sheet from Home must call M02',
   );
+});
+test('[P0.1] An offered task without an ACCEPT action never exposes the accept command', () => {
+  const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP'); });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const detail = makeR4TaskSummary({ state: 'OFFERED', actions: [] });
+  assert.notEqual(panel.resolveCrewR4PrimaryAction(detail, null).kind, 'accept');
+});
+
+test('[P0.2] A ready bundle for the previous assignment cannot open the workspace', () => {
+  const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP'); });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const detail = makeR4TaskSummary({ state: 'ACCEPTED', assignmentId: ASSIGN_B, actions: ['WORK', 'DOWNLOAD'] });
+  const oldBundle = { offlineReady: true, projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A, round: 1 };
+  assert.equal(panel.resolveCrewR4PrimaryAction(detail, oldBundle).kind, 'prepare_offline');
+});
+
+test('[P0.3] Pressing Add photo opens the device camera and leaves the capture count unchanged', async () => {
+  const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP'); });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK', 'DOWNLOAD'] });
+  const bundleRecord = {
+    offlineReady: true, projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A, round: 1,
+    bundle: { task, round: 1, route: { sections: [] }, evidenceRefs: [], defects: [] },
+  };
+  const flow = {
+    detail: { ...task, defects: [] }, bundleRecord, missingFileIds: [], progress: null,
+    loading: false, busy: false, error: null, notice: null, readWorkDraft: async () => null, captureWorkPhoto: async () => { throw new Error('Shutter was never pressed'); },
+  };
+  const render = () => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet', flowOverride: flow });
+  const button = (title) => h.collectNodes().find((n) => n.type === 'Button' && n.props.title === title);
+  h.renderComponent(render);
+  button('Mở chuyến khảo sát').props.onPress();
+  await h.flush();
+  button('Thêm ảnh hiện trường (0/5)').props.onPress();
+  h.renderComponent(render);
+  assert.ok(button('Đóng máy ảnh'), 'camera controls must open');
+  assert.ok(button('Thêm ảnh hiện trường (0/5)'), 'opening the camera must not create evidence');
+});
+test('[MOCK NATIVE + SQLITE][P0.3] Camera JPEG is sealed and signed through the R4 protocol for exactly one row', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+  const sqlitePort = {
+    runAsync: async (sql, ...args) => db.prepare(sql).run(...args),
+    getFirstAsync: async (sql, ...args) => db.prepare(sql).get(...args) ?? null,
+    getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args),
+  };
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x6f, 0xff, 0xd9]);
+  const hash = crypto.createHash('sha256').update(jpeg).digest('hex');
+  const registrationId = '70000000-0000-4000-8000-000000000111';
+  const kms = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const signingPublicKey = kms.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const device = { id: registrationId, deviceId: DEVICE_ID, signingPublicKey, encryptionPublicKey: 'encryption-key' };
+  const identity = { actor: CREW_A, role: 'REPAIR_CREW', environment: 'http://mock.local/api/v1', scope: JSON.stringify([CREW_A, 'sid-1']), partition: `part-${CREW_A}` };
+  const bundle = { round: 2, serverTime: '2026-12-14T09:00:00Z', deviceId: DEVICE_ID, snapshotId: SNAPSHOT_1, timeAnchorId: ANCHOR_1,
+    task: makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', version: 'AAAAAAAAAAI=' }) };
+  const source = { deviceRegistrationId: registrationId, deviceId: DEVICE_ID, projectId: PROJECT_ID, taskId: TASK_ID,
+    state: 'ACCEPTED', acceptedAt: bundle.serverTime, assignmentId: ASSIGN_A, round: 2, snapshotId: SNAPSHOT_1, taskVersion: bundle.task.version,
+    revisionId: REV_V1, timeAnchorId: ANCHOR_1 };
+  const journalRows = [];
+  const journal = {
+    list: async () => journalRows,
+    prepare: async (row) => { journalRows.push({ ...row, phase: 'PREPARED' }); return journalRows.at(-1); },
+  };
+  let sealed = 0;
+  const harness = createCrewUiHarness(async () => { throw new Error('Camera staging must be offline'); }, CREW_A, {
+    sqlitePort, expoFsMock: { File: class { async arrayBuffer() { return jpeg.slice().buffer; } } },
+  });
+  const offlineDevice = {
+    inspectOfflineDevice: async () => ({ deviceId: DEVICE_ID, capability: { available: true } }),
+    readCrewR4OfflineSource: async () => ({ device, source }),
+    deviceBinding: () => ({}),
+    crewOfflineNative: () => ({
+      publicKeys: async () => device,
+      signManifest: async (_, manifest) => crypto.sign('sha256', Buffer.from(manifest),
+        { key: kms.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64'),
+      verifyManifest: async (_, manifest, signature) => crypto.verify('sha256', Buffer.from(manifest),
+        { key: kms.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64')),
+    }),
+  };
+  const workflow = {
+    requireOfflineNativeAcceptance: async () => {},
+    validateDevice: (actual, actor, registration, install) => {
+      assert.equal(actual.id, registration);
+      assert.equal(actor.actor, CREW_A);
+      assert.equal(actual.deviceId, install);
+    },
+    offlineProjectPath: (project) => `/projects/${project}/offline`,
+  };
+  const journalMock = { openOfflineJournal: async () => journal };
+  const helper = harness.loadTs('src/api/crewR4WorkDraft.ts', {
+    './crewOfflineDevice': offlineDevice, '../api/crewOfflineDevice': offlineDevice,
+    './crewOfflineWorkflow': workflow, '../api/crewOfflineWorkflow': workflow,
+    './crewOfflineJournal': journalMock, '../api/crewOfflineJournal': journalMock,
+    './crewMediaVault': { readCrewPhotoBytes: async () => jpeg.slice(), sealCrewPhoto: async (_actor, file, isCurrent) => {
+      assert.equal(file.checksum, hash);
+      assert.equal(file.uri, 'file:///camera.jpg');
+      assert.equal(isCurrent(), true);
+      sealed++;
+      return { vaultId: 'protected-media', sizeBytes: file.size, checksumSha256: file.checksum };
+    } },
+  });
+  try {
+    const args = { identity, bundle, rowKey: 'point:1', registrationId, phase: 'before', omitGps: false,
+      photo: { uri: 'file:///camera.jpg' },
+      metadata: { capturedAt: '2026-12-14T09:04:13.515Z', coordinates: { latitude: 10.701, longitude: 106.603, accuracyMeters: 8 } } };
+    await assert.rejects(() => helper.stageCrewR4WorkPhoto({ ...args, metadata: { ...args.metadata, coordinates: null } }), /gps_invalid/);
+    assert.equal(sealed, 0);
+    const staged = await helper.stageCrewR4WorkPhoto(args);
+    assert.equal(sealed, 1);
+    assert.equal(journalRows.length, 1);
+    const signed = JSON.parse(journalRows[0].body).operations[0];
+    assert.equal(signed.originId, signed.effectId);
+    assert.notEqual(signed.originId, staged.clientResultId);
+    assert.equal(signed.crewCapture.clientResultId, staged.clientResultId);
+    assert.equal(signed.crewCapture.checksumSha256, hash);
+    assert.equal(signed.crewCapture.round, 2);
+    assert.equal(signed.crewCapture.accuracyMeters, 8);
+    assert.equal(Date.parse(signed.crewCapture.capturedAt), Date.parse(args.metadata.capturedAt));
+    assert.equal((await helper.readCrewR4WorkDraft(identity, bundle, 'point:1')).captures[0].evidence.captureOriginId, signed.crewCapture.captureOriginId);
+    assert.equal(await helper.readCrewR4WorkDraft(identity, bundle, 'point:2'), null);
+    assert.equal((await helper.listCrewR4WorkDrafts(identity, bundle)).length, 1);
+    await assert.rejects(() => helper.stageCrewR4WorkPhoto(args), /photo_set_incomplete/);
+    assert.equal(journalRows.length, 1);
+  } finally {
+    db.close();
+  }
+});
+test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result identity and current outcome', async () => {
+  const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP in UI oracle'); });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['WORK', 'DOWNLOAD'] });
+  const state = {
+    captures: [1, 2, 3].map((index) => ({ phase: 'before', evidence: {
+      fileId: '', captureOriginId: `origin-${index}`,
+      capture: { latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-14T09:0${index}:00Z` },
+    } })),
+    clientResultId: 'result-for-point-two',
+  };
+  let submitted;
+  let finalized = false;
+  const flow = {
+    detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
+    bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle: {
+      task, round: 1, snapshotId: SNAPSHOT_1, route: { centerline: [], sections: [] }, evidenceRefs: [], defects: [],
+      verificationTargets: [{ pointId: 'first-point', note: 'Điểm đầu' }, { pointId: 'second-point', note: 'Điểm cuối' }],
+    } },
+    readWorkDraft: async (key) => key === 'point:second-point' ? state : null,
+    captureWorkPhoto: async () => state,
+    submitWorkResult: async (args) => { submitted = args; return true; },
+    finishWork: async () => { finalized = true; },
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+  const button = (title) => h.collectNodes().find((node) => node.type === 'Button' && node.props.title === title);
+  button('Xác minh điểm').props.onPress();
+  await h.flush();
+  assert.equal(button('Thêm ảnh hiện trường (0/5)'), undefined);
+  const target = h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Điểm cuối');
+  assert.ok(target);
+  target.props.onPress();
+  await h.flush();
+  assert.ok(button('Thêm ảnh hiện trường (3/5)'));
+  h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Có lỗi').props.onPress();
+  await h.flush();
+  button('Gửi hồ sơ').props.onPress();
+  await h.flush();
+  assert.equal(submitted.rowKey, 'point:second-point');
+  assert.equal(submitted.entries[0].verificationTargetId, 'second-point');
+  assert.equal(submitted.entries[0].clientResultId, 'result-for-point-two');
+  assert.equal(submitted.entries[0].outcome, 'CONFIRMED');
+  assert.equal(submitted.entries[0].round, undefined);
+  flow.progress = { assignmentId: ASSIGN_A, round: 1, pendingVerificationTargetIds: ['first-point'], receivedIds: ['second-result'] };
+  await h.flush();
+  assert.equal(button('Kết thúc xác minh hiện trường').props.disabled, true);
+  assert.equal(h.collectNodes().some((node) => node.props.accessibilityLabel === 'Điểm cuối'), false);
+  flow.progress = { ...flow.progress, pendingVerificationTargetIds: [] };
+  await h.flush();
+  assert.equal(button('Kết thúc xác minh hiện trường').props.disabled, false);
+  assert.equal(button('Gửi hồ sơ'), undefined);
+  button('Kết thúc xác minh hiện trường').props.onPress();
+  await h.flush();
+  assert.equal(finalized, true);
+});
+test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent and leave the main task open', async () => {
+  for (const kind of ['SURVEY', 'NORMAL']) {
+    const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP in panel mock'); });
+    const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+    const task = makeR4TaskSummary({ kind, state: 'ACCEPTED', actions: ['WORK', 'DOWNLOAD'] });
+    const bundle = {
+      task, round: 1, snapshotId: SNAPSHOT_1, evidenceRefs: [], defects: [], verificationTargets: [],
+      approvedItems: kind === 'NORMAL' ? [{ defectId: 'defect-a', method: 'planned', checkIds: [] }] : [],
+      route: { centerline: [[106.599, 10.7], [106.601, 10.7]], sections: [{
+        sectionId: 's1', fromM: 0, toM: 500, widthM: 5, warrantyEndsAt: '2026-12-20T00:00:00Z',
+      }] },
+      policy: { revisionId: REV_V1, effectiveAt: '2026-12-12T00:00:00Z', methods: [], rules: [{
+        code: 'POTHOLE', mode: 'CONDITIONAL', maxLengthMm: 500, maxWidthMm: 500, maxDepthMm: 100,
+        maxVolumeM3: '0.025000000', checkIds: ['SAFE'],
+      }] },
+      fastTrackWindows: [{ sectionId: 's1', startBefore: '2026-12-18T00:00:00Z' }],
+    };
+    let repair;
+    function draft(key) {
+      if (key === 'repair:defect-a') return null;
+      const before = [1, 2, 3].map((index) => ({ phase: 'before', evidence: {
+        fileId: '', captureOriginId: `${key}-before-${index}`,
+        capture: { latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-14T09:0${index}:00Z` },
+      } }));
+      const rowRepair = key.endsWith(':0') ? repair : undefined;
+      const after = rowRepair?.completedAt ? [1, 2, 3].map((index) => ({ phase: 'after', evidence: {
+        fileId: '', captureOriginId: `${key}-after-${index}`, capturedAt: `2026-12-14T09:2${index}:00Z`,
+      } })) : [];
+      return { localDefectId: `defect-${key}`, clientResultId: `result-${key}`, captures: [...before, ...after], repair: rowRepair };
+    }
+
+    const submitted = [];
+    const flow = {
+      detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
+      bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle },
+      readWorkDraft: async (key) => draft(key),
+      confirmBeforePhotos: async (key, mode) => {
+        repair = { mode, beforeCaptureIds: draft(key).captures.map(({ evidence }) => evidence.captureOriginId) };
+        return draft(key);
+      },
+      completeRepair: async (key) => {
+        repair = { ...repair, completedAt: '2026-12-14T09:10:00Z' };
+        return draft(key);
+      },
+      submitWorkResult: async (args) => { submitted.push(args); return true; },
+    };
+    h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+    const button = (title) => h.collectNodes().find((node) => node.type === 'Button' && node.props.title === title);
+    button(kind === 'NORMAL' ? 'Xem gói sửa chữa' : 'Mở chuyến khảo sát').props.onPress();
+    await h.flush();
+    if (kind === 'NORMAL') {
+      h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Ghi nhận lỗi mới').props.onPress();
+      await h.flush();
+    }
+    button('Đo và kiểm tra sửa nhanh').props.onPress();
+    await h.flush();
+    for (const [label, value] of [['Chiều dài (mm)', '300'], ['Chiều rộng (mm)', '200'], ['Chiều sâu (mm)', '30']]) {
+      const field = h.collectNodes().find((node) => node.type === 'InputField' && node.props.label === label);
+      assert.equal(field.props.value, '');
+      field.props.onChangeText(value);
+      await h.flush();
+    }
+    assert.equal(button('Chuyển sang Sửa nhanh tại chỗ'), undefined, 'Unchecked safety never grants Fast Track');
+    h.collectNodes().find((node) => node.props.accessibilityRole === 'checkbox').props.onPress();
+    await h.flush();
+    button('Chuyển sang Sửa nhanh tại chỗ').props.onPress();
+    await h.flush();
+    button('Xác nhận ảnh trước sửa').props.onPress();
+    await h.flush();
+    assert.equal(button('Thêm ảnh sau sửa (0/5)'), undefined);
+    button('Đánh dấu đã sửa xong').props.onPress();
+    await h.flush();
+    button('Gửi ghi nhận').props.onPress();
+    await h.flush();
+    assert.equal(submitted[0].entries[0].kind, 'FAST_TRACK');
+    assert.equal(submitted[0].entries[0].measurements.volumeM3, '0.001800000');
+    assert.equal(submitted[0].entries[0].after.every((photo) => !photo.capture), true);
+    assert.equal(submitted[0].skipFinalize, true);
+    button('Gửi ghi nhận').props.onPress();
+    await h.flush();
+    assert.equal(submitted[1].entries[0].kind, 'OBSERVATION');
+    assert.equal(submitted[1].entries[0].after, undefined);
+    assert.notEqual(submitted[0].rowKey, submitted[1].rowKey);
+    assert.notEqual(submitted[0].entries[0].localDefectId, submitted[1].entries[0].localDefectId);
+    assert.equal(submitted[1].skipFinalize, true);
+  }
+});
+
+test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending rows sync', async (t) => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
+  const sqlitePort = {
+    getFirstAsync: async (sql, ...args) => sqlite.prepare(sql).get(...args),
+    runAsync: async (sql, ...args) => sqlite.prepare(sql).run(...args),
+  };
+  const task = makeR4TaskSummary({ kind: 'NORMAL', state: 'ACCEPTED', actions: ['WORK'] });
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const round = 2;
+  const progressVersion = 'AAAAAAAAAAI=';
+  const finishedAt = '2026-12-15T07:23:00Z';
+  let localDrafts = [{ clientResultId: 'local-discovery', captures: [{}], terminal: false }];
+  let progressRound = 1;
+  let done = false;
+  let hideWorkOnRefresh = false;
+  const h = createCrewUiHarness(async (config) => {
+    if (config.url === taskUrl) return ok(config, {
+      ...task, defects: [], ...(hideWorkOnRefresh ? { state: 'SUBMITTED', actions: [] } : {}),
+    }, 200, `"${task.version}"`);
+    if (config.url === `${taskUrl}/progress`) return ok(config, {
+      taskId: TASK_ID, assignmentId: ASSIGN_A, round: progressRound, submitted: done,
+      pendingDefectIds: [], pendingVerificationTargetIds: [], requiredResultIds: ['repair-result'],
+      receivedIds: ['discovery-result', 'repair-result'], version: progressVersion, routeReleased: false,
+      history: [
+        { resultId: 'repair-result', timing: { finishedAt } },
+        { resultId: 'discovery-result', timing: { finishedAt: '2026-12-15T08:23:00Z' } },
+      ],
+    }, 200, `"${progressVersion}"`);
+    if (config.url === `${taskUrl}/submit-normal`) {
+      done = true;
+      throw Error('network_timeout_after_submit');
+    }
+    throw Error(`Unexpected HTTP ${config.method} ${config.url}`);
+  });
+  const bundle = {
+    task, snapshotId: SNAPSHOT_1, round, defects: [], approvedItems: [], verificationTargets: [],
+    evidenceRefs: [], route: { sections: [] }, policy: { rules: [] },
+  };
+  const record = { assignmentId: ASSIGN_A, offlineReady: true, readinessStatus: 'OFFLINE_READY', round, bundle };
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx', {
+    '../api/crewTaskR4BundleStore': {
+      buildCrewR4AccountScope: () => 'mock-scope', openDefaultCrewR4SqlitePort: async () => sqlitePort,
+      readCrewR4OfflineBundle: async () => record,
+    },
+    './crewTaskR4BundleStore': { openDefaultCrewR4SqlitePort: async () => sqlitePort },
+    '../api/crewR4WorkDraft': {
+      listCrewR4WorkDrafts: async () => localDrafts,
+      listCrewR4WorkDraftRows: async () => localDrafts.map((draft) => ({ rowKey: 'local-discovery', draft })),
+      readCrewR4WorkDraft: async () => null,
+    },
+  });
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await h.flush();
+  const button = (title) => h.collectNodes().find((node) => node.type === 'Button' && node.props.title === title);
+  button('Xem gói sửa chữa').props.onPress();
+  await h.flush();
+  const submitRound = () => button('Nộp kết quả sửa chữa').props.onPress();
+
+  const writes = () => h.httpCalls.filter((call) => call.method === 'POST');
+  const reads = () => h.httpCalls.filter((call) => call.url.endsWith('/progress'));
+  submitRound();
+  await h.flush();
+  assert.equal(reads().length, 0);
+  assert.equal(writes().length, 0);
+
+  localDrafts = [{ ...localDrafts[0], terminal: true }];
+  submitRound();
+  await h.flush();
+  assert.equal(reads().length, 1);
+  assert.equal(writes().length, 0, 'Never close from mismatched readback');
+
+  progressRound = round;
+  submitRound();
+  await h.flush();
+  assert.deepEqual(reads()[1].params, { assignmentId: ASSIGN_A, round });
+  assert.equal(writes().length, 1);
+  assert.equal(sqlite.prepare('SELECT count(*) AS count FROM local_draft').get().count, 1);
+  assert.equal(writes()[0].ifMatch, `"${progressVersion}"`);
+  assert.deepEqual(writes()[0].body, { assignmentId: ASSIGN_A, round, resultIds: ['repair-result'], lateReason: null, finishedAt: new Date(finishedAt).toISOString() });
+
+  hideWorkOnRefresh = true;
+  submitRound();
+  await h.flush();
+  assert.equal(reads().length, 3);
+  assert.equal(writes().length, 1, 'M08 reconciles a lost response before attempting another M10');
+  assert.match(h.allText(), /Đã nộp kết quả sửa chữa/);
+});
+
+test('[MOCK][P0.3] Crew keeps editable row fields through sheet close and isolates them by point', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+  const sqlitePort = {
+    getFirstAsync: async (sql, ...params) => db.prepare(sql).get(...params) ?? null,
+    runAsync: async (sql, ...params) => db.prepare(sql).run(...params),
+  };
+  const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['WORK'] });
+  const bundle = {
+    task, round: 1, snapshotId: SNAPSHOT_1, evidenceRefs: [], defects: [], approvedItems: [],
+    verificationTargets: [{ pointId: 'one', note: 'Điểm một' }, { pointId: 'two', note: 'Điểm hai' }],
+    route: { sections: [] }, policy: { rules: [] },
+  };
+  const identity = { actor: CREW_A, role: 'REPAIR_CREW', environment: 'http://mock.local/api/v1', scope: JSON.stringify([CREW_A, 'sid-1']), partition: `part-${CREW_A}` };
+  const setup = async (onClose) => {
+    const h = createCrewUiHarness(async () => { throw Error('No HTTP'); }, CREW_A, { sqlitePort });
+    const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+    const storage = h.loadTs('src/api/crewR4WorkDraft.ts');
+    const flow = {
+      detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
+      bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle },
+      readWorkDraft: async () => null,
+      readWorkFields: async (key) => storage.readCrewR4WorkFields(identity, bundle, key),
+      saveWorkFields: async (key, fields) => storage.writeCrewR4WorkFields(identity, bundle, key, fields),
+    };
+    h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet', onClose }));
+    h.collectNodes().find((node) => node.type === 'Button' && node.props.title === 'Xác minh điểm').props.onPress();
+    await h.flush();
+    return {
+      ...h,
+      button: (label) => h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === label),
+      note: () => h.collectNodes().find((node) => node.type === 'InputField' && node.props.label === 'Ghi chú hiện trường'),
+    };
+  };
+  try {
+    let closed = false;
+    const first = await setup(() => { closed = true; });
+    first.button('Điểm một').props.onPress();
+    await first.flush();
+    first.note().props.onChangeText('cần kiểm tra đoạn giữa');
+    first.button('Không có lỗi').props.onPress();
+    first.button('Đóng chi tiết nhiệm vụ').props.onPress();
+    await first.flush();
+    assert.equal(closed, true);
+
+    const reopened = await setup();
+    reopened.button('Điểm hai').props.onPress();
+    await reopened.flush();
+    assert.equal(reopened.note().props.value, '');
+    reopened.button('Điểm một').props.onPress();
+    await reopened.flush();
+    assert.equal(reopened.note().props.value, 'cần kiểm tra đoạn giữa');
+    assert.equal(reopened.button('Không có lỗi').props.accessibilityState.selected, true);
+  } finally {
+    db.close();
+  }
+});
+
+test('[MOCK][M07/M08] persists verified request before dispatch and reconciles before reopening any photo', async () => {
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const entry = verificationSyncEntry('P1');
+  let submission = { batchId: 'A', entries: [entry], lateReason: null };
+  const events = [];
+  let available = false;
+  let receipt;
+  const h = createCrewUiHarness(async (config) => {
+    if (config.url === `${taskUrl}/result-batches`) {
+      events.push('M07');
+      const body = JSON.parse(config.data);
+      assert.deepEqual(submission.attempts[0].request, body);
+      assert.equal(submission.attempts[0].idempotencyKey, config.headers.get('Idempotency-Key'));
+      receipt = syncReceipt(entry.clientResultId, 'ACCEPTED', 'result-P1');
+      throw Error('lost M07 response');
+    }
+    if (config.url === `${taskUrl}/progress`) {
+      events.push('M08');
+      if (!available) throw Error('M08 unreachable');
+      return ok(config, syncProgress({ receivedIds: ['result-P1'], batches: [{ batchId: 'A', receipts: [receipt] }] }));
+    }
+    throw Error(`Unexpected ${config.method} ${config.url}`);
+  });
+  const { syncAndSubmitCrewTaskR4 } = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const submit = (resolvePhoto) => syncAndSubmitCrewTaskR4({
+    bundle: syncFieldBundle(), verifiedDeviceId: DEVICE_ID, entries: submission.entries, batchId: 'A', idempotencyKey: 'A-key',
+    skipFinalize: true, resolvePhoto,
+    journal: { submission, save: async (next) => { submission = JSON.parse(JSON.stringify(next)); } },
+  });
+  await assert.rejects(submit(async (_row, photo) => {
+    events.push('photo');
+    return { ...photo, fileId: `verified-${photo.captureOriginId}`, fileVersion: 'v1' };
+  }), /(M08 unreachable|lost M07 response)/);
+  assert.deepEqual(events, ['photo', 'photo', 'photo', 'M07', 'M08']);
+  await assert.rejects(submit(async () => assert.fail('M08 must run before any photo access')), /M08 unreachable/);
+  available = true;
+  const reconciled = await submit(async () => assert.fail('An accepted row needs no local photo'));
+  assert.deepEqual(events, ['photo', 'photo', 'photo', 'M07', 'M08', 'M08', 'M08']);
+  assert.equal(reconciled.progress.receivedIds[0], 'result-P1');
+  assert.equal(submission.receipts[0].status, 'ACCEPTED');
+});
+
+test('[MOCK][M07/M08] retries only restored rows, replays ambiguous C exactly, preserves a rejection', async () => {
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const entries = ['P1', 'P2', 'P3'].map(verificationSyncEntry);
+  let submission = { batchId: 'A', lateReason: null, entries };
+  let readiness = 'v1';
+  const stored = new Map();
+  const sends = [];
+  const h = createCrewUiHarness(async (config) => {
+    if (config.url === `${taskUrl}/result-batches`) {
+      const body = JSON.parse(config.data);
+      sends.push({ body, key: config.headers.get('Idempotency-Key') });
+      if (sends.length === 3) throw Error('lost before C receipt');
+      const receipts = body.entries.map(({ clientResultId }) => {
+        if (clientResultId === 'client-P3') return syncReceipt(clientResultId, 'REJECTED', null, 'gps_invalid');
+        if (clientResultId === 'client-P2' && sends.length < 4) return syncReceipt(clientResultId, 'RETRY', null, 'file_not_ready');
+        return syncReceipt(clientResultId, 'ACCEPTED', `result-${clientResultId}`);
+      });
+      stored.set(body.batchId, receipts);
+      return ok(config, { batchId: body.batchId, receipts, normalReviewReady: false, routeReleased: false });
+    }
+    if (config.url === `${taskUrl}/progress`) {
+      const batches = [...stored].filter(([batchId]) => !config.params.batchId || config.params.batchId === batchId)
+        .map(([batchId, receipts]) => ({ batchId, receipts }));
+      const receivedIds = [...stored.values()].flat().filter((r) => r.status === 'ACCEPTED').map((r) => r.resultId);
+      return ok(config, syncProgress({ receivedIds, batches }));
+    }
+    throw Error(`Unexpected ${config.method} ${config.url}`);
+  });
+  const { syncAndSubmitCrewTaskR4 } = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const submit = (resolvePhoto = async () => assert.fail('Retry must preserve original verified evidence')) => syncAndSubmitCrewTaskR4({
+    bundle: syncFieldBundle(), verifiedDeviceId: DEVICE_ID, entries, batchId: 'A', idempotencyKey: 'A-key',
+    skipFinalize: true, resolvePhoto, readRetryFileVersion: async () => readiness,
+    journal: { submission, save: async (next) => { submission = JSON.parse(JSON.stringify(next)); } },
+  });
+  await assert.rejects(submit(async (_row, photo) => ({ ...photo, fileId: `verified-${photo.captureOriginId}`, fileVersion: 'v1' })), /gps_invalid/);
+  assert.equal(sends.length, 1);
+  assert.deepEqual(submission.receipts.map((r) => r.status), ['ACCEPTED', 'RETRY', 'REJECTED']);
+  await assert.rejects(submit(), /gps_invalid/);
+  assert.equal(sends.length, 1, 'The same file versions do not resolve file_not_ready');
+  readiness = 'v2';
+  await assert.rejects(submit(), /gps_invalid/);
+  assert.equal(sends.length, 2);
+  readiness = 'v3';
+  await assert.rejects(submit(), /lost before C receipt/);
+  await assert.rejects(submit(), /gps_invalid/);
+  assert.equal(sends.length, 4);
+  assert.deepEqual(sends[2], sends[3], 'C replays with identical content and key');
+  assert.notEqual(sends[0].key, sends[1].key);
+  assert.notEqual(sends[1].key, sends[2].key);
+  assert.deepEqual(sends[2].body.entries, [sends[0].body.entries[1]]);
+  assert.equal(submission.receipts.find((r) => r.clientResultId === 'client-P2').status, 'ACCEPTED');
+});
+
+test('[MOCK][M08] legacy FIELD recovery subtracts only accepted results tied to each target', () => {
+  const h = createCrewUiHarness(() => assert.fail('FIELD readback operates on scoped M08 data'));
+  const { withCrewFieldProgress } = h.loadTs('src/api/crewR4SubmissionJournal.ts');
+  const bundle = syncFieldBundle();
+  const accepted = syncReceipt('client-P1', 'ACCEPTED', 'result-P1');
+  const pending = withCrewFieldProgress(bundle, syncProgress({
+    receivedIds: ['result-P1', 'unrelated-result'],
+    batches: [{ batchId: 'A', receipts: [accepted] }],
+  }), [{ clientResultId: 'client-P1', submission: { batchId: 'A', entries: [verificationSyncEntry('P1')] } }]);
+  assert.deepEqual([...pending.pendingVerificationTargetIds], ['P2']);
+  const unproven = withCrewFieldProgress(bundle, syncProgress({
+    receivedIds: ['different-result'], batches: [{ batchId: 'A', receipts: [accepted] }],
+  }), [{ clientResultId: 'client-P1', submission: { batchId: 'A', entries: [verificationSyncEntry('P1')] } }]);
+  assert.deepEqual([...unproven.pendingVerificationTargetIds], ['P1', 'P2']);
+  const corrected = withCrewFieldProgress(bundle, syncProgress({ pendingVerificationTargetIds: ['P1'] }), []);
+  assert.deepEqual([...corrected.pendingVerificationTargetIds], ['P1']);
+});
+
+test('[MOCK][M08/M09] recovers finalization across reopen with a durable exact request and no M07', async () => {
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const writes = [];
+  const drafts = ['P1', 'P2'].map((point) => ({
+    terminal: true,
+    submission: { entries: [verificationSyncEntry(point)], receipts: [syncReceipt(`client-${point}`, 'ACCEPTED', `result-${point}`)] },
+  }));
+  let finalSnapshot;
+  let finished = false;
+  let currentTargets = ['P2'];
+  let progressVersion = 'AAAAAAAAAAI=';
+  const h = createCrewUiHarness(async (config) => {
+    if (config.url === `${taskUrl}/progress`) return ok(config, syncProgress({
+      receivedIds: ['result-P1', 'result-P2'], pendingVerificationTargetIds: currentTargets,
+      version: progressVersion, submitted: finished, routeReleased: finished,
+    }), 200, `"${progressVersion}"`);
+    if (config.url === `${taskUrl}/complete`) {
+      const actual = { body: JSON.parse(config.data), ifMatch: config.headers.get('If-Match'), key: config.headers.get('Idempotency-Key') };
+      writes.push(actual);
+      assert.deepEqual(actual, { body: finalSnapshot.request, ifMatch: finalSnapshot.ifMatch, key: finalSnapshot.idempotencyKey });
+      if (writes.length === 2) finished = true;
+      throw Error('lost M09 response');
+    }
+    throw Error(`Unexpected ${config.method} ${config.url}`);
+  });
+  const { finishCrewWorkR4 } = h.loadTs('src/api/crewR4SubmissionJournal.ts');
+  const finish = () => finishCrewWorkR4({
+    bundle: syncFieldBundle(), drafts, assertCurrent() {},
+    journal: { read: async () => finalSnapshot, save: async (value) => { finalSnapshot = JSON.parse(JSON.stringify(value)); } },
+  });
+  await assert.rejects(finish(), /crew_results_pending/);
+  assert.equal(writes.length, 0);
+  currentTargets = [];
+  await assert.rejects(finish(), /lost M09 response/);
+  progressVersion = 'AAAAAAAAAAM=';
+  await assert.rejects(finish(), /lost M09 response/);
+  assert.deepEqual(writes[0], writes[1]);
+  assert.equal(writes[0].body.zeroFindings, false);
+  assert.deepEqual(writes[0].body.resultIds, ['result-P1', 'result-P2']);
+  const recovered = await finish();
+  assert.equal(recovered.progress.submitted, true);
+  assert.equal(writes.length, 2);
+});
+
+function verificationSyncEntry(point) {
+  return {
+    clientResultId: `client-${point}`, kind: 'VERIFICATION', verificationTargetId: point, outcome: 'NO_DEFECT',
+    before: [1, 2, 3].map((number) => ({
+      fileId: '', captureOriginId: `${point}-origin-${number}`, checksumSha256: String(number).repeat(64),
+      capture: { latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-15T08:0${number}:00Z` },
+    })),
+  };
+}
+
+function syncFieldBundle() {
+  return {
+    task: makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED' }),
+    deviceId: DEVICE_ID, snapshotId: SNAPSHOT_1, timeAnchorId: ANCHOR_1, round: 1,
+    verificationTargets: [{ pointId: 'P1' }, { pointId: 'P2' }], defects: [],
+  };
+}
+
+function syncReceipt(clientResultId, status, resultId, code = null) {
+  return { clientResultId, status, resultId, code, defectId: null, localDefectId: null, timing: null };
+}
+
+function syncProgress(overrides) {
+  return {
+    taskId: TASK_ID, assignmentId: ASSIGN_A, round: 1, version: 'AAAAAAAAAAI=', submitted: false,
+    receivedIds: [], pendingDefectIds: [], pendingVerificationTargetIds: [], reworkDefectIds: [], requiredResultIds: [],
+    batches: [], history: [], nextRound: null, nextEndsAt: null, routeReleased: false, roundDueAt: null, timing: null,
+    ...overrides,
+  };
+}
+
+test('[R4] a replacement never declines even if shown stale A permissions; unknown counts stay absent',()=>{
+ const h=createCrewUiHarness(async()=>{throw Error('no network');});
+ const panel=h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+ const flow=h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+ const summary=makeR4TaskSummary({state:'OFFERED',transferCount:1,actions:['ACCEPT','DECLINE']});
+ assert.equal(panel.resolveCrewR4PrimaryAction(summary,null).allowDecline,false);
+ const card=flow.crewTaskFromR4Summary(summary);
+ assert.equal(card.assignedAt,summary.assignedAt);
+ assert.equal(card.acceptedAt,null);
+ assert.equal(card.batch_size,undefined);
 });

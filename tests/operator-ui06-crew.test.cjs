@@ -2,17 +2,18 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const {drone,id,task}=require('./package45-drone.test.cjs');
+const {warmColors}=require('./helpers/design-tokens.cjs');
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
 for(const [status,rail,label] of [
  ['NEW_ASSIGNED','#F59E0B','Mới giao'],['Reassigned','#F59E0B','Được giao lại'],
- ['Accepted','#A94109','Đã nhận'],['IN_PROGRESS','#A94109','Đang thực hiện'],
+ ['Accepted',warmColors.accentText,'Đã nhận'],['IN_PROGRESS',warmColors.accentText,'Đang thực hiện'],
  ['Submitted','#2F9E44','Đã nộp'],['COMPLETED','#2F9E44','Hoàn tất'],
  ['SUPPLEMENT_REQUIRED','#F59E0B','Cần bổ sung'],['Rejected','#E5484D','Đã từ chối'],
- ['CANCELLED','#E5484D','Đã huỷ'],['POSTPONED','#F59E0B','Tạm hoãn'],['FUTURE','#645B55','Đang cập nhật']
+ ['CANCELLED','#E5484D','Đã huỷ'],['POSTPONED','#F59E0B','Tạm hoãn'],['FUTURE',warmColors.secondary,'Đang cập nhật']
 ])test('UI06 Operator row maps server status '+status+' to status dot and readable label',()=>{
  const t={...task,status};let taps=0;
  const s=screen('src/components/drone/OperatorTaskRow.tsx',{exportName:'OperatorTaskRow',props:{task:t,onPress:()=>taps++},modules:{'../Card':{Card:'Card'},'../AnimatedPressable':{AnimatedPressable:'AnimatedPressable'}}});s.render();
- const card=s.nodes().find(n=>n.type==='Card');assert.equal(card.props.style.borderLeftWidth,undefined);assert.equal(card.props.style.borderColor,'#EADFD7');
+ const card=s.nodes().find(n=>n.type==='Card');assert.equal(card.props.style.borderLeftWidth,undefined);assert.equal(card.props.style.borderColor,warmColors.border);
  const dot=s.nodes().find(n=>n.props.testID==='operator-status-dot');assert.equal(dot.props.style.width,6);assert.equal(dot.props.style.backgroundColor,rail);
  assert.match(text(s),new RegExp(label));s.nodes().find(n=>n.type==='AnimatedPressable').props.onPress();assert.equal(taps,1);assert.equal(t.status,status);s.unmount();
 });

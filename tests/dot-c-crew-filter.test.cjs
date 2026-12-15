@@ -4,15 +4,17 @@ const actor='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000
 function fixture(modes,cache,motion=true,dimensions){
  const copied=[], queries=[];
  const api=harness({modules:{axios:require('axios')}}).load('src/api/crewApi.ts');
- const rows=(modes??[['Completed','MEASURE_ONLY'],['Completed','INSPECT_AND_REPAIR'],['Completed','FUTURE'],['Submitted','MEASURE_ONLY'],['Assigned','INSPECT_AND_REPAIR']]).map(([status,mode],i)=>({id:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000001'+i,assignmentStatus:'ACTIVE',projectId,crewId:actor,mode,status,version:'v1',defectIds:[]}));
- const query={data:{pages:[{items:rows.slice(0,2),asOf:'2026-11-23T02:30:00Z'},{items:rows.slice(2)}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
+ const rows=(modes??[['COMPLETED','MEASURE'],['COMPLETED','FIELD'],['COMPLETED','FUTURE'],['SUBMITTED','MEASURE'],['OFFERED','FIELD']])
+  .map(([state,kind],i)=>({taskId:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000002'+i,projectId,crewId:actor,kind,state,version:'v1',endsAt:null}));
+ const query={data:{pages:[{items:rows,asOf:'2026-11-23T02:30:00Z'}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
  const listeners=new Map();
  const s=screen('app/(crew)/tasks.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],...(dimensions?{useWindowDimensions:()=>dimensions}:{}),Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
   '../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
-  '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){if(!cache||key[0]==='crew-task')return undefined;assert.equal(key[0],'crew-inbox');assert.equal(key[1],'["'+actor+'","s1"]');assert.equal(key[3],'fixture-env');const f=key[2];assert.ok(['INCOMPLETE','COMPLETED','OTHER'].includes(f.statusGroup));const selected=cache(rows).filter(r=>(!f.status||r.status.toUpperCase()===f.status)&&(!f.mode||r.mode===f.mode)&&(f.statusGroup==='COMPLETED'?r.status.toUpperCase()==='COMPLETED':f.statusGroup==='INCOMPLETE'?r.status.toUpperCase()!=='COMPLETED':false));return {pages:[{items:selected,asOf:'2026-11-23T02:30:00Z'}]};}}),useInfiniteQuery:options=>{
-    queries.push(options); const f=options.queryKey[2],selected=query.data.pages.flatMap(p=>p.items).filter(r=>(!f.status||r.status.toUpperCase()===f.status)&&(!f.mode||r.mode===f.mode)&&(!f.statusGroup|| (f.statusGroup==='COMPLETED'?r.status.toUpperCase()==='COMPLETED':f.statusGroup==='INCOMPLETE'?r.status.toUpperCase()!=='COMPLETED':false)));
-    return {...query,data:{pages:[{items:selected,asOf:query.data.pages[0]?.asOf}]}};
-  }},
+  '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){
+    if(!cache||key[0]==='crew-task')return undefined;
+    assert.deepEqual(Array.from(key),['crew-r4-inbox','["'+actor+'","s1"]','fixture-env']);
+    return {pages:[{items:cache(rows),asOf:'2026-11-23T02:30:00Z'}]};
+  }}),useInfiniteQuery:options=>{queries.push(options);return query;}},
   'expo-router':{useRouter:()=>({push(){throw Error('unexpected navigation');}}),useFocusEffect(){},usePathname:()=>'/tasks'},
   '../../src/api/authApi':{passwordSessionIdentity:t=>t?'["'+actor+'","s1"]':null},
   '../../src/api/client':{apiClient:{defaults:{baseURL:'fixture-env'}}},
@@ -27,7 +29,8 @@ function fixture(modes,cache,motion=true,dimensions){
   if(isFilter&&!s.nodes().some(n=>n.type==='Modal')){s.nodes().find(n=>n.props.accessibilityLabel==='Bộ lọc').props.onPress();s.render();}
   const node=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(node,label);node.props.onPress();s.render();
  };
- const ids=()=>s.nodes().filter(n=>n.type==='View'&&rows.some(r=>r.id===n.props.key)).map(n=>n.props.key);
+ const ids=()=>s.nodes().filter(n=>n.type==='View'&&rows.some(r=>r.assignmentId===n.props.key))
+  .map(n=>rows.find(r=>r.assignmentId===n.props.key).taskId);
  s.render();return {s,query,rows,tap,ids,copied,listeners,queries};
 }
 
@@ -40,47 +43,34 @@ test('Sheet slides only after OS permits motion, follows changes and removes sub
  f.s.unmount();assert.equal(f.listeners.size,0);
 });
 
-test('Cached summary uses exact session/environment key, deduplicates and excludes foreign assignments',()=>{
+test('Loaded tab counts use the session inbox key and exclude duplicate or foreign assignments',()=>{
  const f=fixture(undefined,rows=>[...rows,rows[0],{...rows[0],assignmentId:'00000000-0000-4000-8000-000000000099',crewId:'foreign'}]);
- const summary=()=>f.s.nodes().find(n=>n.props.accessibilityLabel==='Thống kê trong các nhiệm vụ đã tải');
- const text=n=>n==null?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?text(n.props?.children):String(n);
- assert.equal(summary(),undefined);
- assert.ok(f.s.nodes().some(n=>n.type==='Text'&&text(n)==='Đã tải theo bộ lọc · Tải lúc 09:30'));
- const controls=f.s.nodes().find(n=>n.type==='View'&&n.props.children?.some?.(child=>child?.props?.accessibilityRole==='tablist'));
- const children=controls.props.children;
- assert.equal(children[0].props.accessibilityRole,'tablist');
- assert.equal(children[1].type,'Text');
- assert.ok(children[2].props.children.some(child=>child?.props?.accessibilityLabel==='Bộ lọc'));
- f.tap('Chỉ đo kiểm');assert.equal(summary(),undefined);
- f.s.unmount();
+ try {
+  const tab=name=>f.s.nodes().find(n=>n.props.accessibilityRole==='tab'&&n.props.accessibilityLabel===name);
+  assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'3 nhiệm vụ');
+  assert.equal(tab('Đang mở').props.accessibilityValue.text,'2 nhiệm vụ');
+  f.tap('Chỉ đo kiểm');
+  assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'1 nhiệm vụ');
+  assert.equal(tab('Đang mở').props.accessibilityValue.text,'1 nhiệm vụ');
+  assert.match(JSON.stringify(f.s.nodes()),/Tải lúc 09:30/);
+  assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Thống kê trong các nhiệm vụ đã tải'),undefined);
+ } finally {f.s.unmount();}
 });
 
-test('Task summary wraps at narrow effective widths and preserves counts and selection',()=>{
- const cases=[
-  {width:411,fontScale:1,wideTabs:[]},
-  {width:360,fontScale:1.15,wideTabs:['Chưa hoàn thành']},
-  {width:320,fontScale:1.3,wideTabs:['Chưa hoàn thành','Hoàn thành','Khác']},
-  {width:390,fontScale:1.3,wideTabs:['Chưa hoàn thành']},
-  {width:430,fontScale:1,wideTabs:[]},
- ];
- const style=node=>Object.assign({},...node.props.style.filter(Boolean));
- for(const {width,fontScale,wideTabs} of cases){
+test('Task tabs retain selection and scoped counts down to 320 dp at large text',()=>{
+ const cases=[[411,1,false],[360,1.15,false],[320,1.3,true],[390,1.3,false],[430,1,false]];
+ const style=node=>Object.assign({},...[node.props.style].flat(Infinity).filter(Boolean));
+ for(const [width,fontScale,stacked] of cases){
   const f=fixture(undefined,rows=>rows,true,{width,fontScale});
   const tabs=()=>f.s.nodes().filter(n=>n.props.accessibilityRole==='tab');
   try {
    const list=f.s.nodes().find(n=>n.props.accessibilityRole==='tablist');
-   assert.equal(style(list).flexWrap,wideTabs.length?'wrap':undefined);
-   assert.deepEqual(tabs().filter(n=>style(n).flexBasis==='100%').map(n=>n.props.accessibilityLabel),wideTabs);
+   assert.equal(style(list).flexDirection,stacked?'column':'row');
    const counts=tabs().map(n=>n.props.accessibilityValue.text);
-   const text=n=>n==null?'':Array.isArray(n)?n.map(text).join(''):typeof n==='object'?text(n.props?.children):String(n);
-   const icons=['list','check-circle-outline','layers'];
-   tabs().forEach((tab,index)=>{
-    const row=tab.props.children[0];
-    assert.equal(row.props.children[0].type,'MaterialIcons');
-    assert.equal(row.props.children[0].props.name,icons[index]);
-    assert.equal(row.props.children[0].props.importantForAccessibility,'no');
-    assert.equal(text(tab.props.children[1]),tab.props.accessibilityLabel);
+   tabs().forEach(tab=>{
+    assert.equal(tab.props.children[0].props.children.join(''),tab.props.accessibilityLabel);
     assert.equal(style(tab).height,undefined);
+    assert.ok(style(tab).minHeight>=48);
    });
    f.tap('Hoàn thành');
    assert.equal(tabs().find(n=>n.props.accessibilityState.selected).props.accessibilityLabel,'Hoàn thành');
@@ -89,38 +79,39 @@ test('Task summary wraps at narrow effective widths and preserves counts and sel
  }
 });
 
-test('Current repair modes filter independently in open and completed tabs',()=>{
- const f=fixture([['Completed','NORMAL'],['Completed','CONDITIONAL_FT'],['Completed','FUTURE'],['Assigned','NORMAL'],['InProgress','CONDITIONAL_FT']]);
- f.tap('Sửa chữa theo kế hoạch');assert.deepEqual(f.ids(),[f.rows[3].id]);
- f.tap('Hoàn thành');assert.deepEqual(f.ids(),[f.rows[0].id]);
- f.tap('Sửa chữa nhanh có điều kiện');assert.deepEqual(f.ids(),[f.rows[1].id]);
- f.tap('Chưa hoàn thành');assert.deepEqual(f.ids(),[f.rows[4].id]);
- f.tap('Tất cả');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
- f.s.unmount();
+test('Current M01 work kinds filter independently in open and completed tabs',()=>{
+ const f=fixture([['COMPLETED','NORMAL'],['COMPLETED','MEASURE'],['COMPLETED','FUTURE'],['OFFERED','NORMAL'],['IN_PROGRESS','MEASURE']]);
+ try {
+  f.tap('Sửa chữa theo kế hoạch');assert.deepEqual(f.ids(),[f.rows[3].taskId]);
+  f.tap('Hoàn thành');assert.deepEqual(f.ids(),[f.rows[0].taskId]);
+  f.tap('Chỉ đo kiểm');assert.deepEqual(f.ids(),[f.rows[1].taskId]);
+  f.tap('Đang mở');assert.deepEqual(f.ids(),[f.rows[4].taskId]);
+  f.tap('Tất cả');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
+ } finally {f.s.unmount();}
 });
 test('C4 completed uses same mode filters, retains selection and unfiltered loaded counts',()=>{
- const f=fixture();assert.equal(f.ids().length,2);f.tap('Chỉ đo kiểm');assert.deepEqual(f.ids(),[f.rows[3].id]);f.tap('Hoàn thành');
+ const f=fixture(undefined,rows=>rows);assert.equal(f.ids().length,2);f.tap('Chỉ đo kiểm');assert.deepEqual(f.ids(),[f.rows[3].taskId]);f.tap('Hoàn thành');
  assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Chỉ đo kiểm').props.accessibilityState.selected,true);
- assert.deepEqual(f.ids(),[f.rows[0].id]);
+ assert.deepEqual(f.ids(),[f.rows[0].taskId]);
  assert.ok(!f.s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đo kiểm và xem xét sửa chữa')));
- f.tap('Tất cả');assert.equal(f.ids().length,3);f.tap('Chưa hoàn thành');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
- assert.ok(f.s.nodes().some(n=>n.type==='Text'&&n.props.children.includes(3))); // loaded subset, not a server total
+ f.tap('Tất cả');assert.equal(f.ids().length,3);f.tap('Đang mở');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
+ assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Hoàn thành').props.accessibilityValue.text,'3 nhiệm vụ');
  f.s.unmount();
 });
 test('C4 filtered empty state, cached transient error and foreign-owner protection remain',()=>{
  const f=fixture();f.tap('Hoàn thành');f.tap('Chỉ đo kiểm');f.query.data.pages[0].items.shift();f.s.render();
  assert.ok(f.s.nodes().some(n=>n.props.title==='Không có công việc trong bộ lọc này'));
  f.query.isError=true;f.query.error={response:{status:503}};f.tap('Tất cả');assert.equal(f.ids().length,2);
- f.query.data.pages[0].items[0].crewId='foreign';f.s.render();assert.equal(f.ids().length,0);assert.match(JSON.stringify(f.s.nodes()),/không khớp/);assert.equal(f.s.h.calls.length,0);f.s.unmount();
+ f.query.data.pages[0].items.forEach(row=>{row.crewId='foreign';});f.s.render();assert.equal(f.ids().length,0);assert.match(JSON.stringify(f.s.nodes()),/không khớp/);assert.equal(f.s.h.calls.length,0);f.s.unmount();
 });
 
 test('Selected acceptance uses warm primary; unselected chips retain readable neutral text',()=>{
  const f=fixture();f.tap('Đã nhận');
  const flat=s=>Object.assign({},...s.flat(Infinity).filter(Boolean));
- for(const [label,foreground,background] of [['Đã nhận','#FFFFFF','#C44D0A'],['Tất cả tiếp nhận','#241D19','#FEFAF7']]){
+ for(const [label,foreground,background] of [['Đã nhận','#ffffff','#b83c08'],['Tất cả tiếp nhận','#171310','#efece6']]){
   const chip=f.s.nodes().find(n=>n.props.accessibilityLabel===label);
-  assert.equal(flat(chip.props.style).backgroundColor,background);
-  assert.equal(flat(chip.props.children[0].props.style).color,foreground);
+  assert.equal(flat(chip.props.style).backgroundColor.toLowerCase(),background);
+  assert.equal(flat(chip.props.children[0].props.style).color.toLowerCase(),foreground);
  }
  f.s.unmount();
 });
@@ -141,7 +132,7 @@ test('Summary replaces disclosure while refresh, warnings and pagination remain 
 test('Rejected history keeps tabs and both filter groups; clear and close do not navigate',()=>{
  const f=fixture();f.tap('Đã từ chối');
  assert.match(JSON.stringify(f.s.nodes()),/Lịch sử phân công đã từ chối/);
- for(const label of ['Chưa hoàn thành','Hoàn thành','Khác','Chỉ đo kiểm','Tất cả tiếp nhận'])assert.ok(f.s.nodes().some(n=>n.props.accessibilityLabel===label));
+ for(const label of ['Đang mở','Hoàn thành','Khác','Chỉ đo kiểm','Tất cả tiếp nhận'])assert.ok(f.s.nodes().some(n=>n.props.accessibilityLabel===label));
  f.tap('Chỉ đo kiểm');assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Chỉ đo kiểm').props.accessibilityState.selected,true);
  f.tap('Xóa lọc');
  for(const label of ['Tất cả','Tất cả tiếp nhận'])assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===label).props.accessibilityState.selected,true);
@@ -160,54 +151,80 @@ test('Initial loading shows row skeletons; refresh keeps loaded rows',()=>{
 test('Copy is a separate target from navigation and uses the full original code',()=>{
  const f=fixture();
  const copy=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ'));
- assert.ok(copy);copy.props.onPress();assert.equal(f.copied[0],f.rows[3].id);
+ assert.ok(copy);copy.props.onPress();assert.equal(f.copied[0],f.rows[3].taskId);
  assert.equal(f.s.h.calls.length,0);f.s.unmount();
+});
+
+test('Task cards show one status badge and distinguish assignment time from acceptance time',()=>{
+ const f=fixture([['ACCEPTED','NORMAL'],['DECLINED','NORMAL']]);
+ const text=()=>f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join(''));
+ try {
+  f.rows.forEach(row=>{row.assignedAt='2026-11-23T02:30:00Z';row.endsAt='invalid';});
+  f.s.render();
+  assert.equal(text().filter(label=>label==='Sửa chữa theo kế hoạch').length,1);
+  const badge=()=>f.s.nodes().find(n=>n.type==='CrewTaskStatus').props;
+  assert.equal(badge().label,'Đã nhận nhiệm vụ');
+  assert.equal(badge().status,'ACCEPTED');
+  assert.ok(text().includes('Giao · 09:30 23/11/2026'));
+  assert.ok(!text().some(label=>label.includes('Chưa có thời gian hợp lệ')||label.includes('Đã nhận')));
+  f.tap('Khác');
+  assert.equal(badge().label,'Phân công đã từ chối');
+  assert.equal(badge().status,'REJECTED');
+  assert.ok(text().includes('Lịch sử từ chối. Không mở hồ sơ hiện hành.'));
+  assert.ok(!text().some(label=>label.includes('Chưa có thời gian hợp lệ')));
+ } finally {f.s.unmount();}
 });
 
 test('Home-style card keeps rejected history disabled while the original code remains copyable',()=>{
  const f=fixture();f.tap('Đã từ chối');
- f.rows.splice(0,f.rows.length,{...f.rows[0],isHistory:true,assignmentStatus:'REJECTED',acceptanceOutcome:'REJECTED',status:null,mode:null,version:'',defectIds:[],woCode:'FIELD-original-code-not-shortened',rejectedAt:'2026-11-22T03:00:00Z'});
+ f.rows.splice(0,f.rows.length,{...f.rows[0],state:'DECLINED'});
  f.query.data.pages=[{items:f.rows}];f.s.render();
  const open=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Mở nhiệm vụ'));
  assert.ok(open);assert.equal(open.props.disabled,true);assert.equal(open.props.accessibilityState.disabled,true);
  open.props.onPress();assert.equal(f.s.h.calls.length,0);
  const copy=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ'));
- copy.props.onPress();assert.equal(f.copied.length,1);
+ copy.props.onPress();assert.deepEqual(f.copied,[f.rows[0].taskId]);
  const status=f.s.nodes().find(n=>n.type==='CrewTaskStatus');assert.equal(status.props.status,'REJECTED');assert.equal(status.props.label,'Phân công đã từ chối');
  f.s.unmount();
 });
 
 
-test('Supplement filter reaches API037 query and has isolated pagination/cache identity',()=>{
- const f=fixture([['SupplementRequired','NORMAL'],['InProgress','NORMAL'],['Completed','NORMAL']]);
- f.tap('Bộ lọc');f.tap('Cần bổ sung');
- const options=f.queries.at(-1), q=options.queryKey[2];
- assert.equal(q.status,'SUPPLEMENTREQUIRED');assert.equal(q.statusGroup,'INCOMPLETE');
- assert.equal(options.initialPageParam,null);
- assert.deepEqual(f.ids(),[f.rows[0].id]);
- f.tap('Tất cả tiếp nhận');
- assert.equal(f.queries.at(-1).queryKey[2].status,undefined);
- assert.notDeepEqual(options.queryKey,f.queries.at(-1).queryKey);
- f.tap('Cần bổ sung');f.tap('Xóa lọc');
- assert.equal(f.queries.at(-1).queryKey[2].status,undefined);
- f.s.unmount();
+test('Supplement filters the loaded M01 assignments with a stable pagination key',()=>{
+ const f=fixture([['SUPPLEMENTREQUIRED','NORMAL'],['IN_PROGRESS','NORMAL'],['COMPLETED','NORMAL']]);
+ try {
+  f.tap('Bộ lọc');f.tap('Cần bổ sung');
+  const options=f.queries.at(-1);
+  assert.deepEqual(Array.from(options.queryKey),['crew-r4-inbox','["'+actor+'","s1"]','fixture-env']);
+  assert.equal(options.initialPageParam,undefined);
+  assert.deepEqual(f.ids(),[f.rows[0].taskId]);
+  f.tap('Tất cả tiếp nhận');
+  assert.deepEqual(f.ids(),[f.rows[0].taskId,f.rows[1].taskId]);
+  assert.deepEqual(options.queryKey,f.queries.at(-1).queryKey);
+  f.tap('Cần bổ sung');f.tap('Xóa lọc');
+  assert.deepEqual(f.ids(),[f.rows[0].taskId,f.rows[1].taskId]);
+ } finally {f.s.unmount();}
 });
 
-test('Supplement selection resolves incompatible tabs/acceptance and never persists invisibly',()=>{
- const f=fixture([['SupplementRequired','NORMAL'],['Completed','NORMAL']]);
- f.tap('Hoàn thành');f.tap('Bộ lọc');f.tap('Chờ tiếp nhận');f.tap('Cần bổ sung');
- let q=f.queries.at(-1).queryKey[2];
- assert.equal(q.statusGroup,'INCOMPLETE');assert.equal(q.acceptance,undefined);
- assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Chưa hoàn thành').props.accessibilityState.selected,true);
- f.tap('Hoàn thành');assert.equal(f.queries.at(-1).queryKey[2].status,undefined);
- f.tap('Cần bổ sung');f.tap('Khác');assert.equal(f.queries.at(-1).queryKey[2].status,undefined);
- f.tap('Cần bổ sung');f.tap('Đã từ chối');
- q=f.queries.at(-1).queryKey[2];assert.equal(q.acceptance,'REJECTED');assert.equal(q.status,undefined);
- assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Đã từ chối').props.accessibilityState.selected,true);
- f.tap('Cần bổ sung');assert.equal(f.queries.at(-1).queryKey[2].acceptance,undefined);
- f.tap('Đã nhận');assert.equal(f.queries.at(-1).queryKey[2].status,undefined);assert.equal(f.queries.at(-1).queryKey[2].acceptance,'ACCEPTED');
- f.tap('Chờ tiếp nhận');assert.equal(f.queries.at(-1).queryKey[2].status,undefined);
- f.s.unmount();
+test('Supplement and rejected filters choose the right tab and do not persist invisibly',()=>{
+ const f=fixture([['SUPPLEMENTREQUIRED','NORMAL'],['COMPLETED','NORMAL'],['DECLINED','NORMAL'],['OFFERED','NORMAL'],['ACCEPTED','NORMAL']]);
+ try {
+  const selected=(label)=>f.s.nodes().find(n=>n.props.accessibilityLabel===label).props.accessibilityState.selected;
+  f.tap('Hoàn thành');f.tap('Bộ lọc');f.tap('Chờ tiếp nhận');
+  assert.equal(selected('Đang mở'),true);
+  assert.deepEqual(f.ids(),[f.rows[3].taskId]);
+  f.tap('Cần bổ sung');
+  assert.equal(selected('Đang mở'),true);
+  assert.deepEqual(f.ids(),[f.rows[0].taskId]);
+  f.tap('Hoàn thành');assert.equal(selected('Cần bổ sung'),false);
+  f.tap('Cần bổ sung');f.tap('Khác');assert.equal(selected('Cần bổ sung'),false);
+  f.tap('Cần bổ sung');f.tap('Đã từ chối');
+  assert.equal(selected('Khác'),true);
+  assert.equal(selected('Đã từ chối'),true);
+  assert.deepEqual(f.ids(),[f.rows[2].taskId]);
+  f.tap('Cần bổ sung');assert.equal(selected('Đã từ chối'),false);
+  f.tap('Đã nhận');assert.equal(selected('Cần bổ sung'),false);
+  assert.deepEqual(f.ids(),[f.rows[4].taskId]);
+ } finally {f.s.unmount();}
 });
 
 

@@ -9,9 +9,11 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../../src/components/reporter/Button';
+import { ReporterLocationMap } from '../../src/components/reporter/ReporterLocationMap';
+import { hasUsableCoordinate } from '../../src/types/position';
 import { ReporterPhotoViewer } from '../../src/components/reporter/ReporterPhotoViewer';
 import { Card } from '../../src/components/Card';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { getOwnReportReal, getReporterProgressReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview, type ReporterProgressResponseDto } from '../../src/api/reporterApi';
 import { deriveReporterProgressView, parseM12RoutingStatus, routingStatusLabel } from '../../src/api/reporterR4Api';
 import { passwordSessionIdentity } from '../../src/api/authApi';
@@ -20,6 +22,8 @@ import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT_SUPPLEMENT, REPORTER_TRACK } from '../../src/constants/routes';
 import { publishedRepairProgress } from '../../src/api/reporterProgress';
 import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
+
+const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
 
 const LOAD_ERROR = 'Không tải được chi tiết phản ánh. Vui lòng thử lại.';
 
@@ -65,6 +69,7 @@ export default function ReporterReportDetailScreen() {
   const progressView = report ? deriveReporterProgressView(report, m13Progress) : null;
   // Keep evidence with a missing supplement record accessible as well.
   const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
+  const location = reportLocation(originalEvidence);
   const loading = enabled && (query.isFetching || Boolean(progressQuery.isFetching));
   const progress = publishedRepairProgress(report?.repairProgress);
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
@@ -77,12 +82,12 @@ export default function ReporterReportDetailScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      <ReporterHeader title="Chi tiết phản ánh" onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)}
+      <ReporterHeader title={report ? reporterReportCode(report.id) : "Chi tiết phản ánh"} subtitle={report ? `Gửi lúc ${formatDate(report.createdAt)}` : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)}
         rightAction={
           <Pressable testID="refresh-report" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
             accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
             onPress={load} style={styles.iconButton}>
-            {loading ? <ActivityIndicator color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
+            {loading ? <ActivityIndicator color={colors.neutral} /> : <MaterialIcons name="refresh" size={24} color={colors.neutral} />}
           </Pressable>
         }
       />
@@ -95,19 +100,42 @@ export default function ReporterReportDetailScreen() {
         {enabled && query.isPending ? <Text>Đang tải phản ánh…</Text> : null}
         {error ? (
           <View style={styles.errorRow}>
-            <MaterialIcons name="error-outline" size={16} color={colors.error} />
+            <MaterialIcons name="error-outline" size={16} color={colors.negative} />
             <Text style={[typography.caption, styles.error]}>{error}</Text>
           </View>
         ) : null}
 
         {report ? (
           <>
+            <Card style={styles.card}>
+              <View style={styles.metaRow}>
+                <MaterialIcons name="location-on" size={20} color={colors.primary} />
+                <Text accessibilityRole="header" style={[typography.titleMd, styles.description]}>Vị trí hiện trường</Text>
+              </View>
+              {location ? <ReporterLocationMap coords={location} height={180} /> : (
+                <Text style={[typography.caption, styles.unavailableLocation]}>Chưa có tọa độ từ ảnh hiện trường.</Text>
+              )}
+            </Card>
+            <Card style={styles.card}>
+              <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
+              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.reportCode]} />
+              <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
+              <Text style={[typography.caption, styles.status]}>
+                {routingStatusLabel(parseM12RoutingStatus(report.routingStatus))}
+              </Text>
+              <View style={styles.metaRow}>
+                <MaterialIcons name="schedule" size={16} color={colors.secondary} />
+                <Text style={[typography.caption, styles.metaText]}>
+                  Đã gửi lúc {formatDate(report.createdAt)}
+                </Text>
+              </View>
+            </Card>
             {progressView?.showSupplementBanner && progressView.supplementRequest ? (
               <View testID="w09-supplement-banner">
               <Card style={[styles.card, styles.supplementBanner]}>
                 <View style={styles.metaRow}>
-                  <MaterialIcons name="warning-amber" size={22} color={colors.warning} />
-                  <Text accessibilityRole="header" style={[typography.titleMd, { color: colors.warning, flexShrink: 1 }]}>
+                  <MaterialIcons name="warning-amber" size={22} color={colors.attention} />
+                  <Text accessibilityRole="header" style={[typography.titleMd, { color: colors.attention, flexShrink: 1 }]}>
                     Yêu cầu bổ sung thông tin
                   </Text>
                 </View>
@@ -141,7 +169,7 @@ export default function ReporterReportDetailScreen() {
               <View testID="m13-progress-error">
               <Card style={styles.card}>
                 <View style={styles.errorRow}>
-                  <MaterialIcons name="cloud-off" size={18} color={colors.warning} />
+                  <MaterialIcons name="cloud-off" size={18} color={colors.attention} />
                   <Text style={[typography.caption, styles.metaText]}>
                     Chưa tải được tiến độ xử lý mới nhất. Dữ liệu phản ánh bên dưới vẫn được giữ.
                   </Text>
@@ -163,13 +191,13 @@ export default function ReporterReportDetailScreen() {
                   <MaterialIcons
                     name={progressView.complete ? 'check-circle' : 'construction'}
                     size={22}
-                    color={progressView.complete ? colors.success : colors.info}
+                    color={progressView.complete ? colors.positive : colors.informative}
                   />
                   <Text
                     accessibilityRole="header"
                     style={[
                       typography.titleMd,
-                      { color: progressView.complete ? colors.success : colors.info, flexShrink: 1 },
+                      { color: progressView.complete ? colors.positive : colors.informative, flexShrink: 1 },
                     ]}
                   >
                     {progressView.complete
@@ -180,7 +208,7 @@ export default function ReporterReportDetailScreen() {
                 {progressView.items.map((item) => (
                   <View key={item.publicRef} style={styles.progressItemRow}>
                     <Text style={[typography.labelLg, styles.description]}>Hạng mục {item.publicRef}</Text>
-                    <Text style={[typography.caption, { color: colors[item.tone === 'neutral' ? 'secondary' : item.tone] }]}>
+                    <Text style={[typography.caption, { color: progressColors[item.tone] }]}>
                       {item.label}
                     </Text>
                   </View>
@@ -190,25 +218,11 @@ export default function ReporterReportDetailScreen() {
             ) : null}
             {progress ? <Card style={styles.card}>
               <View testID="repair-progress" style={styles.metaRow}>
-                <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={22} color={colors[progress.tone]} />
-                <Text accessibilityRole="header" style={[typography.titleMd, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
+                <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={22} color={progressColors[progress.tone]} />
+                <Text accessibilityRole="header" style={[typography.titleMd, { color: progressColors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
               </View>
               <Text style={[typography.caption, styles.metaText]}>Công bố lúc {formatDate(progress.publishedAt)}</Text>
             </Card> : null}
-            <Card style={styles.card}>
-              <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
-              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={typography.caption} />
-              <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
-              <Text style={[typography.caption, styles.status]}>
-                {routingStatusLabel(parseM12RoutingStatus(report.routingStatus))}
-              </Text>
-              <View style={styles.metaRow}>
-                <MaterialIcons name="schedule" size={16} color={colors.secondary} />
-                <Text style={[typography.caption, styles.metaText]}>
-                  Đã gửi lúc {formatDate(report.createdAt)}
-                </Text>
-              </View>
-            </Card>
             {progressView && progressView.timeline.length > 0 ? (
               <View testID="m12-m13-timeline">
               <Card style={styles.card}>
@@ -220,7 +234,7 @@ export default function ReporterReportDetailScreen() {
                     <MaterialIcons
                       name={step.tone === 'success' ? 'check-circle' : step.tone === 'warning' ? 'warning-amber' : 'radio-button-checked'}
                       size={18}
-                      color={colors[step.tone === 'neutral' ? 'secondary' : step.tone]}
+                      color={progressColors[step.tone]}
                     />
                     <View style={styles.evidenceText}>
                       <Text style={[typography.labelLg, styles.description]}>{step.label}</Text>
@@ -308,6 +322,21 @@ export default function ReporterReportDetailScreen() {
   );
 }
 
+function reportLocation(evidence: ReporterEvidence[]) {
+  const original = evidence.filter(item => !item.supplementId);
+  const isLocated = (item: ReporterEvidence) => hasUsableCoordinate(item.location?.latitude, item.location?.longitude);
+  const located = original.find(item => item.captureRole === 'PRIMARY' && isLocated(item)) ?? original.find(isLocated);
+  const latitude = located?.location?.latitude;
+  const longitude = located?.location?.longitude;
+  if (typeof latitude !== 'number' || typeof longitude !== 'number') return null;
+  const accuracy = located?.location?.accuracyMeters;
+  return {
+    latitude,
+    longitude,
+    accuracyMeters: typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null,
+  };
+}
+
 function ExpandableDescription({ value }: { value: string | null | undefined }) {
   const [expanded, setExpanded] = useState(false);
   const [overflow, setOverflow] = useState(false);
@@ -339,7 +368,7 @@ function EvidenceGallery({ items, scope, reportId }: { items: ReporterEvidence[]
   return <View style={styles.evidenceGrid}>{items.map((item, index) => (
     <View key={item.id} testID="evidence-cell" style={styles.evidenceCell}>
       <Text style={[typography.labelLg, styles.photoLabel]}>{reporterEvidenceLabel(item, index)}{item.supplementId ? ' · Bổ sung' : ''}</Text>
-      <EvidencePreview key={`${scope}:${reportId}:${item.id}`} scope={scope} reportId={reportId} evidenceId={item.id} />
+      <EvidencePreview key={JSON.stringify([scope, reportId, item.id, item.fileVersion])} scope={scope} reportId={reportId} evidenceId={item.id} />
       <EvidenceMetadata item={item} index={index} />
     </View>
   ))}</View>;
@@ -400,7 +429,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication }: {
       disabled={!!state && !failed && (!uri || !imageLoaded)}
       onPress={() => uri && imageLoaded && !failed ? setExpanded(true) : request()} style={styles.previewFrame}>
       {!state ? <><MaterialIcons name="image" size={28} color={colors.secondary} /><Text style={[typography.caption, styles.link]}>Xem ảnh</Text></> :
-      failed ? <><MaterialIcons name="refresh" size={22} color={colors.error} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>Không tải được {label}. Thử lại</Text></> : <>
+      failed ? <><MaterialIcons name="refresh" size={22} color={colors.negative} /><Text accessibilityLiveRegion="polite" style={styles.previewError}>Không tải được {label}. Thử lại</Text></> : <>
         {uri ? <Image source={{ uri }}
           style={styles.previewImage} resizeMode="cover" accessibilityLabel={publication ? 'Ảnh bằng chứng được chia sẻ cho phản ánh này' : 'Ảnh bằng chứng riêng tư'}
           onLoad={() => { if (preview.current?.uri === uri) setImageLoaded(true); }}
@@ -429,15 +458,17 @@ function formatDate(iso: string) {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: reporterTerrain.header },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.md },
-  iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
+  safe: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  iconButton: { minWidth: 48, minHeight: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  error: { color: colors.error, flex: 1 },
-  card: { backgroundColor: colors.surfaceWarm, gap: spacing.md, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
+  error: { color: colors.negative, flex: 1 },
+  card: { backgroundColor: colors.surfaceWarm, gap: 8, padding: 12, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
+  unavailableLocation: { color: colors.secondary, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, padding: 12 },
   status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   metaText: { color: colors.secondary, flex: 1 },
+  reportCode: { color: colors.accentText },
   descriptionBlock: { minWidth: 0, flexShrink: 1 },
   description: { color: colors.onSurface, flexShrink: 1 },
   textButton: { minHeight: 48, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
@@ -451,8 +482,8 @@ const styles = StyleSheet.create({
   previewFrame: { minHeight: 120, backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', gap: spacing.xs },
   previewImage: { width: '100%', height: 120 },
   previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
-  previewError: { color: colors.error, padding: spacing.xs, textAlign: 'center', ...typography.caption },
-  supplementBanner: { borderColor: colors.warning, backgroundColor: '#FFF8E6' },
+  previewError: { color: colors.negative, padding: spacing.xs, textAlign: 'center', ...typography.caption },
+  supplementBanner: { borderColor: colors.accentBorder, backgroundColor: colors.accentSubtle },
   progressItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: 1, borderTopColor: colors.border },
   timelineRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
 });

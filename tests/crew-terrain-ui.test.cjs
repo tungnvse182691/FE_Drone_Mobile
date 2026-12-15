@@ -93,11 +93,11 @@ test('Crew compact content respects full-bleed overrides and counts safe-area in
   }
 });
 
-test('Crew Home preserves both task actions and real counts outside the road hero', () => {
+test('R4 Crew Home preserves both in-place task actions and loaded-page scope in the compact layout', () => {
   const routes = [];
-  const s = screen('app/(crew)/home.tsx', { modules: {
+  const s = screen('app/(crew)/home.tsx', { timers: {setInterval:()=>1,clearInterval:()=>{}}, modules: {
     'expo-router': { useRouter: () => ({ push: route => routes.push(route) }) },
-    './tasks': { useCrewInbox: () => ({ enabled: true, tasks: [], query: {} }), TASK_MODE_CHIP: {}, CrewInboxState: 'CrewInboxState' },
+    './tasks': { useCrewInbox: () => ({ enabled: true, tasks: [], query: {hasNextPage:true} }), TASK_MODE_CHIP: {}, CrewInboxState: 'CrewInboxState' },
     '../../src/api/crewApi': { crewTaskIsComplete: () => false },
     '../../src/components/AppHeader': { AppHeader: 'AppHeader' },
     '../../src/components/Card': { Card: 'Card' },
@@ -106,12 +106,14 @@ test('Crew Home preserves both task actions and real counts outside the road her
     '../../src/components/crew/CrewMotion': { CrewPressable: 'Pressable', CrewContentTransition: 'CrewContentTransition' },
   }, moduleFactories: { 'react-native': ({ modules }) => ({ ...modules['react-native'], ImageBackground: 'ImageBackground', useWindowDimensions: () => ({ width: 320, height: 640, fontScale: 1.3, scale: 2 }) }) } });
   s.render();
-  assert.ok(s.nodes().some(n => n.props.testID === 'crew-home-terrain-hero'));
-  assert.equal(s.nodes().find(n => n.type === 'AppHeader').props.variant, 'crewHero');
+  assert.ok(s.nodes().some(n => n.type === 'Text' && n.props.children.includes('Tiến độ hôm nay')));
+  const header = s.nodes().find(n => n.type === 'AppHeader');
+  assert.equal(header.props.title, 'Trang chủ');
+  assert.equal(header.props.subtitle, new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()));
   const actions = s.nodes().find(n => n.props.testID === 'crew-home-actions');
   assert.equal(flatten(actions.props.style).flexDirection, 'column');
-  for (const label of ['Chọn nhiệm vụ để chụp ảnh', 'Nhận việc cần xác nhận']) s.nodes().find(n => n.props.accessibilityLabel === label).props.onPress();
-  assert.deepEqual(routes, ['/(crew)/tasks', '/(crew)/receiving']);
+  for (const label of ['Chọn nhiệm vụ để chụp ảnh', 'Nhận việc']) s.nodes().find(n => n.props.accessibilityLabel === label).props.onPress();
+  assert.deepEqual(routes, []);
   assert.ok(s.nodes().some(n => n.type === 'Text' && n.props.children.includes('Thống kê trong các nhiệm vụ đã tải')));
   s.unmount();
 });

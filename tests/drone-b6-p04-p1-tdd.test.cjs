@@ -3,7 +3,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { screen } = require('./helpers/roadfe-screen.cjs');
+const path = require('node:path');
+const { harness, screen } = require('./helpers/roadfe-screen.cjs');
+const { withTestFixture } = require('./helpers/test-fixture.cjs');
+const { originalMp4Bytes } = require('./helpers/drone-b6-original-mp4.cjs');
 
 const OPERATOR_ID = '00000001-1111-4111-8111-111111111111';
 const P1 = '6aa0c5d5-bc32-5ba5-b5db-366760cad63f';
@@ -18,7 +21,6 @@ const LEG2_ID = '70000000-0000-4000-8000-000000000091';
 const LEG3_ID = '70000000-0000-4000-8000-000000000092';
 const LEG4_ID = '70000000-0000-4000-8000-000000000093';
 const SUBLEG_ID = '70000000-0000-4000-8000-000000000099';
-const EXISTING_VIDEO_ID = '80000000-0000-4000-8000-000000000011';
 const CLIP3_ID = '90000000-0000-4000-8000-000000000033';
 
 const allText = (s) =>
@@ -66,10 +68,21 @@ function mountDroneScreen(file, options = {}) {
           constructor(uri) {
             this.uri = uri;
           }
-          async arrayBuffer() {
-            const bytes = fileBytesByUri.get(this.uri) ?? Uint8Array.from([9, 8, 7, 6]);
-            return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+          get contents() { return fileBytesByUri.get(this.uri) ?? originalMp4Bytes(9, 8, 7, 6); }
+          get size() { return this.contents.byteLength; }
+          open() {
+            const bytes = this.contents;
+            return {
+              offset: 0,
+              readBytes(length) {
+                const chunk = bytes.slice(this.offset, this.offset + length);
+                this.offset += chunk.byteLength;
+                return chunk;
+              },
+              close() {},
+            };
           }
+          async arrayBuffer() { throw Error('native source must be read in ranges'); }
         },
       },
       '../../src/api/droneApi': {
@@ -94,12 +107,325 @@ function mountDroneScreen(file, options = {}) {
 // P0.4 · Drone nộp clip thật từ bộ chọn tệp (UI-driven TDD)
 // =============================================================================
 
+test('P0.4 Android storage mock resumes acknowledged parts and the exact pending M18 after fresh runtimes', withTestFixture('b6-restart', async fixture => {
+  const databasePath = path.join(fixture.directory(), 'journal.db');
+  const bytes = originalMp4Bytes(0, 17, 42, 255, 127);
+  const sourceUri = 'content://fixture/drone.mp4';
+  const checksumSha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  const uploadId = '81000000-0000-4000-8000-000000000777';
+  const fileId = '82000000-0000-4000-8000-000000000777';
+  const missionPath = `/projects/${P1}/drone-missions/${M1}`;
+  const clipPath = `${missionPath}/legs/${LEG1_ID}/clips`;
+  const calls = [];
+  let rejectPartTwo = true;
+  let lostAttach = true;
+
+  function launch({ name, etag = '"e1"', recoverPendingClip } = {}) {
+    const disk = fixture.openDatabase(databasePath);
+    disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
+    const db = {
+      getFirstAsync: async (sql, ...values) => disk.prepare(sql).get(...values),
+      runAsync: async (sql, ...values) => disk.prepare(sql).run(...values),
+    };
+    const h = harness({ modules: {
+      'react-native': { Platform: { OS: 'android', select: values => values.android ?? values.default }, StyleSheet: { create: value => value } },
+      'expo-constants': { __esModule: true, default: { executionEnvironment: 'bare' }, ExecutionEnvironment: { StoreClient: 'storeClient' } },
+      '../offline/database': { openDatabase: () => db, initDatabase: async () => {} },
+      axios: { __esModule: true, default: { create: () => ({}), isAxiosError: error => error?.isAxiosError === true } },
+      'expo/fetch': { fetch: async (url, options) => {
+        const part = Number(new URL(url).pathname.slice(1));
+        calls.push(['PUT', part, Array.from(options.body)]);
+        if (part === 2 && rejectPartTwo) throw Error('storage interrupted');
+        return { ok: true, headers: new Headers({ etag: `"part-${part}"` }) };
+      } },
+    } });
+    const session = { id: uploadId, fileId, version: 'AAAAAAA/AQM=', partSizeBytes: 10 };
+    h.client.post = async (url, body, config) => {
+      calls.push(['POST', url, JSON.parse(JSON.stringify(body)), config.headers]);
+      if (url === '/uploads') return { data: { ...session, status: 'UPLOADING' } };
+      if (url.endsWith('/part-urls')) return { data: { parts: body.partNumbers.map(partNumber => ({ partNumber, url: `https://storage.invalid/${partNumber}` })) } };
+      if (url.endsWith('/complete')) return { data: { ...session, status: 'VERIFYING' } };
+      if (url === clipPath) {
+        if (lostAttach) {
+          lostAttach = false;
+          throw Object.assign(Error('response lost'), { isAxiosError: true });
+        }
+        return { status: 202, headers: { etag: '"e2"' }, data: { clipId: CLIP3_ID, legId: LEG1_ID, state: 'VALIDATING', version: 'e2' } };
+      }
+      throw Error(`unexpected POST ${url}`);
+    };
+    h.client.get = async (url) => {
+      if (url === `/uploads/${uploadId}`) return { data: { ...session, status: 'VERIFIED' } };
+      if (url === `/files/${fileId}`) return { data: { id: fileId, version: 'fv1', status: 'VERIFIED', mediaType: 'video/mp4', sizeBytes: bytes.length, checksumSha256 } };
+      if (url === `${missionPath}/coverage`) return { data: { missionId: M1, legs: [], missingIntervals: [], complete: false } };
+      if (url === missionPath) return { headers: { etag }, data: { missionId: M1, state: 'IN_PROGRESS', version: 'mv1', uploadTargetId: UPLOAD_TARGET_ID, route: { geometryVersion: 'g-1' }, legs: [{ legId: LEG1_ID }], clips: [], supplements: [] } };
+      throw Error(`unexpected GET ${url}`);
+    };
+    const current = () => h.getAuth().user?.id === OPERATOR_ID;
+    const capture = () => current;
+    const s = mountDroneScreen('upload', {
+      harness: h,
+      params: { mode: 'b6', projectId: P1, missionId: M1, legId: LEG1_ID, uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-1', etag, recoverPendingClip },
+      fileBytesByUri: new Map([[sourceUri, bytes]]),
+      pick: async () => {
+        assert.ok(name, 'M18 recovery must not require a new file');
+        return { canceled: false, assets: [{ uri: sourceUri, name, size: bytes.length, mimeType: 'video/mp4' }] };
+      },
+      modules: { '../../src/hooks/useOperatorReadScope': { useOperatorReadScope: () => ({ key: 'drone', capture }) } },
+    });
+    s.render();
+    return { s, disk };
+  }
+
+  const first = launch({ name: 'original.mp4' });
+  await first.s.flush();
+  await first.s.tap('b6-pick-video');
+  await first.s.flush();
+  await first.s.tap('b6-submit-clip');
+  await first.s.flush();
+  assert.match(allText(first.s), /bị gián đoạn/);
+  assert.equal(calls.filter(call => call[0] === 'PUT' && call[1] === 1).length, 1);
+  assert.equal(calls.filter(call => call[1] === clipPath).length, 0);
+  first.s.unmount();
+
+  rejectPartTwo = false;
+  const second = launch({ name: 'renamed.mp4' });
+  await second.s.flush();
+  await second.s.tap('b6-pick-video');
+  await second.s.flush();
+  await second.s.tap('b6-submit-clip');
+  await second.s.flush();
+  assert.match(allText(second.s), /Chưa xác nhận được kết quả gửi/);
+  const creates = calls.filter(call => call[1] === '/uploads');
+  assert.equal(creates.length, 1);
+  assert.equal(creates[0][2].fileName, 'original.mp4');
+  assert.equal(calls.filter(call => call[0] === 'PUT' && call[1] === 1).length, 1);
+  const complete = calls.find(call => call[1] === `/uploads/${uploadId}/complete`);
+  assert.deepEqual(complete[2].parts.map(part => part.partNumber), [1, 2, 3]);
+  assert.doesNotMatch(second.disk.prepare('SELECT payload FROM local_draft').all().map(row => row.payload).join(''), /content:\/\/|storage\.invalid|signedUrl/i);
+  second.s.unmount();
+
+  const third = launch({ etag: '"new-etag"', recoverPendingClip: 'yes' });
+  await third.s.flush();
+  assert.match(allText(third.s), /Kiểm tra lại yêu cầu/);
+  assert.equal(calls.filter(call => call[1] === clipPath).length, 1, 'opening recovery never auto-sends');
+  await third.s.tap('b6-submit-clip');
+  await third.s.flush();
+  const attaches = calls.filter(call => call[1] === clipPath);
+  assert.equal(attaches.length, 2);
+  assert.deepEqual(attaches[1], attaches[0]);
+  assert.match(allText(third.s), /Đã tiếp nhận/);
+  third.s.unmount();
+}));
+
+test('P0.4 browser picker sends the selected multipart bytes and retry resumes M28 on the same upload', async () => {
+  const bytes = originalMp4Bytes(0, 17, 255, 35, 127);
+  const checksum = crypto.createHash('sha256').update(bytes).digest('hex');
+  const uploadId = '81000000-0000-4000-8000-000000000777';
+  const fileId = '82000000-0000-4000-8000-000000000777';
+  const missionPath = `/projects/${P1}/drone-missions/${M1}`;
+  const calls = [];
+  let uploaded = false;
+  let verified = false;
+  let metadataStatus = 'VALIDATING';
+  let metadataVersion = ' ';
+  let sessionMismatch = 'session';
+  let attachResponseLost = false;
+  const h = harness({ modules: {
+    axios: { __esModule: true, default: { create: () => ({}), isAxiosError: error => error?.isAxiosError === true } },
+    'expo/fetch': { fetch: async (url, options) => {
+    calls.push(['PUT', Number(new URL(url).pathname.slice(1)), Array.from(options.body), options.credentials, options.headers]);
+    return { ok: true, headers: new Headers({ etag: 'part-' + new URL(url).pathname.slice(1) }) };
+  } } } });
+  h.client.post = async (url, body, config) => {
+    calls.push(['POST', url, JSON.parse(JSON.stringify(body)), config.headers]);
+    if (url === '/uploads') return { data: { id: uploadId, fileId, version: 'uv1', status: 'UPLOADING', partSizeBytes: 10 } };
+    if (url === `/uploads/${uploadId}/part-urls`) return { data: { parts: body.partNumbers.map(partNumber => ({ partNumber, url: `https://storage.invalid/${partNumber}` })) } };
+    if (url === `/uploads/${uploadId}/complete`) {
+      uploaded = true;
+      return { data: { id: uploadId, fileId, version: 'uv2', status: 'VERIFYING' } };
+    }
+    if (url === `${missionPath}/legs/${LEG1_ID}/clips`) {
+      assert.ok(verified);
+      if (!attachResponseLost) {
+        attachResponseLost = true;
+        throw Object.assign(new Error('connection interrupted'), { isAxiosError: true });
+      }
+      return { status: 202, headers: { etag: '"e2"' }, data: { clipId: CLIP3_ID, legId: LEG1_ID, state: 'VALIDATING', version: 'e2' } };
+    }
+    throw Error(`unexpected POST ${url}`);
+  };
+  h.client.get = async (url) => {
+    calls.push(['GET', url]);
+    if (url === `/uploads/${uploadId}`) return { data: {
+      id: sessionMismatch === 'session' ? 'foreign-session' : uploadId,
+      fileId: sessionMismatch === 'file' ? 'foreign-file' : fileId,
+      status: verified ? 'VERIFIED' : uploaded ? 'VERIFYING' : 'UPLOADING', version: 'uv2',
+    } };
+    if (url === `/files/${fileId}`) return { data: { id: fileId, version: metadataVersion, status: metadataStatus, mediaType: 'video/mp4', sizeBytes: bytes.length, checksumSha256: checksum } };
+    if (url === `${missionPath}/coverage`) return { data: { missionId: M1, legs: [], missingIntervals: [], complete: false } };
+    if (url === missionPath) return { headers: { etag: '"e1"' }, data: { missionId: M1, state: 'IN_PROGRESS', version: 'payload-version', uploadTargetId: UPLOAD_TARGET_ID, route: { geometryVersion: 'g-1' }, legs: [{ legId: LEG1_ID }], clips: [], missingLegIds: [LEG1_ID], supplements: [] } };
+    throw Error(`unexpected GET ${url}`);
+  };
+  const file = new File([bytes], 'clip.mp4', { type: 'video/mp4' });
+  const s = mountDroneScreen('upload', {
+    harness: h,
+    params: { mode: 'b6', projectId: P1, missionId: M1, legId: LEG1_ID, uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-1', etag: '"e1"' },
+    pick: async () => ({ canceled: false, assets: [{ uri: 'blob:https://app.invalid/selected', name: file.name, file, size: file.size, mimeType: file.type }] }),
+    modules: {
+      'expo-file-system': { File: class { constructor() { throw Error('native cannot read a browser blob URL'); } } },
+      '../../src/hooks/useOperatorReadScope': { useOperatorReadScope: () => ({ key: 'drone', capture: () => () => h.getAuth().user?.id === OPERATOR_ID }) },
+    },
+  });
+  s.render();
+  await s.tap('b6-pick-video');
+  await s.flush();
+  assert.match(allText(s), /clip\.mp4/);
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.equal(calls.filter(c => c[1] === `${missionPath}/legs/${LEG1_ID}/clips`).length, 0);
+  assert.match(allText(s), /không khớp/);
+  sessionMismatch = 'file';
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.match(allText(s), /không khớp/);
+  sessionMismatch = null;
+  const m28Reads = calls.filter(c => c[0] === 'GET' && c[1] === `/uploads/${uploadId}`).length;
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.match(allText(s), /chưa xác minh/);
+  assert.equal(calls.filter(c => c[0] === 'GET' && c[1] === `/uploads/${uploadId}`).length, m28Reads + 1);
+  verified = true;
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.equal(calls.filter(c => c[1] === `${missionPath}/legs/${LEG1_ID}/clips`).length, 0);
+  metadataStatus = 'VERIFIED';
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.match(allText(s), /không khớp/);
+  assert.equal(calls.filter(c => c[1] === `${missionPath}/legs/${LEG1_ID}/clips`).length, 0);
+  metadataVersion = 'fv1';
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.match(allText(s), /Chưa xác nhận được kết quả gửi/);
+  assert.equal(s.nodes().find(n => n.props?.testID === 'b6-pick-video').props.disabled, true);
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  const attached = calls.filter(c => c[1] === `${missionPath}/legs/${LEG1_ID}/clips`);
+  assert.equal(attached.length, 2);
+  assert.deepEqual(attached[1], attached[0], 'Uncertain M18 replays its exact body and headers');
+  assert.ok(calls.some(c => c[0] === 'GET' && c[1] === missionPath));
+  assert.match(allText(s), /Chờ kết quả kiểm tra độ phủ/);
+  assert.doesNotMatch(allText(s), /Còn 0 khoảng thiếu/);
+  assert.equal(s.nodes().find(n => n.props?.testID === 'b6-submit-clip').props.disabled, true);
+  const beforeCoverage = calls.filter(c => c[1] === `${missionPath}/coverage`).length;
+  await s.tap('b6-refresh-coverage');
+  await s.flush();
+  assert.equal(calls.filter(c => c[1] === `${missionPath}/coverage`).length, beforeCoverage + 1);
+  assert.equal(calls.filter(c => c[1] === `${missionPath}/legs/${LEG1_ID}/clips`).length, 2);
+
+  const m25 = calls.filter(c => c[0] === 'POST' && c[1] === '/uploads');
+  assert.equal(m25.length, 1);
+  assert.ok(calls.filter(c => c[0] === 'POST').every(c => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(c[3]['Idempotency-Key'])));
+  assert.equal(m25[0][2].targetId, UPLOAD_TARGET_ID);
+  assert.equal(m25[0][2].sizeBytes, bytes.length);
+  assert.equal(m25[0][2].checksumSha256, checksum);
+  const puts = calls.filter(c => c[0] === 'PUT');
+  assert.deepEqual(puts.map(c => c[1]), [1, 2, 3]);
+  assert.deepEqual(puts.flatMap(c => c[2]), Array.from(bytes));
+  assert.ok(puts.every(c => c[3] === 'omit'));
+  assert.ok(calls.filter(c => c[0] === 'PUT').every(c => Object.keys(c[4]).every(k => k.toLowerCase() !== 'authorization')));
+  assert.equal(calls.filter(c => c[1] === `/uploads/${uploadId}/complete`).length, 1);
+  const attach = calls.find(c => c[1] === `${missionPath}/legs/${LEG1_ID}/clips`);
+  assert.equal(attach[2].videoFileId, fileId);
+  assert.equal(attach[3]['If-Match'], '"e1"');
+  assert.ok(calls.findIndex(c => c[1] === `/files/${fileId}`) < calls.indexOf(attach));
+  assert.ok(calls.findIndex(c => c[1] === `${missionPath}/coverage`) > calls.indexOf(attach));
+  assert.match(allText(s), /Đã tiếp nhận/);
+  s.unmount();
+});
+
+test('P0.4 M16 JSON version by itself does not authorize a clip write', async () => {
+  const posts = [];
+  const s = mountDroneScreen('upload', {
+    params: { mode: 'b6', projectId: P1, missionId: M1, legId: LEG1_ID },
+    pick: async () => ({ canceled: false, assets: [{ uri: 'file:///clip.mp4', name: 'clip.mp4', mimeType: 'video/mp4' }] }),
+  });
+  s.h.client.get = async () => ({ headers: {}, data: { missionId: M1, state: 'IN_PROGRESS', version: 'data-only-version', uploadTargetId: UPLOAD_TARGET_ID, route: { geometryVersion: 'g-1' }, legs: [{ legId: LEG1_ID }], clips: [], missingLegIds: [LEG1_ID], supplements: [] } });
+  s.h.client.post = async (...args) => { posts.push(args); throw Error('unexpected write'); };
+  s.render();
+  await s.tap('b6-pick-video');
+  await s.flush();
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.equal(posts.length, 0);
+  assert.ok(s.nodes().some(n => n.props?.testID === 'b6-reload-mission'));
+  s.unmount();
+});
+
+test('P0.4 detail exposes upload only for eligible legs and uses the M19 current clip reference', async () => {
+  for (const state of ['OFFERED', 'CANCELLED', 'COMPLETED', 'IN_PROGRESS']) {
+    const s = mountDroneScreen('request-detail', {
+      params: { mode: 'b6', projectId: P1, missionId: M1 },
+      modules: {
+        '../../src/api/droneB6Api': {
+          getDroneMissionDetailM16: async () => ({ etag: '', data: {
+            missionId: M1, state, version: 'body-version', uploadTargetId: UPLOAD_TARGET_ID,
+            route: { routeId: ROUTE_ID, geometryVersion: 'g-1', centerline: [], sections: [] },
+            legs: [LEG1_ID, LEG2_ID, LEG3_ID].map((legId, i) => ({ legId, stripId: 'A', fromM: i * 10, toM: i * 10 + 10 })),
+            clips: [{ legId: LEG1_ID, clipId: 'verified-clip', state: 'VERIFIED' }, { legId: LEG2_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }],
+            missingLegIds: [LEG2_ID, LEG3_ID],
+            supplements: [{ legId: LEG2_ID, action: 'REPLACE_VIDEO', reason: 'GPS thiếu', replacesClipId: CLIP3_ID }],
+          } }),
+          listEligibleDronesM32: async () => ({ items: [] }),
+          getDroneMissionCoverageM19: async () => ({ missionId: M1, missingIntervals: [], complete: false, legs: [{ legId: LEG2_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED', reason: 'NO_SUBTITLE_STREAM' }] }),
+        },
+      },
+    });
+    s.render();
+    await s.flush();
+    const buttons = s.nodes().filter(n => n.props?.testID?.startsWith('b6-attach-leg-'));
+    assert.deepEqual(buttons.map(n => n.props.testID), state === 'IN_PROGRESS' ? [`b6-attach-leg-${LEG2_ID}`, `b6-attach-leg-${LEG3_ID}`] : []);
+    if (state === 'IN_PROGRESS') {
+      await s.tap(`b6-attach-leg-${LEG2_ID}`);
+      const { params } = s.nav.at(-1);
+      assert.equal(params.etag, '');
+      assert.equal(params.replacesClipId, CLIP3_ID);
+      assert.equal(params.existingVideoFileId, undefined);
+      assert.equal(params.supplementAction, 'REPLACE_VIDEO');
+    }
+    s.unmount();
+  }
+});
+
+test('P1 Home reads later M15 pages and counts only missions due today in today’s progress', async () => {
+  const cursors = [];
+  const future = new Date();
+  future.setDate(future.getDate() + 3);
+  const s = mountDroneScreen('home', {
+    modules: { '../../src/api/droneB6Api': {
+      droneB6MissionKey: (projectId, missionId) => `${projectId}:${missionId}`,
+      listDroneMissionsM15: async cursor => {
+        cursors.push(cursor);
+        return cursor === 'second-page'
+          ? { items: [{ projectId: P1, missionId: M2, routeName: 'Tuyến đến hạn hôm nay', state: 'IN_PROGRESS', dueAt: new Date().toISOString(), legs: [] }], nextCursor: null }
+          : { items: [{ projectId: P1, missionId: M1, routeName: 'Tuyến có hạn trong tương lai', state: 'COMPLETED', dueAt: future.toISOString(), legs: [] }], nextCursor: 'second-page' };
+      },
+    } },
+  });
+  s.render();
+  await s.flush();
+  assert.deepEqual(cursors, [null, 'second-page']);
+  assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '0/1 chuyến đạt độ phủ'));
+  s.unmount();
+});
+
 test('P0.4-1 Upload B6 removes manual ID TextInputs and uploads 4 distinct legs via real file picker -> M25-M29 -> M18 (real ETag) -> M19', async () => {
   const legs = [
-    { legId: LEG1_ID, videoName: 'leg1.mp4', bytes: Uint8Array.from([1, 1, 1, 1]), etag: '"e1"', nextEtag: '"e2"', fileId: '81000000-0000-4000-8000-000000000001' },
-    { legId: LEG2_ID, videoName: 'leg2.mp4', bytes: Uint8Array.from([2, 2, 2, 2]), telemetryName: 'leg2.srt', telemetryBytes: Uint8Array.from([20, 21, 22]), etag: '"e2"', nextEtag: '"e3"', fileId: '81000000-0000-4000-8000-000000000002', telFileId: '82000000-0000-4000-8000-000000000002' },
-    { legId: LEG3_ID, videoName: 'leg3.mp4', bytes: Uint8Array.from([3, 3, 3, 3]), etag: '"e3"', nextEtag: '"e4"', fileId: '81000000-0000-4000-8000-000000000003' },
-    { legId: LEG4_ID, videoName: 'leg4.mp4', bytes: Uint8Array.from([4, 4, 4, 4]), etag: '"e4"', nextEtag: '"e5"', fileId: '81000000-0000-4000-8000-000000000004' },
+    { legId: LEG1_ID, videoName: 'leg1.mp4', bytes: originalMp4Bytes(1, 1, 1, 1), etag: '"e1"', nextEtag: '"e2"', fileId: '81000000-0000-4000-8000-000000000001' },
+    { legId: LEG2_ID, videoName: 'leg2.mp4', bytes: originalMp4Bytes(2, 2, 2, 2), etag: '"e2"', nextEtag: '"e3"', fileId: '81000000-0000-4000-8000-000000000002' },
+    { legId: LEG3_ID, videoName: 'leg3.mp4', bytes: originalMp4Bytes(3, 3, 3, 3), etag: '"e3"', nextEtag: '"e4"', fileId: '81000000-0000-4000-8000-000000000003' },
+    { legId: LEG4_ID, videoName: 'leg4.mp4', bytes: originalMp4Bytes(4, 4, 4, 4), etag: '"e4"', nextEtag: '"e5"', fileId: '81000000-0000-4000-8000-000000000004' },
   ];
 
   const uploads = [];
@@ -110,19 +436,9 @@ test('P0.4-1 Upload B6 removes manual ID TextInputs and uploads 4 distinct legs 
     const fileBytesByUri = new Map();
     const videoUri = `file:///sdcard/${leg.videoName}`;
     fileBytesByUri.set(videoUri, leg.bytes);
-    const telUri = leg.telemetryName ? `file:///sdcard/${leg.telemetryName}` : null;
-    if (telUri) fileBytesByUri.set(telUri, leg.telemetryBytes);
-
-    let pickCount = 0;
     const s = mountDroneScreen('upload', {
       fileBytesByUri,
-      pick: async () => {
-        pickCount++;
-        if (pickCount === 1) {
-          return { canceled: false, assets: [{ uri: videoUri, name: leg.videoName, size: leg.bytes.byteLength, mimeType: 'video/mp4' }] };
-        }
-        return { canceled: false, assets: [{ uri: telUri, name: leg.telemetryName, size: leg.telemetryBytes.byteLength, mimeType: 'application/x-subrip' }] };
-      },
+      pick: async () => ({ canceled: false, assets: [{ uri: videoUri, name: leg.videoName, mimeType: 'video/mp4' }] }),
       params: {
         mode: 'b6',
         projectId: P1,
@@ -138,7 +454,7 @@ test('P0.4-1 Upload B6 removes manual ID TextInputs and uploads 4 distinct legs 
             uploads.push({ legId: leg.legId, input });
             return {
               uploadId: `up-${leg.legId}-${input.purpose}`,
-              fileId: input.purpose === 'TELEMETRY' ? leg.telFileId : leg.fileId,
+              fileId: leg.fileId,
               version: 'f1',
             };
           },
@@ -176,12 +492,7 @@ test('P0.4-1 Upload B6 removes manual ID TextInputs and uploads 4 distinct legs 
     await s.flush();
     assert.match(allText(s), new RegExp(leg.videoName.replace('.', '\\.')));
 
-    // Optionally pick telemetry on leg 2
-    if (leg.telemetryName) {
-      await s.tap('b6-pick-telemetry');
-      await s.flush();
-      assert.match(allText(s), new RegExp(leg.telemetryName.replace('.', '\\.')));
-    }
+    assert.equal(s.nodes().find(n => n.props?.testID === 'b6-pick-telemetry'), undefined);
 
     await s.tap('b6-submit-clip');
     await s.flush();
@@ -194,19 +505,19 @@ test('P0.4-1 Upload B6 removes manual ID TextInputs and uploads 4 distinct legs 
   assert.equal(attaches[0].input.ifMatch, '"e1"');
   assert.equal(attaches[0].input.videoFileId, legs[0].fileId);
   assert.equal(attaches[1].input.videoFileId, legs[1].fileId);
-  assert.equal(attaches[1].input.telemetryFileId, legs[1].telFileId);
+  assert.equal(attaches[1].input.telemetryFileId, undefined);
   assert.equal(m19Reads, 4);
 
   // Verify real SHA-256 of picked bytes was passed to M25-M29
-  const expectedSha1 = crypto.createHash('sha256').update(legs[0].bytes).digest('hex');
-  assert.equal(uploads[0].input.checksumSha256, expectedSha1);
+  const expectedSha256 = crypto.createHash('sha256').update(legs[0].bytes).digest('hex');
+  assert.equal(uploads[0].input.checksumSha256, expectedSha256);
   assert.equal(uploads[0].input.uploadTargetId, UPLOAD_TARGET_ID);
 });
 
 test('P0.4-2 Missing ETag reloads M16 before M18 and NEVER fabricates "v1"', async () => {
   const m16Calls = [];
   const attaches = [];
-  const fileBytesByUri = new Map([['file:///sdcard/vid.mp4', Uint8Array.from([65, 66, 67])]]);
+  const fileBytesByUri = new Map([['file:///sdcard/vid.mp4', originalMp4Bytes(65, 66, 67)]]);
 
   const s = mountDroneScreen('upload', {
     fileBytesByUri,
@@ -234,8 +545,8 @@ test('P0.4-2 Missing ETag reloads M16 before M18 and NEVER fabricates "v1"', asy
               state: 'IN_PROGRESS',
               version: 'v7',
               uploadTargetId: UPLOAD_TARGET_ID,
-              route: { routeId: ROUTE_ID, geometryVersion: 'g-9km-v7', centerline: [], sections: [], warrantyEndsAt: '2026-12-31T00:00:00Z' },
-              legs: [],
+              route: { routeId: ROUTE_ID, geometryVersion: 'g-9km-v1', centerline: [], sections: [], warrantyEndsAt: '2026-12-31T00:00:00Z' },
+              legs: [{ legId: LEG1_ID, stripId: 'A', fromM: 0, toM: 10 }],
               missingLegIds: [],
               clips: [],
               supplements: [],
@@ -252,7 +563,7 @@ test('P0.4-2 Missing ETag reloads M16 before M18 and NEVER fabricates "v1"', asy
           attaches.push(input);
           return { data: { clipId: 'c1', legId: LEG1_ID, state: 'CHECKING', version: 'v8' }, etag: '"v8"', status: 202, acceptedPendingCheck: true };
         },
-        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [{ legId: LEG1_ID, stripId: 'A', fromM: 0, toM: 10 }], missingIntervals: [], complete: false }),
         classifyDroneB6WriteError: (e) => ({ kind: 'UNKNOWN_OUTCOME', message: String(e) }),
       },
     },
@@ -276,7 +587,7 @@ test('P0.4-2 Missing ETag reloads M16 before M18 and NEVER fabricates "v1"', asy
 test('P0.4-3 Interrupted upload keeps picked file and succeeds on retry without re-picking', async () => {
   let uploadAttempts = 0;
   let attachCalls = 0;
-  const fileBytesByUri = new Map([['file:///sdcard/retry.mp4', Uint8Array.from([10, 20, 30])]]);
+  const fileBytesByUri = new Map([['file:///sdcard/retry.mp4', originalMp4Bytes(10, 20, 30)]]);
 
   const s = mountDroneScreen('upload', {
     fileBytesByUri,
@@ -334,7 +645,7 @@ test('P0.4-3 Interrupted upload keeps picked file and succeeds on retry without 
 
 test('P0.4-4 Unverified file (!VERIFIED) blocks M18 and displays clear Vietnamese message', async () => {
   let attachCalls = 0;
-  const fileBytesByUri = new Map([['file:///sdcard/pending.mp4', Uint8Array.from([5, 6, 7])]]);
+  const fileBytesByUri = new Map([['file:///sdcard/pending.mp4', originalMp4Bytes(5, 6, 7)]]);
 
   const s = mountDroneScreen('upload', {
     fileBytesByUri,
@@ -383,7 +694,7 @@ test('P0.4-5 Version conflict 412 reloads M16 for fresh ETag and allows retry wi
   let uploadCalls = 0;
   let m16Reloads = 0;
   const attaches = [];
-  const fileBytesByUri = new Map([['file:///sdcard/conflict.mp4', Uint8Array.from([7, 8, 9])]]);
+  const fileBytesByUri = new Map([['file:///sdcard/conflict.mp4', originalMp4Bytes(7, 8, 9)]]);
 
   const s = mountDroneScreen('upload', {
     fileBytesByUri,
@@ -425,8 +736,8 @@ test('P0.4-5 Version conflict 412 reloads M16 for fresh ETag and allows retry wi
               state: 'IN_PROGRESS',
               version: 'v9',
               uploadTargetId: UPLOAD_TARGET_ID,
-              route: { routeId: ROUTE_ID, geometryVersion: 'g-9km-v2', centerline: [], sections: [], warrantyEndsAt: '2026-12-31T00:00:00Z' },
-              legs: [],
+              route: { routeId: ROUTE_ID, geometryVersion: 'g-9km-v1', centerline: [], sections: [], warrantyEndsAt: '2026-12-31T00:00:00Z' },
+              legs: [{ legId: LEG1_ID, stripId: 'A', fromM: 0, toM: 10 }],
               missingLegIds: [],
               clips: [],
               supplements: [],
@@ -434,7 +745,7 @@ test('P0.4-5 Version conflict 412 reloads M16 for fresh ETag and allows retry wi
             etag: '"fresh-etag-v9"',
           };
         },
-        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [{ legId: LEG1_ID, stripId: 'A', fromM: 0, toM: 10 }], missingIntervals: [], complete: false }),
         classifyDroneB6WriteError: (err) => {
           if (err?.response?.status === 412) {
             return { kind: 'PRECONDITION_FAILED', status: 412, code: 'concurrency_conflict', message: 'Phiên bản chuyến bay đã thay đổi.' };
@@ -464,14 +775,48 @@ test('P0.4-5 Version conflict 412 reloads M16 for fresh ETag and allows retry wi
   assert.equal(uploadCalls, 1, 'Verified video fileId should be reused after 412 reload');
   assert.equal(attaches.length, 2);
   assert.equal(attaches[1].ifMatch, '"fresh-etag-v9"');
-  assert.equal(attaches[1].geometryVersion, 'g-9km-v2');
+  assert.equal(attaches[1].geometryVersion, 'g-9km-v1');
   assertNoTechnicalUiLeaks(s, '412 reload and retry');
+  s.unmount();
+});
+
+test('P0.4 stale geometry after a 412 keeps the picked file and blocks another attach', async () => {
+  let uploads = 0;
+  let attaches = 0;
+  const s = mountDroneScreen('upload', {
+    params: { mode: 'b6', projectId: P1, missionId: M1, legId: LEG1_ID, uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-1', etag: '"e1"' },
+    pick: async () => ({ canceled: false, assets: [{ uri: 'file:///clip.mp4', name: 'clip.mp4' }] }),
+    modules: {
+      '../../src/api/droneB6Api': {
+        uploadB6MissionFileM25ToM29: async () => { uploads++; return { fileId: '82000000-0000-4000-8000-000000000777' }; },
+        attachLegClipM18: async () => { attaches++; throw new Error('changed'); },
+        classifyDroneB6WriteError: () => ({ kind: 'PRECONDITION_FAILED' }),
+        getDroneMissionDetailM16: async () => ({ etag: '"e2"', data: {
+          missionId: M1, state: 'IN_PROGRESS', uploadTargetId: UPLOAD_TARGET_ID,
+          route: { geometryVersion: 'g-2' }, legs: [{ legId: LEG1_ID }], clips: [], supplements: [],
+        } }),
+      },
+    },
+  });
+  s.render();
+  await s.tap('b6-pick-video');
+  await s.flush();
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.match(allText(s), /clip\.mp4/);
+  assert.match(allText(s), /quay lại chi tiết chuyến bay/);
+  const button = s.nodes().find(n => n.props?.testID === 'b6-submit-clip');
+  assert.equal(button.props.disabled, true);
+  button.props.onPress();
+  await s.flush();
+  assert.equal(uploads, 1);
+  assert.equal(attaches, 1);
   s.unmount();
 });
 
 test('P0.4-6 Child sub-leg supplement attaches only to sub-leg via picker', async () => {
   const attaches = [];
-  const fileBytesByUri = new Map([['file:///sdcard/subleg.mp4', Uint8Array.from([11, 22, 33])]]);
+  const fileBytesByUri = new Map([['file:///sdcard/subleg.mp4', originalMp4Bytes(11, 22, 33)]]);
 
   const s = mountDroneScreen('upload', {
     fileBytesByUri,
@@ -516,17 +861,17 @@ test('P0.4-6 Child sub-leg supplement attaches only to sub-leg via picker', asyn
   s.unmount();
 });
 
-test('P0.4-7 REPLACE_TELEMETRY picks only SRT via picker, uploads TELEMETRY only, and preserves existingVideoFileId', async () => {
+test('P0.4-7 REPLACE_VIDEO picks the original MP4 and attaches the new video to the same leg', async () => {
   const uploads = [];
   const attaches = [];
-  const NEW_TEL_ID = '82000000-0000-4000-8000-000000000077';
-  const fileBytesByUri = new Map([['file:///sdcard/fix.srt', Uint8Array.from([49, 10, 48, 48])]]);
+  const REPLACEMENT_VIDEO_ID = '82000000-0000-4000-8000-000000000077';
+  const fileBytesByUri = new Map([['file:///sdcard/fix.mp4', originalMp4Bytes(49, 10, 48, 48)]]);
 
   const s = mountDroneScreen('upload', {
     fileBytesByUri,
     pick: async () => ({
       canceled: false,
-      assets: [{ uri: 'file:///sdcard/fix.srt', name: 'fix.srt', size: 4, mimeType: 'application/x-subrip' }],
+      assets: [{ uri: 'file:///sdcard/fix.mp4', name: 'fix.mp4', size: 4, mimeType: 'video/mp4' }],
     }),
     params: {
       mode: 'b6',
@@ -536,21 +881,14 @@ test('P0.4-7 REPLACE_TELEMETRY picks only SRT via picker, uploads TELEMETRY only
       uploadTargetId: UPLOAD_TARGET_ID,
       geometryVersion: 'g-22m-v1',
       etag: '"v3"',
-      supplementAction: 'REPLACE_TELEMETRY',
+      supplementAction: 'REPLACE_VIDEO',
       replacesClipId: CLIP3_ID,
-      existingVideoFileId: EXISTING_VIDEO_ID,
     },
     modules: {
       '../../src/api/droneB6Api': {
-        buildReplaceTelemetryClipInput: ({ existingVideoFileId, newTelemetryFileId, replacesClipId, geometryVersion }) => ({
-          videoFileId: existingVideoFileId,
-          telemetryFileId: newTelemetryFileId,
-          replacesClipId,
-          geometryVersion,
-        }),
         uploadB6MissionFileM25ToM29: async (input) => {
           uploads.push(input);
-          return { uploadId: 'up-tel', fileId: NEW_TEL_ID, version: 'f2' };
+          return { uploadId: 'up-tel', fileId: REPLACEMENT_VIDEO_ID, version: 'f2' };
         },
         attachLegClipM18: async (_p, _m, legId, input) => {
           attaches.push({ legId, input });
@@ -566,20 +904,20 @@ test('P0.4-7 REPLACE_TELEMETRY picks only SRT via picker, uploads TELEMETRY only
   await s.flush();
 
   assert.equal(s.nodes().filter((n) => n.type === 'TextInput').length, 0);
-  assert.equal(s.nodes().find((n) => n.props?.testID === 'b6-pick-video'), undefined, 'REPLACE_TELEMETRY must not ask to pick video');
-  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-pick-telemetry'), 'REPLACE_TELEMETRY must provide telemetry file picker');
+  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-pick-video'));
+  assert.equal(s.nodes().find((n) => n.props?.testID === 'b6-pick-telemetry'), undefined);
 
-  await s.tap('b6-pick-telemetry');
+  await s.tap('b6-pick-video');
   await s.flush();
   await s.tap('b6-submit-clip');
   await s.flush();
 
   assert.equal(uploads.length, 1);
-  assert.equal(uploads[0].purpose, 'TELEMETRY');
+  assert.equal(uploads[0].purpose, 'SURVEY_VIDEO');
   assert.equal(attaches.length, 1);
   assert.equal(attaches[0].legId, LEG3_ID);
-  assert.equal(attaches[0].input.videoFileId, EXISTING_VIDEO_ID);
-  assert.equal(attaches[0].input.telemetryFileId, NEW_TEL_ID);
+  assert.equal(attaches[0].input.videoFileId, REPLACEMENT_VIDEO_ID);
+  assert.equal(attaches[0].input.telemetryFileId, undefined);
   assert.equal(attaches[0].input.replacesClipId, CLIP3_ID);
   assertNoTechnicalUiLeaks(s, 'REPLACE_TELEMETRY picker');
   s.unmount();
@@ -681,11 +1019,17 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
   assert.match(txt, /Nộp clip bù/);
   assert.match(txt, /ĐH\.05 Vĩnh Lộc B/);
   assert.match(txt, /Cầu Bà Lát Km01\+850/);
-  assert.match(txt, /Tân Kiên Km03\+100/);
+  assert.doesNotMatch(txt, /Tân Kiên Km03\+100/, 'A mission without a due date stays outside the selected day');
+  await s.tap('b6-scope-nodue');
+  s.render();
+  assert.match(allText(s), /Tân Kiên Km03\+100/);
   assertNoTechnicalUiLeaks(s, 'Home B6 P1');
 
-  // Quick link Nhận chuyến navigates to waiting mission detail
+  // Quick link opens the waiting sheet and leaves the active day or scope intact.
   await s.tap('b6-quick-accept');
+  s.render();
+  assert.ok(s.nodes().some(node => node.props?.testID === 'b6-waiting-sheet'));
+  await s.tap(`b6-waiting-mission-${P1}-${M2}`);
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
     pathname: '/(drone)/request-detail',
     params: { projectId: P1, missionId: M2, mode: 'b6' },

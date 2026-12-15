@@ -219,7 +219,7 @@ test('Reporter profile does not display raw server account status codes',()=>{
  assert.doesNotMatch(visible,/INTERNAL_STATUS/);assert.match(visible,/Tài khoản chưa ở trạng thái hoạt động/);
 });
 
-test('Reporter lists and detail do not present generated report ID codes to residents',()=>{
+test('Reporter lists and detail do not present a fabricated REPORT-r identifier to residents',()=>{
  for(const file of ['home','track','report-detail']){
   const s=screenHarness(`app/(reporter)/${file}.tsx`);s.render();
   const visible=s.nodes().filter(n=>n.type==='Text'||n.props?.accessibilityLabel).map(n=>JSON.stringify(n.type==='Text'?n.props.children:n.props.accessibilityLabel)).join(' ');
@@ -236,7 +236,9 @@ function screenHarness(file,overrides={}){
     refetch:async()=>{actions.push('refresh');},fetchNextPage:async()=>{actions.push('more');},...overrides.result};
   const profile={userId:'a',roleCode:'REPORTER',displayName:'Server Name',email:'server@example.test',status:'ACTIVE'};
   const react={createElement:(type,props,...children)=>({type,props:{...props,children}}),
-    useState:initial=>{const i=index++;if(!(i in slots))slots[i]=initial;return [slots[i],v=>{slots[i]=v;}];},useCallback:fn=>fn};
+    useState:initial=>{const i=index++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];},useCallback:fn=>fn,
+    useRef:initial=>slots[index++]??={current:initial},
+    useMemo:compute=>compute(),useEffect:()=>{ /* Static rendering. Focus and network transitions are driven explicitly below. */ }};
   const auth=selector=>selector(state);
   const stubs={react,
     'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',Alert:{alert(){}}},
@@ -253,6 +255,8 @@ function screenHarness(file,overrides={}){
     const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
     vm.runInNewContext(js,{module,exports:module.exports,require:name=>{
       if(name in stubs)return stubs[name];
+      if(name.endsWith('/hooks/useReporterListProgress'))return load('src/hooks/useReporterListProgress.ts');
+      if(name.endsWith('/reporterR4Api'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/reporterR4Api.ts');
       if(name.endsWith('/api/reporterProgress'))return load('src/api/reporterProgress.ts');
       if(name.endsWith('/store/reporterRecovery'))return {listHistoricalReporterCommands:async()=>[],checkHistoricalReporterCommand:async()=>({status:'BE_RECEIPT_REQUIRED'})};
       if(name.endsWith('/reporter/logoutTransition'))return {useReporterLogout:select=>select({leaving:false})};
@@ -261,7 +265,8 @@ function screenHarness(file,overrides={}){
       if(name.endsWith('/api/authApi'))return {passwordSessionIdentity:token=>token?JSON.stringify(JSON.parse(Buffer.from(token.split('.')[1],'base64url'))):null,fetchProfile:async()=>overrides.wireProfile??profile};
       if(name.endsWith('/api/uploads'))return {isReporterSession:s=>s.user?.role_code==='REPORTER'&&!!s.token&&['AUTHENTICATED','REFRESHING'].includes(s.status)};
       if(name.endsWith('/api/reporterApi'))return {reporterReportsOptions:scope=>({queryKey:['reporter-reports',scope]}),reportItemsFromPages:pages=>pages?.flatMap(p=>p.items)??[],canShowReportPages:q=>!q.isError||(q.isFetchNextPageError&&q.error?.response?.status===503),getOwnReportReal(){},downloadReportEvidenceReal(){}};
-      if(name.endsWith('/api/report-display-code'))return {reporterReportCode:id=>'REPORT-'+id};
+      if(name.endsWith('/types/position'))return load('src/types/position.ts');
+      if(name.endsWith('/api/report-display-code'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/report-display-code.ts');
       if(name.endsWith('/design-tokens'))return load('src/design-tokens.ts');
       if(name.endsWith('/Button'))return {Button:'Button'};
       if(name.endsWith('/EmptyState'))return {EmptyState:'EmptyState'};

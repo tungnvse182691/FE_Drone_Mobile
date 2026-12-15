@@ -22,9 +22,9 @@ export function CinematicLoginField({ label, trailingAction, ...props }: Props) 
 }
 
 const styles = StyleSheet.create({
-  field: { marginBottom: 8, gap: 4 },
-  label: { ...warmTypography.titleMd, color: '#FFF6ED' },
-  row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#B6A08D', borderRadius: 8, backgroundColor: 'rgba(52,41,33,0.88)' },
+  field: { marginBottom: 10, gap: 6 },
+  label: { ...warmTypography.labelLg, color: '#FFF6ED' },
+  row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#B6A08D', borderRadius: 14, backgroundColor: 'rgba(52,41,33,0.88)' },
   focused: { borderColor: '#FFB676', backgroundColor: '#403126' },
   input: { ...warmTypography.bodyLg, color: '#FFF6ED', flex: 1, minWidth: 0, minHeight: 48, paddingHorizontal: 14, paddingVertical: 12 },
 });

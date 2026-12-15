@@ -4,6 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { drone, id } = require('./package45-drone.test.cjs');
 const { harness, deferred } = require('./helpers/roadfe-screen.cjs');
+const { originalMp4Bytes } = require('./helpers/drone-b6-original-mp4.cjs');
 
 const P1 = '6aa0c5d5-bc32-5ba5-b5db-366760cad63f';
 const P2 = '7bb1d6e6-cd43-4cb6-a6ec-477871dbe74a';
@@ -15,8 +16,7 @@ const DRONE_ID = '70000000-0000-4000-8000-000000000051';
 const LEG1_ID = '70000000-0000-4000-8000-000000000090';
 const LEG3_ID = '70000000-0000-4000-8000-000000000092';
 const SUBLEG_ID = '70000000-0000-4000-8000-000000000099';
-const EXISTING_VIDEO_ID = '80000000-0000-4000-8000-000000000011';
-const NEW_TELEMETRY_ID = '80000000-0000-4000-8000-000000000013';
+const REPLACEMENT_VIDEO_ID = '80000000-0000-4000-8000-000000000013';
 const SUBLEG_VIDEO_ID = '80000000-0000-4000-8000-000000000015';
 const CLIP3_ID = '90000000-0000-4000-8000-000000000033';
 
@@ -288,7 +288,9 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   const acceptDeferred = deferred();
   const m17Calls = [];
   let m16Calls = 0;
-  let m32Calls = 0;
+  const m32Cursors = [];
+  let secondPageFails = true;
+  let missionState = 'OFFERED';
 
   const s = drone(
     'request-detail',
@@ -308,13 +310,21 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
             m16Calls++;
             assert.equal(p, P1);
             assert.equal(m, M1);
-            return missionDetailFixture();
+            return missionDetailFixture({ state: missionState });
           },
-          listEligibleDronesM32: async (p, m) => {
-            m32Calls++;
+          listEligibleDronesM32: async (p, m, cursor) => {
             assert.equal(p, P1);
             assert.equal(m, M1);
-            return { items: [{ droneId: DRONE_ID, displayName: 'M350 RTK #1' }], nextCursor: null };
+            m32Cursors.push(cursor ?? null);
+            if (!cursor) return {
+              items: Array.from({ length: 25 }, (_, n) => ({
+                droneId: 'drone-' + (n + 1), displayName: 'M350 RTK · ' + (n + 1),
+              })),
+              nextCursor: 'page-2',
+            };
+            assert.equal(cursor, 'page-2');
+            if (secondPageFails) throw Error('network error');
+            return { items: [{ droneId: DRONE_ID, displayName: 'M350 RTK · 26' }], nextCursor: null };
           },
           respondToDroneMissionM17: async (p, m, input) => {
             m17Calls.push({ p, m, input });
@@ -336,20 +346,31 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   await s.flush();
 
   assert.equal(m16Calls, 1);
-  assert.equal(m32Calls, 1);
+  assert.deepEqual(m32Cursors, [null]);
   assertNoTechnicalUiLeaks(s, 'Request Detail B6');
   // Preview 2364-2409: mini map + expand button + leg progress + timeline + assignment/due facts
   const miniMap = s.nodes().find((n) => n.type === 'RoadGuardMapLibre');
   assert.ok(miniMap, 'Detail B6 must render inline mini map');
+  assert.equal(miniMap.props.interactive, false, 'Compact preview keeps the route clear of full-screen controls');
   assert.equal(miniMap.props.edgeLines.length, 2, 'Mini map must render 2 open edge LineStrings');
   assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-open-survey-map'), 'Mini map must have expand button');
   assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-mission-timeline'), 'Detail B6 must render mission timeline');
-  assert.match(allText(s), /0\/2 chặng đạt/);
+  assert.match(allText(s), /0\/2 clip đã qua kiểm tra/);
   assert.match(allText(s), /Tiến trình chuyến bay/);
   assert.match(allText(s), /Thời gian giao/);
   assert.match(allText(s), /Hạn hoàn thành/);
 
   // Select eligible drone and double-tap ACCEPT
+  await s.tap('b6-pick-equipment');
+  await s.flush();
+  await s.tap('b6-load-eligible-drones');
+  await s.flush();
+  assert.match(allText(s), /Không tải được danh sách thiết bị/);
+  assert.match(allText(s), /M350 RTK · 25/);
+  secondPageFails = false;
+  await s.tap('b6-load-eligible-drones');
+  await s.flush();
+  assert.deepEqual(m32Cursors, [null, 'page-2', 'page-2']);
   await s.tap(`b6-drone-${DRONE_ID}`);
   await s.flush();
   const acceptBtn = s.nodes().find((n) => n.props?.testID === 'b6-accept-mission');
@@ -362,8 +383,9 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   assert.equal(m17Calls[0].input.decision, 'ACCEPT');
   assert.equal(m17Calls[0].input.droneId, DRONE_ID);
   assert.equal(m17Calls[0].input.ifMatch, '"v1"');
-  assert.ok(m17Calls[0].input.idempotencyKey);
+  assert.match(m17Calls[0].input.idempotencyKey, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
 
+  missionState = 'IN_PROGRESS';
   acceptDeferred.resolve({
     data: { missionId: M1, routeId: ROUTE_ID, legs: [], state: 'IN_PROGRESS', version: 'v2' },
     etag: '"v2"',
@@ -442,6 +464,8 @@ test('P0-05 Survey Map B6: missing ID shows guidance without legacy fallback, an
 test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 1 part without Authorization header, verifies M29 metadata', async () => {
   const h = harness();
   const putHeaders = [];
+  const fileId = '82000000-0000-4000-8000-000000000777';
+  const bytes = originalMp4Bytes(1, 2, 3, 4, 5, 6);
   let putAttempts = 0;
   const apiPosts = [];
   const apiGets = [];
@@ -453,9 +477,9 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
         return {
           data: {
             id: 'up-b6-1',
-            fileId: NEW_TELEMETRY_ID,
+            fileId: fileId,
             status: 'PENDING',
-            partSizeBytes: 4,
+            partSizeBytes: 16,
             expiresAt: '2026-12-31T00:00:00Z',
             version: 'u1',
           },
@@ -481,15 +505,16 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
     get: async (url) => {
       apiGets.push(url);
       if (url === '/uploads/up-b6-1') {
-        return { data: { id: 'up-b6-1', fileId: NEW_TELEMETRY_ID, status: 'VERIFIED', version: 'u3' }, headers: {} };
+        return { data: { id: 'up-b6-1', fileId: fileId, status: 'VERIFIED', version: 'u3' }, headers: {} };
       }
-      if (url === `/files/${NEW_TELEMETRY_ID}`) {
+      if (url === `/files/${fileId}`) {
         return {
           data: {
-            id: NEW_TELEMETRY_ID,
-            sizeBytes: 6,
+            id: fileId,
+            status: 'VERIFIED',
+            sizeBytes: bytes.length,
             checksumSha256: 'b'.repeat(64),
-            mediaType: 'application/x-subrip',
+            mediaType: 'video/mp4',
             version: 'f1',
           },
           headers: {},
@@ -502,14 +527,13 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
   const api = h.load('src/api/droneB6Api.ts');
   assert.equal(typeof api.uploadB6MissionFileM25ToM29, 'function', 'uploadB6MissionFileM25ToM29 must be exported');
 
-  const bytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
   const result = await api.uploadB6MissionFileM25ToM29(
     {
-      purpose: 'TELEMETRY',
+      purpose: 'SURVEY_VIDEO',
       projectId: P1,
       uploadTargetId: UPLOAD_TARGET_ID,
-      fileName: 'L3-fix.srt',
-      mediaType: 'application/x-subrip',
+      fileName: 'L3-fix.mp4',
+      mediaType: 'video/mp4',
       bytes,
       checksumSha256: 'b'.repeat(64),
       idempotencyKey: 'idem-b6-up-1',
@@ -527,7 +551,7 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
     },
   );
 
-  assert.equal(result.fileId, NEW_TELEMETRY_ID);
+  assert.equal(result.fileId, fileId);
   assert.equal(result.version, 'f1');
   assert.equal(apiPosts[0].body.targetId, UPLOAD_TARGET_ID);
   assert.notEqual(apiPosts[0].body.targetId, M1);
@@ -536,10 +560,10 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
     { partNumber: 1, etag: '"etag-part-1"' },
     { partNumber: 2, etag: '"etag-part-2"' },
   ]);
-  assert.ok(apiGets.includes(`/files/${NEW_TELEMETRY_ID}`), 'Must verify file metadata via M29');
+  assert.ok(apiGets.includes(`/files/${fileId}`), 'Must verify file metadata via M29');
 });
 
-test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves existingVideoFileId & sub-leg 16-17m attaches only to sub-leg via file picker', async () => {
+test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new original MP4 & sub-leg 16-17m attaches only to sub-leg via file picker', async () => {
   const m18Posts = [];
   let m19Reads = 0;
 
@@ -549,7 +573,7 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
     {
       pick: async () => ({
         canceled: false,
-        assets: [{ uri: 'file:///sdcard/l3-fix.srt', name: 'l3-fix.srt', size: 3, mimeType: 'application/x-subrip' }],
+        assets: [{ uri: 'file:///sdcard/l3-fix.mp4', name: 'l3-fix.mp4', file: new File([originalMp4Bytes(10, 20)], 'l3-fix.mp4'), mimeType: 'video/mp4' }],
       }),
       params: {
         mode: 'b6',
@@ -559,22 +583,15 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
         uploadTargetId: UPLOAD_TARGET_ID,
         geometryVersion: 'g-22m-v1',
         etag: '"v3"',
-        supplementAction: 'REPLACE_TELEMETRY',
+        supplementAction: 'REPLACE_VIDEO',
         replacesClipId: CLIP3_ID,
-        existingVideoFileId: EXISTING_VIDEO_ID,
       },
       modules: {
         '../../src/api/droneB6Api': {
           DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
-          buildReplaceTelemetryClipInput: ({ existingVideoFileId, newTelemetryFileId, replacesClipId, geometryVersion }) => ({
-            videoFileId: existingVideoFileId,
-            telemetryFileId: newTelemetryFileId,
-            replacesClipId,
-            geometryVersion,
-          }),
           uploadB6MissionFileM25ToM29: async () => ({
-            uploadId: 'up-tel-1',
-            fileId: NEW_TELEMETRY_ID,
+            uploadId: 'up-replacement-mp4',
+            fileId: REPLACEMENT_VIDEO_ID,
             version: 'f1',
           }),
           attachLegClipM18: async (p, m, legId, input) => {
@@ -598,12 +615,13 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
 
   sReplace.render();
   await sReplace.flush();
-  assertNoTechnicalUiLeaks(sReplace, 'Upload B6 REPLACE_TELEMETRY');
+  assertNoTechnicalUiLeaks(sReplace, 'Upload B6 REPLACE_VIDEO');
   assert.ok(sReplace.nodes().find((n) => n.props?.testID === 'b6-leg-timeline'), 'Upload B6 must render leg timeline');
-  assert.match(allText(sReplace), /Thay dữ liệu đo bay/i);
+  assert.match(allText(sReplace), /chọn MP4 gốc mới/i);
   assert.equal(sReplace.nodes().filter((n) => n.type === 'TextInput').length, 0, 'Upload B6 must not render manual ID inputs');
 
-  await sReplace.tap('b6-pick-telemetry');
+  assert.equal(sReplace.nodes().find(n => n.props?.testID === 'b6-pick-telemetry'), undefined);
+  await sReplace.tap('b6-pick-video');
   await sReplace.flush();
 
   await sReplace.tap('b6-submit-clip');
@@ -611,8 +629,8 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
 
   assert.equal(m18Posts.length, 1);
   assert.equal(m18Posts[0].legId, LEG3_ID);
-  assert.equal(m18Posts[0].input.videoFileId, EXISTING_VIDEO_ID, 'D-06c1 must preserve existing videoFileId');
-  assert.equal(m18Posts[0].input.telemetryFileId, NEW_TELEMETRY_ID);
+  assert.equal(m18Posts[0].input.videoFileId, REPLACEMENT_VIDEO_ID, 'M18 needs the newly verified MP4');
+  assert.equal(m18Posts[0].input.telemetryFileId, undefined);
   assert.equal(m18Posts[0].input.replacesClipId, CLIP3_ID);
   assert.equal(m19Reads, 1, 'Must read back M19 after 202');
   assert.match(allText(sReplace), /đang kiểm tra/i);
@@ -625,7 +643,7 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_TELEMETRY preserves ex
     {
       pick: async () => ({
         canceled: false,
-        assets: [{ uri: 'file:///sdcard/subleg.mp4', name: 'subleg.mp4', size: 3, mimeType: 'video/mp4' }],
+        assets: [{ uri: 'file:///sdcard/subleg.mp4', name: 'subleg.mp4', file: new File([originalMp4Bytes(3, 4)], 'subleg.mp4'), mimeType: 'video/mp4' }],
       }),
       params: {
         mode: 'b6',
@@ -717,6 +735,8 @@ test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuse
   s.render();
   await s.flush();
 
+  await s.tap('b6-open-decline');
+  await s.flush();
   const reasonInput = s.nodes().find((n) => n.props?.testID === 'b6-decline-reason-input');
   assert.ok(reasonInput);
   reasonInput.props.onChangeText('Gió giật mạnh vượt ngưỡng an toàn');

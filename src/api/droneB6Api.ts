@@ -22,6 +22,8 @@ import {
   type UploadSessionResponseDto,
 } from './droneApi';
 import { putDroneStorageBytes } from './droneStorageTransfer';
+import { uuidv4 } from '../utils/uuid';
+import { isDroneB6MissionEtag } from './droneB6Etag';
 import type { DroneLegRange, DroneMissingInterval, Wgs84Coord } from './droneB6Geometry';
 
 export const DRONE_B6_INTEGRATION_STATUS = 'MOCK_ONLY_B6' as const;
@@ -178,7 +180,7 @@ export interface DroneMissionCoverageM19 {
 }
 
 export interface B6UploadSessionInputM25 {
-  purpose: 'SURVEY_VIDEO' | 'TELEMETRY';
+  purpose: 'SURVEY_VIDEO';
   projectId: string;
   uploadTargetId: string;
   fileName: string;
@@ -251,10 +253,8 @@ export async function getDroneMissionDetailM16(
     uploadTargetId: raw.uploadTargetId,
     supplements: Array.isArray(raw.supplements) ? raw.supplements : [],
   };
-  return {
-    data,
-    etag: extractEtagFromResponse(res as AxiosResponse),
-  };
+  const etag = extractEtagFromResponse(res as AxiosResponse, true);
+  return { data, etag: isDroneB6MissionEtag(etag) ? etag : '' };
 }
 
 /**
@@ -294,6 +294,7 @@ export async function respondToDroneMissionM17(
   missionId: string,
   input: DroneMissionResponseInputM17,
 ): Promise<{ data: DroneMissionResponseDtoM17; etag: string }> {
+  if (!isDroneB6MissionEtag(input.ifMatch)) throw new Error('b6_etag_required');
   if (input.decision === 'ACCEPT' && (!input.droneId || !input.droneId.trim())) {
     throw new Error('drone_id_required_for_accept');
   }
@@ -337,16 +338,14 @@ export async function attachLegClipM18(
   legId: string,
   input: AttachLegClipInputM18,
 ): Promise<AttachLegClipResultM18> {
-  if (!input.ifMatch || !input.ifMatch.trim()) {
+  if (!isDroneB6MissionEtag(input.ifMatch)) {
     throw new Error('b6_etag_required');
   }
   const body: Record<string, string> = {
     videoFileId: input.videoFileId,
     geometryVersion: input.geometryVersion,
   };
-  if (input.telemetryFileId) {
-    body.telemetryFileId = input.telemetryFileId;
-  }
+  if (input.telemetryFileId != null) throw new Error('b6_original_mp4_required');
   if (input.replacesClipId) {
     body.replacesClipId = input.replacesClipId;
   }
@@ -364,9 +363,9 @@ export async function attachLegClipM18(
   const status = res.status ?? 202;
   return {
     data: res.data,
-    etag: extractEtagFromResponse(res as AxiosResponse),
+    etag: extractEtagFromResponse(res as AxiosResponse, true),
     status,
-    acceptedPendingCheck: status === 202 || res.data?.state === 'CHECKING',
+    acceptedPendingCheck: status === 202 || ['CHECKING', 'VALIDATING'].includes(res.data?.state),
   };
 }
 
@@ -404,7 +403,8 @@ export async function getDroneMissionCoverageM19(
     missionId: String(raw.missionId ?? missionId),
     legs,
     missingIntervals,
-    complete: Boolean(raw.complete),
+    complete: raw.complete === true && raw.missionId === missionId &&
+      Array.isArray(raw.missingIntervals) && missingIntervals.length === 0,
   };
 }
 
@@ -419,6 +419,9 @@ export async function createB6MissionUploadSessionM25(
 ): Promise<UploadSessionResponseDto> {
   if (!input.uploadTargetId || !input.uploadTargetId.trim()) {
     throw new Error('b6_upload_target_id_required');
+  }
+  if (input.purpose !== 'SURVEY_VIDEO' || input.mediaType !== 'video/mp4' || !/\.mp4$/i.test(input.fileName)) {
+    throw new Error('b6_original_mp4_required');
   }
   const res = await apiClient.post<UploadSessionResponseDto>(
     '/uploads',
@@ -437,24 +440,6 @@ export async function createB6MissionUploadSessionM25(
     },
   );
   return res.data;
-}
-
-/**
- * D-06c1 (GPS_GAP): Build M18 payload for `REPLACE_TELEMETRY`, preserving the existing `videoFileId`
- * and linking `replacesClipId` so the other legs remain untouched.
- */
-export function buildReplaceTelemetryClipInput(params: {
-  existingVideoFileId: string;
-  newTelemetryFileId: string;
-  replacesClipId: string;
-  geometryVersion: string;
-}): Omit<AttachLegClipInputM18, 'ifMatch' | 'idempotencyKey'> {
-  return {
-    videoFileId: params.existingVideoFileId,
-    telemetryFileId: params.newTelemetryFileId,
-    replacesClipId: params.replacesClipId,
-    geometryVersion: params.geometryVersion,
-  };
 }
 
 /**
@@ -506,21 +491,30 @@ export function classifyDroneB6WriteError(error: unknown): {
   };
 }
 
-export interface B6FullUploadInput {
-  purpose: 'SURVEY_VIDEO' | 'TELEMETRY';
+export interface B6UploadSource {
+  sizeBytes: number;
+  readRange: (start: number, end: number) => Promise<Uint8Array>;
+}
+
+export type B6FullUploadInput = {
+  purpose: 'SURVEY_VIDEO';
   projectId: string;
   uploadTargetId: string;
   fileName: string;
   mediaType: string;
-  bytes: Uint8Array;
   checksumSha256: string;
   idempotencyKey: string;
-}
+} & ({ source: B6UploadSource; bytes?: never } | { source?: never; bytes: Uint8Array });
 
 export interface B6FullUploadOptions {
   signal?: AbortSignal;
+  assertCurrent?: () => void;
+  progress?: B6UploadProgress;
+  checkpoint?: (progress: B6UploadProgress) => Promise<void>;
   maxPartRetries?: number;
-  maxPollAttempts?: number;
+  concurrency?: 1 | 2;
+  verificationDelaysMs?: readonly number[];
+  onProgress?: (sample: B6UploadTiming) => void;
   putPart?: (
     url: string,
     bytes: Uint8Array,
@@ -530,126 +524,271 @@ export interface B6FullUploadOptions {
   ) => Promise<string>;
 }
 
-/**
- * Orchestrates M25 -> M26 -> PUT (no Authorization token, with single-part retry) -> M27 -> M28 -> M29
- * for Drone B6 leg clip uploads (`targetId = M16.uploadTargetId`).
- */
+export interface B6UploadProgress {
+  session?: Pick<UploadSessionResponseDto, 'id' | 'fileId' | 'partSizeBytes' | 'version'>;
+  parts: Array<{ partNumber: number; etag: string }>;
+  completion?: { key: string; version: string };
+  completed?: boolean;
+}
+
+export interface B6UploadTiming {
+  phase: 'TRANSFER' | 'VERIFY';
+  elapsedMs: number;
+  acknowledgedParts: number;
+  totalParts: number;
+  acknowledgedBytes: number;
+  newlyAcknowledgedBytes: number;
+  resentBytes: number;
+}
+
+const PART_URL_WINDOW = 4;
+
+function canUsePartUrl(part: { url: string; expiresAt?: string } | undefined): part is { url: string; expiresAt: string } {
+  return Boolean(part?.url && (!part.expiresAt || Date.parse(part.expiresAt) > Date.now()));
+}
+
+async function waitForB6Verification(delay: number, signal?: AbortSignal): Promise<void> {
+  if (delay <= 0 || signal?.aborted) return;
+  await new Promise<void>((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', wake);
+      resolve();
+    };
+    const timer = setTimeout(wake, delay);
+    signal?.addEventListener('abort', wake, { once: true });
+  });
+}
+
+/** Upload the original MP4, durably checkpoint each ACK, and verify metadata before M18. */
 export async function uploadB6MissionFileM25ToM29(
   input: B6FullUploadInput,
   options: B6FullUploadOptions = {},
 ): Promise<{ uploadId: string; fileId: string; version: string }> {
-  const session = await createB6MissionUploadSessionM25(
+  const progress = options.progress ?? { parts: [] };
+  const assertCurrent = () => {
+    if (options.signal?.aborted) throw new Error('b6_upload_paused');
+    options.assertCurrent?.();
+  };
+  const checkpoint = async () => {
+    await options.checkpoint?.({ ...progress, parts: [...progress.parts] });
+    assertCurrent();
+  };
+  const sizeBytes = input.source?.sizeBytes ?? input.bytes!.byteLength;
+  assertCurrent();
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('b6_file_size_invalid');
+  const session = progress.session ?? await createB6MissionUploadSessionM25(
     {
       purpose: input.purpose,
       projectId: input.projectId,
       uploadTargetId: input.uploadTargetId,
       fileName: input.fileName,
       mediaType: input.mediaType,
-      sizeBytes: input.bytes.byteLength,
+      sizeBytes,
       checksumSha256: input.checksumSha256,
     },
     input.idempotencyKey,
     options.signal,
   );
+  assertCurrent();
+  if (!session.id?.trim() || !session.fileId?.trim() || !session.version?.trim()) {
+    throw new Error('b6_upload_session_invalid');
+  }
+  progress.session = session;
 
-  const partSize = Math.max(1, session.partSizeBytes || input.bytes.byteLength || 1);
-  const totalParts = Math.max(1, Math.ceil(input.bytes.byteLength / partSize));
-  const partNumbers = Array.from({ length: totalParts }, (_, i) => i + 1);
+  const readSession = async () => {
+    const current = await getOperatorUploadSessionReal(session.id, options.signal);
+    assertCurrent();
+    if (current.id !== session.id || current.fileId !== session.fileId) {
+      throw new Error('b6_file_metadata_session_mismatch');
+    }
+    if (['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(current.status)) {
+      throw new Error('b6_upload_verification_' + current.status.toLowerCase());
+    }
+    return current;
+  };
+
+  const partSize = session.partSizeBytes;
+  if (!Number.isSafeInteger(partSize) || partSize <= 0 || partSize > 64 * 1024 * 1024) {
+    throw new Error('b6_upload_part_size_invalid');
+  }
+  const totalParts = Math.ceil(sizeBytes / partSize);
+  if (totalParts > 10_000) throw new Error('b6_upload_part_count_invalid');
+  await checkpoint();
   const maxRetries = options.maxPartRetries ?? 1;
+  const acknowledged = new Set<number>();
+  let acknowledgedBytes = 0;
+  let newlyAcknowledgedBytes = 0;
+  let resentBytes = 0;
+  const partBytes = (partNumber: number) => Math.min(partSize, sizeBytes - (partNumber - 1) * partSize);
+  for (const { partNumber, etag } of progress.parts) {
+    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > totalParts ||
+        !etag.trim() || acknowledged.has(partNumber)) throw new Error('b6_upload_ack_invalid');
+    acknowledged.add(partNumber);
+    acknowledgedBytes += partBytes(partNumber);
+  }
 
-  const initialUrls = await getOperatorUploadPartUrlsReal(
-    session.id,
-    partNumbers,
-    `${input.idempotencyKey}:part-urls`,
-    options.signal,
-  );
-  const urlMap = new Map<number, string>(initialUrls.parts.map((p) => [p.partNumber, p.url]));
-  const completedParts: Array<{ partNumber: number; etag: string }> = [];
+  const report = (phase: B6UploadTiming['phase'], started: number) => {
+    assertCurrent();
+    options.onProgress?.({
+      phase, elapsedMs: Date.now() - started, acknowledgedParts: acknowledged.size, totalParts,
+      acknowledgedBytes, newlyAcknowledgedBytes, resentBytes,
+    });
+  };
+  const transferStarted = Date.now();
+  report('TRANSFER', transferStarted);
+  const pending = Array.from({ length: totalParts }, (_, i) => i + 1).filter((n) => !acknowledged.has(n));
+  if ((progress.completed || progress.completion) && pending.length > 0) throw new Error('b6_upload_ack_invalid');
 
-  for (const partNumber of partNumbers) {
-    const start = (partNumber - 1) * partSize;
-    const end = Math.min(input.bytes.byteLength, start + partSize);
-    const slice = input.bytes.subarray(start, end);
-    let lastError: unknown;
-    let uploaded = false;
-
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      let url = urlMap.get(partNumber);
-      if (!url || attempt > 0) {
-        const refreshed = await getOperatorUploadPartUrlsReal(
-          session.id,
-          [partNumber],
-          `${input.idempotencyKey}:part-urls:${partNumber}:${attempt}`,
-          options.signal,
-        );
-        url = refreshed.parts.find((p) => p.partNumber === partNumber)?.url;
-        if (url) urlMap.set(partNumber, url);
-      }
-      if (!url) throw new Error(`b6_missing_part_url_${partNumber}`);
-
+  const prepareUrls = async (partNumbers: number[]) => {
+    for (let attempt = 0; ; attempt++) {
+      assertCurrent();
       try {
-        // Storage PUT MUST NEVER carry Authorization or API credentials.
-        const headers: Record<string, string> = { 'Content-Type': input.mediaType };
-        const eTag = options.putPart
-          ? await options.putPart(url, slice, input.mediaType, headers, options.signal)
-          : await putDroneStorageBytes(url, slice, input.mediaType, options.signal);
-        completedParts.push({ partNumber, etag: eTag });
-        uploaded = true;
-        break;
-      } catch (err) {
-        lastError = err;
+        const response = await getOperatorUploadPartUrlsReal(session.id, partNumbers, uuidv4(), options.signal);
+        assertCurrent();
+        return response.parts;
+      } catch (error) {
+        assertCurrent();
+        const problem = (error as { response?: { data?: { reason?: unknown; renewalAllowed?: unknown } } } | null)?.response?.data;
+        const { code } = parseProblemDetails(problem);
+        if (code === 'upload_session_not_uploadable' && problem?.reason === 'session_expired') {
+          throw new Error('b6_upload_session_expired');
+        }
+        if (code !== 'upload_part_urls_expired' || problem?.renewalAllowed !== true) throw error;
+        if (attempt > 0) throw new Error('b6_part_url_unavailable');
       }
     }
+  };
 
-    if (!uploaded) {
-      throw lastError ?? new Error(`b6_part_upload_failed_${partNumber}`);
+  let checkpoints = Promise.resolve();
+  const acknowledgePart = (partNumber: number, etag: string, byteLength: number) => {
+    checkpoints = checkpoints.then(async () => {
+      assertCurrent();
+      progress.parts.push({ partNumber, etag });
+      try {
+        await checkpoint();
+      } catch (error) {
+        progress.parts.pop();
+        throw error;
+      }
+      acknowledged.add(partNumber);
+      acknowledgedBytes += byteLength;
+      newlyAcknowledgedBytes += byteLength;
+      report('TRANSFER', transferStarted);
+    });
+    return checkpoints;
+  };
+  const uploadPart = async (partNumber: number, initialUrl: Awaited<ReturnType<typeof prepareUrls>>[number] | undefined) => {
+    const start = (partNumber - 1) * partSize;
+    const end = start + partBytes(partNumber);
+    const slice = input.source ? await input.source.readRange(start, end) : input.bytes!.subarray(start, end);
+    assertCurrent();
+    if (slice.byteLength !== end - start) throw new Error('b6_file_size_changed');
+
+    let signed = initialUrl;
+    for (let attempt = 0; ; attempt++) {
+      assertCurrent();
+      if (!canUsePartUrl(signed)) signed = (await prepareUrls([partNumber])).find((part) => part.partNumber === partNumber);
+      if (!canUsePartUrl(signed)) throw new Error('b6_part_url_unavailable');
+      let etag: string;
+      try {
+        if (attempt > 0) resentBytes += slice.byteLength;
+        const headers = { 'Content-Type': input.mediaType };
+        etag = options.putPart
+          ? await options.putPart(signed.url, slice, input.mediaType, headers, options.signal)
+          : await putDroneStorageBytes(signed.url, slice, input.mediaType, options.signal);
+        assertCurrent();
+        if (!etag.trim()) throw new Error('b6_upload_ack_invalid');
+      } catch (error) {
+        const failure = error as { response?: { status?: number }; storageCode?: string } | null;
+        const status = failure?.response?.status;
+        const expiredUrl = failure?.storageCode === 'RequestExpired' || failure?.storageCode === 'ExpiredToken';
+        if (attempt >= maxRetries || (status && status < 500 && !expiredUrl)) throw error;
+        signed = undefined;
+        continue;
+      }
+      await acknowledgePart(partNumber, etag, slice.byteLength);
+      return;
     }
+  };
+
+  for (let start = 0; start < pending.length; start += PART_URL_WINDOW) {
+    const batch = pending.slice(start, start + PART_URL_WINDOW);
+    const urls = await prepareUrls(batch);
+    let cursor = 0;
+    let stopped = false;
+    const lane = async () => {
+      try {
+        while (!stopped && cursor < batch.length) {
+          assertCurrent();
+          const partNumber = batch[cursor++];
+          await uploadPart(partNumber, urls.find((part) => part.partNumber === partNumber));
+        }
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    };
+    const laneCount = options.concurrency === 2 ? Math.min(2, batch.length) : 1;
+    const lanes = await Promise.allSettled(Array.from({ length: laneCount }, lane));
+    const rejected = lanes.find((result) => result.status === 'rejected');
+    if (rejected) throw rejected.reason;
   }
 
-  completedParts.sort((a, b) => a.partNumber - b.partNumber);
-  await completeOperatorUploadReal(
-    session.id,
-    { parts: completedParts, checksumSha256: input.checksumSha256 },
-    session.version,
-    `${input.idempotencyKey}:complete`,
-    options.signal,
-  );
+  if (acknowledgedBytes !== sizeBytes || acknowledged.size !== totalParts) throw new Error('b6_upload_ack_invalid');
+  const verificationStarted = Date.now();
+  report('VERIFY', verificationStarted);
+  let receipt: UploadSessionResponseDto | undefined;
+  if (!progress.completed) {
+    const current = progress.completion ? await readSession() : undefined;
+    if (current?.status === 'VERIFYING' || current?.status === 'VERIFIED') {
+      receipt = current;
+    } else {
+      if (current && current.status !== 'PENDING' && current.status !== 'UPLOADING') {
+        throw new Error('b6_upload_verification_pending');
+      }
+      progress.completion ??= { key: uuidv4(), version: session.version };
+      const parts = [...progress.parts].sort((a, b) => a.partNumber - b.partNumber);
+      await checkpoint();
+      await completeOperatorUploadReal(
+        session.id,
+        { parts, checksumSha256: input.checksumSha256 },
+        progress.completion.version,
+        progress.completion.key,
+        options.signal,
+      );
+      assertCurrent();
+    }
+    progress.completed = true;
+    await checkpoint();
+  }
 
-  // M28: Poll until VERIFIED
-  const maxPolls = options.maxPollAttempts ?? 5;
-  let verifiedFileId = session.fileId;
-  let verified = false;
-  for (let i = 0; i < maxPolls; i++) {
-    const statusRes = await getOperatorUploadSessionReal(session.id, options.signal);
-    const st = String(statusRes.status ?? '').toUpperCase();
-    if (st === 'VERIFIED') {
-      verifiedFileId = statusRes.fileId || verifiedFileId;
-      verified = true;
-      break;
-    }
-    if (st === 'FAILED' || st === 'REJECTED' || st === 'CANCELLED') {
-      throw new Error(`b6_upload_verification_${st.toLowerCase()}`);
-    }
+  receipt ??= await readSession();
+  for (const delay of options.verificationDelaysMs ?? []) {
+    if (receipt.status !== 'VERIFYING') break;
+    await waitForB6Verification(delay, options.signal);
+    assertCurrent();
+    receipt = await readSession();
+    report('VERIFY', verificationStarted);
   }
-  if (!verified) {
-    throw new Error('b6_upload_verification_pending');
-  }
+  if (receipt.status !== 'VERIFIED') throw new Error('b6_upload_verification_pending');
 
   // M29: Verify file metadata before attaching to M18
-  const meta = await getOperatorFileMetadataReal(verifiedFileId, options.signal);
-  if (meta.id !== verifiedFileId) {
-    throw new Error('b6_file_metadata_id_mismatch');
+  const meta = await getOperatorFileMetadataReal(session.fileId, options.signal);
+  assertCurrent();
+  if (meta.id !== session.fileId || !meta.version?.trim()) {
+    throw new Error('b6_file_metadata_identity_mismatch');
   }
-  if (typeof meta.sizeBytes === 'number' && meta.sizeBytes !== input.bytes.byteLength) {
-    throw new Error('b6_file_metadata_size_mismatch');
+  if (meta.status !== 'VERIFIED' || meta.mediaType !== input.mediaType) {
+    throw new Error('b6_file_metadata_verification_mismatch');
   }
+  if (meta.sizeBytes !== sizeBytes) throw new Error('b6_file_metadata_size_mismatch');
   if (
-    typeof meta.checksumSha256 === 'string' &&
+    typeof meta.checksumSha256 !== 'string' ||
     meta.checksumSha256.toLowerCase() !== input.checksumSha256.toLowerCase()
-  ) {
-    throw new Error('b6_file_metadata_checksum_mismatch');
-  }
+  ) throw new Error('b6_file_metadata_checksum_mismatch');
 
+  report('VERIFY', verificationStarted);
   return {
     uploadId: session.id,
     fileId: meta.id,

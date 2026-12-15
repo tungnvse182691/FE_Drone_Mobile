@@ -33,7 +33,7 @@ export function isReportCompleted(
   report: Pick<OwnReportDto, 'repairProgress'>,
   m13?: ReporterProgressResponseDto | null,
 ): boolean {
-  if (m13) return Boolean(m13.complete);
+  if (m13) return m13.total > 0 && m13.completed === m13.total && m13.complete;
   return publishedRepairProgress(report.repairProgress)?.tone === 'success';
 }
 
@@ -60,7 +60,7 @@ export function deriveHomeReportProgress(
   if (m13 && m13.total > 0 && m13.completed >= 0 && m13.completed <= m13.total) {
     return {
       label: `${m13.completed}/${m13.total} hoàn tất`,
-      tone: m13.complete ? 'success' : 'info',
+      tone: isReportCompleted(report, m13) ? 'success' : 'info',
       needsSupplement: false,
       ratio: m13.completed / m13.total,
     };
@@ -111,11 +111,11 @@ export function summarizeReporterReports(
 
   for (const report of reports) {
     const m13 = progressById[report.id] ?? null;
-    if (isReportCompleted(report, m13)) {
-      completedCount++;
-    } else if (m13?.supplementRequest?.requestId) {
+    if (m13?.supplementRequest?.requestId) {
       supplementReports.push({ report, requestId: m13.supplementRequest.requestId });
-    } else {
+    } else if (isReportCompleted(report, m13)) {
+      completedCount++;
+    } else if (m13) {
       inProgressCount++;
     }
   }

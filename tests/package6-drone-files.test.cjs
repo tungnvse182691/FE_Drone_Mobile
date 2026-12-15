@@ -40,6 +40,9 @@ function fixture(temp, options={}){
  const vaultModule={exports:{}};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/offline/mediaVaultAccess.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:vaultModule,exports:vaultModule.exports,URL,Uint8Array,require:()=>({base64ToBytes:s=>Uint8Array.from(Buffer.from(s,'base64')),bytesToBase64:b=>Buffer.from(b).toString('base64')})});
  deps['../offline/mediaVaultAccess']=vaultModule.exports;
+ const shaModule={exports:{}};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneSha256.ts','utf8'),{compilerOptions:{module:1}}).outputText,{module:shaModule,exports:shaModule.exports});
+ deps['./droneSha256']=shaModule.exports;
  const mod={exports:{}};
  let localUser;
  const localScope=()=>JSON.stringify([env,JSON.stringify([actor,sid]),'']);

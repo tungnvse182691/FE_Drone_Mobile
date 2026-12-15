@@ -22,7 +22,7 @@ import { useReporterKeyboard } from '../../src/components/reporter/keyboardVisib
 import { PhotoDetails } from '../../src/components/reporter/PhotoDetails';
 import { PhotoUploadStatus } from '../../src/components/reporter/PhotoUploadStatus';
 import { InputField } from '../../src/components/InputField';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { ReporterCameraModal } from '../../src/components/reporter/ReporterCameraModal';
 import { ReporterLocationMap } from '../../src/components/reporter/ReporterLocationMap';
 import { createIndependentReporterDraft } from '../../src/api/reporterR4Api';
@@ -286,7 +286,7 @@ export default function ReporterReportScreen() {
   if (dataScope !== scope.key) {
     return (
       <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-        <ReporterHeader title="Gửi phản ánh" />
+        <ReporterHeader title="Gửi phản ánh" subtitle="" />
         <ScrollView
           style={{ backgroundColor: colors.background }} contentContainerStyle={styles.recoveryScroll}
           showsVerticalScrollIndicator={false}
@@ -295,7 +295,7 @@ export default function ReporterReportScreen() {
           <View style={styles.recoveryCard}>
             {restoreFailed ? (
               <View style={styles.recoveryIconCircle}>
-                <MaterialIcons name="error-outline" size={32} color={colors.warning} />
+                <MaterialIcons name="error-outline" size={32} color={colors.attention} />
               </View>
             ) : (
               <ActivityIndicator size="large" color={colors.primary} style={styles.recoverySpinner} />
@@ -347,7 +347,7 @@ export default function ReporterReportScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      <ReporterHeader title="Gửi phản ánh" />
+      <ReporterHeader title="Gửi phản ánh" subtitle="" />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -373,7 +373,7 @@ export default function ReporterReportScreen() {
                 {coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters) ? 'GPS ảnh đầu đạt' : 'Cần GPS ≤ 60 m'}
               </Text>
             </View>
-            <ReporterLocationMap coords={coords} />
+            <ReporterLocationMap coords={coords} height={200} />
             <View style={styles.gpsRow}>
               <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
               <Text style={[typography.caption, styles.gpsText]}>
@@ -387,7 +387,7 @@ export default function ReporterReportScreen() {
               </Text>
             ) : (
               <Text style={[typography.caption, styles.fieldHint]}>
-                Vị trí xem trước trên bản đồ chỉ để đối chiếu khu vực đứng, không thay cho GPS ảnh đầu. Khi chụp ảnh chính, ứng dụng sẽ ghi nhận GPS hiện trường (0–60 m).
+                Chụp ảnh chính để xác nhận vị trí hiện trường.
               </Text>
             )}
             {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
@@ -398,7 +398,7 @@ export default function ReporterReportScreen() {
             <Text testID="reporter-photo-count" style={[typography.caption, styles.muted]}>{photos.length}/{MAX_PHOTOS} ảnh</Text>
           </View>
           <Text style={[typography.caption, styles.fieldHint, { marginBottom: spacing.sm }]}>
-            Mỗi phản ánh gồm 1 lỗi và 1 điểm GPS chốt tại ảnh đầu tiên (sai số 0 đến 60 m).
+            Ảnh chính ghi vị trí hiện trường với sai số 0–60 m.
           </Text>
           <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
@@ -436,7 +436,7 @@ export default function ReporterReportScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.secondary} />
-                <Text style={[typography.labelLg, styles.photoAddText]}>Chụp ảnh</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>{photos.length === 0 ? 'Chụp ảnh chính' : 'Chụp ảnh phụ'}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -485,7 +485,7 @@ export default function ReporterReportScreen() {
 
           {submitError ? (
             <View style={styles.errorRow}>
-              <MaterialIcons name="error-outline" size={16} color={colors.error} />
+              <MaterialIcons name="error-outline" size={16} color={colors.negative} />
               <Text style={[typography.caption, styles.error]}>{submitError}</Text>
             </View>
           ) : null}
@@ -542,13 +542,12 @@ export default function ReporterReportScreen() {
 const styles = StyleSheet.create({
   recoveryScroll: {
     flexGrow: 1,
-    justifyContent: 'center',
     padding: spacing.screenMargin,
     paddingBottom: spacing.xl,
   },
   recoveryCard: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
@@ -591,10 +590,10 @@ const styles = StyleSheet.create({
     minHeight: 48,
     width: '100%',
   },
-  safe: { flex: 1, backgroundColor: reporterTerrain.header },
+  safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.md },
-  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: radius.xl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  content: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: 22, padding: 12, borderWidth: 1, borderColor: colors.border },
   statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   statusLinkLabel: { flex: 1 },
   photoActionsDisabled: { opacity: 0.45 },
@@ -605,7 +604,7 @@ const styles = StyleSheet.create({
   candidateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   candidatePhoto: { width: 56, height: 56, borderRadius: radius.md },
   candidateAction: { flex: 1 },
-  submitButton: { minHeight: 52, borderRadius: radius.lg },
+  submitButton: { minHeight: 52, borderRadius: 24 },
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
   label: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
@@ -625,11 +624,11 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   gpsBadgeOk: {
-    color: colors.success,
+    color: colors.positive,
     fontFamily: 'Roboto-Medium',
   },
   gpsBadgeWarn: {
-    color: colors.warning,
+    color: colors.attention,
     fontFamily: 'Roboto-Medium',
   },
   gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
@@ -661,17 +660,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.lg,
     borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.accentSubtle,
+    borderColor: colors.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
   },
   photoAddPressed: { backgroundColor: colors.surfaceAlt },
-  photoAddText: { color: colors.secondary },
+  photoAddText: { color: colors.primary },
   permissionRow: { gap: spacing.sm, marginBottom: spacing.md },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.md },
-  error: { color: colors.error, flexShrink: 1 },
+  error: { color: colors.negative, flexShrink: 1 },
   submitWrapper: { gap: spacing.sm, marginTop: spacing.sm },
   submitHint: { color: colors.secondary, textAlign: 'center' },
   fieldHint: { color: colors.secondary },

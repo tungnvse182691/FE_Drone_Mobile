@@ -7,6 +7,7 @@ import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { operatorAppearance } from '../../src/components/drone/appearance';
+import { DroneProfileCover } from '../../src/components/drone/DroneR4Art';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import {
@@ -25,6 +26,7 @@ export default function DroneProfileScreen() {
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const employeeCode = user?.employee_code?.trim() || '';
+  const loginEmail = user?.phone_or_email?.includes('@') ? user.phone_or_email.trim() : '';
 
   const [infoVisible, setInfoVisible] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
@@ -115,42 +117,58 @@ export default function DroneProfileScreen() {
   const shownName = currentDisplayName || normalizeName(user?.full_name ?? '') || 'Phi công hiện trường';
 
   return (
-    <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Hồ sơ" variant="operatorCompact" />}>
-      {/* Avatar & Personal Header */}
+    <SafeAreaScreen appearance="operator" scroll header={<AppHeader title="Hồ sơ" subtitle="Điều khiển Drone" variant="operatorCompact" showProfile={false} />}>
       <View style={styles.profileHeader}>
-        <View style={styles.avatarCircle}>
-          <MaterialIcons name="person" size={40} color={colors.primary} />
-        </View>
-
+        <DroneProfileCover />
         <View style={styles.profileIdentity}>
-          <Text style={[typography.titleLg, styles.userName]}>{shownName}</Text>
-
-          {employeeCode ? <Text style={[typography.caption, styles.userSub]}>Mã NV: {employeeCode}</Text> : null}
-
-          <View style={styles.roleChip}>
-            <Text style={styles.roleChipText}>Phi công hiện trường</Text>
+          <View style={styles.profileActions}>
+            <View style={styles.avatarCircle}>
+              <MaterialIcons name="person" size={44} color={colors.accentText} />
+            </View>
+            <Pressable testID="drone-edit-profile" accessibilityRole="button" accessibilityLabel="Sửa hồ sơ"
+              onPress={handleOpenInfo} style={styles.editProfile}>
+              <MaterialIcons name="edit" size={18} color={colors.accentText} />
+              <Text style={styles.editProfileText}>Sửa hồ sơ</Text>
+            </Pressable>
           </View>
+          <Text accessibilityRole="header" style={[typography.titleLg, styles.userName]}>{shownName}</Text>
+          <Text style={styles.roleChipText}>Phi công hiện trường</Text>
+          {employeeCode ? <Text style={[typography.caption, styles.userSub]}>Mã NV: {employeeCode}</Text> : null}
         </View>
       </View>
 
-      {/* Settings Menu List */}
-      <Text style={[typography.labelSm, styles.sectionLabel]}>Cài đặt hệ thống</Text>
       <Card style={styles.menuCard}>
+        {!!loginEmail && <>
+          <View style={styles.menuItem}>
+            <View style={styles.menuItemLeft}>
+              <View style={styles.menuIcon}><MaterialIcons name="mail-outline" size={20} color={colors.secondary} /></View>
+              <View style={styles.menuCopy}>
+                <Text style={[typography.caption, styles.menuSubText]}>Email đăng nhập</Text>
+                <Text style={[typography.labelLg, styles.menuItemTitle]}>{loginEmail}</Text>
+              </View>
+            </View>
+          </View>
+          <View style={styles.menuDivider} />
+        </>}
         <Pressable
           style={({ pressed }) => [styles.menuItem, pressed && { backgroundColor: operatorAppearance.pressed }]}
           android_ripple={{ color: operatorAppearance.pressed }}
           onPress={handleOpenInfo}
           accessibilityRole="button"
+          accessibilityLabel="Cập nhật số điện thoại"
         >
           <View style={styles.menuItemLeft}>
-            <MaterialIcons name="person" size={18} color={colors.secondary} />
-            <Text style={[typography.bodyMd, styles.menuItemTitle]}>Thông tin cá nhân</Text>
+            <View style={styles.menuIcon}><MaterialIcons name="phone" size={20} color={colors.secondary} /></View>
+            <View style={styles.menuCopy}>
+              <Text style={[typography.caption, styles.menuSubText]}>Điện thoại</Text>
+              <Text style={[typography.labelLg, styles.menuItemTitle]}>{currentPhoneNumber || 'Cập nhật số điện thoại'}</Text>
+            </View>
           </View>
           <MaterialIcons name="chevron-right" size={16} color={colors.secondary} />
         </Pressable>
+      </Card>
 
-        <View style={styles.menuDivider} />
-
+      <Card style={styles.menuCard}>
         <Pressable
           style={({ pressed }) => [styles.menuItem, pressed && { backgroundColor: operatorAppearance.pressed }]}
           android_ripple={{ color: operatorAppearance.pressed }}
@@ -158,7 +176,7 @@ export default function DroneProfileScreen() {
           accessibilityRole="button"
         >
           <View style={styles.menuItemLeft}>
-            <MaterialIcons name="lock" size={18} color={colors.secondary} />
+            <View style={styles.menuIcon}><MaterialIcons name="lock-outline" size={20} color={colors.accentText} /></View>
             <Text style={[typography.bodyMd, styles.menuItemTitle]}>Đổi mật khẩu</Text>
           </View>
           <MaterialIcons name="chevron-right" size={16} color={colors.secondary} />
@@ -173,7 +191,7 @@ export default function DroneProfileScreen() {
           accessibilityRole="button"
         >
           <View style={styles.menuItemLeft}>
-            <MaterialIcons name="sync" size={18} color={colors.secondary} />
+            <View style={styles.menuIcon}><MaterialIcons name="sync" size={20} color={colors.accentText} /></View>
             <View style={{ flex: 1 }}>
               <Text style={[typography.bodyMd, styles.menuItemTitle]}>Hàng đợi trên thiết bị</Text>
               <Text style={[typography.caption, styles.menuSubText]}>Xem tệp và yêu cầu đã lưu</Text>
@@ -312,53 +330,43 @@ export default function DroneProfileScreen() {
 
 const styles = StyleSheet.create({
   profileHeader: {
-    alignItems: 'center',
-    padding: 20,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
     backgroundColor: colors.surface,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: colors.border,
+    overflow: 'hidden',
   },
   avatarCircle: {
-    width: 64,
-    height: 64,
+    width: 85,
+    height: 85,
     borderRadius: radius.full,
     backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
     flexShrink: 0,
-    marginBottom: 12,
+    borderWidth: 4,
+    borderColor: colors.surface,
+    marginTop: -41,
   },
   userName: {
     color: colors.neutral,
     fontSize: 20,
     lineHeight: 28,
-    textAlign: 'center',
   },
   userSub: {
     color: colors.secondary,
     fontVariant: ['tabular-nums'],
     marginTop: spacing.xs,
-    textAlign: 'center',
   },
-  profileIdentity: { alignSelf: 'stretch', minWidth: 0, alignItems: 'center' },
-  roleChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    backgroundColor: colors.shell,
-    maxWidth: '100%',
-    paddingHorizontal: 12,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.full,
-    marginTop: spacing.sm,
-  },
+  profileIdentity: { minWidth: 0, paddingHorizontal: 16, paddingBottom: 14, gap: 3 },
+  profileActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  editProfile: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderRadius: 24, gap: 6,
+    paddingHorizontal: 12, backgroundColor: colors.accentSoft, marginTop: 6 },
+  editProfileText: { ...typography.labelLg, color: colors.accentText, flexShrink: 1 },
   roleChipText: {
     color: colors.secondary,
     flexShrink: 1,
-    textAlign: 'center',
     fontSize: 12,
     lineHeight: 18,
     fontFamily: 'Roboto',
@@ -366,7 +374,7 @@ const styles = StyleSheet.create({
   menuCard: {
     ...operatorAppearance.card,
     borderColor: colors.border,
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 0,
     marginBottom: spacing.md,
     overflow: 'hidden',
@@ -378,7 +386,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 16,
+    paddingVertical: 10,
   },
   menuItemLeft: {
     flex: 1,
@@ -387,6 +395,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
+  menuCopy: { flex: 1, minWidth: 0, gap: 2 },
+  menuIcon: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.shell },
   menuItemTitle: {
     flexShrink: 1,
     color: colors.neutral,
@@ -399,12 +409,6 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: colors.divider,
     marginHorizontal: 16,
-  },
-  sectionLabel: {
-    color: colors.neutral,
-    fontSize: 16,
-    lineHeight: 24,
-    marginBottom: spacing.sm,
   },
   logoutContainer: {
     gap: spacing.sm,

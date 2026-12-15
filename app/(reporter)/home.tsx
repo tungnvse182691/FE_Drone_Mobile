@@ -6,14 +6,15 @@ import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { Card } from '../../src/components/Card';
+import { ReporterOverviewArt } from '../../src/components/reporter/ReporterR4Art';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import {
   reporterReportsOptions,
   reportItemsFromPages,
@@ -21,9 +22,9 @@ import {
   getReporterProgressReal,
   downloadReportEvidenceReal,
   type ReporterEvidencePreview,
-  type ReporterProgressResponseDto,
 } from '../../src/api/reporterApi';
 import { deriveHomeReportProgress, summarizeReporterReports } from '../../src/api/reporterProgress';
+import { useReporterListProgress } from '../../src/hooks/useReporterListProgress';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { Button } from '../../src/components/Button';
@@ -45,58 +46,30 @@ export default function ReporterHomeScreen() {
   const enabled = isReporterSession({ user, token, status }) && !!scope;
   const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest'), enabled });
   const { refetch } = query;
-  useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
   const reports = useMemo(
     () => (enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : []),
     [enabled, query.isError, query.isFetchNextPageError, query.error, query.data?.pages],
   );
+  const name = enabled ? user?.full_name?.trim().split(/\s+/).pop() : undefined;
+  const date = new Date().toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit' });
   const activeEmail = enabled ? user?.phone_or_email : null;
-
-  // Per-report M13 progress (real data, scoped to active session, never fabricated)
-  const reportIdsKey = useMemo(() => reports.map((r) => r.id).join(','), [reports]);
-  const [progressState, setProgressState] = useState<{
-    scope: string;
-    byId: Record<string, ReporterProgressResponseDto>;
-  }>({ scope: '', byId: {} });
-
-  useEffect(() => {
-    if (!enabled || !scope || reports.length === 0 || typeof getReporterProgressReal !== 'function') {
-      setProgressState({ scope: scope ?? '', byId: {} });
-      return;
-    }
-    const controller = new AbortController();
-    let active = true;
-    const targets = reports.slice(0, 20);
-    void Promise.allSettled(
-      targets.map(async (r) => ({ id: r.id, data: await getReporterProgressReal(r.id, controller.signal) })),
-    ).then((results) => {
-      if (!active || controller.signal.aborted) return;
-      const next: Record<string, ReporterProgressResponseDto> = {};
-      for (const res of results) {
-        if (res.status === 'fulfilled' && res.value.data) {
-          next[res.value.id] = res.value.data;
-        }
-      }
-      setProgressState({ scope, byId: next });
-    });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [enabled, scope, reportIdsKey]);
-
-  const progressById = useMemo(
-    () => (progressState.scope === scope ? progressState.byId : {}),
-    [progressState, scope],
-  );
+  const { byId: progressById, pending: progressPending, failed: progressFailed, reload } =
+    useReporterListProgress(enabled ? scope : null, reports, getReporterProgressReal);
+  const refresh = useCallback(() => {
+    if (!enabled) return;
+    reload();
+    void refetch();
+  }, [enabled, reload, refetch]);
+  useFocusEffect(refresh);
 
   // Per-report first evidence thumbnail (real downloaded private preview, released on cleanup)
   const thumbTargetsKey = useMemo(
-    () => reports.slice(0, 10).map((r) => `${r.id}:${r.evidence?.[0]?.id ?? ''}`).join(','),
+    () => JSON.stringify(reports.slice(0, 3).map(r => [r.id, r.evidence?.[0]?.id, r.evidence?.[0]?.fileVersion])),
     [reports],
   );
   const [thumbState, setThumbState] = useState<{
     scope: string;
+    targets?: string;
     uris: Record<string, string>;
   }>({ scope: '', uris: {} });
   const thumbPreviewsRef = useRef<ReporterEvidencePreview[]>([]);
@@ -116,7 +89,7 @@ export default function ReporterHomeScreen() {
     }
     const controller = new AbortController();
     let active = true;
-    const targets = reports.slice(0, 10).filter((r) => Boolean(r.evidence?.[0]?.id));
+    const targets = reports.slice(0, 3).filter((r) => Boolean(r.evidence?.[0]?.id));
     if (targets.length === 0) {
       releaseAll();
       setThumbState({ scope, uris: {} });
@@ -144,7 +117,7 @@ export default function ReporterHomeScreen() {
       }
       releaseAll();
       thumbPreviewsRef.current = loaded;
-      setThumbState({ scope, uris: nextUris });
+      setThumbState({ scope, targets: thumbTargetsKey, uris: nextUris });
     });
     return () => {
       active = false;
@@ -153,12 +126,18 @@ export default function ReporterHomeScreen() {
     };
   }, [enabled, scope, thumbTargetsKey]);
 
-  const thumbUris = thumbState.scope === scope ? thumbState.uris : {};
+  const thumbUris = enabled && thumbState.scope === scope && thumbState.targets === thumbTargetsKey ? thumbState.uris : {};
   const summary = useMemo(() => summarizeReporterReports(reports, progressById), [reports, progressById]);
   const reportIds = useMemo(() => reports.map((item) => item.id), [reports]);
+  const summaryReady = enabled && !query.isPending && !query.isError && !query.hasNextPage &&
+    !progressPending && !progressFailed;
+  const canOpenSupplement = enabled && (summary.needsSupplementCount > 0 || !summaryReady);
+  const overviewMessage = progressPending ? 'Đang tải tiến độ phản ánh…'
+    : progressFailed ? 'Chưa tải được tiến độ của một số phản ánh.'
+    : 'Xem tất cả phản ánh để tải thêm tiến độ.';
 
   const openSupplementShortcut = useCallback(() => {
-    if (summary.supplementReports.length === 1) {
+    if (summaryReady && summary.supplementReports.length === 1) {
       const target = summary.supplementReports[0];
       router.push({
         pathname: REPORTER_REPORT_SUPPLEMENT,
@@ -169,13 +148,13 @@ export default function ReporterHomeScreen() {
       });
       return;
     }
-    if (summary.supplementReports.length > 1) {
+    if (canOpenSupplement) {
       router.push({
         pathname: REPORTER_TRACK,
         params: { filter: 'supplement' },
       });
     }
-  }, [router, summary.supplementReports]);
+  }, [router, summary.supplementReports, summaryReady, canOpenSupplement]);
 
   const recoveryScope = useReporterDraftScope();
   const [history, setHistory] = useState<{ scope: string; rows: HistoricalReporterCommand[] } | null>(null);
@@ -190,8 +169,13 @@ export default function ReporterHomeScreen() {
     setHistory(null); setHistoryMessage(null); setChecking(false); setExpandedHistoryScope(null);
     if (enabled) void listHistoricalReporterCommands().then(rows => {
       if (active && current()) setHistory({ scope: recoveryScope.key, rows });
-    }).catch(() => {
-      if (active && current()) setHistoryMessage({ scope: recoveryScope.key, text: 'Chưa tải được nội dung gửi trước. Ảnh và nội dung vẫn được giữ trên máy.' });
+    }).catch((error) => {
+      if (active && current()) setHistoryMessage({
+        scope: recoveryScope.key,
+        text: error?.message === 'LOCAL_STORAGE_PROTECTION_UNAVAILABLE'
+          ? 'Không thể mở kho lưu trữ bảo mật. Hãy dùng ứng dụng trên thiết bị để xem bản nháp.'
+          : 'Chưa tải được nội dung gửi trước. Hãy thử lại sau.',
+      });
     });
     return () => { active = false; recoveryScope.invalidate(); };
   }, [enabled, recoveryScope.key, recoveryAttempt]));
@@ -212,45 +196,37 @@ export default function ReporterHomeScreen() {
   return (
     <ProviderInsetScreens>
     <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
-      <ImageBackground source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover" style={styles.hero}>
-        <ReporterHeader title="Cổng phản ánh dân sinh" variant="hero" rightAction={
-          <Pressable onPress={() => router.push(REPORTER_PROFILE)}
-            style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
-            accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
-            <MaterialIcons name="person" size={28} color={reporterTerrain.onHeader} />
-          </Pressable>
-        } />
-        <View style={styles.heroContent}>
-          <Text accessibilityRole="header" style={styles.heroTitle}>Cổng phản ánh{'\n'}dân sinh</Text>
-        <ActionCard
-          icon="add-circle"
-          primary
-          title="Gửi phản ánh"
-          description="Ảnh hiện trường · Mô tả · Vị trí"
-          onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
-          testID="reporter-action-report"
-        />
-        </View>
-      </ImageBackground>
+      <ReporterHeader title={name ? 'Chào ' + name + '!' : 'Trang chủ'} subtitle={date} rightAction={
+        <Pressable onPress={() => router.push(REPORTER_PROFILE)}
+          style={({ pressed }) => [styles.profileBtn, pressed && styles.pressed]}
+          accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
+          <MaterialIcons name="person-outline" size={22} color={colors.onSurface} />
+        </Pressable>
+      } />
       <View style={styles.homeBody}>
       {enabled && !query.isPending && !query.isError ? (
         <View testID="reporter-home-overview">
         <Card style={styles.overviewCard}>
           <View style={styles.overviewHeader}>
+            <ReporterOverviewArt />
             <View style={styles.overviewTitleBlock}>
               <Text style={[typography.titleMd, styles.overviewTitle]}>Phản ánh của tôi</Text>
-              <View style={styles.overviewRatioRow}>
+              {summaryReady ? <View style={styles.overviewRatioRow}>
                 <Text style={[typography.headlineLg, styles.overviewFraction]}>
                   {summary.completedCount}/{summary.total}
                 </Text>
                 <Text style={[typography.bodyMd, styles.overviewSub]}>đã hoàn tất</Text>
-              </View>
+              </View> : <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.overviewSub]}>
+                {overviewMessage}
+              </Text>}
+              {summaryReady ? (
+                <View style={styles.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: Math.max(1, summary.total), now: summary.completedCount }}>
+                  <View style={[styles.progressFill, { width: `${Math.round(summary.completionRatio * 100)}%` }]} />
+                </View>
+              ) : null}
             </View>
-            <MaterialIcons name="assignment-turned-in" size={28} color={colors.primary} />
           </View>
-          <View style={styles.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: Math.max(1, summary.total), now: summary.completedCount }}>
-            <View style={[styles.progressFill, { width: `${Math.round(summary.completionRatio * 100)}%` }]} />
-          </View>
+          {summaryReady ? <>
           <View style={styles.statRow}>
             <Pressable
               testID="reporter-stat-supplement"
@@ -261,7 +237,7 @@ export default function ReporterHomeScreen() {
               style={({ pressed }) => [styles.statTile, pressed && styles.pressed, summary.needsSupplementCount === 0 && styles.statDisabled]}
             >
               <View style={styles.statValueRow}>
-                <MaterialIcons name="warning-amber" size={16} color={colors.warning} />
+                <MaterialIcons name="warning-amber" size={16} color={colors.attention} />
                 <Text style={[typography.titleMd, styles.statValue]}>{summary.needsSupplementCount}</Text>
               </View>
               <Text style={[typography.caption, styles.statLabel]}>Cần bổ sung</Text>
@@ -271,10 +247,10 @@ export default function ReporterHomeScreen() {
               accessibilityRole="button"
               accessibilityLabel={`Đang xử lý: ${summary.inProgressCount}`}
               onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'in_progress' } })}
-              style={({ pressed }) => [styles.statTile, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.statTile, styles.statDivider, pressed && styles.pressed]}
             >
               <View style={styles.statValueRow}>
-                <MaterialIcons name="schedule" size={16} color={colors.info} />
+                <MaterialIcons name="schedule" size={16} color={colors.informative} />
                 <Text style={[typography.titleMd, styles.statValue]}>{summary.inProgressCount}</Text>
               </View>
               <Text style={[typography.caption, styles.statLabel]}>Đang xử lý</Text>
@@ -284,63 +260,52 @@ export default function ReporterHomeScreen() {
               accessibilityRole="button"
               accessibilityLabel={`Hoàn tất: ${summary.completedCount}`}
               onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'completed' } })}
-              style={({ pressed }) => [styles.statTile, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.statTile, styles.statDivider, pressed && styles.pressed]}
             >
               <View style={styles.statValueRow}>
-                <MaterialIcons name="check-circle" size={16} color={colors.success} />
+                <MaterialIcons name="check-circle" size={16} color={colors.positive} />
                 <Text style={[typography.titleMd, styles.statValue]}>{summary.completedCount}</Text>
               </View>
               <Text style={[typography.caption, styles.statLabel]}>Hoàn tất</Text>
             </Pressable>
           </View>
+          </> : null}
         </Card>
         </View>
       ) : null}
 
       <View style={styles.actions}>
         <Pressable
+          testID="reporter-action-report"
+          accessibilityRole="button"
+          accessibilityLabel="Gửi phản ánh"
+          onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
+          style={({ pressed }) => [styles.quickAction, styles.primaryAction, pressed && styles.actionPressed]}
+        >
+          <MaterialIcons name="photo-camera" size={19} color={colors.onPrimary} />
+          <Text style={[typography.labelLg, styles.quickActionLabel, styles.primaryActionText]}>Gửi phản ánh</Text>
+        </Pressable>
+        <Pressable
           testID="reporter-action-supplement"
           accessibilityRole="button"
-          accessibilityLabel={summary.needsSupplementCount > 0 ? `Bổ sung (${summary.needsSupplementCount} phản ánh cần bổ sung)` : 'Bổ sung (chưa có yêu cầu bổ sung)'}
-          accessibilityState={{ disabled: summary.needsSupplementCount === 0 }}
-          disabled={summary.needsSupplementCount === 0}
+          accessibilityLabel={summaryReady && !canOpenSupplement ? 'Bổ sung (chưa có yêu cầu bổ sung)' : 'Bổ sung phản ánh'}
+          accessibilityState={{ disabled: !canOpenSupplement }}
+          disabled={!canOpenSupplement}
           onPress={openSupplementShortcut}
           style={({ pressed }) => [
-            styles.actionWrapper,
+            styles.quickAction,
             pressed && styles.actionPressed,
-            summary.needsSupplementCount === 0 && styles.shortcutDisabled,
+            !canOpenSupplement && styles.shortcutDisabled,
           ]}
         >
-          <Card style={styles.actionCard}>
-            <View style={[styles.actionIcon, summary.needsSupplementCount > 0 && styles.supplementIconBg]}>
-              <MaterialIcons name="add-photo-alternate" size={26} color={summary.needsSupplementCount > 0 ? colors.warning : colors.secondary} />
+          <MaterialIcons name="warning-amber" size={19} color={colors.onSurface} />
+          <Text style={[typography.labelLg, styles.quickActionLabel]}>Bổ sung</Text>
+          {summaryReady && summary.needsSupplementCount > 0 ? (
+            <View style={styles.countBadge} testID="reporter-supplement-badge">
+              <Text style={[typography.caption, styles.countBadgeText]}>{summary.needsSupplementCount}</Text>
             </View>
-            <View style={styles.actionText}>
-              <View style={styles.shortcutTitleRow}>
-                <Text style={[typography.titleMd, styles.actionTitle]}>Bổ sung</Text>
-                {summary.needsSupplementCount > 0 ? (
-                  <View style={styles.countBadge} testID="reporter-supplement-badge">
-                    <Text style={[typography.caption, styles.countBadgeText]}>{summary.needsSupplementCount}</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={[typography.bodyMd, styles.actionDescription]}>
-                {summary.needsSupplementCount > 0
-                  ? `${summary.needsSupplementCount} phản ánh đang chờ bổ sung`
-                  : 'Chưa có yêu cầu bổ sung'}
-              </Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
-          </Card>
+          ) : null}
         </Pressable>
-
-        <ActionCard
-          icon="search"
-          title="Phản ánh của tôi"
-          description="Xem cập nhật và bổ sung thông tin"
-          onPress={() => router.push(REPORTER_TRACK)}
-          testID="reporter-action-track"
-        />
       </View>
 
       {enabled && history?.scope === recoveryScope.key && history.rows.length ? <Card style={styles.recoveryCard}>
@@ -381,19 +346,19 @@ export default function ReporterHomeScreen() {
           </View> : null}
         </View> : null}
       </Card> : null}
-      {enabled && historyMessage?.scope === recoveryScope.key && history?.scope !== recoveryScope.key ? <Card style={styles.recoveryCard}>
-        <Text style={[typography.caption, styles.recoveryCopy]}>{historyMessage.text}</Text>
-        <Button appearance="warm" variant="text" title="Thử tải lại bản nháp" onPress={() => setRecoveryAttempt(attempt => attempt + 1)} />
-      </Card> : null}
       <View style={styles.sectionRow}>
         <Text style={[typography.titleMd, styles.sectionTitle]}>Phản ánh gần đây</Text>
+        {enabled ? <Pressable accessibilityRole="button" accessibilityLabel="Xem tất cả phản ánh"
+          onPress={() => router.push(REPORTER_TRACK)} style={styles.seeAllButton}>
+          <Text style={[typography.labelLg, styles.seeAllLabel]}>Xem tất cả</Text>
+        </Pressable> : null}
         {enabled ? <Pressable accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
           disabled={query.isFetching} accessibilityState={{ disabled: query.isFetching, busy: query.isFetching }}
-          onPress={() => void query.refetch()} style={({ pressed }) => [styles.refreshButton, pressed && styles.pressed]}>
+          onPress={refresh} style={({ pressed }) => [styles.refreshButton, pressed && styles.pressed]}>
           {query.isFetching && !query.isFetchingNextPage ? <ActivityIndicator size="small" color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
         </Pressable> : null}
       </View>
-      {enabled && query.isError ? <Text style={{ color: colors.error }}>{query.isFetchNextPageError && canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : 'Không tải được phản ánh. Vui lòng làm mới để thử lại.'}</Text> : null}
+      {enabled && query.isError ? <Text style={{ color: colors.negative }}>{query.isFetchNextPageError && canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : 'Không tải được phản ánh. Vui lòng làm mới để thử lại.'}</Text> : null}
       {enabled && query.isPending ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
         <ActivityIndicator size="small" color={colors.brandGold} />
         <Text style={[typography.bodyMd, styles.reportDate]}>Đang tải phản ánh…</Text>
@@ -420,10 +385,10 @@ export default function ReporterHomeScreen() {
         </Card>
       ) : (
         <View style={styles.reportList}>
-          {reports.map((report) => {
+          {reports.slice(0, 3).map((report) => {
             const itemProgress = deriveHomeReportProgress(report, progressById[report.id] ?? null);
             const thumbUri = thumbUris[report.id];
-            const progressColor = colors[itemProgress.tone];
+            const progressColor = progressColors[itemProgress.tone];
             return (
             <AnimatedPressable
               key={report.id}
@@ -455,15 +420,15 @@ export default function ReporterHomeScreen() {
                       <MaterialIcons
                         name={itemProgress.needsSupplement ? 'warning-amber' : report.evidence.length > 0 ? 'photo-camera' : 'image-not-supported'}
                         size={22}
-                        color={itemProgress.needsSupplement ? colors.warning : colors.secondary}
+                        color={itemProgress.needsSupplement ? colors.attention : colors.secondary}
                       />
                     </View>
                   )}
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
-                      <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={typography.caption} />
+                      <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
                       <View style={[styles.routingChip, itemProgress.needsSupplement && styles.warningChip]}>
-                        <Text style={[typography.caption, { color: itemProgress.needsSupplement ? colors.warning : colors.secondary }]}>
+                        <Text style={[typography.caption, { color: itemProgress.needsSupplement ? colors.attention : colors.secondary }]}>
                           {itemProgress.needsSupplement
                             ? 'Cần bổ sung'
                             : report.routingStatus === 'ASSIGNED'
@@ -478,31 +443,18 @@ export default function ReporterHomeScreen() {
                       <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>
                         {report.description}
                       </Text>
-                      <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
                     </View>
                     <View testID={`reporter-home-progress-${report.id}`} style={styles.itemProgressRow}>
                       <MaterialIcons
-                        name={itemProgress.tone === 'success' ? 'check-circle' : itemProgress.tone === 'warning' ? 'warning-amber' : 'schedule'}
+                        name="schedule"
                         size={14}
                         color={progressColor}
                       />
-                      <Text style={[typography.caption, { color: progressColor, flexShrink: 1 }]}>
-                        {itemProgress.label}
+                      <Text style={[typography.caption, styles.reportDate]}>
+                        {formatDate(report.createdAt)} · {itemProgress.label} · {report.evidence.length} ảnh hiện trường
                       </Text>
                     </View>
-                    {itemProgress.ratio !== null ? (
-                      <View style={styles.miniProgressTrack}>
-                        <View style={[styles.miniProgressFill, { width: `${Math.round(itemProgress.ratio * 100)}%`, backgroundColor: progressColor }]} />
-                      </View>
-                    ) : null}
                   </View>
-                </View>
-                <View style={styles.reportFooter}>
-                  <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
-                  <MaterialIcons name="photo-library" size={12} color={colors.secondary} />
-                  <Text style={[typography.caption, styles.reportDate]}>
-                    {report.evidence.length} ảnh hiện trường
-                  </Text>
                 </View>
               </Card>
             </AnimatedPressable>
@@ -511,41 +463,13 @@ export default function ReporterHomeScreen() {
         </View>
       )}
       {enabled && query.hasNextPage ? <Button appearance="warm" variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
+      {enabled && historyMessage?.scope === recoveryScope.key && history?.scope !== recoveryScope.key ? <Card style={styles.recoveryCard}>
+        <Text style={[typography.caption, styles.recoveryCopy]}>{historyMessage.text}</Text>
+        <Button appearance="warm" variant="text" title="Thử tải lại bản nháp" onPress={() => setRecoveryAttempt(attempt => attempt + 1)} />
+      </Card> : null}
       </View>
     </SafeAreaScreen>
     </ProviderInsetScreens>
-  );
-}
-
-interface ActionCardProps {
-  icon: 'add-circle' | 'search';
-  primary?: boolean;
-  title: string;
-  description: string;
-  onPress: () => void;
-  testID?: string;
-}
-
-function ActionCard({ icon, title, description, onPress, testID, primary }: ActionCardProps) {
-  return (
-    <AnimatedPressable
-      onPress={onPress}
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityLabel={title}
-      style={({ pressed }) => [styles.actionWrapper, pressed && styles.actionPressed]}
-    >
-      <Card style={[styles.actionCard, primary && styles.primaryAction]}>
-        <View style={[styles.actionIcon, primary && styles.primaryActionIcon]}>
-          <MaterialIcons name={icon} size={26} color={primary ? colors.onPrimary : colors.accentText} />
-        </View>
-        <View style={styles.actionText}>
-          <Text style={[typography.titleMd, styles.actionTitle, primary && styles.primaryActionText]}>{title}</Text>
-          <Text style={[typography.bodyMd, styles.actionDescription, primary && styles.primaryActionText]}>{description}</Text>
-        </View>
-        <MaterialIcons name="chevron-right" size={22} color={primary ? colors.onPrimary : colors.secondary} />
-      </Card>
-    </AnimatedPressable>
   );
 }
 
@@ -563,90 +487,58 @@ function formatDate(iso: string) {
   });
 }
 
+const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
+
 const styles = StyleSheet.create({
-  homeScroll: { backgroundColor: reporterTerrain.header, padding: 0, paddingBottom: 0, flexGrow: 1 },
-  hero: { backgroundColor: reporterTerrain.header },
-  heroContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg, gap: spacing.lg },
-  heroTitle: { ...typography.headlineLg, fontSize: 32, lineHeight: 42, color: reporterTerrain.onHeader, paddingTop: spacing.md, paddingBottom: spacing.lg },
-  homeBody: { flexGrow: 1, backgroundColor: colors.background, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.lg },
-  overviewCard: { ...reporterCard, gap: spacing.sm, marginBottom: spacing.md },
-  overviewHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  overviewTitleBlock: { flex: 1, minWidth: 0, gap: 2 },
-  overviewTitle: { color: colors.onSurface, fontFamily: 'Roboto-Bold' },
+  homeScroll: { backgroundColor: colors.background, padding: 0, flexGrow: 1 },
+  homeBody: { flexGrow: 1, paddingHorizontal: spacing.screenMargin, paddingBottom: spacing.lg, gap: 10 },
+  overviewCard: { padding: 0, overflow: 'hidden', borderRadius: 22 },
+  overviewHeader: { minHeight: 98, justifyContent: 'center', padding: spacing.md, backgroundColor: colors.hero },
+  overviewTitleBlock: { alignSelf: 'flex-start', maxWidth: '65%', minWidth: 0, gap: 2 },
+  overviewTitle: { ...typography.labelLg, color: colors.heroInk, fontFamily: 'Roboto-Bold' },
   overviewRatioRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.xs, flexWrap: 'wrap' },
-  overviewFraction: { color: colors.primary, fontFamily: 'Roboto-Bold' },
-  overviewSub: { color: colors.secondary },
-  progressTrack: { height: 7, borderRadius: radius.full, backgroundColor: colors.border, overflow: 'hidden' },
+  overviewFraction: { color: colors.heroInk, fontFamily: 'Roboto-Bold' },
+  overviewSub: { color: colors.heroInk },
+  progressTrack: { height: 6, maxWidth: 148, marginTop: spacing.xs, borderRadius: radius.full, backgroundColor: colors.border, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: radius.full, backgroundColor: colors.primary },
-  statRow: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.xs },
-  statTile: { flex: 1, minHeight: 52, borderRadius: radius.md, backgroundColor: colors.surfaceAlt, paddingVertical: spacing.xs, paddingHorizontal: spacing.xs, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  statRow: { flexDirection: 'row', paddingVertical: 6 },
+  statTile: { flex: 1, minHeight: 48, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  statDivider: { borderLeftWidth: 1, borderLeftColor: colors.divider },
   statDisabled: { opacity: 0.6 },
   statValueRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statValue: { color: colors.onSurface, fontFamily: 'Roboto-Bold' },
   statLabel: { color: colors.secondary, textAlign: 'center' },
-  profileBtn: {
-    width: 48,
-    minHeight: 48,
-    backgroundColor: colors.primary,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileBtnPressed: {
-    opacity: 0.7,
-    backgroundColor: reporterTerrain.headerPressed,
-  },
-  actions: {
-    gap: spacing.md,
-    marginBottom: spacing.lg,
-  },
+  profileBtn: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: colors.surface,
+    alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
+  actions: { flexDirection: 'row', gap: 10 },
   shortcutDisabled: { opacity: 0.65 },
-  shortcutTitleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  supplementIconBg: { backgroundColor: colors.accentSubtle },
-  countBadge: { minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: radius.full, backgroundColor: colors.warning, alignItems: 'center', justifyContent: 'center' },
-  countBadgeText: { color: colors.onPrimary, fontFamily: 'Roboto-Bold' },
+  countBadge: { minWidth: 22, minHeight: 22, paddingHorizontal: 6, borderRadius: radius.full, backgroundColor: colors.shell, alignItems: 'center', justifyContent: 'center' },
+  countBadgeText: { color: colors.onSurface, fontFamily: 'Roboto-Bold' },
   primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
-  actionWrapper: {
-    borderRadius: radius.xl,
-    overflow: 'hidden',
-  },
-  actionPressed: {
-    opacity: 0.85,
-  },
-  actionCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    ...reporterCard,
-  },
-  actionIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    backgroundColor: reporterAppearance.pressed,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryActionText: { color: colors.onPrimary },
-  primaryActionIcon: { backgroundColor: colors.primaryDark },
-  actionText: {
+  quickAction: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.sm,
+    gap: spacing.sm,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  actionTitle: {
-    color: colors.onSurface,
-  },
-  actionDescription: {
-    color: colors.secondary,
-  },
+  actionPressed: { opacity: 0.85 },
+  quickActionLabel: { color: colors.onSurface, flexShrink: 1 },
+  primaryActionText: { color: colors.onPrimary },
   sectionTitle: {
-    ...typography.titleLg,
+    ...typography.titleMd,
     color: colors.onSurface,
     flex: 1,
   },
   pressed: { backgroundColor: reporterAppearance.pressed },
-  recoveryCard: { ...reporterCard, padding: spacing.sm, marginBottom: spacing.md },
+  recoveryCard: { ...reporterCard, padding: spacing.sm },
   recoveryHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, minHeight: 56, borderRadius: radius.md },
   recoveryText: { flex: 1, minWidth: 0 },
   recoveryTitle: { color: colors.onSurface, fontFamily: 'Roboto-Medium' },
@@ -655,7 +547,9 @@ const styles = StyleSheet.create({
   recoveryItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border },
   recoveryResult: { backgroundColor: reporterAppearance.pressed, borderRadius: radius.md, padding: spacing.sm },
   refreshButton: { width: 48, minHeight: 48, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  seeAllButton: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.xs, flexShrink: 1 },
+  seeAllLabel: { color: colors.accentText },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginBottom: -8 },
   hintCard: {
     ...reporterCard,
     backgroundColor: colors.surfaceAlt,
@@ -669,34 +563,12 @@ const styles = StyleSheet.create({
     flex: 1,
     color: colors.secondary,
   },
-  reportList: {
-    gap: spacing.md,
-  },
-  reportCard: {
-    gap: spacing.sm,
-    ...reporterCard,
-  },
-  reportRowLayout: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
-  thumbImage: {
-    width: 60,
-    height: 60,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceAlt,
-  },
-  thumbEmpty: {
-    width: 60,
-    height: 60,
-    borderRadius: radius.md,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  reportList: { gap: 10 },
+  reportCard: { padding: 12, borderRadius: 20 },
+  reportRowLayout: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  thumbImage: { width: 72, height: 78, borderRadius: 15, backgroundColor: colors.shell },
+  thumbEmpty: { width: 72, height: 78, borderRadius: 15, backgroundColor: colors.shell, alignItems: 'center', justifyContent: 'center' },
+  reportCode: { color: colors.accentText, fontFamily: 'Roboto-Bold' },
   reportMainCol: {
     flex: 1,
     minWidth: 0,
@@ -717,22 +589,10 @@ const styles = StyleSheet.create({
   },
   reportDescription: { fontFamily: 'Roboto-Bold', flex: 1, color: colors.neutral },
   routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: 2 },
-  warningChip: { backgroundColor: colors.surfaceAlt, borderWidth: 1, borderColor: colors.warning },
+  warningChip: { backgroundColor: colors.shell },
   itemProgressRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  miniProgressTrack: { height: 5, borderRadius: radius.full, backgroundColor: colors.border, overflow: 'hidden', marginTop: 2 },
-  miniProgressFill: { height: '100%', borderRadius: radius.full },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
-  reportFooter: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing.sm,
-    columnGap: spacing.sm,
-    flexWrap: 'wrap',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
   reportDate: {
-    color: colors.secondary,
+    color: colors.secondary, flexShrink: 1,
   },
 });

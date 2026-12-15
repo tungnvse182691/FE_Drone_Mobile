@@ -642,7 +642,8 @@ interface UploadsState {
   hydrate(partitionId?: string): Promise<void>;
   enqueuePhoto(input: EnqueuePhotoInput): Promise<string>;
   advanceItem(id: string, mode?: 'explicit' | 'observe', beforeRequest?: () => void,
-    onProgress?: (loadedBytes: number, totalBytes: number) => void): Promise<void>;
+    onProgress?: (loadedBytes: number, totalBytes: number) => void,
+    onTransfer?: (sample: { putBytes: number; putMs: number }) => void): Promise<void>;
   advanceAll(mode?: 'explicit' | 'observe'): Promise<void>;
   retryItem(id: string): Promise<void>;
   cancelItem(id: string): Promise<void>;
@@ -722,7 +723,7 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
     return item.id;
   },
 
-  async advanceItem(id, mode = 'explicit', beforeRequest, onProgress) {
+  async advanceItem(id, mode = 'explicit', beforeRequest, onProgress, onTransfer) {
     const start = get().items.find((item) => item.id === id);
     const auth = useAuthStore.getState();
     if (!isReporterSession(auth) || !start) return;
@@ -785,8 +786,13 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
           if (Number.isFinite(loaded)) reportBytes(item, Math.max(0, Math.min(loaded, partBytes * 0.99)));
         };
       }
+      const started = Date.now();
       const result = await (method as (...values: unknown[]) => unknown)(...args);
       assertReporterContext(context);
+      if (name === 'putPart') {
+        try { onTransfer?.({ putBytes: (args[1] as Uint8Array).byteLength, putMs: Date.now() - started }); }
+        catch { /* Observation cannot prevent persisting an acknowledged part. */ }
+      }
       return result;
     }])) as unknown as UploadTransport;
     try {

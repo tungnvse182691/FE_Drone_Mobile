@@ -20,7 +20,7 @@ function CrewReportDefectScreenContent({ task }: { task: CrewTask }) {
   const router = useRouter();
   const notes = task.detail?.instructions || task.description;
   const showNotes = notes?.trim() !== task.title?.trim();
-  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Khuyết tật nhiệm vụ" showBack onBack={()=>router.back()} />}>
+  return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Khuyết tật nhiệm vụ" subtitle="" showBack onBack={()=>router.back()} />}>
     <CrewContentTransition ready>
     <View style={styles.banner}>
       <MaterialIcons name="info-outline" size={20} color={colors.secondary}/>

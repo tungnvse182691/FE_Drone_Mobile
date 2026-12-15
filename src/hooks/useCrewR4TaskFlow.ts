@@ -1,3 +1,5 @@
+import type { CameraCapturedPicture } from 'expo-camera';
+import type { CaptureMetadata } from '../components/ViewFinder';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   acceptCrewTaskR4,
@@ -7,8 +9,7 @@ import {
   classifyNormalPhotoDistance,
   completeCrewTaskR4,
   computeSignedMaxCapturedAt,
-  createCrewCaptureAdmissionR4,
-  createOfflinePhotoUploadSessionR4,
+  crewFastTrackSectionAtPoint,
   declineCrewTaskR4,
   evaluateFastTrackEligibilityR4,
   extractRequiredNormalResultIds,
@@ -16,12 +17,14 @@ import {
   getCrewTaskDetailR4,
   getCrewTaskEvidenceRefR4,
   getCrewTaskProgressR4,
+  serializeCrewR4ResultBatch,
   submitCrewTaskResultBatchR4,
   submitNormalCrewTaskR4,
   type CrewR4ClassifiedError,
   type CrewR4PhotoEvidence,
   type CrewR4TaskDetail,
   type CrewR4TaskSummary,
+  type CrewR4Timing,
   type M05CrewTaskBundleResponse,
   type M07Receipt,
   type M07ResultBatchRequest,
@@ -51,21 +54,57 @@ import {
   prepareCrewR4DeviceEnrollment,
   reconcileDeviceIntent,
   recoverInterruptedDeviceIntent,
+  saveCrewR4BundleSource,
+  crewOfflineNative,
+  deviceBinding,
 } from '../api/crewOfflineDevice';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord } from '../api/crewOfflineJournal';
 import {
   dispatchOfflineIntent,
+  offlineProjectPath,
   readOfflineResource,
   requireOfflineNativeAcceptance,
   validateDevice,
   type DeviceRegistration,
 } from '../api/crewOfflineWorkflow';
-import { currentQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
+import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import type { CrewTask } from '../api/crewApi';
 import { TaskMode } from '../types/enums';
 import { uuidv4 } from '../utils/uuid';
 import { apiClient } from '../api/client';
+import { getCrewFileMetadata } from '../api/crewApi';
+import {
+  crewR4FinalJournal,
+  finishCrewWorkR4,
+  latestCrewProvenFinish,
+  mergeCrewR4Receipts,
+  readCrewR4DraftReceipts,
+  readScopedCrewR4Progress,
+  withCrewFieldProgress,
+  type CrewR4ResultAttempt,
+  type CrewR4WorkSubmission,
+} from '../api/crewR4SubmissionJournal';
 import { useAuthStore } from '../store/auth';
+import { crewReadGuard } from '../api/crewSafetyWorkflow';
+import {
+  assertCrewR4NewWorkSubmission,
+  completeCrewR4Repair,
+  confirmCrewR4BeforePhotos,
+  crewR4WorkPhotoError,
+  listCrewR4WorkDraftRows,
+  listCrewR4WorkDrafts,
+  readCrewR4WorkDraft,
+  readCrewR4WorkFields,
+  removeCrewR4WorkPhoto,
+  stageCrewR4WorkPhoto,
+  verifyAndUploadCrewR4WorkPhotos,
+  writeCrewR4WorkDraft,
+  writeCrewR4WorkFields,
+  type CrewR4CapturePhase,
+  type CrewR4RepairMode,
+  type CrewR4WorkDraft,
+  type CrewR4WorkFields,
+} from '../api/crewR4WorkDraft';
 
 const R4_KIND_TITLE: Record<string, string> = {
   SURVEY: 'Khảo sát tuyến hiện trường',
@@ -127,13 +166,14 @@ export function crewTaskFromR4Summary(summary: CrewR4TaskSummary): CrewTask {
     safety_note: '',
     distance_label: '',
     defect_type_code: '',
-    batch_size: 1,
+    // M01 does not guarantee a defect count. SURVEY may finish with no finding.
     task_mode: taskMode,
     rawMode: kindUpper,
     due_label: summary.endsAt ?? '',
     due_urgency: dueUrgency,
     status: summary.state,
     acceptanceOutcome: crewR4AcceptanceOutcome(summary.state),
+    assignedAt: summary.assignedAt ?? null,
     acceptedAt: null,
     rejectedAt: null,
     assignmentStatus: isHistory ? 'HISTORY' : 'ACTIVE',
@@ -232,10 +272,10 @@ export async function resolveRegisteredCrewR4Device(
   }
 
   const storedDevice = registrationRecord.receipt as DeviceRegistration | null;
-  const registrationId = storedDevice?.id ?? '';
-  if (!registrationId) {
+  if (!storedDevice?.id) {
     throw new Error('offline_device_invalid_or_revoked');
   }
+  const registrationId = storedDevice.id;
 
   if (
     rows.some(
@@ -256,6 +296,22 @@ export async function resolveRegisteredCrewR4Device(
     registrationId,
   );
   validateDevice(liveDevice, identity, registrationId, probe.deviceId);
+  crewReadGuard(identity);
+  if (!owned(registrationRecord)) {
+    const keys = await crewOfflineNative(identity)?.publicKeys(deviceBinding(identity, probe.deviceId));
+    crewReadGuard(identity);
+    if (!keys || liveDevice.signingPublicKey !== keys.signingPublicKey || liveDevice.encryptionPublicKey !== keys.encryptionPublicKey ||
+      liveDevice.keyFingerprint !== storedDevice.keyFingerprint) throw Error('offline_device_key_mismatch');
+    const proof = { kind: 'session-confirm', registrationId, confirmedScope: identity.scope, snapshotIds: [], revokedSnapshotIds: [] };
+    if (!rows.some((r) => owned(r) && r.projectId === projectId && r.phase === 'RECONCILED' &&
+      r.proof.kind === proof.kind && r.proof.registrationId === registrationId)) {
+      await journal.confirmSession({
+        id: uuidv4(), identity, projectId, path: offlineProjectPath(projectId) + '/devices/' + registrationId,
+        key: uuidv4(), body: JSON.stringify({ registrationId, confirmedScope: identity.scope, snapshotIds: [], revokedSnapshotIds: [] }), proof,
+      }, liveDevice);
+      crewReadGuard(identity);
+    }
+  }
   return {
     deviceId: liveDevice.deviceId,
     registrationId: liveDevice.id,
@@ -270,7 +326,9 @@ export function detailFromStoredBundle(record: CrewR4StoredBundleRecord): CrewR4
   const { task, defects } = record.bundle;
   const upperState = task.state.toUpperCase();
   const editable = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(upperState);
-  const actions = editable ? (record.offlineReady ? ['WORK'] : ['DOWNLOAD']) : (task.actions ?? []);
+  const actions = (task.actions ?? []).filter((action) =>
+    action !== 'ACCEPT' && action !== 'DECLINE' && (record.offlineReady || action !== 'WORK'));
+  if (editable && !record.offlineReady && task.actions?.includes('WORK') && !actions.includes('DOWNLOAD')) actions.push('DOWNLOAD');
   return {
     ...task,
     actions,
@@ -287,6 +345,7 @@ export interface AcceptAndReconcileParams {
   etag: string | null | undefined;
   isOnline: boolean;
   idempotencyKey?: string;
+  assertCurrent?: () => void;
 }
 
 export interface AcceptAndReconcileResult {
@@ -317,6 +376,7 @@ export async function acceptAndReconcileCrewTaskR4(
       key,
       { isOnline: true },
     );
+    params.assertCurrent?.();
     return { task: res.data, etag: res.etag, reconciledFromM02: false };
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;
@@ -325,8 +385,11 @@ export async function acceptAndReconcileCrewTaskR4(
       throw err;
     }
     // Lost response / network timeout: reconcile via M02 matching exact assignmentId
+    params.assertCurrent?.();
     const detail = await getCrewTaskDetailR4(params.projectId, params.taskId);
+    params.assertCurrent?.();
     if (
+      detail.data.projectId === params.projectId && detail.data.taskId === params.taskId &&
       detail.data.assignmentId === params.assignmentId &&
       ['ACCEPTED', 'IN_PROGRESS', 'SUBMITTED', 'COMPLETED'].includes(detail.data.state.toUpperCase())
     ) {
@@ -339,10 +402,13 @@ export async function acceptAndReconcileCrewTaskR4(
 export interface PrepareBundleOfflineParams {
   port: CrewR4SqlitePort;
   accountScope: string;
+  verifySource?: (bundle: M05CrewTaskBundleResponse, etag: string | null) => Promise<void>;
   projectId: string;
   taskId: string;
   assignmentId: string;
   downloadBytes: CrewR4EvidenceSyncDeps['downloadBytes'];
+  onProgress?: CrewR4EvidenceSyncDeps['onProgress'];
+  assertCurrent?: () => void;
   writeLocalFile?: CrewR4EvidenceSyncDeps['writeLocalFile'];
   sha256Bytes?: CrewR4EvidenceSyncDeps['sha256Bytes'];
   fileExists?: CrewR4EvidenceSyncDeps['fileExists'];
@@ -357,7 +423,12 @@ export interface PrepareBundleOfflineParams {
 export async function prepareCrewTaskBundleOfflineR4(
   params: PrepareBundleOfflineParams,
 ): Promise<CrewR4EvidenceSyncResult> {
+  params.assertCurrent?.();
   const bundleRes = await getCrewTaskBundleR4(params.projectId, params.taskId, params.assignmentId);
+  params.assertCurrent?.();
+  if (bundleRes.data.task.taskId !== params.taskId || bundleRes.data.task.projectId !== params.projectId ||
+    bundleRes.data.task.assignmentId !== params.assignmentId) throw Error('assignment_revoked');
+  await params.verifySource?.(bundleRes.data, bundleRes.etag);
   const round =
     typeof bundleRes.data.round === 'number' &&
     Number.isSafeInteger(bundleRes.data.round) &&
@@ -375,6 +446,7 @@ export async function prepareCrewTaskBundleOfflineR4(
     );
   const sha256Bytes = params.sha256Bytes ?? sha256BytesStrict;
 
+  params.assertCurrent?.();
   await saveCrewR4FullBundle(params.port, params.accountScope, bundleRes.data, bundleRes.etag, {
     fileExists: params.fileExists,
     verifyFile: params.verifyFile,
@@ -387,6 +459,8 @@ export async function prepareCrewTaskBundleOfflineR4(
     {
       fetchEvidenceMeta: (projectId, taskId, fileId) => getCrewTaskEvidenceRefR4(projectId, taskId, fileId),
       downloadBytes: params.downloadBytes,
+      onProgress: params.onProgress,
+      assertCurrent: params.assertCurrent,
       writeLocalFile,
       sha256Bytes,
       fileExists: params.fileExists,
@@ -492,6 +566,12 @@ export async function submitBatchAndInspectReceiptsR4(
   taskId: string,
   batch: M07ResultBatchRequest,
   idempotencyKey = uuidv4(),
+  assertCurrent: () => void = () => {},
+  round?: number,
+  reconcileFirst = false,
+  persistedReceipts?: M07Receipt[],
+  saveReceipts?: (receipts: M07Receipt[]) => Promise<void>,
+  beforeDispatch?: () => Promise<void>,
 ): Promise<{
   receipts: M07Receipt[];
   accepted: M07Receipt[];
@@ -500,16 +580,55 @@ export async function submitBatchAndInspectReceiptsR4(
   progress: M08ProgressResponse;
   progressEtag: string | null;
 }> {
-  const res = await submitCrewTaskResultBatchR4(projectId, taskId, batch, idempotencyKey);
-  const receipts = res.data.receipts ?? [];
+  const readProgress = async () => {
+    assertCurrent();
+    const progress = await getCrewTaskProgressR4(projectId, taskId, { assignmentId: batch.assignmentId, batchId: batch.batchId, round });
+    assertCurrent();
+    if (progress.data.assignmentId !== batch.assignmentId || progress.data.taskId !== taskId ||
+      (round != null && progress.data.round !== round)) throw Error('crew_results_pending');
+    return progress;
+  };
+  let prog = reconcileFirst ? await readProgress() : null;
+  let confirmed = prog?.data.batches.find((item) => item.batchId === batch.batchId) ??
+    (persistedReceipts ? { batchId: batch.batchId, receipts: persistedReceipts } : undefined);
+  if (!confirmed) {
+    await beforeDispatch?.();
+    assertCurrent();
+    try {
+      const res = await submitCrewTaskResultBatchR4(projectId, taskId, batch, idempotencyKey);
+      assertCurrent();
+      confirmed = res.data;
+      prog = null;
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status != null && status !== 408 && status < 500) throw err;
+      try {
+        prog = await readProgress();
+      } catch {
+        assertCurrent();
+        throw err;
+      }
+      confirmed = prog.data.batches.find((item) => item.batchId === batch.batchId);
+      if (!confirmed) throw err;
+    }
+  }
+  const receipts = confirmed.receipts ?? [];
+  const expected = new Set(batch.entries.map((entry) => entry.clientResultId));
+  if (confirmed.batchId !== batch.batchId || receipts.length !== expected.size ||
+    receipts.some((r) => !expected.delete(r.clientResultId) ||
+      !['ACCEPTED', 'RETRY', 'REJECTED'].includes(r.status) || (r.status === 'ACCEPTED' && !r.resultId))) {
+    throw Error('crew_results_pending');
+  }
+  if (saveReceipts && !persistedReceipts) await saveReceipts(receipts);
+  assertCurrent();
   const accepted = receipts.filter((r) => r.status === 'ACCEPTED');
   const rejected = receipts.filter((r) => r.status === 'REJECTED');
   const hasRetry = receipts.some((r) => r.status === 'RETRY');
   const retryBatch = hasRetry ? buildRetryBatchFromReceipts(batch, receipts) : null;
-  const prog = await getCrewTaskProgressR4(projectId, taskId, {
-    assignmentId: batch.assignmentId,
-    batchId: batch.batchId,
-  });
+  prog ??= await readProgress();
+  if (accepted.some((receipt) => !prog.data.receivedIds.includes(receipt.resultId ?? ''))) {
+    throw Error('crew_results_pending');
+  }
   return {
     receipts,
     accepted,
@@ -577,22 +696,17 @@ export interface SyncAndSubmitCrewTaskR4Params {
   batchId?: string;
   idempotencyKey?: string;
   lateReason?: string | null;
-  /** Durable/session map of `captureOriginId -> { admissionId, fileId }` preventing duplicate M31/M30 on retry. */
-  admittedPhotos?: Map<string, { admissionId: string; fileId: string }>;
-  /** Optional hook to flush signed offline journal (`POST /projects/{projectId}/offline/sync`) before M31. */
-  syncOfflineJournal?: () => Promise<void>;
+  resolvePhotos?: (entry: M07ResultEntry) => Promise<CrewR4PhotoEvidence[]>;
+  resolvePhoto?: (entry: M07ResultEntry, photo: CrewR4PhotoEvidence, phase: CrewR4CapturePhase) => Promise<CrewR4PhotoEvidence>;
+  assertCurrent?: () => void;
+  retryBatchId?: string;
+  journal?: { submission: CrewR4WorkSubmission; save(submission: CrewR4WorkSubmission): Promise<void> };
+  readRetryFileVersion?: (photo: CrewR4PhotoEvidence) => Promise<string | null>;
+  assertDevice?: () => Promise<void>;
+  finalizeKey?: string;
   /** Skip M09/M10 finalize (e.g. when submitting partial NORMAL entries before all pending items are done). */
   skipFinalize?: boolean;
-}
-
-function purposeForEntryPhase(
-  kind: M07ResultEntry['kind'],
-  phase: 'before' | 'after',
-): 'BEFORE' | 'AFTER' | 'MEASUREMENT' | 'OBSERVATION' | 'VERIFICATION' {
-  if (phase === 'after') return 'AFTER';
-  if (kind === 'OBSERVATION') return 'OBSERVATION';
-  if (kind === 'VERIFICATION') return 'VERIFICATION';
-  return 'BEFORE';
+  reconcileFirst?: boolean;
 }
 
 /**
@@ -613,171 +727,219 @@ export async function syncAndSubmitCrewTaskR4(params: SyncAndSubmitCrewTaskR4Par
   const projectId = bundle.task.projectId;
   const taskId = bundle.task.taskId;
   const assignmentId = bundle.task.assignmentId;
-  const admittedPhotos = params.admittedPhotos ?? new Map<string, { admissionId: string; fileId: string }>();
-
-  if (params.syncOfflineJournal) {
-    await params.syncOfflineJournal();
-  }
-
-  const admitAndUploadPhoto = async (
-    entry: M07ResultEntry,
-    photo: CrewR4PhotoEvidence,
-    phase: 'before' | 'after',
-  ): Promise<CrewR4PhotoEvidence> => {
-    if (photo.fileId?.trim()) {
-      return photo;
-    }
-    const existing = admittedPhotos.get(photo.captureOriginId);
-    if (existing) {
-      return { ...photo, fileId: existing.fileId };
-    }
-    const capturedAt = photo.capture?.capturedAt ?? photo.capturedAt ?? new Date().toISOString();
-    const checksumSha256 = photo.checksumSha256 ?? '0'.repeat(64);
-    const m31 = await createCrewCaptureAdmissionR4(
-      projectId,
-      taskId,
-      {
-        assignmentId,
-        deviceId: verifiedDeviceId,
-        snapshotId: bundle.snapshotId,
-        revisionId: bundle.task.revisionId,
-        timeAnchorId: bundle.timeAnchorId,
-        originId: entry.clientResultId,
-        captureOriginId: photo.captureOriginId,
-        clientResultId: entry.clientResultId,
-        purpose: purposeForEntryPhase(entry.kind, phase),
-        capturedAt,
-        checksumSha256,
-      },
-      `m31:${photo.captureOriginId}`,
-    );
-    const m30 = await createOfflinePhotoUploadSessionR4(
-      {
-        admissionId: m31.data.admissionId,
-        captureOriginId: photo.captureOriginId,
-        checksumSha256,
-      },
-      `m30:${photo.captureOriginId}`,
-    );
-    admittedPhotos.set(photo.captureOriginId, {
-      admissionId: m31.data.admissionId,
-      fileId: m30.data.fileId,
-    });
-    return { ...photo, fileId: m30.data.fileId };
+  const assertCurrent = params.assertCurrent ?? (() => {});
+  assertCurrent();
+  const admitAndUploadPhoto = async (entry: M07ResultEntry, photo: CrewR4PhotoEvidence, phase: CrewR4CapturePhase) => {
+    if (!params.resolvePhoto) throw Error('crew_signed_photo_required');
+    assertCurrent();
+    const verified = await params.resolvePhoto(entry, photo, phase);
+    assertCurrent();
+    if (!verified.fileId || verified.captureOriginId !== photo.captureOriginId) throw Error('crew_signed_photo_required');
+    return verified;
   };
 
-  const preparedEntries: M07ResultEntry[] = [];
-  for (const rawEntry of params.entries) {
-    const entry: M07ResultEntry = {
-      ...rawEntry,
-      measurements: rawEntry.measurements ? { ...rawEntry.measurements } : undefined,
-    };
-    if (
-      entry.code === 'POTHOLE' &&
-      entry.measurements &&
-      typeof entry.measurements.lengthMm === 'number' &&
-      typeof entry.measurements.widthMm === 'number' &&
-      typeof entry.measurements.depthMm === 'number'
-    ) {
-      entry.measurements.volumeM3 = calculatePotholeVolumeM3(
-        entry.measurements.lengthMm,
-        entry.measurements.widthMm,
-        entry.measurements.depthMm,
-      );
-    }
-    if (Array.isArray(entry.before)) {
-      const uploadedBefore: CrewR4PhotoEvidence[] = [];
-      for (const photo of entry.before) {
-        uploadedBefore.push(await admitAndUploadPhoto(entry, photo, 'before'));
+  const prepareEntries = async (entries: M07ResultEntry[]) => {
+    const preparedEntries: M07ResultEntry[] = [];
+    for (const rawEntry of entries) {
+      const entry: M07ResultEntry = {
+        ...rawEntry,
+        measurements: rawEntry.measurements ? { ...rawEntry.measurements } : undefined,
+      };
+      if (
+        entry.code === 'POTHOLE' &&
+        entry.measurements &&
+        typeof entry.measurements.lengthMm === 'number' &&
+        typeof entry.measurements.widthMm === 'number' &&
+        typeof entry.measurements.depthMm === 'number'
+      ) {
+        entry.measurements.volumeM3 = calculatePotholeVolumeM3(
+          entry.measurements.lengthMm,
+          entry.measurements.widthMm,
+          entry.measurements.depthMm,
+        );
       }
-      entry.before = uploadedBefore;
-    }
-    if (Array.isArray(entry.after)) {
-      const uploadedAfter: CrewR4PhotoEvidence[] = [];
-      for (const photo of entry.after) {
-        uploadedAfter.push(await admitAndUploadPhoto(entry, photo, 'after'));
+      if (params.resolvePhotos) {
+        const originals = [...(entry.before ?? []), ...(entry.after ?? [])];
+        const uploaded = await params.resolvePhotos(entry);
+        assertCurrent();
+        if (uploaded.length !== originals.length || uploaded.some((item, i) =>
+          !item.fileId || item.captureOriginId !== originals[i].captureOriginId)) throw Error('crew_signed_photo_required');
+        const split = entry.before?.length ?? 0;
+        if (entry.before) entry.before = uploaded.slice(0, split);
+        if (entry.after) entry.after = uploaded.slice(split);
+      } else {
+        if (Array.isArray(entry.before)) {
+          const uploadedBefore: CrewR4PhotoEvidence[] = [];
+          for (const photo of entry.before) {
+            uploadedBefore.push(await admitAndUploadPhoto(entry, photo, 'before'));
+          }
+          entry.before = uploadedBefore;
+        }
+        if (Array.isArray(entry.after)) {
+          const uploadedAfter: CrewR4PhotoEvidence[] = [];
+          for (const photo of entry.after) {
+            uploadedAfter.push(await admitAndUploadPhoto(entry, photo, 'after'));
+          }
+          entry.after = uploadedAfter;
+        }
       }
-      entry.after = uploadedAfter;
-    }
-    if (entry.kind === 'FAST_TRACK') {
-      const sectionId = bundle.route.sections[0]?.sectionId ?? null;
-      const ftEval = evaluateFastTrackEligibilityR4({
-        policy: bundle.policy,
-        code: entry.code ?? 'POTHOLE',
-        measurements: entry.measurements ?? {},
-        fastTrackWindows: bundle.fastTrackWindows,
-        sectionId,
-        warrantyEndsAt: bundle.route.warrantyEndsAt ?? bundle.route.sections[0]?.warrantyEndsAt ?? null,
-        expectedRevisionId: bundle.task.revisionId,
-        beforePhotos: entry.before ?? [],
-      });
-      if (!ftEval.eligible || !ftEval.canStart) {
-        throw new Error(ftEval.reason ?? 'fast_track_not_eligible');
+      if (entry.kind === 'FAST_TRACK') {
+        const defect = bundle.defects.find((item) => item.defectId === entry.defectId);
+        const section = crewFastTrackSectionAtPoint(bundle, defect?.point ?? entry.point ?? entry.before?.[0]?.capture, !defect);
+        const ftEval = evaluateFastTrackEligibilityR4({
+          policy: bundle.policy,
+          code: entry.code ?? 'POTHOLE',
+          measurements: entry.measurements ?? {},
+          fastTrackWindows: bundle.fastTrackWindows,
+          sectionId: section?.sectionId ?? null,
+          warrantyEndsAt: section?.warrantyEndsAt ?? null,
+          expectedRevisionId: bundle.task.revisionId,
+          beforePhotos: entry.before ?? [],
+        });
+        if (!ftEval.eligible || !ftEval.canStart) {
+          throw new Error(ftEval.reason ?? 'fast_track_not_eligible');
+        }
+        entry.performedAt = ftEval.performedAt ?? computeSignedMaxCapturedAt(entry.before ?? []) ?? undefined;
+        entry.finishedAt = computeSignedMaxCapturedAt(entry.after ?? []) ?? undefined;
       }
-      entry.performedAt = ftEval.performedAt ?? computeSignedMaxCapturedAt(entry.before ?? []) ?? undefined;
-      entry.finishedAt = computeSignedMaxCapturedAt(entry.after ?? []) ?? undefined;
+      preparedEntries.push(entry);
     }
-    preparedEntries.push(entry);
-  }
-
-  const batch: M07ResultBatchRequest = {
-    assignmentId,
-    deviceId: verifiedDeviceId,
-    snapshotId: bundle.snapshotId,
-    revisionId: bundle.task.revisionId,
-    timeAnchorId: bundle.timeAnchorId,
-    batchId: params.batchId ?? uuidv4(),
-    entries: preparedEntries,
+    return preparedEntries;
   };
 
-  const batchResult = await submitBatchAndInspectReceiptsR4(
-    projectId,
-    taskId,
-    batch,
-    params.idempotencyKey ?? batch.batchId,
-  );
-
-  let latestProgress = batchResult.progress;
-  let latestEtag = batchResult.progressEtag ?? params.etag;
-
-  if (batchResult.retryBatch && batchResult.retryBatch.entries.length > 0) {
-    const retryRes = await submitBatchAndInspectReceiptsR4(
-      projectId,
-      taskId,
-      batchResult.retryBatch,
-      batchResult.retryBatch.batchId,
-    );
-    latestProgress = retryRes.progress;
-    latestEtag = retryRes.progressEtag ?? latestEtag;
-  }
-
-  if (params.skipFinalize) {
-    return {
-      batchResult,
-      progress: latestProgress,
-      etag: latestEtag,
-      finalized: null,
-    };
-  }
-
-  const lastEntry = preparedEntries[preparedEntries.length - 1];
-  const finishedAt =
-    lastEntry?.finishedAt ??
-    computeSignedMaxCapturedAt(lastEntry?.after ?? lastEntry?.before ?? []) ??
-    new Date().toISOString();
-
-  const finalized = await finalizeCrewTaskR4({
-    kind: bundle.task.kind,
-    projectId,
-    taskId,
-    assignmentId,
-    etag: latestEtag,
-    finishedAt,
+  let submission: CrewR4WorkSubmission = params.journal?.submission ?? {
+    batchId: params.batchId ?? uuidv4(), retryBatchId: params.retryBatchId, entries: params.entries,
     lateReason: params.lateReason ?? null,
-    zeroFindings: false,
-    resultIds: latestProgress.receivedIds,
-    progress: latestProgress,
+  };
+  const save = async (next: CrewR4WorkSubmission) => {
+    assertCurrent();
+    await params.journal?.save(next);
+    assertCurrent();
+    submission = next;
+  };
+  const replaceAttempt = async (attempt: CrewR4ResultAttempt) => {
+    const history = submission.attempts ?? [];
+    const index = history.findIndex(({ request }) => request.batchId === attempt.request.batchId);
+    await save({ ...submission, attempts: index < 0 ? [...history, attempt] :
+      history.map((item, i) => i === index ? attempt : item) });
+  };
+
+  const makeAttempt = async (
+    entries: M07ResultEntry[],
+    fileVersions: CrewR4ResultAttempt['fileVersions'],
+    batchId = uuidv4(),
+    idempotencyKey = batchId,
+  ): Promise<CrewR4ResultAttempt> => {
+    const request = serializeCrewR4ResultBatch({
+      assignmentId, deviceId: verifiedDeviceId, snapshotId: bundle.snapshotId,
+      revisionId: bundle.task.revisionId, timeAnchorId: bundle.timeAnchorId, batchId, entries,
+    });
+    const attempt = { request: JSON.parse(JSON.stringify(request)) as M07ResultBatchRequest, idempotencyKey, fileVersions };
+    await replaceAttempt(attempt);
+    return attempt;
+  };
+  const versionsFrom = (entries: M07ResultEntry[]) => Object.fromEntries(entries.map((entry) => {
+    const versions = [...(entry.before ?? []), ...(entry.after ?? [])].map((photo) => photo.fileVersion ?? '');
+    return [entry.clientResultId, versions.every(Boolean) ? versions : null];
+  }));
+
+  let batchResult: Awaited<ReturnType<typeof submitBatchAndInspectReceiptsR4>> | undefined;
+  let scoped: Awaited<ReturnType<typeof readScopedCrewR4Progress>> | undefined;
+
+  const runAttempt = async (attempt: CrewR4ResultAttempt, reconcileFirst: boolean) => {
+    if (attempt.request.assignmentId !== assignmentId || attempt.request.deviceId !== verifiedDeviceId ||
+      attempt.request.snapshotId !== bundle.snapshotId || attempt.request.revisionId !== bundle.task.revisionId ||
+      attempt.request.timeAnchorId !== bundle.timeAnchorId) throw Error('crew_results_pending');
+    batchResult = await submitBatchAndInspectReceiptsR4(projectId, taskId, attempt.request, attempt.idempotencyKey,
+      assertCurrent, bundle.round, reconcileFirst, attempt.receipts, async (receipts) => {
+        await replaceAttempt({ ...attempt, receipts });
+      }, params.assertDevice);
+    const attempts = submission.attempts?.map((item) => item.request.batchId === attempt.request.batchId
+      ? { ...item, reconciled: true } : item);
+    await save({ ...submission, attempts, receipts: mergeCrewR4Receipts(submission.receipts ?? [], batchResult.receipts) });
+    scoped = { data: batchResult.progress, etag: batchResult.progressEtag };
+  };
+
+  const previousAttempt = submission.attempts?.at(-1);
+  let preparedEntries: M07ResultEntry[] = [];
+  const outstanding = () => (submission.receipts ?? []).filter((receipt) => receipt.status === 'RETRY');
+  const allReceiptsRecorded = () => submission.entries.every((entry) =>
+    submission.receipts?.some((receipt) => receipt.clientResultId === entry.clientResultId));
+
+  if (previousAttempt && !previousAttempt.reconciled) {
+    await runAttempt(previousAttempt, true);
+  } else if (previousAttempt) {
+    scoped = await readScopedCrewR4Progress(bundle, assertCurrent, previousAttempt.request.batchId);
+    await save({ ...submission, receipts: readCrewR4DraftReceipts(submission, scoped.data) });
+    const retryFileVersion = params.readRetryFileVersion;
+    if (retryFileVersion && outstanding().length) {
+      const entries: M07ResultEntry[] = [];
+      const fileVersions: CrewR4ResultAttempt['fileVersions'] = {};
+      for (const receipt of outstanding()) {
+        if (receipt.code !== 'file_not_ready') continue;
+        const prior = submission.attempts?.findLast((attempt) =>
+          attempt.request.entries.some((entry) => entry.clientResultId === receipt.clientResultId));
+        const entry = prior?.request.entries.find((item) => item.clientResultId === receipt.clientResultId);
+        const baseline = prior?.fileVersions[receipt.clientResultId];
+        if (!entry || !baseline) continue;
+        const updated: string[] = [];
+        for (const photo of [...(entry.before ?? []), ...(entry.after ?? [])]) {
+          const version = await retryFileVersion(photo);
+          assertCurrent();
+          if (!version) break;
+          updated.push(version);
+        }
+        if (baseline.length === updated.length && baseline.some((version, index) => version !== updated[index])) {
+          entries.push(entry);
+          fileVersions[entry.clientResultId] = updated;
+        }
+      }
+      if (entries.length) await runAttempt(await makeAttempt(entries, fileVersions), false);
+    }
+  } else {
+    // Legacy rows can carry both old batch ids. Read both before using local evidence.
+    if (params.reconcileFirst) {
+      for (const batchId of [submission.batchId, submission.retryBatchId]) {
+        if (!batchId) continue;
+        scoped = await readScopedCrewR4Progress(bundle, assertCurrent, batchId);
+        const receipts = readCrewR4DraftReceipts(submission, scoped.data);
+        if (receipts.length) await save({ ...submission, receipts });
+      }
+    }
+    if (!(submission.receipts?.length)) {
+      await params.assertDevice?.();
+      assertCurrent();
+      preparedEntries = await prepareEntries(submission.entries);
+      await runAttempt(await makeAttempt(preparedEntries, versionsFrom(preparedEntries), submission.batchId,
+        params.idempotencyKey ?? submission.batchId), false);
+    }
+  }
+
+  const rejected = submission.receipts?.find((receipt) => receipt.status === 'REJECTED');
+  if (rejected) throw Error(rejected.code ?? 'crew_result_rejected');
+  if (outstanding().length) throw Error('crew_r4_retry_file_check_required');
+  const receivedIds = scoped?.data.receivedIds;
+  if (!scoped || !receivedIds || !allReceiptsRecorded() || submission.receipts?.some((receipt) =>
+    receipt.status !== 'ACCEPTED' || !receipt.resultId || !receivedIds.includes(receipt.resultId))) {
+    throw Error('crew_results_pending');
+  }
+  const latestProgress = params.journal ? scoped.data : withCrewFieldProgress(bundle, scoped.data, [{ submission }]);
+  const latestEtag = scoped.etag ?? params.etag;
+  if (params.skipFinalize || params.journal || latestProgress.submitted ||
+    latestProgress.pendingDefectIds.length > 0 || latestProgress.pendingVerificationTargetIds.length > 0) {
+    return { batchResult, progress: latestProgress, etag: latestEtag, finalized: null };
+  }
+
+  const lastEntry = preparedEntries.at(-1) ?? previousAttempt?.request.entries.at(-1);
+  const closingResultIds = bundle.task.kind === 'NORMAL' ? latestProgress.requiredResultIds : latestProgress.receivedIds;
+  const finishedAt = latestCrewProvenFinish(latestProgress, closingResultIds) ?? lastEntry?.finishedAt ??
+    computeSignedMaxCapturedAt(lastEntry?.after ?? lastEntry?.before ?? []) ?? new Date().toISOString();
+  const finalized = await finalizeCrewTaskR4({
+    kind: bundle.task.kind, projectId, taskId, assignmentId, etag: latestEtag,
+    finishedAt, lateReason: params.lateReason ?? null, zeroFindings: false,
+    resultIds: latestProgress.receivedIds, progress: latestProgress, idempotencyKey: params.finalizeKey,
   });
+  assertCurrent();
 
   return {
     batchResult,
@@ -785,6 +947,52 @@ export async function syncAndSubmitCrewTaskR4(params: SyncAndSubmitCrewTaskR4Par
     etag: finalized.etag,
     finalized,
   };
+}
+
+const activeCrewSync = new Set<string>();
+
+function crewSyncScope(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse) {
+  const { projectId, taskId, assignmentId } = bundle.task;
+  return JSON.stringify([identity.partition, projectId, taskId, assignmentId, bundle.round]);
+}
+
+function allCrewDraftResultsAccepted(submission: CrewR4WorkSubmission, receivedIds: string[]) {
+  return !!submission.entries.length && submission.entries.every((entry) =>
+    submission.receipts?.some((receipt) => receipt.clientResultId === entry.clientResultId &&
+      receipt.status === 'ACCEPTED' && receipt.resultId && receivedIds.includes(receipt.resultId)));
+}
+
+async function restoreCrewWorkProgress(
+  identity: QueueIdentity,
+  bundle: M05CrewTaskBundleResponse,
+  onlyWhenPending = false,
+) {
+  const rows = await listCrewR4WorkDraftRows(identity, bundle);
+  if (onlyWhenPending && !rows.some(({ draft }) => draft.submission) &&
+    !await crewR4FinalJournal(identity, bundle).read()) return null;
+  const scoped = await readScopedCrewR4Progress(bundle, () => crewReadGuard(identity));
+  for (const { rowKey, draft } of rows) {
+    if (!draft.submission) continue;
+    const receipts = readCrewR4DraftReceipts(draft.submission, scoped.data);
+    const submission = { ...draft.submission, receipts };
+    const terminal = draft.terminal || allCrewDraftResultsAccepted(submission, scoped.data.receivedIds);
+    const updated = { ...draft, submission, terminal: terminal || undefined };
+    if (JSON.stringify(updated) === JSON.stringify(draft)) continue;
+    await writeCrewR4WorkDraft(identity, bundle, rowKey, updated, draft);
+  }
+  return { data: withCrewFieldProgress(bundle, scoped.data, rows.map(({ draft }) => draft)), etag: scoped.etag };
+}
+
+function crewR4LateNotice(timing?: CrewR4Timing | null) {
+  return timing?.workLate || timing?.syncLate ? ' Máy chủ đã ghi nhận hồ sơ trễ.' : '';
+}
+
+function crewR4FinishNotice(kind: string, routeReleased: boolean, resultCount: number) {
+  if (kind === 'NORMAL') return routeReleased ? 'Đã nộp kết quả sửa chữa và tuyến đã mở khóa.' :
+    'Đã nộp kết quả sửa chữa. Giám sát sẽ xác nhận trước khi mở tuyến.';
+  if (kind === 'MEASURE') return 'Đã hoàn tất nhiệm vụ đo kiểm.';
+  if (kind === 'FIELD') return 'Đã hoàn tất xác minh hiện trường.';
+  return resultCount ? 'Đã hoàn tất chuyến khảo sát.' : 'Đã hoàn tất khảo sát (0 lỗi).';
 }
 
 export interface UseCrewR4TaskFlowState {
@@ -796,20 +1004,28 @@ export interface UseCrewR4TaskFlowState {
   registeredDevice: CrewR4ResolvedDevice | null;
   loading: boolean;
   busy: boolean;
+  readWorkDraft?: (rowKey: string) => Promise<CrewR4WorkDraft | null>;
+  readWorkFields?: (rowKey: string) => Promise<CrewR4WorkFields | null>;
+  saveWorkFields?: (rowKey: string, fields: CrewR4WorkFields) => Promise<void>;
+  captureWorkPhoto?: (photo: CameraCapturedPicture, metadata: CaptureMetadata | undefined, phase: CrewR4CapturePhase, omitGps: boolean, rowKey: string) => Promise<CrewR4WorkDraft>;
+  removeWorkPhoto?: (rowKey: string, captureOriginId: string) => Promise<CrewR4WorkDraft>;
+  confirmBeforePhotos?: (rowKey: string, mode: CrewR4RepairMode) => Promise<CrewR4WorkDraft>;
+  completeRepair?: (rowKey: string) => Promise<CrewR4WorkDraft>;
+  describeWorkPhotoError?: typeof crewR4WorkPhotoError;
   error: CrewR4ClassifiedError | null;
   notice: string | null;
   refresh: () => Promise<void>;
   accept: (options?: { isOnline?: boolean }) => Promise<void>;
   decline: (reason: string) => Promise<void>;
-  downloadBundle: (deps: Pick<PrepareBundleOfflineParams, 'downloadBytes'> & Partial<Pick<PrepareBundleOfflineParams, 'writeLocalFile' | 'sha256Bytes'>>) => Promise<void>;
+  downloadBundle: (deps: Pick<PrepareBundleOfflineParams, 'downloadBytes'> & Partial<Pick<PrepareBundleOfflineParams, 'writeLocalFile' | 'sha256Bytes' | 'onProgress'>>) => Promise<void>;
   loadProgress: () => Promise<void>;
-  completeSurveyZeroFindings: (finishedAt?: string, lateReason?: string | null) => Promise<void>;
-  submitNormalRound: (finishedAt?: string, lateReason?: string | null) => Promise<void>;
+  finishWork: () => Promise<void>;
   submitWorkResult: (params: {
     entries: M07ResultEntry[];
+    rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
 }
 
 export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4TaskFlowState {
@@ -825,8 +1041,10 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const [error, setError] = useState<CrewR4ClassifiedError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const mounted = useRef(true);
-  const admittedPhotosRef = useRef<Map<string, { admissionId: string; fileId: string }>>(new Map());
-  const pendingBatchRef = useRef<{ signature: string; batchId: string; idempotencyKey: string } | null>(null);
+  const operationLock = useRef(false);
+  const refreshGeneration = useRef(0);
+  const authScope = useAuthStore((state) => state.token ? currentQueueIdentity()?.scope ?? null : null);
+  const pendingAccept = useRef<{ assignmentId: string; key: string } | null>(null);
 
   useEffect(() => {
     mounted.current = true;
@@ -844,73 +1062,106 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
 
   const refresh = useCallback(async () => {
     if (!projectId || !taskId) return;
+    const identity = currentQueueIdentity();
+    const scope = getScope();
+    const generation = ++refreshGeneration.current;
+    const isCurrent = () => mounted.current && generation === refreshGeneration.current &&
+      !!identity && sameQueueIdentity(identity);
     setLoading(true);
     setError(null);
+    if (!identity || !scope) {
+      setLoading(false);
+      return;
+    }
+    const readStored = async () => {
+      try {
+        const port = await openDefaultCrewR4SqlitePort();
+        const offline = await readCrewTaskOfflineStateR4(port, scope, projectId, taskId);
+        return offline.record?.bundle.task.crewId === identity.actor ? offline : null;
+      } catch {
+        return null;
+      }
+    };
     try {
       const res = await getCrewTaskDetailR4(projectId, taskId);
-      if (!mounted.current) return;
+      if (!isCurrent()) return;
+      if (res.data.crewId !== identity.actor || res.data.projectId !== projectId || res.data.taskId !== taskId) {
+        throw Error('assignment_revoked');
+      }
+      const offline = await readStored();
+      if (!isCurrent()) return;
+      const stored = offline?.record;
+      const sameSource = stored?.assignmentId === res.data.assignmentId && stored.bundle.task.version === res.data.version;
       setDetail(res.data);
       setEtag(res.etag);
-      const scope = getScope();
-      if (scope) {
+      setBundleRecord(sameSource ? stored : null);
+      setMissingFileIds(sameSource ? (offline?.missingFileIds ?? []) : []);
+      setProgress((prior) => prior?.version === res.data.version && prior.assignmentId === res.data.assignmentId ? prior : null);
+      if (stored?.assignmentId === res.data.assignmentId && detectCrewR4Online() &&
+        !activeCrewSync.has(crewSyncScope(identity, stored.bundle))) {
         try {
-          const port = await openDefaultCrewR4SqlitePort();
-          const offline = await readCrewTaskOfflineStateR4(port, scope, projectId, taskId);
-          if (mounted.current) {
-            setBundleRecord(offline.record);
-            setMissingFileIds(offline.missingFileIds);
+          const reconciled = sameSource && res.data.actions.includes('WORK')
+            ? await restoreCrewWorkProgress(identity, stored.bundle, true)
+            : await crewR4FinalJournal(identity, stored.bundle).read()
+              ? await readScopedCrewR4Progress(stored.bundle, () => crewReadGuard(identity))
+              : null;
+          if (!isCurrent() || !reconciled) return;
+          setProgress(reconciled.data);
+          if (reconciled.data.submitted) {
+            setNotice(crewR4FinishNotice(stored.bundle.task.kind, reconciled.data.routeReleased, reconciled.data.receivedIds.length) +
+              crewR4LateNotice(reconciled.data.timing));
           }
         } catch {
-          // Local store read failure leaves readiness INCOMPLETE until re-downloaded.
+          if (isCurrent()) setNotice('Chưa đối soát được hồ sơ. Dữ liệu đã lưu trên thiết bị vẫn được giữ nguyên.');
         }
       }
     } catch (err) {
-      if (!mounted.current) return;
+      if (!isCurrent()) return;
       const classified = classifyCrewR4Error(err);
-      const scope = getScope();
-      let restoredOffline = false;
-      if (scope) {
-        try {
-          const port = await openDefaultCrewR4SqlitePort();
-          const offline = await readCrewTaskOfflineStateR4(port, scope, projectId, taskId);
-          if (mounted.current && offline.record) {
-            restoredOffline = true;
-            setBundleRecord(offline.record);
-            setDetail(detailFromStoredBundle(offline.record));
-            setEtag(
-              offline.record.etag ??
-                (offline.record.bundle.task.version ? `"${offline.record.bundle.task.version}"` : null),
-            );
-            setMissingFileIds(offline.missingFileIds);
-            if (offline.offlineReady) {
-              setError(null);
-              setNotice('Đang hiển thị gói nhiệm vụ đã lưu và xác minh ngoại tuyến trên thiết bị.');
-            } else {
-              setError(null);
-              setNotice(
-                `Thiếu hoặc sai kiểm tra ${offline.missingFileIds.length} tệp tham chiếu cần tải lại khi có mạng. Dữ liệu đã thu trên thiết bị vẫn được giữ nguyên.`,
-              );
-            }
-          }
-        } catch {
-          // Ignore offline fallback error.
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (classified.code !== 'assignment_revoked' && (status == null || status >= 500)) {
+        const offline = await readStored();
+        if (!isCurrent()) return;
+        if (offline?.record) {
+          const { record, missingFileIds: missing } = offline;
+          setBundleRecord(record);
+          setDetail(detailFromStoredBundle(record));
+          setEtag(record.etag ?? `"${record.bundle.task.version}"`);
+          setMissingFileIds(missing);
+          setNotice(offline.offlineReady
+            ? 'Đang hiển thị gói nhiệm vụ đã lưu và xác minh ngoại tuyến trên thiết bị.'
+            : `Thiếu hoặc sai kiểm tra ${missing.length} tệp tham chiếu cần tải lại khi có mạng. Dữ liệu đã thu trên thiết bị vẫn được giữ nguyên.`);
+          return;
         }
       }
-      if (!restoredOffline) {
-        setError(classified);
-      }
+      setDetail(null);
+      setEtag(null);
+      setBundleRecord(null);
+      setProgress(null);
+      setMissingFileIds([]);
+      setError(classified);
     } finally {
-      if (mounted.current) setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [projectId, taskId, getScope]);
 
   useEffect(() => {
+    setDetail(null);
+    setEtag(null);
+    setBundleRecord(null);
+    setProgress(null);
+    setMissingFileIds([]);
+    setRegisteredDevice(null);
+    setNotice(null);
+    pendingAccept.current = null;
     void refresh();
-  }, [refresh]);
+    return () => { refreshGeneration.current++; };
+  }, [authScope, refresh]);
 
   const accept = useCallback(
     async (options: { isOnline?: boolean } = {}) => {
-      if (!detail || busy) return;
+      if (!detail || busy || operationLock.current || !detail.actions.includes('ACCEPT') || detail.state !== 'OFFERED') return;
+      operationLock.current = true;
       setBusy(true);
       setError(null);
       setNotice(null);
@@ -919,8 +1170,13 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         if (!online) {
           throw new Error('crew_r4_accept_online_only');
         }
-        const resolved = await resolveRegisteredCrewR4Device(projectId, { isOnline: online });
+        const identity = currentQueueIdentity();
+        if (!identity || detail.crewId !== identity.actor) throw Error('crew_session_invalid');
+        const resolved = await resolveRegisteredCrewR4Device(projectId, { isOnline: online, identity });
+        crewReadGuard(identity);
         if (!mounted.current) return;
+        pendingAccept.current ??= { assignmentId: detail.assignmentId, key: uuidv4() };
+        if (pendingAccept.current.assignmentId !== detail.assignmentId) pendingAccept.current = { assignmentId: detail.assignmentId, key: uuidv4() };
         setRegisteredDevice(resolved);
         const res = await acceptAndReconcileCrewTaskR4({
           projectId,
@@ -929,7 +1185,11 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           deviceId: resolved.deviceId,
           etag,
           isOnline: online,
+          idempotencyKey: pendingAccept.current.key,
+          assertCurrent: () => crewReadGuard(identity),
         });
+        crewReadGuard(identity);
+        pendingAccept.current = null;
         if (!mounted.current) return;
         setEtag(res.etag);
         setNotice(
@@ -941,6 +1201,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       } catch (err) {
         if (mounted.current) setError(classifyCrewR4Error(err));
       } finally {
+        operationLock.current = false;
         if (mounted.current) setBusy(false);
       }
     },
@@ -949,7 +1210,9 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
 
   const decline = useCallback(
     async (reason: string) => {
-      if (!detail || busy) return;
+      if (!detail || busy || operationLock.current || detail.state !== 'OFFERED' ||
+        detail.transferCount > 0 || !detail.actions.includes('DECLINE')) return;
+      operationLock.current = true;
       setBusy(true);
       setError(null);
       setNotice(null);
@@ -967,6 +1230,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       } catch (err) {
         if (mounted.current) setError(classifyCrewR4Error(err));
       } finally {
+        operationLock.current = false;
         if (mounted.current) setBusy(false);
       }
     },
@@ -976,15 +1240,21 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const downloadBundle = useCallback(
     async (
       deps: Pick<PrepareBundleOfflineParams, 'downloadBytes'> &
-        Partial<Pick<PrepareBundleOfflineParams, 'writeLocalFile' | 'sha256Bytes'>>,
+        Partial<Pick<PrepareBundleOfflineParams, 'writeLocalFile' | 'sha256Bytes' | 'onProgress'>>,
     ) => {
       const assignmentId = detail?.assignmentId ?? bundleRecord?.assignmentId;
       const scope = getScope();
-      if (!assignmentId || !scope || busy) return;
+      if (!assignmentId || !scope || busy || operationLock.current || !detail ||
+        !['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(detail.state.toUpperCase()) ||
+        !detail.actions.some(action => action === 'DOWNLOAD' || action === 'WORK')) return;
+      operationLock.current = true;
       setBusy(true);
       setError(null);
       setNotice(null);
       try {
+        const identity = currentQueueIdentity();
+        if (!identity || detail?.crewId !== identity.actor) throw Error('crew_session_invalid');
+        const device = await resolveRegisteredCrewR4Device(projectId, { identity });
         const port = await openDefaultCrewR4SqlitePort();
         const res = await prepareCrewTaskBundleOfflineR4({
           port,
@@ -993,7 +1263,13 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           taskId,
           assignmentId,
           ...deps,
+          assertCurrent: () => crewReadGuard(identity),
+          verifySource: async (bundle, bundleEtag) => {
+            if (!bundle.round) throw Error('offline_r4_source_invalid');
+            await saveCrewR4BundleSource(identity, projectId, device.registrationId, { ...bundle, round: bundle.round }, bundleEtag);
+          },
         });
+        crewReadGuard(identity);
         if (!mounted.current) return;
         setBundleRecord(res.record);
         setDetail((prev) => prev ?? detailFromStoredBundle(res.record));
@@ -1006,6 +1282,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       } catch (err) {
         if (mounted.current) setError(classifyCrewR4Error(err));
       } finally {
+        operationLock.current = false;
         if (mounted.current) setBusy(false);
       }
     },
@@ -1013,137 +1290,259 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   );
 
   const loadProgress = useCallback(async () => {
+    const bundle = bundleRecord?.bundle;
     const assignmentId = detail?.assignmentId ?? bundleRecord?.assignmentId;
-    if (!assignmentId || busy) return;
+    const identity = currentQueueIdentity();
+    if (!assignmentId || !identity || busy || operationLock.current) return;
+    operationLock.current = true;
     setBusy(true);
     setError(null);
     try {
-      const res = await getCrewTaskProgressR4(projectId, taskId, { assignmentId });
-      if (!mounted.current) return;
+      crewReadGuard(identity);
+      const res = bundle && bundle.task.assignmentId === assignmentId && bundle.task.crewId === identity.actor
+        ? await restoreCrewWorkProgress(identity, bundle)
+        : await getCrewTaskProgressR4(projectId, taskId, { assignmentId });
+      crewReadGuard(identity);
+      if (!mounted.current || !res) return;
+      if (res.data.assignmentId !== assignmentId || res.data.taskId !== taskId) throw Error('crew_results_pending');
       setProgress(res.data);
       setEtag(res.etag ?? etag);
     } catch (err) {
-      if (mounted.current) setError(classifyCrewR4Error(err));
+      if (mounted.current && sameQueueIdentity(identity)) setError(classifyCrewR4Error(err));
     } finally {
+      operationLock.current = false;
       if (mounted.current) setBusy(false);
     }
   }, [detail, bundleRecord, busy, projectId, taskId, etag]);
 
-  const completeSurveyZeroFindings = useCallback(
-    async (finishedAt = new Date().toISOString(), lateReason: string | null = null) => {
-      if (!detail || busy) return;
-      setBusy(true);
-      setError(null);
-      try {
-        const res = await finalizeCrewTaskR4({
-          kind: detail.kind,
-          projectId,
-          taskId,
-          assignmentId: detail.assignmentId,
-          etag,
-          finishedAt,
-          lateReason,
-          zeroFindings: true,
-          resultIds: [],
-        });
-        if (!mounted.current) return;
-        setEtag(res.etag);
-        setNotice('Đã hoàn tất khảo sát (0 lỗi).');
-        await refresh();
-      } catch (err) {
-        if (mounted.current) setError(classifyCrewR4Error(err));
-      } finally {
-        if (mounted.current) setBusy(false);
-      }
-    },
-    [detail, busy, projectId, taskId, etag, refresh],
-  );
+  const getWorkContext = useCallback(() => {
+    const identity = currentQueueIdentity();
+    const bundle = bundleRecord?.bundle;
+    if (!identity || !bundle || !bundleRecord?.offlineReady || detail?.crewId !== identity.actor ||
+      detail.version !== bundle.task.version || detail.projectId !== projectId || detail.taskId !== taskId ||
+      detail.assignmentId !== bundle.task.assignmentId || !detail.actions.includes('WORK')) throw Error('offline_r4_source_required');
+    return { identity, bundle };
+  }, [bundleRecord, detail, projectId, taskId]);
 
-  const submitNormalRound = useCallback(
-    async (finishedAt = new Date().toISOString(), lateReason: string | null = null) => {
-      if (!detail || !progress || busy) return;
-      setBusy(true);
-      setError(null);
-      try {
-        const res = await finalizeCrewTaskR4({
-          kind: 'NORMAL',
-          projectId,
-          taskId,
-          assignmentId: detail.assignmentId,
-          etag: etag ?? progress.version,
-          finishedAt,
-          lateReason,
-          progress,
-        });
-        if (!mounted.current) return;
-        setEtag(res.etag);
-        setNotice(
-          res.data.routeReleased
-            ? 'Đã nộp kết quả sửa chữa và tuyến đã mở khóa.'
-            : 'Đã nộp kết quả sửa chữa. Tuyến vẫn khóa cho đến khi Giám sát xác nhận.',
-        );
+  const finishWork = useCallback(async () => {
+    if (busy || operationLock.current || !detail || !['SURVEY', 'MEASURE', 'FIELD', 'NORMAL'].includes(detail.kind)) return;
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    let scope: string | null = null;
+    let identity: QueueIdentity | undefined;
+    try {
+      const work = getWorkContext();
+      identity = work.identity;
+      const { bundle } = work;
+      const key = crewSyncScope(identity, bundle);
+      if (activeCrewSync.has(key)) throw Error('crew_work_busy');
+      activeCrewSync.add(key);
+      scope = key;
+      const drafts = await listCrewR4WorkDrafts(identity, bundle);
+      const result = await finishCrewWorkR4({
+        bundle, drafts, journal: crewR4FinalJournal(identity, bundle),
+        assertCurrent: () => crewReadGuard(work.identity),
+      });
+      if (mounted.current) {
+        const count = bundle.task.kind === 'NORMAL' ? result.progress.requiredResultIds.length : result.progress.receivedIds.length;
+        const routeReleased = result.completion?.data.routeReleased ?? result.progress.routeReleased;
+        const timing = result.completion?.data.timing ?? result.progress.timing;
+        setProgress(result.progress);
+        setEtag(result.etag ?? etag);
+        setNotice(crewR4FinishNotice(bundle.task.kind, routeReleased, count) +
+          crewR4LateNotice(timing));
         await refresh();
-      } catch (err) {
-        if (mounted.current) setError(classifyCrewR4Error(err));
-      } finally {
-        if (mounted.current) setBusy(false);
       }
-    },
-    [detail, progress, busy, projectId, taskId, etag, refresh],
-  );
+    } catch (err) {
+      if (mounted.current && (!identity || sameQueueIdentity(identity))) setError(classifyCrewR4Error(err));
+    } finally {
+      if (scope) activeCrewSync.delete(scope);
+      operationLock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }, [detail, busy, getWorkContext, etag, refresh]);
 
-  const submitWorkResult = useCallback(
-    async (params: { entries: M07ResultEntry[]; lateReason?: string | null; skipFinalize?: boolean }) => {
-      if (!bundleRecord?.bundle || busy) return;
-      setBusy(true);
-      setError(null);
-      setNotice(null);
-      try {
-        let verifiedDeviceId = registeredDevice?.deviceId ?? null;
-        if (!verifiedDeviceId) {
-          const identity = currentQueueIdentity();
-          if (identity) {
-            const probe = await inspectOfflineDevice(identity);
-            verifiedDeviceId = probe.deviceId ?? null;
+  const readWorkDraft = useCallback(async (rowKey: string) => {
+    const { identity, bundle } = getWorkContext();
+    return readCrewR4WorkDraft(identity, bundle, rowKey);
+  }, [getWorkContext]);
+
+  const readWorkFields = useCallback(async (rowKey: string) => {
+    const { identity, bundle } = getWorkContext();
+    return readCrewR4WorkFields(identity, bundle, rowKey);
+  }, [getWorkContext]);
+
+  const getEditableWorkContext = useCallback(async () => {
+    const { identity, bundle } = getWorkContext();
+    if (activeCrewSync.has(crewSyncScope(identity, bundle)) || await crewR4FinalJournal(identity, bundle).read()) {
+      throw Error('crew_r4_finish_pending');
+    }
+    crewReadGuard(identity);
+    return { identity, bundle };
+  }, [getWorkContext]);
+
+  const saveWorkFields = useCallback(async (rowKey: string, fields: CrewR4WorkFields) => {
+    const { identity, bundle } = await getEditableWorkContext();
+    return writeCrewR4WorkFields(identity, bundle, rowKey, fields);
+  }, [getEditableWorkContext]);
+
+  const captureWorkPhoto = useCallback(async (
+    photo: CameraCapturedPicture, metadata: CaptureMetadata | undefined, phase: CrewR4CapturePhase, omitGps: boolean, rowKey: string,
+  ) => {
+    if (operationLock.current) throw Error('crew_work_busy');
+    operationLock.current = true;
+    try {
+      const { identity, bundle } = await getEditableWorkContext();
+      const journal = await openOfflineJournal(identity);
+      const source = await journal.readR4TaskSource(projectId, taskId);
+      crewReadGuard(identity);
+      if (!source || source.snapshotId !== bundle.snapshotId || source.assignmentId !== bundle.task.assignmentId ||
+        source.round !== bundle.round || source.taskVersion !== bundle.task.version) throw Error('offline_r4_source_required');
+      return await stageCrewR4WorkPhoto({ identity, bundle, rowKey,
+        registrationId: source.deviceRegistrationId, phase, omitGps, photo, metadata });
+    } finally {
+      operationLock.current = false;
+    }
+  }, [getEditableWorkContext, projectId, taskId]);
+
+  const updateWorkCaptureSet = useCallback(async (update: () => Promise<CrewR4WorkDraft>) => {
+    if (operationLock.current) throw Error('crew_work_busy');
+    operationLock.current = true;
+    try {
+      return await update();
+    } finally {
+      operationLock.current = false;
+    }
+  }, []);
+
+  const removeWorkPhoto = useCallback((rowKey: string, captureOriginId: string) => updateWorkCaptureSet(async () => {
+    const { identity, bundle } = await getEditableWorkContext();
+    return removeCrewR4WorkPhoto(identity, bundle, rowKey, captureOriginId);
+  }), [getWorkContext, updateWorkCaptureSet]);
+
+  const confirmBeforePhotos = useCallback((rowKey: string, mode: CrewR4RepairMode) => updateWorkCaptureSet(async () => {
+    const { identity, bundle } = await getEditableWorkContext();
+    return confirmCrewR4BeforePhotos(identity, bundle, rowKey, mode);
+  }), [getWorkContext, updateWorkCaptureSet]);
+
+  const completeRepair = useCallback((rowKey: string) => updateWorkCaptureSet(async () => {
+    const { identity, bundle } = await getEditableWorkContext();
+    return completeCrewR4Repair(identity, bundle, rowKey);
+  }), [getWorkContext, updateWorkCaptureSet]);
+
+  const submitWorkResult = useCallback(async (params: {
+    entries: M07ResultEntry[];
+    rowKey?: string;
+    lateReason?: string | null;
+    skipFinalize?: boolean;
+  }) => {
+    if (busy || operationLock.current) return false;
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    let scope: string | null = null;
+    let identity: QueueIdentity | undefined;
+    try {
+      const work = getWorkContext();
+      identity = work.identity;
+      const { bundle } = work;
+      const key = crewSyncScope(identity, bundle);
+      if (activeCrewSync.has(key)) throw Error('crew_work_busy');
+      activeCrewSync.add(key);
+      scope = key;
+
+      const rowKey = params.rowKey ?? 'main';
+      const assertCurrent = () => crewReadGuard(work.identity);
+      if (await crewR4FinalJournal(identity, bundle).read()) throw Error('crew_r4_finish_pending');
+      const existing = await readCrewR4WorkDraft(identity, bundle, rowKey);
+      if (!existing || existing.terminal) throw Error('crew_signed_photo_required');
+      if (!existing.submission) assertCrewR4NewWorkSubmission(bundle, rowKey, existing, params.entries);
+      const submission = existing.submission ?? { batchId: uuidv4(), entries: params.entries, lateReason: params.lateReason ?? null };
+      let draft = existing.submission ? existing : { ...existing, submission };
+      if (!existing.submission) await writeCrewR4WorkDraft(identity, bundle, rowKey, draft, existing);
+      assertCurrent();
+      if (!detectCrewR4Online()) {
+        setNotice('Đã lưu hồ sơ trên thiết bị. Mở lại để gửi khi có mạng.');
+        return false;
+      }
+
+      let deviceVerified = false;
+      const result = await syncAndSubmitCrewTaskR4({
+        bundle, verifiedDeviceId: bundle.deviceId, etag, entries: submission.entries,
+        lateReason: submission.lateReason, skipFinalize: true,
+        reconcileFirst: !!existing.submission && !existing.submission.attempts?.length &&
+          !!existing.submission.retryBatchId,
+        assertCurrent,
+        assertDevice: async () => {
+          if (deviceVerified) return;
+          const device = await resolveRegisteredCrewR4Device(projectId, { identity: work.identity });
+          assertCurrent();
+          if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
+          deviceVerified = true;
+        },
+        resolvePhotos: entry => verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry),
+        readRetryFileVersion: async (photo) => {
+          assertCurrent();
+          const capture = draft.captures.find(({ evidence }) => evidence.captureOriginId === photo.captureOriginId);
+          if (!capture) return null;
+          const metadata = await getCrewFileMetadata(photo.fileId).catch((error: unknown) => {
+            assertCurrent();
+            if ((error as { response?: { status?: number } })?.response?.status === 404) return null;
+            throw error;
+          });
+          assertCurrent();
+          if (!metadata || metadata.id !== photo.fileId || metadata.status !== 'VERIFIED' ||
+            metadata.checksumSha256 !== capture.vault.checksumSha256 || metadata.sizeBytes !== capture.vault.sizeBytes ||
+            metadata.mediaType !== 'image/jpeg') return null;
+          return metadata.version?.trim() || null;
+        },
+        journal: { submission, save: async (updated) => {
+          const next = { ...draft, submission: updated };
+          if (JSON.stringify(next) === JSON.stringify(draft)) return;
+          await writeCrewR4WorkDraft(work.identity, bundle, rowKey, next, draft);
+          draft = next;
+        } },
+      });
+      await writeCrewR4WorkDraft(identity, bundle, rowKey, { ...draft, terminal: true }, draft);
+      const allDrafts = await listCrewR4WorkDrafts(identity, bundle);
+      const latest = withCrewFieldProgress(bundle, result.progress, allDrafts);
+      assertCurrent();
+      if (!mounted.current) return true;
+      setProgress(latest);
+      setEtag(result.etag ?? etag);
+      const timing = draft.submission?.receipts?.find((receipt) => receipt.timing?.workLate || receipt.timing?.syncLate)?.timing;
+      setNotice('Đã gửi kết quả và đối soát tiến độ.' + crewR4LateNotice(timing));
+      if (!params.skipFinalize && latest.pendingDefectIds.length === 0 && latest.pendingVerificationTargetIds.length === 0 &&
+        !allDrafts.some((item) => !item.terminal && (item.submission || item.captures.length))) {
+        try {
+          const finished = await finishCrewWorkR4({
+            bundle, drafts: allDrafts, journal: crewR4FinalJournal(identity, bundle), assertCurrent,
+            lateReason: submission.lateReason,
+          });
+          if (mounted.current) {
+            const release = finished.completion?.data.routeReleased ?? finished.progress.routeReleased;
+            const finishedTiming = finished.completion?.data.timing ?? finished.progress.timing ?? timing;
+            setNotice(crewR4FinishNotice(bundle.task.kind, release, finished.progress.receivedIds.length) +
+              crewR4LateNotice(finishedTiming));
+            await refresh();
           }
+        } catch (err) {
+          if (mounted.current && sameQueueIdentity(identity)) setError(classifyCrewR4Error(err));
         }
-        if (!verifiedDeviceId) {
-          verifiedDeviceId = bundleRecord.bundle.deviceId;
-        }
-        const signature = JSON.stringify(params.entries.map((e) => e.clientResultId));
-        if (!pendingBatchRef.current || pendingBatchRef.current.signature !== signature) {
-          const batchId = uuidv4();
-          pendingBatchRef.current = { signature, batchId, idempotencyKey: batchId };
-        }
-        const res = await syncAndSubmitCrewTaskR4({
-          bundle: bundleRecord.bundle,
-          verifiedDeviceId,
-          etag,
-          entries: params.entries,
-          batchId: pendingBatchRef.current.batchId,
-          idempotencyKey: pendingBatchRef.current.idempotencyKey,
-          lateReason: params.lateReason ?? null,
-          admittedPhotos: admittedPhotosRef.current,
-          skipFinalize: params.skipFinalize,
-        });
-        if (!mounted.current) return;
-        pendingBatchRef.current = null;
-        setProgress(res.progress);
-        setEtag(res.etag ?? etag);
-        setNotice(
-          res.finalized
-            ? 'Đã gửi và chốt hồ sơ nhiệm vụ thành công.'
-            : 'Đã gửi kết quả lên máy chủ và đối soát tiến độ.',
-        );
-        await refresh();
-      } catch (err) {
-        if (mounted.current) setError(classifyCrewR4Error(err));
-      } finally {
-        if (mounted.current) setBusy(false);
       }
-    },
-    [bundleRecord, busy, registeredDevice, etag, refresh],
-  );
+      return true;
+    } catch (err) {
+      if (mounted.current && (!identity || sameQueueIdentity(identity))) setError(classifyCrewR4Error(err));
+      return false;
+    } finally {
+      if (scope) activeCrewSync.delete(scope);
+      operationLock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }, [busy, getWorkContext, projectId, etag, refresh]);
 
   return {
     detail,
@@ -1154,6 +1553,14 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     registeredDevice,
     loading,
     busy,
+    readWorkDraft,
+    readWorkFields,
+    saveWorkFields,
+    captureWorkPhoto,
+    removeWorkPhoto,
+    confirmBeforePhotos,
+    completeRepair,
+    describeWorkPhotoError: crewR4WorkPhotoError,
     error,
     notice,
     refresh,
@@ -1161,8 +1568,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     decline,
     downloadBundle,
     loadProgress,
-    completeSurveyZeroFindings,
-    submitNormalRound,
+    finishWork,
     submitWorkResult,
   };
 }

@@ -13,7 +13,7 @@ import {CrewTaskBoundary,crewStatusLabel} from './tasks';
 import {warmColors as colors,radius,spacing,warmTypography as typography} from '../../src/design-tokens';
 export default function CrewRepairProgressScreen(){
   const router = useRouter();
- return <CrewTaskBoundary operational={false}>{task=><SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Theo dõi thi công" showBack onBack={()=>router.back()}/>}>
+ return <CrewTaskBoundary operational={false}>{task=><SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Theo dõi thi công" subtitle="" showBack onBack={()=>router.back()}/>}>
  <CrewContentTransition ready>
  <Card style={styles.summary}>
  <View style={styles.identity}><DisplayCodeText value={task.wo_code || task.id} style={styles.code} label={crewTaskDisplayCode(task)} /></View>

@@ -67,6 +67,8 @@ export function ReporterLocationMap({ coords, height = 180 }: ReporterLocationMa
             markers: mapProps.markers,
             circles: mapProps.circles,
             interactive: true,
+            // Leave the full pin and its label to the left of the three pairs of controls.
+            fitPadding: height < 335 ? { top: 68, bottom: 24, left: 16, right: 176 } : undefined,
             fallbackSummary,
             offlineBannerText: 'Chưa tải được nền bản đồ. Tọa độ vẫn được giữ.',
           })

@@ -3,14 +3,15 @@ import { DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import React, { useState } from 'react';
-import { ImageBackground, ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
+import { AppHeader } from '../../src/components/AppHeader';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Card } from '../../src/components/Card';
 import { Chip } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
-import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
@@ -253,18 +254,7 @@ export default function DroneWorkPackageScreen() {
       <SafeAreaScreen appearance="operator"
         scroll
         header={
-          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              accessibilityLabel="Quay lại"
-              hitSlop={8}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            >
-              <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
-            </Pressable>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Gói công việc</Text>
-          </ImageBackground>
+          <AppHeader title="Gói công việc" subtitle="" variant="operatorCompact" showBack showProfile={false} onBack={() => router.back()} />
         }
       >
         {renderBody()}
@@ -369,38 +359,11 @@ const styles = StyleSheet.create({
   infoValue: {
     color:colors.neutral, flexGrow:1, flexBasis:160, flexShrink:1, fontFamily:'Roboto-Medium', textAlign:'right',
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.sm,
-    backgroundColor: reporterTerrain.header,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  topBarTitle: {
-    flex: 1, minWidth: 0,
-    color: reporterTerrain.onHeader,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: reporterTerrain.headerPressed,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
   technicalToggle: {
     minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-  },
-  pressed: {
-    opacity: 0.7,
   },
 });

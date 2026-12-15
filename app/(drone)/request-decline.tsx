@@ -199,7 +199,7 @@ export default function DroneRequestDeclineScreen() {
             router.replace(
               detail
                 ? `${DRONE_REQUEST_DETAIL}?taskId=${encodeURIComponent(detail.id)}`
-                : DRONE_REQUESTS,
+                : `${DRONE_REQUESTS}?mode=legacy`,
             )
           }
           style={styles.secondaryButton}

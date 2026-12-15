@@ -39,7 +39,7 @@ test('own-report cards show short code, bounded description, date, evidence coun
  assert.match(text(s),/#HH-89E9B452/);
  assert.ok(!text(s).includes(id));
  assert.doesNotMatch(text(s),/%|hoàn thành|tiến độ/i);
- assert.equal(s.nodes().filter(n=>n.type==='InputField'||n.type==='TextInput').length,0);s.unmount();
+ assert.equal(s.nodes().filter(n=>n.type==='TextInput'&&n.props.accessibilityLabel==='Tìm mã hoặc mô tả phản ánh').length,1);s.unmount();
 });
 for(const [routingStatus,label] of [['ASSIGNED','Đã phân tuyến'],['UNASSIGNED','Chưa phân tuyến'],['FUTURE','Chưa có thông tin phân tuyến'],[undefined,'Chưa có thông tin phân tuyến']]){
  test(`card routing stays neutral for ${routingStatus}`,()=>{
@@ -51,13 +51,13 @@ test('card opens real UUID and refresh/pagination remain explicit actions',async
  const f=fixture('track',{hasNextPage:true});const {s}=f;
  assert.equal(f.more(),0);cards(s)[0].props.onPress();
  assert.equal(s.nav[0].pathname,'/(reporter)/report-detail');assert.equal(s.nav[0].params.reportId,id);
- const header=s.nodes().find(n=>n.type==='ReporterHeader');const refresh=()=>header.props.rightAction;
+ const refresh=()=>s.nodes().find(n=>n.props.testID==='refresh-reports');
  assert.equal(refresh().props.testID,'refresh-reports');assert.equal(refresh().props.accessibilityLabel,'Làm mới phản ánh');
  assert.doesNotMatch(text(s),/Các phản ánh bạn đã gửi/);
  const before=f.refreshes();refresh().props.onPress();assert.equal(f.refreshes(),before+1);
  await s.press('Tải thêm phản ánh');assert.equal(f.more(),1);
  f.result.isFetching=true;s.render();assert.equal(s.nodes().find(n=>n.props.title==='Tải thêm phản ánh').props.disabled,true);
- const busy=s.nodes().find(n=>n.type==='ReporterHeader').props.rightAction;
+ const busy=refresh();
  assert.equal(busy.props.disabled,true);assert.equal(busy.props.accessibilityState.busy,true);
  s.unmount();
 });

@@ -7,7 +7,7 @@ test('Operator list exposes busy refresh while retaining loaded tasks', async ()
   const next = deferred();
   let reads = 0;
   const s = drone('requests', { listOperatorSurveyTasksReal: () => ++reads === 1
-    ? Promise.resolve({ items: [task], nextCursor: null }) : next.promise });
+    ? Promise.resolve({ items: [task], nextCursor: null }) : next.promise }, { params: { mode: 'legacy' } });
   s.render(); await s.flush();
   const refresh = () => s.nodes().find(n => n.props.accessibilityLabel === 'Làm mới nhiệm vụ');
   assert.equal(refresh().props.disabled, false);
@@ -23,7 +23,7 @@ test('Operator list exposes busy refresh while retaining loaded tasks', async ()
 });
 
 test('Operator initial list error has one retry surface instead of duplicate alerts', async () => {
-  const s = drone('requests', { listOperatorSurveyTasksReal: async () => { throw Error('offline'); } });
+  const s = drone('requests', { listOperatorSurveyTasksReal: async () => { throw Error('offline'); } }, { params: { mode: 'legacy' } });
   s.render(); await s.flush();
   assert.equal(s.nodes().filter(n => n.type === 'EmptyState' && n.props.actionLabel === 'Thử lại').length, 1);
   assert.equal(s.nodes().filter(n => n.props.accessibilityRole === 'alert').length, 0);

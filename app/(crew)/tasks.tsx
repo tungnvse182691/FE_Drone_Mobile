@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -31,8 +31,7 @@ import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
-import { warmColors as colors, radius, spacing, warmTypography as typography, crewCompact } from '../../src/design-tokens';
-import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
+import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
@@ -424,7 +423,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
   const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
   const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
   const reassigned = isCrewAssignmentEnded(query.error) || (query.error as Error | null)?.message === 'field_assignment_reassigned';
-  if (reassigned && pathname.endsWith('/field-review')) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ hiện trường" showBack fallbackRoute="/(crew)/tasks" />}>
+  if (reassigned && pathname.endsWith('/field-review')) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Hồ sơ hiện trường" subtitle="" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
         <MaterialIcons name="swap-horiz" size={24} color={colors.brandGold}/>
@@ -434,7 +433,7 @@ export function CrewTaskBoundary(props: TaskBoundaryProps) {
       <Button appearance="warm" variant="secondary" title="Xem nháp đã lưu" onPress={() => router.push({ pathname: CREW_SYNC_DETAILS, params: { section: 'drafts' } })}/>
     </Card>
   </SafeAreaScreen>;
-  if (!task || blocked) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
+  if (!task || blocked) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Nhiệm vụ" subtitle="" showBack fallbackRoute="/(crew)/tasks" />}>
     <Card style={{ gap: spacing.md, marginBottom: spacing.md }}>
       <MaterialIcons name={readUnavailable ? 'cloud-off' : 'assignment'} size={28} color={colors.secondary} />
       <Text style={[typography.titleLg, { color: colors.neutral }]}>{reassigned ? CREW_ASSIGNMENT_ENDED : blocked ? 'Chưa thể thao tác' : readUnavailable ? 'Chưa có dữ liệu để mở nhiệm vụ' : query.isError ? 'Chưa mở được nhiệm vụ' : 'Thông tin nhiệm vụ'}</Text>
@@ -503,18 +502,74 @@ const ACCEPTANCE_FILTERS = [
   { key: 'SUPPLEMENTREQUIRED', label: 'Cần bổ sung' },
 ] as const;
 
+function crewDueTime(value?: string | null) {
+  const time = value ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? time : Infinity;
+}
+
+export function CrewReceivingChoices({ tasks, hasMore, loading, unavailable, onSelect, onClose }: {
+  tasks: readonly CrewTask[];
+  hasMore: boolean;
+  loading: boolean;
+  unavailable: boolean;
+  onSelect: (task: CrewTask) => void;
+  onClose: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const ordered = [...tasks].sort((left, right) => crewDueTime(left.due_label) - crewDueTime(right.due_label));
+  return <View style={[v2.sheet, { marginBottom: Math.max(insets.bottom, 8) }]} accessibilityViewIsModal>
+    <View style={v2.choiceHeader}>
+      <Text accessibilityRole="header" style={[typography.titleLg, v2.groupTitle]}>Nhận việc</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Đóng bảng nhận việc" style={v2.iconButton} onPress={onClose}>
+        <MaterialIcons name="close" size={22} color={colors.neutral} />
+      </Pressable>
+    </View>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={v2.choiceContent}>
+      <Text style={[typography.subtitle, v2.muted]}>Hạn gần nhất xếp trước. Chọn việc để xem và nhận.</Text>
+      {loading ? <ActivityIndicator accessibilityLabel="Đang tải phân công" color={colors.primary} /> : null}
+      {unavailable ? <Text accessibilityLiveRegion="polite" style={[typography.subtitle, v2.muted]}>Chưa cập nhật được phân công. Cần kết nối để nhận việc.</Text> : null}
+      {hasMore ? <Text style={[typography.subtitle, v2.muted]}>Chỉ hiển thị phần đã tải. Xem Công việc để tải thêm.</Text> : null}
+      {!loading && !unavailable && !ordered.length && !hasMore ? <Text style={[typography.bodyMd, v2.groupTitle]}>Không có việc chờ nhận.</Text> : null}
+      {ordered.map((task, index) => {
+        const canOpen = crewAssignmentCanOpen(task);
+        const due = crewDueTime(task.due_label);
+        const near = index === 0 && Number.isFinite(due);
+        return <Pressable key={task.assignmentId || task.id} accessibilityRole="button"
+          accessibilityLabel={'Xem phân công ' + (task.title || crewTaskDisplayCode(task, ordered))}
+          disabled={!canOpen} accessibilityState={{ disabled: !canOpen }}
+          onPress={() => onSelect(task)} style={[v2.choice, near && v2.choiceNear]}>
+          <View style={v2.choiceMeta}>
+            <Text style={[typography.labelSm, v2.codeText]}>{crewTaskDisplayCode(task, ordered)}</Text>
+            <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
+          </View>
+          <Text style={[typography.titleMd, v2.groupTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
+          <Text style={[typography.subtitle, v2.muted]}>{crewTaskLocationLabel(task)}</Text>
+          {Number.isFinite(crewDueTime(task.assignedAt)) ? (
+            <Text style={[typography.caption, v2.muted]}>Giao lúc {crewDateTime(task.assignedAt)}</Text>
+          ) : null}
+          <View style={v2.choiceDeadline}>
+            <Text style={[typography.labelLg, v2.groupTitle]}>{Number.isFinite(due) ? 'Hạn ' + crewDateTime(task.due_label) : 'Chưa có hạn nộp'}</Text>
+            <MaterialIcons name="chevron-right" color={colors.accentText} size={19} />
+          </View>
+          {!canOpen ? <Text style={[typography.subtitle, v2.muted]}>Thiếu thông tin để mở nhiệm vụ.</Text> : null}
+        </Pressable>;
+      })}
+    </ScrollView>
+  </View>;
+}
+
 export default function CrewTasksScreen() {
   const router = useRouter();
   const { width, fontScale } = useWindowDimensions();
+  const dark = useColorScheme?.() === 'dark';
   const textWidth = width / Math.max(1, fontScale);
-  const compact = crewAdaptiveLayout(width, fontScale).compact;
-  const wrapTabs = textWidth < 380;
-  const stackTabs = textWidth < 290;
+  const stackTabs = textWidth < 255;
   const [segment, setSegment] = useState<TaskSegment>('active');
   const [modeFilter, setModeFilter] = useState<TaskModeFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUPPLEMENTREQUIRED'>('ALL');
   const [acceptance, setAcceptance] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'REJECTED'>('ALL');
   const [filterOpen, setFilterOpen] = useState(false);
+  const [receivingOpen, setReceivingOpen] = useState(false);
   const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string } | null>(null);
   const [reduceMotion, setReduceMotion] = useState(true);
   const [search, setSearch] = useState('');
@@ -543,12 +598,12 @@ export default function CrewTasksScreen() {
   const asOf = inbox.query.data?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
-  const segments: { key: TaskSegment; label: string; icon: 'list' | 'check-circle-outline' | 'layers'; tone: string; background: string }[] = [
-    { key: 'active', label: 'Chưa hoàn thành', icon: 'list', tone: colors.primaryDark, background: colors.accentSoft },
-    { key: 'done', label: 'Hoàn thành', icon: 'check-circle-outline', tone: colors.success, background: `${colors.success}0D` },
-    { key: 'other', label: 'Khác', icon: 'layers', tone: colors.neutral, background: colors.surfaceWarm },
+  const segments: { key: TaskSegment; label: string }[] = [
+    { key: 'active', label: 'Đang mở' },
+    { key: 'done', label: 'Hoàn thành' },
+    { key: 'other', label: 'Khác' },
   ];
-  // API037 has already applied the AND filters across the full server collection.
+  // Apply presentation filters to the M01 pages loaded for the current session.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
   const groups = crewTasksDueGroups(list, Date.now(), segment);
   const localOnly = segment === 'active' && modeFilter === 'ALL' && statusFilter === 'ALL' && acceptance === 'ALL' && !search.trim() &&
@@ -580,47 +635,59 @@ export default function CrewTasksScreen() {
     return crewTaskTabCount(key, segment, list, cached ? [...assignments.values()] : undefined,
       inbox.enabled && !inbox.query.isPending && search.trim() === debouncedSearch);
   };
-  const ripple = { color: '#1A1D2020' };
+  const ripple = { color: colors.overlay };
+  const dateLabel = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+  const filtersApplied = modeFilter !== 'ALL' || statusFilter !== 'ALL' || acceptance !== 'ALL';
+  const waiting = segment === 'active' && !filtersApplied && !search.trim()
+    ? list.filter(task => !task.isHistory && task.status.toUpperCase() === 'OFFERED') : [];
+  const nextDue = Math.min(...waiting.map(task => crewDueTime(task.due_label)));
+  const closeTaskSheet = () => { setSelectedDetail(null); setReceivingOpen(false); };
 
   return <View style={styles.screen}>
-    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Công việc" onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
+    <SafeAreaScreen appearance="crew" scroll contentContainerStyle={v2.page} header={<AppHeader title="Công việc" subtitle={dateLabel} onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
       <View style={v2.controls}>
-        <View style={[v2.tabs, wrapTabs && v2.tabsWrap]} accessibilityRole="tablist">
-          {segments.map(item => {
-            const selected = segment === item.key;
-            const count = tabCount(item.key);
-            const wide = stackTabs || (wrapTabs && item.key === 'active');
-
-            return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
-              accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : `${count} nhiệm vụ` }}
-              android_ripple={ripple} style={[v2.tab, item.key === 'active' && v2.tabPrimary, { backgroundColor: item.background }, compact && v2.compactTab, wide && v2.tabWide, selected && v2.tabActive]}
-              onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
-              <View style={v2.tabCountRow}>
-                <MaterialIcons name={item.icon} size={compact ? 21 : 23} color={item.tone} importantForAccessibility="no" />
-                <Text style={[typography.titleLg, v2.tabCount, compact && crewCompact.metric, { color: item.tone }]}>{count}</Text>
-              </View>
-              <Text style={[typography.bodyMd, v2.tabText, compact && crewCompact.text, selected && v2.tabTextActive]}>{item.label}</Text>
-            </Pressable>;
-          })}
-        </View>
-        <Text style={[typography.caption, v2.summaryCaption]}>Đã tải theo bộ lọc · {loadedTime === '—' ? 'Chưa có thời gian tải' : `Tải lúc ${loadedTime}`}</Text>
+        {waiting.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Xem việc chờ nhận"
+          accessibilityState={{ expanded: receivingOpen }} onPress={() => setReceivingOpen(true)} style={v2.intake}>
+          <View style={v2.intakeIcon}><MaterialIcons name="inbox" size={22} color={colors.accentText} /></View>
+          <View style={v2.intakeText}>
+            <Text style={[typography.titleMd, v2.groupTitle]}>{waiting.length} việc chờ nhận{inbox.query.hasNextPage ? ' đã tải' : ''}</Text>
+            <Text style={[typography.subtitle, v2.muted]}>{Number.isFinite(nextDue) ? 'Hạn gần nhất · ' + crewDateTime(new Date(nextDue).toISOString()) : 'Chưa có hạn nộp'}</Text>
+          </View>
+          <MaterialIcons name="chevron-right" size={20} color={colors.accentText} />
+        </Pressable> : null}
         <View style={v2.searchRow}>
           <View style={v2.searchField}>
             <MaterialIcons name="search" size={20} color={v2Palette.muted} />
             <TextInput value={search} onChangeText={setSearch} autoCapitalize="none"
-              accessibilityLabel="Tìm theo mã nhiệm vụ" placeholder="Tìm mã nhiệm vụ" placeholderTextColor={v2Palette.muted}
+              accessibilityLabel="Tìm mã, tên hoặc tuyến" placeholder="Tìm mã, tên hoặc tuyến" placeholderTextColor={v2Palette.muted}
               style={[typography.bodyMd, v2.searchInput]} />
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Bộ lọc" accessibilityState={{ expanded: filterOpen }}
-            android_ripple={ripple} style={v2.iconButton} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
-            <MaterialIcons name="filter-alt" size={23} color={v2Palette.navy} />
-          </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Tải lại nhiệm vụ" disabled={!inbox.enabled || inbox.query.isFetching}
             accessibilityState={{ busy: !!inbox.query.isFetching, disabled: !inbox.enabled || !!inbox.query.isFetching }}
             android_ripple={ripple} style={v2.iconButton} onPress={() => { void inbox.refresh(); }}>
-            {inbox.query.isFetching ? <ActivityIndicator color={v2Palette.navy} /> : <MaterialIcons name="refresh" size={24} color={v2Palette.navy} />}
+            {inbox.query.isFetching ? <ActivityIndicator color={v2Palette.navy} /> : <MaterialIcons name="refresh" size={22} color={v2Palette.navy} />}
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Bộ lọc" accessibilityState={{ expanded: filterOpen, selected: filtersApplied }}
+            android_ripple={ripple} style={[v2.iconButton, filtersApplied && v2.filterSelected]} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
+            <MaterialIcons name="tune" size={20} color={filtersApplied ? colors.accentText : v2Palette.navy} />
           </Pressable>
         </View>
+        <View style={[v2.tabs, stackTabs && v2.tabsStacked]} accessibilityRole="tablist">
+          {segments.map(item => {
+            const selected = segment === item.key;
+            const count = tabCount(item.key);
+
+            return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
+              accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : count + ' nhiệm vụ' }}
+              android_ripple={ripple} style={[v2.tab, selected && v2.tabActive]}
+              onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
+              <Text style={[typography.labelLg, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
+            </Pressable>;
+          })}
+        </View>
+        {(filtersApplied || inbox.stale) && <Text style={[typography.caption, v2.summaryCaption]}>
+          Đã tải theo bộ lọc · {loadedTime === '—' ? 'Chưa có thời gian tải' : 'Tải lúc ' + loadedTime}
+        </Text>}
         {inbox.validationMessage ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.error }]}>{inbox.validationMessage}</Text> : null}
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
@@ -640,44 +707,61 @@ export default function CrewTasksScreen() {
       </View> : inbox.error && !list.length ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={inbox.error} actionLabel="Thử lại" onAction={() => { void inbox.refresh(); }} />
         : !list.length ? <EmptyState icon="check-circle" title="Không có công việc trong bộ lọc này" message="Chuyển sang bộ lọc khác để xem danh sách công việc." />
         : groups.map(group => <View key={group.label}>
-          <View style={v2.groupHeading}><Text style={[typography.titleLg, v2.groupTitle]}>{group.label}</Text><Text style={[typography.bodyMd, v2.muted]}>{group.tasks.length} việc</Text></View>
+          <View style={v2.groupHeading}><Text style={[typography.titleMd, v2.groupTitle, group.label === "Quá hạn" && v2.dueTextUrgent]}>{group.label}</Text><View style={v2.groupCount}><Text style={[typography.labelSm, v2.codeText]}>{group.tasks.length}</Text></View></View>
           {group.tasks.map(task => {
             const recovery = fieldRecoveryForTask(recoveryItems, task);
-            return <View key={task.assignmentId} style={[v2.taskRow, { borderLeftColor: crewHomeModeTone(task.task_mode).border }]}>
+            const tone = crewHomeModeTone(task.task_mode);
+            const title = task.title || 'Nhiệm vụ hiện trường';
+            const modeLabel = TASK_MODE_CHIP[task.task_mode].label;
+            const showMode = modeLabel !== title;
+            const dueLabel = Number.isFinite(crewDueTime(task.due_label)) ? crewDateTime(task.due_label) : null;
+            const acceptanceLabel = task.isHistory ? 'Đã từ chối' : task.acceptanceOutcome === 'ACCEPTED' ? 'Đã nhận'
+              : task.acceptanceOutcome === 'PENDING' ? 'Chờ tiếp nhận' : 'Chưa xác định kết quả tiếp nhận';
+            const eventTimestamp = task.isHistory ? task.rejectedAt : task.acceptanceOutcome === 'ACCEPTED' ? task.acceptedAt : null;
+            const eventTime = Number.isFinite(crewDueTime(eventTimestamp)) ? crewDateTime(eventTimestamp) : null;
+            const assigned = Number.isFinite(crewDueTime(task.assignedAt)) ? crewDateTime(task.assignedAt) : null;
+            const eventLabel = eventTime ? `${acceptanceLabel} · ${eventTime}`
+              : assigned ? `Giao · ${assigned}` : task.status.toUpperCase() === 'ACCEPTED' ? null : acceptanceLabel;
+            return <View key={task.assignmentId} style={v2.taskRow}>
             <View style={v2.taskIdentity}>
               <Pressable accessibilityRole="button" accessibilityLabel={`Sao chép mã nhiệm vụ ${crewTaskDisplayCode(task, list)}`}
                 android_ripple={ripple} style={v2.copyCode} onPress={() => { Clipboard.setString(task.wo_code || task.id); AccessibilityInfo.announceForAccessibility('Đã sao chép mã nhiệm vụ'); }}>
                 <Text style={[typography.labelSm, v2.codeText]}>{crewTaskDisplayCode(task, list)}</Text>
               </Pressable>
-              <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : recovery ? `Máy chủ · ${crewStatusLabel(task.status)}` : crewStatusLabel(task.status)} />
+              <View style={v2.taskStatus}>
+                <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : recovery ? `Máy chủ · ${crewStatusLabel(task.status)}` : crewStatusLabel(task.status)} />
+              </View>
             </View>
             <CrewHomeTaskPressable accessibilityRole="button" accessibilityLabel={`Mở nhiệm vụ ${task.title || crewTaskDisplayCode(task, list)}`}
               disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
               onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
                 : crewAssignmentCanOpen(task) && setSelectedDetail({ id: task.id, projectId: task.projectId })}>
-              <View style={v2.taskCardHeader}>
-                <View style={[v2.modeChip, { backgroundColor: crewHomeModeTone(task.task_mode).background }]}>
-                  <Text style={[typography.labelSm, v2.modeChipText, { color: crewHomeModeTone(task.task_mode).foreground }]}>{TASK_MODE_CHIP[task.task_mode].label}</Text>
-                </View>
-                {task.due_label && task.due_label !== '—' ? <View style={v2.dueWrap}>
-                  <MaterialIcons name={task.due_urgency === 'urgent' ? 'alarm' : 'access-time'} size={13} color={task.due_urgency === 'urgent' ? colors.error : colors.secondary} />
-                  <Text style={[typography.caption, v2.dueText, task.due_urgency === 'urgent' && v2.dueTextUrgent]}>{crewDateTime(task.due_label)}</Text>
+              <View style={[v2.modeTile, { backgroundColor: dark ? colors.accentSubtle : tone.background }]}><MaterialIcons name={tone.icon} size={24} color={dark ? colors.accentText : tone.foreground} /></View>
+              <View style={v2.taskInfo}>
+              <Text style={[typography.titleMd, v2.taskTitle]}>{title}</Text>
+              {showMode || dueLabel ? <View style={v2.taskCardHeader}>
+                {showMode ? <View style={[v2.modeChip, { backgroundColor: dark ? colors.accentSubtle : tone.background }]}>
+                  <Text style={[typography.labelSm, v2.modeChipText, { color: dark ? colors.accentText : tone.foreground }]}>{modeLabel}</Text>
                 </View> : null}
-              </View>
-              <Text style={[typography.titleMd, v2.taskTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
+                {dueLabel ? <View style={v2.dueWrap}>
+                  <MaterialIcons name={task.due_urgency === 'urgent' ? 'alarm' : 'access-time'} size={13} color={task.due_urgency === 'urgent' ? colors.error : colors.secondary} />
+                  <Text style={[typography.caption, v2.dueText, task.due_urgency === 'urgent' && v2.dueTextUrgent]}>{dueLabel}</Text>
+                </View> : null}
+              </View> : null}
               {recovery ? <View>
                 <Text style={[typography.labelSm, v2.actionPromptText]}>{fieldRecoveryTitle(recovery)}</Text>
                 <Text style={[typography.caption, v2.muted]}>{fieldRecoverySummary(recovery)}</Text>
               </View> : null}
-              <View style={v2.locationRow}><Text style={[typography.bodyMd, v2.locationText]}>{crewTaskLocationLabel(task)}</Text></View>
+              <View style={v2.locationRow}><MaterialIcons name="place" size={14} color={colors.secondary} /><Text style={[typography.bodyMd, v2.locationText]}>{crewTaskLocationLabel(task)}</Text></View>
               <View style={v2.taskMetadata}>
-              {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối · {crewDateTime(task.rejectedAt)}. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
-              {task.defect_type_code || task.batch_size > 1 || ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, task.batch_size > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}
+              {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
+              {task.defect_type_code || (task.batch_size ?? 0) > 1 || ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, (task.batch_size ?? 0) > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}
               </View>
               <View style={v2.taskCardFooter}>
-                <View style={v2.footerLeftMeta}>{!recovery ? <Text style={[typography.caption, v2.acceptance]}>{task.isHistory ? `Đã từ chối · ${crewDateTime(task.rejectedAt)}` : task.acceptanceOutcome === 'ACCEPTED' ? `Đã nhận · ${crewDateTime(task.acceptedAt)}` : task.acceptanceOutcome === 'PENDING' ? 'Chờ tiếp nhận' : 'Chưa xác định kết quả tiếp nhận'}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
+                <View style={v2.footerLeftMeta}>{!recovery && eventLabel ? <Text style={[typography.caption, v2.acceptance]}>{eventLabel}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
                 <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>{recovery && recovery.state !== 'acknowledged' ? recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc' : 'Chi tiết'}</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
+              </View>
               </View>
             </CrewHomeTaskPressable>
           </View>;
@@ -685,18 +769,20 @@ export default function CrewTasksScreen() {
         </View>)}
       {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
     </SafeAreaScreen>
-    {selectedDetail ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setSelectedDetail(null)}>
+    {selectedDetail || receivingOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={closeTaskSheet}>
       <View style={v2.modalRoot}>
-        <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="Đóng chi tiết nhiệm vụ" onPress={() => setSelectedDetail(null)} />
-        {(() => {
+        <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={closeTaskSheet} />
+        {selectedDetail ? (() => {
           const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
           return <CrewR4TaskWorkflowPanel
             projectId={selectedDetail.projectId}
             taskId={selectedDetail.id}
             presentation="sheet"
-            onClose={() => setSelectedDetail(null)}
+            onClose={closeTaskSheet}
           />;
-        })()}
+        })() : <CrewReceivingChoices tasks={waiting} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
+          unavailable={!!inbox.error} onClose={closeTaskSheet}
+          onSelect={task => setSelectedDetail({ id: task.id, projectId: task.projectId })} />}
       </View>
     </Modal> : null}
     {filterOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setFilterOpen(false)}>
@@ -709,7 +795,7 @@ export default function CrewTasksScreen() {
             <Text style={[typography.bodyMd, v2.muted]}>Chọn xong danh sách tự cập nhật ngay.</Text>
             <Text style={[typography.titleMd, v2.filterHeading]}>Tiếp nhận</Text>
             <View style={v2.chips}>{ACCEPTANCE_FILTERS.map(item => {
-              // One UI choice; keep acceptance and task status distinct on the wire.
+              // The receiving group uses one selection across both fields.
               const selected = item.key === 'SUPPLEMENTREQUIRED'
                 ? statusFilter === 'SUPPLEMENTREQUIRED'
                 : statusFilter === 'ALL' && acceptance === item.key;
@@ -721,6 +807,8 @@ export default function CrewTasksScreen() {
                     setSegment('active');
                   } else {
                     setAcceptance(item.key);
+                    if (item.key === 'REJECTED') setSegment('other');
+                    if (item.key === 'PENDING') setSegment('active');
                     setStatusFilter('ALL');
                   }
                 }} style={[v2.chip, selected && v2.chipSelected]}><Text style={[typography.bodyMd, v2.chipText, selected && v2.chipTextSelected]}>{item.label}</Text></Pressable>;
@@ -741,57 +829,62 @@ export default function CrewTasksScreen() {
 // Approved v2 palette; local token debt only, no shared token changes.
 const v2Palette = { navy: colors.neutral, muted: colors.secondary, quiet: colors.muted };
 const v2 = StyleSheet.create({
-  compactTab: { padding: spacing.sm, minHeight: 80 },
-  summaryCaption: { color: v2Palette.muted, marginTop: spacing.sm, lineHeight: 18 },
-  controls: { paddingBottom: spacing.xs },
-  tabs: { flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm },
-  tabsWrap: { flexWrap: 'wrap' },
-  tab: {
-    flex: 1, flexShrink: 1, minWidth: 0, minHeight: 88,
-    gap: spacing.xs, padding: spacing.sm + spacing.xs,
-    borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg,
-    backgroundColor: colors.surface, overflow: 'hidden',
-  },
-  tabWide: { flexBasis: '100%', minHeight: 0 },
-  tabPrimary: { flex: 1.4 },
-  tabActive: { borderColor: colors.primary },
-  tabCountRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  tabText: { color: v2Palette.muted, lineHeight: 20 },
-  tabTextActive: { color: v2Palette.navy },
-  tabCount: { fontVariant: ['tabular-nums'], fontSize: 26, lineHeight: 34, color: v2Palette.navy, flexShrink: 1 },
-  searchRow: { flexDirection: 'row', gap: 8, paddingTop: 12 },
-  searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 10 },
-  iconButton: { width: 48, height: 48, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  groupHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 16, paddingBottom: 16 },
+  page: { paddingTop: 0, paddingHorizontal: 16 },
+  summaryCaption: { color: v2Palette.muted, lineHeight: 18 },
+  controls: { gap: 10, paddingBottom: 5 },
+  intake: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: colors.border, borderRadius: 20, padding: 12, backgroundColor: colors.surface },
+  intakeIcon: { width: 46, height: 46, borderRadius: 15, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  intakeText: { flex: 1, minWidth: 0, gap: 2 },
+  tabs: { flexDirection: 'row', alignItems: 'stretch', gap: 3, padding: 4, backgroundColor: colors.surface, borderRadius: 17 },
+  tabsStacked: { flexDirection: 'column' },
+  tab: { flex: 1, flexShrink: 1, minWidth: 0, minHeight: 48, padding: 5, borderRadius: 14, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  tabActive: { backgroundColor: colors.primary },
+  tabText: { color: v2Palette.navy, textAlign: 'center' },
+  tabTextActive: { color: colors.onPrimary },
+  searchRow: { flexDirection: 'row', gap: 8 },
+  searchField: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: 16, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral, paddingVertical: 8 },
+  iconButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  filterSelected: { backgroundColor: colors.accentSoft, borderColor: colors.accentText, borderWidth: 1 },
+  groupHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 9 },
   groupTitle: { color: v2Palette.navy, flexShrink: 1 },
+  groupCount: { backgroundColor: colors.surface, borderRadius: 8, minWidth: 22, alignItems: 'center', paddingHorizontal: 5 },
   muted: { color: v2Palette.muted },
   notice: { color: v2Palette.muted, marginVertical: 8 },
-  taskRow: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 2, borderRadius: radius.lg, marginBottom: 12, overflow: 'hidden' },
-  taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingHorizontal: spacing.cardPadding, paddingTop: spacing.cardPadding, marginBottom: 12 },
-  codeText: { color: v2Palette.navy, fontSize: 12, lineHeight: 18, fontFamily: 'Roboto-Medium', flexShrink: 1 },
-  taskBody: { minHeight: 48, paddingHorizontal: spacing.cardPadding, paddingBottom: spacing.cardPadding, borderRadius: radius.lg, overflow: 'hidden' },
+  taskRow: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 20, marginBottom: 10, overflow: 'hidden' },
+  taskIdentity: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 4, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 3 },
+  taskStatus: { maxWidth: '100%' },
+  codeText: { color: colors.accentText, fontFamily: 'Roboto-Medium', flexShrink: 1 },
+  taskBody: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, minHeight: 48, paddingHorizontal: 12, paddingBottom: 9, borderRadius: 20, overflow: 'hidden' },
+  modeTile: { width: 56, height: 64, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  taskInfo: { flex: 1, gap: 3, minWidth: 0 },
   taskPressed: { opacity: 0.92 },
-  taskCardHeader: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  taskCardHeader: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, alignItems: 'center', justifyContent: 'space-between' },
   modeChip: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 3, paddingHorizontal: 8, borderRadius: radius.full, maxWidth: '100%', flexShrink: 1 },
   modeChipText: { letterSpacing: 0.2, fontSize: 12, lineHeight: 18, flexShrink: 1 },
   dueWrap: { flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1 },
   dueText: { color: colors.secondary, flexShrink: 1 },
   dueTextUrgent: { color: colors.error, fontFamily: 'Roboto-Medium' },
   acceptance: { color: v2Palette.muted, flexShrink: 1, lineHeight: 18 },
-  taskTitle: { color: colors.neutral, fontSize: 16, lineHeight: 22, marginBottom: 6, fontFamily: 'Roboto-Medium', fontWeight: '400' },
-  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: spacing.sm },
+  taskTitle: { color: colors.neutral, fontSize: 16, lineHeight: 20, fontFamily: 'Roboto-Medium', fontWeight: '400' },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   locationText: { color: colors.secondary, flex: 1, fontSize: 13 },
-  taskMetadata: { gap: spacing.xs, marginBottom: spacing.sm },
-  taskCardFooter: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.surfaceAlt },
+  taskMetadata: { gap: 2 },
+  taskCardFooter: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, alignItems: 'center', justifyContent: 'space-between' },
   footerLeftMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', flexShrink: 1 },
   actionPrompt: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  actionPromptText: { color: colors.secondary, fontSize: 12 },
+  actionPromptText: { color: colors.accentText, fontSize: 12 },
   copyCode: { minHeight: 48, maxWidth: '100%', justifyContent: 'center' },
   skeletonRow: { paddingVertical: 20, borderTopWidth: 1, borderTopColor: colors.border, gap: 14 },
-  skeletonLine: { height: 16, borderRadius: 4, backgroundColor: '#D8DEE3' },
-  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: '#1A1D2080' },
-  sheet: { maxHeight: '90%', backgroundColor: colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 12 },
+  skeletonLine: { height: 16, borderRadius: 4, backgroundColor: colors.border },
+  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
+  sheet: { width: '95%', maxWidth: 370, marginBottom: 8, alignSelf: 'center', maxHeight: '89%', backgroundColor: colors.surface, borderRadius: 26, paddingTop: 12 },
+  choiceHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18 },
+  choiceContent: { paddingHorizontal: 18, paddingBottom: 18, gap: 10 },
+  choice: { borderWidth: 1, borderColor: colors.border, borderRadius: 17, padding: 12, gap: 4, backgroundColor: colors.shell },
+  choiceNear: { backgroundColor: colors.accentSubtle, borderColor: colors.accentBorder },
+  choiceMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  choiceDeadline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 7, gap: 6 },
   handle: { width: 42, height: 5, borderRadius: 3, backgroundColor: colors.border, alignSelf: 'center', marginBottom: 16 },
   sheetContent: { paddingHorizontal: 20, gap: 6, paddingBottom: 16 },
   filterHeading: { color: v2Palette.navy, marginTop: 14, marginBottom: 4, fontSize: 14, lineHeight: 20 },
@@ -799,7 +892,7 @@ const v2 = StyleSheet.create({
   chip: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, minHeight: 48, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.surfaceAlt, overflow: 'hidden' },
   chipSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
   chipText: { color: v2Palette.navy, flexShrink: 1, lineHeight: 22, textAlign: 'center' },
-  chipTextSelected: { color: colors.surface },
+  chipTextSelected: { color: colors.onPrimary },
   sheetActions: { flexDirection: 'row', gap: 12, paddingHorizontal: 20 },
   sheetButton: { flex: 1, minHeight: 48, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center', padding: 12, overflow: 'hidden' },
   resetButton: { borderWidth: 1, borderColor: colors.border },
@@ -874,6 +967,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg, backgroundColor: colors.accentSubtle,
     paddingHorizontal: 12,
   },
-  screen: { flex: 1, backgroundColor: colors.surfaceAlt },
+  screen: { flex: 1, backgroundColor: colors.background },
   listMore: { paddingVertical: 16 },
 });

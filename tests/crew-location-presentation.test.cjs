@@ -42,7 +42,7 @@ test('technical disclosure starts hidden and exposes exact selectable values onl
 test('inbox reads cached coordinates from the current session/environment without copying authority or fetching detail',()=>{
  const fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm');
  const parsed=ts.createSourceFile('tasks.tsx',fs.readFileSync('app/(crew)/tasks.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
- const code=['crewReadError','useCrewInbox'].map(name=>parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).getText().replace(/^export /,'')).join('\n');
+ const code=['crewReadError','matchesCrewR4Filters','useCrewInbox'].map(name=>parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text===name).getText().replace(/^export /,'')).join('\n');
  let identity={enabled:true,scope:'session-A',user:{id:'crew'}},environment='https://a.example.test';
  const cache=new Map(),keys=[];
  cache.set(JSON.stringify(['crew-task','session-A',environment,'project','task',false]),cached);
@@ -50,8 +50,8 @@ test('inbox reads cached coordinates from the current session/environment withou
   useQueryClient:()=>({getQueryData:key=>{keys.push(key);return cache.get(JSON.stringify(key));}}),
   apiClient:{get defaults(){return {baseURL:environment};}},useCrewIdentity:()=>identity,
   crewInboxOptions:()=>({queryKey:['crew-inbox',identity.scope]}),
-  useInfiniteQuery:()=>({data:{pages:[{items:[task]}]},refetch(){}}),useFocusEffect(){},useCallback:f=>f,
-  crewLocalReadUnavailable:()=>false,isCrewAssignmentEnded:()=>false,isCrewResourceId:()=>true,crewTaskFromWire:t=>t};
+  useInfiniteQuery:()=>({data:{pages:[{items:[{...task,taskId:task.id,state:"ACCEPTED"}]}]},refetch(){}}),useFocusEffect(){},useCallback:f=>f,
+  crewLocalReadUnavailable:()=>false,isCrewAssignmentEnded:()=>false,isCrewResourceId:()=>true,crewTaskFromR4Summary:t=>({...t,id:t.taskId,status:t.state})};
  const read=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';useCrewInbox',context);
  const shown=read().tasks[0];assert.deepEqual(shown.coordinates,cached.coordinates);assert.equal(shown.detail,undefined);
  assert.equal(shown.etag,undefined);assert.equal(task.coordinates,null);

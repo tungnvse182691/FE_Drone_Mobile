@@ -15,7 +15,7 @@
  *   M31 POST /projects/{projectId}/crew-tasks/{taskId}/capture-admissions
  */
 import type { AxiosError } from 'axios';
-import { apiClient } from './client';
+import { apiClient, API_BASE_URL } from './client';
 import { parseProblemDetails } from './problemDetails';
 import { uuidv4 } from '../utils/uuid';
 
@@ -44,6 +44,8 @@ export interface CrewR4PhotoCapture {
 }
 
 export interface CrewR4PhotoEvidence {
+  /** Verified M29 metadata revision for local reconciliation. Excluded from M07. */
+  fileVersion?: string;
   fileId: string;
   captureOriginId: string;
   capture?: CrewR4PhotoCapture;
@@ -120,6 +122,53 @@ export interface CrewR4RouteGeometry {
   warrantyEndsAt?: string | null;
 }
 
+export function crewFastTrackSectionAtPoint(
+  bundle: M05CrewTaskBundleResponse,
+  anchor: Pick<CrewR4GpsPoint, 'latitude' | 'longitude'> | undefined,
+  requireInsideEnds = false,
+): CrewR4RouteSection | undefined {
+  if (!anchor) return undefined;
+  const latitudeScale = Math.PI * 6_371_008.8 / 180;
+  const longitudeScale = latitudeScale * Math.cos(anchor.latitude * Math.PI / 180);
+  let routeLength = 0;
+  let closestDistanceSquared = Infinity;
+  let chainage = 0;
+  let insideStart = false;
+  let insideEnd = false;
+  for (let index = 1; index < bundle.route.centerline.length; index++) {
+    const a = bundle.route.centerline[index - 1];
+    const b = bundle.route.centerline[index];
+    const ax = (a[0] - anchor.longitude) * longitudeScale;
+    const ay = (a[1] - anchor.latitude) * latitudeScale;
+    const dx = (b[0] - a[0]) * longitudeScale;
+    const dy = (b[1] - a[1]) * latitudeScale;
+    const length = Math.hypot(dx, dy);
+    if (!length) continue;
+    const projection = -(ax * dx + ay * dy) / (length * length);
+    if (!routeLength) insideStart = projection >= 0;
+    insideEnd = projection <= 1;
+    const fraction = Math.min(1, Math.max(0, projection));
+    const distanceSquared = (ax + fraction * dx) ** 2 + (ay + fraction * dy) ** 2;
+    if (distanceSquared < closestDistanceSquared) {
+      closestDistanceSquared = distanceSquared;
+      chainage = routeLength + fraction * length;
+    }
+    routeLength += length;
+  }
+  if ((requireInsideEnds && (!insideStart || !insideEnd)) || closestDistanceSquared > 60 ** 2) return undefined;
+  const sections = bundle.route.sections.filter((section) =>
+    section.fromM <= chainage && chainage <= section.toM && Number.isFinite(Date.parse(section.warrantyEndsAt ?? '')));
+  return sections.sort((a, b) => Date.parse(a.warrantyEndsAt ?? '') - Date.parse(b.warrantyEndsAt ?? ''))[0];
+}
+
+export function crewGpsDistanceMeters(a: CrewR4GpsPoint, b: CrewR4GpsPoint): number {
+  const radians = Math.PI / 180;
+  const latitude = Math.sin((b.latitude - a.latitude) * radians / 2);
+  const longitude = Math.sin((b.longitude - a.longitude) * radians / 2);
+  const chord = latitude ** 2 + Math.cos(a.latitude * radians) * Math.cos(b.latitude * radians) * longitude ** 2;
+  return 2 * 6_371_008.8 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, chord))));
+}
+
 export interface CrewR4PolicyRule {
   code: string;
   mode: 'NORMAL_ONLY' | 'CONDITIONAL' | 'OBSERVE' | string;
@@ -172,6 +221,10 @@ export interface CrewR4PhotoRules {
   measurementMin: number;
   repairBeforeMin: number;
   repairAfterMin: number;
+  observationMax?: number;
+  measurementMax?: number;
+  repairBeforeMax?: number;
+  repairAfterMax?: number;
   sameVisitBeforeReuse: boolean;
   allowPostSealAdditions: boolean;
 }
@@ -231,7 +284,7 @@ export interface M07ResultEntry {
   performedAt?: string;
   finishedAt?: string;
   verificationTargetId?: string | null;
-  /** FIELD verification ONLY (e.g. 'NO_DEFECT' | 'DEFECT_FOUND'). NEVER combine with `round`. */
+  /** FIELD verification ONLY (e.g. 'CONFIRMED' | 'NO_DEFECT' | 'INSUFFICIENT'). NEVER combine with `round`. */
   outcome?: string;
   /** NORMAL repair or NORMAL re-verification ONLY (>= 1). NEVER combine with `outcome` on VERIFICATION. */
   round?: number;
@@ -347,20 +400,6 @@ export interface M31CaptureAdmissionResponse {
   uploadTargetId: string;
 }
 
-export interface M30OfflineUploadRequest {
-  admissionId: string;
-  captureOriginId: string;
-  checksumSha256: string;
-  mediaType?: string;
-  sizeBytes?: number;
-}
-
-export interface M30OfflineUploadResponse {
-  uploadId: string;
-  fileId: string;
-  status: string;
-}
-
 export interface CrewR4ClassifiedError {
   status?: number;
   code: string;
@@ -374,6 +413,8 @@ const CREW_PHOTO_MAX = 5;
 const GPS_ACCURACY_MAX_M = 60;
 const NORMAL_GPS_OK_MAX_M = 60;
 const NORMAL_GPS_WARN_MAX_M = 120;
+// Match the inclusive NORMAL boundaries in CrewResultRules despite floating-point rounding.
+const NORMAL_GPS_DISTANCE_EPSILON_M = 0.000_000_1;
 const VOLUME_SCALE = BigInt(1_000_000_000);
 
 function formatStrongEtag(raw: string | null | undefined): string | null {
@@ -561,8 +602,8 @@ export type NormalPhotoDistanceClass = 'OK' | 'WARNING' | 'BLOCKED_OUTSIDE';
  */
 export function classifyNormalPhotoDistance(distanceMeters: number): NormalPhotoDistanceClass {
   if (!Number.isFinite(distanceMeters) || distanceMeters < 0) return 'BLOCKED_OUTSIDE';
-  if (distanceMeters <= NORMAL_GPS_OK_MAX_M) return 'OK';
-  if (distanceMeters <= NORMAL_GPS_WARN_MAX_M) return 'WARNING';
+  if (distanceMeters <= NORMAL_GPS_OK_MAX_M + NORMAL_GPS_DISTANCE_EPSILON_M) return 'OK';
+  if (distanceMeters <= NORMAL_GPS_WARN_MAX_M + NORMAL_GPS_DISTANCE_EPSILON_M) return 'WARNING';
   return 'BLOCKED_OUTSIDE';
 }
 
@@ -705,7 +746,9 @@ export function evaluateFastTrackEligibilityR4(input: FastTrackEvaluationInput):
     if (
       typeof lengthMm !== 'number' ||
       typeof widthMm !== 'number' ||
-      typeof depthMm !== 'number'
+      typeof depthMm !== 'number' ||
+      ![lengthMm, widthMm, depthMm].every((value) => Number.isInteger(value) && value > 0 && value <= 2_147_483_647) ||
+      lengthMm < widthMm
     ) {
       return { eligible: false, reason: 'pothole_dimensions_required', performedAt: resolvedPerformedAt, canStart: false };
     }
@@ -736,14 +779,19 @@ export function evaluateFastTrackEligibilityR4(input: FastTrackEvaluationInput):
     };
   }
 
+  if (['LONGITUDINAL_CRACK', 'TRANSVERSE_CRACK'].includes(input.code)) {
+    const length = parseScaledDecimal(input.measurements.lengthM ?? '', 28);
+    if (length == null || length <= 0n) return { eligible: false, reason: 'crack_length_required', performedAt: resolvedPerformedAt, canStart: false };
+  }
+
   if (rule.maxOpeningMmExclusive != null) {
     const rawOpening = input.measurements.maxOpeningMm;
     if (!rawOpening) {
       return { eligible: false, reason: 'opening_mm_required', performedAt: resolvedPerformedAt, canStart: false };
     }
-    const actualOpening = parseScaledDecimal(rawOpening, 4);
-    const maxExclusive = parseScaledDecimal(rule.maxOpeningMmExclusive, 4);
-    if (actualOpening == null || maxExclusive == null || actualOpening >= maxExclusive) {
+    const actualOpening = parseScaledDecimal(rawOpening, 28);
+    const maxExclusive = parseScaledDecimal(rule.maxOpeningMmExclusive, 28);
+    if (actualOpening == null || actualOpening <= 0n || maxExclusive == null || actualOpening >= maxExclusive) {
       return { eligible: false, reason: 'max_opening_exceeded', performedAt: resolvedPerformedAt, canStart: false };
     }
   }
@@ -782,8 +830,11 @@ export function validateM07ResultEntry(entry: M07ResultEntry): void {
   if (entry.kind === 'VERIFICATION') {
     const hasOutcome = typeof entry.outcome === 'string' && entry.outcome.trim().length > 0;
     const hasRound = typeof entry.round === 'number' && Number.isSafeInteger(entry.round) && entry.round >= 1;
-    if ((hasOutcome && hasRound) || (!hasOutcome && !hasRound)) {
+    if (hasOutcome === hasRound) {
       throw new Error('verification_mode_conflict');
+    }
+    if (hasOutcome && !['CONFIRMED', 'NO_DEFECT', 'INSUFFICIENT'].includes(entry.outcome ?? '')) {
+      throw new Error('validation_error:verification_outcome_invalid');
     }
     if (!entry.verificationTargetId?.trim()) {
       throw new Error('validation_error:verificationTargetId_required');
@@ -900,6 +951,34 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
       message: 'Người thay thế chỉ có quyền Nhận nhiệm vụ, không được Từ chối.',
       retryable: false,
     };
+  }
+  if (['crew_results_pending', 'results_missing'].includes(code)) {
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: 'Còn hồ sơ chưa được đối soát. Mở từng mục để kiểm tra và gửi lại trước khi chốt.' };
+  }
+  if (['crew_signed_photo_required', 'crew_signed_photo_receipt_required', 'offline_r4_source_required'].includes(code)) {
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: 'Chưa xác minh được dữ liệu ngoại tuyến hoặc chữ ký của bộ ảnh. Kiểm tra gói nhiệm vụ và thử lại.' };
+  }
+  if (['crew_r4_retry_file_check_required', 'file_not_ready'].includes(code)) {
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: 'Chờ kiểm tra tệp. Hiện chưa có xác nhận lỗi tệp đã được xử lý. Hồ sơ gốc vẫn được giữ để đối soát.' };
+  }
+  if (code === 'crew_r4_finish_pending') {
+    return { status, code, correlationId: parsed.correlationId, retryable: false,
+      message: 'Đang chờ đối soát lệnh kết thúc nhiệm vụ. Mở lại bước kết thúc để kiểm tra trạng thái.' };
+  }
+  if (code === 'crew_r4_locked_before_unreadable') {
+    return { status, code, correlationId: parsed.correlationId, retryable: false,
+      message: 'Không đọc được ảnh trước sửa đã khóa. Giữ hồ sơ đối soát và báo trưởng nhóm để xử lý.' };
+  }
+  if (code === 'gps_invalid') {
+    return { status, code, correlationId: parsed.correlationId, retryable: false,
+      message: 'Vị trí GPS của ảnh không hợp lệ hoặc sai số vượt quá 60 m.' };
+  }
+  if (code === 'crew_result_rejected') {
+    return { status, code, correlationId: parsed.correlationId, retryable: false,
+      message: 'Máy chủ từ chối hồ sơ. Dữ liệu gốc đã được giữ để đối soát.' };
   }
   if (code === 'photo_set_incomplete') {
     return {
@@ -1136,6 +1215,47 @@ export async function getCrewTaskEvidenceRefR4(
   return response.data;
 }
 
+export function serializeCrewR4ResultBatch(request: M07ResultBatchRequest): M07ResultBatchRequest {
+  if (!Array.isArray(request.entries) || request.entries.length === 0) {
+    throw new Error('validation_error:entries_required');
+  }
+  for (const entry of request.entries) {
+    validateM07ResultEntry(entry);
+  }
+  function toWirePhoto({ fileId, captureOriginId, capture, capturedAt }: CrewR4PhotoEvidence) {
+    return { fileId, captureOriginId, capture, capturedAt };
+  }
+  const entries = request.entries.map((entry) => ({
+    ...entry, before: entry.before?.map(toWirePhoto), after: entry.after?.map(toWirePhoto),
+  }));
+  return { ...request, entries };
+}
+
+/** M06 content is a second, authenticated API request. Never forward auth to an arbitrary URL. */
+export async function downloadCrewR4EvidenceContent(
+  contentUrl: string,
+  context: { projectId: string; taskId: string; fileId: string },
+): Promise<Uint8Array> {
+  const { projectId, taskId, fileId } = context;
+  const path = `/projects/${projectId}/crew-tasks/${taskId}/evidence/${fileId}/content`;
+  let query: string;
+  try {
+    const base = new URL(API_BASE_URL);
+    const url = new URL(contentUrl, base.origin);
+    if (url.origin !== base.origin || url.username || url.password || url.hash ||
+        url.pathname.toLowerCase() !== (base.pathname.replace(/\/$/, '') + path).toLowerCase() ||
+        !url.searchParams.get('proof') || url.searchParams.getAll('proof').length !== 1) throw Error();
+    query = url.search;
+  } catch {
+    throw Error('crew_r4_evidence_url_invalid');
+  }
+  const response = await apiClient.get<ArrayBuffer>(path + query, {
+    responseType: 'arraybuffer', maxRedirects: 0, headers: { Accept: 'image/*' },
+  });
+  if (!(response.data instanceof ArrayBuffer) || !response.data.byteLength) throw Error('crew_r4_evidence_empty');
+  return new Uint8Array(response.data);
+}
+
 /** M07: POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/result-batches */
 export async function submitCrewTaskResultBatchR4(
   projectId: string,
@@ -1143,15 +1263,9 @@ export async function submitCrewTaskResultBatchR4(
   request: M07ResultBatchRequest,
   idempotencyKey = uuidv4(),
 ): Promise<CrewR4EtagResult<M07ResultBatchResponse>> {
-  if (!Array.isArray(request.entries) || request.entries.length === 0) {
-    throw new Error('validation_error:entries_required');
-  }
-  for (const entry of request.entries) {
-    validateM07ResultEntry(entry);
-  }
   const response = await apiClient.post<M07ResultBatchResponse>(
     `/projects/${projectId}/crew-tasks/${taskId}/result-batches`,
-    request,
+    serializeCrewR4ResultBatch(request),
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
   return {
@@ -1241,25 +1355,6 @@ export async function createCrewCaptureAdmissionR4(
 ): Promise<CrewR4EtagResult<M31CaptureAdmissionResponse>> {
   const response = await apiClient.post<M31CaptureAdmissionResponse>(
     `/projects/${projectId}/crew-tasks/${taskId}/capture-admissions`,
-    request,
-    { headers: { 'Idempotency-Key': idempotencyKey } },
-  );
-  return {
-    data: response.data,
-    etag: readEtagHeader(response.headers),
-  };
-}
-
-/** M30: POST /api/v1/offline/uploads — creates/verifies upload for an admitted signed capture. */
-export async function createOfflinePhotoUploadSessionR4(
-  request: M30OfflineUploadRequest,
-  idempotencyKey = uuidv4(),
-): Promise<CrewR4EtagResult<M30OfflineUploadResponse>> {
-  if (!request.admissionId?.trim() || !request.captureOriginId?.trim()) {
-    throw new Error('validation_error:admissionId_and_captureOriginId_required');
-  }
-  const response = await apiClient.post<M30OfflineUploadResponse>(
-    '/offline/uploads',
     request,
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );

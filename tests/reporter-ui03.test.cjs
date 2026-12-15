@@ -12,5 +12,5 @@ test('UI03 queue shows local thumbnails, KB and one retention; only byte upload 
 });
 test('UI03 initial hydration displays informative loading without starting transfer',()=>{
  const s=screen('app/(reporter)/uploads.tsx');s.h.login();s.render();
- assert.ok(s.nodes().some(n=>n.type==='ActivityIndicator'));assert.match(JSON.stringify(s.nodes()),/vẫn được giữ/);assert.equal(s.h.calls.length,0);s.unmount();
+ assert.ok(s.nodes().some(n=>n.type==='ActivityIndicator'));assert.match(JSON.stringify(s.nodes()),/Đang đọc trạng thái ảnh/);assert.equal(s.h.calls.length,0);s.unmount();
 });

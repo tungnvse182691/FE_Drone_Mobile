@@ -65,6 +65,7 @@ function screenHarness(){
   const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../app/(reporter)/report-detail.tsx'),'utf8')+'\nexport { EvidencePreview };',{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
   vm.runInNewContext(code,{module,exports:module.exports,AbortController,require:name=>{
     if(name==='react')return react;
+    if(name.endsWith('/api/reporterR4Api'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/reporterR4Api.ts');
     if(name.endsWith('/api/reporterProgress')){
       const progress={exports:{}};
       const js=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/api/reporterProgress.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;

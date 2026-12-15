@@ -159,7 +159,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
       if (isCurrent()) setCaptures(photos?.captures ?? []);
     });
   };
-  const header = <AppHeader subtitle="Ghi nhận hư hỏng mới" showBack fallbackRoute="/(crew)/tasks" />;
+  const header = <AppHeader title="Ghi nhận hư hỏng mới" subtitle="" showBack fallbackRoute="/(crew)/tasks" />;
   return <SafeAreaScreen appearance="crew" scroll keyboardAware header={header} contentContainerStyle={styles.screen}>
     {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
     {remote ? <DiscoveryResultCard remote={remote} busy={busy} onOpenFastTrack={() => void run(async (_store, _local, target, owner) => {

@@ -14,8 +14,7 @@ const LEG1_ID = '70000000-0000-4000-8000-000000000090';
 const LEG3_ID = '70000000-0000-4000-8000-000000000092';
 const SUBLEG_ID = '70000000-0000-4000-8000-000000000099';
 const VIDEO_FILE_ID = '80000000-0000-4000-8000-000000000011';
-const TELEMETRY_FILE_ID = '80000000-0000-4000-8000-000000000012';
-const NEW_TELEMETRY_FILE_ID = '80000000-0000-4000-8000-000000000013';
+const REPLACEMENT_VIDEO_FILE_ID = '80000000-0000-4000-8000-000000000013';
 const CLIP3_ID = '90000000-0000-4000-8000-000000000033';
 
 function loadB6Api(clientMock) {
@@ -122,11 +121,20 @@ test('A46 / D-02: M32 loads eligible drones dynamically (no accessPoint) and M17
   assert.equal(drones.items[0].droneId, DRONE_ID);
   assert.equal('accessPoint' in drones.items[0], false);
 
-  const accepted = await api.respondToDroneMissionM17(PROJECT_ID, MISSION_ID, {
+  await assert.rejects(api.respondToDroneMissionM17(PROJECT_ID, MISSION_ID, {
     decision: 'ACCEPT',
     droneId: DRONE_ID,
     reason: null,
     ifMatch: 'v1',
+    idempotencyKey: 'idem-accept-1',
+  }), /b6_etag_required/);
+  assert.equal(posts.length, 0);
+
+  const accepted = await api.respondToDroneMissionM17(PROJECT_ID, MISSION_ID, {
+    decision: 'ACCEPT',
+    droneId: DRONE_ID,
+    reason: null,
+    ifMatch: '"v1"',
     idempotencyKey: 'idem-accept-1',
   });
   assert.equal(accepted.data.state, 'IN_PROGRESS');
@@ -186,7 +194,6 @@ test('A49 / D-04 & D-05: M18 attaches clip per legId with geometryVersion + If-M
 
   const attached = await api.attachLegClipM18(PROJECT_ID, MISSION_ID, LEG1_ID, {
     videoFileId: VIDEO_FILE_ID,
-    telemetryFileId: TELEMETRY_FILE_ID,
     geometryVersion: 'g-22m',
     ifMatch: '"v2"',
     idempotencyKey: 'idem-clip-1',
@@ -197,7 +204,6 @@ test('A49 / D-04 & D-05: M18 attaches clip per legId with geometryVersion + If-M
   assert.equal(posts[0].url, `/projects/${PROJECT_ID}/drone-missions/${MISSION_ID}/legs/${LEG1_ID}/clips`);
   assert.deepEqual(posts[0].body, {
     videoFileId: VIDEO_FILE_ID,
-    telemetryFileId: TELEMETRY_FILE_ID,
     geometryVersion: 'g-22m',
   });
 
@@ -210,7 +216,7 @@ test('A49 / D-04 & D-05: M18 attaches clip per legId with geometryVersion + If-M
   assert.equal('pendingStripReviews' in coverage, false);
 });
 
-test('A12 / D-06c1 (GPS_GAP REPLACE_TELEMETRY) & D-06c2 (16-17m child sub-leg parentLegId) & B6 upload targetId=M16.uploadTargetId', async () => {
+test('A12 / D-06c1 (GPS_GAP REPLACE_VIDEO) & D-06c2 (16-17m child sub-leg parentLegId) & B6 upload targetId=M16.uploadTargetId', async () => {
   const posts = [];
   const api = loadB6Api({
     post: async (url, body, config) => {
@@ -219,7 +225,7 @@ test('A12 / D-06c1 (GPS_GAP REPLACE_TELEMETRY) & D-06c2 (16-17m child sub-leg pa
         return {
           data: {
             id: 'up-1',
-            fileId: NEW_TELEMETRY_FILE_ID,
+            fileId: REPLACEMENT_VIDEO_FILE_ID,
             status: 'PENDING',
             partSizeBytes: 8388608,
             expiresAt: '2026-12-31T00:00:00Z',
@@ -236,37 +242,33 @@ test('A12 / D-06c1 (GPS_GAP REPLACE_TELEMETRY) & D-06c2 (16-17m child sub-leg pa
     },
   });
 
-  // B6 M25 upload uses targetId = M16.uploadTargetId for TELEMETRY / SURVEY_VIDEO.
+  // B6 M25 upload uses targetId = M16.uploadTargetId for the original MP4.
   const session = await api.createB6MissionUploadSessionM25(
     {
-      purpose: 'TELEMETRY',
+      purpose: 'SURVEY_VIDEO',
       projectId: PROJECT_ID,
       uploadTargetId: MISSION_ID,
-      fileName: 'KD-V-03-DJI_0166-5.srt',
-      mediaType: 'application/x-subrip',
+      fileName: 'KD-V-03-DJI_0166-5.mp4',
+      mediaType: 'video/mp4',
       sizeBytes: 1024,
       checksumSha256: 'a'.repeat(64),
     },
-    'idem-upload-srt-1',
+    'idem-upload-mp4-1',
   );
-  assert.equal(session.fileId, NEW_TELEMETRY_FILE_ID);
+  assert.equal(session.fileId, REPLACEMENT_VIDEO_FILE_ID);
   assert.equal(posts[0].body.targetId, MISSION_ID);
-  assert.equal(posts[0].body.purpose, 'TELEMETRY');
+  assert.equal(posts[0].body.purpose, 'SURVEY_VIDEO');
 
-  // D-06c1: GPS_GAP -> REPLACE_TELEMETRY preserves existing videoFileId and sends replacesClipId.
-  const replacePayload = api.buildReplaceTelemetryClipInput({
-    existingVideoFileId: VIDEO_FILE_ID,
-    newTelemetryFileId: NEW_TELEMETRY_FILE_ID,
+  // D-06c1: GPS_GAP -> REPLACE_VIDEO associates a new video file with the current clip.
+  await api.attachLegClipM18(PROJECT_ID, MISSION_ID, LEG3_ID, {
+    videoFileId: REPLACEMENT_VIDEO_FILE_ID,
     replacesClipId: CLIP3_ID,
     geometryVersion: 'g-22m',
-  });
-  await api.attachLegClipM18(PROJECT_ID, MISSION_ID, LEG3_ID, {
-    ...replacePayload,
     ifMatch: '"v3"',
-    idempotencyKey: 'idem-replace-srt',
+    idempotencyKey: 'idem-replace-video',
   });
-  assert.equal(posts[1].body.videoFileId, VIDEO_FILE_ID);
-  assert.equal(posts[1].body.telemetryFileId, NEW_TELEMETRY_FILE_ID);
+  assert.equal(posts[1].body.videoFileId, REPLACEMENT_VIDEO_FILE_ID);
+  assert.equal(posts[1].body.telemetryFileId, undefined);
   assert.equal(posts[1].body.replacesClipId, CLIP3_ID);
 
   // D-06c2: 16-17m missing interval -> child sub-leg with parentLegId = LEG3_ID.
@@ -284,7 +286,6 @@ test('A12 / D-06c1 (GPS_GAP REPLACE_TELEMETRY) & D-06c2 (16-17m child sub-leg pa
 
   await api.attachLegClipM18(PROJECT_ID, MISSION_ID, SUBLEG_ID, {
     videoFileId: VIDEO_FILE_ID,
-    telemetryFileId: NEW_TELEMETRY_FILE_ID,
     geometryVersion: 'g-22m',
     ifMatch: '"v4"',
     idempotencyKey: 'idem-subleg-16-17',

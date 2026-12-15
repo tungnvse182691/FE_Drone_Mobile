@@ -58,7 +58,7 @@ export async function readOperatorLogResource(scope: string, kind: 'task' | 'upl
 export default function DroneLogScreen() {
   useAuthStore(s => s.token); useAuthStore(s => s.user); useAuthStore(s => s.status);
   const scope = operatorLogScope();
-  if (!scope) return <SafeAreaScreen appearance="operator" header={<AppHeader subtitle="Nhật ký" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
+  if (!scope) return <SafeAreaScreen appearance="operator" header={<AppHeader title="Nhật ký" subtitle="" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}><Text>Cần phiên Operator hợp lệ.</Text></SafeAreaScreen>;
   return <DroneLogContent key={scope} scope={scope} />;
 }
 function DroneLogContent({ scope }: { scope: string }) {
@@ -105,7 +105,7 @@ function DroneLogContent({ scope }: { scope: string }) {
     }
   };
   return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-  <SafeAreaScreen appearance="operator" contentContainerStyle={styles.body} header={<AppHeader subtitle="Nhật ký" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}>
+  <SafeAreaScreen appearance="operator" contentContainerStyle={styles.body} header={<AppHeader title="Nhật ký" subtitle="" variant="operatorCompact" showBack fallbackRoute="/(drone)/requests" />}>
     <View style={styles.tabBar} accessibilityRole="tablist">
       {([
         ['commands', 'Lệnh đã lưu'], ['lookup', 'Tra cứu'],

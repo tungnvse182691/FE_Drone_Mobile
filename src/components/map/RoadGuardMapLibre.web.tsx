@@ -33,11 +33,14 @@ export function RoadGuardMapLibre({
   offlineBannerText = 'Chưa thể mở bản đồ. Hãy thử tải lại.',
   fallbackSummary,
   controlsTopOffset = spacing.sm,
+  controlsBottomOffset = 0,
   fitPadding,
   appearance = 'default',
 }: RoadGuardMapProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
+  const [height, setHeight] = useState(0);
+  const compact = height > 0 && height - controlsBottomOffset - controlsTopOffset < 315;
   const [loadError, setLoadError] = useState(false);
   const [basemapFailed, setBasemapFailed] = useState(false);
   const [reloadRevision, setReloadRevision] = useState(0);
@@ -74,6 +77,16 @@ export function RoadGuardMapLibre({
     [center, zoom, validMarkers, routeCoordinates, circles, edgeLines, highlightLines, gapLines, interactive, onMarkerPress, fitTo, appearance],
   );
 
+  // MapLibre's worker needs an origin-bearing document. A srcdoc frame can
+  // load raster tiles and still leave every GeoJSON layer pending in Chrome.
+  useEffect(() => {
+    const frame = iframeRef.current;
+    if (!frame || loadError) return;
+    const url = URL.createObjectURL(new Blob([mapHtml], { type: 'text/html;charset=utf-8' }));
+    frame.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [mapHtml, reloadRevision, loadError]);
+
   const runInFrame = (fn: (w: MapIframeWindow) => void) => {
     try {
       const win = iframeRef.current?.contentWindow as MapIframeWindow | null | undefined;
@@ -108,13 +121,12 @@ export function RoadGuardMapLibre({
   };
 
   return (
-    <View style={[styles.container, style]}>
+    <View style={[styles.container, style]} onLayout={e => setHeight(Math.round(e.nativeEvent.layout.height))}>
       {!loadError ? (
         <iframe
           key={reloadRevision}
           ref={iframeRef}
           title="RoadGuard Map"
-          srcDoc={mapHtml}
           sandbox="allow-scripts allow-same-origin"
           style={iframeStyle}
           onLoad={() => {
@@ -126,9 +138,16 @@ export function RoadGuardMapLibre({
         />
       ) : (
         <View style={styles.offlineContainer} accessibilityLabel="Bản đồ chưa khả dụng">
-          <MaterialIcons name="cloud-off" size={24} color={colors.neutral} />
-          <Text style={typography.labelSm}>{offlineBannerText}</Text>
-          {fallbackSummary ? <Text style={typography.labelSm}>{fallbackSummary}</Text> : null}
+          <MaterialIcons name="cloud-off" size={24} color={warmColors.neutral} />
+          <Text style={styles.unavailable}>{offlineBannerText}</Text>
+          {fallbackSummary ? <Text style={styles.unavailable}>{fallbackSummary}</Text> : null}
+          {interactive && (
+            <Pressable accessibilityRole="button" accessibilityLabel="Thử tải lại bản đồ"
+              onPress={reloadMap} style={({ pressed }) => [styles.retry, pressed && styles.pressed]}>
+              <MaterialIcons name="refresh" size={20} color={warmColors.accentText} />
+              <Text style={styles.retryLabel}>Thử lại</Text>
+            </Pressable>
+          )}
         </View>
       )}
 
@@ -141,12 +160,13 @@ export function RoadGuardMapLibre({
         </View>
       ) : null}
 
-      {interactive && (
-        <View style={[styles.controlsStack, { top: controlsTopOffset }]}>
+      {interactive && !loadError && (
+        <View style={[styles.controlsStack, compact && styles.compact, { top: controlsTopOffset }]}>
           <View style={styles.controlGroup}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Chuyển lớp bản đồ vệ tinh"
+              accessibilityLabel={layerType === 'satellite' ? 'Chuyển sang bản đồ đường phố' : 'Chuyển lớp bản đồ vệ tinh'}
+              accessibilityState={{ selected: layerType === 'satellite' }}
               onPress={() => {
                 const next = layerType === 'streets' ? 'satellite' : 'streets';
                 setLayerType(next);
@@ -158,7 +178,7 @@ export function RoadGuardMapLibre({
               <MaterialIcons
                 name={layerType === 'satellite' ? 'map' : 'public'}
                 size={18}
-                color={layerType === 'satellite' ? (appearance === 'operator' ? warmColors.primary : colors.primary) : colors.neutral}
+                color={layerType === 'satellite' ? warmColors.accentText : warmColors.neutral}
               />
             </Pressable>
             <View style={styles.divider} />
@@ -168,7 +188,7 @@ export function RoadGuardMapLibre({
               onPress={reloadMap}
               style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
             >
-              <MaterialIcons name="refresh" size={18} color={loadError || basemapFailed ? colors.warning : colors.neutral} />
+              <MaterialIcons name="refresh" size={18} color={loadError || basemapFailed ? warmColors.attention : warmColors.neutral} />
             </Pressable>
           </View>
 
@@ -179,7 +199,7 @@ export function RoadGuardMapLibre({
               onPress={() => runInFrame(w => w.recenter?.())}
               style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
             >
-              <MaterialIcons name="my-location" size={18} color={appearance === 'operator' ? warmColors.primary : colors.primary} />
+              <MaterialIcons name="my-location" size={18} color={warmColors.accentText} />
             </Pressable>
             <View style={styles.divider} />
             <Pressable
@@ -188,7 +208,7 @@ export function RoadGuardMapLibre({
               onPress={() => runInFrame(w => w.resetNorth?.())}
               style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
             >
-              <MaterialIcons name="explore" size={18} color={colors.neutral} />
+              <MaterialIcons name="explore" size={18} color={warmColors.neutral} />
             </Pressable>
           </View>
 
@@ -199,7 +219,7 @@ export function RoadGuardMapLibre({
               onPress={() => runInFrame(w => w.zoomIn?.())}
               style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
             >
-              <MaterialIcons name="add" size={20} color={colors.neutral} />
+              <MaterialIcons name="add" size={20} color={warmColors.neutral} />
             </Pressable>
             <View style={styles.divider} />
             <Pressable
@@ -208,7 +228,7 @@ export function RoadGuardMapLibre({
               onPress={() => runInFrame(w => w.zoomOut?.())}
               style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
             >
-              <MaterialIcons name="remove" size={20} color={colors.neutral} />
+              <MaterialIcons name="remove" size={20} color={warmColors.neutral} />
             </Pressable>
           </View>
         </View>
@@ -225,7 +245,10 @@ const iframeStyle: React.CSSProperties = {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: '#F8F9FA' },
+  container: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: warmColors.shell },
+  retry: { minHeight: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 16, backgroundColor: warmColors.surface },
+  retryLabel: { ...typography.labelSm, color: warmColors.accentText },
+  unavailable: { ...typography.bodyMd, textAlign: 'center', color: warmColors.secondary, flexShrink: 1 },
   offlineContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.xs, padding: spacing.md },
   offlineBanner: {
     position: 'absolute',
@@ -236,21 +259,22 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
     paddingHorizontal: spacing.sm,
     paddingVertical: 6,
-    borderRadius: radius.md,
-    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 15,
+    backgroundColor: warmColors.surface,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: warmColors.border,
   },
-  offlineBannerText: { ...typography.labelSm, color: colors.onSurface, flexShrink: 1 },
+  offlineBannerText: { ...typography.labelSm, color: warmColors.neutral, flexShrink: 1 },
   controlsStack: { position: 'absolute', right: spacing.sm, gap: spacing.xs, zIndex: 4 },
+  compact: { flexDirection: 'row-reverse', alignItems: 'flex-start' },
   controlGroup: {
-    backgroundColor: 'rgba(255,255,255,0.96)',
-    borderRadius: radius.md,
+    backgroundColor: warmColors.surface,
+    borderRadius: 15,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: warmColors.border,
     overflow: 'hidden',
   },
-  controlBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  controlBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.7 },
-  divider: { height: 1, backgroundColor: colors.border },
+  divider: { height: 1, backgroundColor: warmColors.border },
 });

@@ -94,7 +94,7 @@ export function InputField({
         {unit ? <Text style={[typography.labelSm, styles.unit]}>{unit}</Text> : null}
         {trailingAction}
       </View>
-      {error ? <Text accessibilityRole="alert" style={[typography.caption, styles.error, warm && warmTypography.caption]}>{error}</Text> : null}
+      {error ? <Text accessibilityRole="alert" style={[typography.caption, styles.error, warm && [warmTypography.caption, { color: warmColors.negative }]]}>{error}</Text> : null}
     </View>
   );
 }
@@ -142,6 +142,6 @@ const styles = StyleSheet.create({
 
 const warmStyles = StyleSheet.create({
   label: { ...warmTypography.labelLg, color: warmColors.secondary },
-  row: { backgroundColor: warmColors.surface, borderColor: warmColors.border },
+  row: { backgroundColor: warmColors.shell, borderColor: warmColors.border, borderRadius: 14 },
   input: { ...warmTypography.bodyLg, color: warmColors.onSurface },
 });

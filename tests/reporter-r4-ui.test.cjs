@@ -433,6 +433,48 @@ test('P1-01 RED/GREEN: report-supplement.tsx on M13 failure shows retry button a
   s.unmount();
 });
 
+test('a closed supplement request never becomes a voluntary supplement when opening its old shortcut', async () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const { gps } = makeGpsMock({ latitude: 10.74, longitude: 106.56, accuracy: 15 });
+  const s = screen('app/(reporter)/report-supplement.tsx', {
+    params: { reportId, supplementRequestId: 'closed-request' },
+    gps,
+    api: {
+      getOwnReportReal: async () => ({
+        report: {
+          id: reportId,
+          description: 'Nứt tấm bê tông',
+          createdAt: '2026-12-14T01:00:00Z',
+          version: 'v1',
+          routingStatus: 'UNASSIGNED',
+          evidence: [],
+          supplements: [],
+          publicUpdates: [],
+        },
+        etag: '"v1"',
+      }),
+      getReporterProgressReal: async () => ({
+        reportId, supplementRequest: null, completed: 0, total: 0, items: [], complete: false,
+      }),
+    },
+  });
+  let submissions = 0;
+  s.h.login();
+  s.reporter.useReporterStore.getState().submitPendingDraft = async () => { submissions++; return reportId; };
+  s.render();
+  await s.flush();
+  s.input('Nội dung bổ sung', 'Ảnh bổ sung cho yêu cầu ban đầu');
+  await capturePhoto(s, 'file://cache/supplement-closed-request.jpg');
+  await s.flush();
+  const submit = s.nodes().find(n => n.type === 'Button' && n.props?.title === 'Gửi bổ sung');
+  assert.equal(submit.props.disabled, true);
+  await submit.props.onPress();
+  await s.flush();
+  assert.equal(submissions, 0);
+  assert.match(textOf(s), /Yêu cầu bổ sung đã thay đổi/);
+  s.unmount();
+});
+
 test('P0-04 GREEN: report.tsx accepts valid CAPTURE 0m and 60m primary photo and submits with exact evidence[0]', async () => {
   for (const accuracy of [0, 60]) {
     let submittedReq = null;
@@ -852,6 +894,139 @@ test('P1 Reporter Home RED/GREEN: Supplement shortcut opens filtered track list 
 // without disabling LOCAL_STORAGE_PROTECTION_UNAVAILABLE fail-closed guard
 // ===========================================================================
 
+function reporterProgressListScreen(file, options = {}) {
+  const reports = Array.from({ length: options.count ?? 1 }, (_, index) => ({
+    id: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    description: `Vết nứt mặt đường ${index + 1}`,
+    createdAt: '2026-12-14T08:00:00Z',
+    version: 'v1',
+    routingStatus: 'UNASSIGNED',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  }));
+  const emptyProgress = (id) => ({ reportId: id, supplementRequest: null, completed: 0, total: 0, items: [], complete: false });
+  const progress = new Map(reports.map(({ id }) => [id, emptyProgress(id)]));
+  const requestSupplement = (id) => progress.set(id, {
+    ...emptyProgress(id),
+    supplementRequest: { requestId: 'request-verified', reasonCode: 'UNCLEAR_PHOTO', message: 'Ảnh đầu bị mờ' },
+  });
+  const query = {
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: options.hasNextPage ?? false,
+    refetch: async () => {},
+    data: { pages: [{ items: reports.slice(0, 20) }, { items: reports.slice(20) }] },
+  };
+  const s = screen(`app/(reporter)/${file}.tsx`, {
+    params: { filter: options.filter },
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => query },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'reporter:session' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}),
+        canShowReportPages: () => true,
+        reportItemsFromPages: (pages) => pages.flatMap((page) => page.items),
+        getReporterProgressReal: async (id) => {
+          if (!progress.has(id)) throw new Error('503');
+          return progress.get(id);
+        },
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/EmptyState': { EmptyState: 'EmptyState' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => [],
+      },
+    },
+  });
+  s.h.login();
+  return { s, reports, progress, requestSupplement };
+}
+
+test('Home refresh checks for new and resolved supplement requests when report IDs are unchanged', async () => {
+  const { s, reports: [report], progress, requestSupplement } = reporterProgressListScreen('home');
+  s.render();
+  await s.flush();
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, true);
+  const noRequest = progress.get(report.id);
+  const refresh = () => s.nodes().find(n => n.props?.accessibilityLabel === 'Làm mới phản ánh').props.onPress();
+
+  requestSupplement(report.id);
+  await refresh();
+  await s.flush();
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, false);
+  await s.tap('reporter-action-supplement');
+  assert.equal(s.nav.at(-1).params.reportId, report.id);
+
+  progress.set(report.id, noRequest);
+  await refresh();
+  await s.flush();
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, true);
+  s.unmount();
+});
+
+test('Track supplement filter shows a request from the second page and opens that report by ID', async () => {
+  const { s, reports, requestSupplement } = reporterProgressListScreen('track', { count: 21, filter: 'supplement' });
+  requestSupplement(reports[20].id);
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Vết nứt mặt đường 21/);
+  const rows = s.nodes().filter(n => n.type === 'AnimatedPressable');
+  assert.equal(rows.length, 1);
+  rows[0].props.onPress();
+  assert.equal(s.nav.at(-1).params.reportId, reports[20].id);
+  s.unmount();
+});
+
+test('Track searches loaded descriptions without accents and keeps the load-more action', async () => {
+  const { s } = reporterProgressListScreen('track', { count: 3, hasNextPage: true });
+  s.render();
+  await s.flush();
+  const search = () => s.nodes().find(n => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
+  search().props.onChangeText('vet nut mat duong 2');
+  s.render();
+  assert.match(textOf(s), /Vết nứt mặt đường 2/);
+  assert.doesNotMatch(textOf(s), /Vết nứt mặt đường [13]/);
+  assert.ok(s.nodes().some(n => n.props?.title === 'Tải thêm phản ánh'));
+  s.nodes().find(n => n.props?.accessibilityLabel === 'Xóa tìm kiếm').props.onPress();
+  s.render();
+  assert.equal(search().props.value, '');
+  assert.match(textOf(s), /Vết nứt mặt đường 1/);
+  s.unmount();
+});
+
+test('Home displays unavailable progress and withholds full-account totals when the list is incomplete', async () => {
+  const { s, reports: [report], progress } = reporterProgressListScreen('home', { hasNextPage: true });
+  progress.delete(report.id);
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Chưa tải được tiến độ/);
+  assert.doesNotMatch(textOf(s), /0\/1|Chưa có yêu cầu bổ sung/);
+  const shortcut = s.nodes().find(n => n.props?.testID === 'reporter-action-supplement');
+  assert.equal(shortcut.props.disabled, false);
+  await s.tap('reporter-action-supplement');
+  assert.equal(s.nav.at(-1).params.filter, 'supplement');
+  s.unmount();
+});
+
+test('Home puts the overview before quick actions and provides a visible link from recent reports', async () => {
+  const { s } = reporterProgressListScreen('home');
+  s.render();
+  await s.flush();
+  const nodes = s.nodes();
+  const overview = nodes.findIndex(n => n.props?.testID === 'reporter-home-overview');
+  const create = nodes.findIndex(n => n.props?.testID === 'reporter-action-report');
+  assert.ok(overview >= 0 && create > overview);
+  const seeAll = nodes.find(n => n.props?.accessibilityLabel === 'Xem tất cả phản ánh');
+  assert.ok(seeAll);
+  seeAll.props.onPress();
+  assert.equal(s.nav.at(-1), '/(reporter)/track');
+  s.unmount();
+});
+
 function createRealSqliteExpoAdapter(dbFilePath) {
   const native = new DatabaseSync(dbFilePath);
   const adapter = {
@@ -1139,4 +1314,27 @@ test('P1 Real SQLite E2E: M11 create + M14 supplement on the SAME report with re
     try { nativeDb?.close(); } catch { /* ignore */ }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('R4 Reporter never claims the draft was saved when protected storage is unavailable', async () => {
+  const s = screen('app/(reporter)/home.tsx', {
+    modules: {
+      '@tanstack/react-query': { useInfiniteQuery: () => ({ data: { pages: [] }, hasNextPage: false, refetch: async () => {} }) },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: () => ({}), canShowReportPages: () => true, reportItemsFromPages: () => [],
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
+      '../../src/store/reporterRecovery': {
+        listHistoricalReporterCommands: async () => { throw Error('LOCAL_STORAGE_PROTECTION_UNAVAILABLE'); },
+      },
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /kho lưu trữ bảo mật/);
+  assert.doesNotMatch(textOf(s), /vẫn được giữ|LOCAL_STORAGE/);
+  s.unmount();
 });

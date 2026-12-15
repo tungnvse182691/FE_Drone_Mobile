@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/auth';
@@ -19,28 +19,20 @@ import { CrewContentTransition, CrewPressable } from '../../src/components/crew/
 
 const PERFORMANCE_STATS = [
   {
-    value: '',
     label: 'Hoàn thành',
     color: colors.brandGold,
   },
   {
-    value: '',
     label: 'Chưa hoàn thành',
     color: colors.secondary,
   },
   {
-    value: '',
     label: 'Đã tải',
     color: colors.neutral,
   },
 ];
 
 const SETTINGS_ROWS = [
-  {
-    icon: 'badge' as const,
-    label: 'Thông tin cá nhân',
-    action: 'profile' as const,
-  },
   {
     icon: 'lock-outline' as const,
     label: 'Đổi mật khẩu',
@@ -68,10 +60,14 @@ function normalizeName(raw: string | undefined, fallback: string): string {
 
 export default function CrewProfileScreen() {
   const router = useRouter();
+  const dark = useColorScheme?.() === 'dark';
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
   const completed = inbox.tasks.filter(crewTaskIsComplete).length;
   const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
+  const initials = inbox.enabled && user?.full_name?.trim()
+    ? displayName.split(/\s+/u).slice(-2).map((word) => Array.from(word)[0]).join('').toLocaleUpperCase('vi-VN')
+    : undefined;
   const logout = useAuthStore((state) => state.logout);
 
   const [editOpen, setEditOpen] = useState(false);
@@ -168,9 +164,6 @@ export default function CrewProfileScreen() {
       case 'password':
         router.push('/(auth)/force-change-password');
         return;
-      case 'profile':
-        handleOpenEditProfile();
-        return;
       case 'help':
         Alert.alert(
           'Trợ giúp và hỗ trợ kỹ thuật',
@@ -181,24 +174,34 @@ export default function CrewProfileScreen() {
   };
 
   return (
-    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ" />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Hồ sơ" subtitle="" showProfile={false} />}>
       <CrewContentTransition ready>
       <View style={styles.profileHeader}>
-        <Text style={styles.eyebrow}>TÀI KHOẢN HOÀNG HẢI</Text>
-        <View style={styles.identityRow}>
-          <View style={styles.avatar} accessibilityLabel="Biểu tượng tài khoản">
-            <MaterialIcons name="person" size={32} color={colors.primaryDark} />
+        <Image
+          source={dark ? require('../../assets/crew/r4-profile-dark.png') : require('../../assets/crew/r4-profile-light.png')}
+          resizeMode="cover"
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={styles.cover}
+        />
+        <View style={styles.profileContent}>
+          <View style={styles.identityControls}>
+            <View style={styles.avatar} accessible={false}>
+              {initials ? <Text style={styles.avatarText}>{initials}</Text> : <MaterialIcons name="person" size={34} color={colors.accentText} />}
+            </View>
+            <CrewPressable
+              accessibilityRole="button"
+              accessibilityLabel="Sửa hồ sơ"
+              onPress={handleOpenEditProfile}
+              style={({ pressed }) => [styles.editButton, pressed && styles.rowPressed]}
+            >
+              <MaterialIcons name="edit" size={17} color={colors.accentText} />
+              <Text style={styles.editLabel}>Sửa hồ sơ</Text>
+            </CrewPressable>
           </View>
-          <View style={styles.identityText}>
-            <Text style={[typography.titleLg, styles.name]}>{displayName}</Text>
-            <Text style={[typography.caption, styles.roleText]}>Kỹ thuật viên sửa chữa</Text>
-          </View>
-        </View>
-        <View style={styles.accountDetails}>
-          <Text selectable style={[typography.bodyMd, styles.email]}>{inbox.enabled ? user?.phone_or_email ?? 'Chưa có dữ liệu liên hệ' : 'Chưa đăng nhập'}</Text>
-          <Text style={[typography.caption, styles.meta]}>
-            Mã nhân viên: {user?.employee_code?.trim() || 'Chưa có dữ liệu'}
-          </Text>
+          <Text style={styles.name}>{displayName}</Text>
+          <Text style={styles.roleText}>Kỹ thuật viên sửa chữa</Text>
         </View>
       </View>
 
@@ -228,36 +231,47 @@ export default function CrewProfileScreen() {
         </Text>
       </Card>
 
-      {[
-        { title: 'Tài khoản & bảo mật', rows: SETTINGS_ROWS.slice(0, 2) },
-        { title: 'Ứng dụng & hỗ trợ', rows: SETTINGS_ROWS.slice(2) },
-      ].map(group => <View key={group.title} style={styles.settingsGroup}>
-        <Text style={styles.groupTitle}>{group.title}</Text>
+      <View style={styles.settingsGroup}>
+        <Text style={styles.groupTitle}>Thông tin cá nhân</Text>
         <View style={styles.settingsCard}>
-        {group.rows.map((row, index) => (
-          <CrewPressable
-            key={row.label}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.row, index < group.rows.length - 1 && styles.rowBorder, pressed && styles.rowPressed]}
-            onPress={() => handleRow(row)}
-          >
-            <View style={styles.settingIcon}><MaterialIcons name={row.icon} size={22} color={colors.brandGold} /></View>
+          <View style={[styles.row, styles.rowBorder]}>
+            <View style={styles.settingIcon}><MaterialIcons name="person-outline" size={20} color={colors.accentText} /></View>
             <View style={styles.rowText}>
-              <Text style={[typography.bodyMd, styles.rowLabel]}>{row.label}</Text>
-              {row.subtitle ? <Text style={[typography.caption, styles.rowSubtitle]}>{row.subtitle}</Text> : null}
+              <Text style={[typography.caption, styles.rowSubtitle]}>Tài khoản đăng nhập</Text>
+              <Text selectable style={[typography.labelLg, styles.rowLabel]}>
+                {inbox.enabled ? user?.phone_or_email ?? 'Chưa có dữ liệu liên hệ' : 'Chưa đăng nhập'}
+              </Text>
             </View>
-            <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
-          </CrewPressable>
-        ))}
-        </View>
-      </View>)}
-        <View style={styles.appearanceRow}>
-          <View style={styles.appearanceIcon}><MaterialIcons name="light-mode" size={28} color={colors.accentText} /></View>
-          <View style={styles.rowText}>
-            <Text style={[typography.bodyMd, styles.rowLabel]}>Giao diện: Tương phản cao ngoài trời</Text>
-            <Text style={[typography.caption, styles.rowSubtitle]}>Cố định chế độ sáng</Text>
+          </View>
+          <View style={styles.row}>
+            <View style={styles.settingIcon}><MaterialIcons name="badge" size={20} color={colors.accentText} /></View>
+            <View style={styles.rowText}>
+              <Text style={[typography.caption, styles.rowSubtitle]}>Mã nhân viên</Text>
+              <Text selectable style={[typography.labelLg, styles.rowLabel]}>{user?.employee_code?.trim() || 'Chưa có dữ liệu'}</Text>
+            </View>
           </View>
         </View>
+      </View>
+      <View style={styles.settingsGroup}>
+        <Text style={styles.groupTitle}>Tùy chọn</Text>
+        <View style={styles.settingsCard}>
+          {SETTINGS_ROWS.map((row, index) => (
+            <CrewPressable
+              key={row.label}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.row, index < SETTINGS_ROWS.length - 1 && styles.rowBorder, pressed && styles.rowPressed]}
+              onPress={() => handleRow(row)}
+            >
+              <View style={styles.settingIcon}><MaterialIcons name={row.icon} size={20} color={colors.accentText} /></View>
+              <View style={styles.rowText}>
+                <Text style={[typography.labelLg, styles.rowLabel]}>{row.label}</Text>
+                {row.subtitle ? <Text style={[typography.caption, styles.rowSubtitle]}>{row.subtitle}</Text> : null}
+              </View>
+              <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+            </CrewPressable>
+          ))}
+        </View>
+      </View>
 
       <CrewPressable
         accessibilityRole="button"
@@ -369,50 +383,48 @@ export default function CrewProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  eyebrow: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1, marginBottom: spacing.md },
-  settingsGroup: { marginBottom: spacing.lg, gap: spacing.sm },
+  settingsGroup: { marginBottom: spacing.md, gap: spacing.sm },
   groupTitle: { ...typography.titleMd, color: colors.neutral },
-  appearanceRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.lg },
-  appearanceIcon: { paddingRight: spacing.md, borderRightWidth: 1, borderColor: colors.accentBorder },
   profileHeader: {
-    padding: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: colors.shell,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    marginBottom: spacing.lg,
+    overflow: 'hidden',
+    marginBottom: spacing.md,
   },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  identityText: { flex: 1, minWidth: 0, gap: spacing.xs },
-  accountDetails: { marginTop: spacing.md, gap: spacing.sm },
+  cover: { width: '100%', height: 106 },
+  profileContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.md },
+  identityControls: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: spacing.sm, marginBottom: spacing.sm },
   avatar: {
-    width: 64,
-    height: 64,
+    width: 80,
+    height: 80,
+    marginTop: -34,
     flexShrink: 0,
     borderRadius: radius.full,
-    backgroundColor: colors.surface,
+    borderWidth: 4,
+    borderColor: colors.surface,
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: {
-    color: colors.neutral,
+  avatarText: { ...typography.titleLg, color: colors.accentText },
+  editButton: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 1,
+    gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm,
+    borderRadius: radius.full, borderWidth: 1, borderColor: colors.accentBorder,
+    backgroundColor: colors.accentSubtle,
   },
-  meta: {
-    color: colors.secondary,
-  },
-  email: {
-    color: colors.neutral,
-  },
-  roleText: {
-    ...typography.bodyMd,
-    color: colors.secondary,
-  },
+  editLabel: { ...typography.labelLg, color: colors.accentText, flexShrink: 1 },
+  name: { ...typography.headlineLg, color: colors.neutral },
+  meta: { color: colors.secondary },
+  roleText: { ...typography.bodyMd, color: colors.secondary },
   statsCard: {
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface,
-    marginBottom: spacing.lg,
+    marginBottom: spacing.md,
   },
   statsRow: {
     flexDirection: 'row',
@@ -467,6 +479,7 @@ const styles = StyleSheet.create({
   },
   rowText: {
     flex: 1,
+    minWidth: 0,
   },
   rowLabel: {
     color: colors.neutral,
@@ -488,7 +501,7 @@ const styles = StyleSheet.create({
     borderColor: colors.error,
   },
   logoutPressed: {
-    backgroundColor: `${colors.error}1A`,
+    backgroundColor: colors.accentSubtle,
   },
   logoutText: {
     color: colors.error,
