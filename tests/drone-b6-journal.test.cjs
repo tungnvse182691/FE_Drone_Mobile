@@ -53,6 +53,16 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
   assert.equal((await restored.readTransfer(scope, file)).progress.session.version, 'AAAAAAA/AQM=');
   assert.equal((await restored.readTransfer(scope, file)).idempotencyKey, uploadKey);
   assert.equal(await restored.readTransfer(scope, { ...file, checksumSha256: 'b'.repeat(64) }), null);
+  const transfer = await restored.readTransfer(scope, file);
+  const legacyCompletion = { key: '91000000-0000-4000-8000-000000000002', version: transfer.progress.session.version };
+  transfer.progress.parts.push({ partNumber: 2, etag: '"ccdd"' });
+  transfer.progress.completion = legacyCompletion;
+  await restored.saveTransfer(scope, file, transfer);
+  const afterLegacyRestart = start().api.openDroneB6Journal(scope, () => {});
+  assert.deepEqual((await afterLegacyRestart.readTransfer(scope, file)).progress.completion, legacyCompletion);
+  const rejectedCompletion = { ...legacyCompletion, rejectedByPrecondition: true };
+  transfer.progress.completion = rejectedCompletion;
+  await afterLegacyRestart.saveTransfer(scope, file, transfer);
   assert.deepEqual(await restored.readAttach(), { state: 'PENDING', request });
   const release = restored.acquire();
   assert.throws(() => restarted.api.openDroneB6Journal(scope, () => {}).acquire(), /b6_journal_busy/);
@@ -67,7 +77,10 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
   await assert.rejects(restored.readAttach(), /b6_journal_scope_changed/);
   const relogged = restarted.api.openDroneB6Journal(scope, () => {});
   assert.deepEqual(await relogged.readAttach(), { state: 'PENDING', request });
-  assert.equal((await relogged.readTransfer(scope, file)).idempotencyKey, uploadKey);
+  const resumedTransfer = await relogged.readTransfer(scope, file);
+  assert.equal(resumedTransfer.idempotencyKey, uploadKey);
+  assert.deepEqual(resumedTransfer.progress.completion, rejectedCompletion);
+  assert.deepEqual(resumedTransfer.progress.parts, transfer.progress.parts);
   await relogged.saveAttach({ state: 'ACCEPTED', request });
   const originalRows = restarted.disk.prepare('SELECT id FROM local_draft').all();
   assert.equal(originalRows.length, 2);

@@ -43,8 +43,9 @@ function transferRecord(record: DroneB6TransferRecord, file: FileIdentity): Dron
     parts.some(part => !Number.isInteger(part.partNumber) || part.partNumber < 1 ||
       part.partNumber > totalParts || !wireValue(part.etag)) ||
     (completed !== undefined && typeof completed !== 'boolean') ||
-    (completed && !completion) ||
-    (completion && (!session || totalParts !== parts.length || !uuid(completion.key) || !wireValue(completion.version)))
+    (completed && (!completion || completion.rejectedByPrecondition)) ||
+    (completion && (!session || totalParts !== parts.length || !uuid(completion.key) || !wireValue(completion.version) ||
+      (completion.rejectedByPrecondition !== undefined && completion.rejectedByPrecondition !== true)))
   ) throw new DroneB6JournalError('b6_journal_transfer_invalid');
   return {
     fileName,
@@ -52,7 +53,10 @@ function transferRecord(record: DroneB6TransferRecord, file: FileIdentity): Dron
     progress: {
       session: session && { id: session.id, fileId: session.fileId, partSizeBytes: session.partSizeBytes, version: session.version },
       parts: parts.map(({ partNumber, etag }) => ({ partNumber, etag })),
-      completion: completion && { key: completion.key, version: completion.version },
+      completion: completion && {
+        key: completion.key, version: completion.version,
+        ...(completion.rejectedByPrecondition ? { rejectedByPrecondition: true as const } : {}),
+      },
       completed,
     },
   };

@@ -271,7 +271,7 @@ test('P0.4 browser picker sends the selected multipart bytes and retry resumes M
     if (url === `/uploads/${uploadId}`) return { data: {
       id: sessionMismatch === 'session' ? 'foreign-session' : uploadId,
       fileId: sessionMismatch === 'file' ? 'foreign-file' : fileId,
-      status: verified ? 'VERIFIED' : uploaded ? 'VERIFYING' : 'UPLOADING', version: 'uv2',
+      status: verified ? 'VERIFIED' : uploaded ? 'VERIFYING' : 'UPLOADING', version: 'AAAAAAAAAAI=', partSizeBytes: 10,
     } };
     if (url === `/files/${fileId}`) return { data: { id: fileId, version: metadataVersion, status: metadataStatus, mediaType: 'video/mp4', sizeBytes: bytes.length, checksumSha256: checksum } };
     if (url === `${missionPath}/coverage`) return { data: { missionId: M1, legs: [], missingIntervals: [], complete: false } };
@@ -305,7 +305,7 @@ test('P0.4 browser picker sends the selected multipart bytes and retry resumes M
   await s.tap('b6-submit-clip');
   await s.flush();
   assert.match(allText(s), /chưa xác minh/);
-  assert.equal(calls.filter(c => c[0] === 'GET' && c[1] === `/uploads/${uploadId}`).length, m28Reads + 1);
+  assert.equal(calls.filter(c => c[0] === 'GET' && c[1] === `/uploads/${uploadId}`).length, m28Reads + 2);
   verified = true;
   await s.tap('b6-submit-clip');
   await s.flush();

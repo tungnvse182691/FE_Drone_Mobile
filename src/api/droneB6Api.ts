@@ -531,7 +531,7 @@ export interface B6FullUploadOptions {
 export interface B6UploadProgress {
   session?: Pick<UploadSessionResponseDto, 'id' | 'fileId' | 'partSizeBytes' | 'version'>;
   parts: Array<{ partNumber: number; etag: string }>;
-  completion?: { key: string; version: string };
+  completion?: { key: string; version: string; rejectedByPrecondition?: true };
   completed?: boolean;
 }
 
@@ -604,7 +604,7 @@ export async function uploadB6MissionFileM25ToM29(
   const readSession = async () => {
     const current = await getOperatorUploadSessionReal(session.id, options.signal);
     assertCurrent();
-    if (current.id !== session.id || current.fileId !== session.fileId) {
+    if (current.id !== session.id || current.fileId !== session.fileId || current.partSizeBytes !== session.partSizeBytes) {
       throw new Error('b6_file_metadata_session_mismatch');
     }
     if (['FAILED', 'REJECTED', 'CANCELLED', 'EXPIRED'].includes(current.status)) {
@@ -753,27 +753,51 @@ export async function uploadB6MissionFileM25ToM29(
   const verificationStarted = Date.now();
   report('VERIFY', verificationStarted);
   if (!receipt && !progress.completed) {
-    const current = progress.completion ? await readSession() : undefined;
-    if (current?.status === 'VERIFYING' || current?.status === 'VERIFIED') {
-      receipt = current;
-    } else {
-      if (current && current.status !== 'PENDING' && current.status !== 'UPLOADING') {
+    const body = { parts: [...progress.parts].sort((a, b) => a.partNumber - b.partNumber), checksumSha256: input.checksumSha256 };
+    let current = await readSession();
+    let replacedRejectedIntent = false;
+    for (;;) {
+      if (current.status === 'VERIFYING' || current.status === 'VERIFIED') {
+        receipt = current;
+        break;
+      }
+      if (current.status !== 'PENDING' && current.status !== 'UPLOADING') {
         throw new Error('b6_upload_verification_pending');
       }
-      progress.completion ??= { key: uuidv4(), version: session.version };
-      const parts = [...progress.parts].sort((a, b) => a.partNumber - b.partNumber);
+      let intent = progress.completion;
+      if (intent?.rejectedByPrecondition) {
+        if (replacedRejectedIntent || intent.version === current.version) {
+          throw new Error('b6_upload_completion_conflict');
+        }
+        replacedRejectedIntent = true;
+        intent = undefined;
+      }
+      if (!intent) {
+        if (typeof current.version !== 'string' || !/^[A-Za-z0-9+/]{11}=$/.test(current.version)) {
+          throw new Error('b6_upload_session_version_invalid');
+        }
+        intent = { key: uuidv4(), version: current.version };
+        progress.completion = intent;
+      }
       await checkpoint();
-      await completeOperatorUploadReal(
-        session.id,
-        { parts, checksumSha256: input.checksumSha256 },
-        progress.completion.version,
-        progress.completion.key,
-        options.signal,
-      );
+      try {
+        await completeOperatorUploadReal(session.id, body, intent.version, intent.key, options.signal);
+      } catch (error) {
+        assertCurrent();
+        // Only an explicit M27 precondition rejection releases the saved command for replacement.
+        if ((error as { response?: { status?: number } } | null)?.response?.status !== 412) throw error;
+        progress.completion = { ...intent, rejectedByPrecondition: true };
+        await checkpoint();
+        current = await readSession();
+        continue;
+      }
       assertCurrent();
+      break;
     }
-    progress.completed = true;
-    await checkpoint();
+    if (progress.completion && !progress.completion.rejectedByPrecondition) {
+      progress.completed = true;
+      await checkpoint();
+    }
   }
 
   receipt ??= await readSession();

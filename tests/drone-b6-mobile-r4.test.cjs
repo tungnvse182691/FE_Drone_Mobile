@@ -14,7 +14,8 @@ const input = {
   mediaType: 'video/mp4', checksumSha256, idempotencyKey: 'm25-key',
   source: { sizeBytes, async readRange(start, end) { return new Uint8Array(end - start); } },
 };
-const session = { id: 'upload-id', fileId: 'file-id', partSizeBytes, version: 'version', status: 'UPLOADING' };
+const session = { id: 'upload-id', fileId: 'file-id', partSizeBytes, version: 'AAAAAAAAAAE=', status: 'UPLOADING' };
+const freshVersion = 'AAAAAAAAAAI=';
 const metadata = { id: session.fileId, version: 'file-version', status: 'VERIFIED', mediaType: input.mediaType, sizeBytes, checksumSha256 };
 
 test('M25/M18 reject separate telemetry before any B6 upload or clip request', async () => {
@@ -70,23 +71,24 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
   let peak = 0;
   let writing = false;
   let completeBody;
-  let sessionReads = 0;
+  let completeVersion;
   let releasePart2;
   const part2Gate = new Promise(resolve => { releasePart2 = resolve; });
 
-  h.client.post = async (url, body) => {
+  h.client.post = async (url, body, config) => {
     if (url.endsWith('/part-urls')) {
       requests.push(body.partNumbers);
       return { data: { parts: body.partNumbers.map(partNumber => ({ partNumber, url: 'https://storage.invalid/' + partNumber })) } };
     }
     if (url.endsWith('/complete')) {
       completeBody = body;
+      completeVersion = config.headers['If-Match'];
       return { data: { ...session, status: 'VERIFYING' } };
     }
     throw Error('Unexpected POST ' + url);
   };
   h.client.get = async (url) => ({
-    data: url.startsWith('/uploads/') ? { ...session, status: ++sessionReads === 1 ? 'UPLOADING' : 'VERIFIED' } : metadata,
+    data: url.startsWith('/uploads/') ? { ...session, version: freshVersion, status: completeBody ? 'VERIFIED' : 'UPLOADING' } : metadata,
   });
 
   const api = h.load('src/api/droneB6Api.ts');
@@ -120,6 +122,7 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
   assert.ok(requests.every(batch => batch.length <= 8));
   assert.ok(checkpoints.some(parts => parts.includes(73) && !parts.includes(2)));
   assert.deepEqual(completeBody.parts.map(part => part.partNumber), Array.from({ length: 96 }, (_, n) => n + 1));
+  assert.equal(completeVersion, `"${freshVersion}"`);
   assert.equal(timing.findLast(sample => sample.phase === 'TRANSFER').acknowledgedBytes, sizeBytes);
   assert.equal(timing.findLast(sample => sample.phase === 'TRANSFER').resentBytes, 0);
   assert.ok(timing.some(sample => sample.phase === 'VERIFY'));
@@ -151,7 +154,7 @@ test('M26 refreshes an expired URL before using PUT and M28 retries only the pen
     throw Error('Unexpected POST ' + url);
   };
   h.client.get = async (url) => ({
-    data: url.startsWith('/uploads/') ? { ...session, status: ++readStatus === 1 ? 'VERIFYING' : 'VERIFIED' } : { ...metadata, sizeBytes: 16 },
+    data: url.startsWith('/uploads/') ? { ...session, status: ['UPLOADING', 'VERIFYING', 'VERIFIED'][readStatus++] } : { ...metadata, sizeBytes: 16 },
   });
   const api = h.load('src/api/droneB6Api.ts');
   await api.uploadB6MissionFileM25ToM29({ ...input, source: { sizeBytes: 16, async readRange() { return new Uint8Array(16); } } }, {
@@ -163,7 +166,7 @@ test('M26 refreshes an expired URL before using PUT and M28 retries only the pen
   });
   assert.deepEqual(puts, ['/3']);
   assert.equal(completes, 1);
-  assert.equal(readStatus, 2);
+  assert.equal(readStatus, 3);
 });
 
 test('M19 requires literal true, the requested mission and an explicit empty gap list', async () => {
@@ -247,7 +250,8 @@ async function verifyM27LostResponse(applied) {
   h.client.get = async (url) => {
     if (url.startsWith('/uploads/')) {
       events.push('M28');
-      return { data: { ...session, status: ++reads === 1 ? (applied ? 'VERIFYING' : 'UPLOADING') : 'VERIFIED' } };
+      const status = ['UPLOADING', applied ? 'VERIFYING' : 'UPLOADING', 'VERIFIED'][reads++];
+      return { data: { ...session, version: reads < 2 ? session.version : freshVersion, status } };
     }
     events.push('M29');
     return { data: { ...metadata, sizeBytes } };
@@ -260,7 +264,7 @@ async function verifyM27LostResponse(applied) {
   };
   const api = h.load('src/api/droneB6Api.ts');
   await assert.rejects(api.uploadB6MissionFileM25ToM29(smallInput, options), /response lost/);
-  assert.deepEqual(events, ['M25', 'M26', 'PUT', 'M27']);
+  assert.deepEqual(events, ['M25', 'M26', 'PUT', 'M28', 'M27']);
   assert.equal(checkpoint.completed, undefined);
   events.length = 0;
   const result = await api.uploadB6MissionFileM25ToM29(smallInput, { ...options, progress: checkpoint });
@@ -275,6 +279,75 @@ test('M27 lost response recovers by reading M28 first and sends no duplicate PUT
 
 test('M27 replays the exact Complete request only when M28 says the upload is still in progress', async () => {
   await verifyM27LostResponse(false);
+});
+
+test('M27 recovers a legacy intent after an explicit 412 and restart without uploading ACKed parts', async () => {
+  const h = harness();
+  const legacy = { key: '81000000-0000-4000-8000-000000000123', version: session.version };
+  const parts = [{ partNumber: 1, etag: '"saved"' }];
+  const progress = { session, parts, completion: legacy };
+  const smallInput = { ...input, source: { sizeBytes: 16, async readRange() { assert.fail('Already ACKed'); } } };
+  const events = [];
+  let disk;
+  let accepted = false;
+  let interrupted = false;
+  let oldRequest;
+  h.client.get = async (url) => {
+    if (url === `/files/${session.fileId}`) {
+      events.push('M29');
+      return { data: { ...metadata, sizeBytes: 16 } };
+    }
+    assert.equal(url, `/uploads/${session.id}`);
+    events.push('M28');
+    if (interrupted) throw new Error('offline after explicit 412');
+    return { data: { ...session, version: freshVersion, status: accepted ? 'VERIFIED' : 'UPLOADING' } };
+  };
+  h.client.post = async (url, body, { headers }) => {
+    assert.equal(url, `/uploads/${session.id}/complete`);
+    events.push('M27');
+    assert.deepEqual(body, { parts, checksumSha256 });
+    assert.equal(headers['Idempotency-Key'], disk.completion.key);
+    if (headers['Idempotency-Key'] === legacy.key) {
+      oldRequest = body;
+      assert.equal(headers['If-Match'], `"${legacy.version}"`);
+      interrupted = true;
+      throw Object.assign(new Error('precondition failed'), { response: { status: 412, data: { code: 'auth_concurrency_conflict' } } });
+    }
+    assert.deepEqual(body, oldRequest);
+    assert.equal(headers['If-Match'], `"${freshVersion}"`);
+    accepted = true;
+    return { data: { ...session, status: 'VERIFYING' } };
+  };
+  const options = {
+    progress,
+    async checkpoint(snapshot) { disk = structuredClone(snapshot); },
+    async putPart() { assert.fail('Already ACKed'); },
+  };
+  const upload = h.load('src/api/droneB6Api.ts').uploadB6MissionFileM25ToM29;
+  await assert.rejects(upload(smallInput, options), /offline after explicit 412/);
+  assert.deepEqual(events, ['M28', 'M27', 'M28']);
+  assert.deepEqual(disk.completion, { ...legacy, rejectedByPrecondition: true });
+  interrupted = false;
+  events.length = 0;
+  await upload(smallInput, { ...options, progress: disk });
+  assert.deepEqual(events, ['M28', 'M27', 'M28', 'M29']);
+  assert.equal(disk.completed, true);
+  assert.equal(disk.session.id, session.id);
+  assert.deepEqual(disk.parts, parts);
+  assert.notEqual(disk.completion.key, legacy.key);
+});
+
+test('M28 never authorizes a new M27 with a foreign upload, file, part size or invalid version', async () => {
+  const h = harness();
+  const smallInput = { ...input, source: { sizeBytes: 16, async readRange() { assert.fail('Already ACKed'); } } };
+  h.client.post = async () => assert.fail('M28 did not authorize this write');
+  const upload = h.load('src/api/droneB6Api.ts').uploadB6MissionFileM25ToM29;
+  for (const patch of [{ id: 'foreign-upload' }, { fileId: 'foreign-file' }, { partSizeBytes: 32 }, { version: '"wrong"' }]) {
+    h.client.get = async () => ({ data: { ...session, ...patch } });
+    const progress = { session, parts: [{ partNumber: 1, etag: '"saved"' }] };
+    await assert.rejects(upload(smallInput, { progress }), /b6_file_metadata_session_mismatch|b6_upload_session_version_invalid/);
+    assert.equal(progress.completion, undefined);
+  }
 });
 
 test('M26 session expiry stops retries and keeps the existing upload and its acknowledged parts', async () => {
