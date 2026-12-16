@@ -10,7 +10,7 @@ import { CrewPressable, CrewContentTransition } from '../../src/components/crew/
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
-import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
+import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
 import { useAuthStore } from '../../src/store/auth';
 import { crewTaskDisplayCode } from '../../src/utils/display-code';
@@ -190,44 +190,47 @@ export default function CrewHomeScreen() {
         <View style={[styles.body, { paddingHorizontal: inset }]}>
           <Card style={styles.agendaCard}>
             <View testID="crew-home-agenda" style={styles.agenda}>
-              <OverviewRoadImage testID="crew-home-agenda-art" compact={stacked} source={require('../../assets/reporter/terrain-road.png')} />
-              <View style={[styles.agendaTop, stacked && styles.wideAgendaTop]}>
-                <Text style={[typography.labelLg, styles.agendaTitle]}>Tiến độ hôm nay</Text>
-                <Text style={[typography.caption, styles.agendaRatio]} accessibilityLabel={progressKnown ? `${progressDone}/${progressTotal} đã nộp` : undefined}>
+              <OverviewRoadImage testID="crew-home-agenda-art" fullBleed source={require('../../assets/reporter/terrain-road.png')} />
+              <View pointerEvents="none" style={[styles.agendaScrim, dark && styles.agendaDarkScrim]} />
+              <View style={styles.agendaTop}>
+                <Text style={[typography.headlineLg, styles.agendaText]}>Tiến độ hôm nay</Text>
+                <Text style={[typography.bodyLg, styles.agendaText]} accessibilityLabel={progressKnown ? `${progressDone}/${progressTotal} đã nộp` : undefined}>
                   {progressKnown ? <><Text style={styles.agendaCount}>{progressDone}/{progressTotal}</Text> đã nộp</> : '—'}
                 </Text>
                 {progressKnown ? <View style={styles.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progressPct }}>
                   <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
                 </View> : null}
               </View>
+              <View style={[styles.summaryPanel, dark && styles.summaryPanelDark]}>
+                <View style={styles.summaryRow}>
+                  {([
+                    ['today', 'Hôm nay', todayAllCount, 'event'],
+                    ['overdue', 'Quá hạn', lists.overdue.length, 'schedule'],
+                    ['undated', 'Chưa có hạn', lists.undated.length, 'description'],
+                  ] as const).map(([key, label, count, icon], index) => {
+                    const selected = key === 'today' ? selectedDay === todayDay : selectedDay === null && filter === key;
+                    return (
+                      <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected }}
+                        accessibilityLabel={label} style={[styles.summaryCell, index > 0 && styles.summaryDivider, selected && styles.summarySelected]}
+                        onPress={() => {
+                          if (key !== 'today') return showFilter(key);
+                          setWeekOffset(0);
+                          setFilter('all');
+                          setSelectedDay(selected ? null : todayDay);
+                        }}>
+                        <Text style={[typography.titleMd, styles.summaryNum, key === 'overdue' && count > 0 && styles.summaryUrgent]}>
+                          {inbox.error || inbox.query.isPending ? '—' : String(count)}
+                        </Text>
+                        <Text style={[typography.caption, styles.summaryLbl, key === 'today' && styles.summaryAccent]}>
+                          <MaterialIcons name={icon} size={13} color={key === 'overdue' ? styles.summaryUrgent.color : styles.summaryAccent.color} />{' '}{label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {progressKnown && <Text style={[typography.caption, styles.scopeNote]}>Thống kê trong các nhiệm vụ đã tải</Text>}
+              </View>
             </View>
-            <View style={styles.summaryRow}>
-              {([
-                ['today', 'Hôm nay', todayAllCount, 'event'],
-                ['overdue', 'Quá hạn', lists.overdue.length, 'schedule'],
-                ['undated', 'Chưa có hạn', lists.undated.length, 'description'],
-              ] as const).map(([key, label, count, icon], index) => {
-                const selected = key === 'today' ? selectedDay === todayDay : selectedDay === null && filter === key;
-                return (
-                  <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected }}
-                    accessibilityLabel={label} style={[styles.summaryCell, index > 0 && styles.summaryDivider, selected && styles.summarySelected]}
-                    onPress={() => {
-                      if (key !== 'today') return showFilter(key);
-                      setWeekOffset(0);
-                      setFilter('all');
-                      setSelectedDay(selected ? null : todayDay);
-                    }}>
-                    <Text style={[typography.titleMd, styles.summaryNum, key === 'overdue' && count > 0 && styles.dueTextUrgent]}>
-                      {inbox.error || inbox.query.isPending ? '—' : String(count)}
-                    </Text>
-                    <Text style={[typography.caption, styles.summaryLbl, key === 'today' && styles.todayBtnText]}>
-                      <MaterialIcons name={icon} size={13} color={key === 'overdue' ? colors.error : colors.accentText} />{' '}{label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {progressKnown && <Text style={[typography.caption, styles.muted, styles.scopeNote]}>Thống kê trong các nhiệm vụ đã tải</Text>}
           </Card>
 
           {/* Compact Week Calendar */}
@@ -467,22 +470,28 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: 0, paddingBottom: 24 },
   body: { gap: 12 },
-  agendaCard: { padding: 0, borderRadius: 22, overflow: 'hidden', gap: 0 },
-  agenda: { minHeight: 98, backgroundColor: colors.hero, justifyContent: 'center' },
-  agendaTop: { width: '52%', paddingVertical: 13, paddingLeft: 16, gap: 3 },
-  wideAgendaTop: { width: '65%' },
-  agendaTitle: { color: colors.heroInk },
-  agendaRatio: { color: colors.heroInk, flexShrink: 1 },
-  agendaCount: { fontFamily: 'Roboto-Bold', fontSize: 22, lineHeight: 26, fontVariant: ['tabular-nums'] },
-  progressTrack: { height: 6, width: '88%', marginTop: 3, borderRadius: 3, backgroundColor: 'rgba(108,71,40,0.20)', overflow: 'hidden' },
-  progressFill: { height: 6, borderRadius: 3, backgroundColor: colors.primary },
-  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
-  summaryCell: { flex: 1, minHeight: 48, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
-  summaryDivider: { borderLeftWidth: 1 },
-  summarySelected: { backgroundColor: colors.accentSubtle },
-  summaryNum: { color: colors.neutral, fontFamily: 'Roboto-Bold', fontVariant: ['tabular-nums'] },
-  summaryLbl: { color: colors.secondary, textAlign: 'center' },
-  scopeNote: { paddingHorizontal: 12, paddingBottom: 6 },
+  agendaCard: { padding: 0, borderRadius: 22, overflow: 'hidden' },
+  agenda: { backgroundColor: reporterTerrain.header, padding: spacing.sm },
+  agendaScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(28,20,14,0.25)' },
+  agendaDarkScrim: { backgroundColor: 'rgba(28,20,14,0.36)' },
+  agendaTop: { paddingTop: spacing.sm, paddingHorizontal: spacing.sm, paddingBottom: 48, gap: spacing.xs },
+  agendaText: { color: reporterTerrain.onHeader },
+  agendaCount: { color: '#FFDFB2', fontFamily: 'Roboto-Bold', fontSize: 32, lineHeight: 38, fontVariant: ['tabular-nums'] },
+  progressTrack: { height: 9, width: '55%', marginTop: spacing.xs, borderRadius: radius.full, borderWidth: 1,
+    borderColor: 'rgba(255,240,221,0.42)', backgroundColor: 'rgba(255,240,221,0.24)', overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: radius.full, backgroundColor: '#FFDFB2' },
+  summaryPanel: { padding: spacing.xs, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(255,249,240,0.48)',
+    backgroundColor: 'rgba(255,240,221,0.88)', overflow: 'hidden' },
+  summaryPanelDark: { backgroundColor: 'rgba(244,222,192,0.88)' },
+  summaryRow: { flexDirection: 'row' },
+  summaryCell: { flex: 1, minWidth: 0, minHeight: 48, alignItems: 'center', justifyContent: 'center', padding: spacing.xs },
+  summaryDivider: { borderLeftWidth: 1, borderLeftColor: 'rgba(91,58,35,0.20)' },
+  summarySelected: { backgroundColor: 'rgba(184,60,8,0.09)' },
+  summaryNum: { color: '#21160F', fontVariant: ['tabular-nums'] },
+  summaryUrgent: { color: '#A3263E' },
+  summaryLbl: { color: '#4D453E', textAlign: 'center' },
+  summaryAccent: { color: '#9B3107' },
+  scopeNote: { color: '#4D453E', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
   calendarCard: { gap: 2, padding: 9, borderRadius: 22 },
   calendarHeader: { paddingLeft: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' },
   calendarTitle: { color: colors.neutral, fontFamily: 'Roboto-Medium', fontSize: 16 },
