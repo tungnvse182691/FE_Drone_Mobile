@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
-const { harness, screen } = require('./helpers/roadfe-screen.cjs');
+const { deferred, harness, screen } = require('./helpers/roadfe-screen.cjs');
 const { withTestFixture } = require('./helpers/test-fixture.cjs');
 const { originalMp4Bytes } = require('./helpers/drone-b6-original-mp4.cjs');
 
@@ -202,6 +202,9 @@ for (const remoteAccepted of [false, true]) test(`B6 same-account restart resume
   await second.s.flush();
   await second.s.tap('b6-pick-video');
   await second.s.flush();
+  const resumed = second.s.nodes().find(node => node.type?.name === 'UploadProgress');
+  assert.equal(resumed?.props.acknowledged, 10, 'Reselecting the same file restores journal ACKs before sending');
+  assert.equal(resumed.props.transferring, false);
   await second.s.tap('b6-submit-clip');
   await second.s.flush();
   assert.match(allText(second.s), /Chưa xác nhận được kết quả gửi/);
@@ -932,6 +935,90 @@ test('P0.4-7 a legacy replacement route picks the original MP4 and attaches it t
   assert.equal(attaches[0].input.replacesClipId, CLIP3_ID);
   assertNoTechnicalUiLeaks(s, 'REPLACE_TELEMETRY picker');
   s.unmount();
+});
+
+test('B6 upload shows ACKs through pause, resume, verification, and attach', async () => {
+  const selected = deferred();
+  const verification = deferred();
+  const attachment = deferred();
+  const accepted = deferred();
+  const bytes = originalMp4Bytes(1, 2, 3);
+  let attempts = 0;
+  const s = mountDroneScreen('upload', {
+    params: { projectId: P1, missionId: M1, legId: LEG1_ID, uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-1', etag: '"v1"' },
+    fileBytesByUri: new Map([['file:///clip.mp4', bytes]]),
+    pick: () => selected.promise,
+    modules: {
+      '../../src/api/droneB6Api': {
+        uploadB6MissionFileM25ToM29: async (_input, options) => {
+          const report = (phase, acknowledgedBytes) => options.onProgress({
+            phase, acknowledgedBytes, newlyAcknowledgedBytes: 0, elapsedMs: 1,
+            acknowledgedParts: acknowledgedBytes === bytes.length ? 2 : Math.sign(acknowledgedBytes), totalParts: 2,
+          });
+          if (++attempts === 1) {
+            report('TRANSFER', 10);
+            await new Promise(resolve => options.signal.addEventListener('abort', resolve, { once: true }));
+            throw Error('b6_upload_paused');
+          }
+          report('TRANSFER', 10);
+          await verification.promise;
+          report('VERIFY', bytes.length);
+          await attachment.promise;
+          return { fileId: '82000000-0000-4000-8000-000000000077' };
+        },
+        attachLegClipM18: () => accepted.promise,
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+        classifyDroneB6WriteError: () => ({ kind: 'UNKNOWN_OUTCOME' }),
+      },
+    },
+  });
+  const progress = () => s.nodes().find(node => node.type?.name === 'UploadProgress')?.props;
+  try {
+    s.render();
+    await s.flush();
+    await s.tap('b6-pick-video');
+    await s.flush();
+    assert.match(allText(s), /Đang kiểm tra video/);
+    selected.resolve({ canceled: false, assets: [{ name: 'clip.mp4', uri: 'file:///clip.mp4' }] });
+    await s.flush();
+
+    await s.tap('b6-submit-clip');
+    await s.flush();
+    assert.equal(progress()?.acknowledged, 10);
+    assert.equal(progress().transferring, true);
+    assert.match(allText(s), /Đang gửi video/);
+    assert.doesNotMatch(allText(s), /Sẵn sàng tải lên/);
+
+    await s.tap('b6-pause-upload');
+    await s.flush();
+    assert.equal(progress()?.acknowledged, 10);
+    assert.equal(progress().transferring, false);
+    assert.match(allText(s), /Đã tạm dừng/);
+    assert.match(allText(s), /Tiếp tục tải/);
+
+    await s.tap('b6-submit-clip');
+    await s.flush();
+    assert.equal(progress()?.acknowledged, 10);
+    assert.equal(progress().transferring, true);
+    verification.resolve();
+    await s.flush();
+    assert.match(allText(s), /Đang chờ máy chủ xác minh/);
+    assert.doesNotMatch(allText(s), /Máy chủ đã tiếp nhận/);
+    assert.equal(progress()?.acknowledged, bytes.length);
+    assert.equal(progress().transferring, false);
+
+    attachment.resolve();
+    await s.flush();
+    assert.match(allText(s), /Đang gắn clip vào chặng/);
+    assert.doesNotMatch(allText(s), /Máy chủ đã tiếp nhận/);
+    accepted.resolve({ acceptedPendingCheck: true });
+    await s.flush();
+    assert.match(allText(s), /Máy chủ đã tiếp nhận/);
+    assert.match(allText(s), /chưa phải kết luận đạt/);
+    assert.equal(attempts, 2);
+  } finally {
+    s.unmount();
+  }
 });
 
 // =============================================================================
