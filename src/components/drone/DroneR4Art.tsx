@@ -17,11 +17,10 @@ export function DroneOverviewArt() {
 }
 
 export function DroneProfileCover() {
-  const dark = useColorScheme() === 'dark';
   return (
     <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.cover}>
       <Image
-        source={dark ? require('../../../assets/drone/r4-profile-dark.png') : require('../../../assets/drone/r4-profile-light.png')}
+        source={require('../../../assets/drone/r4-profile-cover.jpg')}
         resizeMode="cover"
         style={styles.image}
       />

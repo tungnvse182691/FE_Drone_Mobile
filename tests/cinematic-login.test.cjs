@@ -39,8 +39,13 @@ test('Late accessibility result cannot restart animation after leaving Login',as
 test('Cinematic field forwards native input semantics and visibly marks focus without changing value',async()=>{
  const changes=[];const s=screen('src/components/login/CinematicLoginField.tsx',{exportName:'CinematicLoginField',props:{label:'Mật khẩu',value:'synthetic-only',onChangeText:x=>changes.push(x),secureTextEntry:true,autoCorrect:false}});
  s.render();const input=()=>s.nodes().find(n=>n.type==='TextInput');
+ const row=()=>flat(s.nodes().find(n=>flat(n.props.style).flexDirection==='row').props.style);
+ const height=row().height;
+ assert.ok(height>=48);assert.equal(input().props.multiline,false);
  assert.equal(input().props.accessibilityLabel,'Mật khẩu');assert.equal(input().props.secureTextEntry,true);assert.equal(input().props.autoCapitalize,'none');
  input().props.onFocus();await s.flush();assert.ok(s.nodes().some(n=>flat(n.props.style).borderColor==='#FFB676'));
+ assert.equal(row().height,height);
  assert.equal(input().props.value,'synthetic-only');input().props.onChangeText('changed');assert.deepEqual(changes,['changed']);
- input().props.onBlur();await s.flush();assert.ok(!s.nodes().some(n=>flat(n.props.style).borderColor==='#FFB676'));s.unmount();
+ input().props.onBlur();await s.flush();assert.ok(!s.nodes().some(n=>flat(n.props.style).borderColor==='#FFB676'));
+ assert.equal(row().height,height);s.unmount();
 });

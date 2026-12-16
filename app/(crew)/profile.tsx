@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useAuthStore } from '../../src/store/auth';
@@ -60,7 +60,6 @@ function normalizeName(raw: string | undefined, fallback: string): string {
 
 export default function CrewProfileScreen() {
   const router = useRouter();
-  const dark = useColorScheme?.() === 'dark';
   const user = useAuthStore((state) => state.user);
   const inbox = useCrewInbox();
   const completed = inbox.tasks.filter(crewTaskIsComplete).length;
@@ -178,7 +177,7 @@ export default function CrewProfileScreen() {
       <CrewContentTransition ready>
       <View style={styles.profileHeader}>
         <Image
-          source={dark ? require('../../assets/crew/r4-profile-dark.png') : require('../../assets/crew/r4-profile-light.png')}
+          source={require('../../assets/crew/r4-profile-cover.jpg')}
           resizeMode="cover"
           accessible={false}
           accessibilityElementsHidden

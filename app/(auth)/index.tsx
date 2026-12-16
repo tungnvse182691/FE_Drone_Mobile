@@ -304,7 +304,7 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  passwordToggle: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
+  passwordToggle: { width: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
   safe: {
     flex: 1,
     backgroundColor: colors.surfaceAlt,
