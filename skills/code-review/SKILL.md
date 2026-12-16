@@ -30,7 +30,7 @@ Chạy lệnh full regression đã được repo/checkpoint chốt (hiện có `
 
 - Đọc diff + caller/type/test/config; route thực mount/reachable, đúng group và role, Root Stack ổn định; không chỉ kiểm chuỗi route.
 - Method/path/actor/permission/body/header/version/idempotency theo pinned current BE. Verify preconditions và source lineage, không tự tạo API/enum/ID. Fail closed khi guard/contract thiếu; owner business khác implementation ghi gap, không tự duyệt wire.
-- FastTrack API-146/policy/package/item/binding/itemVersion + BEFORE thật; MEASURE_ONLY không sửa, PM nghiệm thu, không Supervisor gate. NORMAL context không thay bootstrap. Correction cần lineage thật.
+- Fast Track dùng chính sách đã ghim trong gói R4, quyền BE và BEFORE đã xác minh. MEASURE_ONLY chỉ đo. PM duyệt từng kết quả qua W23, Supervisor xác nhận đợt qua W31. NORMAL dùng M10 đúng vòng và giữ lineage của dòng làm lại.
 - Xác minh wrapper có caller (`API_CONNECTED`) khác HTTP đã chạy. HTTP phải ghi method/path/actor/fixture/status/receipt/readback và quyền nguồn; không mutation trên dữ liệu dùng chung.
 
 ### Offline, upload và recovery

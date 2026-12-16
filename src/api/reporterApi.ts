@@ -12,8 +12,7 @@
  *   API-215 GET  /reports                              (apiClient)
  *   API-216 POST /reports                              (apiClient, Idempotency-Key required)
  *   API-217 GET  /reports/{reportId}                   (apiClient)
- *   API-218 GET  /reports/{reportId}/evidence/{evidenceId}/download (private bytes)
- *   API-210 GET  /reporter-evidence/publications/{publicationId}/reports/{reportId}/evidence/{evidenceId}/content (authenticated recipient bytes)
+ *   API-218 GET  /reports/{reportId}/evidence/{evidenceId}/download (private and recipient-scoped publication bytes)
  *   API-219 POST /reports/{reportId}/supplements       (apiClient, Idempotency-Key + If-Match required)
  *
  * Upload evidence: httpUploadTransport trong src/api/uploads.ts đã đúng paths
@@ -274,10 +273,9 @@ export async function downloadReportEvidenceReal(reportId: string, evidenceId: s
   );
 }
 
-/** API-210 is authenticated, recipient-scoped publication content in current BE.
- * OwnReport.publicUpdates.id is CasePublication.Id, not a private file ID.
- * Only a publication/evidence pair returned by the current own-report read may
- * originate this request; the server rechecks recipient and VERIFIED lineage.
+/** Historical publications use the authorized report evidence download.
+ * The current own-report response supplies the publication and evidence pair.
+ * The server resolves recipient scope and the verified file version.
  */
 export async function downloadPublicationEvidenceReal(
   report: OwnReportDto,
@@ -294,10 +292,7 @@ export async function downloadPublicationEvidenceReal(
     !report.publicUpdates?.some(update => update.id === publicationId && update.evidenceIds?.includes(evidenceId))) {
     throw new Error('publication_source_unavailable');
   }
-  return downloadEvidencePreview(
-    `/reporter-evidence/publications/${encodeURIComponent(publicationId)}/reports/${encodeURIComponent(report.id)}/evidence/${encodeURIComponent(evidenceId)}/content`,
-    signal, onProgress, trace,
-  );
+  return downloadReportEvidenceReal(report.id, evidenceId, signal, onProgress, trace);
 }
 
 type PreviewProgress = (percent: number) => void;

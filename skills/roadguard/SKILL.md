@@ -22,8 +22,8 @@ Nguồn chọn lọc: `docs/specs/04_API-Contracts/02_Full-API-Catalog.md`, `05_
 
 ## 2. Ba role và server authority
 
-- Crew: đo, BEFORE/AFTER, FIELD/REPAIR, Fast Track theo API-146/policy và bootstrap thật. Không lấy số đo local, NORMAL repairContext, notification hay cache làm quyền mutation. Correction cần current review/intake lineage. Không tự quyết severity cuối hoặc suy depth từ AI bbox.
-- Drone: nhiệm vụ khảo sát, điểm tiếp cận, dataset/upload theo current guard; không tự mở capability bị thiếu contract/provider/fixture.
+- Crew: M01–M10, quyền và policy từ gói R4 đúng assignment/vòng. Xác minh M05/M06 trước M03. Đối soát biên nhận M07/M08 trước khi chốt hoặc phục hồi. Gửi M31/M30 theo nguồn ký đã được BE xác nhận. Phân loại và điều kiện làm lại lấy từ BE.
+- Drone: B6 theo snapshot, tuyến và chặng trong M16. Dùng MP4 gốc, multipart M25–M29, M18 đúng legId và M19 cho độ phủ. Đối chiếu quyền theo hợp đồng hiện hành.
 - Reporter: email/password/OTP, phản ánh/bổ sung/tra cứu đã đăng nhập theo contract; không chế public tracking. Không tự thêm retry login/OTP/refresh ngoài cơ chế auth đã duyệt.
 - Adapter map wire `DroneOperator`/`RepairCrew` sang local `DRONE_OPERATOR`/`REPAIR_CREW`. Không suy wire enum từ tên UI hoặc spec cũ. PM/Supervisor không thành runtime Mobile role.
 

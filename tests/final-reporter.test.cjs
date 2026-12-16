@@ -24,12 +24,12 @@ function harness(){
   }});
   return {api:module.exports,calls,files,modules,fetchCalls,respond:fn=>respond=fn};
 }
-test('G5 API210 uses authenticated recipient publication path, cancellation and no-store',async()=>{
+test('G5 publication uses the authenticated report evidence download, cancellation and no-store',async()=>{
   const h=harness(),signal=new AbortController().signal;
   const preview=await h.api.downloadPublicationEvidenceReal(report(),publicationId,evidenceId,signal);
   assert.deepEqual(h.files.get(preview.uri),Buffer.from([137,80,78,71]));assert.equal(h.calls.length,1);
   preview.release();assert.equal(h.files.size,0);
-  const [url,config]=h.calls[0];assert.equal(url,`/reporter-evidence/publications/${publicationId}/reports/${reportId}/evidence/${evidenceId}/content`);
+  const [url,config]=h.calls[0];assert.equal(url,`/reports/${reportId}/evidence/${evidenceId}/download`);
   assert.equal(config.signal,signal);assert.equal(typeof config.adapter,'function');assert.equal(config.headers['Cache-Control'],'no-store');
 });
 for(const [name,source,pub,evidence] of [

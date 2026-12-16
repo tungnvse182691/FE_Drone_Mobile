@@ -303,6 +303,63 @@ test('P1-01 RED/GREEN: report-detail.tsx passes ONLY minimal IDs (reportId, supp
   s.unmount();
 });
 
+test('Đợt 06 detail uses only its own publicStatus and separates W09 and voluntary M14', () => {
+  const reportId = '89e9b452-1111-4111-8111-123456789abc';
+  const report = {
+    id: reportId, description: 'Ảnh hiện trường', createdAt: '2026-12-14T01:00:00Z',
+    routingStatus: 'ASSIGNED', evidence: [], supplements: [], publicUpdates: [],
+  };
+  let progress = {
+    reportId, completed: 1, total: 1, complete: true,
+    items: [{ publicRef: 'A01', status: 'ACCEPTED' }],
+  };
+  const s = screen('app/(reporter)/report-detail.tsx', {
+    params: { reportId },
+    modules: {
+      '@tanstack/react-query': {
+        useQuery: ({ queryKey }) => ({
+          data: queryKey[0] === 'reporter-progress-m13' ? progress : { report, etag: '"v1"' },
+          refetch: async () => {},
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+    },
+  });
+  const hasText = label => s.nodes().some(node => node.type === 'Text' && node.props.children.includes(label));
+  const hasButton = title => s.nodes().some(node => node.type === 'Button' && node.props.title === title);
+  const afterId = 'a1111111-1111-4111-8111-111111111111';
+  const hasAfterPreview = () => s.nodes().some(node => node.props.afterPhoto && node.props.evidenceId === afterId);
+  s.h.login();
+  s.render();
+  assert.ok(hasText('Chưa xác định'));
+  assert.ok(!s.nodes().some(node => node.props.testID === 'm13-progress-card'));
+  assert.ok(!hasText('Đã sửa xong'));
+  assert.ok(!hasButton('Bổ sung thông tin'));
+  report.routingStatus = 'UNASSIGNED';
+  s.render();
+  assert.ok(hasText('Chưa xác định'));
+  assert.ok(hasButton('Bổ sung thông tin'));
+  report.routingStatus = 'ASSIGNED';
+  progress = { ...progress, publicStatus: 'PROCESSING' };
+  s.render();
+  assert.ok(hasText('Đang xử lý'));
+  assert.ok(!hasButton('Bổ sung thông tin'));
+
+  const request = { requestId: 'request-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Cần ảnh rõ hơn' };
+  progress = { reportId: 'another-report', publicStatus: 'REPAIRED', afterPhotoIds: [afterId], supplementRequest: request };
+  s.render();
+  assert.ok(hasText('Chưa xác định'));
+  assert.ok(!hasButton('Bổ sung theo yêu cầu'));
+  assert.ok(!hasAfterPreview());
+  progress = { ...progress, reportId, publicStatus: 'PROCESSING' };
+  s.render();
+  assert.ok(hasText('Đang xử lý'));
+  assert.ok(hasButton('Bổ sung theo yêu cầu'));
+  assert.ok(hasAfterPreview());
+  s.unmount();
+});
+
 test('P1-01 RED/GREEN: report-supplement.tsx renders EXACTLY ONE W09 banner loaded from M13 (reason message appears once)', async () => {
   const reportId = '89e9b452-1111-4111-8111-123456789abc';
   const w09Message = 'Ảnh hiện trường bị mờ, vui lòng chụp lại sát vị trí nứt tấm.';

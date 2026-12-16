@@ -219,11 +219,10 @@ test('A11 / M13: W09 supplementRequest displays IMMEDIATELY via M13 without wait
   assert.equal('internalSupervisorNote' in progress, false);
 
   const view = mod.deriveReporterProgressView(
-    { id: reportId, routingStatus: 'UNASSIGNED', createdAt: '2026-12-14T01:00:00Z' },
+    { id: reportId, createdAt: '2026-12-14T01:00:00Z' },
     progress,
   );
   assert.equal(view.showSupplementBanner, true);
-  assert.equal(view.hasPublicRepairProgress, false);
   assert.equal(view.supplementRequest.message, 'Chụp lại đúng vị trí');
 });
 

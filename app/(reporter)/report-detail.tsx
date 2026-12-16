@@ -15,7 +15,7 @@ import { ReporterPhotoViewer } from '../../src/components/reporter/ReporterPhoto
 import { Card } from '../../src/components/Card';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { getOwnReportReal, getReporterProgressReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview, type ReporterProgressResponseDto } from '../../src/api/reporterApi';
-import { deriveReporterProgressView } from '../../src/api/reporterR4Api';
+import { deriveReporterProgressView, parseM12RoutingStatus } from '../../src/api/reporterR4Api';
 import { openPrivateReportPreview } from '../../src/api/reporterEvidencePreview';
 import { createCrewEvidencePreviewTrace } from '../../src/utils/crewEvidencePreviewTrace';
 import { passwordSessionIdentity } from '../../src/api/authApi';
@@ -25,7 +25,7 @@ import { REPORTER_REPORT_SUPPLEMENT, REPORTER_TRACK } from '../../src/constants/
 import { deriveHomeReportProgress, publishedRepairProgress, readReporterAfterPhotoIds } from '../../src/api/reporterProgress';
 import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
 
-const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
+const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary };
 
 const LOAD_ERROR = 'Không tải được chi tiết phản ánh. Vui lòng thử lại.';
 type EvidenceViewer = { current: (() => void) | null };
@@ -70,8 +70,7 @@ export default function ReporterReportDetailScreen() {
   const m13Progress: ReporterProgressResponseDto | null =
     rawProgressData &&
     typeof rawProgressData === 'object' &&
-    (rawProgressData as ReporterProgressResponseDto).reportId === reportId &&
-    Array.isArray((rawProgressData as ReporterProgressResponseDto).items)
+    (rawProgressData as ReporterProgressResponseDto).reportId === reportId
       ? (rawProgressData as ReporterProgressResponseDto)
       : null;
   const progressView = report ? deriveReporterProgressView(report, m13Progress) : null;
@@ -84,10 +83,9 @@ export default function ReporterReportDetailScreen() {
   const location = reportLocation(originalEvidence);
   const loading = enabled && (query.isFetching || Boolean(progressQuery.isFetching));
   const publication = publishedRepairProgress(report?.repairProgress);
-  const canAddSupplement = typeof query.data?.etag === 'string' && (
-    reportProgress?.publicStatus === 'PROCESSING' ||
-    (!reportProgress?.publicStatus && report?.routingStatus === 'UNASSIGNED')
-  );
+  // M12 routing governs this voluntary M14 entry. The server checks the
+  // current dispatch state again on submit. W09 uses its own M13 request.
+  const canAddSupplement = !!query.data?.etag && parseM12RoutingStatus(report?.routingStatus) === 'UNASSIGNED';
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
   const load = () => {
     if (enabled) {
@@ -197,36 +195,6 @@ export default function ReporterReportDetailScreen() {
                   onPress={() => void progressQuery.refetch?.()}
                 />
                 </View>
-              </Card>
-              </View>
-            ) : null}
-            {progressView?.hasPublicRepairProgress ? (
-              <View testID="m13-progress-card">
-              <Card style={styles.card}>
-                <View style={styles.metaRow}>
-                  <MaterialIcons
-                    name={progressView.complete ? 'check-circle' : 'construction'}
-                    size={22}
-                    color={progressView.complete ? colors.positive : colors.informative}
-                  />
-                  <Text
-                    accessibilityRole="header"
-                    style={[
-                      typography.titleMd,
-                      { color: progressView.complete ? colors.positive : colors.informative, flexShrink: 1 },
-                    ]}
-                  >
-                    Hạng mục đã công bố ({progressView.completed}/{progressView.total})
-                  </Text>
-                </View>
-                {progressView.items.map((item) => (
-                  <View key={item.publicRef} style={styles.progressItemRow}>
-                    <Text style={[typography.labelLg, styles.description]}>Hạng mục {item.publicRef}</Text>
-                    <Text style={[typography.caption, { color: progressColors[item.tone] }]}>
-                      {item.label}
-                    </Text>
-                  </View>
-                ))}
               </Card>
               </View>
             ) : null}
@@ -549,6 +517,5 @@ const styles = StyleSheet.create({
   previewLoading: { position: 'absolute', alignItems: 'center', gap: spacing.xs, backgroundColor: colors.surfaceAlt, padding: spacing.xs },
   previewError: { color: colors.negative, padding: spacing.xs, textAlign: 'center', ...typography.caption },
   supplementBanner: { borderColor: colors.accentBorder, backgroundColor: colors.accentSubtle },
-  progressItemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, paddingVertical: spacing.xs, borderTopWidth: 1, borderTopColor: colors.border },
   timelineRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
 });

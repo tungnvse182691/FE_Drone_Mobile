@@ -12,7 +12,7 @@
  */
 
 import { apiClient } from './client';
-import { readReporterAfterPhotoIds, readReporterPublicStatus, reporterPublicStatus } from './reporterProgress';
+import { readReporterAfterPhotoIds, readReporterPublicStatus } from './reporterProgress';
 import { uuidv4 } from '../utils/uuid';
 import {
   REPORTER_GPS_ACCURACY_MIN_METERS,
@@ -92,10 +92,10 @@ export interface VerifiedUploadEntry {
 }
 
 export interface ReporterTimelineStep {
-  id: 'submitted' | 'routing' | 'supplement_requested' | 'repair_progress';
+  id: 'submitted' | 'supplement_requested';
   label: string;
   detail: string;
-  tone: 'info' | 'warning' | 'success' | 'neutral';
+  tone: 'warning' | 'success';
 }
 
 export interface ReporterProgressView {
@@ -106,13 +106,6 @@ export interface ReporterProgressView {
     reasonLabel: string;
     message: string | null;
   } | null;
-  hasPublicRepairProgress: boolean;
-  completed: number;
-  total: number;
-  complete: boolean;
-  items: { publicRef: string; status: string; label: string; tone: 'success' | 'info' | 'neutral' }[];
-  routingStatus: M12RoutingStatus | null;
-  routingLabel: string;
   timeline: ReporterTimelineStep[];
 }
 
@@ -185,12 +178,6 @@ export function parseM12RoutingStatus(raw: unknown): M12RoutingStatus | null {
     return raw;
   }
   return null;
-}
-
-export function routingStatusLabel(status: M12RoutingStatus | null): string {
-  if (status === 'ASSIGNED') return 'Đã phân tuyến';
-  if (status === 'UNASSIGNED') return 'Chưa phân tuyến';
-  return 'Chưa có thông tin phân tuyến';
 }
 
 // ---------------------------------------------------------------------------
@@ -415,48 +402,14 @@ export function supplementReasonLabel(reasonCode: string): string {
   }
 }
 
-export function progressItemStatusLabel(status: string): { label: string; tone: 'success' | 'info' | 'neutral' } {
-  switch (status) {
-    case 'COMPLETED':
-    case 'ACCEPTED':
-      return { label: 'Đã hoàn thành', tone: 'success' };
-    case 'IN_PROGRESS':
-      return { label: 'Đang sửa chữa', tone: 'info' };
-    case 'NOT_STARTED':
-      return { label: 'Chưa sửa chữa', tone: 'neutral' };
-    default:
-      return { label: 'Đang cập nhật', tone: 'neutral' };
-  }
-}
-
-/**
- * Derives UI progress view strictly from M12 + M13:
- * - W09 supplementRequest displays IMMEDIATELY via M13 (without waiting for W45).
- * - W45 controls ONLY public repair progress (completed, total, items, complete).
- */
+/** W09 is shown as a separate action on the report that M13 identifies. */
 export function deriveReporterProgressView(
-  m12: Pick<OwnReportDto, 'id' | 'routingStatus' | 'createdAt' | 'publicStatus'> | null | undefined,
+  m12: Pick<OwnReportDto, 'id' | 'createdAt'> | null | undefined,
   m13: ReporterProgressResponseDto | null | undefined,
 ): ReporterProgressView {
   const progress = m12 && m13?.reportId === m12.id ? m13 : null;
-  const routingStatus = parseM12RoutingStatus(m12?.routingStatus);
-  const routingLabel = routingStatusLabel(routingStatus);
   const sr = progress?.supplementRequest ?? null;
   const showSupplementBanner = Boolean(sr && sr.requestId);
-  const total = progress?.total ?? 0;
-  const completed = progress?.completed ?? 0;
-  const complete = Boolean(progress?.complete);
-  const items = (progress?.items ?? []).map((item) => {
-    const mapped = progressItemStatusLabel(item.status);
-    return {
-      publicRef: item.publicRef,
-      status: item.status,
-      label: mapped.label,
-      tone: mapped.tone,
-    };
-  });
-  const publicStatus = m12 ? reporterPublicStatus(m12, progress) : undefined;
-  const hasPublicRepairProgress = !publicStatus && (total > 0 || items.length > 0);
 
   const timeline: ReporterTimelineStep[] = [];
   if (m12?.createdAt) {
@@ -485,13 +438,6 @@ export function deriveReporterProgressView(
           message: sr.message,
         }
       : null,
-    hasPublicRepairProgress,
-    completed,
-    total,
-    complete,
-    items,
-    routingStatus,
-    routingLabel,
     timeline,
   };
 }
