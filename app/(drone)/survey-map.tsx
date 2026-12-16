@@ -3,10 +3,7 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, Vi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
-import { useOperatorWorkPackage } from '../../src/hooks/useOperatorWorkPackage';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import { operatorMapSegments } from '../../src/api/operatorMapGeometry';
-import { operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import {
   getDroneMissionCoverageM19,
   getDroneMissionDetailM16,
@@ -17,40 +14,18 @@ import {
   buildDroneMapFallbackSummary,
   buildDroneTwoEdgeGeometry,
   buildLegNavigationTarget,
-  type Wgs84Coord,
 } from '../../src/api/droneB6Geometry';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { EmptyState } from '../../src/components/EmptyState';
 import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
-/**
- * Focused MapLibre view for Drone Operator.
- * - B6 mission mode (`projectId` + `missionId`): renders exactly 2 open edge LineStrings,
- *   selected-leg highlight `[fromM, toM]`, missing-interval `gapLines`, readable `fallbackSummary`,
- *   and UI-only Google Maps navigation to centerline `fromM`.
- * - Legacy pinned work-package mode (`taskId`): renders assigned WGS84 segments with centerline start navigation.
- */
 export default function DroneSurveyMapScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{
-    taskId?: string;
-    code?: string;
-    projectId?: string;
-    missionId?: string;
-    legId?: string;
-    mode?: string;
-  }>();
-  const isB6Mode = Boolean(params.projectId && params.missionId);
-  const missingB6Identity =
-    !isB6Mode && (params.mode === 'b6' || Boolean(params.missionId) || (Boolean(params.projectId) && !params.taskId && !params.code));
-  const target = params.taskId || params.code || '';
-
-  // Legacy work-package read (skipped when in B6 mission mode or missing B6 identity).
-  const legacy = useOperatorWorkPackage(isB6Mode || missingB6Identity ? '' : target);
-
-  // B6 mission read (M16 + M19).
-  const b6Scope = useOperatorReadScope(isB6Mode ? `${params.projectId}:${params.missionId}` : '');
+  const params = useLocalSearchParams<{ projectId?: string; missionId?: string; legId?: string }>();
+  const hasMission = typeof params.projectId === 'string' && Boolean(params.projectId)
+    && typeof params.missionId === 'string' && Boolean(params.missionId);
+  const b6Scope = useOperatorReadScope(hasMission ? `${params.projectId}:${params.missionId}` : '');
   const [dataScope, setDataScope] = useState<string | null>(null);
   const [loadedMission, setMission] = useState<DroneMissionDetailM16 | null>(null);
   const [loadedCoverage, setCoverage] = useState<DroneMissionCoverageM19 | null>(null);
@@ -62,7 +37,7 @@ export default function DroneSurveyMapScreen() {
   const b6Serial = useRef(0);
 
   const loadB6Mission = useCallback(async () => {
-    if (!isB6Mode || !params.projectId || !params.missionId) return;
+    if (!hasMission || !params.projectId || !params.missionId) return;
     const isCurrent = b6Scope.capture();
     const request = ++b6Serial.current;
     if (!isCurrent()) return;
@@ -93,30 +68,17 @@ export default function DroneSurveyMapScreen() {
     } finally {
       if (isCurrent() && request === b6Serial.current) setB6Loading(false);
     }
-  }, [isB6Mode, params.projectId, params.missionId, b6Scope.key, b6Scope.capture]);
+  }, [hasMission, params.projectId, params.missionId, b6Scope.key, b6Scope.capture]);
 
   useEffect(() => {
-    if (!isB6Mode) return;
+    if (!hasMission) return;
     void loadB6Mission();
     return () => {
       b6Serial.current++;
     };
-  }, [isB6Mode, loadB6Mission]);
+  }, [hasMission, loadB6Mission]);
 
-  // Legacy segment state.
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [navError, setNavError] = useState<string | null>(null);
-
-  const segments =
-    !isB6Mode && !legacy.loading && legacy.workPackage
-      ? legacy.workPackage.geometryRefs.flatMap((ref) => {
-          const source = legacy.geometries.find(
-            (g) => g.route.routeVersionId === ref.routeVersionId && g.segmentSet.id === ref.segmentSetId,
-          );
-          return source ? operatorMapSegments(ref, source) : [];
-        })
-      : [];
-  const selectedSegment = segments.find((s) => s.id === selectedId) ?? segments[0];
 
   // B6 two-edge open LineString geometry.
   const selectedLeg = useMemo(
@@ -136,19 +98,10 @@ export default function DroneSurveyMapScreen() {
     return buildLegNavigationTarget(mission.route.centerline, selectedLeg, b6Geometry?.totalLengthM);
   }, [mission, selectedLeg, b6Geometry?.totalLengthM]);
 
-  const legacyStartCoord: Wgs84Coord | null = selectedSegment?.coordinates?.[0] ?? null;
-  const legacyNavUrl = legacyStartCoord
-    ? `https://www.google.com/maps/dir/?api=1&destination=${legacyStartCoord[1].toFixed(6)},${legacyStartCoord[0].toFixed(6)}`
-    : null;
-
-  const activeNavUrl = isB6Mode ? (b6NavTarget?.googleMapsUrl ?? null) : legacyNavUrl;
-  const activeNavLabel = isB6Mode
-    ? selectedLeg
-      ? `Dẫn đường tim tuyến (${selectedLeg.fromM} m)`
-      : 'Chưa có tọa độ dẫn đường'
-    : legacyStartCoord
-      ? 'Dẫn đường tới điểm đầu đoạn'
-      : 'Chưa có tọa độ dẫn đường';
+  const activeNavUrl = b6NavTarget?.googleMapsUrl ?? null;
+  const activeNavLabel = b6NavTarget && selectedLeg
+    ? `Dẫn đường tim tuyến (${selectedLeg.fromM} m)`
+    : 'Chưa có tọa độ dẫn đường';
 
   const handleOpenNavigation = () => {
     if (!activeNavUrl) return;
@@ -158,27 +111,18 @@ export default function DroneSurveyMapScreen() {
     });
   };
 
-  const loading = isB6Mode ? b6Loading : legacy.loading;
-  const error = isB6Mode ? b6Error : legacy.error;
-  const reload = isB6Mode ? loadB6Mission : legacy.reload;
-
   const fallbackSummary = useMemo(() => {
-    if (isB6Mode && mission) {
+    if (mission) {
       return buildDroneMapFallbackSummary({
         legs: mission.legs,
         selectedLegId: selectedLeg?.legId,
         missingIntervals: coverage?.missingIntervals ?? [],
       });
     }
-    if (segments.length > 0) {
-      const activeIdx = segments.findIndex((s) => s.id === selectedSegment?.id);
-      return `Đoạn ${selectedSegment?.sequence ?? activeIdx + 1}/${segments.length} phân đoạn khảo sát đã ghim`;
-    }
     return 'Chưa có hình học WGS84 cho tuyến bay này.';
-  }, [isB6Mode, mission, selectedLeg?.legId, coverage?.missingIntervals, segments, selectedSegment]);
+  }, [mission, selectedLeg?.legId, coverage?.missingIntervals]);
 
-  const mapCenter = isB6Mode ? (b6Geometry?.center ?? null) : legacyStartCoord;
-  const legacyCoordinates = !isB6Mode ? (selectedSegment?.coordinates ?? []) : [];
+  const mapCenter = b6Geometry?.center ?? null;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.screen}>
@@ -186,29 +130,29 @@ export default function DroneSurveyMapScreen() {
         <AnimatedPressable
           android_ripple={{ color: colors.accentSoft }}
           accessibilityRole="button"
-          accessibilityLabel={isB6Mode ? "Quay lại chi tiết chuyến bay" : "Quay lại gói công việc"}
-          onPress={() => router.back()}
+          accessibilityLabel="Quay lại chi tiết chuyến bay"
+          onPress={() => router.canGoBack() ? router.back() : router.replace('/(drone)/requests')}
           style={styles.iconButton}
         >
           <MaterialIcons name="arrow-back" size={23} color={colors.neutral} />
         </AnimatedPressable>
         <View style={styles.headerCopy}>
-          <Text accessibilityRole="header" style={styles.headerTitle}>{isB6Mode ? 'Bản đồ tuyến bay' : 'Bản đồ khảo sát'}</Text>
+          <Text accessibilityRole="header" style={styles.headerTitle}>Bản đồ tuyến bay</Text>
           {!!mission?.routeName?.trim() && <Text style={styles.notice}>{mission.routeName}</Text>}
         </View>
         <AnimatedPressable
           android_ripple={{ color: colors.accentSoft }}
           accessibilityRole="button"
           accessibilityLabel="Tải lại bản đồ"
-          disabled={loading}
-          onPress={() => void reload()}
+          disabled={b6Loading}
+          onPress={() => void loadB6Mission()}
           style={styles.iconButton}
         >
           <MaterialIcons name="refresh" size={23} color={colors.neutral} />
         </AnimatedPressable>
       </View>
 
-      {missingB6Identity ? (
+      {!hasMission ? (
         <View style={styles.center}>
           <EmptyState
             icon="error-outline"
@@ -218,24 +162,24 @@ export default function DroneSurveyMapScreen() {
             onAction={() => router.back()}
           />
         </View>
-      ) : loading ? (
+      ) : b6Loading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} />
           <Text style={styles.notice}>Đang đọc bản đồ khảo sát…</Text>
         </View>
-      ) : error || (isB6Mode ? !mission : !legacy.workPackage) ? (
+      ) : b6Error || !mission ? (
         <View style={styles.center}>
           <EmptyState
             icon="map"
             title="Chưa tải được bản đồ"
-            message={error ?? 'Vui lòng thử lại.'}
+            message={b6Error ?? 'Vui lòng thử lại.'}
             actionLabel="Tải lại"
-            onAction={() => void reload()}
+            onAction={() => void loadB6Mission()}
           />
         </View>
       ) : (
         <>
-          {isB6Mode && mission && mission.legs.length > 0 ? (
+          {mission.legs.length > 0 ? (
             <View style={styles.selector}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentList}>
                 {mission.legs.map((leg) => {
@@ -261,47 +205,18 @@ export default function DroneSurveyMapScreen() {
                 })}
               </ScrollView>
             </View>
-          ) : !isB6Mode && segments.length > 0 ? (
-            <View style={styles.selector}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentList}>
-                {segments.map((segment, index) => (
-                  <AnimatedPressable
-                    android_ripple={{ color: colors.accentSoft }}
-                    pressedScale={0.98}
-                    key={segment.id}
-                    testID={`map-segment-${segment.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Đoạn ${segment.sequence ?? index + 1}`}
-                    accessibilityState={{ selected: selectedSegment?.id === segment.id }}
-                    onPress={() => setSelectedId(segment.id)}
-                    style={[styles.segment, selectedSegment?.id === segment.id && styles.activeSegment]}
-                  >
-                    <Text
-                      style={[
-                        typography.labelLg,
-                        styles.segmentLabel,
-                        selectedSegment?.id === segment.id && styles.activeLabel,
-                      ]}
-                    >
-                      Đoạn {segment.sequence ?? index + 1}
-                    </Text>
-                  </AnimatedPressable>
-                ))}
-              </ScrollView>
-            </View>
           ) : null}
 
           <View testID="survey-map-canvas" style={styles.mapFrame}>
             {mapCenter ? (
               <RoadGuardMapLibre
                 appearance="operator"
-                key={isB6Mode ? `${b6Scope.key}:${selectedLeg?.legId ?? 'all'}` : `${legacy.scopeKey}:${selectedSegment?.id ?? 'seg'}`}
+                key={`${b6Scope.key}:${selectedLeg?.legId ?? 'all'}`}
                 style={styles.canvas}
                 center={mapCenter}
-                routeCoordinates={legacyCoordinates}
-                edgeLines={isB6Mode && b6Geometry ? b6Geometry.edgeLines : []}
-                highlightLines={isB6Mode && b6Geometry ? b6Geometry.highlightLines : []}
-                gapLines={isB6Mode && b6Geometry ? b6Geometry.gapLines : []}
+                edgeLines={b6Geometry?.edgeLines ?? []}
+                highlightLines={b6Geometry?.highlightLines ?? []}
+                gapLines={b6Geometry?.gapLines ?? []}
                 fitTo="route"
                 fallbackSummary={fallbackSummary}
                 markers={[]}
@@ -318,22 +233,14 @@ export default function DroneSurveyMapScreen() {
           </View>
 
           <View style={styles.footer}>
-            {isB6Mode && <View style={styles.legendLabels}>
+            <View style={styles.legendLabels}>
               <Text style={styles.notice}><Text style={styles.goodMark}>━</Text> Chặng đạt</Text>
               <Text style={styles.notice}><Text style={styles.activeMark}>━</Text> Chặng đang xử lý</Text>
               <Text style={styles.notice}><Text style={styles.gapMark}>┄</Text> Khoảng thiếu</Text>
-            </View>}
+            </View>
             <ScrollView style={styles.mapInfo} contentContainerStyle={styles.mapInfoContent}>
               <Text style={styles.notice}>{fallbackSummary}</Text>
               {navError ? <Text accessibilityRole="alert" style={styles.notice}>{navError}</Text> : null}
-              {!isB6Mode && (legacy.geometryError || legacyCoordinates.length === 0 || legacy.cachedAt) ? (
-                <Text accessibilityRole="alert" style={styles.notice}>
-                  {legacy.geometryError ??
-                    (legacyCoordinates.length === 0
-                      ? 'Đoạn này chưa có hình học WGS84.'
-                      : operatorCachedNotice(legacy.cachedAt!))}
-                </Text>
-              ) : null}
             </ScrollView>
             <Pressable
               testID="navigate-leg-centerline"

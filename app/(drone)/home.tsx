@@ -7,22 +7,15 @@ import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
-import { operatorTaskVisual, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
+import { OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
-import type { SurveyTaskV2ResponseDto } from '../../src/api/droneApi';
 import {
   droneB6MissionKey,
   listDroneMissionsM15,
   type DroneMissionSummaryM15,
 } from '../../src/api/droneB6Api';
-import {
-  operatorSurveyTypeLabel,
-  operatorTaskDisplayCode,
-  operatorTaskStatusLabel,
-  operatorTaskTargetBand,
-} from '../../src/api/operator-task-view';
 import { useAuthStore } from '../../src/store/auth';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
@@ -277,7 +270,7 @@ export default function DroneHomeScreen() {
   const openMission = (mission: DroneMissionSummaryM15) => {
     router.push({
       pathname: '/(drone)/request-detail',
-      params: { projectId: mission.projectId, missionId: mission.missionId, mode: 'b6' },
+      params: { projectId: mission.projectId, missionId: mission.missionId },
     });
   };
 
@@ -449,7 +442,7 @@ export default function DroneHomeScreen() {
             if (!firstGap) return;
             router.push({
               pathname: '/(drone)/request-detail',
-              params: { projectId: firstGap.projectId, missionId: firstGap.missionId, mode: 'b6' },
+              params: { projectId: firstGap.projectId, missionId: firstGap.missionId },
             });
           }}
           accessibilityRole="button"
@@ -486,7 +479,7 @@ export default function DroneHomeScreen() {
           </AnimatedPressable>
           <AnimatedPressable
             testID="open-b6-missions"
-            onPress={() => router.push({ pathname: '/(drone)/requests', params: { mode: 'b6' } })}
+            onPress={() => router.push('/(drone)/requests')}
             accessibilityRole="button"
             accessibilityLabel="Xem danh sách chuyến bay"
             android_ripple={{ color: colors.accentSoft }}
@@ -602,42 +595,6 @@ export default function DroneHomeScreen() {
         </DroneSheet>
       )}
     </SafeAreaScreen>
-  );
-}
-
-// Preserved export for legacy unit tests that render OperatorTaskRow directly.
-export function OperatorTaskRow({ task, onPress, peerIds = [] }: { task: SurveyTaskV2ResponseDto; onPress: () => void; peerIds?: readonly string[] }) {
-  const code = operatorTaskDisplayCode(task.id, null, peerIds);
-  const label = operatorTaskStatusLabel(task.status);
-  const visual = operatorTaskVisual(task.status);
-  const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
-  return (
-    <AnimatedPressable
-      onPress={onPress}
-      style={styles.taskCard}
-      pressedScale={0.985}
-      android_ripple={{ color: colors.accentSoft }}
-      accessibilityRole="button"
-      accessibilityLabel={`Xem nhiệm vụ ${code}, ${operatorSurveyTypeLabel(task.surveyType)}, ${label}`}
-    >
-      <View style={styles.taskBody}>
-        <View style={styles.taskMetadata}>
-          <Text style={styles.taskCode}>Mã {code}</Text>
-          <View style={[styles.statusChip, { backgroundColor: visual.background }]}>
-            <View accessible={false} style={[styles.statusDot, { backgroundColor: visual.rail }]} />
-            <Text style={[styles.statusText, { color: visual.ink }]}>{label}</Text>
-          </View>
-        </View>
-        <View style={styles.taskHeading}>
-          <Text style={styles.taskTitle}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
-          <MaterialIcons name="chevron-right" size={22} color={colors.primary} accessible={false} />
-        </View>
-        {task.projectName?.trim() ? <Text style={styles.segmentText} numberOfLines={2}>Dự án: {task.projectName}</Text> : null}
-        <View style={styles.taskScopeRow}>
-          <Text style={styles.segmentText}>{operatorTaskTargetBand(task)} · {segments} phân đoạn</Text>
-        </View>
-      </View>
-    </AnimatedPressable>
   );
 }
 

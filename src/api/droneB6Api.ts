@@ -6,7 +6,7 @@
  * - M19 chỉ đọc đúng 4 trường `{ missionId, legs, missingIntervals, complete }`;
  *   tuyệt đối không kỳ vọng hay đọc các trường chỉ dành cho PM W33 (`aiState`, `roadCoveredM`,
  *   `roadWidthCoveredM`, `pendingStripReviews`).
- * - M25 cho B6 dùng `targetId = M16.uploadTargetId` (không ảnh hưởng guard telemetry luồng cũ).
+ * - M25 cho B6 dùng `targetId = M16.uploadTargetId`.
  */
 
 import axios, { type AxiosResponse } from 'axios';
@@ -415,7 +415,6 @@ export async function getDroneMissionCoverageM19(
 
 /**
  * M25 (B6 target): POST /api/v1/uploads using `targetId = M16.uploadTargetId`.
- * Keeps the legacy non-B6 telemetry block in `droneDatasetWorkflow.ts` intact.
  */
 export async function createB6MissionUploadSessionM25(
   input: B6UploadSessionInputM25,

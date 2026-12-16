@@ -307,8 +307,11 @@ test('Drone UI static invariants: zero CrewMotion cross-role import, zero access
     assert.doesNotMatch(content, /Bản mẫu/, `${file} must not contain Bản mẫu`);
   }
 
-  const readbackPanel = fs.readFileSync(path.join(root, 'src', 'components', 'drone', 'DroneDatasetReadbackPanel.tsx'), 'utf8');
-  assert.doesNotMatch(readbackPanel, /CrewMotion/, 'DroneDatasetReadbackPanel must not import CrewMotion');
+  const droneComponentDir = path.join(root, 'src', 'components', 'drone');
+  for (const file of fs.readdirSync(droneComponentDir).filter(file => file.endsWith('.tsx'))) {
+    const source = fs.readFileSync(path.join(droneComponentDir, file), 'utf8');
+    assert.doesNotMatch(source, /CrewMotion/, `${file} must not import CrewMotion`);
+  }
 
   const profileSource = fs.readFileSync(path.join(droneScreenDir, 'profile.tsx'), 'utf8');
   assert.match(profileSource, /saveMyProfileSequential/, 'Drone profile must wire shared saveMyProfileSequential');

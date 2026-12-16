@@ -1055,14 +1055,14 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
   await s.tap(`b6-waiting-mission-${P1}-${M2}`);
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
     pathname: '/(drone)/request-detail',
-    params: { projectId: P1, missionId: M2, mode: 'b6' },
+    params: { projectId: P1, missionId: M2 },
   });
 
   // Quick link Nộp clip bù navigates to gap mission detail
   await s.tap('b6-quick-supplement');
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
     pathname: '/(drone)/request-detail',
-    params: { projectId: P2, missionId: M3, mode: 'b6' },
+    params: { projectId: P2, missionId: M3 },
   });
 
   s.unmount();

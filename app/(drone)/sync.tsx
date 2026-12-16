@@ -13,8 +13,6 @@ import { initDatabase, openDatabase } from '../../src/offline/database';
 import { currentQueueIdentity, sameQueueIdentity, createQueueReader, queueChecksumLabel, type QueueIdentity, type OutboxItem } from '../../src/offline/upload-queue';
 import { useAuthStore } from '../../src/store/auth';
 import { LocalState } from '../../src/types/enums';
-import { DroneTaskRecoveryList } from '../../src/components/drone/DroneTaskCommandPanel';
-import { DroneUploadRecoveryList } from '../../src/components/drone/DroneUploadRecoveryList';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 
 /** Map `LocalState` → nhãn tiếng Việt + nhóm hiển thị. Không suy diễn trạng thái từ timer. */
@@ -172,7 +170,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
 
       {/* Switcher */}
       {outboxRows.length > 0 ? <View style={styles.headerRow}>
-        <Text style={[typography.labelSm, styles.headerTitle]}>Hàng đợi trên thiết bị</Text>
+        <Text style={[typography.labelSm, styles.headerTitle]}>Lịch sử đồng bộ trên thiết bị</Text>
         <View style={styles.tabToggle}>
           <Pressable
             style={[styles.toggleBtn, queueTab === 'pending' && styles.toggleBtnActive]}
@@ -212,7 +210,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
               color={queueState === 'ready' ? colors.positive : colors.accentText} />
           </View>
           <View style={styles.summaryInfo}>
-            <Text style={[typography.caption, styles.totalSize]}>Hàng đợi trên thiết bị</Text>
+            <Text style={[typography.caption, styles.totalSize]}>Lịch sử đồng bộ trên thiết bị</Text>
             <Text accessibilityLiveRegion="polite" style={[typography.titleMd, styles.summaryCount]}>
               {queueState === 'error' ? 'Chưa đọc được kho dữ liệu' : queueState === 'loading' ? 'Đang đọc hàng đợi…'
                 : pendingQueue.length > 0 ? `${pendingQueue.length} mục chờ xử lý` : 'Không có mục chờ xử lý'}
@@ -220,7 +218,7 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
           </View>
         </View>
         <Text style={[typography.caption, styles.totalSize]}>Chọn chặng trong Khảo sát để nộp video 4K RGB.</Text>
-        <Pressable testID="b6-sync-open-survey" accessibilityRole="button" onPress={() => router.push({ pathname: '/(drone)/requests', params: { mode: 'b6' } })}
+        <Pressable testID="b6-sync-open-survey" accessibilityRole="button" onPress={() => router.push({ pathname: '/(drone)/requests' })}
           style={styles.summaryLink}>
           <MaterialIcons name="flight-takeoff" size={22} color={colors.accentText} />
           <Text style={styles.summaryLinkText}>Xem các chuyến khảo sát</Text>
@@ -302,8 +300,6 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
         )}
       </View>
 
-      <DroneUploadRecoveryList />
-      <DroneTaskRecoveryList />
 
       {/* Safe Local Purge Section */}
       {outboxRows.length > 0 ? <Card style={styles.purgeCard}>

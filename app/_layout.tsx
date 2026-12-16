@@ -9,7 +9,6 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { AppFontGate } from '../src/components/AppFontGate';
 import { webSchemeStyles, warmColors as colors, radius, spacing, warmTypography as typography } from '../src/design-tokens';
 import { Button } from '../src/components/Button';
-import { OperatorLocalTasks } from '../src/components/OperatorLocalTasks';
 import { LocalSavedDrafts } from '../src/components/LocalSavedDrafts';
 import { useAuthStore } from '../src/store/auth';
 import {
@@ -116,9 +115,7 @@ function AuthGuard({ children }: { children: ReactNode }) {
       {children}
       {authReady === false ? (
         <View style={styles.loading} accessibilityLiveRegion="polite">
-          {showLocalTasks && authRestoreError && user?.role_code === 'DRONE_OPERATOR' ?
-            <OperatorLocalTasks onClose={closeLocalTasks} /> :
-            showLocalTasks && authRestoreError && !user?.must_change_password &&
+          {showLocalTasks && authRestoreError && !user?.must_change_password &&
               (user?.role_code === 'REPAIR_CREW' || user?.role_code === 'REPORTER') ?
             <LocalSavedDrafts role={user.role_code} onClose={closeLocalTasks} /> : <SafeAreaView style={styles.recoverySafeArea}>
           <ScrollView contentContainerStyle={styles.recoveryContent}>
@@ -127,8 +124,6 @@ function AuthGuard({ children }: { children: ReactNode }) {
             <MaterialIcons importantForAccessibility="no" name="cloud-off" size={32} color={colors.secondary} style={styles.recoveryIcon} />
             <Text accessibilityRole="header" style={styles.sessionTitle}>Chưa kết nối được phiên đăng nhập</Text>
             <Text style={styles.sessionDescription}>Hồ sơ đã lưu vẫn ở trên thiết bị. Kết nối mạng để tiếp tục đồng bộ.</Text>
-            {user?.role_code === 'DRONE_OPERATOR' && !user.must_change_password ?
-              <Button appearance="warm" variant="primary" title="Xem nhiệm vụ đã tải" onPress={() => setShowLocalTasks(true)} /> : null}
             {(user?.role_code === 'REPAIR_CREW' || user?.role_code === 'REPORTER') && !user.must_change_password ?
               <Button appearance="warm" variant="primary" title="Xem bản nháp đã lưu" onPress={() => setShowLocalTasks(true)} /> : null}
             <Button appearance="warm" variant="secondary" title={retrying ? "Đang kết nối lại…" : "Thử lại"} loading={retrying} disabled={retrying} onPress={() => { void retryRestore(); }} />

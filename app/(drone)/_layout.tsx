@@ -17,10 +17,6 @@ const DRONE_TABS = [
     activePrefixes: [
       '/(drone)/requests',
       '/(drone)/request-detail',
-      '/(drone)/request-decline',
-      '/(drone)/work-package',
-      '/(drone)/request',
-      '/(drone)/log',
     ],
   },
   {

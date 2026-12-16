@@ -1,5 +1,4 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { useAuthStore } from '../../src/store/auth';
 import { uuidv4 } from '../../src/utils/uuid';
 import { getDroneB6LegUpload, describeDroneB6Clip, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
@@ -17,7 +16,7 @@ import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
 import { EmptyState } from '../../src/components/EmptyState';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
-import { DRONE_REQUEST_DECLINE, DRONE_WORK_PACKAGE, DRONE_UPLOAD, DRONE_SURVEY_MAP } from '../../src/constants/routes';
+import { DRONE_REQUESTS, DRONE_UPLOAD, DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import {
   classifyDroneB6WriteError,
   getDroneMissionCoverageM19,
@@ -36,36 +35,6 @@ import {
 } from '../../src/api/droneB6Geometry';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
-import {
-  getOperatorSurveyTaskDetailReal,
-  getOperatorWorkPackageReal,
-  type SurveyTaskV2ResponseDto,
-  type SurveyTaskWorkPackageDto,
-} from '../../src/api/droneApi';
-import {
-  formatOperatorTaskDeadline,
-  operatorTaskDisplayCode,
-  operatorTaskSegmentCount,
-  operatorTaskStatusLabel,
-  operatorTaskTargetBand,
-  operatorSurveyTypeLabel,
-  operatorTaskCanRespond,
-} from '../../src/api/operator-task-view';
-import { messageFor } from '../../src/api/errorCatalog';
-import { parseProblemDetails } from '../../src/api/problemDetails';
-import { DroneTaskCommandPanel } from '../../src/components/drone/DroneTaskCommandPanel';
-import { OperatorSubmittedVideos } from '../../src/components/drone/OperatorSubmittedVideos';
-
-function operatorErrorMessage(error: unknown): string {
-  const response = (error as { response?: { status?: number; data?: unknown } }).response;
-  const code = parseProblemDetails(response?.data).code;
-  if (code) {
-    return messageFor(code);
-  }
-  const parsed = parseProblemDetails(response?.data);
-  return 'Không đọc được nhiệm vụ. Vui lòng thử lại.';
-}
-
 function b6MissionStateLabel(state: string): string {
   const key = state?.toUpperCase();
   if (key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED') return 'Chờ tiếp nhận';
@@ -93,21 +62,11 @@ function formatOptionalDateTime(iso: string | null | undefined, emptyText: strin
 
 export default function DroneRequestDetailScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{
-    code?: string;
-    taskId?: string;
-    projectId?: string;
-    missionId?: string;
-    mode?: string;
-  }>();
-  const isB6Mode = Boolean(params.projectId && params.missionId);
-  const missingB6Identity =
-    !isB6Mode && (params.mode === 'b6' || Boolean(params.missionId) || (Boolean(params.projectId) && !params.taskId && !params.code));
-  const b6ProjectId = params.projectId ?? '';
-  const b6MissionId = params.missionId ?? '';
-
-  // B6 mission state (only active when isB6Mode is true)
-  const b6Scope = useOperatorReadScope(isB6Mode ? `b6:${b6ProjectId}:${b6MissionId}` : '');
+  const params = useLocalSearchParams<{ projectId?: string; missionId?: string }>();
+  const b6ProjectId = typeof params.projectId === 'string' ? params.projectId : '';
+  const b6MissionId = typeof params.missionId === 'string' ? params.missionId : '';
+  const hasMission = Boolean(b6ProjectId && b6MissionId);
+  const b6Scope = useOperatorReadScope(hasMission ? `b6:${b6ProjectId}:${b6MissionId}` : '');
   const [b6DetailScope, setB6DetailScope] = useState<string | null>(null);
   const b6LoadedScope = useRef<string | null>(null);
   const [b6Mission, setB6Mission] = useState<DroneMissionDetailM16 | null>(null);
@@ -163,7 +122,7 @@ export default function DroneRequestDetailScreen() {
   }, [b6ProjectId, b6MissionId, b6Scope.capture]);
 
   const loadB6Mission = useCallback(async () => {
-    if (!isB6Mode || !b6ProjectId || !b6MissionId) return;
+    if (!hasMission || !b6ProjectId || !b6MissionId) return;
     const isCurrent = b6Scope.capture();
     const request = ++b6Serial.current;
     if (!isCurrent()) return;
@@ -229,15 +188,15 @@ export default function DroneRequestDetailScreen() {
     } finally {
       if (isCurrent() && request === b6Serial.current) setB6Loading(false);
     }
-  }, [isB6Mode, b6ProjectId, b6MissionId, b6Scope.capture, b6Scope.key, loadB6Drones]);
+  }, [hasMission, b6ProjectId, b6MissionId, b6Scope.capture, b6Scope.key, loadB6Drones]);
 
   useFocusEffect(useCallback(() => {
-    if (!isB6Mode) return;
+    if (!hasMission) return;
     void loadB6Mission();
     return () => {
       b6Serial.current++;
     };
-  }, [isB6Mode, loadB6Mission]));
+  }, [hasMission, loadB6Mission]));
 
   const handleB6Respond = async (decision: 'ACCEPT' | 'DECLINE') => {
     const isCurrent = b6Scope.capture();
@@ -293,247 +252,9 @@ export default function DroneRequestDetailScreen() {
     }
   };
 
-  // Legacy survey-task state (skipped when in B6 mode or missing B6 identity)
-  const target = isB6Mode || missingB6Identity ? '' : (params.taskId || params.code || '');
-  const scope = useOperatorReadScope(target);
-  const [dataScope, setDataScope] = useState<string | null>(null);
-
-  const [task, setTask] = useState<SurveyTaskV2ResponseDto | null>(null);
-  const [workPackage, setWorkPackage] = useState<SurveyTaskWorkPackageDto | null>(null);
-  const [etag, setEtag] = useState<string | null>(null);
-  const [cachedAt, setCachedAt] = useState<string | null>(null);
-  const [workCachedAt, setWorkCachedAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [workError, setWorkError] = useState<string | null>(null);
-  const [workLoading, setWorkLoading] = useState(false);
-  const loadSerial = useRef(0);
-  const workSerial = useRef(0);
-  const loadWorkPackage = useCallback(async () => {
-    const isCurrent = scope.capture(), request = ++workSerial.current;
-    if (!isCurrent()) return;
-    setWorkLoading(true); setWorkError(null); setWorkPackage(null); setWorkCachedAt(null);
-    try {
-      const work = await readOperatorSnapshot(`work:${target}`, () => getOperatorWorkPackageReal(target));
-      if (isCurrent() && request === workSerial.current) { setWorkPackage(work.data); setWorkCachedAt(work.cachedAt); }
-    } catch (error) {
-      if (!isCurrent() || request !== workSerial.current) return;
-      const status = (error as {response?: {status?: number}}).response?.status;
-      setWorkError(status === 401 ? 'Phiên hết hạn. Vui lòng đăng nhập lại.' :
-        status === 403 ? 'Bạn không có quyền đọc gói công việc này.' :
-        status === 404 ? 'Không tìm thấy gói công việc.' : 'Chưa đọc được gói công việc. Kiểm tra kết nối và thử lại.');
-    } finally { if (isCurrent() && request === workSerial.current) setWorkLoading(false); }
-  }, [target, scope.key, scope.capture]);
-
-  const loadTask = useCallback(async () => {
-    const currentScope = scope.capture(), request = ++loadSerial.current;
-    const isCurrent = () => currentScope() && request === loadSerial.current;
-    if (!isCurrent()) return;
-    setDataScope(scope.key);
-    setWorkPackage(null);
-    setTask(null);
-    setEtag(null); setCachedAt(null);
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const detail = await readOperatorSnapshot(`task:${target}`, () => getOperatorSurveyTaskDetailReal(target));
-      if (!isCurrent()) return;
-      setTask(detail.data);
-      setEtag(detail.etag);
-      setCachedAt(detail.cachedAt);
-      await loadWorkPackage();
-    } catch (error) {
-      if (!isCurrent()) return;
-      setLoadError(operatorErrorMessage(error));
-      setTask(null);
-      setEtag(null);
-      setWorkPackage(null);
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [target, scope.key, scope.capture, loadWorkPackage]);
-
-  useFocusEffect(useCallback(() => {
-    if (isB6Mode || missingB6Identity) return () => { loadSerial.current++; workSerial.current++; };
-    void loadTask();
-    return () => { loadSerial.current++; workSerial.current++; };
-  }, [loadTask, isB6Mode, missingB6Identity]));
-
-  const displayCode = dataScope === scope.key && scope.key && task ? operatorTaskDisplayCode(task.id, params.code) : 'Nhiệm vụ';
-  const canOpenDecline = !!scope.key && dataScope === scope.key && !loading && !!task &&
-    task.id === target && task.operatorId === useAuthStore.getState().user?.id &&
-    !!task.version && etag === `"${task.version}"` && operatorTaskCanRespond(task.status);
-
-/**
- * Từ chối nhiệm vụ được tách sang màn O-04 (`request-decline`) để gọi đúng contract
- * lệnh từ chối (API-230) với Idempotency-Key + If-Match. Màn này chỉ còn điều hướng.
- */
-  const handleOpenDecline = () => {
-    if (!scope.capture()() || !canOpenDecline || !task) {
-      return;
-    }
-    router.push(`${DRONE_REQUEST_DECLINE}?taskId=${encodeURIComponent(task.id)}`);
-  };
-
-  const handleOpenWorkPackage = () => {
-    if (!scope.capture()() || dataScope !== scope.key || !task) {
-      return;
-    }
-    router.push(`${DRONE_WORK_PACKAGE}?taskId=${encodeURIComponent(task.id)}`);
-  };
-
   const handleBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(drone)/home');
-    }
-  };
-
-  const [technical, setTechnical] = useState(false);
-  const [fullTechnicalId, setFullTechnicalId] = useState(false);
-  const [commandsExpanded, setCommandsExpanded] = useState(false);
-
-  const renderBody = () => {
-    if (!scope.key || dataScope !== scope.key || loading) {
-      return (
-        <View style={styles.loading}>
-          <ActivityIndicator color={colors.primary} />
-          <Text style={[typography.caption, styles.loadingText]}>Đang đọc nhiệm vụ khảo sát…</Text>
-        </View>
-      );
-    }
-
-    if (loadError || !task) {
-      return (
-        <EmptyState
-          icon="error-outline"
-          title="Không đọc được nhiệm vụ"
-          message={loadError ?? 'Vui lòng thử lại.'}
-          actionLabel="Tải lại"
-          onAction={() => void loadTask()}
-        />
-      );
-    }
-
-    const status = task.status?.replace(/_/g, '').toUpperCase();
-    const attention = ['NEWASSIGNED', 'REASSIGNED', 'SUPPLEMENTREQUIRED'].includes(status);
-    const warning = attention || status === 'POSTPONED';
-    const active = ['ACCEPTED', 'INPROGRESS'].includes(status);
-    const failure = ['REJECTED', 'CANCELLED'].includes(status);
-    const semantic = warning ? colors.warning : status === 'COMPLETED' ? colors.success : failure ? colors.error : active ? colors.brandGold : colors.secondary;
-    const pastel = warning || active ? '#FEF3E2' : status === 'COMPLETED' ? '#E9F7EC' : failure ? '#FDECEC' : colors.surfaceAlt;
-    return (
-      <>
-        {cachedAt || workCachedAt ? <Card style={styles.scopeCard}><Text style={typography.bodyMd}>{operatorCachedNotice(cachedAt ?? workCachedAt)}</Text></Card> : null}
-        <Card style={styles.heroCard}>
-          <View style={styles.headerTitleRow}>
-            <Text style={[typography.caption, styles.codeLabel]}>Mã {displayCode}</Text>
-          <View style={[styles.statusChip, { backgroundColor: pastel }]}>
-            <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: semantic }} />
-            <MaterialIcons name={failure || warning ? 'error-outline' : status === 'COMPLETED' ? 'check-circle-outline' : 'schedule'} size={16} color={warning || active ? colors.primaryDark : colors.secondary} />
-            <Text style={[typography.caption, { color: warning || active ? colors.primaryDark : colors.secondary }]}>{operatorTaskStatusLabel(task.status)}</Text>
-          </View>
-          </View>
-          <Text style={[typography.titleLg, styles.heroTitle]}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
-          {task.projectName?.trim() ? <Text style={styles.infoText}>Dự án: {task.projectName}</Text> : null}
-          <View style={styles.overviewScope}>
-            <Text style={styles.groupLabel}>Phạm vi khảo sát</Text>
-            <View style={styles.scopeGrid}>
-              <View style={styles.scopeCell}>
-                <Text style={styles.metricLabel}>Dải mục tiêu</Text>
-                <Text style={styles.metricValue}>{operatorTaskTargetBand(task)}</Text>
-              </View>
-              <View style={styles.scopeCell}>
-                <Text style={styles.metricLabel}>Số phân đoạn</Text>
-                <Text style={styles.metricValue}>{operatorTaskSegmentCount(task)}</Text>
-              </View>
-            </View>
-            <View style={styles.deadlineRow}>
-              <Text style={styles.infoText}>Hạn nộp: <Text style={styles.medium}>{formatOperatorTaskDeadline(task.dueAt === undefined ? workPackage?.dueAt : task.dueAt) ?? 'Chưa đặt hạn'}</Text></Text>
-            </View>
-          </View>
-        </Card>
-
-        {canOpenDecline && scope.key && target ? <>
-            <DroneTaskCommandPanel key={scope.key} taskId={target} presentation="premium" operation="accept"
-              onResolved={() => void loadTask()}
-              collapsed={!canOpenDecline && !commandsExpanded} onExpand={() => setCommandsExpanded(true)} >
-              {canOpenDecline ? <Pressable style={styles.rejectButton} onPress={handleOpenDecline} accessibilityRole="button" accessibilityLabel="Từ chối nhiệm vụ">
-                <MaterialIcons name="cancel" size={18} color={colors.secondary} />
-                <Text style={[typography.labelLg, styles.rejectButtonText]}>Từ chối nhiệm vụ</Text>
-              </Pressable> : null}
-            </DroneTaskCommandPanel>
-        </> : null}
-
-        {status === 'SUPPLEMENTREQUIRED' ? <Card style={styles.scopeCard}>
-          <Text style={typography.titleMd}>Khảo sát bổ sung</Text>
-          <Text style={[typography.bodyMd, styles.supplementText]}>{task.supplementTaskId ? 'Quản lý yêu cầu khảo sát bổ sung. Mở nhiệm vụ được liên kết để xem phân công hiện tại.' : 'Quản lý yêu cầu khảo sát bổ sung. Kiểm tra danh sách nhiệm vụ được giao để xem các lượt anh có quyền truy cập.'}</Text>
-          {task.supplementTaskId ? <Button appearance="warm" variant="secondary" title="Mở nhiệm vụ bổ sung"
-            onPress={() => {
-              if (!scope.capture()()) return;
-              if (task.supplementTaskId) router.push({ pathname: '/(drone)/request-detail', params: { taskId: task.supplementTaskId } });
-            }} /> : null}
-        </Card> : null}
-
-        {workLoading || workError ? <Card style={styles.scopeCard}>
-          {workLoading ? <Text style={typography.bodyMd}>Đang đọc gói công việc…</Text> : <View style={{ gap: 8 }}>
-            <Text accessibilityRole="alert" style={typography.bodyMd}>{workError}</Text>
-            <Button appearance="warm" title="Thử lại gói công việc" variant="secondary" onPress={() => void loadWorkPackage()} />
-          </View>}
-        </Card> : null}
-
-        <View style={styles.actionContainer}>
-          {active ? <Button appearance="warm" variant="primary" title="Gửi dữ liệu khảo sát" textStyle={styles.actionButtonText} onPress={() => router.push({pathname:DRONE_UPLOAD,params:{taskId:task.id,projectId:task.projectId}})} /> : null}
-          <Button appearance="warm"
-            variant="primary"
-            title="Bản đồ và gói công việc"
-            textStyle={styles.actionButtonText}
-            icon={<MaterialIcons name="folder-open" size={18} color={colors.onPrimary} />}
-            onPress={handleOpenWorkPackage}
-            style={styles.workPackageButton}
-          />
-        </View>
-        {!cachedAt ? <OperatorSubmittedVideos taskId={task.id} projectId={task.projectId} /> : null}
-        <Card style={styles.technicalCard}>
-          <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel="Thông tin kỹ thuật" accessibilityState={{ expanded: technical }} onPress={() => setTechnical(value => !value)} style={styles.technicalToggle}>
-            <MaterialIcons name="info-outline" size={18} color={colors.secondary} />
-            <Text style={styles.disclosureLabel}>Thông tin kỹ thuật</Text>
-            <MaterialIcons name={technical ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
-          </AnimatedPressable>
-          {technical ? <View style={styles.techDetailBox}>
-            <View style={styles.techRow}>
-              <Text style={styles.techLabel}>Mã máy chủ</Text>
-              <Text selectable={fullTechnicalId} style={styles.techValue}>{fullTechnicalId || task.id.length <= 20 ? task.id : `${task.id.slice(0, 8)}…${task.id.slice(-8)}`}</Text>
-            </View>
-            <AnimatedPressable accessibilityRole="button" accessibilityLabel={fullTechnicalId ? 'Thu gọn mã máy chủ' : 'Xem mã máy chủ đầy đủ'}
-              accessibilityState={{ expanded: fullTechnicalId }} onPress={() => setFullTechnicalId(value => !value)}
-              android_ripple={{ color: operatorAppearance.pressed }} pressedScale={0.995} style={styles.techIdToggle}>
-              <Text style={styles.techLink}>{fullTechnicalId ? 'Thu gọn mã' : 'Xem mã đầy đủ'}</Text>
-            </AnimatedPressable>
-            {fullTechnicalId ? <Text style={styles.techNote}>Nhấn giữ mã đầy đủ để chọn và sao chép.</Text> : null}
-            <View style={styles.techVersions}>
-              <View style={styles.techRow}>
-                <Text style={styles.techLabel}>Phiên bản nhiệm vụ</Text>
-                <Text selectable style={styles.techValue}>{task.version}</Text>
-              </View>
-              <View style={styles.techRow}>
-                <Text style={styles.techLabel}>Phiên bản phạm vi</Text>
-                <Text selectable style={styles.techValue}>{workPackage?.scopeVersion ?? 'Chưa có dữ liệu'}</Text>
-              </View>
-            </View>
-            <Text style={styles.techNote}>Phạm vi được ghim theo nhiệm vụ; xem các phân đoạn ở Gói công việc.</Text>
-          </View> : null}
-          {!canOpenDecline && scope.key && target ? <DroneTaskCommandPanel key={scope.key} taskId={target} presentation="premium" operation="accept"
-            onResolved={() => void loadTask()} collapsed={!commandsExpanded} onExpand={() => setCommandsExpanded(true)} /> : null}
-            {!canOpenDecline ? <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel="Lệnh và đối soát" accessibilityState={{ expanded: commandsExpanded }} onPress={() => setCommandsExpanded(value => !value)} style={styles.technicalToggle}>
-              <MaterialIcons name="history" size={20} color={colors.secondary} />
-              <Text style={styles.disclosureLabel}>Lệnh và đối soát trên thiết bị</Text>
-              <MaterialIcons name={commandsExpanded ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
-            </AnimatedPressable> : null}
-        </Card>
-      </>
-    );
+    if (router.canGoBack()) router.back();
+    else router.replace(DRONE_REQUESTS);
   };
 
   const b6SelectedLeg = useMemo(
@@ -560,7 +281,7 @@ export default function DroneRequestDetailScreen() {
     return buildLegNavigationTarget(b6Mission.route.centerline, b6SelectedLeg, b6MiniGeometry?.totalLengthM);
   }, [b6Mission, b6SelectedLeg, b6MiniGeometry?.totalLengthM]);
 
-  if (missingB6Identity) {
+  if (!hasMission) {
     return (
       <SafeAreaScreen
         appearance="operator"
@@ -586,468 +307,420 @@ export default function DroneRequestDetailScreen() {
     );
   }
 
-  if (isB6Mode) {
-    const canRespond = Boolean(
-      b6Mission && ['OFFERED', 'ASSIGNED', 'REASSIGNED'].includes(b6Mission.state?.toUpperCase()),
-    );
-    const isDeclinedOrCancelled = Boolean(
-      b6Mission && ['DECLINED', 'CANCELLED'].includes(b6Mission.state?.toUpperCase()),
-    );
-    const verifiedLegCount = b6Mission
-      ? b6Mission.legs.filter((leg) => {
-          const covLeg = b6Coverage?.legs.find((l) => l.legId === leg.legId);
-          const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
-          const st = (covLeg?.state || clip?.state || '').toUpperCase();
-          return st === 'VERIFIED' || st === 'ACCEPTED' || st === 'PASSED';
-        }).length
-      : 0;
-    const totalLegs = b6Mission?.legs.length ?? 0;
-    const selectedDroneName =
-      b6Drones.find((d) => d.droneId === b6SelectedDroneId)?.displayName || b6Mission?.droneName || (canRespond ? 'Chưa chọn' : 'Chưa có thông tin thiết bị');
-    const ownDetail = b6DetailScope === b6Scope.key && b6Scope.key;
-    const routeTitle = b6Mission?.routeName?.trim() || 'Chi tiết chuyến bay';
-    const routeLengthLabel =
-      b6MiniGeometry && b6MiniGeometry.totalLengthM > 0
-        ? b6MiniGeometry.totalLengthM >= 1000
-          ? `${(b6MiniGeometry.totalLengthM / 1000).toFixed(1)} km`
-          : `${Math.round(b6MiniGeometry.totalLengthM)} m`
-        : null;
-    const timelineSteps = [
-      {
-        title: isDeclinedOrCancelled
-          ? '1. Phản hồi chuyến bay'
-          : canRespond
-            ? '1. Nhận chuyến & chọn thiết bị'
-            : '1. Đã nhận chuyến bay',
-        sub: isDeclinedOrCancelled
-          ? b6MissionStateLabel(b6Mission?.state ?? '')
-          : canRespond
-            ? 'Chờ xác nhận nhận chuyến trực tuyến'
-            : selectedDroneName,
-      },
-      {
-        title:
-          b6Coverage?.complete && b6Coverage.missingIntervals.length === 0
-            ? '2. Đã nộp đủ các chặng'
-            : (b6Coverage?.missingIntervals.length ?? 0) > 0
-              ? '2. Nộp bù chặng thiếu độ phủ'
-              : '2. Bay & nộp clip từng chặng',
-        sub: `${verifiedLegCount}/${totalLegs} clip đã qua kiểm tra`,
-      },
-      {
-        title: '3. Xác nhận độ phủ toàn tuyến',
-        sub:
-          b6Coverage?.complete && b6Coverage.missingIntervals.length === 0
-            ? 'Đã xác nhận đủ độ phủ toàn tuyến'
-            : 'Chờ đủ độ phủ các chặng trên tuyến',
-      },
-    ];
+  const canRespond = Boolean(
+    b6Mission && ['OFFERED', 'ASSIGNED', 'REASSIGNED'].includes(b6Mission.state?.toUpperCase()),
+  );
+  const isDeclinedOrCancelled = Boolean(
+    b6Mission && ['DECLINED', 'CANCELLED'].includes(b6Mission.state?.toUpperCase()),
+  );
+  const verifiedLegCount = b6Mission
+    ? b6Mission.legs.filter((leg) => {
+        const covLeg = b6Coverage?.legs.find((l) => l.legId === leg.legId);
+        const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
+        const st = (covLeg?.state || clip?.state || '').toUpperCase();
+        return st === 'VERIFIED' || st === 'ACCEPTED' || st === 'PASSED';
+      }).length
+    : 0;
+  const totalLegs = b6Mission?.legs.length ?? 0;
+  const selectedDroneName =
+    b6Drones.find((d) => d.droneId === b6SelectedDroneId)?.displayName || b6Mission?.droneName || (canRespond ? 'Chưa chọn' : 'Chưa có thông tin thiết bị');
+  const ownDetail = b6DetailScope === b6Scope.key && b6Scope.key;
+  const routeTitle = b6Mission?.routeName?.trim() || 'Chi tiết chuyến bay';
+  const routeLengthLabel =
+    b6MiniGeometry && b6MiniGeometry.totalLengthM > 0
+      ? b6MiniGeometry.totalLengthM >= 1000
+        ? `${(b6MiniGeometry.totalLengthM / 1000).toFixed(1)} km`
+        : `${Math.round(b6MiniGeometry.totalLengthM)} m`
+      : null;
+  const timelineSteps = [
+    {
+      title: isDeclinedOrCancelled
+        ? '1. Phản hồi chuyến bay'
+        : canRespond
+          ? '1. Nhận chuyến & chọn thiết bị'
+          : '1. Đã nhận chuyến bay',
+      sub: isDeclinedOrCancelled
+        ? b6MissionStateLabel(b6Mission?.state ?? '')
+        : canRespond
+          ? 'Chờ xác nhận nhận chuyến trực tuyến'
+          : selectedDroneName,
+    },
+    {
+      title:
+        b6Coverage?.complete && b6Coverage.missingIntervals.length === 0
+          ? '2. Đã nộp đủ các chặng'
+          : (b6Coverage?.missingIntervals.length ?? 0) > 0
+            ? '2. Nộp bù chặng thiếu độ phủ'
+            : '2. Bay & nộp clip từng chặng',
+      sub: `${verifiedLegCount}/${totalLegs} clip đã qua kiểm tra`,
+    },
+    {
+      title: '3. Xác nhận độ phủ toàn tuyến',
+      sub:
+        b6Coverage?.complete && b6Coverage.missingIntervals.length === 0
+          ? 'Đã xác nhận đủ độ phủ toàn tuyến'
+          : 'Chờ đủ độ phủ các chặng trên tuyến',
+    },
+  ];
 
-    return (
-      <SafeAreaScreen
-        appearance="operator"
-        scroll
-        header={<AppHeader title="Chi tiết chuyến bay" subtitle={ownDetail && b6Mission
-          ? `${totalLegs} chặng${routeLengthLabel ? ` · ${routeLengthLabel}` : ''}` : ''}
-          variant="operatorCompact" showBack onBack={handleBack} />}
-      >
-        {b6Loading || b6DetailScope !== b6Scope.key || !b6Scope.key ? (
-          <View style={styles.loading}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={[typography.caption, styles.loadingText]}>Đang đọc chi tiết chuyến bay…</Text>
-          </View>
-        ) : b6Error || !b6Mission ? (
-          <EmptyState
-            icon="error-outline"
-            title="Không đọc được chuyến bay"
-            message={b6Error ?? 'Vui lòng thử lại.'}
-            actionLabel="Thử lại"
-            onAction={() => void loadB6Mission()}
-          />
-        ) : (
-          <>
-            <Card style={[styles.heroCard, styles.b6HeroCard]}>
-              <View style={styles.b6MiniMapBox}>
-                {b6MiniGeometry?.center ? (
-                  <RoadGuardMapLibre
-                    appearance="operator"
-                    key={`${b6Scope.key}:mini:${b6SelectedLeg?.legId ?? 'all'}`}
-                    style={styles.b6MiniMapCanvas}
-                    interactive={false}
-                    center={b6MiniGeometry.center}
-                    routeCoordinates={[]}
-                    edgeLines={b6MiniGeometry.edgeLines}
-                    highlightLines={b6MiniGeometry.highlightLines}
-                    gapLines={b6MiniGeometry.gapLines}
-                    fitTo="route"
-                    fallbackSummary={b6MiniFallback}
-                    markers={[]}
-                  />
-                ) : (
-                  <View style={styles.b6MiniMapFallback}>
-                    <Text style={styles.techNote}>{b6MiniFallback || 'Chưa có hình học tuyến bay.'}</Text>
-                  </View>
-                )}
-                {b6MiniGeometry?.center && <View pointerEvents="none" style={styles.b6MiniMapBar}>
-                  <MaterialIcons name="place" size={16} color={colors.accentText} />
-                  <Text style={styles.b6PlaceText}>{`${totalLegs} chặng${routeLengthLabel ? ` · ${routeLengthLabel}` : ''}`}</Text>
-                </View>}
-                <AnimatedPressable
-                    testID="b6-open-survey-map"
-                    accessibilityRole="button"
-                    accessibilityLabel="Mở rộng bản đồ"
-                    onPress={() =>
-                      router.push({
-                        pathname: DRONE_SURVEY_MAP,
-                        params: { projectId: b6ProjectId, missionId: b6MissionId,
-                          ...(b6SelectedLeg && b6SelectedLeg.legId !== b6Mission.legs[0]?.legId ? { legId: b6SelectedLeg.legId } : {}) },
-                      })
-                    }
-                    style={[styles.b6ExpandBtn, styles.b6MapButton]}
-                  >
-                    <MaterialIcons name="open-in-full" size={16} color={colors.primaryDark} />
-                    <Text style={styles.b6ExpandText}>Bản đồ</Text>
-                  </AnimatedPressable>
-              </View>
-
-              <View style={styles.b6Overview}>
-                <Text style={[typography.caption, styles.codeLabel]}>{b6MissionStateLabel(b6Mission.state)}</Text>
-                <Text accessibilityRole="header" style={styles.b6RouteTitle}>{routeTitle}</Text>
-
-              {/* Map legend (Preview lines 2376–2380) */}
-              <View style={styles.b6LegendRow}>
-                <Text style={styles.techNote}><Text style={styles.b6GoodMark}>━</Text> Đạt</Text>
-                <Text style={styles.techNote}><Text style={styles.b6WarningMark}>━</Text> Cần xử lý</Text>
-                <Text style={styles.techNote}><Text style={styles.b6GapMark}>┄</Text> Thiếu độ phủ</Text>
-              </View>
-
-              {/* Coverage / gap banner (Preview lines 2338–2340) */}
-              {b6Coverage && b6Coverage.missingIntervals.length > 0 ? (
-                <View style={[styles.b6NoticeBox, styles.b6GapBox]}>
-                  <Text style={[typography.labelLg, styles.b6GapMark]}>Thiếu độ phủ</Text>
-                  {b6Coverage.missingIntervals.map((gap, idx) => (
-                    <Text key={`${gap.stripId}-${gap.fromM}-${gap.toM}-${idx}`} style={[styles.techNote, styles.b6GapMark]}>
-                      • Dải {gap.stripId}: {gap.fromM}–{gap.toM} m
-                    </Text>
-                  ))}
+  return (
+    <SafeAreaScreen
+      appearance="operator"
+      scroll
+      header={<AppHeader title="Chi tiết chuyến bay" subtitle={ownDetail && b6Mission
+        ? `${totalLegs} chặng${routeLengthLabel ? ` · ${routeLengthLabel}` : ''}` : ''}
+        variant="operatorCompact" showBack onBack={handleBack} />}
+    >
+      {b6Loading || b6DetailScope !== b6Scope.key || !b6Scope.key ? (
+        <View style={styles.loading}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={[typography.caption, styles.loadingText]}>Đang đọc chi tiết chuyến bay…</Text>
+        </View>
+      ) : b6Error || !b6Mission ? (
+        <EmptyState
+          icon="error-outline"
+          title="Không đọc được chuyến bay"
+          message={b6Error ?? 'Vui lòng thử lại.'}
+          actionLabel="Thử lại"
+          onAction={() => void loadB6Mission()}
+        />
+      ) : (
+        <>
+          <Card style={[styles.heroCard, styles.b6HeroCard]}>
+            <View style={styles.b6MiniMapBox}>
+              {b6MiniGeometry?.center ? (
+                <RoadGuardMapLibre
+                  appearance="operator"
+                  key={`${b6Scope.key}:mini:${b6SelectedLeg?.legId ?? 'all'}`}
+                  style={styles.b6MiniMapCanvas}
+                  interactive={false}
+                  center={b6MiniGeometry.center}
+                  routeCoordinates={[]}
+                  edgeLines={b6MiniGeometry.edgeLines}
+                  highlightLines={b6MiniGeometry.highlightLines}
+                  gapLines={b6MiniGeometry.gapLines}
+                  fitTo="route"
+                  fallbackSummary={b6MiniFallback}
+                  markers={[]}
+                />
+              ) : (
+                <View style={styles.b6MiniMapFallback}>
+                  <Text style={styles.techNote}>{b6MiniFallback || 'Chưa có hình học tuyến bay.'}</Text>
                 </View>
-              ) : b6Coverage?.complete ? (
-                <View style={styles.b6NoticeBox}>
-                  <Text style={styles.techNote}>
-                    Đã xác nhận đủ độ phủ toàn tuyến.
+              )}
+              {b6MiniGeometry?.center && <View pointerEvents="none" style={styles.b6MiniMapBar}>
+                <MaterialIcons name="place" size={16} color={colors.accentText} />
+                <Text style={styles.b6PlaceText}>{`${totalLegs} chặng${routeLengthLabel ? ` · ${routeLengthLabel}` : ''}`}</Text>
+              </View>}
+              <AnimatedPressable
+                  testID="b6-open-survey-map"
+                  accessibilityRole="button"
+                  accessibilityLabel="Mở rộng bản đồ"
+                  onPress={() =>
+                    router.push({
+                      pathname: DRONE_SURVEY_MAP,
+                      params: { projectId: b6ProjectId, missionId: b6MissionId,
+                        ...(b6SelectedLeg && b6SelectedLeg.legId !== b6Mission.legs[0]?.legId ? { legId: b6SelectedLeg.legId } : {}) },
+                    })
+                  }
+                  style={[styles.b6ExpandBtn, styles.b6MapButton]}
+                >
+                  <MaterialIcons name="open-in-full" size={16} color={colors.primaryDark} />
+                  <Text style={styles.b6ExpandText}>Bản đồ</Text>
+                </AnimatedPressable>
+            </View>
+
+            <View style={styles.b6Overview}>
+              <Text style={[typography.caption, styles.codeLabel]}>{b6MissionStateLabel(b6Mission.state)}</Text>
+              <Text accessibilityRole="header" style={styles.b6RouteTitle}>{routeTitle}</Text>
+
+            {/* Map legend (Preview lines 2376–2380) */}
+            <View style={styles.b6LegendRow}>
+              <Text style={styles.techNote}><Text style={styles.b6GoodMark}>━</Text> Đạt</Text>
+              <Text style={styles.techNote}><Text style={styles.b6WarningMark}>━</Text> Cần xử lý</Text>
+              <Text style={styles.techNote}><Text style={styles.b6GapMark}>┄</Text> Thiếu độ phủ</Text>
+            </View>
+
+            {/* Coverage / gap banner (Preview lines 2338–2340) */}
+            {b6Coverage && b6Coverage.missingIntervals.length > 0 ? (
+              <View style={[styles.b6NoticeBox, styles.b6GapBox]}>
+                <Text style={[typography.labelLg, styles.b6GapMark]}>Thiếu độ phủ</Text>
+                {b6Coverage.missingIntervals.map((gap, idx) => (
+                  <Text key={`${gap.stripId}-${gap.fromM}-${gap.toM}-${idx}`} style={[styles.techNote, styles.b6GapMark]}>
+                    • Dải {gap.stripId}: {gap.fromM}–{gap.toM} m
                   </Text>
-                </View>
-              ) : null}
-
-              {/* Task facts (Preview lines 2383–2388) */}
-              <View style={styles.b6FactsBox}>
-                <View style={styles.b6FactRow}>
-                  <Text style={styles.techLabel}>Thiết bị bay</Text>
-                  <Text style={styles.techValue}>{selectedDroneName}</Text>
-                </View>
-                <View style={styles.b6FactRow}>
-                  <Text style={styles.techLabel}>Thời gian giao</Text>
-                  <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.assignedAt, 'Chưa có thông tin')}</Text>
-                </View>
-                <View style={styles.b6FactRow}>
-                  <Text style={styles.techLabel}>Hạn hoàn thành</Text>
-                  <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.dueAt, 'Chưa có hạn')}</Text>
-                </View>
-                <View style={styles.b6FactRow}>
-                  <Text style={styles.techLabel}>Tiến độ chặng</Text>
-                  <Text testID="b6-leg-progress" style={styles.techValue}>{`${verifiedLegCount}/${totalLegs} clip đã qua kiểm tra`}</Text>
-                </View>
-              </View>
-
-              {/* Timeline (Preview line 2389) */}
-              <View testID="b6-mission-timeline" style={styles.b6TimelineBox}>
-                <Text style={[typography.bodyMd, styles.medium]}>Tiến trình chuyến bay</Text>
-                {timelineSteps.map((step, idx) => (
-                  <View key={step.title} style={styles.b6TimelineItem}>
-                    <MaterialIcons name={idx === 0 && !canRespond && !isDeclinedOrCancelled ? 'check-circle-outline' : idx === 0 ? 'schedule' : idx === 1 ? 'description' : 'fact-check'}
-                      size={18} color={idx === 0 && !canRespond && !isDeclinedOrCancelled ? colors.positive : colors.accentText} />
-                    <View style={styles.b6TimelineCopy}>
-                      <Text style={[typography.caption, styles.medium]}>{step.title}</Text>
-                      <Text style={styles.techNote}>{step.sub}</Text>
-                    </View>
-                  </View>
                 ))}
               </View>
-
-              {/* Action pair when accepted (Preview lines 2390–2395) */}
-              {!canRespond && !isDeclinedOrCancelled ? (
-                <View style={styles.b6PairRow}>
-                  <AnimatedPressable
-                    testID="b6-open-survey-map-secondary"
-                    accessibilityRole="button"
-                    accessibilityLabel="Bản đồ"
-                    onPress={() =>
-                      router.push({
-                        pathname: DRONE_SURVEY_MAP,
-                        params: { projectId: b6ProjectId, missionId: b6MissionId,
-                          ...(b6SelectedLeg && b6SelectedLeg.legId !== b6Mission.legs[0]?.legId ? { legId: b6SelectedLeg.legId } : {}) },
-                      })
-                    }
-                    style={[styles.b6SecondaryBtn, { flex: 1 }]}
-                  >
-                    <Text style={styles.b6SecondaryBtnText}>Bản đồ</Text>
-                  </AnimatedPressable>
-                  {b6PrimaryNavTarget ? (
-                    <AnimatedPressable
-                      testID="b6-open-directions"
-                      accessibilityRole="button"
-                      accessibilityLabel="Chỉ đường"
-                      onPress={() => void Linking.openURL(b6PrimaryNavTarget.googleMapsUrl).catch(() => {})}
-                      style={[styles.b6PrimaryBtn, { flex: 1 }]}
-                    >
-                      <Text style={styles.b6PrimaryBtnText}>Chỉ đường</Text>
-                    </AnimatedPressable>
-                  ) : null}
-                </View>
-              ) : null}
+            ) : b6Coverage?.complete ? (
+              <View style={styles.b6NoticeBox}>
+                <Text style={styles.techNote}>
+                  Đã xác nhận đủ độ phủ toàn tuyến.
+                </Text>
               </View>
-            </Card>
+            ) : null}
 
-            {/* Response card (Preview lines 2316–2335) */}
-            {canRespond ? (
-              <Card style={styles.scopeCard}>
-                <Text style={[typography.titleMd, styles.sectionTitle]}>Phản hồi chuyến bay</Text>
-                <AnimatedPressable testID="b6-pick-equipment" accessibilityRole="button" disabled={b6Submitting}
-                  onPress={() => setB6ResponseSheet('equipment')} style={styles.b6ChoiceRow}>
-                  <MaterialIcons name="flight-takeoff" size={21} color={colors.accentText} />
+            {/* Task facts (Preview lines 2383–2388) */}
+            <View style={styles.b6FactsBox}>
+              <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Thiết bị bay</Text>
+                <Text style={styles.techValue}>{selectedDroneName}</Text>
+              </View>
+              <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Thời gian giao</Text>
+                <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.assignedAt, 'Chưa có thông tin')}</Text>
+              </View>
+              <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Hạn hoàn thành</Text>
+                <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.dueAt, 'Chưa có hạn')}</Text>
+              </View>
+              <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Tiến độ chặng</Text>
+                <Text testID="b6-leg-progress" style={styles.techValue}>{`${verifiedLegCount}/${totalLegs} clip đã qua kiểm tra`}</Text>
+              </View>
+            </View>
+
+            {/* Timeline (Preview line 2389) */}
+            <View testID="b6-mission-timeline" style={styles.b6TimelineBox}>
+              <Text style={[typography.bodyMd, styles.medium]}>Tiến trình chuyến bay</Text>
+              {timelineSteps.map((step, idx) => (
+                <View key={step.title} style={styles.b6TimelineItem}>
+                  <MaterialIcons name={idx === 0 && !canRespond && !isDeclinedOrCancelled ? 'check-circle-outline' : idx === 0 ? 'schedule' : idx === 1 ? 'description' : 'fact-check'}
+                    size={18} color={idx === 0 && !canRespond && !isDeclinedOrCancelled ? colors.positive : colors.accentText} />
                   <View style={styles.b6TimelineCopy}>
-                    <Text style={styles.techNote}>Thiết bị bay</Text>
-                    <Text style={[typography.bodyMd, styles.medium]}>{b6SelectedDroneId ? selectedDroneName : 'Chọn thiết bị bay'}</Text>
+                    <Text style={[typography.caption, styles.medium]}>{step.title}</Text>
+                    <Text style={styles.techNote}>{step.sub}</Text>
                   </View>
-                  <MaterialIcons name="expand-more" size={21} color={colors.neutral} />
-                </AnimatedPressable>
-                <View style={styles.b6ActionGap}>
-                  <AnimatedPressable
-                    testID="b6-accept-mission"
-                    accessibilityRole="button"
-                    accessibilityLabel="Nhận chuyến bay"
-                    disabled={b6Submitting}
-                    onPress={() => void handleB6Respond('ACCEPT')}
-                    style={styles.b6PrimaryBtn}
-                  >
-                    <Text style={styles.b6PrimaryBtnText}>Nhận chuyến bay</Text>
-                  </AnimatedPressable>
-                  <AnimatedPressable
-                    testID="b6-open-decline"
-                    accessibilityRole="button"
-                    accessibilityLabel="Từ chối chuyến bay"
-                    disabled={b6Submitting}
-                    onPress={() => { setB6ActionError(null); setB6ResponseSheet('decline'); }}
-                    style={styles.b6SecondaryBtn}
-                  >
-                    <Text style={styles.b6SecondaryBtnText}>Từ chối chuyến bay</Text>
-                  </AnimatedPressable>
                 </View>
-              </Card>
-            ) : null}
+              ))}
+            </View>
 
-            {canRespond && b6ResponseSheet === 'equipment' && (
-              <DroneSheet title="Chọn thiết bị bay" testID="b6-equipment-sheet" onClose={() => setB6ResponseSheet(null)}>
-                {b6Drones.map(droneItem => {
-                  const selected = b6SelectedDroneId === droneItem.droneId;
-                  return (
-                    <AnimatedPressable key={droneItem.droneId} testID={`b6-drone-${droneItem.droneId}`}
-                      accessibilityRole="radio" accessibilityState={{ checked: selected }}
-                      onPress={() => { setB6SelectedDroneId(droneItem.droneId); setB6ActionError(null); setB6ResponseSheet(null); }}
-                      style={[styles.b6ChoiceRow, selected && styles.b6ChoiceSelected]}>
-                      <MaterialIcons name="flight-takeoff" size={22} color={colors.accentText} />
-                      <Text style={[typography.bodyMd, styles.medium, styles.b6TimelineCopy]}>{droneItem.displayName}</Text>
-                      <MaterialIcons name={selected ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} />
-                    </AnimatedPressable>
-                  );
-                })}
-                {b6DronesLoading && <ActivityIndicator color={colors.primary} accessibilityLabel="Đang tải thiết bị" />}
-                {b6DronesError && <Text accessibilityRole="alert" style={styles.techNote}>Không tải được danh sách thiết bị. Hãy thử lại.</Text>}
-                {!b6DronesLoading && !b6DronesError && !b6DroneCursor && b6Drones.length === 0 &&
-                  <Text style={styles.techNote}>Chưa có thiết bị phù hợp cho chuyến này.</Text>}
-                {(b6DroneCursor || b6DronesError) && (
-                  <AnimatedPressable testID="b6-load-eligible-drones" accessibilityRole="button"
-                    disabled={b6DronesLoading}
-                    onPress={() => void loadB6Drones(b6DroneCursor, b6Serial.current)}
-                    style={styles.b6SecondaryBtn}>
-                    <Text style={styles.b6SecondaryBtnText}>{b6DronesError ? 'Tải lại thiết bị' : 'Tải thêm thiết bị'}</Text>
-                  </AnimatedPressable>
-                )}
-              </DroneSheet>
-            )}
-            {canRespond && b6ResponseSheet === 'decline' && (
-              <DroneSheet title="Từ chối chuyến bay" testID="b6-decline-sheet" onClose={() => { if (!b6Submitting) setB6ResponseSheet(null); }}>
-                <Text style={styles.techNote}>Nhập lý do để xác nhận từ chối chuyến bay.</Text>
-                <TextInput testID="b6-decline-reason-input" value={b6DeclineReason} onChangeText={setB6DeclineReason}
-                  accessibilityLabel="Lý do từ chối" placeholder="Nhập lý do từ chối" placeholderTextColor={colors.secondary}
-                  editable={!b6Submitting} multiline style={styles.b6Input} />
-                {b6ActionError && <Text accessibilityRole="alert" style={[styles.techNote, styles.b6GapMark]}>{b6ActionError}</Text>}
-                <AnimatedPressable testID="b6-decline-mission" accessibilityRole="button"
-                  disabled={b6Submitting} onPress={() => void handleB6Respond('DECLINE')} style={styles.b6PrimaryBtn}>
-                  <Text style={styles.b6PrimaryBtnText}>{b6Submitting ? 'Đang gửi…' : 'Xác nhận từ chối'}</Text>
+            {/* Action pair when accepted (Preview lines 2390–2395) */}
+            {!canRespond && !isDeclinedOrCancelled ? (
+              <View style={styles.b6PairRow}>
+                <AnimatedPressable
+                  testID="b6-open-survey-map-secondary"
+                  accessibilityRole="button"
+                  accessibilityLabel="Bản đồ"
+                  onPress={() =>
+                    router.push({
+                      pathname: DRONE_SURVEY_MAP,
+                      params: { projectId: b6ProjectId, missionId: b6MissionId,
+                        ...(b6SelectedLeg && b6SelectedLeg.legId !== b6Mission.legs[0]?.legId ? { legId: b6SelectedLeg.legId } : {}) },
+                    })
+                  }
+                  style={[styles.b6SecondaryBtn, { flex: 1 }]}
+                >
+                  <Text style={styles.b6SecondaryBtnText}>Bản đồ</Text>
                 </AnimatedPressable>
-              </DroneSheet>
-            )}
-            {b6ActionError && b6ResponseSheet !== 'decline' ? (
-              <Card style={styles.scopeCard}>
-                <Text accessibilityRole="alert" style={styles.infoText}>{b6ActionError}</Text>
-              </Card>
-            ) : null}
-            {b6ActionNotice ? (
-              <Card style={styles.scopeCard}>
-                <Text style={styles.infoText}>{b6ActionNotice}</Text>
-              </Card>
-            ) : null}
-
-            {/* Legs list (Preview lines 2401–2406) */}
-            <Card style={styles.scopeCard}>
-              <View style={styles.headerTitleRow}>
-                <Text style={[typography.titleMd, styles.sectionTitle]}>{`Các chặng trên tuyến (${totalLegs})`}</Text>
-                {!canRespond && !isDeclinedOrCancelled ? (
+                {b6PrimaryNavTarget ? (
                   <AnimatedPressable
+                    testID="b6-open-directions"
                     accessibilityRole="button"
-                    accessibilityLabel="Kiểm tra độ phủ"
-                    onPress={() => void loadB6Mission()}
-                    style={styles.b6ExpandBtn}
+                    accessibilityLabel="Chỉ đường"
+                    onPress={() => void Linking.openURL(b6PrimaryNavTarget.googleMapsUrl).catch(() => {})}
+                    style={[styles.b6PrimaryBtn, { flex: 1 }]}
                   >
-                    <Text style={styles.b6ExpandText}>Kiểm tra độ phủ</Text>
+                    <Text style={styles.b6PrimaryBtnText}>Chỉ đường</Text>
                   </AnimatedPressable>
                 ) : null}
               </View>
-              {b6Mission.legs.map((leg, idx) => {
-                const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
-                const covLeg = b6Coverage?.legs.find((l) => l.legId === leg.legId);
-                const supplement = b6Mission.supplements.find((sup) => sup.legId === leg.legId);
-                const upload = getDroneB6LegUpload(b6Mission, leg.legId, b6Coverage);
-                const recoverPendingClip = b6RecoveryLegs.includes(leg.legId);
-                const uploadLabel = recoverPendingClip ? 'Kiểm tra lại yêu cầu'
-                  : upload?.action === 'REPLACE_VIDEO' ? 'Thay MP4 của chặng' : 'Tải & gắn clip chặng này';
-                const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason);
-                const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg, b6MiniGeometry?.totalLengthM);
-                const isSelected = b6SelectedLeg?.legId === leg.legId;
+            ) : null}
+            </View>
+          </Card>
+
+          {/* Response card (Preview lines 2316–2335) */}
+          {canRespond ? (
+            <Card style={styles.scopeCard}>
+              <Text style={[typography.titleMd, styles.sectionTitle]}>Phản hồi chuyến bay</Text>
+              <AnimatedPressable testID="b6-pick-equipment" accessibilityRole="button" disabled={b6Submitting}
+                onPress={() => setB6ResponseSheet('equipment')} style={styles.b6ChoiceRow}>
+                <MaterialIcons name="flight-takeoff" size={21} color={colors.accentText} />
+                <View style={styles.b6TimelineCopy}>
+                  <Text style={styles.techNote}>Thiết bị bay</Text>
+                  <Text style={[typography.bodyMd, styles.medium]}>{b6SelectedDroneId ? selectedDroneName : 'Chọn thiết bị bay'}</Text>
+                </View>
+                <MaterialIcons name="expand-more" size={21} color={colors.neutral} />
+              </AnimatedPressable>
+              <View style={styles.b6ActionGap}>
+                <AnimatedPressable
+                  testID="b6-accept-mission"
+                  accessibilityRole="button"
+                  accessibilityLabel="Nhận chuyến bay"
+                  disabled={b6Submitting}
+                  onPress={() => void handleB6Respond('ACCEPT')}
+                  style={styles.b6PrimaryBtn}
+                >
+                  <Text style={styles.b6PrimaryBtnText}>Nhận chuyến bay</Text>
+                </AnimatedPressable>
+                <AnimatedPressable
+                  testID="b6-open-decline"
+                  accessibilityRole="button"
+                  accessibilityLabel="Từ chối chuyến bay"
+                  disabled={b6Submitting}
+                  onPress={() => { setB6ActionError(null); setB6ResponseSheet('decline'); }}
+                  style={styles.b6SecondaryBtn}
+                >
+                  <Text style={styles.b6SecondaryBtnText}>Từ chối chuyến bay</Text>
+                </AnimatedPressable>
+              </View>
+            </Card>
+          ) : null}
+
+          {canRespond && b6ResponseSheet === 'equipment' && (
+            <DroneSheet title="Chọn thiết bị bay" testID="b6-equipment-sheet" onClose={() => setB6ResponseSheet(null)}>
+              {b6Drones.map(droneItem => {
+                const selected = b6SelectedDroneId === droneItem.droneId;
                 return (
-                  <View key={leg.legId} style={[styles.b6LegCard, isSelected && styles.b6LegSelected]}>
-                    <AnimatedPressable
-                      testID={`b6-select-leg-${leg.legId}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Chọn chặng ${idx + 1} trên bản đồ`}
-                      accessibilityState={{ selected: isSelected }}
-                      onPress={() => setB6SelectedLegId(leg.legId)}
-                      style={styles.b6LegHeader}
-                    >
-                      <Text style={[typography.bodyMd, styles.medium]}>
-                        {`Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m${leg.parentLegId ? ' (Chặng con bổ sung)' : ''}`}
-                      </Text>
-                      <Text style={styles.techNote}>
-                        {`Dải ${leg.stripId} · ${clipDescription.label}`}
-                      </Text>
-                    </AnimatedPressable>
-                    {clipDescription.message && <Text style={styles.techNote}>{clipDescription.message}</Text>}
-                    {supplement ? (
-                      <Text style={styles.techNote}>
-                        {`Yêu cầu bổ sung (${b6SupplementLabel(supplement.action)}): ${supplement.reason}`}
-                      </Text>
-                    ) : null}
-                    <View style={styles.b6LegActions}>
-                      {upload || recoverPendingClip ? (
-                        <AnimatedPressable
-                          testID={`b6-attach-leg-${leg.legId}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={uploadLabel}
-                          onPress={() =>
-                            router.push({
-                              pathname: DRONE_UPLOAD,
-                              params: {
-                                mode: 'b6',
-                                projectId: b6ProjectId,
-                                missionId: b6MissionId,
-                                legId: leg.legId,
-                                legDisplay: `Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m`,
-                                stripDisplay: leg.stripId,
-                                parentLegId: leg.parentLegId ?? '',
-                                uploadTargetId: b6Mission.uploadTargetId,
-                                geometryVersion: b6Mission.route.geometryVersion,
-                                etag: b6Etag,
-                                supplementAction: upload?.action ?? '',
-                                replacesClipId: upload?.replacesClipId ?? '',
-                                recoverPendingClip: recoverPendingClip ? 'yes' : undefined,
-                              },
-                            })
-                          }
-                          style={styles.b6PrimaryBtn}
-                        >
-                          <Text style={styles.b6PrimaryBtnText}>
-                            {uploadLabel}
-                          </Text>
-                        </AnimatedPressable>
-                      ) : null}
-                      {nav ? (
-                        <AnimatedPressable
-                          testID={`b6-nav-leg-${leg.legId}`}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Dẫn đường tim tuyến (${leg.fromM} m)`}
-                          onPress={() => void Linking.openURL(nav.googleMapsUrl).catch(() => {})}
-                          style={styles.b6SecondaryBtn}
-                        >
-                          <Text style={styles.b6SecondaryBtnText}>{`Dẫn đường tim tuyến (${leg.fromM} m)`}</Text>
-                        </AnimatedPressable>
-                      ) : null}
-                    </View>
-                  </View>
+                  <AnimatedPressable key={droneItem.droneId} testID={`b6-drone-${droneItem.droneId}`}
+                    accessibilityRole="radio" accessibilityState={{ checked: selected }}
+                    onPress={() => { setB6SelectedDroneId(droneItem.droneId); setB6ActionError(null); setB6ResponseSheet(null); }}
+                    style={[styles.b6ChoiceRow, selected && styles.b6ChoiceSelected]}>
+                    <MaterialIcons name="flight-takeoff" size={22} color={colors.accentText} />
+                    <Text style={[typography.bodyMd, styles.medium, styles.b6TimelineCopy]}>{droneItem.displayName}</Text>
+                    <MaterialIcons name={selected ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} />
+                  </AnimatedPressable>
                 );
               })}
+              {b6DronesLoading && <ActivityIndicator color={colors.primary} accessibilityLabel="Đang tải thiết bị" />}
+              {b6DronesError && <Text accessibilityRole="alert" style={styles.techNote}>Không tải được danh sách thiết bị. Hãy thử lại.</Text>}
+              {!b6DronesLoading && !b6DronesError && !b6DroneCursor && b6Drones.length === 0 &&
+                <Text style={styles.techNote}>Chưa có thiết bị phù hợp cho chuyến này.</Text>}
+              {(b6DroneCursor || b6DronesError) && (
+                <AnimatedPressable testID="b6-load-eligible-drones" accessibilityRole="button"
+                  disabled={b6DronesLoading}
+                  onPress={() => void loadB6Drones(b6DroneCursor, b6Serial.current)}
+                  style={styles.b6SecondaryBtn}>
+                  <Text style={styles.b6SecondaryBtnText}>{b6DronesError ? 'Tải lại thiết bị' : 'Tải thêm thiết bị'}</Text>
+                </AnimatedPressable>
+              )}
+            </DroneSheet>
+          )}
+          {canRespond && b6ResponseSheet === 'decline' && (
+            <DroneSheet title="Từ chối chuyến bay" testID="b6-decline-sheet" onClose={() => { if (!b6Submitting) setB6ResponseSheet(null); }}>
+              <Text style={styles.techNote}>Nhập lý do để xác nhận từ chối chuyến bay.</Text>
+              <TextInput testID="b6-decline-reason-input" value={b6DeclineReason} onChangeText={setB6DeclineReason}
+                accessibilityLabel="Lý do từ chối" placeholder="Nhập lý do từ chối" placeholderTextColor={colors.secondary}
+                editable={!b6Submitting} multiline style={styles.b6Input} />
+              {b6ActionError && <Text accessibilityRole="alert" style={[styles.techNote, styles.b6GapMark]}>{b6ActionError}</Text>}
+              <AnimatedPressable testID="b6-decline-mission" accessibilityRole="button"
+                disabled={b6Submitting} onPress={() => void handleB6Respond('DECLINE')} style={styles.b6PrimaryBtn}>
+                <Text style={styles.b6PrimaryBtnText}>{b6Submitting ? 'Đang gửi…' : 'Xác nhận từ chối'}</Text>
+              </AnimatedPressable>
+            </DroneSheet>
+          )}
+          {b6ActionError && b6ResponseSheet !== 'decline' ? (
+            <Card style={styles.scopeCard}>
+              <Text accessibilityRole="alert" style={styles.infoText}>{b6ActionError}</Text>
             </Card>
-          </>
-        )}
-      </SafeAreaScreen>
-    );
-  }
+          ) : null}
+          {b6ActionNotice ? (
+            <Card style={styles.scopeCard}>
+              <Text style={styles.infoText}>{b6ActionNotice}</Text>
+            </Card>
+          ) : null}
 
-  return (
-    <SafeAreaScreen appearance="operator"
-      scroll
-      header={
-        <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-          <Pressable
-            style={styles.circleIconButton}
-            onPress={handleBack}
-            accessibilityRole="button"
-            accessibilityLabel="Quay lại"
-          >
-            <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
-          </Pressable>
-
-          <View style={styles.topBarCenter}>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Chi tiết nhiệm vụ</Text>
-          </View>
-
-          <Pressable style={styles.circleIconButton} accessibilityRole="button" accessibilityLabel="Làm mới chi tiết nhiệm vụ"
-            disabled={loading} accessibilityState={{ busy: loading, disabled: loading }} onPress={() => void loadTask()}>
-            {loading ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={22} color={reporterTerrain.onHeader} />}
-          </Pressable>
-        </ImageBackground>
-      }
-    >
-      {renderBody()}
-      {scope.key && target && (!task || loadError) ? <>
-        <DroneTaskCommandPanel key={scope.key} taskId={target} presentation="premium" operation="accept"
-          onResolved={() => void loadTask()}
-          collapsed={!canOpenDecline && !commandsExpanded} onExpand={() => setCommandsExpanded(true)} >
-          {canOpenDecline ? <Pressable style={styles.rejectButton} onPress={handleOpenDecline} accessibilityRole="button" accessibilityLabel="Từ chối nhiệm vụ">
-            <MaterialIcons name="cancel" size={18} color={colors.secondary} />
-            <Text style={[typography.labelLg, styles.rejectButtonText]}>Từ chối nhiệm vụ</Text>
-          </Pressable> : null}
-        </DroneTaskCommandPanel>
-        {!canOpenDecline ? <Pressable accessibilityRole="button" accessibilityLabel="Lệnh và đối soát" accessibilityState={{ expanded: commandsExpanded }} onPress={() => setCommandsExpanded(value => !value)} style={styles.technicalToggle}>
-          <MaterialIcons name="history" size={20} color={colors.secondary} />
-          <Text style={styles.disclosureLabel}>Lệnh và đối soát trên thiết bị</Text>
-          <MaterialIcons name={commandsExpanded ? 'expand-less' : 'expand-more'} size={20} color={colors.secondary} />
-        </Pressable> : null}
-      </> : null}
+          {/* Legs list (Preview lines 2401–2406) */}
+          <Card style={styles.scopeCard}>
+            <View style={styles.headerTitleRow}>
+              <Text style={[typography.titleMd, styles.sectionTitle]}>{`Các chặng trên tuyến (${totalLegs})`}</Text>
+              {!canRespond && !isDeclinedOrCancelled ? (
+                <AnimatedPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Kiểm tra độ phủ"
+                  onPress={() => void loadB6Mission()}
+                  style={styles.b6ExpandBtn}
+                >
+                  <Text style={styles.b6ExpandText}>Kiểm tra độ phủ</Text>
+                </AnimatedPressable>
+              ) : null}
+            </View>
+            {b6Mission.legs.map((leg, idx) => {
+              const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
+              const covLeg = b6Coverage?.legs.find((l) => l.legId === leg.legId);
+              const supplement = b6Mission.supplements.find((sup) => sup.legId === leg.legId);
+              const upload = getDroneB6LegUpload(b6Mission, leg.legId, b6Coverage);
+              const recoverPendingClip = b6RecoveryLegs.includes(leg.legId);
+              const uploadLabel = recoverPendingClip ? 'Kiểm tra lại yêu cầu'
+                : upload?.action === 'REPLACE_VIDEO' ? 'Thay MP4 của chặng' : 'Tải & gắn clip chặng này';
+              const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason);
+              const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg, b6MiniGeometry?.totalLengthM);
+              const isSelected = b6SelectedLeg?.legId === leg.legId;
+              return (
+                <View key={leg.legId} style={[styles.b6LegCard, isSelected && styles.b6LegSelected]}>
+                  <AnimatedPressable
+                    testID={`b6-select-leg-${leg.legId}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Chọn chặng ${idx + 1} trên bản đồ`}
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => setB6SelectedLegId(leg.legId)}
+                    style={styles.b6LegHeader}
+                  >
+                    <Text style={[typography.bodyMd, styles.medium]}>
+                      {`Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m${leg.parentLegId ? ' (Chặng con bổ sung)' : ''}`}
+                    </Text>
+                    <Text style={styles.techNote}>
+                      {`Dải ${leg.stripId} · ${clipDescription.label}`}
+                    </Text>
+                  </AnimatedPressable>
+                  {clipDescription.message && <Text style={styles.techNote}>{clipDescription.message}</Text>}
+                  {supplement ? (
+                    <Text style={styles.techNote}>
+                      {`Yêu cầu bổ sung (${b6SupplementLabel(supplement.action)}): ${supplement.reason}`}
+                    </Text>
+                  ) : null}
+                  <View style={styles.b6LegActions}>
+                    {upload || recoverPendingClip ? (
+                      <AnimatedPressable
+                        testID={`b6-attach-leg-${leg.legId}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={uploadLabel}
+                        onPress={() =>
+                          router.push({
+                            pathname: DRONE_UPLOAD,
+                            params: {
+                              projectId: b6ProjectId,
+                              missionId: b6MissionId,
+                              legId: leg.legId,
+                              legDisplay: `Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m`,
+                              stripDisplay: leg.stripId,
+                              parentLegId: leg.parentLegId ?? '',
+                              uploadTargetId: b6Mission.uploadTargetId,
+                              geometryVersion: b6Mission.route.geometryVersion,
+                              etag: b6Etag,
+                              supplementAction: upload?.action ?? '',
+                              replacesClipId: upload?.replacesClipId ?? '',
+                              recoverPendingClip: recoverPendingClip ? 'yes' : undefined,
+                            },
+                          })
+                        }
+                        style={styles.b6PrimaryBtn}
+                      >
+                        <Text style={styles.b6PrimaryBtnText}>
+                          {uploadLabel}
+                        </Text>
+                      </AnimatedPressable>
+                    ) : null}
+                    {nav ? (
+                      <AnimatedPressable
+                        testID={`b6-nav-leg-${leg.legId}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Dẫn đường tim tuyến (${leg.fromM} m)`}
+                        onPress={() => void Linking.openURL(nav.googleMapsUrl).catch(() => {})}
+                        style={styles.b6SecondaryBtn}
+                      >
+                        <Text style={styles.b6SecondaryBtnText}>{`Dẫn đường tim tuyến (${leg.fromM} m)`}</Text>
+                      </AnimatedPressable>
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })}
+          </Card>
+        </>
+      )}
     </SafeAreaScreen>
   );
 }
-
 
 const styles = StyleSheet.create({
   overviewScope: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 },

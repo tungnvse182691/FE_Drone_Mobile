@@ -142,16 +142,13 @@ test('P0-05 Home: loads M15 B6 missions, keeps duplicate names distinct by (proj
   row2.props.onPress();
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
     pathname: '/(drone)/request-detail',
-    params: { projectId: P2, missionId: M2, mode: 'b6' },
+    params: { projectId: P2, missionId: M2 },
   });
 
   const openB6List = s.nodes().find((n) => n.props?.testID === 'open-b6-missions');
   assert.ok(openB6List, 'Home must expose entry to Khảo sát B6 list');
   openB6List.props.onPress();
-  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
-    pathname: '/(drone)/requests',
-    params: { mode: 'b6' },
-  });
+  assert.equal(routes.at(-1), '/(drone)/requests');
 
   // Verify M15 failure shows explicit retry without triggering extra legacy fallback
   const legacyBeforeFail = legacyCalls;
@@ -217,7 +214,7 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
   row2.props.onPress();
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
     pathname: '/(drone)/request-detail',
-    params: { projectId: P2, missionId: M2, mode: 'b6' },
+    params: { projectId: P2, missionId: M2 },
   });
 
   // Trigger M15 failure and confirm zero fallback + working retry
@@ -403,7 +400,7 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   await s.tap(`b6-attach-leg-${LEG1_ID}`);
   const uploadNav = routes.at(-1);
   assert.equal(uploadNav.pathname, '/(drone)/upload');
-  assert.equal(uploadNav.params.mode, 'b6');
+  assert.equal(uploadNav.params.mode, undefined);
   assert.equal(uploadNav.params.projectId, P1);
   assert.equal(uploadNav.params.missionId, M1);
   assert.equal(uploadNav.params.legId, LEG1_ID);
@@ -412,32 +409,19 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   s.unmount();
 });
 
-test('P0-05 Work Package forwards projectId+missionId when present and never infers missionId from taskId', async () => {
-  const routes = [];
-  const taskFixture = { id: id(2), projectId: P1, operatorId: id(1), scope: [], status: 'ACCEPTED', version: 'v1' };
-  const s = drone(
-    'work-package',
-    {
-      getOperatorWorkPackageReal: async () => ({ data: { task: taskFixture, geometryRefs: [] } }),
-    },
-    {
-      params: { taskId: taskFixture.id, projectId: P1, missionId: M1 },
-      moduleFactories: {
-        'expo-router': ({ modules }) => ({
-          ...modules['expo-router'],
-          useRouter: () => ({ push: (r) => routes.push(r), back: () => {} }),
-        }),
-      },
-    },
-  );
-  s.render();
-  await s.flush();
-  await s.tap('open-survey-map');
-  assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
-    pathname: '/(drone)/survey-map',
-    params: { projectId: P1, missionId: M1 },
-  });
-  s.unmount();
+test('Old Survey V2 routes cannot open a task or infer a B6 identity', async () => {
+  const { existsSync } = require('node:fs');
+  for (const name of ['work-package', 'request-decline', 'log']) {
+    assert.equal(existsSync(`app/(drone)/${name}.tsx`), false);
+  }
+  for (const name of ['request-detail', 'survey-map', 'upload']) {
+    const screen = drone(name, {}, { params: { projectId: P1, taskId: M1 } });
+    screen.render();
+    await screen.flush();
+    assert.match(allText(screen), /Thiếu/i);
+    assert.equal(screen.nodes().some(node => node.props?.testID === 'b6-pick-video'), false);
+    screen.unmount();
+  }
 });
 
 test('P0-05 Survey Map B6: missing ID shows guidance without legacy fallback, and M16 error shows retry without legacy fallback', async () => {
@@ -705,7 +689,7 @@ test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuse
     'request-detail',
     {},
     {
-      params: { projectId: P2, missionId: M2, mode: 'b6' },
+      params: { projectId: P2, missionId: M2 },
       modules: {
         '../../src/api/droneB6Api': {
           DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',

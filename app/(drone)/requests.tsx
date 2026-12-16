@@ -1,17 +1,14 @@
-import { useOperatorTaskPages } from '../../src/hooks/useOperatorTaskPages';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import { Button } from '../../src/components/Button';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
-import { OperatorTaskRow, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
+import { OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
@@ -75,30 +72,10 @@ function searchKey(text: string): string {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').trim();
 }
 
-type TabKey = 'pending' | 'ongoing' | 'submitted' | 'supplement' | 'completed' | 'other';
-
-const FILTER_ICON: Record<TabKey | 'all', { name: React.ComponentProps<typeof MaterialIcons>['name']; color: string }> = {
-  all: { name: 'filter-list', color: colors.secondary },
-  pending: { name: 'schedule', color: colors.warning },
-  ongoing: { name: 'flight-takeoff', color: colors.brandGold },
-  submitted: { name: 'task-alt', color: colors.success },
-  supplement: { name: 'error-outline', color: colors.warning },
-  completed: { name: 'check-circle', color: colors.success },
-  other: { name: 'help-outline', color: colors.secondary },
-};
-
-const STATUS_GROUP = { all: undefined, pending: 'WAITING', ongoing: 'IN_PROGRESS', submitted: 'SUBMITTED', supplement: 'SUPPLEMENT_REQUIRED', completed: 'COMPLETED', other: 'OTHER' } as const;
-
 export default function DroneRequestsScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ mode?: string }>();
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 355 || fontScale >= 1.35;
-  const [listMode, setListMode] = useState<'b6' | 'legacy'>(params.mode === 'legacy' ? 'legacy' : 'b6');
-  useEffect(() => {
-    setListMode(params.mode === 'legacy' ? 'legacy' : 'b6');
-  }, [params.mode]);
-
   const b6Scope = useOperatorReadScope('b6-missions');
   const [b6Missions, setB6Missions] = useState<DroneMissionSummaryM15[]>([]);
   const [b6Loading, setB6Loading] = useState(true);
@@ -138,7 +115,6 @@ export default function DroneRequestsScreen() {
       setB6DataScope(b6Scope.key);
     } catch {
       if (!isCurrent()) return;
-      // Tuyệt đối không tự fallback âm thầm sang /me/survey-tasks khi B6 lỗi.
       setB6Missions([]);
       setB6Error('Không tải được danh sách chuyến bay. Vui lòng kiểm tra kết nối và thử lại.');
     } finally {
@@ -148,37 +124,10 @@ export default function DroneRequestsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (listMode !== 'b6') return () => { b6Serial.current++; };
       void loadB6Missions();
       return () => { b6Serial.current++; };
-    }, [listMode, loadB6Missions]),
+    }, [loadB6Missions]),
   );
-
-  const [activeTab, setActiveTab] = useState<TabKey | 'all'>('all');
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [search, setSearch] = useState(''), [debouncedSearch, setDebouncedSearch] = useState('');
-  useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(search.trim()), 350); return () => clearTimeout(timer); }, [search]);
-  const pages = useOperatorTaskPages({ statusGroup: STATUS_GROUP[activeTab], search: debouncedSearch, enabled: listMode === 'legacy' });
-  const { error } = pages;
-  const loading = !pages.ready || pages.loading;
-  const tasks = search.trim() === debouncedSearch ? pages.tasks : [];
-  const fetchTasks = pages.refresh;
-  // A query change briefly makes pages unready before its read effect runs.
-  // Keep the controls mounted so the focused native input and keyboard survive.
-
-  const filters: { key: TabKey; label: string }[] = [
-    { key: 'pending', label: 'Chờ nhận' },
-    { key: 'ongoing', label: 'Đang thực hiện' },
-    { key: 'submitted', label: 'Đã nộp' },
-    { key: 'supplement', label: 'Cần bổ sung' },
-    { key: 'completed', label: 'Hoàn tất' },
-    { key: 'other', label: 'Trạng thái khác' },
-  ];
-
-  const selectedKey = activeTab;
-  const selectedLabel = filters.find(filter => filter.key === activeTab)?.label ?? 'Tất cả trạng thái';
-  const filteredRequests = tasks;
-  const options = [{ key: 'all' as const, label: 'Tất cả trạng thái' }, ...filters];
 
   const scopedMissions = b6DataScope && b6DataScope === b6Scope.key ? b6Missions : [];
   const waiting = scopedMissions.filter(mission => isOffered(mission.state)).sort((a, b) => dueTime(a) - dueTime(b));
@@ -194,248 +143,144 @@ export default function DroneRequestsScreen() {
   })).filter(group => group.missions.length);
   const openMission = (mission: DroneMissionSummaryM15) => router.push({
     pathname: '/(drone)/request-detail',
-    params: { projectId: mission.projectId, missionId: mission.missionId, mode: 'b6' },
+    params: { projectId: mission.projectId, missionId: mission.missionId },
   });
 
   return (
     <ProviderInsetScreens>
-      <SafeAreaScreen appearance="operator" scroll header={<AppHeader title={listMode === 'b6' ? 'Khảo sát Drone' : 'Nhiệm vụ cũ'} subtitle="" variant="operatorCompact" />}>
-        {listMode === 'legacy' && <View style={styles.modeTabs}>
-          <AnimatedPressable
-            testID="requests-mode-b6"
-            accessibilityRole="tab"
-            accessibilityLabel="Chuyến bay tuyến dài"
-            accessibilityState={{ selected: false }}
-            onPress={() => setListMode('b6')}
-            style={styles.modeTab}
-          >
-            <Text style={styles.modeTabText}>Chuyến bay tuyến dài</Text>
-          </AnimatedPressable>
-          <AnimatedPressable
-            testID="requests-mode-legacy"
-            accessibilityRole="tab"
-            accessibilityLabel="Nhiệm vụ cũ"
-            accessibilityState={{ selected: listMode === 'legacy' }}
-            onPress={() => setListMode('legacy')}
-            style={[styles.modeTab, listMode === 'legacy' && styles.modeTabActive]}
-          >
-            <Text style={[styles.modeTabText, listMode === 'legacy' && styles.modeTabTextActive]}>Nhiệm vụ cũ</Text>
-          </AnimatedPressable>
-        </View>}
-        {listMode === 'b6' ? (
-          <View style={styles.b6Container}>
-            {waiting.length > 0 && (
-              <AnimatedPressable testID="b6-survey-waiting" accessibilityRole="button" onPress={() => setWaitingOpen(true)} style={styles.receiveCard}>
-                <View style={styles.receiveIcon}><MaterialIcons name="inbox" size={21} color={colors.accentText} /></View>
-                <View style={styles.b6Copy}>
-                  <Text style={styles.b6Title}>{`${waiting.length} chuyến chờ nhận`}</Text>
-                  <Text style={styles.b6Caption}>{dueLabel(waiting[0])}</Text>
-                </View>
-                <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
-              </AnimatedPressable>
-            )}
-            <View style={styles.b6Toolbar}>
-              <View style={styles.searchBox}>
-                <MaterialIcons name="search" size={20} color={colors.secondary} />
-                <TextInput testID="b6-survey-search" value={b6Search} onChangeText={setB6Search}
-                  accessibilityLabel="Tìm tuyến, dự án hoặc dải" placeholder="Tìm tuyến, dự án hoặc dải" placeholderTextColor={colors.secondary}
-                  autoCapitalize="none" maxLength={100} style={styles.b6Search} />
+      <SafeAreaScreen appearance="operator" scroll header={<AppHeader title="Khảo sát Drone" subtitle="" variant="operatorCompact" />}>
+        <View style={styles.b6Container}>
+          {waiting.length > 0 && (
+            <AnimatedPressable testID="b6-survey-waiting" accessibilityRole="button" onPress={() => setWaitingOpen(true)} style={styles.receiveCard}>
+              <View style={styles.receiveIcon}><MaterialIcons name="inbox" size={21} color={colors.accentText} /></View>
+              <View style={styles.b6Copy}>
+                <Text style={styles.b6Title}>{`${waiting.length} chuyến chờ nhận`}</Text>
+                <Text style={styles.b6Caption}>{dueLabel(waiting[0])}</Text>
               </View>
+              <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
+            </AnimatedPressable>
+          )}
+          <View style={styles.b6Toolbar}>
+            <View style={styles.searchBox}>
+              <MaterialIcons name="search" size={20} color={colors.secondary} />
+              <TextInput testID="b6-survey-search" value={b6Search} onChangeText={setB6Search}
+                accessibilityLabel="Tìm tuyến, dự án hoặc dải" placeholder="Tìm tuyến, dự án hoặc dải" placeholderTextColor={colors.secondary}
+                autoCapitalize="none" maxLength={100} style={styles.b6Search} />
+            </View>
+            <AnimatedPressable
+              testID="b6-missions-refresh"
+              android_ripple={{ color: operatorAppearance.pressed }}
+              accessibilityRole="button"
+              accessibilityLabel="Làm mới danh sách chuyến bay"
+              disabled={b6Loading}
+              style={styles.iconButton}
+              onPress={() => void loadB6Missions()}
+            >
+              {b6Loading ? (
+                <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay" />
+              ) : (
+                <MaterialIcons name="refresh" size={24} color={colors.secondary} />
+              )}
+            </AnimatedPressable>
+            <AnimatedPressable testID="b6-survey-filter" accessibilityRole="button" accessibilityLabel="Bộ lọc"
+              accessibilityState={{ expanded: b6FilterOpen }} onPress={() => setB6FilterOpen(true)} style={styles.iconButton}>
+              <MaterialIcons name="tune" size={22} color={colors.neutral} />
+            </AnimatedPressable>
+          </View>
+          <View style={[styles.b6Tabs, compact && styles.b6TabsWrap]}>
+            {missionGroups.map(group => {
+              const selected = b6Group === group.key || (b6Group === 'gap' && group.key === 'open');
+              return (
+                <AnimatedPressable key={group.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
+                  onPress={() => setB6Group(group.key)} style={[styles.b6Tab, selected && styles.b6TabActive]}>
+                  <Text style={[styles.b6TabText, selected && styles.b6TabTextActive]}>{group.label}</Text>
+                </AnimatedPressable>
+              );
+            })}
+          </View>
+
+          {b6Loading && scopedMissions.length === 0 ? (
+            <OperatorTaskSkeleton />
+          ) : b6Error ? (
+            <View style={styles.b6ErrorBox}>
+              <Text accessibilityRole="alert" style={styles.errorText}>{b6Error}</Text>
               <AnimatedPressable
-                testID="b6-missions-refresh"
-                android_ripple={{ color: operatorAppearance.pressed }}
+                testID="b6-missions-retry"
                 accessibilityRole="button"
-                accessibilityLabel="Làm mới danh sách chuyến bay"
-                disabled={b6Loading}
-                style={styles.iconButton}
+                accessibilityLabel="Thử lại tải chuyến bay"
                 onPress={() => void loadB6Missions()}
+                style={styles.b6RetryButton}
               >
-                {b6Loading ? (
-                  <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay" />
-                ) : (
-                  <MaterialIcons name="refresh" size={24} color={colors.secondary} />
-                )}
-              </AnimatedPressable>
-              <AnimatedPressable testID="b6-survey-filter" accessibilityRole="button" accessibilityLabel="Bộ lọc"
-                accessibilityState={{ expanded: b6FilterOpen }} onPress={() => setB6FilterOpen(true)} style={styles.iconButton}>
-                <MaterialIcons name="tune" size={22} color={colors.neutral} />
+                <Text style={styles.b6RetryLabel}>Thử lại</Text>
               </AnimatedPressable>
             </View>
-            <View style={[styles.b6Tabs, compact && styles.b6TabsWrap]}>
-              {missionGroups.map(group => {
-                const selected = b6Group === group.key || (b6Group === 'gap' && group.key === 'open');
+          ) : scopedMissions.length === 0 ? (
+            <EmptyState
+              icon="flight-takeoff"
+              title="Chưa có chuyến bay"
+              message="Hiện tại chưa có chuyến bay tuyến dài nào được giao."
+              actionLabel="Tải lại"
+              onAction={() => void loadB6Missions()}
+            />
+          ) : shownGroups.length === 0 ? (
+            <EmptyState icon="search-off" title="Không có chuyến bay phù hợp" message="Thử tìm theo tuyến, dự án hoặc dải khác." />
+          ) : (
+            <View style={styles.listContainer}>
+              {shownGroups.map(group => <View key={group.key} style={styles.b6Group}>
+                <Text accessibilityRole="header" style={[styles.b6Title, group.key === 'gap' && styles.b6Gap]}>{group.label} · {group.missions.length}</Text>
+                {group.missions.map(mission => {
+                const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
+                const stateLabel = missionStateLabel(mission.state);
+                const title = mission.routeName?.trim() || 'Tuyến khảo sát';
                 return (
-                  <AnimatedPressable key={group.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-                    onPress={() => setB6Group(group.key)} style={[styles.b6Tab, selected && styles.modeTabActive]}>
-                    <Text style={[styles.b6TabText, selected && styles.modeTabTextActive]}>{group.label}</Text>
+                  <AnimatedPressable
+                    key={compositeKey}
+                    testID={`b6-mission-${mission.projectId}-${mission.missionId}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Chuyến bay ${title}, ${stateLabel}`}
+                    onPress={() => openMission(mission)}
+                    style={styles.b6Card}
+                  >
+                    {!compact && <DroneMissionArt needsCoverage={group.key === 'gap'} />}
+                    <View style={styles.b6Copy}>
+                      <Text style={[styles.b6StateText, group.key === 'gap' && styles.b6Gap]}>{stateLabel}</Text>
+                      <Text style={styles.b6Title}>{title}</Text>
+                      {mission.projectName?.trim() ? <Text style={styles.b6Caption}>Dự án: {mission.projectName}</Text> : null}
+                      <Text style={styles.b6Caption}>{dueLabel(mission)} · {mission.legs.length} chặng</Text>
+                    </View>
                   </AnimatedPressable>
                 );
-              })}
+                })}
+              </View>)}
             </View>
-
-            {b6Loading && scopedMissions.length === 0 ? (
-              <OperatorTaskSkeleton />
-            ) : b6Error ? (
-              <View style={styles.b6ErrorBox}>
-                <Text accessibilityRole="alert" style={styles.errorText}>{b6Error}</Text>
-                <AnimatedPressable
-                  testID="b6-missions-retry"
-                  accessibilityRole="button"
-                  accessibilityLabel="Thử lại tải chuyến bay"
-                  onPress={() => void loadB6Missions()}
-                  style={styles.b6RetryButton}
-                >
-                  <Text style={styles.b6RetryLabel}>Thử lại</Text>
+          )}
+          {b6FilterOpen && (
+            <DroneSheet title="Lọc chuyến bay" testID="b6-survey-filter-sheet" onClose={() => setB6FilterOpen(false)}>
+              {[...missionGroups, { key: 'gap' as const, label: 'Cần nộp bù' }].map(group => (
+                <AnimatedPressable key={group.key} accessibilityRole="radio" accessibilityState={{ checked: b6Group === group.key }}
+                  onPress={() => { setB6Group(group.key); setB6FilterOpen(false); }}
+                  style={[styles.filterOption, b6Group === group.key && styles.filterOptionSelected]}>
+                  <Text style={styles.optionLabel}>{group.label}</Text>
+                  <MaterialIcons name={b6Group === group.key ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} />
                 </AnimatedPressable>
-              </View>
-            ) : scopedMissions.length === 0 ? (
-              <EmptyState
-                icon="flight-takeoff"
-                title="Chưa có chuyến bay"
-                message="Hiện tại chưa có chuyến bay tuyến dài nào được giao."
-                actionLabel="Tải lại"
-                onAction={() => void loadB6Missions()}
-              />
-            ) : shownGroups.length === 0 ? (
-              <EmptyState icon="search-off" title="Không có chuyến bay phù hợp" message="Thử tìm theo tuyến, dự án hoặc dải khác." />
-            ) : (
-              <View style={styles.listContainer}>
-                {shownGroups.map(group => <View key={group.key} style={styles.b6Group}>
-                  <Text accessibilityRole="header" style={[styles.b6Title, group.key === 'gap' && styles.b6Gap]}>{group.label} · {group.missions.length}</Text>
-                  {group.missions.map(mission => {
-                  const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
-                  const stateLabel = missionStateLabel(mission.state);
-                  const title = mission.routeName?.trim() || 'Tuyến khảo sát';
-                  return (
-                    <AnimatedPressable
-                      key={compositeKey}
-                      testID={`b6-mission-${mission.projectId}-${mission.missionId}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Chuyến bay ${title}, ${stateLabel}`}
-                      onPress={() => openMission(mission)}
-                      style={styles.b6Card}
-                    >
-                      {!compact && <DroneMissionArt needsCoverage={group.key === 'gap'} />}
-                      <View style={styles.b6Copy}>
-                        <Text style={[styles.b6StateText, group.key === 'gap' && styles.b6Gap]}>{stateLabel}</Text>
-                        <Text style={styles.b6Title}>{title}</Text>
-                        {mission.projectName?.trim() ? <Text style={styles.b6Caption}>Dự án: {mission.projectName}</Text> : null}
-                        <Text style={styles.b6Caption}>{dueLabel(mission)} · {mission.legs.length} chặng</Text>
-                      </View>
-                    </AnimatedPressable>
-                  );
-                  })}
-                </View>)}
-              </View>
-            )}
-            {b6FilterOpen && (
-              <DroneSheet title="Lọc chuyến bay" testID="b6-survey-filter-sheet" onClose={() => setB6FilterOpen(false)}>
-                {[...missionGroups, { key: 'gap' as const, label: 'Cần nộp bù' }].map(group => (
-                  <AnimatedPressable key={group.key} accessibilityRole="radio" accessibilityState={{ checked: b6Group === group.key }}
-                    onPress={() => { setB6Group(group.key); setB6FilterOpen(false); }}
-                    style={[styles.filterOption, b6Group === group.key && styles.filterOptionSelected]}>
-                    <Text style={styles.optionLabel}>{group.label}</Text>
-                    <MaterialIcons name={b6Group === group.key ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} />
-                  </AnimatedPressable>
-                ))}
-                <AnimatedPressable testID="requests-mode-legacy" accessibilityRole="button" style={styles.filterOption}
-                  onPress={() => { setListMode('legacy'); setB6FilterOpen(false); }}>
-                  <MaterialIcons name="history" size={20} color={colors.secondary} />
-                  <Text style={styles.optionLabel}>Nhiệm vụ cũ</Text>
+              ))}
+            </DroneSheet>
+          )}
+          {waitingOpen && (
+            <DroneSheet title="Nhận chuyến" testID="b6-survey-waiting-sheet" onClose={() => setWaitingOpen(false)}>
+              {waiting.map(mission => (
+                <AnimatedPressable key={droneB6MissionKey(mission.projectId, mission.missionId)} accessibilityRole="button"
+                  onPress={() => { setWaitingOpen(false); openMission(mission); }} style={styles.receiveCard}>
+                  <View style={styles.b6Copy}>
+                    <Text style={styles.b6Title}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
+                    <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
+                  </View>
+                  <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
                 </AnimatedPressable>
-              </DroneSheet>
-            )}
-            {waitingOpen && (
-              <DroneSheet title="Nhận chuyến" testID="b6-survey-waiting-sheet" onClose={() => setWaitingOpen(false)}>
-                {waiting.map(mission => (
-                  <AnimatedPressable key={droneB6MissionKey(mission.projectId, mission.missionId)} accessibilityRole="button"
-                    onPress={() => { setWaitingOpen(false); openMission(mission); }} style={styles.receiveCard}>
-                    <View style={styles.b6Copy}>
-                      <Text style={styles.b6Title}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
-                      <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
-                    </View>
-                    <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
-                  </AnimatedPressable>
-                ))}
-              </DroneSheet>
-            )}
-          </View>
-        ) : (
-          <>
-      <View style={styles.controls}>
-      <View style={styles.toolbar}>
-        <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel={`Lọc trạng thái: ${selectedLabel}`}
-          accessibilityState={{ expanded: filterOpen }}
-          onPress={() => setFilterOpen(open => !open)} style={styles.filterToggle}>
-          <MaterialIcons name="filter-list" size={20} color={colors.secondary} />
-          <Text style={styles.filterLabel}>{selectedLabel}</Text>
-          <MaterialIcons name={filterOpen ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
-        </AnimatedPressable>
-        <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel="Làm mới nhiệm vụ"
-          disabled={loading} accessibilityState={{ disabled: loading, busy: loading }}
-          style={styles.iconButton} onPress={() => void fetchTasks()}>
-          {loading ? <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải nhiệm vụ" /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
-        </AnimatedPressable>
-        <AnimatedPressable android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="button" accessibilityLabel="Nhật ký lệnh"
-          style={styles.iconButton} onPress={() => router.push('/(drone)/log')}>
-          <MaterialIcons name="history" size={24} color={colors.secondary} />
-        </AnimatedPressable>
-      </View>
-      {filterOpen ? <View style={styles.filterMenu} accessibilityRole="radiogroup">
-        {options.map(option => <AnimatedPressable key={option.key} pressedScale={0.995} android_ripple={{ color: operatorAppearance.pressed }} accessibilityRole="radio"
-          accessibilityLabel={option.label}
-          accessibilityState={{ checked: selectedKey === option.key }}
-          style={[styles.filterOption, selectedKey === option.key && styles.filterOptionSelected]}
-          onPress={() => { setActiveTab(option.key); setFilterOpen(false); }}>
-          <MaterialIcons name={FILTER_ICON[option.key].name} size={20} color={FILTER_ICON[option.key].color} />
-          <Text style={[styles.optionLabel, selectedKey === option.key && styles.optionLabelSelected]}>{option.label}</Text>
-          <MaterialIcons name={selectedKey === option.key ? 'radio-button-checked' : 'radio-button-unchecked'}
-            size={20} color={selectedKey === option.key ? colors.primary : colors.secondary} />
-        </AnimatedPressable>)}
-      </View> : null}
-      <TextInput value={search} onChangeText={setSearch} maxLength={100} autoCapitalize="none"
-        accessibilityLabel="Tìm tên dự án hoặc ID nhiệm vụ" placeholder="Tên dự án hoặc ID nhiệm vụ" placeholderTextColor={colors.secondary}
-        style={[typography.bodyMd, { minHeight: 48, color: colors.neutral, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, paddingHorizontal: 12 }]} />
-      <Text style={[typography.caption, styles.resultSummary]}>
-        {`${tasks.length} nhiệm vụ đã tải trong bộ lọc này`}
-      </Text>
-      </View>
-
-      {/* Content */}
-      {error && tasks.length > 0 ? <View style={styles.errorCard}><Text accessibilityRole="alert" style={styles.errorText}>{error}</Text></View> : null}
-      {loading && tasks.length === 0 ? (
-        <OperatorTaskSkeleton />
-      ) : error && tasks.length === 0 ? (
-        <EmptyState
-          icon="error-outline"
-          title="Không tải được nhiệm vụ"
-          message={error}
-          actionLabel="Thử lại"
-          onAction={() => void fetchTasks()}
-        />
-      ) : filteredRequests.length === 0 ? (
-        <EmptyState
-          icon="flight-takeoff"
-          title="Không có nhiệm vụ"
-          message={
-            selectedKey === 'pending'
-              ? 'Hiện tại không có nhiệm vụ mới đang chờ tiếp nhận.'
-              : selectedKey === 'ongoing'
-                ? 'Không có nhiệm vụ nào đang trong quá trình thực hiện.'
-                : 'Không có nhiệm vụ khớp bộ lọc và tìm kiếm hiện tại.'
-          }
-          actionLabel="Tải lại"
-          onAction={() => void fetchTasks()}
-        />
-      ) : (
-        <View style={styles.listContainer}>
-          {filteredRequests.map(item => <OperatorTaskRow key={item.id} task={item} peerIds={tasks.map(task => task.id)}
-            onPress={() => router.push({ pathname: '/(drone)/request-detail', params: { taskId: item.id, code: operatorTaskDisplayCode(item.id) } })} />)}
+              ))}
+            </DroneSheet>
+          )}
         </View>
-      )}
-      {search.trim() === debouncedSearch && pages.nextCursor ? <Button appearance="warm" style={styles.loadMore} icon={<MaterialIcons name="expand-more" size={20} color={colors.secondary} />} title={error ? 'Thử lại tải thêm' : 'Tải thêm nhiệm vụ'} variant="secondary" disabled={loading} loading={loading} onPress={() => void pages.loadMore()} /> : !loading && !error ? <Text style={[typography.caption, styles.endOfList]}>Đã tải hết danh sách nhiệm vụ.</Text> : null}
-          </>
-        )}
       </SafeAreaScreen>
     </ProviderInsetScreens>
   );
@@ -495,11 +340,8 @@ const styles = StyleSheet.create({
   errorCard: { ...operatorAppearance.card, padding: 12, marginBottom: 12 },
   errorText: { ...typography.bodyMd, color: colors.secondary },
   listContainer: { gap: 12, paddingBottom: 24 },
-  modeTabs: { flexDirection: 'row', gap: 8, marginBottom: 16 },
-  modeTab: { flex: 1, minHeight: 48, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  modeTabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  modeTabText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral },
-  modeTabTextActive: { color: colors.onPrimary },
+  b6TabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  b6TabTextActive: { color: colors.onPrimary },
   b6Container: { gap: 12 },
   b6Toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   b6ErrorBox: { ...operatorAppearance.card, padding: 14, gap: 10 },
