@@ -31,8 +31,9 @@ test('M25/M18 reject separate telemetry before any B6 upload or clip request', a
   assert.equal(calls, 0);
 });
 
-test('M16 permits only the explicit replacement of the current SUPPLEMENT_REQUIRED clip or a child leg', () => {
-  const api = harness().load('src/api/droneB6LegUpload.ts');
+test('M16 normalizes the legacy replacement action and permits only the current clip or a child leg', async () => {
+  const h = harness();
+  const api = h.load('src/api/droneB6LegUpload.ts');
   const mission = {
     state: 'ACCEPTED', uploadTargetId, route: { geometryVersion: 'g' },
     legs: [{ legId: 'parent' }, { legId: 'child', parentLegId: 'parent' }],
@@ -48,8 +49,11 @@ test('M16 permits only the explicit replacement of the current SUPPLEMENT_REQUIR
   assert.equal(api.getDroneB6LegUpload(mission, 'parent', { ...coverage, complete: true }), null);
   assert.equal(api.getDroneB6LegUpload(mission, 'parent', { ...coverage, legs: [{ legId: 'parent', clipId: 'stale' }] }), null);
   mission.supplements[0].action = 'REPLACE_TELEMETRY';
-  assert.equal(api.getDroneB6LegUpload(mission, 'parent', coverage), null);
-  mission.supplements[0].action = 'REPLACE_VIDEO';
+  h.client.get = async () => ({ data: mission, headers: { etag: '"AAAAAAAAAAE="' } });
+  const detail = await h.load('src/api/droneB6Api.ts').getDroneMissionDetailM16(projectId, 'mission');
+  assert.equal(detail.data.supplements[0].action, 'REPLACE_VIDEO');
+  assert.equal(api.getDroneB6LegUpload(mission, 'parent', coverage)?.action, 'REPLACE_VIDEO');
+  assert.equal(api.getDroneB6LegUpload(detail.data, 'parent', coverage)?.replacesClipId, 'current');
   mission.supplements[0].replacesClipId = 'stale';
   assert.equal(api.getDroneB6LegUpload(mission, 'parent', coverage), null);
 });

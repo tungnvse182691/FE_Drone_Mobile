@@ -386,7 +386,7 @@ test('P0.4 detail exposes upload only for eligible legs and uses the M19 current
             legs: [LEG1_ID, LEG2_ID, LEG3_ID].map((legId, i) => ({ legId, stripId: 'A', fromM: i * 10, toM: i * 10 + 10 })),
             clips: [{ legId: LEG1_ID, clipId: 'verified-clip', state: 'VERIFIED' }, { legId: LEG2_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }],
             missingLegIds: [LEG2_ID, LEG3_ID],
-            supplements: [{ legId: LEG2_ID, action: 'REPLACE_VIDEO', reason: 'GPS thiếu', replacesClipId: CLIP3_ID }],
+            supplements: [{ legId: LEG2_ID, action: 'REPLACE_TELEMETRY', reason: 'GPS thiếu', replacesClipId: CLIP3_ID }],
           } }),
           listEligibleDronesM32: async () => ({ items: [] }),
           getDroneMissionCoverageM19: async () => ({ missionId: M1, missingIntervals: [], complete: false, legs: [{ legId: LEG2_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED', reason: 'NO_SUBTITLE_STREAM' }] }),
@@ -872,7 +872,7 @@ test('P0.4-6 Child sub-leg supplement attaches only to sub-leg via picker', asyn
   s.unmount();
 });
 
-test('P0.4-7 REPLACE_VIDEO picks the original MP4 and attaches the new video to the same leg', async () => {
+test('P0.4-7 a legacy replacement route picks the original MP4 and attaches it to the same leg', async () => {
   const uploads = [];
   const attaches = [];
   const REPLACEMENT_VIDEO_ID = '82000000-0000-4000-8000-000000000077';
@@ -892,7 +892,7 @@ test('P0.4-7 REPLACE_VIDEO picks the original MP4 and attaches the new video to 
       uploadTargetId: UPLOAD_TARGET_ID,
       geometryVersion: 'g-22m-v1',
       etag: '"v3"',
-      supplementAction: 'REPLACE_VIDEO',
+      supplementAction: 'REPLACE_TELEMETRY',
       replacesClipId: CLIP3_ID,
     },
     modules: {

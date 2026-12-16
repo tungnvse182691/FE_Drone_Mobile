@@ -25,6 +25,7 @@ import {
 import { putDroneStorageBytes } from './droneStorageTransfer';
 import { uuidv4 } from '../utils/uuid';
 import { isDroneB6MissionEtag } from './droneB6Etag';
+import { normalizeDroneSupplementAction } from './droneB6LegUpload';
 import type { DroneLegRange, DroneMissingInterval, Wgs84Coord } from './droneB6Geometry';
 
 export const DRONE_B6_INTEGRATION_STATUS = 'MOCK_ONLY_B6' as const;
@@ -80,7 +81,6 @@ export interface DroneMissionClipSummaryM16 {
 
 export type DroneSupplementAction =
   | 'FIRST_UPLOAD'
-  | 'REPLACE_TELEMETRY'
   | 'REPLACE_VIDEO'
   | 'PARTIAL_REFILM';
 
@@ -233,7 +233,9 @@ export async function getDroneMissionDetailM16(
   missionId: string,
   signal?: AbortSignal,
 ): Promise<DroneMissionDetailWithEtag> {
-  const res = await apiClient.get<DroneMissionDetailM16>(
+  const res = await apiClient.get<Omit<DroneMissionDetailM16, 'supplements'> & {
+    supplements: (Omit<DroneMissionSupplementM16, 'action'> & { action: DroneSupplementAction | 'REPLACE_TELEMETRY' })[];
+  }>(
     `/projects/${encodeURIComponent(projectId)}/drone-missions/${encodeURIComponent(missionId)}`,
     signal ? { signal } : undefined,
   );
@@ -252,7 +254,10 @@ export async function getDroneMissionDetailM16(
     missingLegIds: Array.isArray(raw.missingLegIds) ? raw.missingLegIds : [],
     clips: Array.isArray(raw.clips) ? raw.clips : [],
     uploadTargetId: raw.uploadTargetId,
-    supplements: Array.isArray(raw.supplements) ? raw.supplements : [],
+    supplements: Array.isArray(raw.supplements) ? raw.supplements.map((supplement) => ({
+      ...supplement,
+      action: normalizeDroneSupplementAction(supplement.action),
+    })) : [],
   };
   const etag = extractEtagFromResponse(res as AxiosResponse, true);
   return { data, etag: isDroneB6MissionEtag(etag) ? etag : '' };

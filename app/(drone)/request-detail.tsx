@@ -2,7 +2,7 @@ import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import { useAuthStore } from '../../src/store/auth';
 import { uuidv4 } from '../../src/utils/uuid';
-import { getDroneB6LegUpload, describeDroneB6Clip } from '../../src/api/droneB6LegUpload';
+import { getDroneB6LegUpload, describeDroneB6Clip, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
 import { hasNativeDroneB6Journal, openDroneB6Journal } from '../../src/api/droneB6Journal';
 import { isDroneB6MissionEtag } from '../../src/api/droneB6Etag';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -77,8 +77,8 @@ function b6MissionStateLabel(state: string): string {
   return 'Đang cập nhật';
 }
 
-function b6SupplementLabel(action: string): string {
-  if (action === 'REPLACE_TELEMETRY') return 'Chờ cập nhật yêu cầu thay MP4';
+function b6SupplementLabel(rawAction: string): string {
+  const action = normalizeDroneSupplementAction(rawAction);
   if (action === 'REPLACE_VIDEO') return 'Thay video chặng';
   if (action === 'PARTIAL_REFILM') return 'Quay bổ sung đoạn thiếu';
   return 'Bổ sung dữ liệu';

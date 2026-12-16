@@ -9,6 +9,12 @@ const WRITABLE_MISSIONS = new Set([
 ]);
 const REPLACEABLE_CLIPS = new Set(['SUPPLEMENT_REQUIRED', 'NEEDS_SUPPLEMENT', 'NEEDS_REPLACEMENT', 'GPS_GAP', 'REJECTED', 'FAILED']);
 
+export function normalizeDroneSupplementAction(action: DroneSupplementAction | 'REPLACE_TELEMETRY'): DroneSupplementAction;
+export function normalizeDroneSupplementAction(action: string): string;
+export function normalizeDroneSupplementAction(action: string): string {
+  return action === 'REPLACE_TELEMETRY' ? 'REPLACE_VIDEO' : action;
+}
+
 export function getDroneB6LegUpload(
   mission: DroneMissionDetailM16,
   legId: string,
@@ -26,9 +32,8 @@ export function getDroneB6LegUpload(
   const clip = mission.clips.find((item) => item.legId === legId);
   const checkedClip = coverage?.legs.find((item) => item.legId === legId);
   const supplement = mission.supplements.find((item) => item.legId === legId);
-  const action = supplement?.action ?? '';
+  const action = supplement ? normalizeDroneSupplementAction(supplement.action) : '';
 
-  if (action === 'REPLACE_TELEMETRY') return null;
   if (action === 'REPLACE_VIDEO') {
     if (
       !clip?.clipId || supplement?.replacesClipId !== clip.clipId ||

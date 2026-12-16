@@ -28,7 +28,7 @@ import { openOperatorUploadDraft } from '../../src/api/operatorUploadDraft';
 import { useAuthStore } from '../../src/store/auth';
 import { uuidv4 } from '../../src/utils/uuid';
 import { prepareDroneB6File } from '../../src/api/droneB6FileSource';
-import { describeDroneB6Clip, getDroneB6LegUpload } from '../../src/api/droneB6LegUpload';
+import { describeDroneB6Clip, getDroneB6LegUpload, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
 import { isDroneB6MissionEtag } from '../../src/api/droneB6Etag';
 import { b6UploadFileName, DroneB6JournalError, hasNativeDroneB6Journal, openDroneB6Journal } from '../../src/api/droneB6Journal';
 import {
@@ -125,8 +125,8 @@ export default function DroneUploadScreen() {
     { code?: string; taskId?: string; projectId?: string } & B6UploadRouteParams
   >();
   const isB6Mode = params.mode === 'b6';
-  const isB6VideoReplacement = params.supplementAction === 'REPLACE_VIDEO';
-  const b6LegacyRequest = params.supplementAction === 'REPLACE_TELEMETRY';
+  const b6SupplementAction = normalizeDroneSupplementAction(params.supplementAction ?? '');
+  const isB6VideoReplacement = b6SupplementAction === 'REPLACE_VIDEO';
   const b6RecoveryOnly = params.recoverPendingClip === 'yes';
   const b6Scope = useOperatorReadScope(isB6Mode ? `b6-upload:${params.projectId}:${params.missionId}:${params.legId}` : '');
   const [b6PickedVideo, setB6PickedVideo] = useState<B6PickedFile | null>(null);
@@ -219,7 +219,7 @@ export default function DroneUploadScreen() {
 
   const pickB6LocalFile = async () => {
     if (b6LockRef.current || b6RecoveryLoading || b6RecoveryOnly || b6Preparing || b6AttachAccepted ||
-        b6PendingAttach.current || b6RouteChanged || b6LegacyRequest) return;
+        b6PendingAttach.current || b6RouteChanged) return;
     const isCurrent = b6Scope.capture();
     if (!isCurrent()) return;
     b6LockRef.current = true;
@@ -290,7 +290,7 @@ export default function DroneUploadScreen() {
         (b6GeometryVersion && b6GeometryVersion !== geometryVersion) ||
         (b6UploadTargetId && b6UploadTargetId !== uploadTargetId) ||
         (params.parentLegId || '') !== (leg?.parentLegId || '') ||
-        (params.supplementAction || '') !== upload.action ||
+        b6SupplementAction !== upload.action ||
         (params.replacesClipId || '') !== (upload.replacesClipId || '')
       ) {
         setB6Etag('');
@@ -391,8 +391,8 @@ export default function DroneUploadScreen() {
         );
         await readB6Coverage();
       };
-      if (pending?.telemetryFileId || b6LegacyRequest) {
-        setB6ErrorMessage('PM cần cập nhật yêu cầu sang thay MP4 gốc.');
+      if (pending?.telemetryFileId) {
+        setB6ErrorMessage('Lệnh đã lưu có tệp GPS riêng. Vui lòng kiểm tra trạng thái clip của chặng.');
         await readB6Coverage();
         return;
       }
@@ -1155,9 +1155,7 @@ export default function DroneUploadScreen() {
                 <Text style={styles.caption}>Chặng mục tiêu</Text>
                 <Text style={styles.b6FileName}>{[params.legDisplay, params.stripDisplay && `Dải ${params.stripDisplay}`].filter(Boolean).join(' · ')}</Text>
               </View>}
-              {b6LegacyRequest ? (
-                <Text style={styles.caption}>PM cần cập nhật yêu cầu sang thay MP4 gốc.</Text>
-              ) : isB6VideoReplacement ? (
+              {isB6VideoReplacement ? (
                 <Text style={styles.caption}>Chọn MP4 gốc mới cho chặng được yêu cầu thay clip.</Text>
               ) : null}
             </Card>
@@ -1176,7 +1174,7 @@ export default function DroneUploadScreen() {
                     testID="b6-pick-video"
                     accessibilityRole="button"
                     accessibilityLabel="Chọn tệp video khảo sát"
-                    disabled={b6RecoveryLoading || b6RecoveryOnly || b6Submitting || b6Preparing || b6LegacyRequest || b6AttachAccepted || b6RouteChanged || b6OutcomeUnknown}
+                    disabled={b6RecoveryLoading || b6RecoveryOnly || b6Submitting || b6Preparing || b6AttachAccepted || b6RouteChanged || b6OutcomeUnknown}
                     onPress={() => void pickB6LocalFile()}
                     android_ripple={{ color: operatorAppearance.pressed }}
                     style={styles.chooseFile}
@@ -1233,9 +1231,9 @@ export default function DroneUploadScreen() {
                 testID="b6-submit-clip"
                 accessibilityRole="button"
                 accessibilityLabel="Gắn clip vào chặng bay"
-                disabled={b6RecoveryLoading || b6Submitting || b6Preparing || b6LegacyRequest || b6AttachAccepted || b6RouteChanged}
+                disabled={b6RecoveryLoading || b6Submitting || b6Preparing || b6AttachAccepted || b6RouteChanged}
                 onPress={() => void handleB6AttachClip()}
-                style={[styles.b6SubmitBtn, (b6RecoveryLoading || b6Submitting || b6Preparing || b6LegacyRequest || b6AttachAccepted || b6RouteChanged) && styles.b6Disabled]}
+                style={[styles.b6SubmitBtn, (b6RecoveryLoading || b6Submitting || b6Preparing || b6AttachAccepted || b6RouteChanged) && styles.b6Disabled]}
               >
                 <Text style={styles.b6SubmitBtnText}>
                   {b6RecoveryLoading ? 'Đang đọc yêu cầu đã lưu...' : b6Submitting ? 'Đang xử lý…'
