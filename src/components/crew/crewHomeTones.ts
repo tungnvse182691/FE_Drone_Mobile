@@ -1,13 +1,25 @@
-/** Display only. These colors/icons never decide eligibility or available actions. */
-export function crewHomeModeTone(mode: string) {
-  if (mode === 'CONDITIONAL_FT' || mode === 'INSPECT_AND_REPAIR') {
-    return { background: '#DDF5EC', foreground: '#115E47', border: '#83CEB2', icon: 'build' as const };
+import type { CrewTask } from '../../api/crewApi';
+import type { CrewR4TaskKind } from '../../api/crewTaskR4Api';
+
+/** M01 work kinds describe the assignment, while R4 actions and policy decide eligibility. */
+export const CREW_R4_TASK_KINDS = {
+  SURVEY: { label: 'Khảo sát tuyến', icon: 'map', background: '#E3EFFF', foreground: '#174EA6' },
+  MEASURE: { label: 'Đo kiểm hiện trường', icon: 'straighten', background: '#E3EFFF', foreground: '#174EA6' },
+  FIELD: { label: 'Xác minh hiện trường', icon: 'fact-check', background: '#DDF5EC', foreground: '#115E47' },
+  NORMAL: { label: 'Sửa chữa theo kế hoạch', icon: 'event-note', background: '#E7EAF0', foreground: '#334155' },
+} as const satisfies Record<CrewR4TaskKind, { label: string; icon: string; background: string; foreground: string }>;
+
+export function crewTaskKindPresentation(task: Pick<CrewTask, 'rawMode' | 'title'>) {
+  // The M01 list adapter keeps the original kind in rawMode.
+  if (Object.prototype.hasOwnProperty.call(CREW_R4_TASK_KINDS, task.rawMode)) {
+    const kind = CREW_R4_TASK_KINDS[task.rawMode as CrewR4TaskKind];
+    return { ...kind, title: kind.label };
   }
-  if (mode === 'MEASURE_ONLY' || mode === 'INSPECT_ONLY') {
-    return { background: '#E3EFFF', foreground: '#174EA6', border: '#93B9ED', icon: 'straighten' as const };
-  }
-  if (mode === 'NORMAL') {
-    return { background: '#E7EAF0', foreground: '#334155', border: '#9AA9BF', icon: 'event-note' as const };
-  }
-  return { background: '#F1F3F5', foreground: '#424B57', border: '#C3CAD3', icon: 'help-outline' as const };
+  return {
+    title: task.title || 'Nhiệm vụ hiện trường',
+    label: 'Chưa xác định loại công việc',
+    icon: 'help-outline' as const,
+    background: '#F1F3F5',
+    foreground: '#424B57',
+  };
 }

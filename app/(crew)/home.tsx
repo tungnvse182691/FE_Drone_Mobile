@@ -8,14 +8,14 @@ import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/com
 import { Card } from '../../src/components/Card';
 import { CrewPressable, CrewContentTransition } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
-import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
+import { crewTaskKindPresentation } from '../../src/components/crew/crewHomeTones';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
 import { useAuthStore } from '../../src/store/auth';
 import { crewTaskDisplayCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
-import { useCrewInbox, CrewInboxState, CrewReceivingChoices, TASK_MODE_CHIP, crewStatusLabel, crewDateTime } from './tasks';
+import { useCrewInbox, CrewInboxState, CrewReceivingChoices, crewStatusLabel, crewDateTime } from './tasks';
 import { crewAssignmentCanOpen, crewTaskIsComplete, type CrewTask } from '../../src/api/crewApi';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CREW_NOTIFICATIONS } from '../../src/constants/routes';
@@ -371,7 +371,7 @@ export default function CrewHomeScreen() {
                 </Card>
               ) : null}
               {dayTasks.map((task) => {
-                const tone = crewHomeModeTone(task.task_mode);
+                const kind = crewTaskKindPresentation(task);
                 const canOpen = crewAssignmentCanOpen(task);
                 return (
                   <CrewHomeTaskPressable
@@ -389,8 +389,8 @@ export default function CrewHomeScreen() {
                     style={({ pressed }) => [styles.taskCardTouch, pressed && styles.pressed]}
                   >
                     <Card style={styles.taskCard}>
-                      <View style={[styles.modeTile, { backgroundColor: dark ? colors.accentSubtle : tone.background }]}>
-                        <MaterialIcons name={tone.icon} size={26} color={dark ? colors.accentText : tone.foreground} accessibilityLabel={TASK_MODE_CHIP[task.task_mode].label} />
+                      <View style={[styles.modeTile, { backgroundColor: dark ? colors.accentSubtle : kind.background }]}>
+                        <MaterialIcons name={kind.icon} size={26} color={dark ? colors.accentText : kind.foreground} accessibilityLabel={kind.label} />
                       </View>
                       <View style={styles.taskInfo}>
                         <View style={styles.taskIdentity}>
@@ -398,7 +398,7 @@ export default function CrewHomeScreen() {
                             label={crewTaskDisplayCode(task, inbox.tasks)} />
                           <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
                         </View>
-                        <Text style={[typography.titleMd, styles.taskTitle]}>{task.title || 'Nhiệm vụ hiện trường'}</Text>
+                        <Text style={[typography.titleMd, styles.taskTitle]}>{kind.title}</Text>
                         <View style={styles.locationRow}>
                           <MaterialIcons name="place" size={14} color={colors.secondary} />
                           <Text style={[typography.caption, styles.locationText]}>{crewTaskLocationLabel(task)}</Text>

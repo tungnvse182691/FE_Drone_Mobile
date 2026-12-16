@@ -353,7 +353,6 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name.endsWith('/DisplayCodeText')) return { DisplayCodeText: (p) => react.createElement('DisplayCodeText', p) };
         if (name.endsWith('/components/crew/CrewMotion')) return { CrewPressable: 'CrewPressable', CrewContentTransition: ({ children }) => react.createElement('CrewContentTransition', {}, children) };
         if (name.endsWith('/components/crew/CrewHomeTaskPressable')) return { CrewHomeTaskPressable: 'CrewHomeTaskPressable' };
-        if (name.endsWith('/components/crew/crewHomeTones')) return { crewHomeModeTone: () => ({ border: '#000', background: '#fff', foreground: '#000' }) };
         if (name.endsWith('/components/crew/crewAdaptiveLayout')) return { crewAdaptiveLayout: () => ({ compact: false, inset: 16, stackedHomeMetrics: false }) };
         if (name.endsWith('/offline/upload-queue') || name === './upload-queue') return {
           currentQueueIdentity: () => queueIdentity,

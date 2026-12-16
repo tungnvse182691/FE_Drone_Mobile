@@ -83,20 +83,21 @@ test('Content motion follows real read revisions, remains static for Reduce Moti
  props.revision=3;m.s.render();assert.equal(m.calls.filter(x=>x.config).length,count+1);
  assert.ok(JSON.stringify(m.s.nodes()).includes('real-content'));m.s.unmount();
 });
-test('Mode colors differ by work type, meet readable contrast and never supply authority',()=>{
+test('M01 kind icons distinguish all four work types and colors meet readable contrast',()=>{
  const fs=require('node:fs'),ts=require('typescript'),vm=require('node:vm'),e={};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/crew/crewHomeTones.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:e});
  const lum=h=>{const c=h.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);return c[0]*.2126+c[1]*.7152+c[2]*.0722;};
- const tones=['NORMAL','CONDITIONAL_FT','MEASURE_ONLY','UNKNOWN'].map(e.crewHomeModeTone);
- assert.equal(new Set(tones.map(t=>t.background)).size,4);
- for(const t of tones){const [a,b]=[lum(t.background),lum(t.foreground)].sort((a,b)=>b-a);assert.ok((a+.05)/(b+.05)>=4.5);assert.deepEqual(Object.keys(t).sort(),['background','border','foreground','icon']);}
+ const kinds=['SURVEY','MEASURE','FIELD','NORMAL'];
+ const tones=kinds.map(rawMode=>e.crewTaskKindPresentation({rawMode,title:'Old title'}));
+ assert.equal(new Set(tones.map(t=>t.icon)).size,4);
+ for(const t of tones){const [a,b]=[lum(t.background),lum(t.foreground)].sort((a,b)=>b-a);assert.ok((a+.05)/(b+.05)>=4.5);assert.deepEqual(Object.keys(t).sort(),['background','foreground','icon','label','title']);}
+ assert.equal(e.crewTaskKindPresentation({rawMode:'CONDITIONAL_FT',title:''}).label,'Chưa xác định loại công việc');
 });
 
 function home(inbox, dimensions={width:411,height:891,scale:1,fontScale:1}) {
  const nav=[];
  const s=screen('app/(crew)/home.tsx',{timers:{setInterval:()=>1,clearInterval:()=>{}},moduleFactories:{'react-native':({modules})=>({...modules['react-native'],useWindowDimensions:()=>dimensions})},modules:{
-  './tasks':{useCrewInbox:()=>inbox,CrewInboxState:'CrewInboxState',CrewReceivingChoices:'CrewReceivingChoices',TASK_MODE_CHIP:{MEASURE_ONLY:{label:'Chỉ đo kiểm'}},crewStatusLabel:s=>'Trạng thái: '+s,crewDateTime:s=>s,crewTaskCodePreview:s=>s.length>16?s.slice(0,14)+'…':s},
-  '../../src/api/crewApi':{crewTaskIsComplete:t=>t.status.toUpperCase()==='COMPLETED'},
+  './tasks':{useCrewInbox:()=>inbox,CrewInboxState:'CrewInboxState',CrewReceivingChoices:'CrewReceivingChoices',crewStatusLabel:s=>'Trạng thái: '+s,crewDateTime:s=>s,crewTaskCodePreview:s=>s.length>16?s.slice(0,14)+'…':s},
   '../../src/components/crew/CrewR4TaskWorkflowPanel':{CrewR4TaskWorkflowPanel:'R4Sheet'},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
   '../../src/components/CrewTaskStatus':{CrewTaskStatus:'CrewTaskStatus'},
@@ -105,6 +106,22 @@ function home(inbox, dimensions={width:411,height:891,scale:1,fontScale:1}) {
   'expo-router':{useRouter:()=>({push:r=>nav.push(r)})},
  }});return {s,nav};
 }
+
+test('Home displays the four M01 kind labels with matching icons',()=>{
+ const kinds=[['SURVEY','Khảo sát tuyến','map'],['MEASURE','Đo kiểm hiện trường','straighten'],
+  ['FIELD','Xác minh hiện trường','fact-check'],['NORMAL','Sửa chữa theo kế hoạch','event-note']];
+ const tasks=kinds.map(([rawMode],i)=>({id:`task-${i}`,status:'ACCEPTED',rawMode,title:'Old title',projectId:'project',version:'v1'}));
+ const {s}=home({enabled:true,tasks,query:{}});
+ try {
+  s.render();
+  const text=s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat().join(''));
+  for(const [,label,icon] of kinds){
+   assert.ok(text.includes(label));
+   assert.ok(s.nodes().some(n=>n.type==='MaterialIcons'&&n.props.name===icon&&n.props.accessibilityLabel===label));
+  }
+  assert.doesNotMatch(text.join(' '),/Old title|Chỉ đo kiểm/);
+ } finally {s.unmount();}
+});
 
 test('R4 Home metrics filter by due date, exclude history, and distinguish loading from zero',()=>{
  const inbox={enabled:true,tasks:[],query:{}};
@@ -161,7 +178,9 @@ test('Home reserves reading space for its list heading at large text and keeps s
 });
 
 test('Crew home motion does not change task identity, disabled navigation or API calls',()=>{
- const task={id:'actual-task',projectId:'actual-project',version:'actual-version',title:'Nhiệm vụ thật',status:'InProgress',task_mode:'MEASURE_ONLY'};
+ const task={id:'00000000-0000-4000-8000-000000000001',projectId:'00000000-0000-4000-8000-000000000002',
+  assignmentId:'00000000-0000-4000-8000-000000000003',assignmentStatus:'ACTIVE',
+  version:'actual-version',title:'Nhiệm vụ thật',status:'InProgress',rawMode:'MEASURE',task_mode:'MEASURE_ONLY'};
  const {s,nav}=home({enabled:true,tasks:[task,{...task,id:'incomplete',version:null}],query:{}});s.render();
  const rows=s.nodes().filter(n=>n.props.testID?.startsWith('crew-home-task-'));
  rows.find(n=>!n.props.disabled).props.onPress();

@@ -1,6 +1,8 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {screen,harness}=require('./helpers/roadfe-screen.cjs');
 const actor='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000-8000-000000000002';
+const kindLabels={SURVEY:'Khảo sát tuyến',MEASURE:'Đo kiểm hiện trường',FIELD:'Xác minh hiện trường',NORMAL:'Sửa chữa theo kế hoạch'};
+const componentMocks=Object.fromEntries(['AppHeader','Card','EmptyState','FAB'].map(name=>['../../src/components/'+name,{[name]:name}]));
 function fixture(modes,cache,motion=true,dimensions){
  const copied=[], queries=[];
  const api=harness({modules:{axios:require('axios')}}).load('src/api/crewApi.ts');
@@ -19,13 +21,13 @@ function fixture(modes,cache,motion=true,dimensions){
   '../../src/api/authApi':{passwordSessionIdentity:t=>t?'["'+actor+'","s1"]':null},
   '../../src/api/client':{apiClient:{defaults:{baseURL:'fixture-env'}}},
   '../../src/api/crewApi':api,
-  ...Object.fromEntries(['AppHeader','Card','Chip','EmptyState','FAB'].map(n=>['../../src/components/'+n,{[n]:n}]))
+  ...componentMocks
  }});s.h.login('REPAIR_CREW',actor);
  const baseNodes=s.nodes;
  const walk=n=>!n?[]:Array.isArray(n)?n.flatMap(walk):typeof n==='object'?[n,...walk(n.props?.children)]:[];
  s.nodes=()=>{const nodes=baseNodes();return [...nodes,...nodes.filter(n=>n.props?.header).flatMap(n=>walk(n.props.header))];};
  const tap=label=>{
-  const isFilter=['Tất cả','Sửa chữa theo kế hoạch','Sửa chữa nhanh có điều kiện','Chỉ đo kiểm','Tất cả tiếp nhận','Chờ tiếp nhận','Đã nhận','Đã từ chối'].includes(label);
+  const isFilter=['Tất cả',...Object.values(kindLabels),'Tất cả tiếp nhận','Chờ tiếp nhận','Đã nhận','Đã từ chối'].includes(label);
   if(isFilter&&!s.nodes().some(n=>n.type==='Modal')){s.nodes().find(n=>n.props.accessibilityLabel==='Bộ lọc').props.onPress();s.render();}
   const node=s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.ok(node,label);node.props.onPress();s.render();
  };
@@ -49,7 +51,7 @@ test('Loaded tab counts use the session inbox key and exclude duplicate or forei
   const tab=name=>f.s.nodes().find(n=>n.props.accessibilityRole==='tab'&&n.props.accessibilityLabel===name);
   assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'3 nhiệm vụ');
   assert.equal(tab('Đang mở').props.accessibilityValue.text,'2 nhiệm vụ');
-  f.tap('Chỉ đo kiểm');
+  f.tap(kindLabels.MEASURE);
   assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'1 nhiệm vụ');
   assert.equal(tab('Đang mở').props.accessibilityValue.text,'1 nhiệm vụ');
   assert.match(JSON.stringify(f.s.nodes()),/Tải lúc 09:30/);
@@ -80,18 +82,23 @@ test('Task tabs retain selection and scoped counts down to 320 dp at large text'
 });
 
 test('Current M01 work kinds filter independently in open and completed tabs',()=>{
- const f=fixture([['COMPLETED','NORMAL'],['COMPLETED','MEASURE'],['COMPLETED','FUTURE'],['OFFERED','NORMAL'],['IN_PROGRESS','MEASURE']]);
+ const kinds=Object.keys(kindLabels);
+ const f=fixture([...kinds.map(kind=>['OFFERED',kind]),...kinds.map(kind=>['COMPLETED',kind]),['COMPLETED','FUTURE']]);
  try {
-  f.tap('Sửa chữa theo kế hoạch');assert.deepEqual(f.ids(),[f.rows[3].taskId]);
-  f.tap('Hoàn thành');assert.deepEqual(f.ids(),[f.rows[0].taskId]);
-  f.tap('Chỉ đo kiểm');assert.deepEqual(f.ids(),[f.rows[1].taskId]);
-  f.tap('Đang mở');assert.deepEqual(f.ids(),[f.rows[4].taskId]);
-  f.tap('Tất cả');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
+  f.tap('Bộ lọc');
+  assert.doesNotMatch(JSON.stringify(f.s.nodes()),/Chỉ đo kiểm|Sửa chữa nhanh có điều kiện/);
+  for (const [index, kind] of kinds.entries()) {
+   f.tap(kindLabels[kind]);assert.deepEqual(f.ids(),[f.rows[index].taskId]);
+   f.tap('Hoàn thành');assert.deepEqual(f.ids(),[f.rows[index+kinds.length].taskId]);
+   assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels[kind]).props.accessibilityState.selected,true);
+   f.tap('Đang mở');
+  }
+  f.tap('Tất cả');assert.equal(f.ids().length,4);f.tap('Hoàn thành');assert.equal(f.ids().length,5);
  } finally {f.s.unmount();}
 });
-test('C4 completed uses same mode filters, retains selection and unfiltered loaded counts',()=>{
- const f=fixture(undefined,rows=>rows);assert.equal(f.ids().length,2);f.tap('Chỉ đo kiểm');assert.deepEqual(f.ids(),[f.rows[3].taskId]);f.tap('Hoàn thành');
- assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Chỉ đo kiểm').props.accessibilityState.selected,true);
+test('C4 completed uses same kind filters, retains selection and unfiltered loaded counts',()=>{
+ const f=fixture(undefined,rows=>rows);assert.equal(f.ids().length,2);f.tap(kindLabels.MEASURE);assert.deepEqual(f.ids(),[f.rows[3].taskId]);f.tap('Hoàn thành');
+ assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.MEASURE).props.accessibilityState.selected,true);
  assert.deepEqual(f.ids(),[f.rows[0].taskId]);
  assert.ok(!f.s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đo kiểm và xem xét sửa chữa')));
  f.tap('Tất cả');assert.equal(f.ids().length,3);f.tap('Đang mở');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
@@ -99,7 +106,7 @@ test('C4 completed uses same mode filters, retains selection and unfiltered load
  f.s.unmount();
 });
 test('C4 filtered empty state, cached transient error and foreign-owner protection remain',()=>{
- const f=fixture();f.tap('Hoàn thành');f.tap('Chỉ đo kiểm');f.query.data.pages[0].items.shift();f.s.render();
+ const f=fixture();f.tap('Hoàn thành');f.tap(kindLabels.MEASURE);f.query.data.pages[0].items.shift();f.s.render();
  assert.ok(f.s.nodes().some(n=>n.props.title==='Không có công việc trong bộ lọc này'));
  f.query.isError=true;f.query.error={response:{status:503}};f.tap('Tất cả');assert.equal(f.ids().length,2);
  f.query.data.pages[0].items.forEach(row=>{row.crewId='foreign';});f.s.render();assert.equal(f.ids().length,0);assert.match(JSON.stringify(f.s.nodes()),/không khớp/);assert.equal(f.s.h.calls.length,0);f.s.unmount();
@@ -129,11 +136,62 @@ test('Summary replaces disclosure while refresh, warnings and pagination remain 
  assert.equal(f.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải thêm'),false);f.s.unmount();
 });
 
+test('Kind selection survives loading another M01 page with the same cursor query',()=>{
+ const f=fixture([['OFFERED','SURVEY'],['OFFERED','FIELD'],['OFFERED','NORMAL']]);
+ const [survey,field,normal]=f.rows;
+ const firstPage={items:[survey],nextCursor:'page-2'};
+ const secondPage={items:[field,normal],nextCursor:'page-2'};
+ f.query.data.pages=[firstPage];
+ let fetches=0;
+ const m01=()=>f.queries.findLast(query=>query.queryKey[0]==='crew-r4-inbox');
+ const key=Array.from(m01().queryKey);
+ f.query.fetchNextPage=()=>{
+  fetches++;
+  assert.equal(m01().getNextPageParam(firstPage,[firstPage],undefined,[undefined]),'page-2');
+  f.query.data.pages.push(secondPage);
+  assert.equal(m01().getNextPageParam(secondPage,[firstPage,secondPage],'page-2',[undefined,'page-2']),undefined);
+ };
+ try {
+  f.tap(kindLabels.FIELD);f.tap('Hoàn tất');
+  assert.deepEqual(f.ids(),[]);
+  f.s.press('Tải thêm');f.s.render();
+  assert.equal(fetches,1);
+  assert.deepEqual(f.ids(),[field.taskId]);
+  assert.deepEqual(Array.from(m01().queryKey),key);
+  f.tap('Bộ lọc');
+  assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.FIELD).props.accessibilityState.selected,true);
+  f.tap('Xóa lọc');assert.deepEqual(f.ids(),[survey.taskId,field.taskId,normal.taskId]);
+ } finally {f.s.unmount();}
+});
+
+test('Receiving sheet shares the four kinds and filters offered rows without dispatching acceptance',()=>{
+ const f=fixture(Object.keys(kindLabels).map(kind=>['OFFERED',kind]));
+ const adapter=f.s.h.load('src/hooks/useCrewR4TaskFlow.ts').crewTaskFromR4Summary;
+ const selected=[];
+ const props={tasks:f.rows.map(adapter),hasMore:true,loading:false,unavailable:false,onSelect:task=>selected.push(task),onClose(){}};
+ const s=screen('app/(crew)/tasks.tsx',{exportName:'CrewReceivingChoices',props,modules:{
+  ...componentMocks,'../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
+ }});
+ const choice=label=>s.nodes().find(n=>n.props.accessibilityLabel===label);
+ const offered=()=>s.nodes().filter(n=>n.props.accessibilityLabel?.startsWith('Xem phân công '));
+ try {
+  s.render();assert.equal(offered().length,4);
+  for(const label of Object.values(kindLabels)) {
+   choice(label).props.onPress();s.render();
+   assert.equal(choice(label).props.accessibilityState.selected,true);
+   assert.deepEqual(offered().map(n=>n.props.accessibilityLabel),['Xem phân công '+label]);
+  }
+  assert.deepEqual(selected,[]);
+  offered()[0].props.onPress();assert.equal(selected[0].rawMode,'NORMAL');
+  choice('Tất cả').props.onPress();s.render();assert.equal(offered().length,4);
+ } finally {s.unmount();f.s.unmount();}
+});
+
 test('Rejected history keeps tabs and both filter groups; clear and close do not navigate',()=>{
  const f=fixture();f.tap('Đã từ chối');
  assert.match(JSON.stringify(f.s.nodes()),/Lịch sử phân công đã từ chối/);
- for(const label of ['Đang mở','Hoàn thành','Khác','Chỉ đo kiểm','Tất cả tiếp nhận'])assert.ok(f.s.nodes().some(n=>n.props.accessibilityLabel===label));
- f.tap('Chỉ đo kiểm');assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Chỉ đo kiểm').props.accessibilityState.selected,true);
+ for(const label of ['Đang mở','Hoàn thành','Khác',kindLabels.MEASURE,'Tất cả tiếp nhận'])assert.ok(f.s.nodes().some(n=>n.props.accessibilityLabel===label));
+ f.tap(kindLabels.MEASURE);assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.MEASURE).props.accessibilityState.selected,true);
  f.tap('Xóa lọc');
  for(const label of ['Tất cả','Tất cả tiếp nhận'])assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===label).props.accessibilityState.selected,true);
  f.tap('Hoàn tất');assert.equal(f.s.nodes().some(n=>n.type==='Modal'),false);
