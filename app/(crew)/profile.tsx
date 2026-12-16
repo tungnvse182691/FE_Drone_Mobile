@@ -411,6 +411,7 @@ const styles = StyleSheet.create({
   editButton: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', flexShrink: 1,
     gap: spacing.xs, minHeight: 48, paddingHorizontal: spacing.sm,
+    marginTop: spacing.sm, marginEnd: spacing.xs,
     borderRadius: radius.full, borderWidth: 1, borderColor: colors.accentBorder,
     backgroundColor: colors.accentSubtle,
   },
