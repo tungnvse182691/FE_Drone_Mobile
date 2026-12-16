@@ -119,7 +119,12 @@ function AuthGuard({ children }: { children: ReactNode }) {
               (user?.role_code === 'REPAIR_CREW' || user?.role_code === 'REPORTER') ?
             <LocalSavedDrafts role={user.role_code} onClose={closeLocalTasks} /> : <SafeAreaView style={styles.recoverySafeArea}>
           <ScrollView contentContainerStyle={styles.recoveryContent}>
-          <View style={styles.logoBacking}><Image source={require('../assets/logo_hoanghai.png')} style={styles.loadingLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
+          <Image
+            source={require('../assets/logo_hoanghai.png')}
+            style={styles.loadingLogo}
+            resizeMode="contain"
+            accessibilityLabel="Logo Bê tông Hoàng Hải"
+          />
           {authRestoreError ? <View style={styles.sessionRecovery}>
             <MaterialIcons importantForAccessibility="no" name="cloud-off" size={32} color={colors.secondary} style={styles.recoveryIcon} />
             <Text accessibilityRole="header" style={styles.sessionTitle}>Chưa kết nối được phiên đăng nhập</Text>
@@ -156,20 +161,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   loadingLogo: {
-    width: '100%',
+    width: 96,
     height: 96,
   },
   recoverySafeArea: {flex: 1, width: '100%'},
   recoveryContent: {flexGrow: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.md, gap: spacing.lg},
-  logoBacking: {
-    width: '62%',
-    maxWidth: 216,
-    padding: spacing.sm,
-    borderRadius: radius.lg,
-    backgroundColor: colors.shell,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   recoveryIcon: {alignSelf: 'center'},
   sessionRecovery: {width: '100%', maxWidth: 400, gap: spacing.md, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border},
   sessionTitle: {...typography.titleLg, color: colors.neutral, textAlign: 'center'},
