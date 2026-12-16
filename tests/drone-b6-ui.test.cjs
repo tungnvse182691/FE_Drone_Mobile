@@ -450,7 +450,11 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
   const putHeaders = [];
   const fileId = '82000000-0000-4000-8000-000000000777';
   const bytes = originalMp4Bytes(1, 2, 3, 4, 5, 6);
+  const uploadVersion = 'AAAAAAAAAAE=';
+  const completableVersion = 'AAAAAAAAAAI=';
+  const verifiedVersion = 'AAAAAAAAAAM=';
   let putAttempts = 0;
+  let completed = false;
   const apiPosts = [];
   const apiGets = [];
 
@@ -461,11 +465,11 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
         return {
           data: {
             id: 'up-b6-1',
-            fileId: fileId,
+            fileId,
             status: 'PENDING',
             partSizeBytes: 16,
             expiresAt: '2026-12-31T00:00:00Z',
-            version: 'u1',
+            version: uploadVersion,
           },
           headers: {},
         };
@@ -482,14 +486,25 @@ test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 
         };
       }
       if (url === '/uploads/up-b6-1/complete') {
-        return { status: 202, data: { id: 'up-b6-1', status: 'VERIFYING', version: 'u2' }, headers: {} };
+        assert.equal(config?.headers['If-Match'], `"${completableVersion}"`);
+        completed = true;
+        return { status: 202, data: { id: 'up-b6-1', status: 'VERIFYING' }, headers: {} };
       }
       throw new Error(`unexpected POST ${url}`);
     },
     get: async (url) => {
       apiGets.push(url);
       if (url === '/uploads/up-b6-1') {
-        return { data: { id: 'up-b6-1', fileId: fileId, status: 'VERIFIED', version: 'u3' }, headers: {} };
+        return {
+          data: {
+            id: 'up-b6-1',
+            fileId,
+            partSizeBytes: 16,
+            status: completed ? 'VERIFIED' : 'UPLOADING',
+            version: completed ? verifiedVersion : completableVersion,
+          },
+          headers: {},
+        };
       }
       if (url === `/files/${fileId}`) {
         return {
