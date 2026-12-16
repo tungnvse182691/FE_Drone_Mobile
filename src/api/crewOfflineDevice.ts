@@ -1,5 +1,4 @@
 import { apiClient } from './client';
-import { requireMobileR4Contract, r4WriteConfig } from './mobileR4Contract';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, validateCrewTaskDetail, isCrewResourceId, isRepairItemVersion } from './crewApi';
 import { offlineP1363, offlineSigningPublicKey } from './crewOfflineCrypto';
@@ -349,12 +348,10 @@ export async function recoverInterruptedDeviceIntent(record:OfflineJournalRecord
   const transition=(phase:Parameters<typeof journal.transitionDeviceRecovery>[1],receipt?:unknown)=>journal.transitionDeviceRecovery(next,phase,binding,receipt);
   if(next.phase==='IN_FLIGHT')next=await transition(isCrewResourceId((next.receipt as {id?:string})?.id)?'RECEIVED':'UNKNOWN_OUTCOME');
   if(['PREPARED','UNKNOWN_OUTCOME'].includes(next.phase)){
-    const r4 = next.proof.kind === 'enrollment' && next.proof.r4 === true;
-    if (r4) requireMobileR4Contract(authority.environment);
     next=await transition('IN_FLIGHT');
     try {
       crewReadGuard(authority);
-      const result=await apiClient.post(next.path,next.body,{...(r4 ? r4WriteConfig : {}),
+      const result=await apiClient.post(next.path,next.body,{
         headers:{'Content-Type':'application/json','Idempotency-Key':next.key},transformRequest:[data=>data]});
       crewReadGuard(authority);next=await transition('RECEIVED',result.data);
     }catch(error){

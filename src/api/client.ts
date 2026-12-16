@@ -398,9 +398,8 @@ async function refreshAccessToken(expected?: SessionIdentity): Promise<string | 
 apiClient.interceptors.request.use((config) => {
   const retriable = config as RetriableConfig;
   const path = config.url ?? '';
-  const crewR4Write = /^\/projects\/[^/]+\/crew-tasks\/[^/]+\/(accept|decline|result-batches|complete|submit-normal|capture-admissions)$/.exec(path);
+  const crewR4Write = /^\/projects\/[^/]+\/crew-tasks\/[^/]+\/(decline|result-batches|complete|submit-normal|capture-admissions)$/.exec(path);
   const droneB6Write = /^\/projects\/[^/]+\/drone-missions\/[^/]+\/(response|legs\/[^/]+\/clips)$/.test(path);
-  if (config.method === 'post' && crewR4Write?.[1] === 'accept') throw Error('crew_r4_preparation_required');
   if (retriable.roadguardR4Write || (config.method === 'post' && (crewR4Write || droneB6Write))) {
     if (!/^\/(?!\/)/.test(path)) throw Error('mobile_r4_contract_unverified');
     requireMobileR4Contract(config.baseURL);

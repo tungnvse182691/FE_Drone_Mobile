@@ -38,7 +38,7 @@ function harness(env = {}, platform = 'web') {
   return {...client,calls,events,timers,login,logout(){credentials={access:null,refresh:null};},get credentials(){return credentials;},ok,fail,record,until};
 }
 
-test('R4 write gating leaves legacy and readback available, and holds incomplete M03 on verified hosts', async () => {
+test('R4 write gating leaves legacy and readback available, and dispatches prepared M03 on the configured host', async () => {
   const base = 'https://verified-r4.invalid/api/v1';
   const h = harness({ EXPO_PUBLIC_R4_VERIFIED_API_BASE_URL: base });
   h.apiClient.defaults.adapter = async config => { h.record(config); return h.ok(config); };
@@ -50,11 +50,18 @@ test('R4 write gating leaves legacy and readback available, and holds incomplete
   await assert.rejects(h.apiClient.post(batch, {}, write), /mobile_r4_contract_unverified/);
   await assert.rejects(h.apiClient.post('/uploads', {}, write), /mobile_r4_contract_unverified/);
   assert.equal(h.calls.length, 2);
+  const acceptance = { assignmentId: 'fixture', deviceId: 'fixture-device', preparationToken: 'fixture-ticket', preparedFiles: [] };
+  const acceptConfig = { skipTransportRetry: true, headers: { ...write.headers, 'If-Match': '"v1"' } };
+  h.apiClient.defaults.adapter = async config => { h.record(config); throw h.fail(config, 409, 'preparation_invalid'); };
+  await assert.rejects(h.apiClient.post(task + '/accept', acceptance, acceptConfig),
+    error => error.response?.status === 409 && error.response.data.code === 'preparation_invalid');
+  assert.deepEqual(JSON.parse(h.calls.at(-1).body), acceptance);
+  assert.equal(h.calls.at(-1).match, '"v1"');
+  h.apiClient.defaults.adapter = async config => { h.record(config); return h.ok(config); };
   h.apiClient.defaults.baseURL = base;
-  await assert.rejects(h.apiClient.post(task + '/accept', {}, write), /crew_r4_preparation_required/);
   await assert.rejects(h.apiClient.post('https://other.invalid/uploads', {}, write), /mobile_r4_contract_unverified/);
   await h.apiClient.post(batch, { batchId: 'persisted' }, write);
-  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls.length, 4);
   assert.equal(h.calls.at(-1).key, 'r4-fixture');
 });
 

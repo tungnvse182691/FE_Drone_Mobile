@@ -91,7 +91,11 @@ export interface M01CrewTaskListResponse {
 export interface M03AcceptRequest {
   assignmentId: string;
   deviceId: string;
+  preparationToken: string;
+  preparedFiles: Array<{ fileId: string; sha256: string; receipt: string }>;
 }
+
+export type M03AcceptResponse = CrewR4TaskSummary & { activationKey?: string };
 
 export interface M04DeclineRequest {
   assignmentId: string;
@@ -259,6 +263,12 @@ export interface M06EvidenceDownloadResponse {
   expiresAt: string;
   mediaType: string;
   checksumSha256: string;
+}
+
+export interface M05CrewTaskPreparationResponse {
+  task: CrewR4TaskSummary;
+  evidenceRefs: CrewR4EvidenceRef[];
+  preparationToken: string;
 }
 
 export interface CrewR4Measurements {
@@ -925,10 +935,14 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
           ? 'precondition_required'
           : (error as Error | undefined)?.message || 'crew_r4_request_failed');
 
-  if (code === 'mobile_r4_contract_unverified' || code === 'crew_r4_preparation_required') {
-    return { code, correlationId: parsed.correlationId, retryable: false, message: code === 'crew_r4_preparation_required'
-      ? 'Chưa thể nhận nhiệm vụ vì ứng dụng chưa hỗ trợ bước xác nhận gói chuẩn bị.'
-      : 'Môi trường hiện tại chưa xác nhận hỗ trợ gửi hồ sơ R4.' };
+  if (code === 'mobile_r4_contract_unverified') {
+    return { code, correlationId: parsed.correlationId, retryable: false,
+      message: 'Môi trường hiện tại chưa xác nhận hỗ trợ gửi hồ sơ R4.' };
+  }
+  if (['preparation_required', 'preparation_incomplete', 'preparation_invalid',
+    'crew_r4_preparation_response_invalid', 'crew_r4_preparation_file_invalid'].includes(code)) {
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: 'Gói chuẩn bị chưa đầy đủ hoặc không hợp lệ. Vui lòng thử nhận lại để kiểm tra gói.' };
   }
   if (status === 503 || code === 'service_unavailable') {
     return {
@@ -1150,7 +1164,7 @@ export async function acceptCrewTaskR4(
   ifMatch: string | null | undefined,
   idempotencyKey = uuidv4(),
   options: { isOnline?: boolean } = {},
-): Promise<CrewR4EtagResult<CrewR4TaskSummary>> {
+): Promise<CrewR4EtagResult<M03AcceptResponse>> {
   if (options.isOnline === false) {
     throw new Error('crew_r4_accept_online_only');
   }
@@ -1158,10 +1172,11 @@ export async function acceptCrewTaskR4(
     throw new Error('validation_error:assignmentId_and_deviceId_required');
   }
   const strongEtag = requireStrongEtag(ifMatch);
-  const response = await apiClient.post<CrewR4TaskSummary>(
+  const config = { skipTransportRetry: true, headers: { 'If-Match': strongEtag, 'Idempotency-Key': idempotencyKey } };
+  const response = await apiClient.post<M03AcceptResponse>(
     `/projects/${projectId}/crew-tasks/${taskId}/accept`,
-    { assignmentId: request.assignmentId, deviceId: request.deviceId },
-    { headers: { 'If-Match': strongEtag, 'Idempotency-Key': idempotencyKey } },
+    request,
+    config,
   );
   return {
     data: response.data,
@@ -1200,13 +1215,14 @@ export async function getCrewTaskBundleR4(
   projectId: string,
   taskId: string,
   assignmentId: string,
+  deviceId?: string,
 ): Promise<CrewR4EtagResult<M05CrewTaskBundleResponse>> {
   if (!assignmentId?.trim()) {
     throw new Error('validation_error:assignmentId_required');
   }
   const response = await apiClient.get<M05CrewTaskBundleResponse>(
     `/projects/${projectId}/crew-tasks/${taskId}/bundle`,
-    { params: { assignmentId } },
+    { params: deviceId ? { assignmentId, deviceId } : { assignmentId } },
   );
   return {
     data: response.data,
@@ -1214,14 +1230,24 @@ export async function getCrewTaskBundleR4(
   };
 }
 
+export async function getCrewTaskPreparationR4(projectId: string, taskId: string, assignmentId: string, deviceId: string) {
+  const response = await apiClient.get<M05CrewTaskPreparationResponse>(
+    `/projects/${projectId}/crew-tasks/${taskId}/bundle`,
+    { params: { assignmentId, deviceId } },
+  );
+  return { data: response.data, etag: readEtagHeader(response.headers, response.data?.task?.version) };
+}
+
 /** M06: GET /api/v1/projects/{projectId}/crew-tasks/{taskId}/evidence/{fileId} */
 export async function getCrewTaskEvidenceRefR4(
   projectId: string,
   taskId: string,
   fileId: string,
+  preparationToken?: string,
 ): Promise<M06EvidenceDownloadResponse> {
   const response = await apiClient.get<M06EvidenceDownloadResponse>(
     `/projects/${projectId}/crew-tasks/${taskId}/evidence/${fileId}`,
+    preparationToken ? { headers: { 'X-Crew-Preparation': preparationToken } } : undefined,
   );
   return response.data;
 }
@@ -1247,6 +1273,27 @@ export async function downloadCrewR4EvidenceContent(
   contentUrl: string,
   context: { projectId: string; taskId: string; fileId: string },
 ): Promise<Uint8Array> {
+  return (await fetchCrewR4EvidenceContent(contentUrl, context)).bytes;
+}
+
+export async function downloadCrewR4PreparedEvidence(
+  contentUrl: string,
+  context: { projectId: string; taskId: string; fileId: string },
+  preparationToken: string,
+): Promise<{ bytes: Uint8Array; receipt: string }> {
+  const { bytes, headers } = await fetchCrewR4EvidenceContent(contentUrl, context, preparationToken);
+  const receipt = Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-crew-receipt')?.[1];
+  if (typeof receipt !== 'string' || !receipt.trim() || bytes.byteLength <= 28) {
+    throw Error('crew_r4_preparation_file_invalid');
+  }
+  return { bytes, receipt };
+}
+
+async function fetchCrewR4EvidenceContent(
+  contentUrl: string,
+  context: { projectId: string; taskId: string; fileId: string },
+  preparationToken?: string,
+) {
   const { projectId, taskId, fileId } = context;
   const path = `/projects/${projectId}/crew-tasks/${taskId}/evidence/${fileId}/content`;
   let query: string;
@@ -1261,10 +1308,12 @@ export async function downloadCrewR4EvidenceContent(
     throw Error('crew_r4_evidence_url_invalid');
   }
   const response = await apiClient.get<ArrayBuffer>(path + query, {
-    responseType: 'arraybuffer', maxRedirects: 0, headers: { Accept: 'image/*' },
+    responseType: 'arraybuffer', maxRedirects: 0, headers: preparationToken
+      ? { Accept: 'application/octet-stream', 'X-Crew-Preparation': preparationToken }
+      : { Accept: 'image/*' },
   });
   if (!(response.data instanceof ArrayBuffer) || !response.data.byteLength) throw Error('crew_r4_evidence_empty');
-  return new Uint8Array(response.data);
+  return { bytes: new Uint8Array(response.data), headers: response.headers };
 }
 
 /** M07: POST /api/v1/projects/{projectId}/crew-tasks/{taskId}/result-batches */

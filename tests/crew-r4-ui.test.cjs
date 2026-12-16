@@ -275,6 +275,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
       Map,
       Set,
       Uint8Array,
+      ArrayBuffer,
       Uint32Array,
       DataView,
       TextEncoder,
@@ -334,7 +335,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         }
         if (name === '@expo/vector-icons') return { MaterialIcons: 'MaterialIcons' };
         if (name === 'react-native-safe-area-context') return { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
-        if (name.endsWith('/api/client') || name === './client') return { apiClient: client };
+        if (name.endsWith('/api/client') || name === './client') return { apiClient: client, API_BASE_URL: client.defaults.baseURL };
         if (name.endsWith('/store/auth')) return { useAuthStore };
         if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: () => JSON.stringify([actorId, 'sid-1']) };
         if (name.endsWith('/utils/uuid')) return { uuidv4: () => `00000000-0000-4000-8000-${String(uuidSeq++).padStart(12, '0')}` };
@@ -540,7 +541,7 @@ test('[MOCK][P0-01] CrewHomeScreen calls M01 GET /me/crew-tasks (never /me/inspe
 //    M05/M06 real SQLite + disk bundle store, M07/M08/M09/M10)
 // ---------------------------------------------------------------------------
 
-test('[MOCK][P0-01] useCrewR4TaskFlow orchestrates M02->M03/M04 online-only, lost-response reconcile, M05/M06 durable bundle store, and M09/M10 completion', async () => {
+test('[MOCK][M03] prepares all M05/M06 evidence before M03, replays the same durable command and recovers from M02', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-ui-'));
   const db = new DatabaseSync(':memory:');
   db.exec(`CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);`);
@@ -553,8 +554,17 @@ test('[MOCK][P0-01] useCrewR4TaskFlow orchestrates M02->M03/M04 online-only, los
 
   const refBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
   const refSha = crypto.createHash('sha256').update(refBytes).digest('hex');
+  let preparationCount = 0;
+  const currentToken = () => 'server-ticket-fixture-' + preparationCount;
+  const currentReceipt = () => 'server-receipt-fixture-' + preparationCount;
+  const currentCiphertext = () => new Uint8Array(36).fill(preparationCount);
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const evidenceUrl = `${taskUrl}/evidence/${REF_FILE_1}`;
+  const contentUrl = `${evidenceUrl}/content?proof=server-proof-fixture`;
+  let provideReceipt = false;
 
   let acceptCalls = 0;
+  let rejectFirstDispatch = true;
   let taskState = 'OFFERED';
   const h = createCrewUiHarness(async (config) => {
     if (config.method === 'get' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
@@ -568,12 +578,26 @@ test('[MOCK][P0-01] useCrewR4TaskFlow orchestrates M02->M03/M04 online-only, los
       }, 200, taskState === 'ACCEPTED' ? '"AAAAAAAAAAI="' : '"AAAAAAAAAAE="');
     }
     if (config.method === 'post' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/accept`) {
+      const saved = db.prepare("SELECT payload FROM local_draft WHERE kind = 'crew-r4-accept'").get();
+      assert.deepEqual(JSON.parse(saved.payload).request, JSON.parse(config.data));
+      assert.equal(JSON.parse(saved.payload).dispatchStarted, true);
       acceptCalls += 1;
-      // Simulate server accepted, then response lost on network!
+      if (rejectFirstDispatch) {
+        rejectFirstDispatch = false;
+        throw new axios.AxiosError('preparation_invalid', undefined, config, undefined, ok(config, { code: 'preparation_invalid' }, 409));
+      }
+      if (acceptCalls === 2) throw Error('network_timeout_before_accept');
+      // A gateway timeout can arrive after the server has accepted the task.
       taskState = 'ACCEPTED';
-      throw new Error('network_timeout_after_accept');
+      throw new axios.AxiosError('network_timeout_after_accept', undefined, config, undefined, ok(config, {}, 408));
     }
     if (config.method === 'get' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/bundle`) {
+      if (taskState === 'OFFERED') {
+        assert.deepEqual({ ...config.params }, { assignmentId: ASSIGN_A, deviceId: DEVICE_ID });
+        preparationCount += 1;
+        return ok(config, { task: makeR4TaskSummary(), preparationToken: currentToken(),
+          evidenceRefs: [{ fileId: REF_FILE_1 }, { fileId: REF_FILE_1.toUpperCase() }] }, 200, '"AAAAAAAAAAE="');
+      }
       return ok(config, {
         task: makeR4TaskSummary({ state: 'ACCEPTED', version: 'AAAAAAAAAAI=', actions: ['DOWNLOAD', 'WORK'] }),
         route: { routeId: ROUTE_ID, geometryVersion: 'v1', centerline: [[106.7, 10.77], [106.71, 10.78]], sections: [{ sectionId: 'sec-1', fromM: 0, toM: 1000, widthM: 5 }] },
@@ -595,44 +619,97 @@ test('[MOCK][P0-01] useCrewR4TaskFlow orchestrates M02->M03/M04 online-only, los
       }, 200, '"AAAAAAAAAAI="');
     }
     if (config.method === 'get' && config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/evidence/${REF_FILE_1}`) {
+      if (taskState === 'OFFERED') assert.equal(config.headers.get('X-Crew-Preparation'), currentToken());
       return ok(config, {
-        contentUrl: 'http://storage.local/ref-1.png',
+        contentUrl: taskState === 'OFFERED' ? '/api/v1' + contentUrl : 'http://storage.local/ref-1.png',
         expiresAt: '2026-12-14T00:00:00Z',
         mediaType: 'image/png',
         checksumSha256: refSha,
       });
+    }
+    if (config.method === 'get' && config.url === contentUrl) {
+      assert.equal(config.headers.get('X-Crew-Preparation'), currentToken());
+      return { ...ok(config, currentCiphertext().buffer), headers: provideReceipt ? { 'X-Crew-Receipt': currentReceipt() } : {} };
     }
     throw new Error(`Unexpected ${config.method} ${config.url}`);
   });
 
   try {
     const flowMod = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+    const identity = h.loadTs('src/offline/upload-queue.ts').currentQueueIdentity();
     const accountScope = 'http://mock.local/api/v1|' + CREW_A + '|REPAIR_CREW';
+    const files = new Map();
+    let brokenRead = 'unreadable';
+    const commandOptions = {
+      projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A, identity, port: sqlitePort,
+      resolveDevice: async () => ({ deviceId: DEVICE_ID, registrationId: 'fixture-registration' }),
+      openFiles: async () => ({
+        write: (id, bytes) => files.set(id, bytes),
+        read: async id => {
+          if (brokenRead === 'unreadable') throw Error('EACCES');
+          if (brokenRead === 'missing') throw Error('ENOENT');
+          if (brokenRead === 'corrupt') return new Uint8Array(36);
+          return files.get(id);
+        },
+      }),
+      isOnline: true,
+    };
 
     // 1. Offline accept MUST be blocked (never POSTs, never queues)
     await assert.rejects(
-      () => flowMod.acceptAndReconcileCrewTaskR4({
-        projectId: PROJECT_ID,
-        taskId: TASK_ID,
-        assignmentId: ASSIGN_A,
-        deviceId: DEVICE_ID,
-        etag: '"AAAAAAAAAAE="',
-        isOnline: false,
-      }),
+      () => flowMod.acceptAndReconcileCrewTaskR4({ ...commandOptions, isOnline: false }),
       /crew_r4_accept_online_only/,
     );
     assert.equal(acceptCalls, 0);
 
-    // 2. Online accept with lost response reconciles via M02 matching assignmentId (no blind second POST!)
-    const accepted = await flowMod.acceptAndReconcileCrewTaskR4({
-      projectId: PROJECT_ID,
-      taskId: TASK_ID,
-      assignmentId: ASSIGN_A,
-      deviceId: DEVICE_ID,
-      etag: '"AAAAAAAAAAE="',
-      isOnline: true,
-    });
-    assert.equal(acceptCalls, 1);
+    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /crew_r4_preparation_file_invalid/);
+    assert.equal(acceptCalls, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM local_draft').get().n, 0);
+    provideReceipt = true;
+    const readAttempt = () => JSON.parse(db.prepare('SELECT payload FROM local_draft').get().payload);
+    let previousAttempt;
+    for (const mode of ['unreadable', 'missing', 'corrupt']) {
+      brokenRead = mode;
+      const recoveryStart = h.httpCalls.length;
+      await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /crew_r4_preparation_file_invalid/);
+      const prepared = readAttempt();
+      assert.equal(prepared.dispatchStarted, false);
+      assert.equal(acceptCalls, 0);
+      if (previousAttempt) {
+        assert.notEqual(prepared.key, previousAttempt.key);
+        assert.notDeepEqual(prepared.request, previousAttempt.request);
+        assert.deepEqual(h.httpCalls.slice(recoveryStart).map(({ url }) => url),
+          [taskUrl, taskUrl, taskUrl + '/bundle', evidenceUrl, contentUrl]);
+      }
+      previousAttempt = prepared;
+    }
+    brokenRead = null;
+    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /preparation_invalid/);
+    const rejected = readAttempt();
+    assert.equal(rejected.rejected, true);
+
+    const start = h.httpCalls.length;
+    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /network_timeout_before_accept/);
+    assert.deepEqual(h.httpCalls.slice(start).map(({ url }) => url),
+      [taskUrl, taskUrl + '/bundle', evidenceUrl, contentUrl, taskUrl + '/accept', taskUrl]);
+    const unknown = readAttempt();
+    assert.notEqual(unknown.key, rejected.key);
+    brokenRead = 'missing';
+    const unknownStart = h.httpCalls.length;
+    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /crew_r4_preparation_file_invalid/);
+    assert.deepEqual(h.httpCalls.slice(unknownStart).map(({ url }) => url), [taskUrl, taskUrl]);
+    assert.deepEqual(readAttempt(), unknown);
+    brokenRead = null;
+    const retryStart = h.httpCalls.length;
+    const accepted = await flowMod.acceptAndReconcileCrewTaskR4(commandOptions);
+    assert.deepEqual(h.httpCalls.slice(retryStart).map(({ url }) => url), [taskUrl, taskUrl + '/accept', taskUrl]);
+    const [, first, replay] = h.httpCalls.filter(({ url }) => url === taskUrl + '/accept');
+    assert.deepEqual(replay, first);
+    assert.equal(first.ifMatch, '"AAAAAAAAAAE="');
+    assert.deepEqual(first.body.preparedFiles, [{ fileId: REF_FILE_1,
+      sha256: crypto.createHash('sha256').update(currentCiphertext()).digest('hex'), receipt: currentReceipt() }]);
+    await flowMod.acceptAndReconcileCrewTaskR4(commandOptions);
+    assert.equal(acceptCalls, 3);
     assert.equal(accepted.reconciledFromM02, true);
     assert.equal(accepted.task.state, 'ACCEPTED');
 
@@ -1042,6 +1119,10 @@ test('[MOCK][P0.1] Crew accept resolves real registered deviceId (never random U
         const state = acceptAttempts > 0 ? 'ACCEPTED' : 'OFFERED';
         return ok(config, { ...makeR4TaskSummary({ state }), defects: [] }, 200, '"AAAAAAAAAAE="');
       }
+      if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/bundle`) {
+        assert.equal(config.params.deviceId, DEV_ID_A);
+        return ok(config, { task: makeR4TaskSummary(), preparationToken: 'server-empty-manifest-fixture', evidenceRefs: [] });
+      }
       if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/accept`) {
         acceptAttempts += 1;
         if (lostResponseMode) throw new Error('Network Error');
@@ -1084,19 +1165,29 @@ test('[MOCK][P0.1] Crew accept resolves real registered deviceId (never random U
 
   // Case C: Lost response after BE accepts -> reconciles via M02, NEVER sends a second M03 POST
   lostResponseMode = true;
+  const acceptanceDb = new DatabaseSync(':memory:');
+  acceptanceDb.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
+  const acceptancePort = {
+    getFirstAsync: async (sql, ...args) => acceptanceDb.prepare(sql).get(...args),
+    runAsync: async (sql, ...args) => acceptanceDb.prepare(sql).run(...args),
+  };
   const reconciled = await flowA.acceptAndReconcileCrewTaskR4({
     projectId: PROJECT_ID,
     taskId: TASK_ID,
     assignmentId: ASSIGN_A,
-    deviceId: dev1.deviceId,
-    etag: '"AAAAAAAAAAE="',
+    identity: hA.loadTs('src/offline/upload-queue.ts').currentQueueIdentity(),
+    resolveDevice: async () => dev1,
+    port: acceptancePort,
+    openFiles: async () => ({ write: () => assert.fail('Empty manifest must not write files'),
+      read: () => assert.fail('Empty manifest must not read files') }),
     isOnline: true,
-  });
+  }).finally(() => acceptanceDb.close());
   assert.equal(reconciled.reconciledFromM02, true);
   assert.equal(reconciled.task.state, 'ACCEPTED');
   const acceptPosts = hA.httpCalls.filter((c) => c.url.endsWith('/accept'));
   assert.equal(acceptPosts.length, 1, 'Must NOT send a second M03 POST after lost response');
   assert.equal(acceptPosts[0].body.deviceId, DEV_ID_A, 'M03 payload must use registered deviceId');
+  assert.deepEqual(acceptPosts[0].body.preparedFiles, []);
 
   // Case D: Account switch (Crew B) -> gets Crew B deviceId, completely isolated from Crew A
   const hB = createCrewUiHarness(async () => { throw new Error('unused'); }, CREW_B);
@@ -1731,26 +1822,36 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
   }
 });
 
-test('[MOCK][M03] the Lần 2 Crew screen blocks acceptance and enrollment without preparation proof', async () => {
+test('[MOCK][M03] the Crew screen reconciles acceptance even if the device is unavailable for bundle recovery', async () => {
   const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  let state = 'OFFERED';
+  let deviceChecks = 0;
   const h = createCrewUiHarness(async (config) => {
     assert.equal(config.method, 'get');
     assert.equal(config.url, taskUrl);
-    return ok(config, { ...makeR4TaskSummary({ state: 'OFFERED', actions: ['ACCEPT'] }), defects: [] });
+    return ok(config, { ...makeR4TaskSummary({ state, endsAt: '2020-01-01T00:00:00Z',
+      actions: state === 'OFFERED' ? ['ACCEPT'] : ['DOWNLOAD'] }), defects: [] });
   }, CREW_A, { globals: { navigator: { onLine: true } } });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx', {
     '../api/crewOfflineDevice': {
-      inspectOfflineDevice: async () => assert.fail('A preparation block cannot trigger enrollment'),
+      inspectOfflineDevice: async () => {
+        assert.equal(state, 'ACCEPTED', 'Reconcile M02 before resolving the device');
+        deviceChecks += 1;
+        throw new Error('offline_device_invalid_or_revoked');
+      },
     },
   });
   h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
   await h.flush();
   const accept = h.collectNodes().find((node) => node.type === 'Button' && node.props.title === 'Nhận nhiệm vụ');
-  assert.equal(accept?.props.disabled, true);
+  assert.equal(accept?.props.disabled, false);
+  state = 'ACCEPTED';
   accept.props.onPress();
   await h.flush();
-  assert.match(h.allText(), /gói chuẩn bị/i);
-  assert.deepEqual(h.httpCalls.map(({ method, url }) => [method, url]), [['GET', taskUrl]]);
+  assert.match(h.allText(), /Đã nhận nhiệm vụ. Mở lại gói dữ liệu để tải phần còn thiếu/);
+  assert.equal(deviceChecks, 1);
+  assert.ok(h.httpCalls.length >= 2);
+  assert.ok(h.httpCalls.every(({ method, url }) => method === 'GET' && url === taskUrl));
 });
 
 test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending rows sync', async (t) => {

@@ -72,6 +72,7 @@ export interface CrewR4EvidenceSyncDeps {
     fileId: string,
   ) => Promise<M06EvidenceDownloadResponse>;
   downloadBytes: (contentUrl: string, context: { projectId: string; taskId: string; fileId: string }) => Promise<Uint8Array>;
+  readPreparedEvidence?: (fileId: string, checksum: string) => Promise<Uint8Array | null>;
   onProgress?: (verified: number, total: number) => void;
   assertCurrent?: () => void;
   writeLocalFile: (fileId: string, bytes: Uint8Array, mediaType: string) => Promise<string>;
@@ -298,6 +299,31 @@ export function createDefaultCrewR4LocalFileWriter(
     file.write(bytes);
     return file.uri;
   };
+}
+
+/** Keep pre-accept ciphertext separate from verified, readable reference files. */
+export async function openCrewR4PreparationFiles(scope: string) {
+  const scopeTag = await sha256BytesStrict(new TextEncoder().encode(scope));
+  const { Paths, Directory, File } = require('expo-file-system') as typeof import('expo-file-system');
+  const dir = new Directory(Paths.document, 'crew-r4-preparation', scopeTag);
+  const file = (fileId: string) => new File(dir, `${encodeURIComponent(fileId)}.bin`);
+  return {
+    write(fileId: string, bytes: Uint8Array) {
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      file(fileId).write(bytes);
+    },
+    read(fileId: string) {
+      return file(fileId).bytes();
+    },
+  };
+}
+
+export async function decryptCrewR4PreparedEvidence(bytes: Uint8Array, activationKey: string) {
+  const { AESEncryptionKey, AESSealedData, aesDecryptAsync } = require('expo-crypto') as typeof import('expo-crypto');
+  const key = await AESEncryptionKey.import(activationKey, 'base64');
+  // R4 ciphertext is nonce (12 bytes), GCM tag (16 bytes), then the encrypted file.
+  const sealed = AESSealedData.fromParts(bytes.slice(0, 12), bytes.slice(28), bytes.slice(12, 28));
+  return aesDecryptAsync(sealed, key);
 }
 
 function normalizeSha256(raw: string | null | undefined): string | null {
@@ -738,7 +764,9 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       if (renewed) meta = await refresh();
       let bytes: Uint8Array;
       try {
-        bytes = await deps.downloadBytes(meta.contentUrl, context);
+        const prepared = await deps.readPreparedEvidence?.(ref.fileId, meta.checksumSha256);
+        check();
+        bytes = prepared ?? await deps.downloadBytes(meta.contentUrl, context);
       } catch (error) {
         // The controller masks expired proofs as 404. An authenticated metadata
         // read checks permission again. A second failure never loops.

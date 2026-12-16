@@ -334,7 +334,6 @@ export function CrewR4TaskWorkflowPanel({
   const editable = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(upperState);
   const dueMs = detail?.endsAt ? Date.parse(detail.endsAt) : NaN;
   const isOverdue = Number.isFinite(dueMs) && dueMs < Date.now() && !['COMPLETED', 'DECLINED', 'REJECTED', 'CANCELLED'].includes(upperState);
-  const needsExtension = upperState === 'OFFERED' && isOverdue && ['SURVEY', 'MEASURE', 'FIELD'].includes(upperKind);
   const refCount = flow.bundleRecord?.bundle.evidenceRefs.length ?? 0;
   const showReferenceButton =
     editable &&
@@ -826,9 +825,7 @@ export function CrewR4TaskWorkflowPanel({
               {primaryAction?.kind === 'accept' ? (
                 <>
                   <Text style={[typography.caption, styles.muted]}>
-                    {needsExtension ? 'Đã quá hạn nhận. Liên hệ quản lý để gia hạn rồi tải lại nhiệm vụ.'
-                      : flow.acceptancePreparationRequired ? 'Chờ xác nhận gói chuẩn bị trước khi nhận nhiệm vụ.'
-                      : online ? 'Nhận khi có mạng. Tải đủ dữ liệu để làm ngoại tuyến.'
+                    {online ? 'Ứng dụng tải đủ dữ liệu trước khi nhận nhiệm vụ.'
                         : 'Đang ngoại tuyến. Kết nối mạng để nhận nhiệm vụ.'}
                   </Text>
                   <Button
@@ -836,7 +833,7 @@ export function CrewR4TaskWorkflowPanel({
                     variant="primary"
                     title={primaryAction.label}
                     loading={flow.busy}
-                    disabled={flow.busy || !online || needsExtension || flow.acceptancePreparationRequired}
+                    disabled={flow.busy || !online}
                     onPress={() => {
                       void flow.accept();
                     }}

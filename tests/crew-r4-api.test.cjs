@@ -264,17 +264,18 @@ test('[MOCK] M02/M03/M04/M05: A01, A14, A17, A40, A45 — pinned V1, online-only
   );
 
   // M03 blocked offline
+  const command = { assignmentId: ASSIGN_B, deviceId: DEVICE_ID, preparationToken: 'server-ticket-fixture', preparedFiles: [] };
   await assert.rejects(
-    () => api.acceptCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_B, deviceId: DEVICE_ID }, detail.etag, undefined, { isOnline: false }),
+    () => api.acceptCrewTaskR4(PROJECT_ID, TASK_ID, command, detail.etag, undefined, { isOnline: false }),
     /crew_r4_accept_online_only/,
   );
 
   // M03 online succeeds with If-Match + Idempotency-Key + deviceId
-  const accepted = await api.acceptCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_B, deviceId: DEVICE_ID }, detail.etag, 'idem-m03-b', { isOnline: true });
+  const accepted = await api.acceptCrewTaskR4(PROJECT_ID, TASK_ID, command, detail.etag, 'idem-m03-b', { isOnline: true });
   assert.equal(accepted.data.state, 'ACCEPTED');
   assert.equal(calls[1].ifMatch, '"AAAAAAAAAAI="');
   assert.equal(calls[1].idempotencyKey, 'idem-m03-b');
-  assert.equal(calls[1].body.deviceId, DEVICE_ID);
+  assert.deepEqual(calls[1].body, command);
 
   // M04 succeeds for A when DECLINE is in actions
   const declined = await api.declineCrewTaskR4(PROJECT_ID, TASK_ID, { assignmentId: ASSIGN_A, reason: 'Không thể nhận ca', actions: ['ACCEPT', 'DECLINE'] }, '"AAAAAAAAAAE="', 'idem-m04-a');
