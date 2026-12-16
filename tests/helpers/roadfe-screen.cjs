@@ -71,7 +71,7 @@ function screen(file, options = {}) {
   const reporter = h.load('src/store/reporter.ts');
   const uploads = h.load('src/store/uploads.ts');
   const native = {Keyboard:{dismiss(){},isVisible:()=>false,addListener:()=>({remove(){}})},Platform:{OS:'android',select:o=>o.default},StyleSheet:{create:o=>o},Alert:{alert:options.alert??(()=>{})}};
-  for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
+  for(const name of ['Text','View','Image','Pressable','TextInput','Modal','ScrollView','FlatList','KeyboardAvoidingView','ActivityIndicator'])native[name]=name;
   const gps = options.gps ?? {getForegroundPermissionsAsync:async()=>({status:'denied'}),requestForegroundPermissionsAsync:async()=>({status:'denied'}),Accuracy:{High:1,Balanced:1}};
   const appStateListeners = new Set();
   const AppState = {currentState:'active',addEventListener:(_, fn)=>{appStateListeners.add(fn);return {remove:()=>appStateListeners.delete(fn)};}};
@@ -162,6 +162,7 @@ function screen(file, options = {}) {
       return factoryModules[name] = loaded.exports;
     }
     if(name.endsWith('/reporter/ReporterPhotoViewer'))return{ReporterPhotoViewer:'ReporterPhotoViewer'};
+    if(name.endsWith('/reporter/ReporterReportThumbnail'))return{ReporterReportThumbnail:'ReporterReportThumbnail'};
     if(name==='./MapControlsBelow')return{MapControlsBelow:'MapControlsBelow'};
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
@@ -210,6 +211,11 @@ function screen(file, options = {}) {
     if (!n) return [];
     if (Array.isArray(n)) return n.flatMap(walk);
     if (typeof n !== 'object') return [];
+    if (n.type === 'FlatList') {
+      const {data,renderItem,ListHeaderComponent,ListFooterComponent}=n.props;
+      return [n,...walk(ListHeaderComponent),...data.flatMap((item,index)=>walk(renderItem({item,index}))),...walk(ListFooterComponent)];
+    }
+    if (n.type === 'ReporterReportThumbnail') return [n,...walk(n.props.fallback)];
     if (Object.values(factoryModules).some(m => (m.CrewOfflineNotice && m.CrewOfflineNotice === n.type) || (m.DisplayCodeText && m.DisplayCodeText === n.type) || (m.ReporterCameraModal && m.ReporterCameraModal === n.type) || (m.OverviewRoadImage && m.OverviewRoadImage === n.type)))
       return [n, ...walk(n.type(n.props))];
     return [n, ...walk(n.type === 'SafeAreaScreen' ? n.props?.header : null), ...walk(n.props?.children)];

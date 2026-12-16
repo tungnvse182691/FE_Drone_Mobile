@@ -4,12 +4,13 @@ import { reporterAppearance, reporterCard } from '../../src/components/reporter/
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
 import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
+import { ReporterReportThumbnail } from '../../src/components/reporter/ReporterReportThumbnail';
 import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
 import { Card } from '../../src/components/Card';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -20,8 +21,6 @@ import {
   reportItemsFromPages,
   canShowReportPages,
   getReporterProgressReal,
-  downloadReportEvidenceReal,
-  type ReporterEvidencePreview,
 } from '../../src/api/reporterApi';
 import { deriveHomeReportProgress, summarizeReporterReports } from '../../src/api/reporterProgress';
 import { useReporterListProgress } from '../../src/hooks/useReporterListProgress';
@@ -63,71 +62,6 @@ export default function ReporterHomeScreen() {
   }, [enabled, reload, refetch]);
   useFocusEffect(refresh);
 
-  // Per-report first evidence thumbnail (real downloaded private preview, released on cleanup)
-  const thumbTargetsKey = useMemo(
-    () => JSON.stringify(reports.slice(0, 3).map(r => [r.id, r.evidence?.[0]?.id, r.evidence?.[0]?.fileVersion])),
-    [reports],
-  );
-  const [thumbState, setThumbState] = useState<{
-    scope: string;
-    targets?: string;
-    uris: Record<string, string>;
-  }>({ scope: '', uris: {} });
-  const thumbPreviewsRef = useRef<ReporterEvidencePreview[]>([]);
-
-  useEffect(() => {
-    const releaseAll = () => {
-      const owned = thumbPreviewsRef.current;
-      thumbPreviewsRef.current = [];
-      for (const preview of owned) {
-        try { preview.release(); } catch { /* ignore */ }
-      }
-    };
-    if (!enabled || !scope || reports.length === 0 || typeof downloadReportEvidenceReal !== 'function') {
-      releaseAll();
-      setThumbState({ scope: scope ?? '', uris: {} });
-      return releaseAll;
-    }
-    const controller = new AbortController();
-    let active = true;
-    const targets = reports.slice(0, 3).filter((r) => Boolean(r.evidence?.[0]?.id));
-    if (targets.length === 0) {
-      releaseAll();
-      setThumbState({ scope, uris: {} });
-      return releaseAll;
-    }
-    void Promise.allSettled(
-      targets.map(async (r) => ({
-        reportId: r.id,
-        preview: await downloadReportEvidenceReal(r.id, r.evidence[0].id, controller.signal),
-      })),
-    ).then((results) => {
-      const loaded: ReporterEvidencePreview[] = [];
-      const nextUris: Record<string, string> = {};
-      for (const res of results) {
-        if (res.status === 'fulfilled' && res.value.preview?.uri) {
-          loaded.push(res.value.preview);
-          nextUris[res.value.reportId] = res.value.preview.uri;
-        }
-      }
-      if (!active || controller.signal.aborted) {
-        for (const p of loaded) {
-          try { p.release(); } catch { /* ignore */ }
-        }
-        return;
-      }
-      releaseAll();
-      thumbPreviewsRef.current = loaded;
-      setThumbState({ scope, targets: thumbTargetsKey, uris: nextUris });
-    });
-    return () => {
-      active = false;
-      controller.abort();
-      releaseAll();
-    };
-  }, [enabled, scope, thumbTargetsKey]);
-
-  const thumbUris = enabled && thumbState.scope === scope && thumbState.targets === thumbTargetsKey ? thumbState.uris : {};
   const summary = useMemo(() => summarizeReporterReports(reports, progressById), [reports, progressById]);
   const reportIds = useMemo(() => reports.map((item) => item.id), [reports]);
   const summaryReady = enabled && !query.isPending && !query.isError && !query.hasNextPage &&
@@ -383,7 +317,6 @@ export default function ReporterHomeScreen() {
         <View style={styles.reportList}>
           {reports.slice(0, 3).map((report) => {
             const itemProgress = deriveHomeReportProgress(report, progressById[report.id] ?? null);
-            const thumbUri = thumbUris[report.id];
             const progressColor = progressColors[itemProgress.tone];
             return (
             <AnimatedPressable
@@ -399,27 +332,23 @@ export default function ReporterHomeScreen() {
             >
               <Card style={styles.reportCard}>
                 <View style={styles.reportRowLayout}>
-                  {thumbUri ? (
-                    <Image
-                      testID={`reporter-home-thumb-${report.id}`}
-                      source={{ uri: thumbUri }}
-                      style={styles.thumbImage}
-                      resizeMode="cover"
-                      accessibilityLabel="Ảnh thu nhỏ hiện trường"
-                    />
-                  ) : (
-                    <View
-                      testID={`reporter-home-thumb-empty-${report.id}`}
-                      style={styles.thumbEmpty}
-                      accessibilityLabel={report.evidence.length > 0 ? 'Chưa tải được ảnh thu nhỏ' : 'Chưa có ảnh hiện trường'}
-                    >
-                      <MaterialIcons
-                        name={itemProgress.needsSupplement ? 'warning-amber' : report.evidence.length > 0 ? 'photo-camera' : 'image-not-supported'}
-                        size={22}
-                        color={itemProgress.needsSupplement ? colors.attention : colors.secondary}
-                      />
-                    </View>
-                  )}
+                  <ReporterReportThumbnail
+                    report={report} scope={enabled ? scope : null} imageStyle={styles.thumbImage}
+                    testID={`reporter-home-thumb-${report.id}`}
+                    fallback={
+                      <View
+                        testID={`reporter-home-thumb-empty-${report.id}`}
+                        style={styles.thumbEmpty}
+                        accessibilityLabel={report.evidence.length > 0 ? 'Chưa tải được ảnh thu nhỏ' : 'Chưa có ảnh hiện trường'}
+                      >
+                        <MaterialIcons
+                          name={itemProgress.needsSupplement ? 'warning-amber' : report.evidence.length > 0 ? 'photo-camera' : 'image-not-supported'}
+                          size={22}
+                          color={itemProgress.needsSupplement ? colors.attention : colors.secondary}
+                        />
+                      </View>
+                    }
+                  />
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
                       <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />

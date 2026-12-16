@@ -343,7 +343,7 @@ function screenHarness(file,overrides={}){
     useMemo:compute=>compute(),useEffect:()=>{ /* Static rendering. Focus and network transitions are driven explicitly below. */ }};
   const auth=selector=>selector(state);
   const stubs={react,
-    'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',
+    'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',FlatList:'FlatList',
       useWindowDimensions:()=>({width:390,height:844,fontScale:1,scale:3}),Alert:{alert(){}}},
     'expo-router':{useRouter:()=>({push(){},replace(){}}),useLocalSearchParams:()=>({reportId:'r'}),useFocusEffect:fn=>focus.push(fn)},
     '@tanstack/react-query':{useInfiniteQuery:config=>{configs.push(config);return result;},useQuery:config=>{
@@ -379,7 +379,16 @@ function screenHarness(file,overrides={}){
   }
   const module=load(file);
   const render=(component=module.default,props={})=>{index=0;configs.length=0;tree=component(props);return tree;};render();
-  function nodes(node=tree){if(!node)return [];if(Array.isArray(node))return node.flatMap(n=>nodes(n));if(typeof node!=='object')return [node];return [node,...nodes(node.props?.children)];}
+  function nodes(node=tree){
+    if(!node)return [];
+    if(Array.isArray(node))return node.flatMap(n=>nodes(n));
+    if(typeof node!=='object')return [node];
+    if(node.type==='FlatList'){
+      const {ListHeaderComponent,ListFooterComponent,data,renderItem}=node.props;
+      return [node,...nodes(ListHeaderComponent??null),...data.flatMap((item,index)=>nodes(renderItem({item,index}))),...nodes(ListFooterComponent??null)];
+    }
+    return [node,...nodes(node.props?.children)];
+  }
   return {module,render,nodes,configs,focus,actions,state};
 }
 for(const file of ['home','track','profile','report-detail'])test('T03 '+file+' never reads with restored user and no session',()=>{

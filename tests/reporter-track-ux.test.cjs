@@ -66,6 +66,53 @@ test('all loaded pages render once per real ID without implicit loading',()=>{
   {items:[report(),report({id:'second',description:'Vỡ mép tấm'})],nextCursor:'last'}]}});
  assert.equal(cards(f.s).length,2);assert.match(text(f.s),/Vỡ mép tấm/);assert.equal(f.more(),0);f.s.unmount();
 });
+test('Track starts previews only for viewable rows, including rows beyond the first six',()=>{
+ const items=Array.from({length:8},(_,i)=>report({id:`report-${i}`}));
+ const {s}=fixture('track',{data:{pages:[{items,nextCursor:null}]}});
+ const thumbnails=()=>s.nodes().filter(n=>n.type==='ReporterReportThumbnail'&&n.props.visible);
+ const list=s.nodes().find(n=>n.type==='FlatList');
+ assert.equal(thumbnails().length,0);
+ list.props.onViewableItemsChanged({viewableItems:[{item:items[7]}]});
+ s.render();
+ assert.deepEqual(thumbnails().map(n=>n.props.report.id),[items[7].id]);
+ s.unmount();
+});
+test('thumbnail shows the locally identified primary independently and keeps its preview on reentry',async()=>{
+ const source={...report(),evidence:[
+  {id:'secondary',fileId:'file-secondary',fileVersion:'v1',captureRole:'SECONDARY'},
+  {id:'primary',fileId:'file-primary',fileVersion:'v2',captureRole:'PRIMARY',localPreview:{uri:'file:///local/primary.jpg'}},
+ ]};
+ const pending=deferred(), calls=[];
+ let releases=0;
+ const props={report:source,scope:'fixture-scope',visible:true,fallback:'placeholder'};
+ const s=screen('src/components/reporter/ReporterReportThumbnail.tsx',{
+  expose:'VersionedThumbnail',exportName:'VersionedThumbnail',props,modules:{
+   '../../api/client':{apiClient:{defaults:{baseURL:'https://fixture.invalid/api/v1'}}},
+   '../../api/reporterApi':{downloadReportEvidenceReal:()=>assert.fail('Expected the versioned preview path')},
+   '../../api/reporterEvidencePreview':{openPrivateReportPreview:(...args)=>{
+    calls.push(args);
+    return pending.promise;
+   }},
+   '../../store/reporterEvidence':{resolveReporterEvidence:async value=>value.evidence},
+  },
+ });
+ s.render();await s.flush();
+ assert.equal(s.nodes().some(n=>n.type==='Image'),false);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0][1],'primary');
+ assert.equal(calls[0][2].fileVersion,'v2');
+ assert.equal(calls[0][2].localPreview.uri,'file:///local/primary.jpg');
+ pending.resolve({uri:'file:///verified/primary.jpg', release:()=>{releases++;}});
+ await s.flush();
+ const image=()=>s.nodes().find(n=>n.type==='Image');
+ assert.equal(image().props.source.uri,'file:///verified/primary.jpg');
+ props.visible=false;s.render();
+ props.visible=true;props.report={...source};s.render();await s.flush();
+ assert.equal(image().props.source.uri,'file:///verified/primary.jpg');
+ assert.equal(calls.length,1);
+ s.unmount();
+ assert.equal(releases,1);
+});
 test('empty success offers new report; errors and pending do not claim empty success',()=>{
  const empty=fixture('track',{data:{pages:[{items:[],nextCursor:null}]}});
  const state=empty.s.nodes().find(n=>n.type==='EmptyState');assert.ok(state);state.props.onAction();
@@ -91,7 +138,7 @@ test('logout disables reads, refresh and private content on both screens',async(
  for(const file of ['track','report-detail']){
   const f=fixture(file);f.s.h.logout();f.s.render();
   assert.equal(f.configs.at(-1).enabled,false);assert.doesNotMatch(text(f.s),/Nứt tấm|Đã phân tuyến/);
-  const before=f.refreshes();const scroll=f.s.nodes().find(n=>n.type==='ScrollView');
+  const before=f.refreshes();const scroll=f.s.nodes().find(n=>n.type===(file==='track'?'FlatList':'ScrollView'));
   scroll.props.refreshControl.props.onRefresh();assert.equal(f.refreshes(),before);f.s.unmount();
  }
 });

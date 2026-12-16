@@ -712,7 +712,6 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
     },
   };
 
-  const released = [];
   const query = {
     isPending: false,
     isError: false,
@@ -732,10 +731,6 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
         canShowReportPages: () => true,
         reportItemsFromPages: (pages) => (pages ?? []).flatMap((p) => p.items),
         getReporterProgressReal: async (id) => progressMap[id],
-        downloadReportEvidenceReal: async (reportId, evidenceId) => ({
-          uri: `file://cache/thumb-${reportId}-${evidenceId}.jpg`,
-          release: () => released.push(`${reportId}:${evidenceId}`),
-        }),
       },
       '../../src/components/Card': { Card: 'Card' },
       '../../src/components/SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen', ProviderInsetScreens: 'ProviderInsetScreens' },
@@ -773,17 +768,10 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   assert.equal(s.nav[0].params.supplementRequestId, 'w09-home-1');
   assert.equal('message' in s.nav[0].params, false, 'Must not pass free-text message in URL');
 
-  // 3) Ảnh thu nhỏ (real downloaded evidence thumbnails; honest empty placeholder when report has 0 photos)
-  const thumb1 = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-${repSupp.id}`);
-  assert.ok(thumb1 && thumb1.type === 'Image', 'Report 1 must render evidence thumbnail Image');
-  assert.equal(thumb1.props.source.uri, `file://cache/thumb-${repSupp.id}-ev-1.jpg`);
-
-  const thumb2 = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-${repProg.id}`);
-  assert.ok(thumb2 && thumb2.type === 'Image', 'Report 2 must render evidence thumbnail Image');
-  assert.equal(thumb2.props.source.uri, `file://cache/thumb-${repProg.id}-ev-2.jpg`);
-
-  const thumb3Img = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-${repDone.id}`);
-  assert.equal(thumb3Img, undefined, 'Report 3 with no evidence must NOT render fake thumbnail Image');
+  // Each card hands its evidence to the shared thumbnail independently.
+  const thumbnails = s.nodes().filter(n => n.type === 'ReporterReportThumbnail');
+  assert.deepEqual(thumbnails.map(n => n.props.report.evidence[0]?.id), ['ev-1', 'ev-2', undefined]);
+  assert.ok(thumbnails.every(n => n.props.scope === 'actor-1:session-1'));
   const thumb3Empty = s.nodes().find((n) => n.props?.testID === `reporter-home-thumb-empty-${repDone.id}`);
   assert.ok(thumb3Empty, 'Report 3 with no evidence must render honest empty thumbnail placeholder');
 
@@ -801,7 +789,6 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   assert.ok(!fullText.includes(repProg.id), 'Home UI must not leak raw report UUID');
 
   s.unmount();
-  assert.ok(released.length >= 2, 'Downloaded thumbnails must be released on unmount');
 });
 
 test('P1 Reporter Home RED/GREEN: Supplement shortcut opens filtered track list when multiple reports need supplement, and stays disabled with honest 0/0 when empty', async () => {

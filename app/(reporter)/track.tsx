@@ -2,9 +2,10 @@ import { reporterReportCode } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
+import { ReporterReportThumbnail } from '../../src/components/reporter/ReporterReportThumbnail';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -17,8 +18,7 @@ import {
   reportItemsFromPages,
   canShowReportPages,
   getReporterProgressReal,
-  downloadReportEvidenceReal,
-  type ReporterEvidencePreview,
+  type OwnReportDto,
 } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
@@ -100,166 +100,180 @@ export default function ReporterTrackScreen() {
     });
   }, [reports, reportIds, searchTerm, activeFilter, progressById]);
 
+  const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(() => new Set());
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: OwnReportDto }[] }) => {
+    setViewableIds(new Set(viewableItems.map(({ item }) => item.id)));
+  }, []);
+
   const loading = enabled && query.isFetching && !query.isFetchingNextPage;
   const error = query.isError && enabled ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
   const progressNotice = progressPending ? 'Đang đọc cập nhật phản ánh…'
     : progressFailed ? 'Chưa đọc được cập nhật của một số phản ánh. Hãy làm mới để thử lại.'
     : null;
 
+  const renderReport = ({ item: report }: { item: OwnReportDto }) => {
+    const m13 = progressById[report.id];
+    const progress = m13 && (reportNeedsSupplement(m13) || m13.total > 0)
+      ? deriveHomeReportProgress(report, m13)
+      : publishedRepairProgress(report.repairProgress);
+    return (
+      <AnimatedPressable
+        style={styles.reportTouch}
+        android_ripple={{ color: reporterAppearance.pressed, foreground: true }}
+        onPress={() =>
+          router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })
+        }
+        accessibilityRole="button"
+        accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
+      >
+        <Card style={styles.reportCard}>
+          <View style={styles.thumbnail}>
+            <ReporterReportThumbnail report={report} scope={enabled ? scope : null}
+              visible={viewableIds.has(report.id)} imageStyle={styles.thumbnailImage}
+              fallback={<MaterialIcons name={report.evidence.length ? 'photo-library' : 'image-not-supported'} size={23}
+                color={colors.secondary} accessible={false} />} />
+          </View>
+          <View style={styles.reportCopy}>
+            <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
+            <Text style={[typography.labelLg, styles.description]} numberOfLines={2}>
+              {report.description || 'Chưa có mô tả'}
+            </Text>
+            {progress ? <View testID="repair-progress" style={styles.progressRow}>
+              <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : progress.tone === 'warning' ? 'warning-amber' : 'construction'} size={14} color={progressColors[progress.tone]} />
+              <Text style={[typography.caption, { color: progressColors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
+            </View> : (
+              <Text style={[typography.caption, styles.metaText]}>
+                {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
+              </Text>
+            )}
+            <Text style={[typography.caption, styles.metaText]}>
+              {formatDate(report.createdAt)} · {report.evidence.length} ảnh hiện trường
+              {report.supplements.length ? ` · ${report.supplements.length} bổ sung` : ''}
+            </Text>
+          </View>
+          <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
+        </Card>
+      </AnimatedPressable>
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <ReporterHeader title="Phản ánh của tôi" subtitle="" />
-      <ScrollView
+      <FlatList
+        data={visibleReports}
+        keyExtractor={report => report.id}
+        renderItem={renderReport}
+        onViewableItemsChanged={onViewableItemsChanged}
         style={{ backgroundColor: colors.background }}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
-      >
-        {enabled && supplementCount > 0 ? (
-          <Pressable accessibilityRole="button" testID="reporter-supplement-inbox"
-            onPress={() => { setSearch(''); setActiveFilter('supplement'); }} style={styles.inbox}>
-            <View style={styles.inboxIcon}>
-              <MaterialIcons name="assignment-late" size={22} color={colors.primary} />
-            </View>
-            <View style={styles.inboxCopy}>
-              <Text style={[typography.labelLg, styles.description]}>Cần bổ sung thông tin</Text>
-              <Text style={[typography.caption, styles.metaText]}>{supplementCount} phản ánh đang chờ bạn bổ sung</Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={20} color={colors.primary} />
-          </Pressable>
-        ) : null}
-
-        {enabled ? <View style={styles.searchRow}>
-          <View style={styles.searchBox}>
-            <MaterialIcons name="search" size={21} color={colors.secondary} />
-            <TextInput accessibilityLabel="Tìm mã hoặc mô tả phản ánh" placeholder="Tìm mã hoặc mô tả"
-              value={search} onChangeText={setSearch} returnKeyType="search" autoCorrect={false}
-              placeholderTextColor={colors.muted} style={[typography.bodyMd, styles.searchInput]} />
-            {search ? <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setSearch('')}
-              style={styles.clearSearch}><MaterialIcons name="close" size={19} color={colors.secondary} /></Pressable> : null}
-          </View>
-          <Pressable testID="refresh-reports" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
-            accessibilityState={{ disabled: loading, busy: loading }} disabled={loading}
-            onPress={load} style={styles.utilityButton}>
-            {loading ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialIcons name="refresh" size={22} color={colors.neutral} />}
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Bộ lọc"
-            accessibilityState={{ expanded: filterOpen }} onPress={() => setFilterOpen(true)} style={styles.utilityButton}>
-            <MaterialIcons name="tune" size={22} color={colors.neutral} />
-          </Pressable>
-        </View> : null}
-
-        {error ? (
-          <View style={styles.errorRow}>
-            <MaterialIcons name="error-outline" size={16} color={colors.negative} />
-            <Text style={[typography.caption, styles.error]}>{error}</Text>
-          </View>
-        ) : null}
-
-        {enabled && query.isPending ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="small" color={colors.brandGold} />
-          <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text>
-        </View> : null}
-        {!enabled ? <Text>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
-        {enabled && !query.isPending && !error && reports.length === 0 ? (
-          <EmptyState
-            icon="inbox"
-            title="Chưa có phản ánh nào"
-            message="Bạn chưa gửi phản ánh nào bằng email này."
-            actionLabel="Gửi phản ánh mới"
-            onAction={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
-          />
-        ) : null}
-
-        {enabled && reports.length > 0 ? (
-          <View style={styles.filterRow} testID="reporter-track-filters" accessibilityRole="tablist" accessibilityLabel="Lọc theo trạng thái">
-            {FILTERS.map((f) => {
-              const selected = activeFilter === f.id;
-              return (
-                <Pressable
-                  key={f.id}
-                  testID={`reporter-track-filter-${f.id}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected }}
-                  aria-selected={selected}
-                  onPress={() => setActiveFilter(f.id)}
-                  style={[styles.filterChip, selected && styles.filterChipActive]}
-                >
-                  <Text style={[typography.caption, selected ? styles.filterChipTextActive : styles.filterChipText]}>
-                    {f.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
-
-        {enabled && progressNotice ? <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.metaText]}>
-          {progressNotice}
-        </Text> : null}
-        {enabled && !query.isPending && !error && !progressNotice && reports.length > 0 && visibleReports.length === 0 ? (
-          <EmptyState
-            icon="filter-list"
-            title="Không có phản ánh phù hợp"
-            message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Thử đổi từ khóa hoặc bộ lọc.'}
-            actionLabel="Xem tất cả phản ánh"
-            onAction={() => { setSearch(''); setActiveFilter('all'); }}
-          />
-        ) : null}
-
-        <View style={styles.list}>
-          {visibleReports.map((report, index) => {
-            const preview = report.evidence.find(photo => !photo.supplementId);
-            const m13 = progressById[report.id];
-            const progress = m13 && (reportNeedsSupplement(m13) || m13.total > 0)
-              ? deriveHomeReportProgress(report, m13)
-              : publishedRepairProgress(report.repairProgress);
-            return (
-            <AnimatedPressable
-              key={report.id}
-              style={styles.reportTouch}
-              android_ripple={{ color: reporterAppearance.pressed, foreground: true }}
-              onPress={() =>
-                router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })
-              }
-              accessibilityRole="button"
-              accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
-            >
-              <Card style={styles.reportCard}>
-                <View style={styles.thumbnail}>
-                  {preview && scope && index < 6 ? (
-                    <TrackThumbnail key={JSON.stringify([scope, report.id, preview.id, preview.fileVersion])} reportId={report.id} evidenceId={preview.id} />
-                  ) : (
-                    <MaterialIcons name={report.evidence.length ? 'photo-library' : 'image-not-supported'} size={23}
-                      color={colors.secondary} accessible={false} />
-                  )}
+        ListHeaderComponent={(
+          <View style={styles.listHeader}>
+            {enabled && supplementCount > 0 ? (
+              <Pressable accessibilityRole="button" testID="reporter-supplement-inbox"
+                onPress={() => { setSearch(''); setActiveFilter('supplement'); }} style={styles.inbox}>
+                <View style={styles.inboxIcon}>
+                  <MaterialIcons name="assignment-late" size={22} color={colors.primary} />
                 </View>
-                <View style={styles.reportCopy}>
-                  <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
-                  <Text style={[typography.labelLg, styles.description]} numberOfLines={2}>
-                    {report.description || 'Chưa có mô tả'}
-                  </Text>
-                  {progress ? <View testID="repair-progress" style={styles.progressRow}>
-                    <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : progress.tone === 'warning' ? 'warning-amber' : 'construction'} size={14} color={progressColors[progress.tone]} />
-                    <Text style={[typography.caption, { color: progressColors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
-                  </View> : (
-                    <Text style={[typography.caption, styles.metaText]}>
-                      {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
-                    </Text>
-                  )}
-                  <Text style={[typography.caption, styles.metaText]}>
-                    {formatDate(report.createdAt)} · {report.evidence.length} ảnh hiện trường
-                    {report.supplements.length ? ` · ${report.supplements.length} bổ sung` : ''}
-                  </Text>
+                <View style={styles.inboxCopy}>
+                  <Text style={[typography.labelLg, styles.description]}>Cần bổ sung thông tin</Text>
+                  <Text style={[typography.caption, styles.metaText]}>{supplementCount} phản ánh đang chờ bạn bổ sung</Text>
                 </View>
-                <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
-              </Card>
-            </AnimatedPressable>
-          );})}
-        </View>
-        {enabled && query.hasNextPage ? <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
-      </ScrollView>
+                <MaterialIcons name="chevron-right" size={20} color={colors.primary} />
+              </Pressable>
+            ) : null}
+
+            {enabled ? <View style={styles.searchRow}>
+              <View style={styles.searchBox}>
+                <MaterialIcons name="search" size={21} color={colors.secondary} />
+                <TextInput accessibilityLabel="Tìm mã hoặc mô tả phản ánh" placeholder="Tìm mã hoặc mô tả"
+                  value={search} onChangeText={setSearch} returnKeyType="search" autoCorrect={false}
+                  placeholderTextColor={colors.muted} style={[typography.bodyMd, styles.searchInput]} />
+                {search ? <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setSearch('')}
+                  style={styles.clearSearch}><MaterialIcons name="close" size={19} color={colors.secondary} /></Pressable> : null}
+              </View>
+              <Pressable testID="refresh-reports" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
+                accessibilityState={{ disabled: loading, busy: loading }} disabled={loading}
+                onPress={load} style={styles.utilityButton}>
+                {loading ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialIcons name="refresh" size={22} color={colors.neutral} />}
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Bộ lọc"
+                accessibilityState={{ expanded: filterOpen }} onPress={() => setFilterOpen(true)} style={styles.utilityButton}>
+                <MaterialIcons name="tune" size={22} color={colors.neutral} />
+              </Pressable>
+            </View> : null}
+
+            {error ? (
+              <View style={styles.errorRow}>
+                <MaterialIcons name="error-outline" size={16} color={colors.negative} />
+                <Text style={[typography.caption, styles.error]}>{error}</Text>
+              </View>
+            ) : null}
+
+            {enabled && query.isPending ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
+              <ActivityIndicator size="small" color={colors.brandGold} />
+              <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text>
+            </View> : null}
+            {!enabled ? <Text>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
+            {enabled && !query.isPending && !error && reports.length === 0 ? (
+              <EmptyState
+                icon="inbox"
+                title="Chưa có phản ánh nào"
+                message="Bạn chưa gửi phản ánh nào bằng email này."
+                actionLabel="Gửi phản ánh mới"
+                onAction={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
+              />
+            ) : null}
+
+            {enabled && reports.length > 0 ? (
+              <View style={styles.filterRow} testID="reporter-track-filters" accessibilityRole="tablist" accessibilityLabel="Lọc theo trạng thái">
+                {FILTERS.map((f) => {
+                  const selected = activeFilter === f.id;
+                  return (
+                    <Pressable
+                      key={f.id}
+                      testID={`reporter-track-filter-${f.id}`}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected }}
+                      aria-selected={selected}
+                      onPress={() => setActiveFilter(f.id)}
+                      style={[styles.filterChip, selected && styles.filterChipActive]}
+                    >
+                      <Text style={[typography.caption, selected ? styles.filterChipTextActive : styles.filterChipText]}>
+                        {f.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {enabled && progressNotice ? <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.metaText]}>
+              {progressNotice}
+            </Text> : null}
+            {enabled && !query.isPending && !error && !progressNotice && reports.length > 0 && visibleReports.length === 0 ? (
+              <EmptyState
+                icon="filter-list"
+                title="Không có phản ánh phù hợp"
+                message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Thử đổi từ khóa hoặc bộ lọc.'}
+                actionLabel="Xem tất cả phản ánh"
+                onAction={() => { setSearch(''); setActiveFilter('all'); }}
+              />
+            ) : null}
+
+          </View>
+        )}
+        ListFooterComponent={enabled && query.hasNextPage ? (
+          <View style={styles.footer}>
+            <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage}
+              disabled={query.isFetching} onPress={() => void query.fetchNextPage()} />
+          </View>
+        ) : undefined}
+        ItemSeparatorComponent={ReportSeparator}
+      />
       {filterOpen ? (
         <Modal transparent animationType="fade" onRequestClose={() => setFilterOpen(false)}>
           <View style={styles.modalBackdrop}>
@@ -288,30 +302,8 @@ export default function ReporterTrackScreen() {
   );
 }
 
-function TrackThumbnail({ reportId, evidenceId }: { reportId: string; evidenceId: string }) {
-  const [uri, setUri] = useState<string | null>(null);
-  useFocusEffect(useCallback(() => {
-    if (typeof downloadReportEvidenceReal !== 'function') return;
-    const controller = new AbortController();
-    let preview: ReporterEvidencePreview | undefined;
-    void downloadReportEvidenceReal(reportId, evidenceId, controller.signal).then(result => {
-      if (controller.signal.aborted) {
-        result.release();
-        return;
-      }
-      preview = result;
-      setUri(result.uri);
-    }).catch(() => {});
-    return () => {
-      controller.abort();
-      preview?.release();
-      setUri(null);
-    };
-  }, [reportId, evidenceId]));
-
-  return uri ? <Image source={{ uri }} resizeMode="cover" style={styles.thumbnailImage}
-    accessibilityLabel="Ảnh thu nhỏ hiện trường" onError={() => setUri(null)} />
-    : <MaterialIcons name="photo-library" size={23} color={colors.secondary} accessible={false} />;
+function ReportSeparator() {
+  return <View style={styles.reportSeparator} />;
 }
 
 function formatDate(iso: string) {
@@ -330,7 +322,10 @@ function formatDate(iso: string) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  content: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  content: { paddingHorizontal: 16, paddingBottom: 24 },
+  listHeader: { gap: 10, marginBottom: 10 },
+  reportSeparator: { height: 8 },
+  footer: { marginTop: 10 },
   inbox: { ...reporterCard, borderColor: colors.accentBorder, backgroundColor: colors.accentSubtle, minHeight: 68, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
   inboxIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   inboxCopy: { flex: 1, gap: 2 },
@@ -341,7 +336,6 @@ const styles = StyleSheet.create({
   clearSearch: { minHeight: 48, width: 48, alignItems: 'center', justifyContent: 'center' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   error: { color: colors.negative, flex: 1 },
-  list: { gap: 8 },
   reportTouch: { borderRadius: radius.xl, overflow: 'hidden' },
   reportCard: { ...reporterCard, alignItems: 'center', flexDirection: 'row', gap: 10, padding: 9 },
   thumbnail: { width: 68, height: 74, overflow: 'hidden', borderRadius: 13, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },

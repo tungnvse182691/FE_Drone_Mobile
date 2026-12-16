@@ -3,6 +3,7 @@ import { File, Paths } from 'expo-file-system';
 const RETENTION_MS = 2 * 60_000;
 // Both callers admit at most 20 MiB per file, so each cache retains at most 40 MiB.
 const MAX_RETAINED = 2;
+const MAX_REPORTER_RETAINED = 12;
 const PREVIEW_NAME = /^(?:field-private|reporter-preview)-v1-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:png|jpg)$/i;
 let swept = false;
 
@@ -60,9 +61,10 @@ const REPORTER_RETAINED_NAME = /^reporter-retained-v1-[a-f0-9]{64}-[a-f0-9]{64}-
 export function createReporterPreviewFiles(maxBytes: number, retentionMs = 10 * 60_000) {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  function sweep(partition?: string, limit = MAX_RETAINED) {
+  function sweep(partition?: string, limit = MAX_REPORTER_RETAINED, budget = maxBytes * MAX_RETAINED) {
     clearTimeout(timer);
     const now = Date.now();
+    const candidates: { file: File; expires: number; size: number }[] = [];
     const kept: { file: File; expires: number }[] = [];
     let trimmed = true;
     const remove = (file: File) => {
@@ -78,10 +80,16 @@ export function createReporterPreviewFiles(maxBytes: number, retentionMs = 10 * 
         if (modified <= 0 || modified > now || expires <= now || size <= 0 || size > maxBytes ||
             (partition && !file.name.startsWith(REPORTER_RETAINED_PREFIX + partition + '-'))) {
           remove(file);
-        } else kept.push({ file, expires });
+        } else candidates.push({ file, expires, size });
       }
-      kept.sort((a, b) => b.expires - a.expires);
-      for (const { file } of kept.splice(limit)) remove(file);
+      candidates.sort((a, b) => b.expires - a.expires);
+      for (const entry of candidates) {
+        if (kept.length >= limit || entry.size > budget) remove(entry.file);
+        else {
+          kept.push(entry);
+          budget -= entry.size;
+        }
+      }
     } catch { trimmed = false; }
     const oldest = kept.at(-1);
     if (oldest) timer = setTimeout(() => sweep(), Math.max(1, oldest.expires - Date.now()));
@@ -98,7 +106,7 @@ export function createReporterPreviewFiles(maxBytes: number, retentionMs = 10 * 
       const name = REPORTER_TEMP_NAME.exec(file.name)?.[1];
       if (!name || file.size <= 0 || file.size > maxBytes) return;
       try {
-        if (!sweep(partition, MAX_RETAINED - 1)) return;
+        if (!sweep(partition, MAX_REPORTER_RETAINED - 1, maxBytes * MAX_RETAINED - file.size)) return;
         // Same-directory rename keeps the original bytes and avoids a second copy.
         file.rename(prefix(partition, key) + name);
         sweep(partition);
