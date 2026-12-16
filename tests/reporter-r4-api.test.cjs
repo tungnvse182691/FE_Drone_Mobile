@@ -63,6 +63,7 @@ function loadReporterR4(handlers = {}) {
   const mod = loadTsModule('src/api/reporterR4Api.ts', {
     './client': { apiClient: client },
     './reporterValidation': validationMod,
+    './reporterProgress': loadTsModule('src/api/reporterProgress.ts'),
     '../utils/uuid': { uuidv4: () => `00000000-0000-4000-8000-00000000000${++seq}` },
   });
   return { mod, calls };
@@ -224,6 +225,19 @@ test('A11 / M13: W09 supplementRequest displays IMMEDIATELY via M13 without wait
   assert.equal(view.showSupplementBanner, true);
   assert.equal(view.hasPublicRepairProgress, false);
   assert.equal(view.supplementRequest.message, 'Chụp lại đúng vị trí');
+});
+
+test('M13 keeps Đợt 06 public status and only valid after-photo IDs for the requested report', async () => {
+  const reportId = 'r-17';
+  const photoId = 'a1111111-1111-4111-8111-111111111111';
+  const { mod } = loadReporterR4({ get: async () => ({ data: {
+    reportId, publicStatus: 'REPAIRED', afterPhotoIds: [photoId, photoId.toUpperCase(), 'other-report', null],
+    complete: false, total: 0, items: [],
+  } }) });
+  const result = await mod.M13_getReportProgress(reportId);
+  assert.equal(result.publicStatus, 'REPAIRED');
+  assert.deepEqual(Array.from(result.afterPhotoIds), [photoId]);
+  await assert.rejects(mod.M13_getReportProgress('r-18'), /report_id_mismatch/);
 });
 
 test('A16 & A33 / M13: distinct defects progress (1/2) and per-report isolation (R17 1/1, R18 0/1, R19 1/1)', async () => {

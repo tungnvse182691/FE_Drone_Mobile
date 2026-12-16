@@ -937,6 +937,57 @@ function reporterProgressListScreen(file, options = {}) {
   return { s, reports, progress, requestSupplement };
 }
 
+test('Đợt 06 labels on Home and Track keep supplement action separate from public status', async () => {
+  for (const file of ['home', 'track']) {
+    const { s, reports, requestSupplement } = reporterProgressListScreen(file, { count: 3 });
+    reports[0].publicStatus = 'ACCEPTED';
+    reports[1].publicStatus = 'REPAIRED';
+    reports[2].publicStatus = 'REJECTED';
+    requestSupplement(reports[0].id);
+    s.render();
+    await s.flush();
+    assert.match(textOf(s), /Đã tiếp nhận/);
+    assert.match(textOf(s), /Đã sửa xong/);
+    assert.match(textOf(s), /Bị từ chối/);
+    assert.match(textOf(s), /Cần bổ sung/);
+    assert.doesNotMatch(textOf(s), /Chưa phân tuyến/);
+    s.unmount();
+  }
+});
+
+test('Đợt 06 detail offers only the current report after-photo', async () => {
+  const reportId = 'a420db51-84d4-402a-ae94-bffced41528b';
+  const photoId = 'a1111111-1111-4111-8111-111111111111';
+  const stalePhotoId = 'b1111111-1111-4111-8111-111111111111';
+  const report = {
+    id: reportId, publicStatus: 'REPAIRED', afterPhotoIds: [photoId], createdAt: '2026-12-14T01:00:00Z',
+    routingStatus: 'ASSIGNED', evidence: [], supplements: [], publicUpdates: [],
+  };
+  const s = screen('app/(reporter)/report-detail.tsx', {
+    params: { reportId },
+    modules: {
+      '@tanstack/react-query': { useQuery: ({ queryKey }) => ({
+        data: queryKey[0] === 'reporter-progress-m13'
+          ? { reportId, items: [], supplementRequest: null, afterPhotoIds: [stalePhotoId] }
+          : { report, etag: '"v1"' },
+        refetch: async () => {},
+      }) },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'actor-1:session-1' },
+    },
+  });
+  s.h.login();
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Đã sửa xong/);
+  assert.match(textOf(s), /Ảnh hoàn công \(1\)/);
+  assert.doesNotMatch(textOf(s), /Bổ sung thông tin/);
+  const previews = s.nodes().filter(node => node.props?.afterPhoto);
+  assert.deepEqual(previews.map(({ props }) => [props.reportId, props.evidenceId, props.scope]),
+    [[reportId, photoId, 'actor-1:session-1']]);
+  s.unmount();
+});
+
 test('Home refresh checks for new and resolved supplement requests when report IDs are unchanged', async () => {
   const { s, reports: [report], progress, requestSupplement } = reporterProgressListScreen('home');
   s.render();

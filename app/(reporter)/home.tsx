@@ -352,7 +352,7 @@ export default function ReporterHomeScreen() {
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
                       <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
-                      <View style={[styles.routingChip, itemProgress.needsSupplement && styles.warningChip]}>
+                      {(!itemProgress.publicStatus || itemProgress.needsSupplement) && <View style={[styles.routingChip, itemProgress.needsSupplement && styles.warningChip]}>
                         <Text style={[typography.caption, { color: itemProgress.needsSupplement ? colors.attention : colors.secondary }]}>
                           {itemProgress.needsSupplement
                             ? 'Cần bổ sung'
@@ -362,7 +362,7 @@ export default function ReporterHomeScreen() {
                                 ? 'Chưa phân tuyến'
                                 : 'Chưa có thông tin phân tuyến'}
                         </Text>
-                      </View>
+                      </View>}
                     </View>
                     <View style={styles.reportHeader}>
                       <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>

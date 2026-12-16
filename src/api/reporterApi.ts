@@ -268,9 +268,9 @@ export interface ReporterEvidencePreview {
 
 /** API-218 reads private bytes through the same auth/refresh/actor guard as other reads. */
 export async function downloadReportEvidenceReal(reportId: string, evidenceId: string, signal?: AbortSignal,
-  onProgress?: PreviewProgress, trace?: CrewEvidencePreviewTrace): Promise<ReporterEvidencePreview> {
+  onProgress?: PreviewProgress, trace?: CrewEvidencePreviewTrace, expectedMediaType?: 'image/jpeg'): Promise<ReporterEvidencePreview> {
   return downloadEvidencePreview(
-    `/reports/${encodeURIComponent(reportId)}/evidence/${encodeURIComponent(evidenceId)}/download`, signal, onProgress, trace,
+    `/reports/${encodeURIComponent(reportId)}/evidence/${encodeURIComponent(evidenceId)}/download`, signal, onProgress, trace, expectedMediaType,
   );
 }
 
@@ -302,11 +302,12 @@ export async function downloadPublicationEvidenceReal(
 
 type PreviewProgress = (percent: number) => void;
 
-async function downloadEvidencePreview(url: string, signal?: AbortSignal, onProgress?: PreviewProgress, trace?: CrewEvidencePreviewTrace): Promise<ReporterEvidencePreview> {
+async function downloadEvidencePreview(url: string, signal?: AbortSignal, onProgress?: PreviewProgress, trace?: CrewEvidencePreviewTrace,
+  expectedMediaType?: 'image/jpeg'): Promise<ReporterEvidencePreview> {
   let preview: ReporterEvidencePreview | undefined;
   try {
     await downloadEvidenceStream(url, { signal, trace }, async (response, stream) => {
-      preview = await saveEvidencePreview(response, stream, onProgress, trace);
+      preview = await saveEvidencePreview(response, stream, onProgress, trace, expectedMediaType);
       return null;
     });
     if (!preview || signal?.aborted) throw new Error('reporter_preview_cancelled');
@@ -323,13 +324,14 @@ async function saveEvidencePreview(
   stream: EvidencePreviewStream,
   onProgress?: PreviewProgress,
   trace?: CrewEvidencePreviewTrace,
+  expectedMediaType?: 'image/jpeg',
 ): Promise<ReporterEvidencePreview> {
   const mediaType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   const encoding = response.headers.get('content-encoding');
   const contentLength = response.headers.get('content-length');
   const length = (!encoding || encoding === 'identity') && contentLength && /^\d+$/.test(contentLength) ? Number(contentLength) : null;
   const body = response.body;
-  if (response.status !== 200 || !['image/jpeg', 'image/png'].includes(mediaType) || !body ||
+  if (response.status !== 200 || (expectedMediaType ? mediaType !== expectedMediaType : !['image/jpeg', 'image/png'].includes(mediaType)) || !body ||
       (length !== null && (length < 1 || length > EVIDENCE_PHOTO_MAX_BYTES))) {
     throw new Error('unsupported_private_media');
   }

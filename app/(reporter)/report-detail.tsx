@@ -22,7 +22,7 @@ import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT_SUPPLEMENT, REPORTER_TRACK } from '../../src/constants/routes';
-import { publishedRepairProgress } from '../../src/api/reporterProgress';
+import { deriveHomeReportProgress, publishedRepairProgress, readReporterAfterPhotoIds } from '../../src/api/reporterProgress';
 import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
 
 const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
@@ -70,16 +70,20 @@ export default function ReporterReportDetailScreen() {
   const m13Progress: ReporterProgressResponseDto | null =
     rawProgressData &&
     typeof rawProgressData === 'object' &&
-    typeof (rawProgressData as ReporterProgressResponseDto).reportId === 'string' &&
+    (rawProgressData as ReporterProgressResponseDto).reportId === reportId &&
     Array.isArray((rawProgressData as ReporterProgressResponseDto).items)
       ? (rawProgressData as ReporterProgressResponseDto)
       : null;
   const progressView = report ? deriveReporterProgressView(report, m13Progress) : null;
+  const reportProgress = report ? deriveHomeReportProgress(report, m13Progress) : null;
+  const afterPhotoIds = report?.id === reportId
+    ? readReporterAfterPhotoIds(report.afterPhotoIds) ?? readReporterAfterPhotoIds(m13Progress?.afterPhotoIds) ?? []
+    : [];
   // Keep evidence with a missing supplement record accessible as well.
   const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
   const location = reportLocation(originalEvidence);
   const loading = enabled && (query.isFetching || Boolean(progressQuery.isFetching));
-  const progress = publishedRepairProgress(report?.repairProgress);
+  const progress = reportProgress?.publicStatus ? null : publishedRepairProgress(report?.repairProgress);
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
   const load = () => {
     if (enabled) {
@@ -129,7 +133,7 @@ export default function ReporterReportDetailScreen() {
               <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.reportCode]} />
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
-                {routingStatusLabel(parseM12RoutingStatus(report.routingStatus))}
+                {reportProgress?.publicStatus ? reportProgress.label : routingStatusLabel(parseM12RoutingStatus(report.routingStatus))}
               </Text>
               <View style={styles.metaRow}>
                 <MaterialIcons name="schedule" size={16} color={colors.secondary} />
@@ -267,6 +271,18 @@ export default function ReporterReportDetailScreen() {
               )}
             </Card>
 
+            {afterPhotoIds.length > 0 ? (
+              <Card style={styles.card}>
+                <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Ảnh hoàn công ({afterPhotoIds.length})</Text>
+                <View style={styles.evidenceGrid}>{afterPhotoIds.map(evidenceId => (
+                  <View key={evidenceId} style={styles.evidenceCell}>
+                    <EvidencePreview scope={scope!} reportId={report.id} evidenceId={evidenceId}
+                      afterPhoto viewer={viewer} checking={loading} />
+                  </View>
+                ))}</View>
+              </Card>
+            ) : null}
+
             {report.supplements.length > 0 ? (
               <Card style={styles.card}>
                 <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>
@@ -311,7 +327,7 @@ export default function ReporterReportDetailScreen() {
               </Card>
             ) : null}
 
-            {!progressView?.showSupplementBanner ? (
+            {!progressView?.showSupplementBanner && !reportProgress?.publicStatus ? (
               <Button
                 variant="primary"
                 title="Bổ sung thông tin"
@@ -385,17 +401,18 @@ function EvidenceGallery({ items, scope, reportId, viewer, checking }: {
   ))}</View>;
 }
 
-function EvidencePreview({ scope, reportId, evidenceId, publication, source, viewer, checking }: {
+function EvidencePreview({ scope, reportId, evidenceId, publication, source, viewer, checking, afterPhoto }: {
   scope: string; reportId: string; evidenceId: string;
   publication?: { id: string; report: OwnReportDto };
   source?: Pick<ReporterEvidence, 'fileId' | 'fileVersion' | 'localPreview'>;
   viewer: EvidenceViewer;
   checking?: boolean;
+  afterPhoto?: boolean;
 }) {
   const [load, setLoad] = useState<{ identity: string; uri?: string; error?: string; percent?: number } | null>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const identity = JSON.stringify([scope, reportId, publication?.id ?? null, evidenceId, source?.fileId, source?.fileVersion]);
+  const identity = JSON.stringify([scope, reportId, publication?.id ?? null, evidenceId, source?.fileId, source?.fileVersion, afterPhoto]);
   const focused = useRef<string | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const preview = useRef<ReporterEvidencePreview | null>(null);
@@ -444,7 +461,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication, source, vie
         ? downloadPublicationEvidenceReal(publication.report, publication.id, evidenceId, controller.signal, onProgress, trace)
         : source?.fileVersion && source.fileId
           ? openPrivateReportPreview(reportId, evidenceId, { scope, fileId: source.fileId, fileVersion: source.fileVersion, localPreview: source.localPreview }, controller.signal, onProgress, trace)
-          : downloadReportEvidenceReal(reportId, evidenceId, controller.signal, onProgress, trace));
+          : downloadReportEvidenceReal(reportId, evidenceId, controller.signal, onProgress, trace, afterPhoto ? 'image/jpeg' : undefined));
       if (!isCurrent()) { if (result.discard) result.discard(); else result.release(); return; }
       preview.current = result;
       decode.current = trace?.begin('image-on-load');
@@ -456,7 +473,7 @@ function EvidencePreview({ scope, reportId, evidenceId, publication, source, vie
     }
   };
   return <View>
-    <Pressable accessibilityRole="button" accessibilityLabel={failed ? 'Thử tải lại ảnh' : uri && imageLoaded ? 'Phóng to ảnh' : publication ? 'Xem ảnh được chia sẻ' : 'Xem ảnh đính kèm'}
+    <Pressable accessibilityRole="button" accessibilityLabel={failed ? 'Thử tải lại ảnh' : uri && imageLoaded ? 'Phóng to ảnh' : afterPhoto ? 'Xem ảnh hoàn công' : publication ? 'Xem ảnh được chia sẻ' : 'Xem ảnh đính kèm'}
       disabled={checking || (!!state && !failed && (!uri || !imageLoaded))}
       onPress={() => uri && imageLoaded && !failed ? setExpanded(true) : request()} style={styles.previewFrame}>
       {!state ? <><MaterialIcons name="image" size={28} color={colors.secondary} /><Text style={[typography.caption, styles.link]}>Xem ảnh</Text></> :

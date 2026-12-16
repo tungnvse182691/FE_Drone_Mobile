@@ -26,7 +26,7 @@ import { Button } from '../../src/components/reporter/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { deriveHomeReportProgress, isReportCompleted, publishedRepairProgress, reportNeedsSupplement } from '../../src/api/reporterProgress';
+import { deriveHomeReportProgress, isReportCompleted, isReportInProgress, publishedRepairProgress, reportNeedsSupplement } from '../../src/api/reporterProgress';
 import { useReporterListProgress } from '../../src/hooks/useReporterListProgress';
 
 const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
@@ -96,7 +96,7 @@ export default function ReporterTrackScreen() {
       const needsSupplement = reportNeedsSupplement(m13);
       if (activeFilter === 'completed') return done && !needsSupplement;
       if (activeFilter === 'supplement') return needsSupplement;
-      return Boolean(m13) && !done && !needsSupplement;
+      return isReportInProgress(report, m13) && !needsSupplement;
     });
   }, [reports, reportIds, searchTerm, activeFilter, progressById]);
 
@@ -113,8 +113,9 @@ export default function ReporterTrackScreen() {
 
   const renderReport = ({ item: report }: { item: OwnReportDto }) => {
     const m13 = progressById[report.id];
-    const progress = m13 && (reportNeedsSupplement(m13) || m13.total > 0)
-      ? deriveHomeReportProgress(report, m13)
+    const itemProgress = deriveHomeReportProgress(report, m13);
+    const progress = itemProgress.publicStatus || (m13 && (itemProgress.needsSupplement || m13.total > 0))
+      ? itemProgress
       : publishedRepairProgress(report.repairProgress);
     return (
       <AnimatedPressable
@@ -146,6 +147,9 @@ export default function ReporterTrackScreen() {
                 {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
               </Text>
             )}
+            {itemProgress.publicStatus && itemProgress.needsSupplement ? (
+              <Text style={[typography.caption, { color: colors.attention }]}>Cần bổ sung thông tin</Text>
+            ) : null}
             <Text style={[typography.caption, styles.metaText]}>
               {formatDate(report.createdAt)} · {report.evidence.length} ảnh hiện trường
               {report.supplements.length ? ` · ${report.supplements.length} bổ sung` : ''}

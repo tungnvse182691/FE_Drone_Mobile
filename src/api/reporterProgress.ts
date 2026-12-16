@@ -1,4 +1,30 @@
 import type { OwnReportDto, ReporterProgressResponseDto } from './reporterApi';
+import type { ReporterPublicStatus } from '../types/reporterReport';
+
+export function readReporterPublicStatus(value: unknown): ReporterPublicStatus | undefined {
+  switch (value) {
+    case 'PROCESSING': case 'ACCEPTED': case 'REJECTED': case 'REPAIRED': return value;
+    default: return undefined;
+  }
+}
+
+export function readReporterAfterPhotoIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return [...new Set(value.filter((id): id is string => typeof id === 'string' &&
+    /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id) &&
+    id !== '00000000-0000-0000-0000-000000000000').map(id => id.toLowerCase()))];
+}
+
+export function reporterPublicStatus(report: Pick<OwnReportDto, 'publicStatus'>, m13?: ReporterProgressResponseDto | null) {
+  return readReporterPublicStatus(report.publicStatus) ?? readReporterPublicStatus(m13?.publicStatus);
+}
+
+const publicStatusAppearance = {
+  PROCESSING: { label: 'Đang xử lý', tone: 'secondary' },
+  ACCEPTED: { label: 'Đã tiếp nhận', tone: 'info' },
+  REJECTED: { label: 'Bị từ chối', tone: 'warning' },
+  REPAIRED: { label: 'Đã sửa xong', tone: 'success' },
+} as const;
 
 /** API-215/217 projection only. Routing and old public updates grant no milestone. */
 export function publishedRepairProgress(progress: OwnReportDto['repairProgress']) {
@@ -18,6 +44,7 @@ export interface ReporterHomeReportProgress {
   tone: ReporterHomeProgressTone;
   needsSupplement: boolean;
   ratio: number | null;
+  publicStatus?: ReporterPublicStatus;
 }
 
 export interface ReporterHomeSummary {
@@ -30,9 +57,11 @@ export interface ReporterHomeSummary {
 }
 
 export function isReportCompleted(
-  report: Pick<OwnReportDto, 'repairProgress'>,
+  report: Pick<OwnReportDto, 'repairProgress' | 'publicStatus'>,
   m13?: ReporterProgressResponseDto | null,
 ): boolean {
+  const status = reporterPublicStatus(report, m13);
+  if (status) return status === 'REPAIRED';
   if (m13) return m13.total > 0 && m13.completed === m13.total && m13.complete;
   return publishedRepairProgress(report.repairProgress)?.tone === 'success';
 }
@@ -41,14 +70,28 @@ export function reportNeedsSupplement(m13?: ReporterProgressResponseDto | null):
   return Boolean(m13?.supplementRequest?.requestId);
 }
 
+export function isReportInProgress(
+  report: Pick<OwnReportDto, 'repairProgress' | 'publicStatus'>,
+  m13?: ReporterProgressResponseDto | null,
+): boolean {
+  const status = reporterPublicStatus(report, m13);
+  return status ? status === 'PROCESSING' || status === 'ACCEPTED' : Boolean(m13) && !isReportCompleted(report, m13);
+}
+
 /**
  * Derives honest per-report progress text and tone for Home/Track rows from real M13 + M12 data.
  * Never fabricates ratios or supplement requests when data is absent.
  */
 export function deriveHomeReportProgress(
-  report: Pick<OwnReportDto, 'routingStatus' | 'repairProgress'>,
+  report: Pick<OwnReportDto, 'routingStatus' | 'repairProgress' | 'publicStatus'>,
   m13?: ReporterProgressResponseDto | null,
 ): ReporterHomeReportProgress {
+  const publicStatus = reporterPublicStatus(report, m13);
+  if (publicStatus) return {
+    ...publicStatusAppearance[publicStatus], publicStatus,
+    needsSupplement: reportNeedsSupplement(m13),
+    ratio: publicStatus === 'REPAIRED' ? 1 : null,
+  };
   if (m13?.supplementRequest?.requestId) {
     return {
       label: 'Cần bổ sung',
@@ -115,7 +158,7 @@ export function summarizeReporterReports(
       supplementReports.push({ report, requestId: m13.supplementRequest.requestId });
     } else if (isReportCompleted(report, m13)) {
       completedCount++;
-    } else if (m13) {
+    } else if (isReportInProgress(report, m13)) {
       inProgressCount++;
     }
   }

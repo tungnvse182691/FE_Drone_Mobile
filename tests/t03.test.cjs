@@ -160,11 +160,13 @@ test('T03 API218 downloads binary through authenticated client, never a public U
   assert.deepEqual(h.files.get(preview.uri),Buffer.from(bytes));
   preview.release();preview.release();assert.equal(h.files.size,0);
   assert.equal(h.calls[0][0],'/reports/r/evidence/e/download');assert.equal(typeof h.calls[0][1].adapter,'function');assert.equal(h.calls[0][1].signal,signal);
+  await assert.rejects(h.api.downloadReportEvidenceReal('r','e',signal,undefined,undefined,'image/jpeg'),/unsupported_private_media/);
+  assert.equal(h.files.size,0);
 });
 test('T03 scoped binary transport forwards client auth and refuses redirects',async()=>{
   const h=harness();
   h.respond(async()=>({status:200,data:Uint8Array.of(1).buffer,headers:{'content-type':'image/jpeg'}}));
-  const preview=await h.api.downloadReportEvidenceReal('r','e');
+  const preview=await h.api.downloadReportEvidenceReal('r','e',undefined,undefined,undefined,'image/jpeg');
   const [{url,init}]=h.fetchCalls;
   assert.equal(url,'https://roadguard.example/api/v1/reports/r/evidence/e/download');
   assert.equal(init.headers.Authorization,'Bearer test-token');

@@ -54,6 +54,8 @@ export interface OwnReportUpdateDto {
 }
 
 /** `## Schema OwnReportDto` — 200 của API-217/219 (KHÔNG có mã tra cứu/status nội bộ). */
+export type ReporterPublicStatus = 'PROCESSING' | 'ACCEPTED' | 'REJECTED' | 'REPAIRED';
+
 export interface OwnReportDto {
   id: string;
   description: string | null;
@@ -61,6 +63,9 @@ export interface OwnReportDto {
   version: string | null;
   evidence: OwnReportEvidenceDto[];
   routingStatus: string | null;
+  /** Đợt 06. Absent on deployments that still serve the legacy projection. */
+  publicStatus?: ReporterPublicStatus;
+  afterPhotoIds?: string[];
   /** API-215/217: current PM publication; absent on older deployments. */
   repairProgress?: { status: string; publishedAt: string } | null;
   publicUpdates: OwnReportUpdateDto[];

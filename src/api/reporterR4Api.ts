@@ -12,6 +12,7 @@
  */
 
 import { apiClient } from './client';
+import { readReporterAfterPhotoIds, readReporterPublicStatus, reporterPublicStatus } from './reporterProgress';
 import { uuidv4 } from '../utils/uuid';
 import {
   REPORTER_GPS_ACCURACY_MIN_METERS,
@@ -25,6 +26,7 @@ import type {
   OwnReportPageDto,
   ReportEvidenceInputDto,
   ReporterReportResponseDto,
+  ReporterPublicStatus,
 } from '../types/reporterReport';
 import type { MapCircle, MapMarker } from '../components/map/RoadGuardMapLibre';
 
@@ -54,6 +56,8 @@ export interface ReporterProgressResponseDto {
   total: number;
   items: ReporterProgressItemDto[];
   complete: boolean;
+  publicStatus?: ReporterPublicStatus;
+  afterPhotoIds?: string[];
 }
 
 export interface M12ReportResult {
@@ -369,6 +373,8 @@ function sanitizeProgressResponse(
   const completed = typeof obj.completed === 'number' && Number.isFinite(obj.completed) ? obj.completed : 0;
   const total = typeof obj.total === 'number' && Number.isFinite(obj.total) ? obj.total : 0;
   const complete = Boolean(obj.complete);
+  const publicStatus = readReporterPublicStatus(obj.publicStatus);
+  const afterPhotoIds = readReporterAfterPhotoIds(obj.afterPhotoIds);
 
   // Strip any non-contract/internal fields strictly
   return {
@@ -378,6 +384,8 @@ function sanitizeProgressResponse(
     total,
     items,
     complete,
+    ...(publicStatus ? { publicStatus } : {}),
+    ...(afterPhotoIds ? { afterPhotoIds } : {}),
   };
 }
 
@@ -427,7 +435,7 @@ export function progressItemStatusLabel(status: string): { label: string; tone: 
  * - W45 controls ONLY public repair progress (completed, total, items, complete).
  */
 export function deriveReporterProgressView(
-  m12: Pick<OwnReportDto, 'id' | 'routingStatus' | 'createdAt'> | null | undefined,
+  m12: Pick<OwnReportDto, 'id' | 'routingStatus' | 'createdAt' | 'publicStatus'> | null | undefined,
   m13: ReporterProgressResponseDto | null | undefined,
 ): ReporterProgressView {
   const routingStatus = parseM12RoutingStatus(m12?.routingStatus);
@@ -446,7 +454,8 @@ export function deriveReporterProgressView(
       tone: mapped.tone,
     };
   });
-  const hasPublicRepairProgress = total > 0 || items.length > 0;
+  const publicStatus = m12 ? reporterPublicStatus(m12, m13) : undefined;
+  const hasPublicRepairProgress = !publicStatus && (total > 0 || items.length > 0);
 
   const timeline: ReporterTimelineStep[] = [];
   if (m12?.createdAt) {
@@ -457,7 +466,7 @@ export function deriveReporterProgressView(
       tone: 'success',
     });
   }
-  timeline.push({
+  if (!publicStatus) timeline.push({
     id: 'routing',
     label: routingLabel,
     detail: routingStatus === 'ASSIGNED'
