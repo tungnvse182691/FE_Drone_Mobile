@@ -32,7 +32,7 @@ import {
 } from '../../api/crewR4WorkDraft';
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
 import { displayCode } from '../../utils/display-code';
-import { CREW_FIELD_REVIEW, CREW_SYNC } from '../../constants/routes';
+import { CREW_SYNC, CREW_TASK_MAP } from '../../constants/routes';
 
 function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }: {
   read: NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
@@ -162,7 +162,6 @@ export type CrewR4ActionDescriptor =
         | 'Xem gói sửa chữa'
         | 'Xác minh điểm'
         | 'Đo tại hiện trường';
-      route: string;
     }
   | { kind: 'sync_queue'; label: 'Xem hàng đợi'; route: string }
   | { kind: 'timeline'; label: 'Xem nhật ký' }
@@ -198,18 +197,18 @@ export function resolveCrewR4PrimaryAction(
     }
     if (!actions.includes('WORK')) return { kind: 'timeline', label: 'Xem nhật ký' };
     if (upperState === 'SUPPLEMENTREQUIRED' || (progress?.reworkDefectIds?.length ?? 0) > 0) {
-      return { kind: 'work', label: 'Xem yêu cầu sửa lại', route: '/(crew)/repair-correction' };
+      return { kind: 'work', label: 'Xem yêu cầu sửa lại' };
     }
     if (upperKind === 'SURVEY') {
-      return { kind: 'work', label: 'Mở chuyến khảo sát', route: '/(crew)/field-discovery' };
+      return { kind: 'work', label: 'Mở chuyến khảo sát' };
     }
     if (upperKind === 'NORMAL') {
-      return { kind: 'work', label: 'Xem gói sửa chữa', route: '/(crew)/progress' };
+      return { kind: 'work', label: 'Xem gói sửa chữa' };
     }
     if (upperKind === 'FIELD') {
-      return { kind: 'work', label: 'Xác minh điểm', route: CREW_FIELD_REVIEW };
+      return { kind: 'work', label: 'Xác minh điểm' };
     }
-    return { kind: 'work', label: 'Đo tại hiện trường', route: CREW_FIELD_REVIEW };
+    return { kind: 'work', label: 'Đo tại hiện trường' };
   }
 
   if (upperState === 'SUBMITTED' || upperState === 'QUEUED') {
@@ -650,10 +649,10 @@ export function CrewR4TaskWorkflowPanel({
     await submit([entry]);
   };
 
-  const navigateWithTask = (pathname: string) => {
+  const openMap = () => {
     void afterFieldsSaved(() => {
       onClose?.();
-      router.push({ pathname: pathname as never, params: { id: taskId, projectId } });
+      router.push({ pathname: CREW_TASK_MAP, params: { id: taskId, projectId } });
     });
   };
 
@@ -1202,7 +1201,7 @@ export function CrewR4TaskWorkflowPanel({
                       accessibilityRole="button"
                       accessibilityLabel="Bản đồ"
                       style={({ pressed }) => [styles.pairBtn, pressed && styles.pressed]}
-                      onPress={() => navigateWithTask('/(crew)/task-map')}
+                      onPress={openMap}
                     >
                       <MaterialIcons name="map" size={18} color={colors.neutral} />
                       <Text style={[typography.labelLg, styles.pairBtnText]}>Bản đồ</Text>

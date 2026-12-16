@@ -153,6 +153,29 @@ function bundleRowId(accountScope: string, projectId: string, taskId: string): s
   return `crew-r4-bundle:${accountScope}:${projectId}:${taskId}`;
 }
 
+/** Discovery only. Opening the task rechecks the assignment and each reference file. */
+export async function listStoredCrewR4Tasks(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
+  const scope = buildCrewR4AccountScope(identity);
+  const prefix = `crew-r4-bundle:${scope}:`;
+  const rows = await port.getAllAsync<{ id: string; payload: string }>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY updated_at DESC',
+    BUNDLE_DRAFT_KIND, prefix.length, prefix,
+  );
+  return rows.flatMap(row => {
+    try {
+      const record = JSON.parse(row.payload) as CrewR4StoredBundleRecord;
+      const task = record.bundle.task;
+      if (record.schemaVersion !== 1 || record.accountScope !== scope || task.crewId !== identity.actorId ||
+          task.projectId !== record.projectId || task.taskId !== record.taskId || task.assignmentId !== record.assignmentId ||
+          typeof task.kind !== 'string' || typeof task.state !== 'string' || !Array.isArray(task.actions) ||
+          row.id !== bundleRowId(scope, task.projectId, task.taskId)) return [];
+      return [task];
+    } catch {
+      return [];
+    }
+  });
+}
+
 function evidenceRowId(
   accountScope: string,
   projectId: string,

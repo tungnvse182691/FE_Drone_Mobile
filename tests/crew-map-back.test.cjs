@@ -26,10 +26,8 @@ function backHandler(file, label, context) {
   return vm.runInNewContext(`${code}\nhandler;`, context);
 }
 
-for (const [file, label, map] of [
-  ['src/components/crew/CrewTaskMap.tsx', 'Quay lại nhiệm vụ', true],
-  ['app/(crew)/navigation.tsx', 'Quay lại', false],
-]) {
+const file = 'src/components/crew/CrewTaskMap.tsx';
+const label = 'Quay lại nhiệm vụ';
   for (const history of [true, false]) {
     test(`${file}: Back ${history ? 'uses history' : 'replaces Detail with the current task and project'}`, () => {
       for (const [id, projectId] of [['task-A', 'project-A'], ['task-B', 'project-B']]) {
@@ -41,7 +39,7 @@ for (const [file, label, map] of [
         };
         const handler = backHandler(file, label, {
           router, CREW_WO_DETAIL: '/(crew)/wo-detail',
-          ...(map ? { taskId: id, projectId } : { task: { id, projectId } }),
+          taskId: id, projectId,
         });
         handler();
         assert.deepEqual(calls, history ? [['back']] : [
@@ -50,4 +48,10 @@ for (const [file, label, map] of [
       }
     });
   }
-}
+
+test('Crew map is opened directly from R4 with no legacy navigation route', () => {
+  assert.equal(fs.existsSync('app/(crew)/navigation.tsx'), false);
+  assert.match(fs.readFileSync('app/(crew)/task-map.tsx', 'utf8'), /<CrewTaskMap/);
+  assert.match(fs.readFileSync(file, 'utf8'), /getCrewTaskDetailR4/);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /readAssignedFieldFacts/);
+});

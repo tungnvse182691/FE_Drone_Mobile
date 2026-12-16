@@ -9,17 +9,14 @@ import { Chip, type ChipVariant } from '../../src/components/Chip';
 import { EmptyState } from '../../src/components/EmptyState';
 import { FAB } from '../../src/components/FAB';
 import { DEFECT_TYPE_CODES, defectTypeLabel, type DefectTypeCode } from '../../src/constants/defect-types';
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocalSearchParams, usePathname } from 'expo-router';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { apiClient } from '../../src/api/client';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import {
-  crewTaskFromWire, crewTaskActionBlock, crewInboxOptions,
-  getFieldInspectionTaskDetailReal, isCrewResourceId, validateCrewTaskDetail,
-  crewAssignmentCanOpen, crewLocalReadUnavailable, type CrewListQuery, type CrewTask,
-  type InspectionTaskPageResponseDto, type OperationalCrewTask,
+  crewAssignmentCanOpen, crewLocalReadUnavailable, inspectCrewListQuery, isCrewResourceId,
+  type CrewListQuery, type CrewTask,
 } from '../../src/api/crewApi';
 import {
   classifyCrewR4Error,
@@ -29,22 +26,16 @@ import {
 } from '../../src/api/crewTaskR4Api';
 import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
 import { RoleCode } from '../../src/types/enums';
-import { currentQueueIdentity } from '../../src/offline/upload-queue';
-import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
 import { crewHomeModeTone } from '../../src/components/crew/crewHomeTones';
-import { crewTaskLocationLabel, crewTaskWithCachedLocation } from '../../src/utils/crew-task-location';
+import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CREW_NOTIFICATIONS, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_NOTIFICATIONS } from '../../src/constants/routes';
 import { crewTaskDisplayCode, displayCode } from '../../src/utils/display-code';
-import { fieldRecoveryDestination, fieldRecoveryForTask, fieldRecoverySummary, fieldRecoveryTitle } from '../../src/api/crewFieldTaskRecovery';
-import { useCrewFieldTaskRecovery } from '../../src/hooks/useCrewFieldTaskRecovery';
-import type { CrewRepairPresentationSource } from '../../src/hooks/useRepairBootstrap';
-import { createCrewTaskOpenTrace, crewTaskOpenParam, type CrewTaskOpenTrace } from '../../src/utils/crewTaskOpenTrace';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -122,10 +113,9 @@ function matchesCrewR4Filters(task: CrewTask, filters: CrewListQuery): boolean {
   return true;
 }
 
-type R4InboxPage = M01CrewTaskListResponse & { source: 'r4'; asOf: string };
-type LegacyInboxPage = InspectionTaskPageResponseDto & { source: 'legacy' };
+type R4InboxPage = M01CrewTaskListResponse & { asOf: string };
 
-export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false, requested = true, trace?: CrewTaskOpenTrace) {
+export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = false) {
   const client = useQueryClient();
   const identity = useCrewIdentity();
   const environment = apiClient.defaults?.baseURL ?? '';
@@ -143,12 +133,11 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
       throw Error('crew_inbox_session_changed');
     }
   };
-  const legacy = crewInboxOptions(identity.scope ?? '', { actorId: identity.user?.id ?? '', assertCurrent }, filters, trace);
-  const r4Key = ['crew-r4-inbox', identity.scope ?? '', environment];
-  const legacyKey = [...legacy.queryKey, environment];
-  const inputValid = requested && legacy.enabled;
-  const r4Query = useInfiniteQuery<R4InboxPage>({
-    queryKey: r4Key,
+  const { filters: normalizedFilters, validationMessage } = inspectCrewListQuery(filters);
+  const queryKey = ['crew-r4-inbox', identity.scope ?? '', environment];
+  const inputValid = validationMessage === null;
+  const query = useInfiniteQuery<R4InboxPage>({
+    queryKey,
     initialPageParam: undefined as string | undefined,
     enabled: identity.enabled && inputValid,
     retry: false,
@@ -158,23 +147,11 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
       const res = await listMyCrewTasksR4({ cursor: typeof pageParam === 'string' ? pageParam : undefined });
       assertCurrent();
       signal.throwIfAborted();
-      return { ...res, source: 'r4', asOf: new Date().toISOString() };
+      return { ...res, asOf: new Date().toISOString() };
     },
     getNextPageParam: (lastPage, _pages, _last, cursors) =>
       lastPage.nextCursor && !cursors.includes(lastPage.nextCursor) ? lastPage.nextCursor : undefined,
   });
-  const m01Status = (r4Query.error as { response?: { status?: number } })?.response?.status;
-  const usingLegacy = !r4Query.data?.pages.length && (m01Status === 404 || m01Status === 405);
-  const legacyQuery = useInfiniteQuery<LegacyInboxPage, Error, import('@tanstack/react-query').InfiniteData<LegacyInboxPage>,
-    readonly unknown[], string | null>({
-    ...legacy,
-    enabled: identity.enabled && inputValid && usingLegacy,
-    queryKey: legacyKey,
-    refetchOnMount: false,
-    queryFn: async (context) => ({ ...await legacy.queryFn(context), source: 'legacy' }),
-  });
-  const query = usingLegacy ? legacyQuery : r4Query;
-  const queryKey = usingLegacy ? legacyKey : r4Key;
   const { refetch, isFetched } = query;
   useFocusEffect(useCallback(() => {
     if (!identity.enabled || !inputValid) return;
@@ -201,9 +178,7 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
   const transient = query.isError && (status == null || status === 408 || status === 429 || status >= 500);
   if (identity.enabled && inputValid && (!query.isError || transient)) {
     for (const page of query.data?.pages ?? []) {
-      const pageTasks = page.source === 'legacy'
-        ? page.items.map(item => crewTaskFromWire(item))
-        : (page.items ?? []).map(crewTaskFromR4Summary);
+      const pageTasks = (page.items ?? []).map(crewTaskFromR4Summary);
       for (const item of pageTasks) {
         if (!item.crewId || item.crewId.toLowerCase() !== identity.user!.id.toLowerCase()) {
           foreign = true;
@@ -214,27 +189,12 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
           continue;
         }
         const key = item.assignmentId.toLowerCase();
-        if (isCrewResourceId(item.id) && !items.has(key)) {
-          let task = item;
-          for (const localDraft of [false, true]) {
-            const cached = client.getQueryData<CrewTask | null>([
-              'crew-task',
-              identity.scope,
-              environment,
-              task.projectId,
-              task.id,
-              localDraft,
-            ]);
-            task = crewTaskWithCachedLocation(task, cached, identity.user!.id);
-          }
-          if (page.source === 'legacy' || matchesCrewR4Filters(task, filters)) {
-            items.set(key, task);
-          }
+        if (isCrewResourceId(item.id) && !items.has(key) && matchesCrewR4Filters(item, normalizedFilters)) {
+          items.set(key, item);
         }
       }
     }
   }
-  const validationMessage = legacy.validationMessage ?? null;
   const error = !identity.enabled
     ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
     : validationMessage ?? (foreign
@@ -257,7 +217,6 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
     error,
     validationMessage,
     stale,
-    usingLegacy,
     tasks: !identity.enabled || !inputValid || foreign || (query.isError && !transient) ? [] : [...items.values()],
   };
 }
@@ -314,210 +273,6 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
   </Card>;
 }
 /** Mount children only after an owner-scoped detail read. A new sid unmounts old task UI. */
-type TaskBoundaryProps = { operational: false; localDraft?: boolean; retainPresentation?: boolean; localDraftFallback?: (task: CrewTask, refresh: () => void, refreshing: boolean) => React.ReactNode; children: (task: CrewTask, editorRevision: number, onlineSource?: CrewRepairPresentationSource, trace?: CrewTaskOpenTrace, revalidation?: { unavailable: boolean; refresh: () => void }) => React.ReactNode } |
-  { operational?: true; children: (task: OperationalCrewTask) => React.ReactNode };
-function isOperational(task: CrewTask): task is OperationalCrewTask { return !crewTaskActionBlock(task); }
-const onlineTaskReads = new WeakSet<CrewTask>();
-
-export function CrewTaskBoundary(props: TaskBoundaryProps) {
-  const router = useRouter();
-  const operational = props.operational !== false;
-  const localDraft = props.operational === false && props.localDraft === true;
-  const retainPresentation = props.operational === false && props.retainPresentation === true;
-  const [detailRead, setDetailRead] = useState<{ key: string; task: CrewTask; online: boolean } | null>(null);
-  const [focusRead, setFocusRead] = useState<{ task: CrewTask } | null>(null);
-  const currentFocusRead = useRef<typeof focusRead>(null);
-  const focusLifetime = useRef<object | null>(null);
-  const refreshSequence = useRef(0);
-  const [editorRevision, setEditorRevision] = useState(0);
-  const client = useQueryClient();
-  const pathname = usePathname();
-  const params = useLocalSearchParams<{ id?: string; projectId?: string; local?: string; signed?: string; openTrace?: string }>();
-  const explicitLocal = localDraft && (params.local === '1' || params.signed === '1');
-  const id = typeof params.id === 'string' ? params.id : '';
-  const needsProject = isCrewResourceId(id) && params.projectId == null;
-  const trace = useMemo(() => retainPresentation ? createCrewTaskOpenTrace(params.openTrace) : undefined,
-    [retainPresentation, params.openTrace, params.id, params.projectId]);
-  const inbox = useCrewInbox({}, false, needsProject, trace);
-  const matches = needsProject ? inbox.tasks.filter(t => t.id.toLowerCase() === id.toLowerCase()) : [];
-  const item = matches.length === 1 ? matches[0] : undefined;
-  const projectId = typeof params.projectId === 'string' ? params.projectId : item?.projectId ?? '';
-  const validIds = isCrewResourceId(id) && isCrewResourceId(projectId);
-  const queryKey = ['crew-task', inbox.scope, inbox.environment, projectId, id, localDraft, ...(explicitLocal ? [true] : [])];
-  const detailReadKey = JSON.stringify(queryKey);
-  const assertCurrent = () => {
-    const current = useAuthStore.getState();
-    if (!inbox.enabled || passwordSessionIdentity(current.token) !== inbox.scope ||
-        current.user?.id !== inbox.user?.id || current.user?.role_code !== RoleCode.REPAIR_CREW ||
-        current.user.must_change_password || !['AUTHENTICATED', 'REFRESHING'].includes(current.status) ||
-        (apiClient.defaults?.baseURL ?? '') !== inbox.environment) throw Error('crew_task_session_changed');
-  };
-  const query = useQuery({
-    queryKey, enabled: inbox.enabled && validIds, retry: false, gcTime: 30 * 60 * 1000,
-    refetchOnMount: false, structuralSharing: false,
-    queryFn: async ({ signal }) => {
-      assertCurrent();
-      if (explicitLocal) {
-        const owner = currentQueueIdentity();
-        if (!owner) throw Error('crew_editor_session_changed');
-        const saved = await readCrewEditorSource(owner, projectId, id, undefined, trace);
-        assertCurrent();
-        signal.throwIfAborted();
-        setDetailRead({ key: detailReadKey, task: saved, online: false });
-        return saved;
-      }
-      try {
-      trace?.mark('boundary-API-080-dispatch');
-      const endRead = trace?.begin('API-080');
-      const response = await getFieldInspectionTaskDetailReal(projectId, id, signal).finally(() => endRead?.());
-      trace?.mark('boundary-API-080-finished');
-      assertCurrent();
-      signal.throwIfAborted();
-      const endValidation = trace?.begin('detail-validation');
-      let detailTask: CrewTask;
-      try {
-        validateCrewTaskDetail(response.data, response.etag, projectId, id, inbox.user!.id);
-        detailTask = crewTaskFromWire({ id, projectId, crewId: response.data.assignedToUserId!, mode: response.data.mode ?? '',
-          status: response.data.status ?? '', version: response.data.version!, defectIds: [response.data.defectId], policyVersionId: null }, response.data, response.etag);
-      } finally { endValidation?.(); }
-      trace?.mark('online-authority-ready');
-      onlineTaskReads.add(detailTask);
-      setDetailRead({ key: detailReadKey, task: detailTask, online: true });
-      return detailTask;
-      } catch (error) {
-        // Revoke a previous snapshot after any definitive HTTP/contract denial.
-        // A later network failure must not resurrect it.
-        // TanStack cancels the read when its route unmounts. Cancellation says
-        // nothing about assignment validity and must not erase verified data.
-        const cancelled = signal.aborted;
-        if (!cancelled && localDraft && crewLocalReadUnavailable(error)) {
-          const owner = currentQueueIdentity();
-          if (owner) try {
-            const saved = await readCrewEditorSource(owner, projectId, id, undefined, trace);
-            assertCurrent();
-            signal.throwIfAborted();
-            setDetailRead({ key: detailReadKey, task: saved, online: false });
-            return saved;
-          } catch (savedError) {
-            if ((savedError as Error)?.message === 'field_assignment_reassigned') {
-              assertCurrent();
-              setDetailRead(null);
-              client.setQueryData(queryKey, null);
-              throw savedError;
-            }
-          }
-        }
-        if (!cancelled && !crewLocalReadUnavailable(error)) {
-          assertCurrent();
-          setDetailRead(null);
-          client.setQueryData(queryKey, null);
-        }
-        throw error;
-      }
-    },
-  });
-  const { refetch } = query;
-  const refresh = useCallback(() => {
-    const lifetime = focusLifetime.current;
-    const sequence = ++refreshSequence.current;
-    if (retainPresentation) {
-      currentFocusRead.current = null;
-      setFocusRead(null);
-    }
-    // When another observer owns the in-flight query, adopt only the completed
-    // scoped read, never the cache value that preceded it.
-    void refetch({ cancelRefetch: false }).then(result => {
-      if (!lifetime || focusLifetime.current !== lifetime || refreshSequence.current !== sequence) return;
-      if (!result.isSuccess || !result.data) {
-        if (result.isError && !crewLocalReadUnavailable(result.error)) setDetailRead(null);
-        return;
-      }
-      const online = onlineTaskReads.has(result.data);
-      setDetailRead({ key: detailReadKey, task: result.data, online });
-      if (retainPresentation && online) {
-        const read = { task: result.data };
-        currentFocusRead.current = read;
-        setFocusRead(read);
-      }
-    });
-  }, [detailReadKey, refetch, retainPresentation]);
-  useFocusEffect(useCallback(() => {
-    if (!inbox.enabled || !validIds) return;
-    focusLifetime.current = {};
-    trace?.focus();
-    refresh();
-    return () => {
-      focusLifetime.current = null;
-      currentFocusRead.current = null;
-      if (retainPresentation) setFocusRead(null);
-    };
-  }, [inbox.enabled, validIds, refresh, retainPresentation, trace]));
-  const task = inbox.enabled && validIds && (!query.isError || localDraft && crewLocalReadUnavailable(query.error)) ? query.data : undefined;
-  const verified = task && detailRead?.key === detailReadKey && detailRead.task === task ? detailRead : null;
-  const snapshot = retainPresentation && !explicitLocal && task && detailRead?.key === detailReadKey && detailRead.online &&
-    task.detail?.assignmentId === detailRead.task.detail?.assignmentId ? detailRead.task : null;
-  const onlineTask = verified?.online && (!retainPresentation ||
-    (focusRead?.task === verified.task && !query.isFetching && !query.isError && query.fetchStatus !== 'paused')) ? verified.task : undefined;
-  const actor = inbox.user?.id;
-  const onlineSource = useMemo(() => onlineTask && inbox.scope && actor ? {
-    task: onlineTask, identity: { actor, scope: inbox.scope, environment: inbox.environment, projectId, taskId: id },
-    isCurrent: retainPresentation ? () => {
-      if (!focusRead || currentFocusRead.current !== focusRead) return false;
-      const current = useAuthStore.getState();
-      return current.user?.id === actor && current.user.role_code === RoleCode.REPAIR_CREW && !current.user.must_change_password &&
-        ['AUTHENTICATED', 'REFRESHING'].includes(current.status) && passwordSessionIdentity(current.token) === inbox.scope &&
-        (apiClient.defaults?.baseURL ?? '') === inbox.environment;
-    } : undefined,
-  } : undefined, [onlineTask, inbox.scope, actor, inbox.environment, projectId, id, retainPresentation, focusRead]);
-  const retainTask = localDraft && !query.isFetching && !query.isError ? onlineTask : undefined;
-  useFocusEffect(useCallback(() => {
-    if (!retainTask || onlineSource?.isCurrent?.() === false) return;
-    const owner = currentQueueIdentity();
-    if (!owner) return;
-    const lifetime = new AbortController();
-    void retainCrewEditorSource(owner, retainTask, lifetime.signal, trace).then(changed => {
-      if (changed && !lifetime.signal.aborted) setEditorRevision(value => value + 1);
-    }).catch(() => {
-      // Offline status is independently read from verified durable storage.
-    });
-    return () => lifetime.abort();
-  }, [retainTask, trace, onlineSource]));
-  const executionRoute = /\/(progress|complete|repair-correction)$/.test(pathname);
-  const blocked = operational && executionRoute ? 'Chức năng thi công này chưa sẵn sàng. Xem các thao tác được hỗ trợ tại chi tiết nhiệm vụ.' : operational && task ? crewTaskActionBlock(task) : null;
-  const readUnavailable = crewLocalReadUnavailable(query.error) || query.fetchStatus === 'paused';
-  const reassigned = isCrewAssignmentEnded(query.error) || (query.error as Error | null)?.message === 'field_assignment_reassigned';
-  if (reassigned && pathname.endsWith('/field-review')) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Hồ sơ hiện trường" subtitle="" showBack fallbackRoute="/(crew)/tasks" />}>
-    <Card style={{ gap: spacing.sm }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        <MaterialIcons name="swap-horiz" size={24} color={colors.brandGold}/>
-        <Text style={[typography.titleMd, { flex: 1, color: colors.neutral }]} accessibilityRole="header" accessibilityLiveRegion="polite">{CREW_ASSIGNMENT_ENDED}</Text>
-      </View>
-      <Text style={[typography.bodyMd, { color: colors.secondary }]}>Lượt giao cũ đã đóng. Nháp và ảnh chưa gửi vẫn được giữ trên thiết bị.</Text>
-      <Button appearance="warm" variant="secondary" title="Xem nháp đã lưu" onPress={() => router.push({ pathname: CREW_SYNC_DETAILS, params: { section: 'drafts' } })}/>
-    </Card>
-  </SafeAreaScreen>;
-  const retryPresentation = refresh;
-  if (!task || blocked || (retainPresentation && !verified && !snapshot)) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Nhiệm vụ" subtitle="" showBack fallbackRoute="/(crew)/tasks" />}>
-    <Card style={{ gap: spacing.md, marginBottom: spacing.md }}>
-      <MaterialIcons name={readUnavailable ? 'cloud-off' : 'assignment'} size={28} color={colors.secondary} />
-      <Text style={[typography.titleLg, { color: colors.neutral }]}>{reassigned ? CREW_ASSIGNMENT_ENDED : blocked ? 'Chưa thể thao tác' : readUnavailable ? 'Chưa có dữ liệu để mở nhiệm vụ' : query.isError ? 'Chưa mở được nhiệm vụ' : 'Thông tin nhiệm vụ'}</Text>
-      <Text style={[typography.bodyMd, { color: colors.secondary }]}>{blocked ?? (!inbox.enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.' : !id ? 'Chưa chọn nhiệm vụ.' : !validIds ? 'Chưa xác định được dự án của nhiệm vụ. Chọn nhiệm vụ trong danh sách.' : readUnavailable ? 'Chưa kết nối được máy chủ và chưa có dữ liệu hợp lệ trong phiên này. Kết nối mạng rồi thử lại.' : query.isError ? crewReadError(query.error) : 'Đang tải nhiệm vụ…')}</Text>
-      {query.isError || readUnavailable ? <Button appearance="warm" variant="primary" title="Thử kết nối lại" loading={query.isFetching} disabled={query.isFetching} onPress={retainPresentation ? retryPresentation : () => { void query.refetch(); }} /> : inbox.enabled && validIds && !blocked && query.isFetching ? <ActivityIndicator color={colors.secondary} /> : null}
-    </Card>
-    {needsProject && !validIds ? <CrewInboxState inbox={inbox} /> : null}
-    <Button appearance="warm" variant="secondary" title="Danh sách nhiệm vụ" onPress={() => router.replace('/(crew)/tasks')} />
-  </SafeAreaScreen>;
-  return <React.Fragment key={`${inbox.environment}:${inbox.scope}:${projectId}:${id}`}>{props.operational === false
-    // Cached query objects may be structurally shared or survive a route remount.
-    // Only this mounted boundary's current online read enables online actions.
-    ? localDraft && props.localDraftFallback && ((readUnavailable && !snapshot) || (verified && !verified.online))
-      ? props.localDraftFallback(task, retainPresentation ? retryPresentation : () => { void refetch({ cancelRefetch: false }); }, query.isFetching)
-      : snapshot ? props.children(snapshot, editorRevision, onlineSource, trace,
-        onlineSource ? undefined : { unavailable: readUnavailable, refresh: retryPresentation })
-      : verified ? props.children(task, editorRevision, onlineSource, trace) : <ActivityIndicator color={colors.secondary} />
-    : verified?.online && isOperational(task) ? props.children(task) : null}</React.Fragment>;
-}
-
 export type TaskModeFilter = 'ALL' | 'NORMAL' | 'CONDITIONAL_FT' | 'MEASURE_ONLY';
 
 export const TASK_MODE_FILTERS: { key: TaskModeFilter; label: string }[] = [
@@ -660,7 +415,6 @@ export default function CrewTasksScreen() {
     mode: modeFilter === 'ALL' ? undefined : modeFilter,
     acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
   }, true);
-  const recoveryItems = useCrewFieldTaskRecovery()?.items ?? [];
   const asOf = inbox.query.data?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
@@ -672,10 +426,6 @@ export default function CrewTasksScreen() {
   // Apply presentation filters to the M01 pages loaded for the current session.
   const list = search.trim() === debouncedSearch ? inbox.tasks : [];
   const groups = crewTasksDueGroups(list, Date.now(), segment);
-  const localOnly = segment === 'active' && modeFilter === 'ALL' && statusFilter === 'ALL' && acceptance === 'ALL' && !search.trim() &&
-    (inbox.query.isPending || inbox.query.fetchStatus === 'paused' || crewLocalReadUnavailable(inbox.query.error))
-    ? recoveryItems.filter(item => item.state !== 'acknowledged' && !list.some(task => task.id === item.taskId && task.projectId === item.projectId))
-    : [];
   const tabCount = (key: TaskSegment) => {
     const cached = inbox.enabled ? (client.getQueryData?.<NonNullable<typeof inbox.query.data>>(
       ['crew-r4-inbox', inbox.scope ?? '', inbox.environment]) ?? inbox.query.data) : undefined;
@@ -688,7 +438,6 @@ export default function CrewTasksScreen() {
       search: debouncedSearch,
     };
     for (const page of cached?.pages ?? []) {
-      if (page.source === 'legacy') continue;
       for (const item of (page.items ?? []) as CrewR4TaskSummary[]) {
         if (item.crewId?.toLowerCase() === inbox.user?.id.toLowerCase() && isCrewResourceId(item.assignmentId) && isCrewResourceId(item.taskId)) {
           const mapped = crewTaskFromR4Summary(item);
@@ -698,7 +447,7 @@ export default function CrewTasksScreen() {
         }
       }
     }
-    return crewTaskTabCount(key, segment, list, cached?.pages.some(page => page.source !== 'legacy') ? [...assignments.values()] : undefined,
+    return crewTaskTabCount(key, segment, list, cached?.pages.length ? [...assignments.values()] : undefined,
       inbox.enabled && !inbox.query.isPending && search.trim() === debouncedSearch);
   };
   const ripple = { color: colors.overlay };
@@ -709,12 +458,7 @@ export default function CrewTasksScreen() {
   const nextDue = Math.min(...waiting.map(task => crewDueTime(task.due_label)));
   const closeTaskSheet = () => { setSelectedDetail(null); setReceivingOpen(false); };
   const openTask = (task: CrewTask) => {
-    if (inbox.usingLegacy) {
-      closeTaskSheet();
-      router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, ...crewTaskOpenParam('list') } });
-    } else {
-      setSelectedDetail({ id: task.id, projectId: task.projectId });
-    }
+    setSelectedDetail({ id: task.id, projectId: task.projectId });
   };
 
   return <View style={styles.screen}>
@@ -766,14 +510,6 @@ export default function CrewTasksScreen() {
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
       {inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
-      {localOnly.map(item => <Card key={item.assignmentId} style={styles.inboxPanel}>
-        <Text style={typography.labelSm}>{item.taskCode ? crewTaskDisplayCode({ id: item.taskId, wo_code: item.taskCode })
-          : `Tham chiếu nhiệm vụ ${displayCode(item.taskId)}`}</Text>
-        <Text style={typography.titleMd}>{fieldRecoveryTitle(item)}</Text>
-        <Text style={typography.bodyMd}>{fieldRecoverySummary(item)}</Text>
-        <Button appearance="warm" variant="secondary" title={item.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc'}
-          onPress={() => router.push(fieldRecoveryDestination(item))} />
-      </Card>)}
       {inbox.validationMessage ? null : inbox.query.isPending && inbox.enabled ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
@@ -783,7 +519,6 @@ export default function CrewTasksScreen() {
         : groups.map(group => <View key={group.label}>
           <View style={v2.groupHeading}><Text style={[typography.titleMd, v2.groupTitle, group.label === "Quá hạn" && v2.dueTextUrgent]}>{group.label}</Text><View style={v2.groupCount}><Text style={[typography.labelSm, v2.codeText]}>{group.tasks.length}</Text></View></View>
           {group.tasks.map(task => {
-            const recovery = fieldRecoveryForTask(recoveryItems, task);
             const tone = crewHomeModeTone(task.task_mode);
             const title = task.title || 'Nhiệm vụ hiện trường';
             const modeLabel = TASK_MODE_CHIP[task.task_mode].label;
@@ -803,14 +538,13 @@ export default function CrewTasksScreen() {
                 <Text style={[typography.labelSm, v2.codeText]}>{crewTaskDisplayCode(task, list)}</Text>
               </Pressable>
               <View style={v2.taskStatus}>
-                <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : recovery ? `Máy chủ · ${crewStatusLabel(task.status)}` : crewStatusLabel(task.status)} />
+                <CrewTaskStatus status={task.isHistory ? 'REJECTED' : task.status} label={task.isHistory ? 'Phân công đã từ chối' : crewStatusLabel(task.status)} />
               </View>
             </View>
             <CrewHomeTaskPressable accessibilityRole="button" accessibilityLabel={`Mở nhiệm vụ ${task.title || crewTaskDisplayCode(task, list)}`}
-              disabled={!recovery && !crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !recovery && !crewAssignmentCanOpen(task) }}
+              disabled={!crewAssignmentCanOpen(task)} accessibilityState={{ disabled: !crewAssignmentCanOpen(task) }}
               android_ripple={{ color: '#1A1D2029', foreground: true }} style={({ pressed }) => [v2.taskBody, pressed && v2.taskPressed]}
-              onPress={() => recovery && recovery.state !== 'acknowledged' ? router.push(fieldRecoveryDestination(recovery))
-                : crewAssignmentCanOpen(task) && openTask(task)}>
+              onPress={() => openTask(task)}>
               <View style={[v2.modeTile, { backgroundColor: dark ? colors.accentSubtle : tone.background }]}><MaterialIcons name={tone.icon} size={24} color={dark ? colors.accentText : tone.foreground} /></View>
               <View style={v2.taskInfo}>
               <Text style={[typography.titleMd, v2.taskTitle]}>{title}</Text>
@@ -823,18 +557,14 @@ export default function CrewTasksScreen() {
                   <Text style={[typography.caption, v2.dueText, task.due_urgency === 'urgent' && v2.dueTextUrgent]}>{dueLabel}</Text>
                 </View> : null}
               </View> : null}
-              {recovery ? <View>
-                <Text style={[typography.labelSm, v2.actionPromptText]}>{fieldRecoveryTitle(recovery)}</Text>
-                <Text style={[typography.caption, v2.muted]}>{fieldRecoverySummary(recovery)}</Text>
-              </View> : null}
               <View style={v2.locationRow}><MaterialIcons name="place" size={14} color={colors.secondary} /><Text style={[typography.bodyMd, v2.locationText]}>{crewTaskLocationLabel(task)}</Text></View>
               <View style={v2.taskMetadata}>
               {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
               {task.defect_type_code || (task.batch_size ?? 0) > 1 || ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, (task.batch_size ?? 0) > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, ['NORMAL', 'CONDITIONAL_FT'].includes(task.rawMode) ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}
               </View>
               <View style={v2.taskCardFooter}>
-                <View style={v2.footerLeftMeta}>{!recovery && eventLabel ? <Text style={[typography.caption, v2.acceptance]}>{eventLabel}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
-                <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>{recovery && recovery.state !== 'acknowledged' ? recovery.recordId ? 'Mở gói trong hàng đợi' : 'Tiếp tục công việc' : 'Chi tiết'}</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
+                <View style={v2.footerLeftMeta}>{eventLabel ? <Text style={[typography.caption, v2.acceptance]}>{eventLabel}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
+                <View style={v2.actionPrompt}><Text style={[typography.caption, v2.actionPromptText]}>Chi tiết</Text><MaterialIcons name="chevron-right" size={18} color={colors.secondary} /></View>
               </View>
               </View>
             </CrewHomeTaskPressable>

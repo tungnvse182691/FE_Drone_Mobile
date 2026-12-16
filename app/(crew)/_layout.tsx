@@ -5,9 +5,8 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
-import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { warmColors as colors } from '../../src/design-tokens';
-import { useFastTrackP1AutoSync } from '../../src/hooks/useFastTrackP1AutoSync';
 
 const CREW_TABS = [
   { icon: 'home', iconFamily: 'material' as const, label: 'Trang chủ', route: '/(crew)/home' },
@@ -20,17 +19,7 @@ const CREW_TABS = [
       '/(crew)/tasks',
       '/(crew)/notifications',
       '/(crew)/wo-detail',
-      CREW_EXECUTION_TIMELINE,
-      '/(crew)/navigation',
       '/(crew)/task-map',
-      '/(crew)/progress',
-      '/(crew)/report-defect',
-      '/(crew)/viewfinder',
-      '/(crew)/field-review',
-      CREW_FIELD_DISCOVERY,
-      '/(crew)/complete',
-      '/(crew)/repair-correction',
-      '/(crew)/receiving',
     ],
   },
   { icon: 'sync', iconFamily: 'material' as const, label: 'Đồng bộ', route: CREW_SYNC, activePrefixes: [CREW_SYNC, CREW_SYNC_DETAILS] },
@@ -38,7 +27,6 @@ const CREW_TABS = [
 ];
 
 export default function CrewLayout() {
-  useFastTrackP1AutoSync();
   const pathname = usePathname();
   const normalizedPath = pathname === '/' ? '' : pathname;
   const activeRoute = normalizedPath.startsWith('/(crew)')
@@ -48,14 +36,9 @@ export default function CrewLayout() {
   return (
     <ProviderInsetScreens>
       <StatusBar style="dark" />
-      <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
+      <CrewScreenShell hideDock={activeRoute === '/(crew)/task-map'}>
         <View style={styles.stackArea}>
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="field-discovery" dangerouslySingular={(_name, params) => params?.projectId && params?.id
-              ? `${params.projectId}:${params.id}:${params.observationId ?? 'new'}` : undefined} />
-            <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id
-              ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
-          </Stack>
+          <Stack screenOptions={{ headerShown: false }} />
         </View>
         <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.background }}>
           <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew"

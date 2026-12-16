@@ -6,23 +6,92 @@ import { useRouter } from 'expo-router';
 import { CREW_WO_DETAIL } from '../../constants/routes';
 import { MaterialIcons } from '@expo/vector-icons';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
-import { readAssignedFieldFacts, currentQueueIdentity, crewReadGuard } from '../../api/crewSafetyWorkflow';
-import { sameQueueIdentity } from '../../offline/upload-queue';
+import { classifyCrewR4Error, getCrewTaskBundleR4, getCrewTaskDetailR4, type CrewR4TaskSummary, type M05CrewTaskBundleResponse } from '../../api/crewTaskR4Api';
+import { isCrewResourceId } from '../../api/crewApi';
+import { buildCrewR4AccountScope, openDefaultCrewR4SqlitePort, readCrewR4OfflineBundle } from '../../api/crewTaskR4BundleStore';
+import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
+import { useAuthStore } from '../../store/auth';
 import { crewDefectCoordinates, crewRouteCoordinates } from '../../utils/crew-map-geometry';
-import { RoadGuardMapLibre } from '../map/RoadGuardMapLibre';
-import { crewTaskLocationMarkers } from '../../utils/crew-task-location';
+import { RoadGuardMapLibre, type MapMarker } from '../map/RoadGuardMapLibre';
 import { CrewLocationDirections } from './CrewLocationDirections';
+
+function canReadSavedGeometry(error: unknown) {
+  const failure = classifyCrewR4Error(error);
+  return failure.code !== 'assignment_revoked' && (failure.status == null || failure.status >= 500);
+}
+
+function mapFacts(task: CrewR4TaskSummary, defects: M05CrewTaskBundleResponse['defects'], bundle?: M05CrewTaskBundleResponse) {
+  const markers: MapMarker[] = [];
+  const seen = new Set<string>();
+  for (const defect of defects ?? []) {
+    const point = crewDefectCoordinates(defect.point);
+    if (!point || seen.has(defect.defectId)) continue;
+    seen.add(defect.defectId);
+    markers.push({ id: `defect:${defect.defectId}`, title: 'Vị trí hư hỏng', coordinate: [point.longitude, point.latitude], type: 'defect' });
+  }
+  for (const target of bundle?.verificationTargets ?? []) {
+    const point = crewDefectCoordinates(target);
+    if (!point || seen.has(target.defectId ?? '')) continue;
+    markers.push({ id: `target:${target.pointId}`, title: 'Điểm xác minh', coordinate: [point.longitude, point.latitude], type: 'survey' });
+  }
+  const coordinates = bundle ? crewRouteCoordinates({ wgs84Geometry: { type: 'LineString', coordinates: bundle.route?.centerline } }) : [];
+  return { task, markers, coordinates };
+}
+
+async function readMapFacts(owner: QueueIdentity, projectId: string, taskId: string, allowSaved: boolean) {
+  const assertCurrent = () => {
+    if (!sameQueueIdentity(owner)) throw Error('crew_session_changed');
+  };
+  const owned = (task?: CrewR4TaskSummary) => task?.crewId === owner.actor && task.projectId === projectId && task.taskId === taskId;
+  const readSaved = async () => {
+    const port = await openDefaultCrewR4SqlitePort();
+    assertCurrent();
+    const scope = buildCrewR4AccountScope({ actorId: owner.actor, environment: owner.environment, role: owner.role });
+    const record = await readCrewR4OfflineBundle(port, scope, projectId, taskId);
+    assertCurrent();
+    return owned(record?.bundle.task) ? record?.bundle : undefined;
+  };
+  assertCurrent();
+  const detail = await getCrewTaskDetailR4(projectId, taskId).catch(async error => {
+    assertCurrent();
+    if (!allowSaved || !canReadSavedGeometry(error)) throw error;
+    const saved = await readSaved();
+    if (!saved) throw error;
+    return { data: { ...saved.task, defects: saved.defects, packageId: saved.task.packageId ?? null }, saved };
+  });
+  assertCurrent();
+  const task = detail.data;
+  if (!owned(task)) throw Error('assignment_revoked');
+  if ('saved' in detail) return mapFacts(task, task.defects, detail.saved);
+  // An OFFERED M05 is a preparation request. The map only reads M02 in this state.
+  if (!['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUBMITTED', 'COMPLETED'].includes(task.state)) return mapFacts(task, task.defects);
+  const matches = (bundle: M05CrewTaskBundleResponse) => owned(bundle.task) &&
+    bundle.task.assignmentId === task.assignmentId && bundle.task.version === task.version &&
+    bundle.route?.routeId === task.routeId;
+  const bundle = await getCrewTaskBundleR4(projectId, taskId, task.assignmentId).then(result => result.data).catch(async error => {
+    assertCurrent();
+    if (!allowSaved || !canReadSavedGeometry(error)) {
+      if (!allowSaved || classifyCrewR4Error(error).code === 'assignment_revoked') throw error;
+      return undefined;
+    }
+    return readSaved();
+  });
+  assertCurrent();
+  return mapFacts(task, task.defects, bundle && matches(bundle) ? bundle : undefined);
+}
 
 /** Read-only assigned task map. Source geometry and current assignment remain server authority. */
 export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: string }) {
   const router = useRouter();
   const { width, fontScale, height } = useWindowDimensions();
   const compactActions = width / fontScale < 360;
+  useAuthStore(state => state.token);
+  useAuthStore(state => state.user);
+  useAuthStore(state => state.status);
   const [identity] = useState(currentQueueIdentity);
-  const [facts, setFacts] = useState<Awaited<ReturnType<typeof readAssignedFieldFacts>> | null>(null);
+  const [facts, setFacts] = useState<Awaited<ReturnType<typeof readMapFacts>> | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  const [selectedSegment, setSelectedSegment] = useState<string | null>(null);
   const sequence = useRef(0);
 
   const [sheetHeight, setSheetHeight] = useState(240);
@@ -102,30 +171,31 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
   ).current;
 
   const read = async () => {
-    if (!identity) return;
+    if (!identity || identity.role !== 'REPAIR_CREW') return;
+    if (!isCrewResourceId(projectId) || !isCrewResourceId(taskId)) {
+      setError('Thiếu mã nhiệm vụ hoặc dự án hợp lệ.');
+      setBusy(false);
+      return;
+    }
     const n = ++sequence.current;
-    setBusy(true); setFacts(null); setError(''); setSelectedSegment(null);
+    setBusy(true); setFacts(null); setError('');
     try {
-      const result = await readAssignedFieldFacts(identity, projectId, taskId);
-      crewReadGuard(identity);
-      if (n === sequence.current) setFacts(result);
+      const result = await readMapFacts(identity, projectId, taskId, true);
+      if (n === sequence.current && sameQueueIdentity(identity)) setFacts(result);
     } catch (e) {
       if (n === sequence.current && sameQueueIdentity(identity)) {
         const status = (e as { response?: { status?: number } })?.response?.status;
-        const changed = ['crew_task_changed', 'crew_location_references_changed', 'geometry_source_changed'].includes((e as Error)?.message);
+        const changed = classifyCrewR4Error(e).code === 'assignment_revoked';
         setError(status === 401 ? 'Phiên đã hết hạn.' : status === 403 ? 'Không có quyền đọc nhiệm vụ.' : status === 404 ? 'Nhiệm vụ không còn tồn tại.' : status === 409 || changed ? 'Dữ liệu nhiệm vụ đã thay đổi. Vui lòng tải lại.' : 'Chưa tải được bản đồ. Vui lòng thử lại.');
       }
     } finally { if (n === sequence.current) setBusy(false); }
   };
   useEffect(() => { void read(); return () => { sequence.current++; }; }, []);
-  try { if (!identity) return null; crewReadGuard(identity); } catch { return null; }
-  const target = crewDefectCoordinates(facts?.defectTarget);
-  const source = selectedSegment ? facts?.geometry?.segments.find(s => s.id === selectedSegment) : facts?.geometry?.route;
-  const coordinates = source ? crewRouteCoordinates(source) : [];
-  const markers = crewTaskLocationMarkers(target, facts?.locationReferences);
+  if (!identity || identity.role !== 'REPAIR_CREW' || !sameQueueIdentity(identity)) return null;
+  const coordinates = facts?.coordinates ?? [];
+  const markers = facts?.markers ?? [];
   const center = coordinates[0] ?? markers[0]?.coordinate;
-  const locationHeading = target ? 'Vị trí hư hỏng'
-    : markers.length ? `${markers.length} điểm GPS tham khảo` : 'Chưa có dữ liệu vị trí';
+  const locationHeading = markers.length ? `${markers.length} điểm GPS nhiệm vụ` : 'Chưa có dữ liệu vị trí';
   const showSheet = Boolean(facts);
   const visibleSheetHeight = showSheet
     ? (isCollapsed ? collapsedHeaderHeightRef.current : sheetHeight)
@@ -142,19 +212,15 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
       <Pressable accessibilityRole="button" accessibilityLabel="Tải lại bản đồ" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void read()} style={({ pressed }) => [styles.refresh, pressed && styles.pressed, busy && styles.disabled]}><MaterialIcons name="refresh" size={22} color={colors.neutral} />{!compactActions ? <Text style={styles.headerAction}>Tải lại</Text> : null}</Pressable>
     </View>
     {busy ? <View style={styles.center}><View style={styles.statePanel}><ActivityIndicator color={colors.brandGold} /><View style={styles.stateCopy}><Text style={styles.heading}>Đang tải bản đồ…</Text><Text style={styles.hint}>Đang đọc vị trí và hình học từ hồ sơ nhiệm vụ.</Text></View></View></View> : error ? <View style={styles.center}><View style={styles.statePanel}><MaterialIcons name="error-outline" size={28} color={colors.secondary} /><View style={styles.stateCopy}><Text style={styles.heading}>Chưa thể hiển thị bản đồ</Text><Text accessibilityRole="alert" style={styles.body}>{error}</Text></View></View></View> : <>
-      {facts?.geometry ? <View style={styles.selector}><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choices}>
-        {[{ id: null, label: 'Tuyến' }, ...facts.geometry.segments.map(s => ({ id: s.id, label: `Đoạn ${s.sequence}` }))].map(choice => <Pressable key={choice.id ?? 'route'} accessibilityRole="button" accessibilityState={{ selected: selectedSegment === choice.id }} onPress={() => setSelectedSegment(choice.id)} style={[styles.choice, selectedSegment === choice.id && styles.active]}><Text style={[styles.actionLabel, selectedSegment === choice.id && styles.activeLabel]}>{choice.label}</Text></Pressable>)}
-      </ScrollView></View> : null}
       <View style={styles.mapStage}>
         <View style={styles.canvas}>
           {center ? (
             <RoadGuardMapLibre
               appearance="crew"
-              key={selectedSegment ?? 'route'}
               style={styles.canvas}
               center={center}
               routeCoordinates={coordinates}
-              fitTo={markers.some(marker => marker.type === 'survey') ? 'all' : 'route'}
+              fitTo={markers.length ? 'all' : 'route'}
               controlsBottomOffset={visibleSheetHeight}
               fitPadding={{ top: 24, bottom: visibleSheetHeight + 24, left: 48 }}
               markers={markers}
@@ -223,8 +289,7 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
                   <MaterialIcons name="place" size={22} color={colors.secondary} accessible={false} />
                   <View style={styles.title}>
                     <Text style={styles.sourceLabel}>{locationHeading}</Text>
-                    {!target && markers.length > 0 ? <Text style={styles.hint}>Dùng các điểm này để dẫn đường và đối chiếu vị trí hư hỏng tại hiện trường.</Text> : null}
-                    {center && !coordinates.length ? <Text style={styles.hint}>{facts?.geometry ? 'Chưa có đường tuyến cho phần đang chọn.' : 'Tuyến chưa sẵn sàng.'}</Text> : null}
+                    {center && !coordinates.length ? <Text style={styles.hint}>Chưa có đường tuyến cho nhiệm vụ này.</Text> : null}
                   </View>
                   <View style={styles.togglePill}>
                     <MaterialIcons name="keyboard-arrow-down" size={20} color={colors.neutral} />
@@ -241,12 +306,17 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
               importantForAccessibility={isCollapsed ? 'no-hide-descendants' : 'auto'}
             >
               <CrewLocationDirections
-                projectId={projectId}
-                taskId={taskId}
-                assignmentId={facts.assignmentId}
-                etag={facts.etag}
-                target={target}
-                references={facts.locationReferences}
+                markers={markers}
+                revalidate={async marker => {
+                  const fresh = marker.type === 'defect'
+                    ? await getCrewTaskDetailR4(projectId, taskId).then(({ data }) => mapFacts(data, data.defects))
+                    : await readMapFacts(identity, projectId, taskId, false);
+                  return sameQueueIdentity(identity) && fresh.task.crewId === identity.actor &&
+                    fresh.task.projectId === projectId && fresh.task.taskId === taskId &&
+                    fresh.task.assignmentId === facts.task.assignmentId && fresh.task.version === facts.task.version &&
+                    fresh.markers.some(point => point.id === marker.id &&
+                      point.coordinate.every((value, index) => value === marker.coordinate[index]));
+                }}
               />
             </ScrollView>
           </SheetContainer>
@@ -300,18 +370,12 @@ const styles = StyleSheet.create({
   heading: { ...typography.titleMd, color: colors.neutral },
   body: { ...typography.bodyMd, color: colors.secondary },
   refresh: { minHeight: 48, minWidth: 48, paddingHorizontal: 8, paddingVertical: 10, gap: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  actionLabel: { ...typography.labelLg, color: colors.secondary },
-  activeLabel: { color: colors.accentText },
   pressed: { backgroundColor: colors.accentSoft },
   disabled: { opacity: 0.5 },
   canvas: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.background },
   statePanel: { width: '100%', maxWidth: 420, padding: 16, gap: 12, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
   stateCopy: { gap: 8 },
-  selector: { borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surfaceWarm },
-  choices: { paddingHorizontal: 16, paddingVertical: 8, gap: 8 },
-  choice: { minHeight: 48, minWidth: 48, paddingHorizontal: 16, paddingVertical: 12, justifyContent: 'center', borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface },
-  active: { borderColor: colors.accentBorder, backgroundColor: colors.accentSoft },
   sourceLabel: { ...typography.labelLg, color: colors.neutral },
   hint: { ...typography.caption, color: colors.secondary },
 });

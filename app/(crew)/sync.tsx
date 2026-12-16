@@ -9,12 +9,15 @@ import { AppHeader } from '../../src/components/AppHeader';
 import { Card } from '../../src/components/Card';
 import { initDatabase, openDatabase } from '../../src/offline/database';
 import { decodeOutboxPayload, currentQueueIdentity, sameQueueIdentity, createQueueReader, type QueueIdentity, type OutboxItem } from '../../src/offline/upload-queue';
-import { isLegacyRepairQueueEntry } from '../../src/api/crewApi';
+import { isCrewResourceId, isLegacyRepairQueueEntry } from '../../src/api/crewApi';
 import { useAuthStore } from '../../src/store/auth';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { CrewOfflinePanel } from '../../src/components/crew/CrewOfflinePanel';
+import { listStoredCrewR4Tasks, type CrewR4SqlitePort } from '../../src/api/crewTaskR4BundleStore';
+import { openOfflineJournal, type OfflineJournalRecord } from '../../src/api/crewOfflineJournal';
+import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
+import { crewTaskDisplayCode } from '../../src/utils/display-code';
 import { CrewLocalDraftPanel } from '../../src/components/crew/CrewLocalDraftPanel';
-import { CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_SYNC, CREW_SYNC_DETAILS, CREW_WO_DETAIL } from '../../src/constants/routes';
 
 const OUTBOX_KIND_LABELS: Record<string, string> = {
   // Canonical — Phần 5.3 (bộ 6 OfflineOperationKind)
@@ -52,17 +55,19 @@ export function crewSyncPayload(item: OutboxItem): Record<string, unknown> {
 
 export type CrewSyncSection = 'overview' | 'queue' | 'downloads' | 'drafts' | 'device' | 'legacy';
 const SECTION_TITLES: Record<CrewSyncSection, string> = { overview: 'Đồng bộ dữ liệu', queue: 'Hàng đợi & lịch sử', downloads: 'Bản tải & khôi phục', drafts: 'Hồ sơ trên thiết bị', device: 'Thiết bị & nhật ký', legacy: 'Hồ sơ cũ cần đối soát' };
-export default function CrewSyncScreen({ section = 'overview', recordId }: { section?: CrewSyncSection; recordId?: string }) {
+export default function CrewSyncScreen({ section = 'overview' }: { section?: CrewSyncSection }) {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
   const identity=currentQueueIdentity();
   if(!identity||identity.role!=='REPAIR_CREW')return <SafeAreaScreen appearance="crew" header={<AppHeader title="Đồng bộ" subtitle="" />}><View style={styles.sessionNotice}><MaterialIcons name="lock-outline" size={24} color={colors.secondary}/><Text style={styles.sessionText}>Cần phiên đội sửa chữa hợp lệ.</Text></View></SafeAreaScreen>;
-  return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} recordId={recordId} />;
+  return <CrewSyncContent key={JSON.stringify(identity)} identity={identity} section={section} />;
 }
-function CrewSyncContent({ identity, section = 'overview', recordId }: { identity: QueueIdentity; section?: CrewSyncSection; recordId?: string }) {
+function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueIdentity; section?: CrewSyncSection }) {
   const router = useRouter();
   const [legacyError, setLegacyError] = useState<string | null>(null);
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
+  const [signedRows, setSignedRows] = useState<OfflineJournalRecord[]>([]);
+  const [storedTasks, setStoredTasks] = useState<Awaited<ReturnType<typeof listStoredCrewR4Tasks>>>([]);
   const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
@@ -92,13 +97,21 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
 
   const reload = useCallback(async () => {
     if (!db || !active()) return;
-    try {
-      const rows = await reader.read(db);
-      if (rows && active()) { setOutboxRows(rows); setLegacyError(null); }
-    } catch {
-      if (active()) setLegacyError('Không đọc được hồ sơ cũ. Dữ liệu vẫn được giữ trên máy.');
+    const [outbox, signed, stored] = await Promise.allSettled([
+      reader.read(db),
+      openOfflineJournal(identity, db).then(journal => journal.list()),
+      listStoredCrewR4Tasks(db as unknown as CrewR4SqlitePort, {
+        actorId: identity.actor, environment: identity.environment, role: identity.role,
+      }),
+    ]);
+    if (active()) {
+      if (outbox.status === 'fulfilled' && outbox.value) setOutboxRows(outbox.value);
+      if (signed.status === 'fulfilled') setSignedRows(signed.value);
+      if (stored.status === 'fulfilled') setStoredTasks(stored.value);
+      setLegacyError([outbox, signed, stored].some(result => result.status === 'rejected')
+        ? 'Chưa đọc được toàn bộ hồ sơ. Dữ liệu vẫn được giữ trên máy.' : null);
     }
-  }, [db, reader, active]);
+  }, [db, reader, active, identity]);
 
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
@@ -125,15 +138,36 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
           </Pressable>
         </View>
 
-        {['overview', 'queue', 'downloads', 'device'].includes(section) ? <CrewOfflinePanel identity={identity} refreshSignal={panelRefreshSignal} section={section as 'overview' | 'queue' | 'downloads' | 'device'} recordId={recordId} /> : null}
+        {['overview', 'queue', 'downloads'].includes(section) ? <Card style={styles.support}>
+          <Text style={styles.sectionTitle}>Nhiệm vụ R4 đã lưu</Text>
+          <Text style={styles.caption}>Mở nhiệm vụ để kiểm tra tệp và đối soát tiến độ đồng bộ.</Text>
+          {storedTasks.filter(task => isCrewResourceId(task.projectId) && isCrewResourceId(task.taskId)).map(crewTaskFromR4Summary).map(task =>
+            <Pressable key={JSON.stringify([task.projectId, task.id])} accessibilityRole="button"
+              style={styles.supportRow} onPress={() => {
+                if (active()) router.push({ pathname: CREW_WO_DETAIL, params: { projectId: task.projectId, id: task.id } });
+              }}>
+              <View style={styles.supportIcon}><MaterialIcons name="folder-open" size={22} color={colors.accentText} /></View>
+              <View style={styles.rowBody}>
+                <Text style={styles.label}>{task.title}</Text>
+                <Text style={styles.caption}>{crewTaskDisplayCode(task)}</Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+            </Pressable>)}
+          {db && !storedTasks.length ? <Text style={styles.caption}>Chưa có gói nhiệm vụ R4 trên thiết bị.</Text> : null}
+        </Card> : null}
         {section === 'overview' || section === 'drafts' ? <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} overview={section === 'overview'} /> : null}
-        {section === 'legacy' || (section === 'overview' && outboxRows.length > 0) ? <Card style={styles.support}>
+        {section === 'device' ? <Card style={styles.support}>
+          <Text style={styles.sectionTitle}>Nhật ký đã lưu</Text>
+          <Text style={styles.caption}>Đăng ký thiết bị và ký hồ sơ trong chi tiết nhiệm vụ R4.</Text>
+          <Text style={styles.caption}>{signedRows.length} mục nhật ký trên thiết bị</Text>
+        </Card> : null}
+        {section === 'legacy' || (section === 'overview' && (outboxRows.length > 0 || signedRows.length > 0)) ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Hỗ trợ và khôi phục</Text>
-          {outboxRows.length > 0 ? <>
+          {outboxRows.length > 0 || signedRows.length > 0 ? <>
             {section === 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ cũ cần đối soát"
               style={styles.supportRow} onPress={() => { if (active()) router.push({pathname: CREW_SYNC_DETAILS, params: {section: 'legacy'}}); }}>
               <View style={styles.supportIcon}><MaterialIcons name="history" size={22} color={colors.accentText} /></View>
-              <Text style={[styles.label, styles.rowBody]}>Hồ sơ cũ cần đối soát ({outboxRows.length})</Text>
+              <Text style={[styles.label, styles.rowBody]}>Lịch sử trên thiết bị ({outboxRows.length + signedRows.length})</Text>
               <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
             </Pressable> : null}
             {section === 'legacy' ? <View style={styles.legacyList}>
@@ -143,6 +177,12 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
                 <Text style={styles.caption}>{crewQueueStateLabel(row.stored_status ?? row.status)}</Text>
                 {row.last_error ? <Text style={styles.caption}>Lần xử lý trước chưa hoàn tất.</Text> : null}
                 {!/^[a-f0-9]{64}$/i.test(row.checksum_sha256 ?? '') ? <Text style={styles.caption}>Cần kiểm tra tính toàn vẹn của hồ sơ.</Text> : null}
+              </View>)}
+              {signedRows.map(row => <View key={`signed:${row.id}`} style={styles.legacyItem}>
+                <Text style={styles.label}>Nhật ký đã lưu</Text>
+                <Text style={styles.caption}>{row.phase === 'RECONCILED' ? 'Đã đối soát' :
+                  row.phase === 'RECEIVED' ? 'Có phản hồi, chờ đối soát' :
+                  row.phase === 'PREPARED' ? 'Đã chuẩn bị trên máy' : crewQueueStateLabel(row.phase)}</Text>
               </View>)}
             </View> : null}
           </> : section === 'legacy' && !legacyError ? <Text style={styles.caption}>Chưa có hồ sơ cũ cần đối soát.</Text> : null}

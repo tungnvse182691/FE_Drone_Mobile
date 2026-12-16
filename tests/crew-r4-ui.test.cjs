@@ -941,19 +941,19 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
 
   // 4. ACCEPTED + OFFLINE_READY for each kind (SURVEY, MEASURE, FIELD, NORMAL)
   const expectedByKind = [
-    ['SURVEY', 'Mở chuyến khảo sát', '/(crew)/field-discovery'],
-    ['MEASURE', 'Đo tại hiện trường', '/(crew)/field-review'],
-    ['FIELD', 'Xác minh điểm', '/(crew)/field-review'],
-    ['NORMAL', 'Xem gói sửa chữa', '/(crew)/progress'],
+    ['SURVEY', 'Mở chuyến khảo sát'],
+    ['MEASURE', 'Đo tại hiện trường'],
+    ['FIELD', 'Xác minh điểm'],
+    ['NORMAL', 'Xem gói sửa chữa'],
   ];
-  for (const [kind, expectedLabel, expectedRoute] of expectedByKind) {
+  for (const [kind, expectedLabel] of expectedByKind) {
     const resolved = panelMod.resolveCrewR4PrimaryAction(
       { state: 'ACCEPTED', kind, actions: ['WORK'] },
       { offlineReady: true },
     );
     assert.equal(resolved.kind, 'work');
     assert.equal(resolved.label, expectedLabel);
-    assert.equal(resolved.route, expectedRoute);
+    assert.equal(resolved.route, undefined, 'R4 work opens inline');
 
     h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
       projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',

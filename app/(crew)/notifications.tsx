@@ -12,11 +12,12 @@ import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { colors as semanticColors, warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewNotificationPresentation, type CrewNoticeAppearance } from '../../src/components/crew/notificationPresentation';
 import { apiClient } from '../../src/api/client';
-import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../../src/api/crewApi';
-import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
+import { isCrewResourceId } from '../../src/api/crewApi';
+import { classifyCrewR4Error, getCrewTaskDetailR4 } from '../../src/api/crewTaskR4Api';
+import { CREW_ASSIGNMENT_ENDED } from '../../src/api/crewAssignmentAuthority';
 import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice';
 import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
-import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
+import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
 import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { crewDateTime, useCrewIdentity } from './tasks';
@@ -31,6 +32,18 @@ const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<t
   overdue: { icon: 'alarm', accent: semanticColors.error, ink: semanticColors.error },
   general: { icon: 'notifications-none', accent: semanticColors.secondary, ink: semanticColors.secondary },
 };
+
+function isR4AssignmentEnded(error: unknown) {
+  return classifyCrewR4Error(error).code === 'assignment_revoked';
+}
+
+async function verifyNoticeTask(owner: QueueIdentity, target: MobileNotificationTarget) {
+  if (!isCrewResourceId(target.projectId) || !isCrewResourceId(target.taskId)) throw Error('crew_notice_target_invalid');
+  const { data } = await getCrewTaskDetailR4(target.projectId, target.taskId);
+  if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
+  if (data.projectId !== target.projectId || data.taskId !== target.taskId ||
+      data.crewId !== owner.actor) throw Error('assignment_revoked');
+}
 
 export default function CrewNotifications() {
   const { scope, enabled } = useCrewIdentity();
@@ -60,16 +73,14 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
       if (target?.kind !== 'crew-assignment-ended') return { target, ended: false };
       let ended = false;
       try {
-        const task = await getFieldInspectionTaskDetailReal(target.projectId, target.taskId);
-        validateCrewTaskDetail(task.data, task.etag, target.projectId, target.taskId, owner.actor);
+        await verifyNoticeTask(owner, target);
       } catch (error) {
-        if (!isCrewAssignmentEnded(error)) throw error;
+        if (!isR4AssignmentEnded(error)) throw error;
         ended = true;
       }
       if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
       if (ended) {
-        void client.invalidateQueries({ queryKey: ['crew-inbox', owner.scope] });
-        void client.invalidateQueries({ queryKey: ['crew-task', owner.scope, owner.environment, target.projectId, target.taskId] });
+        void client.invalidateQueries({ queryKey: ['crew-r4-inbox', owner.scope, owner.environment] });
       }
       return { target, ended };
     },
@@ -82,9 +93,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     mutationFn: async ({ target }: { selection: { id: string }; target: MobileNotificationTarget; openTrace?: string }) => {
       const owner = currentQueueIdentity();
       if (!owner || owner.role !== 'REPAIR_CREW') throw Error('crew_notice_session_invalid');
-      const task = await getFieldInspectionTaskDetailReal(target.projectId, target.taskId);
-      if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
-      validateCrewTaskDetail(task.data, task.etag, target.projectId, target.taskId, owner.actor);
+      await verifyNoticeTask(owner, target);
       return owner;
     },
     onSuccess: (owner, { selection, target, openTrace }) => {
@@ -96,7 +105,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const codePeers = items.map(item => typeof item.metadata?.taskCode === 'string' ? item.metadata.taskCode : null);
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
-  const openingDenied = isCrewAssignmentEnded(opening.error);
+  const openingDenied = isR4AssignmentEnded(opening.error);
   const canOpenTask = target && !openingDenied &&
     (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Thông báo" subtitle="" showBack fallbackRoute={CREW_TASKS} />}>

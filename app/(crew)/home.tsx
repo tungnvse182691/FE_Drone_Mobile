@@ -18,7 +18,6 @@ import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { useCrewInbox, CrewInboxState, CrewReceivingChoices, TASK_MODE_CHIP, crewStatusLabel, crewDateTime } from './tasks';
 import { crewAssignmentCanOpen, crewTaskIsComplete, type CrewTask } from '../../src/api/crewApi';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
-import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { CREW_NOTIFICATIONS } from '../../src/constants/routes';
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -80,12 +79,7 @@ export default function CrewHomeScreen() {
   const [receivingOpen, setReceivingOpen] = useState(false);
   const closeTaskSheet = () => { setSelectedDetail(null); setReceivingOpen(false); };
   const openTask = (task: CrewTask) => {
-    if (inbox.usingLegacy) {
-      closeTaskSheet();
-      router.push({ pathname: '/(crew)/wo-detail', params: { id: task.id, projectId: task.projectId, ...crewTaskOpenParam('home') } });
-    } else {
-      setSelectedDetail({ id: task.id, projectId: task.projectId });
-    }
+    setSelectedDetail({ id: task.id, projectId: task.projectId });
   };
 
   useEffect(() => {
@@ -378,7 +372,7 @@ export default function CrewHomeScreen() {
               ) : null}
               {dayTasks.map((task) => {
                 const tone = crewHomeModeTone(task.task_mode);
-                const canOpen = inbox.usingLegacy ? crewAssignmentCanOpen(task) : Boolean(task.projectId && task.version);
+                const canOpen = crewAssignmentCanOpen(task);
                 return (
                   <CrewHomeTaskPressable
                     key={task.assignmentId || task.id}

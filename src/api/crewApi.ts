@@ -367,7 +367,7 @@ export interface CrewListQuery {
   acceptance?: 'PENDING' | 'ACCEPTED' | 'REJECTED'; search?: string; limit?: number;
 }
 /** Canonical query context. Rejected history cannot be filtered by current task facts. */
-function inspectCrewListQuery(query: CrewListQuery = {}): { filters: CrewListQuery; validationMessage: string | null } {
+export function inspectCrewListQuery(query: CrewListQuery = {}): { filters: CrewListQuery; validationMessage: string | null } {
   const q = { ...query, search: typeof query.search === 'string' ? query.search.trim() || undefined : undefined, limit: query.limit ?? 50 };
   if (q.acceptance === 'REJECTED') { delete q.mode; delete q.status; delete q.statusGroup; }
   // .NET char.IsControl also includes the C1 control range. Inspect, never throw

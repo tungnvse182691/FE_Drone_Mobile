@@ -5,23 +5,16 @@ import * as Linking from 'expo-linking';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from '../Button';
 import { CrewPressable } from './CrewMotion';
-import { crewReadGuard, currentQueueIdentity } from '../../api/crewSafetyWorkflow';
-import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail, type FieldTaskViewFact } from '../../api/crewApi';
-import { crewLocationReferences, crewLocationReferenceVersion, crewTaskLocationMarkers } from '../../utils/crew-task-location';
+import type { MapMarker } from '../map/RoadGuardMapLibre';
 import { radius, spacing, warmColors as colors, warmTypography as typography } from '../../design-tokens';
 
 interface Props {
-  projectId: string;
-  taskId: string;
-  assignmentId: string | null | undefined;
-  etag: string | undefined;
-  target: unknown;
-  references: FieldTaskViewFact['locationReferences'];
+  markers: MapMarker[];
+  revalidate: (point: MapMarker) => Promise<boolean>;
 }
 
 /** Navigation is display-only. Revalidate the exact selected point against current Crew authority. */
-export function CrewLocationDirections({ projectId, taskId, assignmentId, etag, target, references }: Props) {
-  const [identity] = useState(currentQueueIdentity);
+export function CrewLocationDirections({ markers, revalidate }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -33,31 +26,22 @@ export function CrewLocationDirections({ projectId, taskId, assignmentId, etag, 
     setSelectedId(null);
   }, []));
 
-  const { hasMore, notice: sourceNotice, version } = crewLocationReferences(references);
-  const markers = crewTaskLocationMarkers(target, references);
   const selected = markers.find(marker => marker.id === selectedId);
   async function confirmDirections() {
-    if (!selected || !identity || !assignmentId || !etag || pending.current) return;
+    if (!selected || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setNotice('');
     try {
-      crewReadGuard(identity);
-      const fresh = await getFieldInspectionTaskDetailReal(projectId, taskId, controller.signal);
+      const current = await revalidate(selected);
       if (controller.signal.aborted) return;
-      crewReadGuard(identity);
-      validateCrewTaskDetail(fresh.data, fresh.etag, projectId, taskId, identity.actor);
-      const current = crewTaskLocationMarkers(fresh.data.defectTarget, fresh.data.locationReferences)
-        .find(marker => marker.id === selected.id);
-      if (fresh.etag !== etag || fresh.data.assignmentId !== assignmentId ||
-          crewLocationReferenceVersion(fresh.data.locationReferences) !== version ||
-          !current || current.coordinate.some((value, index) => value !== selected.coordinate[index])) {
+      if (!current) {
         setSelectedId(null);
         setNotice('Vị trí hoặc phân công đã thay đổi. Mở lại bản đồ để chọn điểm mới.');
         return;
       }
-      const [longitude, latitude] = current.coordinate;
+      const [longitude, latitude] = selected.coordinate;
       await Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`)
         .catch(() => { if (!controller.signal.aborted) setNotice('Chưa mở được Google Maps. Vui lòng thử lại.'); });
     } catch (error) {
@@ -74,7 +58,7 @@ export function CrewLocationDirections({ projectId, taskId, assignmentId, etag, 
     }
   }
 
-  if (!markers.length && !sourceNotice && !hasMore) return null;
+  if (!markers.length) return null;
   return <View style={styles.section}>
     {markers.length ? <Text accessibilityRole="header" style={styles.heading}>Chọn điểm dẫn đường</Text> : null}
     {markers.map(marker => {
@@ -90,10 +74,8 @@ export function CrewLocationDirections({ projectId, taskId, assignmentId, etag, 
         </View>
       </CrewPressable>;
     })}
-    {hasMore ? <Text style={styles.hint}>Còn điểm tham khảo khác. Liên hệ quản lý dự án để đối chiếu.</Text> : null}
-    {sourceNotice ? <Text style={styles.hint}>{sourceNotice}</Text> : null}
     {markers.length ? <Button appearance="warm" variant="primary" title="Xác nhận mở Google Maps"
-      disabled={!selected || !identity || !assignmentId || !etag || busy} loading={busy} onPress={() => void confirmDirections()} /> : null}
+      disabled={!selected || busy} loading={busy} onPress={() => void confirmDirections()} /> : null}
     {notice ? <Text accessibilityLiveRegion="polite" style={styles.hint}>{notice}</Text> : null}
   </View>;
 }

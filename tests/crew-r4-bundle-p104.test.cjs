@@ -210,6 +210,12 @@ test('P1-04: persists full M05 bundle, verifies real M06 SHA-256 checksums, surv
 
   // 6. Cross-account isolation: Crew B cannot see Crew A's offline bundle
   const foreignRead = await store.readCrewR4OfflineBundle(port, scopeB, PROJECT_ID, TASK_ID);
+  const owner = { environment: 'http://sandbox.local', actorId: CREW_A, role: 'REPAIR_CREW' };
+  const stored = await store.listStoredCrewR4Tasks(port, owner);
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].taskId, TASK_ID);
+  assert.equal((await store.listStoredCrewR4Tasks(port, { ...owner, actorId: CREW_B })).length, 0);
+  assert.equal((await store.listStoredCrewR4Tasks(port, { ...owner, environment: 'http://another.local' })).length, 0);
   assert.equal(foreignRead, null);
 
   // 7. NORMAL round transition (round 1 -> round 2) with new snapshotId/timeAnchorId/version/roundDueAt
