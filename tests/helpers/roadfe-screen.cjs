@@ -162,6 +162,7 @@ function screen(file, options = {}) {
       return factoryModules[name] = loaded.exports;
     }
     if(name.endsWith('/reporter/ReporterPhotoViewer'))return{ReporterPhotoViewer:'ReporterPhotoViewer'};
+    if(name==='./MapControlsBelow')return{MapControlsBelow:'MapControlsBelow'};
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};

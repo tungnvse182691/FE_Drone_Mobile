@@ -91,10 +91,14 @@ test('UX01/02 description scrolls into the resized viewport on focus and resize;
  assert.equal(s.nodes().find(n=>n.type==='KeyboardAvoidingView').props.behavior,'height');
  s.unmount();
 });
-test('UX01 photo remove has 48dp target and the form presents a concise optional location',async()=>{
+test('UX01 photo remove has a 48dp target and missing GPS is passed to the primary photo status',async()=>{
  const s=screen('app/(reporter)/report.tsx',{pick:async()=>({canceled:false,assets:[{uri:'content://qa/image.jpg',name:'image.jpg',mimeType:'image/jpeg'}]})});s.render();await s.flush();await capturePhoto(s);await s.flush();
  const style=flatten(s.nodes().find(n=>n.props.testID==='remove-photo-0').props.style);assert.ok(style.width>=48&&style.height>=48);
- const text=JSON.stringify(s.nodes());assert.match(text,/Vị trí ảnh chính \(bắt buộc 0–60 m\)/);assert.match(text,/1.000/);
+ const location=s.nodes().find(n=>n.props.testID==='reporter-location-section');
+ assert.equal(location.props.children[0].props.children[0].props.children[0],'Vị trí ảnh chính');
+ assert.equal(location.props.children[1].props.capture.hasPrimaryPhoto,true);
+ assert.equal(location.props.children[1].props.coords,null);
+ assert.match(JSON.stringify(s.nodes()),/1.000/);
  await s.tap('remove-photo-0');await s.flush();assert.ok(!s.nodes().some(n=>n.props.testID==='remove-photo-0'));assert.equal(s.h.calls.length,0);s.unmount();
 });
 test('UX05 Login begins at a scroll-safe top and uses a single short credential placeholder',()=>{

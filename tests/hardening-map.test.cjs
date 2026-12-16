@@ -8,6 +8,27 @@ test('HARDEN map top level navigation never opens arbitrary external URLs',()=>{
 test('HARDEN map ignores invalid coordinates and reports unavailable honest fallback',()=>{const {s,web}=map({markers:[{id:'bad',title:'bad',coordinate:[NaN,100]}]});assert.ok(!web.source.html.includes('"id":"bad"'));web.onError();s.render();assert.ok(!JSON.stringify(s.nodes()).includes('Cầu Bà Lát'));});
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 
+test('Map footer opts out of overlay controls and uses the existing native bridge', () => {
+ const { s, web } = map({ interactive: true, controlsPlacement: 'below' });
+ const commands = [];
+ web.ref.current = { injectJavaScript: script => commands.push(script) };
+ const footer = () => s.nodes().find(n => n.type === 'MapControlsBelow');
+ assert.equal(s.nodes().filter(n => n.props.accessibilityLabel === 'Phóng to').length, 0);
+ footer().props.onLayerChange('satellite');
+ footer().props.onRecenter();
+ footer().props.onZoomOut();
+ footer().props.onZoomIn();
+ assert.deepEqual(commands.map(script => script.match(/window\.(\w+)/)[1]), ['setLayerType', 'recenter', 'zoomOut', 'zoomIn']);
+ web.onMessage({ nativeEvent: { data: JSON.stringify({ type: 'BASEMAP_FAILED' }), url: 'about:blank' } });
+ s.render();
+ assert.equal(footer().props.layer, 'satellite');
+ assert.equal(typeof footer().props.basemapError.onRetry, 'function');
+ footer().props.basemapError.onRetry();
+ s.render();
+ assert.equal(footer().props.basemapError, undefined);
+ s.unmount();
+});
+
 test('Selected route framing excludes distant markers on load and recenter, while default retains both',()=>{
  for(const fitTo of ['route','all']){
   const {web}=map({fitTo,markers:[{id:'access',title:'Access',coordinate:[108,11]}],routeCoordinates:[[106,10],[106.01,10.02]]});

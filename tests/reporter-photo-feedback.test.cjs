@@ -67,19 +67,61 @@ test('100 percent bytes and cancellation never show verification success',()=>{
 });
 
 
-test('Reporter location displays only the native fix and supplied accuracy',async()=>{
- const s=screen('app/(reporter)/report.tsx',{gps:{Accuracy:{High:1},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(_,callback)=>{callback({coords:{latitude:37.421998,longitude:-122.084,accuracy:5},timestamp:Date.now()});return {remove(){}};}}});
+const locationSection = s => s.nodes().find(n => n.props.testID === 'reporter-location-section');
+const locationProps = s => locationSection(s).props.children[1].props;
+
+test('Reporter map uses primary shutter GPS and clears it when only a secondary remains',async()=>{
+ const s=screen('app/(reporter)/report.tsx',{gps:validCaptureGpsMock()});
  s.h.login();s.render();await s.flush();
+ assert.equal(locationProps(s).coords, null);
  await s.tap('add-photo');await s.flush();
- await capturePhoto(s);await s.flush();
- const coordinate=s.nodes().find(n=>n.props.testID==='reporter-coordinate');assert.ok(coordinate);
- assert.match(JSON.stringify(coordinate),/37.421998/);assert.match(JSON.stringify(coordinate),/-122.084000/);assert.match(JSON.stringify(coordinate),/5/);
+ assert.equal(locationProps(s).coords, null, 'preview GPS cannot place the pin before capture');
+ await capturePhoto(s, 'file://cache/primary.jpg');await s.flush();
+ const primary = s.reporter.useReporterStore.getState().pendingDraft.photos[0];
+ assert.equal(primary.locationSource, 'CAPTURE');
+ assert.deepEqual(locationProps(s).coords, primary.photoLocation);
+ await s.tap('add-photo');await s.flush();
+ await capturePhoto(s, 'file://cache/secondary.jpg');await s.flush();
+ assert.deepEqual(locationProps(s).coords, primary.photoLocation);
+ await s.tap('remove-photo-0');await s.flush();
+ assert.equal(locationProps(s).coords, null);
+ assert.equal(locationProps(s).capture.hasPrimaryPhoto, false);
+ assert.equal(s.reporter.useReporterStore.getState().pendingDraft.photos[0].captureRole, 'SECONDARY');
+ assert.ok(s.nodes().some(n => n.props.children?.[0] === 'Chụp ảnh chính'));
  assert.equal(s.h.calls.length,0);s.unmount();
 });
 
 test('Reporter denied GPS does not invent a coordinate',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
- assert.equal(s.nodes().some(n=>n.props.testID==='reporter-coordinate'),false);assert.equal(s.h.calls.length,0);s.unmount();
+ await s.tap('add-photo');await s.flush();await capturePhoto(s);await s.flush();
+ assert.equal(locationProps(s).capture.hasPrimaryPhoto, true);
+ assert.equal(locationProps(s).coords, null);
+ assert.equal(s.h.calls.length,0);s.unmount();
+});
+
+test('Reporter capture map renders distinct GPS states and leaves controls below the real pin', () => {
+ const cases = [
+  { hasPrimaryPhoto: false, coords: null, title: 'Chưa có tọa độ GPS', copy: 'Chụp ảnh chính', visible: false },
+  { hasPrimaryPhoto: true, coords: null, title: 'GPS chưa đạt', copy: 'chưa có tọa độ GPS', visible: false },
+  { hasPrimaryPhoto: true, coords: { latitude: 10.7, longitude: 106.5, accuracyMeters: 85 }, title: 'GPS chưa đạt', copy: 'vượt mức 60 m', visible: true },
+  { hasPrimaryPhoto: true, coords: { latitude: 10.7, longitude: 106.5, accuracyMeters: 60 }, title: 'GPS đạt', copy: '60 m', visible: true },
+ ];
+ for (const { hasPrimaryPhoto, coords, title, copy, visible } of cases) {
+  const s = screen('src/components/reporter/ReporterLocationMap.ts', {
+   exportName: 'ReporterLocationMap', props: { coords, capture: { hasPrimaryPhoto, readOnly: false } },
+   modules: { '../map/RoadGuardMapLibre': { RoadGuardMapLibre: 'Map' } },
+  });
+  s.render();
+  assert.equal(s.nodes().find(n => n.props.testID === 'reporter-map-accuracy-status').props.children[0], title);
+  assert.ok(s.nodes().some(n => n.props.children?.some?.(child => typeof child === 'string' && child.includes(copy))));
+  const map = s.nodes().find(n => n.type === 'Map');
+  assert.equal(Boolean(map), visible);
+  if (map) {
+   assert.equal(map.props.controlsPlacement, 'below');
+   assert.equal(map.props.markers[0].coordinate.join(','), `${coords.longitude},${coords.latitude}`);
+  }
+  s.unmount();
+ }
 });
 
 

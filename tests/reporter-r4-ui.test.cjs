@@ -586,7 +586,7 @@ test('Preview 390 alignment RED/GREEN: report.tsx renders Location+Map -> Eviden
   assert.ok(evIdx < descIdx, 'Evidence section MUST render before Description section (Preview 1970-2015)');
 
   const visibleText = textOf(s);
-  assert.match(visibleText, /Vị trí hiện tại/, 'Location heading matches Preview 1970');
+  assert.match(visibleText, /Vị trí ảnh chính/, 'Location heading identifies the primary photo');
   assert.match(visibleText, /Bằng chứng hiện trường/, 'Evidence heading matches Preview 1983');
   assert.doesNotMatch(
     visibleText,

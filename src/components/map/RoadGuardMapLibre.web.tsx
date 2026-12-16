@@ -4,6 +4,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { colors, radius, spacing, typography, warmColors } from '../../design-tokens';
 import { mapBridge, mapMarkers } from './mapWebViewSafety';
 import { buildRoadGuardMapHtml, type MapAppearance, type MapCircle } from './mapDocumentHtml';
+import { MapControlsBelow, type MapLayer } from './MapControlsBelow';
 import type { MapMarker, RoadGuardMapProps } from './RoadGuardMapLibre';
 
 export type { MapMarker, MapCircle, MapAppearance, RoadGuardMapProps };
@@ -34,16 +35,18 @@ export function RoadGuardMapLibre({
   fallbackSummary,
   controlsTopOffset = spacing.sm,
   controlsBottomOffset = 0,
+  controlsPlacement = 'overlay',
   fitPadding,
   appearance = 'default',
 }: RoadGuardMapProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
+  const [layerType, setLayerType] = useState<MapLayer>('streets');
   const [height, setHeight] = useState(0);
   const compact = height > 0 && height - controlsBottomOffset - controlsTopOffset < 315;
   const [loadError, setLoadError] = useState(false);
   const [basemapFailed, setBasemapFailed] = useState(false);
   const [reloadRevision, setReloadRevision] = useState(0);
+  const below = controlsPlacement === 'below';
 
   const validMarkers = useMemo(() => mapMarkers(markers), [markers]);
   const effectivePadding = useMemo(
@@ -95,6 +98,12 @@ export function RoadGuardMapLibre({
       setLoadError(true);
     }
   };
+  const changeLayer = (next: MapLayer) => {
+    if (next === layerType) return;
+    setLayerType(next);
+    setBasemapFailed(false);
+    runInFrame(w => w.setLayerType?.(next));
+  };
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -120,8 +129,8 @@ export function RoadGuardMapLibre({
     setReloadRevision(r => r + 1);
   };
 
-  return (
-    <View style={[styles.container, style]} onLayout={e => setHeight(Math.round(e.nativeEvent.layout.height))}>
+  const viewport = (
+    <View style={[styles.container, below && styles.inlineViewport, style]} onLayout={e => setHeight(Math.round(e.nativeEvent.layout.height))}>
       {!loadError ? (
         <iframe
           key={reloadRevision}
@@ -151,7 +160,7 @@ export function RoadGuardMapLibre({
         </View>
       )}
 
-      {basemapFailed && !loadError ? (
+      {basemapFailed && !loadError && !below ? (
         <View pointerEvents="none" style={[styles.offlineBanner, { top: controlsTopOffset }]}>
           <MaterialIcons name="cloud-off" size={18} color={colors.primaryDark} accessible={false} />
           <Text accessibilityLiveRegion="polite" style={styles.offlineBannerText}>
@@ -160,19 +169,14 @@ export function RoadGuardMapLibre({
         </View>
       ) : null}
 
-      {interactive && !loadError && (
+      {interactive && !loadError && !below && (
         <View style={[styles.controlsStack, compact && styles.compact, { top: controlsTopOffset }]}>
           <View style={styles.controlGroup}>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={layerType === 'satellite' ? 'Chuyển sang bản đồ đường phố' : 'Chuyển lớp bản đồ vệ tinh'}
               accessibilityState={{ selected: layerType === 'satellite' }}
-              onPress={() => {
-                const next = layerType === 'streets' ? 'satellite' : 'streets';
-                setLayerType(next);
-                setBasemapFailed(false);
-                runInFrame(w => w.setLayerType?.(next));
-              }}
+              onPress={() => changeLayer(layerType === 'streets' ? 'satellite' : 'streets')}
               style={({ pressed }) => [styles.controlBtn, pressed && styles.pressed]}
             >
               <MaterialIcons
@@ -235,6 +239,20 @@ export function RoadGuardMapLibre({
       )}
     </View>
   );
+  if (!below) return viewport;
+  return (
+    <View>
+      {viewport}
+      {interactive && !loadError ? (
+        <MapControlsBelow layer={layerType} onLayerChange={changeLayer}
+          onRecenter={() => runInFrame(w => w.recenter?.())}
+          onZoomOut={() => runInFrame(w => w.zoomOut?.())}
+          onZoomIn={() => runInFrame(w => w.zoomIn?.())}
+          basemapError={basemapFailed ? { message: offlineBannerText, onRetry: reloadMap } : undefined}
+        />
+      ) : null}
+    </View>
+  );
 }
 
 const iframeStyle: React.CSSProperties = {
@@ -246,6 +264,7 @@ const iframeStyle: React.CSSProperties = {
 
 const styles = StyleSheet.create({
   container: { flex: 1, position: 'relative', overflow: 'hidden', backgroundColor: warmColors.shell },
+  inlineViewport: { flex: 0, borderRadius: radius.lg, borderWidth: 1, borderColor: warmColors.border },
   retry: { minHeight: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 16, backgroundColor: warmColors.surface },
   retryLabel: { ...typography.labelSm, color: warmColors.accentText },
   unavailable: { ...typography.bodyMd, textAlign: 'center', color: warmColors.secondary, flexShrink: 1 },

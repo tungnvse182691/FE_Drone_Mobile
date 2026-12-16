@@ -3,6 +3,7 @@ import { View, StyleSheet, Text, Pressable, StyleProp, ViewStyle } from 'react-n
 import { WebView } from 'react-native-webview';
 import { mapMarkers, mapBridge, mapDocument } from './mapWebViewSafety';
 import { buildRoadGuardMapHtml, type MapAppearance, type MapCircle } from './mapDocumentHtml';
+import { MapControlsBelow, type MapLayer } from './MapControlsBelow';
 import { MaterialIcons } from '@expo/vector-icons';
 import { colors, warmColors, radius, spacing, typography } from '../../design-tokens';
 
@@ -37,6 +38,7 @@ export interface RoadGuardMapProps {
   fallbackSummary?: string;
   controlsTopOffset?: number;
   controlsBottomOffset?: number;
+  controlsPlacement?: 'overlay' | 'below';
   fitPadding?: { top?: number; bottom?: number; left?: number; right?: number };
   appearance?: MapAppearance;
 }
@@ -58,11 +60,12 @@ export function RoadGuardMapLibre({
   fallbackSummary,
   controlsTopOffset = spacing.sm,
   controlsBottomOffset = 0,
+  controlsPlacement = 'overlay',
   fitPadding,
   appearance = 'default',
 }: RoadGuardMapProps) {
   const webViewRef = useRef<WebView>(null);
-  const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
+  const [layerType, setLayerType] = useState<MapLayer>('streets');
   const [loadError, setLoadError] = useState(false);
   const [basemapFailed, setBasemapFailed] = useState(false);
   const [reloadRevision, setReloadRevision] = useState(0);
@@ -73,10 +76,17 @@ export function RoadGuardMapLibre({
     setBasemapFailed(false);
     setReloadRevision(revision => revision + 1);
   };
-  const compactToolbar = interactive && containerHeight > 0 &&
+  const below = controlsPlacement === 'below';
+  const changeLayer = (next: MapLayer) => {
+    if (next === layerType) return;
+    setLayerType(next);
+    setBasemapFailed(false);
+    webViewRef.current?.injectJavaScript(`window.setLayerType && window.setLayerType('${next}'); true;`);
+  };
+  const compactToolbar = interactive && !below && containerHeight > 0 &&
     (containerHeight - controlsTopOffset - controlsBottomOffset - spacing.sm) < 316;
   const effectivePadding = useMemo(() => {
-    const defaultRight = interactive && appearance === 'crew'
+    const defaultRight = below ? spacing.md : interactive && appearance === 'crew'
       ? Math.max(60, (toolbarSize.width || (compactToolbar ? 108 : 56)) + 36)
       : 60;
     return {
@@ -85,7 +95,7 @@ export function RoadGuardMapLibre({
       left: Math.max(0, Math.round(fitPadding?.left ?? 60)),
       right: Math.max(0, Math.round(fitPadding?.right != null ? Math.max(fitPadding.right, defaultRight) : defaultRight)),
     };
-  }, [fitPadding?.top, fitPadding?.bottom, fitPadding?.left, fitPadding?.right, interactive, appearance, toolbarSize.width, compactToolbar]);
+  }, [fitPadding?.top, fitPadding?.bottom, fitPadding?.left, fitPadding?.right, interactive, appearance, toolbarSize.width, compactToolbar, below]);
   const initialPaddingRef = useRef(effectivePadding);
   useEffect(() => {
     const p = effectivePadding;
@@ -136,9 +146,9 @@ export function RoadGuardMapLibre({
     </View>
   );
 
-  return (
+  const viewport = (
     <View
-      style={[styles.container, style]}
+      style={[styles.container, below && styles.inlineViewport, style]}
       onLayout={event => {
         const h = Math.round(event.nativeEvent.layout.height);
         if (h > 0 && h !== containerHeight) setContainerHeight(h);
@@ -171,7 +181,7 @@ export function RoadGuardMapLibre({
         renderOfflineFallback()
       )}
 
-      {basemapFailed && !loadError ? (
+      {basemapFailed && !loadError && !below ? (
         <View pointerEvents="none" style={[styles.offlineBanner, interactive && styles.bannerWithControls, { top: controlsTopOffset }]}>
           <MaterialIcons name="cloud-off" size={18} color={colors.primaryDark} accessible={false} />
           <Text accessibilityLiveRegion="polite" style={styles.offlineBannerText}>
@@ -181,7 +191,7 @@ export function RoadGuardMapLibre({
       ) : null}
 
       {/* Overlay Map Controls Toolbar */}
-      {interactive && !loadError && (
+      {interactive && !loadError && !below && (
         <View
           onLayout={event => {
             const w = Math.round(event.nativeEvent.layout.width);
@@ -196,12 +206,7 @@ export function RoadGuardMapLibre({
               accessibilityRole="button"
               accessibilityLabel={layerType === 'satellite' ? 'Chuyển sang bản đồ đường phố' : 'Chuyển lớp bản đồ vệ tinh'}
               accessibilityState={{ selected: layerType === 'satellite' }}
-              onPress={() => {
-                const next = layerType === 'streets' ? 'satellite' : 'streets';
-                setLayerType(next);
-                setBasemapFailed(false);
-                webViewRef.current?.injectJavaScript(`window.setLayerType && window.setLayerType('${next}'); true;`);
-              }}
+              onPress={() => changeLayer(layerType === 'streets' ? 'satellite' : 'streets')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons
@@ -282,6 +287,20 @@ export function RoadGuardMapLibre({
       </View>
     </View>
   );
+  if (!below) return viewport;
+  return (
+    <View>
+      {viewport}
+      {interactive && !loadError ? (
+        <MapControlsBelow layer={layerType} onLayerChange={changeLayer}
+          onRecenter={() => webViewRef.current?.injectJavaScript('window.recenter && window.recenter(); true;')}
+          onZoomOut={() => webViewRef.current?.injectJavaScript('window.zoomOut && window.zoomOut(); true;')}
+          onZoomIn={() => webViewRef.current?.injectJavaScript('window.zoomIn && window.zoomIn(); true;')}
+          basemapError={basemapFailed ? { message: offlineBannerText, onRetry: reloadMap } : undefined}
+        />
+      ) : null}
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -298,6 +317,7 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'transparent',
   },
+  inlineViewport: { minHeight: 0 },
   controlsStack: {
     position: 'absolute',
     right: spacing.sm,

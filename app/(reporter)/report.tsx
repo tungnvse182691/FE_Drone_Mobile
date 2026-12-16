@@ -1,5 +1,5 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import { reportDescriptionError, reporterCaptureError, isValidPrimaryCaptureAccuracy, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
+import { reportDescriptionError, reporterCaptureError, validatePrimaryCaptureEvidence, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -79,8 +79,6 @@ export default function ReporterReportScreen() {
   const [descriptionSaveFailed, setDescriptionSaveFailed] = useState(false);
   const descriptionRevision = useRef(0);
   const [coords, setCoords] = useState<Coords | null>(null);
-  const [gpsStatus, setGpsStatus] = useState('GPS sẽ được lấy khi chụp ảnh chính.');
-  const [gpsLoading, setGpsLoading] = useState(false);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -98,7 +96,9 @@ export default function ReporterReportScreen() {
   const pendingDraft = useReporterStore(state => state.pendingDraft);
   const draftLocked = Boolean(pendingDraft?.submitRequested || pendingDraft?.request || pendingDraft?.photos.some(photo => photo.itemId));
   const scope = useReporterDraftScope();
-  const primarySelected = photos.some(uri => photoMeta.current.get(uri)?.captureRole === 'PRIMARY');
+  const primaryUri = photos.find(uri => photoMeta.current.get(uri)?.captureRole === 'PRIMARY');
+  const primaryPhoto = primaryUri === undefined ? undefined : photoMeta.current.get(primaryUri);
+  const primarySelected = primaryPhoto !== undefined;
   const shutterLocation = useReporterPhotoLocation(cameraOpen && !!permission?.granted && !primarySelected,
     `${scope.key}:${cameraGeneration.current}`, scope.capture);
   const [dataScope, setDataScope] = useState('');
@@ -142,9 +142,6 @@ export default function ReporterReportScreen() {
       photoMeta.current = new Map(draft?.photos.map(p => [p.uri, p]) ?? []);
       const validCoords = hasUsableCoordinate(draft?.coords?.latitude, draft?.coords?.longitude) ? draft!.coords : null;
       setCoords(validCoords);
-      if (validCoords || draft?.request) {
-        setGpsStatus(validCoords ? 'Đã khôi phục vị trí của lệnh đang gửi' : 'Lệnh chưa có tọa độ'); setGpsLoading(false);
-      } else { setGpsStatus('GPS sẽ được lấy khi chụp ảnh chính.'); setGpsLoading(false); }
       setRestored(true);
       setDataScope(scope.key);
     }).catch(() => { if (active && isCurrent()) setRestoreFailed(true); });
@@ -213,9 +210,8 @@ export default function ReporterReportScreen() {
       if (!isCurrent()) return;
       photoMeta.current.set(saved.uri, saved);
       updatePhotos(() => next.map(p => p.uri));
-      const captureErr = reporterCaptureError(next, true);
-      setErrors(current => ({ ...current, photos: captureErr ?? '' }));
-      setCoords(nextCoords); setGpsStatus(captureErr ? 'Ảnh chính chưa đạt GPS (0–60 m); vui lòng chụp lại ảnh chính.' : 'GPS chốt từ ảnh đầu (đạt 0–60 m)');
+      setErrors(current => ({ ...current, photos: '' }));
+      setCoords(nextCoords);
       setCameraOpen(false);
     }
     } catch (error) {
@@ -237,7 +233,6 @@ export default function ReporterReportScreen() {
       await useReporterStore.getState().savePendingDraft({photos: next, coords: nextCoords, capturePolicy: REPORTER_CAPTURE_POLICY});
       if (!isCurrent()) return;
       updatePhotos(() => next.map(p => p.uri)); setCoords(nextCoords);
-      if (removed?.captureRole === 'PRIMARY') setGpsStatus('Chụp lại ảnh chính để lấy GPS mới; ảnh phụ không nhận GPS cũ.');
     } catch (error) { if (isCurrent()) setSubmitError(reporterFailureMessage(error)); }
     finally { captureInFlight.current = false; }
   };
@@ -362,47 +357,21 @@ export default function ReporterReportScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View testID="reporter-location-section" style={[styles.formSection, styles.gpsCard]}>
+          <View testID="reporter-location-section" style={styles.formSection}>
             <View style={styles.sectionHeading}>
-              <Text style={[typography.labelLg, styles.label]}>Vị trí hiện tại</Text>
-              <Text
-                style={[
-                  typography.caption,
-                  coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters)
-                    ? styles.gpsBadgeOk
-                    : styles.gpsBadgeWarn,
-                ]}
-              >
-                {coords && isValidPrimaryCaptureAccuracy(coords.accuracyMeters) ? 'GPS ảnh đầu đạt' : 'Cần GPS ≤ 60 m'}
-              </Text>
+              <Text style={[typography.labelLg, styles.label]}>Vị trí ảnh chính</Text>
             </View>
-            <ReporterLocationMap coords={coords} height={200} />
-            <View style={styles.gpsRow}>
-              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
-              <Text style={[typography.caption, styles.gpsText]}>
-                {gpsLoading ? 'Đang lấy vị trí…' : coords ? gpsStatus : 'Vị trí ảnh chính (bắt buộc 0–60 m)'}
-              </Text>
-            </View>
-            {coords ? (
-              <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>
-                {coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}
-                {coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}
-              </Text>
-            ) : (
-              <Text style={[typography.caption, styles.fieldHint]}>
-                Chụp ảnh chính để xác nhận vị trí hiện trường.
-              </Text>
-            )}
-            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
+            <ReporterLocationMap
+              coords={primaryPhoto?.locationSource === 'CAPTURE' ? primaryPhoto.photoLocation ?? null : null}
+              capture={{ hasPrimaryPhoto: primarySelected, readOnly: draftLocked }}
+              height={200}
+            />
           </View>
           <View testID="reporter-evidence-section" style={styles.formSection}>
           <View style={styles.sectionHeading}>
             <Text style={[typography.labelLg, styles.label]}>Bằng chứng hiện trường</Text>
             <Text testID="reporter-photo-count" style={[typography.caption, styles.muted]}>{photos.length}/{MAX_PHOTOS} ảnh</Text>
           </View>
-          <Text style={[typography.caption, styles.fieldHint, { marginBottom: spacing.sm }]}>
-            Ảnh chính ghi vị trí hiện trường với sai số 0–60 m.
-          </Text>
           <View style={[styles.photoGrid, photos.length === 0 && styles.emptyPhotoGrid]} pointerEvents={submitting || draftLocked ? "none" : "auto"}>
             {photos.map((uri, index) => (
               <View key={`${uri}-${index}`} style={styles.photoWrapper}>
@@ -439,7 +408,7 @@ export default function ReporterReportScreen() {
                 testID="add-photo"
               >
                 <MaterialIcons name="photo-camera" size={24} color={colors.secondary} />
-                <Text style={[typography.labelLg, styles.photoAddText]}>{photos.length === 0 ? 'Chụp ảnh chính' : 'Chụp ảnh phụ'}</Text>
+                <Text style={[typography.labelLg, styles.photoAddText]}>{primarySelected ? 'Chụp ảnh phụ' : 'Chụp ảnh chính'}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -517,7 +486,6 @@ export default function ReporterReportScreen() {
                   setCoords(null);
                   setErrors({});
                   setSubmitError(null);
-                  setGpsStatus('GPS sẽ được lấy khi chụp ảnh chính.');
                 }}
               />
               </View>
@@ -623,21 +591,7 @@ const styles = StyleSheet.create({
   chipPressed: { opacity: 0.85 },
   chipText: { color: colors.secondary },
   chipTextSelected: { color: colors.onPrimary },
-  gpsCard: {
-    gap: spacing.xs,
-  },
-  gpsBadgeOk: {
-    color: colors.positive,
-    fontFamily: 'Roboto-Medium',
-  },
-  gpsBadgeWarn: {
-    color: colors.attention,
-    fontFamily: 'Roboto-Medium',
-  },
-  gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   gpsText: { color: colors.secondary, flex: 1 },
-  gpsRetry: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: spacing.sm },
-  gpsRetryText: { color: colors.brandGold },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
   emptyPhotoGrid: { marginBottom: 0 },
   photoWrapper: { width: '48%', minWidth: 120 },
