@@ -1179,7 +1179,6 @@ test('P1 Real SQLite E2E: M11 create + M14 supplement on the SAME report with re
         if (!scopedHarness) {
           scopedHarness = harness({
             db: adapter,
-            verifiedR4BaseURL: 'fixture-env',
             modules: {
               react,
               '../offline/database': realDatabaseModule,

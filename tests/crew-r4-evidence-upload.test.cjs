@@ -41,7 +41,6 @@ function fixture() {
     './crewApi':crew, '../utils/uuid':{uuidv4:randomUUID}, './crewTaskR4BundleStore':{sha256BytesStrict:async b=>hash(b)},
     '../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},
     '../offline/upload-queue':{sameQueueIdentity:()=>state.current},
-    './mobileR4Contract':harness({ verifiedR4BaseURL:environment }).load('src/api/mobileR4Contract.ts'),
     './client':{apiClient:{post:async (path,body,config)=>{
       assert.equal(path,'/offline/uploads');state.events.push('M30');
       state.requests.push({body,key:config.headers['Idempotency-Key']});

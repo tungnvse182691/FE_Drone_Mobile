@@ -1,7 +1,6 @@
 import type { CameraCapturedPicture } from 'expo-camera';
 import type { CaptureMetadata } from '../components/ViewFinder';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isMobileR4ContractBlock } from '../api/mobileR4Contract';
 import {
   acceptCrewTaskR4,
   buildRetryBatchFromReceipts,
@@ -11,15 +10,15 @@ import {
   completeCrewTaskR4,
   computeSignedMaxCapturedAt,
   crewFastTrackSectionAtPoint,
+  declineCrewTaskR4,
   downloadCrewR4EvidenceContent,
   downloadCrewR4PreparedEvidence,
-  declineCrewTaskR4,
   evaluateFastTrackEligibilityR4,
   extractRequiredNormalResultIds,
   getCrewTaskBundleR4,
   getCrewTaskDetailR4,
-  getCrewTaskPreparationR4,
   getCrewTaskEvidenceRefR4,
+  getCrewTaskPreparationR4,
   getCrewTaskProgressR4,
   serializeCrewR4ResultBatch,
   submitCrewTaskResultBatchR4,
@@ -28,8 +27,8 @@ import {
   type CrewR4PhotoEvidence,
   type CrewR4TaskDetail,
   type CrewR4TaskSummary,
-  type M03AcceptRequest,
   type CrewR4Timing,
+  type M03AcceptRequest,
   type M05CrewTaskBundleResponse,
   type M07Receipt,
   type M07ResultBatchRequest,
@@ -41,11 +40,11 @@ import {
 } from '../api/crewTaskR4Api';
 import {
   buildCrewR4AccountScope,
-  decryptCrewR4PreparedEvidence,
   createDefaultCrewR4LocalFileWriter,
+  decryptCrewR4PreparedEvidence,
   downloadAndVerifyCrewR4EvidenceRefs,
-  openCrewR4PreparationFiles,
   openDefaultCrewR4SqlitePort,
+  openCrewR4PreparationFiles,
   readCrewR4OfflineBundle,
   saveCrewR4FullBundle,
   sha256BytesStrict,
@@ -369,9 +368,9 @@ export interface AcceptAndReconcileParams {
 export interface AcceptAndReconcileResult {
   task: CrewR4TaskSummary | CrewR4TaskDetail;
   etag: string | null;
+  reconciledFromM02: boolean;
   device?: CrewR4ResolvedDevice;
   readPreparedEvidence?: (fileId: string, checksum: string) => Promise<Uint8Array | null>;
-  reconciledFromM02: boolean;
 }
 
 interface CrewAcceptAttempt {
@@ -567,9 +566,9 @@ export interface PrepareBundleOfflineParams {
   verifySource?: (bundle: M05CrewTaskBundleResponse, etag: string | null) => Promise<void>;
   projectId: string;
   taskId: string;
+  assignmentId: string;
   deviceId?: string;
   readPreparedEvidence?: AcceptAndReconcileResult['readPreparedEvidence'];
-  assignmentId: string;
   downloadBytes: CrewR4EvidenceSyncDeps['downloadBytes'];
   onProgress?: CrewR4EvidenceSyncDeps['onProgress'];
   assertCurrent?: () => void;
@@ -622,8 +621,8 @@ export async function prepareCrewTaskBundleOfflineR4(
     params.taskId,
     {
       fetchEvidenceMeta: (projectId, taskId, fileId) => getCrewTaskEvidenceRefR4(projectId, taskId, fileId),
-      readPreparedEvidence: params.readPreparedEvidence,
       downloadBytes: params.downloadBytes,
+      readPreparedEvidence: params.readPreparedEvidence,
       onProgress: params.onProgress,
       assertCurrent: params.assertCurrent,
       writeLocalFile,
@@ -767,7 +766,7 @@ export async function submitBatchAndInspectReceiptsR4(
       prog = null;
     } catch (err) {
       const status = (err as { response?: { status?: number } })?.response?.status;
-      if (isMobileR4ContractBlock(err) || (status != null && status !== 408 && status < 500)) throw err;
+      if (status != null && status !== 408 && status < 500) throw err;
       try {
         prog = await readProgress();
       } catch {
@@ -1456,8 +1455,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           accountScope: scope,
           projectId,
           taskId,
-          deviceId: device.deviceId,
           assignmentId,
+          deviceId: device.deviceId,
           ...deps,
           assertCurrent: () => crewReadGuard(identity),
           verifySource: async (bundle, bundleEtag) => {

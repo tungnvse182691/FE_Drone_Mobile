@@ -22,7 +22,6 @@ function harness(env = {}, platform = 'web') {
       if(name==='axios') return axios;
       if(name==='react-native') return {Platform:{select:options=>options[platform]??options.default}};
       if(name==='./problemDetails') return load('src/api/problemDetails.ts');
-      if(name==='./mobileR4Contract') return load('src/api/mobileR4Contract.ts');
       throw new Error('Unexpected dependency '+name);
     }};
     vm.runInNewContext(js,context,{filename:relative}); return module.exports;
@@ -38,30 +37,22 @@ function harness(env = {}, platform = 'web') {
   return {...client,calls,events,timers,login,logout(){credentials={access:null,refresh:null};},get credentials(){return credentials;},ok,fail,record,until};
 }
 
-test('R4 write gating leaves legacy and readback available, and dispatches prepared M03 on the configured host', async () => {
-  const base = 'https://verified-r4.invalid/api/v1';
-  const h = harness({ EXPO_PUBLIC_R4_VERIFIED_API_BASE_URL: base });
+test('R4 operations reach the configured API without a separate verified host', async () => {
+  const h = harness({ EXPO_PUBLIC_API_BASE_URL: 'https://r4-fixture.invalid/api/v1' });
   h.apiClient.defaults.adapter = async config => { h.record(config); return h.ok(config); };
   const task = '/projects/fixture/crew-tasks/fixture';
   const batch = task + '/result-batches';
-  const write = { roadguardR4Write: true, headers: { 'Idempotency-Key': 'r4-fixture' } };
+  const write = { headers: { 'Idempotency-Key': 'r4-fixture' } };
   await h.apiClient.post('/reports', { evidence: [] });
   await h.apiClient.get(task + '/progress');
-  await assert.rejects(h.apiClient.post(batch, {}, write), /mobile_r4_contract_unverified/);
-  await assert.rejects(h.apiClient.post('/uploads', {}, write), /mobile_r4_contract_unverified/);
-  assert.equal(h.calls.length, 2);
-  const acceptance = { assignmentId: 'fixture', deviceId: 'fixture-device', preparationToken: 'fixture-ticket', preparedFiles: [] };
-  const acceptConfig = { skipTransportRetry: true, headers: { ...write.headers, 'If-Match': '"v1"' } };
-  h.apiClient.defaults.adapter = async config => { h.record(config); throw h.fail(config, 409, 'preparation_invalid'); };
-  await assert.rejects(h.apiClient.post(task + '/accept', acceptance, acceptConfig),
-    error => error.response?.status === 409 && error.response.data.code === 'preparation_invalid');
-  assert.deepEqual(JSON.parse(h.calls.at(-1).body), acceptance);
-  assert.equal(h.calls.at(-1).match, '"v1"');
-  h.apiClient.defaults.adapter = async config => { h.record(config); return h.ok(config); };
-  h.apiClient.defaults.baseURL = base;
-  await assert.rejects(h.apiClient.post('https://other.invalid/uploads', {}, write), /mobile_r4_contract_unverified/);
+  await h.apiClient.post('/uploads', {}, write);
+  await h.apiClient.post(task + '/accept', {}, write);
   await h.apiClient.post(batch, { batchId: 'persisted' }, write);
-  assert.equal(h.calls.length, 4);
+  await h.apiClient.post('/projects/fixture/drone-missions/fixture/response', {}, write);
+  h.apiClient.defaults.adapter = async config => { h.record(config); throw h.fail(config, 409, 'preparation_invalid'); };
+  await assert.rejects(h.apiClient.post(task + '/accept', {}, write),
+    error => error.response?.status === 409 && error.response.data.code === 'preparation_invalid');
+  assert.equal(h.calls.length, 7);
   assert.equal(h.calls.at(-1).key, 'r4-fixture');
 });
 

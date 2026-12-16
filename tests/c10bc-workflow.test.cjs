@@ -59,23 +59,22 @@ function setup(native=true){const project=randomUUID(),actor=randomUUID(),scope=
  const provider=bridge(device);
  if(!native)provider.offlineNative=null;
  const deps={'./client':{apiClient:client},'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewApi':api,'./crewOfflineJournal':{openOfflineJournal:async()=>journal},'../../modules/roadguard-offline-crypto':provider};
- deps['./mobileR4Contract']=load('src/api/mobileR4Contract.ts',{});
  const w=load('src/api/crewOfflineWorkflow.ts',deps);
  const record={schema:1,phase:'PREPARED',id:randomUUID(),identity:i,projectId:project,path:`/projects/${project}/offline/devices`,key:randomUUID(),body:'{"deviceId":"synthetic-only"}',proof:{kind:'enrollment'}};
  return {w,i,project,record,phases,calls,deps,setError:e=>error=e,switchDuring:()=>switchDuring=true,switch:()=>current={...i,scope:'B'}};
 }
 test('C10BC native acceptance gate denies every POST before journal/network',async()=>{const h=setup(false);await assert.rejects(h.w.dispatchOfflineIntent(h.record),/BLOCKED_NATIVE/);assert.equal(h.calls.length,0);assert.equal(h.phases.length,0);});
-test('legacy enrollment can replay on a legacy API while R4 enrollment stays prepared', async () => {
+test('both enrollment variants send the original journal body and key through the configured API', async () => {
  const h = setup();
  const r4 = { ...h.record, proof: { ...h.record.proof, r4: true } };
- await assert.rejects(h.w.dispatchOfflineIntent(r4), /mobile_r4_contract_unverified/);
- assert.deepEqual(h.phases, []);
- assert.deepEqual(h.calls, []);
-
+ assert.equal((await h.w.dispatchOfflineIntent(r4)).phase, 'RECEIVED');
  const legacy = { ...h.record, phase: 'UNKNOWN_OUTCOME' };
  assert.equal((await h.w.dispatchOfflineIntent(legacy)).phase, 'RECEIVED');
- assert.equal(h.calls[0].data, legacy.body);
- assert.equal(h.calls[0].headers.get('Idempotency-Key'), legacy.key);
+ assert.equal(h.calls.length, 2);
+ for (const call of h.calls) {
+  assert.equal(call.data, h.record.body);
+  assert.equal(call.headers.get('Idempotency-Key'), h.record.key);
+ }
 });
 test('Android 9 admits only reported Keystore custody, permits fresh provisioning and blocks lost keys before POST',async()=>{
  const h=setup(), provider=h.deps['../../modules/roadguard-offline-crypto'].offlineNative;

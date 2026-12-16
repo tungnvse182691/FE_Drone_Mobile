@@ -11,7 +11,6 @@ import { useUploadsStore, reporterContext, assertReporterContext, uploadedRatio 
 import { isReporterSession, MAX_PHOTO_BYTES, sha256HexOfBytes, strongUploadETag, uploadFailureMessage, UPLOAD_FAILURE_STAGES, type UploadFailureStage } from '../api/uploads';
 import { REPORTER_PRIVATE_PLAINTEXT, reporterPhotoFailureMessage } from '../api/reporterLocalMedia';
 import { submitReportReal, submitReportSupplementReal, getOwnReportReal } from '../api/reporterApi';
-import { hasMobileR4Contract } from '../api/mobileR4Contract';
 import { uuidv4 } from '../utils/uuid';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
@@ -155,7 +154,6 @@ export function reporterFailureMessage(error: unknown): string {
   }
   if (code === 'verification_timeout') return 'Máy chủ chưa xác minh xong ảnh trong thời gian theo dõi. Chưa gửi phản ánh; ảnh và lệnh vẫn được giữ. Bạn có thể kiểm tra lại sau.';
   if (code === 'submission_paused') return 'Lần gửi đã tạm dừng khi ứng dụng bị gián đoạn. Ảnh và nội dung đã được giữ. Khi có mạng, bấm nút gửi để tiếp tục kiểm tra và gửi.';
-  if (code === 'mobile_r4_contract_unverified') return 'Môi trường hiện tại chưa xác nhận hỗ trợ bổ sung R4. Nháp vẫn được giữ.';
   if (e.stage === 'upload_put' && status === 403) return 'Đường tải ảnh bị từ chối hoặc đã hết hạn. Ảnh vẫn được giữ; thử lại để kiểm tra đường tải mới.';
   if (status === 401 || code === 'auth_unauthorized') return 'Vui lòng đăng nhập lại. Nháp và ảnh vẫn được giữ.';
   if (status === 403 || code === 'access_forbidden') return 'Tài khoản không có quyền gửi nháp này.';
@@ -380,8 +378,6 @@ export const useReporterStore = create<ReporterSessionState>()(
           let draft = await get().bindPendingDraft();
           if (!draft || (!draft.request && draft.photos.length === 0)) throw { code: 'validation_error', status: 400 };
           const r4Supplement = Boolean(draft.supplementRequestId);
-          if (r4Supplement && !draft.resultReportId && !hasMobileR4Contract(context.environment))
-            throw { code: 'mobile_r4_contract_unverified' };
           const requiresPrimaryPin = !draft.targetReportId || r4Supplement;
           if (draft.resultReportId && !draft.request?.evidence?.length)
             throw { code: 'source_not_ready', stage: 'readback' };
@@ -564,7 +560,7 @@ export const useReporterStore = create<ReporterSessionState>()(
             try {
               result = draft.targetReportId
                 ? await submitReportSupplementReal(draft.targetReportId, draft.request!, draft.commandKey,
-                  strongUploadETag(draft.ifMatch ?? ''), { r4: r4Supplement })
+                  strongUploadETag(draft.ifMatch ?? ''))
                 : await submitReportReal(draft.request!, draft.commandKey, { frozen: true });
             } catch (error) {
               assertOwner();

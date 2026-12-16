@@ -28,7 +28,6 @@ import {
   type M01CrewTaskListResponse,
 } from '../../src/api/crewTaskR4Api';
 import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
-import { hasMobileR4Contract } from '../../src/api/mobileR4Contract';
 import { RoleCode } from '../../src/types/enums';
 import { currentQueueIdentity } from '../../src/offline/upload-queue';
 import { retainCrewEditorSource, readCrewEditorSource } from '../../src/api/crewOfflineEditorSource';
@@ -165,8 +164,7 @@ export function useCrewInbox(filters: CrewListQuery = {}, recoverConnection = fa
       lastPage.nextCursor && !cursors.includes(lastPage.nextCursor) ? lastPage.nextCursor : undefined,
   });
   const m01Status = (r4Query.error as { response?: { status?: number } })?.response?.status;
-  const usingLegacy = !r4Query.data?.pages.length && (m01Status === 404 || m01Status === 405) &&
-    !hasMobileR4Contract(environment);
+  const usingLegacy = !r4Query.data?.pages.length && (m01Status === 404 || m01Status === 405);
   const legacyQuery = useInfiniteQuery<LegacyInboxPage, Error, import('@tanstack/react-query').InfiniteData<LegacyInboxPage>,
     readonly unknown[], string | null>({
     ...legacy,

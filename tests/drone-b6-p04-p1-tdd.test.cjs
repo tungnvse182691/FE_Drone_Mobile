@@ -129,7 +129,7 @@ for (const remoteAccepted of [false, true]) test(`B6 same-account restart resume
       getAllAsync: async (sql, ...values) => disk.prepare(sql).all(...values),
       runAsync: async (sql, ...values) => disk.prepare(sql).run(...values),
     };
-    const h = harness({ verifiedR4BaseURL: 'fixture-env', modules: {
+    const h = harness({ modules: {
       'react-native': { Platform: { OS: 'android', select: values => values.android ?? values.default }, StyleSheet: { create: value => value } },
       'expo-constants': { __esModule: true, default: { executionEnvironment: 'bare' }, ExecutionEnvironment: { StoreClient: 'storeClient' } },
       '../offline/database': { openDatabase: () => db, initDatabase: async () => {} },
@@ -242,7 +242,7 @@ test('P0.4 browser picker sends the selected multipart bytes and retry resumes M
   let metadataVersion = ' ';
   let sessionMismatch = 'session';
   let attachResponseLost = false;
-  const h = harness({ verifiedR4BaseURL: 'fixture-env', modules: {
+  const h = harness({ modules: {
     axios: { __esModule: true, default: { create: () => ({}), isAxiosError: error => error?.isAxiosError === true } },
     'expo/fetch': { fetch: async (url, options) => {
     calls.push(['PUT', Number(new URL(url).pathname.slice(1)), Array.from(options.body), options.credentials, options.headers]);

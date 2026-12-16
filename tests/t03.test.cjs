@@ -10,7 +10,7 @@ function harness(){
   modules['expo/fetch']={fetch};
   modules['./client']={apiClient,bareClient:{}};
   const shared = require('./helpers/roadfe-screen.cjs').harness();
-  for (const dep of ['mobileR4Contract', 'reporterValidation', 'reporterR4Api'])
+  for (const dep of ['reporterValidation', 'reporterR4Api'])
     modules['./' + dep] = shared.load('src/api/' + dep + '.ts');
   modules['./evidencePreviewFiles']=loadPreviewModule('evidencePreviewFiles',modules);
   modules['./evidencePreviewTransport']=loadPreviewModule('evidencePreviewTransport',modules);

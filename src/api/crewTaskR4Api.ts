@@ -935,10 +935,6 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
           ? 'precondition_required'
           : (error as Error | undefined)?.message || 'crew_r4_request_failed');
 
-  if (code === 'mobile_r4_contract_unverified') {
-    return { code, correlationId: parsed.correlationId, retryable: false,
-      message: 'Môi trường hiện tại chưa xác nhận hỗ trợ gửi hồ sơ R4.' };
-  }
   if (['preparation_required', 'preparation_incomplete', 'preparation_invalid',
     'crew_r4_preparation_response_invalid', 'crew_r4_preparation_file_invalid'].includes(code)) {
     return { status, code, correlationId: parsed.correlationId, retryable: true,

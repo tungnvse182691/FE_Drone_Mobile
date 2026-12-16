@@ -208,11 +208,7 @@ function makeRealR4SqliteHarness(dbFile = ':memory:', openDatabase = (f) => new 
     verifyManifest: async () => true,
   };
 
-  const mobileR4Contract = loadTsModule('src/api/mobileR4Contract.ts', {}, {
-    process: { env: { EXPO_PUBLIC_R4_VERIFIED_API_BASE_URL: fixtureBaseURL } },
-  });
   const workflowMod = loadTsModule('src/api/crewOfflineWorkflow.ts', {
-    './mobileR4Contract': mobileR4Contract,
     './client': {
       apiClient: {
         post: async (url, body, config) => httpPostHandler(url, body, config),
@@ -231,7 +227,6 @@ function makeRealR4SqliteHarness(dbFile = ':memory:', openDatabase = (f) => new 
   });
 
   const deviceMod = loadTsModule('src/api/crewOfflineDevice.ts', {
-    './mobileR4Contract': mobileR4Contract,
     './client': { apiClient: {} },
     './crewSafetyWorkflow': { crewReadGuard },
     './crewApi': crewApiStub,

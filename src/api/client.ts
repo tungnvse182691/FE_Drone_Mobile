@@ -5,7 +5,6 @@ import axios, {
 } from 'axios';
 import { Platform } from 'react-native';
 import { parseProblemDetails } from './problemDetails';
-import { requireMobileR4Contract } from './mobileR4Contract';
 
 export interface AuthActorWire {
   id: string;
@@ -243,7 +242,6 @@ function sameSession(a: SessionIdentity | null, b: SessionIdentity | null): bool
 }
 
 type RetriableConfig = InternalAxiosRequestConfig & {
-  roadguardR4Write?: true;
   skipTransportRetry?: boolean;
   __transportRetries?: number;
   __authRetried?: boolean;
@@ -397,13 +395,6 @@ async function refreshAccessToken(expected?: SessionIdentity): Promise<string | 
 
 apiClient.interceptors.request.use((config) => {
   const retriable = config as RetriableConfig;
-  const path = config.url ?? '';
-  const crewR4Write = /^\/projects\/[^/]+\/crew-tasks\/[^/]+\/(decline|result-batches|complete|submit-normal|capture-admissions)$/.exec(path);
-  const droneB6Write = /^\/projects\/[^/]+\/drone-missions\/[^/]+\/(response|legs\/[^/]+\/clips)$/.test(path);
-  if (retriable.roadguardR4Write || (config.method === 'post' && (crewR4Write || droneB6Write))) {
-    if (!/^\/(?!\/)/.test(path)) throw Error('mobile_r4_contract_unverified');
-    requireMobileR4Contract(config.baseURL);
-  }
   const headers = AxiosHeaders.from(config.headers);
   const token = bridge.getAccessToken();
   if (!retriable.__sessionBound) {

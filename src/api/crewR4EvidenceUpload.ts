@@ -1,5 +1,4 @@
 import { apiClient } from './client';
-import { requireMobileR4Contract, r4WriteConfig } from './mobileR4Contract';
 import * as crew from './crewApi';
 import { sha256BytesStrict } from './crewTaskR4BundleStore';
 import { openDatabase, initDatabase } from '../offline/database';
@@ -40,7 +39,6 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
     if (identity.role !== 'REPAIR_CREW' || !sameQueueIdentity(identity)) throw Error('crew_r4_session_changed');
   };
   check();
-  requireMobileR4Contract(identity.environment);
   if (![admissionId, captureOriginId, projectId, uploadTargetId].every(crew.isCrewResourceId) ||
       !['BEFORE', 'AFTER'].includes(purpose) || !['image/jpeg', 'image/png'].includes(mediaType) ||
       !input.bytes.length) throw Error('crew_r4_capture_invalid');
@@ -82,7 +80,7 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
 
     if (!record.session) {
       const { data } = await apiClient.post<crew.CrewUploadSessionDto>('/offline/uploads',
-        JSON.parse(record.request), { ...r4WriteConfig, headers: { 'Idempotency-Key': record.key } });
+        JSON.parse(record.request), { headers: { 'Idempotency-Key': record.key } });
       check();
       if (!crew.isCrewResourceId(data.id) || !crew.isCrewResourceId(data.fileId) ||
           !Number.isSafeInteger(data.partSizeBytes) || data.partSizeBytes <= 0) throw Error('crew_r4_upload_invalid');

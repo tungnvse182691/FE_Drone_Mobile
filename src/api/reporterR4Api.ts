@@ -12,7 +12,6 @@
  */
 
 import { apiClient } from './client';
-import { r4WriteConfig } from './mobileR4Contract';
 import { uuidv4 } from '../utils/uuid';
 import {
   REPORTER_GPS_ACCURACY_MIN_METERS,
@@ -301,7 +300,6 @@ export async function M11_createReport(
     throw Object.assign(new Error(err), { code: 'validation_error', status: 400 });
   }
   const response = await apiClient.post<ReporterReportResponseDto>('/reports', request, {
-    ...r4WriteConfig,
     headers: { 'Idempotency-Key': idempotencyKey },
   });
   return {
@@ -553,7 +551,6 @@ export async function M14_submitSupplementWithGuard(
       `/reports/${encodeURIComponent(input.reportId)}/supplements`,
       input.request,
       {
-        ...r4WriteConfig,
         headers: {
           'Idempotency-Key': input.idempotencyKey,
           'If-Match': strongIfMatch,

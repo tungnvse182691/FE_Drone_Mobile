@@ -18,7 +18,7 @@ const session = { id: 'upload-id', fileId: 'file-id', partSizeBytes, version: 'v
 const metadata = { id: session.fileId, version: 'file-version', status: 'VERIFIED', mediaType: input.mediaType, sizeBytes, checksumSha256 };
 
 test('M25/M18 reject separate telemetry before any B6 upload or clip request', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   let calls = 0;
   h.client.post = async () => { calls++; return { data: {} }; };
   const api = h.load('src/api/droneB6Api.ts');
@@ -59,7 +59,7 @@ test('M16 normalizes the legacy replacement action and permits only the current 
 });
 
 test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and serialize reverse-order ACK writes', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   const initial = new Set(Array.from({ length: 72 }, (_, n) => n + 1));
   initial.delete(2);
   const progress = { session, parts: [...initial].map(partNumber => ({ partNumber, etag: '"stored"' })) };
@@ -126,7 +126,7 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
 });
 
 test('M26 refreshes an expired URL before using PUT and M28 retries only the pending verification', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   let signs = 0;
   let readStatus = 0;
   let completes = 0;
@@ -167,7 +167,7 @@ test('M26 refreshes an expired URL before using PUT and M28 retries only the pen
 });
 
 test('M19 requires literal true, the requested mission and an explicit empty gap list', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   const data = { missionId: 'mission', legs: [], missingIntervals: [], complete: true };
   h.client.get = async () => ({ data });
   const api = h.load('src/api/droneB6Api.ts');
@@ -211,7 +211,7 @@ test('original MP4 preparation rejects a subtitle renamed to MP4 before the nati
 });
 
 async function verifyM27LostResponse(applied) {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   const events = [];
   const progress = { parts: [] };
   const sizeBytes = 16;
@@ -278,7 +278,7 @@ test('M27 replays the exact Complete request only when M28 says the upload is st
 });
 
 test('M26 session expiry stops retries and keeps the existing upload and its acknowledged parts', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   const progress = { session, parts: [{ partNumber: 1, etag: '"stored"' }] };
   let calls = 0;
   h.client.get = async url => {
@@ -300,7 +300,7 @@ test('M26 session expiry stops retries and keeps the existing upload and its ack
 });
 
 test('M28/M29 recover a verified saved upload with incomplete local ACKs without another mutation', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   const progress = { session, parts: [{ partNumber: 1, etag: '"stored"' }] };
   const reads = [];
   h.client.post = async () => assert.fail('Verified uploads must never send parts or Complete again');

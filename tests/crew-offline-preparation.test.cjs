@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),{randomUUID:id}=require('node:crypto');
-function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(n==='./mobileR4Contract')return load('src/api/mobileR4Contract.ts',{});if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
+function load(file,deps){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:m,exports:m.exports,Date,require:n=>{if(!(n in deps))throw Error('unmocked '+n);return deps[n];}});return m.exports;}
 function fixture(){
  const identity={actor:id(),role:'REPAIR_CREW',environment:'http://fixture/api/v1',scope:'A',partition:'fixture'},project=id(),task=id(),deviceId=id(),registration=id(),snapshotId=id(),assignment=id();
  const device={id:registration,projectId:project,actorId:identity.actor,role:'RepairCrew',deviceId,revokedAt:null,signingPublicKey:'sign',encryptionPublicKey:'enc'};

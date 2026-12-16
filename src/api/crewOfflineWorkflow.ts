@@ -1,5 +1,4 @@
 import { apiClient } from './client';
-import { requireMobileR4Contract, r4WriteConfig } from './mobileR4Contract';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { isCrewResourceId, isRepairItemVersion, type CrewRepairTimeAssessment } from './crewApi';
 import type { QueueIdentity } from '../offline/upload-queue';
@@ -134,8 +133,6 @@ export async function requireOfflineNativeAcceptance(identity:QueueIdentity,capa
 export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>,
   expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]}):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
-  const r4 = record.proof.kind === 'signed-crew-capture-v3-batch';
-  if (r4) requireMobileR4Contract(authority.environment);
   await requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   const base=offlineProjectPath(record.projectId);
   if(!(record.path==='/offline/uploads'&&record.proof.kind==='admission-upload')&&
@@ -150,7 +147,7 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
     : await journal.transition(record,'IN_FLIGHT');
   try {
     crewReadGuard(authority);
-    const r=await apiClient.post(record.path,record.body,{...(r4 ? r4WriteConfig : {}),
+    const r=await apiClient.post(record.path,record.body,{
       headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data]});
     crewReadGuard(authority);
     if(record.proof.kind==='admission-upload'&&record.proof.restartUploadId&&r.status!==201)

@@ -15,7 +15,6 @@ import {
   type M10SubmitNormalRequest,
 } from './crewTaskR4Api';
 import { openDefaultCrewR4SqlitePort } from './crewTaskR4BundleStore';
-import { isMobileR4ContractBlock } from './mobileR4Contract';
 
 export interface CrewR4ResultAttempt {
   request: M07ResultBatchRequest;
@@ -212,7 +211,7 @@ export async function finishCrewWorkR4(options: {
   } catch (error) {
     assertCurrent();
     const status = (error as { response?: { status?: number } })?.response?.status;
-    if (isMobileR4ContractBlock(error) || (status != null && status !== 408 && status !== 409 && status !== 412 && status < 500)) {
+    if (status != null && status !== 408 && status !== 409 && status !== 412 && status < 500) {
       throw error;
     }
     // The durable command remains available if readback is unavailable or inconclusive.

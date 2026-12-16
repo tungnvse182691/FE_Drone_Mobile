@@ -83,9 +83,7 @@ function harness(options = {}) {
       return load(path.relative(root, resolved));
     };
     const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
-    const fixtureProcess = { ...process, env: { ...process.env,
-      EXPO_PUBLIC_R4_VERIFIED_API_BASE_URL: options.verifiedR4BaseURL } };
-    vm.runInThisContext('(function(require,module,exports,process){' + js + '\n})', { filename: file })(req, mod, mod.exports, fixtureProcess);
+    vm.runInThisContext('(function(require,module,exports,process){' + js + '\n})', { filename: file })(req, mod, mod.exports, process);
     if (relative.replaceAll('\\', '/') === 'src/api/uploads.ts') Object.assign(mod.exports.httpUploadTransport, transport);
     return mod.exports;
   }

@@ -462,7 +462,7 @@ test('P0-05 Survey Map B6: missing ID shows guidance without legacy fallback, an
 });
 
 test('P0-05 M25-M29 B6 orchestrator: uses uploadTargetId !== missionId, retries 1 part without Authorization header, verifies M29 metadata', async () => {
-  const h = harness({ verifiedR4BaseURL: 'fixture-env' });
+  const h = harness();
   const putHeaders = [];
   const fileId = '82000000-0000-4000-8000-000000000777';
   const bytes = originalMp4Bytes(1, 2, 3, 4, 5, 6);

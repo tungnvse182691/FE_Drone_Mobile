@@ -11,7 +11,6 @@
 
 import axios, { type AxiosResponse } from 'axios';
 import { apiClient } from './client';
-import { requireMobileR4Contract, r4WriteConfig } from './mobileR4Contract';
 import { parseProblemDetails } from './problemDetails';
 import {
   formatStrongIfMatch,
@@ -441,7 +440,6 @@ export async function createB6MissionUploadSessionM25(
       checksumSha256: input.checksumSha256,
     },
     {
-      ...r4WriteConfig,
       signal,
       headers: { 'Idempotency-Key': idempotencyKey },
     },
@@ -465,10 +463,6 @@ export function classifyDroneB6WriteError(error: unknown): {
   code?: string;
   message: string;
 } {
-  if ((error as Error | undefined)?.message === 'mobile_r4_contract_unverified') {
-    return { kind: 'REJECTED', code: 'mobile_r4_contract_unverified',
-      message: 'Môi trường hiện tại chưa xác nhận hỗ trợ gửi hồ sơ R4.' };
-  }
   if (axios.isAxiosError(error)) {
     const status = error.response?.status;
     if (status === undefined || status >= 500) {
@@ -581,7 +575,6 @@ export async function uploadB6MissionFileM25ToM29(
     if (options.signal?.aborted) throw new Error('b6_upload_paused');
     options.assertCurrent?.();
   };
-  requireMobileR4Contract(apiClient.defaults?.baseURL);
   const checkpoint = async () => {
     await options.checkpoint?.({ ...progress, parts: [...progress.parts] });
     assertCurrent();
