@@ -422,8 +422,12 @@ export async function acceptAndReconcileCrewTaskR4(
     assertCurrent();
     const device = await params.resolveDevice();
     assertCurrent();
-    const files = await (params.openFiles ?? openCrewR4PreparationFiles)(scope);
-    assertCurrent();
+    let files: Awaited<ReturnType<typeof openCrewR4PreparationFiles>> | undefined;
+    const getPreparationFiles = async () => {
+      files ??= await (params.openFiles ?? openCrewR4PreparationFiles)(scope);
+      assertCurrent();
+      return files;
+    };
     let attempt = saved ? JSON.parse(saved.payload) as CrewAcceptAttempt : null;
     const persistAttempt = async (next: CrewAcceptAttempt) => {
       assertCurrent();
@@ -441,7 +445,8 @@ export async function acceptAndReconcileCrewTaskR4(
     const hasPreparedFiles = async (candidate: CrewAcceptAttempt) => {
       for (const { fileId, sha256 } of candidate.request.preparedFiles) {
         try {
-          const bytes = await files.read(fileId);
+          const storage = await getPreparationFiles();
+          const bytes = await storage.read(fileId);
           assertCurrent();
           const actual = await sha256BytesStrict(bytes);
           assertCurrent();
@@ -457,13 +462,14 @@ export async function acceptAndReconcileCrewTaskR4(
       if (attempt.request.assignmentId !== assignmentId || attempt.request.deviceId !== device.deviceId) {
         throw Error('offline_device_mismatch');
       }
-      if (!await hasPreparedFiles(attempt)) {
+      // Local evidence is required for a new dispatch. A possibly sent command
+      // is reconciled with its original BE receipts, body, ETag and key.
+      if (attempt.dispatchStarted === false && !await hasPreparedFiles(attempt)) {
         const current = await readDetail();
         if (acceptedCrewStates.includes(current.data.state.toUpperCase())) {
           return { task: current.data, etag: current.etag, reconciledFromM02: true, device };
         }
         if (current.data.state !== 'OFFERED' || !current.data.actions.includes('ACCEPT')) throw Error('assignment_revoked');
-        if (attempt.dispatchStarted !== false) throw Error('crew_r4_preparation_file_invalid');
         attempt = null;
       }
     }
@@ -485,13 +491,14 @@ export async function acceptAndReconcileCrewTaskR4(
       }
       const preparedFiles: M03AcceptRequest['preparedFiles'] = [];
       for (const fileId of new Set(offer.evidenceRefs.map(ref => ref.fileId.toLowerCase()))) {
+        const storage = await getPreparationFiles();
         const meta = await getCrewTaskEvidenceRefR4(projectId, taskId, fileId, preparationToken);
         assertCurrent();
         const { bytes, receipt } = await downloadCrewR4PreparedEvidence(meta.contentUrl, { projectId, taskId, fileId }, preparationToken);
         assertCurrent();
         const sha256 = await sha256BytesStrict(bytes);
         assertCurrent();
-        files.write(fileId, bytes);
+        storage.write(fileId, bytes);
         preparedFiles.push({ fileId, sha256, receipt });
       }
       attempt = { originalSessionScope: identity.scope,
@@ -519,7 +526,8 @@ export async function acceptAndReconcileCrewTaskR4(
           const prepared = request.preparedFiles.find(file => file.fileId === fileId.toLowerCase());
           if (!prepared) return null;
           try {
-            const ciphertext = await files.read(prepared.fileId);
+            const storage = await getPreparationFiles();
+            const ciphertext = await storage.read(prepared.fileId);
             assertCurrent();
             const bytes = await decryptCrewR4PreparedEvidence(ciphertext, activationKey);
             assertCurrent();
@@ -541,6 +549,9 @@ export async function acceptAndReconcileCrewTaskR4(
         const current = await readDetail();
         if (acceptedCrewStates.includes(current.data.state.toUpperCase())) {
           return { task: current.data, etag: current.etag, reconciledFromM02: true, device };
+        }
+        if (preparationRejected && current.data.state === 'OFFERED' && current.data.actions.includes('ACCEPT')) {
+          await persistAttempt({ ...attempt, rejected: true });
         }
       }
       throw error;

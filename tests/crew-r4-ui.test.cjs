@@ -586,7 +586,10 @@ test('[MOCK][M03] prepares all M05/M06 evidence before M03, replays the same dur
         rejectFirstDispatch = false;
         throw new axios.AxiosError('preparation_invalid', undefined, config, undefined, ok(config, { code: 'preparation_invalid' }, 409));
       }
-      if (acceptCalls === 2) throw Error('network_timeout_before_accept');
+      if (acceptCalls === 2 || acceptCalls === 3) throw Error('network_timeout_before_accept');
+      if (acceptCalls === 4) {
+        throw new axios.AxiosError('preparation_invalid', undefined, config, undefined, ok(config, { code: 'preparation_invalid' }, 409));
+      }
       // A gateway timeout can arrive after the server has accepted the task.
       taskState = 'ACCEPTED';
       throw new axios.AxiosError('network_timeout_after_accept', undefined, config, undefined, ok(config, {}, 408));
@@ -696,20 +699,29 @@ test('[MOCK][M03] prepares all M05/M06 evidence before M03, replays the same dur
     assert.notEqual(unknown.key, rejected.key);
     brokenRead = 'missing';
     const unknownStart = h.httpCalls.length;
-    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /crew_r4_preparation_file_invalid/);
-    assert.deepEqual(h.httpCalls.slice(unknownStart).map(({ url }) => url), [taskUrl, taskUrl]);
+    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4({
+      ...commandOptions, openFiles: async () => { throw Error('ENOENT'); },
+    }), /network_timeout_before_accept/);
+    assert.deepEqual(h.httpCalls.slice(unknownStart).map(({ url }) => url), [taskUrl, taskUrl + '/accept', taskUrl]);
     assert.deepEqual(readAttempt(), unknown);
+    await assert.rejects(flowMod.acceptAndReconcileCrewTaskR4(commandOptions), /preparation_invalid/);
+    assert.deepEqual(readAttempt(), { ...unknown, rejected: true });
+    const [, first, replay, rejectedReplay] = h.httpCalls.filter(({ url }) => url === taskUrl + '/accept');
+    assert.deepEqual(replay, first);
+    assert.deepEqual(rejectedReplay, first);
+    assert.equal(first.ifMatch, '"AAAAAAAAAAE="');
+
     brokenRead = null;
     const retryStart = h.httpCalls.length;
     const accepted = await flowMod.acceptAndReconcileCrewTaskR4(commandOptions);
-    assert.deepEqual(h.httpCalls.slice(retryStart).map(({ url }) => url), [taskUrl, taskUrl + '/accept', taskUrl]);
-    const [, first, replay] = h.httpCalls.filter(({ url }) => url === taskUrl + '/accept');
-    assert.deepEqual(replay, first);
-    assert.equal(first.ifMatch, '"AAAAAAAAAAE="');
-    assert.deepEqual(first.body.preparedFiles, [{ fileId: REF_FILE_1,
+    assert.deepEqual(h.httpCalls.slice(retryStart).map(({ url }) => url),
+      [taskUrl, taskUrl + '/bundle', evidenceUrl, contentUrl, taskUrl + '/accept', taskUrl]);
+    assert.notEqual(readAttempt().key, unknown.key);
+    assert.deepEqual(readAttempt().request.preparedFiles, [{ fileId: REF_FILE_1,
       sha256: crypto.createHash('sha256').update(currentCiphertext()).digest('hex'), receipt: currentReceipt() }]);
+    brokenRead = 'missing';
     await flowMod.acceptAndReconcileCrewTaskR4(commandOptions);
-    assert.equal(acceptCalls, 3);
+    assert.equal(acceptCalls, 5);
     assert.equal(accepted.reconciledFromM02, true);
     assert.equal(accepted.task.state, 'ACCEPTED');
 
