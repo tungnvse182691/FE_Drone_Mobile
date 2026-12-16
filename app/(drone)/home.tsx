@@ -1,11 +1,12 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
-import { OverviewRoadImage } from '../../src/components/OverviewRoadImage';
+import { Card } from '../../src/components/Card';
+import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
 import { operatorTaskVisual, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
@@ -131,8 +132,8 @@ function missionStateTone(state: string): { bg: string; ink: string } {
 
 export default function DroneHomeScreen() {
   const router = useRouter();
+  const dark = useColorScheme?.() === 'dark';
   const { width, fontScale } = useWindowDimensions();
-  const compact = width < 380 || fontScale >= 1.35;
   const operator = useAuthStore(state => state.user);
   const firstName = operator?.full_name?.trim().split(/\s+/).at(-1);
   const scope = useOperatorReadScope();
@@ -284,17 +285,17 @@ export default function DroneHomeScreen() {
     <SafeAreaScreen appearance="operator" scroll contentContainerStyle={styles.screenContent}
       header={<AppHeader title={firstName ? `Chào ${firstName}!` : 'Trang chủ'} variant="operatorCompact"
         subtitle={new Intl.DateTimeFormat('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }).format(today)} />}>
-      <View testID="b6-home-progress" style={[styles.panel, styles.agenda]}>
-        <View style={styles.progressHeader}>
-          <OverviewRoadImage testID="operator-home-progress-art" compact={compact} source={require('../../assets/drone/terrain-hero.jpg')} />
-          <View style={[styles.progressOverview, compact && styles.progressCompact]}>
-            <Text style={styles.progressTitle}>{progressTotal > 0 ? 'Tiến độ hôm nay' : 'Lịch bay hôm nay'}</Text>
+      <Card style={[overview.card, styles.overviewCard]}>
+        <View testID="b6-home-progress" style={overview.body}>
+          <OverviewRoadImage testID="operator-home-progress-art" showDrone source={require('../../assets/drone/terrain-hero.jpg')} />
+          <View style={[overview.heading, styles.overviewHeading]}>
+            <Text style={overview.title}>{progressTotal > 0 ? 'Tiến độ hôm nay' : 'Lịch bay hôm nay'}</Text>
             {hasMissionData && !b6Error && progressTotal > 0 ? (
-              <Text style={styles.progressCount} accessibilityLabel={`${progressDone}/${progressTotal} chuyến đạt độ phủ`}>
-                <Text style={styles.progressMetric}>{`${progressDone}/${progressTotal}`}</Text>{' chuyến đạt độ phủ'}
+              <Text style={overview.description} accessibilityLabel={`${progressDone}/${progressTotal} chuyến đạt độ phủ`}>
+                <Text style={overview.metric}>{`${progressDone}/${progressTotal}`}</Text>{' chuyến đạt độ phủ'}
               </Text>
             ) : (
-              <Text style={styles.progressCount}>
+              <Text style={overview.description}>
                 {b6Error ? 'Chưa cập nhật được lịch bay' : hasMissionData ? 'Chưa có chuyến đến hạn' : 'Đang tải lịch bay…'}
               </Text>
             )}
@@ -303,59 +304,58 @@ export default function DroneHomeScreen() {
                 accessibilityRole="progressbar"
                 accessibilityLabel={`Tiến độ hôm nay ${progressDone} trên ${progressTotal}`}
                 accessibilityValue={{ min: 0, max: progressTotal, now: progressDone }}
-                style={styles.progressTrack}
+                style={overview.progressTrack}
               >
-                <View style={[styles.progressFill, { width: `${Math.round(progressRatio * 100)}%` }]} />
+                <View style={[overview.progressFill, { width: `${Math.round(progressRatio * 100)}%` }]} />
               </View>
             ) : null}
           </View>
+          {hasMissionData ? <View style={[overview.panel, overview.stats, dark && overview.darkPanel]}>
+            <AnimatedPressable
+              testID="b6-scope-gap"
+              onPress={() => toggleFilter({ kind: 'gap' })}
+              accessibilityRole="button"
+              accessibilityState={{ selected: scopeFilter.kind === 'gap' }}
+              accessibilityLabel={`Cần nộp bù: ${gapMissions.length}`}
+              style={[overview.statCell, scopeFilter.kind === 'gap' && overview.statSelected]}
+            >
+              <View style={overview.statMetric}>
+                <MaterialIcons name="warning-amber" size={16} color={colors.negative} />
+                <Text style={overview.statCount}>{gapMissions.length}</Text>
+              </View>
+              <Text style={overview.statLabel}>Cần nộp bù</Text>
+            </AnimatedPressable>
+            <AnimatedPressable
+              testID="b6-scope-waiting"
+              onPress={() => toggleFilter({ kind: 'waiting' })}
+              accessibilityRole="button"
+              accessibilityState={{ selected: scopeFilter.kind === 'waiting' }}
+              accessibilityLabel={`Chờ nhận: ${waitingMissions.length}`}
+              style={[overview.statCell, overview.statDivider, scopeFilter.kind === 'waiting' && overview.statSelected]}
+            >
+              <View style={overview.statMetric}>
+                <MaterialIcons name="inbox" size={16} color={colors.accentText} />
+                <Text style={overview.statCount}>{waitingMissions.length}</Text>
+              </View>
+              <Text style={overview.statLabel}>Chờ nhận</Text>
+            </AnimatedPressable>
+            <AnimatedPressable
+              testID="b6-scope-nodue"
+              onPress={() => toggleFilter({ kind: 'nodue' })}
+              accessibilityRole="button"
+              accessibilityState={{ selected: scopeFilter.kind === 'nodue' }}
+              accessibilityLabel={`Chưa có hạn: ${noDueMissions.length}`}
+              style={[overview.statCell, overview.statDivider, scopeFilter.kind === 'nodue' && overview.statSelected]}
+            >
+              <View style={overview.statMetric}>
+                <MaterialIcons name="description" size={16} color={colors.neutral} />
+                <Text style={overview.statCount}>{noDueMissions.length}</Text>
+              </View>
+              <Text style={overview.statLabel}>Chưa có hạn</Text>
+            </AnimatedPressable>
+          </View> : null}
         </View>
-
-        {hasMissionData ? <View style={styles.summaryRow}>
-          <AnimatedPressable
-            testID="b6-scope-gap"
-            onPress={() => toggleFilter({ kind: 'gap' })}
-            accessibilityRole="button"
-            accessibilityState={{ selected: scopeFilter.kind === 'gap' }}
-            accessibilityLabel={`Cần nộp bù: ${gapMissions.length}`}
-            style={[styles.statBtn, scopeFilter.kind === 'gap' && styles.statBtnActive]}
-          >
-            <View style={styles.statMetric}>
-              <MaterialIcons name="warning-amber" size={13} color={colors.negative} />
-              <Text style={styles.statCount}>{gapMissions.length}</Text>
-            </View>
-            <Text style={styles.statLabel}>Cần nộp bù</Text>
-          </AnimatedPressable>
-          <AnimatedPressable
-            testID="b6-scope-waiting"
-            onPress={() => toggleFilter({ kind: 'waiting' })}
-            accessibilityRole="button"
-            accessibilityState={{ selected: scopeFilter.kind === 'waiting' }}
-            accessibilityLabel={`Chờ nhận: ${waitingMissions.length}`}
-            style={[styles.statBtn, scopeFilter.kind === 'waiting' && styles.statBtnActive]}
-          >
-            <View style={styles.statMetric}>
-              <MaterialIcons name="inbox" size={13} color={colors.accentText} />
-              <Text style={styles.statCount}>{waitingMissions.length}</Text>
-            </View>
-            <Text style={styles.statLabel}>Chờ nhận</Text>
-          </AnimatedPressable>
-          <AnimatedPressable
-            testID="b6-scope-nodue"
-            onPress={() => toggleFilter({ kind: 'nodue' })}
-            accessibilityRole="button"
-            accessibilityState={{ selected: scopeFilter.kind === 'nodue' }}
-            accessibilityLabel={`Chưa có hạn: ${noDueMissions.length}`}
-            style={[styles.statBtn, scopeFilter.kind === 'nodue' && styles.statBtnActive]}
-          >
-            <View style={styles.statMetric}>
-              <MaterialIcons name="description" size={13} color={colors.neutral} />
-              <Text style={styles.statCount}>{noDueMissions.length}</Text>
-            </View>
-            <Text style={styles.statLabel}>Chưa có hạn</Text>
-          </AnimatedPressable>
-        </View> : null}
-      </View>
+      </Card>
 
       {/* Lịch tuần */}
       <View testID="b6-week-calendar" style={[styles.panel, styles.calendar]}>
@@ -652,22 +652,8 @@ const styles = StyleSheet.create({
     marginHorizontal: 16, marginBottom: 10, padding: 14, borderRadius: 22,
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: 8,
   },
-  agenda: { padding: 0, overflow: 'hidden', gap: 0 },
-  progressHeader: { minHeight: 98, overflow: 'hidden', backgroundColor: colors.hero, justifyContent: 'center' },
-  progressOverview: { paddingHorizontal: 16, paddingVertical: 12, width: '52%', gap: 4 },
-  progressCompact: { width: '67%' },
-  progressTitle: { ...typography.labelLg, color: colors.heroInk },
-  progressCount: { ...typography.subtitle, color: colors.heroInk },
-  progressMetric: { fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  progressTrack: { height: 6, borderRadius: 4, backgroundColor: colors.border, overflow: 'hidden' },
-  progressFill: { height: 6, backgroundColor: colors.primary },
-  summaryRow: { flexDirection: 'row', paddingVertical: 7 },
-  statBtn: { flex: 1, minHeight: 48, borderRightWidth: 1, borderRightColor: colors.divider,
-    paddingVertical: 4, paddingHorizontal: 2, alignItems: 'center', justifyContent: 'center' },
-  statBtnActive: { backgroundColor: colors.accentSoft },
-  statMetric: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
-  statCount: { ...typography.titleMd, color: colors.neutral, fontVariant: ['tabular-nums'] },
-  statLabel: { ...typography.caption, color: colors.muted, textAlign: 'center' },
+  overviewCard: { marginHorizontal: 16, marginBottom: 10 },
+  overviewHeading: { minHeight: 112 },
   calendar: { paddingVertical: 8, gap: 4 },
   calendarTop: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   weekActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },

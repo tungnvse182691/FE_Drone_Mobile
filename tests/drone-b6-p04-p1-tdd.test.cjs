@@ -1027,8 +1027,8 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
   assert.ok(header?.props.header.props.subtitle);
   assert.ok(!s.nodes().some(n => n.props?.testID === 'operator-home-terrain-hero'));
   const progress = s.nodes().find(n => n.props?.testID === 'b6-home-progress');
-  const progressHeader = [progress.props.children].flat(Infinity)[0];
-  assert.ok([progressHeader.props.children].flat(Infinity).some(n => n.props?.testID === 'operator-home-progress-art'));
+  const art = [progress.props.children].flat(Infinity).find(n => n.props?.testID === 'operator-home-progress-art');
+  assert.equal(art.props.showDrone, true);
   const calendar = s.nodes().find(n => n.props?.testID === 'b6-week-calendar');
   const week = [calendar.props.children].flat(Infinity).find(n =>
     [n.props?.children].flat(Infinity).some(child => child?.props?.testID === 'b6-cal-day-0'));

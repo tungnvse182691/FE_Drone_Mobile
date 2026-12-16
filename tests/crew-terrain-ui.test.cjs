@@ -113,7 +113,11 @@ test('R4 Crew Home preserves both in-place task actions and loaded-page scope in
   const agenda = s.nodes().find(n => n.props.testID === 'crew-home-agenda');
   const art = [agenda.props.children].flat(Infinity).find(n => n.props.testID === 'crew-home-agenda-art');
   assert.equal(typeof art.props.source, 'number');
-  assert.equal(art.props.fullBleed, true);
+  const road = s.nodes().find(n => n.type === 'View' && n.props.testID === 'crew-home-agenda-art');
+  const roadImage = [road.props.children].flat(Infinity).find(n => n.type === 'Image');
+  assert.equal(roadImage.props.resizeMode, 'cover');
+  assert.equal(roadImage.props.style.width, '100%');
+  assert.equal(roadImage.props.style.height, '100%');
   assert.ok(!s.nodes().some(n => n.props.testID === 'crew-home-terrain-hero'));
   const actions = s.nodes().find(n => n.props.testID === 'crew-home-actions');
   assert.equal(flatten(actions.props.style).flexDirection, 'column');

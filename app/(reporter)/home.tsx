@@ -6,11 +6,11 @@ import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
-import { OverviewRoadImage } from '../../src/components/OverviewRoadImage';
+import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
 import { Card } from '../../src/components/Card';
 import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
@@ -38,8 +38,7 @@ import {
 } from '../../src/constants/routes';
 
 export default function ReporterHomeScreen() {
-  const { width, fontScale } = useWindowDimensions();
-  const compactOverview = width / fontScale < 310;
+  const dark = useColorScheme?.() === 'dark';
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
@@ -208,71 +207,66 @@ export default function ReporterHomeScreen() {
       <View style={styles.homeBody}>
       {enabled && !query.isPending && !query.isError ? (
         <View testID="reporter-home-overview">
-        <Card style={styles.overviewCard}>
-          <View style={styles.overviewHeader}>
-            <OverviewRoadImage testID="reporter-home-overview-art" compact={compactOverview} source={require('../../assets/reporter/terrain-road.png')} />
-            <View style={[styles.overviewTitleBlock, compactOverview && styles.overviewTitleCompact]}>
-              <Text style={[typography.titleMd, styles.overviewTitle]}>Phản ánh của tôi</Text>
-              {summaryReady ? <View style={styles.overviewRatioRow}>
-                <Text style={[typography.headlineLg, styles.overviewFraction]}>
-                  {summary.completedCount}/{summary.total}
-                </Text>
-                <Text style={[typography.bodyMd, styles.overviewSub]}>đã hoàn tất</Text>
-              </View> : <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, styles.overviewSub]}>
-                {overviewMessage}
-              </Text>}
-              {summaryReady ? (
-                <View style={styles.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: Math.max(1, summary.total), now: summary.completedCount }}>
-                  <View style={[styles.progressFill, { width: `${Math.round(summary.completionRatio * 100)}%` }]} />
-                </View>
-              ) : null}
+          <Card style={overview.card}>
+            <View style={overview.body}>
+              <OverviewRoadImage testID="reporter-home-overview-art" source={require('../../assets/reporter/terrain-road.png')} />
+              <View style={overview.heading}>
+                <Text style={overview.title}>Phản ánh của tôi</Text>
+                {summaryReady ? <Text style={overview.description}>
+                  <Text style={overview.metric}>{summary.completedCount}/{summary.total}</Text> đã hoàn tất
+                </Text> : <Text accessibilityLiveRegion="polite" style={overview.description}>
+                  {overviewMessage}
+                </Text>}
+                {summaryReady ? (
+                  <View style={overview.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: Math.max(1, summary.total), now: summary.completedCount }}>
+                    <View style={[overview.progressFill, { width: `${Math.round(summary.completionRatio * 100)}%` }]} />
+                  </View>
+                ) : null}
+              </View>
+              {summaryReady ? <View style={[overview.panel, overview.stats, dark && overview.darkPanel]}>
+                <Pressable
+                  testID="reporter-stat-supplement"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cần bổ sung: ${summary.needsSupplementCount}`}
+                  disabled={summary.needsSupplementCount === 0}
+                  onPress={openSupplementShortcut}
+                  style={({ pressed }) => [overview.statCell, pressed && styles.pressed, summary.needsSupplementCount === 0 && styles.statDisabled]}
+                >
+                  <View style={overview.statMetric}>
+                    <MaterialIcons name="warning-amber" size={16} color={colors.attention} />
+                    <Text style={overview.statCount}>{summary.needsSupplementCount}</Text>
+                  </View>
+                  <Text style={overview.statLabel}>Cần bổ sung</Text>
+                </Pressable>
+                <Pressable
+                  testID="reporter-stat-in-progress"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Đang xử lý: ${summary.inProgressCount}`}
+                  onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'in_progress' } })}
+                  style={({ pressed }) => [overview.statCell, overview.statDivider, pressed && styles.pressed]}
+                >
+                  <View style={overview.statMetric}>
+                    <MaterialIcons name="schedule" size={16} color={colors.informative} />
+                    <Text style={overview.statCount}>{summary.inProgressCount}</Text>
+                  </View>
+                  <Text style={overview.statLabel}>Đang xử lý</Text>
+                </Pressable>
+                <Pressable
+                  testID="reporter-stat-completed"
+                  accessibilityRole="button"
+                  accessibilityLabel={`Hoàn tất: ${summary.completedCount}`}
+                  onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'completed' } })}
+                  style={({ pressed }) => [overview.statCell, overview.statDivider, pressed && styles.pressed]}
+                >
+                  <View style={overview.statMetric}>
+                    <MaterialIcons name="check-circle" size={16} color={colors.positive} />
+                    <Text style={overview.statCount}>{summary.completedCount}</Text>
+                  </View>
+                  <Text style={overview.statLabel}>Hoàn tất</Text>
+                </Pressable>
+              </View> : null}
             </View>
-          </View>
-          {summaryReady ? <>
-          <View style={styles.statRow}>
-            <Pressable
-              testID="reporter-stat-supplement"
-              accessibilityRole="button"
-              accessibilityLabel={`Cần bổ sung: ${summary.needsSupplementCount}`}
-              disabled={summary.needsSupplementCount === 0}
-              onPress={openSupplementShortcut}
-              style={({ pressed }) => [styles.statTile, pressed && styles.pressed, summary.needsSupplementCount === 0 && styles.statDisabled]}
-            >
-              <View style={styles.statValueRow}>
-                <MaterialIcons name="warning-amber" size={16} color={colors.attention} />
-                <Text style={[typography.titleMd, styles.statValue]}>{summary.needsSupplementCount}</Text>
-              </View>
-              <Text style={[typography.caption, styles.statLabel]}>Cần bổ sung</Text>
-            </Pressable>
-            <Pressable
-              testID="reporter-stat-in-progress"
-              accessibilityRole="button"
-              accessibilityLabel={`Đang xử lý: ${summary.inProgressCount}`}
-              onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'in_progress' } })}
-              style={({ pressed }) => [styles.statTile, styles.statDivider, pressed && styles.pressed]}
-            >
-              <View style={styles.statValueRow}>
-                <MaterialIcons name="schedule" size={16} color={colors.informative} />
-                <Text style={[typography.titleMd, styles.statValue]}>{summary.inProgressCount}</Text>
-              </View>
-              <Text style={[typography.caption, styles.statLabel]}>Đang xử lý</Text>
-            </Pressable>
-            <Pressable
-              testID="reporter-stat-completed"
-              accessibilityRole="button"
-              accessibilityLabel={`Hoàn tất: ${summary.completedCount}`}
-              onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'completed' } })}
-              style={({ pressed }) => [styles.statTile, styles.statDivider, pressed && styles.pressed]}
-            >
-              <View style={styles.statValueRow}>
-                <MaterialIcons name="check-circle" size={16} color={colors.positive} />
-                <Text style={[typography.titleMd, styles.statValue]}>{summary.completedCount}</Text>
-              </View>
-              <Text style={[typography.caption, styles.statLabel]}>Hoàn tất</Text>
-            </Pressable>
-          </View>
-          </> : null}
-        </Card>
+          </Card>
         </View>
       ) : null}
 
@@ -494,23 +488,7 @@ const progressColors = { warning: colors.attention, success: colors.positive, in
 const styles = StyleSheet.create({
   homeScroll: { backgroundColor: colors.background, padding: 0, flexGrow: 1 },
   homeBody: { flexGrow: 1, paddingHorizontal: spacing.screenMargin, paddingBottom: spacing.lg, gap: 10 },
-  overviewCard: { padding: 0, overflow: 'hidden', borderRadius: 22 },
-  overviewHeader: { minHeight: 98, justifyContent: 'center', backgroundColor: colors.hero },
-  overviewTitleBlock: { width: '52%', padding: spacing.md, minWidth: 0, gap: 2 },
-  overviewTitleCompact: { width: '67%' },
-  overviewTitle: { ...typography.labelLg, color: colors.heroInk, fontFamily: 'Roboto-Bold' },
-  overviewRatioRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.xs, flexWrap: 'wrap' },
-  overviewFraction: { color: colors.heroInk, fontFamily: 'Roboto-Bold' },
-  overviewSub: { color: colors.heroInk },
-  progressTrack: { height: 6, maxWidth: 148, marginTop: spacing.xs, borderRadius: radius.full, backgroundColor: colors.border, overflow: 'hidden' },
-  progressFill: { height: '100%', borderRadius: radius.full, backgroundColor: colors.primary },
-  statRow: { flexDirection: 'row', paddingVertical: 6 },
-  statTile: { flex: 1, minHeight: 48, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', gap: 1 },
-  statDivider: { borderLeftWidth: 1, borderLeftColor: colors.divider },
   statDisabled: { opacity: 0.6 },
-  statValueRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  statValue: { color: colors.onSurface, fontFamily: 'Roboto-Bold' },
-  statLabel: { color: colors.secondary, textAlign: 'center' },
   profileBtn: { width: 48, height: 48, borderRadius: radius.full, backgroundColor: colors.surface,
     alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
   actions: { flexDirection: 'row', gap: 10 },
