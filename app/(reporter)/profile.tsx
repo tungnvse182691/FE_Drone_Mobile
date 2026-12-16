@@ -2,12 +2,13 @@ import { reporterAppearance, reporterCard } from '../../src/components/reporter/
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/reporter/Button';
+import { ReporterProfileArt } from '../../src/components/reporter/ReporterR4Art';
 import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
@@ -175,13 +176,7 @@ export default function ReporterProfileScreen() {
         {refreshing ? <ActivityIndicator size="small" color={colors.neutral} /> : <MaterialIcons name="refresh" size={24} color={colors.neutral} />}
       </Pressable>} />}>
       <View style={styles.profileHeader}>
-        <Image
-          source={require('../../assets/reporter/r4-profile-cover.jpg')}
-          resizeMode="cover"
-          accessible={false}
-          pointerEvents="none"
-          style={styles.cover}
-        />
+        <ReporterProfileArt />
         <View style={styles.profileBody}>
         <View style={styles.identityRow}>
           <View style={styles.avatar}>
@@ -393,7 +388,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  cover: { width: '100%', height: 106 },
   identityDetail: { ...reporterCard, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 8, marginBottom: 10 },
   profileBody: { padding: 14, marginTop: -22, gap: 6 },
   identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },

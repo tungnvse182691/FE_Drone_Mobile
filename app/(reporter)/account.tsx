@@ -70,13 +70,15 @@ export default function ReporterAccountScreen() {
             <View style={styles.avatar}>
               <MaterialIcons name="person" size={32} color={colors.primary} />
             </View>
-            <AnimatedPressable style={styles.profileLink} accessibilityRole="button" onPress={() => router.push(REPORTER_PROFILE)}>
-              <MaterialIcons name="edit" size={17} color={colors.primary} />
-              <Text style={[typography.labelLg, styles.profileLinkText]}>Xem hồ sơ phản ánh</Text>
-            </AnimatedPressable>
+            <View style={styles.identityText}>
+              <Text style={[typography.titleLg, styles.name]}>{user?.full_name || 'Người phản ánh'}</Text>
+              <Text style={[typography.caption, styles.meta]}>{user?.phone_or_email || roleLabel}</Text>
+            </View>
           </View>
-          <Text style={[typography.titleLg, styles.name]}>{user?.full_name || 'Người phản ánh'}</Text>
-          <Text style={[typography.caption, styles.meta]}>{user?.phone_or_email || roleLabel}</Text>
+          <AnimatedPressable style={styles.profileLink} accessibilityRole="button" onPress={() => router.push(REPORTER_PROFILE)}>
+            <Text style={[typography.labelLg, styles.profileLinkText]}>Xem hồ sơ phản ánh</Text>
+            <MaterialIcons name="chevron-right" size={20} color={colors.primary} />
+          </AnimatedPressable>
         </View>
       </View>
 
@@ -112,13 +114,19 @@ const styles = StyleSheet.create({
     ...reporterCard,
   },
   identityCard: { ...reporterCard, padding: 0, gap: 0, overflow: 'hidden', marginBottom: 12 },
-  identityBody: { paddingHorizontal: 16, paddingBottom: 14, gap: 3, marginTop: -28 },
-  identityRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 8 },
-  profileLink: { flexDirection: 'row', flexShrink: 1, minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 10, gap: 6, borderRadius: radius.full, backgroundColor: colors.accentSubtle },
+  identityBody: { paddingHorizontal: spacing.cardPadding, paddingBottom: spacing.md, gap: spacing.sm },
+  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  identityText: { flex: 1, minWidth: 0, paddingVertical: spacing.sm, gap: spacing.xs },
+  profileLink: {
+    alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', minHeight: 48,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: spacing.sm,
+    borderRadius: radius.full, backgroundColor: colors.accentSubtle,
+  },
   profileLinkText: { color: colors.primary, flexShrink: 1 },
   avatar: {
     width: 72,
     height: 72,
+    marginTop: -28,
     borderWidth: 3,
     borderColor: colors.surface,
     flexShrink: 0,

@@ -6,10 +6,6 @@ const images = {
     light: require('../../../assets/reporter/r4-overview-light.png'),
     dark: require('../../../assets/reporter/r4-overview-dark.png'),
   },
-  profile: {
-    light: require('../../../assets/reporter/r4-profile-light.png'),
-    dark: require('../../../assets/reporter/r4-profile-dark.png'),
-  },
 };
 
 export function ReporterOverviewArt() {
@@ -20,8 +16,15 @@ export function ReporterOverviewArt() {
 }
 
 export function ReporterProfileArt() {
-  const theme = useColorScheme() === 'dark' ? 'dark' : 'light';
-  return <Image accessible={false} pointerEvents="none" source={images.profile[theme]} style={styles.profile} resizeMode="cover" />;
+  return (
+    <Image
+      accessible={false}
+      pointerEvents="none"
+      source={require('../../../assets/reporter/r4-profile-cover.jpg')}
+      style={styles.profile}
+      resizeMode="cover"
+    />
+  );
 }
 
 const styles = StyleSheet.create({
