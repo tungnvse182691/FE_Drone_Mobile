@@ -124,6 +124,24 @@ test('Reporter capture map renders distinct GPS states and leaves controls below
  }
 });
 
+test('Reporter detail map keeps saved evidence read-only and fits the controls under the viewport', () => {
+ const coords = { latitude: 10.7, longitude: 106.5, accuracyMeters: 85 };
+ const s = screen('src/components/reporter/ReporterLocationMap.ts', {
+  exportName: 'ReporterLocationMap', props: { coords, height: 180 },
+  modules: { '../map/RoadGuardMapLibre': { RoadGuardMapLibre: 'Map' } },
+ });
+ s.render();
+ const map = s.nodes().find(n => n.type === 'Map');
+ assert.equal(map.props.controlsPlacement, 'below');
+ assert.equal(map.props.style.height, 180);
+ assert.equal(map.props.fitPadding.left, map.props.fitPadding.right);
+ assert.equal(map.props.markers[0].coordinate.join(','), '106.5,10.7');
+ const status = s.nodes().find(n => n.props.testID === 'reporter-map-accuracy-status').props.children[0];
+ assert.match(status, /85 m.*vượt ngưỡng 60 m/);
+ assert.doesNotMatch(status, /chụp lại/i);
+ s.unmount();
+});
+
 
 test('Reporter focus hides tabs before delayed keyboardDidShow and supports reopening a focused input',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();

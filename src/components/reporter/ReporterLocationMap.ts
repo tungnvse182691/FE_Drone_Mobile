@@ -41,13 +41,23 @@ export interface ReporterLocationMapProps {
  */
 export function ReporterLocationMap({ coords, height = 180, capture }: ReporterLocationMapProps) {
   const hasCoords = !!coords && hasUsableCoordinate(coords.latitude, coords.longitude);
-  const showMap = !capture || (capture.hasPrimaryPhoto && hasCoords);
+  const showMap = hasCoords && (!capture || capture.hasPrimaryPhoto);
   const mapProps = useMemo(() => showMap ? buildReporterMapProps(coords) : null, [coords, showMap]);
   const MapComponent = useMemo(() => showMap ? resolveMapComponent() : null, [showMap]);
-  const withinLimit = hasCoords && isValidCaptureAccuracy(coords?.accuracyMeters);
+  const accuracy = coords?.accuracyMeters;
+  const hasAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0;
+  const withinLimit = hasCoords && isValidCaptureAccuracy(accuracy);
+  const viewportProps = {
+    interactive: true,
+    controlsPlacement: 'below',
+    style: { height },
+    fitPadding: inlinePadding,
+  } satisfies Partial<RoadGuardMapProps>;
+  const circles = mapProps && hasAccuracy && accuracy > 0
+    ? mapProps.circles.map(circle => withinLimit ? circle : { ...circle, color: '#9a4106' })
+    : [];
+
   if (capture) {
-    const accuracy = coords?.accuracyMeters;
-    const hasAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy >= 0;
     const maximum = `Sai số tối đa ${REPORTER_GPS_ACCURACY_MAX_METERS} m.`;
     const retakeHint = capture.readOnly ? '' : ' Xóa ảnh chính rồi chụp lại.';
     const title = !capture.hasPrimaryPhoto ? 'Chưa có tọa độ GPS' : withinLimit ? 'GPS đạt' : 'GPS chưa đạt';
@@ -64,9 +74,6 @@ export function ReporterLocationMap({ coords, height = 180, capture }: ReporterL
       detail = `Sai số khoảng ${Math.ceil(accuracy)} m, vượt mức ${REPORTER_GPS_ACCURACY_MAX_METERS} m.${retakeHint}`;
     }
     const accent = !capture.hasPrimaryPhoto ? colors.secondary : withinLimit ? colors.positive : colors.attention;
-    const circles = mapProps && hasAccuracy && accuracy > 0
-      ? mapProps.circles.map(circle => withinLimit ? circle : { ...circle, color: '#9a4106' })
-      : [];
     return React.createElement(
       View,
       { style: styles.captureContent },
@@ -92,10 +99,7 @@ export function ReporterLocationMap({ coords, height = 180, capture }: ReporterL
         MapComponent ? React.createElement(MapComponent, {
           ...mapProps,
           circles,
-          interactive: true,
-          controlsPlacement: 'below',
-          style: { height },
-          fitPadding: inlinePadding,
+          ...viewportProps,
           fallbackSummary: 'Tọa độ trên ảnh chính vẫn được giữ.',
           offlineBannerText: 'Chưa tải được nền bản đồ.',
         }) : React.createElement(View, { style: styles.mapUnavailable },
@@ -107,41 +111,32 @@ export function ReporterLocationMap({ coords, height = 180, capture }: ReporterL
   }
 
   const accuracyText = !hasCoords
-    ? 'Chưa có tọa độ GPS — chụp ảnh chính để ghim vị trí hiện trường.'
-    : coords?.accuracyMeters === null
+    ? 'Chưa có tọa độ từ ảnh hiện trường.'
+    : !hasAccuracy
       ? 'Chưa có bán kính sai số GPS.'
       : withinLimit
-        ? `Sai số ±${Math.round(coords!.accuracyMeters!)} m (đạt chuẩn ≤ ${REPORTER_GPS_ACCURACY_MAX_METERS} m)`
-        : `Sai số ±${Math.round(coords!.accuracyMeters!)} m (vượt ngưỡng ${REPORTER_GPS_ACCURACY_MAX_METERS} m — nên chụp lại nơi thoáng)`;
+        ? `Sai số ±${Math.round(accuracy)} m (đạt chuẩn ≤ ${REPORTER_GPS_ACCURACY_MAX_METERS} m)`
+        : `Sai số ±${Math.ceil(accuracy)} m (vượt ngưỡng ${REPORTER_GPS_ACCURACY_MAX_METERS} m)`;
   const fallbackSummary = hasCoords
-    ? `Tọa độ: ${coords!.latitude.toFixed(6)}, ${coords!.longitude.toFixed(6)} · ${accuracyText}`
+    ? `Tọa độ: ${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)} · ${accuracyText}`
     : accuracyText;
 
   return React.createElement(
     View,
     { style: styles.wrapper, testID: 'reporter-location-map' },
-    React.createElement(
-      View,
-      { style: [styles.mapBox, { height }] },
-      MapComponent && mapProps
-        ? React.createElement(MapComponent, {
-            appearance: mapProps.appearance,
-            center: mapProps.center,
-            zoom: mapProps.zoom,
-            markers: mapProps.markers,
-            circles: mapProps.circles,
-            interactive: true,
-            // Leave the full pin and its label to the left of the three pairs of controls.
-            fitPadding: height < 335 ? { top: 68, bottom: 24, left: 16, right: 176 } : undefined,
-            fallbackSummary,
-            offlineBannerText: 'Chưa tải được nền bản đồ. Tọa độ vẫn được giữ.',
-          })
-        : React.createElement(
-            View,
-            { style: styles.fallbackBox },
-            React.createElement(Text, { style: [typography.caption, styles.legendText] }, fallbackSummary),
-          ),
-    ),
+    MapComponent && mapProps
+      ? React.createElement(MapComponent, {
+          ...mapProps,
+          circles,
+          ...viewportProps,
+          fallbackSummary,
+          offlineBannerText: 'Chưa tải được nền bản đồ. Tọa độ vẫn được giữ.',
+        })
+      : hasCoords && React.createElement(
+          View,
+          { style: styles.mapUnavailable },
+          React.createElement(Text, { style: [typography.bodyMd, styles.captureDetail] }, fallbackSummary),
+        ),
     React.createElement(
       View,
       { style: styles.legendRow },
@@ -180,20 +175,6 @@ const styles = StyleSheet.create({
   wrapper: {
     gap: spacing.xs,
     marginTop: spacing.xs,
-  },
-  mapBox: {
-    width: '100%',
-    borderRadius: radius.lg,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceAlt,
-  },
-  fallbackBox: {
-    flex: 1,
-    padding: spacing.md,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   legendRow: {
     flexDirection: 'row',

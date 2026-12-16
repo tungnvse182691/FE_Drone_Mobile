@@ -93,7 +93,7 @@ export function RoadGuardMapLibre({
       top: Math.max(0, Math.round(fitPadding?.top ?? 70)),
       bottom: Math.max(0, Math.round(fitPadding?.bottom ?? 70)),
       left: Math.max(0, Math.round(fitPadding?.left ?? 60)),
-      right: Math.max(0, Math.round(fitPadding?.right != null ? Math.max(fitPadding.right, defaultRight) : defaultRight)),
+      right: Math.max(below ? 0 : defaultRight, Math.round(fitPadding?.right ?? defaultRight)),
     };
   }, [fitPadding?.top, fitPadding?.bottom, fitPadding?.left, fitPadding?.right, interactive, appearance, toolbarSize.width, compactToolbar, below]);
   const initialPaddingRef = useRef(effectivePadding);

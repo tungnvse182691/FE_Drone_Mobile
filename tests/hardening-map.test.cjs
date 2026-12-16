@@ -9,7 +9,12 @@ test('HARDEN map ignores invalid coordinates and reports unavailable honest fall
 const fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
 
 test('Map footer opts out of overlay controls and uses the existing native bridge', () => {
- const { s, web } = map({ interactive: true, controlsPlacement: 'below' });
+ const { s, web } = map({
+  interactive: true,
+  controlsPlacement: 'below',
+  fitPadding: { top: 24, bottom: 24, left: 24, right: 24 },
+ });
+ assert.match(web.source.html, /var currentPadding = \{"top":24,"bottom":24,"left":24,"right":24\};/);
  const commands = [];
  web.ref.current = { injectJavaScript: script => commands.push(script) };
  const footer = () => s.nodes().find(n => n.type === 'MapControlsBelow');
