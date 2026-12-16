@@ -682,6 +682,7 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   const progressMap = {
     [repSupp.id]: {
       reportId: repSupp.id,
+      publicStatus: 'PROCESSING',
       supplementRequest: { requestId: 'w09-home-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Ảnh gốc bị mờ' },
       completed: 0,
       total: 0,
@@ -690,6 +691,7 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
     },
     [repProg.id]: {
       reportId: repProg.id,
+      publicStatus: 'ACCEPTED',
       supplementRequest: null,
       completed: 1,
       total: 2,
@@ -701,6 +703,7 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
     },
     [repDone.id]: {
       reportId: repDone.id,
+      publicStatus: 'REPAIRED',
       supplementRequest: null,
       completed: 2,
       total: 2,
@@ -744,7 +747,7 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   s.render();
   await s.flush();
 
-  // 1) Tổng quan tiến độ (real counts: 1/3 done, 1 Cần bổ sung, 1 Đang xử lý, 1 Hoàn tất)
+  // Supplement requests and public status are counted independently.
   const overview = s.nodes().find((n) => n.props?.testID === 'reporter-home-overview');
   assert.ok(overview, 'Home must render reporter-home-overview progress summary');
   assert.ok(s.nodes().some(n => n.props?.testID === 'reporter-home-overview-art'));
@@ -779,8 +782,9 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   assert.ok(s.nodes().find((n) => n.props?.testID === `reporter-home-progress-${repSupp.id}`), 'Report 1 progress row');
   assert.ok(s.nodes().find((n) => n.props?.testID === `reporter-home-progress-${repProg.id}`), 'Report 2 progress row');
   assert.ok(s.nodes().find((n) => n.props?.testID === `reporter-home-progress-${repDone.id}`), 'Report 3 progress row');
-  assert.match(fullText, /1\/2 hoàn tất/, 'Report 2 must show 1/2 hoàn tất');
-  assert.match(fullText, /2\/2 hoàn tất/, 'Report 3 must show 2/2 hoàn tất');
+  assert.match(fullText, /Đã tiếp nhận/);
+  assert.match(fullText, /Đã sửa xong/);
+  assert.doesNotMatch(fullText, /[12]\/2 hoàn tất/);
 
   // 5) Zero API/technical codes or raw UUIDs in visible text
   const techPattern = /\b(M1[1-4]|M2[0-4]|W0[89]|W45|R4|R3|ETag|CAPTURE)\b/;
@@ -953,6 +957,26 @@ test('Đợt 06 labels on Home and Track keep supplement action separate from pu
     assert.doesNotMatch(textOf(s), /Chưa phân tuyến/);
     s.unmount();
   }
+});
+
+test('Reporter Home shows unknown totals when only legacy counts or another report status are available', async () => {
+  const { s, reports: [first, second], progress, requestSupplement } = reporterProgressListScreen('home', { count: 2 });
+  requestSupplement(first.id);
+  progress.set(first.id, { ...progress.get(first.id), completed: 1, total: 1, complete: true });
+  progress.set(second.id, { reportId: first.id, publicStatus: 'REPAIRED' });
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Chưa tải được tiến độ của một số phản ánh/);
+  assert.doesNotMatch(textOf(s), /Đã sửa xong/);
+
+  progress.set(second.id, { reportId: second.id, completed: 0, total: 0, items: [], complete: false });
+  await s.nodes().find(n => n.props?.accessibilityLabel === 'Làm mới phản ánh').props.onPress();
+  await s.flush();
+  assert.match(textOf(s), /Chưa xác định trạng thái của một số phản ánh/);
+  assert.doesNotMatch(textOf(s), /\d\/2 đã hoàn tất|Đã sửa xong/);
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-stat-completed').props.accessibilityLabel, 'Hoàn tất: chưa xác định');
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-stat-supplement').props.accessibilityLabel, 'Cần bổ sung: 1');
+  s.unmount();
 });
 
 test('Đợt 06 detail offers only the current report after-photo', async () => {

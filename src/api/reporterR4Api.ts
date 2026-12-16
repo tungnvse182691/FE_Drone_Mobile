@@ -438,14 +438,15 @@ export function deriveReporterProgressView(
   m12: Pick<OwnReportDto, 'id' | 'routingStatus' | 'createdAt' | 'publicStatus'> | null | undefined,
   m13: ReporterProgressResponseDto | null | undefined,
 ): ReporterProgressView {
+  const progress = m12 && m13?.reportId === m12.id ? m13 : null;
   const routingStatus = parseM12RoutingStatus(m12?.routingStatus);
   const routingLabel = routingStatusLabel(routingStatus);
-  const sr = m13?.supplementRequest ?? null;
+  const sr = progress?.supplementRequest ?? null;
   const showSupplementBanner = Boolean(sr && sr.requestId);
-  const total = m13?.total ?? 0;
-  const completed = m13?.completed ?? 0;
-  const complete = Boolean(m13?.complete);
-  const items = (m13?.items ?? []).map((item) => {
+  const total = progress?.total ?? 0;
+  const completed = progress?.completed ?? 0;
+  const complete = Boolean(progress?.complete);
+  const items = (progress?.items ?? []).map((item) => {
     const mapped = progressItemStatusLabel(item.status);
     return {
       publicRef: item.publicRef,
@@ -454,7 +455,7 @@ export function deriveReporterProgressView(
       tone: mapped.tone,
     };
   });
-  const publicStatus = m12 ? reporterPublicStatus(m12, m13) : undefined;
+  const publicStatus = m12 ? reporterPublicStatus(m12, progress) : undefined;
   const hasPublicRepairProgress = !publicStatus && (total > 0 || items.length > 0);
 
   const timeline: ReporterTimelineStep[] = [];
@@ -466,14 +467,6 @@ export function deriveReporterProgressView(
       tone: 'success',
     });
   }
-  if (!publicStatus) timeline.push({
-    id: 'routing',
-    label: routingLabel,
-    detail: routingStatus === 'ASSIGNED'
-      ? 'Phản ánh đã được tiếp nhận và phân tuyến xử lý.'
-      : 'Phản ánh đang chờ giám sát kiểm tra và phân tuyến.',
-    tone: routingStatus === 'ASSIGNED' ? 'info' : 'neutral',
-  });
   if (showSupplementBanner && sr) {
     timeline.push({
       id: 'supplement_requested',
@@ -482,17 +475,6 @@ export function deriveReporterProgressView(
       tone: 'warning',
     });
   }
-  if (hasPublicRepairProgress) {
-    timeline.push({
-      id: 'repair_progress',
-      label: complete ? 'Đã hoàn thành sửa chữa' : `Tiến độ sửa chữa (${completed}/${total})`,
-      detail: complete
-        ? 'Ban quản lý dự án đã công bố hoàn thành các hạng mục liên quan.'
-        : `Đã hoàn thành ${completed}/${total} hạng mục được công bố.`,
-      tone: complete ? 'success' : 'info',
-    });
-  }
-
   return {
     showSupplementBanner,
     supplementRequest: sr

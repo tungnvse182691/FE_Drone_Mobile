@@ -15,8 +15,11 @@ export function readReporterAfterPhotoIds(value: unknown): string[] | undefined 
     id !== '00000000-0000-0000-0000-000000000000').map(id => id.toLowerCase()))];
 }
 
-export function reporterPublicStatus(report: Pick<OwnReportDto, 'publicStatus'>, m13?: ReporterProgressResponseDto | null) {
-  return readReporterPublicStatus(report.publicStatus) ?? readReporterPublicStatus(m13?.publicStatus);
+type ReportStatusSource = Pick<OwnReportDto, 'id' | 'publicStatus'>;
+
+export function reporterPublicStatus(report: ReportStatusSource, m13?: ReporterProgressResponseDto | null) {
+  return readReporterPublicStatus(report.publicStatus) ??
+    (m13?.reportId === report.id ? readReporterPublicStatus(m13.publicStatus) : undefined);
 }
 
 const publicStatusAppearance = {
@@ -52,18 +55,16 @@ export interface ReporterHomeSummary {
   completedCount: number;
   needsSupplementCount: number;
   inProgressCount: number;
+  unknownStatusCount: number;
   completionRatio: number;
   supplementReports: { report: OwnReportDto; requestId: string }[];
 }
 
 export function isReportCompleted(
-  report: Pick<OwnReportDto, 'repairProgress' | 'publicStatus'>,
+  report: ReportStatusSource,
   m13?: ReporterProgressResponseDto | null,
 ): boolean {
-  const status = reporterPublicStatus(report, m13);
-  if (status) return status === 'REPAIRED';
-  if (m13) return m13.total > 0 && m13.completed === m13.total && m13.complete;
-  return publishedRepairProgress(report.repairProgress)?.tone === 'success';
+  return reporterPublicStatus(report, m13) === 'REPAIRED';
 }
 
 export function reportNeedsSupplement(m13?: ReporterProgressResponseDto | null): boolean {
@@ -71,73 +72,23 @@ export function reportNeedsSupplement(m13?: ReporterProgressResponseDto | null):
 }
 
 export function isReportInProgress(
-  report: Pick<OwnReportDto, 'repairProgress' | 'publicStatus'>,
+  report: ReportStatusSource,
   m13?: ReporterProgressResponseDto | null,
 ): boolean {
   const status = reporterPublicStatus(report, m13);
-  return status ? status === 'PROCESSING' || status === 'ACCEPTED' : Boolean(m13) && !isReportCompleted(report, m13);
+  return status === 'PROCESSING' || status === 'ACCEPTED';
 }
 
-/**
- * Derives honest per-report progress text and tone for Home/Track rows from real M13 + M12 data.
- * Never fabricates ratios or supplement requests when data is absent.
- */
 export function deriveHomeReportProgress(
-  report: Pick<OwnReportDto, 'routingStatus' | 'repairProgress' | 'publicStatus'>,
+  report: ReportStatusSource,
   m13?: ReporterProgressResponseDto | null,
 ): ReporterHomeReportProgress {
   const publicStatus = reporterPublicStatus(report, m13);
-  if (publicStatus) return {
-    ...publicStatusAppearance[publicStatus], publicStatus,
-    needsSupplement: reportNeedsSupplement(m13),
-    ratio: publicStatus === 'REPAIRED' ? 1 : null,
-  };
-  if (m13?.supplementRequest?.requestId) {
-    return {
-      label: 'Cần bổ sung',
-      tone: 'warning',
-      needsSupplement: true,
-      ratio: null,
-    };
-  }
-  if (m13 && m13.total > 0 && m13.completed >= 0 && m13.completed <= m13.total) {
-    return {
-      label: `${m13.completed}/${m13.total} hoàn tất`,
-      tone: isReportCompleted(report, m13) ? 'success' : 'info',
-      needsSupplement: false,
-      ratio: m13.completed / m13.total,
-    };
-  }
-  const published = publishedRepairProgress(report.repairProgress);
-  if (published) {
-    return {
-      label: published.label,
-      tone: published.tone,
-      needsSupplement: false,
-      ratio: published.tone === 'success' ? 1 : null,
-    };
-  }
-  if (report.routingStatus === 'ASSIGNED') {
-    return {
-      label: 'Đã phân tuyến',
-      tone: 'info',
-      needsSupplement: false,
-      ratio: null,
-    };
-  }
-  if (report.routingStatus === 'UNASSIGNED') {
-    return {
-      label: 'Đang tiếp nhận',
-      tone: 'secondary',
-      needsSupplement: false,
-      ratio: null,
-    };
-  }
   return {
-    label: 'Chưa có cập nhật tiến độ',
-    tone: 'secondary',
-    needsSupplement: false,
-    ratio: null,
+    ...(publicStatus ? publicStatusAppearance[publicStatus] : { label: 'Chưa xác định', tone: 'secondary' }),
+    publicStatus,
+    needsSupplement: m13?.reportId === report.id && reportNeedsSupplement(m13),
+    ratio: publicStatus === 'REPAIRED' ? 1 : null,
   };
 }
 
@@ -150,16 +101,21 @@ export function summarizeReporterReports(
 ): ReporterHomeSummary {
   let completedCount = 0;
   let inProgressCount = 0;
+  let unknownStatusCount = 0;
   const supplementReports: { report: OwnReportDto; requestId: string }[] = [];
 
   for (const report of reports) {
     const m13 = progressById[report.id] ?? null;
-    if (m13?.supplementRequest?.requestId) {
+    if (m13?.reportId === report.id && m13.supplementRequest?.requestId) {
       supplementReports.push({ report, requestId: m13.supplementRequest.requestId });
-    } else if (isReportCompleted(report, m13)) {
+    }
+    const status = reporterPublicStatus(report, m13);
+    if (status === 'REPAIRED') {
       completedCount++;
-    } else if (isReportInProgress(report, m13)) {
+    } else if (status === 'PROCESSING' || status === 'ACCEPTED') {
       inProgressCount++;
+    } else if (!status) {
+      unknownStatusCount++;
     }
   }
 
@@ -169,6 +125,7 @@ export function summarizeReporterReports(
     completedCount,
     needsSupplementCount: supplementReports.length,
     inProgressCount,
+    unknownStatusCount,
     completionRatio: total > 0 ? completedCount / total : 0,
     supplementReports,
   };

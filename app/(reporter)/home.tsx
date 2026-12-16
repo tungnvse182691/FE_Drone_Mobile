@@ -66,9 +66,11 @@ export default function ReporterHomeScreen() {
   const reportIds = useMemo(() => reports.map((item) => item.id), [reports]);
   const summaryReady = enabled && !query.isPending && !query.isError && !query.hasNextPage &&
     !progressPending && !progressFailed;
+  const statusesKnown = summary.unknownStatusCount === 0;
   const canOpenSupplement = enabled && (summary.needsSupplementCount > 0 || !summaryReady);
   const overviewMessage = progressPending ? 'Đang tải tiến độ phản ánh…'
     : progressFailed ? 'Chưa tải được tiến độ của một số phản ánh.'
+    : summaryReady && !statusesKnown ? 'Chưa xác định trạng thái của một số phản ánh.'
     : 'Xem tất cả phản ánh để tải thêm tiến độ.';
 
   const openSupplementShortcut = useCallback(() => {
@@ -146,12 +148,12 @@ export default function ReporterHomeScreen() {
               <OverviewRoadImage testID="reporter-home-overview-art" source={require('../../assets/reporter/terrain-road.png')} />
               <View style={overview.heading}>
                 <Text style={overview.title}>Phản ánh của tôi</Text>
-                {summaryReady ? <Text style={overview.description}>
+                {summaryReady && statusesKnown ? <Text style={overview.description}>
                   <Text style={overview.metric}>{summary.completedCount}/{summary.total}</Text> đã hoàn tất
                 </Text> : <Text accessibilityLiveRegion="polite" style={overview.description}>
                   {overviewMessage}
                 </Text>}
-                {summaryReady ? (
+                {summaryReady && statusesKnown ? (
                   <View style={overview.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: Math.max(1, summary.total), now: summary.completedCount }}>
                     <View style={[overview.progressFill, { width: `${Math.round(summary.completionRatio * 100)}%` }]} />
                   </View>
@@ -175,26 +177,26 @@ export default function ReporterHomeScreen() {
                 <Pressable
                   testID="reporter-stat-in-progress"
                   accessibilityRole="button"
-                  accessibilityLabel={`Đang xử lý: ${summary.inProgressCount}`}
+                  accessibilityLabel={`Đang xử lý: ${statusesKnown ? summary.inProgressCount : 'chưa xác định'}`}
                   onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'in_progress' } })}
                   style={({ pressed }) => [overview.statCell, overview.statDivider, pressed && styles.pressed]}
                 >
                   <View style={overview.statMetric}>
                     <MaterialIcons name="schedule" size={16} color={colors.informative} />
-                    <Text style={overview.statCount}>{summary.inProgressCount}</Text>
+                    <Text style={overview.statCount}>{statusesKnown ? summary.inProgressCount : '—'}</Text>
                   </View>
                   <Text style={overview.statLabel}>Đang xử lý</Text>
                 </Pressable>
                 <Pressable
                   testID="reporter-stat-completed"
                   accessibilityRole="button"
-                  accessibilityLabel={`Hoàn tất: ${summary.completedCount}`}
+                  accessibilityLabel={`Hoàn tất: ${statusesKnown ? summary.completedCount : 'chưa xác định'}`}
                   onPress={() => router.push({ pathname: REPORTER_TRACK, params: { filter: 'completed' } })}
                   style={({ pressed }) => [overview.statCell, overview.statDivider, pressed && styles.pressed]}
                 >
                   <View style={overview.statMetric}>
                     <MaterialIcons name="check-circle" size={16} color={colors.positive} />
-                    <Text style={overview.statCount}>{summary.completedCount}</Text>
+                    <Text style={overview.statCount}>{statusesKnown ? summary.completedCount : '—'}</Text>
                   </View>
                   <Text style={overview.statLabel}>Hoàn tất</Text>
                 </Pressable>
@@ -352,16 +354,8 @@ export default function ReporterHomeScreen() {
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
                       <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
-                      {(!itemProgress.publicStatus || itemProgress.needsSupplement) && <View style={[styles.routingChip, itemProgress.needsSupplement && styles.warningChip]}>
-                        <Text style={[typography.caption, { color: itemProgress.needsSupplement ? colors.attention : colors.secondary }]}>
-                          {itemProgress.needsSupplement
-                            ? 'Cần bổ sung'
-                            : report.routingStatus === 'ASSIGNED'
-                              ? 'Đã phân tuyến'
-                              : report.routingStatus === 'UNASSIGNED'
-                                ? 'Chưa phân tuyến'
-                                : 'Chưa có thông tin phân tuyến'}
-                        </Text>
+                      {itemProgress.needsSupplement && <View style={[styles.routingChip, styles.warningChip]}>
+                        <Text style={[typography.caption, { color: colors.attention }]}>Cần bổ sung</Text>
                       </View>}
                     </View>
                     <View style={styles.reportHeader}>

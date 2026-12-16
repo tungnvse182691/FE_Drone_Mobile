@@ -13,7 +13,6 @@ import { warmColors as colors, spacing, warmTypography as typography } from '../
 import {
   PUBLIC_ROUTE_GROUP,
   REPORTER_ACCOUNT,
-  REPORTER_CAPTURE,
   REPORTER_FEEDBACK,
   REPORTER_HOME,
   REPORTER_PROFILE,
@@ -31,7 +30,7 @@ const TABS: NavTab[] = [
     route: REPORTER_REPORT,
     icon: 'add-circle',
     iconFamily: 'material',
-    activeRoutes: [REPORTER_REPORT, REPORTER_UPLOADS, REPORTER_CAPTURE],
+    activeRoutes: [REPORTER_REPORT, REPORTER_UPLOADS],
   },
   {
     label: 'Phản ánh',

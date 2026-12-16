@@ -26,7 +26,7 @@ import { Button } from '../../src/components/reporter/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { deriveHomeReportProgress, isReportCompleted, isReportInProgress, publishedRepairProgress, reportNeedsSupplement } from '../../src/api/reporterProgress';
+import { deriveHomeReportProgress, isReportCompleted, isReportInProgress, reportNeedsSupplement } from '../../src/api/reporterProgress';
 import { useReporterListProgress } from '../../src/hooks/useReporterListProgress';
 
 const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
@@ -94,9 +94,9 @@ export default function ReporterTrackScreen() {
       const m13 = progressById[report.id] ?? null;
       const done = isReportCompleted(report, m13);
       const needsSupplement = reportNeedsSupplement(m13);
-      if (activeFilter === 'completed') return done && !needsSupplement;
+      if (activeFilter === 'completed') return done;
       if (activeFilter === 'supplement') return needsSupplement;
-      return isReportInProgress(report, m13) && !needsSupplement;
+      return isReportInProgress(report, m13);
     });
   }, [reports, reportIds, searchTerm, activeFilter, progressById]);
 
@@ -113,10 +113,7 @@ export default function ReporterTrackScreen() {
 
   const renderReport = ({ item: report }: { item: OwnReportDto }) => {
     const m13 = progressById[report.id];
-    const itemProgress = deriveHomeReportProgress(report, m13);
-    const progress = itemProgress.publicStatus || (m13 && (itemProgress.needsSupplement || m13.total > 0))
-      ? itemProgress
-      : publishedRepairProgress(report.repairProgress);
+    const progress = deriveHomeReportProgress(report, m13);
     return (
       <AnimatedPressable
         style={styles.reportTouch}
@@ -139,15 +136,11 @@ export default function ReporterTrackScreen() {
             <Text style={[typography.labelLg, styles.description]} numberOfLines={2}>
               {report.description || 'Chưa có mô tả'}
             </Text>
-            {progress ? <View testID="repair-progress" style={styles.progressRow}>
-              <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : progress.tone === 'warning' ? 'warning-amber' : 'construction'} size={14} color={progressColors[progress.tone]} />
+            <View testID="repair-progress" style={styles.progressRow}>
+              <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : progress.tone === 'warning' ? 'warning-amber' : 'info-outline'} size={14} color={progressColors[progress.tone]} />
               <Text style={[typography.caption, { color: progressColors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
-            </View> : (
-              <Text style={[typography.caption, styles.metaText]}>
-                {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
-              </Text>
-            )}
-            {itemProgress.publicStatus && itemProgress.needsSupplement ? (
+            </View>
+            {progress.needsSupplement ? (
               <Text style={[typography.caption, { color: colors.attention }]}>Cần bổ sung thông tin</Text>
             ) : null}
             <Text style={[typography.caption, styles.metaText]}>
