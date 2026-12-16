@@ -44,7 +44,7 @@ export function useOperatorTaskPages(query: OperatorListQuery & { enabled?: bool
         ...(denied || invalidCursor ? {items: [], nextCursor: null, seen: []} : {}),
         error: invalidCursor ? 'Bộ lọc hoặc con trỏ trang không còn hợp lệ. Làm mới để tải từ trang đầu.' : denied ? 'Không còn quyền đọc danh sách nhiệm vụ. Vui lòng kiểm tra lại phiên đăng nhập.' : 'Chưa tải được trang nhiệm vụ. Danh sách đã tải được giữ lại; vui lòng thử lại.' }));
     } finally { if (request === serial.current) busy.current = false; }
-  }, [context, scope.capture, visible, state.nextCursor, state.items, state.seen]);
+  }, [enabled, context, scope.capture, visible, state.nextCursor, state.items, state.seen]);
   // Focus depends only on identity, not each newly loaded page.
   const latest = useRef(read); latest.current = read;
   const refresh = useCallback(() => latest.current(true), []);
