@@ -362,7 +362,7 @@ const styles = StyleSheet.create({
   profileIdentity: { minWidth: 0, paddingHorizontal: 16, paddingBottom: 14, gap: 3 },
   profileActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   editProfile: { minHeight: 48, flexDirection: 'row', alignItems: 'center', borderRadius: 24, gap: 6,
-    paddingHorizontal: 12, backgroundColor: colors.accentSoft, marginTop: 6 },
+    paddingHorizontal: 12, backgroundColor: colors.accentSoft, marginTop: spacing.sm + spacing.xs, marginEnd: spacing.xs },
   editProfileText: { ...typography.labelLg, color: colors.accentText, flexShrink: 1 },
   roleChipText: {
     color: colors.secondary,
