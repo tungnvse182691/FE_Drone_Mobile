@@ -16,7 +16,7 @@
  */
 import type { AxiosError } from 'axios';
 import { apiClient, API_BASE_URL } from './client';
-import { parseProblemDetails } from './problemDetails';
+import { parseProblemDetails, type ProblemDetailsIssue } from './problemDetails';
 import { uuidv4 } from '../utils/uuid';
 
 export type CrewR4TaskKind = 'SURVEY' | 'MEASURE' | 'FIELD' | 'NORMAL';
@@ -563,6 +563,10 @@ export interface CrewR4ClassifiedError {
   correlationId: string | null;
   message: string;
   retryable: boolean;
+  issues?: ProblemDetailsIssue[];
+  fieldErrors?: Record<string, string[]>;
+  heldByTaskId?: string | null;
+  heldByTaskCode?: string | null;
 }
 
 const CREW_PHOTO_MIN = 3;
@@ -1075,10 +1079,50 @@ export function buildRetryBatchFromReceipts(
   };
 }
 
+function describeValidationIssues(issues: readonly ProblemDetailsIssue[] | undefined): string | null {
+  if (!issues || issues.length === 0) return null;
+  const issueCodes = new Set(
+    issues.map((item) => (typeof item.code === 'string' ? item.code.trim() : '')).filter(Boolean),
+  );
+  if (issueCodes.has('deadline_elapsed')) {
+    return 'Nhiệm vụ đã quá thời hạn quy định nên không thể thực hiện thao tác này. Vui lòng tải lại hoặc liên hệ quản lý dự án.';
+  }
+  if (issueCodes.has('crew_ineligible')) {
+    return 'Tài khoản Đội sửa chữa hiện không đủ điều kiện nhận nhiệm vụ này.';
+  }
+  if (issueCodes.has('warranty_expired')) {
+    return 'Tuyến đường đã hết thời hạn bảo hành theo quy định.';
+  }
+  if (issueCodes.has('geometry_changed')) {
+    return 'Dữ liệu tuyến đường đã thay đổi trên máy chủ. Vui lòng tải lại nhiệm vụ.';
+  }
+  if (issueCodes.has('route_unavailable')) {
+    return 'Tuyến đường của nhiệm vụ hiện không khả dụng.';
+  }
+  if (issueCodes.has('route_busy')) {
+    return 'Tuyến đường đang được giữ bởi một nhiệm vụ khác.';
+  }
+  return null;
+}
+
 export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
-  const axErr = error as AxiosError | undefined;
+  const axErr = error as (AxiosError & { code?: string }) | undefined;
   const status = axErr?.response?.status;
-  const parsed = parseProblemDetails(axErr?.response?.data);
+  const parsed = parseProblemDetails(axErr?.response?.data, axErr?.response?.headers);
+  const rawMessage = typeof (error as Error | undefined)?.message === 'string' ? (error as Error).message : '';
+  const axiosCode = typeof axErr?.code === 'string' ? axErr.code : '';
+  const isTimeout =
+    status === 408 ||
+    axiosCode === 'ECONNABORTED' ||
+    axiosCode === 'ETIMEDOUT' ||
+    /timeout/i.test(rawMessage);
+  const isNetworkError =
+    status === undefined &&
+    !parsed.code &&
+    (axiosCode === 'ERR_NETWORK' ||
+      (Boolean(axErr?.isAxiosError) && !axErr?.response) ||
+      /network error|failed to fetch|network request failed/i.test(rawMessage));
+
   const code =
     parsed.code ??
     (status === 503
@@ -1087,58 +1131,97 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
         ? 'concurrency_conflict'
         : status === 428
           ? 'precondition_required'
-          : (error as Error | undefined)?.message || 'crew_r4_request_failed');
+          : isTimeout
+            ? 'request_timeout'
+            : isNetworkError
+              ? 'network_error'
+              : rawMessage || 'crew_r4_request_failed');
+
+  const meta: Pick<CrewR4ClassifiedError, 'issues' | 'fieldErrors' | 'heldByTaskId' | 'heldByTaskCode'> = {
+    ...(parsed.issues ? { issues: parsed.issues } : {}),
+    ...(parsed.fieldErrors ? { fieldErrors: parsed.fieldErrors } : {}),
+    ...(parsed.heldByTaskId ? { heldByTaskId: parsed.heldByTaskId } : {}),
+    ...(parsed.heldByTaskCode ? { heldByTaskCode: parsed.heldByTaskCode } : {}),
+  };
+  const reply = (
+    message: string,
+    retryable: boolean,
+    override?: { status?: number; code?: string },
+  ): CrewR4ClassifiedError => ({
+    status: override && 'status' in override ? override.status : status,
+    code: override?.code ?? code,
+    correlationId: parsed.correlationId,
+    message,
+    retryable,
+    ...meta,
+  });
 
   if (['preparation_required', 'preparation_incomplete', 'preparation_invalid',
     'crew_r4_preparation_response_invalid', 'crew_r4_preparation_file_invalid'].includes(code)) {
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: 'Gói chuẩn bị chưa đầy đủ hoặc không hợp lệ. Vui lòng thử nhận lại để kiểm tra gói.' };
+    return reply('Gói chuẩn bị chưa đầy đủ hoặc không hợp lệ. Vui lòng thử nhận lại để kiểm tra gói.', true);
+  }
+  if (['crew_r4_response_invalid', 'crew_r4_evidence_url_invalid', 'crew_r4_evidence_empty', 'offline_r4_source_invalid'].includes(code)) {
+    return reply('Phản hồi từ máy chủ không hợp lệ hoặc thiếu dữ liệu bắt buộc. Vui lòng tải lại để đối soát trước khi thử lại.', true);
+  }
+  if (code === 'crew_work_busy') {
+    return reply('Thao tác nhiệm vụ đang được xử lý. Vui lòng chờ hoàn tất trước khi thử lại.', true);
+  }
+  if (code === 'crew_work_draft_changed') {
+    return reply('Trạng thái nháp cục bộ vừa thay đổi. Vui lòng tải lại để đối soát trước khi tiếp tục.', true);
   }
   if (status === 503 || code === 'service_unavailable') {
-    return {
-      status: status ?? 503,
-      code: 'service_unavailable',
-      correlationId: parsed.correlationId,
-      message: 'Dịch vụ nhiệm vụ tạm thời không khả dụng (503). Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng thử lại.',
-      retryable: true,
-    };
+    return reply(
+      'Dịch vụ nhiệm vụ tạm thời không khả dụng (503). Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng thử lại.',
+      true,
+      { status: status ?? 503, code: 'service_unavailable' },
+    );
+  }
+  if (isTimeout) {
+    return reply(
+      'Yêu cầu vượt quá thời gian chờ. Trạng thái trên máy chủ chưa rõ, vui lòng tải lại để đối soát trước khi thử lại.',
+      true,
+      { code: parsed.code ?? 'request_timeout' },
+    );
+  }
+  if (isNetworkError) {
+    return reply(
+      'Không thể kết nối máy chủ. Kiểm tra kết nối mạng rồi tải lại để đối soát trước khi thử lại.',
+      true,
+      { code: parsed.code ?? 'network_error' },
+    );
   }
   if (code === 'assignment_revoked') {
-    return {
-      status: status ?? 409,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Phân công đã bị thu hồi hoặc chuyển sang người khác. Nháp cục bộ vẫn được giữ lại.',
-      retryable: false,
-    };
+    return reply('Phân công đã bị thu hồi hoặc chuyển sang người khác. Nháp cục bộ vẫn được giữ lại.', false, { status: status ?? 409 });
+  }
+  if (code === 'already_accepted') {
+    return reply('Nhiệm vụ không còn ở trạng thái chờ nhận hoặc đã được tiếp nhận trước đó. Vui lòng tải lại để xem trạng thái mới nhất.', false, { status: status ?? 409 });
+  }
+  if (code === 'idempotency_conflict') {
+    return reply('Yêu cầu bị xung đột mã chống trùng lặp (Idempotency-Key). Vui lòng tải lại để đối soát trạng thái trên máy chủ.', false, { status: status ?? 409 });
   }
   if (code === 'replacement_accept_only') {
-    return {
-      status: status ?? 409,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Người thay thế chỉ có quyền Nhận nhiệm vụ, không được Từ chối.',
-      retryable: false,
-    };
+    return reply('Người thay thế chỉ có quyền Nhận nhiệm vụ, không được Từ chối.', false, { status: status ?? 409 });
   }
   if (['crew_results_pending', 'results_missing'].includes(code)) {
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: 'Còn hồ sơ chưa được đối soát. Mở từng mục để kiểm tra và gửi lại trước khi chốt.' };
+    return reply('Còn hồ sơ chưa được đối soát. Mở từng mục để kiểm tra và gửi lại trước khi chốt.', true);
   }
   if (code === 'crew_r4_verification_pending') {
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: 'Máy chủ đang xác minh ảnh. Chọn Tiếp tục kiểm tra để đối soát ảnh và gửi hồ sơ khi ảnh hợp lệ.' };
+    return reply('Máy chủ đang xác minh ảnh. Chọn Tiếp tục kiểm tra để đối soát ảnh và gửi hồ sơ khi ảnh hợp lệ.', true);
   }
   if (code === 'crew_r4_upload_failed' || code === 'crew_r4_file_not_verified') {
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: code === 'crew_r4_upload_failed'
+    return reply(
+      code === 'crew_r4_upload_failed'
         ? 'Máy chủ báo xác minh ảnh thất bại. Ảnh gốc đã ký vẫn được giữ trên máy.'
-        : 'Thông tin ảnh xác minh không khớp với ảnh gốc. Hồ sơ được giữ trên máy để đối soát.' };
+        : 'Thông tin ảnh xác minh không khớp với ảnh gốc. Hồ sơ được giữ trên máy để đối soát.',
+      true,
+    );
   }
   if (code === 'crew_r4_upload_completion_conflict' || code === 'crew_r4_upload_completion_pending') {
-    return { status: status ?? (code === 'crew_r4_upload_completion_conflict' ? 412 : undefined),
-      code, correlationId: parsed.correlationId, retryable: true,
-      message: 'Chưa xác nhận hoàn tất lượt tải ảnh. Chọn Tiếp tục kiểm tra để đối soát các phần ảnh đã tải.' };
+    return reply(
+      'Chưa xác nhận hoàn tất lượt tải ảnh. Chọn Tiếp tục kiểm tra để đối soát các phần ảnh đã tải.',
+      true,
+      { status: status ?? (code === 'crew_r4_upload_completion_conflict' ? 412 : undefined) },
+    );
   }
   if (['crew_capture_admission_mismatch', 'crew_r4_upload_mismatch', 'crew_r4_capture_changed',
     'crew_r4_part_etag_missing', 'crew_r4_part_expired', 'crew_r4_checksum_mismatch'].includes(code)) {
@@ -1150,106 +1233,63 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
       crew_r4_part_expired: 'Phiên tải phần ảnh đã hết thời hạn. Có thể tiếp tục đối soát.',
       crew_r4_checksum_mismatch: 'Mã kiểm tra ảnh không khớp với bản đã ký.',
     };
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: `${messages[code]} Hồ sơ được giữ trên máy.` };
+    return reply(`${messages[code]} Hồ sơ được giữ trên máy.`, true);
   }
   if (['crew_signed_photo_required', 'crew_signed_photo_receipt_required', 'offline_r4_source_required'].includes(code)) {
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: 'Chưa xác minh được dữ liệu ngoại tuyến hoặc chữ ký của bộ ảnh. Kiểm tra gói nhiệm vụ và thử lại.' };
+    return reply('Chưa xác minh được dữ liệu ngoại tuyến hoặc chữ ký của bộ ảnh. Kiểm tra gói nhiệm vụ và thử lại.', true);
   }
   if (code === 'crew_signed_photo_terminal' || code === 'crew_r4_legacy_batch_unresolved') {
-    return { status, code, correlationId: parsed.correlationId, retryable: false,
-      message: code === 'crew_signed_photo_terminal'
+    return reply(
+      code === 'crew_signed_photo_terminal'
         ? 'Máy chủ đã từ chối bản ký của ảnh. Ảnh gốc được giữ để đối soát.'
-        : 'Chưa tìm thấy biên nhận của đợt gửi cũ. Hồ sơ gốc được giữ để đối soát.' };
+        : 'Chưa tìm thấy biên nhận của đợt gửi cũ. Hồ sơ gốc được giữ để đối soát.',
+      false,
+    );
   }
   if (['crew_r4_retry_file_check_required', 'file_not_ready'].includes(code)) {
-    return { status, code, correlationId: parsed.correlationId, retryable: true,
-      message: 'Chờ kiểm tra tệp. Hiện chưa có xác nhận lỗi tệp đã được xử lý. Hồ sơ gốc vẫn được giữ để đối soát.' };
+    return reply('Chờ kiểm tra tệp. Hiện chưa có xác nhận lỗi tệp đã được xử lý. Hồ sơ gốc vẫn được giữ để đối soát.', true);
   }
   if (code === 'crew_r4_finish_pending') {
-    return { status, code, correlationId: parsed.correlationId, retryable: false,
-      message: 'Đang chờ đối soát lệnh kết thúc nhiệm vụ. Mở lại bước kết thúc để kiểm tra trạng thái.' };
+    return reply('Đang chờ đối soát lệnh kết thúc nhiệm vụ. Mở lại bước kết thúc để kiểm tra trạng thái.', false);
   }
   if (code === 'crew_r4_locked_before_unreadable') {
-    return { status, code, correlationId: parsed.correlationId, retryable: false,
-      message: 'Không đọc được ảnh trước sửa đã khóa. Giữ hồ sơ đối soát và báo trưởng nhóm để xử lý.' };
+    return reply('Không đọc được ảnh trước sửa đã khóa. Giữ hồ sơ đối soát và báo trưởng nhóm để xử lý.', false);
   }
   const locationMessage = crewR4LocationErrorMessage(code);
-  if (locationMessage) return { status, code, correlationId: parsed.correlationId, retryable: false, message: locationMessage };
+  if (locationMessage) return reply(locationMessage, false);
   if (code === 'gps_invalid') {
-    return { status, code, correlationId: parsed.correlationId, retryable: false,
-      message: 'Vị trí GPS của ảnh không hợp lệ hoặc sai số vượt quá 60 m.' };
+    return reply('Vị trí GPS của ảnh không hợp lệ hoặc sai số vượt quá 60 m.', false);
   }
   if (code === 'crew_result_rejected') {
-    return { status, code, correlationId: parsed.correlationId, retryable: false,
-      message: 'Máy chủ từ chối hồ sơ. Dữ liệu gốc đã được giữ để đối soát.' };
+    return reply('Máy chủ từ chối hồ sơ. Dữ liệu gốc đã được giữ để đối soát.', false);
   }
   if (code === 'photo_set_incomplete') {
-    return {
-      status: status ?? 422,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Bộ ảnh chưa đủ 3–5 ảnh hợp lệ khác nhau. Vui lòng chụp bổ sung trước khi chốt.',
-      retryable: false,
-    };
+    return reply('Bộ ảnh chưa đủ 3–5 ảnh hợp lệ khác nhau. Vui lòng chụp bổ sung trước khi chốt.', false, { status: status ?? 422 });
   }
   if (code === 'photo_set_locked') {
-    return {
-      status: status ?? 409,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Bộ ảnh đã chốt chỉ được đọc, không thể thêm hoặc thay đổi ảnh.',
-      retryable: false,
-    };
+    return reply('Bộ ảnh đã chốt chỉ được đọc, không thể thêm hoặc thay đổi ảnh.', false, { status: status ?? 409 });
   }
   if (code === 'normal_photo_outside') {
-    return {
-      status: status ?? 422,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Ảnh sau sửa chữa vượt quá 120 m so với vị trí lỗi. Bản nháp được giữ lại nhưng khóa nộp.',
-      retryable: false,
-    };
+    return reply('Ảnh sau sửa chữa vượt quá 120 m so với vị trí lỗi. Bản nháp được giữ lại nhưng khóa nộp.', false, { status: status ?? 422 });
   }
   if (code === 'policy_mismatch') {
-    return {
-      status: status ?? 409,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Phiên bản chính sách không khớp gói đã ghim. Vui lòng tải lại gói nhiệm vụ.',
-      retryable: false,
-    };
+    return reply('Phiên bản chính sách không khớp gói đã ghim. Vui lòng tải lại gói nhiệm vụ.', false, { status: status ?? 409 });
   }
   if (status === 412 || code === 'concurrency_conflict') {
-    return {
-      status: status ?? 412,
-      code: 'concurrency_conflict',
-      correlationId: parsed.correlationId,
-      message: 'Dữ liệu nhiệm vụ đã thay đổi trên máy chủ. Vui lòng tải lại trước khi tiếp tục.',
-      retryable: true,
-    };
+    return reply('Dữ liệu nhiệm vụ đã thay đổi trên máy chủ. Vui lòng tải lại trước khi tiếp tục.', true, { status: status ?? 412, code: 'concurrency_conflict' });
   }
   if (code === 'crew_r4_accept_online_only') {
-    return {
-      status,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Cần có kết nối mạng để nhận nhiệm vụ. Ứng dụng không xếp hàng lệnh nhận ngoại tuyến.',
-      retryable: true,
-    };
+    return reply('Cần có kết nối mạng để nhận nhiệm vụ. Ứng dụng không xếp hàng lệnh nhận ngoại tuyến.', true);
   }
   if (
     code === 'offline_device_invalid_or_revoked' ||
     code === 'offline_device_revocation_requires_online_check'
   ) {
-    return {
-      status: status ?? 403,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Thiết bị đã bị thu hồi hoặc không còn hiệu lực cho dự án này. Liên hệ quản lý để cấp lại đăng ký thiết bị trước khi nhận nhiệm vụ.',
-      retryable: false,
-    };
+    return reply(
+      'Thiết bị đã bị thu hồi hoặc không còn hiệu lực cho dự án này. Liên hệ quản lý để cấp lại đăng ký thiết bị trước khi nhận nhiệm vụ.',
+      false,
+      { status: status ?? 403 },
+    );
   }
   if (
     code === 'BLOCKED_NATIVE' ||
@@ -1257,61 +1297,64 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     code === 'offline_device_key_mismatch' ||
     code === 'offline_device_mismatch'
   ) {
-    return {
-      status,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Thiết bị chưa hoàn tất đăng ký khóa bảo mật hoặc không khớp danh tính đã đăng ký. Kiểm tra cài đặt thiết bị và thử lại.',
-      retryable: false,
-    };
+    return reply(
+      'Thiết bị chưa hoàn tất đăng ký khóa bảo mật hoặc không khớp danh tính đã đăng ký. Kiểm tra cài đặt thiết bị và thử lại.',
+      false,
+    );
   }
   if (
     code === 'offline_existing_intent_reconciliation_required' ||
     code === 'offline_registration_reconciliation_required' ||
     code === 'offline_session_recovery_required'
   ) {
-    return {
-      status,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Cần kết nối mạng để đối soát bản đăng ký thiết bị trên máy chủ trước khi nhận nhiệm vụ.',
-      retryable: true,
-    };
+    return reply('Cần kết nối mạng để đối soát bản đăng ký thiết bị trên máy chủ trước khi nhận nhiệm vụ.', true);
   }
-  if (status === 401 || code === 'offline_session_changed' || code === 'crew_session_invalid') {
-    return {
-      status: status ?? 401,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại bằng tài khoản Đội sửa chữa.',
-      retryable: false,
-    };
+  if (status === 401 || code === 'unauthenticated' || code === 'offline_session_changed' || code === 'crew_session_invalid') {
+    return reply('Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại bằng tài khoản Đội sửa chữa.', false, { status: status ?? 401 });
   }
-  if (status === 403) {
-    return {
-      status: 403,
-      code,
-      correlationId: parsed.correlationId,
-      message: 'Tài khoản không có quyền thực hiện thao tác này hoặc thiết bị không thuộc vai trò Đội sửa chữa.',
-      retryable: false,
-    };
+  if (status === 403 || code === 'access_forbidden') {
+    return reply('Tài khoản không có quyền thực hiện thao tác này hoặc thiết bị không thuộc vai trò Đội sửa chữa.', false, { status: status ?? 403 });
+  }
+  if (status === 404 || code === 'not_found') {
+    return reply('Không tìm thấy nhiệm vụ hoặc nhiệm vụ không còn thuộc phạm vi truy cập của bạn.', false, { status: status ?? 404 });
   }
   if (status === 428 || code === 'precondition_required') {
-    return {
-      status: status ?? 428,
-      code: 'precondition_required',
-      correlationId: parsed.correlationId,
-      message: 'Thiếu mã phiên bản (If-Match). Vui lòng tải lại nhiệm vụ.',
-      retryable: false,
-    };
+    return reply('Thiếu mã phiên bản (If-Match). Vui lòng tải lại nhiệm vụ.', false, { status: status ?? 428, code: 'precondition_required' });
   }
-  return {
-    status,
-    code,
-    correlationId: parsed.correlationId,
-    message: parsed.detail ?? parsed.title ?? 'Không thể hoàn tất thao tác nhiệm vụ. Vui lòng thử lại.',
-    retryable: status === undefined || status === 408 || status === 429 || status >= 500,
-  };
+  if (code === 'validation_error' || code.startsWith('validation_error:')) {
+    const issueMessage = describeValidationIssues(parsed.issues);
+    if (issueMessage) {
+      return reply(issueMessage, false);
+    }
+    if (status === 400) {
+      return reply('Yêu cầu gửi lên máy chủ không hợp lệ (400). Vui lòng tải lại nhiệm vụ và thử lại.', false);
+    }
+    return reply(
+      'Không thể xác nhận thao tác nhiệm vụ (422). Kiểm tra trạng thái đăng ký thiết bị, thời hạn nhiệm vụ và tải lại thông tin trước khi thử lại.',
+      false,
+    );
+  }
+  if (status === 422 || ['invalid_scope', 'reason_required', 'invalid_crew'].includes(code)) {
+    const issueMessage = describeValidationIssues(parsed.issues);
+    return reply(
+      issueMessage ?? 'Dữ liệu hoặc điều kiện thực hiện nhiệm vụ chưa hợp lệ (422). Vui lòng tải lại để kiểm tra.',
+      false,
+      { status: status ?? 422 },
+    );
+  }
+  if (status === 409) {
+    return reply('Trạng thái nhiệm vụ trên máy chủ đang xung đột (409). Vui lòng tải lại để đối soát trước khi tiếp tục.', false);
+  }
+  if (status === 429) {
+    return reply('Hệ thống đang giới hạn tần suất yêu cầu (429). Vui lòng chờ giây lát rồi thử lại.', true);
+  }
+  if (status !== undefined && status >= 500) {
+    return reply('Máy chủ gặp sự cố tạm thời. Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng tải lại để đối soát trước khi thử lại.', true);
+  }
+  return reply(
+    'Không thể hoàn tất thao tác nhiệm vụ. Vui lòng tải lại và thử lại.',
+    status === undefined || status === 408 || status === 429 || status >= 500,
+  );
 }
 
 // ===========================================================================

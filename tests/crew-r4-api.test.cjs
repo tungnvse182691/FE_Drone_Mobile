@@ -831,3 +831,163 @@ test('[MOCK][P0-03] Fast Track fails closed on missing/malformed timestamps, rev
     previewAt: '2026-12-14T08:00:00.000Z',
   }).reason, 'crack_length_required');
 });
+
+// ---------------------------------------------------------------------------
+// 7. CP02 — Crew M03 Error Localization, X-Correlation-ID Fallback & Issues
+// ---------------------------------------------------------------------------
+
+test('[MOCK][CP02] M03 classifyCrewR4Error never leaks raw English BE title/detail and preserves status, code, issues, correlationId', () => {
+  const { api } = loadCrewR4Api(async () => {
+    throw new Error('unused');
+  });
+
+  const makeAxiosProblem = (status, data, headers = {}) => {
+    const err = new axios.AxiosError('Request failed with status code ' + status, undefined, { headers: {} }, undefined, {
+      status,
+      statusText: 'Error',
+      headers,
+      config: { headers: {} },
+      data,
+    });
+    return err;
+  };
+
+  // 1) 422 validation_error from CrewTasksController.Error (Title="Crew task request failed", no detail)
+  const err422 = api.classifyCrewR4Error(
+    makeAxiosProblem(
+      422,
+      {
+        status: 422,
+        title: 'Crew task request failed',
+        code: 'validation_error',
+        correlationId: '11111111-2222-4333-8444-555555555555',
+      },
+      { 'x-correlation-id': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' },
+    ),
+  );
+  assert.equal(err422.status, 422);
+  assert.equal(err422.code, 'validation_error');
+  assert.equal(err422.correlationId, '11111111-2222-4333-8444-555555555555');
+  assert.equal(err422.retryable, false);
+  assert.doesNotMatch(err422.message, /Crew task request failed/i);
+  assert.match(err422.message, /422|thiết bị|thời hạn|không thể/i);
+
+  // 2) 422 validation_error with BE issues preserved & correlationId fallback from X-Correlation-ID header
+  const err422Issues = api.classifyCrewR4Error(
+    makeAxiosProblem(
+      422,
+      {
+        status: 422,
+        title: 'Crew task request failed',
+        code: 'validation_error',
+        issues: [{ scope: 'schedule', field: 'endsAt', code: 'deadline_elapsed' }],
+      },
+      { 'X-Correlation-ID': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' },
+    ),
+  );
+  assert.equal(err422Issues.status, 422);
+  assert.equal(err422Issues.code, 'validation_error');
+  assert.equal(err422Issues.correlationId, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
+  assert.equal(err422Issues.issues?.length, 1);
+  assert.equal(err422Issues.issues?.[0]?.code, 'deadline_elapsed');
+  assert.doesNotMatch(err422Issues.message, /Crew task request failed/i);
+
+  // 3) 409 already_accepted
+  const errAlready = api.classifyCrewR4Error(
+    makeAxiosProblem(
+      409,
+      { status: 409, title: 'Crew task request failed', code: 'already_accepted' },
+      { 'x-correlation-id': 'corr-header-already' },
+    ),
+  );
+  assert.equal(errAlready.status, 409);
+  assert.equal(errAlready.code, 'already_accepted');
+  assert.equal(errAlready.correlationId, 'corr-header-already');
+  assert.equal(errAlready.retryable, false);
+  assert.doesNotMatch(errAlready.message, /Crew task request failed/i);
+
+  // 4) 409 idempotency_conflict & generic 409
+  const errIdem = api.classifyCrewR4Error(
+    makeAxiosProblem(409, { status: 409, title: 'Crew task request failed', code: 'idempotency_conflict' }),
+  );
+  assert.equal(errIdem.status, 409);
+  assert.equal(errIdem.code, 'idempotency_conflict');
+  assert.equal(errIdem.retryable, false);
+  assert.doesNotMatch(errIdem.message, /Crew task request failed/i);
+
+  const err409Other = api.classifyCrewR4Error(
+    makeAxiosProblem(409, { status: 409, title: 'Crew task request failed', code: 'unknown_conflict_code' }),
+  );
+  assert.equal(err409Other.status, 409);
+  assert.equal(err409Other.code, 'unknown_conflict_code');
+  assert.doesNotMatch(err409Other.message, /Crew task request failed/i);
+
+  // 5) 412, 428, 503
+  const err412 = api.classifyCrewR4Error(
+    makeAxiosProblem(412, { status: 412, title: 'Crew task request failed', code: 'concurrency_conflict' }),
+  );
+  assert.equal(err412.status, 412);
+  assert.equal(err412.code, 'concurrency_conflict');
+  assert.equal(err412.retryable, true);
+
+  const err428 = api.classifyCrewR4Error(
+    makeAxiosProblem(428, { status: 428, title: 'Crew task request failed', code: 'precondition_required' }),
+  );
+  assert.equal(err428.status, 428);
+  assert.equal(err428.code, 'precondition_required');
+  assert.equal(err428.retryable, false);
+
+  const err503 = api.classifyCrewR4Error(
+    makeAxiosProblem(
+      503,
+      { status: 503, title: 'Crew task request failed', code: 'service_unavailable' },
+      { 'X-Correlation-ID': 'corr-503-hdr' },
+    ),
+  );
+  assert.equal(err503.status, 503);
+  assert.equal(err503.code, 'service_unavailable');
+  assert.equal(err503.correlationId, 'corr-503-hdr');
+  assert.equal(err503.retryable, true);
+
+  // 6) Timeout (Axios ECONNABORTED & HTTP 408)
+  const timeoutErr = new axios.AxiosError('timeout of 15000ms exceeded', 'ECONNABORTED', { headers: {} });
+  const classifiedTimeout = api.classifyCrewR4Error(timeoutErr);
+  assert.equal(classifiedTimeout.status, undefined);
+  assert.equal(classifiedTimeout.code, 'request_timeout');
+  assert.equal(classifiedTimeout.retryable, true);
+  assert.doesNotMatch(classifiedTimeout.message, /timeout of 15000ms exceeded/i);
+
+  const http408 = api.classifyCrewR4Error(
+    makeAxiosProblem(408, { status: 408, title: 'Request Timeout' }, { 'x-correlation-id': 'corr-408' }),
+  );
+  assert.equal(http408.status, 408);
+  assert.equal(http408.correlationId, 'corr-408');
+  assert.equal(http408.retryable, true);
+  assert.doesNotMatch(http408.message, /Request Timeout/i);
+
+  // 7) Network error (no response)
+  const netErr = new axios.AxiosError('Network Error', 'ERR_NETWORK', { headers: {} });
+  const classifiedNet = api.classifyCrewR4Error(netErr);
+  assert.equal(classifiedNet.status, undefined);
+  assert.equal(classifiedNet.code, 'network_error');
+  assert.equal(classifiedNet.retryable, true);
+  assert.doesNotMatch(classifiedNet.message, /Network Error/i);
+
+  // 8) Invalid response & unknown English detail fallback
+  const invalidResp = api.classifyCrewR4Error(new Error('crew_r4_response_invalid'));
+  assert.equal(invalidResp.code, 'crew_r4_response_invalid');
+  assert.equal(invalidResp.retryable, true);
+  assert.doesNotMatch(invalidResp.message, /crew_r4_response_invalid/i);
+
+  const rawEnglishDetail = api.classifyCrewR4Error(
+    makeAxiosProblem(400, {
+      status: 400,
+      title: 'One or more validation errors occurred.',
+      detail: 'Raw internal English exception detail',
+      code: 'unmapped_be_code',
+    }),
+  );
+  assert.equal(rawEnglishDetail.status, 400);
+  assert.equal(rawEnglishDetail.code, 'unmapped_be_code');
+  assert.doesNotMatch(rawEnglishDetail.message, /Raw internal English|One or more validation/i);
+});

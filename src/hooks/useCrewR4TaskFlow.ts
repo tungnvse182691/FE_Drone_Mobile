@@ -521,8 +521,13 @@ export async function acceptAndReconcileCrewTaskR4(
     try {
       const res = await acceptCrewTaskR4(projectId, taskId, request, etag, key);
       assertCurrent();
+      if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) {
+        throw Error('crew_r4_response_invalid');
+      }
       const { activationKey, ...task } = res.data;
-      if (!isScopedTask(task) || !acceptedCrewStates.includes(task.state.toUpperCase())) throw Error('crew_r4_preparation_response_invalid');
+      if (!isScopedTask(task) || typeof task.state !== 'string' || !acceptedCrewStates.includes(task.state.toUpperCase())) {
+        throw Error('crew_r4_response_invalid');
+      }
       return {
         task, etag: res.etag, reconciledFromM02: false, device,
         readPreparedEvidence: activationKey ? async (fileId, checksum) => {

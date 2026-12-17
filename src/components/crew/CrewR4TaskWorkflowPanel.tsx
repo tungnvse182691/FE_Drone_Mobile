@@ -905,6 +905,11 @@ export function CrewR4TaskWorkflowPanel({
               {flow.error.message}
             </Text>
           </View>
+          {flow.error.correlationId ? (
+            <Text style={[typography.caption, styles.muted]} selectable>
+              Mã đối soát: {flow.error.correlationId}
+            </Text>
+          ) : null}
           <Button
             appearance="warm"
             variant="primary"
