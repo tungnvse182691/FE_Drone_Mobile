@@ -987,6 +987,8 @@ test('B6 upload shows ACKs through pause, resume, verification, and attach', asy
     assert.doesNotMatch(allText(s), /RIGHT_LANE/);
     assert.equal(hasControl('b6-submit-clip'), false);
     assert.equal(hasControl('b6-leg-timeline'), true);
+    assert.match(allText(s), /Đối chiếu clip chặng/);
+    assert.match(allText(s), /Video khảo sát \(MP4\)/);
     assert.match(allText(s), /Tiến trình chặng/);
     assert.match(allText(s), /1\. Chọn video MP4 gốc/);
     assert.match(allText(s), /2\. Tải lên và xác minh video/);
@@ -1016,6 +1018,7 @@ test('B6 upload shows ACKs through pause, resume, verification, and attach', asy
     await s.flush();
     assert.equal(progress(), acknowledgedPercent);
     assert.doesNotMatch(allText(s), /Đang gửi phần/);
+    assert.equal((allText(s).match(/Đã xác nhận 10 B/g) || []).length, 1, 'ACK bytes must not be duplicated in step 2');
 
     await s.tap('b6-pause-upload');
     await s.flush();
@@ -1049,11 +1052,77 @@ test('B6 upload shows ACKs through pause, resume, verification, and attach', asy
     });
     await s.flush();
     assert.match(allText(s), /Máy chủ đã tiếp nhận/);
+    assert.doesNotMatch(allText(s), /Chờ chọn video từ thiết bị/);
     assert.match(allText(s), /Chờ kết quả kiểm tra độ phủ/);
     assert.doesNotMatch(allText(s), /Đã xác nhận đủ độ phủ toàn tuyến/);
     assert.equal(progress(), undefined);
     assert.equal(hasControl('b6-submit-clip'), false);
     assert.equal(attempts, 2);
+  } finally {
+    s.unmount();
+  }
+});
+
+test('B6 upload syncs M19 failure across timeline & coverage card and blocks stale replaced-clip coverage', async () => {
+  const bytes = originalMp4Bytes(7, 8, 9);
+  let m19Calls = 0;
+  const s = mountDroneScreen('upload', {
+    params: {
+      projectId: P1, missionId: M1, legId: LEG1_ID,
+      uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-1', etag: '"v1"',
+      stripDisplay: 'RIGHT_LANE', replacesClipId: CLIP3_ID,
+    },
+    fileBytesByUri: new Map([['file:///replace.mp4', bytes]]),
+    pick: async () => ({ canceled: false, assets: [{ name: 'replace.mp4', uri: 'file:///replace.mp4' }] }),
+    modules: {
+      '../../src/api/droneB6Api': {
+        uploadB6MissionFileM25ToM29: async () => ({ fileId: '82000000-0000-4000-8000-000000000099' }),
+        attachLegClipM18: async () => ({
+          data: { clipId: '90000000-0000-4000-8000-000000000099', legId: LEG1_ID, state: 'OK' },
+          acceptedPendingCheck: false,
+        }),
+        getDroneMissionCoverageM19: async () => {
+          m19Calls++;
+          if (m19Calls === 1) {
+            return {
+              missionId: M1,
+              legs: [{ legId: LEG1_ID, clipId: CLIP3_ID, state: 'OK', reason: null }],
+              missingIntervals: [],
+              complete: true,
+            };
+          }
+          if (m19Calls === 2) {
+            return {
+              missionId: M1,
+              legs: [{ legId: LEG1_ID, clipId: '90000000-0000-4000-8000-000000000099', state: 'OK', reason: null }],
+              missingIntervals: [],
+              complete: true,
+            };
+          }
+          throw new Error('m19_network_failed');
+        },
+        classifyDroneB6WriteError: () => ({ kind: 'UNKNOWN_OUTCOME', message: 'err' }),
+      },
+    },
+  });
+  try {
+    s.render();
+    await s.flush();
+    await s.tap('b6-pick-video');
+    await s.flush();
+    await s.tap('b6-submit-clip');
+    await s.flush();
+    // Call 1 returned stale CLIP3_ID coverage -> must NOT mark complete for new clip
+    assert.doesNotMatch(allText(s), /Đã xác nhận đủ độ phủ toàn tuyến/);
+    // Call 2 returns new clipId coverage -> complete
+    await s.tap('b6-refresh-coverage');
+    await s.flush();
+    assert.match(allText(s), /Đã xác nhận đủ độ phủ toàn tuyến/);
+    // Call 3 fails -> must clear complete and show stale-previous-result notice in both timeline and card
+    await s.tap('b6-refresh-coverage');
+    await s.flush();
+    assert.doesNotMatch(allText(s), /Đã xác nhận đủ độ phủ toàn tuyến/);
+    assert.match(allText(s), /đang giữ kết quả lần trước/);
   } finally {
     s.unmount();
   }

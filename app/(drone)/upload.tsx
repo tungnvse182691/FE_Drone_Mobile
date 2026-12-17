@@ -138,6 +138,7 @@ export default function DroneUploadScreen() {
   const [b6NeedsReload, setB6NeedsReload] = useState(false);
   const [b6RouteChanged, setB6RouteChanged] = useState(false);
   const [b6AttachAccepted, setB6AttachAccepted] = useState(false);
+  const [b6AttachedClipId, setB6AttachedClipId] = useState<string | null>(null);
   const [b6OutcomeUnknown, setB6OutcomeUnknown] = useState(false);
   const [b6CoverageUnavailable, setB6CoverageUnavailable] = useState(false);
   const [b6DataScope, setB6DataScope] = useState(b6Scope.key);
@@ -165,6 +166,7 @@ export default function DroneUploadScreen() {
     setB6NeedsReload(false);
     setB6RouteChanged(false);
     setB6AttachAccepted(false);
+    setB6AttachedClipId(null);
     setB6OutcomeUnknown(false);
     setB6Paused(false);
     setB6StatusMessage(null);
@@ -232,6 +234,9 @@ export default function DroneUploadScreen() {
         idempotencyKey: uuidv4(), progress: { parts: [] },
       });
       setB6UploadedVideoFileId(null);
+      setB6AttachedClipId(null);
+      setB6Coverage(null);
+      setB6CoverageUnavailable(false);
       setB6Stage('PREPARE');
       setB6AcknowledgedBytes(0);
       setB6Paused(false);
@@ -417,6 +422,7 @@ export default function DroneUploadScreen() {
         assertCurrent();
         b6PendingAttach.current = null;
         setB6OutcomeUnknown(false);
+        setB6AttachedClipId(receipt.clipId);
         setB6AttachAccepted(true);
         await readB6Coverage();
       };
@@ -607,12 +613,30 @@ export default function DroneUploadScreen() {
     return <SafeAreaScreen appearance="operator"><Text>Cần phiên Operator hợp lệ để chọn tệp.</Text></SafeAreaScreen>;
   }
   const currentLeg = b6Coverage?.legs.find(leg => leg.legId === b6LegId);
-  const clipDescription = describeDroneB6Clip(currentLeg?.state, currentLeg?.reason);
-  const b6CoverageText = b6Coverage?.complete && !b6Coverage.missingIntervals.length
-    ? 'Đã xác nhận đủ độ phủ toàn tuyến'
-    : b6CoverageUnavailable ? 'Chưa tải được kết quả độ phủ'
-    : currentLeg ? clipDescription.label
-    : 'Chờ kết quả kiểm tra độ phủ';
+  const isStaleReplacedCoverage = Boolean(
+    b6Coverage && (
+      (params.replacesClipId && (!b6AttachAccepted || currentLeg?.clipId === params.replacesClipId)) ||
+      (b6AttachedClipId && currentLeg?.clipId && currentLeg.clipId !== b6AttachedClipId)
+    ),
+  );
+  const validCoverage = isStaleReplacedCoverage ? null : b6Coverage;
+  const validCurrentLeg = validCoverage?.legs.find(leg => leg.legId === b6LegId);
+  const clipDescription = describeDroneB6Clip(validCurrentLeg?.state, validCurrentLeg?.reason);
+  const coverageComplete = Boolean(
+    !b6CoverageUnavailable &&
+    b6AttachAccepted &&
+    validCoverage?.complete &&
+    !validCoverage.missingIntervals.length,
+  );
+  const b6CoverageText = b6CoverageUnavailable
+    ? (validCoverage
+      ? 'Chưa cập nhật được độ phủ mới (đang giữ kết quả lần trước)'
+      : 'Chưa tải được kết quả độ phủ')
+    : coverageComplete
+      ? 'Đã xác nhận đủ độ phủ toàn tuyến'
+      : validCurrentLeg
+        ? clipDescription.label
+        : 'Chờ kết quả kiểm tra độ phủ';
   const acknowledged = b6PickedVideo ? Math.max(0, Math.min(b6AcknowledgedBytes, b6PickedVideo.size)) : 0;
   const size = b6PickedVideo?.size ?? 0;
   const percent = size > 0 ? acknowledged / size * 100 : 0;
@@ -653,19 +677,22 @@ export default function DroneUploadScreen() {
     : b6RouteChanged ? { id: 'b6-back-to-mission', title: 'Quay lại chi tiết chuyến bay', onPress: handleBack }
     : b6NeedsReload && !checkingReceipt ? { id: 'b6-reload-mission', title: 'Tải lại chuyến bay', onPress: reloadB6MissionVersion }
     : checkingReceipt || b6PickedVideo || b6UploadedVideoFileId ? { id: 'b6-submit-clip', title: submitLabel, onPress: handleB6AttachClip }
-    : { id: 'b6-pick-video', title: 'Chọn video MP4', onPress: pickB6LocalFile };
-  const canChangeFile = b6PickedVideo && !busy && !checkingReceipt && !b6AttachAccepted && !b6RouteChanged;
+    : null;
+  const canPickVideo = !busy && !checkingReceipt && !b6AttachAccepted && !b6RouteChanged;
   const readyFiles = Boolean(b6PickedVideo);
   const verifiedVideo = Boolean(b6UploadedVideoFileId);
-  const coverageComplete = Boolean(b6Coverage?.complete && !b6Coverage.missingIntervals.length);
   const legSteps = [
     {
       title: '1. Chọn video MP4 gốc',
       sub: b6Preparing
         ? 'Đang kiểm tra video…'
-        : readyFiles
-          ? 'Đã chọn video'
-          : 'Chờ chọn video từ thiết bị',
+        : b6AttachAccepted
+          ? 'Đã chọn và gắn video'
+          : readyFiles
+            ? 'Đã chọn video'
+            : verifiedVideo
+              ? 'Đã xác minh video đã tải'
+              : 'Chờ chọn video từ thiết bị',
       done: readyFiles || verifiedVideo || b6AttachAccepted,
     },
     {
@@ -675,21 +702,25 @@ export default function DroneUploadScreen() {
         : activeStage === 'VERIFY'
           ? 'Máy chủ đang xác minh'
           : b6Paused
-            ? 'Đã tạm dừng'
-            : transferring || acknowledged > 0
-              ? `Đã xác nhận ${formatVideoBytes(acknowledged)} / ${formatVideoBytes(size)}`
-              : 'Kiểm tra toàn vẹn tệp trước khi gắn',
+            ? 'Đã tạm dừng tải lên'
+            : transferring
+              ? 'Đang tải video lên máy chủ'
+              : acknowledged > 0
+                ? 'Đã lưu tiến trình tải lên'
+                : 'Kiểm tra toàn vẹn tệp trước khi gắn',
       done: verifiedVideo || b6AttachAccepted,
     },
     {
       title: '3. Gắn clip vào chặng bay',
       sub: b6AttachAccepted
         ? 'Máy chủ đã tiếp nhận'
-        : activeStage === 'ATTACH'
-          ? 'Đang gắn clip vào chặng…'
-          : checkingReceipt
-            ? 'Chờ đối soát yêu cầu'
-            : 'Chờ gửi lên máy chủ',
+        : b6RecoveryLoading || (activeStage === 'ATTACH' && checkingReceipt)
+          ? 'Đang đối soát yêu cầu…'
+          : activeStage === 'ATTACH'
+            ? 'Đang gắn clip vào chặng…'
+            : checkingReceipt
+              ? 'Chờ đối soát yêu cầu'
+              : 'Chờ gửi lên máy chủ',
       done: b6AttachAccepted,
     },
     {
@@ -702,7 +733,7 @@ export default function DroneUploadScreen() {
     <SafeAreaScreen
       appearance="operator"
       scroll
-      header={<AppHeader title="Gắn clip chặng bay" subtitle=""
+      header={<AppHeader title="Gắn clip chặng bay" subtitle={params.legDisplay || ''}
         variant="operatorCompact" showBack showProfile={false} onBack={handleBack} />}
     >
       {b6MissingIdentity ? (
@@ -713,29 +744,57 @@ export default function DroneUploadScreen() {
         </Card>
       ) : (
         <>
-          <Card style={styles.card}>
-            <View style={[styles.row, styles.contextRow]}>
-              <View style={styles.fileIcon}>
-                <MaterialIcons name="flight" size={22} color={colors.secondary} />
+          <Card style={[styles.card, styles.b6Facts]}>
+            <Text accessibilityRole="header" style={styles.heading}>
+              {b6RecoveryOnly ? 'Đối soát clip đã gửi' : params.parentLegId ? 'Chặng con bổ sung' : 'Đối chiếu clip chặng'}
+            </Text>
+            {(params.legDisplay || targetStrip) && (
+              <View style={styles.b6FactLine}>
+                <Text style={styles.caption}>Chặng mục tiêu</Text>
+                <Text style={styles.fileName}>{[params.legDisplay, targetStrip].filter(Boolean).join(' · ')}</Text>
               </View>
-              <View style={styles.rowCopy}>
-                <Text accessibilityRole="header" style={styles.heading}>{targetTitle}</Text>
-                {targetStrip && <Text style={styles.caption}>{targetStrip}</Text>}
-              </View>
-            </View>
-            {b6PickedVideo ? (
-              <View style={styles.fileRow}>
-                <MaterialIcons name="insert-drive-file" size={20} color={colors.secondary} />
-                <View style={styles.rowCopy}>
-                  <Text numberOfLines={2} ellipsizeMode="middle" style={styles.fileName}>{b6PickedVideo.name}</Text>
-                  <Text style={styles.caption}>{formatVideoBytes(b6PickedVideo.size)}</Text>
-                </View>
-              </View>
-            ) : !busy && !b6AttachAccepted && !checkingReceipt && !b6RouteChanged ? (
-              <Text style={styles.caption}>{isB6VideoReplacement
-                ? 'Chọn MP4 gốc mới cho chặng được yêu cầu thay clip.'
-                : 'Nếu đang tải dở, hãy chọn lại đúng video MP4 gốc để tiếp tục.'}</Text>
+            )}
+            {isB6VideoReplacement ? (
+              <Text style={styles.caption}>Chọn MP4 gốc mới cho chặng được yêu cầu thay clip.</Text>
             ) : null}
+          </Card>
+
+          <Card style={[styles.card, styles.b6PickerCard]}>
+            <View style={styles.b6PickerBlock}>
+              <View style={styles.row}>
+                <View style={styles.fileIcon}>
+                  <MaterialIcons name="videocam" size={24} color={colors.secondary} />
+                </View>
+                <View style={styles.rowCopy}>
+                  <Text accessibilityRole="header" style={styles.heading}>Video khảo sát (MP4)</Text>
+                  <Text style={styles.caption}>Video gốc từ thiết bị</Text>
+                </View>
+                {canPickVideo && (
+                  <AnimatedPressable
+                    testID="b6-pick-video"
+                    accessibilityRole="button"
+                    accessibilityLabel={b6PickedVideo ? 'Đổi video MP4' : 'Chọn video MP4'}
+                    onPress={() => void pickB6LocalFile()}
+                    android_ripple={{ color: operatorAppearance.pressed }}
+                    style={styles.chooseFile}
+                  >
+                    <MaterialIcons name={b6PickedVideo ? 'swap-horiz' : 'add'} size={20} color={colors.secondary} />
+                    <Text style={styles.chooseLabel}>{b6PickedVideo ? 'Đổi tệp' : 'Chọn tệp'}</Text>
+                  </AnimatedPressable>
+                )}
+              </View>
+              {b6PickedVideo ? (
+                <View style={styles.fileRow}>
+                  <MaterialIcons name="insert-drive-file" size={20} color={colors.secondary} />
+                  <View style={styles.rowCopy}>
+                    <Text numberOfLines={2} ellipsizeMode="middle" style={styles.fileName}>{b6PickedVideo.name}</Text>
+                    <Text style={styles.caption}>{formatVideoBytes(b6PickedVideo.size)}</Text>
+                  </View>
+                </View>
+              ) : !busy && !b6AttachAccepted && !checkingReceipt && !b6RouteChanged ? (
+                <Text style={styles.caption}>Nếu đang tải dở, hãy chọn lại đúng video MP4 gốc để tiếp tục.</Text>
+              ) : null}
+            </View>
 
             {uploadStatus && (
               <View testID="b6-upload-status" style={styles.statusBlock}>
@@ -777,21 +836,9 @@ export default function DroneUploadScreen() {
                 <Text style={action.id === 'b6-pause-upload' ? styles.chooseLabel : styles.submitLabel}>{action.title}</Text>
               </AnimatedPressable>
             )}
-            {canChangeFile && (
-              <AnimatedPressable
-                testID="b6-pick-video"
-                accessibilityRole="button"
-                accessibilityLabel="Đổi video MP4"
-                onPress={() => void pickB6LocalFile()}
-                android_ripple={{ color: operatorAppearance.pressed }}
-                style={styles.changeFile}
-              >
-                <MaterialIcons name="swap-horiz" size={20} color={colors.secondary} />
-                <Text style={styles.chooseLabel}>Đổi tệp</Text>
-              </AnimatedPressable>
-            )}
           </Card>
-          <Card style={styles.card}>
+
+          <Card style={[styles.card, styles.b6PickerCard]}>
             <View testID="b6-leg-timeline" style={styles.b6TimelineBox}>
               <Text accessibilityRole="header" style={styles.heading}>Tiến trình chặng</Text>
               {legSteps.map(step => (
@@ -809,14 +856,16 @@ export default function DroneUploadScreen() {
               ))}
             </View>
           </Card>
-          {b6Coverage || b6AttachAccepted || b6OutcomeUnknown ? (
+          {validCoverage || b6CoverageUnavailable || b6AttachAccepted || b6OutcomeUnknown ? (
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={styles.heading}>Đối soát độ phủ</Text>
               <Text style={styles.caption}>
-                {b6CoverageUnavailable ? 'Chưa tải được kết quả độ phủ. Vui lòng thử lại.' : b6CoverageText}
+                {b6CoverageUnavailable && !validCoverage
+                  ? 'Chưa tải được kết quả độ phủ. Vui lòng thử lại.'
+                  : b6CoverageText}
               </Text>
-              {clipDescription.message && <Text style={styles.caption}>{clipDescription.message}</Text>}
-              {b6Coverage?.missingIntervals.map(gap => (
+              {!b6CoverageUnavailable && clipDescription.message && <Text style={styles.caption}>{clipDescription.message}</Text>}
+              {validCoverage?.missingIntervals.map(gap => (
                 <Text key={[gap.stripId, gap.fromM, gap.toM].join(':')} style={styles.caption}>
                   {droneB6StripLabel(gap.stripId)} · {gap.fromM}–{gap.toM} m
                 </Text>
@@ -868,6 +917,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 8, overflow: 'hidden',
   },
   submitLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.onPrimary, textAlign: 'center' },
+  b6Facts: { backgroundColor: colors.shell, borderRadius: 20 },
+  b6FactLine: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8,
+    paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.border,
+  },
+  b6PickerCard: { borderRadius: 20 },
+  b6PickerBlock: { gap: 8, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
   b6TimelineBox: { gap: 8 },
   b6TimelineItem: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, backgroundColor: colors.shell, borderRadius: 12 },
   b6TimelineCopy: { flex: 1, minWidth: 0, gap: 2 },
