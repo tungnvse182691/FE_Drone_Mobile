@@ -603,6 +603,81 @@ export interface PrepareBundleOfflineParams {
   verifyFile?: CrewR4EvidenceSyncDeps['verifyFile'];
 }
 
+export type CrewR4OfflineReason =
+  | 'OFFLINE_READY'
+  | 'NOT_DOWNLOADED'
+  | 'MISSING_FILES'
+  | 'CHECKSUM_MISMATCH'
+  | 'STORAGE_READ_ERROR';
+
+function hasValidCrewR4TaskShape(task: unknown): task is CrewR4TaskSummary {
+  return (
+    Boolean(task) &&
+    typeof task === 'object' &&
+    !Array.isArray(task) &&
+    typeof (task as CrewR4TaskSummary).projectId === 'string' &&
+    (task as CrewR4TaskSummary).projectId.trim() !== '' &&
+    typeof (task as CrewR4TaskSummary).taskId === 'string' &&
+    (task as CrewR4TaskSummary).taskId.trim() !== '' &&
+    typeof (task as CrewR4TaskSummary).assignmentId === 'string' &&
+    (task as CrewR4TaskSummary).assignmentId.trim() !== '' &&
+    typeof (task as CrewR4TaskSummary).crewId === 'string' &&
+    (task as CrewR4TaskSummary).crewId.trim() !== '' &&
+    typeof (task as CrewR4TaskSummary).kind === 'string' &&
+    (task as CrewR4TaskSummary).kind.trim() !== '' &&
+    typeof (task as CrewR4TaskSummary).state === 'string' &&
+    (task as CrewR4TaskSummary).state.trim() !== '' &&
+    typeof (task as CrewR4TaskSummary).version === 'string' &&
+    (task as CrewR4TaskSummary).version.trim() !== '' &&
+    Array.isArray((task as CrewR4TaskSummary).actions) &&
+    (task as CrewR4TaskSummary).actions.every((action) => typeof action === 'string')
+  );
+}
+
+function sameCrewR4Id(a: string | null | undefined, b: string | null | undefined): boolean {
+  return typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+const OFFLINE_FALLBACK_FORBIDDEN_CODES = new Set([
+  'assignment_revoked',
+  'access_forbidden',
+  'unauthenticated',
+  'crew_session_invalid',
+  'offline_session_changed',
+  'auth_session_changed',
+  'crew_r4_response_invalid',
+  'ERR_CANCELED',
+]);
+
+function isCrewR4OfflineFallbackAllowed(err: unknown, classified: CrewR4ClassifiedError): boolean {
+  const rawCode = (err as { code?: unknown } | null)?.code;
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  if (
+    OFFLINE_FALLBACK_FORBIDDEN_CODES.has(classified.code) ||
+    (typeof rawCode === 'string' && OFFLINE_FALLBACK_FORBIDDEN_CODES.has(rawCode))
+  ) {
+    return false;
+  }
+  if (status === 401 || status === 403) return false;
+  return status === undefined || status === 408 || status >= 500;
+}
+
+function buildCrewR4OfflineNotice(offline: CrewR4OfflineState): string {
+  if (offline.offlineReady) {
+    return 'Đang hiển thị gói nhiệm vụ đã lưu và xác minh ngoại tuyến trên thiết bị.';
+  }
+  const mismatchedSet = new Set(offline.mismatchedFileIds);
+  const absentCount = offline.missingFileIds.filter((id) => !mismatchedSet.has(id)).length;
+  const mismatchedCount = offline.mismatchedFileIds.length;
+  if (mismatchedCount > 0 && absentCount > 0) {
+    return `Phát hiện ${mismatchedCount} tệp tham chiếu sai mã kiểm tra và thiếu ${absentCount} tệp cần tải lại khi có mạng. Dữ liệu đã thu trên thiết bị vẫn được giữ nguyên.`;
+  }
+  if (mismatchedCount > 0) {
+    return `Phát hiện ${mismatchedCount} tệp tham chiếu không khớp mã kiểm tra (SHA-256) cần tải lại khi có mạng. Dữ liệu đã thu trên thiết bị vẫn được giữ nguyên.`;
+  }
+  return `Thiếu ${offline.missingFileIds.length} tệp tham chiếu trên thiết bị cần tải lại khi có mạng. Dữ liệu đã thu trên thiết bị vẫn được giữ nguyên.`;
+}
+
 /**
  * Fetches M05 bundle + M06 reference evidence and persists them atomically through
  * `crewTaskR4BundleStore.ts` using strict raw-byte SHA-256 and SDK 58/Node file storage by default.
@@ -614,8 +689,16 @@ export async function prepareCrewTaskBundleOfflineR4(
   params.assertCurrent?.();
   const bundleRes = await getCrewTaskBundleR4(params.projectId, params.taskId, params.assignmentId, params.deviceId);
   params.assertCurrent?.();
-  if (bundleRes.data.task.taskId !== params.taskId || bundleRes.data.task.projectId !== params.projectId ||
-    bundleRes.data.task.assignmentId !== params.assignmentId) throw Error('assignment_revoked');
+  if (!hasValidCrewR4TaskShape(bundleRes?.data?.task)) {
+    throw Error('crew_r4_response_invalid');
+  }
+  if (
+    !sameCrewR4Id(bundleRes.data.task.taskId, params.taskId) ||
+    !sameCrewR4Id(bundleRes.data.task.projectId, params.projectId) ||
+    !sameCrewR4Id(bundleRes.data.task.assignmentId, params.assignmentId)
+  ) {
+    throw Error('assignment_revoked');
+  }
   await params.verifySource?.(bundleRes.data, bundleRes.etag);
   const round =
     typeof bundleRes.data.round === 'number' &&
@@ -663,10 +746,12 @@ export interface CrewR4OfflineState {
   readinessStatus: CrewR4OfflineReadiness;
   offlineReady: boolean;
   missingFileIds: string[];
+  mismatchedFileIds: string[];
+  offlineReason: Exclude<CrewR4OfflineReason, 'STORAGE_READ_ERROR'>;
 }
 
 /**
- * Reads persisted M05 bundle offline (zero network) and reports exact missing evidence fileIds
+ * Reads persisted M05 bundle offline (zero network) and reports exact missing/mismatched evidence fileIds
  * if disk verification fails closed to `INCOMPLETE`.
  */
 export async function readCrewTaskOfflineStateR4(
@@ -678,16 +763,32 @@ export async function readCrewTaskOfflineStateR4(
 ): Promise<CrewR4OfflineState> {
   const record = await readCrewR4OfflineBundle(port, accountScope, projectId, taskId, options);
   if (!record) {
-    return { record: null, readinessStatus: 'INCOMPLETE', offlineReady: false, missingFileIds: [] };
+    return {
+      record: null,
+      readinessStatus: 'INCOMPLETE',
+      offlineReady: false,
+      missingFileIds: [],
+      mismatchedFileIds: [],
+      offlineReason: 'NOT_DOWNLOADED',
+    };
   }
   const missingFileIds = record.bundle.evidenceRefs
     .map((ref) => ref.fileId)
     .filter((fileId) => !record.verifiedEvidence[fileId]);
+  const mismatchedFileIds = (record.mismatchedFileIds ?? []).filter((fileId) => !record.verifiedEvidence[fileId]);
+  const offlineReady = record.offlineReady && missingFileIds.length === 0 && mismatchedFileIds.length === 0;
+  const offlineReason: CrewR4OfflineState['offlineReason'] = offlineReady
+    ? 'OFFLINE_READY'
+    : mismatchedFileIds.length > 0
+      ? 'CHECKSUM_MISMATCH'
+      : 'MISSING_FILES';
   return {
     record,
-    readinessStatus: record.readinessStatus,
-    offlineReady: record.offlineReady,
+    readinessStatus: offlineReady ? 'OFFLINE_READY' : 'INCOMPLETE',
+    offlineReady,
     missingFileIds,
+    mismatchedFileIds,
+    offlineReason,
   };
 }
 
@@ -1200,6 +1301,8 @@ export interface UseCrewR4TaskFlowState {
   etag: string | null;
   bundleRecord: CrewR4StoredBundleRecord | null;
   missingFileIds: string[];
+  mismatchedFileIds?: string[];
+  offlineReason?: CrewR4OfflineReason | null;
   progress: M08ProgressResponse | null;
   registeredDevice: CrewR4ResolvedDevice | null;
   loading: boolean;
@@ -1243,6 +1346,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const [etag, setEtag] = useState<string | null>(null);
   const [bundleRecord, setBundleRecord] = useState<CrewR4StoredBundleRecord | null>(null);
   const [missingFileIds, setMissingFileIds] = useState<string[]>([]);
+  const [mismatchedFileIds, setMismatchedFileIds] = useState<string[]>([]);
+  const [offlineReason, setOfflineReason] = useState<CrewR4OfflineReason | null>(null);
   const [progress, setProgress] = useState<M08ProgressResponse | null>(null);
   const [registeredDevice, setRegisteredDevice] = useState<CrewR4ResolvedDevice | null>(null);
   const [loading, setLoading] = useState(true);
@@ -1253,6 +1358,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const mounted = useRef(true);
   const operationLock = useRef(false);
   const refreshGeneration = useRef(0);
+  const offlineNoticeActive = useRef(false);
   const authScope = useAuthStore((state) => state.token ? currentQueueIdentity()?.scope ?? null : null);
   const currentBundle = bundleRecord?.bundle;
 
@@ -1274,11 +1380,23 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   }, []);
 
   const getScope = useCallback(() => {
+    const identity = currentQueueIdentity();
+    if (identity) {
+      return buildCrewR4AccountScope({
+        environment: identity.environment,
+        actorId: identity.actor,
+        role: identity.role,
+      });
+    }
     const actorId = user?.id ?? '';
     const env = apiClient.defaults?.baseURL || 'default';
     if (!actorId) return null;
-    return buildCrewR4AccountScope({ environment: env, actorId, role: 'REPAIR_CREW' });
-  }, [user?.id]);
+    return buildCrewR4AccountScope({
+      environment: env,
+      actorId,
+      role: user?.role_code || 'REPAIR_CREW',
+    });
+  }, [user?.id, user?.role_code]);
 
   const refresh = useCallback(async () => {
     if (!projectId || !taskId) return;
@@ -1293,29 +1411,128 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       setLoading(false);
       return;
     }
-    const readStored = async () => {
+
+    type LocalBundleRead =
+      | { status: 'FOUND'; offline: CrewR4OfflineState }
+      | { status: 'NOT_DOWNLOADED' }
+      | { status: 'STORAGE_ERROR'; error: unknown };
+
+    const readStored = async (): Promise<LocalBundleRead> => {
       try {
         const port = await openDefaultCrewR4SqlitePort();
         const offline = await readCrewTaskOfflineStateR4(port, scope, projectId, taskId);
-        return offline.record?.bundle.task.crewId === identity.actor ? offline : null;
-      } catch {
-        return null;
+        if (!offline.record) {
+          return { status: 'NOT_DOWNLOADED' };
+        }
+        const storedTask = offline.record.bundle?.task;
+        if (!hasValidCrewR4TaskShape(storedTask)) {
+          return { status: 'STORAGE_ERROR', error: Error('crew_r4_offline_storage_corrupted') };
+        }
+        if (
+          !sameCrewR4Id(storedTask.crewId, identity.actor) ||
+          !sameCrewR4Id(storedTask.projectId, projectId) ||
+          !sameCrewR4Id(storedTask.taskId, taskId)
+        ) {
+          return { status: 'NOT_DOWNLOADED' };
+        }
+        return { status: 'FOUND', offline };
+      } catch (storageErr) {
+        return { status: 'STORAGE_ERROR', error: storageErr };
       }
     };
+
+    const applyStoredOffline = (offline: CrewR4OfflineState, includeNotice: boolean) => {
+      const record = offline.record!;
+      setBundleRecord(record);
+      setDetail(detailFromStoredBundle(record));
+      setEtag(record.etag ?? `"${record.bundle.task.version}"`);
+      setMissingFileIds(offline.missingFileIds);
+      setMismatchedFileIds(offline.mismatchedFileIds);
+      setOfflineReason(offline.offlineReason);
+      if (includeNotice) {
+        offlineNoticeActive.current = true;
+        setNotice(buildCrewR4OfflineNotice(offline));
+      }
+    };
+
+    const clearRenderedTask = () => {
+      setDetail(null);
+      setEtag(null);
+      setBundleRecord(null);
+      setProgress(null);
+      setMissingFileIds([]);
+      setMismatchedFileIds([]);
+      offlineNoticeActive.current = false;
+      setNotice(null);
+    };
+
+    const setOfflineUnavailableError = (reason: 'NOT_DOWNLOADED' | 'STORAGE_READ_ERROR') => {
+      clearRenderedTask();
+      setOfflineReason(reason);
+      setError(
+        reason === 'STORAGE_READ_ERROR'
+          ? {
+              code: 'crew_r4_offline_storage_error',
+              correlationId: null,
+              message: 'Không thể đọc gói nhiệm vụ đã lưu trên thiết bị. Dữ liệu cục bộ không bị xóa; vui lòng thử lại hoặc kết nối mạng để tải lại.',
+              retryable: true,
+            }
+          : {
+              code: 'crew_r4_not_downloaded',
+              correlationId: null,
+              message: 'Nhiệm vụ chưa được tải gói ngoại tuyến trên thiết bị này. Vui lòng kết nối mạng để mở và chuẩn bị ngoại tuyến.',
+              retryable: true,
+            },
+      );
+    };
+
+    // 1. Read local SQLite bundle FIRST (zero network) so downloaded tasks open promptly offline
+    //    without blocking on slow/hanging M02 HTTP timeouts or transport retries.
+    const localRead = await readStored();
+    if (!isCurrent()) return;
+
+    const onlineNow = detectCrewR4Online();
+    if (localRead.status === 'FOUND') {
+      applyStoredOffline(localRead.offline, !onlineNow);
+      setLoading(false);
+      if (!onlineNow) {
+        return;
+      }
+    } else if (!onlineNow) {
+      setOfflineUnavailableError(localRead.status === 'STORAGE_ERROR' ? 'STORAGE_READ_ERROR' : 'NOT_DOWNLOADED');
+      setLoading(false);
+      return;
+    }
+
     try {
       const res = await getCrewTaskDetailR4(projectId, taskId);
       if (!isCurrent()) return;
-      if (res.data.crewId !== identity.actor || res.data.projectId !== projectId || res.data.taskId !== taskId) {
+      if (
+        !hasValidCrewR4TaskShape(res?.data) ||
+        !sameCrewR4Id(res.data.projectId, projectId) ||
+        !sameCrewR4Id(res.data.taskId, taskId)
+      ) {
+        throw Error('crew_r4_response_invalid');
+      }
+      if (!sameCrewR4Id(res.data.crewId, identity.actor)) {
         throw Error('assignment_revoked');
       }
-      const offline = await readStored();
-      if (!isCurrent()) return;
-      const stored = offline?.record;
-      const sameSource = stored?.assignmentId === res.data.assignmentId && stored.bundle.task.version === res.data.version;
+      const offline = localRead.status === 'FOUND' ? localRead.offline : null;
+      const stored = offline?.record ?? null;
+      const sameSource =
+        stored != null &&
+        stored.assignmentId === res.data.assignmentId &&
+        stored.bundle.task.version === res.data.version;
       setDetail(res.data);
       setEtag(res.etag);
       setBundleRecord(sameSource ? stored : null);
       setMissingFileIds(sameSource ? (offline?.missingFileIds ?? []) : []);
+      setMismatchedFileIds(sameSource ? (offline?.mismatchedFileIds ?? []) : []);
+      setOfflineReason(sameSource ? (offline?.offlineReason ?? null) : null);
+      if (offlineNoticeActive.current) {
+        offlineNoticeActive.current = false;
+        setNotice(null);
+      }
       setProgress((prior) => prior?.version === res.data.version && prior.assignmentId === res.data.assignmentId ? prior : null);
       if (stored?.assignmentId === res.data.assignmentId && detectCrewR4Online() &&
         !activeCrewSync.has(crewSyncScope(identity, stored.bundle))) {
@@ -1339,26 +1556,23 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       if (!isCurrent()) return;
       const classified = classifyCrewR4Error(err);
       const status = (err as { response?: { status?: number } })?.response?.status;
-      if (classified.code !== 'assignment_revoked' && (status == null || status >= 500)) {
-        const offline = await readStored();
-        if (!isCurrent()) return;
-        if (offline?.record) {
-          const { record, missingFileIds: missing } = offline;
-          setBundleRecord(record);
-          setDetail(detailFromStoredBundle(record));
-          setEtag(record.etag ?? `"${record.bundle.task.version}"`);
-          setMissingFileIds(missing);
-          setNotice(offline.offlineReady
-            ? 'Đang hiển thị gói nhiệm vụ đã lưu và xác minh ngoại tuyến trên thiết bị.'
-            : `Thiếu hoặc sai kiểm tra ${missing.length} tệp tham chiếu cần tải lại khi có mạng. Dữ liệu đã thu trên thiết bị vẫn được giữ nguyên.`);
+      if (isCrewR4OfflineFallbackAllowed(err, classified)) {
+        if (localRead.status === 'FOUND') {
+          applyStoredOffline(localRead.offline, true);
+          setError(null);
+          return;
+        }
+        if (localRead.status === 'STORAGE_ERROR') {
+          setOfflineUnavailableError('STORAGE_READ_ERROR');
+          return;
+        }
+        if (status === undefined || status === 408) {
+          setOfflineUnavailableError('NOT_DOWNLOADED');
           return;
         }
       }
-      setDetail(null);
-      setEtag(null);
-      setBundleRecord(null);
-      setProgress(null);
-      setMissingFileIds([]);
+      clearRenderedTask();
+      setOfflineReason(null);
       setError(classified);
     } finally {
       if (isCurrent()) setLoading(false);
@@ -1371,6 +1585,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     setBundleRecord(null);
     setProgress(null);
     setMissingFileIds([]);
+    setMismatchedFileIds([]);
+    setOfflineReason(null);
     setRegisteredDevice(null);
     setNotice(null);
     void refresh();
@@ -1501,6 +1717,14 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         setBundleRecord(res.record);
         setDetail((prev) => prev ?? detailFromStoredBundle(res.record));
         setMissingFileIds([...res.missingFileIds, ...res.mismatchedFileIds]);
+        setMismatchedFileIds(res.mismatchedFileIds);
+        setOfflineReason(
+          res.offlineReady
+            ? 'OFFLINE_READY'
+            : res.mismatchedFileIds.length > 0
+              ? 'CHECKSUM_MISMATCH'
+              : 'MISSING_FILES',
+        );
         setNotice(
           res.offlineReady
             ? 'Dữ liệu nhiệm vụ và toàn bộ ảnh đối chiếu đã sẵn sàng ngoại tuyến.'
@@ -1842,6 +2066,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     etag,
     bundleRecord,
     missingFileIds,
+    mismatchedFileIds,
+    offlineReason,
     progress,
     registeredDevice,
     loading,

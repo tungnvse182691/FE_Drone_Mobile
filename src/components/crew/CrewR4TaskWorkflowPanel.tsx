@@ -1040,9 +1040,21 @@ export function CrewR4TaskWorkflowPanel({
                   <View style={styles.prepRow}>
                     <MaterialIcons name="photo-camera" size={18} color={colors.secondary} />
                     <Text style={[typography.bodyMd, styles.factValue]}>
-                      {flow.missingFileIds.length > 0
-                        ? `Ảnh đối chiếu của PM (còn thiếu ${flow.missingFileIds.length} ảnh)`
-                        : 'Ảnh đối chiếu của PM'}
+                      {(() => {
+                        const mismatched = flow.mismatchedFileIds?.length ?? 0;
+                        const mismatchSet = new Set(flow.mismatchedFileIds ?? []);
+                        const absent = flow.missingFileIds.filter((id) => !mismatchSet.has(id)).length;
+                        if (mismatched > 0 && absent > 0) {
+                          return `Ảnh đối chiếu của PM (${mismatched} ảnh sai mã kiểm tra, thiếu ${absent} ảnh)`;
+                        }
+                        if (mismatched > 0) {
+                          return `Ảnh đối chiếu của PM (${mismatched} ảnh sai mã kiểm tra)`;
+                        }
+                        if (flow.missingFileIds.length > 0) {
+                          return `Ảnh đối chiếu của PM (còn thiếu ${flow.missingFileIds.length} ảnh)`;
+                        }
+                        return 'Ảnh đối chiếu của PM';
+                      })()}
                     </Text>
                   </View>
                 ) : null}

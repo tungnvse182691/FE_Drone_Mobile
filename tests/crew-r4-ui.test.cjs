@@ -2461,3 +2461,373 @@ test('[R4] A saved Crew submission has one spinner while retry, finish and secon
   assert.equal(countSpinners(), 0);
   assert.equal(byLabel('Gửi lại hồ sơ đã lưu').props.disabled, false);
 });
+
+// ---------------------------------------------------------------------------
+// P1 Offline 46HZQ Regression Suite: prompt offline open, error distinction,
+// identity isolation, 401/403/revoked non-fallback, online reconciliation,
+// and malformed M02/M03/M05 response guards.
+// ---------------------------------------------------------------------------
+
+async function seedStoredOfflineBundle(tmpDir, port, actorId = CREW_A, overrides = {}) {
+  const imgBytes = Buffer.from('abc');
+  const expectedSha = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+  const version = overrides.version ?? 'AAAAAAAAAAI=';
+  const assignmentId = overrides.assignmentId ?? ASSIGN_A;
+  const bundle = {
+    task: makeR4TaskSummary({
+      kind: 'MEASURE',
+      state: 'ACCEPTED',
+      crewId: actorId,
+      assignmentId,
+      version,
+      actions: ['WORK', 'DOWNLOAD'],
+      ...(overrides.task || {}),
+    }),
+    route: { routeId: ROUTE_ID, geometryVersion: 'v1', centerline: [[106.6, 10.7]], sections: [{ sectionId: 's1', fromM: 0, toM: 500, widthM: 5 }] },
+    policy: { revisionId: REV_V1, revisionNo: 1, effectiveAt: '2026-12-12T23:45:00Z', rules: [], methods: [], validUntil: null },
+    defects: [{ defectId: '70000000-0000-4000-8000-000000000055', code: 'POTHOLE', point: { latitude: 10.7, longitude: 106.6, accuracyMeters: 5 }, photoFileIds: [REF_FILE_1] }],
+    verificationTargets: [],
+    approvedItems: [],
+    photoRules: { observationMin: 3, measurementMin: 3, repairBeforeMin: 3, repairAfterMin: 3, sameVisitBeforeReuse: true, allowPostSealAdditions: false },
+    fastTrackWindows: [{ sectionId: 's1', startBefore: '2026-12-20T00:00:00Z' }],
+    evidenceRefs: [{ fileId: REF_FILE_1, sourceId: 'src-1' }],
+    round: 1,
+    roundDueAt: '2026-12-18T00:00:00Z',
+    normalContinuation: false,
+    snapshotId: SNAPSHOT_1,
+    timeAnchorId: ANCHOR_1,
+    deviceId: DEVICE_ID,
+    serverTime: '2026-12-14T00:00:00Z',
+  };
+  const seedHarness = createCrewUiHarness(async (config) => {
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/bundle`) {
+      return ok(config, bundle, 200, `"${version}"`);
+    }
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/evidence/${REF_FILE_1}`) {
+      return ok(config, { contentUrl: 'http://storage.local/ref1.jpg', expiresAt: '2099-12-15T00:00:00Z', mediaType: 'image/jpeg', checksumSha256: expectedSha });
+    }
+    throw new Error(`Unexpected seed URL: ${config.url}`);
+  }, actorId, { sqlitePort: port, documentPath: tmpDir });
+
+  const storeMod = seedHarness.loadTs('src/api/crewTaskR4BundleStore.ts');
+  const flowMod = seedHarness.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const scope = storeMod.buildCrewR4AccountScope({ environment: 'http://mock.local/api/v1', actorId, role: 'REPAIR_CREW' });
+  const prep = await flowMod.prepareCrewTaskBundleOfflineR4({
+    port,
+    accountScope: scope,
+    projectId: PROJECT_ID,
+    taskId: TASK_ID,
+    assignmentId,
+    downloadBytes: async () => new Uint8Array(imgBytes),
+  });
+  assert.equal(prep.offlineReady, true);
+  return { scope, localPath: prep.record.verifiedEvidence[REF_FILE_1].localPath, bundle, imgBytes };
+}
+
+function createTempSqlitePort(prefix) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const db = new DatabaseSync(path.join(tmpDir, 'r4.sqlite'));
+  db.exec(`CREATE TABLE IF NOT EXISTS local_draft (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  const port = {
+    raw: db,
+    execAsync: async (sql) => { db.exec(sql); },
+    runAsync: async (sql, ...params) => db.prepare(sql).run(...params),
+    getFirstAsync: async (sql, ...params) => db.prepare(sql).get(...params) ?? null,
+    getAllAsync: async (sql, ...params) => db.prepare(sql).all(...params),
+  };
+  return {
+    tmpDir,
+    port,
+    cleanup: () => {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('[P1][46HZQ] Offline open from Home/Tasks sheet AND Sync screen opens promptly even while M02 hangs or times out, and skips HTTP when navigator.onLine is false', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-open-');
+  t.after(cleanup);
+  await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+
+  // 1. Explicitly offline (navigator.onLine = false): zero HTTP calls, opens immediately in sheet mode
+  const hOfflineSheet = createCrewUiHarness(async () => {
+    throw new Error('HTTP must not be called when navigator.onLine === false');
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir, globals: { navigator: { onLine: false } } });
+  const sheetMod = hOfflineSheet.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hOfflineSheet.renderComponent(() => sheetMod.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hOfflineSheet.flush(6);
+  assert.equal(hOfflineSheet.httpCalls.length, 0, 'Must not fire M02 when explicitly offline');
+  assert.doesNotMatch(hOfflineSheet.allText(), /Đang tải thông tin nhiệm vụ/);
+  assert.match(hOfflineSheet.allText(), /Sẵn sàng/);
+  assert.match(hOfflineSheet.allText(), /xác minh ngoại tuyến/);
+
+  // 2. React Native offline (navigator.onLine is undefined -> detectCrewR4Online() is true) with HANGING M02:
+  //    MUST render stored bundle immediately without getting stuck on "Đang tải thông tin nhiệm vụ…"!
+  let rejectM02;
+  const hHangingScreen = createCrewUiHarness(
+    () => new Promise((_resolve, reject) => { rejectM02 = reject; }),
+    CREW_A,
+    { sqlitePort: port, documentPath: tmpDir },
+  );
+  const screenMod = hHangingScreen.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hHangingScreen.renderComponent(() => screenMod.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'screen' }));
+  await hHangingScreen.flush(4);
+  // M02 is STILL hanging/unresolved, yet the Sync wo-detail screen MUST already show the task!
+  assert.equal(hHangingScreen.httpCalls.length, 1);
+  assert.doesNotMatch(hHangingScreen.allText(), /Đang tải thông tin nhiệm vụ/, 'Must not hang on loading spinner while M02 is slow/offline');
+  assert.match(hHangingScreen.allText(), /Sẵn sàng/);
+  assert.ok(hHangingScreen.collectNodes().some((n) => n.type === 'Button' && n.props.title === 'Đo tại hiện trường'));
+
+  // When M02 eventually fails with HTTP 408 timeout, stored bundle stays open with offline notice
+  rejectM02(problem({ url: `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}` }, 408, 'request_timeout'));
+  await hHangingScreen.flush(6);
+  assert.match(hHangingScreen.allText(), /Sẵn sàng/);
+  assert.match(hHangingScreen.allText(), /xác minh ngoại tuyến/);
+  assert.doesNotMatch(hHangingScreen.allText(), /Không thể hoàn tất thao tác/);
+});
+
+test('[P1][46HZQ] Clearly distinguishes NOT_DOWNLOADED, MISSING_FILES, CHECKSUM_MISMATCH, and STORAGE_READ_ERROR offline', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-distinguish-');
+  t.after(cleanup);
+
+  // 1. NOT_DOWNLOADED: no bundle in SQLite -> distinct message, never OFFLINE_READY
+  const hNotDownloaded = createCrewUiHarness(async () => {
+    throw new Error('Network Error');
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+  const panelNotDownloaded = hNotDownloaded.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hNotDownloaded.renderComponent(() => panelNotDownloaded.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hNotDownloaded.flush(6);
+  assert.match(hNotDownloaded.allText(), /chưa được tải gói ngoại tuyến/i);
+  assert.doesNotMatch(hNotDownloaded.allText(), /Sẵn sàng/);
+
+  // Seed valid bundle for file/checksum/storage tests
+  const { scope, localPath } = await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+
+  // 2. CHECKSUM_MISMATCH: tamper file bytes (same length) -> distinct checksum message, fails closed
+  fs.writeFileSync(localPath, Buffer.from('xyz'));
+  const hMismatch = createCrewUiHarness(async () => {
+    throw new Error('Network Error');
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+  const flowMismatch = hMismatch.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const stateMismatch = await flowMismatch.readCrewTaskOfflineStateR4(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(stateMismatch.offlineReady, false);
+  assert.equal(stateMismatch.offlineReason, 'CHECKSUM_MISMATCH');
+  assert.deepEqual([...stateMismatch.mismatchedFileIds], [REF_FILE_1]);
+
+  const panelMismatch = hMismatch.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hMismatch.renderComponent(() => panelMismatch.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hMismatch.flush(6);
+  assert.match(hMismatch.allText(), /không khớp mã kiểm tra|sai mã kiểm tra/i);
+  assert.match(hMismatch.allText(), /giữ nguyên/i);
+  assert.doesNotMatch(hMismatch.allText(), /Sẵn sàng/);
+
+  // 3. MISSING_FILES: delete evidence file from disk -> distinct missing-file message, fails closed
+  fs.unlinkSync(localPath);
+  const stateMissing = await flowMismatch.readCrewTaskOfflineStateR4(port, scope, PROJECT_ID, TASK_ID);
+  assert.equal(stateMissing.offlineReady, false);
+  assert.equal(stateMissing.offlineReason, 'MISSING_FILES');
+  assert.deepEqual([...stateMissing.mismatchedFileIds], []);
+  assert.deepEqual([...stateMissing.missingFileIds], [REF_FILE_1]);
+
+  const hMissing = createCrewUiHarness(async () => {
+    throw new Error('Network Error');
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+  const panelMissing = hMissing.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hMissing.renderComponent(() => panelMissing.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hMissing.flush(6);
+  assert.match(hMissing.allText(), /Thiếu 1 tệp tham chiếu/i);
+  assert.doesNotMatch(hMissing.allText(), /sai mã kiểm tra/i);
+  assert.match(hMissing.allText(), /giữ nguyên/i);
+
+  // 4. STORAGE_READ_ERROR: SQLite throws during read -> distinct storage error (NOT "chưa được tải")
+  const failingPort = {
+    execAsync: async () => { throw new Error('SQLITE_CORRUPT'); },
+    runAsync: async () => { throw new Error('SQLITE_CORRUPT'); },
+    getFirstAsync: async () => { throw new Error('SQLITE_CORRUPT'); },
+    getAllAsync: async () => { throw new Error('SQLITE_CORRUPT'); },
+  };
+  const hStorageErr = createCrewUiHarness(async () => {
+    throw new Error('Network Error');
+  }, CREW_A, { sqlitePort: failingPort, documentPath: tmpDir });
+  const panelStorageErr = hStorageErr.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hStorageErr.renderComponent(() => panelStorageErr.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hStorageErr.flush(6);
+  assert.match(hStorageErr.allText(), /Không thể đọc gói nhiệm vụ đã lưu/i);
+  assert.doesNotMatch(hStorageErr.allText(), /chưa được tải gói ngoại tuyến/i);
+
+  // 5. Corrupted JSON in local_draft row -> also classified as STORAGE_READ_ERROR (not NOT_DOWNLOADED)
+  port.raw.prepare(`UPDATE local_draft SET payload = '{bad-json' WHERE kind = 'crew_r4_bundle'`).run();
+  const hCorruptJson = createCrewUiHarness(async () => {
+    throw new Error('Network Error');
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+  const panelCorruptJson = hCorruptJson.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hCorruptJson.renderComponent(() => panelCorruptJson.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hCorruptJson.flush(6);
+  assert.match(hCorruptJson.allText(), /Không thể đọc gói nhiệm vụ đã lưu/i);
+});
+
+test('[P1][46HZQ] Account switch / wrong identity isolation: Crew B NEVER sees Crew A offline bundle', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-iso-');
+  t.after(cleanup);
+  await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+
+  // Crew B opens the same (projectId, taskId) offline -> MUST get NOT_DOWNLOADED, never Crew A's task
+  const hCrewB = createCrewUiHarness(async () => {
+    throw new Error('Network Error');
+  }, CREW_B, { sqlitePort: port, documentPath: tmpDir, globals: { navigator: { onLine: false } } });
+  const panelB = hCrewB.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  hCrewB.renderComponent(() => panelB.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+  await hCrewB.flush(6);
+  assert.match(hCrewB.allText(), /chưa được tải gói ngoại tuyến/i);
+  assert.doesNotMatch(hCrewB.allText(), /Sẵn sàng|Đo tại hiện trường/);
+});
+
+test('[P1][46HZQ] 401, 403, and assignment_revoked NEVER fallback to offline bundle even when valid bundle exists on disk', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-auth-');
+  t.after(cleanup);
+  await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+
+  for (const [label, responder, expectedPattern] of [
+    ['HTTP 401', (cfg) => { throw problem(cfg, 401, 'unauthenticated'); }, /Phiên đăng nhập không còn hợp lệ/],
+    ['HTTP 403', (cfg) => { throw problem(cfg, 403, 'access_forbidden'); }, /không có quyền/i],
+    ['assignment_revoked', (cfg) => { throw problem(cfg, 409, 'assignment_revoked'); }, /thu hồi|không còn/i],
+    ['M02 foreign crewId', (cfg) => ok(cfg, { ...makeR4TaskSummary({ crewId: CREW_B, state: 'ACCEPTED', actions: ['WORK'] }), defects: [] }, 200, '"AAAAAAAAAAI="'), /thu hồi|không còn/i],
+  ]) {
+    const h = createCrewUiHarness(async (config) => responder(config), CREW_A, { sqlitePort: port, documentPath: tmpDir });
+    const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+    h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+    await h.flush(6);
+    const text = h.allText();
+    assert.match(text, expectedPattern, `${label}: must display auth/revoked error`);
+    assert.doesNotMatch(text, /Sẵn sàng/, `${label}: MUST NOT fallback to offline bundle`);
+    assert.ok(!h.collectNodes().some((n) => n.type === 'Button' && n.props.title === 'Đo tại hiện trường'), `${label}: MUST NOT expose WORK CTA`);
+  }
+});
+
+test('[P1][46HZQ] Reconnect online reconciles cleanly and preserves stored bundle & local drafts without auto-replaying mutations', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-reconnect-');
+  t.after(cleanup);
+  await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+
+  // Insert a local draft row to confirm it is preserved across offline open + online reconnect
+  port.raw.prepare(`INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`)
+    .run('crew-local-draft-sentinel', 'crew_r4_work_fields', JSON.stringify({ note: 'keep-me' }), '2026-12-17T00:00:00Z', '2026-12-17T00:00:00Z');
+
+  let online = false;
+  const h = createCrewUiHarness(async (config) => {
+    if (!online) throw new Error('Network Error');
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
+      return ok(config, {
+        ...makeR4TaskSummary({ kind: 'MEASURE', state: 'ACCEPTED', version: 'AAAAAAAAAAI=', actions: ['WORK', 'DOWNLOAD'] }),
+        defects: [],
+      }, 200, '"AAAAAAAAAAI="');
+    }
+    throw new Error(`Unexpected mutation or URL during refresh: ${config.method} ${config.url}`);
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+
+  let latestFlow = null;
+  const flowMod = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  h.renderComponent(() => {
+    latestFlow = flowMod.useCrewR4TaskFlow(PROJECT_ID, TASK_ID);
+    return null;
+  });
+  await h.flush(6);
+  assert.ok(latestFlow.detail && latestFlow.bundleRecord?.offlineReady, 'Offline open restores valid bundle');
+  assert.match(latestFlow.notice ?? '', /xác minh ngoại tuyến/);
+
+  // Reconnect online and refresh
+  online = true;
+  await latestFlow.refresh();
+  await h.flush(6);
+  assert.equal(latestFlow.error, null);
+  assert.equal(latestFlow.bundleRecord?.offlineReady, true);
+  assert.equal(latestFlow.detail?.state, 'ACCEPTED');
+  assert.equal(latestFlow.notice, null, 'Online reconciliation clears offline-only banner');
+  // Verify ZERO mutation HTTP calls (no POST to M03/M07/M09/M10)
+  assert.ok(h.httpCalls.every((c) => c.method === 'GET'), 'Reconnect MUST NEVER auto-replay mutations');
+  // Verify local draft sentinel is untouched
+  const sentinel = port.raw.prepare(`SELECT payload FROM local_draft WHERE id = ?`).get('crew-local-draft-sentinel');
+  assert.equal(JSON.parse(sentinel.payload).note, 'keep-me');
+});
+
+test('[P1][46HZQ] Malformed M02, M03, and M05 responses fail closed and NEVER fallback to offline bundle', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-malformed-');
+  t.after(cleanup);
+  await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+
+  // 1. Malformed M02 responses MUST NOT fallback to offline bundle
+  const badM02Payloads = [
+    null,
+    'not-an-object',
+    { ...makeR4TaskSummary({ state: '' }), defects: [] },
+    { ...makeR4TaskSummary({ actions: 'WORK' }), defects: [] },
+    { ...makeR4TaskSummary({ taskId: '70000000-0000-4000-8000-000000009999' }), defects: [] },
+    { ...makeR4TaskSummary({ projectId: '72f84201-c001-4000-8000-000000009999' }), defects: [] },
+  ];
+  for (const payload of badM02Payloads) {
+    const h = createCrewUiHarness(async (config) => ok(config, payload, 200, '"AAAAAAAAAAI="'), CREW_A, {
+      sqlitePort: port,
+      documentPath: tmpDir,
+    });
+    const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+    h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet' }));
+    await h.flush(6);
+    assert.doesNotMatch(h.allText(), /Sẵn sàng/, `Malformed M02 (${JSON.stringify(payload)}) MUST NOT fallback to offline bundle`);
+    assert.ok(h.collectNodes().some((n) => n.type === 'Button' && n.props.title === 'Thử lại'));
+  }
+
+  // 2. Malformed M05 response in prepareCrewTaskBundleOfflineR4 fails closed
+  const hBadM05 = createCrewUiHarness(async (config) => {
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/bundle`) {
+      return ok(config, { task: { ...makeR4TaskSummary({ state: '', actions: null }) } }, 200, '"AAAAAAAAAAI="');
+    }
+    throw new Error(`Unexpected ${config.url}`);
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+  const flowBadM05 = hBadM05.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const storeBadM05 = hBadM05.loadTs('src/api/crewTaskR4BundleStore.ts');
+  const scope = storeBadM05.buildCrewR4AccountScope({ environment: 'http://mock.local/api/v1', actorId: CREW_A, role: 'REPAIR_CREW' });
+  await assert.rejects(
+    flowBadM05.prepareCrewTaskBundleOfflineR4({
+      port,
+      accountScope: scope,
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      assignmentId: ASSIGN_A,
+      downloadBytes: async () => new Uint8Array([1, 2, 3]),
+    }),
+    /crew_r4_response_invalid/,
+  );
+
+  // 3. Malformed M03 response (missing state / non-array actions) fails closed with crew_r4_response_invalid
+  const hBadM03 = createCrewUiHarness(async (config) => {
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
+      return ok(config, { ...makeR4TaskSummary({ state: 'OFFERED', actions: ['ACCEPT'] }), defects: [] }, 200, '"AAAAAAAAAAE="');
+    }
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/bundle`) {
+      return ok(config, {
+        task: makeR4TaskSummary({ state: 'OFFERED', actions: ['ACCEPT'] }),
+        evidenceRefs: [],
+        preparationToken: 'prep-tok-1',
+      }, 200, '"AAAAAAAAAAE="');
+    }
+    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}/accept`) {
+      return ok(config, { ...makeR4TaskSummary({ state: '', actions: 'WORK' }) }, 200, '"AAAAAAAAAAI="');
+    }
+    throw new Error(`Unexpected ${config.url}`);
+  }, CREW_A, { sqlitePort: port, documentPath: tmpDir });
+  const flowBadM03 = hBadM03.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const queueMod = hBadM03.loadTs('src/offline/upload-queue.ts');
+  await assert.rejects(
+    flowBadM03.acceptAndReconcileCrewTaskR4({
+      projectId: PROJECT_ID,
+      taskId: TASK_ID,
+      assignmentId: ASSIGN_A,
+      identity: queueMod.currentQueueIdentity(),
+      isOnline: true,
+      port,
+      resolveDevice: async () => ({ deviceId: DEVICE_ID, registrationId: 'reg-1' }),
+    }),
+    /crew_r4_response_invalid/,
+  );
+});

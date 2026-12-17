@@ -54,6 +54,7 @@ export interface CrewR4StoredBundleRecord {
   readinessStatus: CrewR4OfflineReadiness;
   offlineReady: boolean;
   missingFileIds?: string[];
+  mismatchedFileIds?: string[];
   bundle: M05CrewTaskBundleResponse;
   verifiedEvidence: Record<string, CrewR4VerifiedEvidenceRecord>;
 }
@@ -503,8 +504,13 @@ function assertMonotonicBundleUpdate(
   }
 }
 
-async function defaultVerifyLocalFile(localPath: string, expectedSha256: string): Promise<boolean> {
-  if (!localPath || !expectedSha256) return false;
+type LocalFileVerifyStatus = 'OK' | 'MISSING' | 'CHECKSUM_MISMATCH' | 'READ_ERROR';
+
+async function defaultVerifyLocalFileStatus(
+  localPath: string,
+  expectedSha256: string,
+): Promise<LocalFileVerifyStatus> {
+  if (!localPath || !expectedSha256) return 'MISSING';
   const expected = expectedSha256.toLowerCase();
   const dynamicRequire = typeof require === 'function' ? require : null;
 
@@ -522,12 +528,12 @@ async function defaultVerifyLocalFile(localPath: string, expectedSha256: string)
         typeof nodeFs.statSync === 'function' &&
         typeof nodeFs.readFileSync === 'function'
       ) {
-        if (!nodeFs.existsSync(localPath)) return false;
+        if (!nodeFs.existsSync(localPath)) return 'MISSING';
         const stat = nodeFs.statSync(localPath);
-        if (!stat.isFile()) return false;
+        if (!stat.isFile()) return 'MISSING';
         const bytes = nodeFs.readFileSync(localPath);
         const actual = await sha256BytesStrict(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-        return actual === expected;
+        return actual === expected ? 'OK' : 'CHECKSUM_MISMATCH';
       }
     }
   } catch {
@@ -547,23 +553,27 @@ async function defaultVerifyLocalFile(localPath: string, expectedSha256: string)
       | undefined;
     if (expoFs && typeof expoFs.File === 'function') {
       const file = new expoFs.File(localPath);
-      if (!file.exists) return false;
+      if (!file.exists) return 'MISSING';
       let bytes: Uint8Array | null = null;
       if (typeof file.bytes === 'function') {
         bytes = await file.bytes();
       } else if (typeof file.arrayBuffer === 'function') {
         bytes = new Uint8Array(await file.arrayBuffer());
       }
-      if (!bytes) return false;
+      if (!bytes) return 'READ_ERROR';
       const actual = await sha256BytesStrict(bytes);
-      return actual === expected;
+      return actual === expected ? 'OK' : 'CHECKSUM_MISMATCH';
     }
   } catch {
     // expo-file-system File API unavailable.
   }
 
   // 3. Fail closed: never claim OFFLINE_READY when file bytes & checksum cannot be verified.
-  return false;
+  return 'READ_ERROR';
+}
+
+async function defaultVerifyLocalFile(localPath: string, expectedSha256: string): Promise<boolean> {
+  return (await defaultVerifyLocalFileStatus(localPath, expectedSha256)) === 'OK';
 }
 
 async function upsertLocalDraft(
@@ -606,9 +616,11 @@ async function computeReadiness(
   offlineReady: boolean;
   verifiedEvidence: Record<string, CrewR4VerifiedEvidenceRecord>;
   missingFileIds: string[];
+  mismatchedFileIds: string[];
 }> {
   const verifiedEvidence: Record<string, CrewR4VerifiedEvidenceRecord> = {};
   const missingFileIds: string[] = [];
+  const mismatchedFileIds: string[] = [];
 
   const round =
     typeof bundle.round === 'number' && Number.isSafeInteger(bundle.round) && bundle.round >= 1
@@ -631,39 +643,45 @@ async function computeReadiness(
       continue;
     }
 
-    let ok = false;
+    let status: LocalFileVerifyStatus = 'MISSING';
     try {
       if (options.verifyFile) {
-        ok = await options.verifyFile(stored.localPath, storedHash);
+        status = (await options.verifyFile(stored.localPath, storedHash)) ? 'OK' : 'MISSING';
       } else if (options.fileExists) {
         const exists = await options.fileExists(stored.localPath);
-        if (exists && options.readFileBytes && options.sha256Bytes) {
+        if (!exists) {
+          status = 'MISSING';
+        } else if (options.readFileBytes && options.sha256Bytes) {
           const bytes = await options.readFileBytes(stored.localPath);
           const actual = normalizeSha256(await options.sha256Bytes(bytes));
-          ok = actual === storedHash;
+          status = actual === storedHash ? 'OK' : 'CHECKSUM_MISMATCH';
         } else {
-          ok = Boolean(exists);
+          status = 'OK';
         }
       } else {
-        ok = await defaultVerifyLocalFile(stored.localPath, storedHash);
+        status = await defaultVerifyLocalFileStatus(stored.localPath, storedHash);
       }
     } catch {
-      ok = false;
+      status = 'READ_ERROR';
     }
 
-    if (!ok) {
+    if (status !== 'OK') {
       missingFileIds.push(ref.fileId);
+      if (status === 'CHECKSUM_MISMATCH') {
+        mismatchedFileIds.push(ref.fileId);
+      }
       continue;
     }
     verifiedEvidence[ref.fileId] = stored;
   }
 
-  const offlineReady = missingFileIds.length === 0;
+  const offlineReady = missingFileIds.length === 0 && mismatchedFileIds.length === 0;
   return {
     readinessStatus: offlineReady ? 'OFFLINE_READY' : 'INCOMPLETE',
     offlineReady,
     verifiedEvidence,
     missingFileIds,
+    mismatchedFileIds,
   };
 }
 
@@ -877,9 +895,39 @@ export async function readCrewR4OfflineBundle(
   options: CrewR4ReadinessOptions = {},
 ): Promise<CrewR4StoredBundleRecord | null> {
   const key = bundleRowId(accountScope, projectId, taskId);
-  const existing = await readLocalDraft<CrewR4StoredBundleRecord>(port, key);
-  if (!existing || existing.accountScope !== accountScope) {
+  const row = await port.getFirstAsync<{ payload: string }>(
+    `SELECT payload FROM local_draft WHERE id = ?`,
+    key,
+  );
+  if (!row?.payload) {
     return null;
+  }
+  let existing: CrewR4StoredBundleRecord;
+  try {
+    existing = JSON.parse(row.payload) as CrewR4StoredBundleRecord;
+  } catch {
+    throw new Error('crew_r4_offline_storage_corrupted');
+  }
+  if (
+    !existing ||
+    typeof existing !== 'object' ||
+    existing.schemaVersion !== 1 ||
+    !existing.bundle ||
+    !existing.bundle.task ||
+    !Array.isArray(existing.bundle.evidenceRefs)
+  ) {
+    throw new Error('crew_r4_offline_storage_corrupted');
+  }
+  if (existing.accountScope !== accountScope) {
+    return null;
+  }
+  if (
+    existing.projectId !== projectId ||
+    existing.taskId !== taskId ||
+    existing.bundle.task.projectId !== projectId ||
+    existing.bundle.task.taskId !== taskId
+  ) {
+    throw new Error('crew_r4_offline_storage_corrupted');
   }
   const readiness = await computeReadiness(port, accountScope, existing.bundle, options);
   return {
@@ -887,6 +935,7 @@ export async function readCrewR4OfflineBundle(
     readinessStatus: readiness.readinessStatus,
     offlineReady: readiness.offlineReady,
     missingFileIds: readiness.missingFileIds,
+    mismatchedFileIds: readiness.mismatchedFileIds,
     verifiedEvidence: readiness.verifiedEvidence,
   };
 }
