@@ -335,7 +335,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
           };
         }
         if (name === '@expo/vector-icons') return { MaterialIcons: 'MaterialIcons' };
-        if (name === 'react-native-safe-area-context') return { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+        if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
         if (name.endsWith('/api/client') || name === './client') return { apiClient: client, API_BASE_URL: client.defaults.baseURL };
         if (name.endsWith('/store/auth')) return { useAuthStore };
         if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: () => JSON.stringify([actorId, 'sid-1']) };
@@ -349,6 +349,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name.endsWith('/FAB')) return { FAB: 'FAB' };
         if (name.endsWith('/Button')) return { Button: (p) => react.createElement('Button', p) };
         if (name.endsWith('/ViewFinder')) return { ViewFinder: 'ViewFinder' };
+        if (name === './CrewTaskMap') return { CrewTaskMap: 'CrewTaskMap' };
         if (name.endsWith('/InputField')) return { InputField: (p) => react.createElement('InputField', p) };
         if (name.endsWith('/CrewTaskStatus')) return { CrewTaskStatus: 'CrewTaskStatus' };
         if (name.endsWith('/DisplayCodeText')) return { DisplayCodeText: (p) => react.createElement('DisplayCodeText', p) };
@@ -1615,7 +1616,37 @@ test('[P0.3] The R4 camera opens with flash off and toggles it without adding ev
   camera().props.rightControl.props.onPress();
   h.renderComponent(render);
   assert.equal(camera().props.flashMode, 'off');
-  assert.ok(button('Thêm ảnh hiện trường (0/5)'), 'opening the camera must not create evidence');
+  const modal = () => h.collectNodes().find(node => node.type === 'Modal');
+  assert.equal(h.collectNodes().filter(node => node.type === 'Modal').length, 1);
+  camera().props.leftControl.props.onPress();
+  h.renderComponent(render);
+  assert.equal(camera().props.facing, 'front');
+  assert.equal(camera().props.rightControl.props.disabled, true);
+  modal().props.onRequestClose();
+  h.renderComponent(render);
+  assert.equal(camera(), undefined);
+  assert.ok(button('Thêm ảnh hiện trường (0/5)'), 'returning keeps the open workspace and does not create evidence');
+
+  const map = () => h.collectNodes().find(node => node.type === 'CrewTaskMap');
+  const pushCount = h.navPushes.length;
+  const mapButton = () => h.collectNodes().find(node => node.props?.accessibilityLabel === 'Bản đồ');
+  mapButton().props.onPress();
+  await h.flush();
+  assert.equal(map().props.taskId, TASK_ID);
+  assert.equal(map().props.projectId, PROJECT_ID);
+  assert.equal(h.navPushes.length, pushCount);
+  map().props.onBack();
+  h.renderComponent(render);
+  assert.equal(map(), undefined);
+  assert.ok(button('Thêm ảnh hiện trường (0/5)'));
+
+  mapButton().props.onPress();
+  await h.flush();
+  assert.ok(map());
+  modal().props.onRequestClose();
+  h.renderComponent(render);
+  assert.equal(map(), undefined);
+  assert.ok(button('Thêm ảnh hiện trường (0/5)'));
 });
 test('[MOCK NATIVE + SQLITE][P0.3] Camera JPEG is sealed and signed through the R4 protocol for exactly one row', async () => {
   const db = new DatabaseSync(':memory:');

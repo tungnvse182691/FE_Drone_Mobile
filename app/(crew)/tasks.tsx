@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, Clipboard, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, useWindowDimensions, View } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -583,21 +583,17 @@ export default function CrewTasksScreen() {
         </View>)}
       {inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching} onPress={() => { void inbox.query.fetchNextPage(); }} /></View> : null}
     </SafeAreaScreen>
-    {selectedDetail || receivingOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={closeTaskSheet}>
-      <KeyboardAvoidingView style={v2.modalRoot} behavior={Platform.OS === 'android' && selectedDetail ? 'height' : undefined}>
+    {selectedDetail ? (() => {
+      const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+      return <CrewR4TaskWorkflowPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
+        presentation="sheet" reduceMotion={reduceMotion} onClose={closeTaskSheet} />;
+    })() : receivingOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={closeTaskSheet}>
+      <View style={v2.modalRoot}>
         <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={closeTaskSheet} />
-        {selectedDetail ? (() => {
-          const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
-          return <CrewR4TaskWorkflowPanel
-            projectId={selectedDetail.projectId}
-            taskId={selectedDetail.id}
-            presentation="sheet"
-            onClose={closeTaskSheet}
-          />;
-        })() : <CrewReceivingChoices tasks={waiting} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
+        <CrewReceivingChoices tasks={waiting} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
           unavailable={!!inbox.error} onClose={closeTaskSheet}
-          onSelect={openTask} />}
-      </KeyboardAvoidingView>
+          onSelect={openTask} />
+      </View>
     </Modal> : null}
     {filterOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={() => setFilterOpen(false)}>
       <View style={v2.modalRoot}>

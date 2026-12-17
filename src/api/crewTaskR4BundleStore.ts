@@ -153,8 +153,8 @@ function bundleRowId(accountScope: string, projectId: string, taskId: string): s
   return `crew-r4-bundle:${accountScope}:${projectId}:${taskId}`;
 }
 
-/** Discovery only. Opening the task rechecks the assignment and each reference file. */
-export async function listStoredCrewR4Tasks(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
+/** Local discovery. Opening the task rechecks the assignment and each reference file. */
+export async function listStoredCrewR4TaskBundles(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
   const scope = buildCrewR4AccountScope(identity);
   const prefix = `crew-r4-bundle:${scope}:`;
   const rows = await port.getAllAsync<{ id: string; payload: string }>(
@@ -169,11 +169,15 @@ export async function listStoredCrewR4Tasks(port: CrewR4SqlitePort, identity: Cr
           task.projectId !== record.projectId || task.taskId !== record.taskId || task.assignmentId !== record.assignmentId ||
           typeof task.kind !== 'string' || typeof task.state !== 'string' || !Array.isArray(task.actions) ||
           row.id !== bundleRowId(scope, task.projectId, task.taskId)) return [];
-      return [task];
+      return [record.bundle];
     } catch {
       return [];
     }
   });
+}
+
+export async function listStoredCrewR4Tasks(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
+  return (await listStoredCrewR4TaskBundles(port, identity)).map(({ task }) => task);
 }
 
 function evidenceRowId(

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -427,34 +427,27 @@ export default function CrewHomeScreen() {
         </View>
       </SafeAreaScreen>
 
-      {/* Unified Bottom Sheet matching app/(crew)/tasks.tsx */}
-      {selectedDetail || receivingOpen ? (
+      {selectedDetail ? (() => {
+        const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+        return <CrewR4TaskWorkflowPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
+          presentation="sheet" reduceMotion={reduceMotion} onClose={closeTaskSheet} />;
+      })() : receivingOpen ? (
         <Modal
           visible
           transparent
           animationType={reduceMotion ? 'none' : 'slide'}
           onRequestClose={closeTaskSheet}
         >
-          <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'android' && selectedDetail ? 'height' : undefined}>
+          <View style={styles.modalRoot}>
             <Pressable
               style={StyleSheet.absoluteFill}
               accessible={false}
               onPress={closeTaskSheet}
             />
-            {selectedDetail ? (() => {
-              const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
-              return (
-                <CrewR4TaskWorkflowPanel
-                  projectId={selectedDetail.projectId}
-                  taskId={selectedDetail.id}
-                  presentation="sheet"
-                  onClose={closeTaskSheet}
-                />
-              );
-            })() : <CrewReceivingChoices tasks={lists.offered} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
+            <CrewReceivingChoices tasks={lists.offered} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
               unavailable={!!inbox.error} onClose={closeTaskSheet}
-              onSelect={openTask} />}
-          </KeyboardAvoidingView>
+              onSelect={openTask} />
+          </View>
         </Modal>
       ) : null}
     </View>

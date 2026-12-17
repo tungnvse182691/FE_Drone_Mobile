@@ -1,24 +1,31 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const same=(a,b)=>!b||['actor','scope','environment','role'].every(key=>a[key]===b[key]);
-async function mount(rows,read=async()=>rows,section='overview'){
+async function mount(rows,read=async()=>rows,section='overview',bundles=[],drafts=[]){
  const identity={actor:'crew',scope:'session',environment:'test',role:'REPAIR_CREW'};
  const s=screen('app/(crew)/sync.tsx',{expose:'CrewSyncContent',exportName:'CrewSyncContent',props:{identity,section},modules:{
   'expo-sqlite':{},
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
   '../../src/offline/database':{openDatabase:()=>({}),initDatabase:async()=>{}},
   '../../src/offline/upload-queue':{createQueueReader:()=>({read,cancel(){}}),sameQueueIdentity:same},
-  '../../src/api/crewApi':{},'../../src/store/auth':{},
+  '../../src/api/crewApi':{isCrewResourceId:()=>true},'../../src/store/auth':{},
+  '../../src/api/crewTaskR4BundleStore':{listStoredCrewR4TaskBundles:async()=>bundles},
+  '../../src/api/crewR4WorkDraft':{listCrewR4WorkDraftRows:async()=>drafts},
+  '../../src/hooks/useCrewR4TaskFlow':{crewTaskFromR4Summary:task=>({...task,id:task.taskId})},
   '../../src/components/crew/CrewLocalDraftPanel':{CrewLocalDraftPanel:'CrewLocalDraftPanel'},
-  '../../src/components/crew/CrewOfflinePanel':{CrewOfflinePanel:'CrewOfflinePanel'},
   '../../src/components/Toast':{Toast:'Toast'},
  }});s.render();await s.flush();return Object.assign(s,{identity});
 }
-test('empty legacy queue does not display unrelated zero totals above current FIELD records',async()=>{
- const s=await mount([]);
+test('empty legacy queue keeps FIELD R4 recovery scoped to its draft, assignment, snapshot and round',async()=>{
+ const bundle={task:{projectId:'p',taskId:'t',assignmentId:'a',title:'Xác minh hiện trường'},snapshotId:'s',round:2};
+ const s=await mount([],undefined,'overview',[bundle],[{rowKey:'point:target',draft:{submission:{receipts:[]}}}]);
  assert.equal(s.nodes().filter(n=>n.props.accessibilityRole==='tab').length,0);
  assert.ok(s.nodes().some(n=>n.type==='CrewLocalDraftPanel'));
- assert.ok(s.nodes().some(n=>n.type==='CrewOfflinePanel'));
+ assert.match(JSON.stringify(s.nodes()),/Chờ gửi hoặc đối soát/);
+ const row=s.nodes().find(n=>n.props.accessibilityRole==='button'&&JSON.stringify(n.props.children).includes('Điểm xác minh'));
+ assert.ok(row);
+ row.props.onPress();
+ assert.equal(s.nav.at(-1).params.recoveryScope,JSON.stringify(['a','s',2,'point:target']));
  assert.doesNotMatch(JSON.stringify(s.nodes()),/Hỗ trợ và khôi phục|Bàn giao hồ sơ/);
  s.unmount();
 });

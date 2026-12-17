@@ -12,7 +12,8 @@ import { decodeOutboxPayload, currentQueueIdentity, sameQueueIdentity, createQue
 import { isCrewResourceId, isLegacyRepairQueueEntry } from '../../src/api/crewApi';
 import { useAuthStore } from '../../src/store/auth';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { listStoredCrewR4Tasks, type CrewR4SqlitePort } from '../../src/api/crewTaskR4BundleStore';
+import { listStoredCrewR4TaskBundles, type CrewR4SqlitePort } from '../../src/api/crewTaskR4BundleStore';
+import { listCrewR4WorkDraftRows } from '../../src/api/crewR4WorkDraft';
 import { openOfflineJournal, type OfflineJournalRecord } from '../../src/api/crewOfflineJournal';
 import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
 import { crewTaskDisplayCode } from '../../src/utils/display-code';
@@ -54,6 +55,18 @@ export function crewSyncPayload(item: OutboxItem): Record<string, unknown> {
 }
 
 export type CrewSyncSection = 'overview' | 'queue' | 'downloads' | 'drafts' | 'device' | 'legacy';
+type CrewSyncTask = {
+  bundle: Awaited<ReturnType<typeof listStoredCrewR4TaskBundles>>[number];
+  rows: Awaited<ReturnType<typeof listCrewR4WorkDraftRows>> | null;
+};
+
+function draftRowLabel(key: string, index: number) {
+  if (key.startsWith('repair:')) return `Hạng mục sửa chữa ${index + 1}`;
+  if (key.startsWith('point:')) return `Điểm xác minh ${index + 1}`;
+  if (key.startsWith('defect:')) return `Hồ sơ đo kiểm ${index + 1}`;
+  const number = Number(key.split(':')[1]);
+  return `Ghi nhận ${Number.isSafeInteger(number) && number >= 0 ? number + 1 : index + 1}`;
+}
 const SECTION_TITLES: Record<CrewSyncSection, string> = { overview: 'Đồng bộ dữ liệu', queue: 'Hàng đợi & lịch sử', downloads: 'Bản tải & khôi phục', drafts: 'Hồ sơ trên thiết bị', device: 'Thiết bị & nhật ký', legacy: 'Hồ sơ cũ cần đối soát' };
 export default function CrewSyncScreen({ section = 'overview' }: { section?: CrewSyncSection }) {
   useAuthStore(s=>s.token);useAuthStore(s=>s.user);useAuthStore(s=>s.status);
@@ -67,7 +80,7 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
   const [signedRows, setSignedRows] = useState<OfflineJournalRecord[]>([]);
-  const [storedTasks, setStoredTasks] = useState<Awaited<ReturnType<typeof listStoredCrewR4Tasks>>>([]);
+  const [storedTasks, setStoredTasks] = useState<CrewSyncTask[]>([]);
   const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
@@ -100,8 +113,13 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
     const [outbox, signed, stored] = await Promise.allSettled([
       reader.read(db),
       openOfflineJournal(identity, db).then(journal => journal.list()),
-      listStoredCrewR4Tasks(db as unknown as CrewR4SqlitePort, {
+      listStoredCrewR4TaskBundles(db as unknown as CrewR4SqlitePort, {
         actorId: identity.actor, environment: identity.environment, role: identity.role,
+      }).then(async bundles => {
+        if (!active()) return [];
+        return Promise.all(bundles.map(async bundle => ({
+          bundle, rows: await listCrewR4WorkDraftRows(identity, bundle).catch(() => null),
+        })));
       }),
     ]);
     if (active()) {
@@ -141,8 +159,10 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
         {['overview', 'queue', 'downloads'].includes(section) ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Nhiệm vụ R4 đã lưu</Text>
           <Text style={styles.caption}>Mở nhiệm vụ để kiểm tra tệp và đối soát tiến độ đồng bộ.</Text>
-          {storedTasks.filter(task => isCrewResourceId(task.projectId) && isCrewResourceId(task.taskId)).map(crewTaskFromR4Summary).map(task =>
-            <Pressable key={JSON.stringify([task.projectId, task.id])} accessibilityRole="button"
+          {storedTasks.filter(({ bundle: { task } }) => isCrewResourceId(task.projectId) && isCrewResourceId(task.taskId)).map(({ bundle, rows }) => {
+            const task = crewTaskFromR4Summary(bundle.task);
+            return <View key={JSON.stringify([task.projectId, task.id])}>
+            <Pressable accessibilityRole="button"
               style={styles.supportRow} onPress={() => {
                 if (active()) router.push({ pathname: CREW_WO_DETAIL, params: { projectId: task.projectId, id: task.id } });
               }}>
@@ -152,7 +172,29 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
                 <Text style={styles.caption}>{crewTaskDisplayCode(task)}</Text>
               </View>
               <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
-            </Pressable>)}
+            </Pressable>
+            {section !== 'downloads' && rows === null ? <Text style={styles.caption}>Chưa đọc được hồ sơ của nhiệm vụ này.</Text> : null}
+            {section !== 'downloads' && rows?.map(({ rowKey, draft }, index) => {
+              const receipts = draft.submission?.receipts ?? [];
+              const rejected = receipts.some(receipt => receipt.status === 'REJECTED');
+              const accepted = receipts.length > 0 && receipts.every(receipt => receipt.status === 'ACCEPTED');
+              const status = rejected ? 'Có kết quả bị từ chối' : draft.terminal && accepted ? 'Máy chủ đã nhận kết quả'
+                : draft.terminal ? 'Xem biên nhận' : draft.submission ? 'Chờ gửi hoặc đối soát' : 'Bản nháp';
+              return <Pressable key={rowKey} accessibilityRole="button" style={styles.supportRow} onPress={() => {
+                if (!active()) return;
+                const recoveryScope = JSON.stringify([bundle.task.assignmentId, bundle.snapshotId, bundle.round, rowKey]);
+                router.push({ pathname: CREW_WO_DETAIL, params: { projectId: task.projectId, id: task.id, recoveryScope } });
+              }}>
+                <MaterialIcons name="description" size={20} color={colors.secondary} />
+                <View style={styles.rowBody}>
+                  <Text style={styles.label}>{draftRowLabel(rowKey, index)}</Text>
+                  <Text style={styles.caption}>{status} · Vòng {bundle.round}</Text>
+                </View>
+                <MaterialIcons name="chevron-right" size={22} color={colors.secondary} />
+              </Pressable>;
+            })}
+            </View>;
+          })}
           {db && !storedTasks.length ? <Text style={styles.caption}>Chưa có gói nhiệm vụ R4 trên thiết bị.</Text> : null}
         </Card> : null}
         {section === 'overview' || section === 'drafts' ? <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} overview={section === 'overview'} /> : null}

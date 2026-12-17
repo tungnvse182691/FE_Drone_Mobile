@@ -38,7 +38,7 @@ const label = 'Quay lại nhiệm vụ';
           replace: route => calls.push(['replace', JSON.parse(JSON.stringify(route))]),
         };
         const handler = backHandler(file, label, {
-          router, CREW_WO_DETAIL: '/(crew)/wo-detail',
+          router, onBack: undefined, CREW_WO_DETAIL: '/(crew)/wo-detail',
           taskId: id, projectId,
         });
         handler();

@@ -81,7 +81,7 @@ async function readMapFacts(owner: QueueIdentity, projectId: string, taskId: str
 }
 
 /** Read-only assigned task map. Source geometry and current assignment remain server authority. */
-export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: string }) {
+export function CrewTaskMap({ projectId, taskId, onBack }: { projectId: string; taskId: string; onBack?: () => void }) {
   const router = useRouter();
   const { width, fontScale, height } = useWindowDimensions();
   const compactActions = width / fontScale < 360;
@@ -205,7 +205,8 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
   return <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.screen}>
     <View style={styles.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Quay lại nhiệm vụ" onPress={() => {
-        if (router.canGoBack()) router.back();
+        if (onBack) onBack();
+        else if (router.canGoBack()) router.back();
         else router.replace({ pathname: CREW_WO_DETAIL, params: { id: taskId, projectId } });
       }} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}><MaterialIcons name="arrow-back" size={24} color={colors.neutral} /></Pressable>
       <View style={styles.title}><Text accessibilityRole="header" style={styles.headerHeading}>Bản đồ nhiệm vụ</Text><Text style={styles.headerHint}>Vị trí và hình học tuyến</Text></View>
