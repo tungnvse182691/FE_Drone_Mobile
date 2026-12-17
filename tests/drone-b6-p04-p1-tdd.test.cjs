@@ -1038,7 +1038,10 @@ test('B6 upload shows ACKs through pause, resume, verification, and attach', asy
     assert.match(allText(s), /Đang gắn clip vào chặng/);
     assert.equal(countSpinners(), 1);
     assert.doesNotMatch(allText(s), /Máy chủ đã tiếp nhận/);
-    accepted.resolve({ acceptedPendingCheck: true });
+    accepted.resolve({
+      data: { clipId: '90000000-0000-4000-8000-000000000077', legId: LEG1_ID, state: 'CHECKING' },
+      acceptedPendingCheck: true,
+    });
     await s.flush();
     assert.match(allText(s), /Máy chủ đã tiếp nhận/);
     assert.match(allText(s), /Chờ kết quả kiểm tra độ phủ/);
@@ -1046,6 +1049,44 @@ test('B6 upload shows ACKs through pause, resume, verification, and attach', asy
     assert.equal(progress(), undefined);
     assert.equal(hasControl('b6-submit-clip'), false);
     assert.equal(attempts, 2);
+  } finally {
+    s.unmount();
+  }
+});
+
+test('B6 upload rejects M18 receipt with mismatched legId and reconciles without marking ACCEPTED', async () => {
+  const bytes = originalMp4Bytes(4, 5, 6);
+  let reconcileM16Calls = 0;
+  const s = mountDroneScreen('upload', {
+    params: { projectId: P1, missionId: M1, legId: LEG1_ID, uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-1', etag: '"v1"', stripDisplay: 'RIGHT_LANE' },
+    fileBytesByUri: new Map([['file:///clip-mismatch.mp4', bytes]]),
+    pick: async () => ({ canceled: false, assets: [{ name: 'clip-mismatch.mp4', uri: 'file:///clip-mismatch.mp4' }] }),
+    modules: {
+      '../../src/api/droneB6Api': {
+        uploadB6MissionFileM25ToM29: async () => ({ fileId: '82000000-0000-4000-8000-000000000088' }),
+        attachLegClipM18: async () => ({
+          data: { clipId: '90000000-0000-4000-8000-000000000088', legId: LEG3_ID, state: 'CHECKING' },
+          acceptedPendingCheck: true,
+        }),
+        getDroneMissionDetailM16: async () => {
+          reconcileM16Calls++;
+          return { data: { missionId: M1, state: 'IN_PROGRESS', version: 'v1', uploadTargetId: UPLOAD_TARGET_ID, legs: [{ legId: LEG1_ID, fromM: 0, toM: 10, stripId: 'RIGHT_LANE', parentLegId: null }], route: { routeId: 'r', geometryVersion: 'g-1', centerline: [], sections: [] }, missingLegIds: [LEG1_ID], clips: [], supplements: [] }, etag: '"v1"' };
+        },
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+        classifyDroneB6WriteError: () => ({ kind: 'UNKNOWN_OUTCOME', message: 'err' }),
+      },
+    },
+  });
+  try {
+    s.render();
+    await s.flush();
+    await s.tap('b6-pick-video');
+    await s.flush();
+    await s.tap('b6-submit-clip');
+    await s.flush();
+    assert.ok(reconcileM16Calls >= 1, 'Mismatched M18 receipt must trigger M16 reconciliation');
+    assert.doesNotMatch(allText(s), /Máy chủ đã tiếp nhận/, 'Mismatched legId receipt must NOT claim ACCEPTED');
+    assert.match(allText(s), /Chưa xác nhận được biên nhận đúng chặng/);
   } finally {
     s.unmount();
   }

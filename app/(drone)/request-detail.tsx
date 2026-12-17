@@ -1,7 +1,12 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { uuidv4 } from '../../src/utils/uuid';
 import { getDroneB6LegUpload, describeDroneB6Clip, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
-import { hasNativeDroneB6Journal, openDroneB6Journal } from '../../src/api/droneB6Journal';
+import {
+  DroneB6JournalError,
+  hasNativeDroneB6Journal,
+  openDroneB6Journal,
+  openDroneB6ResponseJournal,
+} from '../../src/api/droneB6Journal';
 import { isDroneB6MissionEtag } from '../../src/api/droneB6Etag';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Clipboard, ImageBackground, ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -42,6 +47,21 @@ import {
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { displayCode } from '../../src/utils/display-code';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+const B6_OFFERED_STATES = new Set(['OFFERED', 'ASSIGNED', 'REASSIGNED']);
+
+function reconcileB6ResponseWithMission(
+  detail: DroneMissionDetailM16,
+  request: DroneMissionResponseInputM17,
+): 'PENDING' | 'ACCEPTED' | 'REJECTED' {
+  const state = detail.state?.toUpperCase();
+  if (B6_OFFERED_STATES.has(state)) return 'PENDING';
+  if (request.decision === 'ACCEPT' && (state === 'ACCEPTED' || state === 'IN_PROGRESS')) {
+    if (!detail.droneId || !request.droneId || detail.droneId === request.droneId) return 'ACCEPTED';
+  }
+  if (request.decision === 'DECLINE' && state === 'DECLINED') return 'ACCEPTED';
+  return 'REJECTED';
+}
+
 function b6MissionStateLabel(state: string): string {
   const key = state?.toUpperCase();
   if (key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED') return 'Chờ tiếp nhận';
@@ -181,8 +201,44 @@ export default function DroneRequestDetailScreen() {
         if (!isCurrent() || request !== b6Serial.current) return;
         setB6RecoveryLegs(recovered.filter((legId) => legId !== null));
       }
-      if (['OFFERED', 'ASSIGNED', 'REASSIGNED'].includes(detail.data.state?.toUpperCase())) {
-        if (!b6PendingResponse.current) setB6SelectedDroneId(null);
+      let pendingResponse: DroneMissionResponseInputM17 | null =
+        b6PendingResponse.current?.scopeKey === b6Scope.key ? b6PendingResponse.current.request : null;
+      if (hasNativeDroneB6Journal) {
+        const responseJournal = openDroneB6ResponseJournal({ projectId: b6ProjectId, missionId: b6MissionId }, () => {
+          if (!isCurrent() || request !== b6Serial.current) throw new Error('b6_response_scope_changed');
+        });
+        try {
+          const saved = await responseJournal.readResponse();
+          if (!isCurrent() || request !== b6Serial.current) return;
+          if (saved?.state === 'PENDING') {
+            const outcome = reconcileB6ResponseWithMission(detail.data, saved.request);
+            if (outcome === 'PENDING') {
+              pendingResponse = saved.request;
+              b6PendingResponse.current = { scopeKey: b6Scope.key, request: saved.request };
+              if (saved.request.decision === 'ACCEPT' && saved.request.droneId) {
+                setB6SelectedDroneId(saved.request.droneId);
+              } else if (saved.request.decision === 'DECLINE' && saved.request.reason) {
+                setB6DeclineReason(saved.request.reason);
+              }
+            } else {
+              await responseJournal.saveResponse({ state: outcome, request: saved.request });
+              if (!isCurrent() || request !== b6Serial.current) return;
+              pendingResponse = null;
+              b6PendingResponse.current = null;
+            }
+          }
+        } catch {
+          // Keep in-memory state if native journal is unavailable
+        }
+      } else if (pendingResponse) {
+        const outcome = reconcileB6ResponseWithMission(detail.data, pendingResponse);
+        if (outcome !== 'PENDING') {
+          pendingResponse = null;
+          b6PendingResponse.current = null;
+        }
+      }
+      if (B6_OFFERED_STATES.has(detail.data.state?.toUpperCase())) {
+        if (!pendingResponse) setB6SelectedDroneId(null);
         void loadB6Drones(null, request);
       }
       try {
@@ -232,42 +288,105 @@ export default function DroneRequestDetailScreen() {
   const handleB6Respond = async (decision: 'ACCEPT' | 'DECLINE') => {
     const isCurrent = b6Scope.capture();
     if (b6SubmittingLock.current || !b6Mission || b6DetailScope !== b6Scope.key || !isCurrent()) return;
-    if (!['OFFERED', 'ASSIGNED', 'REASSIGNED'].includes(b6Mission.state.toUpperCase())) return;
+    if (!B6_OFFERED_STATES.has(b6Mission.state.toUpperCase())) return;
     if (b6PendingResponse.current?.scopeKey !== b6Scope.key) b6PendingResponse.current = null;
-    const previous = b6PendingResponse.current?.request;
     const droneId = decision === 'ACCEPT' ? b6SelectedDroneId : null;
     const reason = decision === 'DECLINE' ? b6DeclineReason.trim() : null;
-    if (previous && (previous.decision !== decision || previous.droneId !== droneId || previous.reason !== reason)) {
-      setB6ActionError('Vui lòng kiểm tra lại chuyến bay trước khi gửi một phản hồi khác.');
-      return;
-    }
-    if (!previous && !isDroneB6MissionEtag(b6Etag)) {
-      setB6ActionError('Chưa xác nhận được phiên bản chuyến bay. Vui lòng thử lại sau khi tải chi tiết.');
-      await loadB6Mission();
-      return;
-    }
-    if (decision === 'ACCEPT' && !previous && !b6Drones.some(drone => drone.droneId === droneId)) {
-      setB6ActionError('Vui lòng chọn máy bay hợp lệ trước khi nhận chuyến bay.');
-      return;
-    }
-    if (decision === 'DECLINE' && !b6DeclineReason.trim()) {
-      setB6ActionError('Vui lòng nhập lý do từ chối chuyến bay.');
-      return;
-    }
-    if (decision === 'DECLINE' && b6DeclineReason.trim().length > 1000) {
-      setB6ActionError('Lý do từ chối tối đa 1.000 ký tự.');
-      return;
-    }
+
     b6SubmittingLock.current = true;
-    setB6Submitting(true);
-    setB6ActionError(null);
-    setB6ActionNotice(null);
-    const request: DroneMissionResponseInputM17 = previous ?? {
-      decision, droneId, reason, ifMatch: b6Etag, idempotencyKey: uuidv4(),
-    };
-    b6PendingResponse.current = { scopeKey: b6Scope.key, request };
+    let responseJournal: ReturnType<typeof openDroneB6ResponseJournal> | null = null;
+    let releaseJournal: (() => void) | null = null;
+    let journalReady = false;
+    let previous = b6PendingResponse.current?.request ?? null;
+
     try {
+      if (hasNativeDroneB6Journal) {
+        try {
+          responseJournal = openDroneB6ResponseJournal({ projectId: b6ProjectId, missionId: b6MissionId }, () => {
+            if (!isCurrent()) throw new Error('b6_response_scope_changed');
+          });
+          releaseJournal = responseJournal.acquire();
+          const saved = await responseJournal.readResponse();
+          if (!isCurrent()) return;
+          journalReady = true;
+          if (saved?.state === 'PENDING') {
+            previous = saved.request;
+            b6PendingResponse.current = { scopeKey: b6Scope.key, request: saved.request };
+          }
+        } catch (err) {
+          releaseJournal?.();
+          releaseJournal = null;
+          if (err instanceof DroneB6JournalError && err.message === 'b6_journal_unavailable') {
+            responseJournal = null;
+          } else if (err instanceof DroneB6JournalError && err.message === 'b6_journal_busy') {
+            return;
+          } else {
+            if (!isCurrent()) return;
+            setB6ActionError('Không đọc được trạng thái phản hồi đã lưu trên máy. Vui lòng thử lại.');
+            return;
+          }
+        }
+      }
+
+      if (previous && (previous.decision !== decision || previous.droneId !== droneId || previous.reason !== reason)) {
+        setB6ActionError('Vui lòng kiểm tra lại chuyến bay trước khi gửi một phản hồi khác.');
+        return;
+      }
+      if (!previous && !isDroneB6MissionEtag(b6Etag)) {
+        setB6ActionError('Chưa xác nhận được phiên bản chuyến bay. Vui lòng thử lại sau khi tải chi tiết.');
+        await loadB6Mission();
+        return;
+      }
+      if (decision === 'ACCEPT' && !previous && !b6Drones.some(drone => drone.droneId === droneId)) {
+        setB6ActionError('Vui lòng chọn máy bay hợp lệ trước khi nhận chuyến bay.');
+        return;
+      }
+      if (decision === 'DECLINE' && !b6DeclineReason.trim()) {
+        setB6ActionError('Vui lòng nhập lý do từ chối chuyến bay.');
+        return;
+      }
+      if (decision === 'DECLINE' && b6DeclineReason.trim().length > 1000) {
+        setB6ActionError('Lý do từ chối tối đa 1.000 ký tự.');
+        return;
+      }
+
+      setB6Submitting(true);
+      setB6ActionError(null);
+      setB6ActionNotice(null);
+
+      if (previous) {
+        const latest = await getDroneMissionDetailM16(b6ProjectId, b6MissionId);
+        if (!isCurrent()) return;
+        const outcome = reconcileB6ResponseWithMission(latest.data, previous);
+        if (outcome !== 'PENDING') {
+          if (journalReady && responseJournal) {
+            await responseJournal.saveResponse({ state: outcome, request: previous }).catch(() => {});
+          }
+          b6PendingResponse.current = null;
+          if (!isCurrent()) return;
+          setB6ResponseSheet(null);
+          if (outcome === 'ACCEPTED') {
+            setB6ActionNotice(previous.decision === 'ACCEPT' ? 'Đã nhận chuyến bay.' : 'Đã từ chối chuyến bay.');
+          } else {
+            setB6ActionError('Trạng thái chuyến bay đã thay đổi trên máy chủ.');
+          }
+          await loadB6Mission();
+          return;
+        }
+      }
+
+      const request: DroneMissionResponseInputM17 = previous ?? {
+        decision, droneId, reason, ifMatch: b6Etag, idempotencyKey: uuidv4(),
+      };
+      if (!previous && journalReady && responseJournal) {
+        await responseJournal.saveResponse({ state: 'PENDING', request });
+      }
+      b6PendingResponse.current = { scopeKey: b6Scope.key, request };
+
       await respondToDroneMissionM17(b6ProjectId, b6MissionId, request);
+      if (journalReady && responseJournal) {
+        await responseJournal.saveResponse({ state: 'ACCEPTED', request }).catch(() => {});
+      }
       b6PendingResponse.current = null;
       if (!isCurrent()) return;
       setB6ResponseSheet(null);
@@ -275,13 +394,20 @@ export default function DroneRequestDetailScreen() {
       await loadB6Mission();
     } catch (err) {
       const classified = classifyDroneB6WriteError(err);
-      if (classified.kind !== 'UNKNOWN_OUTCOME') b6PendingResponse.current = null;
+      const pendingReq = b6PendingResponse.current?.request;
+      if (classified.kind !== 'UNKNOWN_OUTCOME') {
+        if (pendingReq && journalReady && responseJournal) {
+          await responseJournal.saveResponse({ state: 'REJECTED', request: pendingReq }).catch(() => {});
+        }
+        b6PendingResponse.current = null;
+      }
       if (!isCurrent()) return;
       setB6ActionError(classified.message);
       if (classified.kind === 'PRECONDITION_FAILED' || classified.kind === 'UNKNOWN_OUTCOME' || classified.status === 403) {
         await loadB6Mission();
       }
     } finally {
+      releaseJournal?.();
       b6SubmittingLock.current = false;
       setB6Submitting(false);
     }

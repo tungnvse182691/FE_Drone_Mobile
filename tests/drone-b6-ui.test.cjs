@@ -507,6 +507,13 @@ test('B6.1 preview sheet backs off while processing, plays only READY, and separ
     ui.h.login('DRONE_OPERATOR');
     ui.render();
     await ui.flush();
+    if (outcome === 'REPLACED') {
+      assert.equal(reads, 0, 'Replaced clip must close on initial M16 binding check before reading preview');
+      assert.equal(bindingReads, 1);
+      assert.equal(closed, 1);
+      ui.unmount();
+      continue;
+    }
     assert.match(allText(ui), /đang tạo bản xem nhanh/);
     assert.equal(checks[0].ms, 2500);
     checks[0].run();
@@ -525,10 +532,69 @@ test('B6.1 preview sheet backs off while processing, plays only READY, and separ
     }
     if (outcome === 'ABSENT') assert.match(allText(ui), /chưa có bản xem nhanh/);
     if (outcome === 'FAILED') assert.match(allText(ui), /Clip đã nộp vẫn được giữ/);
-    assert.equal(bindingReads, ['ABSENT', 'REPLACED'].includes(outcome) ? 1 : 0);
-    assert.equal(closed, ['DENIED', 'REPLACED'].includes(outcome) ? 1 : 0);
+    assert.equal(bindingReads, outcome === 'ABSENT' ? 2 : 1);
+    assert.equal(closed, outcome === 'DENIED' ? 1 : 0);
     ui.unmount();
     assert.equal(previewSignal.aborted, true);
+  }
+});
+
+test('B6.1 preview sheet rechecks M16 binding on foreground return and closes if clip is replaced or access revoked', async () => {
+  for (const mode of ['REPLACED', 'REVOKED']) {
+    let bindingReads = 0;
+    let closed = 0;
+    let appStateListener;
+    const ui = screen('src/components/drone/DroneB6ClipPreview.tsx', {
+      exportName: 'DroneB6ClipPreview',
+      modules: {
+        expo: {}, 'expo-video': {},
+        'react-native': {
+          ActivityIndicator: 'ActivityIndicator',
+          Pressable: 'Pressable',
+          Text: 'Text',
+          View: 'View',
+          StyleSheet: { create: (styles) => styles },
+          AppState: {
+            addEventListener: (_event, cb) => {
+              appStateListener = cb;
+              return { remove() {} };
+            },
+          },
+        },
+        './DroneSheet': { DroneSheet: 'DroneSheet' }, '../Button': { Button: 'Button' },
+        '../../api/droneB6Preview': {
+          readDroneB6Preview: async () => ({
+            status: 'READY',
+            uri: 'https://example.test/preview/content',
+            etag: '"preview"',
+          }),
+          droneB6PreviewHttpStatus: error => error?.response?.status ?? null,
+        },
+      },
+      props: {
+        videoFileId: REPLACEMENT_VIDEO_ID, legTitle: 'Chặng 1', captureScope: () => () => true,
+        recheckBinding: async () => {
+          bindingReads++;
+          if (bindingReads === 1) return true;
+          if (mode === 'REVOKED') throw { response: { status: 403 } };
+          return false;
+        },
+        onUnavailable: () => { closed++; }, onClose() {},
+      },
+    });
+    ui.h.login('DRONE_OPERATOR');
+    ui.render();
+    await ui.flush();
+    assert.equal(bindingReads, 1);
+    assert.equal(closed, 0);
+    assert.ok(ui.nodes().find(node => node.props?.source), 'Preview should be READY initially');
+    assert.ok(appStateListener, 'AppState listener must be registered');
+    appStateListener('active');
+    await ui.flush();
+    assert.equal(bindingReads, 2);
+    assert.equal(closed, 1);
+    assert.equal(ui.nodes().find(node => node.props?.source), undefined);
+    ui.unmount();
   }
 });
 

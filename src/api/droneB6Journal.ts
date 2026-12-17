@@ -2,11 +2,13 @@ import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { Platform } from 'react-native';
 import { operatorReadScope } from '../hooks/useOperatorReadScope';
 import { initDatabase, openDatabase } from '../offline/database';
-import type { AttachLegClipInputM18, B6FullUploadInput, B6UploadProgress } from './droneB6Api';
+import type { AttachLegClipInputM18, B6FullUploadInput, B6UploadProgress, DroneMissionResponseInputM17 } from './droneB6Api';
 import { isDroneB6MissionEtag } from './droneB6Etag';
 
 const KIND = 'DRONE_B6_UPLOAD_V1';
+const RESPONSE_KIND = 'DRONE_B6_RESPONSE_V1';
 const busyLegs = new Set<string>();
+const busyMissions = new Set<string>();
 export const hasNativeDroneB6Journal = Platform.OS === 'android' || Platform.OS === 'ios';
 const uuid = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 const wireValue = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 256 &&
@@ -19,6 +21,10 @@ export type DroneB6TransferRecord = { fileName: string; idempotencyKey: string; 
 export type DroneB6AttachRecord = {
   state: 'PENDING' | 'ACCEPTED' | 'ACCEPTED_PENDING_CHECK' | 'REJECTED';
   request: AttachLegClipInputM18;
+};
+export type DroneB6ResponseRecord = {
+  state: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  request: DroneMissionResponseInputM17;
 };
 
 export class DroneB6JournalError extends Error {}
@@ -263,6 +269,141 @@ export function openDroneB6Journal(leg: Leg, assertCurrent: () => void) {
         (next.state !== 'PENDING' && (prior?.state !== 'PENDING' || !sameRequest))
       ) throw new DroneB6JournalError('b6_journal_attach_changed');
       await write(current?.id ?? attachKey, next, current?.payload ?? null);
+    },
+  };
+}
+
+function responseRecord(record: DroneB6ResponseRecord): DroneB6ResponseRecord {
+  const { state, request } = record;
+  const { decision, droneId, reason, ifMatch, idempotencyKey } = request;
+  const validDecision = decision === 'ACCEPT' || decision === 'DECLINE';
+  const validAccept = decision === 'ACCEPT' && uuid(droneId) && reason === null;
+  const validDecline = decision === 'DECLINE' && droneId === null && typeof reason === 'string' && reason.trim().length > 0 && reason.trim().length <= 1000;
+  if (
+    !['PENDING', 'ACCEPTED', 'REJECTED'].includes(state) ||
+    !validDecision || (!validAccept && !validDecline) ||
+    !isDroneB6MissionEtag(ifMatch) || !uuid(idempotencyKey)
+  ) throw new DroneB6JournalError('b6_journal_response_invalid');
+  return {
+    state,
+    request: {
+      decision,
+      droneId,
+      reason: decision === 'DECLINE' ? reason!.trim() : null,
+      ifMatch,
+      idempotencyKey,
+    },
+  };
+}
+
+/** Mission-scoped durable M17 response journal (isolated by environment, actor, [projectId, missionId]). */
+export function openDroneB6ResponseJournal(mission: { projectId: string; missionId: string }, assertCurrent: () => void) {
+  const resource = JSON.stringify([mission.projectId, mission.missionId]);
+  const scope = operatorReadScope(resource);
+  const [environment, identity] = scope ? JSON.parse(scope) as [string, string] : ['', ''];
+  const actorId = identity ? (JSON.parse(identity) as [string, string])[0] : '';
+  const guard = () => {
+    if (!scope || operatorReadScope(resource) !== scope) throw new DroneB6JournalError('b6_journal_scope_changed');
+    assertCurrent();
+  };
+  const persistent = hasNativeDroneB6Journal;
+  const getDatabase = async () => {
+    guard();
+    if (
+      !Constants || !ExecutionEnvironment || Constants.executionEnvironment === ExecutionEnvironment.StoreClient ||
+      ![mission.projectId, mission.missionId].every(uuid)
+    ) throw new DroneB6JournalError('b6_journal_unavailable');
+    try {
+      const db = openDatabase();
+      await initDatabase(db);
+      guard();
+      return db;
+    } catch {
+      throw new DroneB6JournalError('b6_journal_unavailable');
+    }
+  };
+  const rowId = JSON.stringify([RESPONSE_KIND, scope, 'respond']);
+  const activeMission = JSON.stringify([environment, actorId, resource]);
+
+  const findResponse = async () => {
+    guard();
+    if (!persistent) return { pending: undefined, current: undefined, latest: undefined };
+    const db = await getDatabase();
+    try {
+      const suffix = ',"respond"]';
+      const rows = await db.getAllAsync<{ id: string; payload: string }>(
+        'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, -length(?)) = ? ORDER BY updated_at DESC, id',
+        RESPONSE_KIND, suffix, suffix,
+      );
+      guard();
+      const matched = rows.flatMap(row => {
+        const [kind, savedScope] = JSON.parse(row.id);
+        const [savedEnvironment, savedIdentity, savedResource] = JSON.parse(savedScope);
+        if (kind !== RESPONSE_KIND || savedEnvironment !== environment || savedResource !== resource) return [];
+        const [savedActorId, savedSid] = JSON.parse(savedIdentity);
+        if (savedActorId !== actorId || typeof savedSid !== 'string' || !savedSid) return [];
+        return [{ ...row, value: responseRecord(JSON.parse(row.payload)) }];
+      });
+      const pending = matched.filter(row => row.value.state === 'PENDING');
+      if (pending.length > 1) throw new DroneB6JournalError('b6_journal_response_ambiguous');
+      return { pending: pending[0], current: matched.find(row => row.id === rowId), latest: matched[0] };
+    } catch (error) {
+      if (error instanceof DroneB6JournalError) throw error;
+      throw new DroneB6JournalError('b6_journal_read_failed');
+    }
+  };
+
+  const write = async (id: string, value: unknown, expected?: string | null) => {
+    guard();
+    if (!persistent) return;
+    const db = await getDatabase();
+    const now = new Date().toISOString();
+    const payload = JSON.stringify(value);
+    let result;
+    try {
+      if (expected === null || expected === undefined) {
+        result = await db.runAsync(
+          'INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at',
+          id, RESPONSE_KIND, payload, now, now,
+        );
+      } else {
+        result = await db.runAsync(
+          'UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ? AND payload = ?',
+          payload, now, id, RESPONSE_KIND, expected,
+        );
+      }
+    } catch {
+      throw new DroneB6JournalError('b6_journal_write_failed');
+    }
+    guard();
+    if (result.changes !== 1) throw new DroneB6JournalError('b6_journal_write_conflict');
+  };
+
+  return {
+    persistent,
+    acquire() {
+      guard();
+      if (busyMissions.has(activeMission)) throw new DroneB6JournalError('b6_journal_busy');
+      busyMissions.add(activeMission);
+      return () => busyMissions.delete(activeMission);
+    },
+    async readResponse(): Promise<DroneB6ResponseRecord | null> {
+      const rows = await findResponse();
+      guard();
+      return (rows.pending ?? rows.current ?? rows.latest)?.value ?? null;
+    },
+    async saveResponse(record: DroneB6ResponseRecord): Promise<void> {
+      if (!persistent) return;
+      const next = responseRecord(record);
+      const rows = await findResponse();
+      const current = rows.pending ?? rows.current;
+      const prior = current?.value;
+      const sameRequest = prior && JSON.stringify(prior.request) === JSON.stringify(next.request);
+      if (
+        (prior?.state === 'PENDING' && !sameRequest) ||
+        (next.state !== 'PENDING' && (prior?.state !== 'PENDING' || !sameRequest))
+      ) throw new DroneB6JournalError('b6_journal_response_changed');
+      await write(current?.id ?? rowId, next, current?.payload ?? null);
     },
   };
 }

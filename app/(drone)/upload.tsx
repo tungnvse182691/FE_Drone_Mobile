@@ -396,6 +396,23 @@ export default function DroneUploadScreen() {
           logB6Timing?.({ step: 'M18', elapsedMs: uploadRateNow() - started, ok: responseReceived });
         });
         assertCurrent();
+        const receipt = result.data as (typeof result.data & { missionId?: string; videoFileId?: string });
+        const receiptValid =
+          typeof receipt?.clipId === 'string' &&
+          receipt.clipId.trim().length > 0 &&
+          receipt.legId === legId &&
+          (receipt.missionId == null || receipt.missionId === missionId) &&
+          (receipt.videoFileId == null || receipt.videoFileId === request.videoFileId) &&
+          (!request.replacesClipId || receipt.clipId !== request.replacesClipId);
+        if (!receiptValid) {
+          setB6OutcomeUnknown(true);
+          setB6ErrorMessage('Biên nhận gắn clip không khớp chặng hiện tại. Đang đối soát lại với máy chủ.');
+          const observed = await observeAttach(request).catch(() => null);
+          if (isCurrent() && !transfer.signal.aborted && observed !== 'accepted') {
+            setB6ErrorMessage('Chưa xác nhận được biên nhận đúng chặng. Lệnh đã lưu vẫn được giữ để đối soát.');
+          }
+          return;
+        }
         await journal.saveAttach({ state: result.acceptedPendingCheck ? 'ACCEPTED_PENDING_CHECK' : 'ACCEPTED', request });
         assertCurrent();
         b6PendingAttach.current = null;

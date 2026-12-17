@@ -107,3 +107,51 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
   assert.equal(webJournal.persistent, false);
   assert.equal(await webJournal.readAttach(), null);
 }));
+
+test('B6 M17 response journal persists immutable PENDING response across restart and reconciles cleanly', withTestFixture('drone-b6-response-journal', async fixture => {
+  const dbPath = path.join(fixture.directory(), 'm17-journal.db');
+  function start() {
+    const disk = fixture.openDatabase(dbPath);
+    disk.exec('CREATE TABLE IF NOT EXISTS local_draft(id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
+    const db = {
+      getAllAsync: async (sql, ...args) => disk.prepare(sql).all(...args),
+      runAsync: async (sql, ...args) => disk.prepare(sql).run(...args),
+    };
+    const h = harness({
+      modules: {
+        'expo-constants': { __esModule: true, default: { executionEnvironment: 'bare' }, ExecutionEnvironment: { StoreClient: 'storeClient' } },
+        'react-native': { Platform: { OS: 'android', select: choices => choices.android } },
+        '../offline/database': { openDatabase: () => db, initDatabase: async () => {} },
+      },
+    });
+    h.client.defaults.baseURL = 'fixture-env';
+    h.login('DRONE_OPERATOR', actor);
+    return { disk, db, h, api: h.load('src/api/droneB6Journal.ts') };
+  }
+  const missionScope = { projectId, missionId };
+  const req = {
+    decision: 'ACCEPT',
+    droneId: '70000000-0000-4000-8000-000000000051',
+    reason: null,
+    ifMatch: '"v1"',
+    idempotencyKey: '50000000-0000-4000-8000-000000000099',
+  };
+  const first = start();
+  const j1 = first.api.openDroneB6ResponseJournal(missionScope, () => {});
+  const release1 = j1.acquire();
+  assert.equal(await j1.readResponse(), null);
+  await j1.saveResponse({ state: 'PENDING', request: req });
+  release1();
+  first.disk.close();
+
+  const restarted = start();
+  const j2 = restarted.api.openDroneB6ResponseJournal(missionScope, () => {});
+  assert.deepEqual(await j2.readResponse(), { state: 'PENDING', request: req });
+  await assert.rejects(
+    j2.saveResponse({ state: 'PENDING', request: { ...req, idempotencyKey: '50000000-0000-4000-8000-000000000098' } }),
+    /b6_journal_response_changed/,
+  );
+  await j2.saveResponse({ state: 'ACCEPTED', request: req });
+  assert.deepEqual(await j2.readResponse(), { state: 'ACCEPTED', request: req });
+  restarted.disk.close();
+}));

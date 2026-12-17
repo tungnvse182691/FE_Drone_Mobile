@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
@@ -36,9 +36,21 @@ export function DroneB6ClipPreview({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let interval = 2500;
 
+    let verifiedInitialBinding = false;
+
     const check = async () => {
       if (!current()) return;
       try {
+        if (!verifiedInitialBinding) {
+          const bound = await recheckBinding(controller.signal);
+          if (!current()) return;
+          if (!bound) {
+            setState({ kind: 'CLOSED' });
+            onUnavailable();
+            return;
+          }
+          verifiedInitialBinding = true;
+        }
         const result = await readDroneB6Preview(videoFileId, controller.signal);
         if (!current()) return;
         if (result.status === 'READY') {
@@ -58,7 +70,11 @@ export function DroneB6ClipPreview({
         if (result.status === 'ABSENT') {
           const sameClip = await recheckBinding(controller.signal);
           if (!current()) return;
-          if (!sameClip) return onUnavailable();
+          if (!sameClip) {
+            setState({ kind: 'CLOSED' });
+            onUnavailable();
+            return;
+          }
         }
         setState({ kind: result.status });
         if (result.status === 'PENDING' || result.status === 'PROCESSING') {
@@ -77,9 +93,29 @@ export function DroneB6ClipPreview({
       }
     };
     void check();
+    const appStateSub = AppState.addEventListener?.('change', (nextState) => {
+      if (nextState !== 'active' || !current()) return;
+      void recheckBinding(controller.signal)
+        .then((sameClip) => {
+          if (!current()) return;
+          if (!sameClip) {
+            setState({ kind: 'CLOSED' });
+            onUnavailable();
+          }
+        })
+        .catch((error) => {
+          if (!current()) return;
+          const status = droneB6PreviewHttpStatus(error);
+          if (status === 401 || status === 403 || status === 404) {
+            setState({ kind: 'CLOSED' });
+            onUnavailable();
+          }
+        });
+    });
     return () => {
       controller.abort();
       if (timer !== undefined) clearTimeout(timer);
+      appStateSub?.remove?.();
     };
   }, [attempt, captureScope, onUnavailable, recheckBinding, videoFileId]);
 
