@@ -61,7 +61,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
     {!loading&&!error&&!rows.length?<Text style={[typography.bodyMd,{color:colors.secondary}]}>Chưa có hồ sơ lưu trên thiết bị.</Text>:null}
     {visible.map(({latest:row,versions,hasCommand})=><View key={JSON.stringify([row.projectId,row.taskId])} style={styles.draftRow}>
       <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{row.taskKind ?? 'Hồ sơ nhiệm vụ'}</Text></View>
-      {row.taskCode ? <DisplayCodeText value={row.taskCode} label={`Mã nhiệm vụ: ${displayCode(row.taskCode, { peers: rows.map(item => item.taskCode) })}`} style={styles.technicalCode}/> : <Text style={styles.secondaryText}>Chưa lưu mã nhiệm vụ · Tham chiếu: {row.taskId}</Text>}
+      {row.taskCode ? <DisplayCodeText value={row.taskCode} label={`Mã nhiệm vụ: ${displayCode(row.taskCode, { peers: rows.map(item => item.taskCode) })}`} style={styles.technicalCode}/> : <Text style={styles.secondaryText}>Chưa lưu mã nhiệm vụ</Text>}
       <Text style={[typography.caption,styles.secondaryText]}>
         {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
       </Text>

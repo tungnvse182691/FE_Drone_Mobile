@@ -410,6 +410,17 @@ test('each retained draft opens its own exact read-only presentation without leg
  singlePreview.props.onClose();one.render();assert.ok(!one.nodes().some(n=>n.type==='CrewDraftPreview'));
  singleSession=false;one.press('Xem bản lưu gốc');one.render();assert.equal(one.nodes().length,0);assert.equal(one.nav.length,0);one.unmount();
 });
+test('local drafts without a server code avoid exposing the task UUID',async()=>{
+ const taskId='33000000-0000-4000-8000-000000000000';
+ const row={id:'row-no-code',projectId:'project',taskId,taskKind:'Chỉ đo kiểm',measurements:1,photos:0,verifiedPhotos:0,currentSession:true,hasCommand:false};
+ const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
+  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
+  '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>[row],groupCrewLocalDrafts:()=>[{latest:row,versions:1,hasCommand:false}]},
+ }});s.render();await s.flush();
+ assert.match(texts(s),/Chưa lưu mã nhiệm vụ/);assert.doesNotMatch(texts(s),new RegExp(taskId));
+ const previewSource=fs.readFileSync('src/components/crew/CrewDraftPreview.tsx','utf8');assert.doesNotMatch(previewSource,/Tham chiếu: \{row\.taskId\}/);
+ s.unmount();
+});
 test('historical draft with submission history uses read-only wording without open-dossier copy',async()=>{
  const panelSource=fs.readFileSync('src/components/crew/CrewLocalDraftPanel.tsx','utf8');
  assert.doesNotMatch(panelSource,/mở hồ sơ/i);

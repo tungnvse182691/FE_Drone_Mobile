@@ -57,7 +57,7 @@ export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueId
       <View style={styles.heading}>
         <Text style={styles.title}>{row.taskCode || 'Bản lưu trên thiết bị'}</Text>
         <Text style={styles.caption}>{row.taskKind || 'Chưa có loại nhiệm vụ trong bản lưu'}</Text>
-        {!row.taskCode ? <Text style={styles.caption}>Chưa lưu mã nhiệm vụ · Tham chiếu: {row.taskId}</Text> : null}
+        {!row.taskCode ? <Text style={styles.caption}>Chưa lưu mã nhiệm vụ</Text> : null}
         <Text style={styles.caption}>Nội dung bản lưu gốc · chỉ xem. Kết quả đồng bộ hiện hành nằm trong Hàng đợi & lịch sử.</Text>
         {row.updatedAt ? <Text style={styles.caption}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
       </View>
