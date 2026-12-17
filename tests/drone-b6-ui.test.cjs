@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { drone, id } = require('./package45-drone.test.cjs');
-const { harness, deferred } = require('./helpers/roadfe-screen.cjs');
+const { harness, deferred, screen } = require('./helpers/roadfe-screen.cjs');
 const { originalMp4Bytes } = require('./helpers/drone-b6-original-mp4.cjs');
 
 const P1 = '6aa0c5d5-bc32-5ba5-b5db-366760cad63f';
@@ -210,6 +210,12 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
   const row1 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P1}-${M1}`);
   const row2 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P2}-${M2}`);
   assert.ok(row1 && row2, 'Both duplicate-name missions must render distinctly');
+  assert.match(allText(s), /Mã chuyến F22C7056/);
+  const search = s.nodes().find(node => node.props?.testID === 'b6-survey-search');
+  search.props.onChangeText('a33d8167');
+  await s.flush();
+  assert.ok(s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
+  assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P1}-${M1}`));
 
   row2.props.onPress();
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
@@ -307,7 +313,9 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
             m16Calls++;
             assert.equal(p, P1);
             assert.equal(m, M1);
-            return missionDetailFixture({ state: missionState });
+            return missionDetailFixture({ state: missionState, isLate: true, ...(missionState === 'IN_PROGRESS'
+              ? { droneId: DRONE_ID, droneName: 'Thiết bị lấy từ M16', acceptedAt: '2026-12-17T07:42:00Z' }
+              : {}) });
           },
           listEligibleDronesM32: async (p, m, cursor) => {
             assert.equal(p, P1);
@@ -356,6 +364,7 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   assert.match(allText(s), /Tiến trình chuyến bay/);
   assert.match(allText(s), /Thời gian giao/);
   assert.match(allText(s), /Hạn hoàn thành/);
+  assert.match(allText(s), /Quá hạn/);
 
   // Select eligible drone and double-tap ACCEPT
   await s.tap('b6-pick-equipment');
@@ -388,6 +397,9 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
     etag: '"v2"',
   });
   await s.flush();
+  assert.match(allText(s), /Thiết bị lấy từ M16/);
+  assert.match(allText(s), /Mã thiết bị/);
+  assert.match(allText(s), /Đã nhận lúc/);
 
   // Open survey-map must pass BOTH projectId and missionId
   await s.tap('b6-open-survey-map');
@@ -407,6 +419,110 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   assert.equal(uploadNav.params.uploadTargetId, UPLOAD_TARGET_ID);
   assert.equal(uploadNav.params.geometryVersion, 'g-22m-v1');
   s.unmount();
+});
+
+test('B6.1 shows submitted and checked separately, copies the full mission ID, and closes preview when scope ends', async () => {
+  const copied = [];
+  const currentClip = { legId: LEG1_ID, clipId: CLIP3_ID, videoFileId: REPLACEMENT_VIDEO_ID, state: 'VALIDATING' };
+  let previewClip = currentClip;
+  const s = drone('request-detail', {}, {
+    params: { projectId: P1, missionId: M1 },
+    moduleFactories: {
+      'react-native': ({ modules }) => ({ ...modules['react-native'], Clipboard: { setString: value => copied.push(value) },
+        AccessibilityInfo: { announceForAccessibility() {} } }),
+    },
+    modules: {
+      '../../src/api/droneB6Api': {
+        getDroneMissionDetailM16: async () => missionDetailFixture({
+          state: 'IN_PROGRESS', isLate: null,
+          clips: [previewClip, { legId: LEG3_ID, clipId: 'old-clip', videoFileId: null, state: 'SUPPLEMENT_REQUIRED' }],
+        }),
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+      },
+    },
+  });
+  s.render();
+  await s.flush();
+  assert.match(allText(s), /Chưa xác định/);
+  assert.match(allText(s), /2\/2 clip đã nộp/);
+  assert.match(allText(s), /0\/2 clip đã qua kiểm tra/);
+  assert.ok(!s.nodes().some(node => node.props?.testID === `b6-preview-clip-${LEG3_ID}`));
+  await s.tap('b6-copy-mission-id');
+  assert.deepEqual(copied, [M1]);
+  await s.tap(`b6-preview-clip-${LEG1_ID}`);
+  await s.flush();
+  const sheet = () => s.nodes().find(node => node.type === 'DroneB6ClipPreview');
+  assert.equal(sheet().props.videoFileId, REPLACEMENT_VIDEO_ID);
+  const { recheckBinding } = sheet().props;
+  const { signal } = new AbortController();
+  assert.equal(await recheckBinding(signal), true);
+  previewClip = { ...currentClip, clipId: 'new-clip', videoFileId: SUBLEG_VIDEO_ID };
+  assert.equal(await recheckBinding(signal), false);
+  s.h.logout();
+  s.render();
+  await s.flush();
+  assert.equal(sheet(), undefined);
+  assert.equal(await recheckBinding(signal), false);
+  s.unmount();
+});
+
+test('B6.1 preview sheet backs off while processing, plays only READY, and separates absent and failed from permission loss', async () => {
+  for (const outcome of ['READY', 'ABSENT', 'FAILED', 'DENIED', 'REPLACED']) {
+    let reads = 0;
+    let bindingReads = 0;
+    let closed = 0;
+    let previewSignal;
+    const checks = [];
+    const ui = screen('src/components/drone/DroneB6ClipPreview.tsx', {
+      exportName: 'DroneB6ClipPreview',
+      modules: {
+        expo: {}, 'expo-video': {},
+        './DroneSheet': { DroneSheet: 'DroneSheet' }, '../Button': { Button: 'Button' },
+        '../../api/droneB6Preview': {
+          readDroneB6Preview: async (_, signal) => {
+            previewSignal = signal;
+            reads++;
+            if (reads === 1) return { status: 'PENDING' };
+            if (reads === 2) return { status: 'PROCESSING' };
+            if (outcome === 'DENIED') throw { response: { status: 403 } };
+            return { status: outcome === 'REPLACED' ? 'ABSENT' : outcome, uri: 'https://example.test/preview/content', etag: '"preview"' };
+          },
+          droneB6PreviewHttpStatus: error => error.response.status,
+        },
+      },
+      timers: { setTimeout: (run, ms) => checks.push({ run, ms }), clearTimeout() {} },
+      props: {
+        videoFileId: REPLACEMENT_VIDEO_ID, legTitle: 'Chặng 1', captureScope: () => () => true,
+        recheckBinding: async () => { bindingReads++; return outcome !== 'REPLACED'; },
+        onUnavailable: () => { closed++; }, onClose() {},
+      },
+    });
+    ui.h.login('DRONE_OPERATOR');
+    ui.render();
+    await ui.flush();
+    assert.match(allText(ui), /đang tạo bản xem nhanh/);
+    assert.equal(checks[0].ms, 2500);
+    checks[0].run();
+    await ui.flush();
+    assert.equal(checks[1].ms, 5000);
+    assert.equal(ui.nodes().find(node => node.props?.source), undefined);
+    checks[1].run();
+    await ui.flush();
+    const source = ui.nodes().find(node => node.props?.source)?.props.source;
+    if (outcome === 'READY') {
+      assert.equal(source.uri, 'https://example.test/preview/content');
+      assert.equal(source.headers.Authorization, `Bearer ${ui.h.getAuth().token}`);
+      assert.equal(source.useCaching, false);
+    } else {
+      assert.equal(source, undefined);
+    }
+    if (outcome === 'ABSENT') assert.match(allText(ui), /chưa có bản xem nhanh/);
+    if (outcome === 'FAILED') assert.match(allText(ui), /Clip đã nộp vẫn được giữ/);
+    assert.equal(bindingReads, ['ABSENT', 'REPLACED'].includes(outcome) ? 1 : 0);
+    assert.equal(closed, ['DENIED', 'REPLACED'].includes(outcome) ? 1 : 0);
+    ui.unmount();
+    assert.equal(previewSignal.aborted, true);
+  }
 });
 
 test('Old Survey V2 routes cannot open a task or infer a B6 identity', async () => {

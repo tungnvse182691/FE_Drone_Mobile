@@ -1,16 +1,17 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import { useAuthStore } from '../../src/store/auth';
 import { uuidv4 } from '../../src/utils/uuid';
 import { getDroneB6LegUpload, describeDroneB6Clip, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
 import { hasNativeDroneB6Journal, openDroneB6Journal } from '../../src/api/droneB6Journal';
 import { isDroneB6MissionEtag } from '../../src/api/droneB6Etag';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ImageBackground, ActivityIndicator, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Clipboard, ImageBackground, ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
+import { DroneB6ClipPreview } from '../../src/components/drone/DroneB6ClipPreview';
+import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
@@ -19,10 +20,14 @@ import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { DRONE_REQUESTS, DRONE_UPLOAD, DRONE_SURVEY_MAP } from '../../src/constants/routes';
 import {
   classifyDroneB6WriteError,
+  getDroneB6ClipCounts,
+  getDroneB6LegClip,
   getDroneMissionCoverageM19,
   getDroneMissionDetailM16,
   listEligibleDronesM32,
+  nextDroneB6Deadline,
   respondToDroneMissionM17,
+  scheduleDroneB6Deadline,
   type DroneMissionCoverageM19,
   type DroneMissionDetailM16,
   type DroneMissionResponseInputM17,
@@ -34,6 +39,7 @@ import {
   buildLegNavigationTarget,
 } from '../../src/api/droneB6Geometry';
 import { operatorAppearance } from '../../src/components/drone/appearance';
+import { displayCode } from '../../src/utils/display-code';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 function b6MissionStateLabel(state: string): string {
   const key = state?.toUpperCase();
@@ -91,6 +97,7 @@ export default function DroneRequestDetailScreen() {
   const b6PendingResponse = useRef<{ scopeKey: string | null; request: DroneMissionResponseInputM17 } | null>(null);
   const b6Serial = useRef(0);
   const [b6RecoveryLegs, setB6RecoveryLegs] = useState<string[]>([]);
+  const [b6Preview, setB6Preview] = useState<{ legId: string; clipId: string; videoFileId: string; legTitle: string } | null>(null);
 
   const loadB6Drones = useCallback(async (cursor: string | null, missionRequest: number) => {
     const isCurrent = b6Scope.capture();
@@ -126,6 +133,7 @@ export default function DroneRequestDetailScreen() {
     const isCurrent = b6Scope.capture();
     const request = ++b6Serial.current;
     if (!isCurrent()) return;
+    setB6Preview(null);
     setB6Loading(true);
     setB6Error(null);
     setB6Etag('');
@@ -195,8 +203,29 @@ export default function DroneRequestDetailScreen() {
     void loadB6Mission();
     return () => {
       b6Serial.current++;
+      setB6Preview(null);
     };
   }, [hasMission, loadB6Mission]));
+
+  const b6Deadline = b6Mission && b6DetailScope === b6Scope.key ? nextDroneB6Deadline([b6Mission]) : Infinity;
+  useFocusEffect(useCallback(() => scheduleDroneB6Deadline(b6Deadline, () => {
+    if (!b6SubmittingLock.current) void loadB6Mission();
+  }), [b6Deadline, loadB6Mission]));
+
+  const closeClipPreview = useCallback(() => setB6Preview(null), []);
+  const closeUnavailableClip = useCallback(() => {
+    setB6Preview(null);
+    setB6ActionNotice('Bản xem nhanh không còn khả dụng cho clip này.');
+    void loadB6Mission();
+  }, [loadB6Mission]);
+  const recheckPreviewBinding = useCallback(async (signal: AbortSignal) => {
+    const isCurrent = b6Scope.capture();
+    if (!b6Preview || !isCurrent()) return false;
+    const { data } = await getDroneMissionDetailM16(b6ProjectId, b6MissionId, signal);
+    if (signal.aborted || !isCurrent() || data.missionId !== b6MissionId) return false;
+    const clip = getDroneB6LegClip(data, b6Preview.legId);
+    return clip?.clipId === b6Preview.clipId && clip.videoFileId === b6Preview.videoFileId;
+  }, [b6Scope.capture, b6Preview, b6ProjectId, b6MissionId]);
 
   const handleB6Respond = async (decision: 'ACCEPT' | 'DECLINE') => {
     const isCurrent = b6Scope.capture();
@@ -313,18 +342,15 @@ export default function DroneRequestDetailScreen() {
   const isDeclinedOrCancelled = Boolean(
     b6Mission && ['DECLINED', 'CANCELLED'].includes(b6Mission.state?.toUpperCase()),
   );
-  const verifiedLegCount = b6Mission
-    ? b6Mission.legs.filter((leg) => {
-        const covLeg = b6Coverage?.legs.find((l) => l.legId === leg.legId);
-        const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
-        const st = (covLeg?.state || clip?.state || '').toUpperCase();
-        return st === 'VERIFIED' || st === 'ACCEPTED' || st === 'PASSED';
-      }).length
-    : 0;
+  const { submitted, checked } = b6Mission ? getDroneB6ClipCounts(b6Mission, b6Coverage) : { submitted: 0, checked: 0 };
   const totalLegs = b6Mission?.legs.length ?? 0;
-  const selectedDroneName =
-    b6Drones.find((d) => d.droneId === b6SelectedDroneId)?.displayName || b6Mission?.droneName || (canRespond ? 'Chưa chọn' : 'Chưa có thông tin thiết bị');
+  const selectedDroneName = b6Mission?.droneName?.trim()
+    || (canRespond && b6Drones.find(drone => drone.droneId === b6SelectedDroneId)?.displayName)
+    || (canRespond ? 'Chưa chọn' : 'Chưa có tên thiết bị');
   const ownDetail = b6DetailScope === b6Scope.key && b6Scope.key;
+  const currentPreviewClip = b6Preview && b6Mission && ownDetail
+    ? getDroneB6LegClip(b6Mission, b6Preview.legId)
+    : null;
   const routeTitle = b6Mission?.routeName?.trim() || 'Chi tiết chuyến bay';
   const routeLengthLabel =
     b6MiniGeometry && b6MiniGeometry.totalLengthM > 0
@@ -347,12 +373,12 @@ export default function DroneRequestDetailScreen() {
     },
     {
       title:
-        b6Coverage?.complete && b6Coverage.missingIntervals.length === 0
+        totalLegs > 0 && submitted === totalLegs
           ? '2. Đã nộp đủ các chặng'
           : (b6Coverage?.missingIntervals.length ?? 0) > 0
             ? '2. Nộp bù chặng thiếu độ phủ'
             : '2. Bay & nộp clip từng chặng',
-      sub: `${verifiedLegCount}/${totalLegs} clip đã qua kiểm tra`,
+      sub: `${submitted}/${totalLegs} clip đã nộp`,
     },
     {
       title: '3. Xác nhận độ phủ toàn tuyến',
@@ -433,6 +459,20 @@ export default function DroneRequestDetailScreen() {
             <View style={styles.b6Overview}>
               <Text style={[typography.caption, styles.codeLabel]}>{b6MissionStateLabel(b6Mission.state)}</Text>
               <Text accessibilityRole="header" style={styles.b6RouteTitle}>{routeTitle}</Text>
+              <AnimatedPressable
+                testID="b6-copy-mission-id"
+                accessibilityRole="button"
+                accessibilityLabel="Sao chép mã chuyến bay"
+                onPress={() => {
+                  if (!b6Scope.capture()()) return;
+                  Clipboard.setString(b6Mission.missionId);
+                  AccessibilityInfo.announceForAccessibility('Đã sao chép mã chuyến bay');
+                }}
+                style={styles.b6CopyCode}
+              >
+                <Text style={styles.b6Code}>{`Mã chuyến ${displayCode(b6Mission.missionId)}`}</Text>
+                <MaterialIcons name="content-copy" size={16} color={colors.accentText} />
+              </AnimatedPressable>
 
             {/* Map legend (Preview lines 2376–2380) */}
             <View style={styles.b6LegendRow}>
@@ -465,6 +505,12 @@ export default function DroneRequestDetailScreen() {
                 <Text style={styles.techLabel}>Thiết bị bay</Text>
                 <Text style={styles.techValue}>{selectedDroneName}</Text>
               </View>
+              {b6Mission.droneId ? (
+                <View style={styles.b6FactRow}>
+                  <Text style={styles.techLabel}>Mã thiết bị</Text>
+                  <DisplayCodeText value={b6Mission.droneId} label={displayCode(b6Mission.droneId)} style={styles.techValue} />
+                </View>
+              ) : null}
               <View style={styles.b6FactRow}>
                 <Text style={styles.techLabel}>Thời gian giao</Text>
                 <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.assignedAt, 'Chưa có thông tin')}</Text>
@@ -474,8 +520,27 @@ export default function DroneRequestDetailScreen() {
                 <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.dueAt, 'Chưa có hạn')}</Text>
               </View>
               <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Đã nhận lúc</Text>
+                <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.acceptedAt, 'Chưa có dữ liệu')}</Text>
+              </View>
+              <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Nộp đủ lần đầu</Text>
+                <Text style={styles.techValue}>{formatOptionalDateTime(b6Mission.firstSubmittedAt, 'Chưa có dữ liệu')}</Text>
+              </View>
+              <View style={styles.b6FactRow}>
+                <Text style={styles.techLabel}>Tình trạng thời hạn</Text>
+                <Text testID="b6-deadline-state" style={[styles.techValue, b6Mission.isLate === true && styles.b6GapMark]}>
+                  {b6Mission.isLate === true ? (b6Mission.firstSubmittedAt ? 'Nộp trễ' : 'Quá hạn')
+                    : b6Mission.isLate === false ? (b6Mission.firstSubmittedAt ? 'Nộp đúng hạn' : 'Chưa quá hạn')
+                    : 'Chưa xác định'}
+                </Text>
+              </View>
+              <View style={styles.b6FactRow}>
                 <Text style={styles.techLabel}>Tiến độ chặng</Text>
-                <Text testID="b6-leg-progress" style={styles.techValue}>{`${verifiedLegCount}/${totalLegs} clip đã qua kiểm tra`}</Text>
+                <View style={styles.b6ProgressValues}>
+                  <Text testID="b6-submitted-progress" style={styles.techValue}>{`${submitted}/${totalLegs} clip đã nộp`}</Text>
+                  <Text testID="b6-leg-progress" style={styles.techValue}>{`${checked}/${totalLegs} clip đã qua kiểm tra`}</Text>
+                </View>
               </View>
             </View>
 
@@ -635,14 +700,15 @@ export default function DroneRequestDetailScreen() {
               ) : null}
             </View>
             {b6Mission.legs.map((leg, idx) => {
-              const clip = b6Mission.clips.find((c) => c.legId === leg.legId);
-              const covLeg = b6Coverage?.legs.find((l) => l.legId === leg.legId);
+              const clip = getDroneB6LegClip(b6Mission, leg.legId);
+              const covLeg = b6Coverage?.legs.find(l => l.legId === leg.legId && l.clipId === clip?.clipId);
+              const videoFileId = Platform.OS !== 'web' && b6Mission.missionId === b6MissionId ? clip?.videoFileId : null;
               const supplement = b6Mission.supplements.find((sup) => sup.legId === leg.legId);
               const upload = getDroneB6LegUpload(b6Mission, leg.legId, b6Coverage);
               const recoverPendingClip = b6RecoveryLegs.includes(leg.legId);
               const uploadLabel = recoverPendingClip ? 'Kiểm tra lại yêu cầu'
                 : upload?.action === 'REPLACE_VIDEO' ? 'Thay MP4 của chặng' : 'Tải & gắn clip chặng này';
-              const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason);
+              const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason ?? clip?.reason);
               const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg, b6MiniGeometry?.totalLengthM);
               const isSelected = b6SelectedLeg?.legId === leg.legId;
               return (
@@ -669,6 +735,18 @@ export default function DroneRequestDetailScreen() {
                     </Text>
                   ) : null}
                   <View style={styles.b6LegActions}>
+                    {clip && videoFileId ? (
+                      <AnimatedPressable
+                        testID={`b6-preview-clip-${leg.legId}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Xem clip chặng ${idx + 1}, dải ${leg.stripId}`}
+                        onPress={() => setB6Preview({ legId: leg.legId, clipId: clip.clipId, videoFileId, legTitle: `Chặng ${idx + 1}` })}
+                        style={[styles.b6SecondaryBtn, styles.b6PreviewButton]}
+                      >
+                        <MaterialIcons name="play-circle-outline" size={18} color={colors.accentText} />
+                        <Text style={styles.b6SecondaryBtnText}>Xem clip đã nộp</Text>
+                      </AnimatedPressable>
+                    ) : null}
                     {upload || recoverPendingClip ? (
                       <AnimatedPressable
                         testID={`b6-attach-leg-${leg.legId}`}
@@ -716,6 +794,17 @@ export default function DroneRequestDetailScreen() {
               );
             })}
           </Card>
+          {b6Preview && currentPreviewClip?.clipId === b6Preview.clipId && currentPreviewClip.videoFileId === b6Preview.videoFileId ? (
+            <DroneB6ClipPreview
+              key={`${b6Scope.key}:${b6Preview.legId}:${b6Preview.clipId}:${b6Preview.videoFileId}`}
+              videoFileId={b6Preview.videoFileId}
+              legTitle={b6Preview.legTitle}
+              captureScope={b6Scope.capture}
+              recheckBinding={recheckPreviewBinding}
+              onUnavailable={closeUnavailableClip}
+              onClose={closeClipPreview}
+            />
+          ) : null}
         </>
       )}
     </SafeAreaScreen>
@@ -778,6 +867,10 @@ const styles = StyleSheet.create({
   b6SecondaryBtnText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral },
   b6HeroCard: { padding: 0, borderRadius: 22, overflow: 'hidden' },
   b6Overview: { padding: 15, gap: 10 },
+  b6CopyCode: { minHeight: 48, flexDirection: 'row', alignSelf: 'flex-start', alignItems: 'center', gap: 8, paddingHorizontal: 12, backgroundColor: colors.accentSoft, borderRadius: 10 },
+  b6Code: { ...typography.caption, color: colors.accentText, fontFamily: 'monospace', flexShrink: 1 },
+  b6PreviewButton: { flexDirection: 'row', gap: 8 },
+  b6ProgressValues: { flex: 1, minWidth: 0, gap: 4 },
   b6RouteTitle: { ...typography.labelLg, color: colors.neutral },
   b6MiniMapBox: { overflow: 'hidden', backgroundColor: colors.surfaceAlt, position: 'relative' },
   b6MiniMapCanvas: { height: 150, width: '100%' },

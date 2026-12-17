@@ -95,6 +95,7 @@ function screen(file, options = {}) {
   vm.runInNewContext(code,{module,exports:module.exports,React:react,Date,setTimeout,clearTimeout,setInterval,clearInterval,AbortController,Uint8Array,...options.timers,require:name=>{
     if(options.moduleFactories?.[name])return factoryModules[name]??=(options.moduleFactories[name]({react,modules}));
     if(options.modules?.[name]) {
+      if(name.endsWith('/api/droneB6Api')) return {...h.load('src/api/droneB6Api.ts'), ...options.modules[name]};
       if(name.endsWith('/api/crewOfflineJournal')) {
         const {sameOfflinePartition,fastTrackExpiryCheckpoint}=h.load('src/api/crewOfflineJournal.ts');
         return {sameOfflinePartition,fastTrackExpiryCheckpoint,subscribeOfflineJournal:()=>()=>{},...options.modules[name]};
@@ -175,6 +176,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/drone/OperatorSubmittedVideos'))return{OperatorSubmittedVideos:'OperatorSubmittedVideos'};
     if(name.endsWith('/components/CrewTaskStatus'))return{CrewTaskStatus:'CrewTaskStatus',crewTaskStatusStyle:()=>({foreground:'#1D4ED8'})};
     if(name.endsWith('/drone/DroneUploadRecoveryList'))return{DroneUploadRecoveryList:'DroneUploadRecoveryList'};
+    if(name.endsWith('/drone/DroneB6ClipPreview'))return{DroneB6ClipPreview:'DroneB6ClipPreview'};
     if(name.endsWith('/drone/OperatorLocalFiles'))return{OperatorLocalFiles:'OperatorLocalFiles'};
     if(name.endsWith('/crew/CrewFastTrackEligibility'))return{CrewFastTrackEligibility:'CrewFastTrackEligibility'};
     if(name.endsWith('/crew/CrewFastTrackMeasurementGuide'))return{CrewFastTrackMeasurementGuide:'CrewFastTrackMeasurementGuide',useFastTrackMeasurementPolicy:()=>({view:null,state:'error',read:async()=>{}}),verifiedMeasurementPolicyRules:view=>view?.rules??null};

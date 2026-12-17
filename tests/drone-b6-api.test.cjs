@@ -23,6 +23,126 @@ function loadB6Api(clientMock) {
   return h.load('src/api/droneB6Api.ts');
 }
 
+test('B6.1 counts current clips by legId and ignores coverage from an older clip or a different mission', () => {
+  const api = loadB6Api({});
+  const sharedRange = { fromM: 0, toM: 3000 };
+  const mission = {
+    missionId: MISSION_ID,
+    legs: [{ ...sharedRange, legId: LEG1_ID, stripId: 'L' }, { ...sharedRange, legId: LEG3_ID, stripId: 'R' }],
+    clips: [
+      { legId: LEG3_ID, clipId: 'superseded', state: 'SUPPLEMENT_REQUIRED', videoFileId: null },
+      { legId: LEG3_ID, clipId: CLIP3_ID, state: 'VALIDATING', videoFileId: REPLACEMENT_VIDEO_FILE_ID },
+      { legId: LEG1_ID, clipId: 'left', state: 'PASSED', videoFileId: VIDEO_FILE_ID },
+    ],
+  };
+  assert.equal(api.getDroneB6LegClip(mission, LEG1_ID).videoFileId, VIDEO_FILE_ID);
+  assert.equal(api.getDroneB6LegClip(mission, LEG3_ID).videoFileId, REPLACEMENT_VIDEO_FILE_ID);
+  const coverage = { missionId: MISSION_ID, legs: [{ legId: LEG3_ID, clipId: 'superseded', state: 'PASSED' }] };
+  const counts = cov => JSON.stringify(api.getDroneB6ClipCounts(mission, cov));
+  assert.equal(counts(coverage), JSON.stringify({ submitted: 2, checked: 1 }));
+  coverage.legs[0].clipId = CLIP3_ID;
+  assert.equal(counts({ ...coverage, missionId: 'another-mission' }), JSON.stringify({ submitted: 2, checked: 1 }));
+  assert.equal(counts(coverage), JSON.stringify({ submitted: 2, checked: 2 }));
+});
+
+test('B6.1 refreshes at the next pending deadline and leaves null and submitted statuses to the server', () => {
+  const api = loadB6Api({});
+  const now = Date.parse('2026-12-17T09:00:00Z');
+  const waiting = { dueAt: '2026-12-17T09:10:00Z', isLate: false };
+  const inactive = [
+    { dueAt: '2026-12-17T09:01:00Z', isLate: null },
+    { dueAt: '2026-12-17T09:02:00Z', isLate: false, firstSubmittedAt: '2026-12-17T08:58:00Z' },
+    { dueAt: '2026-12-17T08:50:00Z', isLate: true },
+  ];
+  assert.equal(api.nextDroneB6Deadline(inactive, now), Infinity);
+  assert.equal(api.nextDroneB6Deadline([...inactive, waiting], now), Date.parse(waiting.dueAt));
+});
+
+const previewBase = 'https://roadguard.example.test/api/v1';
+const previewPath = `/files/${VIDEO_FILE_ID}/preview`;
+const readyPreview = {
+  sourceVideoFileId: VIDEO_FILE_ID,
+  status: 'READY',
+  checksumSha256: 'a'.repeat(64),
+  sizeBytes: 12345,
+  mediaType: 'video/mp4',
+  contentPath: `/api/v1${previewPath}/content`,
+};
+
+function previewApi(get) {
+  const h = harness();
+  Object.assign(h.client, { defaults: { baseURL: previewBase }, get });
+  return h.load('src/api/droneB6Preview.ts');
+}
+
+test('B6.1 checks metadata and the same API Range response before returning a playable preview', async () => {
+  const controller = new AbortController();
+  const etag = `"${readyPreview.checksumSha256}"`;
+  const calls = [];
+  const api = previewApi(async (path, config) => {
+    calls.push(path);
+    assert.equal(config.signal, controller.signal);
+    assert.equal(config.baseURL, previewBase);
+    if (path === previewPath) return { data: readyPreview };
+    assert.equal(path, `${previewPath}/content`);
+    assert.equal(config.headers.Range, 'bytes=0-0');
+    assert.equal(config.headers['If-Match'], etag);
+    return { status: 206, data: new ArrayBuffer(1), headers: { etag, 'content-range': 'bytes 0-0/12345', 'content-type': 'video/mp4' } };
+  });
+  const state = await api.readDroneB6Preview(VIDEO_FILE_ID, controller.signal);
+  assert.deepEqual(calls, [previewPath, `${previewPath}/content`]);
+  assert.equal(state.status, 'READY');
+  assert.equal(state.etag, etag);
+  assert.equal(state.uri, `${previewBase}${previewPath}/content`);
+});
+
+test('B6.1 skips media bytes for non-ready states and rejects mismatched IDs, URLs and byte responses', async () => {
+  const { signal } = new AbortController();
+  let calls = 0;
+  let metadata = readyPreview;
+  const api = previewApi(async path => {
+    calls++;
+    if (path === previewPath) return { data: metadata };
+    return { status: 200, data: new ArrayBuffer(1), headers: {} };
+  });
+  for (const status of ['PENDING', 'PROCESSING', 'ABSENT', 'FAILED']) {
+    metadata = { sourceVideoFileId: VIDEO_FILE_ID, status };
+    assert.equal((await api.readDroneB6Preview(VIDEO_FILE_ID, signal)).status, status);
+  }
+  metadata = { ...readyPreview, sourceVideoFileId: REPLACEMENT_VIDEO_FILE_ID };
+  await assert.rejects(api.readDroneB6Preview(VIDEO_FILE_ID, signal), /invalid_source/);
+  metadata = { ...readyPreview, contentPath: `https://elsewhere.example.test${readyPreview.contentPath}` };
+  await assert.rejects(api.readDroneB6Preview(VIDEO_FILE_ID, signal), /invalid_metadata/);
+  assert.equal(calls, 6, 'No preview content request is made for unavailable or unbound metadata');
+  metadata = readyPreview;
+  await assert.rejects(api.readDroneB6Preview(VIDEO_FILE_ID, signal), /invalid_range/);
+  assert.equal(calls, 8);
+});
+
+test('B6.1 rereads metadata after 409 or 416 and propagates access denial without further reads', async () => {
+  for (const status of [409, 416, 403, 404]) {
+    let metadataReads = 0;
+    let contentReads = 0;
+    const api = previewApi(async path => {
+      if (path === previewPath) {
+        metadataReads++;
+        return { data: metadataReads === 1 ? readyPreview : { ...readyPreview, status: 'PROCESSING' } };
+      }
+      contentReads++;
+      throw Object.assign(new Error('preview HTTP error'), { response: { status } });
+    });
+    const read = api.readDroneB6Preview(VIDEO_FILE_ID, new AbortController().signal);
+    if (status === 409 || status === 416) {
+      assert.equal((await read).status, 'PROCESSING');
+      assert.equal(metadataReads, 2);
+    } else {
+      await assert.rejects(read, error => api.droneB6PreviewHttpStatus(error) === status);
+      assert.equal(metadataReads, 1);
+    }
+    assert.equal(contentReads, 1);
+  }
+});
+
 test('A46 / D-01: M15 lists missions keeping projectId+missionId pair and M16 reads ETag, uploadTargetId, geometryVersion, route, legs, clips, supplements', async () => {
   const calls = [];
   const api = loadB6Api({
@@ -36,6 +156,13 @@ test('A46 / D-01: M15 lists missions keeping projectId+missionId pair and M16 re
                 missionId: MISSION_ID,
                 projectId: PROJECT_ID,
                 routeId: ROUTE_ID,
+                droneId: DRONE_ID,
+                droneName: 'Thiết bị khảo sát',
+                assignedAt: '2026-12-17T08:00:00+07:00',
+                acceptedAt: '2026-12-17T09:00:00+07:00',
+                dueAt: '2026-12-17T10:00:00+07:00',
+                firstSubmittedAt: null,
+                isLate: false,
                 legs: [{ legId: LEG1_ID, fromM: 0, toM: 10, stripId: 'A' }],
                 state: 'OFFERED',
                 version: 'v1',
@@ -65,7 +192,7 @@ test('A46 / D-01: M15 lists missions keeping projectId+missionId pair and M16 re
               warrantyEndsAt: '2026-12-31T00:00:00Z',
             },
             missingLegIds: [LEG1_ID],
-            clips: [],
+            clips: [{ legId: LEG1_ID, clipId: CLIP3_ID, state: 'VALIDATING', videoFileId: VIDEO_FILE_ID }],
             supplements: [],
           },
           headers: { etag: '"v1"' },
@@ -80,12 +207,21 @@ test('A46 / D-01: M15 lists missions keeping projectId+missionId pair and M16 re
   assert.equal(list.items.length, 1);
   assert.equal(list.items[0].projectId, PROJECT_ID);
   assert.equal(list.items[0].missionId, MISSION_ID);
+  assert.equal(list.items[0].droneId, DRONE_ID);
+  assert.equal(list.items[0].droneName, 'Thiết bị khảo sát');
+  assert.equal(list.items[0].assignedAt, '2026-12-17T08:00:00+07:00');
+  assert.equal(list.items[0].acceptedAt, '2026-12-17T09:00:00+07:00');
+  assert.equal(list.items[0].dueAt, '2026-12-17T10:00:00+07:00');
+  assert.equal(list.items[0].firstSubmittedAt, null);
+  assert.equal(list.items[0].isLate, false);
 
   const detail = await api.getDroneMissionDetailM16(PROJECT_ID, MISSION_ID);
   assert.equal(detail.etag, '"v1"');
   assert.equal(detail.data.uploadTargetId, MISSION_ID);
   assert.equal(detail.data.route.geometryVersion, 'g-22m');
   assert.equal(detail.data.legs.length, 1);
+  assert.equal(detail.data.isLate, null);
+  assert.equal(detail.data.clips[0].videoFileId, VIDEO_FILE_ID);
   assert.deepEqual(detail.data.supplements, []);
 });
 
@@ -109,6 +245,8 @@ test('A46 / D-02: M32 loads eligible drones dynamically (no accessPoint) and M17
           routeId: ROUTE_ID,
           legs: [{ legId: LEG1_ID, fromM: 0, toM: 10, stripId: 'A' }],
           state: body.decision === 'ACCEPT' ? 'IN_PROGRESS' : 'DECLINED',
+          droneId: body.droneId,
+          isLate: body.decision === 'ACCEPT' ? true : null,
           version: 'v2',
         },
         headers: { etag: '"v2"' },
@@ -138,6 +276,8 @@ test('A46 / D-02: M32 loads eligible drones dynamically (no accessPoint) and M17
     idempotencyKey: 'idem-accept-1',
   });
   assert.equal(accepted.data.state, 'IN_PROGRESS');
+  assert.equal(accepted.data.droneId, DRONE_ID);
+  assert.equal(accepted.data.isLate, true);
   assert.equal(accepted.etag, '"v2"');
   assert.deepEqual(posts[0].body, { decision: 'ACCEPT', droneId: DRONE_ID, reason: null });
   assert.equal(posts[0].headers['If-Match'], '"v1"');
@@ -151,6 +291,7 @@ test('A46 / D-02: M32 loads eligible drones dynamically (no accessPoint) and M17
     idempotencyKey: 'idem-decline-1',
   });
   assert.equal(declined.data.state, 'DECLINED');
+  assert.equal(declined.data.isLate, null);
   assert.deepEqual(posts[1].body, {
     decision: 'DECLINE',
     droneId: null,

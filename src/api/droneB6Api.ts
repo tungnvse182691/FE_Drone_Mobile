@@ -37,13 +37,53 @@ export function droneB6MissionKey(projectId: string, missionId: string): string 
 // DTOs (strictly matching docs/roadguard/r4/MOBILE/openapi.yaml)
 // =============================================================================
 
-export interface DroneMissionSummaryM15 {
+interface DroneMissionReadFields {
+  droneId?: string | null;
+  droneName?: string | null;
+  assignedAt?: string | null;
+  dueAt?: string | null;
+  acceptedAt?: string | null;
+  firstSubmittedAt?: string | null;
+  isLate?: boolean | null;
+}
+
+function missionReadFields(raw: DroneMissionReadFields): Required<DroneMissionReadFields> {
+  return {
+    droneId: typeof raw.droneId === 'string' ? raw.droneId : null,
+    droneName: typeof raw.droneName === 'string' ? raw.droneName : null,
+    assignedAt: typeof raw.assignedAt === 'string' ? raw.assignedAt : null,
+    dueAt: typeof raw.dueAt === 'string' ? raw.dueAt : null,
+    acceptedAt: typeof raw.acceptedAt === 'string' ? raw.acceptedAt : null,
+    firstSubmittedAt: typeof raw.firstSubmittedAt === 'string' ? raw.firstSubmittedAt : null,
+    isLate: typeof raw.isLate === 'boolean' ? raw.isLate : null,
+  };
+}
+
+/** Read fresh server status after a deadline. The local clock never decides whether a mission is late. */
+export function nextDroneB6Deadline(missions: readonly DroneMissionReadFields[], now = Date.now()): number {
+  return missions.reduce((next, mission) => {
+    const due = mission.dueAt ? Date.parse(mission.dueAt) : NaN;
+    return mission.isLate === false && !mission.firstSubmittedAt && due >= now ? Math.min(next, due) : next;
+  }, Infinity);
+}
+
+export function scheduleDroneB6Deadline(deadline: number, refresh: () => void): (() => void) | undefined {
+  if (!Number.isFinite(deadline)) return;
+  let timer: ReturnType<typeof setTimeout>;
+  const schedule = () => {
+    const remaining = deadline - Date.now() + 1000;
+    timer = setTimeout(remaining > 2147483647 ? schedule : refresh, Math.min(Math.max(0, remaining), 2147483647));
+  };
+  schedule();
+  return () => clearTimeout(timer);
+}
+
+export interface DroneMissionSummaryM15 extends DroneMissionReadFields {
   missionId: string;
   projectId: string;
   routeId: string;
   routeName?: string | null;
   projectName?: string | null;
-  dueAt?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -75,6 +115,7 @@ export interface DroneMissionClipSummaryM16 {
   legId: string;
   clipId: string;
   state: string;
+  reason?: string | null;
   videoFileId?: string | null;
 }
 
@@ -90,13 +131,10 @@ export interface DroneMissionSupplementM16 {
   replacesClipId: string | null;
 }
 
-export interface DroneMissionDetailM16 {
+export interface DroneMissionDetailM16 extends DroneMissionReadFields {
   missionId: string;
   routeId: string;
   routeName?: string | null;
-  droneName?: string | null;
-  assignedAt?: string | null;
-  dueAt?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -110,6 +148,28 @@ export interface DroneMissionDetailM16 {
 export interface DroneMissionDetailWithEtag {
   data: DroneMissionDetailM16;
   etag: string;
+}
+
+/** Prefer the file-bearing M16 row when an old clip is still listed during replacement. */
+export function getDroneB6LegClip(mission: DroneMissionDetailM16, legId: string) {
+  const clips = mission.clips.filter(clip => clip.legId === legId && clip.clipId);
+  return clips.find(clip => clip.videoFileId) ?? clips[0];
+}
+
+export function getDroneB6ClipCounts(mission: DroneMissionDetailM16, coverage: DroneMissionCoverageM19 | null) {
+  let submitted = 0;
+  let checked = 0;
+  for (const leg of mission.legs) {
+    const clip = getDroneB6LegClip(mission, leg.legId);
+    if (!clip) continue;
+    submitted++;
+    const matchingCheck = coverage?.missionId === mission.missionId
+      ? coverage.legs.find(result => result.legId === leg.legId && result.clipId === clip.clipId)
+      : undefined;
+    const state = matchingCheck?.state ?? clip.state;
+    if (['PASSED', 'VERIFIED', 'ACCEPTED'].includes(state?.toUpperCase())) checked++;
+  }
+  return { submitted, checked };
 }
 
 export interface EligibleDroneM32 {
@@ -130,7 +190,7 @@ export interface DroneMissionResponseInputM17 {
   idempotencyKey: string;
 }
 
-export interface DroneMissionResponseDtoM17 {
+export interface DroneMissionResponseDtoM17 extends DroneMissionReadFields {
   missionId: string;
   routeId: string;
   legs: DroneLegRange[];
@@ -211,7 +271,7 @@ export async function listDroneMissionsM15(
         routeId: item.routeId,
         routeName: typeof item.routeName === 'string' ? item.routeName : null,
         projectName: typeof item.projectName === 'string' ? item.projectName : null,
-        dueAt: typeof item.dueAt === 'string' ? item.dueAt : null,
+        ...missionReadFields(item),
         legs: Array.isArray(item.legs) ? item.legs : [],
         state: item.state,
         version: item.version,
@@ -243,9 +303,7 @@ export async function getDroneMissionDetailM16(
     missionId: raw.missionId,
     routeId: raw.routeId,
     routeName: typeof raw.routeName === 'string' ? raw.routeName : null,
-    droneName: typeof raw.droneName === 'string' ? raw.droneName : null,
-    assignedAt: typeof raw.assignedAt === 'string' ? raw.assignedAt : null,
-    dueAt: typeof raw.dueAt === 'string' ? raw.dueAt : null,
+    ...missionReadFields(raw),
     legs: Array.isArray(raw.legs) ? raw.legs : [],
     state: raw.state,
     version: raw.version,
@@ -327,7 +385,7 @@ export async function respondToDroneMissionM17(
     },
   );
   return {
-    data: res.data,
+    data: { ...res.data, ...missionReadFields(res.data) },
     etag: extractEtagFromResponse(res as AxiosResponse),
   };
 }

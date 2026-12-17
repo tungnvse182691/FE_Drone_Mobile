@@ -12,9 +12,12 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
+import { displayCode } from '../../src/utils/display-code';
 import {
   droneB6MissionKey,
   listDroneMissionsM15,
+  nextDroneB6Deadline,
+  scheduleDroneB6Deadline,
   type DroneMissionSummaryM15,
 } from '../../src/api/droneB6Api';
 
@@ -60,12 +63,14 @@ function dueTime(mission: DroneMissionSummaryM15): number {
 }
 
 const dueFormat = new Intl.DateTimeFormat('vi-VN', {
-  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
 });
 
 function dueLabel(mission: DroneMissionSummaryM15): string {
   const time = dueTime(mission);
-  return Number.isFinite(time) ? `Hạn ${dueFormat.format(time)}` : 'Chưa có hạn';
+  const due = Number.isFinite(time) ? `Hạn ${dueFormat.format(time)}` : 'Chưa có hạn';
+  if (mission.isLate !== true) return due;
+  return `${due} · ${mission.firstSubmittedAt ? 'Nộp trễ' : 'Quá hạn'}`;
 }
 
 function searchKey(text: string): string {
@@ -130,10 +135,13 @@ export default function DroneRequestsScreen() {
   );
 
   const scopedMissions = b6DataScope && b6DataScope === b6Scope.key ? b6Missions : [];
+  const deadline = nextDroneB6Deadline(scopedMissions);
+  useFocusEffect(useCallback(() => scheduleDroneB6Deadline(deadline, () => void loadB6Missions()), [deadline, loadB6Missions]));
+
   const waiting = scopedMissions.filter(mission => isOffered(mission.state)).sort((a, b) => dueTime(a) - dueTime(b));
   const missionQuery = searchKey(b6Search);
   const searchResults = scopedMissions.filter(mission => [
-    mission.routeName ?? '', mission.projectName ?? '', ...mission.legs.map(leg => leg.stripId),
+    mission.missionId, displayCode(mission.missionId), mission.routeName ?? '', mission.projectName ?? '', ...mission.legs.map(leg => leg.stripId),
   ].some(value => searchKey(value).includes(missionQuery)));
   const activeGroups = b6Group === 'open'
     ? [{ key: 'gap', label: 'Cần nộp bù' }, missionGroups[0]]
@@ -164,7 +172,7 @@ export default function DroneRequestsScreen() {
             <View style={styles.searchBox}>
               <MaterialIcons name="search" size={20} color={colors.secondary} />
               <TextInput testID="b6-survey-search" value={b6Search} onChangeText={setB6Search}
-                accessibilityLabel="Tìm tuyến, dự án hoặc dải" placeholder="Tìm tuyến, dự án hoặc dải" placeholderTextColor={colors.secondary}
+                accessibilityLabel="Tìm theo mã chuyến, tuyến, dự án hoặc dải" placeholder="Tìm chuyến bay" placeholderTextColor={colors.secondary}
                 autoCapitalize="none" maxLength={100} style={styles.b6Search} />
             </View>
             <AnimatedPressable
@@ -245,6 +253,7 @@ export default function DroneRequestsScreen() {
                     <View style={styles.b6Copy}>
                       <Text style={[styles.b6StateText, group.key === 'gap' && styles.b6Gap]}>{stateLabel}</Text>
                       <Text style={styles.b6Title}>{title}</Text>
+                      <Text style={styles.b6Caption}>Mã chuyến {displayCode(mission.missionId)}</Text>
                       {mission.projectName?.trim() ? <Text style={styles.b6Caption}>Dự án: {mission.projectName}</Text> : null}
                       <Text style={styles.b6Caption}>{dueLabel(mission)} · {mission.legs.length} chặng</Text>
                     </View>
@@ -273,6 +282,7 @@ export default function DroneRequestsScreen() {
                   onPress={() => { setWaitingOpen(false); openMission(mission); }} style={styles.receiveCard}>
                   <View style={styles.b6Copy}>
                     <Text style={styles.b6Title}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
+                    <Text style={styles.b6Caption}>Mã chuyến {displayCode(mission.missionId)}</Text>
                     <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
                   </View>
                   <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
