@@ -42,19 +42,21 @@ function duplicateMissionsFixture() {
     items: [
       {
         missionId: M1,
+        missionCode: 'K7M3P',
         projectId: P1,
         routeId: ROUTE_ID,
         routeName: 'Tuyến ĐH.05 Vĩnh Lộc B',
-        legs: [{ legId: LEG1_ID, fromM: 0, toM: 22, stripId: 'A' }],
+        legs: [{ legId: LEG1_ID, fromM: 0, toM: 22, stripId: 'LEFT_LANE' }],
         state: 'OFFERED',
         version: 'v1',
       },
       {
         missionId: M2,
+        missionCode: 'M8N4Q',
         projectId: P2,
         routeId: ROUTE_ID,
         routeName: 'Tuyến ĐH.05 Vĩnh Lộc B',
-        legs: [{ legId: LEG3_ID, fromM: 0, toM: 9000, stripId: 'A' }],
+        legs: [{ legId: LEG3_ID, fromM: 0, toM: 9000, stripId: 'RIGHT_LANE' }],
         state: 'IN_PROGRESS',
         version: 'v2',
       },
@@ -210,9 +212,14 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
   const row1 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P1}-${M1}`);
   const row2 = s.nodes().find((n) => n.props?.testID === `b6-mission-${P2}-${M2}`);
   assert.ok(row1 && row2, 'Both duplicate-name missions must render distinctly');
-  assert.match(allText(s), /Mã chuyến F22C7056/);
+  assert.match(allText(s), /Mã chuyến K7M3P/);
   const search = s.nodes().find(node => node.props?.testID === 'b6-survey-search');
-  search.props.onChangeText('a33d8167');
+  search.props.onChangeText('m8n4q');
+  await s.flush();
+  assert.ok(s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
+  assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P1}-${M1}`));
+
+  search.props.onChangeText('dai lan phai');
   await s.flush();
   assert.ok(s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
   assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P1}-${M1}`));
@@ -813,7 +820,8 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
   sReplace.render();
   await sReplace.flush();
   assertNoTechnicalUiLeaks(sReplace, 'Upload B6 REPLACE_VIDEO');
-  assert.ok(sReplace.nodes().find((n) => n.props?.testID === 'b6-leg-timeline'), 'Upload B6 must render leg timeline');
+  assert.equal(sReplace.nodes().some((n) => n.props?.testID === 'b6-leg-timeline'), false);
+  assert.equal(sReplace.nodes().some((n) => n.props?.testID === 'b6-submit-clip'), false);
   assert.match(allText(sReplace), /chọn MP4 gốc mới/i);
   assert.equal(sReplace.nodes().filter((n) => n.type === 'TextInput').length, 0, 'Upload B6 must not render manual ID inputs');
 

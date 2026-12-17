@@ -14,6 +14,7 @@ import {
   buildDroneMapFallbackSummary,
   buildDroneTwoEdgeGeometry,
   buildLegNavigationTarget,
+  droneB6StripLabel,
 } from '../../src/api/droneB6Geometry';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { EmptyState } from '../../src/components/EmptyState';
@@ -116,11 +117,11 @@ export default function DroneSurveyMapScreen() {
       return buildDroneMapFallbackSummary({
         legs: mission.legs,
         selectedLegId: selectedLeg?.legId,
-        missingIntervals: coverage?.missingIntervals ?? [],
+        missingIntervals: coverage ? coverage.missingIntervals : null,
       });
     }
     return 'Chưa có hình học WGS84 cho tuyến bay này.';
-  }, [mission, selectedLeg?.legId, coverage?.missingIntervals]);
+  }, [mission, selectedLeg?.legId, coverage]);
 
   const mapCenter = b6Geometry?.center ?? null;
 
@@ -191,14 +192,14 @@ export default function DroneSurveyMapScreen() {
                       android_ripple={{ color: colors.accentSoft }}
                       pressedScale={0.98}
                       accessibilityRole="tab"
-                      accessibilityLabel={`Chặng dải ${leg.stripId} từ ${leg.fromM} đến ${leg.toM} mét`}
+                      accessibilityLabel={`${droneB6StripLabel(leg.stripId)} từ ${leg.fromM} đến ${leg.toM} mét`}
                       accessibilityState={{ selected: active }}
                       aria-selected={active}
                       onPress={() => setSelectedLegId(leg.legId)}
                       style={[styles.segment, active && styles.activeSegment]}
                     >
                       <Text style={[typography.labelLg, styles.segmentLabel, active && styles.activeLabel]}>
-                        Dải {leg.stripId} · {leg.fromM}–{leg.toM} m
+                        {droneB6StripLabel(leg.stripId)} · {leg.fromM}–{leg.toM} m
                       </Text>
                     </AnimatedPressable>
                   );

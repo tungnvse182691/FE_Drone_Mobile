@@ -156,12 +156,15 @@ test('D-08: fallbackSummary remains readable with chainage, legs, and missing in
   const geo = harness().load('src/api/droneB6Geometry.ts');
   const summary = geo.buildDroneMapFallbackSummary({
     legs: [
-      { legId: 'L1', fromM: 0, toM: 10, stripId: 'A' },
+      { legId: 'L1', fromM: 0, toM: 10, stripId: 'LEFT_LANE' },
       { legId: 'L2', fromM: 10, toM: 15, stripId: 'A' },
     ],
     selectedLegId: 'L1',
-    missingIntervals: [{ stripId: 'A', fromM: 16, toM: 17 }],
+    missingIntervals: [{ stripId: 'RIGHT_EDGE', fromM: 16, toM: 17 }],
   });
   assert.match(summary, /0–10 m|0-10 m/);
   assert.match(summary, /16–17 m|16-17 m/);
+  assert.match(summary, /Dải làn trái/);
+  assert.match(summary, /Dải mép phải/);
+  assert.doesNotMatch(summary, /LEFT_LANE|RIGHT_EDGE/);
 });

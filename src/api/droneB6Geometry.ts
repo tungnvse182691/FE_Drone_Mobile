@@ -436,22 +436,34 @@ export function buildLegNavigationTarget(
 /**
  * Readable text summary when WebGL or map tiles fail (D-08).
  */
+export function droneB6StripLabel(stripId: string): string {
+  switch (stripId) {
+    case 'LEFT_EDGE': return 'Dải mép trái';
+    case 'LEFT_LANE': return 'Dải làn trái';
+    case 'CENTER': return 'Dải giữa';
+    case 'RIGHT_LANE': return 'Dải làn phải';
+    case 'RIGHT_EDGE': return 'Dải mép phải';
+    default: return 'Dải chưa xác định';
+  }
+}
+
 export function buildDroneMapFallbackSummary(input: {
   legs: DroneLegRange[];
   selectedLegId?: string | null;
-  missingIntervals?: DroneMissingInterval[];
+  missingIntervals?: DroneMissingInterval[] | null;
 }): string {
   const parts: string[] = [];
   const selected = input.legs.find((l) => l.legId === input.selectedLegId) ?? input.legs[0];
   if (selected) {
-    parts.push(`Chặng đang chọn: Dải ${selected.stripId} (${selected.fromM}–${selected.toM} m)`);
+    parts.push(`Chặng đang chọn: ${droneB6StripLabel(selected.stripId)} (${selected.fromM}–${selected.toM} m)`);
   }
   if (input.legs.length > 0) {
     parts.push(`Tổng ${input.legs.length} chặng bay`);
   }
-  const gaps = input.missingIntervals ?? [];
-  if (gaps.length > 0) {
-    const gapText = gaps.map((g) => `Dải ${g.stripId}: ${g.fromM}–${g.toM} m`).join(', ');
+  if (input.missingIntervals == null) {
+    parts.push('Chưa đọc được kết quả độ phủ');
+  } else if (input.missingIntervals.length > 0) {
+    const gapText = input.missingIntervals.map((g) => `${droneB6StripLabel(g.stripId)}: ${g.fromM}–${g.toM} m`).join(', ');
     parts.push(`Khoảng thiếu độ phủ: ${gapText}`);
   } else {
     parts.push('Chưa ghi nhận khoảng thiếu độ phủ');

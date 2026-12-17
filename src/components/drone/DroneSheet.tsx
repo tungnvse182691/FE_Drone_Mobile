@@ -17,7 +17,7 @@ export function DroneSheet({ title, testID, onClose, children }: DroneSheetProps
   const insets = useSafeAreaInsets();
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.overlay}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'android' ? 'height' : 'padding'} style={styles.overlay}>
         <Pressable importantForAccessibility="no" accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
         <View testID={testID} accessibilityViewIsModal
           style={[styles.sheet, { marginBottom: Math.max(8, insets.bottom) }]}>
@@ -27,7 +27,8 @@ export function DroneSheet({ title, testID, onClose, children }: DroneSheetProps
               <MaterialIcons name="close" size={22} color={colors.neutral} />
             </Pressable>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroller} contentContainerStyle={styles.content}>
+          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+            style={styles.scroller} contentContainerStyle={styles.content}>
             {children}
           </ScrollView>
         </View>

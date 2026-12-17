@@ -1,5 +1,6 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import React, { useCallback, useRef, useState } from 'react';
+import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -13,6 +14,7 @@ import { operatorAppearance } from '../../src/components/drone/appearance';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
 import { displayCode } from '../../src/utils/display-code';
+import { droneB6StripLabel } from '../../src/api/droneB6Geometry';
 import {
   droneB6MissionKey,
   listDroneMissionsM15,
@@ -63,7 +65,7 @@ function dueTime(mission: DroneMissionSummaryM15): number {
 }
 
 const dueFormat = new Intl.DateTimeFormat('vi-VN', {
-  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
+  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
 function dueLabel(mission: DroneMissionSummaryM15): string {
@@ -87,45 +89,65 @@ export default function DroneRequestsScreen() {
   const [b6Error, setB6Error] = useState<string | null>(null);
   const [b6DataScope, setB6DataScope] = useState<string | null>(null);
   const [b6Search, setB6Search] = useState('');
+  const [b6DebouncedSearch, setB6DebouncedSearch] = useState('');
+  const [b6NextCursor, setB6NextCursor] = useState<string | null>(null);
+  const [b6LoadingMore, setB6LoadingMore] = useState(false);
   const [b6Group, setB6Group] = useState<MissionGroup>('open');
   const [b6FilterOpen, setB6FilterOpen] = useState(false);
   const [waitingOpen, setWaitingOpen] = useState(false);
   const b6Serial = useRef(0);
 
-  const loadB6Missions = useCallback(async () => {
+  useEffect(() => {
+    const trimmed = b6Search.trim();
+    if (!trimmed) {
+      setB6DebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => setB6DebouncedSearch(trimmed), 300);
+    return () => clearTimeout(timer);
+  }, [b6Search]);
+
+  const loadB6Missions = useCallback(async (appendCursor?: string | null) => {
     const inScope = b6Scope.capture();
     const request = ++b6Serial.current;
     const isCurrent = () => inScope() && request === b6Serial.current;
     if (!isCurrent()) return;
-    setB6Loading(true);
+    if (appendCursor) setB6LoadingMore(true);
+    else {
+      setB6Loading(true);
+      setB6NextCursor(null);
+    }
     setB6Error(null);
     try {
-      const missions = new Map<string, DroneMissionSummaryM15>();
-      const cursors = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page = await listDroneMissionsM15(cursor, 50);
-        if (!isCurrent()) return;
+      const page = await listDroneMissionsM15(appendCursor ?? null, 50, b6DebouncedSearch || undefined);
+      if (!isCurrent()) return;
+      setB6Missions((prev) => {
+        const missions = new Map<string, DroneMissionSummaryM15>();
+        if (appendCursor) {
+          for (const item of prev) missions.set(droneB6MissionKey(item.projectId, item.missionId), item);
+        }
         for (const mission of page.items) {
           const key = droneB6MissionKey(mission.projectId, mission.missionId);
           if (!missions.has(key)) missions.set(key, mission);
         }
-        cursor = page.nextCursor ?? null;
-        if (cursor) {
-          if (cursors.has(cursor)) throw new Error('Repeated M15 cursor');
-          cursors.add(cursor);
-        }
-      } while (cursor);
-      setB6Missions([...missions.values()]);
+        return [...missions.values()];
+      });
+      setB6NextCursor(page.nextCursor ?? null);
       setB6DataScope(b6Scope.key);
     } catch {
       if (!isCurrent()) return;
-      setB6Missions([]);
+      if (!appendCursor) {
+        setB6Missions([]);
+        setB6NextCursor(null);
+      }
       setB6Error('Không tải được danh sách chuyến bay. Vui lòng kiểm tra kết nối và thử lại.');
     } finally {
-      if (isCurrent()) setB6Loading(false);
+      if (isCurrent()) {
+        setB6Loading(false);
+        setB6LoadingMore(false);
+      }
     }
-  }, [b6Scope.capture, b6Scope.key]);
+  }, [b6Scope.capture, b6Scope.key, b6DebouncedSearch]);
 
   useFocusEffect(
     useCallback(() => {
@@ -134,6 +156,10 @@ export default function DroneRequestsScreen() {
     }, [loadB6Missions]),
   );
 
+  useVietnamMidnightRefresh(Boolean(b6Scope.key), () => {
+    void loadB6Missions();
+  });
+
   const scopedMissions = b6DataScope && b6DataScope === b6Scope.key ? b6Missions : [];
   const deadline = nextDroneB6Deadline(scopedMissions);
   useFocusEffect(useCallback(() => scheduleDroneB6Deadline(deadline, () => void loadB6Missions()), [deadline, loadB6Missions]));
@@ -141,7 +167,8 @@ export default function DroneRequestsScreen() {
   const waiting = scopedMissions.filter(mission => isOffered(mission.state)).sort((a, b) => dueTime(a) - dueTime(b));
   const missionQuery = searchKey(b6Search);
   const searchResults = scopedMissions.filter(mission => [
-    mission.missionId, displayCode(mission.missionId), mission.routeName ?? '', mission.projectName ?? '', ...mission.legs.map(leg => leg.stripId),
+    mission.missionCode ?? '', mission.routeName ?? '', mission.projectName ?? '', mission.droneName ?? '',
+    ...mission.legs.flatMap(leg => [leg.stripId, droneB6StripLabel(leg.stripId)]),
   ].some(value => searchKey(value).includes(missionQuery)));
   const activeGroups = b6Group === 'open'
     ? [{ key: 'gap', label: 'Cần nộp bù' }, missionGroups[0]]
@@ -184,7 +211,7 @@ export default function DroneRequestsScreen() {
               style={styles.iconButton}
               onPress={() => void loadB6Missions()}
             >
-              {b6Loading ? (
+              {b6Loading && scopedMissions.length > 0 ? (
                 <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay" />
               ) : (
                 <MaterialIcons name="refresh" size={24} color={colors.secondary} />
@@ -253,14 +280,30 @@ export default function DroneRequestsScreen() {
                     <View style={styles.b6Copy}>
                       <Text style={[styles.b6StateText, group.key === 'gap' && styles.b6Gap]}>{stateLabel}</Text>
                       <Text style={styles.b6Title}>{title}</Text>
-                      <Text style={styles.b6Caption}>Mã chuyến {displayCode(mission.missionId)}</Text>
+                      <Text style={styles.b6Caption}>
+                        {mission.missionCode?.trim() ? `Mã chuyến ${mission.missionCode.trim()}` : 'Chuyến bay khảo sát'}
+                      </Text>
                       {mission.projectName?.trim() ? <Text style={styles.b6Caption}>Dự án: {mission.projectName}</Text> : null}
+                      {mission.droneName?.trim() ? <Text style={styles.b6Caption}>Thiết bị bay: {mission.droneName.trim()}</Text> : null}
                       <Text style={styles.b6Caption}>{dueLabel(mission)} · {mission.legs.length} chặng</Text>
                     </View>
                   </AnimatedPressable>
                 );
                 })}
               </View>)}
+              {b6NextCursor ? (
+                <AnimatedPressable
+                  testID="b6-survey-load-more"
+                  accessibilityRole="button"
+                  disabled={b6LoadingMore}
+                  onPress={() => void loadB6Missions(b6NextCursor)}
+                  style={styles.receiveCard}
+                >
+                  <Text style={styles.optionLabel}>
+                    {b6LoadingMore ? 'Đang tải thêm chuyến bay…' : 'Tải thêm chuyến bay'}
+                  </Text>
+                </AnimatedPressable>
+              ) : null}
             </View>
           )}
           {b6FilterOpen && (
@@ -282,7 +325,9 @@ export default function DroneRequestsScreen() {
                   onPress={() => { setWaitingOpen(false); openMission(mission); }} style={styles.receiveCard}>
                   <View style={styles.b6Copy}>
                     <Text style={styles.b6Title}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
-                    <Text style={styles.b6Caption}>Mã chuyến {displayCode(mission.missionId)}</Text>
+                    <Text style={styles.b6Caption}>
+                      {mission.missionCode?.trim() ? `Mã chuyến ${mission.missionCode.trim()}` : 'Chuyến bay khảo sát'}
+                    </Text>
                     <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
                   </View>
                   <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />

@@ -37,6 +37,7 @@ import {
   buildDroneMapFallbackSummary,
   buildDroneTwoEdgeGeometry,
   buildLegNavigationTarget,
+  droneB6StripLabel,
 } from '../../src/api/droneB6Geometry';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { displayCode } from '../../src/utils/display-code';
@@ -253,6 +254,10 @@ export default function DroneRequestDetailScreen() {
       setB6ActionError('Vui lòng nhập lý do từ chối chuyến bay.');
       return;
     }
+    if (decision === 'DECLINE' && b6DeclineReason.trim().length > 1000) {
+      setB6ActionError('Lý do từ chối tối đa 1.000 ký tự.');
+      return;
+    }
     b6SubmittingLock.current = true;
     setB6Submitting(true);
     setB6ActionError(null);
@@ -273,7 +278,7 @@ export default function DroneRequestDetailScreen() {
       if (classified.kind !== 'UNKNOWN_OUTCOME') b6PendingResponse.current = null;
       if (!isCurrent()) return;
       setB6ActionError(classified.message);
-      if (classified.kind === 'PRECONDITION_FAILED' || classified.kind === 'UNKNOWN_OUTCOME') {
+      if (classified.kind === 'PRECONDITION_FAILED' || classified.kind === 'UNKNOWN_OUTCOME' || classified.status === 403) {
         await loadB6Mission();
       }
     } finally {
@@ -303,9 +308,9 @@ export default function DroneRequestDetailScreen() {
     return buildDroneMapFallbackSummary({
       legs: b6Mission.legs,
       selectedLegId: b6SelectedLeg?.legId,
-      missingIntervals: b6Coverage?.missingIntervals ?? [],
+      missingIntervals: b6Coverage ? b6Coverage.missingIntervals : null,
     });
-  }, [b6Mission, b6SelectedLeg?.legId, b6Coverage?.missingIntervals]);
+  }, [b6Mission, b6SelectedLeg?.legId, b6Coverage]);
   const b6PrimaryNavTarget = useMemo(() => {
     if (!b6Mission?.route || !b6SelectedLeg) return null;
     return buildLegNavigationTarget(b6Mission.route.centerline, b6SelectedLeg, b6MiniGeometry?.totalLengthM);
@@ -471,7 +476,9 @@ export default function DroneRequestDetailScreen() {
                 }}
                 style={styles.b6CopyCode}
               >
-                <Text style={styles.b6Code}>{`Mã chuyến ${displayCode(b6Mission.missionId)}`}</Text>
+                <Text style={styles.b6Code}>
+                  {b6Mission.missionCode?.trim() ? `Mã chuyến ${b6Mission.missionCode.trim()}` : 'Chuyến bay khảo sát'}
+                </Text>
                 <MaterialIcons name="content-copy" size={16} color={colors.accentText} />
               </AnimatedPressable>
 
@@ -488,7 +495,7 @@ export default function DroneRequestDetailScreen() {
                 <Text style={[typography.labelLg, styles.b6GapMark]}>Thiếu độ phủ</Text>
                 {b6Coverage.missingIntervals.map((gap, idx) => (
                   <Text key={`${gap.stripId}-${gap.fromM}-${gap.toM}-${idx}`} style={[styles.techNote, styles.b6GapMark]}>
-                    • Dải {gap.stripId}: {gap.fromM}–{gap.toM} m
+                    • {droneB6StripLabel(gap.stripId)}: {gap.fromM}–{gap.toM} m
                   </Text>
                 ))}
               </View>
@@ -665,6 +672,7 @@ export default function DroneRequestDetailScreen() {
             <DroneSheet title="Từ chối chuyến bay" testID="b6-decline-sheet" onClose={() => { if (!b6Submitting) setB6ResponseSheet(null); }}>
               <Text style={styles.techNote}>Nhập lý do để xác nhận từ chối chuyến bay.</Text>
               <TextInput testID="b6-decline-reason-input" value={b6DeclineReason} onChangeText={setB6DeclineReason}
+                maxLength={1000}
                 accessibilityLabel="Lý do từ chối" placeholder="Nhập lý do từ chối" placeholderTextColor={colors.secondary}
                 editable={!b6Submitting} multiline style={styles.b6Input} />
               {b6ActionError && <Text accessibilityRole="alert" style={[styles.techNote, styles.b6GapMark]}>{b6ActionError}</Text>}
@@ -729,7 +737,7 @@ export default function DroneRequestDetailScreen() {
                       {`Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m${leg.parentLegId ? ' (Chặng con bổ sung)' : ''}`}
                     </Text>
                     <Text style={styles.techNote}>
-                      {`Dải ${leg.stripId} · ${clipDescription.label}`}
+                      {`${droneB6StripLabel(leg.stripId)} · ${clipDescription.label}`}
                     </Text>
                   </AnimatedPressable>
                   {leg.legId === recoveryLegId ? <Text style={styles.techNote}>Chặng mở từ Đồng bộ clip</Text> : null}
@@ -744,7 +752,7 @@ export default function DroneRequestDetailScreen() {
                       <AnimatedPressable
                         testID={`b6-preview-clip-${leg.legId}`}
                         accessibilityRole="button"
-                        accessibilityLabel={`Xem clip chặng ${idx + 1}, dải ${leg.stripId}`}
+                        accessibilityLabel={`Xem clip chặng ${idx + 1} · ${droneB6StripLabel(leg.stripId)}`}
                         onPress={() => setB6Preview({ legId: leg.legId, clipId: clip.clipId, videoFileId, legTitle: `Chặng ${idx + 1}` })}
                         style={[styles.b6SecondaryBtn, styles.b6PreviewButton]}
                       >

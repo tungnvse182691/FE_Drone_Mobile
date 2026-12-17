@@ -80,6 +80,7 @@ export function scheduleDroneB6Deadline(deadline: number, refresh: () => void): 
 
 export interface DroneMissionSummaryM15 extends DroneMissionReadFields {
   missionId: string;
+  missionCode?: string | null;
   projectId: string;
   routeId: string;
   routeName?: string | null;
@@ -133,6 +134,7 @@ export interface DroneMissionSupplementM16 {
 
 export interface DroneMissionDetailM16 extends DroneMissionReadFields {
   missionId: string;
+  missionCode?: string | null;
   routeId: string;
   routeName?: string | null;
   legs: DroneLegRange[];
@@ -260,13 +262,17 @@ export interface B6UploadSessionInputM25 {
 export async function listDroneMissionsM15(
   cursor?: string | null,
   limit = 50,
+  search?: string | null,
 ): Promise<DroneMissionListResponseM15> {
   const params: Record<string, string | number> = { limit };
   if (cursor) params.cursor = cursor;
+  const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+  if (trimmedSearch) params.search = trimmedSearch;
   const res = await apiClient.get<DroneMissionListResponseM15>('/me/drone-missions', { params });
   const items = Array.isArray(res.data?.items)
     ? res.data.items.map((item) => ({
         missionId: item.missionId,
+        missionCode: typeof item.missionCode === 'string' && item.missionCode.trim() ? item.missionCode.trim() : null,
         projectId: item.projectId,
         routeId: item.routeId,
         routeName: typeof item.routeName === 'string' ? item.routeName : null,
@@ -301,6 +307,7 @@ export async function getDroneMissionDetailM16(
   const raw = res.data;
   const data: DroneMissionDetailM16 = {
     missionId: raw.missionId,
+    missionCode: typeof raw.missionCode === 'string' && raw.missionCode.trim() ? raw.missionCode.trim() : null,
     routeId: raw.routeId,
     routeName: typeof raw.routeName === 'string' ? raw.routeName : null,
     ...missionReadFields(raw),
@@ -602,6 +609,7 @@ export interface B6UploadTiming {
   acknowledgedBytes: number;
   newlyAcknowledgedBytes: number;
   resentBytes: number;
+  sendingParts: readonly { partNumber: number; sizeBytes: number }[];
 }
 
 export interface B6UploadStepTiming {
@@ -707,6 +715,7 @@ export async function uploadB6MissionFileM25ToM29(
   let acknowledgedBytes = 0;
   let newlyAcknowledgedBytes = 0;
   let resentBytes = 0;
+  const sending = new Map<number, number>();
   const partBytes = (partNumber: number) => Math.min(partSize, sizeBytes - (partNumber - 1) * partSize);
   for (const { partNumber, etag } of progress.parts) {
     if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > totalParts ||
@@ -720,6 +729,7 @@ export async function uploadB6MissionFileM25ToM29(
     options.onProgress?.({
       phase, elapsedMs: Date.now() - started, acknowledgedParts: acknowledged.size, totalParts,
       acknowledgedBytes, newlyAcknowledgedBytes, resentBytes,
+      sendingParts: Array.from(sending, ([partNumber, sizeBytes]) => ({ partNumber, sizeBytes })),
     });
   };
   const transferStarted = Date.now();
@@ -791,6 +801,8 @@ export async function uploadB6MissionFileM25ToM29(
       let etag: string;
       try {
         if (attempt > 0) resentBytes += slice.byteLength;
+        sending.set(partNumber, slice.byteLength);
+        report('TRANSFER', transferStarted);
         const headers = { 'Content-Type': input.mediaType };
         etag = await timed('PUT', () => options.putPart
           ? options.putPart(url, slice, input.mediaType, headers, options.signal)
@@ -804,6 +816,8 @@ export async function uploadB6MissionFileM25ToM29(
         if (attempt >= maxRetries || (status && status < 500 && !expiredUrl)) throw error;
         signed = undefined;
         continue;
+      } finally {
+        sending.delete(partNumber);
       }
       await acknowledgePart(partNumber, etag, slice.byteLength);
       return;
