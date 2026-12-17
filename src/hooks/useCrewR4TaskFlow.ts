@@ -401,6 +401,17 @@ export async function acceptAndReconcileCrewTaskR4(
   const assertCurrent = () => crewReadGuard(identity);
   const scope = JSON.stringify([identity.partition, projectId, taskId, assignmentId]);
   const journalId = `${crewAcceptKind}:${scope}`;
+  const hasValidTaskShape = (task: unknown): task is CrewR4TaskSummary =>
+    Boolean(task) &&
+    typeof task === 'object' &&
+    !Array.isArray(task) &&
+    typeof (task as CrewR4TaskSummary).projectId === 'string' &&
+    typeof (task as CrewR4TaskSummary).taskId === 'string' &&
+    typeof (task as CrewR4TaskSummary).assignmentId === 'string' &&
+    typeof (task as CrewR4TaskSummary).crewId === 'string' &&
+    typeof (task as CrewR4TaskSummary).state === 'string' &&
+    (task as CrewR4TaskSummary).state.trim() !== '' &&
+    Array.isArray((task as CrewR4TaskSummary).actions);
   const isScopedTask = (task: CrewR4TaskSummary | undefined) =>
     task?.projectId === projectId && task.taskId === taskId && task.assignmentId === assignmentId &&
     task.crewId === identity.actor;
@@ -408,6 +419,9 @@ export async function acceptAndReconcileCrewTaskR4(
     assertCurrent();
     const result = await getCrewTaskDetailR4(projectId, taskId);
     assertCurrent();
+    if (!hasValidTaskShape(result?.data) || result.data.projectId !== projectId || result.data.taskId !== taskId) {
+      throw Error('crew_r4_response_invalid');
+    }
     if (!isScopedTask(result.data)) throw Error('assignment_revoked');
     return result;
   };
@@ -480,7 +494,8 @@ export async function acceptAndReconcileCrewTaskR4(
     if (!attempt || attempt.rejected) {
       const { data: offer, etag } = await getCrewTaskPreparationR4(projectId, taskId, assignmentId, device.deviceId);
       assertCurrent();
-      if (!isScopedTask(offer?.task)) throw Error('assignment_revoked');
+      if (!hasValidTaskShape(offer?.task)) throw Error('crew_r4_preparation_response_invalid');
+      if (!isScopedTask(offer.task)) throw Error('assignment_revoked');
       if (offer.task.state !== 'OFFERED' || !offer.task.actions.includes('ACCEPT')) {
         const current = await readDetail();
         if (acceptedCrewStates.includes(current.data.state.toUpperCase())) {
@@ -525,7 +540,7 @@ export async function acceptAndReconcileCrewTaskR4(
         throw Error('crew_r4_response_invalid');
       }
       const { activationKey, ...task } = res.data;
-      if (!isScopedTask(task) || typeof task.state !== 'string' || !acceptedCrewStates.includes(task.state.toUpperCase())) {
+      if (!hasValidTaskShape(task) || !isScopedTask(task) || !acceptedCrewStates.includes(task.state.toUpperCase())) {
         throw Error('crew_r4_response_invalid');
       }
       return {

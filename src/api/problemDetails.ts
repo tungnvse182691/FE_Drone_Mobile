@@ -8,11 +8,10 @@
  * - Lỗi theo trường nằm trong `errors: { [field]: string[] }`.
  */
 export interface ProblemDetailsIssue {
-  scope?: string;
+  section?: string;
   field?: string;
-  code?: string;
-  id?: string;
   reason?: string;
+  defectId?: string | null;
   [key: string]: unknown;
 }
 

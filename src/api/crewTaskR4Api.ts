@@ -1081,26 +1081,41 @@ export function buildRetryBatchFromReceipts(
 
 function describeValidationIssues(issues: readonly ProblemDetailsIssue[] | undefined): string | null {
   if (!issues || issues.length === 0) return null;
-  const issueCodes = new Set(
-    issues.map((item) => (typeof item.code === 'string' ? item.code.trim() : '')).filter(Boolean),
+  const reasons = new Set(
+    issues.map((item) => (typeof item.reason === 'string' ? item.reason.trim() : '')).filter(Boolean),
   );
-  if (issueCodes.has('deadline_elapsed')) {
+  if (reasons.has('deadline_elapsed')) {
     return 'Nhiệm vụ đã quá thời hạn quy định nên không thể thực hiện thao tác này. Vui lòng tải lại hoặc liên hệ quản lý dự án.';
   }
-  if (issueCodes.has('crew_ineligible')) {
+  if (reasons.has('crew_ineligible')) {
     return 'Tài khoản Đội sửa chữa hiện không đủ điều kiện nhận nhiệm vụ này.';
   }
-  if (issueCodes.has('warranty_expired')) {
+  if (reasons.has('warranty_expired')) {
     return 'Tuyến đường đã hết thời hạn bảo hành theo quy định.';
   }
-  if (issueCodes.has('geometry_changed')) {
+  if (reasons.has('geometry_changed')) {
     return 'Dữ liệu tuyến đường đã thay đổi trên máy chủ. Vui lòng tải lại nhiệm vụ.';
   }
-  if (issueCodes.has('route_unavailable')) {
+  if (reasons.has('route_unavailable')) {
     return 'Tuyến đường của nhiệm vụ hiện không khả dụng.';
   }
-  if (issueCodes.has('route_busy')) {
+  if (reasons.has('route_busy')) {
     return 'Tuyến đường đang được giữ bởi một nhiệm vụ khác.';
+  }
+  if (reasons.has('policy_incomplete')) {
+    return 'Chính sách xử lý nhanh của dự án chưa đầy đủ nên chưa thể thực hiện thao tác này.';
+  }
+  if (reasons.has('stale_policy')) {
+    return 'Phiên bản chính sách xử lý nhanh đã cũ. Vui lòng tải lại nhiệm vụ để cập nhật.';
+  }
+  if (reasons.has('snapshot_outdated')) {
+    return 'Dữ liệu phạm vi nhiệm vụ đã cũ so với máy chủ. Vui lòng tải lại nhiệm vụ.';
+  }
+  if (reasons.has('out_of_scope')) {
+    return 'Hư hỏng hoặc phạm vi được chọn không thuộc tuyến đường của nhiệm vụ.';
+  }
+  if (reasons.has('not_draft')) {
+    return 'Trạng thái nhiệm vụ không còn phù hợp để thực hiện thao tác này. Vui lòng tải lại.';
   }
   return null;
 }
@@ -1171,7 +1186,7 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
   }
   if (status === 503 || code === 'service_unavailable') {
     return reply(
-      'Dịch vụ nhiệm vụ tạm thời không khả dụng (503). Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng thử lại.',
+      'Dịch vụ nhiệm vụ tạm thời không khả dụng. Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng thử lại.',
       true,
       { status: status ?? 503, code: 'service_unavailable' },
     );
@@ -1197,7 +1212,7 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return reply('Nhiệm vụ không còn ở trạng thái chờ nhận hoặc đã được tiếp nhận trước đó. Vui lòng tải lại để xem trạng thái mới nhất.', false, { status: status ?? 409 });
   }
   if (code === 'idempotency_conflict') {
-    return reply('Yêu cầu bị xung đột mã chống trùng lặp (Idempotency-Key). Vui lòng tải lại để đối soát trạng thái trên máy chủ.', false, { status: status ?? 409 });
+    return reply('Yêu cầu bị trùng hoặc xung đột phiên gửi trước đó. Vui lòng tải lại để đối soát trạng thái trên máy chủ.', false, { status: status ?? 409 });
   }
   if (code === 'replacement_accept_only') {
     return reply('Người thay thế chỉ có quyền Nhận nhiệm vụ, không được Từ chối.', false, { status: status ?? 409 });
@@ -1319,34 +1334,71 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return reply('Không tìm thấy nhiệm vụ hoặc nhiệm vụ không còn thuộc phạm vi truy cập của bạn.', false, { status: status ?? 404 });
   }
   if (status === 428 || code === 'precondition_required') {
-    return reply('Thiếu mã phiên bản (If-Match). Vui lòng tải lại nhiệm vụ.', false, { status: status ?? 428, code: 'precondition_required' });
+    return reply('Thiếu thông tin phiên bản nhiệm vụ để đồng bộ. Vui lòng tải lại nhiệm vụ.', false, { status: status ?? 428, code: 'precondition_required' });
   }
-  if (code === 'validation_error' || code.startsWith('validation_error:')) {
+  if (code.startsWith('validation_error:') || (code === 'validation_error' && status === undefined)) {
+    return reply('Thông tin nhập hoặc dữ liệu gửi đi chưa hợp lệ. Vui lòng kiểm tra lại trước khi thực hiện.', false);
+  }
+  if (code === 'validation_error') {
     const issueMessage = describeValidationIssues(parsed.issues);
     if (issueMessage) {
       return reply(issueMessage, false);
     }
     if (status === 400) {
-      return reply('Yêu cầu gửi lên máy chủ không hợp lệ (400). Vui lòng tải lại nhiệm vụ và thử lại.', false);
+      return reply('Yêu cầu gửi lên máy chủ không hợp lệ. Vui lòng tải lại nhiệm vụ và thử lại.', false);
     }
     return reply(
-      'Không thể xác nhận thao tác nhiệm vụ (422). Kiểm tra trạng thái đăng ký thiết bị, thời hạn nhiệm vụ và tải lại thông tin trước khi thử lại.',
+      'Dữ liệu hoặc điều kiện thực hiện thao tác nhiệm vụ chưa hợp lệ. Vui lòng kiểm tra lại thông tin và tải lại nhiệm vụ trước khi thử lại.',
       false,
     );
   }
   if (status === 422 || ['invalid_scope', 'reason_required', 'invalid_crew'].includes(code)) {
     const issueMessage = describeValidationIssues(parsed.issues);
     return reply(
-      issueMessage ?? 'Dữ liệu hoặc điều kiện thực hiện nhiệm vụ chưa hợp lệ (422). Vui lòng tải lại để kiểm tra.',
+      issueMessage ?? 'Dữ liệu hoặc điều kiện thực hiện nhiệm vụ chưa hợp lệ. Vui lòng tải lại để kiểm tra.',
       false,
       { status: status ?? 422 },
     );
   }
+  if (code === 'route_busy') {
+    return reply(describeValidationIssues(parsed.issues) ?? 'Tuyến đường đang được giữ bởi một nhiệm vụ khác.', false, { status: status ?? 409 });
+  }
+  if (code === 'policy_incomplete') {
+    return reply(
+      describeValidationIssues(parsed.issues) ?? 'Chính sách xử lý nhanh của dự án chưa đầy đủ nên chưa thể thực hiện thao tác này.',
+      false,
+      { status: status ?? 409 },
+    );
+  }
+  if (code === 'stale_policy') {
+    return reply(
+      describeValidationIssues(parsed.issues) ?? 'Phiên bản chính sách xử lý nhanh đã cũ. Vui lòng tải lại nhiệm vụ để cập nhật.',
+      false,
+      { status: status ?? 409 },
+    );
+  }
+  if (code === 'geometry_version_mismatch') {
+    return reply(
+      describeValidationIssues(parsed.issues) ?? 'Dữ liệu tuyến đường đã thay đổi trên máy chủ. Vui lòng tải lại nhiệm vụ.',
+      false,
+      { status: status ?? 409 },
+    );
+  }
+  if (code === 'task_scope_changed') {
+    return reply(
+      describeValidationIssues(parsed.issues) ?? 'Dữ liệu phạm vi nhiệm vụ đã thay đổi trên máy chủ. Vui lòng tải lại nhiệm vụ.',
+      false,
+      { status: status ?? 409 },
+    );
+  }
   if (status === 409) {
-    return reply('Trạng thái nhiệm vụ trên máy chủ đang xung đột (409). Vui lòng tải lại để đối soát trước khi tiếp tục.', false);
+    return reply(
+      describeValidationIssues(parsed.issues) ?? 'Trạng thái nhiệm vụ trên máy chủ đang xung đột. Vui lòng tải lại để đối soát trước khi tiếp tục.',
+      false,
+    );
   }
   if (status === 429) {
-    return reply('Hệ thống đang giới hạn tần suất yêu cầu (429). Vui lòng chờ giây lát rồi thử lại.', true);
+    return reply('Hệ thống đang giới hạn tần suất yêu cầu. Vui lòng chờ giây lát rồi thử lại.', true);
   }
   if (status !== undefined && status >= 500) {
     return reply('Máy chủ gặp sự cố tạm thời. Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng tải lại để đối soát trước khi thử lại.', true);

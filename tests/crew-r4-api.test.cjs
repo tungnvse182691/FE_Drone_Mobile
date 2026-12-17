@@ -852,7 +852,7 @@ test('[MOCK][CP02] M03 classifyCrewR4Error never leaks raw English BE title/deta
     return err;
   };
 
-  // 1) 422 validation_error from CrewTasksController.Error (Title="Crew task request failed", no detail)
+  // 1) 422 validation_error from CrewTasksController.Error (Title="Crew task request failed", no detail, no issues)
   const err422 = api.classifyCrewR4Error(
     makeAxiosProblem(
       422,
@@ -870,9 +870,13 @@ test('[MOCK][CP02] M03 classifyCrewR4Error never leaks raw English BE title/deta
   assert.equal(err422.correlationId, '11111111-2222-4333-8444-555555555555');
   assert.equal(err422.retryable, false);
   assert.doesNotMatch(err422.message, /Crew task request failed/i);
-  assert.match(err422.message, /422|thiết bị|thời hạn|không thể/i);
+  assert.doesNotMatch(err422.message, /\(422\)/);
+  // Must NOT fabricate/guess a single cause (e.g. claiming only device registration or only deadline)
+  assert.doesNotMatch(err422.message, /đăng ký thiết bị|hết hạn bảo hành|quá thời hạn/i);
+  assert.match(err422.message, /không hợp lệ|chưa hợp lệ/i);
 
-  // 2) 422 validation_error with BE issues preserved & correlationId fallback from X-Correlation-ID header
+  // 2) 422 validation_error with exact BE CrewTaskIssue DTO shape ({ section, field, reason, defectId })
+  //    & correlationId fallback from X-Correlation-ID header
   const err422Issues = api.classifyCrewR4Error(
     makeAxiosProblem(
       422,
@@ -880,7 +884,7 @@ test('[MOCK][CP02] M03 classifyCrewR4Error never leaks raw English BE title/deta
         status: 422,
         title: 'Crew task request failed',
         code: 'validation_error',
-        issues: [{ scope: 'schedule', field: 'endsAt', code: 'deadline_elapsed' }],
+        issues: [{ section: 'schedule', field: 'endsAt', reason: 'deadline_elapsed', defectId: null }],
       },
       { 'X-Correlation-ID': 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' },
     ),
@@ -889,8 +893,14 @@ test('[MOCK][CP02] M03 classifyCrewR4Error never leaks raw English BE title/deta
   assert.equal(err422Issues.code, 'validation_error');
   assert.equal(err422Issues.correlationId, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee');
   assert.equal(err422Issues.issues?.length, 1);
-  assert.equal(err422Issues.issues?.[0]?.code, 'deadline_elapsed');
-  assert.doesNotMatch(err422Issues.message, /Crew task request failed/i);
+  assert.deepEqual(JSON.parse(JSON.stringify(err422Issues.issues?.[0])), {
+    section: 'schedule',
+    field: 'endsAt',
+    reason: 'deadline_elapsed',
+    defectId: null,
+  });
+  assert.doesNotMatch(err422Issues.message, /Crew task request failed|\(422\)/i);
+  assert.match(err422Issues.message, /quá thời hạn/i);
 
   // 3) 409 already_accepted
   const errAlready = api.classifyCrewR4Error(
@@ -990,4 +1000,185 @@ test('[MOCK][CP02] M03 classifyCrewR4Error never leaks raw English BE title/deta
   assert.equal(rawEnglishDetail.status, 400);
   assert.equal(rawEnglishDetail.code, 'unmapped_be_code');
   assert.doesNotMatch(rawEnglishDetail.message, /Raw internal English|One or more validation/i);
+});
+
+test('[MOCK][CP02] CrewTaskIssue ({ section, field, reason, defectId }) maps every known reason to specific Vietnamese and preserves metadata', () => {
+  const { api } = loadCrewR4Api(async () => {
+    throw new Error('unused');
+  });
+
+  const makeProblem = (status, data, headers = {}) =>
+    new axios.AxiosError(`HTTP ${status}`, undefined, { headers: {} }, undefined, {
+      status,
+      statusText: 'Error',
+      headers,
+      config: { headers: {} },
+      data,
+    });
+
+  const reasonCases = [
+    {
+      status: 422,
+      code: 'validation_error',
+      issue: { section: 'schedule', field: 'endsAt', reason: 'deadline_elapsed', defectId: null },
+      pattern: /quá thời hạn/i,
+    },
+    {
+      status: 422,
+      code: 'validation_error',
+      issue: { section: 'crew', field: 'crewId', reason: 'crew_ineligible', defectId: null },
+      pattern: /không đủ điều kiện/i,
+    },
+    {
+      status: 422,
+      code: 'validation_error',
+      issue: { section: 'route', field: 'routeId', reason: 'warranty_expired', defectId: null },
+      pattern: /hết thời hạn bảo hành/i,
+    },
+    {
+      status: 409,
+      code: 'geometry_version_mismatch',
+      issue: { section: 'route', field: 'geometryVersion', reason: 'geometry_changed', defectId: null },
+      pattern: /tuyến đường đã thay đổi/i,
+    },
+    {
+      status: 422,
+      code: 'invalid_scope',
+      issue: { section: 'route', field: 'routeId', reason: 'route_unavailable', defectId: null },
+      pattern: /tuyến đường.*không khả dụng/i,
+    },
+    {
+      status: 409,
+      code: 'route_busy',
+      issue: { section: 'route', field: 'routeId', reason: 'route_busy', defectId: null },
+      pattern: /đang được giữ bởi/i,
+    },
+    {
+      status: 409,
+      code: 'policy_incomplete',
+      issue: { section: 'policy', field: 'expectedRevisionId', reason: 'policy_incomplete', defectId: null },
+      pattern: /chính sách.*chưa đầy đủ/i,
+    },
+    {
+      status: 409,
+      code: 'stale_policy',
+      issue: { section: 'policy', field: 'expectedRevisionId', reason: 'stale_policy', defectId: null },
+      pattern: /chính sách.*đã cũ/i,
+    },
+    {
+      status: 409,
+      code: 'task_scope_changed',
+      issue: { section: 'task', field: 'taskId', reason: 'snapshot_outdated', defectId: null },
+      pattern: /phạm vi nhiệm vụ đã cũ/i,
+    },
+    {
+      status: 422,
+      code: 'validation_error',
+      issue: { section: 'defects', field: 'defectIds', reason: 'out_of_scope', defectId: DEFECT_1 },
+      pattern: /không thuộc tuyến đường/i,
+    },
+    {
+      status: 422,
+      code: 'validation_error',
+      issue: { section: 'task', field: 'taskId', reason: 'not_draft', defectId: null },
+      pattern: /trạng thái nhiệm vụ không còn phù hợp/i,
+    },
+  ];
+
+  for (const tc of reasonCases) {
+    const info = api.classifyCrewR4Error(
+      makeProblem(
+        tc.status,
+        {
+          status: tc.status,
+          title: 'Crew task request failed',
+          code: tc.code,
+          issues: [tc.issue],
+        },
+        { 'X-Correlation-ID': `corr-${tc.issue.reason}` },
+      ),
+    );
+    assert.equal(info.status, tc.status, `status mismatch for ${tc.issue.reason}`);
+    assert.equal(info.code, tc.code, `code mismatch for ${tc.issue.reason}`);
+    assert.equal(info.correlationId, `corr-${tc.issue.reason}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(info.issues)), [tc.issue], `issue DTO not preserved for ${tc.issue.reason}`);
+    assert.match(info.message, tc.pattern, `expected specific Vietnamese message for ${tc.issue.reason}, got: ${info.message}`);
+    assert.doesNotMatch(info.message, /\(\d{3}\)|Idempotency-Key|If-Match/i);
+  }
+
+  // Preserves heldByTaskId, heldByTaskCode, fieldErrors, and defectId on metadata
+  const richMeta = api.classifyCrewR4Error(
+    makeProblem(
+      409,
+      {
+        status: 409,
+        title: 'Crew task request failed',
+        code: 'route_busy',
+        heldByTaskId: TASK_ID,
+        heldByTaskCode: 'TASK-0001',
+        errors: { routeId: ['Route is held'] },
+        issues: [{ section: 'defects', field: 'defectIds', reason: 'duplicate', defectId: DEFECT_2 }],
+      },
+      { 'x-correlation-id': 'corr-rich-meta' },
+    ),
+  );
+  assert.equal(richMeta.status, 409);
+  assert.equal(richMeta.code, 'route_busy');
+  assert.equal(richMeta.correlationId, 'corr-rich-meta');
+  assert.equal(richMeta.heldByTaskId, TASK_ID);
+  assert.equal(richMeta.heldByTaskCode, 'TASK-0001');
+  assert.deepEqual(JSON.parse(JSON.stringify(richMeta.fieldErrors)), { routeId: ['Route is held'] });
+  assert.deepEqual(JSON.parse(JSON.stringify(richMeta.issues)), [
+    { section: 'defects', field: 'defectIds', reason: 'duplicate', defectId: DEFECT_2 },
+  ]);
+  assert.match(richMeta.message, /đang được giữ bởi/i);
+});
+
+test('[MOCK][CP02] Local validation_error:* never hardcodes 422 or M03 copy, and no user-facing message leaks raw technical strings', () => {
+  const { api } = loadCrewR4Api(async () => {
+    throw new Error('unused');
+  });
+
+  const makeProblem = (status, code, extra = {}) =>
+    new axios.AxiosError(`HTTP ${status}`, undefined, { headers: {} }, undefined, {
+      status,
+      statusText: 'Error',
+      headers: {},
+      config: { headers: {} },
+      data: { status, title: 'Crew task request failed', code, ...extra },
+    });
+
+  // Local client validation errors must keep status undefined and avoid "(422)" or M03-specific device/deadline copy
+  for (const localCode of [
+    'validation_error:assignmentId_and_reason_required',
+    'validation_error:entries_required',
+    'validation_error:volumeM3_mismatch',
+    'validation_error:zero_findings_must_have_empty_resultIds',
+  ]) {
+    const localErr = api.classifyCrewR4Error(new Error(localCode));
+    assert.equal(localErr.status, undefined);
+    assert.equal(localErr.code, localCode);
+    assert.equal(localErr.retryable, false);
+    assert.doesNotMatch(localErr.message, /\(422\)|422|đăng ký thiết bị|If-Match|Idempotency-Key/i);
+  }
+
+  // No raw technical strings across HTTP 400/409/422/428/429/503 error messages
+  const technicalChecks = [
+    api.classifyCrewR4Error(makeProblem(400, 'validation_error')),
+    api.classifyCrewR4Error(makeProblem(409, 'idempotency_conflict')),
+    api.classifyCrewR4Error(makeProblem(409, 'unknown_conflict')),
+    api.classifyCrewR4Error(makeProblem(422, 'validation_error')),
+    api.classifyCrewR4Error(makeProblem(422, 'invalid_scope')),
+    api.classifyCrewR4Error(makeProblem(428, 'precondition_required')),
+    api.classifyCrewR4Error(makeProblem(429, 'rate_limited')),
+    api.classifyCrewR4Error(makeProblem(503, 'service_unavailable')),
+  ];
+
+  for (const item of technicalChecks) {
+    assert.doesNotMatch(
+      item.message,
+      /Idempotency-Key|If-Match|\(400\)|\(409\)|\(422\)|\(428\)|\(429\)|\(503\)/i,
+      `leaked technical string in ${item.code} (${item.status}): ${item.message}`,
+    );
+  }
 });
