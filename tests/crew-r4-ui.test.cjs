@@ -2662,6 +2662,69 @@ test('[CP04] A replacement seen in M02 suppresses the superseded bundle on a col
   assert.ok(h.httpCalls.every((call) => call.method === 'GET'));
 });
 
+test('[CP04][PM11] Incident cards honor M08 actions and a new attempt cannot use a previous local set', async () => {
+  const h = createCrewUiHarness(async () => { throw Error('Unexpected HTTP'); });
+  const task = makeR4TaskSummary({ state: 'ACCEPTED', kind: 'SURVEY', actions: ['WORK'], round: 1 });
+  const bundle = { task, round: 1, snapshotId: SNAPSHOT_1, route: { sections: [] }, evidenceRefs: [] };
+  let completeRead;
+  const incident = {
+    incidentId: 'incident-1', clientResultId: 'original-1', code: 'UNRECOGNIZED_CODE', state: 'OPEN', actions: [],
+    requestedAt: '2026-12-17T00:00:00Z', point: { latitude: 10.9, longitude: 106.4 },
+  };
+  const flow = {
+    access: 'server', detail: { ...task, defects: [] },
+    bundleRecord: { bundle, assignmentId: ASSIGN_A, round: 1, offlineReady: true },
+    progress: { taskId: TASK_ID, assignmentId: ASSIGN_A, round: 1, incidents: [incident], receivedIds: [] },
+    workSessionScope: 'crew-scope', missingFileIds: [],
+    loadProgress: async () => {},
+    readConditionDraft: (active) => active.verificationAttemptId === 'attempt-1'
+      ? new Promise(resolve => { completeRead = () => resolve({ captureIds: ['one', 'two', 'three'], locked: false }); })
+      : Promise.resolve({ captureIds: [], locked: false }),
+    submitConditionPhotos: async () => {}, captureConditionPhoto: async () => {},
+  };
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
+  const button = (title) => h.collectNodes().find((node) => node.type === 'Button' && node.props.title === title);
+  const show = async (overrides) => {
+    flow.progress = { ...flow.progress, incidents: [{ ...incident, ...overrides }] };
+    await h.flush();
+  };
+  assert.match(h.allText(), /Chờ PM yêu cầu xác minh/);
+  assert.doesNotMatch(h.allText(), /UNRECOGNIZED_CODE|original-1|incident-1/);
+  assert.equal(button('Mở bộ ảnh hiện trạng'), undefined);
+  await show({ state: 'VERIFY_REQUIRED', verificationAttemptId: 'attempt-1' });
+  assert.equal(button('Mở bộ ảnh hiện trạng'), undefined, 'State alone does not grant capture');
+  await show({ state: 'VERIFY_REQUIRED', verificationAttemptId: 'attempt-1', actions: ['SUBMIT_VERIFICATION'] });
+  button('Mở bộ ảnh hiện trạng').props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Đang đọc bộ ảnh trên máy/);
+  completeRead();
+  await h.flush();
+  assert.equal(button('Gửi ảnh hiện trạng').props.disabled, false);
+  button('Chụp ảnh hiện trạng').props.onPress();
+  await h.flush();
+  assert.ok(h.collectNodes().some(node => node.type === 'ViewFinder'));
+  flow.access = 'offline';
+  await h.flush();
+  assert.ok(!h.collectNodes().some(node => node.type === 'ViewFinder'));
+  flow.access = 'server';
+  await h.flush();
+  assert.ok(!h.collectNodes().some(node => node.type === 'ViewFinder'));
+  assert.ok(button('Mở bộ ảnh hiện trạng'));
+  await show({ state: 'VERIFY_REQUIRED', verificationAttemptId: 'attempt-2', actions: ['SUBMIT_VERIFICATION'] });
+  assert.equal(button('Gửi ảnh hiện trạng'), undefined);
+  button('Mở bộ ảnh hiện trạng').props.onPress();
+  await h.flush();
+  assert.equal(button('Gửi ảnh hiện trạng').props.disabled, true);
+  await show({ state: 'REVIEW_REQUIRED' });
+  assert.match(h.allText(), /Chờ PM xem xét/);
+  assert.equal(button('Chụp ảnh hiện trạng'), undefined);
+  await show({ state: 'CONCLUDED' });
+  assert.match(h.allText(), /PM đã kết luận/);
+  await show({ state: 'RECOVERED' });
+  assert.match(h.allText(), /tiếp nhận lại hồ sơ gốc/);
+});
+
 test('[P1][46HZQ] Clearly distinguishes NOT_DOWNLOADED, MISSING_FILES, CHECKSUM_MISMATCH, and STORAGE_READ_ERROR offline', async (t) => {
   const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-distinguish-');
   t.after(cleanup);

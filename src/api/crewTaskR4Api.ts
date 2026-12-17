@@ -9,6 +9,7 @@
  *   M05 GET  /projects/{projectId}/crew-tasks/{taskId}/bundle?assignmentId=...
  *   M06 GET  /projects/{projectId}/crew-tasks/{taskId}/evidence/{fileId}
  *   M07 POST /projects/{projectId}/crew-tasks/{taskId}/result-batches
+ *   PM11 POST /projects/{projectId}/crew-tasks/{taskId}/incidents[/{incidentId}/submit-verification]
  *   M08 GET  /projects/{projectId}/crew-tasks/{taskId}/progress
  *   M09 POST /projects/{projectId}/crew-tasks/{taskId}/complete
  *   M10 POST /projects/{projectId}/crew-tasks/{taskId}/submit-normal
@@ -23,6 +24,51 @@ export type CrewR4TaskKind = 'SURVEY' | 'MEASURE' | 'FIELD' | 'NORMAL';
 export type CrewR4TaskAction = 'ACCEPT' | 'DECLINE' | 'DOWNLOAD' | 'WORK';
 export type CrewR4EntryKind = 'FAST_TRACK' | 'OBSERVATION' | 'VERIFICATION' | 'NORMAL';
 export type CrewR4ReceiptStatus = 'ACCEPTED' | 'RETRY' | 'REJECTED';
+export type CrewR4IncidentState = 'OPEN' | 'VERIFY_REQUIRED' | 'REVIEW_REQUIRED' | 'CONCLUDED' | 'RECOVERED';
+export type CrewR4IncidentReason = 'BEFORE_FILE_CORRUPTED' | 'BEFORE_FILE_LOST' | 'BEFORE_PROOF_UNUSABLE';
+
+export interface CrewR4BeforeLockProof {
+  lockedAt: string;
+  signature: string;
+}
+
+export interface CrewR4Incident {
+  incidentId: string;
+  clientResultId: string;
+  defectId?: string | null;
+  localDefectId?: string | null;
+  verificationTargetId?: string | null;
+  code: string;
+  state: CrewR4IncidentState;
+  reason: CrewR4IncidentReason;
+  rejectionCode: string;
+  decision?: string | null;
+  beforeLockProven: boolean;
+  verificationAttemptId?: string | null;
+  requestedAt?: string | null;
+  point?: { latitude: number; longitude: number; accuracyMeters?: number | null } | null;
+  conditionEvidence: Array<{ fileId: string; originId?: string | null }>;
+  actions: string[];
+  version: string;
+}
+
+export interface M07IncidentReportRequest {
+  assignmentId: string;
+  deviceId: string;
+  round: number;
+  batchId: string;
+  clientResultId: string;
+  reason: CrewR4IncidentReason;
+  beforeCaptureOriginIds: string[];
+  beforeLock?: CrewR4BeforeLockProof;
+}
+
+export interface M07IncidentVerificationRequest {
+  assignmentId: string;
+  deviceId: string;
+  verificationAttemptId: string;
+  photos: CrewR4PhotoEvidence[];
+}
 
 export interface CrewR4EtagResult<T> {
   data: T;
@@ -475,6 +521,7 @@ export interface M07Receipt {
   localDefectId: string | null;
   timing: CrewR4Timing | null;
   issues?: Array<{ section: string; field: string; reason: string }> | null;
+  recoveryAction?: string | null;
 }
 
 export interface M07ResultBatchResponse {
@@ -500,6 +547,7 @@ export interface M08ProgressResponse {
   routeReleased: boolean;
   roundDueAt: string | null;
   batches: Array<{ batchId: string; receipts: M07Receipt[] }>;
+  incidents?: CrewR4Incident[];
   history: Array<{ resultId: string; timing: CrewR4Timing }>;
   timing: CrewR4Timing | null;
 }
@@ -546,7 +594,7 @@ export interface M31CaptureAdmissionRequest {
   originId: string;
   captureOriginId: string;
   clientResultId: string;
-  purpose: 'BEFORE' | 'AFTER' | 'MEASUREMENT' | 'OBSERVATION' | 'VERIFICATION';
+  purpose: 'BEFORE' | 'AFTER' | 'MEASUREMENT' | 'OBSERVATION' | 'VERIFICATION' | 'CURRENT_CONDITION';
   capturedAt: string;
   checksumSha256: string;
 }
@@ -1220,6 +1268,17 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
   if (['crew_results_pending', 'results_missing'].includes(code)) {
     return reply('Còn hồ sơ chưa được đối soát. Mở từng mục để kiểm tra và gửi lại trước khi chốt.', true);
   }
+  const incidentErrors: Record<string, [string, boolean]> = {
+    crew_incident_open: ['Còn sự cố đang xử lý. Mở mục sự cố để xem bước tiếp theo trước khi chốt.', true],
+    crew_incident_result_pending: ['Chưa xác nhận được kết quả sự cố. Làm mới tiến độ để đối soát lệnh đã lưu.', true],
+    crew_incident_unavailable: ['Chưa đọc được tiến độ sự cố từ máy chủ. Hồ sơ gốc vẫn được giữ trên thiết bị.', true],
+    crew_incident_scope_changed: ['Lần phân công hoặc yêu cầu xác minh đã thay đổi. Mở lại nhiệm vụ để kiểm tra.', false],
+    incident_state_conflict: ['Trạng thái sự cố đã thay đổi. Làm mới để kiểm tra yêu cầu xác minh hiện hành.', true],
+    incident_source_unavailable: ['Máy chủ chưa xác nhận căn cứ về bộ ảnh trước sửa. Kiểm tra lại nguồn ảnh và phiên tải.', true],
+    incident_lock_invalid: ['Chữ ký khóa bộ ảnh trước sửa chưa được xác nhận. Giữ hồ sơ gốc để đối soát.', false],
+    incident_location_unverified: ['Chưa xác nhận được điểm cần chụp hiện trạng. Kiểm tra lại thông tin sự cố.', true],
+  };
+  if (Object.hasOwn(incidentErrors, code)) return reply(...incidentErrors[code]);
   if (code === 'crew_r4_verification_pending') {
     return reply('Máy chủ đang xác minh ảnh. Chọn Tiếp tục kiểm tra để đối soát ảnh và gửi hồ sơ khi ảnh hợp lệ.', true);
   }
@@ -1539,13 +1598,14 @@ export function serializeCrewR4ResultBatch(request: M07ResultBatchRequest): M07R
   for (const entry of request.entries) {
     validateM07ResultEntry(entry);
   }
-  function toWirePhoto({ fileId, captureOriginId, capture, capturedAt }: CrewR4PhotoEvidence) {
-    return { fileId, captureOriginId, capture, capturedAt };
-  }
   const entries = request.entries.map((entry) => ({
     ...entry, before: entry.before?.map(toWirePhoto), after: entry.after?.map(toWirePhoto),
   }));
   return { ...request, entries };
+}
+
+function toWirePhoto({ fileId, captureOriginId, capture, capturedAt }: CrewR4PhotoEvidence) {
+  return { fileId, captureOriginId, capture, capturedAt };
 }
 
 /** M06 content is a second, authenticated API request. Never forward auth to an arbitrary URL. */
@@ -1612,6 +1672,46 @@ export async function submitCrewTaskResultBatchR4(
     data: response.data,
     etag: readEtagHeader(response.headers),
   };
+}
+
+/** M07IncidentReport uses the current task ETag. The caller must persist the key and body before dispatch. */
+export async function reportCrewR4Incident(
+  projectId: string,
+  taskId: string,
+  request: M07IncidentReportRequest,
+  ifMatch: string | null | undefined,
+  idempotencyKey: string,
+): Promise<CrewR4EtagResult<CrewR4Incident>> {
+  return postCrewR4Incident(`/projects/${projectId}/crew-tasks/${taskId}/incidents`, request, ifMatch, idempotencyKey);
+}
+
+/** M07IncidentSubmitVerification uses the incident ETag and the exact photo set for the current attempt. */
+export async function submitCrewR4IncidentVerification(
+  projectId: string,
+  taskId: string,
+  incidentId: string,
+  request: M07IncidentVerificationRequest,
+  ifMatch: string | null | undefined,
+  idempotencyKey: string,
+): Promise<CrewR4EtagResult<CrewR4Incident>> {
+  const validation = validateCrewPhotoSet(request.photos);
+  if (!validation.ok) throw Error(validation.code ?? 'photo_set_incomplete');
+  const { assignmentId, deviceId, verificationAttemptId, photos } = request;
+  return postCrewR4Incident(`/projects/${projectId}/crew-tasks/${taskId}/incidents/${incidentId}/submit-verification`,
+    { assignmentId, deviceId, verificationAttemptId, photos: photos.map(toWirePhoto) }, ifMatch, idempotencyKey);
+}
+
+async function postCrewR4Incident(
+  path: string,
+  request: M07IncidentReportRequest | M07IncidentVerificationRequest,
+  ifMatch: string | null | undefined,
+  idempotencyKey: string,
+): Promise<CrewR4EtagResult<CrewR4Incident>> {
+  if (!idempotencyKey.trim()) throw Error('precondition_required');
+  const response = await apiClient.post<CrewR4Incident>(path, request, {
+    headers: { 'If-Match': requireStrongEtag(ifMatch), 'Idempotency-Key': idempotencyKey },
+  });
+  return { data: response.data, etag: readEtagHeader(response.headers, response.data?.version) };
 }
 
 /** M08: GET /api/v1/projects/{projectId}/crew-tasks/{taskId}/progress */

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { DatabaseSync } = require('node:sqlite');
-const { randomUUID, createHash } = require('node:crypto');
+const { randomUUID, createHash, generateKeyPairSync, sign, verify } = require('node:crypto');
 const ts = require('typescript');
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -10,10 +10,10 @@ const sha = async (value) => digest(value);
 const load = (file, imports) => {
   const code = ts.transpile(readFileSync(file, 'utf8'), { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
   const output = {};
-  new Function('exports', 'require', code)(output, (name) => {
+  new Function('exports', 'require', '__DEV__', code)(output, (name) => {
     assert.ok(name in imports, name);
     return imports[name];
-  });
+  }, false);
   return output;
 };
 
@@ -34,9 +34,21 @@ function setup(t, kind = 'NORMAL') {
   const photos = new Map();
   const signed = [];
   const sealed = new Map();
+  const lockClaims = [];
+  const transfers = [];
+  const admissions = [];
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const publicKeySpki = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const encodedClaim = claim => Buffer.from('roadguard.h5.direct-sync.v1\0' + claim);
+  const signClaim = claim => sign('sha256', encodedClaim(claim), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  const verifyClaim = (claim, signature) => verify('sha256', encodedClaim(claim),
+    { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64'));
   let signError = false;
   let writeError = false;
   let publishError = false;
+  let readError;
+  let syncAction = () => {};
+  let openDraftAction = () => {};
   const identity = { actor: randomUUID(), partition: randomUUID(), environment: 'test-alias', role: 'REPAIR_CREW' };
   const bundle = {
     task: { projectId: randomUUID(), taskId: randomUUID(), assignmentId: randomUUID(), crewId: identity.actor,
@@ -55,14 +67,18 @@ function setup(t, kind = 'NORMAL') {
   const registrationId = randomUUID();
   const protocol = load('src/api/crewOfflineProtocol.ts', {});
   const registeredSource = {
-    device: { signingPublicKey: 'local-test-key' },
+    device: { signingPublicKey: publicKeySpki },
     source: { projectId: bundle.task.projectId, taskId: bundle.task.taskId, assignmentId: bundle.task.assignmentId,
       snapshotId: bundle.snapshotId, taskVersion: bundle.task.version, revisionId: bundle.task.revisionId,
       timeAnchorId: bundle.timeAnchorId, round: bundle.round, state: 'ACCEPTED', acceptedAt: bundle.serverTime,
       deviceId: bundle.deviceId, deviceRegistrationId: registrationId },
   };
   const api = load('src/api/crewTaskR4Api.ts', {
-    './client': {}, './problemDetails': {}, '../utils/uuid': { uuidv4: randomUUID },
+    './client': { apiClient: { post: async (path, request) => {
+      assert.equal(path, `/projects/${bundle.task.projectId}/crew-tasks/${bundle.task.taskId}/capture-admissions`);
+      admissions.push(request);
+      return { data: { admissionId: randomUUID(), captureOriginId: request.captureOriginId, uploadTargetId: bundle.task.taskId } };
+    } } }, './problemDetails': {}, '../utils/uuid': { uuidv4: randomUUID },
   });
   const imports = {
     '../utils/base64': load('src/utils/base64.ts', {}),
@@ -76,7 +92,7 @@ function setup(t, kind = 'NORMAL') {
         const sourceBatchId = randomUUID();
         const descriptors = await Promise.all(operations.map((op) => protocol.describeOfflineOperation(op, sha)));
         const manifest = protocol.canonicalOfflineManifest(projectId, sourceBatchId, registration, descriptors);
-        const signature = Buffer.from(digest(manifest).repeat(2), 'hex').toString('base64');
+        const signature = signClaim(manifest);
         const stored = {
           projectId, identity: owner, body: await protocol.canonicalOfflineAttached(sourceBatchId, registration, operations, signature, sha),
           proof: { kind: 'signed-crew-capture-v3-batch', sourceBatchId, registrationId: registration,
@@ -85,15 +101,26 @@ function setup(t, kind = 'NORMAL') {
         signed.push(stored);
         return stored;
       },
+      sendSignedCrewCaptureBatch: async (record, _owner, { assertCurrent }) => {
+        syncAction();
+        assertCurrent();
+        return { phase: 'RECONCILED', verifiedItems: record.proof.descriptors };
+      },
     },
     '../utils/uuid': { uuidv4: randomUUID },
     './crewOfflineCrypto': load('src/api/crewOfflineCrypto.ts', {}),
     './crewOfflineDevice': {
       inspectOfflineDevice: async () => ({ deviceId: bundle.deviceId, capability: {} }),
       readCrewR4OfflineSource: async () => registeredSource,
+      deviceBinding: (_owner, deviceId) => deviceId,
       crewOfflineNative: () => ({
+        signManifest: async (deviceId, claim) => {
+          assert.equal(deviceId, bundle.deviceId);
+          lockClaims.push(claim);
+          return signClaim(claim);
+        },
         verifyManifest: async (key, manifest, signature) =>
-          key === 'local-test-key' && signature === Buffer.from(digest(manifest).repeat(2), 'hex').toString('base64'),
+          key === publicKeySpki && verifyClaim(manifest, signature),
       }),
     },
     './crewOfflineJournal': { openOfflineJournal: async () => ({ list: async () => signed }) },
@@ -110,14 +137,31 @@ function setup(t, kind = 'NORMAL') {
         };
       },
       readCrewPhotoBytes: async (owner, photo) => {
+        if (readError) throw readError;
         const bytes = photos.get(sealed.get(photo.vault.assetId));
-        if (!bytes) throw Error('media_file_missing');
+        if (!bytes) throw Error('Call to function readMediaRange has been rejected\n→ Caused by: media_path_invalid');
         return bytes.slice();
       },
     },
     './crewSafetyWorkflow': { crewReadGuard: () => {} },
     './crewTaskR4Api': api,
-    './crewTaskR4BundleStore': { openDefaultCrewR4SqlitePort: async () => db, sha256BytesStrict: sha },
+    './crewR4Incidents': load('src/api/crewR4Incidents.ts', { './crewTaskR4Api': api, './crewOfflineProtocol': protocol }),
+    './crewR4EvidenceUpload': {
+      transferCrewR4Evidence: async ({ bytes, lostBefore, purpose, captureOriginId, assertCurrent }) => {
+        assertCurrent();
+        const fileId = randomUUID();
+        transfers.push({ bytes: bytes?.slice(), lostBefore, purpose, captureOriginId, fileId });
+        if (lostBefore?.cancel === false) throw Error('crew_r4_locked_before_unreadable');
+        return { fileId, fileVersion: 'upload-ver', lostBefore: lostBefore ? true : undefined };
+      },
+      runCrewR4Transfers: async (rows, admit, checked) => {
+        const tickets = [];
+        for (const row of rows) tickets.push(await (await admit(row))());
+        return checked(tickets);
+      },
+      verifyCrewR4Transfers: async (tickets, check) => { check(); return tickets; },
+    },
+    './crewTaskR4BundleStore': { openDefaultCrewR4SqlitePort: async () => { openDraftAction(); return db; }, sha256BytesStrict: sha },
   };
   const reopen = () => load('src/api/crewR4WorkDraft.ts', imports);
   const read = (store = reopen()) => store.readCrewR4WorkDraft(identity, bundle, rowKey);
@@ -126,7 +170,7 @@ function setup(t, kind = 'NORMAL') {
     photos.set(uri, Uint8Array.from([255, 216, 255, number]));
     return reopen().stageCrewR4WorkPhoto({ identity, bundle, rowKey, registrationId, phase,
       omitGps: opts.omitGps ?? false, photo: { uri },
-      metadata: { capturedAt: opts.capturedAt ?? new Date(Date.now() + 1000 + number).toISOString(),
+      metadata: { capturedAt: opts.capturedAt ?? new Date(Date.now() + (phase === 'after' ? 1000 : -3000) + number).toISOString(),
         coordinates: opts.coordinates === null ? null : { latitude: opts.latitude ?? 10.0002,
           longitude: opts.longitude ?? 106, accuracyMeters: opts.accuracyMeters ?? 10 } },
     });
@@ -134,7 +178,11 @@ function setup(t, kind = 'NORMAL') {
   const confirm = (mode = 'NORMAL') => reopen().confirmCrewR4BeforePhotos(identity, bundle, rowKey, mode);
   const complete = (store = reopen()) => store.completeCrewR4Repair(identity, bundle, rowKey);
   return {
-    reopen, bundle, rowKey, identity, photos, signed, read, capture, confirm, complete, api,
+    reopen, bundle, rowKey, identity, photos, signed, read, capture, confirm, complete, api, registrationId,
+    lockClaims, verifyClaim, transfers, admissions,
+    failReading: error => { readError = error; },
+    beforeSignedDispatch: action => { syncAction = action; },
+    beforeDraftOpen: action => { openDraftAction = action; },
     failSigning: () => { signError = true; },
     failSaving: () => { writeError = true; },
     interruptPublish: () => { publishError = true; },
@@ -290,7 +338,20 @@ test('Fast Track uses checked pinned criteria and stores no after GPS across rel
   await saveFields(true, '301');
   await assert.rejects(ctx.confirm('FAST_TRACK'), /fast_track_not_eligible/);
   await saveFields(true, '300');
-  await ctx.confirm('FAST_TRACK');
+  const locked = await ctx.confirm('FAST_TRACK');
+  const { beforeLock } = locked.repair;
+  assert.equal(ctx.lockClaims.length, 1);
+  assert.ok(ctx.verifyClaim(ctx.lockClaims[0], beforeLock.signature));
+  const claim = JSON.parse(ctx.lockClaims[0]);
+  assert.equal(claim.scope.projectId, bundle.task.projectId);
+  assert.equal(claim.scope.localDefectId, locked.localDefectId);
+  assert.equal(claim.scope.deviceRegistrationId, ctx.registrationId);
+  assert.equal(claim.scope.clientResultId, locked.clientResultId);
+  assert.deepEqual(claim.captures.map(({ signedPayloadSha256 }) => signedPayloadSha256).sort(),
+    ctx.signed.map(({ proof }) => proof.descriptors[0].envelopeHash).sort());
+  assert.deepEqual((await ctx.confirm('FAST_TRACK')).repair.beforeLock, beforeLock);
+  assert.equal(ctx.lockClaims.length, 1);
+  assert.equal(await ctx.reopen().observeCrewR4LockedBeforeLoss(identity, bundle, locked), null);
   await ctx.complete();
   await assert.rejects(ctx.capture(4, 'after'), /crew_repair_mode_invalid/);
   const resumed = await ctx.capture(4, 'after', { omitGps: true });
@@ -300,6 +361,119 @@ test('Fast Track uses checked pinned criteria and stores no after GPS across rel
   assert.equal(resumed.captures[3].operation.crewCapture.latitude, null);
   assert.equal(resumed.captures[3].operation.crewCapture.longitude, null);
   assert.equal(resumed.captures[3].operation.crewCapture.accuracyMeters, null);
+
+  const work = ctx.reopen();
+  const observe = draft => work.observeCrewR4LockedBeforeLoss(identity, bundle, draft);
+  const entry = { kind: 'FAST_TRACK', code: 'POTHOLE', clientResultId: resumed.clientResultId, localDefectId: resumed.localDefectId,
+    before: resumed.captures.slice(0, 3).map(capture => capture.evidence), after: [resumed.captures.at(-1).evidence] };
+  const submitPhotos = (allowLockedBeforeCancellation, source = entry) =>
+    work.verifyAndUploadCrewR4WorkPhotos(identity, bundle, resumed, source, undefined, { allowLockedBeforeCancellation });
+  ctx.failReading(Error('MEDIA_KEY_RECOVERY_REQUIRED'));
+  await assert.rejects(observe(resumed), /MEDIA_KEY_RECOVERY_REQUIRED/);
+  await assert.rejects(submitPhotos(true), /MEDIA_KEY_RECOVERY_REQUIRED/);
+  assert.equal(ctx.admissions.length, 0);
+  ctx.failReading(undefined);
+  ctx.photos.set('photo:1', Uint8Array.from([255, 216, 255, 77]));
+  assert.equal(await observe(resumed), 'BEFORE_FILE_CORRUPTED');
+  ctx.photos.delete('photo:1');
+  assert.equal(await observe(resumed), 'BEFORE_FILE_LOST');
+  const historical = structuredClone(resumed);
+  delete historical.repair.beforeLock;
+  delete historical.repair.beforeLockSubject;
+  assert.equal(await observe(historical), 'BEFORE_FILE_LOST');
+  await assert.rejects(work.verifyAndUploadCrewR4WorkPhotos(identity, bundle, historical, entry, undefined,
+    { allowLockedBeforeCancellation: true }), /media_path_invalid/);
+  await assert.rejects(observe({
+    ...resumed, repair: { ...resumed.repair, beforeLock: { ...beforeLock, signature: Buffer.alloc(64).toString('base64') } },
+  }), /incident_lock_invalid/);
+  await assert.rejects(submitPhotos(true, { ...entry, localDefectId: randomUUID() }), /media_path_invalid/);
+  assert.equal(ctx.admissions.length, 0);
+  await assert.rejects(submitPhotos(false), /crew_r4_locked_before_unreadable/);
+  assert.equal(ctx.transfers[0].lostBefore.cancel, false);
+  const uploaded = await submitPhotos(true);
+  assert.deepEqual(uploaded.map(({ captureOriginId }) => captureOriginId),
+    [...entry.before, ...entry.after].map(({ captureOriginId }) => captureOriginId));
+  assert.equal(uploaded[0].fileId, ctx.transfers[1].fileId);
+  assert.equal(ctx.transfers[1].lostBefore.cancel, true);
+  assert.equal(ctx.transfers[1].bytes, undefined);
+  assert.deepEqual((await ctx.read()).repair.beforeLock, beforeLock);
+  assert.deepEqual((await ctx.read()).captures, resumed.captures);
+});
+
+test('PM11 condition evidence restarts by exact incident attempt and verifies only new signed GPS photos', async (t) => {
+  const ctx = setup(t, 'FIELD');
+  const { identity, bundle, registrationId } = ctx;
+  const incident = {
+    incidentId: randomUUID(), verificationAttemptId: randomUUID(), state: 'VERIFY_REQUIRED',
+    actions: ['SUBMIT_VERIFICATION'], requestedAt: new Date(Date.now() - 30_000).toISOString(),
+    point: { latitude: 10, longitude: 106 },
+  };
+  const stage = (number, { capturedAt, coordinates, assertCurrent } = {}) => {
+    const uri = 'condition:' + number;
+    ctx.photos.set(uri, Uint8Array.from([255, 216, 255, number]));
+    return ctx.reopen().stageCrewR4ConditionPhoto({
+      identity, bundle, incident, registrationId, photo: { uri }, assertCurrent,
+      metadata: { capturedAt: capturedAt ?? new Date(Date.now() - 1000).toISOString(),
+        coordinates: coordinates ?? { latitude: 10.0002, longitude: 106, accuracyMeters: 60 } },
+    });
+  };
+  await ctx.capture(10);
+  const original = await ctx.read();
+  await assert.rejects(stage(10), /photo_set_incomplete/);
+  await assert.rejects(stage(11, { capturedAt: new Date(Date.now() - 31_000).toISOString() }), /crew_capture_time_invalid/);
+  await assert.rejects(stage(12, { coordinates: { latitude: 10.001, longitude: 106, accuracyMeters: 1 } }), /gps_invalid/);
+  await assert.rejects(stage(13, { coordinates: { latitude: 10, longitude: 106, accuracyMeters: 61 } }), /gps_invalid/);
+  await assert.rejects(stage(14, { assertCurrent: () => { throw Error('route_changed'); } }), /route_changed/);
+  assert.equal(ctx.signed.length, 1);
+  ctx.interruptPublish();
+  await assert.rejects(stage(15), /interrupted_after_signing/);
+  const previousBytes = ctx.signed[1].body;
+  ctx.resume();
+  const restarted = ctx.reopen();
+  assert.equal(await restarted.recoverCrewR4ConditionDraft(identity, bundle, {
+    ...incident, verificationAttemptId: randomUUID(),
+  }), null);
+  assert.equal(await restarted.recoverCrewR4ConditionDraft(identity, bundle, {
+    ...incident, incidentId: randomUUID(),
+  }), null);
+  let routeOpen = true;
+  const guard = () => { if (!routeOpen) throw Error('route_changed'); };
+  ctx.beforeDraftOpen(() => { routeOpen = false; });
+  await assert.rejects(restarted.recoverCrewR4ConditionDraft(identity, bundle, incident, guard), /route_changed/);
+  ctx.beforeDraftOpen(() => {});
+  assert.equal((await restarted.readCrewR4ConditionDraft(identity, bundle, incident)).pendingCapture.capture.phase, 'condition');
+  const recovered = await restarted.recoverCrewR4ConditionDraft(identity, bundle, incident);
+  assert.equal(recovered.captures.length, 1);
+  assert.equal(recovered.captures[0].phase, 'condition');
+  assert.equal(ctx.signed[1].body, previousBytes);
+  assert.equal(ctx.signed.length, 2);
+  await assert.rejects(restarted.verifyAndUploadCrewR4ConditionPhotos(identity, bundle, incident, recovered), /photo_set_incomplete/);
+  await assert.rejects(stage(15), /photo_set_incomplete/);
+  for (const number of [16, 17, 18, 19]) await stage(number);
+  await assert.rejects(stage(20), /photo_set_incomplete/);
+  const current = await restarted.readCrewR4ConditionDraft(identity, bundle, incident);
+  const { captureOriginId } = current.captures.at(-1).evidence;
+  routeOpen = true;
+  ctx.beforeDraftOpen(() => { routeOpen = false; });
+  await assert.rejects(restarted.removeCrewR4ConditionPhoto(identity, bundle, incident, captureOriginId, guard), /route_changed/);
+  ctx.beforeDraftOpen(() => {});
+  assert.deepEqual(await restarted.readCrewR4ConditionDraft(identity, bundle, incident), current);
+  const trimmed = await restarted.removeCrewR4ConditionPhoto(identity, bundle, incident, captureOriginId);
+  assert.equal(trimmed.captures.length, 4);
+  await assert.rejects(restarted.verifyAndUploadCrewR4ConditionPhotos(identity, bundle, incident, current), /crew_work_draft_changed/);
+  routeOpen = true;
+  ctx.beforeSignedDispatch(() => { routeOpen = false; });
+  await assert.rejects(restarted.verifyAndUploadCrewR4ConditionPhotos(identity, bundle, incident, trimmed, undefined, guard), /route_changed/);
+  assert.equal(ctx.admissions.length, 0);
+  routeOpen = true;
+  ctx.beforeSignedDispatch(() => {});
+  const uploaded = await restarted.verifyAndUploadCrewR4ConditionPhotos(identity, bundle, incident, trimmed, undefined, guard);
+  assert.deepEqual(uploaded.map(({ fileId }) => fileId), ctx.transfers.map(({ fileId }) => fileId));
+  assert.ok(ctx.admissions.every(({ purpose, clientResultId }) =>
+    purpose === 'CURRENT_CONDITION' && clientResultId === incident.verificationAttemptId));
+  assert.ok(ctx.transfers.every(({ purpose, bytes, lostBefore }) => purpose === 'CURRENT_CONDITION' && bytes.length && !lostBefore));
+  assert.deepEqual(await ctx.read(), original);
+  assert.equal((await restarted.listCrewR4WorkDrafts(identity, bundle)).length, 1);
 });
 
 test('PM12 Fast Track uses the same decimal measurements before locking the signed photo set', async (t) => {

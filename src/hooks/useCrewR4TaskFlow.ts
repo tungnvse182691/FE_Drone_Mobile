@@ -23,6 +23,7 @@ import {
   serializeCrewR4ResultBatch,
   submitCrewTaskResultBatchR4,
   submitNormalCrewTaskR4,
+  type CrewR4Incident,
   type CrewR4ClassifiedError,
   type CrewR4PhotoEvidence,
   type CrewR4TaskDetail,
@@ -93,6 +94,11 @@ import {
   type CrewR4ResultAttempt,
   type CrewR4WorkSubmission,
 } from '../api/crewR4SubmissionJournal';
+import { hasCrewR4IncidentCommand, runCrewR4IncidentCommand } from '../api/crewR4IncidentJournal';
+import {
+  canCrewR4SubmitIncidentVerification, crewR4IncidentAllowsOriginal, crewR4IncidentResolvesEntry, findCrewR4IncidentCandidate,
+  isCrewR4IncidentOpen,
+} from '../api/crewR4Incidents';
 import { useAuthStore } from '../store/auth';
 import { crewReadGuard } from '../api/crewSafetyWorkflow';
 import {
@@ -100,17 +106,23 @@ import {
   completeCrewR4Repair,
   confirmCrewR4BeforePhotos,
   countCrewR4HistoricalDrafts,
+  observeCrewR4LockedBeforeLoss,
   crewR4WorkPhotoError,
   listCrewR4SubmittedPhotos,
   listCrewR4WorkDraftRows,
   listCrewR4WorkDrafts,
   readCrewR4SubmittedPhotoPreview,
   readCrewR4WorkDraft,
+  readCrewR4ConditionDraft,
   readCrewR4WorkPhotoPreview,
   recoverCrewR4WorkDraft,
   readCrewR4WorkFields,
+  recoverCrewR4ConditionDraft,
+  removeCrewR4ConditionPhoto,
   removeCrewR4WorkPhoto,
   stageCrewR4WorkPhoto,
+  stageCrewR4ConditionPhoto,
+  verifyAndUploadCrewR4ConditionPhotos,
   verifyAndUploadCrewR4WorkPhotos,
   writeCrewR4WorkDraft,
   writeCrewR4WorkFields,
@@ -959,6 +971,7 @@ export async function finalizeCrewTaskR4(params: {
   progress?: M08ProgressResponse;
   idempotencyKey?: string;
 }) {
+  if (params.progress?.incidents?.some(isCrewR4IncidentOpen)) throw Error('crew_incident_open');
   const kindUpper = params.kind.toUpperCase();
   if (kindUpper === 'NORMAL') {
     if (!params.progress) {
@@ -1011,6 +1024,7 @@ export interface SyncAndSubmitCrewTaskR4Params {
   /** Skip M09/M10 finalize (e.g. when submitting partial NORMAL entries before all pending items are done). */
   skipFinalize?: boolean;
   reconcileFirst?: boolean;
+  recoverIncidentOriginal?: boolean;
 }
 
 /**
@@ -1178,16 +1192,21 @@ export async function syncAndSubmitCrewTaskR4(params: SyncAndSubmitCrewTaskR4Par
     scoped = await readScopedCrewR4Progress(bundle, assertCurrent, previousAttempt.request.batchId);
     await save({ ...submission, receipts: readCrewR4DraftReceipts(submission, scoped.data) });
     const retryFileVersion = params.readRetryFileVersion;
-    if (retryFileVersion && !scoped.data.submitted && outstanding().length) {
+    const pendingReceipts = (submission.receipts ?? []).filter((receipt) => receipt.status === 'RETRY' ||
+      (params.recoverIncidentOriginal && receipt.status === 'REJECTED' && receipt.recoveryAction === 'CHECK_BEFORE_SOURCE' &&
+        receipt.code === 'photo_set_incomplete'));
+    if (retryFileVersion && !scoped.data.submitted && pendingReceipts.length) {
       const entries: M07ResultEntry[] = [];
       const fileVersions: CrewR4ResultAttempt['fileVersions'] = {};
-      for (const receipt of outstanding()) {
-        if (receipt.code !== 'file_not_ready') continue;
+      for (const receipt of pendingReceipts) {
+        const recovery = receipt.status === 'REJECTED';
+        if (!recovery && receipt.code !== 'file_not_ready') continue;
         const prior = submission.attempts?.findLast((attempt) =>
           attempt.request.entries.some((entry) => entry.clientResultId === receipt.clientResultId));
         const entry = prior?.request.entries.find((item) => item.clientResultId === receipt.clientResultId);
         const baseline = prior?.fileVersions[receipt.clientResultId];
         if (!entry || !baseline) continue;
+        if (recovery && !crewR4IncidentAllowsOriginal(scoped.data, entry)) continue;
         const updated: string[] = [];
         for (const photo of [...(entry.before ?? []), ...(entry.after ?? [])]) {
           const version = await retryFileVersion(photo);
@@ -1264,10 +1283,12 @@ function crewSyncScope(identity: QueueIdentity, bundle: M05CrewTaskBundleRespons
   return JSON.stringify([identity.partition, projectId, taskId, assignmentId, bundle.round]);
 }
 
-function allCrewDraftResultsAccepted(submission: CrewR4WorkSubmission, receivedIds: string[]) {
+function allCrewDraftResultsResolved(submission: CrewR4WorkSubmission, progress: M08ProgressResponse, kind: string) {
   return !!submission.entries.length && submission.entries.every((entry) =>
     submission.receipts?.some((receipt) => receipt.clientResultId === entry.clientResultId &&
-      receipt.status === 'ACCEPTED' && receipt.resultId && receivedIds.includes(receipt.resultId)));
+      (receipt.status === 'ACCEPTED' && receipt.resultId && progress.receivedIds.includes(receipt.resultId) ||
+        (receipt.status === 'REJECTED' && receipt.recoveryAction === 'CHECK_BEFORE_SOURCE' &&
+          crewR4IncidentResolvesEntry(progress, entry, kind)))));
 }
 
 async function restoreCrewWorkProgress(
@@ -1286,7 +1307,7 @@ async function restoreCrewWorkProgress(
     if (!draft.submission) continue;
     const receipts = readCrewR4DraftReceipts(draft.submission, scoped.data);
     const submission = { ...draft.submission, receipts };
-    const terminal = draft.terminal || allCrewDraftResultsAccepted(submission, scoped.data.receivedIds);
+    const terminal = draft.terminal || allCrewDraftResultsResolved(submission, scoped.data, bundle.task.kind);
     const updated = { ...draft, submission, terminal: terminal || undefined };
     if (JSON.stringify(updated) === JSON.stringify(draft)) continue;
     await writeCrewR4WorkDraft(identity, bundle, rowKey, updated, draft);
@@ -1332,6 +1353,11 @@ export interface UseCrewR4TaskFlowState {
   confirmBeforePhotos?: (rowKey: string, mode: CrewR4RepairMode) => Promise<CrewR4WorkDraft>;
   completeRepair?: (rowKey: string) => Promise<CrewR4WorkDraft>;
   describeWorkPhotoError?: typeof crewR4WorkPhotoError;
+  reportIncident?: (rowKey: string) => Promise<void>;
+  readConditionDraft?: (incident: CrewR4Incident) => Promise<{ captureIds: string[]; locked: boolean }>;
+  captureConditionPhoto?: (incident: CrewR4Incident, photo: CameraCapturedPicture, metadata?: CaptureMetadata) => Promise<void>;
+  removeConditionPhoto?: (incident: CrewR4Incident, captureOriginId: string) => Promise<void>;
+  submitConditionPhotos?: (incident: CrewR4Incident, onProgress?: (progress: CrewR4PhotoTransferProgress) => void) => Promise<void>;
   error: CrewR4ClassifiedError | null;
   notice: string | null;
   refresh: () => Promise<void>;
@@ -1345,6 +1371,8 @@ export interface UseCrewR4TaskFlowState {
     rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
+    allowLockedBeforeCancellation?: boolean;
+    recoverIncidentOriginal?: boolean;
     onProgress?: (progress: CrewR4SubmissionProgress) => void;
   }) => Promise<boolean>;
 }
@@ -1933,8 +1961,15 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       if (activeCrewSync.has(key)) throw Error('crew_work_busy');
       activeCrewSync.add(key);
       scope = key;
-      const drafts = await listCrewR4WorkDrafts(identity, bundle);
+      let drafts = await listCrewR4WorkDrafts(identity, bundle);
       work.assertCurrent();
+      if (drafts.some((draft) => !draft.terminal && draft.submission?.receipts?.some((receipt) =>
+        receipt.status === 'REJECTED' && receipt.recoveryAction === 'CHECK_BEFORE_SOURCE'))) {
+        const latest = await restoreCrewWorkProgress(identity, bundle, false, work.assertCurrent);
+        if (latest) setProgress(latest.data);
+        if (latest?.data.incidents?.some(isCrewR4IncidentOpen)) throw Error('crew_incident_open');
+        drafts = await listCrewR4WorkDrafts(identity, bundle);
+      }
       const result = await finishCrewWorkR4({
         bundle, drafts, journal: crewR4FinalJournal(identity, bundle),
         assertCurrent: work.assertCurrent,
@@ -2077,11 +2112,204 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     return completeCrewR4Repair(identity, bundle, rowKey);
   }), [getEditableWorkContext, updateWorkCaptureSet]);
 
+  const verificationSelection = (incident: CrewR4Incident) => {
+    if (!incident.verificationAttemptId) throw Error('incident_state_conflict');
+    return { operation: 'VERIFY' as const, incidentId: incident.incidentId, verificationAttemptId: incident.verificationAttemptId };
+  };
+
+  const recoverConditionDraft = useCallback(async (
+    { identity, bundle, assertCurrent }: ReturnType<typeof getWorkContext>, incident: CrewR4Incident,
+  ) => {
+    try {
+      const draft = await recoverCrewR4ConditionDraft(identity, bundle, incident, assertCurrent);
+      assertCurrent();
+      return draft;
+    } catch (error) {
+      assertCurrent();
+      const code = (error as Error)?.message;
+      if (code !== 'offline_session_changed' && code !== 'offline_verified_device_not_downloaded') throw error;
+      const stored = await readCrewR4ConditionDraft(identity, bundle, incident, assertCurrent);
+      assertCurrent();
+      if (!stored?.pendingCapture) throw error;
+      const device = await resolveRegisteredCrewR4Device(projectId, {
+        identity, expectedRegistrationId: stored.pendingCapture.capture.registrationId,
+      });
+      assertCurrent();
+      if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
+      const draft = await recoverCrewR4ConditionDraft(identity, bundle, incident, assertCurrent);
+      assertCurrent();
+      return draft;
+    }
+  }, [projectId]);
+
+  const readConditionDraft = useCallback(async (incident: CrewR4Incident) => {
+    const work = getWorkContext(true);
+    const { identity, bundle, assertCurrent } = work;
+    const locked = await hasCrewR4IncidentCommand(identity, bundle, verificationSelection(incident));
+    assertCurrent();
+    const draft = await recoverConditionDraft(work, incident);
+    assertCurrent();
+    return { captureIds: draft?.captures.map(({ evidence }) => evidence.captureOriginId) ?? [], locked };
+  }, [getWorkContext, recoverConditionDraft]);
+
+  const captureConditionPhoto = useCallback(async (
+    incident: CrewR4Incident, photo: CameraCapturedPicture, metadata?: CaptureMetadata,
+  ) => {
+    if (operationLock.current) throw Error('crew_work_busy');
+    operationLock.current = true;
+    try {
+      const { identity, bundle, assertCurrent } = getWorkContext(true);
+      const selection = verificationSelection(incident);
+      if (await hasCrewR4IncidentCommand(identity, bundle, selection)) throw Error('crew_incident_result_pending');
+      const { data } = await readScopedCrewR4Progress(bundle, assertCurrent);
+      const active = data.incidents?.find((item) => item.incidentId === selection.incidentId);
+      setProgress(data);
+      if (data.submitted || !active || active.verificationAttemptId !== selection.verificationAttemptId ||
+        !canCrewR4SubmitIncidentVerification(active)) throw Error('incident_state_conflict');
+      const journal = await openOfflineJournal(identity);
+      assertCurrent();
+      const source = await journal.readR4TaskSource(projectId, taskId);
+      assertCurrent();
+      if (!source || source.snapshotId !== bundle.snapshotId || source.assignmentId !== bundle.task.assignmentId ||
+        source.round !== bundle.round || source.taskVersion !== bundle.task.version) throw Error('offline_r4_source_required');
+      await stageCrewR4ConditionPhoto({
+        identity, bundle, incident: active, registrationId: source.deviceRegistrationId, photo, metadata, assertCurrent,
+      });
+      assertCurrent();
+    } finally {
+      operationLock.current = false;
+    }
+  }, [getWorkContext, projectId, taskId]);
+
+  const removeConditionPhoto = useCallback(async (incident: CrewR4Incident, captureOriginId: string) => {
+    if (operationLock.current) throw Error('crew_work_busy');
+    operationLock.current = true;
+    try {
+      const { identity, bundle, assertCurrent } = getWorkContext(true);
+      if (await hasCrewR4IncidentCommand(identity, bundle, verificationSelection(incident))) {
+        throw Error('crew_incident_result_pending');
+      }
+      assertCurrent();
+      const { data } = await readScopedCrewR4Progress(bundle, assertCurrent);
+      setProgress(data);
+      const active = data.incidents?.find((item) => item.incidentId === incident.incidentId);
+      if (data.submitted || !active || active.verificationAttemptId !== incident.verificationAttemptId ||
+        !canCrewR4SubmitIncidentVerification(active)) throw Error('incident_state_conflict');
+      await removeCrewR4ConditionPhoto(identity, bundle, active, captureOriginId, assertCurrent);
+      assertCurrent();
+    } finally {
+      operationLock.current = false;
+    }
+  }, [getWorkContext]);
+
+  const withIncidentWork = useCallback(async (
+    run: (work: ReturnType<typeof getWorkContext>) => ReturnType<typeof runCrewR4IncidentCommand>,
+    message: string,
+  ) => {
+    if (operationLock.current || !detectCrewR4Online()) return;
+    operationLock.current = true;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    let work: ReturnType<typeof getWorkContext> | undefined;
+    let scope: string | null = null;
+    try {
+      work = getWorkContext(true);
+      const key = crewSyncScope(work.identity, work.bundle);
+      if (activeCrewSync.has(key)) throw Error('crew_work_busy');
+      activeCrewSync.add(key);
+      scope = key;
+      const { progress } = await run(work);
+      work.assertCurrent();
+      setProgress(progress);
+      setNotice(message);
+    } catch (error) {
+      if (!mounted.current || (work && getTaskAccess() !== work.authority)) return;
+      setError(classifyCrewR4Error(error));
+      if (scope && work) {
+        try {
+          const refreshed = await restoreCrewWorkProgress(work.identity, work.bundle, false, work.assertCurrent);
+          if (refreshed) setProgress(refreshed.data);
+        } catch { /* Keep the durable intent for scoped readback. */ }
+      }
+    } finally {
+      if (scope) activeCrewSync.delete(scope);
+      operationLock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }, [getTaskAccess, getWorkContext]);
+
+  const reportIncident = useCallback((rowKey: string) => withIncidentWork(async (work) => {
+    const { identity, bundle, assertCurrent } = work;
+    const { round } = bundle;
+    if (!round) throw Error('crew_incident_scope_changed');
+    const draft = await readCrewR4WorkDraft(identity, bundle, rowKey);
+    assertCurrent();
+    if (!draft?.submission || draft.terminal || draft.repair?.mode !== 'FAST_TRACK' ||
+      !draft.repair.completedAt || !draft.captures[0]?.registrationId) throw Error('incident_source_unavailable');
+    const { submission, repair } = draft;
+    const device = await resolveRegisteredCrewR4Device(projectId, { identity, expectedRegistrationId: draft.captures[0].registrationId });
+    assertCurrent();
+    if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
+    return runCrewR4IncidentCommand({
+      identity, bundle, assertCurrent,
+      selection: { operation: 'REPORT', clientResultId: draft.clientResultId },
+      prepare: async (progress) => {
+        const candidate = findCrewR4IncidentCandidate({
+          bundle, progress, submission, lockedBeforeCaptureIds: repair.beforeCaptureIds, repairCompletedAt: repair.completedAt,
+        });
+        if (!candidate || candidate.entry.clientResultId !== draft.clientResultId) throw Error('incident_source_unavailable');
+        const reason = await observeCrewR4LockedBeforeLoss(identity, bundle, draft);
+        assertCurrent();
+        if (!reason) throw Error('incident_source_unavailable');
+        return { operation: 'REPORT', entry: candidate.entry, request: {
+          assignmentId: bundle.task.assignmentId, deviceId: device.deviceId, round,
+          batchId: candidate.batchId, clientResultId: candidate.entry.clientResultId, reason,
+          beforeCaptureOriginIds: repair.beforeCaptureIds,
+          ...(repair.beforeLock ? { beforeLock: repair.beforeLock } : {}),
+        } };
+      },
+    });
+  }, 'Đã báo sự cố và đối soát với máy chủ.'), [projectId, withIncidentWork]);
+
+  const submitConditionPhotos = useCallback((incident: CrewR4Incident, onProgress?: (progress: CrewR4PhotoTransferProgress) => void) =>
+    withIncidentWork(async ({ identity, bundle, assertCurrent }) => {
+      const selection = verificationSelection(incident);
+      const journal = await openOfflineJournal(identity);
+      assertCurrent();
+      const source = await journal.readR4TaskSource(projectId, taskId);
+      assertCurrent();
+      if (!source || source.snapshotId !== bundle.snapshotId || source.assignmentId !== bundle.task.assignmentId ||
+        source.round !== bundle.round || source.taskVersion !== bundle.task.version) throw Error('offline_r4_source_required');
+      const device = await resolveRegisteredCrewR4Device(projectId, { identity, expectedRegistrationId: source.deviceRegistrationId });
+      assertCurrent();
+      if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
+      return runCrewR4IncidentCommand({
+        identity, bundle, assertCurrent, selection,
+        prepare: async (progress) => {
+          const active = progress.incidents?.find((item) => item.incidentId === selection.incidentId);
+          if (progress.submitted || !active || active.verificationAttemptId !== selection.verificationAttemptId ||
+            !canCrewR4SubmitIncidentVerification(active)) throw Error('incident_state_conflict');
+          const draft = await recoverCrewR4ConditionDraft(identity, bundle, active, assertCurrent);
+          assertCurrent();
+          if (!draft) throw Error('photo_set_incomplete');
+          const photos = await verifyAndUploadCrewR4ConditionPhotos(identity, bundle, active, draft, onProgress, assertCurrent);
+          assertCurrent();
+          return { operation: 'VERIFY', request: {
+            assignmentId: bundle.task.assignmentId, deviceId: device.deviceId,
+            verificationAttemptId: selection.verificationAttemptId, photos,
+          } };
+        },
+      });
+    }, 'Đã gửi ảnh hiện trạng. Theo dõi kết quả xem xét của PM.'), [projectId, taskId, withIncidentWork]);
+
   const submitWorkResult = useCallback(async (params: {
     entries: M07ResultEntry[];
     rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
+    allowLockedBeforeCancellation?: boolean;
+    recoverIncidentOriginal?: boolean;
     onProgress?: (progress: CrewR4SubmissionProgress) => void;
   }) => {
     if (busy || operationLock.current) return false;
@@ -2120,23 +2348,34 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
 
       let deviceVerified = false;
       let transfer: CrewR4PhotoTransferProgress | undefined;
+      const verifyDevice = async () => {
+        if (deviceVerified) return;
+        const expectedRegistrationId = draft.captures[0]?.registrationId;
+        const device = await resolveRegisteredCrewR4Device(projectId, { identity: work.identity, expectedRegistrationId });
+        assertCurrent();
+        if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
+        deviceVerified = true;
+      };
+      if (params.allowLockedBeforeCancellation) {
+        if (draft.repair?.mode !== 'FAST_TRACK' || !draft.repair.completedAt) throw Error('incident_source_unavailable');
+        const { data } = await readScopedCrewR4Progress(bundle, assertCurrent);
+        setProgress(data);
+        if (data.submitted || !Array.isArray(data.incidents)) throw Error('crew_incident_unavailable');
+      }
+      const uploadPhotos = (entry: M07ResultEntry) =>
+        verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry, (progress) => {
+          transfer = progress;
+          params.onProgress?.(progress);
+        }, { allowLockedBeforeCancellation: params.allowLockedBeforeCancellation, assertCurrent });
+      let retriedPhotos: Awaited<ReturnType<typeof uploadPhotos>> | undefined;
       const result = await syncAndSubmitCrewTaskR4({
         bundle, verifiedDeviceId: bundle.deviceId, etag, entries: submission.entries,
         lateReason: submission.lateReason, skipFinalize: true,
+        recoverIncidentOriginal: params.recoverIncidentOriginal,
         reconcileFirst: !!existing.submission && !existing.submission.attempts?.length,
         assertCurrent,
-        assertDevice: async () => {
-          if (deviceVerified) return;
-          const expectedRegistrationId = draft.captures[0]?.registrationId;
-          const device = await resolveRegisteredCrewR4Device(projectId, { identity: work.identity, expectedRegistrationId });
-          assertCurrent();
-          if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
-          deviceVerified = true;
-        },
-        resolvePhotos: entry => verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry, progress => {
-          transfer = progress;
-          params.onProgress?.(progress);
-        }),
+        assertDevice: verifyDevice,
+        resolvePhotos: uploadPhotos,
         onSubmitting: () => params.onProgress?.({ phase: 'submitting', transfer }),
         readRetryFileVersion: async (photo) => {
           assertCurrent();
@@ -2148,6 +2387,15 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
             throw error;
           });
           assertCurrent();
+          if ((!metadata || metadata.status !== 'VERIFIED') && params.allowLockedBeforeCancellation) {
+            const entry = submission.entries.find(({ before, after }) =>
+              [...(before ?? []), ...(after ?? [])].some((item) => item.captureOriginId === photo.captureOriginId));
+            if (!entry) return null;
+            await verifyDevice();
+            retriedPhotos ??= await uploadPhotos(entry);
+            return retriedPhotos.find((item) => item.captureOriginId === photo.captureOriginId &&
+              item.fileId === photo.fileId)?.fileVersion ?? null;
+          }
           if (!metadata || metadata.id !== photo.fileId || metadata.status !== 'VERIFIED' ||
             metadata.checksumSha256 !== capture.vault.checksumSha256 || metadata.sizeBytes !== capture.vault.sizeBytes ||
             metadata.mediaType !== 'image/jpeg') return null;
@@ -2169,7 +2417,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       setEtag(result.etag ?? etag);
       const timing = draft.submission?.receipts?.find((receipt) => receipt.timing?.workLate || receipt.timing?.syncLate)?.timing;
       setNotice('Đã gửi kết quả và đối soát tiến độ.' + crewR4LateNotice(timing));
-      if (!params.skipFinalize && latest.pendingDefectIds.length === 0 && latest.pendingVerificationTargetIds.length === 0 &&
+      if (!params.skipFinalize && !latest.incidents?.some(isCrewR4IncidentOpen) &&
+        latest.pendingDefectIds.length === 0 && latest.pendingVerificationTargetIds.length === 0 &&
         !crewR4HasPendingWork(allDrafts)) {
         try {
           const finished = await finishCrewWorkR4({
@@ -2189,7 +2438,17 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       }
       return true;
     } catch (err) {
-      if (mounted.current && (!identity || sameQueueIdentity(identity))) setError(classifyCrewR4Error(err));
+      if (mounted.current && (!identity || sameQueueIdentity(identity))) {
+        const classified = classifyCrewR4Error(err);
+        setError(classified);
+        if (['photo_set_incomplete', 'crew_r4_locked_before_unreadable', 'crew_r4_retry_file_check_required'].includes(classified.code)) {
+          try {
+            const work = getWorkContext(true);
+            const latest = await restoreCrewWorkProgress(work.identity, work.bundle, false, work.assertCurrent);
+            if (latest) setProgress(latest.data);
+          } catch { /* The stored receipt remains available for the next scoped M08 read. */ }
+        }
+      }
       return false;
     } finally {
       if (scope) activeCrewSync.delete(scope);
@@ -2224,6 +2483,11 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     removeWorkPhoto,
     confirmBeforePhotos,
     completeRepair,
+    reportIncident,
+    readConditionDraft,
+    captureConditionPhoto,
+    removeConditionPhoto,
+    submitConditionPhotos,
     describeWorkPhotoError: crewR4WorkPhotoError,
     error: visible ? error : null,
     notice: visible ? notice : null,

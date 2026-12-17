@@ -95,6 +95,21 @@ test('Android 9 admits only reported Keystore custody, permits fresh provisionin
 });
 test('C10BC offline transport preserves exact bytes and key after UNKNOWN_OUTCOME',async()=>{const h=setup();h.setError(Error('timeout'));await assert.rejects(h.w.dispatchOfflineIntent(h.record),/timeout/);assert.deepEqual(h.phases,['IN_FLIGHT','UNKNOWN_OUTCOME']);h.setError(null);const r=await h.w.dispatchOfflineIntent({...h.record,phase:'UNKNOWN_OUTCOME'});assert.equal(r.phase,'RECEIVED');assert.equal(h.calls[0].data,h.calls[1].data);assert.equal(h.calls[0].headers.get('Idempotency-Key'),h.record.key);assert.equal(h.calls[1].headers.get('Idempotency-Key'),h.record.key);});
 
+test('signed capture rechecks route access after journaling and before POST', async () => {
+  const h = setup();
+  const record = { ...h.record, path: `/projects/${h.project}/offline/sync`, proof: { kind: 'signed-crew-capture-v3-batch' } };
+  await assert.rejects(h.w.dispatchOfflineIntent(record, h.i, undefined, undefined, () => {
+    assert.deepEqual(h.phases, ['IN_FLIGHT']);
+    throw Error('route_changed');
+  }), /route_changed/);
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.phases, ['IN_FLIGHT', 'UNKNOWN_OUTCOME']);
+  const sent = await h.w.dispatchOfflineIntent({ ...record, phase: 'UNKNOWN_OUTCOME' }, h.i, undefined, undefined, () => {});
+  assert.equal(sent.phase, 'RECEIVED');
+  assert.equal(h.calls[0].data, record.body);
+  assert.equal(h.calls[0].headers.get('Idempotency-Key'), record.key);
+});
+
 test('FIELD sender reads latest durable row and rejects changed bytes or foreign kind before HTTP',async()=>{
  const h=setup(),originId=randomUUID(),taskId=randomUUID(),assignmentId=randomUUID();let sent=0;
  const descriptor={originId,effectId:originId,taskId,assignmentId,snapshotId:randomUUID(),kind:'FIELD_SUBMISSION'};

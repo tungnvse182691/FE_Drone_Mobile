@@ -58,6 +58,7 @@ export interface SendCrewCaptureBatchOptions {
    * Default false: an active IN_FLIGHT row is NEVER auto-flipped to UNKNOWN_OUTCOME.
    */
   recoverOrphanedInFlight?: boolean;
+  assertCurrent?: () => void;
 }
 
 const isResourceId = (v: unknown): v is string =>
@@ -364,6 +365,7 @@ export async function prepareSignedCrewCaptureBatch(
 export async function reconcileSignedCrewCaptureBatch(
   record: OfflineJournalRecord,
   authority: QueueIdentity = record.identity,
+  assertCurrent?: () => void,
 ): Promise<OfflineJournalRecord> {
   if (authority !== record.identity && !sameOfflinePartition(record.identity, authority)) {
     throw Error('offline_session_changed');
@@ -374,6 +376,7 @@ export async function reconcileSignedCrewCaptureBatch(
   const received = record.receipt as OfflineBatchReceipt;
   validateBatch(received);
 
+  assertCurrent?.();
   const readback = await readOfflineResource<OfflineBatchReceipt>(
     authority,
     record.projectId,
@@ -413,6 +416,7 @@ export async function reconcileSignedCrewCaptureBatch(
       if (!v3TerminalState(b.state) || (!wasPending && (a.state !== b.state || a.code !== b.code))) {
         throw Error('offline_capture_v3_readback_mismatch');
       }
+      assertCurrent?.();
       const origin = await readOfflineResource<OfflineItemReceipt>(authority, record.projectId, 'origins', String(d.originId));
       crewReadGuard(authority);
       if (!origin || !isUncommittedV3Item(origin, d) || origin.state !== b.state || origin.code !== b.code ||
@@ -446,6 +450,7 @@ export async function sendSignedCrewCaptureBatch(
     throw Error('offline_session_changed');
   }
   crewReadGuard(authority);
+  options.assertCurrent?.();
   sourceCaptureDescriptors(record);
 
   const sendKey = `${authority.partition}:${record.projectId}:${record.id}`;
@@ -458,6 +463,7 @@ export async function sendSignedCrewCaptureBatch(
     const journal = await openOfflineJournal(authority);
     const rows = await journal.list();
     crewReadGuard(authority);
+    options.assertCurrent?.();
     const regId = String(record.proof.registrationId ?? '');
     if (rows.some((r) => r.projectId === record.projectId && r.proof.kind === 'revocation' && r.proof.registrationId === regId)) {
       throw Error('offline_device_revocation_requires_online_check');
@@ -475,7 +481,7 @@ export async function sendSignedCrewCaptureBatch(
     }
 
     if (current.phase === 'RECONCILED') return current;
-    if (current.phase === 'RECEIVED') return await reconcileSignedCrewCaptureBatch(current, authority);
+    if (current.phase === 'RECEIVED') return await reconcileSignedCrewCaptureBatch(current, authority, options.assertCurrent);
     if (current.phase === 'IN_FLIGHT') {
       if (options.recoverOrphanedInFlight !== true) {
         throw Error('offline_capture_v3_in_flight_active');
@@ -486,9 +492,10 @@ export async function sendSignedCrewCaptureBatch(
       throw Error('offline_capture_v3_phase_invalid');
     }
 
-    const received = await dispatchOfflineIntent(current, authority);
+    options.assertCurrent?.();
+    const received = await dispatchOfflineIntent(current, authority, undefined, undefined, options.assertCurrent);
     crewReadGuard(authority);
-    return await reconcileSignedCrewCaptureBatch(received, authority);
+    return await reconcileSignedCrewCaptureBatch(received, authority, options.assertCurrent);
   } finally {
     inFlightV3SendKeys.delete(sendKey);
   }

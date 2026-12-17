@@ -131,7 +131,8 @@ export async function requireOfflineNativeAcceptance(identity:QueueIdentity,capa
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */
 export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>,
-  expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]}):Promise<OfflineJournalRecord> {
+  expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]},
+  assertBeforeTransport?:()=>void):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
   await requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   const base=offlineProjectPath(record.projectId);
@@ -147,6 +148,7 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
     : await journal.transition(record,'IN_FLIGHT');
   try {
     crewReadGuard(authority);
+    assertBeforeTransport?.();
     const r=await apiClient.post(record.path,record.body,{
       headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data]});
     crewReadGuard(authority);

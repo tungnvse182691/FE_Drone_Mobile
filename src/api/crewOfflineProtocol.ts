@@ -210,7 +210,7 @@ export async function describeOfflineOperation(input:OfflineRecord,sha:Sha256):P
   if(typeof c.round!=='number'||!Number.isSafeInteger(c.round)||c.round<1)return fail();
   if(typeof c.sizeBytes!=='number'||!Number.isSafeInteger(c.sizeBytes)||c.sizeBytes<=0||c.sizeBytes>20*1024*1024)return fail();
   if(typeof c.checksumSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.checksumSha256))return fail();
-  if(c.purpose!=='BEFORE'&&c.purpose!=='AFTER')return fail();
+  if(c.purpose!=='BEFORE'&&c.purpose!=='AFTER'&&c.purpose!=='CURRENT_CONDITION')return fail();
   if(c.mediaType!=='image/jpeg'&&c.mediaType!=='image/png')return fail();
   if(typeof c.capturedAt!=='string'||Date.parse(c.capturedAt)<=Date.parse('0001-01-01T00:00:00Z'))return fail();
   const allGpsNull=c.latitude===null&&c.longitude===null&&c.accuracyMeters===null;

@@ -74,7 +74,8 @@ export function readCrewR4DraftReceipts(submission: CrewR4WorkSubmission, progre
 }
 
 export function withCrewFieldProgress(bundle: M05CrewTaskBundleResponse, progress: M08ProgressResponse, drafts: WorkDraft[]) {
-  if (bundle.task.kind !== 'FIELD' || progress.submitted || progress.pendingVerificationTargetIds.length) return progress;
+  if (bundle.task.kind !== 'FIELD' || progress.submitted || progress.pendingVerificationTargetIds.length ||
+    Array.isArray(progress.incidents)) return progress;
 
   // The old M08 returns an empty pending list for FIELD. Count proven target identities from
   // the matching round and batch receipts. An unrelated accepted result cannot satisfy a point.
@@ -184,6 +185,9 @@ export async function finishCrewWorkR4(options: {
     return { progress, etag: scoped.etag, completion: null };
   }
 
+  if (progress.incidents?.some(incident => incident.state !== 'CONCLUDED' && incident.state !== 'RECOVERED')) {
+    throw Error('crew_incident_open');
+  }
   if (progress.nextRound != null || progress.pendingDefectIds.length || progress.pendingVerificationTargetIds.length ||
     (!resultIds.length && kind !== 'SURVEY')) throw Error('crew_results_pending');
   const etag = scoped.etag ?? progress.version;

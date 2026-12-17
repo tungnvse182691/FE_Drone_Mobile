@@ -25,12 +25,17 @@ import {
   isCrewR4MeasurementField,
   readCrewR4Measurements,
   validateCrewPhotoSet,
+  type CrewR4Incident,
   type CrewR4MeasurementField,
   type CrewR4TaskDetail,
   type M07Receipt,
   type M07ResultEntry,
   type M08ProgressResponse,
 } from '../../api/crewTaskR4Api';
+import {
+  canCrewR4SubmitIncidentVerification, crewR4CurrentConditionError, crewR4IncidentAllowsOriginal,
+  findCrewR4IncidentCandidate, isCrewR4IncidentOpen,
+} from '../../api/crewR4Incidents';
 import type { CrewR4StoredBundleRecord } from '../../api/crewTaskR4BundleStore';
 import {
   crewR4WorkCaptureLocationError, crewR4WorkPhotoError, crewR4WorkPhotoMax, isCrewR4LegacyRepairDraft,
@@ -42,6 +47,14 @@ import { CREW_SYNC } from '../../constants/routes';
 import { crewTaskKindPresentation, crewTaskScopeLabel } from './crewHomeTones';
 import { CrewSubmissionProgress } from './CrewSubmissionProgress';
 import { CrewTaskMap } from './CrewTaskMap';
+
+const INCIDENT_STATUS_LABEL: Record<CrewR4Incident['state'], string> = {
+  OPEN: 'Đã báo sự cố. Chờ PM yêu cầu xác minh.',
+  VERIFY_REQUIRED: 'Cần chụp ảnh hiện trạng.',
+  REVIEW_REQUIRED: 'Đã gửi ảnh hiện trạng. Chờ PM xem xét.',
+  CONCLUDED: 'PM đã kết luận sự cố.',
+  RECOVERED: 'Máy chủ đã tiếp nhận lại hồ sơ gốc.',
+};
 
 function CrewR4WorkCamera({ onClose, shooting, ...props }: React.ComponentProps<typeof ViewFinder> & {
   onClose: () => void;
@@ -409,6 +422,17 @@ export function CrewR4TaskWorkflowPanel({
   const [mapOpen, setMapOpen] = useState(false);
   const [cameraPhase, setCameraPhase] = useState<'before' | 'after' | null>(null);
   const [cameraShooting, setCameraShooting] = useState(false);
+  const [conditionSelection, setConditionSelection] = useState<string | null>(null);
+  const [conditionCamera, setConditionCamera] = useState<string | null>(null);
+  const [conditionDraft, setConditionDraft] = useState<{
+    scope: string; captureIds: string[]; locked: boolean;
+  } | null>(null);
+  const [conditionError, setConditionError] = useState<{ scope: string; message: string } | null>(null);
+  const [conditionBusy, setConditionBusy] = useState(false);
+  const [conditionShooting, setConditionShooting] = useState(false);
+  const [conditionTransfer, setConditionTransfer] = useState<{
+    scope: string; progress: CrewR4SubmissionProgress;
+  } | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoLock = useRef(false);
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
@@ -461,6 +485,75 @@ export function CrewR4TaskWorkflowPanel({
     ? flow.progress : null;
   const readback = detail && flow.progress?.taskId === taskId && flow.progress.assignmentId === detail.assignmentId &&
     (detail.round == null || detail.round === flow.progress.round) ? flow.progress : null;
+  const incidents = readback?.incidents ?? [];
+  const incidentsOpen = incidents.some(isCrewR4IncidentOpen);
+  const conditionScopeFor = (incident: CrewR4Incident) =>
+    JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId, bundle?.round, bundle?.snapshotId,
+      incident.incidentId, incident.verificationAttemptId]);
+  const canOpenCondition = online && !!flow.bundleRecord?.offlineReady && !!bundle && bundle.round === readback?.round &&
+    !!detail?.actions.includes('WORK') && !!flow.readConditionDraft;
+  const conditionIncident = canOpenCondition
+    ? incidents.find((incident) => conditionScopeFor(incident) === conditionSelection && canCrewR4SubmitIncidentVerification(incident))
+    : undefined;
+  const conditionScope = conditionIncident ? conditionScopeFor(conditionIncident) : null;
+  const activeConditionDraft = conditionScope && conditionDraft?.scope === conditionScope ? conditionDraft : null;
+  const activeConditionError = conditionScope && conditionError?.scope === conditionScope ? conditionError.message : null;
+  const conditionCameraOpen = !!conditionScope && conditionCamera === conditionScope;
+  const conditionContextRef = useRef(conditionScope);
+  conditionContextRef.current = conditionScope;
+  const conditionLock = useRef(false);
+
+  useEffect(() => {
+    if (conditionScope) return;
+    setConditionCamera(null);
+    setConditionSelection(null);
+    setConditionDraft(null);
+    setConditionError(null);
+  }, [conditionScope]);
+
+  useEffect(() => {
+    if (!conditionCameraOpen) setConditionShooting(false);
+  }, [conditionCameraOpen]);
+
+  useEffect(() => {
+    if (!conditionIncident || !conditionScope || !flow.readConditionDraft) return;
+    let active = true;
+    void flow.readConditionDraft(conditionIncident).then((draft) => {
+      if (active) setConditionDraft({ scope: conditionScope, ...draft });
+    }, (error) => {
+      if (active) setConditionError({ scope: conditionScope, message: crewR4WorkPhotoError(error) });
+    });
+    return () => { active = false; };
+  }, [conditionScope, conditionIncident, flow.readConditionDraft]);
+
+  const changeConditionDraft = async (change: () => Promise<void>, closeCameraAfter = false) => {
+    if (!conditionScope || !conditionIncident || !flow.readConditionDraft || conditionLock.current) return;
+    conditionLock.current = true;
+    setConditionBusy(true);
+    setConditionError(null);
+    try {
+      await change();
+      if (closeCameraAfter && conditionContextRef.current === conditionScope) setConditionCamera(null);
+    } catch (error) {
+      if (conditionContextRef.current === conditionScope) {
+        setConditionError({ scope: conditionScope, message: crewR4WorkPhotoError(error) });
+      }
+    } finally {
+      try {
+        if (conditionContextRef.current === conditionScope) {
+          const draft = await flow.readConditionDraft(conditionIncident);
+          if (conditionContextRef.current === conditionScope) setConditionDraft({ scope: conditionScope, ...draft });
+        }
+      } catch (error) {
+        if (conditionContextRef.current === conditionScope) {
+          setConditionError({ scope: conditionScope, message: crewR4WorkPhotoError(error) });
+        }
+      } finally {
+        conditionLock.current = false;
+        setConditionBusy(false);
+      }
+    }
+  };
   const targets = (upperKind === 'FIELD' || upperKind === 'NORMAL' ? bundle?.verificationTargets ?? [] : [])
     .filter((target) => !progress || progress.pendingVerificationTargetIds.includes(target.pointId));
   const repairs = upperKind === 'NORMAL'
@@ -560,6 +653,16 @@ export function CrewR4TaskWorkflowPanel({
   const submissionError = rowSubmission && !sendingWork && !flow.busy ? flow.error : null;
   const verificationPending = submissionError?.code === 'crew_r4_verification_pending';
   const rejected = workDraft?.submission?.receipts?.find((receipt) => receipt.status === 'REJECTED');
+  const incidentCandidate = online && bundle && progress && workDraft?.submission && !workDraft.terminal &&
+    workDraft.repair?.mode === 'FAST_TRACK' && findCrewR4IncidentCandidate({
+      bundle, progress, submission: workDraft.submission, lockedBeforeCaptureIds: workDraft.repair.beforeCaptureIds,
+      repairCompletedAt: workDraft.repair.completedAt,
+    });
+  const canConfirmLostBefore = online && Array.isArray(progress?.incidents) && workDraft?.repair?.mode === 'FAST_TRACK' &&
+    !!workDraft.repair.completedAt && (submissionError?.code === 'crew_r4_locked_before_unreadable' ||
+      submissionError?.code === 'crew_r4_retry_file_check_required');
+  const canRecoverOriginal = online && progress && rejected?.recoveryAction === 'CHECK_BEFORE_SOURCE' &&
+    !workDraft?.terminal && workDraft?.submission?.entries.some((entry) => crewR4IncidentAllowsOriginal(progress, entry));
   const rejectionReason = rejected?.code === 'gps_invalid' && isNewDiscovery
     ? 'Kiểm tra GPS của ảnh và vị trí ghi nhận trong phạm vi tuyến được giao.'
     : receiptMeasurementReason(rejected) ?? (rejected?.code && Object.hasOwn(REJECTION_REASON_LABELS, rejected.code)
@@ -735,8 +838,9 @@ export function CrewR4TaskWorkflowPanel({
     void updatePhotoDraft(() => completeRepair(rowKey));
   };
 
-  const handleSubmitWorkspace = async () => {
-    if (!bundle || !workDraft || workDraft.terminal || !rowKey || rejected || legacyRepair || recoveringCapture || photoLock.current) return;
+  const handleSubmitWorkspace = async (options?: { allowLockedBeforeCancellation?: boolean; recoverIncidentOriginal?: boolean }) => {
+    if (!bundle || !workDraft || workDraft.terminal || !rowKey || (rejected && !options?.recoverIncidentOriginal) ||
+      legacyRepair || recoveringCapture || photoLock.current) return;
     if (!await ensureFieldsSaved()) return;
     setWorkspaceError(null);
     const submit = async (entries: M07ResultEntry[]) => {
@@ -744,6 +848,7 @@ export function CrewR4TaskWorkflowPanel({
       setWorkAction('submit');
       setSubmissionProgress((previous) => previous?.scope === rowScope ? previous : { scope: rowScope, progress: null });
       const sent = await flow.submitWorkResult({ entries, rowKey, skipFinalize: upperKind === 'SURVEY' || isNewDiscovery,
+        ...options,
         onProgress: progress => setSubmissionProgress({ scope: rowScope, progress }),
       }).finally(() => setWorkAction(null));
       if (sent) {
@@ -862,6 +967,26 @@ export function CrewR4TaskWorkflowPanel({
 
   const foreground = mapOpen ? (
     <CrewTaskMap projectId={projectId} taskId={taskId} onBack={() => setMapOpen(false)} />
+  ) : conditionCameraOpen && conditionIncident && flow.captureConditionPhoto ? (
+    <CrewR4WorkCamera
+      key={conditionScope}
+      taskKey={conditionScope!}
+      appearance="crew"
+      defectType="Ảnh hiện trạng"
+      shooting={conditionShooting}
+      onShootingChange={setConditionShooting}
+      disabled={conditionBusy || flow.busy || !activeConditionDraft || activeConditionDraft.locked}
+      freshLocationOnCapture
+      validateCapture={({ coordinates, capturedAt }) => {
+        const code = crewR4CurrentConditionError(conditionIncident, coordinates ? { ...coordinates, capturedAt } : null);
+        return code ? crewR4WorkPhotoError(Error(code)) : null;
+      }}
+      onCapture={(photo, metadata) => {
+        const capture = flow.captureConditionPhoto;
+        if (capture) void changeConditionDraft(() => capture(conditionIncident, photo, metadata), true);
+      }}
+      onClose={() => setConditionCamera(null)}
+    />
   ) : bundle && detail && cameraPhase && rowKey && !photoLocked && (cameraPhase === 'before' ? !repair : repair?.completedAt) ? (
     <CrewR4WorkCamera
       key={cameraTaskKey}
@@ -883,6 +1008,9 @@ export function CrewR4TaskWorkflowPanel({
 
   const closeForeground = () => {
     if (mapOpen) setMapOpen(false);
+    else if (conditionCameraOpen) {
+      if (!conditionBusy && !conditionShooting) setConditionCamera(null);
+    }
     else closeCamera();
   };
 
@@ -909,11 +1037,6 @@ export function CrewR4TaskWorkflowPanel({
               {flow.error.message}
             </Text>
           </View>
-          {flow.error.correlationId ? (
-            <Text style={[typography.caption, styles.muted]} selectable>
-              Mã đối soát: {flow.error.correlationId}
-            </Text>
-          ) : null}
           <Button
             appearance="warm"
             variant="primary"
@@ -932,6 +1055,89 @@ export function CrewR4TaskWorkflowPanel({
           <Text style={[typography.bodyMd, styles.noticeText]} accessibilityLiveRegion="polite">
             {flow.notice}
           </Text>
+        </Card>
+      ) : null}
+
+      {incidents.length ? (
+        <Card style={styles.card}>
+          <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>Sự cố ảnh trước sửa</Text>
+          {incidents.map((incident) => {
+            const defectLabel = defectTypeLabel(incident.code);
+            return (
+              <View key={incident.incidentId} style={styles.card}>
+                <Text style={typography.bodyMd}>
+                  {defectLabel === incident.code ? 'Hạng mục sửa chữa' : defectLabel} · {INCIDENT_STATUS_LABEL[incident.state]}
+                </Text>
+                {incident.state === 'CONCLUDED' && incident.decision === 'NEEDS_NORMAL' ? (
+                  <Text style={[typography.caption, styles.muted]}>Hạng mục cần xử lý theo quy trình sửa chữa theo kế hoạch.</Text>
+                ) : null}
+                {canOpenCondition && canCrewR4SubmitIncidentVerification(incident) &&
+                  conditionScope !== conditionScopeFor(incident) ? (
+                  <Button appearance="warm" variant="secondary" title="Mở bộ ảnh hiện trạng" disabled={flow.busy || conditionBusy}
+                    onPress={() => { setConditionSelection(conditionScopeFor(incident)); }} />
+                ) : null}
+              </View>
+            );
+          })}
+          {conditionIncident && conditionScope ? (
+            <View style={styles.card}>
+              <Text style={[typography.caption, styles.muted]}>Chụp 3–5 ảnh mới trong phạm vi 60 m quanh điểm PM yêu cầu.</Text>
+              {activeConditionDraft ? (
+                <>
+                  <Text accessibilityLiveRegion="polite" style={typography.bodyMd}>
+                    {activeConditionDraft.captureIds.length} ảnh hiện trạng trên máy
+                  </Text>
+                  {activeConditionDraft.locked ? (
+                    <Text style={[typography.caption, styles.muted]}>Yêu cầu gửi đã được lưu. Đối soát trước khi tiếp tục.</Text>
+                  ) : (
+                    <>
+                      {activeConditionDraft.captureIds.length ? (
+                        <View style={styles.choiceRow}>
+                          {activeConditionDraft.captureIds.map((id, index) => (
+                            <Button key={id} appearance="warm" variant="text" title={`Bỏ ảnh ${index + 1}`}
+                              disabled={conditionBusy || flow.busy || !flow.removeConditionPhoto} onPress={() => {
+                                const remove = flow.removeConditionPhoto;
+                                if (remove) void changeConditionDraft(() => remove(conditionIncident, id));
+                              }} />
+                          ))}
+                        </View>
+                      ) : null}
+                      <Button appearance="warm" variant="secondary" title="Chụp ảnh hiện trạng"
+                        disabled={conditionBusy || flow.busy || !flow.captureConditionPhoto || activeConditionDraft.captureIds.length >= 5}
+                        onPress={() => { Keyboard.dismiss(); setConditionCamera(conditionScope); }} />
+                    </>
+                  )}
+                  <Button appearance="warm" variant="primary"
+                    title={activeConditionDraft.locked ? 'Đối soát lượt gửi ảnh' : 'Gửi ảnh hiện trạng'}
+                    disabled={conditionBusy || flow.busy || !flow.submitConditionPhotos ||
+                      (!activeConditionDraft.locked && activeConditionDraft.captureIds.length < 3)}
+                    onPress={() => {
+                      const submit = flow.submitConditionPhotos;
+                      if (submit) void changeConditionDraft(() => submit(conditionIncident,
+                        (progress) => setConditionTransfer({ scope: conditionScope, progress })));
+                    }} />
+                </>
+              ) : !activeConditionError ? (
+                <View style={styles.row}>
+                  <ActivityIndicator color={colors.secondary} />
+                  <Text style={[typography.caption, styles.muted]} accessibilityLiveRegion="polite">Đang đọc bộ ảnh trên máy…</Text>
+                </View>
+              ) : null}
+              {activeConditionError ? <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>{activeConditionError}</Text> : null}
+              {!activeConditionDraft && activeConditionError ? (
+                <Button appearance="warm" variant="text" title="Đọc lại bộ ảnh"
+                  disabled={conditionBusy || flow.busy} onPress={() => { void changeConditionDraft(async () => {}); }} />
+              ) : null}
+              {conditionBusy && conditionTransfer?.scope === conditionScope ? (
+                <CrewSubmissionProgress progress={conditionTransfer.progress} running />
+              ) : null}
+            </View>
+          ) : null}
+          <Button appearance="warm" variant="text" title="Làm mới tiến độ sự cố"
+            disabled={!online || flow.busy || conditionBusy || sendingWork}
+            onPress={() => {
+              void flow.loadProgress().then(() => setDraftReadRevision((revision) => revision + 1));
+            }} />
         </Card>
       ) : null}
 
@@ -1445,9 +1651,24 @@ export function CrewR4TaskWorkflowPanel({
                           Hồ sơ cũ đã có ảnh sau sửa. Bản gốc được giữ chỉ đọc. Báo trưởng nhóm để đối soát.
                         </Text>
                       ) : rejected ? (
-                        <Text style={[typography.caption, styles.errorText]} accessibilityRole="alert">
-                          {'Máy chủ đã từ chối hồ sơ. ' + (rejectionReason ? rejectionReason + ' ' : '') + 'Bản gốc được giữ chỉ đọc.'}
-                        </Text>
+                        <>
+                          <Text style={[typography.caption, styles.errorText]} accessibilityRole="alert">
+                            {'Máy chủ đã từ chối hồ sơ. ' + (rejectionReason ? rejectionReason + ' ' : '') + 'Bản gốc được giữ chỉ đọc.'}
+                          </Text>
+                          {incidentCandidate && flow.reportIncident ? (
+                            <Button appearance="warm" variant="secondary" title="Kiểm tra ảnh trước và báo sự cố"
+                              disabled={flow.busy || sendingWork || conditionBusy}
+                              onPress={() => { void flow.reportIncident?.(rowKey); }} />
+                          ) : null}
+                          {canRecoverOriginal ? (
+                            <Button appearance="warm" variant="secondary" title="Kiểm tra lại bộ ảnh gốc"
+                              disabled={flow.busy || sendingWork || conditionBusy}
+                              onPress={() => { void handleSubmitWorkspace({ recoverIncidentOriginal: true }); }} />
+                          ) : null}
+                          {submissionError && submissionError.code !== rejected.code ? (
+                            <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>{submissionError.message}</Text>
+                          ) : null}
+                        </>
                       ) : rowKey ? (
                         <>
                           {fieldsLoaded && !pending && !repair && requiresPinnedMeasurements && !pinnedMeasurements ? (
@@ -1462,6 +1683,11 @@ export function CrewR4TaskWorkflowPanel({
                                 (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}
                             onPress={() => { void handleSubmitWorkspace(); }}
                           />
+                          {canConfirmLostBefore ? (
+                            <Button appearance="warm" variant="secondary" title="Xác nhận hủy phiên tải ảnh trước đã mất"
+                              disabled={flow.busy || sendingWork || conditionBusy || photoBusy}
+                              onPress={() => { void handleSubmitWorkspace({ allowLockedBeforeCancellation: true }); }} />
+                          ) : null}
                         </>
                       ) : null}
                     </View>
@@ -1498,7 +1724,7 @@ export function CrewR4TaskWorkflowPanel({
                       title={upperKind === 'FIELD' ? 'Kết thúc xác minh hiện trường' : upperKind === 'NORMAL' ? 'Nộp kết quả sửa chữa' : upperKind === 'MEASURE' ? 'Kết thúc nhiệm vụ đo kiểm' :
                         surveyRow || progress?.receivedIds.length || workDraft?.terminal
                           ? 'Kết thúc chuyến khảo sát' : 'Kết thúc chuyến không phát hiện lỗi'}
-                      disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
+                      disabled={sendingWork || flow.busy || photoBusy || conditionBusy || recoveringCapture || incidentsOpen || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
                         !online || (upperKind === 'FIELD' && (!progress || targets.length > 0))}
                       onPress={() => {
                         void afterFieldsSaved(() => {

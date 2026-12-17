@@ -7,10 +7,11 @@ const ts = require('typescript');
 const { harness } = require('./helpers/roadfe-screen.cjs');
 const hash = b => createHash('sha256').update(b).digest('hex');
 const bytes = Uint8Array.from([0, 171, 205, 255, 0, 1, 250]);
-function fixture() {
+function fixture(t) {
   const initialVersion = 'AAAAAAAAAAE=';
   const state = { current: true, events: [], requests: [], completions: [], parts: [], stage: 'PENDING', version: initialVersion };
   const sqlite = new DatabaseSync(':memory:');
+  t?.after(() => sqlite.close());
   sqlite.exec('CREATE TABLE local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
   const db = {
     runAsync: async (sql,...args) => sqlite.prepare(sql).run(...args),
@@ -25,17 +26,33 @@ function fixture() {
   const crew = {
     isCrewResourceId:s=>/^[a-f0-9-]{36}$/i.test(s),
     getCrewUploadSession:async id=>{
-      assert.equal(id,session.id);state.events.push('GET');
+      const active = state.replacement ?? session;
+      assert.ok([session.id, active.id].includes(id));state.events.push('GET');
       if(state.readError)throw Error('read unavailable');
-      return {...session,fileId:state.otherFileId??session.fileId,status:state.stage,version:state.version};},
+      const selected = id === session.id ? session : active;
+      return {...selected,id:state.otherUploadId??selected.id,fileId:state.otherFileId??selected.fileId,
+        status:id === active.id ? state.stage : 'FAILED',version:state.version};},
+    cancelCrewUpload:async (...args)=>{
+      assert.deepEqual(args,[session.id]);
+      state.events.push('POST cancel');
+      const record=JSON.parse(sqlite.prepare('SELECT payload FROM local_draft').get().payload);
+      assert.deepEqual(record.cancelIntent,{id:session.id,fileId:session.fileId});
+      if (state.onCancel) return state.onCancel();
+      if (!['PENDING','UPLOADING'].includes(state.stage) &&
+          !(state.stage==='FAILED' && state.failureCode==='upload_cancelled')) {
+        throw Object.assign(Error('upload_not_cancellable'),{response:{status:409}});
+      }
+      return commitCancellation();
+    },
     requestCrewUploadPartUrls:async (id,[n],key)=>{
-      state.events.push('URL'); assert.equal(id,session.id); assert.match(key,/^[a-f0-9-]{36}$/i);
+      state.events.push('URL'); assert.equal(id,(state.replacement ?? session).id); assert.match(key,/^[a-f0-9-]{36}$/i);
+      state.onPartUrl?.(n, key);
       return {parts:[{partNumber:n,url:'https://storage.invalid/'+n,expiresAt:session.expiresAt}]};},
     putCrewUploadPartBytes:async (url,b,mime)=>{
       state.events.push('PUT');assert.equal(mime,input.mediaType);state.parts.push(...b);state.stage='UPLOADING';
       if(state.swap)state.current=false; return {etag:'part-'+url.slice(-1)};},
     completeCrewUpload:async (id,parts,checksum,version,key)=>{
-      state.events.push('POST complete');assert.equal(id,session.id);assert.equal(checksum,hash(bytes));
+      state.events.push('POST complete');assert.equal(id,(state.replacement ?? session).id);assert.equal(checksum,hash(bytes));
       assert.deepEqual(parts,[1,2,3].map(n=>({partNumber:n,etag:'part-'+n})));
       assert.match(key,/^[a-f0-9-]{36}$/i);
       state.completions.push({id,parts,checksum,version,key});
@@ -45,13 +62,27 @@ function fixture() {
       if(state.timeout)throw Error('lost response');return {...session,status:state.stage};},
     getCrewFileMetadata:async id=>{assert.equal(id,session.fileId);state.events.push('M29');return meta;},
   };
+  function commitCancellation() {
+    state.stage='FAILED';
+    state.failureCode='upload_cancelled';
+    state.version='AAAAAAAAAAI=';
+    return {id:session.id,status:state.stage,failureCode:state.failureCode};
+  }
   const mocks = {
     './crewApi':crew, '../utils/uuid':{uuidv4:randomUUID}, './crewTaskR4BundleStore':{sha256BytesStrict:async b=>hash(b)},
+    './uploadPartUrlRenewal': (() => {
+      const code = ts.transpile(readFileSync('src/api/uploadPartUrlRenewal.ts', 'utf8'), { module: ts.ModuleKind.CommonJS });
+      const exports = {};
+      new Function('exports', code)(exports);
+      return exports;
+    })(),
     '../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},
     '../offline/upload-queue':{sameQueueIdentity:()=>state.current},
     './client':{apiClient:{post:async (path,body,config)=>{
       assert.equal(path,'/offline/uploads');state.events.push('M30');
-      state.requests.push({body,key:config.headers['Idempotency-Key']});
+      const request = { body, key: config.headers['Idempotency-Key'] };
+      state.requests.push(request);
+      if (body.restartUploadId) return { data: await state.restart(request) };
       if(state.lostCreate)throw Error('lost create');return {data:session};}}},
   };
   function load() {
@@ -61,7 +92,8 @@ function fixture() {
       if(!mocks[name]) throw Error(name);return mocks[name];
     }, (callback, delay) => { state.onDelay?.(delay); callback(); });return Object.assign(out.uploadCrewR4Evidence,out);
   }
-  return {state,input,meta,load,sqlite};
+  const missing=(cancel=true)=>({...input,bytes:null,lostBefore:{sizeBytes:bytes.length,cancel}});
+  return {state,input,meta,load,sqlite,session,missing,commitCancellation};
 }
 
 test('admitted capture sends nested M30 then exact binary parts, fresh version and verified M29',async()=>{
@@ -81,6 +113,102 @@ test('lost create survives reload with same UUID and body, changed capture canno
   await assert.rejects(load()(input),/lost create/);state.lostCreate=false;
   await assert.rejects(load()({...input,purpose:'AFTER'}));assert.equal(state.requests.length,1);
   await load()(input);assert.deepEqual(state.requests[0],state.requests[1]);
+});
+
+test('a lost part-URL response renews only the same part when the server proves its original receipt expired', async (t) => {
+  const { load, input, state, session, sqlite } = fixture(t);
+  let originalKey;
+  state.onPartUrl = (part, key) => {
+    assert.equal(part, 1);
+    originalKey = key;
+    state.stage = 'UPLOADING';
+    throw Error('lost URL response');
+  };
+  await assert.rejects(load()(input), /lost URL response/);
+  assert.deepEqual(state.parts, []);
+  const proof = {
+    code: 'upload_part_urls_expired', reason: 'receipt_expired', renewalAllowed: true,
+    uploadId: session.id, partNumbers: [1], sessionStatus: 'UPLOADING',
+    expiresAt: '2026-12-17T01:00:00Z', serverTime: '2026-12-17T01:01:00Z',
+  };
+  const expire = data => Object.assign(Error('expired URL receipt'), { response: { status: 409, data } });
+  const attempts = [];
+  state.onPartUrl = (part, key) => {
+    attempts.push({ part, key });
+    assert.equal(key, originalKey);
+    throw expire({ ...proof, partNumbers: [2] });
+  };
+  await assert.rejects(load()(input), /expired URL receipt/);
+  assert.deepEqual(attempts, [{ part: 1, key: originalKey }]);
+  const deadline = session.expiresAt;
+  session.expiresAt = proof.serverTime;
+  state.onPartUrl = (part, key) => {
+    assert.deepEqual({ part, key }, { part: 1, key: originalKey });
+    throw expire(proof);
+  };
+  await assert.rejects(load()(input), /expired URL receipt/);
+  assert.equal(state.requests.length, 1);
+  assert.deepEqual(state.parts, []);
+  session.expiresAt = deadline;
+  state.onPartUrl = (part, key) => {
+    attempts.push({ part, key });
+    if (key === originalKey) throw expire(proof);
+    const record = JSON.parse(sqlite.prepare('SELECT payload FROM local_draft').get().payload);
+    assert.equal(record.issuance.key, key);
+    assert.equal(record.retiredIssuances[0].key, originalKey);
+    assert.deepEqual(record.retiredIssuances[0].proof.partNumbers, [1]);
+  };
+  await load()(input);
+  assert.deepEqual(attempts.map(call => call.part), [1, 1, 1, 2, 3]);
+  assert.notEqual(attempts[2].key, originalKey);
+  assert.equal(state.requests.length, 1);
+  assert.deepEqual(state.parts, [...bytes]);
+});
+
+test('R4 multipart restart replays the bound M30 request and verifies the replacement for the original file', async (t) => {
+  const { load, input, state, session, sqlite } = fixture(t);
+  state.onPartUrl = part => {
+    if (part === 2) {
+      state.stage = 'FAILED';
+      throw Error('multipart failed');
+    }
+  };
+  await assert.rejects(load()(input), /multipart failed/);
+  assert.deepEqual(state.parts, [...bytes.slice(0, 3)]);
+  state.onPartUrl = undefined;
+  state.restart = request => {
+    const record = JSON.parse(sqlite.prepare('SELECT payload FROM local_draft').get().payload);
+    assert.equal(record.restartIntent.key, request.key);
+    assert.equal(record.restartIntent.request, JSON.stringify(request.body));
+    state.replacement = { ...session, id: randomUUID() };
+    state.stage = 'PENDING';
+    throw Error('lost restart receipt');
+  };
+  const started = { ...input, purpose: 'BEFORE' };
+  await assert.rejects(load()(started), /lost restart receipt/);
+  assert.notEqual(state.requests[1].key, state.requests[0].key);
+  assert.deepEqual(state.requests[1].body, { ...state.requests[0].body, restartUploadId: session.id });
+  state.restart = () => ({ ...state.replacement, fileId: randomUUID() });
+  await assert.rejects(load()(started), /crew_r4_upload_mismatch/);
+  assert.deepEqual(state.parts, [...bytes.slice(0, 3)]);
+  state.restart = () => state.replacement;
+  assert.deepEqual(await load()(started), { fileId: session.fileId, fileVersion: 'file-v' });
+  assert.deepEqual(state.requests[2], state.requests[1]);
+  assert.deepEqual(state.requests[3], state.requests[1]);
+  assert.deepEqual(state.parts, [...bytes.slice(0, 3), ...bytes]);
+  const record = JSON.parse(sqlite.prepare('SELECT payload FROM local_draft').get().payload);
+  assert.equal(record.session.id, state.replacement.id);
+  assert.deepEqual(record.retiredTransfers[0].parts, [{ partNumber: 1, etag: 'part-1' }]);
+  assert.equal(record.retiredTransfers[0].session.id, session.id);
+});
+
+test('a terminal bound session past its M30 deadline never allocates another file', async (t) => {
+  const { load, input, state, session } = fixture(t);
+  state.stage = 'FAILED';
+  session.expiresAt = '2000-01-01T00:00:00Z';
+  await assert.rejects(load()(input), /crew_r4_upload_failed/);
+  assert.equal(state.requests.length, 1);
+  assert.deepEqual(state.parts, []);
 });
 test('lost completion and delayed verification recover by status without uploading twice',async()=>{
   const {load,input,state}=fixture();state.timeout=true;state.pending=true;
@@ -130,6 +258,144 @@ test('bad bytes, wrong M29, or account change cannot yield a file receipt',async
   meta.checksumSha256='0'.repeat(64);await assert.rejects(load()(input));assert.equal(state.events.at(-1),'M29');
   const other=fixture();other.state.swap=true;await assert.rejects(other.load()(other.input));
   assert.equal(other.state.events.at(-1),'PUT');
+});
+
+test('missing BEFORE without consent only reads an existing exact transfer', async (t) => {
+  const { load, input, state, missing, meta, sqlite } = fixture(t);
+  await assert.rejects(load()(missing(false)), /crew_r4_locked_before_unreadable/);
+  assert.deepEqual(state.events, []);
+  assert.equal(sqlite.prepare('SELECT count(*) AS total FROM local_draft').get().total, 0);
+
+  state.readError = true;
+  await assert.rejects(load()(input), /read unavailable/);
+  state.readError = false;
+  await assert.rejects(load()(missing(false)), /crew_r4_locked_before_unreadable/);
+  state.stage = 'VERIFIED';
+  assert.deepEqual(await load()(missing(false)), { fileId: meta.id, fileVersion: meta.version });
+  assert.deepEqual(state.events, ['M30', 'GET', 'GET', 'GET', 'M29']);
+});
+
+test('confirmed loss opens the original signed M30 and keeps its cancelled file identity without PUT', async (t) => {
+  const { load, state, input, session, missing } = fixture(t);
+  state.lostCreate = true;
+  await assert.rejects(load()(missing()), /lost create/);
+  state.lostCreate = false;
+  const result = await load()(missing());
+  assert.deepEqual(state.requests[0], state.requests[1]);
+  assert.deepEqual(state.requests[1].body, {
+    admissionId: input.admissionId, captureOriginId: input.captureOriginId,
+    upload: { projectId: input.projectId, targetId: input.uploadTargetId, purpose: 'BEFORE', mediaType: input.mediaType,
+      sizeBytes: bytes.length, checksumSha256: input.checksumSha256, fileName: input.captureOriginId + '.jpg' },
+  });
+  assert.deepEqual(state.events, ['M30', 'M30', 'GET', 'POST cancel', 'GET']);
+  assert.deepEqual(result, { fileId: session.fileId, fileVersion: state.version, lostBefore: true });
+});
+
+test('unknown cancel result survives restart and reconciles the exact upload before any retry', async (t) => {
+  const { load, state, missing, session, commitCancellation } = fixture(t);
+  state.onCancel = () => {
+    commitCancellation();
+    state.readError = true;
+    throw Error('lost cancel response');
+  };
+  await assert.rejects(load()(missing()), /read unavailable/);
+  state.readError = false;
+  state.onCancel = undefined;
+  assert.deepEqual(await load()(missing()), { fileId: session.fileId, fileVersion: state.version, lostBefore: true });
+  assert.deepEqual(state.events, ['M30', 'GET', 'POST cancel', 'GET', 'GET', 'POST cancel', 'GET']);
+
+  const uncommitted = fixture(t);
+  uncommitted.state.onCancel = () => { throw Error('offline before commit'); };
+  await assert.rejects(uncommitted.load()(uncommitted.missing()), /offline before commit/);
+  uncommitted.state.onCancel = undefined;
+  await uncommitted.load()(uncommitted.missing());
+  assert.deepEqual(uncommitted.state.events, ['M30', 'GET', 'POST cancel', 'GET', 'GET', 'POST cancel', 'GET']);
+});
+
+test('recorded cancel receipt survives restart even if its original M28 read failed', async (t) => {
+  const { load, state, missing, session, commitCancellation } = fixture(t);
+  state.onCancel = () => {
+    state.readError = true;
+    return commitCancellation();
+  };
+  await assert.rejects(load()(missing()), /read unavailable/);
+  state.readError = false;
+  assert.deepEqual(await load()(missing()), { fileId: session.fileId, fileVersion: state.version, lostBefore: true });
+  assert.deepEqual(state.events, ['M30', 'GET', 'POST cancel', 'GET', 'GET']);
+});
+
+test('cancel conflict waits for verification and keeps only an exact verified M29 file', async (t) => {
+  const { load, state, missing, meta } = fixture(t);
+  state.onCancel = () => {
+    state.stage = 'VERIFYING';
+    throw Object.assign(Error('upload_not_cancellable'), { response: { status: 409 } });
+  };
+  state.onDelay = () => { state.stage = 'VERIFIED'; };
+  assert.deepEqual(await load()(missing()), { fileId: meta.id, fileVersion: meta.version });
+  assert.deepEqual(state.events, ['M30', 'GET', 'POST cancel', 'GET', 'GET', 'M29']);
+  meta.sizeBytes++;
+  await assert.rejects(load()(missing()), /crew_r4_file_not_verified/);
+  assert.equal(state.events.filter(event => event === 'POST cancel').length, 1);
+});
+
+test('an unknown or mismatched cancellation cannot release evidence', async (t) => {
+  for (const mismatch of ['otherFileId', 'otherUploadId']) {
+    const { load, state, missing } = fixture(t);
+    state[mismatch] = randomUUID();
+    await assert.rejects(load()(missing()), /crew_r4_upload_mismatch/);
+    assert.deepEqual(state.events, ['M30', 'GET']);
+  }
+  const wrongReceipt = fixture(t);
+  wrongReceipt.state.onCancel = () => ({ ...wrongReceipt.commitCancellation(), id: randomUUID() });
+  await assert.rejects(wrongReceipt.load()(wrongReceipt.missing()), /crew_r4_upload_mismatch/);
+  assert.deepEqual(wrongReceipt.state.events, ['M30', 'GET', 'POST cancel']);
+
+  for (const failureCode of ['upload_cancelled', 'multipart_restart_required']) {
+    const { load, state, missing } = fixture(t);
+    state.stage = 'FAILED';
+    state.failureCode = failureCode;
+    await assert.rejects(load()(missing()), /crew_r4_locked_before_unreadable/);
+    assert.deepEqual(state.events, ['M30', 'GET']);
+  }
+  const unrelatedFailure = fixture(t);
+  unrelatedFailure.state.onCancel = () => {
+    unrelatedFailure.state.stage = 'FAILED';
+    unrelatedFailure.state.failureCode = 'multipart_restart_required';
+    throw Error('lost response to terminal failure');
+  };
+  await assert.rejects(unrelatedFailure.load()(unrelatedFailure.missing()), /crew_r4_locked_before_unreadable/);
+  unrelatedFailure.state.onCancel = undefined;
+  await assert.rejects(unrelatedFailure.load()(unrelatedFailure.missing()), /crew_r4_locked_before_unreadable/);
+  assert.deepEqual(unrelatedFailure.state.events, ['M30', 'GET', 'POST cancel', 'GET', 'GET', 'POST cancel', 'GET']);
+});
+
+test('cancel response cannot authorize follow-up reads after account change or denial', async (t) => {
+  const denied = fixture(t);
+  denied.state.onCancel = () => { throw Object.assign(Error('forbidden'), { response: { status: 403 } }); };
+  await assert.rejects(denied.load()(denied.missing()), /forbidden/);
+  assert.deepEqual(denied.state.events, ['M30', 'GET', 'POST cancel']);
+
+  const switched = fixture(t);
+  switched.state.onCancel = () => {
+    switched.state.current = false;
+    return switched.commitCancellation();
+  };
+  await assert.rejects(switched.load()(switched.missing()), /changed/);
+  assert.deepEqual(switched.state.events, ['M30', 'GET', 'POST cancel']);
+});
+
+test('CURRENT_CONDITION sends its own target and real bytes through M29', async (t) => {
+  const { load, input, state, missing, meta } = fixture(t);
+  const uploadTargetId = randomUUID();
+  await assert.rejects(load()({ ...missing(), purpose: 'CURRENT_CONDITION' }), /crew_r4_capture_invalid/);
+  await assert.rejects(load()({ ...missing(), lostBefore: { sizeBytes: 20 * 1024 * 1024 + 1, cancel: true } }),
+    /crew_r4_capture_invalid/);
+  assert.deepEqual(state.events, []);
+  const result = await load()({ ...input, purpose: 'CURRENT_CONDITION', uploadTargetId });
+  assert.equal(state.requests[0].body.upload.purpose, 'CURRENT_CONDITION');
+  assert.equal(state.requests[0].body.upload.targetId, uploadTargetId);
+  assert.deepEqual(state.parts, [...bytes]);
+  assert.deepEqual(result, { fileId: meta.id, fileVersion: meta.version });
 });
 
 for(const count of [3,6,10]) test('R4 pool releases VERIFYING slots and preserves order for '+count+' photos',async()=>{
