@@ -82,7 +82,10 @@ function harness(options = {}) {
       if (!resolved || !fs.existsSync(resolved)) return {};
       return load(path.relative(root, resolved));
     };
-    const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+    const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      fileName: file,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
+    }).outputText;
     vm.runInThisContext('(function(require,module,exports,process){' + js + '\n})', { filename: file })(req, mod, mod.exports, process);
     if (relative.replaceAll('\\', '/') === 'src/api/uploads.ts') Object.assign(mod.exports.httpUploadTransport, transport);
     return mod.exports;

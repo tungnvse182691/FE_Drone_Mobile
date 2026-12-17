@@ -577,6 +577,7 @@ export interface B6FullUploadOptions {
   concurrency?: 1 | 2;
   verificationDelaysMs?: readonly number[];
   onProgress?: (sample: B6UploadTiming) => void;
+  onTiming?: (sample: B6UploadStepTiming) => void;
   putPart?: (
     url: string,
     bytes: Uint8Array,
@@ -601,6 +602,13 @@ export interface B6UploadTiming {
   acknowledgedBytes: number;
   newlyAcknowledgedBytes: number;
   resentBytes: number;
+}
+
+export interface B6UploadStepTiming {
+  step: 'M25' | 'M26' | 'readRange' | 'PUT' | 'journal' | 'M27' | 'M28' | 'M29';
+  elapsedMs: number;
+  ok: boolean;
+  partNumber?: number;
 }
 
 const PART_URL_WINDOW = 4;
@@ -628,19 +636,35 @@ export async function uploadB6MissionFileM25ToM29(
   options: B6FullUploadOptions = {},
 ): Promise<{ uploadId: string; fileId: string; version: string }> {
   const progress = options.progress ?? { parts: [] };
+  const timed = async <T>(step: B6UploadStepTiming['step'], operation: () => Promise<T>, partNumber?: number): Promise<T> => {
+    if (!options.onTiming) return operation();
+    const now = () => globalThis.performance?.now() ?? Date.now();
+    const started = now();
+    let ok = false;
+    try {
+      const result = await operation();
+      ok = true;
+      return result;
+    } finally {
+      options.onTiming({ step, partNumber, elapsedMs: now() - started, ok });
+    }
+  };
   const assertCurrent = () => {
     if (options.signal?.aborted) throw new Error('b6_upload_paused');
     options.assertCurrent?.();
   };
-  const checkpoint = async () => {
-    await options.checkpoint?.({ ...progress, parts: [...progress.parts] });
+  const checkpoint = async (partNumber?: number) => {
+    if (options.checkpoint) {
+      const snapshot = { ...progress, parts: [...progress.parts] };
+      await timed('journal', () => options.checkpoint!(snapshot), partNumber);
+    }
     assertCurrent();
   };
   const sizeBytes = input.source?.sizeBytes ?? input.bytes!.byteLength;
   assertCurrent();
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('b6_file_size_invalid');
   const savedSession = progress.session;
-  const session = savedSession ?? await createB6MissionUploadSessionM25(
+  const session = savedSession ?? await timed('M25', () => createB6MissionUploadSessionM25(
     {
       purpose: input.purpose,
       projectId: input.projectId,
@@ -652,7 +676,7 @@ export async function uploadB6MissionFileM25ToM29(
     },
     input.idempotencyKey,
     options.signal,
-  );
+  ));
   assertCurrent();
   if (!session.id?.trim() || !session.fileId?.trim() || !session.version?.trim()) {
     throw new Error('b6_upload_session_invalid');
@@ -660,7 +684,7 @@ export async function uploadB6MissionFileM25ToM29(
   progress.session = session;
 
   const readSession = async () => {
-    const current = await getOperatorUploadSessionReal(session.id, options.signal);
+    const current = await timed('M28', () => getOperatorUploadSessionReal(session.id, options.signal));
     assertCurrent();
     if (current.id !== session.id || current.fileId !== session.fileId || current.partSizeBytes !== session.partSizeBytes) {
       throw new Error('b6_file_metadata_session_mismatch');
@@ -716,7 +740,7 @@ export async function uploadB6MissionFileM25ToM29(
     for (let attempt = 0; ; attempt++) {
       assertCurrent();
       try {
-        const response = await getOperatorUploadPartUrlsReal(session.id, partNumbers, uuidv4(), options.signal);
+        const response = await timed('M26', () => getOperatorUploadPartUrlsReal(session.id, partNumbers, uuidv4(), options.signal));
         assertCurrent();
         return response.parts;
       } catch (error) {
@@ -738,7 +762,7 @@ export async function uploadB6MissionFileM25ToM29(
       assertCurrent();
       progress.parts.push({ partNumber, etag });
       try {
-        await checkpoint();
+        await checkpoint(partNumber);
       } catch (error) {
         progress.parts.pop();
         throw error;
@@ -753,7 +777,8 @@ export async function uploadB6MissionFileM25ToM29(
   const uploadPart = async (partNumber: number, initialUrl: Awaited<ReturnType<typeof prepareUrls>>[number] | undefined) => {
     const start = (partNumber - 1) * partSize;
     const end = start + partBytes(partNumber);
-    const slice = input.source ? await input.source.readRange(start, end) : input.bytes!.subarray(start, end);
+    const source = input.source;
+    const slice = source ? await timed('readRange', () => source.readRange(start, end), partNumber) : input.bytes!.subarray(start, end);
     assertCurrent();
     if (slice.byteLength !== end - start) throw new Error('b6_file_size_changed');
 
@@ -762,13 +787,14 @@ export async function uploadB6MissionFileM25ToM29(
       assertCurrent();
       if (!canUsePartUrl(signed)) signed = (await prepareUrls([partNumber])).find((part) => part.partNumber === partNumber);
       if (!canUsePartUrl(signed)) throw new Error('b6_part_url_unavailable');
+      const { url } = signed;
       let etag: string;
       try {
         if (attempt > 0) resentBytes += slice.byteLength;
         const headers = { 'Content-Type': input.mediaType };
-        etag = options.putPart
-          ? await options.putPart(signed.url, slice, input.mediaType, headers, options.signal)
-          : await putDroneStorageBytes(signed.url, slice, input.mediaType, options.signal);
+        etag = await timed('PUT', () => options.putPart
+          ? options.putPart(url, slice, input.mediaType, headers, options.signal)
+          : putDroneStorageBytes(url, slice, input.mediaType, options.signal), partNumber);
         assertCurrent();
         if (!etag.trim()) throw new Error('b6_upload_ack_invalid');
       } catch (error) {
@@ -839,7 +865,8 @@ export async function uploadB6MissionFileM25ToM29(
       }
       await checkpoint();
       try {
-        await completeOperatorUploadReal(session.id, body, intent.version, intent.key, options.signal);
+        const { version, key } = intent;
+        await timed('M27', () => completeOperatorUploadReal(session.id, body, version, key, options.signal));
       } catch (error) {
         assertCurrent();
         // Only an explicit M27 precondition rejection releases the saved command for replacement.
@@ -869,7 +896,7 @@ export async function uploadB6MissionFileM25ToM29(
   if (receipt.status !== 'VERIFIED') throw new Error('b6_upload_verification_pending');
 
   // M29: Verify file metadata before attaching to M18
-  const meta = await getOperatorFileMetadataReal(session.fileId, options.signal);
+  const meta = await timed('M29', () => getOperatorFileMetadataReal(session.fileId, options.signal));
   assertCurrent();
   if (meta.id !== session.fileId || !meta.version?.trim()) {
     throw new Error('b6_file_metadata_identity_mismatch');

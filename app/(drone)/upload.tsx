@@ -30,6 +30,7 @@ import {
   uploadB6MissionFileM25ToM29,
   type AttachLegClipInputM18,
   type B6UploadTiming,
+  type B6UploadStepTiming,
   type B6UploadProgress,
   type B6UploadSource,
   type DroneMissionCoverageM19,
@@ -54,6 +55,12 @@ const stageLabels: Record<B6UploadStage, string> = {
   VERIFY: 'Đang chờ máy chủ xác minh.',
   ATTACH: 'Đang gắn clip vào chặng…',
 };
+
+const logB6Timing = typeof __DEV__ !== 'undefined' && __DEV__
+  ? (sample: Omit<B6UploadStepTiming, 'step'> & { step: B6UploadStepTiming['step'] | 'M18' }) => {
+    console.info('[B6 upload timing]', sample);
+  }
+  : undefined;
 
 function UploadProgress({ acknowledged, total, transferring, rate }: {
   acknowledged: number; total: number; transferring: boolean; rate: UploadRateSample | null;
@@ -421,7 +428,14 @@ export default function DroneUploadScreen() {
       }
       const dispatch = async (request: AttachLegClipInputM18) => {
         assertCurrent();
-        const result = await attachLegClipM18(projectId, missionId, legId, request);
+        const started = uploadRateNow();
+        let responseReceived = false;
+        const result = await attachLegClipM18(projectId, missionId, legId, request).then(response => {
+          responseReceived = true;
+          return response;
+        }).finally(() => {
+          logB6Timing?.({ step: 'M18', elapsedMs: uploadRateNow() - started, ok: responseReceived });
+        });
         assertCurrent();
         await journal.saveAttach({ state: result.acceptedPendingCheck ? 'ACCEPTED_PENDING_CHECK' : 'ACCEPTED', request });
         assertCurrent();
@@ -511,6 +525,7 @@ export default function DroneUploadScreen() {
           }, {
             progress: upload.progress, assertCurrent, checkpoint, signal: transfer.signal,
             verificationDelaysMs: journal.persistent ? [1000, 2000, 4000, 8000, 15000] : [],
+            onTiming: logB6Timing,
             onProgress: sample => {
               assertCurrent();
               setB6Stage(sample.phase);
