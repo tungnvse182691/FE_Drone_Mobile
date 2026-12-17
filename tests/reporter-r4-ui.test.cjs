@@ -1638,3 +1638,242 @@ test('R07 RED/GREEN: Track distinguishes PM13 server search-empty, local search-
 
   s.unmount();
 });
+
+// ===========================================================================
+// CP02B: Reporter Track session isolation for debounced search
+// ===========================================================================
+
+test('CP02B RED/GREEN: Track isolates debounced search across account switch (pending timer & active debouncedSearch) and logout+login, while keeping clear & debounce working', async () => {
+  const reportA = {
+    id: '91000000-0000-4000-8000-000000000001',
+    reportCode: 'PA-A-0001',
+    description: 'Phản ánh của tài khoản A',
+    createdAt: '2026-12-14T08:00:00Z',
+    version: 'v1',
+    routingStatus: 'ASSIGNED',
+    publicStatus: 'PROCESSING',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  };
+  const reportB = {
+    id: '92000000-0000-4000-8000-000000000002',
+    reportCode: 'PA-B-0002',
+    description: 'Phản ánh của tài khoản B',
+    createdAt: '2026-12-14T09:00:00Z',
+    version: 'v1',
+    routingStatus: 'ASSIGNED',
+    publicStatus: 'PROCESSING',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  };
+
+  let nextTimerId = 1;
+  const activeTimers = new Map();
+  const timers = {
+    setTimeout: (fn, delay) => {
+      const id = nextTimerId++;
+      activeTimers.set(id, { fn, delay });
+      return id;
+    },
+    clearTimeout: (id) => {
+      activeTimers.delete(id);
+    },
+  };
+  const flushTimers = () => {
+    const entries = [...activeTimers.entries()];
+    activeTimers.clear();
+    for (const [, entry] of entries) {
+      entry.fn();
+    }
+  };
+
+  const queryCalls = [];
+  const itemsByScopeAndSearch = (scope, search) => {
+    if (scope === 'scope:token-a') {
+      return search === '' ? [reportA] : [];
+    }
+    if (scope === 'scope:token-b') {
+      if (search === '') return [reportB];
+      if (search === 'tài khoản B') return [reportB];
+      return [];
+    }
+    if (scope === 'scope:token-c') {
+      return [];
+    }
+    return [];
+  };
+
+  const s = screen('app/(reporter)/track.tsx', {
+    timers,
+    modules: {
+      '@tanstack/react-query': {
+        useInfiniteQuery: (cfg) => {
+          if (cfg.enabled) {
+            queryCalls.push({ scope: cfg.scope, search: cfg.search });
+          }
+          const items = cfg.enabled ? itemsByScopeAndSearch(cfg.scope, cfg.search) : [];
+          return {
+            isPending: false,
+            isError: false,
+            isFetching: false,
+            isFetchingNextPage: false,
+            hasNextPage: false,
+            refetch: async () => {},
+            data: { pages: [{ items, nextCursor: null }] },
+          };
+        },
+      },
+      '../../src/api/authApi': {
+        passwordSessionIdentity: (tok) => (typeof tok === 'string' && tok ? `scope:${tok}` : null),
+      },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: (scope, search = '') => ({
+          queryKey: ['reporter-reports', scope, search],
+          scope,
+          search,
+        }),
+        canShowReportPages: (q) => !q.isError,
+        reportItemsFromPages: (pages) => (pages ?? []).flatMap((p) => p.items),
+        getReporterProgressReal: async (id) => ({
+          reportId: id,
+          publicStatus: 'PROCESSING',
+          supplementRequest: null,
+          completed: 0,
+          total: 1,
+          items: [],
+          complete: false,
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/EmptyState': { EmptyState: 'EmptyState' },
+    },
+  });
+
+  const loginAs = (id, token) => {
+    s.h.changeAuth({
+      status: 'AUTHENTICATED',
+      user: { id, email: `${id}@example.test`, role_code: 'REPORTER', must_change_password: false },
+      token,
+    });
+  };
+  const findEmptyStates = () => s.nodes().filter((n) => n.type === 'EmptyState');
+  const findSearchInput = () =>
+    s.nodes().find((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
+
+  // --- Scenario 1: Account switch while 300ms debounce timer is pending ---
+  loginAs('user-a', 'token-a');
+  s.render();
+  await s.flush();
+  assert.match(textOf(s), /Phản ánh của tài khoản A/);
+
+  findSearchInput().props.onChangeText('secret-from-a');
+  s.render();
+  await s.flush();
+  assert.equal(activeTimers.size, 1, 'debounce timer for Session A should be pending');
+
+  // Switch directly to Session B BEFORE timer fires
+  queryCalls.length = 0;
+  loginAs('user-b', 'token-b');
+  s.render();
+  await s.flush();
+
+  assert.equal(activeTimers.size, 0, 'Session A pending debounce timer MUST be cancelled on scope change');
+  flushTimers();
+  s.render();
+  await s.flush();
+
+  assert.ok(queryCalls.length > 0, 'Session B must query its own reports');
+  assert.ok(
+    queryCalls.every((c) => c.scope === 'scope:token-b' && c.search === ''),
+    `Session B must NEVER query with Session A keyword, got: ${JSON.stringify(queryCalls)}`,
+  );
+  assert.equal(findSearchInput().props.value, '');
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Phản ánh của tài khoản B/);
+
+  // --- Scenario 2: Account switch AFTER debouncedSearch is active ---
+  loginAs('user-a', 'token-a');
+  s.render();
+  await s.flush();
+
+  findSearchInput().props.onChangeText('khong-khop-a');
+  s.render();
+  await s.flush();
+  flushTimers(); // 300ms elapsed -> debouncedSearch is now 'khong-khop-a'
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates().length, 1);
+  assert.equal(findEmptyStates()[0].props.title, 'Không tìm thấy phản ánh phù hợp');
+
+  // Switch directly to Session B (with 1 report) -> B must NOT send 'khong-khop-a' or show search-empty
+  queryCalls.length = 0;
+  loginAs('user-b', 'token-b');
+  s.render();
+  await s.flush();
+
+  assert.ok(
+    queryCalls.every((c) => c.scope === 'scope:token-b' && c.search === ''),
+    `Session B must NEVER inherit active debouncedSearch from Session A, got: ${JSON.stringify(queryCalls)}`,
+  );
+  assert.equal(findSearchInput().props.value, '');
+  assert.equal(findEmptyStates().length, 0, 'Session B must NOT flash Session A search-empty state');
+  assert.match(textOf(s), /Phản ánh của tài khoản B/);
+
+  // --- Scenario 3: Logout + Login as Session C (0 reports) after active debouncedSearch ---
+  findSearchInput().props.onChangeText('khong-khop-b');
+  s.render();
+  await s.flush();
+  flushTimers();
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates()[0].props.title, 'Không tìm thấy phản ánh phù hợp');
+
+  queryCalls.length = 0;
+  s.h.logout();
+  s.render();
+  await s.flush();
+  loginAs('user-c', 'token-c');
+  s.render();
+  await s.flush();
+
+  assert.ok(
+    queryCalls.every((c) => c.scope === 'scope:token-c' && c.search === ''),
+    `Session C after logout+login must query with empty search, got: ${JSON.stringify(queryCalls)}`,
+  );
+  const cEmpties = findEmptyStates();
+  assert.equal(cEmpties.length, 1);
+  assert.equal(cEmpties[0].props.title, 'Chưa có phản ánh nào', 'Session C with 0 reports must show account-empty, NOT stale search-empty');
+
+  // --- Scenario 4: Clear search & debounce still work cleanly ---
+  loginAs('user-b', 'token-b');
+  s.render();
+  await s.flush();
+  queryCalls.length = 0;
+  findSearchInput().props.onChangeText('tài khoản B');
+  s.render();
+  await s.flush();
+  assert.equal(activeTimers.size, 1);
+  flushTimers();
+  s.render();
+  await s.flush();
+  assert.ok(
+    queryCalls.some((c) => c.scope === 'scope:token-b' && c.search === 'tài khoản B'),
+    'debounce must still send trimmed search term for active session',
+  );
+  assert.match(textOf(s), /Phản ánh của tài khoản B/);
+
+  // Clear search immediately resets both input and debouncedSearch
+  queryCalls.length = 0;
+  s.nodes().find((n) => n.props?.accessibilityLabel === 'Xóa tìm kiếm').props.onPress();
+  s.render();
+  await s.flush();
+  assert.equal(findSearchInput().props.value, '');
+  assert.ok(
+    queryCalls.every((c) => c.scope === 'scope:token-b' && c.search === ''),
+    'clearing search must reset debouncedSearch immediately',
+  );
+
+  s.unmount();
+});

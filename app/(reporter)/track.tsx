@@ -64,20 +64,24 @@ export default function ReporterTrackScreen() {
   const status = useAuthStore(state => state.status);
   const scope = passwordSessionIdentity(token);
   const search = searchInput.scope === scope ? searchInput.value : '';
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [debouncedSearchState, setDebouncedSearchState] = useState<{ scope: string | null; value: string }>({ scope: null, value: '' });
+  const debouncedSearch = debouncedSearchState.scope === scope ? debouncedSearchState.value : '';
   const setSearch = (value: string) => {
     setSearchInput({ scope, value });
-    if (!value.trim()) setDebouncedSearch('');
+    if (!value.trim()) setDebouncedSearchState({ scope, value: '' });
   };
+  useEffect(() => {
+    setSearchInput((prev) => (prev.scope === scope ? prev : { scope, value: '' }));
+  }, [scope]);
   useEffect(() => {
     const trimmed = search.trim();
     if (!trimmed) {
-      setDebouncedSearch('');
+      setDebouncedSearchState({ scope, value: '' });
       return;
     }
-    const timer = setTimeout(() => setDebouncedSearch(trimmed), 300);
+    const timer = setTimeout(() => setDebouncedSearchState({ scope, value: trimmed }), 300);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [scope, search]);
   const hasActiveSearch = Boolean(search.trim() || debouncedSearch.trim());
   const hasActiveFilter = activeFilter !== 'all';
   const enabled = isReporterSession({ user, token, status }) && !!scope;
