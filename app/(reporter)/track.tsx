@@ -64,8 +64,11 @@ export default function ReporterTrackScreen() {
   const status = useAuthStore(state => state.status);
   const scope = passwordSessionIdentity(token);
   const search = searchInput.scope === scope ? searchInput.value : '';
-  const setSearch = (value: string) => setSearchInput({ scope, value });
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const setSearch = (value: string) => {
+    setSearchInput({ scope, value });
+    if (!value.trim()) setDebouncedSearch('');
+  };
   useEffect(() => {
     const trimmed = search.trim();
     if (!trimmed) {
@@ -75,6 +78,8 @@ export default function ReporterTrackScreen() {
     const timer = setTimeout(() => setDebouncedSearch(trimmed), 300);
     return () => clearTimeout(timer);
   }, [search]);
+  const hasActiveSearch = Boolean(search.trim() || debouncedSearch.trim());
+  const hasActiveFilter = activeFilter !== 'all';
   const enabled = isReporterSession({ user, token, status }) && !!scope;
   const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest', debouncedSearch), enabled });
   const { refetch } = query;
@@ -225,7 +230,7 @@ export default function ReporterTrackScreen() {
               <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text>
             </View> : null}
             {!enabled ? <Text>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
-            {enabled && !query.isPending && !error && reports.length === 0 ? (
+            {enabled && !query.isPending && !error && !hasActiveSearch && !hasActiveFilter && reports.length === 0 ? (
               <EmptyState
                 icon="inbox"
                 title="Chưa có phản ánh nào"
@@ -235,7 +240,7 @@ export default function ReporterTrackScreen() {
               />
             ) : null}
 
-            {enabled && reports.length > 0 ? (
+            {enabled && (reports.length > 0 || hasActiveFilter || hasActiveSearch) ? (
               <View style={styles.filterRow} testID="reporter-track-filters" accessibilityRole="tablist" accessibilityLabel="Lọc theo trạng thái">
                 {FILTERS.map((f) => {
                   const selected = activeFilter === f.id;
@@ -261,14 +266,32 @@ export default function ReporterTrackScreen() {
             {enabled && progressNotice ? <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.metaText]}>
               {progressNotice}
             </Text> : null}
-            {enabled && !query.isPending && !error && !progressNotice && reports.length > 0 && visibleReports.length === 0 ? (
-              <EmptyState
-                icon="filter-list"
-                title="Không có phản ánh phù hợp"
-                message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Thử đổi từ khóa hoặc bộ lọc.'}
-                actionLabel="Xem tất cả phản ánh"
-                onAction={() => { setSearch(''); setActiveFilter('all'); }}
-              />
+            {enabled && !query.isPending && !error && !progressNotice && (hasActiveSearch || hasActiveFilter) && visibleReports.length === 0 ? (
+              hasActiveSearch && !hasActiveFilter ? (
+                <EmptyState
+                  icon="search"
+                  title="Không tìm thấy phản ánh phù hợp"
+                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp với từ khóa trong các trang đã tải.' : 'Thử từ khóa khác hoặc xóa tìm kiếm để xem tất cả phản ánh.'}
+                  actionLabel="Xóa tìm kiếm"
+                  onAction={() => setSearch('')}
+                />
+              ) : hasActiveSearch && hasActiveFilter ? (
+                <EmptyState
+                  icon="search"
+                  title="Không tìm thấy phản ánh phù hợp"
+                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Thử đổi từ khóa hoặc bộ lọc.'}
+                  actionLabel="Xem tất cả phản ánh"
+                  onAction={() => { setSearch(''); setActiveFilter('all'); }}
+                />
+              ) : (
+                <EmptyState
+                  icon="filter-list"
+                  title="Không có phản ánh phù hợp"
+                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Không có phản ánh nào thuộc bộ lọc đã chọn.'}
+                  actionLabel="Xem tất cả phản ánh"
+                  onAction={() => setActiveFilter('all')}
+                />
+              )
             ) : null}
 
           </View>

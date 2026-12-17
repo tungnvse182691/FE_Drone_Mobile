@@ -1461,3 +1461,180 @@ test('R4 Reporter never claims the draft was saved when protected storage is una
   assert.doesNotMatch(textOf(s), /vẫn được giữ|LOCAL_STORAGE/);
   s.unmount();
 });
+
+// ===========================================================================
+// R07: Reporter Track search-empty vs filter-empty vs account-empty states
+// ===========================================================================
+
+test('R07 RED/GREEN: Track distinguishes PM13 server search-empty, local search-empty, filter-empty, account-empty, loading, error, and unauthenticated states', async () => {
+  const sampleReport = {
+    id: '90000000-0000-4000-8000-000000000001',
+    reportCode: 'PA-2026-0001',
+    description: 'Ổ gà sâu trên tuyến ĐH.05',
+    createdAt: '2026-12-14T08:00:00Z',
+    version: 'v1',
+    routingStatus: 'ASSIGNED',
+    publicStatus: 'PROCESSING',
+    evidence: [],
+    supplements: [],
+    publicUpdates: [],
+  };
+
+  let queryState = {
+    isPending: false,
+    isError: false,
+    isFetching: false,
+    isFetchingNextPage: false,
+    hasNextPage: false,
+    refetch: async () => {},
+  };
+  let itemsBySearch = new Map([
+    ['', [sampleReport]],
+    ['khong-ton-tai', []],
+  ]);
+  const observedSearchArgs = [];
+
+  const s = screen('app/(reporter)/track.tsx', {
+    modules: {
+      '@tanstack/react-query': {
+        useInfiniteQuery: (cfg) => {
+          const searchArg = cfg.search ?? '';
+          observedSearchArgs.push(searchArg);
+          const items = itemsBySearch.get(searchArg) ?? [];
+          return {
+            ...queryState,
+            data: queryState.isPending || queryState.isError ? undefined : { pages: [{ items, nextCursor: null }] },
+          };
+        },
+      },
+      '../../src/api/authApi': { passwordSessionIdentity: () => 'reporter:session' },
+      '../../src/api/reporterApi': {
+        reporterReportsOptions: (_scope, search = '') => ({ queryKey: ['reporter-reports', _scope, search], search }),
+        canShowReportPages: (q) => !q.isError,
+        reportItemsFromPages: (pages) => (pages ?? []).flatMap((p) => p.items),
+        getReporterProgressReal: async (id) => ({
+          reportId: id,
+          publicStatus: 'PROCESSING',
+          supplementRequest: null,
+          completed: 0,
+          total: 1,
+          items: [{ publicRef: 'M1', status: 'IN_PROGRESS' }],
+          complete: false,
+        }),
+      },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/EmptyState': { EmptyState: 'EmptyState' },
+    },
+  });
+
+  const findEmptyStates = () => s.nodes().filter((n) => n.type === 'EmptyState');
+  const findSearchInput = () => s.nodes().find((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
+
+  // 1) Initial authenticated state with 1 report
+  s.h.login();
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Ổ gà sâu trên tuyến ĐH\.05/);
+
+  // 2) Local search returns 0 results (immediately before 300ms debounce)
+  findSearchInput().props.onChangeText('khong-ton-tai');
+  s.render();
+  await s.flush();
+  let empties = findEmptyStates();
+  assert.equal(empties.length, 1, 'local search-empty must render exactly 1 EmptyState');
+  assert.notEqual(empties[0].props.message, 'Bạn chưa gửi phản ánh nào bằng email này.', 'local search-empty must never claim account has no reports');
+  assert.equal(empties[0].props.title, 'Không tìm thấy phản ánh phù hợp');
+  assert.equal(empties[0].props.actionLabel, 'Xóa tìm kiếm');
+
+  // 3) PM13 server search returns 0 results (after 300ms debounce -> reports.length === 0)
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  s.render();
+  await s.flush();
+  assert.ok(observedSearchArgs.includes('khong-ton-tai'), 'debouncedSearch must reach reporterReportsOptions');
+  empties = findEmptyStates();
+  assert.equal(empties.length, 1, 'server search-empty must render exactly 1 EmptyState');
+  assert.notEqual(empties[0].props.title, 'Chưa có phản ánh nào', 'server search-empty must never show account-empty title');
+  assert.notEqual(empties[0].props.message, 'Bạn chưa gửi phản ánh nào bằng email này.', 'server search-empty must never show account-empty message');
+  assert.equal(empties[0].props.title, 'Không tìm thấy phản ánh phù hợp');
+  assert.equal(empties[0].props.actionLabel, 'Xóa tìm kiếm');
+
+  // Clearing search directly via EmptyState CTA resets search & debouncedSearch and restores items
+  empties[0].props.onAction();
+  s.render();
+  await s.flush();
+  assert.equal(findSearchInput().props.value, '');
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Ổ gà sâu trên tuyến ĐH\.05/);
+
+  // 4) Switching filter while server search returned 0 results still works cleanly and never shows account-empty
+  findSearchInput().props.onChangeText('khong-ton-tai');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  s.render();
+  await s.flush();
+  await s.tap('reporter-track-filter-completed');
+  await s.flush();
+  empties = findEmptyStates();
+  assert.equal(empties.length, 1, 'combined search+filter empty must render 1 EmptyState');
+  assert.notEqual(empties[0].props.message, 'Bạn chưa gửi phản ánh nào bằng email này.');
+  assert.equal(empties[0].props.title, 'Không tìm thấy phản ánh phù hợp');
+  assert.equal(empties[0].props.actionLabel, 'Xem tất cả phản ánh');
+
+  // Clearing via combined empty-state CTA resets both search and filter and restores the report
+  empties[0].props.onAction();
+  s.render();
+  await s.flush();
+  assert.equal(findSearchInput().props.value, '');
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Ổ gà sâu trên tuyến ĐH\.05/);
+
+  // 5) Status filter alone returns 0 results (completed filter when only PROCESSING report exists)
+  await s.tap('reporter-track-filter-completed');
+  await s.flush();
+  empties = findEmptyStates();
+  assert.equal(empties.length, 1, 'filter-empty must render 1 EmptyState');
+  assert.equal(empties[0].props.title, 'Không có phản ánh phù hợp');
+  assert.notEqual(empties[0].props.message, 'Bạn chưa gửi phản ánh nào bằng email này.');
+  assert.equal(empties[0].props.actionLabel, 'Xem tất cả phản ánh');
+
+  // Resetting filter restores the report
+  empties[0].props.onAction();
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Ổ gà sâu trên tuyến ĐH\.05/);
+
+  // 6) Account truly has no reports (!hasActiveSearch && !hasActiveFilter && reports.length === 0)
+  itemsBySearch = new Map([['', []]]);
+  s.render();
+  await s.flush();
+  empties = findEmptyStates();
+  assert.equal(empties.length, 1, 'account-empty must render 1 EmptyState');
+  assert.equal(empties[0].props.title, 'Chưa có phản ánh nào');
+  assert.equal(empties[0].props.message, 'Bạn chưa gửi phản ánh nào bằng email này.');
+  assert.equal(empties[0].props.actionLabel, 'Gửi phản ánh mới');
+
+  // 7) Loading state stays intact (no EmptyState)
+  queryState = { ...queryState, isPending: true, isError: false };
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Đang tải phản ánh/);
+
+  // 8) Error state stays intact (no EmptyState)
+  queryState = { ...queryState, isPending: false, isError: true };
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Không tải được danh sách phản ánh/);
+
+  // 9) Unauthenticated state stays intact (no EmptyState)
+  queryState = { ...queryState, isPending: false, isError: false };
+  s.h.logout();
+  s.render();
+  await s.flush();
+  assert.equal(findEmptyStates().length, 0);
+  assert.match(textOf(s), /Vui lòng đăng nhập để xem phản ánh của bạn/);
+
+  s.unmount();
+});
