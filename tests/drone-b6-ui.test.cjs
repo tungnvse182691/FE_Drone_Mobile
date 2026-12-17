@@ -525,6 +525,88 @@ test('B6.1 preview sheet backs off while processing, plays only READY, and separ
   }
 });
 
+test('B6.1 player commits a range seek only on release and reports buffering until playback catches up', () => {
+  const seeks = [];
+  const events = {
+    statusChange: { status: 'readyToPlay' },
+    playingChange: { isPlaying: false },
+    sourceLoad: { duration: 5400 },
+    timeUpdate: { currentTime: 60 },
+  };
+  const playback = [];
+  let finishPlayback;
+  const player = {
+    set currentTime(value) { seeks.push(value); },
+    get currentTime() { return events.timeUpdate.currentTime; },
+    play: () => playback.push('play'),
+    pause: () => playback.push('pause'),
+    addListener(event, handler) {
+      assert.equal(event, 'playToEnd');
+      finishPlayback = handler;
+      return { remove() {} };
+    },
+  };
+  const ui = screen('src/components/drone/DroneB6ClipPreview.tsx', {
+    exportName: 'PreviewPlayer',
+    expose: 'PreviewPlayer',
+    modules: {
+      expo: { useEvent: (_, event, initial) => events[event] ?? initial },
+      'expo-video': { useVideoPlayer: () => player, VideoView: 'VideoView' },
+      './DroneSheet': { DroneSheet: 'DroneSheet' }, '../Button': { Button: 'Button' },
+      '../../api/droneB6Preview': {},
+    },
+    props: { source: { uri: 'https://example.test/preview/content' }, onError: assert.fail },
+  });
+  const timeline = () => ui.nodes().find(node => node.props?.testID === 'b6-preview-timeline').props;
+  const control = label => ui.nodes().find(node => node.props?.accessibilityLabel === label).props;
+  const pointer = (pageX, locationX) => ({ nativeEvent: { pageX, locationX } });
+  ui.render();
+
+  assert.match(allText(ui), /1:00\s*\/\s*1:30:00/);
+  timeline().onLayout({ nativeEvent: { layout: { width: 200 } } });
+  assert.equal(timeline().onStartShouldSetResponder(), true);
+  timeline().onResponderGrant(pointer(70, 20));
+  timeline().onResponderMove(pointer(150));
+  ui.render();
+  assert.equal(timeline().accessibilityValue.now, 2700);
+  assert.deepEqual(seeks, []);
+  timeline().onResponderRelease(pointer(150));
+  ui.render();
+  assert.deepEqual(seeks, [2700]);
+  assert.match(allText(ui), /Đang tải video tại vị trí đã tua/);
+
+  events.statusChange = { status: 'loading' };
+  events.timeUpdate = { currentTime: 2700 };
+  ui.render();
+  assert.match(allText(ui), /Đang tải video tại vị trí đã tua/);
+  events.statusChange = { status: 'readyToPlay' };
+  ui.render();
+  ui.render();
+  assert.doesNotMatch(allText(ui), /Đang tải video tại vị trí đã tua/);
+  assert.deepEqual(playback, []);
+
+  control('Tiến 5 giây').onPress();
+  ui.render();
+  control('Lùi 5 giây').onPress();
+  assert.deepEqual(seeks, [2700, 2705, 2700]);
+  control('Phát video').onPress();
+  events.playingChange = { isPlaying: true };
+  ui.render();
+  control('Tạm dừng').onPress();
+  assert.deepEqual(playback, ['play', 'pause']);
+
+  finishPlayback();
+  events.playingChange = { isPlaying: false };
+  events.statusChange = { status: 'idle' };
+  events.timeUpdate = { currentTime: 5400 };
+  ui.render();
+  assert.equal(control('Phát video').disabled, false);
+  control('Phát video').onPress();
+  assert.equal(seeks.at(-1), 0);
+  assert.equal(playback.at(-1), 'play');
+  ui.unmount();
+});
+
 test('Old Survey V2 routes cannot open a task or infer a B6 identity', async () => {
   const { existsSync } = require('node:fs');
   for (const name of ['work-package', 'request-decline', 'log']) {

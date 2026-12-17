@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { droneB6PreviewHttpStatus, readDroneB6Preview } from '../../api/droneB6Preview';
 import { useAuthStore } from '../../store/auth';
-import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
+import { radius, spacing, warmColors as colors, warmTypography as typography } from '../../design-tokens';
 import { Button } from '../Button';
 import { DroneSheet } from './DroneSheet';
 
@@ -119,13 +120,31 @@ export function DroneB6ClipPreview({
   );
 }
 
-/** Progressive private playback with native controls, as in the previous Operator player. */
+function formatVideoTime(seconds: number): string {
+  const wholeSeconds = Math.floor(seconds);
+  const minutes = Math.floor(wholeSeconds / 60);
+  const remainder = String(wholeSeconds % 60).padStart(2, '0');
+  if (minutes < 60) return `${minutes}:${remainder}`;
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${remainder}`;
+}
+
 function PreviewPlayer({ source, onError }: { source: VideoSource; onError: () => void }) {
   const player = useVideoPlayer(source, instance => {
     instance.loop = false;
     instance.staysActiveInBackground = false;
-  });
+    instance.timeUpdateEventInterval = 0.25;
+  }, { seekBackwardIncrement: 5, seekForwardIncrement: 5 });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  const timeUpdate = useEvent(player, 'timeUpdate');
+  const sourceInfo = useEvent(player, 'sourceLoad');
+  const video = useRef<VideoView>(null);
+  const hasOpened = useRef(false);
+  const seekTrack = useRef({ width: 0, left: 0 });
+  const [scrubTime, setScrubTime] = useState<number | null>(null);
+  const [seekTarget, setSeekTarget] = useState<number | null>(null);
+  const [playRequested, setPlayRequested] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState(false);
   const failure = useRef(onError);
   failure.current = onError;
   useEffect(() => {
@@ -133,24 +152,148 @@ function PreviewPlayer({ source, onError }: { source: VideoSource; onError: () =
       failure.current();
       return;
     }
-    if (status === 'readyToPlay') return;
+    if (status === 'readyToPlay') hasOpened.current = true;
+    if (hasOpened.current) return;
     const timer = setTimeout(() => failure.current(), 20000);
     return () => clearTimeout(timer);
   }, [status]);
+  useEffect(() => {
+    const subscription = player.addListener('playToEnd', () => {
+      setPlayRequested(false);
+      setSeekTarget(null);
+    });
+    return () => subscription.remove();
+  }, [player]);
+
+  const reportedDuration = sourceInfo?.duration || player.duration;
+  const duration = Number.isFinite(reportedDuration) && reportedDuration > 0 ? reportedDuration : 0;
+  const canSeek = duration > 0;
+  const buffering = status === 'loading';
+  const clampTime = (seconds: number) => Math.min(duration, Math.max(0, seconds));
+  const currentTime = timeUpdate?.currentTime ?? 0;
+  const position = Number.isFinite(currentTime) ? clampTime(currentTime) : 0;
+  const visiblePosition = scrubTime ?? seekTarget ?? position;
+  // Android reports idle after the clip ends, but the same player can still seek and replay.
+  const canControl = status === 'readyToPlay' || (hasOpened.current && status !== 'error');
+  const showPause = isPlaying || ((buffering || seekTarget !== null) && playRequested);
+  const statusMessage = seekTarget !== null ? 'Đang tải video tại vị trí đã tua…'
+    : buffering && hasOpened.current ? 'Đang tải thêm dữ liệu video…'
+    : status !== 'readyToPlay' && !hasOpened.current ? 'Đang mở video…' : null;
+  const thumbPosition = `${canSeek ? visiblePosition / duration * 100 : 0}%` as const;
+
+  useEffect(() => {
+    if (status !== 'readyToPlay' || seekTarget === null || Math.abs(position - seekTarget) > 0.5) return;
+    setSeekTarget(null);
+  }, [position, seekTarget, status]);
+  useEffect(() => {
+    if (status !== 'readyToPlay' || seekTarget === null) return;
+    // A paused player may not emit an exact time update after a seek.
+    const timer = setTimeout(() => setSeekTarget(null), 1500);
+    return () => clearTimeout(timer);
+  }, [seekTarget, status]);
+
+  const seekTo = (seconds: number) => {
+    if (!canSeek || !canControl || !Number.isFinite(seconds)) return;
+    const target = clampTime(seconds);
+    setSeekTarget(target);
+    player.currentTime = target;
+  };
+  const seekAt = (pageX: number) => clampTime((pageX - seekTrack.current.left) / seekTrack.current.width * duration);
+  const playPause = () => {
+    if (showPause) {
+      setPlayRequested(false);
+      player.pause();
+      return;
+    }
+    if (canSeek && player.currentTime >= duration) seekTo(0);
+    setPlayRequested(true);
+    player.play();
+  };
+
+  const controls = [
+    { label: 'Lùi 5 giây', icon: 'replay-5', disabled: !canControl || !canSeek || visiblePosition <= 0, onPress: () => seekTo(visiblePosition - 5) },
+    { label: showPause ? 'Tạm dừng' : 'Phát video', icon: showPause ? 'pause' : 'play-arrow', disabled: !canControl, onPress: playPause },
+    { label: 'Tiến 5 giây', icon: 'forward-5', disabled: !canControl || !canSeek || visiblePosition >= duration, onPress: () => seekTo(visiblePosition + 5) },
+    { label: 'Toàn màn hình', icon: 'fullscreen', disabled: !canControl, onPress: () => {
+      setFullscreenError(false);
+      void video.current?.enterFullscreen().catch(() => setFullscreenError(true));
+    } },
+  ] as const;
 
   return (
     <View>
-      <VideoView player={player} style={styles.video} contentFit="contain" nativeControls
-        allowsPictureInPicture={false} fullscreenOptions={{ enable: true }} />
-      {status !== 'readyToPlay' ? (
-        <Text accessibilityLiveRegion="polite" style={styles.message}>Đang mở video…</Text>
+      <View>
+        <VideoView ref={video} player={player} style={styles.video} contentFit="contain" nativeControls={false}
+          buttonOptions={{ showSeekBackward: true, showSeekForward: true }}
+          allowsPictureInPicture={false} fullscreenOptions={{ enable: true }}
+          onFullscreenExit={() => { setSeekTarget(null); setPlayRequested(player.playing); }} />
+        {statusMessage ? (
+          <View pointerEvents="none" style={styles.playbackStatus}>
+            <ActivityIndicator size="small" color={colors.dockSelected} />
+            <Text accessibilityLiveRegion="polite" style={styles.playbackMessage}>{statusMessage}</Text>
+          </View>
+        ) : null}
+      </View>
+      <Text style={styles.time}>{formatVideoTime(visiblePosition)} / {canSeek ? formatVideoTime(duration) : '—'}</Text>
+      <View testID="b6-preview-timeline" accessible accessibilityRole="adjustable" accessibilityLabel="Vị trí phát video"
+        accessibilityState={{ disabled: !canSeek || !canControl }}
+        accessibilityValue={canSeek ? { min: 0, max: Math.ceil(duration), now: Math.floor(visiblePosition), text: `${formatVideoTime(visiblePosition)} trên ${formatVideoTime(duration)}` } : undefined}
+        accessibilityActions={[{ name: 'increment', label: 'Tiến 5 giây' }, { name: 'decrement', label: 'Lùi 5 giây' }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'increment') seekTo(visiblePosition + 5);
+          if (nativeEvent.actionName === 'decrement') seekTo(visiblePosition - 5);
+        }}
+        onLayout={({ nativeEvent }) => { seekTrack.current.width = nativeEvent.layout.width; }}
+        onStartShouldSetResponder={() => canSeek && canControl && seekTrack.current.width > 0}
+        onResponderGrant={({ nativeEvent }) => {
+          seekTrack.current.left = nativeEvent.pageX - nativeEvent.locationX;
+          setScrubTime(seekAt(nativeEvent.pageX));
+        }}
+        onResponderMove={({ nativeEvent }) => setScrubTime(seekAt(nativeEvent.pageX))}
+        onResponderRelease={({ nativeEvent }) => { setScrubTime(null); seekTo(seekAt(nativeEvent.pageX)); }}
+        onResponderTerminate={() => setScrubTime(null)}
+        onResponderTerminationRequest={() => false}
+        style={styles.timeline}>
+        <View pointerEvents="none" style={styles.timelineTrack}>
+          <View style={[styles.timelineFill, { width: thumbPosition }]} />
+          {canSeek ? <View style={[styles.timelineThumb, { left: thumbPosition }]} /> : null}
+        </View>
+      </View>
+      <View style={styles.controls}>
+        {controls.map(({ label, icon, onPress, disabled }, index) => (
+          <Pressable key={index} accessibilityRole="button" accessibilityLabel={label}
+            accessibilityState={{ disabled }} disabled={disabled}
+            onPress={onPress} style={({ pressed }) => [styles.control, index === 1 && styles.controlPrimary,
+              (disabled || pressed) && styles.controlDimmed]}>
+            <MaterialIcons name={icon} size={24} color={index === 1 ? colors.onPrimary : colors.neutral} />
+          </Pressable>
+        ))}
+      </View>
+      {fullscreenError ? (
+        <Text accessibilityLiveRegion="polite" style={[styles.message, styles.fullscreenError]}>
+          Không mở được chế độ toàn màn hình.
+        </Text>
       ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  video: { width: '100%', aspectRatio: 16 / 9, borderRadius: 12, backgroundColor: colors.neutral },
+  video: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.lg, backgroundColor: colors.neutral },
+  playbackStatus: { position: 'absolute', left: spacing.sm, right: spacing.sm, bottom: spacing.sm,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
+    padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.dock },
+  playbackMessage: { ...typography.bodyMd, flexShrink: 1, color: colors.dockText },
+  fullscreenError: { marginTop: spacing.sm },
+  time: { ...typography.bodyMd, color: colors.neutral, marginTop: spacing.sm, fontVariant: ['tabular-nums'] },
+  timeline: { minHeight: 48, justifyContent: 'center' },
+  timelineTrack: { height: 6, borderRadius: radius.full, backgroundColor: colors.border },
+  timelineFill: { height: '100%', borderRadius: radius.full, backgroundColor: colors.primary },
+  timelineThumb: { position: 'absolute', top: -5, width: 16, height: 16, borderRadius: radius.full, marginLeft: -8, backgroundColor: colors.primary },
+  controls: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm },
+  control: { flex: 1, minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.shell },
+  controlPrimary: { backgroundColor: colors.primary },
+  controlDimmed: { opacity: 0.55 },
   notice: { alignItems: 'center', paddingVertical: 16, gap: 12 },
   message: { ...typography.bodyMd, color: colors.secondary, textAlign: 'center' },
 });
