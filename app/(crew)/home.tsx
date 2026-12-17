@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
@@ -435,7 +435,7 @@ export default function CrewHomeScreen() {
           animationType={reduceMotion ? 'none' : 'slide'}
           onRequestClose={closeTaskSheet}
         >
-          <View style={styles.modalRoot}>
+          <KeyboardAvoidingView style={styles.modalRoot} behavior={Platform.OS === 'android' && selectedDetail ? 'height' : undefined}>
             <Pressable
               style={StyleSheet.absoluteFill}
               accessible={false}
@@ -454,7 +454,7 @@ export default function CrewHomeScreen() {
             })() : <CrewReceivingChoices tasks={lists.offered} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
               unavailable={!!inbox.error} onClose={closeTaskSheet}
               onSelect={openTask} />}
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       ) : null}
     </View>

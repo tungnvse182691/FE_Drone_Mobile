@@ -1,5 +1,5 @@
 import React, { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, useWindowDimensions, type LayoutChangeEvent, type ScrollViewInstance, type ScrollViewProps, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, spacing, warmColors } from '../design-tokens';
 import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
@@ -9,6 +9,7 @@ interface SafeAreaScreenProps {
   scroll?: boolean;
   header?: ReactNode;
   keyboardAware?: boolean;
+  keyboardDismissMode?: ScrollViewProps['keyboardDismissMode'];
   scrollRef?: React.Ref<ScrollViewInstance>;
   onScrollLayout?: (event: LayoutChangeEvent) => void;
   appearance?: 'default' | 'warm' | 'reporter' | 'crew' | 'operator';
@@ -22,7 +23,7 @@ export function ProviderInsetScreens({ children }: { children: ReactNode }) {
   return <ProviderInsetsContext.Provider value={true}>{children}</ProviderInsetsContext.Provider>;
 }
 
-export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
+export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, keyboardDismissMode, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
   const providerInsets = React.useContext(ProviderInsetsContext);
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
@@ -51,7 +52,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets={keyboardAware}
-          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          keyboardDismissMode={keyboardDismissMode ?? (Platform.OS === 'ios' ? 'interactive' : 'on-drag')}
         >
           {children}
         </ScrollView>

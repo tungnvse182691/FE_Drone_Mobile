@@ -262,7 +262,8 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
       Keyboard: { dismiss: () => {} },
       useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
       View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
-      TextInput: 'TextInput', Modal: 'Modal', ActivityIndicator: 'ActivityIndicator', ImageBackground: 'ImageBackground',
+      TextInput: 'TextInput', Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView',
+      ActivityIndicator: 'ActivityIndicator', ImageBackground: 'ImageBackground',
     };
 
     vm.runInNewContext(js, {
@@ -340,7 +341,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: () => JSON.stringify([actorId, 'sid-1']) };
         if (name.endsWith('/utils/uuid')) return { uuidv4: () => `00000000-0000-4000-8000-${String(uuidSeq++).padStart(12, '0')}` };
         if (name.endsWith('/design-tokens')) return require('./helpers/design-tokens.cjs');
-        if (name.endsWith('/SafeAreaScreen')) return { SafeAreaScreen: ({ children }) => react.createElement('SafeAreaScreen', {}, children) };
+        if (name.endsWith('/SafeAreaScreen')) return { SafeAreaScreen: ({ children, ...props }) => react.createElement('SafeAreaScreen', props, children) };
         if (name.endsWith('/AppHeader')) return { AppHeader: 'AppHeader' };
         if (name.endsWith('/Card')) return { Card: ({ children, ...p }) => react.createElement('Card', p, children) };
         if (name.endsWith('/Chip')) return { Chip: 'Chip' };

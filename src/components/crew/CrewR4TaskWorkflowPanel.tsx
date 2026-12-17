@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../SafeAreaScreen';
@@ -1319,7 +1319,9 @@ export function CrewR4TaskWorkflowPanel({
             </Pressable>
           ) : null}
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetScroll}>
+        <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
+          contentContainerStyle={styles.sheetScroll}>
           {body}
         </ScrollView>
       </View>
@@ -1330,6 +1332,8 @@ export function CrewR4TaskWorkflowPanel({
     <SafeAreaScreen
       appearance="crew"
       scroll
+      keyboardAware
+      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
       header={<AppHeader subtitle={codeLabel} showBack fallbackRoute="/(crew)/tasks" />}
     >
       {body}
