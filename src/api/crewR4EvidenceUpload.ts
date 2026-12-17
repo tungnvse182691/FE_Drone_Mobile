@@ -17,6 +17,7 @@ export interface CrewR4EvidenceUpload {
   bytes: Uint8Array;
   assertCurrent: () => void;
   measure?: (sample: { putMs: number; putBytes: number }) => void;
+  onAcknowledged?: (bytes: number) => void;
 }
 
 type Transfer = {
@@ -102,6 +103,8 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
       const count = Math.ceil(bytes.length / session.partSizeBytes);
       if (count > 10000 || record.parts.length > count ||
           record.parts.some((part,i) => part.partNumber !== i + 1 || !part.etag)) throw Error('crew_r4_parts_invalid');
+      const reportAcknowledged = () => input.onAcknowledged?.(Math.min(bytes.length, record.parts.length * session.partSizeBytes));
+      reportAcknowledged();
       for (let n = record.parts.length + 1; n <= count; n++) {
         if (!record.issuance || (record.issuance.expiresAt && Date.parse(record.issuance.expiresAt) <= Date.now())) {
           record.issuance = { key: uuidv4() };
@@ -124,6 +127,7 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
         record.parts.push({ partNumber: n, etag });
         delete record.issuance;
         await save();
+        reportAcknowledged();
       }
       current = await read();
       let replacedRejectedIntent = false;
@@ -155,6 +159,8 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
         current = await read();
         break;
       }
+    } else if (current.status === 'VERIFYING' || current.status === 'VERIFIED') {
+      input.onAcknowledged?.(bytes.length);
     }
     return { session, status: current.status, checksumSha256, mediaType, sizeBytes: bytes.length };
   } finally {
@@ -163,11 +169,15 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
 }
 
 type Ticket = Awaited<ReturnType<typeof transferCrewR4Evidence>>;
+const verificationBackoffMs = [1000, 2000, 4000, 6000, 8000];
 
 /** Only small tickets survive Complete. One backoff clock serves all pending photos. */
 export async function verifyCrewR4Transfers(tickets: Ticket[], check: () => void) {
-  for (let attempt = 0; attempt < 3 && tickets.some(t => t.status === 'VERIFYING'); attempt++) {
-    await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+  for (const delay of verificationBackoffMs) {
+    check();
+    if (tickets.some(ticket => ticket.status === 'FAILED')) throw Error('crew_r4_upload_failed');
+    if (!tickets.some(ticket => ticket.status === 'VERIFYING')) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
     for (const ticket of tickets) {
       if (ticket.status !== 'VERIFYING') continue;
       check();
@@ -178,10 +188,12 @@ export async function verifyCrewR4Transfers(tickets: Ticket[], check: () => void
       ticket.status = current.status;
     }
   }
+  if (tickets.some(ticket => ticket.status === 'FAILED')) throw Error('crew_r4_upload_failed');
+  if (tickets.some(ticket => ticket.status === 'VERIFYING')) throw Error('crew_r4_verification_pending');
+  if (tickets.some(ticket => ticket.status !== 'VERIFIED')) throw Error('crew_r4_upload_completion_pending');
   const verified = [];
-  for (const { status, session, checksumSha256, sizeBytes, mediaType } of tickets) {
+  for (const { session, checksumSha256, sizeBytes, mediaType } of tickets) {
     check();
-    if (status !== 'VERIFIED') throw Error(status === 'FAILED' ? 'crew_r4_upload_failed' : 'crew_r4_verification_pending');
     const file = await crew.getCrewFileMetadata(session.fileId);
     check();
     if (file.id !== session.fileId || file.status !== 'VERIFIED' || file.checksumSha256 !== checksumSha256 ||

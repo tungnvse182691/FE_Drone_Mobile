@@ -11,7 +11,7 @@ import { ViewFinder, type CaptureMetadata } from '../ViewFinder';
 import type { CameraCapturedPicture } from 'expo-camera';
 import { CrewTaskStatus } from '../CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
-import { detectCrewR4Online, useCrewR4TaskFlow, type UseCrewR4TaskFlowState } from '../../hooks/useCrewR4TaskFlow';
+import { detectCrewR4Online, useCrewR4TaskFlow, type CrewR4SubmissionProgress, type UseCrewR4TaskFlowState } from '../../hooks/useCrewR4TaskFlow';
 import {
   downloadCrewR4EvidenceContent,
   calculatePotholeVolumeM3,
@@ -34,6 +34,7 @@ import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-typ
 import { displayCode } from '../../utils/display-code';
 import { CREW_SYNC, CREW_TASK_MAP } from '../../constants/routes';
 import { crewTaskScopeLabel } from './crewHomeTones';
+import { CrewSubmissionProgress } from './CrewSubmissionProgress';
 
 function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }: {
   read: NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
@@ -321,7 +322,7 @@ export function CrewR4TaskWorkflowPanel({
   const [draftReadFailure, setDraftReadFailure] = useState<string | null>(null);
   const [draftReadRevision, setDraftReadRevision] = useState(0);
   const [photoPreview, setPhotoPreview] = useState<{ scope: string; captureOriginId: string; label: string } | null>(null);
-  const [transferProgress, setTransferProgress] = useState<{ scope: string; done: number; total: number } | null>(null);
+  const [submissionProgress, setSubmissionProgress] = useState<{ scope: string; progress: CrewR4SubmissionProgress | null } | null>(null);
 
   const detail = flow.detail;
   const taskScopeLabel = detail && crewTaskScopeLabel(detail);
@@ -370,7 +371,7 @@ export function CrewR4TaskWorkflowPanel({
   const isRegularRepair = upperKind === 'NORMAL' && rowKey.startsWith('repair:');
   const rowScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
   useEffect(() => { setPhotoPreview(null); }, [rowScope, workspaceOpen]);
-  const activeTransfer = flow.busy && transferProgress?.scope === rowScope ? transferProgress : null;
+  const rowSubmission = submissionProgress?.scope === rowScope ? submissionProgress : null;
   const draftLoaded = loadedDraft?.scope === rowScope;
   const fieldsLoaded = loadedFields?.scope === rowScope;
   const { defectCode, lengthMm, widthMm, depthMm, maxOpeningMm, lengthM, fieldOutcome, fastTrackEnabled, checklist, note, showDiscoveryMeasurements } =
@@ -389,9 +390,13 @@ export function CrewR4TaskWorkflowPanel({
   const selectedCode = existingDefect?.code ?? defectCode;
   const checkIds = bundle?.policy?.rules?.find((rule) => rule.code === selectedCode)?.checkIds ?? [];
   const pending = workDraft?.submission && !workDraft.terminal;
+  const submissionError = rowSubmission && !flow.busy ? flow.error : null;
+  const verificationPending = submissionError?.code === 'crew_r4_verification_pending';
   const rejected = workDraft?.submission?.receipts?.find((receipt) => receipt.status === 'REJECTED');
-  const rejectionReason = rejected?.code && Object.hasOwn(REJECTION_REASON_LABELS, rejected.code)
-    ? REJECTION_REASON_LABELS[rejected.code] : null;
+  const rejectionReason = rejected?.code === 'gps_invalid' && isNewDiscovery
+    ? 'Kiểm tra GPS của ảnh và vị trí ghi nhận trong phạm vi tuyến được giao.'
+    : rejected?.code && Object.hasOwn(REJECTION_REASON_LABELS, rejected.code)
+      ? REJECTION_REASON_LABELS[rejected.code] : null;
   const legacyRepair = !workDraft?.submission && isCrewR4LegacyRepairDraft(workDraft);
   const repair = workDraft?.repair;
   const repairMode = repair?.mode ?? (isRegularRepair ? 'NORMAL' : fastTrackEnabled ? 'FAST_TRACK' : undefined);
@@ -562,10 +567,12 @@ export function CrewR4TaskWorkflowPanel({
     if (!await ensureFieldsSaved()) return;
     setWorkspaceError(null);
     const submit = async (entries: M07ResultEntry[]) => {
+      setSubmissionProgress((previous) => previous?.scope === rowScope ? previous : { scope: rowScope, progress: null });
       const sent = await flow.submitWorkResult({ entries, rowKey, skipFinalize: upperKind === 'SURVEY' || isNewDiscovery,
-        onTransfer: (done, total) => setTransferProgress({ scope: rowScope, done, total }),
-      }).finally(() => setTransferProgress(null));
+        onProgress: progress => setSubmissionProgress({ scope: rowScope, progress }),
+      });
       if (sent) {
+        setSubmissionProgress(null);
         if (upperKind === 'SURVEY') setSurveyRow((index) => index + 1);
         if (selectedChoice === 'new-defect') setDiscoveryRow((index) => index + 1);
         selectRow(selectedChoice === 'new-defect' ? selectedChoice : '');
@@ -667,7 +674,7 @@ export function CrewR4TaskWorkflowPanel({
         </Card>
       ) : null}
 
-      {flow.error ? (
+      {flow.error && !(workspaceOpen && submissionError) ? (
         <Card style={[styles.card, styles.errorCard]}>
           <View style={styles.row}>
             <MaterialIcons name="error-outline" size={22} color={colors.error} />
@@ -1171,11 +1178,13 @@ export function CrewR4TaskWorkflowPanel({
                             setDraftReadRevision((revision) => revision + 1);
                           }} />
                       ) : null}
-                      {activeTransfer ? (
-                        <Text accessibilityLiveRegion="polite" accessibilityRole="progressbar" accessibilityLabel="Tiến độ chuyển ảnh"
-                          accessibilityValue={{ min: 0, max: activeTransfer.total, now: activeTransfer.done }} style={[typography.caption, styles.muted]}>
-                          Đã chuyển {activeTransfer.done}/{activeTransfer.total} ảnh.
-                          {activeTransfer.done === activeTransfer.total ? ' Đang chờ máy chủ kiểm tệp và đối soát hồ sơ.' : ''}
+                      {rowSubmission && (flow.busy || (submissionError && rowSubmission.progress)) ? (
+                        <CrewSubmissionProgress progress={rowSubmission.progress} running={flow.busy} />
+                      ) : null}
+                      {submissionError && !rejected ? (
+                        <Text accessibilityRole={verificationPending ? undefined : 'alert'} accessibilityLiveRegion="polite"
+                          style={[typography.caption, verificationPending ? styles.muted : styles.errorText]}>
+                          {submissionError.message}
                         </Text>
                       ) : null}
 
@@ -1190,7 +1199,8 @@ export function CrewR4TaskWorkflowPanel({
                       ) : rowKey ? (
                         <Button
                           appearance="warm" variant="primary"
-                          title={pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
+                          title={verificationPending || submissionError?.code.startsWith('crew_r4_upload_completion_')
+                            ? 'Tiếp tục kiểm tra' : pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
                           loading={flow.busy}
                           disabled={flow.busy || photoBusy || recoveringCapture || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
                             (!pending && (beforePhotos.length < 3 || (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}

@@ -974,6 +974,34 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return { status, code, correlationId: parsed.correlationId, retryable: true,
       message: 'Còn hồ sơ chưa được đối soát. Mở từng mục để kiểm tra và gửi lại trước khi chốt.' };
   }
+  if (code === 'crew_r4_verification_pending') {
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: 'Máy chủ đang xác minh ảnh. Chọn Tiếp tục kiểm tra để đối soát ảnh và gửi hồ sơ khi ảnh hợp lệ.' };
+  }
+  if (code === 'crew_r4_upload_failed' || code === 'crew_r4_file_not_verified') {
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: code === 'crew_r4_upload_failed'
+        ? 'Máy chủ báo xác minh ảnh thất bại. Ảnh gốc đã ký vẫn được giữ trên máy.'
+        : 'Thông tin ảnh xác minh không khớp với ảnh gốc. Hồ sơ được giữ trên máy để đối soát.' };
+  }
+  if (code === 'crew_r4_upload_completion_conflict' || code === 'crew_r4_upload_completion_pending') {
+    return { status: status ?? (code === 'crew_r4_upload_completion_conflict' ? 412 : undefined),
+      code, correlationId: parsed.correlationId, retryable: true,
+      message: 'Chưa xác nhận hoàn tất lượt tải ảnh. Chọn Tiếp tục kiểm tra để đối soát các phần ảnh đã tải.' };
+  }
+  if (['crew_capture_admission_mismatch', 'crew_r4_upload_mismatch', 'crew_r4_capture_changed',
+    'crew_r4_part_etag_missing', 'crew_r4_part_expired', 'crew_r4_checksum_mismatch'].includes(code)) {
+    const messages: Record<string, string> = {
+      crew_capture_admission_mismatch: 'Xác nhận tải ảnh từ máy chủ không khớp với ảnh đã ký.',
+      crew_r4_upload_mismatch: 'Phiên tải ảnh không khớp hồ sơ đã lưu.',
+      crew_r4_capture_changed: 'Ảnh đang gửi không khớp với lệnh tải ảnh đã lưu.',
+      crew_r4_part_etag_missing: 'Máy chủ lưu trữ chưa xác nhận một phần ảnh.',
+      crew_r4_part_expired: 'Phiên tải phần ảnh đã hết thời hạn. Có thể tiếp tục đối soát.',
+      crew_r4_checksum_mismatch: 'Mã kiểm tra ảnh không khớp với bản đã ký.',
+    };
+    return { status, code, correlationId: parsed.correlationId, retryable: true,
+      message: `${messages[code]} Hồ sơ được giữ trên máy.` };
+  }
   if (['crew_signed_photo_required', 'crew_signed_photo_receipt_required', 'offline_r4_source_required'].includes(code)) {
     return { status, code, correlationId: parsed.correlationId, retryable: true,
       message: 'Chưa xác minh được dữ liệu ngoại tuyến hoặc chữ ký của bộ ảnh. Kiểm tra gói nhiệm vụ và thử lại.' };

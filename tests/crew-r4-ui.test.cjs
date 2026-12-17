@@ -2230,3 +2230,21 @@ test('[R4] a replacement never declines even if shown stale A permissions; unkno
  assert.equal(crewTaskScopeLabel(current),'Vòng 2 · 0 lỗi · 3 điểm xác minh');
  assert.equal(crewTaskScopeLabel({round:0,defectCount:null,verificationTargetCount:0}),'0 điểm xác minh');
 });
+
+test('[R4] Crew upload shows acknowledged bytes and separates verification from an accepted result',()=>{
+ const h=createCrewUiHarness(async()=>{throw Error('no network');});
+ const {CrewSubmissionProgress}=h.loadTs('src/components/crew/CrewSubmissionProgress.tsx');
+ const api=h.loadTs('src/api/crewTaskR4Api.ts');
+ const transfer={phase:'transferring',acknowledgedBytes:2000,totalBytes:6000,totalPhotos:3,activePhotos:[2,3]};
+ h.renderComponent(()=>CrewSubmissionProgress({progress:transfer,running:true}));
+ assert.match(h.allText(),/Đang tải ảnh lên.*33%.*Ảnh 2, 3 \/ 3.*2 KB \/ 6 KB/);
+ const verification={...transfer,phase:'verifying',acknowledgedBytes:6000,activePhotos:[]};
+ h.renderComponent(()=>CrewSubmissionProgress({progress:verification,running:true}));
+ assert.match(h.allText(),/Đang xác minh ảnh.*100%/);
+ assert.doesNotMatch(h.allText(),/Đã gửi/);
+ h.renderComponent(()=>CrewSubmissionProgress({progress:verification,running:false}));
+ assert.match(h.allText(),/Đang chờ xác minh ảnh.*100%/);
+ const pending=api.classifyCrewR4Error(Error('crew_r4_verification_pending'));
+ assert.equal(pending.retryable,true);
+ assert.match(pending.message,/Tiếp tục kiểm tra/);
+});

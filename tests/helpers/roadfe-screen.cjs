@@ -170,6 +170,7 @@ function screen(file, options = {}) {
     if(name.endsWith('/components/ReporterHeader'))return{ReporterHeader:'ReporterHeader'};
     if((name.endsWith('/components/AuthNotice')||name==='./AuthNotice'))return{AuthNotice:'AuthNotice'};
     if(name.endsWith('/components/AnimatedPressable'))return{AnimatedPressable:'AnimatedPressable'};
+    if(name.endsWith('/components/UploadShimmer'))return{UploadShimmer:'UploadShimmer'};
     if(name.endsWith('/components/OperatorLocalTasks'))return{OperatorLocalTasks:'OperatorLocalTasks'};
     if(name.endsWith('/components/LocalSavedDrafts'))return{LocalSavedDrafts:'LocalSavedDrafts'};
     if(name.endsWith('/components/ReporterPasswordReset'))return{ReporterPasswordReset:'ReporterPasswordReset'};

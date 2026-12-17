@@ -698,31 +698,61 @@ async function admitCrewR4WorkPhoto(
   }
 }
 
+export interface CrewR4PhotoTransferProgress {
+  phase: 'preparing' | 'transferring' | 'verifying';
+  acknowledgedBytes: number;
+  totalBytes: number;
+  totalPhotos: number;
+  activePhotos: number[];
+}
+
 export async function verifyAndUploadCrewR4WorkPhotos(
   identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, draft: CrewR4WorkDraft, entry: M07ResultEntry,
-  onTransfer?: (done: number, total: number) => void,
+  onProgress?: (progress: CrewR4PhotoTransferProgress) => void,
 ) {
   const { transferCrewR4Evidence, runCrewR4Transfers, verifyCrewR4Transfers } = await import('./crewR4EvidenceUpload');
   const check = () => crewReadGuard(identity);
   const group = (phase: CrewR4CapturePhase) => (entry[phase] ?? []).map(photo => ({ photo, phase }));
-  const photos = [...group('before'), ...group('after')];
+  const photos = [...group('before'), ...group('after')].map((item, index) => {
+    const size = draft.captures.find(capture => capture.evidence.captureOriginId === item.photo.captureOriginId)?.vault.sizeBytes;
+    if (!size || !Number.isSafeInteger(size) || size < 0) throw Error('crew_signed_photo_required');
+    return { ...item, index, size };
+  });
   const metrics = { photos: photos.length, putBytes: 0, putMs: 0, verificationObservedMs: 0 };
-  let transferred = 0;
-  if (photos.length) onTransfer?.(transferred, photos.length);
-  const files = await runCrewR4Transfers(photos, async ({ photo, phase }) => {
+  const totalBytes = photos.reduce((sum, photo) => sum + photo.size, 0);
+  const acknowledged = new Map<number, number>();
+  const active = new Set<number>();
+  const publish = (phase: CrewR4PhotoTransferProgress['phase']) => onProgress?.({
+    phase, totalBytes, totalPhotos: photos.length,
+    acknowledgedBytes: [...acknowledged.values()].reduce((sum, size) => sum + size, 0),
+    activePhotos: [...active].sort((a, b) => a - b).map(index => index + 1),
+  });
+  if (photos.length) publish('preparing');
+  const files = await runCrewR4Transfers(photos, async ({ photo, phase, index, size }) => {
     const input = await admitCrewR4WorkPhoto(identity, bundle, draft, entry, photo, phase);
     return async () => {
-      const ticket = await transferCrewR4Evidence({ ...input, measure: m => {
-        metrics.putBytes += m.putBytes;
-        metrics.putMs += m.putMs;
-      } });
-      check();
-      transferred += 1;
-      onTransfer?.(transferred, photos.length);
-      return ticket;
+      active.add(index);
+      publish('transferring');
+      try {
+        return await transferCrewR4Evidence({ ...input,
+          measure: m => {
+            metrics.putBytes += m.putBytes;
+            metrics.putMs += m.putMs;
+          },
+          onAcknowledged: bytes => {
+            acknowledged.set(index, Math.min(bytes, size));
+            publish('transferring');
+          },
+        });
+      } finally {
+        active.delete(index);
+        check();
+        publish(active.size || photos.every(item => acknowledged.get(item.index) === item.size) ? 'transferring' : 'preparing');
+      }
     };
   }, async tickets => {
     const started = Date.now();
+    if (tickets.length) publish('verifying');
     try { return await verifyCrewR4Transfers(tickets, check); }
     finally {
       metrics.verificationObservedMs = Date.now() - started;

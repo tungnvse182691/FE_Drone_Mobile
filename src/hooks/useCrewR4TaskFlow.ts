@@ -114,6 +114,7 @@ import {
   writeCrewR4WorkDraft,
   writeCrewR4WorkFields,
   type CrewR4CapturePhase,
+  type CrewR4PhotoTransferProgress,
   type CrewR4RepairMode,
   type CrewR4WorkDraft,
   type CrewR4WorkFields,
@@ -877,6 +878,7 @@ export interface SyncAndSubmitCrewTaskR4Params {
   journal?: { submission: CrewR4WorkSubmission; save(submission: CrewR4WorkSubmission): Promise<void> };
   readRetryFileVersion?: (photo: CrewR4PhotoEvidence) => Promise<string | null>;
   assertDevice?: () => Promise<void>;
+  onSubmitting?: () => void;
   finalizeKey?: string;
   /** Skip M09/M10 finalize (e.g. when submitting partial NORMAL entries before all pending items are done). */
   skipFinalize?: boolean;
@@ -1024,6 +1026,8 @@ export async function syncAndSubmitCrewTaskR4(params: SyncAndSubmitCrewTaskR4Par
     if (attempt.request.assignmentId !== assignmentId || attempt.request.deviceId !== verifiedDeviceId ||
       attempt.request.snapshotId !== bundle.snapshotId || attempt.request.revisionId !== bundle.task.revisionId ||
       attempt.request.timeAnchorId !== bundle.timeAnchorId) throw Error('crew_results_pending');
+    assertCurrent();
+    params.onSubmitting?.();
     batchResult = await submitBatchAndInspectReceiptsR4(projectId, taskId, attempt.request, attempt.idempotencyKey,
       assertCurrent, bundle.round, reconcileFirst, attempt.receipts, async (receipts) => {
         await replaceAttempt({ ...attempt, receipts });
@@ -1206,9 +1210,12 @@ export interface UseCrewR4TaskFlowState {
     rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
-    onTransfer?: (done: number, total: number) => void;
+    onProgress?: (progress: CrewR4SubmissionProgress) => void;
   }) => Promise<boolean>;
 }
+
+export type CrewR4SubmissionProgress = CrewR4PhotoTransferProgress |
+  { phase: 'submitting'; transfer?: CrewR4PhotoTransferProgress };
 
 export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4TaskFlowState {
   const user = useAuthStore((s) => s.user);
@@ -1674,7 +1681,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     rowKey?: string;
     lateReason?: string | null;
     skipFinalize?: boolean;
-    onTransfer?: (done: number, total: number) => void;
+    onProgress?: (progress: CrewR4SubmissionProgress) => void;
   }) => {
     if (busy || operationLock.current) return false;
     operationLock.current = true;
@@ -1709,6 +1716,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       }
 
       let deviceVerified = false;
+      let transfer: CrewR4PhotoTransferProgress | undefined;
       const result = await syncAndSubmitCrewTaskR4({
         bundle, verifiedDeviceId: bundle.deviceId, etag, entries: submission.entries,
         lateReason: submission.lateReason, skipFinalize: true,
@@ -1722,7 +1730,11 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
           deviceVerified = true;
         },
-        resolvePhotos: entry => verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry, params.onTransfer),
+        resolvePhotos: entry => verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry, progress => {
+          transfer = progress;
+          params.onProgress?.(progress);
+        }),
+        onSubmitting: () => params.onProgress?.({ phase: 'submitting', transfer }),
         readRetryFileVersion: async (photo) => {
           assertCurrent();
           const capture = draft.captures.find(({ evidence }) => evidence.captureOriginId === photo.captureOriginId);

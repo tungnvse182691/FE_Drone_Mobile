@@ -57,9 +57,9 @@ function fixture() {
   function load() {
     const source=readFileSync('src/api/crewR4EvidenceUpload.ts','utf8');
     const code=ts.transpile(source,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022});
-    const out={};new Function('exports','require',code)(out,name=>{
+    const out={};new Function('exports','require','setTimeout',code)(out,name=>{
       if(!mocks[name]) throw Error(name);return mocks[name];
-    });return Object.assign(out.uploadCrewR4Evidence,out);
+    }, (callback, delay) => { state.onDelay?.(delay); callback(); });return Object.assign(out.uploadCrewR4Evidence,out);
   }
   return {state,input,meta,load,sqlite};
 }
@@ -154,4 +154,21 @@ test('R4 M30 VERIFYING frees the slot, then M28 and M29 run without repeating PU
  state.stage='VERIFIED';
  const [result]=await api.verifyCrewR4Transfers([ticket],input.assertCurrent);
  assert.equal(result.fileVersion,'file-v');assert.deepEqual(state.parts,[...bytes]);
+});
+
+test('verification beyond the old limit stays bounded and resumes from acknowledged bytes',async()=>{
+ const {load,input,state}=fixture(),api=load(),delays=[],acknowledged=[];
+ state.pending=true;
+ state.onDelay=delay=>delays.push(delay);
+ const observed={...input,onAcknowledged:value=>acknowledged.push(value)};
+ await assert.rejects(api(observed),/crew_r4_verification_pending/);
+ assert.deepEqual(delays,[1000,2000,4000,6000,8000]);
+ assert.deepEqual(acknowledged,[0,3,6,7]);
+ assert.equal(state.events.includes('M29'),false);
+ state.onDelay=()=>{state.stage='VERIFIED';};
+ await load()(observed);
+ assert.deepEqual(acknowledged,[0,3,6,7,7]);
+ assert.deepEqual(state.parts,[...bytes]);
+ assert.equal(state.completions.length,1);
+ assert.equal(state.events.filter(event=>event==='M29').length,1);
 });

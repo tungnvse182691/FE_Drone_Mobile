@@ -1,7 +1,7 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { AccessibilityInfo, ActivityIndicator, Animated, AppState, Easing, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
@@ -15,6 +15,7 @@ import { formatVideoBytes } from '../../src/components/drone/fileDisplay';
 import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
+import { UploadShimmer } from '../../src/components/UploadShimmer';
 import { warmColors as colors, radius, warmTypography as typography } from '../../src/design-tokens';
 import { uuidv4 } from '../../src/utils/uuid';
 import { prepareDroneB6File } from '../../src/api/droneB6FileSource';
@@ -53,51 +54,6 @@ const stageLabels: Record<B6UploadStage, string> = {
   VERIFY: 'Đang chờ máy chủ xác minh.',
   ATTACH: 'Đang gắn clip vào chặng…',
 };
-
-const shimmerWidth = 44;
-
-function UploadShimmer({ width }: { width: number }) {
-  const [position] = useState(() => new Animated.Value(0));
-
-  useEffect(() => {
-    const shimmer = Animated.loop(Animated.timing(position, {
-      toValue: 1, duration: 1400, easing: Easing.linear, useNativeDriver: true, isInteraction: false,
-    }));
-    let mounted = true;
-    let reduceMotion = true;
-    let motionChanged = false;
-    const sync = (state = AppState.currentState) => {
-      shimmer.stop();
-      position.setValue(0);
-      if (!reduceMotion && (!state || state === 'active')) shimmer.start();
-    };
-    const motion = AccessibilityInfo.addEventListener('reduceMotionChanged', enabled => {
-      motionChanged = true;
-      reduceMotion = enabled;
-      sync();
-    });
-    const app = AppState.addEventListener('change', sync);
-    void AccessibilityInfo.isReduceMotionEnabled().then(enabled => {
-      if (!mounted || motionChanged) return;
-      reduceMotion = enabled;
-      sync();
-    }).catch(() => {});
-    return () => {
-      mounted = false;
-      motion.remove();
-      app.remove();
-      shimmer.stop();
-    };
-  }, [position]);
-
-  return (
-    <Animated.View pointerEvents="none" style={[styles.shimmer, {
-      transform: [{ translateX: position.interpolate({ inputRange: [0, 1], outputRange: [-shimmerWidth, width] }) }],
-    }]}>
-      <View style={styles.shimmerCore} />
-    </Animated.View>
-  );
-}
 
 function UploadProgress({ acknowledged, total, transferring, rate }: {
   acknowledged: number; total: number; transferring: boolean; rate: UploadRateSample | null;
@@ -875,9 +831,6 @@ const styles=StyleSheet.create({
   progressTrack:{height:8,borderRadius:radius.full,backgroundColor:colors.border,overflow:'hidden'},
   progressFill:{height:'100%',borderRadius:radius.full,backgroundColor:colors.primary,overflow:'hidden'},
   progressDetails:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:6},
-  shimmer:{position:'absolute',top:0,bottom:0,left:0,width:shimmerWidth,borderRadius:radius.full,
-    backgroundColor:'rgba(255,255,255,0.20)',paddingHorizontal:8},
-  shimmerCore:{flex:1,borderRadius:radius.full,backgroundColor:'rgba(255,255,255,0.21)'},
   card:{...operatorAppearance.card,borderColor:colors.border,marginBottom:16,gap:12},
   row:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:10},
   heading:{...typography.titleMd,fontFamily:'Roboto-Medium',color:colors.neutral,flex:1,minWidth:0},
