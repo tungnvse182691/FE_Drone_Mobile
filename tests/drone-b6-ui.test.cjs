@@ -886,7 +886,12 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
   sReplace.render();
   await sReplace.flush();
   assertNoTechnicalUiLeaks(sReplace, 'Upload B6 REPLACE_VIDEO');
-  assert.equal(sReplace.nodes().some((n) => n.props?.testID === 'b6-leg-timeline'), false);
+  assert.equal(sReplace.nodes().some((n) => n.props?.testID === 'b6-leg-timeline'), true);
+  assert.match(allText(sReplace), /Tiến trình chặng/);
+  assert.match(allText(sReplace), /1\. Chọn video MP4 gốc/);
+  assert.match(allText(sReplace), /2\. Tải lên và xác minh video/);
+  assert.match(allText(sReplace), /3\. Gắn clip vào chặng bay/);
+  assert.match(allText(sReplace), /4\. Kiểm tra GPS và độ phủ/);
   assert.equal(sReplace.nodes().some((n) => n.props?.testID === 'b6-submit-clip'), false);
   assert.match(allText(sReplace), /chọn MP4 gốc mới/i);
   assert.equal(sReplace.nodes().filter((n) => n.type === 'TextInput').length, 0, 'Upload B6 must not render manual ID inputs');

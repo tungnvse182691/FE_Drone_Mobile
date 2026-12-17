@@ -655,6 +655,49 @@ export default function DroneUploadScreen() {
     : checkingReceipt || b6PickedVideo || b6UploadedVideoFileId ? { id: 'b6-submit-clip', title: submitLabel, onPress: handleB6AttachClip }
     : { id: 'b6-pick-video', title: 'Chọn video MP4', onPress: pickB6LocalFile };
   const canChangeFile = b6PickedVideo && !busy && !checkingReceipt && !b6AttachAccepted && !b6RouteChanged;
+  const readyFiles = Boolean(b6PickedVideo);
+  const verifiedVideo = Boolean(b6UploadedVideoFileId);
+  const coverageComplete = Boolean(b6Coverage?.complete && !b6Coverage.missingIntervals.length);
+  const legSteps = [
+    {
+      title: '1. Chọn video MP4 gốc',
+      sub: b6Preparing
+        ? 'Đang kiểm tra video…'
+        : readyFiles
+          ? 'Đã chọn video'
+          : 'Chờ chọn video từ thiết bị',
+      done: readyFiles || verifiedVideo || b6AttachAccepted,
+    },
+    {
+      title: '2. Tải lên và xác minh video',
+      sub: verifiedVideo || b6AttachAccepted
+        ? 'Đã xác minh toàn vẹn tệp'
+        : activeStage === 'VERIFY'
+          ? 'Máy chủ đang xác minh'
+          : b6Paused
+            ? 'Đã tạm dừng'
+            : transferring || acknowledged > 0
+              ? `Đã xác nhận ${formatVideoBytes(acknowledged)} / ${formatVideoBytes(size)}`
+              : 'Kiểm tra toàn vẹn tệp trước khi gắn',
+      done: verifiedVideo || b6AttachAccepted,
+    },
+    {
+      title: '3. Gắn clip vào chặng bay',
+      sub: b6AttachAccepted
+        ? 'Máy chủ đã tiếp nhận'
+        : activeStage === 'ATTACH'
+          ? 'Đang gắn clip vào chặng…'
+          : checkingReceipt
+            ? 'Chờ đối soát yêu cầu'
+            : 'Chờ gửi lên máy chủ',
+      done: b6AttachAccepted,
+    },
+    {
+      title: '4. Kiểm tra GPS và độ phủ',
+      sub: b6CoverageText,
+      done: coverageComplete,
+    },
+  ];
   return (
     <SafeAreaScreen
       appearance="operator"
@@ -748,6 +791,24 @@ export default function DroneUploadScreen() {
               </AnimatedPressable>
             )}
           </Card>
+          <Card style={styles.card}>
+            <View testID="b6-leg-timeline" style={styles.b6TimelineBox}>
+              <Text accessibilityRole="header" style={styles.heading}>Tiến trình chặng</Text>
+              {legSteps.map(step => (
+                <View key={step.title} style={styles.b6TimelineItem}>
+                  <MaterialIcons
+                    name={step.done ? 'check-circle-outline' : 'radio-button-unchecked'}
+                    size={20}
+                    color={step.done ? colors.positive : colors.accentText}
+                  />
+                  <View style={styles.b6TimelineCopy}>
+                    <Text style={styles.fileName}>{step.title}</Text>
+                    <Text style={styles.caption}>{step.sub}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </Card>
           {b6Coverage || b6AttachAccepted || b6OutcomeUnknown ? (
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={styles.heading}>Đối soát độ phủ</Text>
@@ -807,4 +868,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 8, overflow: 'hidden',
   },
   submitLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.onPrimary, textAlign: 'center' },
+  b6TimelineBox: { gap: 8 },
+  b6TimelineItem: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, backgroundColor: colors.shell, borderRadius: 12 },
+  b6TimelineCopy: { flex: 1, minWidth: 0, gap: 2 },
 });

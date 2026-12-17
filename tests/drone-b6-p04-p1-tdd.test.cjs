@@ -986,7 +986,12 @@ test('B6 upload shows ACKs through pause, resume, verification, and attach', asy
     assert.match(allText(s), /Dải làn phải/);
     assert.doesNotMatch(allText(s), /RIGHT_LANE/);
     assert.equal(hasControl('b6-submit-clip'), false);
-    assert.equal(hasControl('b6-leg-timeline'), false);
+    assert.equal(hasControl('b6-leg-timeline'), true);
+    assert.match(allText(s), /Tiến trình chặng/);
+    assert.match(allText(s), /1\. Chọn video MP4 gốc/);
+    assert.match(allText(s), /2\. Tải lên và xác minh video/);
+    assert.match(allText(s), /3\. Gắn clip vào chặng bay/);
+    assert.match(allText(s), /4\. Kiểm tra GPS và độ phủ/);
     await s.tap('b6-pick-video');
     await s.flush();
     assert.match(allText(s), /Đang kiểm tra video/);
