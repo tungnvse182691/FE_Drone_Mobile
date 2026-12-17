@@ -2249,3 +2249,53 @@ test('[R4] Crew upload shows acknowledged bytes and separates verification from 
  assert.equal(pending.retryable,true);
  assert.match(pending.message,/Tiếp tục kiểm tra/);
 });
+
+test('[R4] A saved Crew submission has one spinner while retry, finish and secondary actions are disabled', async () => {
+  const h = createCrewUiHarness(async () => { throw Error('no network'); });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK'] });
+  const draft = { captures: [], submission: { entries: [] } };
+  let update;
+  let finishRetry;
+  const flow = {
+    detail: task, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
+    bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle: {
+      task, round: 1, snapshotId: SNAPSHOT_1, route: { centerline: [], sections: [] }, evidenceRefs: [],
+      defects: [], verificationTargets: [],
+    } },
+    readWorkDraft: async () => draft,
+    submitWorkResult: ({ onProgress }) => new Promise(resolve => {
+      flow.busy = true;
+      update = onProgress;
+      finishRetry = () => { flow.busy = false; resolve(false); };
+    }),
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
+  const byLabel = label => h.collectNodes().find(node => node.props.title === label || node.props.accessibilityLabel === label);
+  const countSpinners = () => h.collectNodes().filter(node =>
+    node.type === 'ActivityIndicator' || (node.type === 'Button' && node.props.loading)).length;
+  byLabel('Mở chuyến khảo sát').props.onPress();
+  await h.flush();
+  byLabel('Gửi lại hồ sơ đã lưu').props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Đang đồng bộ hồ sơ đã lưu/);
+  assert.equal(countSpinners(), 1);
+
+  update({ phase: 'transferring', acknowledgedBytes: 2000, totalBytes: 6000, totalPhotos: 3, activePhotos: [2] });
+  await h.flush();
+  assert.match(h.allText(), /Đang tải ảnh lên.*33%.*Ảnh 2 \/ 3.*2 KB \/ 6 KB/);
+  assert.equal(countSpinners(), 1);
+  for (const label of ['Gửi lại hồ sơ đã lưu', 'Kết thúc chuyến không phát hiện lỗi', 'Bản đồ', 'Nhật ký']) {
+    assert.equal(byLabel(label).props.disabled, true, label);
+    assert.notEqual(byLabel(label).props.loading, true, label);
+  }
+
+  update({ phase: 'verifying', acknowledgedBytes: 6000, totalBytes: 6000, totalPhotos: 3, activePhotos: [] });
+  await h.flush();
+  assert.match(h.allText(), /Đang xác minh ảnh.*100%/);
+  assert.equal(countSpinners(), 1);
+  finishRetry();
+  await h.flush();
+  assert.equal(countSpinners(), 0);
+  assert.equal(byLabel('Gửi lại hồ sơ đã lưu').props.disabled, false);
+});

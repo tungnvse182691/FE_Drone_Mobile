@@ -323,6 +323,7 @@ export function CrewR4TaskWorkflowPanel({
   const [draftReadRevision, setDraftReadRevision] = useState(0);
   const [photoPreview, setPhotoPreview] = useState<{ scope: string; captureOriginId: string; label: string } | null>(null);
   const [submissionProgress, setSubmissionProgress] = useState<{ scope: string; progress: CrewR4SubmissionProgress | null } | null>(null);
+  const [workAction, setWorkAction] = useState<'submit' | 'finish' | null>(null);
 
   const detail = flow.detail;
   const taskScopeLabel = detail && crewTaskScopeLabel(detail);
@@ -372,6 +373,7 @@ export function CrewR4TaskWorkflowPanel({
   const rowScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
   useEffect(() => { setPhotoPreview(null); }, [rowScope, workspaceOpen]);
   const rowSubmission = submissionProgress?.scope === rowScope ? submissionProgress : null;
+  const sendingWork = workAction !== null;
   const draftLoaded = loadedDraft?.scope === rowScope;
   const fieldsLoaded = loadedFields?.scope === rowScope;
   const { defectCode, lengthMm, widthMm, depthMm, maxOpeningMm, lengthM, fieldOutcome, fastTrackEnabled, checklist, note, showDiscoveryMeasurements } =
@@ -390,7 +392,7 @@ export function CrewR4TaskWorkflowPanel({
   const selectedCode = existingDefect?.code ?? defectCode;
   const checkIds = bundle?.policy?.rules?.find((rule) => rule.code === selectedCode)?.checkIds ?? [];
   const pending = workDraft?.submission && !workDraft.terminal;
-  const submissionError = rowSubmission && !flow.busy ? flow.error : null;
+  const submissionError = rowSubmission && !sendingWork && !flow.busy ? flow.error : null;
   const verificationPending = submissionError?.code === 'crew_r4_verification_pending';
   const rejected = workDraft?.submission?.receipts?.find((receipt) => receipt.status === 'REJECTED');
   const rejectionReason = rejected?.code === 'gps_invalid' && isNewDiscovery
@@ -567,10 +569,12 @@ export function CrewR4TaskWorkflowPanel({
     if (!await ensureFieldsSaved()) return;
     setWorkspaceError(null);
     const submit = async (entries: M07ResultEntry[]) => {
+      setPhotoPreview(null);
+      setWorkAction('submit');
       setSubmissionProgress((previous) => previous?.scope === rowScope ? previous : { scope: rowScope, progress: null });
       const sent = await flow.submitWorkResult({ entries, rowKey, skipFinalize: upperKind === 'SURVEY' || isNewDiscovery,
         onProgress: progress => setSubmissionProgress({ scope: rowScope, progress }),
-      });
+      }).finally(() => setWorkAction(null));
       if (sent) {
         setSubmissionProgress(null);
         if (upperKind === 'SURVEY') setSurveyRow((index) => index + 1);
@@ -665,6 +669,12 @@ export function CrewR4TaskWorkflowPanel({
     });
   };
 
+  const workProgress = workAction === 'finish'
+    ? <CrewSubmissionProgress progress={{ phase: 'submitting' }} running />
+    : rowSubmission && (workAction === 'submit' || (submissionError && rowSubmission.progress))
+      ? <CrewSubmissionProgress progress={rowSubmission.progress} running={workAction === 'submit'} checkingSaved={!!pending} />
+      : null;
+
   const body = (
     <View style={styles.bodyWrap}>
       {flow.loading && !detail && !flow.bundleRecord ? (
@@ -686,8 +696,8 @@ export function CrewR4TaskWorkflowPanel({
             appearance="warm"
             variant="primary"
             title="Thử lại"
-            loading={flow.loading}
-            disabled={flow.loading || flow.busy}
+            loading={flow.loading && !sendingWork}
+            disabled={flow.loading || flow.busy || sendingWork}
             onPress={() => {
               void flow.refresh();
             }}
@@ -923,7 +933,7 @@ export function CrewR4TaskWorkflowPanel({
                     appearance="warm"
                     variant="primary"
                     title={primaryAction.label}
-                    disabled={flow.busy}
+                    disabled={flow.busy || sendingWork}
                     onPress={() => { void afterFieldsSaved(() => setWorkspaceOpen((v) => !v)); }}
                   />
                   {workspaceOpen ? (
@@ -1114,6 +1124,7 @@ export function CrewR4TaskWorkflowPanel({
                                 {workDraft.captures.map(({ evidence, phase }, index) => {
                                   const label = `Ảnh ${phase === 'after' ? 'sau sửa' : repairMode ? 'trước sửa' : 'hiện trường'} ${index + 1}`;
                                   return <Button key={evidence.captureOriginId} appearance="warm" variant="text" title={`Xem ${label.toLowerCase()}`}
+                                    disabled={sendingWork}
                                     onPress={() => setPhotoPreview({ scope: rowScope, captureOriginId: evidence.captureOriginId, label })} />;
                                 })}
                               </View>
@@ -1182,9 +1193,7 @@ export function CrewR4TaskWorkflowPanel({
                             setDraftReadRevision((revision) => revision + 1);
                           }} />
                       ) : null}
-                      {rowSubmission && (flow.busy || (submissionError && rowSubmission.progress)) ? (
-                        <CrewSubmissionProgress progress={rowSubmission.progress} running={flow.busy} />
-                      ) : null}
+                      {workProgress}
                       {submissionError && !rejected ? (
                         <Text accessibilityRole={verificationPending ? undefined : 'alert'} accessibilityLiveRegion="polite"
                           style={[typography.caption, verificationPending ? styles.muted : styles.errorText]}>
@@ -1205,18 +1214,20 @@ export function CrewR4TaskWorkflowPanel({
                           appearance="warm" variant="primary"
                           title={verificationPending || submissionError?.code.startsWith('crew_r4_upload_completion_')
                             ? 'Tiếp tục kiểm tra' : pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
-                          loading={flow.busy}
-                          disabled={flow.busy || photoBusy || recoveringCapture || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
+                          disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
                             (!pending && (beforePhotos.length < 3 || (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}
                           onPress={() => { void handleSubmitWorkspace(); }}
                         />
                       ) : null}
                     </View>
                   ) : null}
+                  {!workspaceOpen && sendingWork ? workProgress : null}
                   <View style={styles.pairRow}>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Bản đồ"
+                      accessibilityState={{ disabled: sendingWork }}
+                      disabled={sendingWork}
                       style={({ pressed }) => [styles.pairBtn, pressed && styles.pressed]}
                       onPress={openMap}
                     >
@@ -1226,6 +1237,8 @@ export function CrewR4TaskWorkflowPanel({
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Nhật ký"
+                      accessibilityState={{ disabled: sendingWork }}
+                      disabled={sendingWork}
                       style={({ pressed }) => [styles.pairBtn, pressed && styles.pressed]}
                       onPress={() => setTimelineOpen((v) => !v)}
                     >
@@ -1240,11 +1253,15 @@ export function CrewR4TaskWorkflowPanel({
                       title={upperKind === 'FIELD' ? 'Kết thúc xác minh hiện trường' : upperKind === 'NORMAL' ? 'Nộp kết quả sửa chữa' : upperKind === 'MEASURE' ? 'Kết thúc nhiệm vụ đo kiểm' :
                         surveyRow || progress?.receivedIds.length || workDraft?.terminal
                           ? 'Kết thúc chuyến khảo sát' : 'Kết thúc chuyến không phát hiện lỗi'}
-                      loading={flow.busy}
-                      disabled={flow.busy || photoBusy || recoveringCapture || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
+                      disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
                         (upperKind === 'FIELD' && (!progress || targets.length > 0))}
                       onPress={() => {
-                        void afterFieldsSaved(() => { void flow.finishWork(); });
+                        void afterFieldsSaved(() => {
+                          setPhotoPreview(null);
+                          setSubmissionProgress(null);
+                          setWorkAction('finish');
+                          void flow.finishWork().finally(() => setWorkAction(null));
+                        });
                       }}
                     />
                   ) : null}

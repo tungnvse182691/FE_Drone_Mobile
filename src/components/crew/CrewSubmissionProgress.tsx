@@ -6,6 +6,7 @@ import { UploadShimmer } from '../UploadShimmer';
 
 const labels = {
   preparing: 'Đang chuẩn bị hồ sơ…',
+  reconciling: 'Đang đồng bộ hồ sơ đã lưu…',
   transferring: 'Đang tải ảnh lên…',
   verifying: 'Đang xác minh ảnh…',
   submitting: 'Đang gửi và đối soát kết quả…',
@@ -18,18 +19,19 @@ function formatBytes(bytes: number) {
   return `${bytes} B`;
 }
 
-export function CrewSubmissionProgress({ progress, running }: {
+export function CrewSubmissionProgress({ progress, running, checkingSaved = false }: {
   progress: CrewR4SubmissionProgress | null;
   running: boolean;
+  checkingSaved?: boolean;
 }) {
   const [fillWidth, setFillWidth] = useState(0);
-  const phase = progress?.phase ?? 'preparing';
+  const phase = progress?.phase ?? (checkingSaved ? 'reconciling' : 'preparing');
   const transfer = progress?.phase === 'submitting' ? progress.transfer : progress;
   const percent = transfer?.totalBytes ? Math.floor(transfer.acknowledgedBytes * 100 / transfer.totalBytes) : null;
   return (
     <View style={styles.root}>
       <View style={styles.row} accessibilityLiveRegion="polite">
-        {running ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+        {running ? <ActivityIndicator size="small" color={colors.primary} testID="crew-work-spinner" /> : null}
         <Text style={[typography.labelLg, styles.title]}>{running ? labels[phase]
           : phase === 'verifying' ? 'Đang chờ xác minh ảnh' : 'Tiến độ ảnh đã tải'}</Text>
         {percent !== null ? <Text style={[typography.labelLg, styles.amount]}>{percent}%</Text> : null}
