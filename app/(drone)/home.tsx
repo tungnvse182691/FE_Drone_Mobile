@@ -1,5 +1,6 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -14,6 +15,8 @@ import { warmColors as colors, warmTypography as typography } from '../../src/de
 import {
   droneB6MissionKey,
   listDroneMissionsM15,
+  nextDroneB6Deadline,
+  scheduleDroneB6Deadline,
   type DroneMissionSummaryM15,
 } from '../../src/api/droneB6Api';
 import { useAuthStore } from '../../src/store/auth';
@@ -103,7 +106,7 @@ function dueOrder(value: string | null | undefined) {
 }
 
 const dueFormat = new Intl.DateTimeFormat('vi-VN', {
-  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
+  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
 });
 
 function formatDue(value: string | null | undefined) {
@@ -137,7 +140,7 @@ export default function DroneHomeScreen() {
   const [b6Error, setB6Error] = useState<string | null>(null);
   const b6Serial = useRef(0);
 
-  const today = useMemo(() => new Date(), []);
+  const [today, setToday] = useState(() => new Date());
   const todayKey = useMemo(() => toLocalDayKey(today), [today]);
   const [weekStart, setWeekStart] = useState<Date>(() => startOfWeekMonday(today));
   const [scopeFilter, setScopeFilter] = useState<HomeScopeFilter>({ kind: 'initial' });
@@ -188,6 +191,18 @@ export default function DroneHomeScreen() {
       };
     }, [fetchB6Missions]),
   );
+
+  useEffect(() => {
+    if (!scope.key || dataScope !== scope.key) return;
+    return scheduleDroneB6Deadline(nextDroneB6Deadline(b6Missions), () => {
+      void fetchB6Missions();
+    });
+  }, [b6Missions, dataScope, fetchB6Missions, scope.key]);
+
+  useVietnamMidnightRefresh(Boolean(scope.key), () => {
+    setToday(new Date());
+    void fetchB6Missions();
+  });
 
   const weekDays = useMemo(
     () =>
@@ -535,12 +550,26 @@ export default function DroneHomeScreen() {
                       <MaterialIcons name={isGapState(mission.state) ? 'warning-amber' : 'schedule'} size={13} color={tone.ink} />
                       <Text style={[styles.statusText, { color: tone.ink }]}>{stateLabel}</Text>
                     </View>
+                    {mission.isLate === true ? (
+                      <View style={[styles.statusChip, { backgroundColor: colors.shell }]}>
+                        <MaterialIcons name="error-outline" size={13} color={colors.negative} />
+                        <Text style={[styles.statusText, { color: colors.negative }]}>
+                          {mission.firstSubmittedAt ? 'Nộp trễ' : 'Quá hạn'}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
                   <Text style={styles.taskTitle}>{title}</Text>
                   {mission.projectName?.trim() ? (
                     <View style={styles.taskFact}>
                       <MaterialIcons name="place" size={13} color={colors.muted} />
                       <Text style={styles.segmentText}>{mission.projectName}</Text>
+                    </View>
+                  ) : null}
+                  {mission.droneName?.trim() ? (
+                    <View style={styles.taskFact}>
+                      <MaterialIcons name="precision-manufacturing" size={13} color={colors.muted} />
+                      <Text style={styles.segmentText}>{mission.droneName.trim()}</Text>
                     </View>
                   ) : null}
                   <View style={styles.taskFact}>
@@ -586,7 +615,13 @@ export default function DroneHomeScreen() {
               <MaterialIcons name="inbox" size={22} color={colors.accentText} />
               <View style={styles.taskBody}>
                 <Text style={styles.taskTitle}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
-                <Text style={styles.segmentText}>{formatDue(mission.dueAt)}</Text>
+                <Text style={styles.segmentText}>
+                  {[
+                    formatDue(mission.dueAt),
+                    mission.isLate === true ? (mission.firstSubmittedAt ? 'Nộp trễ' : 'Quá hạn') : null,
+                    mission.droneName?.trim() || null,
+                  ].filter(Boolean).join(' · ')}
+                </Text>
               </View>
               <MaterialIcons name="chevron-right" size={20} color={colors.accentText} />
             </AnimatedPressable>

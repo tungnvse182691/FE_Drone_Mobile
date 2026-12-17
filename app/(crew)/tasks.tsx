@@ -25,6 +25,7 @@ import {
   type M01CrewTaskListResponse,
 } from '../../src/api/crewTaskR4Api';
 import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
+import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
 import { RoleCode } from '../../src/types/enums';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
@@ -168,6 +169,9 @@ export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection
     });
     return () => listener.remove();
   }, [identity.enabled, inputValid, isFetched, recoverConnection, refetch]));
+  useVietnamMidnightRefresh(identity.enabled && inputValid, () => {
+    void refetch({ cancelRefetch: false });
+  });
   const awaitingNetwork = crewLocalReadUnavailable(query.error);
   useFocusEffect(useCallback(() => {
     if (!identity.enabled || !inputValid || !recoverConnection || !awaitingNetwork) return;

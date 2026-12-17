@@ -1,7 +1,8 @@
-import type {
-  DroneMissionCoverageM19,
-  DroneMissionDetailM16,
-  DroneSupplementAction,
+import {
+  getDroneB6LegClip,
+  type DroneMissionCoverageM19,
+  type DroneMissionDetailM16,
+  type DroneSupplementAction,
 } from './droneB6Api';
 
 const WRITABLE_MISSIONS = new Set([
@@ -29,7 +30,7 @@ export function getDroneB6LegUpload(
     !mission.uploadTargetId || !mission.route.geometryVersion
   ) return null;
 
-  const clip = mission.clips.find((item) => item.legId === legId);
+  const clip = getDroneB6LegClip(mission, legId);
   const checkedClip = coverage?.legs.find((item) => item.legId === legId);
   const supplement = mission.supplements.find((item) => item.legId === legId);
   const action = supplement ? normalizeDroneSupplementAction(supplement.action) : '';

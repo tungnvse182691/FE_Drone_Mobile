@@ -1515,7 +1515,18 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       setProgress(res.data);
       setEtag(res.etag ?? etag);
     } catch (err) {
-      if (mounted.current && sameQueueIdentity(identity)) setError(classifyCrewR4Error(err));
+      if (mounted.current && sameQueueIdentity(identity)) {
+        const classified = classifyCrewR4Error(err);
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 403 || classified.code === 'assignment_revoked') {
+          setDetail(null);
+          setEtag(null);
+          setBundleRecord(null);
+          setProgress(null);
+          setMissingFileIds([]);
+        }
+        setError(classified);
+      }
     } finally {
       operationLock.current = false;
       if (mounted.current) setBusy(false);
@@ -1563,7 +1574,18 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         await refresh();
       }
     } catch (err) {
-      if (mounted.current && (!identity || sameQueueIdentity(identity))) setError(classifyCrewR4Error(err));
+      if (mounted.current && (!identity || sameQueueIdentity(identity))) {
+        const classified = classifyCrewR4Error(err);
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 403 || classified.code === 'assignment_revoked') {
+          setDetail(null);
+          setEtag(null);
+          setBundleRecord(null);
+          setProgress(null);
+          setMissingFileIds([]);
+        }
+        setError(classified);
+      }
     } finally {
       if (scope) activeCrewSync.delete(scope);
       operationLock.current = false;
