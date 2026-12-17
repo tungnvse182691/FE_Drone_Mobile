@@ -55,6 +55,7 @@ export interface CrewR4PhotoEvidence {
 
 export interface CrewR4TaskSummary {
   taskId: string;
+  taskCode?: string | null;
   projectId: string;
   routeId: string;
   kind: CrewR4TaskKind | string;
@@ -71,10 +72,12 @@ export interface CrewR4TaskSummary {
   version: string;
   actions: Array<CrewR4TaskAction | string>;
   packageId?: string | null;
+  packageCode?: string | null;
 }
 
 export interface CrewR4DefectSummary {
   defectId: string;
+  defectCode?: string | null;
   code: string;
   point: CrewR4GpsPoint;
   photoFileIds: string[];
@@ -323,6 +326,12 @@ export interface CrewR4FastTrackWindow {
   startBefore: string;
 }
 
+export interface CrewR4MeasurementRule {
+  code: string;
+  requiredFields: string[];
+  ruleVersion: number;
+}
+
 export interface M05CrewTaskBundleResponse {
   task: CrewR4TaskSummary;
   route: CrewR4RouteGeometry;
@@ -332,6 +341,7 @@ export interface M05CrewTaskBundleResponse {
   approvedItems: CrewR4ApprovedItem[];
   photoRules: CrewR4PhotoRules;
   fastTrackWindows: CrewR4FastTrackWindow[];
+  measurementRules?: CrewR4MeasurementRule[] | null;
   evidenceRefs: CrewR4EvidenceRef[];
   round?: number;
   roundDueAt: string | null;
@@ -363,7 +373,58 @@ export interface CrewR4Measurements {
   volumeM3?: string;
   lengthM?: string;
   maxOpeningMm?: string;
+  areaM2?: string;
   checklist?: Record<string, boolean>;
+}
+
+const CREW_MEASUREMENT_FIELD_TYPES = {
+  lengthMm: 'integer', widthMm: 'integer', depthMm: 'integer',
+  lengthM: 'decimal', maxOpeningMm: 'decimal', areaM2: 'decimal',
+} as const;
+
+export type CrewR4MeasurementField = keyof typeof CREW_MEASUREMENT_FIELD_TYPES;
+type CrewR4IntegerMeasurement = 'lengthMm' | 'widthMm' | 'depthMm';
+type CrewR4MeasurementIssue = 'required' | 'integer' | 'decimal' | 'less_than_width';
+
+export function isCrewR4MeasurementField(field: string): field is CrewR4MeasurementField {
+  return Object.hasOwn(CREW_MEASUREMENT_FIELD_TYPES, field);
+}
+
+export function isCrewR4IntegerMeasurement(field: CrewR4MeasurementField): field is CrewR4IntegerMeasurement {
+  return CREW_MEASUREMENT_FIELD_TYPES[field] === 'integer';
+}
+
+export function readCrewR4Measurements(
+  rules: M05CrewTaskBundleResponse['measurementRules'],
+  code: string,
+  input: Partial<Record<CrewR4MeasurementField, string>>,
+) {
+  const rule = Array.isArray(rules) ? rules.find((item) => item?.code === code) : undefined;
+  if (rule?.ruleVersion !== 1 || !Array.isArray(rule.requiredFields) || !rule.requiredFields.every(isCrewR4MeasurementField)) {
+    return null;
+  }
+  const issues: Partial<Record<CrewR4MeasurementField, CrewR4MeasurementIssue>> = {};
+  const measurements: CrewR4Measurements = {};
+  for (const field of rule.requiredFields) {
+    const value = (input[field] ?? '').trim().replace(',', '.');
+    if (!value) {
+      issues[field] = 'required';
+    } else if (isCrewR4IntegerMeasurement(field)) {
+      if (!/^\d+$/.test(value) || Number(value) <= 0 || Number(value) > 2_147_483_647) issues[field] = 'integer';
+      else measurements[field] = Number(value);
+    } else if (!/^\d+(?:\.\d{1,28})?$/.test(value) || !/[1-9]/.test(value) ||
+      value.replace(/^0+/, '').replace('.', '').length > 28) {
+      issues[field] = 'decimal';
+    } else {
+      measurements[field] = value;
+    }
+  }
+  const { lengthMm, widthMm, depthMm } = measurements;
+  if (code === 'POTHOLE' && lengthMm != null && widthMm != null && depthMm != null) {
+    if (lengthMm < widthMm) issues.lengthMm = 'less_than_width';
+    else measurements.volumeM3 = calculatePotholeVolumeM3(lengthMm, widthMm, depthMm);
+  }
+  return { fields: rule.requiredFields, issues, measurements: rule.requiredFields.length > 0 ? measurements : undefined };
 }
 
 export interface M07ResultEntry {
@@ -413,6 +474,7 @@ export interface M07Receipt {
   code: string | null;
   localDefectId: string | null;
   timing: CrewR4Timing | null;
+  issues?: Array<{ section: string; field: string; reason: string }> | null;
 }
 
 export interface M07ResultBatchResponse {
@@ -812,9 +874,22 @@ export function evaluateFastTrackEligibilityR4(input: FastTrackEvaluationInput):
     }
   }
 
-  // Optional warrantyEndsAt: if non-null, performedAt < warrantyEndsAt
+  // Optional warrantyEndsAt: supports full ISO timestamp or B08/B09 DateOnly YYYY-MM-DD (valid through 23:59:59+07:00)
   if (input.warrantyEndsAt !== null && input.warrantyEndsAt !== undefined) {
-    const warrantyMs = parseStrictTimestampMs(input.warrantyEndsAt);
+    const rawWarranty = input.warrantyEndsAt.trim();
+    const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawWarranty);
+    let warrantyMs: number | null;
+    if (ymdMatch) {
+      const y = Number(ymdMatch[1]);
+      const m = Number(ymdMatch[2]);
+      const d = Number(ymdMatch[3]);
+      const probe = new Date(Date.UTC(y, m - 1, d));
+      const validDate = probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
+      // End of day YYYY-MM-DD in UTC+07:00 is next day 00:00:00+07:00 = YYYY-MM-DDT17:00:00Z
+      warrantyMs = validDate ? Date.UTC(y, m - 1, d, 17, 0, 0) : null;
+    } else {
+      warrantyMs = parseStrictTimestampMs(rawWarranty);
+    }
     if (warrantyMs === null) {
       return { eligible: false, reason: 'warranty_invalid', performedAt: resolvedPerformedAt, canStart: false };
     }
@@ -1244,8 +1319,13 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
 // ===========================================================================
 
 /** M01: GET /api/v1/me/crew-tasks — fails closed on 503 (never returns empty fallback). */
-export async function listMyCrewTasksR4(params: { cursor?: string; limit?: number } = {}): Promise<M01CrewTaskListResponse> {
-  const response = await apiClient.get<M01CrewTaskListResponse>('/me/crew-tasks', { params });
+export async function listMyCrewTasksR4(params: { cursor?: string; limit?: number; search?: string } = {}): Promise<M01CrewTaskListResponse> {
+  const query: Record<string, string | number> = {};
+  if (params.cursor) query.cursor = params.cursor;
+  if (params.limit != null) query.limit = params.limit;
+  const search = typeof params.search === 'string' ? params.search.trim() : '';
+  if (search) query.search = search;
+  const response = await apiClient.get<M01CrewTaskListResponse>('/me/crew-tasks', { params: query });
   return response.data;
 }
 

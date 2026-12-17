@@ -335,7 +335,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
           };
         }
         if (name === '@expo/vector-icons') return { MaterialIcons: 'MaterialIcons' };
-        if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+        if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: harnessOpts.bottomInset ?? 0, left: 0, right: 0 }) };
         if (name.endsWith('/api/client') || name === './client') return { apiClient: client, API_BASE_URL: client.defaults.baseURL };
         if (name.endsWith('/store/auth')) return { useAuthStore };
         if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: () => JSON.stringify([actorId, 'sid-1']) };
@@ -1792,6 +1792,122 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   await h.flush();
   assert.equal(finalized, true);
 });
+test('[PM12] SURVEY applies M05 measurement rules before queueing a discovery', async () => {
+  const h = createCrewUiHarness(async () => { throw Error('Unexpected HTTP in panel mock'); }, CREW_A, { bottomInset: 36 });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK'] });
+  const bundle = {
+    task, round: 1, snapshotId: SNAPSHOT_1, defects: [], verificationTargets: [], approvedItems: [], evidenceRefs: [],
+    route: { centerline: [], sections: [] },
+    policy: { rules: [{ code: 'POTHOLE', mode: 'CONDITIONAL', checkIds: ['SAFE'] }] },
+    measurementRules: [
+      { code: 'POTHOLE', requiredFields: ['lengthMm', 'widthMm', 'depthMm'], ruleVersion: 1 },
+      { code: 'ALLIGATOR_CRACK', requiredFields: ['areaM2'], ruleVersion: 1 },
+      { code: 'LONGITUDINAL_CRACK', requiredFields: ['lengthM', 'maxOpeningMm'], ruleVersion: 1 },
+      { code: 'REPAIR_PATCH', requiredFields: [], ruleVersion: 1 },
+    ],
+  };
+  const submitted = [];
+  const flow = {
+    detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false,
+    bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle },
+    readWorkDraft: async (key) => ({ clientResultId: key, localDefectId: `defect-${key}`, captures: [1, 2, 3].map(index => ({
+      phase: 'before', evidence: { captureOriginId: `${key}-${index}`, capture: {
+        latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-14T09:0${index}:00Z`,
+      } },
+    })) }),
+    submitWorkResult: async ({ entries }) => { submitted.push(entries[0]); return true; },
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+  const button = title => h.collectNodes().find(node => node.type === 'Button' && node.props.title === title);
+  const field = label => h.collectNodes().find(node => node.type === 'InputField' && node.props.label === label);
+  const input = async (label, value) => { field(label).props.onChangeText(value); await h.flush(); };
+  const blur = async label => { field(label).props.onBlur(); await h.flush(); };
+  const safety = () => h.collectNodes().find(node => node.props.accessibilityRole === 'checkbox' &&
+    node.props.accessibilityLabel === 'Đủ điều kiện an toàn để sửa nhanh');
+  const select = async label => {
+    h.collectNodes().find(node => node.type === 'Pressable' && node.props.accessibilityLabel === label).props.onPress();
+    await h.flush();
+  };
+  button('Mở chuyến khảo sát').props.onPress();
+  await h.flush();
+
+  assert.ok(field('Chiều dài (mm)'), 'M05 required inputs are visible without opening Fast Track');
+  assert.equal(field('Chiều dài (mm)').props.error, undefined, 'An untouched measurement starts neutral');
+  assert.equal(field('Chiều dài (mm)').props.appearance, 'warm');
+  const sheet = h.collectNodes().find(node => node.type === 'View' && node.props.accessibilityViewIsModal);
+  assert.equal(sheet.props.style[1].marginBottom, 36, 'The task sheet leaves room for Android navigation');
+  assert.equal(button('Gửi ghi nhận').props.disabled, true);
+  assert.doesNotMatch(h.allText(), /Kiểm tra các ô số đo trước khi gửi|\bSAFE\b/);
+  assert.equal(safety(), undefined, 'Safety confirmation is scoped to Fast Track');
+  button('Xét điều kiện sửa nhanh').props.onPress();
+  await h.flush();
+  assert.equal(safety().props.accessibilityState.checked, false);
+  button('Thu gọn điều kiện sửa nhanh').props.onPress();
+  await h.flush();
+  assert.equal(safety(), undefined);
+  await blur('Chiều dài (mm)');
+  assert.equal(field('Chiều dài (mm)').props.error, 'Bắt buộc nhập.');
+  assert.equal(field('Chiều rộng (mm)').props.error, undefined, 'Only the interacted field shows its error');
+  button('Gửi ghi nhận').props.onPress();
+  await h.flush();
+  assert.equal(submitted.length, 0);
+
+  await input('Chiều dài (mm)', '250');
+  await input('Chiều rộng (mm)', '300');
+  await input('Chiều sâu (mm)', '50');
+  assert.match(field('Chiều dài (mm)').props.error, /chiều rộng/);
+  assert.equal(button('Gửi ghi nhận').props.disabled, true);
+  await input('Chiều dài (mm)', '500');
+  assert.equal(button('Gửi ghi nhận').props.disabled, false);
+  button('Gửi ghi nhận').props.onPress();
+  await h.flush();
+  assert.equal(submitted[0].kind, 'OBSERVATION');
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted[0].measurements)), { lengthMm: 500, widthMm: 300, depthMm: 50, volumeM3: '0.007500000' });
+
+  await select('Nứt da cá sấu');
+  assert.equal(field('Chiều dài vết nứt (m)'), undefined);
+  assert.equal(field('Diện tích (m²)').props.error, undefined);
+  assert.equal(button('Xét điều kiện sửa nhanh'), undefined, 'No section without an applicable pinned rule');
+  assert.equal(button('Gửi ghi nhận').props.disabled, true);
+  await input('Diện tích (m²)', '1234567890123456789012345678,9');
+  assert.equal(field('Diện tích (m²)').props.error, undefined, 'Input is not flagged before first blur');
+  await blur('Diện tích (m²)');
+  assert.match(field('Diện tích (m²)').props.error, /tối đa 28 chữ số/);
+  assert.equal(button('Gửi ghi nhận').props.disabled, true);
+  await input('Diện tích (m²)', '2,125');
+  button('Gửi ghi nhận').props.onPress();
+  await h.flush();
+  assert.equal(submitted[1].measurements.areaM2, '2.125');
+
+  await select('Nứt dọc');
+  assert.equal(field('Diện tích (m²)'), undefined);
+  await input('Chiều dài vết nứt (m)', '1,25');
+  await input('Bề rộng khe nứt tối đa (mm)', '0,5');
+  button('Gửi ghi nhận').props.onPress();
+  await h.flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted[2].measurements)), { lengthM: '1.25', maxOpeningMm: '0.5' });
+
+  await select('Vị trí đã vá sửa');
+  assert.equal(field('Chiều dài vết nứt (m)'), undefined);
+  assert.equal(button('Gửi ghi nhận').props.disabled, false);
+  button('Gửi ghi nhận').props.onPress();
+  await h.flush();
+  assert.equal(submitted[3].measurements, undefined);
+
+  flow.progress = syncProgress({ batches: [{ batchId: 'rejected-measurement', receipts: [{
+    ...syncReceipt('earlier-result', 'REJECTED', null, 'validation_error'),
+    issues: [
+      { section: 'measurements', field: 'lengthMm', reason: 'required' },
+      { section: 'measurements', field: 'widthMm', reason: 'required' },
+      { section: 'measurements', field: 'depthMm', reason: 'required' },
+    ],
+  }] }] });
+  h.collectNodes().find(node => node.props.accessibilityLabel === 'Nhật ký').props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Thiếu số đo: Chiều dài \(mm\), Chiều rộng \(mm\), Chiều sâu \(mm\)/);
+});
+
 test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent and leave the main task open', async () => {
   for (const kind of ['SURVEY', 'NORMAL']) {
     const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP in panel mock'); });

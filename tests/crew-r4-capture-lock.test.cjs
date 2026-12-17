@@ -302,6 +302,28 @@ test('Fast Track uses checked pinned criteria and stores no after GPS across rel
   assert.equal(resumed.captures[3].operation.crewCapture.accuracyMeters, null);
 });
 
+test('PM12 Fast Track uses the same decimal measurements before locking the signed photo set', async (t) => {
+  const ctx = setup(t, 'SURVEY');
+  const { bundle, identity, rowKey } = ctx;
+  bundle.route.sections = [{ sectionId: 'section', fromM: 0, toM: 300, warrantyEndsAt: '2099-01-01T00:00:00Z' }];
+  bundle.policy = { revisionId: bundle.task.revisionId, effectiveAt: bundle.serverTime,
+    rules: [{ code: 'LONGITUDINAL_CRACK', mode: 'CONDITIONAL', maxOpeningMmExclusive: '3' }] };
+  bundle.fastTrackWindows = [{ sectionId: 'section', startBefore: '2099-01-01T00:00:00Z' }];
+  bundle.measurementRules = [{ code: 'LONGITUDINAL_CRACK', ruleVersion: 1, requiredFields: ['lengthM', 'maxOpeningMm'] }];
+  const saveFields = (maxOpeningMm) => ctx.reopen().writeCrewR4WorkFields(identity, bundle, rowKey,
+    { defectCode: 'LONGITUDINAL_CRACK', lengthMm: '', widthMm: '', depthMm: '', lengthM: '1,25', maxOpeningMm,
+      checklist: {}, fastTrackEnabled: true, showDiscoveryMeasurements: false, note: '', fieldOutcome: null });
+  for (const number of [1, 2, 3]) await ctx.capture(number);
+  await saveFields('');
+  await assert.rejects(ctx.confirm('FAST_TRACK'), /fast_track_not_eligible/);
+  await saveFields('3,0');
+  await assert.rejects(ctx.confirm('FAST_TRACK'), /fast_track_not_eligible/);
+  await saveFields('2,5');
+  const locked = await ctx.confirm('FAST_TRACK');
+  assert.equal(locked.repair.mode, 'FAST_TRACK');
+  assert.equal(locked.repair.beforeCaptureIds.length, 3);
+});
+
 test('NORMAL may submit a 120 m warning but cannot journal an outside photo even if the screen is bypassed', async (t) => {
   const ctx = setup(t);
   const { bundle, rowKey, api } = ctx;

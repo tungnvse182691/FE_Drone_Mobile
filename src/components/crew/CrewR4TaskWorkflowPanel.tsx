@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../SafeAreaScreen';
 import { AppHeader } from '../AppHeader';
@@ -21,8 +21,13 @@ import {
   crewGpsDistanceMeters,
   classifyNormalPhotoDistance,
   evaluateFastTrackEligibilityR4,
+  isCrewR4IntegerMeasurement,
+  isCrewR4MeasurementField,
+  readCrewR4Measurements,
   validateCrewPhotoSet,
+  type CrewR4MeasurementField,
   type CrewR4TaskDetail,
+  type M07Receipt,
   type M07ResultEntry,
   type M08ProgressResponse,
 } from '../../api/crewTaskR4Api';
@@ -34,7 +39,7 @@ import {
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
 import { displayCode } from '../../utils/display-code';
 import { CREW_SYNC } from '../../constants/routes';
-import { crewTaskScopeLabel } from './crewHomeTones';
+import { crewTaskKindPresentation, crewTaskScopeLabel } from './crewHomeTones';
 import { CrewSubmissionProgress } from './CrewSubmissionProgress';
 import { CrewTaskMap } from './CrewTaskMap';
 
@@ -316,6 +321,49 @@ const EMPTY_WORK_FIELDS: CrewR4WorkFields = {
   fieldOutcome: null, fastTrackEnabled: false, checklist: {}, note: '', showDiscoveryMeasurements: false,
 };
 
+const MEASUREMENT_LABELS = {
+  lengthMm: 'Chiều dài (mm)',
+  widthMm: 'Chiều rộng (mm)',
+  depthMm: 'Chiều sâu (mm)',
+  lengthM: 'Chiều dài vết nứt (m)',
+  maxOpeningMm: 'Bề rộng khe nứt tối đa (mm)',
+  areaM2: 'Diện tích (m²)',
+} satisfies Record<CrewR4MeasurementField, string>;
+
+const MEASUREMENT_ERRORS = {
+  required: 'Bắt buộc nhập.',
+  integer: 'Nhập số nguyên dương theo đơn vị mm.',
+  decimal: 'Nhập số lớn hơn 0, tối đa 28 chữ số.',
+  less_than_width: 'Chiều dài phải lớn hơn hoặc bằng chiều rộng.',
+};
+
+const FAST_TRACK_CHECK_LABELS: Readonly<Partial<Record<string, string>>> = {
+  SAFE: 'Đủ điều kiện an toàn để sửa nhanh',
+  LOCALIZED: 'Hư hỏng cục bộ',
+  BASE_SOUND: 'Đã xác minh nền đường phù hợp',
+  NO_JOINT_DAMAGE: 'Không ảnh hưởng khe nối',
+  METHOD_READY: 'Có phương án sửa được phép',
+  SINGLE: 'Vết nứt đơn',
+  NO_SPALL: 'Không bong vỡ mép vết nứt',
+  NO_STEP: 'Không chênh cao hai bên vết nứt',
+  STABLE: 'Vết nứt ổn định',
+  TREATMENT_NEEDED: 'Vết nứt cần được xử lý',
+};
+
+function receiptMeasurementReason(receipt: M07Receipt | undefined): string | null {
+  if (receipt?.code !== 'validation_error' || !Array.isArray(receipt.issues)) return null;
+  const missing: string[] = [];
+  const invalid: string[] = [];
+  for (const { section, field, reason } of receipt.issues) {
+    if (section !== 'measurements' || !isCrewR4MeasurementField(field)) continue;
+    (reason === 'required' ? missing : invalid).push(MEASUREMENT_LABELS[field]);
+  }
+  const messages = [];
+  if (missing.length) messages.push(`Thiếu số đo: ${missing.join(', ')}.`);
+  if (invalid.length) messages.push(`Số đo chưa hợp lệ: ${invalid.join(', ')}.`);
+  return messages.join(' ') || null;
+}
+
 export function CrewR4TaskWorkflowPanel({
   projectId,
   taskId,
@@ -326,6 +374,7 @@ export function CrewR4TaskWorkflowPanel({
   flowOverride,
 }: CrewR4TaskWorkflowPanelProps) {
   const router = useRouter();
+  const { bottom: bottomInset } = useSafeAreaInsets();
   const hookFlow = useCrewR4TaskFlow(flowOverride ? '' : projectId, flowOverride ? '' : taskId);
   const source = flowOverride ?? hookFlow;
   const cachedTask = source.bundleRecord?.bundle.task;
@@ -364,6 +413,11 @@ export function CrewR4TaskWorkflowPanel({
   const [discoveryRow, setDiscoveryRow] = useState(0);
   const [loadedDraft, setLoadedDraft] = useState<{ scope: string; value: CrewR4WorkDraft | null } | null>(null);
   const [loadedFields, setLoadedFields] = useState<{ scope: string; value: CrewR4WorkFields } | null>(null);
+  const [touchedMeasurements, setTouchedMeasurements] = useState<{
+    scope: string;
+    fields: Partial<Record<CrewR4MeasurementField, boolean>>;
+  } | null>(null);
+  const [fastTrackDisclosure, setFastTrackDisclosure] = useState<{ scope: string; expanded: boolean } | null>(null);
   const fieldsRef = useRef(loadedFields);
   const fieldWrites = useRef<Promise<boolean> | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -377,7 +431,9 @@ export function CrewR4TaskWorkflowPanel({
 
   const detail = flow.detail;
   const taskScopeLabel = detail && crewTaskScopeLabel(detail);
-  const codeLabel = detail ? displayCode(detail.taskId, { prefix: 'FIELD' }) : 'Chi tiết nhiệm vụ';
+  const codeLabel = detail
+    ? (detail.taskCode?.trim() || crewTaskKindPresentation(detail.kind).label)
+    : 'Chi tiết nhiệm vụ';
   const submittedScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId, detail?.state, detail?.version]);
   const primaryAction = detail
     ? resolveCrewR4PrimaryAction(detail, flow.bundleRecord, flow.progress)
@@ -408,11 +464,13 @@ export function CrewR4TaskWorkflowPanel({
       progress.pendingDefectIds.includes(item.defectId) || progress.reworkDefectIds.includes(item.defectId))
     : [];
   const choices = [
-    ...targets.map((item) => ({ key: `point:${item.pointId}`, label: item.note || displayCode(item.pointId, { prefix: 'POINT' }) })),
-    ...repairs.map((item) => ({ key: `repair:${item.defectId}`, label: displayCode(item.defectId, { prefix: 'DEFECT' }) })),
+    ...targets.map((item, idx) => ({ key: `point:${item.pointId}`, label: item.note || `Điểm xác minh ${idx + 1}` })),
+    ...repairs.map((item, idx) => ({ key: `repair:${item.defectId}`, label: `Hạng mục sửa chữa ${idx + 1}` })),
     ...(upperKind === 'MEASURE' ? [
-      ...(bundle?.defects ?? []).map((item) => ({ key: `defect:${item.defectId}`,
-        label: `${defectTypeLabel(item.code)} · ${displayCode(item.defectId, { prefix: 'DEFECT' })}` })),
+      ...(bundle?.defects ?? []).map((item, idx) => ({ key: `defect:${item.defectId}`,
+        label: item.defectCode?.trim()
+          ? `${defectTypeLabel(item.code)} · ${item.defectCode.trim()}`
+          : `${defectTypeLabel(item.code)} · Lỗi ${idx + 1}` })),
       { key: 'new-defect', label: 'Đo lỗi mới' },
     ] : []),
     ...(upperKind === 'NORMAL' ? [{ key: 'new-defect', label: 'Ghi nhận lỗi mới' }] : []),
@@ -464,9 +522,8 @@ export function CrewR4TaskWorkflowPanel({
   const sendingWork = workAction !== null;
   const draftLoaded = loadedDraft?.scope === rowScope;
   const fieldsLoaded = loadedFields?.scope === rowScope;
-  const { defectCode, lengthMm, widthMm, depthMm, maxOpeningMm, lengthM, fieldOutcome, fastTrackEnabled, checklist, note, showDiscoveryMeasurements } =
-    fieldsLoaded ? loadedFields.value : EMPTY_WORK_FIELDS;
-  const showMeasurements = upperKind === 'MEASURE' || (isNewDiscovery && showDiscoveryMeasurements);
+  const fields = fieldsLoaded ? loadedFields.value : EMPTY_WORK_FIELDS;
+  const { defectCode, lengthMm, widthMm, depthMm, maxOpeningMm, lengthM, fieldOutcome, fastTrackEnabled, checklist, note, showDiscoveryMeasurements } = fields;
   const workDraft = draftLoaded ? loadedDraft.value : null;
   const beforePhotos = workDraft?.captures.filter((photo) => photo.phase === 'before').map((photo) => photo.evidence) ?? [];
   const afterPhotos = workDraft?.captures.filter((photo) => photo.phase === 'after').map((photo) => photo.evidence) ?? [];
@@ -478,15 +535,31 @@ export function CrewR4TaskWorkflowPanel({
   const blockedNormalPhoto = normalDistances.some((distance) => classifyNormalPhotoDistance(distance) === 'BLOCKED_OUTSIDE');
   const warnNormalPhoto = normalDistances.some((distance) => classifyNormalPhotoDistance(distance) === 'WARNING');
   const selectedCode = existingDefect?.code ?? defectCode;
-  const checkIds = bundle?.policy?.rules?.find((rule) => rule.code === selectedCode)?.checkIds ?? [];
+  const measurementScope = JSON.stringify([rowScope, selectedCode]);
+  const pinnedRules = bundle?.measurementRules;
+  const requiresPinnedMeasurements = pinnedRules != null && !!rowKey && (isNewDiscovery || upperKind === 'MEASURE');
+  const pinnedMeasurements = requiresPinnedMeasurements ? readCrewR4Measurements(pinnedRules, selectedCode, fields) : null;
+  let pinnedMeasurementError: string | null = null;
+  if (requiresPinnedMeasurements && !pinnedMeasurements) {
+    pinnedMeasurementError = 'Chưa có quy tắc số đo được hỗ trợ cho loại lỗi này.';
+  } else if (pinnedMeasurements && Object.keys(pinnedMeasurements.issues).length > 0) {
+    pinnedMeasurementError = 'Kiểm tra các ô số đo trước khi gửi.';
+  }
+  const showMeasurements = requiresPinnedMeasurements
+    ? !!pinnedMeasurements?.fields.length : upperKind === 'MEASURE' || (isNewDiscovery && showDiscoveryMeasurements);
+  const fastTrackRule = bundle?.policy?.rules?.find((rule) => rule.code === selectedCode && rule.mode === 'CONDITIONAL');
+  const checkIds = fastTrackRule?.checkIds ?? [];
+  const measurementsAreOptional = isNewDiscovery && !requiresPinnedMeasurements && upperKind !== 'MEASURE';
+  const fastTrackExpanded = measurementsAreOptional || (fastTrackDisclosure?.scope === measurementScope
+    ? fastTrackDisclosure.expanded : fastTrackEnabled);
   const pending = workDraft?.submission && !workDraft.terminal;
   const submissionError = rowSubmission && !sendingWork && !flow.busy ? flow.error : null;
   const verificationPending = submissionError?.code === 'crew_r4_verification_pending';
   const rejected = workDraft?.submission?.receipts?.find((receipt) => receipt.status === 'REJECTED');
   const rejectionReason = rejected?.code === 'gps_invalid' && isNewDiscovery
     ? 'Kiểm tra GPS của ảnh và vị trí ghi nhận trong phạm vi tuyến được giao.'
-    : rejected?.code && Object.hasOwn(REJECTION_REASON_LABELS, rejected.code)
-      ? REJECTION_REASON_LABELS[rejected.code] : null;
+    : receiptMeasurementReason(rejected) ?? (rejected?.code && Object.hasOwn(REJECTION_REASON_LABELS, rejected.code)
+      ? REJECTION_REASON_LABELS[rejected.code] : null);
   const legacyRepair = !workDraft?.submission && isCrewR4LegacyRepairDraft(workDraft);
   const repair = workDraft?.repair;
   const repairMode = repair?.mode ?? (isRegularRepair ? 'NORMAL' : fastTrackEnabled ? 'FAST_TRACK' : undefined);
@@ -577,17 +650,23 @@ export function CrewR4TaskWorkflowPanel({
   }, [selectedCode, lengthMm, widthMm, depthMm]);
 
   const isCrack = selectedCode.endsWith('_CRACK');
+  let measurementFields: readonly CrewR4MeasurementField[] = pinnedMeasurements?.fields ?? [];
+  if (!requiresPinnedMeasurements && showMeasurements) {
+    if (selectedCode === 'POTHOLE') measurementFields = ['lengthMm', 'widthMm', 'depthMm'];
+    else if (isCrack) measurementFields = ['lengthM', 'maxOpeningMm'];
+  }
+  const displayedVolume = requiresPinnedMeasurements ? pinnedMeasurements?.measurements?.volumeM3 : autoVolumeM3;
   const positiveMeasurement = (value: string) =>
     /^\d{1,9}(?:\.\d{1,9})?$/.test(value.trim()) && Number(value) > 0;
-  const measurements = selectedCode === 'POTHOLE'
+  const measurements = requiresPinnedMeasurements ? pinnedMeasurements?.measurements : selectedCode === 'POTHOLE'
     ? { lengthMm: Number(lengthMm), widthMm: Number(widthMm), depthMm: Number(depthMm), volumeM3: autoVolumeM3 ?? undefined }
     : isCrack ? { lengthM: lengthM.trim(), maxOpeningMm: maxOpeningMm.trim() } : undefined;
-  const measurementValid = selectedCode === 'POTHOLE' ? autoVolumeM3 != null
+  const measurementValid = requiresPinnedMeasurements ? !pinnedMeasurementError : selectedCode === 'POTHOLE' ? autoVolumeM3 != null
     : !isCrack || (positiveMeasurement(lengthM) && positiveMeasurement(maxOpeningMm));
   const beforeForCheck = beforePhotos.map((photo) => ({ ...photo, fileId: photo.captureOriginId }));
   const afterForCheck = afterPhotos.map((photo) => ({ ...photo, fileId: photo.captureOriginId }));
   const fastTrackSection = bundle?.route.centerline && crewFastTrackSectionAtPoint(bundle, existingDefect?.point ?? beforePhotos[0]?.capture, !existingDefect);
-  const fastTrackPreview = bundle && showMeasurements && beforePhotos.length >= 3
+  const fastTrackPreview = bundle && showMeasurements && !pinnedMeasurementError && beforePhotos.length >= 3
     ? evaluateFastTrackEligibilityR4({
         policy: bundle.policy,
         code: selectedCode,
@@ -736,6 +815,10 @@ export function CrewR4TaskWorkflowPanel({
         entry = { ...common, kind: 'NORMAL', defectId: existingDefect.defectId, round: bundle.round, after: afterPhotos, performedAt, finishedAt };
       }
     } else {
+      if (pinnedMeasurementError) {
+        setWorkspaceError(pinnedMeasurementError);
+        return;
+      }
       if (upperKind === 'MEASURE' && !measurementValid) {
         setWorkspaceError('Nhập đủ số đo hợp lệ trước khi gửi.');
         return;
@@ -981,7 +1064,7 @@ export function CrewR4TaskWorkflowPanel({
                     appearance="warm"
                     variant="primary"
                     title={primaryAction.label}
-                    loading={flow.busy}
+                    loading={flow.busy && !declineOpen}
                     disabled={flow.busy || !online}
                     onPress={() => {
                       void flow.accept();
@@ -999,6 +1082,7 @@ export function CrewR4TaskWorkflowPanel({
                     ) : (
                       <View style={styles.declineBox}>
                         <InputField
+                          appearance="warm"
                           label="Lý do từ chối"
                           value={declineReason}
                           onChangeText={setDeclineReason}
@@ -1128,59 +1212,82 @@ export function CrewR4TaskWorkflowPanel({
                         </View>
                       ) : null}
 
-                      {fieldsLoaded && isNewDiscovery && upperKind !== 'MEASURE' && !photoLocked && !repair ? (
+                      {fieldsLoaded && measurementsAreOptional && !photoLocked && !repair ? (
                         <Button appearance="warm" variant="text"
                           title={showDiscoveryMeasurements ? 'Ẩn số đo sửa nhanh' : 'Đo và kiểm tra sửa nhanh'}
                           onPress={() => updateFields({ showDiscoveryMeasurements: !showDiscoveryMeasurements, fastTrackEnabled: false })} />
                       ) : null}
 
-                      {fieldsLoaded && showMeasurements && rowKey && !photoLocked && !repair && selectedCode === 'POTHOLE' ? (
-                        <>
-                          <InputField label="Chiều dài (mm)" value={lengthMm} onChangeText={(value) => updateFields({ lengthMm: value })} />
-                          <InputField label="Chiều rộng (mm)" value={widthMm} onChangeText={(value) => updateFields({ widthMm: value })} />
-                          <InputField label="Chiều sâu (mm)" value={depthMm} onChangeText={(value) => updateFields({ depthMm: value })} />
-                          {autoVolumeM3 ? (
+                      {fieldsLoaded && rowKey && !photoLocked && !repair && measurementFields.length > 0 ? (
+                        <View style={styles.measurementGroup}>
+                          <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Số đo hiện trường</Text>
+                          {measurementFields.map(field => {
+                            const issue = pinnedMeasurements?.issues[field];
+                            const touched = touchedMeasurements?.scope === measurementScope && touchedMeasurements.fields[field];
+                            const integer = isCrewR4IntegerMeasurement(field);
+                            return <InputField key={field} appearance="warm" containerStyle={styles.formInput}
+                              label={MEASUREMENT_LABELS[field]} value={fields[field] ?? ''}
+                              keyboardType={integer ? 'number-pad' : 'decimal-pad'}
+                              placeholder={integer ? 'Nhập số nguyên dương' : 'Nhập số lớn hơn 0'}
+                              error={touched && issue ? MEASUREMENT_ERRORS[issue] : undefined}
+                              onBlur={() => setTouchedMeasurements(current => ({
+                                scope: measurementScope,
+                                fields: { ...(current?.scope === measurementScope ? current.fields : {}), [field]: true },
+                              }))}
+                              onChangeText={value => updateFields({ [field]: value })} />;
+                          })}
+                          {displayedVolume ? (
                             <Text style={[typography.caption, styles.readyValue]}>
-                              Thể tích tính tự động: {autoVolumeM3} m³
+                              Thể tích tính tự động: {displayedVolume} m³
                             </Text>
                           ) : null}
-                        </>
-                      ) : null}
-
-                      {fieldsLoaded && showMeasurements && rowKey && !photoLocked && !repair && isCrack ? (
-                        <>
-                          <InputField label="Chiều dài vết nứt (m)" value={lengthM} onChangeText={(value) => updateFields({ lengthM: value })} />
-                          <InputField label="Bề rộng khe nứt tối đa (mm)" value={maxOpeningMm} onChangeText={(value) => updateFields({ maxOpeningMm: value })} />
-                        </>
-                      ) : null}
-
-                      {fieldsLoaded && showMeasurements && rowKey && !photoLocked && !repair ? (
-                        <View style={styles.prepList}>
-                          {checkIds.map((checkId) => (
-                            <Pressable key={checkId} accessibilityRole="checkbox" accessibilityState={{ checked: Boolean(checklist[checkId]) }}
-                              onPress={() => updateFields({ checklist: { ...checklist, [checkId]: !checklist[checkId] } })}>
-                              <Text style={typography.labelSm}>{checklist[checkId] ? '☑' : '☐'} {checkId}</Text>
-                            </Pressable>
-                          ))}
                         </View>
                       ) : null}
 
-                      {fieldsLoaded && showMeasurements && !photoLocked && !repair && fastTrackPreview ? (
-                        <View style={styles.prepList}>
-                          <Text style={[typography.caption, fastTrackPreview.eligible ? styles.readyValue : styles.muted]}>
-                            {fastTrackPreview.eligible
-                              ? 'Đủ điều kiện Sửa nhanh theo chính sách đã ghim (không cần lệnh sửa riêng).'
-                              : 'Chưa đủ điều kiện Sửa nhanh — nộp kết quả đo kiểm thông thường.'}
-                          </Text>
-                          {fastTrackPreview.eligible ? (
-                            <Button
-                              appearance="warm"
-                              variant="secondary"
-                              title={fastTrackEnabled ? 'Đang chọn Sửa nhanh (dùng lại ảnh trước)' : 'Chuyển sang Sửa nhanh tại chỗ'}
-                              onPress={() => updateFields({ fastTrackEnabled: !fastTrackEnabled })}
-                            />
+                      {fieldsLoaded && showMeasurements && fastTrackRule && rowKey && !photoLocked && !repair ? (
+                        <Card style={styles.fastTrackCard}>
+                          {!measurementsAreOptional ? (
+                            <Button appearance="warm" variant="text"
+                              title={fastTrackExpanded ? 'Thu gọn điều kiện sửa nhanh' : fastTrackEnabled ? 'Xem điều kiện sửa nhanh đã chọn' : 'Xét điều kiện sửa nhanh'}
+                              disabled={flow.busy || photoBusy || sendingWork}
+                              onPress={() => setFastTrackDisclosure({ scope: measurementScope, expanded: !fastTrackExpanded })} />
                           ) : null}
-                        </View>
+                          {fastTrackExpanded ? (
+                            <>
+                              {checkIds.map(checkId => {
+                                if (!Object.hasOwn(FAST_TRACK_CHECK_LABELS, checkId)) return null;
+                                const label = FAST_TRACK_CHECK_LABELS[checkId];
+                                const checked = checklist[checkId] === true;
+                                const disabled = flow.busy || photoBusy || sendingWork;
+                                return (
+                                  <Pressable key={checkId} accessibilityRole="checkbox" accessibilityLabel={label}
+                                    accessibilityState={{ checked, disabled }} disabled={disabled}
+                                    style={({ pressed }) => [styles.fastTrackCheckbox, checked && styles.pairBtnSelected, pressed && styles.pressed]}
+                                    onPress={() => updateFields({ checklist: { ...checklist, [checkId]: !checked } })}>
+                                    <MaterialIcons name={checked ? 'check-box' : 'check-box-outline-blank'}
+                                      size={24} color={checked ? colors.accentText : colors.muted} />
+                                    <Text style={[typography.bodyMd, styles.factValue, styles.headerTextCol]}>{label}</Text>
+                                  </Pressable>
+                                );
+                              })}
+                              {checkIds.some(id => !Object.hasOwn(FAST_TRACK_CHECK_LABELS, id)) ? (
+                                <Text style={[typography.caption, styles.muted]}>
+                                  Có điều kiện sửa nhanh chưa có hướng dẫn. Hỏi người phụ trách trước khi xác nhận.
+                                </Text>
+                              ) : null}
+                              <Text style={[typography.caption, fastTrackPreview?.eligible ? styles.readyValue : styles.muted]}>
+                                {fastTrackPreview?.eligible ? 'Đủ điều kiện sửa nhanh theo chính sách của nhiệm vụ.'
+                                  : fastTrackPreview ? 'Chưa đủ điều kiện sửa nhanh. Có thể tiếp tục ghi nhận thông thường.'
+                                  : 'Nhập đủ số đo và lưu ảnh hiện trường để kiểm tra điều kiện sửa nhanh.'}
+                              </Text>
+                              {fastTrackPreview?.eligible ? (
+                                <Button appearance="warm" variant="secondary"
+                                  title={fastTrackEnabled ? 'Đang chọn Sửa nhanh (dùng lại ảnh trước)' : 'Chuyển sang Sửa nhanh tại chỗ'}
+                                  onPress={() => updateFields({ fastTrackEnabled: !fastTrackEnabled })} />
+                              ) : null}
+                            </>
+                          ) : null}
+                        </Card>
                       ) : null}
 
                       {fieldsLoaded && upperKind === 'FIELD' && isVerification && !photoLocked ? (
@@ -1288,7 +1395,8 @@ export function CrewR4TaskWorkflowPanel({
                       ) : null}
 
                       {fieldsLoaded && !photoLocked ? (
-                        <InputField label="Ghi chú hiện trường" value={note} onChangeText={(value) => updateFields({ note: value.slice(0, 1000) })} placeholder="Tùy chọn" />
+                        <InputField appearance="warm" containerStyle={styles.formInput} label="Ghi chú hiện trường"
+                          value={note} onChangeText={(value) => updateFields({ note: value.slice(0, 1000) })} placeholder="Tùy chọn" />
                       ) : null}
 
                       {workspaceError ? (
@@ -1320,14 +1428,20 @@ export function CrewR4TaskWorkflowPanel({
                           {'Máy chủ đã từ chối hồ sơ. ' + (rejectionReason ? rejectionReason + ' ' : '') + 'Bản gốc được giữ chỉ đọc.'}
                         </Text>
                       ) : rowKey ? (
-                        <Button
-                          appearance="warm" variant="primary"
-                          title={verificationPending || submissionError?.code.startsWith('crew_r4_upload_completion_')
-                            ? 'Tiếp tục kiểm tra' : pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
-                          disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
-                            (!pending && (beforePhotos.length < 3 || (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}
-                          onPress={() => { void handleSubmitWorkspace(); }}
-                        />
+                        <>
+                          {fieldsLoaded && !pending && !repair && requiresPinnedMeasurements && !pinnedMeasurements ? (
+                            <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.errorText]}>{pinnedMeasurementError}</Text>
+                          ) : null}
+                          <Button
+                            appearance="warm" variant="primary"
+                            title={verificationPending || submissionError?.code.startsWith('crew_r4_upload_completion_')
+                              ? 'Tiếp tục kiểm tra' : pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
+                            disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
+                              (!pending && (beforePhotos.length < 3 || (!repair && !!pinnedMeasurementError) ||
+                                (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}
+                            onPress={() => { void handleSubmitWorkspace(); }}
+                          />
+                        </>
                       ) : null}
                     </View>
                   ) : null}
@@ -1446,8 +1560,8 @@ export function CrewR4TaskWorkflowPanel({
                   {(readback.batches ?? []).flatMap(batch => batch.receipts.map(receipt => {
                     const label = receipt.status === 'ACCEPTED' ? 'Máy chủ đã nhận kết quả'
                       : receipt.status === 'RETRY' ? 'Máy chủ yêu cầu thử lại' : 'Máy chủ từ chối kết quả';
-                    const reason = receipt.code && Object.hasOwn(REJECTION_REASON_LABELS, receipt.code)
-                      ? REJECTION_REASON_LABELS[receipt.code] : null;
+                    const reason = receiptMeasurementReason(receipt) ?? (receipt.code && Object.hasOwn(REJECTION_REASON_LABELS, receipt.code)
+                      ? REJECTION_REASON_LABELS[receipt.code] : null);
                     return <View key={`${batch.batchId}:${receipt.clientResultId}`} style={styles.timelineRow}>
                       <MaterialIcons name={receipt.status === 'ACCEPTED' ? 'check-circle' : 'info-outline'} size={18} color={colors.secondary} />
                       <View style={styles.headerTextCol}>
@@ -1477,7 +1591,7 @@ export function CrewR4TaskWorkflowPanel({
           <KeyboardAvoidingView style={styles.modalContent} behavior={Platform.OS === 'android' ? 'height' : undefined}
             accessibilityElementsHidden={!!foreground} importantForAccessibility={foreground ? 'no-hide-descendants' : 'auto'}>
             <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={closeSheet} />
-            <View style={styles.sheetContainer} accessibilityViewIsModal>
+            <View style={[styles.sheetContainer, { marginBottom: Math.max(bottomInset, spacing.sm) }]} accessibilityViewIsModal>
               <View style={styles.sheetTopBar}>
                 <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{codeLabel}</Text>
                 {onClose ? (
@@ -1596,6 +1710,14 @@ const styles = StyleSheet.create({
   wrappedChoice: { flexBasis: '45%', minWidth: 96 },
   pairBtnSelected: { borderColor: colors.primary, backgroundColor: colors.accentSoft },
   declineBox: { gap: spacing.sm, paddingTop: spacing.xs },
+  measurementGroup: { gap: spacing.sm },
+  formInput: { marginBottom: 0 },
+  fastTrackCard: { gap: spacing.sm, padding: spacing.sm },
+  fastTrackCheckbox: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48,
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.md,
+    backgroundColor: colors.surfaceAlt, padding: spacing.sm,
+  },
   subPanel: {
     gap: spacing.xs,
     padding: spacing.sm,
@@ -1612,7 +1734,6 @@ const styles = StyleSheet.create({
     maxHeight: '89%',
     backgroundColor: colors.surface,
     borderRadius: 26,
-    marginBottom: 8,
     paddingTop: 8,
     overflow: 'hidden',
   },

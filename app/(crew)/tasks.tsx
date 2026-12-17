@@ -139,7 +139,10 @@ export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection
   const { kind, ...listFilters } = filters;
   const { filters: normalizedFilters, validationMessage } = inspectCrewListQuery(listFilters);
   const localFilters = { ...normalizedFilters, kind };
-  const queryKey = ['crew-r4-inbox', identity.scope ?? '', environment];
+  const normalizedSearch = typeof normalizedFilters.search === 'string' ? normalizedFilters.search.trim() : '';
+  const queryKey = normalizedSearch
+    ? ['crew-r4-inbox', identity.scope ?? '', environment, normalizedSearch]
+    : ['crew-r4-inbox', identity.scope ?? '', environment];
   const inputValid = validationMessage === null;
   const query = useInfiniteQuery<R4InboxPage>({
     queryKey,
@@ -149,7 +152,10 @@ export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection
     refetchOnMount: false,
     queryFn: async ({ pageParam, signal }) => {
       assertCurrent();
-      const res = await listMyCrewTasksR4({ cursor: typeof pageParam === 'string' ? pageParam : undefined });
+      const res = await listMyCrewTasksR4({
+        cursor: typeof pageParam === 'string' ? pageParam : undefined,
+        ...(normalizedSearch ? { search: normalizedSearch } : {}),
+      });
       assertCurrent();
       signal.throwIfAborted();
       return { ...res, asOf: new Date().toISOString() };

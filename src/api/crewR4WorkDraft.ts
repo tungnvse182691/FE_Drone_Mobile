@@ -18,7 +18,7 @@ import { crewReadGuard } from './crewSafetyWorkflow';
 import {
   classifyNormalPhotoDistance, computeSignedMaxCapturedAt, createCrewCaptureAdmissionR4, crewFastTrackSectionAtPoint,
   crewGpsDistanceMeters, crewR4DiscoveryLocationError, crewR4LocationErrorMessage, evaluateFastTrackEligibilityR4,
-  isCrewR4GpsAccurate, validateCrewPhotoSet,
+  isCrewR4GpsAccurate, readCrewR4Measurements, validateCrewPhotoSet,
   type CrewR4PhotoEvidence, type M05CrewTaskBundleResponse, type M07ResultEntry,
 } from './crewTaskR4Api';
 import type { CrewR4WorkSubmission } from './crewR4SubmissionJournal';
@@ -61,6 +61,7 @@ export interface CrewR4WorkFields {
   depthMm: string;
   maxOpeningMm: string;
   lengthM: string;
+  areaM2?: string;
   fieldOutcome: 'CONFIRMED' | 'NO_DEFECT' | 'INSUFFICIENT' | null;
   fastTrackEnabled: boolean;
   checklist: Record<string, boolean>;
@@ -455,13 +456,21 @@ export async function confirmCrewR4BeforePhotos(
     if (!isDiscovery && !(kind === 'MEASURE' && defect && rowKey.startsWith('defect:'))) throw Error('crew_repair_mode_invalid');
     const fields = await readCrewR4WorkFields(identity, bundle, rowKey);
     if (!fields) throw Error('crew_repair_mode_invalid');
+    const code = defect?.code ?? fields.defectCode;
+    const pinnedMeasurements = readCrewR4Measurements(bundle.measurementRules, code, fields);
+    if (bundle.measurementRules != null && (!pinnedMeasurements || Object.keys(pinnedMeasurements.issues).length > 0)) {
+      throw Error('fast_track_not_eligible');
+    }
     const section = crewFastTrackSectionAtPoint(bundle, defect?.point ?? before[0]?.capture, !defect);
     const eligibility = evaluateFastTrackEligibilityR4({
       policy: bundle.policy,
-      code: defect?.code ?? fields.defectCode,
+      code,
       measurements: {
-        lengthMm: Number(fields.lengthMm), widthMm: Number(fields.widthMm), depthMm: Number(fields.depthMm),
-        lengthM: fields.lengthM.trim(), maxOpeningMm: fields.maxOpeningMm.trim(), checklist: fields.checklist,
+        ...(pinnedMeasurements ? pinnedMeasurements.measurements : {
+          lengthMm: Number(fields.lengthMm), widthMm: Number(fields.widthMm), depthMm: Number(fields.depthMm),
+          lengthM: fields.lengthM.trim(), maxOpeningMm: fields.maxOpeningMm.trim(),
+        }),
+        checklist: fields.checklist,
       },
       fastTrackWindows: bundle.fastTrackWindows,
       sectionId: section?.sectionId ?? null,
