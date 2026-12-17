@@ -1,4 +1,4 @@
-import { reporterReportCode } from '../../src/api/report-display-code';
+import { reporterDisplayLabel } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { preserveReporterPhoto } from '../../src/api/reporterLocalMedia';
@@ -388,7 +388,7 @@ export default function ReporterReportSupplementScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<><ReporterHeader title="Bổ sung phản ánh" subtitle={report ? reporterReportCode(report.id) : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
+    <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={{ paddingTop: 0 }} header={<><ReporterHeader title="Bổ sung phản ánh" subtitle={report ? reporterDisplayLabel(report.reportCode, '') : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(reportId ? { pathname: REPORTER_REPORT_DETAIL, params: { reportId } } : REPORTER_TRACK)} /></>}>
       {phase === 'failed' ? <Button title="Thử tải lại" variant="secondary" onPress={() => void loadReport()} /> : null}
 
       {phase === 'failed' && pendingDraft && pendingDraft.targetReportId !== reportId ? (
@@ -465,7 +465,7 @@ export default function ReporterReportSupplementScreen() {
               Phản ánh gốc
             </Text>
           </View>
-          <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.reportCode]} />
+          <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
           <Text style={[typography.bodyMd, styles.cardText]} numberOfLines={2}>
             {report.description?.trim() || 'Chưa có mô tả'}
           </Text>

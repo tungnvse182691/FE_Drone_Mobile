@@ -51,6 +51,7 @@ export interface ReporterProgressItemDto {
 
 export interface ReporterProgressResponseDto {
   reportId: string;
+  reportCode?: string | null;
   supplementRequest: ReporterSupplementRequestDto | null;
   completed: number;
   total: number;
@@ -187,11 +188,14 @@ export function parseM12RoutingStatus(raw: unknown): M12RoutingStatus | null {
 export async function be_get_reports(options?: {
   cursor?: string | null;
   pageSize?: number;
+  search?: string | null;
   signal?: AbortSignal;
 }): Promise<OwnReportPageDto> {
   const params: Record<string, string | number> = {};
   if (options?.cursor) params.cursor = options.cursor;
   if (options?.pageSize) params.pageSize = options.pageSize;
+  const search = typeof options?.search === 'string' ? options.search.trim() : '';
+  if (search) params.search = search;
   const response = await apiClient.get<OwnReportPageDto>('/reports', {
     params,
     signal: options?.signal,
@@ -362,10 +366,12 @@ function sanitizeProgressResponse(
   const complete = Boolean(obj.complete);
   const publicStatus = readReporterPublicStatus(obj.publicStatus);
   const afterPhotoIds = readReporterAfterPhotoIds(obj.afterPhotoIds);
+  const reportCode = typeof obj.reportCode === 'string' && obj.reportCode.trim() ? obj.reportCode.trim() : undefined;
 
   // Strip any non-contract/internal fields strictly
   return {
     reportId: obj.reportId,
+    ...(reportCode ? { reportCode } : {}),
     supplementRequest,
     completed,
     total,

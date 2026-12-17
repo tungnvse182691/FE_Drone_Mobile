@@ -1,4 +1,4 @@
-import { reporterReportCode } from '../../src/api/report-display-code';
+import { reporterDisplayLabel } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
@@ -65,8 +65,18 @@ export default function ReporterTrackScreen() {
   const scope = passwordSessionIdentity(token);
   const search = searchInput.scope === scope ? searchInput.value : '';
   const setSearch = (value: string) => setSearchInput({ scope, value });
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
   const enabled = isReporterSession({ user, token, status }) && !!scope;
-  const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest'), enabled });
+  const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest', debouncedSearch), enabled });
   const { refetch } = query;
   const reports = useMemo(
     () => (enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : []),
@@ -87,8 +97,8 @@ export default function ReporterTrackScreen() {
   const searchTerm = searchKey(search);
   const visibleReports = useMemo(() => {
     return reports.filter(report => {
-      const displayCode = reporterReportCode(report.id, reportIds);
-      if (searchTerm && !searchKey(displayCode).includes(searchTerm)
+      const codeLabel = report.reportCode?.trim() ?? '';
+      if (searchTerm && !searchKey(codeLabel).includes(searchTerm)
         && !searchKey(report.description ?? '').includes(searchTerm)) return false;
       if (activeFilter === 'all') return true;
       const m13 = progressById[report.id] ?? null;
@@ -98,7 +108,7 @@ export default function ReporterTrackScreen() {
       if (activeFilter === 'supplement') return needsSupplement;
       return isReportInProgress(report, m13);
     });
-  }, [reports, reportIds, searchTerm, activeFilter, progressById]);
+  }, [reports, searchTerm, activeFilter, progressById]);
 
   const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(() => new Set());
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: OwnReportDto }[] }) => {
@@ -132,7 +142,7 @@ export default function ReporterTrackScreen() {
                 color={colors.secondary} accessible={false} />} />
           </View>
           <View style={styles.reportCopy}>
-            <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
+            <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
             <Text style={[typography.labelLg, styles.description]} numberOfLines={2}>
               {report.description || 'Chưa có mô tả'}
             </Text>

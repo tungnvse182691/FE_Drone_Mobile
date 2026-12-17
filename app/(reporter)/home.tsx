@@ -1,4 +1,4 @@
-import { reporterReportCode } from '../../src/api/report-display-code';
+import { reporterDisplayLabel } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
@@ -353,7 +353,7 @@ export default function ReporterHomeScreen() {
                   />
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
-                      <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reportIds)} style={[typography.caption, styles.reportCode]} />
+                      <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
                       {itemProgress.needsSupplement && <View style={[styles.routingChip, styles.warningChip]}>
                         <Text style={[typography.caption, { color: colors.attention }]}>Cần bổ sung</Text>
                       </View>}

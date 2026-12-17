@@ -196,6 +196,7 @@ export async function verifyReporterOtpReal(
 export async function listMyReportsReal(options?: {
   cursor?: string | null;
   pageSize?: number;
+  search?: string | null;
   signal?: AbortSignal;
 }): Promise<OwnReportPageDto> {
   const params: Record<string, string | number> = {};
@@ -205,17 +206,27 @@ export async function listMyReportsReal(options?: {
   if (options?.pageSize) {
     params.pageSize = options.pageSize;
   }
+  const search = typeof options?.search === 'string' ? options.search.trim() : '';
+  if (search) {
+    params.search = search;
+  }
   const response = await apiClient.get<OwnReportPageDto>('/reports', { params, signal: options?.signal });
   return response.data;
 }
 
 /** scope is a real actor/session identity, never an access token or email. */
-export function reporterReportsOptions(scope: string) {
+export function reporterReportsOptions(scope: string, search?: string | null) {
+  const normalizedSearch = typeof search === 'string' ? search.trim() : '';
   return {
-    queryKey: ['reporter-reports', scope],
+    queryKey: normalizedSearch ? ['reporter-reports', scope, normalizedSearch] : ['reporter-reports', scope],
     initialPageParam: null as string | null,
     queryFn: ({ pageParam, signal }: { pageParam: string | null; signal: AbortSignal }) =>
-      listMyReportsReal({ cursor: pageParam, pageSize: 20, signal }),
+      listMyReportsReal({
+        cursor: pageParam,
+        pageSize: 20,
+        ...(normalizedSearch ? { search: normalizedSearch } : {}),
+        signal,
+      }),
     getNextPageParam: (page: OwnReportPageDto, _pages: OwnReportPageDto[], _last: string | null, cursors: (string | null)[]) => {
       if (page.nextCursor && cursors.includes(page.nextCursor)) return undefined;
       return page.nextCursor || undefined;

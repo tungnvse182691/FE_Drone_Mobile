@@ -1,4 +1,4 @@
-import { reporterReportCode } from '../../src/api/report-display-code';
+import { reporterDisplayLabel } from '../../src/api/report-display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
@@ -96,7 +96,7 @@ export default function ReporterReportDetailScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      <ReporterHeader title={report ? reporterReportCode(report.id) : "Chi tiết phản ánh"} subtitle={report ? `Gửi lúc ${formatDate(report.createdAt)}` : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)}
+      <ReporterHeader title={report ? reporterDisplayLabel(report.reportCode, 'Chi tiết phản ánh') : "Chi tiết phản ánh"} subtitle={report ? `Gửi lúc ${formatDate(report.createdAt)}` : ""} onBack={() => router.canGoBack() ? router.back() : router.replace(REPORTER_TRACK)}
         rightAction={
           <Pressable testID="refresh-report" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
             accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
@@ -132,7 +132,7 @@ export default function ReporterReportDetailScreen() {
             </Card>
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
-              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={[typography.caption, styles.reportCode]} />
+              <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
                 {reportProgress?.label}

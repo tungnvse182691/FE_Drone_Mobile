@@ -21,6 +21,7 @@ export interface CreateReporterReportRequestDto {
 /** `## Schema ReporterReportResponseDto` — 201 của API-216. */
 export interface ReporterReportResponseDto {
   id: string;
+  reportCode?: string | null;
   description: string | null;
   createdAt: string;
   version: string | null;
@@ -58,6 +59,7 @@ export type ReporterPublicStatus = 'PROCESSING' | 'ACCEPTED' | 'REJECTED' | 'REP
 
 export interface OwnReportDto {
   id: string;
+  reportCode?: string | null;
   description: string | null;
   createdAt: string;
   version: string | null;
