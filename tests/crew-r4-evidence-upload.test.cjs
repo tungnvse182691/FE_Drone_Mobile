@@ -8,7 +8,8 @@ const { harness } = require('./helpers/roadfe-screen.cjs');
 const hash = b => createHash('sha256').update(b).digest('hex');
 const bytes = Uint8Array.from([0, 171, 205, 255, 0, 1, 250]);
 function fixture() {
-  const state = { current: true, events: [], requests: [], parts: [], stage: 'PENDING' };
+  const initialVersion = 'AAAAAAAAAAE=';
+  const state = { current: true, events: [], requests: [], completions: [], parts: [], stage: 'PENDING', version: initialVersion };
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('CREATE TABLE local_draft(id TEXT PRIMARY KEY,kind TEXT,payload TEXT,created_at TEXT,updated_at TEXT)');
   const db = {
@@ -23,7 +24,10 @@ function fixture() {
   const meta = {id:session.fileId,mediaType:input.mediaType,sizeBytes:bytes.length,status:'VERIFIED',checksumSha256:input.checksumSha256,version:'file-v'};
   const crew = {
     isCrewResourceId:s=>/^[a-f0-9-]{36}$/i.test(s),
-    getCrewUploadSession:async id=>{assert.equal(id,session.id);state.events.push('GET');return {...session,status:state.stage,version:'fresh'};},
+    getCrewUploadSession:async id=>{
+      assert.equal(id,session.id);state.events.push('GET');
+      if(state.readError)throw Error('read unavailable');
+      return {...session,fileId:state.otherFileId??session.fileId,status:state.stage,version:state.version};},
     requestCrewUploadPartUrls:async (id,[n],key)=>{
       state.events.push('URL'); assert.equal(id,session.id); assert.match(key,/^[a-f0-9-]{36}$/i);
       return {parts:[{partNumber:n,url:'https://storage.invalid/'+n,expiresAt:session.expiresAt}]};},
@@ -31,9 +35,13 @@ function fixture() {
       state.events.push('PUT');assert.equal(mime,input.mediaType);state.parts.push(...b);state.stage='UPLOADING';
       if(state.swap)state.current=false; return {etag:'part-'+url.slice(-1)};},
     completeCrewUpload:async (id,parts,checksum,version,key)=>{
-      state.events.push('POST complete');assert.equal(id,session.id);assert.equal(version,'fresh');assert.equal(checksum,hash(bytes));
+      state.events.push('POST complete');assert.equal(id,session.id);assert.equal(checksum,hash(bytes));
       assert.deepEqual(parts,[1,2,3].map(n=>({partNumber:n,etag:'part-'+n})));
-      assert.match(key,/^[a-f0-9-]{36}$/i);state.stage=state.pending?'VERIFYING':'VERIFIED';
+      assert.match(key,/^[a-f0-9-]{36}$/i);
+      state.completions.push({id,parts,checksum,version,key});
+      if(state.beforeComplete)state.beforeComplete();
+      if(version!==state.version)throw Object.assign(Error('precondition failed'),{response:{status:412}});
+      state.stage=state.pending?'VERIFYING':'VERIFIED';
       if(state.timeout)throw Error('lost response');return {...session,status:state.stage};},
     getCrewFileMetadata:async id=>{assert.equal(id,session.fileId);state.events.push('M29');return meta;},
   };
@@ -65,6 +73,7 @@ test('admitted capture sends nested M30 then exact binary parts, fresh version a
     checksumSha256:hash(bytes),purpose:'BEFORE',projectId:input.projectId,targetId:input.uploadTargetId});
   assert.equal(body.captureOriginId,input.captureOriginId);assert.equal(body.admissionId,input.admissionId);
   assert.deepEqual(state.parts,[...bytes]);assert.equal(state.events.at(-1),'M29');
+  assert.equal(state.completions[0].version,state.version);
   assert.doesNotMatch(sqlite.prepare('SELECT payload FROM local_draft').get().payload,/storage.invalid/);
 });
 test('lost create survives reload with same UUID and body, changed capture cannot be replayed',async()=>{
@@ -75,9 +84,45 @@ test('lost create survives reload with same UUID and body, changed capture canno
 });
 test('lost completion and delayed verification recover by status without uploading twice',async()=>{
   const {load,input,state}=fixture();state.timeout=true;state.pending=true;
-  await assert.rejects(load()(input));state.stage='VERIFIED';
+  await assert.rejects(load()(input));
+  const ticket=await load().transferCrewR4Evidence(input);
+  assert.equal(ticket.status,'VERIFYING');state.stage='VERIFIED';
   await load()(input);assert.equal(state.requests.length,1);assert.deepEqual(state.parts,[...bytes]);
   assert.equal(state.events.filter(x=>x==='POST complete').length,1);
+});
+test('explicit 412 rotates the command after a matching M28 without repeating parts',async()=>{
+  const {load,input,state}=fixture();
+  state.beforeComplete=()=>{state.version='AAAAAAAAAAI=';};
+  await load()(input);
+  const [old,next]=state.completions;
+  assert.notEqual(old.key,next.key);
+  assert.equal(next.version,'AAAAAAAAAAI=');
+  assert.deepEqual(next,{...old,version:next.version,key:next.key});
+  assert.deepEqual(state.parts,[...bytes]);
+});
+test('explicit rejection survives a failed read and reload without replaying the rejected key',async()=>{
+  const {load,input,state}=fixture();
+  state.beforeComplete=()=>{state.version='AAAAAAAAAAI=';state.readError=true;};
+  await assert.rejects(load()(input),/read unavailable/);
+  state.readError=false;state.beforeComplete=undefined;
+  state.otherFileId=randomUUID();
+  await assert.rejects(load()(input),/crew_r4_upload_mismatch/);
+  assert.equal(state.completions.length,1);
+  state.otherFileId=undefined;
+  await load()(input);
+  assert.equal(state.completions.length,2);
+  assert.notEqual(state.completions[1].key,state.completions[0].key);
+  assert.deepEqual(state.parts,[...bytes]);
+});
+test('unknown completion outcome replays the exact command even when M28 version changed',async()=>{
+  const {load,input,state}=fixture();
+  state.beforeComplete=()=>{throw Error('lost response');};
+  await assert.rejects(load()(input),/lost response/);
+  state.version='AAAAAAAAAAI=';state.beforeComplete=undefined;
+  await load()(input);
+  assert.deepEqual(state.completions[1],state.completions[0]);
+  assert.notEqual(state.completions[2].key,state.completions[0].key);
+  assert.deepEqual(state.parts,[...bytes]);
 });
 test('bad bytes, wrong M29, or account change cannot yield a file receipt',async()=>{
   const {load,input,state,meta}=fixture();

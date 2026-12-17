@@ -25,7 +25,7 @@ type Transfer = {
   session?: Pick<crew.CrewUploadSessionDto, 'id' | 'fileId' | 'partSizeBytes'>;
   parts: crew.CrewCompletedPartDto[];
   issuance?: { key: string; expiresAt?: string };
-  completion?: { key: string; version: string };
+  completion?: { key: string; version: string; rejectedByPrecondition?: true };
 };
 
 const active = new Set<string>();
@@ -92,7 +92,7 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
       check();
       const status = await crew.getCrewUploadSession(session.id);
       check();
-      if (status.id !== session.id || status.fileId !== session.fileId || !status.version ||
+      if (status.id !== session.id || status.fileId !== session.fileId || !status.version?.trim() ||
           status.partSizeBytes !== session.partSizeBytes) throw Error('crew_r4_upload_mismatch');
       return status;
     };
@@ -126,14 +126,34 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
         await save();
       }
       current = await read();
-      if (writable()) {
-        if (!record.completion) {
-          record.completion = { key: uuidv4(), version: current.version };
+      let replacedRejectedIntent = false;
+      while (writable()) {
+        let intent = record.completion;
+        if (intent?.rejectedByPrecondition) {
+          if (replacedRejectedIntent || intent.version === current.version) {
+            throw Error('crew_r4_upload_completion_conflict');
+          }
+          replacedRejectedIntent = true;
+          intent = undefined;
+        }
+        if (!intent) {
+          intent = { key: uuidv4(), version: current.version };
+          record.completion = intent;
           await save();
         }
-        await crew.completeCrewUpload(session.id, record.parts, checksumSha256,
-          record.completion.version, record.completion.key);
+        try {
+          await crew.completeCrewUpload(session.id, record.parts, checksumSha256, intent.version, intent.key);
+        } catch (error) {
+          check();
+          // An unknown outcome keeps the original command. Only a rejected precondition releases it.
+          if ((error as { response?: { status?: number } } | null)?.response?.status !== 412) throw error;
+          record.completion = { ...intent, rejectedByPrecondition: true };
+          await save();
+          current = await read();
+          continue;
+        }
         current = await read();
+        break;
       }
     }
     return { session, status: current.status, checksumSha256, mediaType, sizeBytes: bytes.length };
