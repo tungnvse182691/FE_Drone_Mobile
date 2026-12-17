@@ -33,7 +33,7 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
       ...override,
     } });
     h.login('DRONE_OPERATOR', actor);
-    return { disk, h, api: h.load('src/api/droneB6Journal.ts') };
+    return { disk, db, h, api: h.load('src/api/droneB6Journal.ts') };
   }
   const first = start();
   const journal = first.api.openDroneB6Journal(scope, () => {});
@@ -41,8 +41,12 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
     fileName: 'clip.mp4', idempotencyKey: uploadKey,
     progress: { session: { id: uploadId, fileId: videoFileId, status: 'UPLOADING', partSizeBytes: 4, version: 'AAAAAAA/AQM=' }, parts: [{ partNumber: 1, etag: '"aabb"' }] },
   });
+  assert.deepEqual(await first.api.listDroneB6RecoveryItems(first.db), [{
+    projectId, missionId, legId, state: 'TRANSFER_SAVED', fileName: 'clip.mp4', parts: 1,
+  }]);
   const request = { videoFileId, telemetryFileId: null, replacesClipId: null, geometryVersion, ifMatch: '"e1"', idempotencyKey: attachKey };
   await journal.saveAttach({ state: 'PENDING', request });
+  assert.deepEqual(await first.api.listDroneB6RecoveryItems(first.db), [{ projectId, missionId, legId, state: 'ATTACH_PENDING' }]);
   const payload = first.disk.prepare('SELECT payload FROM local_draft').all().map(row => row.payload).join('');
   assert.doesNotMatch(payload, /https:\/\/s3|content:\/\/|file:\/\/|signedUrl/i);
 
@@ -70,18 +74,21 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
   await assert.rejects(restored.saveAttach({ state: 'PENDING', request: { ...request, ifMatch: '"new"' } }), /b6_journal_attach_changed/);
   const session = restarted.h.getAuth();
   restarted.h.client.defaults.baseURL = 'other-env';
+  assert.deepEqual(await restarted.api.listDroneB6RecoveryItems(restarted.db), []);
   await assert.rejects(restored.readAttach(), /b6_journal_scope_changed/);
   assert.equal(await restarted.api.openDroneB6Journal(scope, () => {}).readAttach(), null);
   restarted.h.client.defaults.baseURL = 'fixture-env';
   restarted.h.changeAuth({ ...session, token: restarted.h.jwt(actor, 'other-password-session') });
   await assert.rejects(restored.readAttach(), /b6_journal_scope_changed/);
   const relogged = restarted.api.openDroneB6Journal(scope, () => {});
+  assert.equal((await restarted.api.listDroneB6RecoveryItems(restarted.db))[0]?.state, 'ATTACH_PENDING');
   assert.deepEqual(await relogged.readAttach(), { state: 'PENDING', request });
   const resumedTransfer = await relogged.readTransfer(scope, file);
   assert.equal(resumedTransfer.idempotencyKey, uploadKey);
   assert.deepEqual(resumedTransfer.progress.completion, rejectedCompletion);
   assert.deepEqual(resumedTransfer.progress.parts, transfer.progress.parts);
   await relogged.saveAttach({ state: 'ACCEPTED', request });
+  assert.deepEqual(await restarted.api.listDroneB6RecoveryItems(restarted.db), []);
   const originalRows = restarted.disk.prepare('SELECT id FROM local_draft').all();
   assert.equal(originalRows.length, 2);
   assert.ok(originalRows.every(row => !row.id.includes('other-password-session')));
@@ -89,6 +96,7 @@ test('B6 protected journal keeps selected byte progress and immutable pending at
   await assert.rejects(restored.readAttach(), /b6_journal_scope_changed/);
   restarted.h.login('DRONE_OPERATOR', '10000000-0000-4000-8000-000000000003');
   const other = restarted.api.openDroneB6Journal(scope, () => {});
+  assert.deepEqual(await restarted.api.listDroneB6RecoveryItems(restarted.db), []);
   assert.equal(await other.readAttach(), null);
   assert.equal(await other.readTransfer(scope, file), null);
 

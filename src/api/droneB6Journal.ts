@@ -23,6 +23,12 @@ export type DroneB6AttachRecord = {
 
 export class DroneB6JournalError extends Error {}
 
+export type DroneB6RecoveryItem = Leg & ({ state: 'ATTACH_PENDING' } | {
+  state: 'TRANSFER_SAVED' | 'COMPLETE_PENDING' | 'TRANSFER_COMPLETE';
+  fileName: string;
+  parts: number;
+});
+
 export function b6UploadFileName(name: string) {
   return name.replace(/[/\\\u0000-\u001f\u007f]/g, '_').slice(-255);
 }
@@ -72,6 +78,45 @@ function attachRecord(record: DroneB6AttachRecord): DroneB6AttachRecord {
     !isDroneB6MissionEtag(ifMatch) || !uuid(idempotencyKey)
   ) throw new DroneB6JournalError('b6_journal_attach_invalid');
   return { state, request: { videoFileId, telemetryFileId, replacesClipId, geometryVersion, ifMatch, idempotencyKey } };
+}
+
+/** Index of local checkpoints only. The mission screen reauthorizes the chặng through M16. */
+export async function listDroneB6RecoveryItems(db: ReturnType<typeof openDatabase>): Promise<DroneB6RecoveryItem[]> {
+  if (!hasNativeDroneB6Journal) return [];
+  const scope = operatorReadScope();
+  if (!scope) throw new DroneB6JournalError('b6_journal_scope_changed');
+  const [environment, identity] = JSON.parse(scope) as [string, string];
+  const [actorId] = JSON.parse(identity) as [string, string];
+  const rows = await db.getAllAsync<{ id: string; payload: string }>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? ORDER BY updated_at DESC, id', KIND,
+  );
+  if (operatorReadScope() !== scope) throw new DroneB6JournalError('b6_journal_scope_changed');
+  const legs = new Map<string, DroneB6RecoveryItem | null>();
+  for (const row of rows) {
+    try {
+      const [kind, savedScope, operation, target, version, purpose, checksum, size, mediaType] = JSON.parse(row.id);
+      const [savedEnvironment, savedIdentity, resource] = JSON.parse(savedScope);
+      const [savedActor, savedSession] = JSON.parse(savedIdentity);
+      if (kind !== KIND || environment !== savedEnvironment || actorId !== savedActor || typeof savedSession !== 'string' || !savedSession) continue;
+      const [projectId, missionId, legId] = JSON.parse(resource);
+      if (![projectId, missionId, legId].every(uuid) || resource !== JSON.stringify([projectId, missionId, legId])) continue;
+      const leg = { projectId, missionId, legId };
+      if (operation === 'attach') {
+        if (attachRecord(JSON.parse(row.payload)).state === 'PENDING') legs.set(resource, { ...leg, state: 'ATTACH_PENDING' });
+        else if (!legs.has(resource)) legs.set(resource, null);
+      } else if (operation === 'transfer' && !legs.has(resource)) {
+        const sizeBytes = Number(size);
+        if (!uuid(target) || !wireValue(version) || purpose !== 'SURVEY_VIDEO' || mediaType !== 'video/mp4' ||
+          typeof checksum !== 'string' || !/^[0-9a-f]{64}$/.test(checksum) || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) continue;
+        const { fileName, progress } = transferRecord(JSON.parse(row.payload), { purpose, mediaType, sizeBytes, checksumSha256: checksum });
+        legs.set(resource, { ...leg, fileName, parts: progress.parts.length, state: progress.completed
+          ? 'TRANSFER_COMPLETE' : progress.completion ? 'COMPLETE_PENDING' : 'TRANSFER_SAVED' });
+      }
+    } catch {
+      // Another valid leg can still be recovered if this record is unreadable.
+    }
+  }
+  return [...legs.values()].filter((item): item is DroneB6RecoveryItem => item !== null);
 }
 
 export function openDroneB6Journal(leg: Leg, assertCurrent: () => void) {

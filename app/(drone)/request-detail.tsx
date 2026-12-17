@@ -68,9 +68,10 @@ function formatOptionalDateTime(iso: string | null | undefined, emptyText: strin
 
 export default function DroneRequestDetailScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ projectId?: string; missionId?: string }>();
+  const params = useLocalSearchParams<{ projectId?: string; missionId?: string; recoveryLegId?: string }>();
   const b6ProjectId = typeof params.projectId === 'string' ? params.projectId : '';
   const b6MissionId = typeof params.missionId === 'string' ? params.missionId : '';
+  const recoveryLegId = typeof params.recoveryLegId === 'string' ? params.recoveryLegId : '';
   const hasMission = Boolean(b6ProjectId && b6MissionId);
   const b6Scope = useOperatorReadScope(hasMission ? `b6:${b6ProjectId}:${b6MissionId}` : '');
   const [b6DetailScope, setB6DetailScope] = useState<string | null>(null);
@@ -163,7 +164,7 @@ export default function DroneRequestDetailScreen() {
       setB6SelectedLegId((prev) =>
         prev && detail.data.legs.some((l) => l.legId === prev)
           ? prev
-          : (detail.data.legs[0]?.legId ?? null),
+          : detail.data.legs.find(leg => leg.legId === recoveryLegId)?.legId ?? detail.data.legs[0]?.legId ?? null,
       );
       if (hasNativeDroneB6Journal) {
         const recovered = await Promise.all(detail.data.legs.map(async ({ legId }) => {
@@ -196,7 +197,7 @@ export default function DroneRequestDetailScreen() {
     } finally {
       if (isCurrent() && request === b6Serial.current) setB6Loading(false);
     }
-  }, [hasMission, b6ProjectId, b6MissionId, b6Scope.capture, b6Scope.key, loadB6Drones]);
+  }, [hasMission, b6ProjectId, b6MissionId, b6Scope.capture, b6Scope.key, loadB6Drones, recoveryLegId]);
 
   useFocusEffect(useCallback(() => {
     if (!hasMission) return;
@@ -699,6 +700,9 @@ export default function DroneRequestDetailScreen() {
                 </AnimatedPressable>
               ) : null}
             </View>
+            {recoveryLegId && !b6Mission.legs.some(leg => leg.legId === recoveryLegId) ? (
+              <Text style={styles.techNote}>Chặng đã lưu không còn trong chuyến hiện tại. Tiến trình trên máy vẫn được giữ.</Text>
+            ) : null}
             {b6Mission.legs.map((leg, idx) => {
               const clip = getDroneB6LegClip(b6Mission, leg.legId);
               const covLeg = b6Coverage?.legs.find(l => l.legId === leg.legId && l.clipId === clip?.clipId);
@@ -728,6 +732,7 @@ export default function DroneRequestDetailScreen() {
                       {`Dải ${leg.stripId} · ${clipDescription.label}`}
                     </Text>
                   </AnimatedPressable>
+                  {leg.legId === recoveryLegId ? <Text style={styles.techNote}>Chặng mở từ Đồng bộ clip</Text> : null}
                   {clipDescription.message && <Text style={styles.techNote}>{clipDescription.message}</Text>}
                   {supplement ? (
                     <Text style={styles.techNote}>

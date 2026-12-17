@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as SQLite from 'expo-sqlite';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
@@ -14,6 +14,16 @@ import { currentQueueIdentity, sameQueueIdentity, createQueueReader, queueChecks
 import { useAuthStore } from '../../src/store/auth';
 import { LocalState } from '../../src/types/enums';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
+import { listDroneB6RecoveryItems, type DroneB6RecoveryItem } from '../../src/api/droneB6Journal';
+import { DRONE_REQUEST_DETAIL } from '../../src/constants/routes';
+import { displayCode } from '../../src/utils/display-code';
+
+const RECOVERY_LABELS: Record<DroneB6RecoveryItem['state'], string> = {
+  ATTACH_PENDING: 'Chờ đối soát việc gắn clip',
+  COMPLETE_PENDING: 'Cần kiểm tra trạng thái xác minh',
+  TRANSFER_COMPLETE: 'Có kết quả hoàn tất tải, cần kiểm tra chặng',
+  TRANSFER_SAVED: 'Có tiến trình tải đã lưu',
+};
 
 /** Map `LocalState` → nhãn tiếng Việt + nhóm hiển thị. Không suy diễn trạng thái từ timer. */
 const STATE_PRESENTATION: Record<
@@ -88,6 +98,8 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [queueTab, setQueueTab] = useState<'pending' | 'completed'>('pending');
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
+  const [recoveryItems, setRecoveryItems] = useState<DroneB6RecoveryItem[]>([]);
+  const [recoveryReadFailed, setRecoveryReadFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [queueState, setQueueState] = useState<'loading' | 'ready' | 'error'>('loading');
   const purgedCount = 0;
@@ -126,11 +138,19 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
   const reload=useCallback(async(database:SQLite.SQLiteDatabase|null=db)=>{
     const isCurrent=scope.capture();
     if(!database||!isCurrent())return false;
-    try{const rows=await reader.read(database);if(rows&&active()&&isCurrent()){setOutboxRows(rows);setQueueState('ready');return true;}}
-    catch{if(active()&&isCurrent()){setQueueState('error');setToastMsg('Không đọc được hàng đợi; dữ liệu vẫn được giữ.');}}
+    const [history, recovery] = await Promise.allSettled([reader.read(database), listDroneB6RecoveryItems(database)]);
+    if (!active() || !isCurrent()) return false;
+    if (recovery.status === 'fulfilled') setRecoveryItems(recovery.value);
+    setRecoveryReadFailed(recovery.status === 'rejected');
+    if (history.status === 'fulfilled' && history.value) {
+      setOutboxRows(history.value);
+      setQueueState('ready');
+      return recovery.status === 'fulfilled';
+    }
+    setQueueState('error');
     return false;
   },[db,reader,scope.capture]);
-  useEffect(()=>{if(db)void reload();},[reload,db]);
+  useFocusEffect(useCallback(() => { if (db) void reload(); }, [reload, db]));
 
   const pendingQueue = useMemo(
     () => outboxRows.filter((row) => row.status !== LocalState.ACKED).map(describeItem),
@@ -167,6 +187,30 @@ function DroneSyncContent({identity}:{identity:QueueIdentity}) {
           </Pressable>
         </View>
       )}
+
+      <Card style={styles.summaryCard}>
+        <Text style={[typography.titleMd, styles.summaryCount]}>Clip B6 trên thiết bị</Text>
+        {recoveryReadFailed ? <Text style={[typography.caption, styles.totalSize]}>Chưa đọc được tiến trình clip B6.</Text> : null}
+        {!recoveryReadFailed && !recoveryItems.length && db && queueState !== 'loading'
+          ? <Text style={[typography.caption, styles.totalSize]}>Chưa có clip cần tiếp tục trên thiết bị này.</Text> : null}
+        {recoveryItems.map(item => (
+          <Pressable key={`${item.projectId}:${item.missionId}:${item.legId}`} style={styles.summaryLink} accessibilityRole="button"
+            onPress={() => {
+              if (active() && scope.key) router.push({ pathname: DRONE_REQUEST_DETAIL,
+                params: { projectId: item.projectId, missionId: item.missionId, recoveryLegId: item.legId } });
+            }}>
+            <MaterialIcons name="videocam" size={22} color={colors.accentText} />
+            <View style={styles.summaryInfo}>
+              <Text style={styles.summaryLinkText}>{displayCode(item.missionId, { prefix: 'B6' })}</Text>
+              <Text style={[typography.caption, styles.totalSize]}>{RECOVERY_LABELS[item.state]}</Text>
+              {'fileName' in item ? <Text numberOfLines={1} style={[typography.caption, styles.totalSize]}>
+                {item.fileName} · {item.parts} phần đã ghi nhận
+              </Text> : null}
+            </View>
+            <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+          </Pressable>
+        ))}
+      </Card>
 
       {/* Switcher */}
       {outboxRows.length > 0 ? <View style={styles.headerRow}>
