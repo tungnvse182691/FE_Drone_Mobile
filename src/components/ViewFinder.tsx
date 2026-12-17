@@ -14,6 +14,7 @@ interface ViewFinderProps {
   disabled?: boolean;
   disabledReason?: string;
   onCapture: (photo: CameraCapturedPicture, metadata?: CaptureMetadata) => void;
+  validateCapture?: (metadata: CaptureMetadata) => string | null;
   /** Crew opt-in; other camera callers keep their existing behavior. */
   freshLocationOnCapture?: boolean;
   onShootingChange?: (shooting: boolean) => void;
@@ -89,6 +90,7 @@ export function ViewFinder({
   disabled = false,
   disabledReason,
   onCapture,
+  validateCapture,
   freshLocationOnCapture = false,
   onShootingChange,
   defectType,
@@ -193,9 +195,15 @@ export function ViewFinder({
       const fix = freshLocationOnCapture && sample?.session === capturedSession ? locationAtShutter(sample.fix, shutterAt) : null;
       const captureCoords = fix ? asCaptureCoordinates(fix) : null;
       const capturedAt = new Date(shutterAt).toISOString();
+      const metadata = { coordinates: captureCoords, capturedAt };
+      const validationError = validateCapture?.(metadata);
+      if (validationError) {
+        setCaptureError(validationError);
+        return;
+      }
       const photo = await cameraRef.current?.takePictureAsync();
       if (photo && mounted.current && activeRef.current && currentSession.current === capturedSession && generation.current.value === capturedGeneration) {
-        onCapture(photo, freshLocationOnCapture ? { coordinates: captureCoords, capturedAt } : undefined);
+        onCapture(photo, freshLocationOnCapture ? metadata : undefined);
       }
     } catch {
       if (mounted.current && activeRef.current && currentSession.current === capturedSession && generation.current.value === capturedGeneration) setCaptureError('Camera không chụp được ảnh. Đóng rồi mở lại camera và thử lại.');

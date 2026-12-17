@@ -129,6 +129,88 @@ export interface CrewR4RouteGeometry {
   warrantyEndsAt?: string | null;
 }
 
+type CrewRouteVector = readonly [number, number, number];
+const CREW_EARTH_RADIUS_M = 6_371_008.8;
+const ROUTE_VECTOR_EPSILON = 1e-14;
+const ROUTE_DISTANCE_EPSILON_M = 1e-7;
+const CREW_ROUTE_DISTANCE_LIMIT_M = 60;
+
+const routeDot = (a: CrewRouteVector, b: CrewRouteVector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const routeCross = (a: CrewRouteVector, b: CrewRouteVector): CrewRouteVector =>
+  [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const routeNorm = (v: CrewRouteVector) => Math.sqrt(routeDot(v, v));
+function routeUnit(latitude: number, longitude: number): CrewRouteVector {
+  const lat = latitude * Math.PI / 180;
+  const lon = longitude * Math.PI / 180;
+  return [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
+}
+
+function validCrewCoordinates(latitude: number, longitude: number) {
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180;
+}
+
+export function isCrewR4GpsAccurate(point: { latitude: number; longitude: number; accuracyMeters: number | null } | null | undefined): point is CrewR4GpsPoint {
+  return !!point && validCrewCoordinates(point.latitude, point.longitude) &&
+    point.accuracyMeters !== null && Number.isFinite(point.accuracyMeters) &&
+    point.accuracyMeters >= 0 && point.accuracyMeters <= GPS_ACCURACY_MAX_M;
+}
+
+/** Matches the BE's spherical distance and perpendicular cuts on the pinned M05 centerline. */
+export function assessCrewR4RoutePosition(
+  { latitude, longitude }: Pick<CrewR4GpsPoint, 'latitude' | 'longitude'>,
+  centerline: CrewR4RouteGeometry['centerline'] | undefined,
+) {
+  if (!validCrewCoordinates(latitude, longitude) || !Array.isArray(centerline) || centerline.length < 2 ||
+    centerline.some(vertex => !Array.isArray(vertex) || !validCrewCoordinates(vertex[1], vertex[0]))) return null;
+  const point = routeUnit(latitude, longitude);
+  let start = routeUnit(centerline[0][1], centerline[0][0]);
+  let insideFirstCut = false;
+  let insideFinalCut = false;
+  let distanceMeters = Infinity;
+  for (let index = 1; index < centerline.length; index++) {
+    const [lon, lat] = centerline[index];
+    const end = routeUnit(lat, lon);
+    const cross = routeCross(start, end);
+    const magnitude = routeNorm(cross);
+    if (magnitude < ROUTE_VECTOR_EPSILON) {
+      if (routeDot(start, end) < 0) return null;
+      continue;
+    }
+    const normal: CrewRouteVector = [cross[0] / magnitude, cross[1] / magnitude, cross[2] / magnitude];
+    const insideStartCut = routeDot(point, routeCross(normal, start)) >= -ROUTE_VECTOR_EPSILON;
+    if (!Number.isFinite(distanceMeters)) insideFirstCut = insideStartCut;
+    insideFinalCut = routeDot(point, routeCross(end, normal)) >= -ROUTE_VECTOR_EPSILON;
+    const angle = insideStartCut && insideFinalCut
+      ? Math.asin(Math.min(1, Math.abs(routeDot(point, normal))))
+      : Math.min(Math.atan2(routeNorm(routeCross(point, start)), routeDot(point, start)),
+        Math.atan2(routeNorm(routeCross(point, end)), routeDot(point, end)));
+    distanceMeters = Math.min(distanceMeters, angle * CREW_EARTH_RADIUS_M);
+    start = end;
+  }
+  return Number.isFinite(distanceMeters) ? {
+    distanceMeters,
+    insideEnds: insideFirstCut && insideFinalCut,
+    withinCorridor: distanceMeters - CREW_ROUTE_DISTANCE_LIMIT_M <= ROUTE_DISTANCE_EPSILON_M,
+  } : null;
+}
+
+export function crewR4DiscoveryLocationError(point: CrewR4GpsPoint, route: CrewR4RouteGeometry) {
+  const scope = assessCrewR4RoutePosition(point, route?.centerline);
+  if (!scope) return 'crew_gps_route_missing';
+  if (!scope.insideEnds) return 'crew_gps_outside_route_ends';
+  return scope.withinCorridor ? null : 'crew_gps_outside_route_corridor';
+}
+
+export function crewR4LocationErrorMessage(code: string) {
+  switch (code) {
+    case 'crew_gps_route_missing': return 'Chưa đọc được tim tuyến đã giao. Kiểm tra lại gói dữ liệu ngoại tuyến.';
+    case 'crew_gps_outside_route_ends': return 'Vị trí ghi nhận nằm ngoài hai đầu tuyến được giao. Về đúng đoạn tuyến rồi chụp lại.';
+    case 'crew_gps_outside_route_corridor': return 'Vị trí ghi nhận cách tim tuyến hơn 60 m. Di chuyển tới tuyến được giao rồi chụp lại.';
+    default: return null;
+  }
+}
+
 export function crewFastTrackSectionAtPoint(
   bundle: M05CrewTaskBundleResponse,
   anchor: Pick<CrewR4GpsPoint, 'latitude' | 'longitude'> | undefined,
@@ -534,13 +616,7 @@ export function validateCrewPhotoSet(
 
     if (options.requireGps) {
       const cap = photo.capture;
-      if (
-        !cap ||
-        typeof cap.latitude !== 'number' || !Number.isFinite(cap.latitude) ||
-        typeof cap.longitude !== 'number' || !Number.isFinite(cap.longitude) ||
-        typeof cap.accuracyMeters !== 'number' || !Number.isFinite(cap.accuracyMeters) ||
-        cap.accuracyMeters < 0 || cap.accuracyMeters > GPS_ACCURACY_MAX_M
-      ) {
+      if (!isCrewR4GpsAccurate(cap)) {
         return { ok: false, code: 'gps_invalid', reason: 'Ảnh bắt buộc có GPS hiện trường với sai số 0–60 m.' };
       }
     }
@@ -1024,6 +1100,8 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return { status, code, correlationId: parsed.correlationId, retryable: false,
       message: 'Không đọc được ảnh trước sửa đã khóa. Giữ hồ sơ đối soát và báo trưởng nhóm để xử lý.' };
   }
+  const locationMessage = crewR4LocationErrorMessage(code);
+  if (locationMessage) return { status, code, correlationId: parsed.correlationId, retryable: false, message: locationMessage };
   if (code === 'gps_invalid') {
     return { status, code, correlationId: parsed.correlationId, retryable: false,
       message: 'Vị trí GPS của ảnh không hợp lệ hoặc sai số vượt quá 60 m.' };

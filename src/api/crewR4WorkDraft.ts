@@ -17,7 +17,8 @@ import { readCrewPhotoBytes, sealCrewPhoto } from './crewMediaVault';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import {
   classifyNormalPhotoDistance, computeSignedMaxCapturedAt, createCrewCaptureAdmissionR4, crewFastTrackSectionAtPoint,
-  crewGpsDistanceMeters, evaluateFastTrackEligibilityR4, validateCrewPhotoSet,
+  crewGpsDistanceMeters, crewR4DiscoveryLocationError, crewR4LocationErrorMessage, evaluateFastTrackEligibilityR4,
+  isCrewR4GpsAccurate, validateCrewPhotoSet,
   type CrewR4PhotoEvidence, type M05CrewTaskBundleResponse, type M07ResultEntry,
 } from './crewTaskR4Api';
 import type { CrewR4WorkSubmission } from './crewR4SubmissionJournal';
@@ -494,6 +495,53 @@ export async function completeCrewR4Repair(identity: QueueIdentity, bundle: M05C
   return updated;
 }
 
+const isCrewDiscoveryRow = (rowKey: string) => /^(survey|new-defect):\d+$/.test(rowKey);
+
+export function crewR4WorkCaptureLocationError(
+  bundle: M05CrewTaskBundleResponse,
+  rowKey: string,
+  phase: CrewR4CapturePhase,
+  draft: CrewR4WorkDraft | null,
+  coordinates: CaptureMetadata['coordinates'] | undefined,
+) {
+  if (phase === 'after' && draft?.repair?.mode === 'FAST_TRACK') return null;
+  if (!isCrewR4GpsAccurate(coordinates)) return 'gps_invalid';
+  if (phase === 'before' && isCrewDiscoveryRow(rowKey) && workPhotos(draft, 'before').length === 0) {
+    return crewR4DiscoveryLocationError(coordinates, bundle.route);
+  }
+  if (phase === 'after' && draft?.repair?.mode === 'NORMAL') {
+    const defect = bundle.defects.find((item) => rowKey === 'repair:' + item.defectId);
+    if (defect?.point && classifyNormalPhotoDistance(crewGpsDistanceMeters(defect.point, coordinates)) === 'BLOCKED_OUTSIDE') {
+      return 'normal_photo_outside';
+    }
+  }
+  return null;
+}
+
+function assertCrewR4ResultLocation(bundle: M05CrewTaskBundleResponse, entry: M07ResultEntry) {
+  const before = entry.before ?? [];
+  if (before.some(photo => !isCrewR4GpsAccurate(photo.capture))) throw Error('gps_invalid');
+  const point = entry.point ?? before[0]?.capture;
+  if (entry.point && !before.some(({ capture }) => capture?.latitude === entry.point?.latitude &&
+    capture?.longitude === entry.point?.longitude && capture?.accuracyMeters === entry.point?.accuracyMeters &&
+    Date.parse(capture?.capturedAt ?? '') === Date.parse(entry.point?.capturedAt ?? ''))) throw Error('gps_invalid');
+  if (entry.localDefectId && !entry.defectId && !entry.verificationTargetId &&
+    (entry.kind === 'OBSERVATION' || entry.kind === 'FAST_TRACK')) {
+    if (!isCrewR4GpsAccurate(point)) throw Error('gps_invalid');
+    const code = crewR4DiscoveryLocationError(point, bundle.route);
+    if (code) throw Error(code);
+  }
+  if (entry.kind === 'NORMAL') {
+    const target = bundle.defects.find(defect => defect.defectId === entry.defectId)?.point;
+    if (!target) throw Error('crew_repair_mode_invalid');
+    for (const { capture } of entry.after ?? []) {
+      if (!isCrewR4GpsAccurate(capture)) throw Error('gps_invalid');
+      if (classifyNormalPhotoDistance(crewGpsDistanceMeters(target, capture)) === 'BLOCKED_OUTSIDE') throw Error('normal_photo_outside');
+    }
+  }
+  if (entry.kind === 'FAST_TRACK' && entry.after?.some(photo => photo.capture != null)) throw Error('gps_invalid');
+}
+
 export function assertCrewR4NewWorkSubmission(bundle: M05CrewTaskBundleResponse, rowKey: string, draft: CrewR4WorkDraft, entries: readonly M07ResultEntry[]) {
   assertEditableDraft(draft);
   const entry = entries[0];
@@ -506,7 +554,7 @@ export function assertCrewR4NewWorkSubmission(bundle: M05CrewTaskBundleResponse,
     if (!samePoint || !validPhase) throw Error('crew_work_draft_changed');
   }
   if (rowKey.startsWith('defect:') && entry.defectId !== rowKey.slice('defect:'.length)) throw Error('crew_work_draft_changed');
-  if (/^(survey|new-defect):\d+$/.test(rowKey) &&
+  if (isCrewDiscoveryRow(rowKey) &&
     (entry.localDefectId !== draft.localDefectId || entry.defectId != null)) throw Error('crew_work_draft_changed');
 
   const before = workPhotos(draft, 'before').map((shot) => shot.evidence);
@@ -520,6 +568,7 @@ export function assertCrewR4NewWorkSubmission(bundle: M05CrewTaskBundleResponse,
     requireGps: true, max: crewR4WorkPhotoMax(bundle, rowKey, 'before', repairMode),
   });
   if (!beforeCheck.ok) throw Error(beforeCheck.code ?? 'photo_set_incomplete');
+  assertCrewR4ResultLocation(bundle, entry);
   if (!repairMode) return;
 
   const afterCheck = validateCrewPhotoSet(after.map((photo) => ({ ...photo, fileId: photo.captureOriginId })), {
@@ -533,13 +582,7 @@ export function assertCrewR4NewWorkSubmission(bundle: M05CrewTaskBundleResponse,
     after.some((photo) => Date.parse(photo.capture?.capturedAt ?? photo.capturedAt ?? '') < Date.parse(beforeTime))) {
     throw Error('crew_capture_time_invalid');
   }
-  if (entry.kind === 'NORMAL') {
-    const defect = bundle.defects.find((item) => rowKey === 'repair:' + item.defectId);
-    if (!defect?.point || entry.defectId !== defect.defectId) throw Error('crew_repair_mode_invalid');
-    if (after.some((photo) => !photo.capture || classifyNormalPhotoDistance(crewGpsDistanceMeters(defect.point, photo.capture)) === 'BLOCKED_OUTSIDE')) {
-      throw Error('normal_photo_outside');
-    }
-  }
+  if (entry.kind === 'NORMAL' && rowKey !== 'repair:' + entry.defectId) throw Error('crew_repair_mode_invalid');
 }
 
 export async function stageCrewR4WorkPhoto(params: {
@@ -574,10 +617,11 @@ export async function stageCrewR4WorkPhoto(params: {
   const coords = metadata?.coordinates;
   if (!capturedAt || !Number.isFinite(Date.parse(capturedAt)) || Date.parse(capturedAt) < Date.parse(bundle.serverTime) ||
     !Number.isFinite(Date.parse(bundle.serverTime))) throw Error('crew_capture_time_invalid');
-  const gps = !omitGps && coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracyMeters: coords.accuracyMeters } : null;
-  if (!omitGps && (!gps || !Number.isFinite(gps.latitude) || Math.abs(gps.latitude) > 90 ||
-    !Number.isFinite(gps.longitude) || Math.abs(gps.longitude) > 180 || gps.accuracyMeters == null ||
-    !Number.isFinite(gps.accuracyMeters) || gps.accuracyMeters < 0 || gps.accuracyMeters > 60)) throw Error('gps_invalid');
+  const locationError = crewR4WorkCaptureLocationError(bundle, rowKey, phase, draft, coords);
+  if (locationError) throw Error(locationError);
+  const gps = !omitGps && coords
+    ? { latitude: coords.latitude, longitude: coords.longitude, accuracyMeters: coords.accuracyMeters }
+    : null;
 
   if (phase === 'after') {
     const lastBefore = computeSignedMaxCapturedAt(workPhotos(draft, 'before').map((photo) => photo.evidence));
@@ -626,7 +670,10 @@ export async function stageCrewR4WorkPhoto(params: {
 }
 
 export function crewR4WorkPhotoError(error: unknown): string {
-  switch ((error as Error | undefined)?.message) {
+  const code = (error as Error | undefined)?.message ?? '';
+  const locationMessage = crewR4LocationErrorMessage(code);
+  if (locationMessage) return locationMessage;
+  switch (code) {
     case 'gps_invalid': return 'Chờ vị trí GPS có sai số từ 0–60 m rồi chụp lại.';
     case 'photo_set_incomplete': return 'Mỗi bộ cần 3–5 ảnh khác nhau. Chọn vị trí chụp khác hoặc thay ảnh mờ.';
     case 'crew_capture_time_invalid': return 'Thời gian ảnh không hợp lệ. Kiểm tra giờ thiết bị rồi thử lại.';
@@ -710,6 +757,7 @@ export async function verifyAndUploadCrewR4WorkPhotos(
   identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, draft: CrewR4WorkDraft, entry: M07ResultEntry,
   onProgress?: (progress: CrewR4PhotoTransferProgress) => void,
 ) {
+  assertCrewR4ResultLocation(bundle, entry);
   const { transferCrewR4Evidence, runCrewR4Transfers, verifyCrewR4Transfers } = await import('./crewR4EvidenceUpload');
   const check = () => crewReadGuard(identity);
   const group = (phase: CrewR4CapturePhase) => (entry[phase] ?? []).map(photo => ({ photo, phase }));

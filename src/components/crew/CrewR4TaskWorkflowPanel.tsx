@@ -27,7 +27,7 @@ import {
 } from '../../api/crewTaskR4Api';
 import type { CrewR4StoredBundleRecord } from '../../api/crewTaskR4BundleStore';
 import {
-  crewR4WorkPhotoMax, isCrewR4LegacyRepairDraft,
+  crewR4WorkCaptureLocationError, crewR4WorkPhotoError, crewR4WorkPhotoMax, isCrewR4LegacyRepairDraft,
   type CrewR4WorkDraft, type CrewR4WorkFields,
 } from '../../api/crewR4WorkDraft';
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
@@ -1146,7 +1146,7 @@ export function CrewR4TaskWorkflowPanel({
                         </Text>
                       ) : null}
 
-                      {cameraPhase && rowKey && !photoLocked && (cameraPhase === 'before' ? !repair : repair?.completedAt) ? (
+                      {bundle && cameraPhase && rowKey && !photoLocked && (cameraPhase === 'before' ? !repair : repair?.completedAt) ? (
                         <View style={styles.prepList}>
                           <View style={styles.camera}>
                             <ViewFinder
@@ -1155,6 +1155,10 @@ export function CrewR4TaskWorkflowPanel({
                               disabled={photoBusy || flow.busy}
                               defectType={r4KindLabel(detail.kind)}
                               freshLocationOnCapture
+                              validateCapture={({ coordinates }) => {
+                                const code = crewR4WorkCaptureLocationError(bundle, rowKey, cameraPhase, workDraft, coordinates);
+                                return code ? crewR4WorkPhotoError(Error(code)) : null;
+                              }}
                               onCapture={(photo, metadata) => { void capturePhoto(photo, metadata); }}
                             />
                           </View>

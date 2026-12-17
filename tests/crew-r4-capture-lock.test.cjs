@@ -44,7 +44,7 @@ function setup(t, kind = 'NORMAL') {
     round: 1, snapshotId: randomUUID(), timeAnchorId: randomUUID(), deviceId: randomUUID(),
     serverTime: '2026-12-01T00:00:00.000Z',
     photoRules: { observationMin: 3, measurementMin: 3, repairBeforeMin: 3, repairAfterMin: 3 },
-    defects: [], approvedItems: [], route: { sections: [] },
+    defects: [], approvedItems: [], route: { centerline: [[105.999, 10.0002], [106.001, 10.0002]], sections: [] },
   };
   const defectId = randomUUID();
   bundle.defects.push({ defectId, code: 'POTHOLE', point: { latitude: 10, longitude: 106 } });
@@ -127,7 +127,8 @@ function setup(t, kind = 'NORMAL') {
     return reopen().stageCrewR4WorkPhoto({ identity, bundle, rowKey, registrationId, phase,
       omitGps: opts.omitGps ?? false, photo: { uri },
       metadata: { capturedAt: opts.capturedAt ?? new Date(Date.now() + 1000 + number).toISOString(),
-        coordinates: { latitude: opts.latitude ?? 10.0002, longitude: 106, accuracyMeters: 10 } },
+        coordinates: opts.coordinates === null ? null : { latitude: opts.latitude ?? 10.0002,
+          longitude: opts.longitude ?? 106, accuracyMeters: opts.accuracyMeters ?? 10 } },
     });
   };
   const confirm = (mode = 'NORMAL') => reopen().confirmCrewR4BeforePhotos(identity, bundle, rowKey, mode);
@@ -328,13 +329,37 @@ test('NORMAL may submit a 120 m warning but cannot journal an outside photo even
     }]);
   };
   assert.doesNotThrow(() => submit(draft));
-  const outside = await ctx.capture(7, 'after', { latitude: degrees(120.0001) });
-  assert.throws(() => submit(outside), /normal_photo_outside/);
-  assert.equal((await ctx.read()).captures.length, 7);
+  await assert.rejects(ctx.capture(7, 'after', { latitude: degrees(120.0001) }), /normal_photo_outside/);
+  assert.deepEqual((await ctx.read()).captures, draft.captures);
+});
+
+test('new discovery distinguishes accuracy, centerline distance, and the two route ends before signing', async (t) => {
+  const ctx = setup(t, 'SURVEY');
+  const degrees = meters => meters * 180 / (Math.PI * 6_371_008.8);
+  ctx.bundle.route.centerline = [[105.999, 0], [106.001, 0]];
+  await assert.rejects(ctx.capture(1, 'before', { coordinates: null }), /gps_invalid/);
+  await assert.rejects(ctx.capture(2, 'before', { latitude: 0, accuracyMeters: 60.1 }), /gps_invalid/);
+  await assert.rejects(ctx.capture(3, 'before', { latitude: degrees(60.1) }), /crew_gps_outside_route_corridor/);
+  for (const longitude of [105.99899, 106.00101]) {
+    await assert.rejects(ctx.capture(4, 'before', { latitude: 0, longitude }), /crew_gps_outside_route_ends/);
+  }
+  assert.equal(ctx.signed.length, 0);
+  await ctx.capture(5, 'before', { latitude: degrees(60), accuracyMeters: 60 });
+  await ctx.capture(6, 'before', { latitude: degrees(65) });
+  const draft = await ctx.capture(7, 'before', { latitude: 0 });
+  const before = draft.captures.map(({ evidence }) => evidence);
+  const entry = { kind: 'OBSERVATION', localDefectId: draft.localDefectId, clientResultId: draft.clientResultId,
+    before, point: before[0].capture };
+  assert.doesNotThrow(() => ctx.reopen().assertCrewR4NewWorkSubmission(ctx.bundle, ctx.rowKey, draft, [entry]));
+  // Previously signed evidence can be read back even when its anchor would now fail the preflight.
+  const invalid = { ...entry, point: before[1].capture };
+  await assert.rejects(ctx.reopen().verifyAndUploadCrewR4WorkPhotos(ctx.identity, ctx.bundle, draft, invalid), /crew_gps_outside_route_corridor/);
+  assert.deepEqual((await ctx.read()).captures, draft.captures);
 });
 
 test('a FIELD draft can verify only the original assigned point and cannot carry a NORMAL round', async (t) => {
   const ctx = setup(t, 'FIELD');
+  ctx.bundle.route.centerline = [[105.999, 0], [106.001, 0]];
   for (const number of [1, 2, 3]) await ctx.capture(number);
   const draft = await ctx.read();
   const entry = {
