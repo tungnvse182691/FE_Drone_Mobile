@@ -50,7 +50,7 @@ function createSqlitePort(dbPath) {
   };
 }
 
-function loadBundleStore() {
+function loadBundleStore(secureStore = new Map()) {
   const rel = 'src/api/crewTaskR4BundleStore.ts';
   const js = ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', rel), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
@@ -60,6 +60,7 @@ function loadBundleStore() {
     module: mod,
     exports: mod.exports,
     Uint8Array,
+    TextEncoder,
     Buffer,
     require: (name) => {
       if (name === '../offline/database') {
@@ -68,6 +69,10 @@ function loadBundleStore() {
           initDatabase: async () => {},
         };
       }
+      if (name === 'expo-secure-store') return {
+        getItemAsync: async key => secureStore.get(key) ?? null,
+        setItemAsync: async (key, value) => { secureStore.set(key, value); },
+      };
       if (name === 'node:fs' || name === 'fs') return fs;
       if (name === 'node:crypto' || name === 'crypto') return crypto;
       throw new Error(`Unexpected import: ${name}`);
@@ -166,6 +171,11 @@ test('P1-04: persists full M05 bundle, verifies real M06 SHA-256 checksums, surv
   assert.equal(badResult.offlineReady, false);
   assert.equal(badResult.readinessStatus, 'INCOMPLETE');
   assert.deepEqual(Array.from(badResult.mismatchedFileIds), [FILE_REF_2]);
+  const invalidOnDisk = await loadBundleStore().readCrewR4OfflineBundle(port, scopeA, PROJECT_ID, TASK_ID);
+  assert.deepEqual(Array.from(invalidOnDisk.mismatchedFileIds), [FILE_REF_2]);
+  assert.equal(invalidOnDisk.verifiedEvidence[FILE_REF_1].checksumSha256, hash1);
+  const retryPreparation = await store.saveCrewR4FullBundle(port, scopeA, bundleR1, '"AAAAAAAAAAI="');
+  assert.deepEqual(Array.from(retryPreparation.mismatchedFileIds), [FILE_REF_2]);
 
   // 3. Retry M06 with valid bytes -> becomes OFFLINE_READY
   const okResult = await store.downloadAndVerifyCrewR4EvidenceRefs(port, scopeA, PROJECT_ID, TASK_ID, {
@@ -589,6 +599,248 @@ test('Metro resolves the installed native file and digest modules for the defaul
   assert.ok(names.includes('expo-file-system'), 'Metro cannot resolve Expo File/Directory via aliased require');
   assert.ok(names.includes('expo-crypto'), 'Metro cannot resolve Expo digest via aliased require');
   assert.ok(!names.some(name=>name.startsWith('node:')), 'mobile bundle must not include Node built-ins');
+});
+
+test('cached bundle readers reject inconsistent assignment, round, version and account lineage without changing storage', async (t) => {
+  const store = loadBundleStore();
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const identity = { environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' };
+  const scope = store.buildCrewR4AccountScope(identity);
+  const record = await store.saveCrewR4FullBundle(port, scope, makeM05Bundle({ evidenceRefs: [] }));
+  const write = port.raw.prepare('UPDATE local_draft SET payload = ? WHERE kind = ?');
+  const read = port.raw.prepare('SELECT payload FROM local_draft WHERE kind = ?');
+  const open = (accountScope = scope) => store.readCrewR4OfflineBundle(port, accountScope, PROJECT_ID, TASK_ID);
+  assert.equal((await open()).offlineReady, true);
+
+  for (const inconsistent of [
+    { ...record, assignmentId: CREW_B },
+    { ...record, round: 2 },
+    { ...record, bundle: { ...record.bundle, task: { ...record.bundle.task, version: 'invalid' } } },
+    { ...record, bundle: { ...record.bundle, task: { ...record.bundle.task, version: 'AAAAAAAAAAM=' } } },
+  ]) {
+    const payload = JSON.stringify(inconsistent);
+    write.run(payload, 'crew_r4_bundle');
+    await assert.rejects(open(), /crew_r4_offline_storage_corrupted/);
+    assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+    assert.equal(read.get('crew_r4_bundle').payload, payload);
+  }
+
+  for (const inconsistent of [
+    { ...record, bundle: { ...record.bundle, task: { ...record.bundle.task, crewId: CREW_B } } },
+    { ...record, accountScope: store.buildCrewR4AccountScope({ ...identity, environment: 'https://other.test' }) },
+  ]) {
+    const payload = JSON.stringify(inconsistent);
+    write.run(payload, 'crew_r4_bundle');
+    assert.equal(await open(), null);
+    assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+    assert.equal(read.get('crew_r4_bundle').payload, payload);
+  }
+});
+
+test('authoritative M02 changes suppress stale offline bundles without overwriting them', async (t) => {
+  const store = loadBundleStore();
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const identity = { environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' };
+  const scope = store.buildCrewR4AccountScope(identity);
+  const bundle = makeM05Bundle({ evidenceRefs: [] });
+  const otherScope = store.buildCrewR4AccountScope({ ...identity, environment: 'https://other.test' });
+  await store.saveCrewR4FullBundle(port, scope, bundle);
+  await store.saveCrewR4FullBundle(port, otherScope, bundle);
+  const open = (accountScope = scope) => store.readCrewR4OfflineBundle(port, accountScope, PROJECT_ID, TASK_ID);
+  const observe = detail => store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID, TASK_ID, detail);
+  const original = port.raw.prepare('SELECT id, payload FROM local_draft WHERE kind = ? ORDER BY id').all('crew_r4_bundle');
+  const unchanged = () => assert.deepEqual(port.raw.prepare('SELECT id, payload FROM local_draft WHERE kind = ? ORDER BY id').all('crew_r4_bundle'), original);
+  const detail = { ...bundle.task, round: bundle.round };
+
+  await observe(null);
+  assert.equal(await open(), null);
+  assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+  assert.equal((await open(otherScope)).offlineReady, true);
+  unchanged();
+  await observe(detail);
+  assert.equal((await open()).offlineReady, true);
+
+  for (const next of [
+    { ...detail, actions: ['DOWNLOAD'] },
+    { ...detail, round: 2 },
+    { ...detail, assignmentId: CREW_B, version: 'AAAAAAAAAAM=' },
+    { ...detail, version: 'AAAAAAAAAAM=' },
+  ]) {
+    await observe(next);
+    assert.equal(await open(), null);
+    unchanged();
+  }
+  await observe(detail);
+  assert.equal(await open(), null);
+  unchanged();
+
+  await store.saveCrewR4FullBundle(port, scope, makeM05Bundle({
+    task: { version: 'AAAAAAAAAAM=' }, evidenceRefs: [],
+  }));
+  assert.equal((await open()).offlineReady, true);
+  assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 1);
+});
+
+test('Offline authority survives failed SQLite persistence and cold restart, scoped to the affected crew task', async (t) => {
+  const secureStore = new Map();
+  const store = loadBundleStore(secureStore);
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const identity = { environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' };
+  const scope = store.buildCrewR4AccountScope(identity);
+  const otherIdentities = [
+    { ...identity, actorId: CREW_B },
+    { ...identity, environment: 'https://other.test' },
+  ];
+  const bundle = makeM05Bundle({ evidenceRefs: [] });
+  await store.saveCrewR4FullBundle(port, scope, bundle);
+  for (const other of otherIdentities) await store.saveCrewR4FullBundle(
+    port, store.buildCrewR4AccountScope(other),
+    makeM05Bundle({ task: { crewId: other.actorId }, evidenceRefs: [] }),
+  );
+  const original = port.raw.prepare('SELECT id, payload FROM local_draft WHERE kind = ? ORDER BY id').all('crew_r4_bundle');
+  const open = (reader = store) => reader.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  const observe = (detail, openPort = async () => port) =>
+    store.recordCrewR4BundleAuthority(openPort, scope, PROJECT_ID, TASK_ID, detail);
+  const detail = { ...bundle.task, round: bundle.round };
+  const writeFails = async () => ({ ...port, runAsync: async () => { throw Error('SQLite write failed'); } });
+  assert.equal((await open()).offlineReady, true);
+
+  let rejectSqlite;
+  let notifySaved;
+  const sqliteOpening = new Promise((_resolve, reject) => { rejectSqlite = reject; });
+  const saved = new Promise(resolve => { notifySaved = resolve; });
+  const originalSet = secureStore.set;
+  secureStore.set = function (key, value) {
+    originalSet.call(this, key, value);
+    notifySaved();
+  };
+  const denial = observe(null, () => sqliteOpening);
+  await saved;
+  try {
+    assert.equal(await open(), null);
+    assert.equal(await open(loadBundleStore(secureStore)), null);
+  } finally {
+    rejectSqlite(Error('SQLite unavailable'));
+    secureStore.set = originalSet;
+  }
+  assert.equal(await denial, 'PERSISTED');
+  await observe(detail);
+
+  for (const [changed, failingPort] of [
+    [{ ...detail, assignmentId: ASSIGN_A.replace(/6$/, '9') }, writeFails],
+    [{ ...detail, round: detail.round + 1 }, writeFails],
+    [{ ...detail, revisionId: ASSIGN_A }, writeFails],
+    [{ ...detail, version: 'AAAAAAAAAAM=' }, writeFails],
+  ]) {
+    await observe(changed, failingPort);
+    assert.equal(await open(), null);
+    const restarted = loadBundleStore(secureStore);
+    assert.equal(await open(restarted), null);
+    assert.equal((await restarted.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+    for (const other of otherIdentities) {
+      assert.equal((await restarted.listStoredCrewR4TaskBundles(port, other)).length, 1);
+    }
+    await observe(detail);
+    if (changed?.version === 'AAAAAAAAAAM=') {
+      assert.equal(await open(), null, 'older M02 cannot restore a stale version');
+    } else {
+      assert.equal((await open()).offlineReady, true, 'matching online M02 can restore offline access');
+    }
+  }
+  assert.deepEqual(port.raw.prepare('SELECT id, payload FROM local_draft WHERE kind = ? ORDER BY id').all('crew_r4_bundle'), original);
+});
+
+test('Corrupt SQLite and independent authority records fail closed until authenticated revalidation', async (t) => {
+  const secureStore = new Map();
+  const store = loadBundleStore(secureStore);
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const identity = { environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' };
+  const scope = store.buildCrewR4AccountScope(identity);
+  const bundle = makeM05Bundle({ evidenceRefs: [] });
+  const open = () => store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  const observe = (detail) => store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID, TASK_ID, detail);
+  await store.saveCrewR4FullBundle(port, scope, bundle);
+  await observe(null);
+  const sql = port.raw.prepare('UPDATE local_draft SET payload = ? WHERE kind = ?');
+  sql.run('', 'crew_r4_bundle_authority');
+  await assert.rejects(open(), /crew_r4_offline_storage_corrupted/);
+  assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+
+  await observe({ ...bundle.task, round: bundle.round });
+  assert.equal((await open()).offlineReady, true);
+  const [key] = secureStore.keys();
+  for (const invalid of ['', 'null', '{"revoked":false,"version":"invalid"}']) {
+    secureStore.set(key, invalid);
+    await assert.rejects(open(), /crew_r4_offline_storage_corrupted/);
+    assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+  }
+  await observe({ ...bundle.task, round: bundle.round });
+  assert.equal((await open()).offlineReady, true);
+});
+
+test('A total authority write outage blocks offline use in-process and is repaired by later authenticated M02', async (t) => {
+  const secureStore = new Map();
+  const store = loadBundleStore(secureStore);
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const identity = { environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' };
+  const scope = store.buildCrewR4AccountScope(identity);
+  const bundle = makeM05Bundle({ evidenceRefs: [] });
+  const open = () => store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  await store.saveCrewR4FullBundle(port, scope, bundle);
+  const originalSet = secureStore.set;
+  secureStore.set = () => { throw Error('SecureStore unavailable for writing'); };
+  const noSqlite = async () => { throw Error('SQLite unavailable'); };
+  assert.equal(await store.recordCrewR4BundleAuthority(noSqlite, scope, PROJECT_ID, TASK_ID, null), 'VOLATILE');
+  assert.equal(await open(), null);
+  assert.equal((await store.listStoredCrewR4TaskBundles(port, identity)).length, 0);
+  secureStore.set = originalSet;
+
+  const originalGet = secureStore.get;
+  secureStore.get = () => { throw Error('SecureStore unavailable for reading'); };
+  await assert.rejects(loadBundleStore(secureStore).readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID));
+  secureStore.get = originalGet;
+  await store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID, TASK_ID, { ...bundle.task, round: bundle.round });
+  assert.equal((await open()).offlineReady, true);
+
+  secureStore.set = () => { throw Error('SecureStore unavailable for writing'); };
+  assert.equal(await store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID.toUpperCase(), TASK_ID, null), 'PERSISTED');
+  assert.equal(await loadBundleStore(secureStore).readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID), null);
+});
+
+test('An offline read in flight cannot return authority from before a concurrent revocation', async (t) => {
+  const store = loadBundleStore();
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const scope = store.buildCrewR4AccountScope({ environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' });
+  await store.saveCrewR4FullBundle(port, scope, makeM05Bundle({ evidenceRefs: [] }));
+  let releaseRead;
+  let notifyStarted;
+  const gate = new Promise(resolve => { releaseRead = resolve; });
+  const started = new Promise(resolve => { notifyStarted = resolve; });
+  const delayed = {
+    ...port,
+    getFirstAsync: async (sql, key) => {
+      const result = await port.getFirstAsync(sql, key);
+      if (key.startsWith('crew-r4-bundle-authority:')) {
+        notifyStarted();
+        await gate;
+      }
+      return result;
+    },
+  };
+  const opening = store.readCrewR4OfflineBundle(delayed, scope, PROJECT_ID, TASK_ID);
+  await started;
+  try {
+    assert.equal(await store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID, TASK_ID, null), 'PERSISTED');
+  } finally {
+    releaseRead();
+  }
+  assert.equal(await opening, null);
 });
 
 test('M06 partial progress survives stop, retry skips intact bytes and renews expired proof once', async (t)=>{

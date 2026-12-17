@@ -11,6 +11,7 @@
  *   tampered, or unverifiable).
  */
 import { initDatabase, openDatabase } from '../offline/database';
+import * as SecureStore from 'expo-secure-store';
 import type {
   M05CrewTaskBundleResponse,
   M06EvidenceDownloadResponse,
@@ -92,6 +93,30 @@ export interface CrewR4EvidenceSyncResult {
 
 const BUNDLE_DRAFT_KIND = 'crew_r4_bundle';
 const EVIDENCE_DRAFT_KIND = 'crew_r4_evidence';
+const BUNDLE_AUTHORITY_DRAFT_KIND = 'crew_r4_bundle_authority';
+const BUNDLE_ROW_PREFIX = 'crew-r4-bundle:';
+const BUNDLE_AUTHORITY_ROW_PREFIX = 'crew-r4-bundle-authority:';
+
+type CrewR4BundleOnlineDetail = Pick<M05CrewTaskBundleResponse['task'],
+  'projectId' | 'taskId' | 'crewId' | 'assignmentId' | 'version' | 'round' | 'revisionId' | 'actions'>;
+type CrewR4BundleAuthority = { revoked: true } | {
+  revoked: false;
+  assignmentId: string;
+  version: string;
+  round: number | null;
+  revisionId: string;
+  canWork: boolean;
+};
+
+type CrewR4AuthorityPersistence = 'PERSISTED' | 'VOLATILE' | 'UNCHANGED';
+interface CrewR4AuthorityState {
+  write: Promise<CrewR4AuthorityPersistence> | null;
+  volatile: CrewR4BundleAuthority | null;
+  generation: number;
+  readers: number;
+}
+
+const authorityStates = new Map<string, CrewR4AuthorityState>();
 
 const portTxQueues = new WeakMap<object, Promise<void>>();
 
@@ -151,30 +176,50 @@ export function buildCrewR4AccountScope(identity: CrewR4AccountIdentity): string
 }
 
 function bundleRowId(accountScope: string, projectId: string, taskId: string): string {
-  return `crew-r4-bundle:${accountScope}:${projectId}:${taskId}`;
+  return `${BUNDLE_ROW_PREFIX}${accountScope}:${projectId}:${taskId}`;
+}
+
+function bundleAuthorityRowId(accountScope: string, projectId: string, taskId: string): string {
+  return `${BUNDLE_AUTHORITY_ROW_PREFIX}${accountScope}:${projectId.toLowerCase()}:${taskId.toLowerCase()}`;
+}
+
+function bundleAuthorityGuardKey(accountScope: string, projectId: string, taskId: string): string {
+  const scope = JSON.stringify([accountScope, projectId.toLowerCase(), taskId.toLowerCase()]);
+  return `roadguard.crew.authority.v1.${sha256PureJs(new TextEncoder().encode(scope))}`;
+}
+
+function getAuthorityState(key: string): CrewR4AuthorityState {
+  let state = authorityStates.get(key);
+  if (!state) {
+    state = { write: null, volatile: null, generation: 0, readers: 0 };
+    authorityStates.set(key, state);
+  }
+  return state;
+}
+
+function releaseAuthorityState(key: string, state: CrewR4AuthorityState): void {
+  if (!state.write && !state.volatile && state.readers === 0) authorityStates.delete(key);
 }
 
 /** Local discovery. Opening the task rechecks the assignment and each reference file. */
 export async function listStoredCrewR4TaskBundles(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
   const scope = buildCrewR4AccountScope(identity);
-  const prefix = `crew-r4-bundle:${scope}:`;
+  const prefix = `${BUNDLE_ROW_PREFIX}${scope}:`;
   const rows = await port.getAllAsync<{ id: string; payload: string }>(
-    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY updated_at DESC',
+    `SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ? ORDER BY updated_at DESC`,
     BUNDLE_DRAFT_KIND, prefix.length, prefix,
   );
-  return rows.flatMap(row => {
+  const bundles = await Promise.all(rows.map(async row => {
     try {
-      const record = JSON.parse(row.payload) as CrewR4StoredBundleRecord;
-      const task = record.bundle.task;
-      if (record.schemaVersion !== 1 || record.accountScope !== scope || task.crewId !== identity.actorId ||
-          task.projectId !== record.projectId || task.taskId !== record.taskId || task.assignmentId !== record.assignmentId ||
-          typeof task.kind !== 'string' || typeof task.state !== 'string' || !Array.isArray(task.actions) ||
-          row.id !== bundleRowId(scope, task.projectId, task.taskId)) return [];
-      return [record.bundle];
+      const record = parseStoredBundle(row.payload, scope);
+      if (!record || row.id !== bundleRowId(scope, record.projectId, record.taskId) ||
+        !await canReadCachedCrewR4Bundle(port, record)) return null;
+      return record.bundle;
     } catch {
-      return [];
+      return null;
     }
-  });
+  }));
+  return bundles.filter(bundle => bundle !== null);
 }
 
 export async function listStoredCrewR4Tasks(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
@@ -425,6 +470,196 @@ function validateM05BundleStructure(bundle: M05CrewTaskBundleResponse): void {
   decodeTaskVersionBigEndian(bundle.task.version);
 }
 
+function bundleMatchesAccount(scope: string, task: { crewId: string }): boolean {
+  const actorId = typeof task.crewId === 'string' ? task.crewId.trim().toLowerCase() : '';
+  return !!actorId && scope.endsWith(`|${actorId}|REPAIR_CREW`);
+}
+
+function validateBundleLineage(scope: string, bundle: M05CrewTaskBundleResponse, etag: string | null): void {
+  validateM05BundleStructure(bundle);
+  const { task, round } = bundle;
+  if (!bundleMatchesAccount(scope, task)) throw Error('crew_r4_bundle_account_mismatch');
+  if (typeof task.kind !== 'string' || typeof task.state !== 'string' || !Array.isArray(task.actions) ||
+    round == null || !Number.isSafeInteger(round) || round < 1 || (task.round != null && task.round !== round) ||
+    task.revisionId !== bundle.policy.revisionId || (etag != null && etag !== `"${task.version}"`)) {
+    throw Error('crew_r4_bundle_invalid');
+  }
+}
+
+function parseStoredBundle(payload: string, scope: string): CrewR4StoredBundleRecord | null {
+  try {
+    const record = JSON.parse(payload) as CrewR4StoredBundleRecord;
+    if (record?.schemaVersion !== 1 || !record.bundle?.task) throw Error('crew_r4_bundle_invalid');
+    const { bundle } = record;
+    if (record.accountScope !== scope || !bundleMatchesAccount(scope, bundle.task)) return null;
+    validateBundleLineage(scope, bundle, record.etag);
+    if (record.projectId !== bundle.task.projectId || record.taskId !== bundle.task.taskId ||
+        record.assignmentId !== bundle.task.assignmentId || record.round !== bundle.round) {
+      throw Error('crew_r4_bundle_invalid');
+    }
+    return record;
+  } catch {
+    throw Error('crew_r4_offline_storage_corrupted');
+  }
+}
+
+async function readStoredBundle(
+  port: CrewR4SqlitePort,
+  accountScope: string,
+  projectId: string,
+  taskId: string,
+): Promise<CrewR4StoredBundleRecord | null> {
+  const row = await port.getFirstAsync<{ payload: string }>(
+    'SELECT payload FROM local_draft WHERE id = ?', bundleRowId(accountScope, projectId, taskId),
+  );
+  if (!row?.payload) return null;
+  const record = parseStoredBundle(row.payload, accountScope);
+  if (record && (record.projectId !== projectId || record.taskId !== taskId)) {
+    throw Error('crew_r4_offline_storage_corrupted');
+  }
+  return record;
+}
+
+function readBundleAuthorityPayload(payload: string | null): CrewR4BundleAuthority | null {
+  if (payload === null) return null;
+  try {
+    const authority = JSON.parse(payload) as CrewR4BundleAuthority;
+    if (authority?.revoked === true) return authority;
+    if (authority?.revoked === false && typeof authority.assignmentId === 'string' && authority.assignmentId.trim() &&
+      typeof authority.revisionId === 'string' && authority.revisionId.trim() && typeof authority.version === 'string' &&
+      typeof authority.canWork === 'boolean' &&
+      (authority.round === null || Number.isSafeInteger(authority.round) && authority.round >= 1)) {
+      decodeTaskVersionBigEndian(authority.version);
+      return authority;
+    }
+  } catch { /* A malformed observation cannot authorize a cached bundle. */ }
+  throw Error('crew_r4_offline_storage_corrupted');
+}
+
+async function readBundleAuthorityRow(port: CrewR4SqlitePort, scope: string, projectId: string, taskId: string) {
+  const sql = 'SELECT payload FROM local_draft WHERE id = ?';
+  const key = bundleAuthorityRowId(scope, projectId, taskId);
+  const row = await port.getFirstAsync<{ payload: string }>(sql, key);
+  if (row) return row.payload;
+  const legacyKey = `${BUNDLE_AUTHORITY_ROW_PREFIX}${scope}:${projectId}:${taskId}`;
+  return legacyKey === key ? null
+    : (await port.getFirstAsync<{ payload: string }>(sql, legacyKey))?.payload ?? null;
+}
+
+function authorityAllowsCachedBundle(authority: CrewR4BundleAuthority | null, record: CrewR4StoredBundleRecord): boolean {
+  if (!authority) return true;
+  if (authority.revoked || authority.assignmentId !== record.assignmentId) return false;
+  const task = record.bundle.task;
+  const cachedVersion = decodeTaskVersionBigEndian(task.version);
+  const currentVersion = decodeTaskVersionBigEndian(authority.version);
+  if (cachedVersion > currentVersion) return authority.round === null || record.round >= authority.round;
+  return cachedVersion === currentVersion && task.revisionId === authority.revisionId &&
+    (authority.round === null || record.round === authority.round) && (authority.canWork || !task.actions.includes('WORK'));
+}
+
+async function canReadCachedCrewR4Bundle(port: CrewR4SqlitePort, record: CrewR4StoredBundleRecord): Promise<boolean> {
+  const { accountScope, projectId, taskId } = record;
+  const guardKey = bundleAuthorityGuardKey(accountScope, projectId, taskId);
+  const state = getAuthorityState(guardKey);
+  if (state.write) return false;
+  const generation = state.generation;
+  state.readers++;
+  try {
+    const payloads = await Promise.all([
+      readBundleAuthorityRow(port, accountScope, projectId, taskId),
+      SecureStore.getItemAsync(guardKey),
+    ]);
+    return generation === state.generation && authorityAllowsCachedBundle(state.volatile, record) &&
+      payloads.every(payload => authorityAllowsCachedBundle(readBundleAuthorityPayload(payload), record));
+  } finally {
+    state.readers--;
+    releaseAuthorityState(guardKey, state);
+  }
+}
+
+function repairableAuthority(payload: string | null): CrewR4BundleAuthority | null {
+  try {
+    return readBundleAuthorityPayload(payload);
+  } catch {
+    // Only an authenticated M02 result can replace a corrupt authority record.
+    return null;
+  }
+}
+
+function isOlderAuthority(observation: CrewR4BundleAuthority, prior: CrewR4BundleAuthority | null): boolean {
+  return !observation.revoked && !!prior && !prior.revoked &&
+    decodeTaskVersionBigEndian(observation.version) < decodeTaskVersionBigEndian(prior.version);
+}
+
+/** Records what the authenticated M02 proved while preserving the bundle, evidence, and drafts. */
+export async function recordCrewR4BundleAuthority(
+  openPort: () => Promise<CrewR4SqlitePort>,
+  scope: string,
+  projectId: string,
+  taskId: string,
+  detail: CrewR4BundleOnlineDetail | null,
+): Promise<CrewR4AuthorityPersistence> {
+  if (detail && (!bundleMatchesAccount(scope, detail) || detail.projectId.toLowerCase() !== projectId.toLowerCase() ||
+    detail.taskId.toLowerCase() !== taskId.toLowerCase())) throw Error('crew_r4_bundle_account_mismatch');
+  const observation: CrewR4BundleAuthority = detail
+    ? { revoked: false, assignmentId: detail.assignmentId, version: detail.version, round: detail.round ?? null,
+      revisionId: detail.revisionId, canWork: detail.actions.includes('WORK') }
+    : { revoked: true };
+  const payload = JSON.stringify(observation);
+  readBundleAuthorityPayload(payload);
+  const guardKey = bundleAuthorityGuardKey(scope, projectId, taskId);
+  const rowId = bundleAuthorityRowId(scope, projectId, taskId);
+  const state = getAuthorityState(guardKey);
+  const write = Promise.resolve(state.write).then(async (): Promise<CrewR4AuthorityPersistence> => {
+    const sqlite = Promise.resolve().then(openPort);
+    const writeSqlite = (port: CrewR4SqlitePort) => withTransaction(port, tx =>
+      upsertLocalDraft(tx, rowId, BUNDLE_AUTHORITY_DRAFT_KIND, observation));
+    const writeSecure = () => SecureStore.setItemAsync(guardKey, payload, {
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+    });
+    let saves: Promise<unknown>[];
+
+    if (observation.revoked) {
+      // A definitive denial needs no local read. SQLite initialization must not delay its independent write.
+      saves = [sqlite.then(writeSqlite), Promise.resolve().then(writeSecure)];
+    } else {
+      const [local, secure] = await Promise.allSettled([
+        sqlite.then(async port => ({ port, payload: await readBundleAuthorityRow(port, scope, projectId, taskId) })),
+        Promise.resolve().then(() => SecureStore.getItemAsync(guardKey)),
+      ]);
+      const previous = [
+        state.volatile,
+        local.status === 'fulfilled' ? repairableAuthority(local.value.payload) : null,
+        secure.status === 'fulfilled' ? repairableAuthority(secure.value) : null,
+      ];
+      if (previous.some(prior => isOlderAuthority(observation, prior))) return 'UNCHANGED';
+
+      saves = [Promise.resolve().then(async () => {
+        if (secure.status !== 'fulfilled' || secure.value !== payload) await writeSecure();
+      })];
+      if (local.status === 'fulfilled') {
+        const { port, payload: stored } = local.value;
+        saves.push(stored === payload ? Promise.resolve() : writeSqlite(port));
+      }
+    }
+    state.volatile = observation;
+    const results = await Promise.allSettled(saves);
+    if (results.some(result => result.status === 'fulfilled')) {
+      state.volatile = null;
+      return 'PERSISTED';
+    }
+    return 'VOLATILE';
+  });
+  state.generation++;
+  state.write = write;
+  try {
+    return await write;
+  } finally {
+    if (state.write === write) state.write = null;
+    releaseAuthorityState(guardKey, state);
+  }
+}
+
 function canonicalBundleFacts(bundle: M05CrewTaskBundleResponse): string {
   return JSON.stringify({
     task: {
@@ -499,8 +734,9 @@ function assertMonotonicBundleUpdate(
         throw new Error('crew_r4_bundle_state_regression');
       }
     }
-  } else if (nextVer < prevVer) {
-    throw new Error('crew_r4_bundle_stale_version');
+  } else {
+    if (nextVer < prevVer) throw Error('crew_r4_bundle_stale_version');
+    if (nextVer === prevVer) throw Error('crew_r4_bundle_version_conflict');
   }
 }
 
@@ -638,7 +874,8 @@ async function computeReadiness(
     );
     const stored = await readLocalDraft<CrewR4VerifiedEvidenceRecord>(port, rowId);
     const storedHash = normalizeSha256(stored?.checksumSha256);
-    if (!stored || !storedHash || !stored.localPath) {
+    if (!stored || stored.fileId !== ref.fileId || stored.sourceId !== (ref.sourceId ?? null) ||
+      !storedHash || !stored.localPath) {
       missingFileIds.push(ref.fileId);
       continue;
     }
@@ -697,12 +934,12 @@ export async function saveCrewR4FullBundle(
   etag: string | null = null,
   options: CrewR4ReadinessOptions = {},
 ): Promise<CrewR4StoredBundleRecord> {
-  validateM05BundleStructure(bundle);
   const round =
     typeof bundle.round === 'number' && Number.isSafeInteger(bundle.round) && bundle.round >= 1
       ? bundle.round
       : 1;
   const normalizedBundle: M05CrewTaskBundleResponse = { ...bundle, round };
+  validateBundleLineage(accountScope, normalizedBundle, etag);
   const key = bundleRowId(accountScope, bundle.task.projectId, bundle.task.taskId);
 
   return withTransaction(port, async (tx) => {
@@ -712,6 +949,9 @@ export async function saveCrewR4FullBundle(
     }
 
     const readiness = await computeReadiness(tx, accountScope, normalizedBundle, options);
+    const sameGeneration = existing?.accountScope === accountScope && existing.assignmentId === bundle.task.assignmentId &&
+      existing.round === round && existing.bundle.task.version === bundle.task.version;
+    const failedDownloads = new Set(sameGeneration ? existing.mismatchedFileIds : []);
 
     const record: CrewR4StoredBundleRecord = {
       schemaVersion: 1,
@@ -725,6 +965,7 @@ export async function saveCrewR4FullBundle(
       readinessStatus: readiness.readinessStatus,
       offlineReady: readiness.offlineReady,
       missingFileIds: readiness.missingFileIds,
+      mismatchedFileIds: readiness.missingFileIds.filter(id => failedDownloads.has(id)),
       bundle: normalizedBundle,
       verifiedEvidence: readiness.verifiedEvidence,
     };
@@ -748,8 +989,8 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
   deps: CrewR4EvidenceSyncDeps,
 ): Promise<CrewR4EvidenceSyncResult> {
   const key = bundleRowId(accountScope, projectId, taskId);
-  const existing = await readLocalDraft<CrewR4StoredBundleRecord>(port, key);
-  if (!existing || existing.accountScope !== accountScope) {
+  const existing = await readStoredBundle(port, accountScope, projectId, taskId);
+  if (!existing) {
     throw new Error('crew_r4_bundle_not_found');
   }
 
@@ -774,8 +1015,8 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
   // the bundle generation in the same transaction as every evidence write.
   const currentBundle = async (tx: CrewR4SqlitePort) => {
     check();
-    const current = await readLocalDraft<CrewR4StoredBundleRecord>(tx, key);
-    if (!current || current.accountScope !== accountScope) {
+    const current = await readStoredBundle(tx, accountScope, projectId, taskId);
+    if (!current) {
       throw new Error('crew_r4_bundle_not_found');
     }
     if (
@@ -859,9 +1100,11 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       verifyFile: deps.verifyFile,
     });
 
-    const mismatchedSet = new Set(mismatchedFileIds);
+    const failedDownloads = new Set([...(current.mismatchedFileIds ?? []), ...mismatchedFileIds]);
+    const persistedMismatches = readiness.missingFileIds.filter(id => failedDownloads.has(id));
+    const mismatchedSet = new Set([...persistedMismatches, ...readiness.mismatchedFileIds]);
     const missingFileIds = readiness.missingFileIds.filter((id) => !mismatchedSet.has(id));
-    const offlineReady = readiness.offlineReady && mismatchedFileIds.length === 0;
+    const offlineReady = readiness.offlineReady;
     const readinessStatus: CrewR4OfflineReadiness = offlineReady ? 'OFFLINE_READY' : 'INCOMPLETE';
 
     const updated: CrewR4StoredBundleRecord = {
@@ -869,6 +1112,7 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       readinessStatus,
       offlineReady,
       missingFileIds,
+      mismatchedFileIds: persistedMismatches,
       verifiedEvidence: readiness.verifiedEvidence,
     };
     await upsertLocalDraft(tx, key, BUNDLE_DRAFT_KIND, updated);
@@ -878,7 +1122,7 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       readinessStatus,
       offlineReady,
       missingFileIds,
-      mismatchedFileIds,
+      mismatchedFileIds: [...mismatchedSet],
     };
   });
 }
@@ -894,48 +1138,21 @@ export async function readCrewR4OfflineBundle(
   taskId: string,
   options: CrewR4ReadinessOptions = {},
 ): Promise<CrewR4StoredBundleRecord | null> {
-  const key = bundleRowId(accountScope, projectId, taskId);
-  const row = await port.getFirstAsync<{ payload: string }>(
-    `SELECT payload FROM local_draft WHERE id = ?`,
-    key,
-  );
-  if (!row?.payload) {
-    return null;
-  }
-  let existing: CrewR4StoredBundleRecord;
-  try {
-    existing = JSON.parse(row.payload) as CrewR4StoredBundleRecord;
-  } catch {
-    throw new Error('crew_r4_offline_storage_corrupted');
-  }
-  if (
-    !existing ||
-    typeof existing !== 'object' ||
-    existing.schemaVersion !== 1 ||
-    !existing.bundle ||
-    !existing.bundle.task ||
-    !Array.isArray(existing.bundle.evidenceRefs)
-  ) {
-    throw new Error('crew_r4_offline_storage_corrupted');
-  }
-  if (existing.accountScope !== accountScope) {
-    return null;
-  }
-  if (
-    existing.projectId !== projectId ||
-    existing.taskId !== taskId ||
-    existing.bundle.task.projectId !== projectId ||
-    existing.bundle.task.taskId !== taskId
-  ) {
-    throw new Error('crew_r4_offline_storage_corrupted');
-  }
+  const existing = await readStoredBundle(port, accountScope, projectId, taskId);
+  if (!existing) return null;
+  if (!await canReadCachedCrewR4Bundle(port, existing)) return null;
   const readiness = await computeReadiness(port, accountScope, existing.bundle, options);
+  if (!await canReadCachedCrewR4Bundle(port, existing)) return null;
+  const failedDownloads = new Set(existing.mismatchedFileIds);
+  const mismatchedFileIds = new Set([
+    ...readiness.mismatchedFileIds, ...readiness.missingFileIds.filter(id => failedDownloads.has(id)),
+  ]);
   return {
     ...existing,
     readinessStatus: readiness.readinessStatus,
     offlineReady: readiness.offlineReady,
     missingFileIds: readiness.missingFileIds,
-    mismatchedFileIds: readiness.mismatchedFileIds,
+    mismatchedFileIds: [...mismatchedFileIds],
     verifiedEvidence: readiness.verifiedEvidence,
   };
 }
@@ -952,12 +1169,12 @@ export async function applyNormalRoundTransition(
   etag: string | null = null,
   options: CrewR4ReadinessOptions = {},
 ): Promise<CrewR4StoredBundleRecord> {
-  validateM05BundleStructure(nextBundle);
   const nextRound =
     typeof nextBundle.round === 'number' && Number.isSafeInteger(nextBundle.round) && nextBundle.round >= 1
       ? nextBundle.round
       : 1;
   const normalizedBundle: M05CrewTaskBundleResponse = { ...nextBundle, round: nextRound };
+  validateBundleLineage(accountScope, normalizedBundle, etag);
   const key = bundleRowId(accountScope, nextBundle.task.projectId, nextBundle.task.taskId);
 
   return withTransaction(port, async (tx) => {

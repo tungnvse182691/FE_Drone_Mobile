@@ -46,6 +46,7 @@ import {
   openDefaultCrewR4SqlitePort,
   openCrewR4PreparationFiles,
   readCrewR4OfflineBundle,
+  recordCrewR4BundleAuthority,
   saveCrewR4FullBundle,
   sha256BytesStrict,
   type CrewR4EvidenceSyncDeps,
@@ -649,6 +650,11 @@ const OFFLINE_FALLBACK_FORBIDDEN_CODES = new Set([
   'ERR_CANCELED',
 ]);
 
+function isCrewR4AuthorityDenial(err: unknown, classified: CrewR4ClassifiedError): boolean {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return status !== 401 && (status === 403 || classified.code === 'assignment_revoked');
+}
+
 function isCrewR4OfflineFallbackAllowed(err: unknown, classified: CrewR4ClassifiedError): boolean {
   const rawCode = (err as { code?: unknown } | null)?.code;
   const status = (err as { response?: { status?: number } } | null)?.response?.status;
@@ -658,8 +664,9 @@ function isCrewR4OfflineFallbackAllowed(err: unknown, classified: CrewR4Classifi
   ) {
     return false;
   }
-  if (status === 401 || status === 403) return false;
-  return status === undefined || status === 408 || status >= 500;
+  if (status !== undefined) return status === 408 || status >= 500;
+  return ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(String(rawCode)) ||
+    /^(Network Error|Network request failed|timeout of \d+ms exceeded)$/i.test((err as Error | null)?.message ?? '');
 }
 
 function buildCrewR4OfflineNotice(offline: CrewR4OfflineState): string {
@@ -1267,12 +1274,15 @@ async function restoreCrewWorkProgress(
   identity: QueueIdentity,
   bundle: M05CrewTaskBundleResponse,
   onlyWhenPending = false,
+  assertCurrent = () => crewReadGuard(identity),
 ) {
   const rows = await listCrewR4WorkDraftRows(identity, bundle);
+  assertCurrent();
   if (onlyWhenPending && !rows.some(({ draft }) => draft.submission) &&
     !await crewR4FinalJournal(identity, bundle).read()) return null;
-  const scoped = await readScopedCrewR4Progress(bundle, () => crewReadGuard(identity));
+  const scoped = await readScopedCrewR4Progress(bundle, assertCurrent);
   for (const { rowKey, draft } of rows) {
+    assertCurrent();
     if (!draft.submission) continue;
     const receipts = readCrewR4DraftReceipts(draft.submission, scoped.data);
     const submission = { ...draft.submission, receipts };
@@ -1281,6 +1291,7 @@ async function restoreCrewWorkProgress(
     if (JSON.stringify(updated) === JSON.stringify(draft)) continue;
     await writeCrewR4WorkDraft(identity, bundle, rowKey, updated, draft);
   }
+  assertCurrent();
   return { data: withCrewFieldProgress(bundle, scoped.data, rows.map(({ draft }) => draft)), etag: scoped.etag };
 }
 
@@ -1297,6 +1308,7 @@ function crewR4FinishNotice(kind: string, routeReleased: boolean, resultCount: n
 }
 
 export interface UseCrewR4TaskFlowState {
+  access?: 'checking' | 'server' | 'offline' | 'unavailable';
   detail: CrewR4TaskDetail | null;
   etag: string | null;
   bundleRecord: CrewR4StoredBundleRecord | null;
@@ -1358,6 +1370,14 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const mounted = useRef(true);
   const operationLock = useRef(false);
   const refreshGeneration = useRef(0);
+  const accessRef = useRef<{
+    mode: NonNullable<UseCrewR4TaskFlowState['access']>;
+    identity: QueueIdentity;
+    projectId: string;
+    taskId: string;
+    source: CrewR4TaskDetail | null;
+  } | null>(null);
+  const [access, setAccess] = useState<NonNullable<UseCrewR4TaskFlowState['access']>>('checking');
   const offlineNoticeActive = useRef(false);
   const authScope = useAuthStore((state) => state.token ? currentQueueIdentity()?.scope ?? null : null);
   const currentBundle = bundleRecord?.bundle;
@@ -1398,6 +1418,13 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     });
   }, [user?.id, user?.role_code]);
 
+  const getTaskAccess = useCallback(() => {
+    const current = accessRef.current;
+    return current && current.projectId === projectId && current.taskId === taskId &&
+      current.identity.scope === authScope &&
+      sameQueueIdentity(current.identity) ? current : null;
+  }, [projectId, taskId, authScope]);
+
   const refresh = useCallback(async () => {
     if (!projectId || !taskId) return;
     const identity = currentQueueIdentity();
@@ -1405,9 +1432,18 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     const generation = ++refreshGeneration.current;
     const isCurrent = () => mounted.current && generation === refreshGeneration.current &&
       !!identity && sameQueueIdentity(identity);
+    const assertCurrent = () => {
+      if (!isCurrent()) throw Error('crew_r4_session_changed');
+    };
+    const publishAccess = (mode: NonNullable<UseCrewR4TaskFlowState['access']>, source: CrewR4TaskDetail | null = null) => {
+      accessRef.current = identity ? { mode, identity, projectId, taskId, source } : null;
+      setAccess(mode);
+    };
+    publishAccess('checking');
     setLoading(true);
     setError(null);
-    if (!identity || !scope) {
+    if (!identity || identity.role !== 'REPAIR_CREW' || !scope) {
+      publishAccess('unavailable');
       setLoading(false);
       return;
     }
@@ -1440,18 +1476,22 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         return { status: 'STORAGE_ERROR', error: storageErr };
       }
     };
-
-    const applyStoredOffline = (offline: CrewR4OfflineState, includeNotice: boolean) => {
+    const applyStoredOffline = (offline: CrewR4OfflineState, confirmedOffline: boolean) => {
       const record = offline.record!;
       setBundleRecord(record);
-      setDetail(detailFromStoredBundle(record));
-      setEtag(record.etag ?? `"${record.bundle.task.version}"`);
+      const storedDetail = detailFromStoredBundle(record);
+      const visibleDetail = { ...storedDetail, actions: confirmedOffline ? storedDetail.actions : [] };
+      setDetail(visibleDetail);
+      setEtag(null);
       setMissingFileIds(offline.missingFileIds);
       setMismatchedFileIds(offline.mismatchedFileIds);
       setOfflineReason(offline.offlineReason);
-      if (includeNotice) {
-        offlineNoticeActive.current = true;
+      offlineNoticeActive.current = true;
+      if (confirmedOffline) {
+        publishAccess('offline', visibleDetail);
         setNotice(buildCrewR4OfflineNotice(offline));
+      } else {
+        setNotice('Đang kiểm tra phân công. Bạn có thể xem gói đã lưu trong lúc chờ.');
       }
     };
 
@@ -1468,6 +1508,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
 
     const setOfflineUnavailableError = (reason: 'NOT_DOWNLOADED' | 'STORAGE_READ_ERROR') => {
       clearRenderedTask();
+      publishAccess('unavailable');
       setOfflineReason(reason);
       setError(
         reason === 'STORAGE_READ_ERROR'
@@ -1480,33 +1521,48 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           : {
               code: 'crew_r4_not_downloaded',
               correlationId: null,
-              message: 'Nhiệm vụ chưa được tải gói ngoại tuyến trên thiết bị này. Vui lòng kết nối mạng để mở và chuẩn bị ngoại tuyến.',
+              message: 'Thiết bị chưa có gói ngoại tuyến dùng được cho nhiệm vụ này. Vui lòng kết nối mạng để mở và chuẩn bị ngoại tuyến.',
               retryable: true,
             },
       );
     };
 
-    // 1. Read local SQLite bundle FIRST (zero network) so downloaded tasks open promptly offline
-    //    without blocking on slow/hanging M02 HTTP timeouts or transport retries.
-    const localRead = await readStored();
-    if (!isCurrent()) return;
-
+    // Display the verified local copy while M02 checks the current assignment.
+    // An unknown link status on Android requires an M02 result before unlocking work.
     const onlineNow = detectCrewR4Online();
-    if (localRead.status === 'FOUND') {
-      applyStoredOffline(localRead.offline, !onlineNow);
-      setLoading(false);
-      if (!onlineNow) {
-        return;
+    let remoteSettled = false;
+    const detailRead = onlineNow ? getCrewTaskDetailR4(projectId, taskId).then(
+      (result) => {
+        remoteSettled = true;
+        return { ok: true as const, result };
+      },
+      (error: unknown) => {
+        remoteSettled = true;
+        return { ok: false as const, error };
+      },
+    ) : null;
+    const localReadPromise = readStored().then((local) => {
+      if (isCurrent() && !remoteSettled && local.status === 'FOUND') {
+        applyStoredOffline(local.offline, !detailRead);
+        setLoading(false);
       }
-    } else if (!onlineNow) {
-      setOfflineUnavailableError(localRead.status === 'STORAGE_ERROR' ? 'STORAGE_READ_ERROR' : 'NOT_DOWNLOADED');
+      return local;
+    });
+    if (!detailRead) {
+      const local = await localReadPromise;
+      if (!isCurrent()) return;
+      if (local.status !== 'FOUND') {
+        setOfflineUnavailableError(local.status === 'STORAGE_ERROR' ? 'STORAGE_READ_ERROR' : 'NOT_DOWNLOADED');
+      }
       setLoading(false);
       return;
     }
 
     try {
-      const res = await getCrewTaskDetailR4(projectId, taskId);
+      const remote = await detailRead;
       if (!isCurrent()) return;
+      if (!remote.ok) throw remote.error;
+      const res = remote.result;
       if (
         !hasValidCrewR4TaskShape(res?.data) ||
         !sameCrewR4Id(res.data.projectId, projectId) ||
@@ -1517,28 +1573,43 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       if (!sameCrewR4Id(res.data.crewId, identity.actor)) {
         throw Error('assignment_revoked');
       }
-      const offline = localRead.status === 'FOUND' ? localRead.offline : null;
+      // This result belongs to the authenticated scope checked above. Persist it
+      // even if the view closes or another account opens while the writes finish.
+      const authorityResult = await recordCrewR4BundleAuthority(openDefaultCrewR4SqlitePort, scope, projectId, taskId, res.data);
+      if (!isCurrent()) return;
+      if (authorityResult === 'UNCHANGED') throw Error('crew_r4_response_invalid');
+      const localRead = await localReadPromise;
+      if (!isCurrent()) return;
+      const currentLocal = localRead.status === 'FOUND' ? localRead : await readStored();
+      if (!isCurrent()) return;
+      const offline = currentLocal.status === 'FOUND' ? currentLocal.offline : null;
       const stored = offline?.record ?? null;
       const sameSource =
         stored != null &&
-        stored.assignmentId === res.data.assignmentId &&
-        stored.bundle.task.version === res.data.version;
+        sameCrewR4Id(stored.assignmentId, res.data.assignmentId) &&
+        sameCrewR4Id(stored.bundle.task.revisionId, res.data.revisionId) &&
+        stored.bundle.task.version === res.data.version &&
+        (res.data.round == null || stored.round === res.data.round);
       setDetail(res.data);
       setEtag(res.etag);
       setBundleRecord(sameSource ? stored : null);
       setMissingFileIds(sameSource ? (offline?.missingFileIds ?? []) : []);
       setMismatchedFileIds(sameSource ? (offline?.mismatchedFileIds ?? []) : []);
       setOfflineReason(sameSource ? (offline?.offlineReason ?? null) : null);
+      publishAccess('server', res.data);
       if (offlineNoticeActive.current) {
         offlineNoticeActive.current = false;
         setNotice(null);
+      }
+      if (authorityResult === 'VOLATILE') {
+        setNotice('Thiết bị chưa lưu được trạng thái phân công. Vui lòng kết nối mạng để kiểm tra lại trước khi làm ngoại tuyến.');
       }
       setProgress((prior) => prior?.version === res.data.version && prior.assignmentId === res.data.assignmentId ? prior : null);
       if (stored?.assignmentId === res.data.assignmentId && detectCrewR4Online() &&
         !activeCrewSync.has(crewSyncScope(identity, stored.bundle))) {
         try {
           const reconciled = sameSource && res.data.actions.includes('WORK')
-            ? await restoreCrewWorkProgress(identity, stored.bundle, true)
+            ? await restoreCrewWorkProgress(identity, stored.bundle, true, assertCurrent)
             : await crewR4FinalJournal(identity, stored.bundle).read()
               ? await readScopedCrewR4Progress(stored.bundle, () => crewReadGuard(identity))
               : null;
@@ -1557,6 +1628,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       const classified = classifyCrewR4Error(err);
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (isCrewR4OfflineFallbackAllowed(err, classified)) {
+        const localRead = await localReadPromise;
+        if (!isCurrent()) return;
         if (localRead.status === 'FOUND') {
           applyStoredOffline(localRead.offline, true);
           setError(null);
@@ -1572,8 +1645,19 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         }
       }
       clearRenderedTask();
+      publishAccess('unavailable');
       setOfflineReason(null);
       setError(classified);
+      if (isCrewR4AuthorityDenial(err, classified)) {
+        const authorityResult = await recordCrewR4BundleAuthority(openDefaultCrewR4SqlitePort, scope, projectId, taskId, null);
+        if (isCurrent() && authorityResult === 'VOLATILE') {
+          setError({
+            ...classified,
+            message: `${classified.message} Thiết bị chưa lưu được trạng thái phân công. Vui lòng kết nối mạng để kiểm tra lại.`,
+            retryable: true,
+          });
+        }
+      }
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -1590,13 +1674,17 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     setRegisteredDevice(null);
     setNotice(null);
     void refresh();
-    return () => { refreshGeneration.current++; };
+    return () => {
+      refreshGeneration.current++;
+      accessRef.current = null;
+    };
   }, [authScope, refresh]);
 
   const accept = useCallback(async (options?: { isOnline?: boolean }) => {
     const identity = currentQueueIdentity();
     const accountScope = getScope();
-    if (!detail || !identity || !accountScope || busy || operationLock.current) return;
+    const authority = getTaskAccess();
+    if (!detail || !identity || !accountScope || authority?.mode !== 'server' || authority.source !== detail || busy || operationLock.current) return;
     const isOnline = options?.isOnline ?? detectCrewR4Online();
     if (!isOnline) {
       setError(classifyCrewR4Error(Error('crew_r4_accept_online_only')));
@@ -1607,17 +1695,19 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     setBusy(true);
     setError(null);
     setNotice(null);
-    const isCurrent = () => mounted.current && sameQueueIdentity(identity);
-    const assertCurrent = () => crewReadGuard(identity);
+    const isSessionCurrent = () => mounted.current && sameQueueIdentity(identity);
+    const isCurrent = () => isSessionCurrent() && getTaskAccess() === authority;
+    const assertCurrent = () => {
+      if (!isCurrent()) throw Error('crew_r4_session_changed');
+    };
     let received = false;
     try {
       const port = await openDefaultCrewR4SqlitePort();
+      assertCurrent();
       const result = await acceptAndReconcileCrewTaskR4({ projectId, taskId, assignmentId: detail.assignmentId,
         identity, isOnline, port, resolveDevice: () => resolveRegisteredCrewR4Device(projectId, { identity, isOnline }) });
       received = true;
       if (!isCurrent()) return;
-      setDetail('defects' in result.task ? result.task : { ...detail, ...result.task });
-      setEtag(result.etag);
       let ready = false;
       if (['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(result.task.state.toUpperCase())) {
         const device = result.device ?? await resolveRegisteredCrewR4Device(projectId, { identity, isOnline });
@@ -1635,23 +1725,29 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       }
       if (!isCurrent()) return;
       await refresh();
-      if (isCurrent()) setNotice(ready ? 'Đã nhận nhiệm vụ. Gói dữ liệu đã sẵn sàng ngoại tuyến.' : 'Máy chủ đã xác nhận nhận nhiệm vụ.');
+      if (isSessionCurrent()) setNotice(ready ? 'Đã nhận nhiệm vụ. Gói dữ liệu đã sẵn sàng ngoại tuyến.' : 'Máy chủ đã xác nhận nhận nhiệm vụ.');
     } catch (error) {
       if (!isCurrent()) return;
       if (received) {
         await refresh();
-        if (isCurrent()) setNotice('Đã nhận nhiệm vụ. Mở lại gói dữ liệu để tải phần còn thiếu.');
+        if (isSessionCurrent()) {
+          setNotice('Đã nhận nhiệm vụ. Mở lại gói dữ liệu để tải phần còn thiếu.');
+          setError(classifyCrewR4Error(error));
+        }
+        return;
       }
       if (isCurrent()) setError(classifyCrewR4Error(error));
     } finally {
       operationLock.current = false;
       if (mounted.current) setBusy(false);
     }
-  }, [detail, busy, getScope, projectId, taskId, refresh]);
+  }, [detail, busy, getScope, projectId, taskId, refresh, getTaskAccess]);
 
   const decline = useCallback(
     async (reason: string) => {
-      if (!detail || busy || operationLock.current || detail.state !== 'OFFERED' ||
+      const access = getTaskAccess();
+      if (access?.mode !== 'server' || !detail || access.source !== detail || detail.crewId !== access.identity.actor || busy ||
+        operationLock.current || detail.state !== 'OFFERED' ||
         detail.transferCount > 0 || !detail.actions.includes('DECLINE')) return;
       operationLock.current = true;
       setBusy(true);
@@ -1664,18 +1760,18 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           { assignmentId: detail.assignmentId, reason, actions: detail.actions },
           etag,
         );
-        if (!mounted.current) return;
+        if (!mounted.current || getTaskAccess() !== access) return;
         setEtag(res.etag);
         setNotice('Đã từ chối nhiệm vụ.');
         await refresh();
       } catch (err) {
-        if (mounted.current) setError(classifyCrewR4Error(err));
+        if (mounted.current && getTaskAccess() === access) setError(classifyCrewR4Error(err));
       } finally {
         operationLock.current = false;
         if (mounted.current) setBusy(false);
       }
     },
-    [detail, busy, projectId, taskId, etag, refresh],
+    [detail, busy, projectId, taskId, etag, refresh, getTaskAccess],
   );
 
   const downloadBundle = useCallback(
@@ -1685,7 +1781,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     ) => {
       const assignmentId = detail?.assignmentId ?? bundleRecord?.assignmentId;
       const scope = getScope();
-      if (!assignmentId || !scope || busy || operationLock.current || !detail ||
+      const authority = getTaskAccess();
+      if (authority?.mode !== 'server' || authority.source !== detail || !assignmentId || !scope || busy || operationLock.current || !detail ||
         !['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(detail.state.toUpperCase()) ||
         !detail.actions.some(action => action === 'DOWNLOAD' || action === 'WORK')) return;
       operationLock.current = true;
@@ -1693,9 +1790,14 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       setError(null);
       setNotice(null);
       try {
-        const identity = currentQueueIdentity();
-        if (!identity || detail?.crewId !== identity.actor) throw Error('crew_session_invalid');
+        const identity = authority.identity;
+        const assertCurrent = () => {
+          crewReadGuard(identity);
+          if (getTaskAccess() !== authority) throw Error('crew_r4_session_changed');
+        };
+        assertCurrent();
         const device = await resolveRegisteredCrewR4Device(projectId, { identity });
+        assertCurrent();
         const port = await openDefaultCrewR4SqlitePort();
         const res = await prepareCrewTaskBundleOfflineR4({
           port,
@@ -1705,17 +1807,16 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
           assignmentId,
           deviceId: device.deviceId,
           ...deps,
-          assertCurrent: () => crewReadGuard(identity),
+          assertCurrent,
           verifySource: async (bundle, bundleEtag) => {
             if (!bundle.round) throw Error('offline_r4_source_invalid');
             await saveCrewR4BundleSource(identity, projectId, device.registrationId, { ...bundle, round: bundle.round }, bundleEtag);
           },
         });
-        crewReadGuard(identity);
+        assertCurrent();
         if (!mounted.current) return;
         setRegisteredDevice(device);
         setBundleRecord(res.record);
-        setDetail((prev) => prev ?? detailFromStoredBundle(res.record));
         setMissingFileIds([...res.missingFileIds, ...res.mismatchedFileIds]);
         setMismatchedFileIds(res.mismatchedFileIds);
         setOfflineReason(
@@ -1731,63 +1832,93 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
             : `Thiếu hoặc sai kiểm tra ${res.missingFileIds.length + res.mismatchedFileIds.length} tệp tham chiếu. Vui lòng thử chuẩn bị lại; dữ liệu đã thu vẫn được giữ nguyên.`,
         );
       } catch (err) {
-        if (mounted.current) setError(classifyCrewR4Error(err));
+        if (mounted.current && getTaskAccess() === authority) setError(classifyCrewR4Error(err));
       } finally {
         operationLock.current = false;
         if (mounted.current) setBusy(false);
       }
     },
-    [detail, bundleRecord, getScope, busy, projectId, taskId],
+    [detail, bundleRecord, getScope, busy, projectId, taskId, getTaskAccess],
   );
 
   const loadProgress = useCallback(async () => {
     const bundle = bundleRecord?.bundle;
     const assignmentId = detail?.assignmentId ?? bundleRecord?.assignmentId;
     const identity = currentQueueIdentity();
-    if (!assignmentId || !identity || busy || operationLock.current) return;
+    const authority = getTaskAccess();
+    if (authority?.mode !== 'server' || authority.source !== detail || !assignmentId || !identity || busy || operationLock.current) return;
     operationLock.current = true;
     setBusy(true);
     setError(null);
     try {
       crewReadGuard(identity);
       const res = bundle && bundle.task.assignmentId === assignmentId && bundle.task.crewId === identity.actor
-        ? await restoreCrewWorkProgress(identity, bundle)
+        ? await restoreCrewWorkProgress(identity, bundle, false, () => {
+            crewReadGuard(identity);
+            if (getTaskAccess() !== authority) throw Error('crew_r4_session_changed');
+          })
         : await getCrewTaskProgressR4(projectId, taskId, { assignmentId });
       crewReadGuard(identity);
-      if (!mounted.current || !res) return;
+      if (!mounted.current || getTaskAccess() !== authority || !res) return;
       if (res.data.assignmentId !== assignmentId || res.data.taskId !== taskId) throw Error('crew_results_pending');
       setProgress(res.data);
       setEtag(res.etag ?? etag);
     } catch (err) {
-      if (mounted.current && sameQueueIdentity(identity)) {
+      if (mounted.current && getTaskAccess() === authority) {
         const classified = classifyCrewR4Error(err);
         const status = (err as { response?: { status?: number } })?.response?.status;
-        if (status === 403 || classified.code === 'assignment_revoked') {
+        const denied = isCrewR4AuthorityDenial(err, classified);
+        if (status === 401 || denied) {
+          accessRef.current = { ...authority, mode: 'unavailable' };
+          setAccess('unavailable');
           setDetail(null);
           setEtag(null);
           setBundleRecord(null);
           setProgress(null);
           setMissingFileIds([]);
         }
-        setError(classified);
+        const currentAccess = accessRef.current;
+        if (denied) {
+          const scope = buildCrewR4AccountScope({ environment: identity.environment, actorId: identity.actor, role: identity.role });
+          const authorityResult = await recordCrewR4BundleAuthority(openDefaultCrewR4SqlitePort, scope, projectId, taskId, null);
+          if (mounted.current && getTaskAccess() === currentAccess && authorityResult === 'VOLATILE') {
+            setError({
+              ...classified,
+              message: `${classified.message} Thiết bị chưa lưu được trạng thái phân công. Vui lòng kết nối mạng để kiểm tra lại.`,
+              retryable: true,
+            });
+            return;
+          }
+        }
+        if (mounted.current && getTaskAccess() === currentAccess) setError(classified);
       }
     } finally {
       operationLock.current = false;
       if (mounted.current) setBusy(false);
     }
-  }, [detail, bundleRecord, busy, projectId, taskId, etag]);
+  }, [detail, bundleRecord, busy, projectId, taskId, etag, getTaskAccess]);
 
-  const getWorkContext = useCallback(() => {
-    const identity = currentQueueIdentity();
+  const getWorkContext = useCallback((requireServer = false) => {
+    const authority = getTaskAccess();
+    const identity = authority?.identity;
     const bundle = bundleRecord?.bundle;
-    if (!identity || !bundle || !bundleRecord?.offlineReady || detail?.crewId !== identity.actor ||
+    if (!authority || !identity || authority.source !== detail ||
+      (authority.mode !== 'server' && (requireServer || authority.mode !== 'offline')) ||
+      !bundle || !bundleRecord?.offlineReady || detail?.crewId !== identity.actor ||
       detail.version !== bundle.task.version || detail.projectId !== projectId || detail.taskId !== taskId ||
-      detail.assignmentId !== bundle.task.assignmentId || !detail.actions.includes('WORK')) throw Error('offline_r4_source_required');
-    return { identity, bundle };
-  }, [bundleRecord, detail, projectId, taskId]);
+      detail.assignmentId !== bundle.task.assignmentId || detail.revisionId !== bundle.task.revisionId ||
+      (detail.round != null && detail.round !== bundleRecord.round) ||
+      !detail.actions.includes('WORK')) throw Error('offline_r4_source_required');
+    const assertCurrent = () => {
+      crewReadGuard(identity);
+      if (getTaskAccess() !== authority) throw Error('offline_r4_source_required');
+    };
+    return { identity, bundle, authority, assertCurrent };
+  }, [bundleRecord, detail, projectId, taskId, getTaskAccess]);
 
   const finishWork = useCallback(async () => {
-    if (busy || operationLock.current || !detail || !['SURVEY', 'MEASURE', 'FIELD', 'NORMAL'].includes(detail.kind)) return;
+    if (busy || operationLock.current || !detectCrewR4Online() || !detail ||
+      !['SURVEY', 'MEASURE', 'FIELD', 'NORMAL'].includes(detail.kind)) return;
     operationLock.current = true;
     setBusy(true);
     setError(null);
@@ -1795,7 +1926,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     let scope: string | null = null;
     let identity: QueueIdentity | undefined;
     try {
-      const work = getWorkContext();
+      const work = getWorkContext(true);
       identity = work.identity;
       const { bundle } = work;
       const key = crewSyncScope(identity, bundle);
@@ -1803,9 +1934,10 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       activeCrewSync.add(key);
       scope = key;
       const drafts = await listCrewR4WorkDrafts(identity, bundle);
+      work.assertCurrent();
       const result = await finishCrewWorkR4({
         bundle, drafts, journal: crewR4FinalJournal(identity, bundle),
-        assertCurrent: () => crewReadGuard(work.identity),
+        assertCurrent: work.assertCurrent,
       });
       if (mounted.current) {
         const count = bundle.task.kind === 'NORMAL' ? result.progress.requiredResultIds.length : result.progress.receivedIds.length;
@@ -1838,20 +1970,23 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   }, [detail, busy, getWorkContext, etag, refresh]);
 
   const readWorkDraft = useCallback(async (rowKey: string) => {
-    const { identity, bundle } = getWorkContext();
+    const { identity, bundle, authority, assertCurrent } = getWorkContext();
     try {
-      return await recoverCrewR4WorkDraft(identity, bundle, rowKey);
+      const draft = await recoverCrewR4WorkDraft(identity, bundle, rowKey);
+      assertCurrent();
+      return draft;
     } catch (error) {
-      crewReadGuard(identity);
+      assertCurrent();
       const code = (error as Error)?.message;
       if (code !== 'offline_session_changed' && code !== 'offline_verified_device_not_downloaded') throw error;
-      if (!detectCrewR4Online()) throw Error('offline_session_changed');
+      if (authority.mode !== 'server' || !detectCrewR4Online()) throw Error('offline_session_changed');
       const pending = (await readCrewR4WorkDraft(identity, bundle, rowKey))?.pendingCapture;
+      assertCurrent();
       if (!pending) throw error;
       const device = await resolveRegisteredCrewR4Device(bundle.task.projectId, {
         identity, expectedRegistrationId: pending.capture.registrationId,
       });
-      crewReadGuard(identity);
+      assertCurrent();
       if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
       return recoverCrewR4WorkDraft(identity, bundle, rowKey);
     }
@@ -1885,12 +2020,12 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   }, [getSubmittedContext]);
 
   const getEditableWorkContext = useCallback(async () => {
-    const { identity, bundle } = getWorkContext();
+    const { identity, bundle, assertCurrent } = getWorkContext();
     if (activeCrewSync.has(crewSyncScope(identity, bundle)) || await crewR4FinalJournal(identity, bundle).read()) {
       throw Error('crew_r4_finish_pending');
     }
-    crewReadGuard(identity);
-    return { identity, bundle };
+    assertCurrent();
+    return { identity, bundle, assertCurrent };
   }, [getWorkContext]);
 
   const saveWorkFields = useCallback(async (rowKey: string, fields: CrewR4WorkFields) => {
@@ -1904,10 +2039,10 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     if (operationLock.current) throw Error('crew_work_busy');
     operationLock.current = true;
     try {
-      const { identity, bundle } = await getEditableWorkContext();
+      const { identity, bundle, assertCurrent } = await getEditableWorkContext();
       const journal = await openOfflineJournal(identity);
       const source = await journal.readR4TaskSource(projectId, taskId);
-      crewReadGuard(identity);
+      assertCurrent();
       if (!source || source.snapshotId !== bundle.snapshotId || source.assignmentId !== bundle.task.assignmentId ||
         source.round !== bundle.round || source.taskVersion !== bundle.task.version) throw Error('offline_r4_source_required');
       return await stageCrewR4WorkPhoto({ identity, bundle, rowKey,
@@ -1930,17 +2065,17 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   const removeWorkPhoto = useCallback((rowKey: string, captureOriginId: string) => updateWorkCaptureSet(async () => {
     const { identity, bundle } = await getEditableWorkContext();
     return removeCrewR4WorkPhoto(identity, bundle, rowKey, captureOriginId);
-  }), [getWorkContext, updateWorkCaptureSet]);
+  }), [getEditableWorkContext, updateWorkCaptureSet]);
 
   const confirmBeforePhotos = useCallback((rowKey: string, mode: CrewR4RepairMode) => updateWorkCaptureSet(async () => {
     const { identity, bundle } = await getEditableWorkContext();
     return confirmCrewR4BeforePhotos(identity, bundle, rowKey, mode);
-  }), [getWorkContext, updateWorkCaptureSet]);
+  }), [getEditableWorkContext, updateWorkCaptureSet]);
 
   const completeRepair = useCallback((rowKey: string) => updateWorkCaptureSet(async () => {
     const { identity, bundle } = await getEditableWorkContext();
     return completeCrewR4Repair(identity, bundle, rowKey);
-  }), [getWorkContext, updateWorkCaptureSet]);
+  }), [getEditableWorkContext, updateWorkCaptureSet]);
 
   const submitWorkResult = useCallback(async (params: {
     entries: M07ResultEntry[];
@@ -1966,9 +2101,11 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       scope = key;
 
       const rowKey = params.rowKey ?? 'main';
-      const assertCurrent = () => crewReadGuard(work.identity);
+      const assertCurrent = work.assertCurrent;
       if (await crewR4FinalJournal(identity, bundle).read()) throw Error('crew_r4_finish_pending');
+      assertCurrent();
       const existing = await readCrewR4WorkDraft(identity, bundle, rowKey);
+      assertCurrent();
       if (!existing || existing.terminal) throw Error('crew_signed_photo_required');
       if (existing.pendingCapture) throw Error('crew_capture_recovery_pending');
       if (!existing.submission) assertCrewR4NewWorkSubmission(bundle, rowKey, existing, params.entries);
@@ -1976,7 +2113,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       let draft = existing.submission ? existing : { ...existing, submission };
       if (!existing.submission) await writeCrewR4WorkDraft(identity, bundle, rowKey, draft, existing);
       assertCurrent();
-      if (!detectCrewR4Online()) {
+      if (work.authority.mode !== 'server' || !detectCrewR4Online()) {
         setNotice('Đã lưu hồ sơ trên thiết bị. Mở lại để gửi khi có mạng.');
         return false;
       }
@@ -2061,14 +2198,16 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     }
   }, [busy, getWorkContext, projectId, etag, refresh]);
 
+  const visible = !!getTaskAccess();
   return {
-    detail,
-    etag,
-    bundleRecord,
+    access: visible ? access : 'checking',
+    detail: visible ? detail : null,
+    etag: visible ? etag : null,
+    bundleRecord: visible ? bundleRecord : null,
     missingFileIds,
     mismatchedFileIds,
     offlineReason,
-    progress,
+    progress: visible ? progress : null,
     registeredDevice,
     loading,
     busy,
@@ -2086,8 +2225,8 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     confirmBeforePhotos,
     completeRepair,
     describeWorkPhotoError: crewR4WorkPhotoError,
-    error,
-    notice,
+    error: visible ? error : null,
+    notice: visible ? notice : null,
     refresh,
     accept,
     decline,

@@ -383,12 +383,15 @@ export function CrewR4TaskWorkflowPanel({
     !cachedTask || cachedTask.crewId !== currentTask.crewId ||
     cachedTask.projectId !== currentTask.projectId || cachedTask.taskId !== currentTask.taskId ||
     cachedTask.assignmentId !== currentTask.assignmentId ||
-    source.bundleRecord.assignmentId !== currentTask.assignmentId || cachedTask.version !== currentTask.version
+    source.bundleRecord.assignmentId !== currentTask.assignmentId || cachedTask.version !== currentTask.version ||
+    cachedTask.revisionId !== currentTask.revisionId ||
+    (currentTask.round != null && source.bundleRecord.round !== currentTask.round)
   );
   const flow = staleBundle ? { ...source, bundleRecord: null } : source;
-  const [online, setOnline] = useState(() => detectCrewR4Online());
+  const [linkOnline, setLinkOnline] = useState(() => detectCrewR4Online());
+  const online = linkOnline && (flow.access === undefined || flow.access === 'server');
   useEffect(() => {
-    const update = () => setOnline(detectCrewR4Online());
+    const update = () => setLinkOnline(detectCrewR4Online());
     globalThis.addEventListener?.('online', update);
     globalThis.addEventListener?.('offline', update);
     return () => {
@@ -453,7 +456,8 @@ export function CrewR4TaskWorkflowPanel({
   const sectionCount = flow.bundleRecord?.bundle.route.sections.length ?? 0;
 
   const bundle = flow.bundleRecord?.bundle;
-  const progress = flow.progress?.assignmentId === detail?.assignmentId && flow.progress?.round === flow.bundleRecord?.round
+  const progress = flow.progress?.taskId === taskId && flow.progress.assignmentId === detail?.assignmentId &&
+    flow.progress.round === flow.bundleRecord?.round
     ? flow.progress : null;
   const readback = detail && flow.progress?.taskId === taskId && flow.progress.assignmentId === detail.assignmentId &&
     (detail.round == null || detail.round === flow.progress.round) ? flow.progress : null;
@@ -1495,7 +1499,7 @@ export function CrewR4TaskWorkflowPanel({
                         surveyRow || progress?.receivedIds.length || workDraft?.terminal
                           ? 'Kết thúc chuyến khảo sát' : 'Kết thúc chuyến không phát hiện lỗi'}
                       disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
-                        (upperKind === 'FIELD' && (!progress || targets.length > 0))}
+                        !online || (upperKind === 'FIELD' && (!progress || targets.length > 0))}
                       onPress={() => {
                         void afterFieldsSaved(() => {
                           setPhotoPreview(null);
@@ -1541,6 +1545,10 @@ export function CrewR4TaskWorkflowPanel({
               {recoveryNotice ? <Text accessibilityRole="alert" style={[typography.caption, styles.muted]}>
                 Hồ sơ đã lưu thuộc gói khác. Kiểm tra phân công hiện tại trước khi tiếp tục.
               </Text> : null}
+              {flow.access === 'offline' ? (
+                <Button appearance="warm" variant="text" title="Kiểm tra lại kết nối"
+                  disabled={flow.busy || sendingWork || photoBusy} onPress={() => { void flow.refresh(); }} />
+              ) : null}
               {flow.readSubmittedPhotos && flow.readSubmittedPhotoPreview && (timelineOpen ||
                 ['SUBMITTED', 'COMPLETED', 'SUPPLEMENTREQUIRED'].includes(upperState)) ? (
                 <>

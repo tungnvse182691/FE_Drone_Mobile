@@ -14,6 +14,7 @@ const texts = s => s.nodes().filter(n => n.type === 'Text').map(n => n.props.chi
 const componentMocks = Object.fromEntries(
   ['AppHeader', 'Card', 'EmptyState', 'FAB'].map(name => ['../../src/components/' + name, { [name]: name }]),
 );
+const networkError = Object.assign(new Error('Network Error'), { isAxiosError: true, code: 'ERR_NETWORK' });
 
 function makeBundle({
   actor = actorA,
@@ -172,7 +173,7 @@ test('cold-start offline fallback shows current account stored bundles and opens
   });
   const f = mountTasks({
     actor: actorA,
-    queryState: { isError: true, error: Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' }) },
+    queryState: { isError: true, error: networkError },
     bundlesByScope: { [scopeA]: [bundleA, foreignBundle] },
   });
 
@@ -201,6 +202,70 @@ test('cold-start offline fallback shows current account stored bundles and opens
   f.s.unmount();
 });
 
+test('the offline list rechecks authority when the task detail closes', async () => {
+  const allowed = makeBundle({ taskId: taskIdB, assignmentId: assignmentIdB, taskCode: 'FIELD-OTHER' });
+  let bundles = [makeBundle(), allowed];
+  const f = mountTasks({
+    queryState: { isError: true, error: networkError },
+    listBundlesImpl: async () => bundles,
+  });
+  await f.s.flush();
+  const task = f.s.nodes().find(n => n.props.accessibilityLabel === 'Mở nhiệm vụ Xác minh hiện trường');
+  task.props.onPress();
+  f.s.render();
+  const sheet = f.s.nodes().find(n => n.type === 'CrewR4TaskWorkflowPanel');
+  assert.equal(sheet.props.taskId, taskIdA);
+
+  bundles = [allowed];
+  sheet.props.onClose();
+  f.s.render();
+  await f.s.flush();
+  assert.equal(f.bundleCalls.length, 2);
+  assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
+  assert.match(texts(f.s), /FIELD-OTHER/);
+  f.s.unmount();
+});
+
+test('a pending first M01 shows the scoped download and a late 401 or 403 closes it', async () => {
+  const scope = `https://api.example.test|${actorA}|REPAIR_CREW`;
+  for (const status of [401, 403]) {
+    const f = mountTasks({
+      queryState: { isPending: true, isFetching: true },
+      bundlesByScope: { [scope]: [makeBundle()] },
+    });
+    await f.s.flush();
+    assert.equal(f.bundleCalls.length, 1);
+    assert.match(texts(f.s), /Đang cập nhật phân công/);
+    assert.match(texts(f.s), /FIELD-46HZQ/);
+    assert.doesNotMatch(texts(f.s), /Đang ngoại tuyến/);
+    const open = f.s.nodes().find(n => n.props.accessibilityLabel === 'Mở nhiệm vụ Xác minh hiện trường');
+    open.props.onPress();
+    f.s.render();
+    assert.ok(f.s.nodes().some(n => n.type === 'CrewR4TaskWorkflowPanel'));
+
+    Object.assign(f.query, { isPending: false, isFetching: false, isError: true, error: { response: { status } } });
+    f.s.render();
+    assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
+    assert.ok(!f.s.nodes().some(n => n.type === 'CrewR4TaskWorkflowPanel'));
+    f.s.unmount();
+  }
+});
+
+test('a successful empty M01 supersedes a download shown during the cold start', async () => {
+  const scope = `https://api.example.test|${actorA}|REPAIR_CREW`;
+  const f = mountTasks({
+    queryState: { isPending: true, isFetching: true },
+    bundlesByScope: { [scope]: [makeBundle()] },
+  });
+  await f.s.flush();
+  assert.match(texts(f.s), /FIELD-46HZQ/);
+  Object.assign(f.query, { isPending: false, isFetching: false, data: { pages: [{ items: [] }] } });
+  f.s.render();
+  assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
+  assert.ok(f.s.nodes().some(n => n.type === 'EmptyState' && n.props.title === 'Không có công việc trong bộ lọc này'));
+  f.s.unmount();
+});
+
 test('offline fallback clears immediately on account switch/logout and discards stale in-flight SQLite reads', async () => {
   const scopeA = `https://api.example.test|${actorA}|REPAIR_CREW`;
   const scopeB = `https://api.example.test|${actorB}|REPAIR_CREW`;
@@ -211,7 +276,7 @@ test('offline fallback clears immediately on account switch/logout and discards 
   let calls = 0;
   const f = mountTasks({
     actor: actorA,
-    queryState: { isError: true, error: new Error('offline') },
+    queryState: { isError: true, error: networkError },
     listBundlesImpl: async (_port, id) => {
       calls += 1;
       if (calls === 1) return [bundleA];
