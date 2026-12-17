@@ -1182,3 +1182,97 @@ test('[MOCK][CP02] Local validation_error:* never hardcodes 422 or M03 copy, and
     );
   }
 });
+
+test('[MOCK][CP02B] classifyCrewR4Error preserves custom BE code on 503/412/428, falls back when absent, and preserves unknown code + correlationId', () => {
+  const { api } = loadCrewR4Api(async () => {
+    throw new Error('unused');
+  });
+
+  const makeProblem = (status, data, headers = {}) =>
+    new axios.AxiosError(`HTTP ${status}`, undefined, { headers: {} }, undefined, {
+      status,
+      statusText: 'Error',
+      headers,
+      config: { headers: {} },
+      data,
+    });
+
+  // 1) 503 / 412 / 428 with custom BE `code` MUST preserve original BE `code` verbatim
+  const err503Custom = api.classifyCrewR4Error(
+    makeProblem(
+      503,
+      { status: 503, title: 'Service Unavailable', code: 'database_maintenance', correlationId: 'corr-503-body' },
+      { 'X-Correlation-ID': 'corr-503-hdr' },
+    ),
+  );
+  assert.equal(err503Custom.status, 503);
+  assert.equal(err503Custom.code, 'database_maintenance');
+  assert.equal(err503Custom.retryable, true);
+  assert.equal(err503Custom.correlationId, 'corr-503-body');
+  assert.doesNotMatch(err503Custom.message, /Service Unavailable|database_maintenance/i);
+
+  const err412Custom = api.classifyCrewR4Error(
+    makeProblem(
+      412,
+      { status: 412, title: 'Precondition Failed', code: 'etag_mismatch' },
+      { 'X-Correlation-ID': 'corr-412-hdr' },
+    ),
+  );
+  assert.equal(err412Custom.status, 412);
+  assert.equal(err412Custom.code, 'etag_mismatch');
+  assert.equal(err412Custom.retryable, true);
+  assert.equal(err412Custom.correlationId, 'corr-412-hdr');
+
+  const err428Custom = api.classifyCrewR4Error(
+    makeProblem(
+      428,
+      { status: 428, title: 'Precondition Required', code: 'if_match_missing', correlationId: 'corr-428-body' },
+    ),
+  );
+  assert.equal(err428Custom.status, 428);
+  assert.equal(err428Custom.code, 'if_match_missing');
+  assert.equal(err428Custom.retryable, false);
+  assert.equal(err428Custom.correlationId, 'corr-428-body');
+
+  // 2) 503 / 412 / 428 without BE `code` fall back to default codes
+  const err503Fallback = api.classifyCrewR4Error(makeProblem(503, { status: 503, title: 'Service Unavailable' }));
+  assert.equal(err503Fallback.status, 503);
+  assert.equal(err503Fallback.code, 'service_unavailable');
+  assert.equal(err503Fallback.retryable, true);
+
+  const err412Fallback = api.classifyCrewR4Error(makeProblem(412, { status: 412, title: 'Precondition Failed' }));
+  assert.equal(err412Fallback.status, 412);
+  assert.equal(err412Fallback.code, 'concurrency_conflict');
+  assert.equal(err412Fallback.retryable, true);
+
+  const err428Fallback = api.classifyCrewR4Error(makeProblem(428, { status: 428, title: 'Precondition Required' }));
+  assert.equal(err428Fallback.status, 428);
+  assert.equal(err428Fallback.code, 'precondition_required');
+  assert.equal(err428Fallback.retryable, false);
+
+  // 3) Unknown BE `code` + `correlationId` (body precedence & X-Correlation-ID header fallback)
+  const errUnknownBody = api.classifyCrewR4Error(
+    makeProblem(
+      400,
+      { status: 400, title: 'Bad Request', code: 'custom_domain_violation', correlationId: 'corr-unknown-body' },
+      { 'X-Correlation-ID': 'corr-unknown-hdr' },
+    ),
+  );
+  assert.equal(errUnknownBody.status, 400);
+  assert.equal(errUnknownBody.code, 'custom_domain_violation');
+  assert.equal(errUnknownBody.correlationId, 'corr-unknown-body');
+  assert.doesNotMatch(errUnknownBody.message, /Bad Request|custom_domain_violation/i);
+
+  const errUnknownHeader = api.classifyCrewR4Error(
+    makeProblem(
+      502,
+      { status: 502, title: 'Bad Gateway', code: 'upstream_gateway_error' },
+      { 'X-Correlation-ID': 'corr-502-hdr' },
+    ),
+  );
+  assert.equal(errUnknownHeader.status, 502);
+  assert.equal(errUnknownHeader.code, 'upstream_gateway_error');
+  assert.equal(errUnknownHeader.correlationId, 'corr-502-hdr');
+  assert.equal(errUnknownHeader.retryable, true);
+  assert.doesNotMatch(errUnknownHeader.message, /Bad Gateway|upstream_gateway_error/i);
+});

@@ -1188,7 +1188,7 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return reply(
       'Dịch vụ nhiệm vụ tạm thời không khả dụng. Dữ liệu cục bộ vẫn được giữ nguyên, vui lòng thử lại.',
       true,
-      { status: status ?? 503, code: 'service_unavailable' },
+      { status: status ?? 503, code: parsed.code ?? 'service_unavailable' },
     );
   }
   if (isTimeout) {
@@ -1291,7 +1291,7 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return reply('Phiên bản chính sách không khớp gói đã ghim. Vui lòng tải lại gói nhiệm vụ.', false, { status: status ?? 409 });
   }
   if (status === 412 || code === 'concurrency_conflict') {
-    return reply('Dữ liệu nhiệm vụ đã thay đổi trên máy chủ. Vui lòng tải lại trước khi tiếp tục.', true, { status: status ?? 412, code: 'concurrency_conflict' });
+    return reply('Dữ liệu nhiệm vụ đã thay đổi trên máy chủ. Vui lòng tải lại trước khi tiếp tục.', true, { status: status ?? 412, code: parsed.code ?? 'concurrency_conflict' });
   }
   if (code === 'crew_r4_accept_online_only') {
     return reply('Cần có kết nối mạng để nhận nhiệm vụ. Ứng dụng không xếp hàng lệnh nhận ngoại tuyến.', true);
@@ -1334,7 +1334,7 @@ export function classifyCrewR4Error(error: unknown): CrewR4ClassifiedError {
     return reply('Không tìm thấy nhiệm vụ hoặc nhiệm vụ không còn thuộc phạm vi truy cập của bạn.', false, { status: status ?? 404 });
   }
   if (status === 428 || code === 'precondition_required') {
-    return reply('Thiếu thông tin phiên bản nhiệm vụ để đồng bộ. Vui lòng tải lại nhiệm vụ.', false, { status: status ?? 428, code: 'precondition_required' });
+    return reply('Thiếu thông tin phiên bản nhiệm vụ để đồng bộ. Vui lòng tải lại nhiệm vụ.', false, { status: status ?? 428, code: parsed.code ?? 'precondition_required' });
   }
   if (code.startsWith('validation_error:') || (code === 'validation_error' && status === undefined)) {
     return reply('Thông tin nhập hoặc dữ liệu gửi đi chưa hợp lệ. Vui lòng kiểm tra lại trước khi thực hiện.', false);
