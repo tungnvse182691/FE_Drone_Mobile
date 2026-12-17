@@ -484,8 +484,8 @@ export default function DroneUploadScreen() {
               assertCurrent();
               setB6Stage(sample.phase);
               setB6AcknowledgedBytes(sample.acknowledgedBytes);
-              setB6Rate(sample.phase === 'TRANSFER'
-                ? uploadRateSample(sample.newlyAcknowledgedBytes, sample.elapsedMs, uploadRateNow())
+              setB6Rate(previous => sample.phase === 'TRANSFER'
+                ? uploadRateSample(previous, sample.acknowledgedBytes, sizeBytes, uploadRateNow())
                 : null);
             },
           });

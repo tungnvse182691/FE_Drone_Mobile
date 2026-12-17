@@ -432,7 +432,7 @@ export function CrewR4TaskWorkflowPanel({
   const detail = flow.detail;
   const taskScopeLabel = detail && crewTaskScopeLabel(detail);
   const codeLabel = detail
-    ? (detail.taskCode?.trim() || crewTaskKindPresentation(detail.kind).label)
+    ? (detail.taskCode?.trim() || crewTaskKindPresentation({ rawMode: detail.kind, title: '' }).label)
     : 'Chi tiết nhiệm vụ';
   const submittedScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId, detail?.state, detail?.version]);
   const primaryAction = detail
