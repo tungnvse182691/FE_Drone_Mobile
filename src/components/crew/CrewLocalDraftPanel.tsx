@@ -66,7 +66,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
         {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
       </Text>
       {row.updatedAt ? <Text style={[typography.caption,styles.secondaryText]}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
-      <Text style={[typography.bodyMd,styles.stateText]}>{row.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':row.hasCommand?'Có lịch sử gửi · mở hồ sơ để xem kết quả':row.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
+      <Text style={[typography.bodyMd,styles.stateText]}>{row.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':row.hasCommand?'Có lịch sử gửi · xem bản lưu gốc để đối soát':row.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
       {hasCommand&&!row.hasCommand?<Text style={typography.caption}>Bản lưu cũ có lịch sử gửi</Text>:null}
       {versions>1?<>
         <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${versions} bản lưu`} accessibilityState={{expanded:showVersions.includes(row.id)}} style={styles.versionsButton} onPress={()=>setShowVersions(keys=>keys.includes(row.id)?keys.filter(key=>key!==row.id):[...keys,row.id])}>

@@ -410,6 +410,25 @@ test('each retained draft opens its own exact read-only presentation without leg
  singlePreview.props.onClose();one.render();assert.ok(!one.nodes().some(n=>n.type==='CrewDraftPreview'));
  singleSession=false;one.press('Xem bản lưu gốc');one.render();assert.equal(one.nodes().length,0);assert.equal(one.nav.length,0);one.unmount();
 });
+test('historical draft with submission history uses read-only wording without open-dossier copy',async()=>{
+ const panelSource=fs.readFileSync('src/components/crew/CrewLocalDraftPanel.tsx','utf8');
+ assert.doesNotMatch(panelSource,/mở hồ sơ/i);
+ const historyRow={id:'row-hist',projectId:'project',taskId:'task',taskCode:'FIELD-46HZQ001',taskKind:'Đo kiểm hiện trường',measurements:2,photos:1,verifiedPhotos:1,currentSession:true,hasCommand:true};
+ const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
+  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
+  '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>[historyRow],readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:historyRow,versions:1,hasCommand:true}]},
+ }});
+ s.render();await s.flush();
+ const rendered=texts(s);
+ assert.match(rendered,/Có lịch sử gửi · xem bản lưu gốc để đối soát/);
+ assert.doesNotMatch(rendered,/mở hồ sơ/i);
+ assert.ok(!s.nodes().some(n=>n.props.title==='Mở hồ sơ'));
+ s.press('Xem bản lưu gốc');s.render();
+ const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');
+ assert.ok(preview);assert.equal(preview.props.row.id,'row-hist');assert.equal(preview.props.identity,identity);
+ assert.equal(s.nav.length,0);
+ s.unmount();
+});
 function reader(db,current=()=>true){
  const file='src/components/crew/CrewDraftPreview.tsx',source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const fn=source.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='readCrewDraftPresentation');
