@@ -18,7 +18,7 @@ import { CREW_ASSIGNMENT_ENDED } from '../../src/api/crewAssignmentAuthority';
 import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice';
 import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../src/offline/upload-queue';
-import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
+import { CREW_RECEIVING, CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
 import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { crewDateTime, useCrewIdentity } from './tasks';
 
@@ -110,6 +110,8 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Thông báo" subtitle="" showBack fallbackRoute={CREW_TASKS} />}>
     <View style={styles.list}>
+      {enabled ? <Button appearance="warm" title="Yêu cầu cần tiếp nhận" variant="secondary"
+        onPress={() => router.push(CREW_RECEIVING)} /> : null}
       {feed.isPending || feed.isError || !items.length ? <Card style={styles.emptyCard}>
         <View style={styles.emptyIcon}><MaterialIcons name={feed.isError ? 'cloud-off' : 'notifications-none'} size={28} color={colors.accentText} accessible={false}/></View>
         <Text style={styles.body} accessibilityLiveRegion="polite">

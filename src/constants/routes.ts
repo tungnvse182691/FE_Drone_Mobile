@@ -35,6 +35,7 @@ export const CREW_HOME = '/(crew)/home';
 export const CREW_TASK_MAP = '/(crew)/task-map';
 export const CREW_TASKS = '/(crew)/tasks';
 export const CREW_NOTIFICATIONS = '/(crew)/notifications';
+export const CREW_RECEIVING = '/(crew)/receiving';
 export const CREW_WO_DETAIL = '/(crew)/wo-detail';
 export const CREW_SYNC = '/(crew)/sync';
 export const CREW_SYNC_DETAILS = '/(crew)/sync-details';
