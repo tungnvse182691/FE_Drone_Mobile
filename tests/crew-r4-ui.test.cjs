@@ -1580,7 +1580,7 @@ test('[P0.2] A ready bundle for the previous assignment cannot open the workspac
   assert.equal(panel.resolveCrewR4PrimaryAction(detail, oldBundle).kind, 'prepare_offline');
 });
 
-test('[P0.3] Pressing Add photo opens the device camera and leaves the capture count unchanged', async () => {
+test('[P0.3] The R4 camera opens with flash off and toggles it without adding evidence', async () => {
   const h = createCrewUiHarness(async () => { throw new Error('Unexpected HTTP'); });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
   const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK', 'DOWNLOAD'] });
@@ -1600,6 +1600,21 @@ test('[P0.3] Pressing Add photo opens the device camera and leaves the capture c
   button('Thêm ảnh hiện trường (0/5)').props.onPress();
   h.renderComponent(render);
   assert.ok(button('Đóng máy ảnh'), 'camera controls must open');
+  const camera = () => h.collectNodes().find((node) => node.type === 'ViewFinder');
+  assert.equal(camera().props.flashMode, 'off');
+  assert.equal(camera().props.rightControl.props.accessibilityLabel, 'Bật đèn flash');
+  camera().props.rightControl.props.onPress();
+  h.renderComponent(render);
+  assert.equal(camera().props.flashMode, 'on');
+  assert.equal(camera().props.rightControl.props.accessibilityLabel, 'Tắt đèn flash');
+  camera().props.onShootingChange(true);
+  h.renderComponent(render);
+  assert.equal(camera().props.rightControl.props.disabled, true);
+  camera().props.onShootingChange(false);
+  h.renderComponent(render);
+  camera().props.rightControl.props.onPress();
+  h.renderComponent(render);
+  assert.equal(camera().props.flashMode, 'off');
   assert.ok(button('Thêm ảnh hiện trường (0/5)'), 'opening the camera must not create evidence');
 });
 test('[MOCK NATIVE + SQLITE][P0.3] Camera JPEG is sealed and signed through the R4 protocol for exactly one row', async () => {

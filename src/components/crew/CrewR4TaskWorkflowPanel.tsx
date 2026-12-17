@@ -36,6 +36,26 @@ import { CREW_SYNC, CREW_TASK_MAP } from '../../constants/routes';
 import { crewTaskScopeLabel } from './crewHomeTones';
 import { CrewSubmissionProgress } from './CrewSubmissionProgress';
 
+function CrewR4WorkCamera(props: React.ComponentProps<typeof ViewFinder>) {
+  const [flashOn, setFlashOn] = useState(false);
+  const [shooting, setShooting] = useState(false);
+  const flashDisabled = !!props.disabled || shooting;
+
+  return <ViewFinder
+    {...props}
+    flashMode={flashOn ? 'on' : 'off'}
+    onShootingChange={setShooting}
+    rightControl={
+      <Pressable accessibilityRole="button" accessibilityLabel={flashOn ? 'Tắt đèn flash' : 'Bật đèn flash'}
+        accessibilityState={{ selected: flashOn, disabled: flashDisabled }} disabled={flashDisabled}
+        onPress={() => setFlashOn(value => !value)}
+        style={[styles.flashButton, flashOn && styles.flashOn, flashDisabled && styles.flashDisabled]}>
+        <MaterialIcons name={flashOn ? 'flash-on' : 'flash-off'} size={22} color={colors.onPrimary} />
+      </Pressable>
+    }
+  />;
+}
+
 function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }: {
   read: NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
   rowKey: string;
@@ -371,6 +391,7 @@ export function CrewR4TaskWorkflowPanel({
   const isNewDiscovery = upperKind === 'SURVEY' || selectedChoice === 'new-defect';
   const isRegularRepair = upperKind === 'NORMAL' && rowKey.startsWith('repair:');
   const rowScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
+  const cameraTaskKey = `${rowScope}:${cameraPhase}`;
   useEffect(() => { setPhotoPreview(null); }, [rowScope, workspaceOpen]);
   const rowSubmission = submissionProgress?.scope === rowScope ? submissionProgress : null;
   const sendingWork = workAction !== null;
@@ -1160,9 +1181,10 @@ export function CrewR4TaskWorkflowPanel({
                       {bundle && cameraPhase && rowKey && !photoLocked && (cameraPhase === 'before' ? !repair : repair?.completedAt) ? (
                         <View style={styles.prepList}>
                           <View style={styles.camera}>
-                            <ViewFinder
+                            <CrewR4WorkCamera
+                              key={cameraTaskKey}
                               appearance="crew"
-                              taskKey={JSON.stringify([rowScope, cameraPhase])}
+                              taskKey={cameraTaskKey}
                               disabled={photoBusy || flow.busy}
                               defectType={r4KindLabel(detail.kind)}
                               freshLocationOnCapture
@@ -1364,6 +1386,9 @@ export function CrewR4TaskWorkflowPanel({
 
 const styles = StyleSheet.create({
   camera: { minHeight: 320, overflow: 'hidden', borderRadius: radius.lg },
+  flashButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: colors.neutral },
+  flashOn: { backgroundColor: colors.primary },
+  flashDisabled: { opacity: 0.6 },
   photoPanel: { padding: spacing.sm, gap: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   referenceFigure: { overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
   referenceImage: { width: '100%', height: 160 },
