@@ -8,7 +8,7 @@ import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/com
 import { Card } from '../../src/components/Card';
 import { CrewPressable, CrewContentTransition } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
-import { crewTaskKindPresentation } from '../../src/components/crew/crewHomeTones';
+import { crewTaskKindPresentation, crewTaskScopeLabel } from '../../src/components/crew/crewHomeTones';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
@@ -372,6 +372,7 @@ export default function CrewHomeScreen() {
               ) : null}
               {dayTasks.map((task) => {
                 const kind = crewTaskKindPresentation(task);
+                const scopeLabel = crewTaskScopeLabel(task);
                 const canOpen = crewAssignmentCanOpen(task);
                 return (
                   <CrewHomeTaskPressable
@@ -403,6 +404,7 @@ export default function CrewHomeScreen() {
                           <MaterialIcons name="place" size={14} color={colors.secondary} />
                           <Text style={[typography.caption, styles.locationText]}>{crewTaskLocationLabel(task)}</Text>
                         </View>
+                        {scopeLabel ? <Text style={[typography.caption, styles.locationText]}>{scopeLabel}</Text> : null}
                         <View style={styles.taskCardFooter}>
                           {task.due_label ? <View style={styles.dueWrap}>
                             <MaterialIcons name="schedule" size={13} color={task.due_urgency === 'urgent' ? colors.error : colors.secondary} />

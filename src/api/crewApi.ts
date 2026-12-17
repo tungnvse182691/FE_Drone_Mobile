@@ -53,6 +53,9 @@ export async function listCrewProjectsReal(params:{cursor?:string;limit?:number}
 /** UI projection: unknown fields stay absent; never manufacture business facts. */
 export type CrewTask = Omit<CrewFieldTaskCard, 'coordinates' | 'task_mode' | 'defect_type_code' | 'batch_size'> & {
   batch_size?: number;
+  round?: number;
+  defectCount?: number;
+  verificationTargetCount?: number;
   projectId: string; version: string; crewId: string; status: string; rawMode: string;
   task_mode: TaskMode | 'NORMAL' | 'CONDITIONAL_FT' | 'UNKNOWN'; defect_type_code: string;
   coordinates: { latitude: number; longitude: number } | null;

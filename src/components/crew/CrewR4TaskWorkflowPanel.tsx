@@ -33,6 +33,7 @@ import {
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
 import { displayCode } from '../../utils/display-code';
 import { CREW_SYNC, CREW_TASK_MAP } from '../../constants/routes';
+import { crewTaskScopeLabel } from './crewHomeTones';
 
 function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }: {
   read: NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
@@ -323,6 +324,7 @@ export function CrewR4TaskWorkflowPanel({
   const [transferProgress, setTransferProgress] = useState<{ scope: string; done: number; total: number } | null>(null);
 
   const detail = flow.detail;
+  const taskScopeLabel = detail && crewTaskScopeLabel(detail);
   const codeLabel = detail ? displayCode(detail.taskId, { prefix: 'FIELD' }) : 'Chi tiết nhiệm vụ';
   const submittedScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId, detail?.state, detail?.version]);
   const primaryAction = detail
@@ -704,6 +706,7 @@ export function CrewR4TaskWorkflowPanel({
               </View>
               <View style={styles.headerTextCol}>
                 {presentation !== 'sheet' ? <Text style={[typography.caption, styles.muted]}>{codeLabel}</Text> : null}
+                {taskScopeLabel ? <Text style={[typography.caption, styles.muted]}>{taskScopeLabel}</Text> : null}
                 <Text style={[typography.titleMd, styles.title]}>{r4KindLabel(detail.kind)}</Text>
                 {sectionCount > 0 ? (
                   <Text style={[typography.caption, styles.muted]}>

@@ -162,6 +162,8 @@ export function crewTaskFromR4Summary(summary: CrewR4TaskSummary): CrewTask {
   const title = R4_KIND_TITLE[kindUpper] ?? 'Nhiệm vụ hiện trường';
   const stateUpper = summary.state.toUpperCase();
   const isHistory = stateUpper === 'DECLINED' || stateUpper === 'REJECTED';
+  const count = (value: number | null | undefined, minimum = 0) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum ? value : undefined;
   return {
     id: summary.taskId,
     projectId: summary.projectId,
@@ -179,7 +181,9 @@ export function crewTaskFromR4Summary(summary: CrewR4TaskSummary): CrewTask {
     safety_note: '',
     distance_label: '',
     defect_type_code: '',
-    // M01 does not guarantee a defect count. SURVEY may finish with no finding.
+    round: count(summary.round, 1),
+    defectCount: count(summary.defectCount),
+    verificationTargetCount: count(summary.verificationTargetCount),
     task_mode: taskMode,
     rawMode: kindUpper,
     due_label: summary.endsAt ?? '',

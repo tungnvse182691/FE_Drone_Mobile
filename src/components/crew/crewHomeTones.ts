@@ -1,5 +1,15 @@
 import type { CrewTask } from '../../api/crewApi';
-import type { CrewR4TaskKind } from '../../api/crewTaskR4Api';
+import type { CrewR4TaskKind, CrewR4TaskSummary } from '../../api/crewTaskR4Api';
+
+export function crewTaskScopeLabel(task: Pick<CrewR4TaskSummary, 'round' | 'defectCount' | 'verificationTargetCount'>) {
+  const isCount = (value: number | null | undefined, minimum = 0): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
+  return [
+    isCount(task.round, 1) ? `Vòng ${task.round}` : null,
+    isCount(task.defectCount) ? `${task.defectCount} lỗi` : null,
+    isCount(task.verificationTargetCount) ? `${task.verificationTargetCount} điểm xác minh` : null,
+  ].filter(Boolean).join(' · ');
+}
 
 /** M01 work kinds describe the assignment, while R4 actions and policy decide eligibility. */
 export const CREW_R4_TASK_KINDS = {

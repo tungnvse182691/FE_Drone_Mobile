@@ -65,6 +65,9 @@ export interface CrewR4TaskSummary {
   assignedAt: string;
   endsAt: string;
   transferCount: number;
+  round?: number | null;
+  defectCount?: number | null;
+  verificationTargetCount?: number | null;
   version: string;
   actions: Array<CrewR4TaskAction | string>;
   packageId?: string | null;

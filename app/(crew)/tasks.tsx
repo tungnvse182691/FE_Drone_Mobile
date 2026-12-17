@@ -30,7 +30,7 @@ import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crew
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
-import { CREW_R4_TASK_KINDS, crewTaskKindPresentation } from '../../src/components/crew/crewHomeTones';
+import { CREW_R4_TASK_KINDS, crewTaskKindPresentation, crewTaskScopeLabel } from '../../src/components/crew/crewHomeTones';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -357,6 +357,7 @@ export function CrewReceivingChoices({ tasks, hasMore, loading, unavailable, onS
       </Text> : null}
       {ordered.map((task, index) => {
         const kind = crewTaskKindPresentation(task);
+        const scopeLabel = crewTaskScopeLabel(task);
         const canOpen = crewAssignmentCanOpen(task);
         const due = crewDueTime(task.due_label);
         const near = index === 0 && Number.isFinite(due);
@@ -373,6 +374,7 @@ export function CrewReceivingChoices({ tasks, hasMore, loading, unavailable, onS
             <Text style={[typography.titleMd, v2.groupTitle, v2.choiceTitle]}>{kind.title}</Text>
           </View>
           <Text style={[typography.subtitle, v2.muted]}>{crewTaskLocationLabel(task)}</Text>
+          {scopeLabel ? <Text style={[typography.caption, v2.muted]}>{scopeLabel}</Text> : null}
           {Number.isFinite(crewDueTime(task.assignedAt)) ? (
             <Text style={[typography.caption, v2.muted]}>Giao lúc {crewDateTime(task.assignedAt)}</Text>
           ) : null}
@@ -528,6 +530,7 @@ export default function CrewTasksScreen() {
           <View style={v2.groupHeading}><Text style={[typography.titleMd, v2.groupTitle, group.label === "Quá hạn" && v2.dueTextUrgent]}>{group.label}</Text><View style={v2.groupCount}><Text style={[typography.labelSm, v2.codeText]}>{group.tasks.length}</Text></View></View>
           {group.tasks.map(task => {
             const kind = crewTaskKindPresentation(task);
+            const scopeLabel = crewTaskScopeLabel(task);
             const showKind = kind.label !== kind.title;
             const dueLabel = Number.isFinite(crewDueTime(task.due_label)) ? crewDateTime(task.due_label) : null;
             const acceptanceLabel = task.isHistory ? 'Đã từ chối' : task.acceptanceOutcome === 'ACCEPTED' ? 'Đã nhận'
@@ -565,6 +568,7 @@ export default function CrewTasksScreen() {
               </View> : null}
               <View style={v2.locationRow}><MaterialIcons name="place" size={14} color={colors.secondary} /><Text style={[typography.bodyMd, v2.locationText]}>{crewTaskLocationLabel(task)}</Text></View>
               <View style={v2.taskMetadata}>
+              {scopeLabel ? <Text style={[typography.caption, v2.acceptance]}>{scopeLabel}</Text> : null}
               {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
               {task.defect_type_code || (task.batch_size ?? 0) > 1 || task.rawMode === 'NORMAL' ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, (task.batch_size ?? 0) > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, task.rawMode === 'NORMAL' ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}
               </View>

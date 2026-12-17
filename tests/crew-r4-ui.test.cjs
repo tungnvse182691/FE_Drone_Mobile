@@ -2224,4 +2224,9 @@ test('[R4] a replacement never declines even if shown stale A permissions; unkno
  assert.equal(card.assignedAt,summary.assignedAt);
  assert.equal(card.acceptedAt,null);
  assert.equal(card.batch_size,undefined);
+ const {crewTaskScopeLabel}=h.loadTs('src/components/crew/crewHomeTones.ts');
+ assert.equal(crewTaskScopeLabel(card),'');
+ const current=flow.crewTaskFromR4Summary({...summary,round:2,defectCount:0,verificationTargetCount:3});
+ assert.equal(crewTaskScopeLabel(current),'Vòng 2 · 0 lỗi · 3 điểm xác minh');
+ assert.equal(crewTaskScopeLabel({round:0,defectCount:null,verificationTargetCount:0}),'0 điểm xác minh');
 });
