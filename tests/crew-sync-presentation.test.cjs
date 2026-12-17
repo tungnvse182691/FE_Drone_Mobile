@@ -384,16 +384,31 @@ test('child route accepts only Crew presentation sections',()=>{
   const s=screen('app/(crew)/sync-details.tsx',{params:{section:value},modules:{'./sync':{default:'CrewSyncScreen',__esModule:true}}});s.render();assert.equal(s.nodes()[0].props.section,expected);s.unmount();
  }
 });
-test('each retained draft opens its own exact read-only presentation; current workflow route is unchanged',async()=>{
+test('each retained draft opens its own exact read-only presentation without legacy field-review route',async()=>{
  const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678123412341234123456789abc',taskKind:'Chỉ đo kiểm',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
+ let activeSession=true;
  const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
-  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
+  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>activeSession},
   '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>rows,readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:rows[0],versions:2,hasCommand:false}]},
  }});s.render();await s.flush();assert.match(texts(s),/Chỉ đo kiểm/);assert.match(texts(s),/Mã nhiệm vụ: FIELD-12345678/);
  assert.equal(s.nodes().find(n=>n.props.value===rows[0].taskCode).props.value,rows[0].taskCode);
+ assert.ok(!s.nodes().some(n=>n.props.title==='Mở hồ sơ'));
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem 2 bản lưu').props.onPress();s.render();
- for(let i=0;i<2;i++){s.press(`Xem bản lưu ${i+1}`);s.render();const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(preview.props.row.id,rows[i].id);preview.props.onClose();s.render();}
- s.press('Mở hồ sơ');assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(s.nav[0].params.id,'task');s.unmount();
+ for(let i=0;i<2;i++){s.press(`Xem bản lưu ${i+1}`);s.render();const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(preview.props.row.id,rows[i].id);assert.equal(preview.props.identity,identity);preview.props.onClose();s.render();assert.ok(!s.nodes().some(n=>n.type==='CrewDraftPreview'));}
+ assert.equal(s.nav.length,0);
+ activeSession=false;s.press('Xem bản lưu 1');s.render();assert.equal(s.nodes().length,0);assert.equal(s.nav.length,0);s.unmount();
+
+ let singleSession=true;
+ const single=[rows[0]];
+ const one=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
+  '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>singleSession},
+  '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>single,readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:single[0],versions:1,hasCommand:false}]},
+ }});one.render();await one.flush();
+ assert.ok(!one.nodes().some(n=>n.props.title==='Mở hồ sơ'));
+ one.press('Xem bản lưu gốc');one.render();
+ const singlePreview=one.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(singlePreview.props.row.id,single[0].id);assert.equal(singlePreview.props.identity,identity);assert.equal(one.nav.length,0);
+ singlePreview.props.onClose();one.render();assert.ok(!one.nodes().some(n=>n.type==='CrewDraftPreview'));
+ singleSession=false;one.press('Xem bản lưu gốc');one.render();assert.equal(one.nodes().length,0);assert.equal(one.nav.length,0);one.unmount();
 });
 function reader(db,current=()=>true){
  const file='src/components/crew/CrewDraftPreview.tsx',source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
