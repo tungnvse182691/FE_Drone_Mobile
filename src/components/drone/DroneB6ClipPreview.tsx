@@ -192,10 +192,21 @@ function PreviewPlayer({ source, onError }: { source: VideoSource; onError: () =
     return () => clearTimeout(timer);
   }, [seekTarget, status]);
 
+  const bufferedPosition = timeUpdate?.bufferedPosition ?? player.bufferedPosition;
   const seekTo = (seconds: number) => {
     if (!canSeek || !canControl || !Number.isFinite(seconds)) return;
     const target = clampTime(seconds);
-    setSeekTarget(target);
+    const hasBufferedData =
+      typeof bufferedPosition === 'number' &&
+      Number.isFinite(bufferedPosition) &&
+      bufferedPosition > 0 &&
+      target <= bufferedPosition;
+    // Seeking inside an already-buffered range plays immediately without a loading overlay.
+    if (hasBufferedData && status === 'readyToPlay') {
+      setSeekTarget(null);
+    } else {
+      setSeekTarget(target);
+    }
     player.currentTime = target;
   };
   const seekAt = (pageX: number) => clampTime((pageX - seekTrack.current.left) / seekTrack.current.width * duration);

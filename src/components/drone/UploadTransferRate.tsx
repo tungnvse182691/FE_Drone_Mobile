@@ -4,7 +4,7 @@ import { warmColors as colors, warmTypography as typography } from '../../design
 import { uploadBytesPerSecond, uploadRateNow, type UploadRateSample } from './uploadRate';
 
 /** Mounted only during upload; do not show network speed for local preparation or verification. */
-export function UploadTransferRate({sample}:{sample:UploadRateSample | null}) {
+export function UploadTransferRate({sample, compact = false}:{sample:UploadRateSample | null; compact?: boolean}) {
   const [now, setNow] = useState(uploadRateNow);
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -19,6 +19,13 @@ export function UploadTransferRate({sample}:{sample:UploadRateSample | null}) {
   const value = rate === null ? 'Đang đo tốc độ…' : rate >= 1_000_000
     ? `${(rate/1_000_000).toFixed(2).replace('.',',')} MB/s`
     : rate >= 1_000 ? `${(rate/1_000).toFixed(1).replace('.',',')} KB/s` : `${rate.toFixed(0)} B/s`;
-  return <Text testID="upload-transfer-rate" style={styles.rate}>Tốc độ tải TB · {value}</Text>;
+  return (
+    <Text testID="upload-transfer-rate" style={compact ? styles.compactRate : styles.rate}>
+      {compact ? value : `Tốc độ tải TB · ${value}`}
+    </Text>
+  );
 }
-const styles = StyleSheet.create({rate:{...typography.bodyMd,color:colors.secondary,fontVariant:['tabular-nums']}});
+const styles = StyleSheet.create({
+  rate: { ...typography.bodyMd, color: colors.secondary, fontVariant: ['tabular-nums'] },
+  compactRate: { ...typography.caption, color: colors.secondary, fontVariant: ['tabular-nums'] },
+});

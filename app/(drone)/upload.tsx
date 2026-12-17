@@ -15,16 +15,17 @@ import { formatVideoBytes } from '../../src/components/drone/fileDisplay';
 import { Card } from '../../src/components/Card';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
-import { UploadShimmer } from '../../src/components/UploadShimmer';
 import { warmColors as colors, radius, warmTypography as typography } from '../../src/design-tokens';
 import { uuidv4 } from '../../src/utils/uuid';
 import { prepareDroneB6File } from '../../src/api/droneB6FileSource';
 import { describeDroneB6Clip, getDroneB6LegUpload, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
 import { isDroneB6MissionEtag } from '../../src/api/droneB6Etag';
+import { droneB6StripLabel } from '../../src/api/droneB6Geometry';
 import { b6UploadFileName, DroneB6JournalError, hasNativeDroneB6Journal, openDroneB6Journal } from '../../src/api/droneB6Journal';
 import {
   attachLegClipM18,
   classifyDroneB6WriteError,
+  getDroneB6LegClip,
   getDroneMissionCoverageM19,
   getDroneMissionDetailM16,
   uploadB6MissionFileM25ToM29,
@@ -39,7 +40,6 @@ import {
 type B6PickedFile = {
   name: string;
   size: number;
-  preparationSeconds: number;
   mediaType: string;
   source: B6UploadSource;
   checksumSha256: string;
@@ -52,7 +52,7 @@ type B6UploadStage = 'PREPARE' | B6UploadTiming['phase'] | 'ATTACH';
 const stageLabels: Record<B6UploadStage, string> = {
   PREPARE: 'Đang kiểm tra video…',
   TRANSFER: 'Đang tải video lên…',
-  VERIFY: 'Đang chờ máy chủ xác minh.',
+  VERIFY: 'Đang chờ máy chủ xác minh…',
   ATTACH: 'Đang gắn clip vào chặng…',
 };
 
@@ -61,37 +61,6 @@ const logB6Timing = typeof __DEV__ !== 'undefined' && __DEV__
     console.info('[B6 upload timing]', sample);
   }
   : undefined;
-
-function UploadProgress({ acknowledged, total, transferring, rate }: {
-  acknowledged: number; total: number; transferring: boolean; rate: UploadRateSample | null;
-}) {
-  const [fillWidth, setFillWidth] = useState(0);
-  const percent = Math.floor(acknowledged * 100 / total);
-  return (
-    <View testID="b6-transfer-progress" style={styles.progressBlock}>
-      <View style={styles.progressHeading}>
-        {transferring && (
-          <View style={styles.progressTitle}>
-            {acknowledged === 0 && <ActivityIndicator size="small" color={colors.primary} />}
-            <Text style={styles.heading}>{stageLabels.TRANSFER}</Text>
-          </View>
-        )}
-        <Text style={styles.percentage}>{percent}%</Text>
-      </View>
-      <View style={styles.progressTrack} accessibilityRole="progressbar"
-        accessibilityLabel="Dung lượng video đã tải" accessibilityValue={{ min: 0, max: 100, now: percent }}>
-        <View style={[styles.progressFill, { width: `${acknowledged * 100 / total}%` }]}
-          onLayout={event => setFillWidth(event.nativeEvent.layout.width)}>
-          {transferring && fillWidth > 0 && <UploadShimmer width={fillWidth} />}
-        </View>
-      </View>
-      <View style={styles.progressDetails}>
-        <Text style={styles.caption}>{formatVideoBytes(acknowledged)} / {formatVideoBytes(total)}</Text>
-        {transferring && <UploadTransferRate sample={rate} />}
-      </View>
-    </View>
-  );
-}
 
 function b6UploadFailureMessage(error: unknown): string {
   if (error instanceof DroneB6JournalError) {
@@ -189,7 +158,6 @@ export default function DroneUploadScreen() {
     setB6PickedVideo(null);
     setB6Stage('PREPARE');
     setB6AcknowledgedBytes(0);
-    setB6Rate(null);
     setB6UploadedVideoFileId(null);
     setB6Etag('');
     setB6GeometryVersion('');
@@ -231,9 +199,6 @@ export default function DroneUploadScreen() {
         (record.request.replacesClipId ?? '') === (params.replacesClipId ?? '')
       ) {
         setB6AttachAccepted(true);
-        setB6StatusMessage(record.state === 'ACCEPTED_PENDING_CHECK'
-          ? 'Đã tiếp nhận — clip đang kiểm tra độ phủ, chưa phải kết luận đạt.'
-          : 'Đã gắn clip cho chặng.');
       }
     }).catch(error => {
       if (active && isCurrent()) setB6ErrorMessage(b6UploadFailureMessage(error));
@@ -257,23 +222,19 @@ export default function DroneUploadScreen() {
       const asset = result.assets[0];
       const name = b6UploadFileName(asset.name.trim());
       if (!/\.mp4$/i.test(name)) throw new Error('b6_original_mp4_required');
-      const startedAt = uploadRateNow();
       const prepared = await prepareDroneB6File(asset.file, asset.file ? null : new File(asset.uri), () => {
         if (!isCurrent()) throw new Error('b6_upload_scope_changed');
       });
       if (!isCurrent()) return;
       const sizeBytes = prepared.source.sizeBytes;
-      const preparedInSeconds = Math.floor((uploadRateNow() - startedAt) / 1000);
       setB6PickedVideo({
         name, size: sizeBytes, mediaType: 'video/mp4', ...prepared,
-        preparationSeconds: preparedInSeconds,
         idempotencyKey: uuidv4(), progress: { parts: [] },
       });
       setB6UploadedVideoFileId(null);
       setB6Stage('PREPARE');
       setB6AcknowledgedBytes(0);
       setB6Paused(false);
-      setB6Rate(null);
       setB6StatusMessage(null);
       if (hasNativeDroneB6Journal && b6ProjectId && b6MissionId && b6LegId && b6UploadTargetId && b6GeometryVersion) {
         try {
@@ -392,7 +353,7 @@ export default function DroneUploadScreen() {
       ]);
       assertCurrent();
       if (mission.data.missionId !== missionId || mission.data.route.geometryVersion !== request.geometryVersion) return 'changed';
-      const clip = mission.data.clips.find(item => item.legId === legId);
+      const clip = getDroneB6LegClip(mission.data, legId);
       if (clip && clip.videoFileId === request.videoFileId && clip.clipId !== request.replacesClipId) {
         const observed = coverage?.missionId === missionId && coverage.legs.some(item => item.legId === legId && item.clipId === clip.clipId);
         if (!observed) return 'unconfirmed';
@@ -402,7 +363,6 @@ export default function DroneUploadScreen() {
         setB6OutcomeUnknown(false);
         setB6AttachAccepted(true);
         setB6ErrorMessage(null);
-        setB6StatusMessage('Đã ghi nhận clip trên chặng. Xem kết quả ở phần đối soát độ phủ.');
         return 'accepted';
       }
       const target = getDroneB6LegUpload(mission.data, legId, coverage ?? null);
@@ -422,7 +382,6 @@ export default function DroneUploadScreen() {
         (previous.request.replacesClipId ?? '') === (params.replacesClipId ?? '')
       ) {
         setB6AttachAccepted(true);
-        setB6StatusMessage('Đã tiếp nhận clip cho chặng. Xem kết quả ở phần đối soát độ phủ.');
         await readB6Coverage();
         return;
       }
@@ -442,11 +401,6 @@ export default function DroneUploadScreen() {
         b6PendingAttach.current = null;
         setB6OutcomeUnknown(false);
         setB6AttachAccepted(true);
-        setB6StatusMessage(
-          result.acceptedPendingCheck
-            ? 'Đã tiếp nhận — clip đang kiểm tra độ phủ, chưa phải kết luận đạt.'
-            : 'Đã gắn clip cho chặng.',
-        );
         await readB6Coverage();
       };
       if (pending?.telemetryFileId) {
@@ -530,9 +484,9 @@ export default function DroneUploadScreen() {
               assertCurrent();
               setB6Stage(sample.phase);
               setB6AcknowledgedBytes(sample.acknowledgedBytes);
-              if (sample.phase === 'TRANSFER') {
-                setB6Rate(previous => uploadRateSample(previous, sample.acknowledgedBytes, sizeBytes, uploadRateNow()));
-              }
+              setB6Rate(sample.phase === 'TRANSFER'
+                ? uploadRateSample(sample.newlyAcknowledgedBytes, sample.elapsedMs, uploadRateNow())
+                : null);
             },
           });
           assertCurrent();
@@ -540,7 +494,16 @@ export default function DroneUploadScreen() {
           setB6UploadedVideoFileId(uploaded.fileId);
         } catch (uploadErr) {
           if (!isCurrent() || transfer.signal.aborted) return;
+          setB6Rate(null);
           setB6StatusMessage(null);
+          const classifiedUpload = classifyDroneB6WriteError(uploadErr);
+          const storageCode = (uploadErr as { storageCode?: string } | null)?.storageCode;
+          if (classifiedUpload.status === 403 && !storageCode) {
+            setB6Etag('');
+            setB6UploadTargetId('');
+            setB6NeedsReload(true);
+            void reloadB6MissionVersion();
+          }
           setB6ErrorMessage(b6UploadFailureMessage(uploadErr));
           return;
         }
@@ -583,6 +546,12 @@ export default function DroneUploadScreen() {
       } else {
         if (pending && !(await recordB6Outcome(journal, 'REJECTED', pending))) return;
         setB6OutcomeUnknown(false);
+        if (classified.status === 403) {
+          setB6Etag('');
+          setB6UploadTargetId('');
+          setB6NeedsReload(true);
+          void reloadB6MissionVersion();
+        }
         setB6ErrorMessage(classified.message);
       }
     } finally {
@@ -627,209 +596,163 @@ export default function DroneUploadScreen() {
     : b6CoverageUnavailable ? 'Chưa tải được kết quả độ phủ'
     : currentLeg ? clipDescription.label
     : 'Chờ kết quả kiểm tra độ phủ';
-  const readyFiles = Boolean(b6PickedVideo);
-  const checkedFiles = Boolean(b6UploadedVideoFileId || b6AttachAccepted || (b6OutcomeUnknown && !b6PendingAttach.current?.telemetryFileId));
-  const acknowledged = b6PickedVideo ? Math.min(b6AcknowledgedBytes, b6PickedVideo.size) : 0;
-  const transferred = checkedFiles || Boolean(b6PickedVideo && acknowledged === b6PickedVideo.size);
+  const acknowledged = b6PickedVideo ? Math.max(0, Math.min(b6AcknowledgedBytes, b6PickedVideo.size)) : 0;
+  const size = b6PickedVideo?.size ?? 0;
+  const percent = size > 0 ? acknowledged / size * 100 : 0;
+  const displayedPercent = Math.floor(percent);
   const activeStage = b6Preparing ? 'PREPARE' : b6Submitting && !b6Paused ? b6Stage : null;
   const transferring = activeStage === 'TRANSFER';
-  const uploadStatus = activeStage ? stageLabels[activeStage]
-    : b6AttachAccepted ? 'Máy chủ đã tiếp nhận clip.'
-    : b6OutcomeUnknown ? 'Chờ đối soát yêu cầu gắn clip.'
-    : b6Paused ? 'Đã tạm dừng.'
-    : b6ErrorMessage ? 'Tiến trình đã lưu.'
-    : checkedFiles ? 'Đã xác minh trên máy chủ.'
-    : acknowledged ? 'Đã khôi phục tiến trình tải.'
+  const busy = b6RecoveryLoading || b6Preparing || b6Submitting;
+  const checkingReceipt = b6OutcomeUnknown || b6RecoveryOnly;
+  const showSpinner = busy && !transferring && !b6AttachAccepted;
+  const showProgress = !b6AttachAccepted && size > 0 && (transferring || b6Paused || acknowledged > 0);
+  const uploadStatus = b6AttachAccepted ? 'Máy chủ đã tiếp nhận clip'
+    : b6RecoveryLoading ? 'Đang đọc yêu cầu đã lưu…'
+    : activeStage === 'ATTACH' && checkingReceipt ? 'Đang đối soát yêu cầu…'
+    : activeStage === 'PREPARE' && b6Submitting ? b6StatusMessage ?? 'Đang chuẩn bị tải lên…'
+    : activeStage ? stageLabels[activeStage]
+    : b6Submitting && b6Paused ? 'Đang tạm dừng…'
+    : b6RouteChanged ? 'Chặng bay đã thay đổi'
+    : b6OutcomeUnknown ? 'Chờ đối soát yêu cầu gắn clip'
+    : b6ErrorMessage ? 'Cần kiểm tra lại'
+    : b6Paused ? 'Đã tạm dừng'
+    : b6UploadedVideoFileId ? 'Máy chủ đã xác minh tệp'
+    : acknowledged ? 'Đã khôi phục tiến trình tải'
     : null;
-  const submitLabel = b6RecoveryLoading ? 'Đang đọc yêu cầu đã lưu…'
-    : b6Submitting ? (transferring ? 'Đang gửi video…' : activeStage ? stageLabels[activeStage] : 'Đang tạm dừng…')
-    : b6AttachAccepted ? 'Đã tiếp nhận clip'
-    : b6OutcomeUnknown || b6RecoveryOnly ? 'Kiểm tra lại yêu cầu'
-    : b6Paused || (acknowledged > 0 && !checkedFiles) ? 'Tiếp tục tải'
+  const targetTitle = params.legDisplay || (params.parentLegId ? 'Chặng con bổ sung' : 'Chặng mục tiêu');
+  const targetStrip = params.stripDisplay ? droneB6StripLabel(params.stripDisplay) : null;
+  const submitLabel = checkingReceipt ? 'Kiểm tra lại yêu cầu'
+    : b6Paused || (acknowledged > 0 && !b6UploadedVideoFileId) ? 'Tiếp tục tải'
+    : b6ErrorMessage ? 'Thử lại'
     : 'Gắn clip vào chặng bay';
-  const preparationSeconds = b6PickedVideo?.preparationSeconds ?? 0;
-  const legSteps: { stage: B6UploadStage; title: string; sub: string; done: boolean }[] = [
-    { stage: 'PREPARE', title: '1. Chọn video MP4 gốc',
-      sub: preparationSeconds > 0 ? `Đã chuẩn bị trong ${preparationSeconds} giây`
-        : readyFiles || checkedFiles ? 'Đã có video' : 'Chờ chọn video từ thiết bị', done: readyFiles || checkedFiles },
-    { stage: 'TRANSFER', title: '2. Tải video lên máy chủ',
-      sub: transferred ? 'Đã truyền đủ dung lượng' : acknowledged ? `Đã ghi nhận ${formatVideoBytes(acknowledged)}` : 'Chờ tải video', done: transferred },
-    { stage: 'VERIFY', title: '3. Chờ máy chủ xác minh',
-      sub: checkedFiles ? 'Đã xác minh toàn vẹn tệp' : 'Chờ xác minh tệp đã tải', done: checkedFiles },
-    { stage: 'ATTACH', title: '4. Gắn clip vào chặng',
-      sub: b6AttachAccepted ? 'Máy chủ đã tiếp nhận' : b6OutcomeUnknown ? 'Chờ đối soát yêu cầu' : 'Chờ gắn clip đã xác minh', done: b6AttachAccepted },
-  ];
+  const pauseUpload = () => {
+    b6TransferAbort.current?.abort();
+    setB6Rate(null);
+    setB6Paused(true);
+    setB6OutcomeUnknown(Boolean(b6PendingAttach.current));
+  };
+  const action = transferring ? { id: 'b6-pause-upload', title: 'Tạm dừng tải lên', onPress: pauseUpload }
+    : busy || b6AttachAccepted ? null
+    : b6RouteChanged ? { id: 'b6-back-to-mission', title: 'Quay lại chi tiết chuyến bay', onPress: handleBack }
+    : b6NeedsReload && !checkingReceipt ? { id: 'b6-reload-mission', title: 'Tải lại chuyến bay', onPress: reloadB6MissionVersion }
+    : checkingReceipt || b6PickedVideo || b6UploadedVideoFileId ? { id: 'b6-submit-clip', title: submitLabel, onPress: handleB6AttachClip }
+    : { id: 'b6-pick-video', title: 'Chọn video MP4', onPress: pickB6LocalFile };
+  const canChangeFile = b6PickedVideo && !busy && !checkingReceipt && !b6AttachAccepted && !b6RouteChanged;
   return (
     <SafeAreaScreen
       appearance="operator"
       scroll
-      header={<AppHeader title="Gắn clip chặng bay" subtitle={params.legDisplay || ''}
-        variant="operatorCompact" showBack showProfile={false} onBack={() => router.back()} />}
+      header={<AppHeader title="Gắn clip chặng bay" subtitle=""
+        variant="operatorCompact" showBack showProfile={false} onBack={handleBack} />}
     >
       {b6MissingIdentity ? (
         <Card style={styles.card}>
           <Text style={styles.heading}>Thiếu thông tin chặng bay</Text>
           <Text style={styles.caption}>Vui lòng quay lại chi tiết chuyến bay và chọn đúng chặng cần nộp clip.</Text>
-          <Button appearance="warm" variant="secondary" title="Quay lại" onPress={() => router.back()} />
+          <Button appearance="warm" variant="secondary" title="Quay lại" onPress={handleBack} />
         </Card>
       ) : (
         <>
-          <Card style={[styles.card, styles.b6Facts]}>
-            <Text style={styles.heading}>
-              {b6RecoveryOnly ? 'Đối soát clip đã gửi' : params.parentLegId ? 'Chặng con bổ sung' : 'Đối chiếu clip chặng'}
-            </Text>
-            {(params.legDisplay || params.stripDisplay) && <View style={styles.b6FactLine}>
-              <Text style={styles.caption}>Chặng mục tiêu</Text>
-              <Text style={styles.b6FileName}>{[params.legDisplay, params.stripDisplay && `Dải ${params.stripDisplay}`].filter(Boolean).join(' · ')}</Text>
-            </View>}
-            {isB6VideoReplacement ? (
-              <Text style={styles.caption}>Chọn MP4 gốc mới cho chặng được yêu cầu thay clip.</Text>
-            ) : null}
-          </Card>
-
-          <Card style={[styles.card, styles.b6PickerCard]}>
-            <View style={styles.b6PickerBlock}>
-              <View style={styles.row}>
-                <View style={styles.fileIcon}>
-                  <MaterialIcons name="videocam" size={24} color={colors.secondary} />
-                </View>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={styles.heading}>Video khảo sát (MP4)</Text>
-                  <Text style={styles.caption}>Video gốc từ thiết bị</Text>
-                </View>
-                <AnimatedPressable
-                  testID="b6-pick-video"
-                  accessibilityRole="button"
-                  accessibilityLabel="Chọn tệp video khảo sát"
-                  disabled={b6RecoveryLoading || b6RecoveryOnly || b6Submitting || b6Preparing || b6AttachAccepted || b6RouteChanged || b6OutcomeUnknown}
-                  onPress={() => void pickB6LocalFile()}
-                  android_ripple={{ color: operatorAppearance.pressed }}
-                  style={styles.chooseFile}
-                >
-                  <MaterialIcons name={b6PickedVideo ? 'swap-horiz' : 'add'} size={20} color={colors.secondary} />
-                  <Text style={styles.chooseLabel}>{b6PickedVideo ? 'Đổi tệp' : 'Chọn tệp'}</Text>
-                </AnimatedPressable>
+          <Card style={styles.card}>
+            <View style={[styles.row, styles.contextRow]}>
+              <View style={styles.fileIcon}>
+                <MaterialIcons name="flight" size={22} color={colors.secondary} />
               </View>
-              {b6PickedVideo ? (
-                <View style={styles.fileRow}>
-                  <MaterialIcons name="insert-drive-file" size={20} color={colors.secondary} />
-                  <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
-                    <Text numberOfLines={2} ellipsizeMode="middle" style={styles.b6FileName}>
-                      {b6PickedVideo.name}
-                    </Text>
-                    <Text style={styles.caption}>{formatVideoBytes(b6PickedVideo.size)}</Text>
-                  </View>
-                </View>
-              ) : (
-                <Text style={styles.caption}>Nếu đang tải dở, hãy chọn lại đúng video MP4 gốc để tiếp tục.</Text>
-              )}
+              <View style={styles.rowCopy}>
+                <Text accessibilityRole="header" style={styles.heading}>{targetTitle}</Text>
+                {targetStrip && <Text style={styles.caption}>{targetStrip}</Text>}
+              </View>
             </View>
-
-            {uploadStatus && !transferring && (
-              <View style={styles.row}>
-                {activeStage && <ActivityIndicator size="small" color={colors.primary} />}
-                <Text style={styles.heading}>{uploadStatus}</Text>
+            {b6PickedVideo ? (
+              <View style={styles.fileRow}>
+                <MaterialIcons name="insert-drive-file" size={20} color={colors.secondary} />
+                <View style={styles.rowCopy}>
+                  <Text numberOfLines={2} ellipsizeMode="middle" style={styles.fileName}>{b6PickedVideo.name}</Text>
+                  <Text style={styles.caption}>{formatVideoBytes(b6PickedVideo.size)}</Text>
+                </View>
               </View>
-            )}
-            {b6PickedVideo && (transferring || acknowledged > 0) && (
-              <UploadProgress acknowledged={acknowledged} total={b6PickedVideo.size} transferring={transferring} rate={b6Rate} />
-            )}
-            {transferring ? (
-              <AnimatedPressable accessibilityRole="button" testID="b6-pause-upload" style={styles.chooseFile}
-                onPress={() => {
-                  b6TransferAbort.current?.abort();
-                  setB6Paused(true);
-                  setB6OutcomeUnknown(Boolean(b6PendingAttach.current));
-                }}>
-                <MaterialIcons name="pause" size={18} color={colors.secondary} />
-                <Text style={styles.chooseLabel}>Tạm dừng tải lên</Text>
-              </AnimatedPressable>
-            ) : null}
-            {b6NeedsReload && !b6RouteChanged ? (
-              <AnimatedPressable
-                testID="b6-reload-mission"
-                accessibilityRole="button"
-                accessibilityLabel="Tải lại phiên bản chuyến bay"
-                disabled={b6Submitting}
-                onPress={() => void reloadB6MissionVersion()}
-                style={styles.chooseFile}
-              >
-                <MaterialIcons name="refresh" size={18} color={colors.secondary} />
-                <Text style={styles.chooseLabel}>Tải lại phiên bản chuyến bay</Text>
-              </AnimatedPressable>
+            ) : !busy && !b6AttachAccepted && !checkingReceipt && !b6RouteChanged ? (
+              <Text style={styles.caption}>{isB6VideoReplacement
+                ? 'Chọn MP4 gốc mới cho chặng được yêu cầu thay clip.'
+                : 'Nếu đang tải dở, hãy chọn lại đúng video MP4 gốc để tiếp tục.'}</Text>
             ) : null}
 
-            <AnimatedPressable
-              testID="b6-submit-clip"
-              accessibilityRole="button"
-              accessibilityLabel={submitLabel}
-              disabled={b6RecoveryLoading || b6Submitting || b6Preparing || b6AttachAccepted || b6RouteChanged}
-              onPress={() => void handleB6AttachClip()}
-              style={[styles.b6SubmitBtn, (b6RecoveryLoading || b6Submitting || b6Preparing || b6AttachAccepted || b6RouteChanged) && styles.b6Disabled]}
-            >
-              <Text style={styles.b6SubmitBtnText}>{submitLabel}</Text>
-            </AnimatedPressable>
-          </Card>
-
-          {b6RouteChanged ? (
-            <Card style={styles.card}>
-              <Text style={styles.caption}>Hãy quay lại chi tiết chuyến bay để kiểm tra trước khi nộp.</Text>
-            </Card>
-          ) : null}
-          {b6ErrorMessage ? (
-            <Card style={styles.card}>
-              <Text accessibilityRole="alert" style={styles.error}>{b6ErrorMessage}</Text>
-            </Card>
-          ) : null}
-          {b6StatusMessage ? (
-            <Card style={styles.card}>
-              <Text style={styles.caption}>{b6StatusMessage}</Text>
-            </Card>
-          ) : null}
-          <Card style={[styles.card, styles.b6PickerCard]}>
-            <View testID="b6-leg-timeline" style={styles.b6TimelineBox}>
-              <Text accessibilityRole="header" style={styles.heading}>Tiến trình chặng</Text>
-              {legSteps.map(step => {
-                const active = activeStage === step.stage;
-                const failed = Boolean(!activeStage && b6ErrorMessage && !b6AttachAccepted && b6Stage === step.stage);
-                return (
-                  <View key={step.stage} style={styles.b6TimelineItem}>
-                    {active ? <ActivityIndicator size="small" color={colors.primary} /> : (
-                      <MaterialIcons name={failed ? 'error-outline' : step.done ? 'check-circle-outline' : 'radio-button-unchecked'}
-                        size={20} color={failed ? colors.error : step.done ? colors.positive : colors.secondary} />
-                    )}
-                    <View style={styles.b6TimelineCopy}>
-                      <Text style={[styles.b6FileName, active && styles.activeStep]}>{step.title}</Text>
-                      <Text style={failed ? styles.stepError : styles.caption}>
-                        {failed ? 'Cần kiểm tra bước này' : active ? stageLabels[step.stage]
-                          : b6Paused && step.stage === 'TRANSFER' ? 'Đã tạm dừng' : step.sub}
-                      </Text>
+            {uploadStatus && (
+              <View testID="b6-upload-status" style={styles.statusBlock}>
+                <View style={styles.row}>
+                  {showSpinner && <ActivityIndicator size="small" color={colors.primary} />}
+                  {b6AttachAccepted && <MaterialIcons name="check-circle-outline" size={20} color={colors.positive} />}
+                  <Text accessibilityLiveRegion="polite" style={[styles.heading, styles.statusHeading]}>{uploadStatus}</Text>
+                  {showProgress && <Text style={styles.percentage}>{displayedPercent}%</Text>}
+                </View>
+                {showProgress && (
+                  <>
+                    <View testID="b6-transfer-progress" style={styles.progressTrack} accessibilityRole="progressbar"
+                      accessibilityLabel="Dung lượng video đã được máy chủ xác nhận"
+                      accessibilityValue={{ min: 0, max: 100, now: displayedPercent }}>
+                      <View style={[styles.progressFill, { width: `${percent}%` }]} />
                     </View>
-                  </View>
-                );
-              })}
-            </View>
+                    <View style={styles.progressMetaRow}>
+                      <Text style={styles.caption}>Đã xác nhận {formatVideoBytes(acknowledged)} / {formatVideoBytes(size)}</Text>
+                      {transferring && <UploadTransferRate sample={b6Rate} compact />}
+                    </View>
+                  </>
+                )}
+                {b6ErrorMessage && !b6AttachAccepted && (
+                  <Text accessibilityRole="alert" style={styles.error}>{b6ErrorMessage}</Text>
+                )}
+              </View>
+            )}
+
+            {action && (
+              <AnimatedPressable
+                testID={action.id}
+                accessibilityRole="button"
+                accessibilityLabel={action.title}
+                onPress={() => void action.onPress()}
+                android_ripple={{ color: operatorAppearance.pressed }}
+                style={action.id === 'b6-pause-upload' ? styles.chooseFile : styles.submitButton}
+              >
+                {action.id === 'b6-pause-upload' && <MaterialIcons name="pause" size={18} color={colors.secondary} />}
+                <Text style={action.id === 'b6-pause-upload' ? styles.chooseLabel : styles.submitLabel}>{action.title}</Text>
+              </AnimatedPressable>
+            )}
+            {canChangeFile && (
+              <AnimatedPressable
+                testID="b6-pick-video"
+                accessibilityRole="button"
+                accessibilityLabel="Đổi video MP4"
+                onPress={() => void pickB6LocalFile()}
+                android_ripple={{ color: operatorAppearance.pressed }}
+                style={styles.changeFile}
+              >
+                <MaterialIcons name="swap-horiz" size={20} color={colors.secondary} />
+                <Text style={styles.chooseLabel}>Đổi tệp</Text>
+              </AnimatedPressable>
+            )}
           </Card>
           {b6Coverage || b6AttachAccepted || b6OutcomeUnknown ? (
             <Card style={styles.card}>
-              <Text style={styles.heading}>Đối soát độ phủ</Text>
+              <Text accessibilityRole="header" style={styles.heading}>Đối soát độ phủ</Text>
               <Text style={styles.caption}>
                 {b6CoverageUnavailable ? 'Chưa tải được kết quả độ phủ. Vui lòng thử lại.' : b6CoverageText}
               </Text>
               {clipDescription.message && <Text style={styles.caption}>{clipDescription.message}</Text>}
               {b6Coverage?.missingIntervals.map(gap => (
                 <Text key={[gap.stripId, gap.fromM, gap.toM].join(':')} style={styles.caption}>
-                  Dải {gap.stripId} · {gap.fromM}–{gap.toM} m
+                  {droneB6StripLabel(gap.stripId)} · {gap.fromM}–{gap.toM} m
                 </Text>
               ))}
-              <AnimatedPressable
+              {!busy && <AnimatedPressable
                 testID="b6-refresh-coverage"
                 accessibilityRole="button"
+                accessibilityLabel="Kiểm tra độ phủ"
                 onPress={() => void readB6Coverage()}
-                style={styles.chooseFile}
+                android_ripple={{ color: operatorAppearance.pressed }}
+                style={b6AttachAccepted ? styles.submitButton : styles.chooseFile}
               >
-                <Text style={styles.chooseLabel}>Kiểm tra độ phủ</Text>
-              </AnimatedPressable>
+                <Text style={b6AttachAccepted ? styles.submitLabel : styles.chooseLabel}>Kiểm tra độ phủ</Text>
+              </AnimatedPressable>}
             </Card>
           ) : null}
         </>
@@ -838,53 +761,33 @@ export default function DroneUploadScreen() {
   );
 }
 
-const styles=StyleSheet.create({
-  input:{...typography.bodyMd,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:14,color:colors.secondary,minHeight:52},
-  progressBlock:{gap:6},
-  progressHeading:{flexDirection:'row',alignItems:'center',justifyContent:'flex-end',gap:8},
-  progressTitle:{flex:1,flexDirection:'row',alignItems:'center',gap:8},
-  progressTrack:{height:8,borderRadius:radius.full,backgroundColor:colors.border,overflow:'hidden'},
-  progressFill:{height:'100%',borderRadius:radius.full,backgroundColor:colors.primary,overflow:'hidden'},
-  progressDetails:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:6},
-  card:{...operatorAppearance.card,borderColor:colors.border,marginBottom:16,gap:12},
-  row:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:10},
-  heading:{...typography.titleMd,fontFamily:'Roboto-Medium',color:colors.neutral,flex:1,minWidth:0},
-  caption:{...typography.caption,color:colors.secondary,lineHeight:20},
-  iconButton:{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center',padding:6,gap:4,borderWidth:1,borderColor:colors.border,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,overflow:'hidden'},
-  fileIcon:{width:40,height:40,borderRadius:12,backgroundColor:colors.shell,alignItems:'center',justifyContent:'center'},
-  chooseFile:{minHeight:48,minWidth:64,maxWidth:'100%',paddingHorizontal:12,paddingVertical:8,flexDirection:'row',gap:4,alignItems:'center',justifyContent:'center',borderRadius:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.shell,overflow:'hidden'},
-  chooseLabel:{...typography.labelLg,color:colors.secondary},
-  fileRow:{flexDirection:'row',gap:12,alignItems:'center',padding:12,backgroundColor:colors.surfaceAlt,borderRadius:10},
-  option:{minHeight:52,borderWidth:1,borderColor:colors.border,borderRadius:12,padding:12,flexDirection:'row',alignItems:'center',gap:12},
-  selected:{borderColor:colors.neutral,backgroundColor:colors.accentSoft},
-  savedFile:{flexDirection:'row',alignItems:'center',gap:12,borderTopWidth:1,borderTopColor:colors.border,paddingTop:12},
-  savedFilesToggle:{flexDirection:'row',alignItems:'center',gap:10,minHeight:48,width:'100%',borderRadius:12},
-  disclosureAction:{flexDirection:'row',alignItems:'center',gap:4,flexShrink:0,minHeight:48},
-  notice:{flexDirection:'row',alignItems:'center',gap:10,padding:14,borderRadius:12,backgroundColor:colors.surfaceAlt,marginBottom:16},
-  noticeText:{...typography.caption,color:colors.secondary,lineHeight:20,flex:1},
-  error:{...typography.bodyMd,color:colors.error,marginVertical:8},
-  primaryAction:{minHeight:52,borderRadius:12},
-  secondaryAction:{alignSelf:'flex-start',maxWidth:'100%',borderRadius:12,borderColor:colors.border,backgroundColor:colors.shell},
-  recoveryActions:{gap:12},
-  transferCard:{padding:20,gap:20},
-  transferCopy:{flex:1,gap:4},
-  transferIcon:{width:52,height:52,borderRadius:16,backgroundColor:operatorAppearance.pressed,alignItems:'center',justifyContent:'center'},
-  transferStatus:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:14,borderRadius:12,backgroundColor:colors.shell},
-  percentage:{...typography.titleMd,color:colors.neutral,fontFamily:'Roboto-Medium',fontVariant:['tabular-nums']},
-  transferComplete:{borderColor:colors.success},
-  completeIcon:{backgroundColor:colors.surfaceAlt},
-  b6Facts:{backgroundColor:colors.shell,borderRadius:20},
-  b6FactLine:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',gap:8,
-    paddingVertical:8,borderBottomWidth:1,borderBottomColor:colors.border},
-  b6FileName:{...typography.labelLg,color:colors.neutral},
-  b6PickerCard:{borderRadius:20},
-  b6PickerBlock:{gap:8,paddingBottom:12,borderBottomWidth:1,borderBottomColor:colors.border},
-  b6SubmitBtn:{minHeight:48,borderRadius:24,backgroundColor:colors.primary,alignItems:'center',justifyContent:'center',paddingHorizontal:16},
-  b6SubmitBtnText:{...typography.bodyMd,fontFamily:'Roboto-Medium',color:colors.onPrimary,textAlign:'center'},
-  b6Disabled:{opacity:0.65},
-  b6TimelineBox:{gap:8},
-  b6TimelineItem:{flexDirection:'row',alignItems:'center',gap:10,padding:8,backgroundColor:colors.shell,borderRadius:12},
-  b6TimelineCopy:{flex:1,minWidth:0,gap:2},
-  activeStep:{color:colors.primary},
-  stepError:{...typography.caption,color:colors.error,lineHeight:20},
+const styles = StyleSheet.create({
+  card: { ...operatorAppearance.card, borderColor: colors.border, borderRadius: 20, marginBottom: 16, gap: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowCopy: { flex: 1, minWidth: 0, gap: 2 },
+  contextRow: { paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
+  heading: { ...typography.titleMd, fontFamily: 'Roboto-Medium', color: colors.neutral, flexShrink: 1 },
+  caption: { ...typography.caption, color: colors.secondary, lineHeight: 20 },
+  fileIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.shell, alignItems: 'center', justifyContent: 'center' },
+  fileRow: { flexDirection: 'row', gap: 12, alignItems: 'center', padding: 12, backgroundColor: colors.surfaceAlt, borderRadius: 10 },
+  fileName: { ...typography.labelLg, color: colors.neutral },
+  statusBlock: { gap: 6 },
+  statusHeading: { flex: 1, minWidth: 0 },
+  progressTrack: { height: 8, borderRadius: radius.full, backgroundColor: colors.border, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: radius.full, backgroundColor: colors.primary },
+  progressMetaRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  percentage: { ...typography.titleMd, color: colors.neutral, fontFamily: 'Roboto-Medium', fontVariant: ['tabular-nums'] },
+  error: { ...typography.bodyMd, color: colors.error },
+  changeFile: { minHeight: 48, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 12, overflow: 'hidden' },
+  chooseFile: {
+    minHeight: 48, paddingHorizontal: 12, paddingVertical: 8, flexDirection: 'row', gap: 4,
+    alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1,
+    borderColor: colors.border, backgroundColor: colors.shell, overflow: 'hidden',
+  },
+  chooseLabel: { ...typography.labelLg, color: colors.secondary, flexShrink: 1, textAlign: 'center' },
+  submitButton: {
+    minHeight: 48, borderRadius: 24, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: 16, paddingVertical: 8, overflow: 'hidden',
+  },
+  submitLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.onPrimary, textAlign: 'center' },
 });
