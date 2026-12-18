@@ -60,6 +60,9 @@ function screen(file, options = {}) {
   };
   const auth = Object.assign(selector=>selector({...h.getAuth(),...authMethods}), {getState:()=>({...h.getAuth(),...authMethods}),subscribe:h.subscribe});
   const params = options.params ?? { ...otpParams(), reportId: 'fixture-report' };
+  if (file.endsWith('/report-supplement.tsx')) {
+    h.api.getReporterProgressReal ??= async reportId => ({ reportId, supplementRequest: null, items: [], completed: 0, total: 0, complete: false });
+  }
   const seedOtp = async fixture => {
     const { submitRegistration, getRegistrationRecovery, endRegistrationOtp } = h.load('src/api/reporterRegistrationRecovery.ts');
     const old = getRegistrationRecovery();
@@ -150,7 +153,17 @@ function screen(file, options = {}) {
     if(name.endsWith('/store/auth'))return{useAuthStore:auth,buildUserFromActor:(actor,email,must)=>({...actor,role_code:actor.role_code??'REPORTER',phone_or_email:email,must_change_password:!!must})};
     if(name.endsWith('/api/client'))return{bareClient:h.client};
     if(name.endsWith('/api/authApi'))return{loginReal:options.login??(async()=>{throw Error('fixture not configured');}),extractProblemCode:e=>e?.code??'unknown'};
-    if(name.endsWith('/api/reporterApi'))return{...h.api,...options.api,extractProblemCode:e=>e?.code??'unknown'};
+    if(name.endsWith('/api/reporterApi')) {
+      const api = {...h.api,...options.api,extractProblemCode:e=>e?.code??'unknown'};
+      if (file.endsWith('/report-supplement.tsx')) {
+        const read = api.getOwnReportReal;
+        api.getOwnReportReal = async (...args) => {
+          const result = await read(...args);
+          return {...result, report: { routingStatus: 'UNASSIGNED', ...result.report }};
+        };
+      }
+      return api;
+    }
     if(name.endsWith('/api/reporterEvidencePreview'))return{openPrivateReportPreview:options.api?.openPrivateReportPreview};
     if(name.endsWith('/utils/crewEvidencePreviewTrace'))return{createCrewEvidencePreviewTrace:()=>undefined};
     if(name.endsWith('/api/idempotency'))return {getOrCreateCommandKey:()=> 'fixture-command-key',clearCommandKey(){}};

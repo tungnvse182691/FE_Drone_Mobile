@@ -13,7 +13,8 @@ test('supplement definitive first 412 supports explicit new command after fresh 
   await assert.rejects(st.getState().submitPendingDraft());
   const old = structuredClone(st.getState().pendingDraft);
   assert.equal(old.commandOutcome, 'REJECTED');
-  h.api.getOwnReportReal = async () => ({ report: { id: 'report', evidence: [] }, etag: '"v2"' });
+  h.api.getOwnReportReal = async () => ({ report: { id: 'report', evidence: [], routingStatus: 'UNASSIGNED' }, etag: '"v2"' });
+  h.api.getReporterProgressReal = async reportId => ({ reportId, supplementRequest: null });
   const fresh = await st.getState().renewSupplementDraft();
   assert.notEqual(fresh.commandKey, old.commandKey); assert.equal(fresh.ifMatch, '"v2"');
   assert.equal(fresh.request, undefined); assert.deepEqual(fresh.photos, old.photos);
@@ -46,7 +47,7 @@ test('rejection recovery requires matching report, absent sent evidence and stab
     const old = JSON.stringify(st.getState().pendingDraft);
     h.api.getOwnReportReal = async () => {
       if (variant === 'actor-switch') h.login('REPORTER', 'B');
-      return { report: { id: variant === 'wrong-id' ? 'other' : 'report', evidence: variant === 'present-evidence' ? st.getState().pendingDraft.request.evidence : [] }, etag: '"v2"' };
+      return { report: { id: variant === 'wrong-id' ? 'other' : 'report', routingStatus: 'UNASSIGNED', evidence: variant === 'present-evidence' ? st.getState().pendingDraft.request.evidence : [] }, etag: '"v2"' };
     };
     await assert.rejects(st.getState().renewSupplementDraft());
     if (variant !== 'actor-switch') assert.equal(JSON.stringify(st.getState().pendingDraft), old);
@@ -54,7 +55,7 @@ test('rejection recovery requires matching report, absent sent evidence and stab
   }
 });
 test('supplement UI explicitly renews a proven rejection without sending the new command', async () => {
-  const read = async () => ({ report: { id: 'fixture-report', evidence: [], createdAt: '2026-10-29' }, etag: '"v2"' });
+  const read = async () => ({ report: { id: 'fixture-report', evidence: [], createdAt: '2026-10-29', routingStatus: 'UNASSIGNED' }, etag: '"v2"' });
   const s = screen('app/(reporter)/report-supplement.tsx', { api: { getOwnReportReal: read }, pick: async () => ({ canceled: false, assets: [{ uri: 'content://test-provider/a.jpg', name: 'a.jpg', mimeType: 'image/jpeg' }] }) });
   s.h.login(); let posts = 0;
   s.h.api.submitReportSupplementReal = async () => { posts++; throw { status: 412, code: 'concurrency_conflict' }; };

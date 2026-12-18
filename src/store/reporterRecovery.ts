@@ -33,7 +33,15 @@ async function candidates() {
   assertReporterContext(context);
   const owned = rows.filter(({ payload: p }) => p && p.ownerId === context.ownerId &&
     p.provenance?.environment === context.environment && p.provenance.session);
-  const retired = new Set(owned.filter(({ payload }) => payload.retired).map(({ payload }) => payload.id));
+  const slots = new Map(owned.map(({ id, payload }) => [id, payload]));
+  const retired = new Set(owned.filter(({ payload }) => {
+    if (!payload.retired) return false;
+    if (!payload.replacementSlot || payload.resultReportId) return true;
+    // A crash after archival can leave the old command in the active slot.
+    // Keep recovery available until a different draft is saved in that slot.
+    const replacement = slots.get(payload.replacementSlot);
+    return Boolean(replacement && replacement.id !== payload.id);
+  }).map(({ payload }) => payload.id));
   return { context, rows: owned.filter(({ id, payload: p }) => !retired.has(p.id) && isActiveSlot(id, p) &&
     (isStartedReporterCommand(p) || (p.capturePolicy === REPORTER_CAPTURE_POLICY && (p.description.trim() || p.photos.length)))) };
 }

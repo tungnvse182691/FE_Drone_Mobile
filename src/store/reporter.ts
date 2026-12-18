@@ -10,7 +10,7 @@ import { useAuthStore } from './auth';
 import { useUploadsStore, reporterContext, assertReporterContext, uploadedRatio } from './uploads';
 import { isReporterSession, MAX_PHOTO_BYTES, sha256HexOfBytes, strongUploadETag, uploadFailureMessage, UPLOAD_FAILURE_STAGES, type UploadFailureStage } from '../api/uploads';
 import { REPORTER_PRIVATE_PLAINTEXT, reporterPhotoFailureMessage } from '../api/reporterLocalMedia';
-import { submitReportReal, submitReportSupplementReal, getOwnReportReal } from '../api/reporterApi';
+import { submitReportReal, submitReportSupplementReal, getOwnReportReal, getReporterProgressReal } from '../api/reporterApi';
 import { uuidv4 } from '../utils/uuid';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
@@ -50,7 +50,9 @@ export interface ReporterDraft {
   request?: CreateReporterReportRequestDto;
   resultReportId?: string;
   commandOutcome?: 'PREPARED' | 'UNKNOWN_OUTCOME' | 'REJECTED';
-  rejection?: { status: 412; code: 'concurrency_conflict' };
+  rejection?: { status: 412; code: 'concurrency_conflict' } | { status: 409; code: 'reference_scope_conflict' };
+  /** History write for a replacement is provisional until the active slot advances. */
+  replacementSlot?: string;
   retired?: boolean;
   submitRequested: boolean;
 }
@@ -196,8 +198,16 @@ export function reporterProgressLabel(progress: ReporterSubmissionProgress): str
   }
 }
 interface SubmissionOptions {
+  draftId?: string;
   isCurrent?: () => boolean;
   onProgress?: (progress: ReporterSubmissionProgress) => void;
+}
+
+interface SupplementReview {
+  draftId: string;
+  reportId: string;
+  requestId?: string;
+  isCurrent: () => boolean;
 }
 
 interface ReporterSessionState {
@@ -212,7 +222,7 @@ interface ReporterSessionState {
   savePendingDraft: (input: DraftInput | DraftDescriptionEdit) => Promise<ReporterDraft>;
   bindPendingDraft: () => Promise<ReporterDraft | null>;
   submitPendingDraft: (options?: SubmissionOptions) => Promise<string>;
-  renewSupplementDraft: () => Promise<ReporterDraft>;
+  renewSupplementDraft: (review?: SupplementReview) => Promise<ReporterDraft>;
   setEmail: (email: string) => void;
   markVerified: (email: string) => void;
   setPendingReport: (report: CreateReporterReportRequestDto | null, draftId?: string) => void;
@@ -276,8 +286,8 @@ export const useReporterStore = create<ReporterSessionState>()(
           return previous;
         }
         if (input.submitRequested && reportDescriptionError(description)) throw { code: 'validation_error', status: 400 };
-        if (previous?.supplementRequestId && input.supplementRequestId &&
-            previous.supplementRequestId !== input.supplementRequestId) throw { code: 'draft_locked' };
+        if (previous && input.targetReportId && previous.supplementRequestId !== input.supplementRequestId)
+          throw { code: 'draft_locked' };
         if (input.capturePolicy !== REPORTER_CAPTURE_POLICY) throw {code:'reporter_capture_invalid'};
         const capturePolicy = input.capturePolicy;
         if (capturePolicy === REPORTER_CAPTURE_POLICY) {
@@ -321,35 +331,52 @@ export const useReporterStore = create<ReporterSessionState>()(
         return draft;
         });
       },
-      renewSupplementDraft: () => {
+      renewSupplementDraft: (review) => {
         const context = reporterContext();
         return serializeDraft(async () => {
-          assertReporterContext(context);
+          const assertCurrent = () => {
+            assertReporterContext(context);
+            if (review?.isCurrent() === false) throw { code: 'submission_paused' };
+          };
+          assertCurrent();
           if (!context.ownerId || submission) throw { code: 'draft_locked' };
           const old = await readPending(context);
-          assertReporterContext(context);
-          if (!old?.targetReportId || old.supplementRequestId || !old.request || old.resultReportId || old.commandOutcome !== 'REJECTED' ||
-              old.rejection?.status !== 412 || old.rejection.code !== 'concurrency_conflict') throw { code: 'draft_locked' };
+          assertCurrent();
+          if (!old?.targetReportId || (review && (review.draftId !== old.id || review.reportId !== old.targetReportId)))
+            throw { code: 'draft_locked' };
+          const provenRejection = old.request && !old.resultReportId && old.commandOutcome === 'REJECTED' &&
+            old.rejection?.status === 412 && old.rejection.code === 'concurrency_conflict';
+          const requestId = review?.requestId;
+          const switchToRequest = Boolean(requestId && !old.supplementRequestId && (provenRejection || !isStartedReporterCommand(old)));
+          if (!switchToRequest && (!provenRejection || old.supplementRequestId !== requestId))
+            throw { code: 'draft_locked' };
           const found = await getOwnReportReal(old.targetReportId);
-          assertReporterContext(context);
+          assertCurrent();
           // Conservative append-only readback: any matching evidence may belong to
           // this command. Do not mint a second command when that lineage is ambiguous.
-          if (found.report.id !== old.targetReportId || !found.etag || !Array.isArray(found.report.evidence) ||
-              !old.request.evidence?.length || old.request.evidence.some(expected =>
-                found.report.evidence.some(actual => actual.fileId === expected.fileId && actual.fileVersion === expected.fileVersion)))
+          if (found.report.id !== old.targetReportId || found.report.routingStatus !== 'UNASSIGNED' || !found.etag ||
+              !Array.isArray(found.report.evidence) ||
+              (provenRejection && (!old.request?.evidence?.length || old.request.evidence.some(expected =>
+                found.report.evidence.some(actual => actual.fileId === expected.fileId && actual.fileVersion === expected.fileVersion)))))
             throw { code: 'draft_locked' };
           const version = strongUploadETag(found.etag);
-          if (version === strongUploadETag(old.ifMatch ?? '')) throw { code: 'draft_locked' };
+          if (provenRejection && version === strongUploadETag(old.ifMatch ?? '')) throw { code: 'draft_locked' };
+          const progress = await getReporterProgressReal(old.targetReportId);
+          assertCurrent();
+          if (progress.reportId !== old.targetReportId || progress.supplementRequest?.requestId !== requestId)
+            throw { code: 'draft_locked' };
           const db = await draftDb();
-          assertReporterContext(context);
+          assertCurrent();
           await saveDraft(db, `reporter-history-v1:${context.partition}:${old.id}`, 'reporter_pending_v1',
-            { ...old, retired: true } as unknown as Record<string, unknown>);
-          assertReporterContext(context);
+            { ...old, retired: true, replacementSlot: draftKey(context) } as unknown as Record<string, unknown>);
+          assertCurrent();
           const next: ReporterDraft = { id: uuidv4(), commandKey: uuidv4(), ownerId: old.ownerId,
-            provenance: { ...old.provenance }, description: old.description, photos: old.photos.map(p => ({ ...p })),
-            coords: old.coords, targetReportId: old.targetReportId, ifMatch: version, submitRequested: true };
+            provenance: { ...old.provenance }, description: switchToRequest ? '' : old.description,
+            photos: requestId ? [] : old.photos.map(p => ({ ...p })), coords: requestId ? null : old.coords,
+            targetReportId: old.targetReportId, supplementRequestId: requestId, ifMatch: version,
+            ...(requestId && { capturePolicy: REPORTER_CAPTURE_POLICY }), submitRequested: !requestId };
           await persistDraft(next, context);
-          assertReporterContext(context);
+          assertCurrent();
           set({ pendingDraft: next, pendingDraftId: next.id });
           return next;
         });
@@ -376,7 +403,9 @@ export const useReporterStore = create<ReporterSessionState>()(
           const auth = useAuthStore.getState();
           if (!isReporterSession(auth)) throw { code: 'auth_unauthorized', status: 401 };
           let draft = await get().bindPendingDraft();
+          assertActive();
           if (!draft || (!draft.request && draft.photos.length === 0)) throw { code: 'validation_error', status: 400 };
+          if (options.draftId && options.draftId !== draft.id) throw { code: 'draft_locked' };
           const r4Supplement = Boolean(draft.supplementRequestId);
           const requiresPrimaryPin = !draft.targetReportId || r4Supplement;
           if (draft.resultReportId && !draft.request?.evidence?.length)
@@ -390,7 +419,22 @@ export const useReporterStore = create<ReporterSessionState>()(
             if (primaryErr) throw { code: 'reporter_capture_invalid', status: 400, message: primaryErr };
           }
           if (!draft.request && reportDescriptionError(draft.description)) throw { code: 'validation_error', status: 400 };
+          if (!draft.resultReportId && draft.rejection?.code === 'reference_scope_conflict') throw draft.rejection;
           if (!draft.resultReportId && draft.commandOutcome === 'REJECTED') throw { status: 412, code: 'concurrency_conflict' };
+          if (draft.targetReportId && r4Supplement && draft.request && !draft.resultReportId &&
+              draft.commandOutcome !== 'PREPARED') {
+            // A missing W09 can be the effect of this very command. Revalidate
+            // ownership and lineage before asking BE for its guarded receipt.
+            const found = await getOwnReportReal(draft.targetReportId);
+            assertActive();
+            if (found.report.id !== draft.targetReportId || !found.etag) throw { code: 'draft_locked' };
+            const status = await getReporterProgressReal(draft.targetReportId);
+            assertActive();
+            const currentRequestId = status.supplementRequest?.requestId;
+            if (status.reportId !== draft.targetReportId || (currentRequestId && currentRequestId !== draft.supplementRequestId) ||
+                (!currentRequestId && strongUploadETag(found.etag) === strongUploadETag(draft.ifMatch ?? '')))
+              throw { code: 'draft_locked' };
+          }
           const assertOwner = () => assertReporterContext(context);
           assertOwner();
           const putDraft = async (next: ReporterDraft) => {
@@ -565,11 +609,15 @@ export const useReporterStore = create<ReporterSessionState>()(
             } catch (error) {
               assertOwner();
               const e = error as { status?: number; code?: string; response?: { status?: number; data?: { code?: string } } };
-              // Only an observed first-dispatch, declared precondition rejection
-              // proves no earlier unknown attempt exists. Legacy/timeout replay stays unknown.
-              if (draft.targetReportId && firstDispatch && (e.response?.status ?? e.status) === 412 &&
-                  (e.response?.data?.code ?? e.code) === 'concurrency_conflict')
+              const status = e.response?.status ?? e.status;
+              const code = e.response?.data?.code ?? e.code;
+              // An observed first rejection establishes the outcome. Rejections
+              // during receipt replay cannot settle an earlier unknown attempt.
+              if (draft.targetReportId && firstDispatch && status === 412 && code === 'concurrency_conflict')
                 await putDraft({ ...draft, commandOutcome: 'REJECTED', rejection: { status: 412, code: 'concurrency_conflict' } });
+              if (draft.targetReportId && status === 409 && code === 'reference_scope_conflict')
+                await putDraft({ ...draft, commandOutcome: firstDispatch ? 'REJECTED' : 'UNKNOWN_OUTCOME',
+                  rejection: { status: 409, code: 'reference_scope_conflict' } });
               throw { ...(error as object), stage: draft.targetReportId ? 'submitSupplement' : 'submitReport' };
             } finally { timing.submitMs = Date.now() - submitStarted; }
             if (draft.targetReportId && result.report.id !== draft.targetReportId) {
