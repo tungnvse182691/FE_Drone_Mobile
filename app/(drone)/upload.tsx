@@ -102,6 +102,10 @@ async function timeB6ScreenStep<T>(step: B6ScreenTimingStep, operation: () => Pr
   }
 }
 
+function waitForB6CoveragePoll(delayMs: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, delayMs));
+}
+
 function b6UploadFailureMessage(error: unknown): string {
   if (error instanceof DroneB6JournalError) {
     return error.message === 'b6_journal_busy'
@@ -185,6 +189,7 @@ export default function DroneUploadScreen() {
   const [b6AttachedClipId, setB6AttachedClipId] = useState<string | null>(null);
   const [b6OutcomeUnknown, setB6OutcomeUnknown] = useState(false);
   const [b6CoverageUnavailable, setB6CoverageUnavailable] = useState(false);
+  const [b6CoverageReading, setB6CoverageReading] = useState(false);
   const [b6DataScope, setB6DataScope] = useState(b6Scope.key);
   const [b6StatusMessage, setB6StatusMessage] = useState<string | null>(null);
   const [b6ErrorMessage, setB6ErrorMessage] = useState<string | null>(null);
@@ -192,9 +197,15 @@ export default function DroneUploadScreen() {
   const [b6RecoveryLoading, setB6RecoveryLoading] = useState(!b6MissingIdentity && hasNativeDroneB6Journal);
   const b6LockRef = useRef(false);
   const b6CoverageRead = useRef(0);
+  const b6CoveragePoll = useRef(0);
+  const [b6CoveragePollExhausted, setB6CoveragePollExhausted] = useState(false);
   const b6TransferAbort = useRef<AbortController | null>(null);
   useFocusEffect(useCallback(() => {
-    return () => { b6TransferAbort.current?.abort(); };
+    return () => {
+      b6TransferAbort.current?.abort();
+      b6CoveragePoll.current++;
+      b6CoverageRead.current++;
+    };
   }, [b6Scope.key]));
   const b6PendingAttach = useRef<AttachLegClipInputM18 | null>(null);
   const b6StaleAttach = useRef<AttachLegClipInputM18 | null>(null);
@@ -350,25 +361,59 @@ export default function DroneUploadScreen() {
     }
   };
 
-  const readB6Coverage = async () => {
+  const readB6Coverage = async (source: 'initial' | 'manual' | 'poll' = 'manual') => {
     if (!params.projectId || !params.missionId) return;
     const isCurrent = b6Scope.capture();
     if (!isCurrent()) return;
+    if (source === 'manual') {
+      b6CoveragePoll.current++;
+      setB6CoveragePollExhausted(false);
+    }
     const read = ++b6CoverageRead.current;
+    setB6CoverageReading(true);
     try {
       const coverage = await getDroneMissionCoverageM19(params.projectId, params.missionId);
       if (!isCurrent() || read !== b6CoverageRead.current) return;
       if (coverage.missionId !== params.missionId) throw new Error('b6_coverage_mission_changed');
       setB6Coverage(coverage);
       setB6CoverageUnavailable(false);
+      setB6CoveragePollExhausted(false);
       return coverage;
     } catch (error) {
       if (isCurrent() && read === b6CoverageRead.current) {
-        clearDeniedB6Coverage(error);
+        const status = (error as { response?: { status?: number } } | null)?.response?.status;
+        if (status === 401 || status === 403 || status === 404) {
+          b6CoveragePoll.current++;
+          setB6Coverage(null);
+        }
         setB6CoverageUnavailable(true);
       }
+    } finally {
+      if (isCurrent() && read === b6CoverageRead.current) setB6CoverageReading(false);
     }
   };
+
+  const pollB6Coverage = useCallback(async (initial: DroneMissionCoverageM19 | undefined, currentClipId?: string) => {
+    const isCurrent = b6Scope.capture();
+    const poll = ++b6CoveragePoll.current;
+    setB6CoveragePollExhausted(false);
+    let coverage = initial;
+    const expectedClipId = currentClipId ?? b6AttachedClipId;
+    if (!expectedClipId) return;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      if (!isCurrent() || poll !== b6CoveragePoll.current) return;
+      const leg = coverage?.legs.find(item => item.legId === b6LegId);
+      if (!leg || leg.clipId !== expectedClipId || !['CHECKING', 'VALIDATING'].includes(leg.state?.toUpperCase?.() ?? '')) return;
+      await waitForB6CoveragePoll(5000);
+      if (!isCurrent() || poll !== b6CoveragePoll.current) return;
+      coverage = await readB6Coverage('poll') ?? coverage;
+    }
+    const finalLeg = coverage?.legs.find(item => item.legId === b6LegId);
+    if (isCurrent() && poll === b6CoveragePoll.current && finalLeg?.clipId === expectedClipId &&
+        ['CHECKING', 'VALIDATING'].includes(finalLeg.state.toUpperCase())) {
+      setB6CoveragePollExhausted(true);
+    }
+  }, [b6AttachedClipId, b6LegId, b6Scope.capture, readB6Coverage]);
 
   const clearDeniedB6Coverage = (error: unknown) => {
     const status = (error as { response?: { status?: number } } | null)?.response?.status;
@@ -467,6 +512,7 @@ export default function DroneUploadScreen() {
         setB6AttachedClipId(clip.clipId);
         setB6AttachAccepted(true);
         setB6ErrorMessage(null);
+        void pollB6Coverage(coverage, clip.clipId);
         return 'accepted';
       }
       return matchesB6Binding(mission.data, request.geometryVersion, b6UploadTargetId || params.uploadTargetId || '') &&
@@ -538,7 +584,8 @@ export default function DroneUploadScreen() {
         (previous.request.replacesClipId ?? '') === (params.replacesClipId ?? '')
       ) {
         setB6AttachAccepted(true);
-        await readB6Coverage();
+        const coverage = await readB6Coverage();
+        void pollB6Coverage(coverage);
         return;
       }
       const dispatch = async (request: AttachLegClipInputM18, exactReplay: boolean, firstAttachment = false) => {
@@ -576,12 +623,14 @@ export default function DroneUploadScreen() {
         setB6OutcomeUnknown(false);
         setB6AttachedClipId(receipt.clipId);
         setB6AttachAccepted(true);
-        await readB6Coverage();
+        const coverage = await readB6Coverage();
+        void pollB6Coverage(coverage, receipt.clipId);
       };
       if (pending?.telemetryFileId) {
         setB6Stage('ATTACH');
         setB6ErrorMessage('Lệnh đã lưu có tệp GPS riêng. Vui lòng kiểm tra trạng thái clip của chặng.');
-        await readB6Coverage();
+        const coverage = await readB6Coverage();
+        void pollB6Coverage(coverage);
         return;
       }
       if (pending) {
@@ -758,6 +807,8 @@ export default function DroneUploadScreen() {
     ? (validCoverage
       ? 'Chưa cập nhật được độ phủ mới (đang giữ kết quả lần trước)'
       : 'Chưa tải được kết quả độ phủ')
+    : b6CoveragePollExhausted
+      ? 'Đang xử lý trên máy chủ. Cập nhật lại để kiểm tra.'
     : coverageComplete
       ? 'Đã xác nhận đủ độ phủ toàn tuyến'
       : validCurrentLeg
@@ -1006,12 +1057,14 @@ export default function DroneUploadScreen() {
               {!busy && <AnimatedPressable
                 testID="b6-refresh-coverage"
                 accessibilityRole="button"
-                accessibilityLabel="Kiểm tra độ phủ"
+                accessibilityLabel="Cập nhật kết quả độ phủ"
+                accessibilityState={{ busy: b6CoverageReading, disabled: b6CoverageReading }}
+                disabled={b6CoverageReading}
                 onPress={() => void readB6Coverage()}
                 android_ripple={{ color: operatorAppearance.pressed }}
                 style={b6AttachAccepted ? styles.submitButton : styles.chooseFile}
               >
-                <Text style={b6AttachAccepted ? styles.submitLabel : styles.chooseLabel}>Kiểm tra độ phủ</Text>
+                <Text style={b6AttachAccepted ? styles.submitLabel : styles.chooseLabel}>{b6CoverageReading ? 'Đang cập nhật…' : 'Cập nhật kết quả độ phủ'}</Text>
               </AnimatedPressable>}
             </Card>
           ) : null}

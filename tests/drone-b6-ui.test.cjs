@@ -519,6 +519,87 @@ test('B6.1 shows submitted and checked separately, copies the PM13 code, and clo
   s.unmount();
 });
 
+test('B6.1 refreshes M19 in place and renders VALIDATING without reloading M16', async () => {
+  let missionReads = 0;
+  let coverageReads = 0;
+  const s = drone('request-detail', {}, {
+    params: { projectId: P1, missionId: M1 },
+    modules: {
+      '../../src/api/droneB6Api': {
+        getDroneMissionDetailM16: async () => {
+          missionReads++;
+          return missionDetailFixture({
+            state: 'IN_PROGRESS',
+            clips: [{ legId: LEG1_ID, clipId: CLIP3_ID, videoFileId: REPLACEMENT_VIDEO_ID, state: 'VALIDATING' }],
+          });
+        },
+        getDroneMissionCoverageM19: async () => {
+          coverageReads++;
+          return { missionId: M1, legs: [{ legId: LEG1_ID, clipId: CLIP3_ID, state: 'VALIDATING', reason: null }], missingIntervals: [], complete: false };
+        },
+      },
+    },
+  });
+  s.render();
+  await s.flush();
+  const beforeMission = missionReads;
+  const beforeCoverage = coverageReads;
+  await s.tap('b6-refresh-coverage-detail');
+  await s.flush();
+  assert.equal(missionReads, beforeMission);
+  assert.equal(coverageReads, beforeCoverage + 1);
+  assert.match(allText(s), /Đang kiểm tra GPS/);
+  s.unmount();
+});
+
+test('B6.1 keeps the last M19 snapshot on a transient error, clears it on permission loss, and does not reuse a stale reason', async () => {
+  let coverageReads = 0;
+  const s = drone('request-detail', {}, {
+    params: { projectId: P1, missionId: M1 },
+    modules: {
+      '../../src/api/droneB6Api': {
+        getDroneMissionDetailM16: async () => missionDetailFixture({
+          state: 'IN_PROGRESS',
+          clips: [{ legId: LEG1_ID, clipId: CLIP3_ID, videoFileId: REPLACEMENT_VIDEO_ID, state: 'FAILED', reason: 'GPS_GAP' }],
+        }),
+        getDroneMissionCoverageM19: async () => {
+          coverageReads++;
+          if (coverageReads === 1) {
+          return { missionId: M1, legs: [{ legId: LEG1_ID, clipId: CLIP3_ID, state: 'GPS_GAP', reason: 'GPS_GAP' }], missingIntervals: [], complete: false };
+          }
+          if (coverageReads === 2) {
+            return { missionId: M1, legs: [{ legId: LEG1_ID, clipId: CLIP3_ID, state: 'FAILED', reason: null }], missingIntervals: [], complete: false };
+          }
+          if (coverageReads === 3) throw new Error('temporary_network_failure');
+          throw Object.assign(new Error('coverage_forbidden'), { response: { status: 403 } });
+        },
+      },
+    },
+  });
+
+  s.render();
+  await s.flush();
+  assert.match(allText(s), /Video thiếu GPS hợp lệ/);
+
+  await s.tap('b6-refresh-coverage-detail');
+  await s.flush();
+  assert.equal(coverageReads, 2);
+  assert.doesNotMatch(allText(s), /Video thiếu GPS hợp lệ/);
+
+  await s.tap('b6-refresh-coverage-detail');
+  await s.flush();
+  assert.equal(coverageReads, 3);
+  assert.match(allText(s), /Chưa cập nhật được độ phủ\. Đang hiển thị kết quả lần trước/);
+  assert.match(allText(s), /Cần bổ sung/);
+
+  await s.tap('b6-refresh-coverage-detail');
+  await s.flush();
+  assert.equal(coverageReads, 4);
+  assert.match(allText(s), /Bạn không còn quyền xem độ phủ/);
+  assert.doesNotMatch(allText(s), /Video thiếu GPS hợp lệ/);
+  s.unmount();
+});
+
 test('B6 M15 list and waiting sheet, and M16 detail hide invalid or missing mission codes', async () => {
   for (const missionCode of [M1, 'IO1AB', undefined]) {
     const requests = drone('requests', {}, { modules: {
@@ -1066,6 +1147,205 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
   assert.equal(m18Posts[1].input.videoFileId, SUBLEG_VIDEO_ID);
   assert.equal(m18Posts[1].input.geometryVersion, 'g-22m-v1');
   sSubLeg.unmount();
+});
+
+test('B6.1 M19 upload polling follows the current receipt clip and stops after a bounded number of reads', async () => {
+  const timers = [];
+  let coverageReads = 0;
+  const s = drone('upload', {}, {
+    timers: {
+      setTimeout: (run, ms) => { timers.push({ run, ms }); return run; },
+      clearTimeout: () => {},
+    },
+    pick: async () => ({
+      canceled: false,
+      assets: [{ uri: 'file:///sdcard/poll.mp4', name: 'poll.mp4', file: new File([originalMp4Bytes(10, 20)], 'poll.mp4'), mimeType: 'video/mp4' }],
+    }),
+    params: {
+      mode: 'b6', projectId: P1, missionId: M1, legId: LEG3_ID,
+      uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-22m-v1', etag: '"v3"',
+      supplementAction: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID,
+    },
+    modules: {
+      '../../src/api/droneB6Api': {
+        DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+        uploadB6MissionFileM25ToM29: async () => ({ uploadId: 'up-poll', fileId: REPLACEMENT_VIDEO_ID, version: 'f1' }),
+        getDroneMissionDetailM16: async () => ({ ...missionDetailFixture({
+          state: 'IN_PROGRESS',
+          clips: [{ legId: LEG3_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }],
+          supplements: [{ legId: LEG3_ID, action: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID }],
+        }), etag: '"v3"' }),
+        attachLegClipM18: async (_p, _m, legId) => ({
+          data: { clipId: 'clip-poll', legId, state: 'CHECKING', version: 'v4' },
+          etag: '"v4"', status: 202, acceptedPendingCheck: true,
+        }),
+        getDroneMissionCoverageM19: async () => {
+          coverageReads++;
+          const state = coverageReads >= 3 ? 'VERIFIED' : 'CHECKING';
+          return { missionId: M1, legs: [{ legId: LEG3_ID, clipId: 'clip-poll', state, reason: null }], missingIntervals: [], complete: state === 'VERIFIED' };
+        },
+        classifyDroneB6WriteError: (error) => ({ kind: 'UNKNOWN_OUTCOME', message: String(error) }),
+      },
+    },
+  });
+
+  s.render();
+  await s.flush();
+  await s.tap('b6-pick-video');
+  await s.flush();
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  assert.equal(coverageReads, 1, 'M19 is read once immediately after the M18 receipt');
+  assert.deepEqual(timers.map(timer => timer.ms), [5000]);
+
+  await timers.shift().run();
+  await s.flush();
+  assert.equal(coverageReads, 2);
+  assert.deepEqual(timers.map(timer => timer.ms), [5000]);
+  await timers.shift().run();
+  await s.flush();
+  assert.equal(coverageReads, 3);
+  assert.equal(timers.length, 0, 'Polling stops as soon as the current receipt clip is no longer pending');
+  s.unmount();
+
+  const exhaustedTimers = [];
+  let exhaustedReads = 0;
+  const exhausted = drone('upload', {}, {
+    timers: {
+      setTimeout: (run, ms) => { exhaustedTimers.push({ run, ms }); return run; },
+      clearTimeout: () => {},
+    },
+    pick: async () => ({
+      canceled: false,
+      assets: [{ uri: 'file:///sdcard/poll-exhausted.mp4', name: 'poll-exhausted.mp4', file: new File([originalMp4Bytes(10, 20)], 'poll-exhausted.mp4'), mimeType: 'video/mp4' }],
+    }),
+    params: {
+      mode: 'b6', projectId: P1, missionId: M1, legId: LEG3_ID,
+      uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-22m-v1', etag: '"v3"',
+      supplementAction: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID,
+    },
+    modules: {
+      '../../src/api/droneB6Api': {
+        DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+        uploadB6MissionFileM25ToM29: async () => ({ uploadId: 'up-poll-exhausted', fileId: REPLACEMENT_VIDEO_ID, version: 'f1' }),
+        getDroneMissionDetailM16: async () => ({ ...missionDetailFixture({
+          state: 'IN_PROGRESS',
+          clips: [{ legId: LEG3_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }],
+          supplements: [{ legId: LEG3_ID, action: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID }],
+        }), etag: '"v3"' }),
+        attachLegClipM18: async (_p, _m, legId) => ({
+          data: { clipId: 'clip-exhausted', legId, state: 'CHECKING', version: 'v4' },
+          etag: '"v4"', status: 202, acceptedPendingCheck: true,
+        }),
+        getDroneMissionCoverageM19: async () => {
+          exhaustedReads++;
+          return { missionId: M1, legs: [{ legId: LEG3_ID, clipId: 'clip-exhausted', state: 'CHECKING', reason: null }], missingIntervals: [], complete: false };
+        },
+        classifyDroneB6WriteError: (error) => ({ kind: 'UNKNOWN_OUTCOME', message: String(error) }),
+      },
+    },
+  });
+  exhausted.render();
+  await exhausted.flush();
+  await exhausted.tap('b6-pick-video');
+  await exhausted.flush();
+  await exhausted.tap('b6-submit-clip');
+  await exhausted.flush();
+  for (let attempt = 0; attempt < 12; attempt++) {
+    assert.equal(exhaustedTimers.length, 1);
+    await exhaustedTimers.shift().run();
+    await exhausted.flush();
+  }
+  assert.equal(exhaustedReads, 13, 'The initial read plus twelve bounded polls are the maximum');
+  assert.match(allText(exhausted), /Đang xử lý trên máy chủ/);
+  exhausted.unmount();
+});
+
+test('B6.1 M19 polling is cancelled by a manual read', async () => {
+  const timers = [];
+  let coverageReads = 0;
+  const s = drone('upload', {}, {
+    timers: {
+      setTimeout: (run, ms) => { timers.push({ run, ms }); return run; },
+      clearTimeout: () => {},
+    },
+    pick: async () => ({
+      canceled: false,
+      assets: [{ uri: 'file:///sdcard/cancel.mp4', name: 'cancel.mp4', file: new File([originalMp4Bytes(10, 20)], 'cancel.mp4'), mimeType: 'video/mp4' }],
+    }),
+    params: {
+      mode: 'b6', projectId: P1, missionId: M1, legId: LEG3_ID,
+      uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-22m-v1', etag: '"v3"',
+      supplementAction: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID,
+    },
+    modules: {
+      '../../src/api/droneB6Api': {
+        DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+        uploadB6MissionFileM25ToM29: async () => ({ uploadId: 'up-cancel', fileId: REPLACEMENT_VIDEO_ID, version: 'f1' }),
+        getDroneMissionDetailM16: async () => ({ ...missionDetailFixture({
+          state: 'IN_PROGRESS',
+          clips: [{ legId: LEG3_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }],
+          supplements: [{ legId: LEG3_ID, action: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID }],
+        }), etag: '"v3"' }),
+        attachLegClipM18: async (_p, _m, legId) => ({
+          data: { clipId: 'clip-cancel', legId, state: 'CHECKING', version: 'v4' },
+          etag: '"v4"', status: 202, acceptedPendingCheck: true,
+        }),
+        getDroneMissionCoverageM19: async () => {
+          coverageReads++;
+          return { missionId: M1, legs: [{ legId: LEG3_ID, clipId: 'clip-cancel', state: 'CHECKING', reason: null }], missingIntervals: [], complete: false };
+        },
+        classifyDroneB6WriteError: (error) => ({ kind: 'UNKNOWN_OUTCOME', message: String(error) }),
+      },
+    },
+  });
+  s.render();
+  await s.flush();
+  await s.tap('b6-pick-video');
+  await s.flush();
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  const staleTimer = timers.shift();
+  assert.ok(staleTimer);
+  await s.tap('b6-refresh-coverage');
+  await s.flush();
+  const readsAfterManualRefresh = coverageReads;
+  await staleTimer.run();
+  await s.flush();
+  assert.equal(coverageReads, readsAfterManualRefresh, 'A timer invalidated by manual refresh must not issue another M19 read');
+  s.unmount();
+});
+
+test('B6.1 M19 polling is cancelled when the upload screen loses focus', async () => {
+  const timers = [];
+  let coverageReads = 0;
+  const s = drone('upload', {}, {
+    timers: { setTimeout: (run, ms) => { timers.push({ run, ms }); return run; }, clearTimeout: () => {} },
+    pick: async () => ({ canceled: false, assets: [{ uri: 'file:///sdcard/blur.mp4', name: 'blur.mp4', file: new File([originalMp4Bytes(10, 20)], 'blur.mp4'), mimeType: 'video/mp4' }] }),
+    params: { mode: 'b6', projectId: P1, missionId: M1, legId: LEG3_ID, uploadTargetId: UPLOAD_TARGET_ID, geometryVersion: 'g-22m-v1', etag: '"v3"', supplementAction: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID },
+    modules: { '../../src/api/droneB6Api': {
+      DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
+      uploadB6MissionFileM25ToM29: async () => ({ uploadId: 'up-blur', fileId: REPLACEMENT_VIDEO_ID, version: 'f1' }),
+      getDroneMissionDetailM16: async () => ({ ...missionDetailFixture({ state: 'IN_PROGRESS', clips: [{ legId: LEG3_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }], supplements: [{ legId: LEG3_ID, action: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID }] }), etag: '"v3"' }),
+      attachLegClipM18: async (_p, _m, legId) => ({ data: { clipId: 'clip-blur', legId, state: 'CHECKING', version: 'v4' }, etag: '"v4"', status: 202, acceptedPendingCheck: true }),
+      getDroneMissionCoverageM19: async () => { coverageReads++; return { missionId: M1, legs: [{ legId: LEG3_ID, clipId: 'clip-blur', state: 'CHECKING', reason: null }], missingIntervals: [], complete: false }; },
+      classifyDroneB6WriteError: (error) => ({ kind: 'UNKNOWN_OUTCOME', message: String(error) }),
+    } },
+  });
+  s.render();
+  await s.flush();
+  await s.tap('b6-pick-video');
+  await s.flush();
+  await s.tap('b6-submit-clip');
+  await s.flush();
+  const staleTimer = timers.shift();
+  assert.ok(staleTimer);
+  const readsBeforeBlur = coverageReads;
+  s.blur();
+  await staleTimer.run();
+  await s.flush();
+  assert.equal(coverageReads, readsBeforeBlur, 'Leaving the screen must cancel a pending M19 poll');
+  s.unmount();
 });
 
 test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuses Idempotency-Key after UNKNOWN_OUTCOME lost response', async (t) => {

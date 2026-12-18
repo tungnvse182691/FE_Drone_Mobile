@@ -92,12 +92,18 @@ export default function DroneRequestDetailScreen() {
   const [b6Mission, setB6Mission] = useState<DroneMissionDetailM16 | null>(null);
   const [b6Etag, setB6Etag] = useState<string>('');
   const [b6Coverage, setB6Coverage] = useState<DroneMissionCoverageM19 | null>(null);
+  const [b6CoverageReading, setB6CoverageReading] = useState(false);
+  const [b6CoverageError, setB6CoverageError] = useState<string | null>(null);
+  const [b6CoverageDenied, setB6CoverageDenied] = useState(false);
+  const [b6CoverageUpdatedAt, setB6CoverageUpdatedAt] = useState<number | null>(null);
+  const b6CoverageRef = useRef<DroneMissionCoverageM19 | null>(null);
   const [b6Drones, setB6Drones] = useState<EligibleDroneM32[]>([]);
   const [b6DroneCursor, setB6DroneCursor] = useState<string | null>(null);
   const [b6DronesLoading, setB6DronesLoading] = useState(false);
   const [b6DronesError, setB6DronesError] = useState(false);
   const b6DronePageInFlight = useRef<number | null>(null);
   const b6SeenDroneCursors = useRef(new Set<string>());
+  const b6CoverageRead = useRef(0);
   const [b6SelectedDroneId, setB6SelectedDroneId] = useState<string | null>(null);
   const [b6SelectedLegId, setB6SelectedLegId] = useState<string | null>(null);
   const [b6DeclineReason, setB6DeclineReason] = useState('');
@@ -142,16 +148,60 @@ export default function DroneRequestDetailScreen() {
     }
   }, [b6ProjectId, b6MissionId, b6Scope.capture]);
 
+  const readB6Coverage = useCallback(async (missionRequest?: number, source: 'initial' | 'manual' = 'manual') => {
+    if (!hasMission || !b6ProjectId || !b6MissionId) return;
+    const isCurrent = b6Scope.capture();
+    const coverageRequest = ++b6CoverageRead.current;
+    if (source === 'manual') setB6CoverageError(null);
+    if (!isCurrent() || (missionRequest !== undefined && missionRequest !== b6Serial.current)) return;
+    setB6CoverageReading(true);
+    try {
+      const coverage = await getDroneMissionCoverageM19(b6ProjectId, b6MissionId);
+      if (!isCurrent() || coverageRequest !== b6CoverageRead.current ||
+          (missionRequest !== undefined && missionRequest !== b6Serial.current)) return;
+      if (coverage.missionId !== b6MissionId) throw new Error('b6_coverage_mission_changed');
+      b6CoverageRef.current = coverage;
+      setB6Coverage(coverage);
+      setB6CoverageDenied(false);
+      setB6CoverageError(null);
+      setB6CoverageUpdatedAt(Date.now());
+      return coverage;
+    } catch (error) {
+      if (!isCurrent() || coverageRequest !== b6CoverageRead.current ||
+          (missionRequest !== undefined && missionRequest !== b6Serial.current)) return;
+      const status = (error as { response?: { status?: number } } | null)?.response?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        b6CoverageRef.current = null;
+        setB6Coverage(null);
+        setB6CoverageDenied(true);
+        setB6CoverageError('Bạn không còn quyền xem độ phủ của chuyến bay này.');
+      } else {
+        setB6CoverageError(b6CoverageRef.current ? 'Chưa cập nhật được độ phủ. Đang hiển thị kết quả lần trước.' : 'Chưa cập nhật được độ phủ. Vui lòng thử lại.');
+      }
+    } finally {
+      if (isCurrent() && coverageRequest === b6CoverageRead.current &&
+          (missionRequest === undefined || missionRequest === b6Serial.current)) {
+        setB6CoverageReading(false);
+      }
+    }
+  }, [b6MissionId, b6ProjectId, b6Scope.capture, hasMission]);
+
   const loadB6Mission = useCallback(async () => {
     if (!hasMission || !b6ProjectId || !b6MissionId) return;
     const isCurrent = b6Scope.capture();
     const request = ++b6Serial.current;
+    b6CoverageRead.current++;
     if (!isCurrent()) return;
     setB6Preview(null);
     setB6Loading(true);
     setB6Error(null);
     setB6Etag('');
     setB6Coverage(null);
+    b6CoverageRef.current = null;
+    setB6CoverageReading(false);
+    setB6CoverageError(null);
+    setB6CoverageDenied(false);
+    setB6CoverageUpdatedAt(null);
     setB6Drones([]);
     setB6DroneCursor(null);
     setB6DronesLoading(false);
@@ -216,12 +266,7 @@ export default function DroneRequestDetailScreen() {
       if (B6_OFFERED_STATES.has(detail.data.state?.toUpperCase())) {
         void loadB6Drones(null, request);
       }
-      try {
-        const cov = await getDroneMissionCoverageM19(b6ProjectId, b6MissionId);
-        if (isCurrent() && request === b6Serial.current) setB6Coverage(cov);
-      } catch {
-        if (isCurrent() && request === b6Serial.current) setB6Coverage(null);
-      }
+      await readB6Coverage(request, 'initial');
     } catch {
       if (!isCurrent() || request !== b6Serial.current) return;
       setB6Mission(null);
@@ -229,7 +274,7 @@ export default function DroneRequestDetailScreen() {
     } finally {
       if (isCurrent() && request === b6Serial.current) setB6Loading(false);
     }
-  }, [hasMission, b6ProjectId, b6MissionId, b6Scope.capture, b6Scope.key, loadB6Drones, recoveryLegId]);
+  }, [hasMission, b6ProjectId, b6MissionId, b6Scope.capture, b6Scope.key, loadB6Drones, readB6Coverage, recoveryLegId]);
 
   useFocusEffect(useCallback(() => {
     if (!hasMission) return;
@@ -436,6 +481,12 @@ export default function DroneRequestDetailScreen() {
   );
   const { submitted, checked } = b6Mission ? getDroneB6ClipCounts(b6Mission, b6Coverage) : { submitted: 0, checked: 0 };
   const totalLegs = b6Mission?.legs.length ?? 0;
+  const coveragePending = Boolean(b6Coverage?.legs.some((leg) => ['CHECKING', 'VALIDATING'].includes(leg.state.toUpperCase())));
+  const coverageFailure = Boolean(b6Coverage?.legs.some((leg) => ['GPS_GAP', 'SUPPLEMENT_REQUIRED', 'NEEDS_SUPPLEMENT', 'NEEDS_REPLACEMENT', 'FAILED', 'REJECTED'].includes(leg.state.toUpperCase())));
+  const coverageNeedsAction = Boolean(
+    !coveragePending && b6Coverage && submitted > 0 &&
+    (Boolean(b6Mission?.supplements.length) || coverageFailure || (submitted === totalLegs && b6Coverage.missingIntervals.length > 0)),
+  );
   const hasPositionPlan = b6Mission?.planMode === 'MISSION_POSITIONS';
   const selectedDroneName = b6Mission?.droneName?.trim()
     || (canRespond && b6Drones.find(drone => drone.droneId === b6SelectedDroneId)?.displayName)
@@ -469,7 +520,9 @@ export default function DroneRequestDetailScreen() {
       title:
         totalLegs > 0 && submitted === totalLegs
           ? '2. Đã nộp đủ các chặng'
-          : (b6Coverage?.missingIntervals.length ?? 0) > 0
+          : coveragePending
+            ? '2. Đang kiểm tra độ phủ'
+            : coverageNeedsAction
             ? '2. Nộp bù chặng thiếu độ phủ'
             : '2. Bay & nộp clip từng chặng',
       sub: `${submitted}/${totalLegs} clip đã nộp`,
@@ -793,15 +846,22 @@ export default function DroneRequestDetailScreen() {
               <Text style={[typography.titleMd, styles.sectionTitle]}>{`Các chặng trên tuyến (${totalLegs})`}</Text>
               {!canRespond && !isDeclinedOrCancelled ? (
                 <AnimatedPressable
+                  testID="b6-refresh-coverage-detail"
                   accessibilityRole="button"
-                  accessibilityLabel="Kiểm tra độ phủ"
-                  onPress={() => void loadB6Mission()}
+                  accessibilityLabel="Cập nhật kết quả độ phủ"
+                  disabled={b6CoverageReading}
+                  accessibilityState={{ busy: b6CoverageReading, disabled: b6CoverageReading }}
+                  onPress={() => void readB6Coverage()}
                   style={styles.b6ExpandBtn}
                 >
-                  <Text style={styles.b6ExpandText}>Kiểm tra độ phủ</Text>
+                  <Text style={styles.b6ExpandText}>{b6CoverageReading ? 'Đang cập nhật…' : 'Cập nhật kết quả độ phủ'}</Text>
                 </AnimatedPressable>
               ) : null}
             </View>
+            <Text testID="b6-coverage-status" accessibilityLiveRegion="polite" style={styles.techNote}>
+              {b6CoverageError
+                ?? (b6CoverageUpdatedAt ? `Cập nhật lúc ${formatOptionalDateTime(new Date(b6CoverageUpdatedAt).toISOString(), 'vừa xong')}` : b6CoverageDenied ? 'Không có quyền xem độ phủ.' : 'Chưa có kết quả độ phủ.')}
+            </Text>
             {recoveryLegId && !b6Mission.legs.some(leg => leg.legId === recoveryLegId) ? (
               <Text style={styles.techNote}>Chặng đã lưu không còn trong chuyến hiện tại. Tiến trình trên máy vẫn được giữ.</Text>
             ) : null}
@@ -818,7 +878,7 @@ export default function DroneRequestDetailScreen() {
                 const recoverPendingClip = b6RecoveryLegs.includes(leg.legId);
                 const uploadLabel = recoverPendingClip ? 'Kiểm tra lại yêu cầu'
                   : upload?.action === 'REPLACE_VIDEO' ? 'Thay MP4 của chặng' : 'Tải & gắn clip chặng này';
-                const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason ?? clip?.reason);
+                const clipDescription = describeDroneB6Clip(covLeg ? covLeg.state : clip?.state, covLeg ? covLeg.reason : clip?.reason);
                 const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg, b6MiniGeometry?.totalLengthM);
                 const isSelected = b6SelectedLeg?.legId === leg.legId;
                 return (
