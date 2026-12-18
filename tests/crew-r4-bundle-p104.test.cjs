@@ -50,7 +50,7 @@ function createSqlitePort(dbPath) {
   };
 }
 
-function loadBundleStore(secureStore = new Map()) {
+function loadBundleStore(secureStore = new Map(), { imports = [], readBytes = async uri => fs.promises.readFile(uri) } = {}) {
   const rel = 'src/api/crewTaskR4BundleStore.ts';
   const js = ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', rel), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
@@ -63,6 +63,7 @@ function loadBundleStore(secureStore = new Map()) {
     TextEncoder,
     Buffer,
     require: (name) => {
+      imports.push(name);
       if (name === '../offline/database') {
         return {
           openDatabase: () => { throw new Error('use injected sqlite port in node tests'); },
@@ -73,8 +74,17 @@ function loadBundleStore(secureStore = new Map()) {
         getItemAsync: async key => secureStore.get(key) ?? null,
         setItemAsync: async (key, value) => { secureStore.set(key, value); },
       };
-      if (name === 'node:fs' || name === 'fs') return fs;
-      if (name === 'node:crypto' || name === 'crypto') return crypto;
+      if (name === 'expo-file-system') return {
+        File: class {
+          constructor(uri) { this.uri = uri; }
+          get exists() { return fs.statSync(this.uri, { throwIfNoEntry: false })?.isFile() ?? false; }
+          bytes() { return readBytes(this.uri); }
+        },
+      };
+      if (name === 'expo-crypto') return {
+        CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+        digest: async (_algorithm, bytes) => Uint8Array.from(crypto.createHash('sha256').update(bytes).digest()).buffer,
+      };
       throw new Error(`Unexpected import: ${name}`);
     },
   }, { filename: rel });
@@ -399,12 +409,18 @@ test('P0-02: stale M05 round/version, big-endian Int64 ordering, same-version co
   assert.equal(current.bundle.snapshotId, r2v258.snapshotId);
 });
 
-test('P0-02: default readCrewR4OfflineBundle verifies real file existence & SHA-256 without optional flags (missing/tampered -> INCOMPLETE)', async (t) => {
+test('Metro-safe default file verification uses Expo after restart and fails closed on bad disk bytes', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-p002-file-'));
   const dbPath = path.join(tmpDir, 'roadguard.db');
-  const store = loadBundleStore();
+  const imports = [];
+  let unreadable = false;
+  const runtime = { imports, readBytes: async uri => {
+    if (unreadable) throw Error('EACCES');
+    return fs.promises.readFile(uri);
+  } };
+  const store = loadBundleStore(undefined, runtime);
   const scope = store.buildCrewR4AccountScope({ environment: 'http://sandbox.local', actorId: CREW_A, role: 'REPAIR_CREW' });
-  const port = createSqlitePort(dbPath);
+  let port = createSqlitePort(dbPath);
   t.after(() => {
     try { port.close(); } catch {}
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -432,22 +448,36 @@ test('P0-02: default readCrewR4OfflineBundle verifies real file existence & SHA-
     sha256Bytes,
   });
 
-  // 1. Default read with intact real file -> OFFLINE_READY
-  const intact = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  port.close();
+  port = createSqlitePort(dbPath);
+  const restarted = loadBundleStore(undefined, runtime);
+  const read = () => restarted.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  const intact = await read();
   assert.equal(intact.readinessStatus, 'OFFLINE_READY');
   assert.equal(intact.offlineReady, true);
 
   // 2. Tamper file on disk -> default read MUST detect checksum mismatch -> INCOMPLETE
-  fs.writeFileSync(realPath, Buffer.from('tampered-bytes'));
-  const tampered = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  const changed = Buffer.from(bytes);
+  changed[0] ^= 1;
+  fs.writeFileSync(realPath, changed);
+  const tampered = await read();
   assert.equal(tampered.readinessStatus, 'INCOMPLETE');
   assert.equal(tampered.offlineReady, false);
+  assert.deepEqual(Array.from(tampered.mismatchedFileIds), [FILE_REF_1]);
 
-  // 3. Delete file on disk -> default read MUST detect missing file -> INCOMPLETE
+  unreadable = true;
+  const noAccess = await read();
+  assert.equal(noAccess.offlineReady, false);
+  assert.deepEqual(Array.from(noAccess.mismatchedFileIds), []);
+  assert.deepEqual(Array.from(noAccess.missingFileIds), [FILE_REF_1]);
+  unreadable = false;
   fs.unlinkSync(realPath);
-  const deleted = await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+  const deleted = await read();
   assert.equal(deleted.readinessStatus, 'INCOMPLETE');
   assert.equal(deleted.offlineReady, false);
+  assert.ok(imports.includes('expo-file-system'));
+  assert.ok(imports.includes('expo-crypto'));
+  assert.deepEqual(imports.filter(name => /^(node:|fs$|crypto$)/.test(name)), []);
 });
 
 test('P0-02: concurrent valid M06 downloads do not clobber each other and assignment/environment isolation is preserved', async (t) => {

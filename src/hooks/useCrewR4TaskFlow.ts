@@ -388,7 +388,7 @@ export interface AcceptAndReconcileResult {
   etag: string | null;
   reconciledFromM02: boolean;
   device?: CrewR4ResolvedDevice;
-  readPreparedEvidence?: (fileId: string, checksum: string) => Promise<Uint8Array | null>;
+  readPreparedEvidence?: (fileId: string) => Promise<Uint8Array | null>;
 }
 
 interface CrewAcceptAttempt {
@@ -558,7 +558,7 @@ export async function acceptAndReconcileCrewTaskR4(
       }
       return {
         task, etag: res.etag, reconciledFromM02: false, device,
-        readPreparedEvidence: activationKey ? async (fileId, checksum) => {
+        readPreparedEvidence: activationKey ? async (fileId) => {
           assertCurrent();
           const prepared = request.preparedFiles.find(file => file.fileId === fileId.toLowerCase());
           if (!prepared) return null;
@@ -568,7 +568,7 @@ export async function acceptAndReconcileCrewTaskR4(
             assertCurrent();
             const bytes = await decryptCrewR4PreparedEvidence(ciphertext, activationKey);
             assertCurrent();
-            return await sha256BytesStrict(bytes) === checksum.trim().toLowerCase() ? bytes : null;
+            return bytes; // The bundle store verifies the plaintext against current M06 metadata.
           } catch {
             assertCurrent();
             return null; // M06 can serve the accepted reference if local activation is unavailable.
@@ -699,7 +699,7 @@ function buildCrewR4OfflineNotice(offline: CrewR4OfflineState): string {
 
 /**
  * Fetches M05 bundle + M06 reference evidence and persists them atomically through
- * `crewTaskR4BundleStore.ts` using strict raw-byte SHA-256 and SDK 58/Node file storage by default.
+ * `crewTaskR4BundleStore.ts` using strict raw-byte SHA-256 and the Expo File API by default.
  * Safe to re-run when already accepted and bundle is INCOMPLETE (never calls M03).
  */
 export async function prepareCrewTaskBundleOfflineR4(

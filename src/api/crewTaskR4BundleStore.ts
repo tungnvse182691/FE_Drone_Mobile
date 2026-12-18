@@ -74,7 +74,7 @@ export interface CrewR4EvidenceSyncDeps {
     fileId: string,
   ) => Promise<M06EvidenceDownloadResponse>;
   downloadBytes: (contentUrl: string, context: { projectId: string; taskId: string; fileId: string }) => Promise<Uint8Array>;
-  readPreparedEvidence?: (fileId: string, checksum: string) => Promise<Uint8Array | null>;
+  readPreparedEvidence?: (fileId: string) => Promise<Uint8Array | null>;
   onProgress?: (verified: number, total: number) => void;
   assertCurrent?: () => void;
   writeLocalFile: (fileId: string, bytes: Uint8Array, mediaType: string) => Promise<string>;
@@ -753,64 +753,15 @@ async function defaultVerifyLocalFileStatus(
 ): Promise<LocalFileVerifyStatus> {
   if (!localPath || !expectedSha256) return 'MISSING';
   const expected = expectedSha256.toLowerCase();
-  const dynamicRequire = typeof require === 'function' ? require : null;
-
-  // 1. Node runtime (tests / CLI): read real file bytes + verify SHA-256 content match.
   try {
-    if (dynamicRequire) {
-      const nodeFs = dynamicRequire('node:fs') as {
-        existsSync?: (p: string) => boolean;
-        statSync?: (p: string) => { isFile(): boolean };
-        readFileSync?: (p: string) => Uint8Array;
-      };
-      if (
-        nodeFs &&
-        typeof nodeFs.existsSync === 'function' &&
-        typeof nodeFs.statSync === 'function' &&
-        typeof nodeFs.readFileSync === 'function'
-      ) {
-        if (!nodeFs.existsSync(localPath)) return 'MISSING';
-        const stat = nodeFs.statSync(localPath);
-        if (!stat.isFile()) return 'MISSING';
-        const bytes = nodeFs.readFileSync(localPath);
-        const actual = await sha256BytesStrict(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-        return actual === expected ? 'OK' : 'CHECKSUM_MISMATCH';
-      }
-    }
+    const { File } = require('expo-file-system') as typeof import('expo-file-system');
+    const file = new File(localPath);
+    if (!file.exists) return 'MISSING';
+    const actual = await sha256BytesStrict(await file.bytes());
+    return actual === expected ? 'OK' : 'CHECKSUM_MISMATCH';
   } catch {
-    // Not running under Node or fs unavailable; try Expo FileSystem SDK 58 File API next.
+    return 'READ_ERROR';
   }
-
-  // 2. React Native / Expo SDK 58 runtime: use `File` class to read real bytes and verify SHA-256.
-  try {
-    const expoFs = require('expo-file-system') as
-      | {
-          File?: new (uri: string) => {
-            exists?: boolean;
-            bytes?: () => Promise<Uint8Array>;
-            arrayBuffer?: () => Promise<ArrayBuffer>;
-          };
-        }
-      | undefined;
-    if (expoFs && typeof expoFs.File === 'function') {
-      const file = new expoFs.File(localPath);
-      if (!file.exists) return 'MISSING';
-      let bytes: Uint8Array | null = null;
-      if (typeof file.bytes === 'function') {
-        bytes = await file.bytes();
-      } else if (typeof file.arrayBuffer === 'function') {
-        bytes = new Uint8Array(await file.arrayBuffer());
-      }
-      if (!bytes) return 'READ_ERROR';
-      const actual = await sha256BytesStrict(bytes);
-      return actual === expected ? 'OK' : 'CHECKSUM_MISMATCH';
-    }
-  } catch {
-    // expo-file-system File API unavailable.
-  }
-
-  // 3. Fail closed: never claim OFFLINE_READY when file bytes & checksum cannot be verified.
-  return 'READ_ERROR';
 }
 
 async function defaultVerifyLocalFile(localPath: string, expectedSha256: string): Promise<boolean> {
@@ -1053,21 +1004,24 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       };
       const renewed = Date.parse(meta.expiresAt) <= Date.now();
       if (renewed) meta = await refresh();
-      let bytes: Uint8Array;
-      try {
-        const prepared = await deps.readPreparedEvidence?.(ref.fileId, meta.checksumSha256);
-        check();
-        bytes = prepared ?? await deps.downloadBytes(meta.contentUrl, context);
-      } catch (error) {
-        // The controller masks expired proofs as 404. An authenticated metadata
-        // read checks permission again. A second failure never loops.
-        if (renewed || statusOf(error) !== 404) throw error;
-        meta = await refresh();
-        bytes = await deps.downloadBytes(meta.contentUrl, context);
-      }
+      let expectedHash = normalizeSha256(meta.checksumSha256);
+      let bytes = expectedHash ? await deps.readPreparedEvidence?.(ref.fileId) : null;
       check();
-      const expectedHash = normalizeSha256(meta.checksumSha256);
-      const actualHash = normalizeSha256(await deps.sha256Bytes(bytes));
+      let actualHash = bytes?.byteLength ? normalizeSha256(await deps.sha256Bytes(bytes)) : null;
+      check();
+      if (!bytes?.byteLength || actualHash !== expectedHash) {
+        try {
+          bytes = await deps.downloadBytes(meta.contentUrl, context);
+        } catch (error) {
+          // A 404 can mean the proof expired. M06 checks authority again and renews it once.
+          if (renewed || statusOf(error) !== 404) throw error;
+          meta = await refresh();
+          bytes = await deps.downloadBytes(meta.contentUrl, context);
+        }
+        check();
+        expectedHash = normalizeSha256(meta.checksumSha256);
+        actualHash = normalizeSha256(await deps.sha256Bytes(bytes));
+      }
       check();
       if (!expectedHash || !bytes.byteLength || expectedHash !== actualHash) {
         mismatchedFileIds.push(ref.fileId);
@@ -1104,6 +1058,7 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       fileExists: deps.fileExists,
       verifyFile: deps.verifyFile,
     });
+    check();
 
     const failedDownloads = new Set([...(current.mismatchedFileIds ?? []), ...mismatchedFileIds]);
     const persistedMismatches = readiness.missingFileIds.filter(id => failedDownloads.has(id));

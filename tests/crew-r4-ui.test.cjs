@@ -296,13 +296,11 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name === 'react') return { ...react, default: react };
         if (name === 'react-native') return native;
         if (name === 'axios') return axios;
-        if (name === 'node:fs') return fs;
         if (name === 'node:os') return os;
         if (name === 'node:path') return path;
         if (name === 'node:crypto') return crypto;
         if (name === 'expo-file-system') {
           if (harnessOpts.expoFsMock) return harnessOpts.expoFsMock;
-          if (!harnessOpts.documentPath) return {};
           return {
             Paths: { document: harnessOpts.documentPath },
             Directory: class {
@@ -314,6 +312,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
               constructor(parent, name) { this.uri = name ? path.join(parent.uri, name) : parent; }
               get exists() { return fs.existsSync(this.uri); }
               write(bytes) { fs.writeFileSync(this.uri, bytes); }
+              async bytes() { return fs.readFileSync(this.uri); }
               async arrayBuffer() { const bytes = fs.readFileSync(this.uri); return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); }
             },
           };
@@ -322,7 +321,8 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name === 'expo-secure-store') return harnessOpts.secureStore ?? {
           getItemAsync: async () => null, setItemAsync: async () => {},
         };
-        if (name === 'expo-crypto') return { CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digestStringAsync: async () => 'a'.repeat(64) };
+        if (name === 'expo-crypto') return harnessOpts.expoCryptoMock ??
+          { CryptoDigestAlgorithm: { SHA256: 'SHA-256' }, digestStringAsync: async () => 'a'.repeat(64) };
         if (name === '../offline/database' || name.endsWith('/offline/database')) {
           if (harnessOpts.openSqlite) {
             return { openDatabase: harnessOpts.openSqlite, initDatabase: async () => {} };
@@ -773,6 +773,142 @@ test('[MOCK][M03] prepares all M05/M06 evidence before M03, replays the same dur
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('[FIELD] one reference is prepared before M03 and decrypted once without redundant plaintext hashing', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+  const stats = new Map();
+  let phase = 'before-M03';
+  let networkDown = false;
+  let accepted = false;
+  let preparedCiphertext;
+  let plaintextOnDisk;
+  const measured = (step, operation) => {
+    const key = phase + '/' + step;
+    const statsForStep = stats.get(key) ?? { count: 0, ms: 0 };
+    stats.set(key, statsForStep);
+    statsForStep.count++;
+    const start = performance.now();
+    return Promise.resolve().then(operation).finally(() => { statsForStep.ms += performance.now() - start; });
+  };
+  const port = {
+    execAsync: async sql => db.exec(sql),
+    runAsync: (sql, ...args) => measured('sqlite-write', () => db.prepare(sql).run(...args)),
+    getFirstAsync: (sql, ...args) => measured('sqlite-read', () => db.prepare(sql).get(...args) ?? null),
+    getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args),
+  };
+  const raw = new Uint8Array(256 * 1024).fill(7);
+  const ciphertext = new Uint8Array(raw.length + 28).fill(8);
+  let localPlaintext = raw;
+  const hash = crypto.createHash('sha256').update(raw).digest('hex');
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const evidenceUrl = taskUrl + '/evidence/' + REF_FILE_1;
+  const contentUrl = evidenceUrl + '/content?proof=fixture';
+  const offer = makeR4TaskSummary({ kind: 'FIELD' });
+  const task = { ...offer, state: 'ACCEPTED', version: 'AAAAAAAAAAI=', actions: ['DOWNLOAD', 'WORK'] };
+  const bundle = {
+    task, round: 1, snapshotId: SNAPSHOT_1, timeAnchorId: ANCHOR_1, deviceId: DEVICE_ID,
+    route: {}, policy: { revisionId: REV_V1 }, photoRules: {},
+    defects: [], verificationTargets: [], approvedItems: [], fastTrackWindows: [],
+    evidenceRefs: [{ fileId: REF_FILE_1 }],
+  };
+  const h = createCrewUiHarness(async config => {
+    if (config.url === taskUrl) return measured('M02', () => ok(config, offer));
+    if (config.url === taskUrl + '/bundle') return measured('M05', () => accepted
+      ? ok(config, bundle, 200, '"AAAAAAAAAAI="')
+      : ok(config, { task: offer, preparationToken: 'fixture', evidenceRefs: bundle.evidenceRefs }, 200, '"AAAAAAAAAAE="'));
+    if (config.url === evidenceUrl) return measured('M06-metadata', () => ok(config, {
+      contentUrl: '/api/v1' + contentUrl, mediaType: 'image/jpeg', checksumSha256: hash, expiresAt: '2099-01-01T00:00:00Z',
+    }));
+    if (config.url === contentUrl) return measured('M06-content', () => {
+      if (networkDown) throw Error('Network Error');
+      const response = ok(config, accepted ? raw.buffer : ciphertext.buffer);
+      return accepted ? response : { ...response, headers: { 'X-Crew-Receipt': 'fixture-receipt' } };
+    });
+    if (config.url === taskUrl + '/accept') return measured('M03', () => {
+      const persisted = JSON.parse(db.prepare("SELECT payload FROM local_draft WHERE kind = 'crew-r4-accept'").get().payload);
+      assert.equal(persisted.dispatchStarted, true);
+      assert.equal(persisted.request.preparedFiles[0].sha256, crypto.createHash('sha256').update(ciphertext).digest('hex'));
+      accepted = true;
+      return ok(config, { ...task, activationKey: 'fixture-activation' }, 200, '"AAAAAAAAAAI="');
+    });
+    throw Error('Unexpected HTTP operation');
+  }, CREW_A, {
+    expoCryptoMock: {
+      CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+      digest: (_algorithm, bytes) => measured(bytes.length === raw.length ? 'plain-sha' : 'cipher-sha',
+        () => Uint8Array.from(crypto.createHash('sha256').update(bytes).digest()).buffer),
+      AESEncryptionKey: { import: async () => ({}) },
+      AESSealedData: { fromParts: () => ({}) },
+      aesDecryptAsync: () => measured('decrypt', () => localPlaintext),
+    },
+  });
+  const flow = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const { downloadCrewR4EvidenceContent } = h.loadTs('src/api/crewTaskR4Api.ts');
+  const identity = h.loadTs('src/offline/upload-queue.ts').currentQueueIdentity();
+  const command = await flow.acceptAndReconcileCrewTaskR4({
+    projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A, identity, port, isOnline: true,
+    resolveDevice: async () => ({ deviceId: DEVICE_ID, registrationId: 'fixture-device' }),
+    openFiles: async () => ({
+      write: (_id, bytes) => { preparedCiphertext = bytes; },
+      read: () => measured('prepared-disk-read', () => preparedCiphertext),
+    }),
+  });
+  assert.equal(typeof command.readPreparedEvidence, 'function');
+  const progress = [];
+  const prepare = (readPreparedEvidence = command.readPreparedEvidence) => flow.prepareCrewTaskBundleOfflineR4({
+    port, projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A, deviceId: DEVICE_ID,
+    accountScope: 'http://mock.local/api/v1|' + CREW_A + '|REPAIR_CREW',
+    downloadBytes: downloadCrewR4EvidenceContent, readPreparedEvidence,
+    writeLocalFile: (_id, bytes) => measured('reference-write', () => {
+      plaintextOnDisk = Uint8Array.from(bytes);
+      return 'fixture-photo';
+    }),
+    verifyFile: (_uri, expected) => measured('reference-disk-read+sha',
+      () => !!plaintextOnDisk && crypto.createHash('sha256').update(plaintextOnDisk).digest('hex') === expected),
+    onProgress: (done, total) => {
+      if (done === 1) assert.ok(db.prepare("SELECT id FROM local_draft WHERE kind = 'crew_r4_evidence'").get());
+      progress.push([done, total]);
+    },
+  });
+  phase = 'accepted-cold';
+  assert.equal((await prepare()).offlineReady, true);
+  assert.deepEqual(progress.splice(0), [[0, 1], [1, 1]]);
+  phase = 'accepted-warm';
+  assert.equal((await prepare()).offlineReady, true);
+  assert.deepEqual(progress.splice(0), [[1, 1]]);
+  plaintextOnDisk = undefined;
+  localPlaintext = new Uint8Array(raw.length).fill(9);
+  networkDown = true;
+  phase = 'network-loss';
+  assert.equal((await prepare()).offlineReady, false);
+  assert.deepEqual(progress.splice(0), [[0, 1]]);
+  networkDown = false;
+  phase = 'retry-content';
+  assert.equal((await prepare()).offlineReady, true);
+  assert.deepEqual(progress, [[0, 1], [1, 1]]);
+  const count = (stage, step) => stats.get(stage + '/' + step)?.count ?? 0;
+  if (process.env.ROADGUARD_FIELD_TIMING === '1') {
+    t.diagnostic(JSON.stringify(Object.fromEntries([...stats].map(([key, { count, ms }]) => [key, { count, ms: +ms.toFixed(3) }]))));
+  }
+  assert.equal(count('before-M03', 'cipher-sha'), 2);
+  for (const step of ['M02', 'M05', 'M06-metadata', 'M06-content', 'M03', 'prepared-disk-read']) {
+    assert.equal(count('before-M03', step), 1, step);
+  }
+  assert.equal(count('accepted-cold', 'M05'), 1);
+  assert.equal(count('accepted-cold', 'M06-metadata'), 1);
+  assert.equal(count('accepted-cold', 'M06-content'), 0);
+  assert.equal(count('accepted-cold', 'decrypt'), 1);
+  assert.equal(count('accepted-cold', 'plain-sha'), 1);
+  assert.equal(count('accepted-cold', 'reference-disk-read+sha'), 2);
+  assert.equal(count('accepted-warm', 'M06-metadata'), 0);
+  assert.equal(count('accepted-warm', 'reference-disk-read+sha'), 3);
+  assert.equal(count('network-loss', 'M06-content'), 1);
+  assert.equal(count('retry-content', 'M06-content'), 1);
+  assert.equal(count('retry-content', 'plain-sha'), 2);
+  assert.equal(h.httpCalls.filter(({ method }) => method === 'POST').length, 1);
 });
 
 test('[MOCK][P0-01] finalizeCrewTaskR4 enforces SURVEY zeroFindings M09, NORMAL round 2 requiredResultIds-only M10 (no D1/D4), and 60m/120m GPS check', async () => {
