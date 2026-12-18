@@ -13,7 +13,8 @@ import { colors as semanticColors, warmColors as colors, radius, spacing, warmTy
 import { crewNotificationPresentation, type CrewNoticeAppearance } from '../../src/components/crew/notificationPresentation';
 import { apiClient } from '../../src/api/client';
 import { isCrewResourceId } from '../../src/api/crewApi';
-import { classifyCrewR4Error, getCrewTaskDetailR4 } from '../../src/api/crewTaskR4Api';
+import { classifyCrewR4Error } from '../../src/api/crewTaskR4Api';
+import { readCrewR4TaskAuthority } from '../../src/api/crewTaskR4AuthorityRead';
 import { CREW_ASSIGNMENT_ENDED } from '../../src/api/crewAssignmentAuthority';
 import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice';
 import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
@@ -34,15 +35,13 @@ const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<t
 };
 
 function isR4AssignmentEnded(error: unknown) {
-  return classifyCrewR4Error(error).code === 'assignment_revoked';
+  const failure = classifyCrewR4Error(error);
+  return failure.status !== 401 && failure.code === 'assignment_revoked';
 }
 
 async function verifyNoticeTask(owner: QueueIdentity, target: MobileNotificationTarget) {
   if (!isCrewResourceId(target.projectId) || !isCrewResourceId(target.taskId)) throw Error('crew_notice_target_invalid');
-  const { data } = await getCrewTaskDetailR4(target.projectId, target.taskId);
-  if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
-  if (data.projectId !== target.projectId || data.taskId !== target.taskId ||
-      data.crewId !== owner.actor) throw Error('assignment_revoked');
+  await readCrewR4TaskAuthority(owner, target.projectId, target.taskId);
 }
 
 export default function CrewNotifications() {

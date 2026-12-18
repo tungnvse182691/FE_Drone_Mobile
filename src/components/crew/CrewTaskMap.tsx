@@ -6,7 +6,8 @@ import { useRouter } from 'expo-router';
 import { CREW_WO_DETAIL } from '../../constants/routes';
 import { MaterialIcons } from '@expo/vector-icons';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
-import { classifyCrewR4Error, getCrewTaskBundleR4, getCrewTaskDetailR4, type CrewR4TaskSummary, type M05CrewTaskBundleResponse } from '../../api/crewTaskR4Api';
+import { classifyCrewR4Error, getCrewTaskBundleR4, type CrewR4TaskSummary, type M05CrewTaskBundleResponse } from '../../api/crewTaskR4Api';
+import { readCrewR4TaskAuthority } from '../../api/crewTaskR4AuthorityRead';
 import { isCrewResourceId } from '../../api/crewApi';
 import { buildCrewR4AccountScope, openDefaultCrewR4SqlitePort, readCrewR4OfflineBundle } from '../../api/crewTaskR4BundleStore';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
@@ -17,7 +18,11 @@ import { CrewLocationDirections } from './CrewLocationDirections';
 
 function canReadSavedGeometry(error: unknown) {
   const failure = classifyCrewR4Error(error);
-  return failure.code !== 'assignment_revoked' && (failure.status == null || failure.status >= 500);
+  const raw = (error as { code?: string } | null)?.code;
+  if (raw === 'ERR_CANCELED' || raw === 'auth_session_changed' || failure.code === 'assignment_revoked') return false;
+  return failure.status == null
+    ? failure.code === 'network_error' || failure.code === 'request_timeout'
+    : failure.status === 408 || failure.status >= 500;
 }
 
 function mapFacts(task: CrewR4TaskSummary, defects: M05CrewTaskBundleResponse['defects'], bundle?: M05CrewTaskBundleResponse) {
@@ -52,21 +57,21 @@ async function readMapFacts(owner: QueueIdentity, projectId: string, taskId: str
     return owned(record?.bundle.task) ? record?.bundle : undefined;
   };
   assertCurrent();
-  const detail = await getCrewTaskDetailR4(projectId, taskId).catch(async error => {
+  const detail = await readCrewR4TaskAuthority(owner, projectId, taskId).catch(async error => {
     assertCurrent();
     if (!allowSaved || !canReadSavedGeometry(error)) throw error;
     const saved = await readSaved();
     if (!saved) throw error;
-    return { data: { ...saved.task, defects: saved.defects, packageId: saved.task.packageId ?? null }, saved };
+    return { data: { ...saved.task, round: saved.task.round ?? saved.round, defects: saved.defects, packageId: saved.task.packageId ?? null }, saved };
   });
   assertCurrent();
   const task = detail.data;
-  if (!owned(task)) throw Error('assignment_revoked');
   if ('saved' in detail) return mapFacts(task, task.defects, detail.saved);
   // An OFFERED M05 is a preparation request. The map only reads M02 in this state.
   if (!['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUBMITTED', 'COMPLETED'].includes(task.state)) return mapFacts(task, task.defects);
   const matches = (bundle: M05CrewTaskBundleResponse) => owned(bundle.task) &&
     bundle.task.assignmentId === task.assignmentId && bundle.task.version === task.version &&
+    (task.round == null || bundle.round === task.round) &&
     bundle.route?.routeId === task.routeId;
   const bundle = await getCrewTaskBundleR4(projectId, taskId, task.assignmentId).then(result => result.data).catch(async error => {
     assertCurrent();
@@ -310,11 +315,12 @@ export function CrewTaskMap({ projectId, taskId, onBack }: { projectId: string; 
                 markers={markers}
                 revalidate={async marker => {
                   const fresh = marker.type === 'defect'
-                    ? await getCrewTaskDetailR4(projectId, taskId).then(({ data }) => mapFacts(data, data.defects))
+                    ? await readCrewR4TaskAuthority(identity, projectId, taskId).then(({ data }) => mapFacts(data, data.defects))
                     : await readMapFacts(identity, projectId, taskId, false);
                   return sameQueueIdentity(identity) && fresh.task.crewId === identity.actor &&
                     fresh.task.projectId === projectId && fresh.task.taskId === taskId &&
                     fresh.task.assignmentId === facts.task.assignmentId && fresh.task.version === facts.task.version &&
+                    fresh.task.round === facts.task.round &&
                     fresh.markers.some(point => point.id === marker.id &&
                       point.coordinate.every((value, index) => value === marker.coordinate[index]));
                 }}

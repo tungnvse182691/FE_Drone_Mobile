@@ -99,7 +99,7 @@ const BUNDLE_AUTHORITY_ROW_PREFIX = 'crew-r4-bundle-authority:';
 
 type CrewR4BundleOnlineDetail = Pick<M05CrewTaskBundleResponse['task'],
   'projectId' | 'taskId' | 'crewId' | 'assignmentId' | 'version' | 'round' | 'revisionId' | 'actions'>;
-type CrewR4BundleAuthority = { revoked: true } | {
+type CrewR4BundleAuthority = { revalidationRequired: true } | { revoked: true } | {
   revoked: false;
   assignmentId: string;
   version: string;
@@ -524,8 +524,12 @@ function readBundleAuthorityPayload(payload: string | null): CrewR4BundleAuthori
   if (payload === null) return null;
   try {
     const authority = JSON.parse(payload) as CrewR4BundleAuthority;
-    if (authority?.revoked === true) return authority;
-    if (authority?.revoked === false && typeof authority.assignmentId === 'string' && authority.assignmentId.trim() &&
+    if (!authority || typeof authority !== 'object') throw Error('crew_r4_offline_storage_corrupted');
+    if ('revalidationRequired' in authority) {
+      if (authority.revalidationRequired === true) return { revalidationRequired: true };
+    } else if (authority.revoked === true) {
+      return { revoked: true };
+    } else if (authority.revoked === false && typeof authority.assignmentId === 'string' && authority.assignmentId.trim() &&
       typeof authority.revisionId === 'string' && authority.revisionId.trim() && typeof authority.version === 'string' &&
       typeof authority.canWork === 'boolean' &&
       (authority.round === null || Number.isSafeInteger(authority.round) && authority.round >= 1)) {
@@ -548,7 +552,7 @@ async function readBundleAuthorityRow(port: CrewR4SqlitePort, scope: string, pro
 
 function authorityAllowsCachedBundle(authority: CrewR4BundleAuthority | null, record: CrewR4StoredBundleRecord): boolean {
   if (!authority) return true;
-  if (authority.revoked || authority.assignmentId !== record.assignmentId) return false;
+  if ('revalidationRequired' in authority || authority.revoked || authority.assignmentId !== record.assignmentId) return false;
   const task = record.bundle.task;
   const cachedVersion = decodeTaskVersionBigEndian(task.version);
   const currentVersion = decodeTaskVersionBigEndian(authority.version);
@@ -587,7 +591,7 @@ function repairableAuthority(payload: string | null): CrewR4BundleAuthority | nu
 }
 
 function isOlderAuthority(observation: CrewR4BundleAuthority, prior: CrewR4BundleAuthority | null): boolean {
-  return !observation.revoked && !!prior && !prior.revoked &&
+  return 'version' in observation && !!prior && 'version' in prior &&
     decodeTaskVersionBigEndian(observation.version) < decodeTaskVersionBigEndian(prior.version);
 }
 
@@ -597,14 +601,15 @@ export async function recordCrewR4BundleAuthority(
   scope: string,
   projectId: string,
   taskId: string,
-  detail: CrewR4BundleOnlineDetail | null,
+  source: CrewR4BundleOnlineDetail | 'REVALIDATION_REQUIRED' | null,
 ): Promise<CrewR4AuthorityPersistence> {
+  const detail = typeof source === 'object' ? source : null;
   if (detail && (!bundleMatchesAccount(scope, detail) || detail.projectId.toLowerCase() !== projectId.toLowerCase() ||
     detail.taskId.toLowerCase() !== taskId.toLowerCase())) throw Error('crew_r4_bundle_account_mismatch');
   const observation: CrewR4BundleAuthority = detail
     ? { revoked: false, assignmentId: detail.assignmentId, version: detail.version, round: detail.round ?? null,
       revisionId: detail.revisionId, canWork: detail.actions.includes('WORK') }
-    : { revoked: true };
+    : source === 'REVALIDATION_REQUIRED' ? { revalidationRequired: true } : { revoked: true };
   const payload = JSON.stringify(observation);
   readBundleAuthorityPayload(payload);
   const guardKey = bundleAuthorityGuardKey(scope, projectId, taskId);
@@ -619,8 +624,8 @@ export async function recordCrewR4BundleAuthority(
     });
     let saves: Promise<unknown>[];
 
-    if (observation.revoked) {
-      // A definitive denial needs no local read. SQLite initialization must not delay its independent write.
+    if ('revalidationRequired' in observation || observation.revoked) {
+      // An offline block needs no local read. SQLite initialization must not delay its independent write.
       saves = [sqlite.then(writeSqlite), Promise.resolve().then(writeSecure)];
     } else {
       const [local, secure] = await Promise.allSettled([

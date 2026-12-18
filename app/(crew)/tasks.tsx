@@ -515,14 +515,15 @@ export default function CrewTasksScreen() {
   useEffect(() => {
     if (inboxDeniesSavedTasks) setSelectedDetail(null);
   }, [inboxDeniesSavedTasks]);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!offlineFallbackEligible || !queueIdentity) {
       setOfflineTasks([]);
       setOfflineScopeKey('');
       return;
     }
-    // Closing the detail sheet rechecks the saved list after any M02 authority change.
+    // Recheck M02 authority when returning from Notifications, Map, or the detail sheet.
     if (selectedDetail) return;
+    setOfflineScopeKey('');
     let cancelled = false;
     const targetKey = queueIdentityKey;
     void loadScopedOfflineCrewTasks(queueIdentity)
@@ -541,7 +542,7 @@ export default function CrewTasksScreen() {
     return () => {
       cancelled = true;
     };
-  }, [offlineFallbackEligible, queueIdentityKey, inbox.query.dataUpdatedAt, inbox.query.errorUpdatedAt, selectedDetail]);
+  }, [offlineFallbackEligible, queueIdentityKey, inbox.query.dataUpdatedAt, inbox.query.errorUpdatedAt, selectedDetail]));
   const scopedOfflineTasks = queueIdentityKey && offlineScopeKey === queueIdentityKey ? offlineTasks : [];
   const usingOfflineFallback = offlineFallbackEligible && scopedOfflineTasks.length > 0;
   const filteredOfflineTasks = useMemo(

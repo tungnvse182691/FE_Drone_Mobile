@@ -52,6 +52,9 @@ const label = 'Quay lại nhiệm vụ';
 test('Crew map is opened directly from R4 with no legacy navigation route', () => {
   assert.equal(fs.existsSync('app/(crew)/navigation.tsx'), false);
   assert.match(fs.readFileSync('app/(crew)/task-map.tsx', 'utf8'), /<CrewTaskMap/);
-  assert.match(fs.readFileSync(file, 'utf8'), /getCrewTaskDetailR4/);
+  const map = fs.readFileSync(file, 'utf8');
+  assert.match(map, /readCrewR4TaskAuthority\(owner, projectId, taskId\)/);
+  assert.match(map, /readCrewR4TaskAuthority\(identity, projectId, taskId\)/);
+  assert.doesNotMatch(map, /getCrewTaskDetailR4/);
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /readAssignedFieldFacts/);
 });

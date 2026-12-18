@@ -812,6 +812,176 @@ test('A total authority write outage blocks offline use in-process and is repair
   assert.equal(await loadBundleStore(secureStore).readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID), null);
 });
 
+async function crewAuthoritySurfaceFixture(t) {
+  const secureStore = new Map();
+  const store = loadBundleStore(secureStore);
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'crew-r4-cp07-'));
+  const dbPath = path.join(temp, 'roadguard.db');
+  let port = createSqlitePort(dbPath);
+  t.after(() => {
+    try {
+      port.close();
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+  const owner = { actor: CREW_A, environment: 'https://example.test', role: 'REPAIR_CREW', scope: 'first-session' };
+  const account = { ...owner, actorId: owner.actor };
+  const scope = store.buildCrewR4AccountScope(account);
+  const bundle = makeM05Bundle({ evidenceRefs: [] });
+  const detail = { ...bundle.task, round: bundle.round, defects: bundle.defects };
+  let active = owner;
+  let m02 = async () => ({ data: detail });
+  let m05 = async () => ({ data: bundle });
+  const queue = { currentQueueIdentity: () => active, sameQueueIdentity: value => value === active };
+  const modules = new Map();
+  const load = (file, exposed) => {
+    if (modules.has(file)) return modules.get(file);
+    const mod = { exports: {} };
+    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    const js = ts.transpileModule(source + (exposed ? `\nexport { ${exposed} };` : ''), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    vm.runInNewContext(js, {
+      module: mod, exports: mod.exports, require: name => {
+        if (name === 'react-native') return { StyleSheet: { create: styles => styles } };
+        if (name.endsWith('/design-tokens')) {
+          const values = new Proxy({}, { get: () => 0 });
+          return { colors: values, warmColors: values, warmTypography: values, radius: values, spacing: values };
+        }
+        if (name.endsWith('/crewTaskR4AuthorityRead')) return load('src/api/crewTaskR4AuthorityRead.ts');
+        if (name.endsWith('/crewApi')) return { isCrewResourceId: id => [PROJECT_ID, TASK_ID, CREW_A, CREW_B].includes(id) };
+        if (name.endsWith('/upload-queue')) return queue;
+        if (name.endsWith('/crewTaskR4BundleStore')) return { ...store, openDefaultCrewR4SqlitePort: async () => port };
+        if (name.endsWith('/crewTaskR4Api')) return {
+          getCrewTaskDetailR4: (...args) => m02(...args),
+          getCrewTaskBundleR4: (...args) => m05(...args),
+          classifyCrewR4Error: error => ({ status: error.response?.status, code: error.response?.data?.code ?? error.message }),
+        };
+        if (name.endsWith('/crew-map-geometry')) return {
+          crewDefectCoordinates: point => point,
+          crewRouteCoordinates: ({ wgs84Geometry }) => wgs84Geometry.coordinates,
+        };
+        return {};
+      },
+    }, { filename: file });
+    modules.set(file, mod.exports);
+    return mod.exports;
+  };
+  const { verifyNoticeTask } = load('app/(crew)/notifications.tsx', 'verifyNoticeTask');
+  const { readMapFacts } = load('src/components/crew/CrewTaskMap.tsx', 'readMapFacts');
+  await store.saveCrewR4FullBundle(port, scope, bundle);
+  const readRow = kind => port.raw.prepare('SELECT payload FROM local_draft WHERE kind = ?').get(kind)?.payload;
+  return {
+    detail,
+    notice: () => verifyNoticeTask(owner, { projectId: PROJECT_ID, taskId: TASK_ID }),
+    map: () => readMapFacts(owner, PROJECT_ID, TASK_ID, true),
+    reopen: () => {
+      port.close();
+      port = createSqlitePort(dbPath);
+      return loadBundleStore(secureStore).readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID);
+    },
+    offlineTasks: () => loadBundleStore(secureStore).listStoredCrewR4TaskBundles(port, account),
+    storedBundle: () => readRow('crew_r4_bundle'),
+    authority: () => readRow('crew_r4_bundle_authority'),
+    m02: handler => { m02 = handler; },
+    m05: handler => { m05 = handler; },
+    signOut: () => { active = null; },
+    switchSession: () => { active = { ...owner, scope: 'second-session' }; },
+  };
+}
+
+const crewAuthorityFailure = (status, code) => ({ response: { status, data: { code } } });
+
+for (const [surface, status, code] of [['notice', 409, 'assignment_revoked'], ['map', 403, 'access_forbidden']]) {
+  test(`CP07 ${surface}: M02 denial blocks the cold offline reader and preserves the stored bundle`, async (t) => {
+    const h = await crewAuthoritySurfaceFixture(t);
+    const stored = h.storedBundle();
+    assert.ok(await h.reopen());
+    h.m02(async () => { throw crewAuthorityFailure(status, code); });
+    await assert.rejects(h[surface]());
+    assert.equal(await h.reopen(), null);
+    assert.equal((await h.offlineTasks()).length, 0);
+    assert.equal(h.storedBundle(), stored);
+  });
+}
+
+test('CP07 valid M02 opens both surfaces and M05 403 leaves M02 geometry and offline authority intact', async (t) => {
+  const h = await crewAuthoritySurfaceFixture(t);
+  await h.notice();
+  assert.equal((await h.map()).coordinates.length, 2);
+  h.m05(async () => { throw crewAuthorityFailure(403, 'access_forbidden'); });
+  const map = await h.map();
+  assert.equal(map.coordinates.length, 0);
+  assert.equal(map.markers.length, 1);
+  assert.ok(await h.reopen());
+  h.m05(async () => { throw crewAuthorityFailure(409, 'assignment_revoked'); });
+  await assert.rejects(h.map());
+  assert.ok(await h.reopen());
+});
+
+for (const [surface, update] of [
+  ['notice', { assignmentId: '70000000-0000-4000-8000-000000000072' }],
+  ['map', { version: 'AAAAAAAAAAM=' }],
+  ['map', { round: 2 }],
+]) {
+  test(`CP07 ${surface}: M02 records new ${Object.keys(update)[0]} before using any offline bundle`, async (t) => {
+    const h = await crewAuthoritySurfaceFixture(t);
+    h.m02(async () => ({ data: { ...h.detail, ...update } }));
+    const result = await h[surface]();
+    if (surface === 'map') assert.equal(result.coordinates.length, 0);
+    assert.equal(await h.reopen(), null);
+  });
+}
+
+test('CP07 401 requires fresh M02 without marking assignment revoked, and network cannot lift the block', async (t) => {
+  const h = await crewAuthoritySurfaceFixture(t);
+  h.m02(async () => { throw crewAuthorityFailure(401, 'unauthenticated'); });
+  await assert.rejects(h.notice(), error => error.response?.status === 401);
+  assert.equal(await h.reopen(), null);
+  assert.notEqual(JSON.parse(h.authority()).revoked, true);
+  h.m02(async () => { throw Error('network_error'); });
+  await assert.rejects(h.map(), /network_error/);
+  h.m02(async () => ({ data: h.detail }));
+  await h.notice();
+  assert.ok(await h.reopen());
+});
+
+test('CP07 a raw M02 401 after auth signs out still requires revalidation on cold reopen', async (t) => {
+  const h = await crewAuthoritySurfaceFixture(t);
+  h.m02(async () => {
+    h.signOut();
+    throw crewAuthorityFailure(401, 'unauthenticated');
+  });
+  await assert.rejects(h.notice(), error => error.response?.status === 401);
+  assert.equal(await h.reopen(), null);
+  assert.equal(JSON.parse(h.authority()).revalidationRequired, true);
+});
+
+test('CP07 network, wrong resource and late responses after switching session do not write authority', async (t) => {
+  const h = await crewAuthoritySurfaceFixture(t);
+  h.m02(async () => { throw Error('network_error'); });
+  assert.equal((await h.map()).coordinates.length, 2);
+  h.m02(async () => ({ data: { ...h.detail, projectId: ROUTE_ID } }));
+  await assert.rejects(h.notice());
+  let reject;
+  h.m02(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const load = h.map();
+  h.switchSession();
+  reject(crewAuthorityFailure(409, 'assignment_revoked'));
+  await assert.rejects(load, /session_changed/);
+  assert.equal(h.authority(), undefined);
+  assert.ok(await h.reopen());
+});
+
+test('CP07 a matching resource assigned to another actor blocks both surfaces and the cold offline reader', async (t) => {
+  const h = await crewAuthoritySurfaceFixture(t);
+  h.m02(async () => ({ data: { ...h.detail, crewId: CREW_B } }));
+  await assert.rejects(h.notice(), /assignment_revoked/);
+  await assert.rejects(h.map(), /assignment_revoked/);
+  assert.equal(await h.reopen(), null);
+});
+
 test('An offline read in flight cannot return authority from before a concurrent revocation', async (t) => {
   const store = loadBundleStore();
   const port = createSqlitePort(':memory:');

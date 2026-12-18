@@ -92,7 +92,10 @@ test('Crew notice replaces the prior access message when the open check finds a 
    '../../src/api/crewApi': { isCrewResourceId: value => value === target.projectId || value === target.taskId },
    '../../src/api/crewTaskR4Api': {
     classifyCrewR4Error: error => ({ code: error?.message }),
-    getCrewTaskDetailR4: async (projectId, taskId) => {
+   },
+   '../../src/api/crewTaskR4AuthorityRead': {
+    readCrewR4TaskAuthority: async (identity, projectId, taskId) => {
+     assert.equal(identity, owner);
      reads.push([projectId, taskId]);
      if (reads.length > 1) throw Error('assignment_revoked');
      return { data: { projectId, taskId, crewId: owner.actor } };
