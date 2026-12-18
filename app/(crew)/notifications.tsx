@@ -105,9 +105,10 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const codePeers = items.map(item => typeof item.metadata?.taskCode === 'string' ? item.metadata.taskCode : null);
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
+  const isEndedNotice = target?.kind === 'crew-assignment-ended';
   const openingDenied = isR4AssignmentEnded(opening.error);
-  const canOpenTask = target && !openingDenied &&
-    (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
+  const assignmentEnded = detail.data?.ended === true || openingDenied;
+  const canOpenTask = target && !assignmentEnded && (target.kind === 'crew-task' || isEndedNotice);
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Thông báo" subtitle="" showBack fallbackRoute={CREW_TASKS} />}>
     <View style={styles.list}>
       {enabled ? <Button appearance="warm" title="Yêu cầu cần tiếp nhận" variant="secondary"
@@ -162,9 +163,9 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
             </Text>
           </View> : null}
           {detail.isError ? <Button appearance="warm" title="Thử lại" variant="secondary" onPress={() => { void detail.refetch(); }} /> : null}
-          {target?.kind === 'crew-assignment-ended' ? <>
+          {isEndedNotice ? <>
             <Text style={styles.body} accessibilityLiveRegion="polite">
-              {detail.data?.ended ? `${CREW_ASSIGNMENT_ENDED}. Nháp và dữ liệu chưa đồng bộ vẫn được giữ.` : 'Thông báo thuộc lượt giao trước. Bạn hiện có quyền xem nhiệm vụ.'}
+              {assignmentEnded ? `${CREW_ASSIGNMENT_ENDED}. Nháp và dữ liệu chưa đồng bộ vẫn được giữ.` : 'Thông báo thuộc lượt giao trước. Bạn hiện có quyền xem nhiệm vụ.'}
             </Text>
             {!item.read && !acknowledgment.isSuccess ? <Button appearance="warm" variant="text" style={styles.readAction}
               icon={<MaterialIcons name="done" size={18} color={colors.secondary} accessible={false} />}
@@ -176,7 +177,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
               const selection = selectedNotice.current;
               if (selection?.id === item.id) opening.mutate({ selection, target, ...crewTaskOpenParam('notification') });
             }} /> : null}
-          {opening.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">
+          {opening.isError && !(isEndedNotice && assignmentEnded) ? <Text style={styles.error} accessibilityLiveRegion="polite">
             {openingDenied ? CREW_ASSIGNMENT_ENDED : 'Chưa mở được nhiệm vụ. Vui lòng thử lại.'}
           </Text> : null}
           {acknowledgment.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">Chưa xác nhận đã đọc. Thử lại để đối soát.</Text> : null}

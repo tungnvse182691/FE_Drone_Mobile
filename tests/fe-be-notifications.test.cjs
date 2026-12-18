@@ -69,6 +69,84 @@ test('Crew assignment-ended scope points to a historical notice, never an active
  const target=await h.readNotificationTarget(id(2));assert.equal(target.kind,'crew-assignment-ended');assert.equal(target.taskId,id(6));
  h.scope.sourceId=id(8);assert.equal(await h.readNotificationTarget(id(2)),null);
 });
+
+test('Crew notice replaces the prior access message when the open check finds a revoked assignment', async () => {
+ const { screen } = require('./helpers/roadfe-screen.cjs');
+ const owner = { actor: id(1), role: 'REPAIR_CREW' };
+ const target = { kind: 'crew-assignment-ended', projectId: id(3), taskId: id(6) };
+ const item = {
+  ...fixture().detail,
+  message: 'Your measurement task was reassigned. Your assignment has ended.',
+ };
+ const endedMessage = 'Công việc đã được luân chuyển';
+ const currentMessage = /Bạn hiện có quyền xem nhiệm vụ/;
+ let detail, readDetail, opening;
+ const reads = [];
+ const ui = screen('app/(crew)/notifications.tsx', {
+  expose: 'CrewNotificationsContent', exportName: 'CrewNotificationsContent',
+  props: { enabled: true, cacheScope: ['fixture', 'session'] },
+  modules: {
+   '../../src/components/AppHeader': { AppHeader: 'AppHeader' },
+   '../../src/components/Card': { Card: 'Card' },
+   './tasks': { crewDateTime: () => '09:00' },
+   '../../src/api/crewApi': { isCrewResourceId: value => value === target.projectId || value === target.taskId },
+   '../../src/api/crewTaskR4Api': {
+    classifyCrewR4Error: error => ({ code: error?.message }),
+    getCrewTaskDetailR4: async (projectId, taskId) => {
+     reads.push([projectId, taskId]);
+     if (reads.length > 1) throw Error('assignment_revoked');
+     return { data: { projectId, taskId, crewId: owner.actor } };
+    },
+   },
+   '../../src/api/crewAssignmentAuthority': { CREW_ASSIGNMENT_ENDED: endedMessage },
+   '../../src/api/crewAssignmentNotice': { markCrewAssignmentNoticeRead: () => {} },
+   '../../src/api/notificationsApi': { readNotificationTarget: async () => target },
+   '../../src/offline/upload-queue': { currentQueueIdentity: () => owner, sameQueueIdentity: value => value === owner },
+   '../../src/utils/crewTaskOpenTrace': { crewTaskOpenParam: () => ({}) },
+  },
+  moduleFactories: {
+   '@tanstack/react-query': ({ react }) => ({
+    useQueryClient: () => ({ invalidateQueries: () => {} }),
+    useInfiniteQuery: () => ({ data: { pages: [{ items: [item] }] } }),
+    useQuery: ({ queryFn }) => {
+     readDetail = queryFn;
+     return { isSuccess: !!detail, data: detail };
+    },
+    useMutation: ({ mutationFn, onSuccess }) => {
+     const [error, setError] = react.useState(null);
+     return {
+      isError: !!error, error, reset: () => setError(null),
+      mutate: input => {
+       opening = mutationFn(input).then(value => onSuccess?.(value, input), setError);
+      },
+     };
+    },
+   }),
+  },
+ });
+ const text = () => ui.nodes().filter(node => node.type === 'Text').map(node => node.props.children.flat(Infinity).join(''));
+ try {
+  ui.render();
+  ui.nodes().find(node => node.props.accessibilityState?.expanded === false).props.onPress();
+  ui.render();
+  detail = await readDetail();
+  ui.render();
+  assert.match(text().join('\n'), currentMessage);
+  ui.press('Xem nhiệm vụ');
+  await opening;
+  ui.render();
+  assert.deepEqual(reads, [[target.projectId, target.taskId], [target.projectId, target.taskId]]);
+  assert.equal(ui.nav.length, 0);
+  assert.ok(!ui.nodes().some(node => node.props.title === 'Xem nhiệm vụ'));
+  assert.ok(ui.nodes().some(node => node.props.title === 'Đánh dấu đã đọc'));
+  assert.doesNotMatch(text().join('\n'), currentMessage);
+  assert.equal(text().filter(line => line.startsWith(endedMessage)).length, 1);
+  assert.ok(text().some(line => line.includes('dữ liệu chưa đồng bộ vẫn được giữ')));
+ } finally {
+  ui.unmount();
+ }
+});
+
 test('FE4 exact assessment scope, unknown code and mismatched lineage fail closed',async()=>{
  const h=fixture('DRONE_OPERATOR');Object.assign(h.scope,{sourceKind:'SurveyTask',sourceId:id(6),eventCode:'survey.dataset.assessed.v1',datasetId:id(7),assessmentId:id(8)});
  const target=await h.readNotificationTarget(id(2));assert.equal(target.assessmentId,id(8));assert.equal(target.datasetId,id(7));
