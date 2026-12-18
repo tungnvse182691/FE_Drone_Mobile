@@ -5,6 +5,7 @@ import { repairAssessmentMatchesDraft } from './crewRepairDraft';
 import type { FieldDraft } from './crewFieldDraft';
 import type { OfflineRecord } from './crewOfflineProtocol';
 import { isCrewResourceId, validateCrewTaskDetail } from './crewApi';
+import { readPm13Code } from '../utils/display-code';
 
 export interface CrewLocalDraftSummary {
   id:string; projectId:string; taskId:string; photos:number; verifiedPhotos:number;
@@ -34,8 +35,8 @@ export async function readRetainedCrewTaskPresentation(
           task?.id === row.taskId && task.projectId === row.projectId && task.detail && task.etag) {
         validateCrewTaskDetail(task.detail,task.etag,row.projectId,row.taskId,identity.actor);
         if (!current()) return empty;
-        const code = task.detail.taskCode ?? task.wo_code;
-        retained = {taskCode:typeof code === 'string' && code.trim() ? code.trim() : null,taskKind:localTaskKind(task.detail.mode)};
+        const code = readPm13Code(task.detail.taskCode ?? task.wo_code);
+        retained = {taskCode:code ?? null,taskKind:localTaskKind(task.detail.mode)};
         if (retained.taskCode && retained.taskKind) return retained;
       }
     }
@@ -57,7 +58,7 @@ export async function readRetainedCrewTaskPresentation(
             !receipt.id || !request.deviceRegistrationId || receipt.deviceRegistrationId !== request.deviceRegistrationId ||
             receipt.assignmentId !== record.proof.assignmentId || receipt.taskVersion !== record.proof.taskVersion || !facts ||
             (facts.projectId != null && facts.projectId !== row.projectId) || (facts.taskId != null && facts.taskId !== row.taskId)) continue;
-        const code = typeof facts.taskCode === 'string' && facts.taskCode.trim() ? facts.taskCode.trim() : null;
+        const code = readPm13Code(facts.taskCode) ?? null;
         const repair = facts.repair as OfflineRecord | undefined;
         const mode = facts.taskMode ?? (repair?.mode === 'Normal' ? 'NORMAL' : repair?.mode === 'FastTrack' ? 'CONDITIONAL_FT' : null);
         return {taskCode:retained.taskCode ?? code,taskKind:retained.taskKind ?? localTaskKind(mode)};

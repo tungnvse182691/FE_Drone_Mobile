@@ -474,7 +474,7 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
   s.unmount();
 });
 
-test('B6.1 shows submitted and checked separately, copies the full mission ID, and closes preview when scope ends', async () => {
+test('B6.1 shows submitted and checked separately, copies the PM13 code, and closes preview when scope ends', async () => {
   const copied = [];
   const currentClip = { legId: LEG1_ID, clipId: CLIP3_ID, videoFileId: REPLACEMENT_VIDEO_ID, state: 'VALIDATING' };
   let previewClip = currentClip;
@@ -487,7 +487,7 @@ test('B6.1 shows submitted and checked separately, copies the full mission ID, a
     modules: {
       '../../src/api/droneB6Api': {
         getDroneMissionDetailM16: async () => missionDetailFixture({
-          state: 'IN_PROGRESS', isLate: null,
+          state: 'IN_PROGRESS', isLate: null, missionCode: 'K7M3P',
           clips: [previewClip, { legId: LEG3_ID, clipId: 'old-clip', videoFileId: null, state: 'SUPPLEMENT_REQUIRED' }],
         }),
         getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
@@ -500,8 +500,8 @@ test('B6.1 shows submitted and checked separately, copies the full mission ID, a
   assert.match(allText(s), /2\/2 clip đã nộp/);
   assert.match(allText(s), /0\/2 clip đã qua kiểm tra/);
   assert.ok(!s.nodes().some(node => node.props?.testID === `b6-preview-clip-${LEG3_ID}`));
-  await s.tap('b6-copy-mission-id');
-  assert.deepEqual(copied, [M1]);
+  await s.tap('b6-copy-mission-code');
+  assert.deepEqual(copied, ['K7M3P']);
   await s.tap(`b6-preview-clip-${LEG1_ID}`);
   await s.flush();
   const sheet = () => s.nodes().find(node => node.type === 'DroneB6ClipPreview');
@@ -517,6 +517,44 @@ test('B6.1 shows submitted and checked separately, copies the full mission ID, a
   assert.equal(sheet(), undefined);
   assert.equal(await recheckBinding(signal), false);
   s.unmount();
+});
+
+test('B6 M15 list and waiting sheet, and M16 detail hide invalid or missing mission codes', async () => {
+  for (const missionCode of [M1, 'IO1AB', undefined]) {
+    const requests = drone('requests', {}, { modules: {
+      '../../src/api/droneB6Api': {
+        listDroneMissionsM15: async () => {
+          const page = duplicateMissionsFixture();
+          page.items[0].missionCode = missionCode;
+          return page;
+        },
+      },
+    } });
+    requests.render();
+    await requests.flush();
+    assert.match(allText(requests), /Chuyến bay khảo sát/);
+    await requests.tap('b6-survey-waiting');
+    requests.render();
+    assert.equal(allText(requests).split('Chuyến bay khảo sát').length - 1, 2);
+    if (missionCode) assert.ok(!allText(requests).includes(missionCode));
+    await requests.tap(`b6-mission-${P1}-${M1}`);
+    assert.equal(requests.nav.at(-1).params.missionId, M1);
+    assert.equal(requests.nav.at(-1).params.projectId, P1);
+    requests.unmount();
+
+    const detail = drone('request-detail', {}, { params: { projectId: P1, missionId: M1 }, modules: {
+      '../../src/api/droneB6Api': {
+        getDroneMissionDetailM16: async () => missionDetailFixture({ missionCode }),
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+      },
+    } });
+    detail.render();
+    await detail.flush();
+    assert.match(allText(detail), /Chuyến bay khảo sát/);
+    assert.ok(!detail.nodes().some(node => node.props.accessibilityLabel === 'Sao chép mã chuyến bay'));
+    if (missionCode) assert.ok(!allText(detail).includes(missionCode));
+    detail.unmount();
+  }
 });
 
 test('B6.1 preview sheet backs off while processing, plays only READY, and separates absent and failed from permission loss', async () => {

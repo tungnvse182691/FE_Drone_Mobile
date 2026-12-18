@@ -1,4 +1,4 @@
-import { displayCode } from '../../src/utils/display-code';
+import { readPm13Code } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import React from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -101,7 +101,6 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     },
   });
   const items = enabled && !feed.isError ? feed.data?.pages.flatMap(page => page.items) ?? [] : [];
-  const codePeers = items.map(item => typeof item.metadata?.taskCode === 'string' ? item.metadata.taskCode : null);
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
   const isEndedNotice = target?.kind === 'crew-assignment-ended';
@@ -121,7 +120,8 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
       </Card> : null}
       {items.map(item => {
         const presentation = crewNotificationPresentation(item.message, item.metadata);
-        const taskCode = typeof item.metadata?.taskCode === 'string' ? item.metadata.taskCode.trim() : '';
+        const taskCode = readPm13Code(item.metadata?.taskCode);
+        const taskLabel = taskCode ?? (isCrewResourceId(item.metadata?.taskId) ? 'Nhiệm vụ hiện trường' : undefined);
         const visual = noticeVisuals[presentation.appearance];
         return <Card key={item.id} style={[styles.notification, { borderLeftColor: visual.accent }]}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: selected === item.id }}
@@ -138,7 +138,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
           </View>
           <View style={styles.rowContent}>
             <Text style={styles.title}>{presentation.title}</Text>
-            {taskCode && selected !== item.id ? <Text style={styles.taskCode}>{displayCode(taskCode, {prefix: 'FIELD', peers: codePeers})}</Text> : null}
+            {taskLabel && selected !== item.id ? <Text style={styles.taskCode}>{taskLabel}</Text> : null}
             <View style={styles.metaRow}>
               <Text style={styles.metadata}>{crewDateTime(item.occurredAt)}</Text>
               <View style={styles.readState}>
@@ -152,8 +152,8 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
         {active?.id !== item.id ? null : <View style={styles.detail}>
           {taskCode ? <View style={styles.taskReference}>
             <Text style={styles.metadata}>Mã nhiệm vụ</Text>
-            <DisplayCodeText value={taskCode} label={displayCode(taskCode, {prefix: 'FIELD', peers: codePeers})} style={styles.taskCode} />
-          </View> : null}
+            <DisplayCodeText value={taskCode} label={taskCode} style={styles.taskCode} />
+          </View> : taskLabel ? <Text style={styles.taskCode}>{taskLabel}</Text> : null}
           <Text style={styles.body}>{presentation.body}</Text>
           {detail.isPending || detail.isError ? <View style={styles.feedback}>
             {detail.isPending ? <ActivityIndicator size="small" color={colors.brandGold} /> : null}

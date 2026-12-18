@@ -8,7 +8,7 @@ const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 const id='89e9b452-1111-4111-8111-123456789abc';
 const otherId='7ba917d4-1111-4111-8111-123456789abc';
 const report=(patch={})=>({id,description:'Nứt tấm bê tông gần cầu',createdAt:'2026-11-12T03:00:00Z',
- version:'v1',reportCode:'AB123',routingStatus:'ASSIGNED',evidence:[{id:'e1'}],supplements:[],publicUpdates:[],...patch});
+ version:'v1',reportCode:'AB234',routingStatus:'ASSIGNED',evidence:[{id:'e1'}],supplements:[],publicUpdates:[],...patch});
 const progress=(patch={})=>({reportId:id,supplementRequest:null,items:[],completed:0,total:0,complete:false,...patch});
 const trackData=(...items)=>({pages:[{items,nextCursor:null}]});
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join(' ');
@@ -43,10 +43,28 @@ test('own-report cards show the server code, bounded description, date, evidence
  assert.match(text(s),/Đang xử lý/);
  const description=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('Nứt tấm bê tông gần cầu'));
  assert.equal(description.props.numberOfLines,2);
- assert.match(text(s),/AB123/);
+ assert.match(text(s),/AB234/);
  assert.ok(!text(s).includes(id));
  assert.doesNotMatch(text(s),/%|hoàn thành|tiến độ/i);
  assert.equal(s.nodes().filter(n=>n.type==='TextInput'&&n.props.accessibilityLabel==='Nhập đúng mã phản ánh hoặc UUID').length,1);s.unmount();
+});
+test('Reporter Track and Detail expose only valid PM13 codes to long-press',()=>{
+ for(const reportCode of ['AB234',id,'IO1AB',undefined]){
+  const entry=report({reportCode});
+  const {s}=fixture('track',{data:trackData(entry)});
+  const detail=fixture('report-detail',{data:{report:entry}}).s;
+  for(const view of [s,detail]){
+   const label=reportCode==='AB234'?reportCode:'Phản ánh hiện trường';
+   const code=view.nodes().find(n=>n.type==='Text'&&n.props.children.includes(label));
+   assert.ok(code,label);
+   assert.equal(typeof code.props.onLongPress,reportCode==='AB234'?'function':'undefined');
+   assert.ok(!text(view).includes(id));
+   if(reportCode==='IO1AB')assert.ok(!text(view).includes(reportCode));
+  }
+  cards(s)[0].props.onPress();
+  assert.equal(s.nav.at(-1).params.reportId,id);
+  s.unmount();detail.unmount();
+ }
 });
 for(const routingStatus of ['ASSIGNED','UNASSIGNED','FUTURE',undefined]){
  test(`card status stays unknown in the absence of a public status with routing ${routingStatus}`,()=>{

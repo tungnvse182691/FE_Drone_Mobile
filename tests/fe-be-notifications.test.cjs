@@ -77,6 +77,7 @@ test('Crew notice replaces the prior access message when the open check finds a 
  const item = {
   ...fixture().detail,
   message: 'Your measurement task was reassigned. Your assignment has ended.',
+  metadata: { taskId: target.taskId, taskCode: target.taskId },
  };
  const endedMessage = 'Công việc đã được luân chuyển';
  const currentMessage = /Bạn hiện có quyền xem nhiệm vụ/;
@@ -128,6 +129,7 @@ test('Crew notice replaces the prior access message when the open check finds a 
   },
  });
  const text = () => ui.nodes().filter(node => node.type === 'Text').map(node => node.props.children.flat(Infinity).join(''));
+ const copyTarget = () => ui.nodes().find(node => node.props.accessibilityHint === 'Nhấn giữ để xem và sao chép mã đầy đủ');
  try {
   ui.render();
   ui.nodes().find(node => node.props.accessibilityState?.expanded === false).props.onPress();
@@ -135,6 +137,12 @@ test('Crew notice replaces the prior access message when the open check finds a 
   detail = await readDetail();
   ui.render();
   assert.match(text().join('\n'), currentMessage);
+  assert.ok(text().includes('Nhiệm vụ hiện trường'));
+  assert.ok(text().every(value => !value.includes('00000006')));
+  assert.equal(copyTarget(), undefined);
+  item.metadata = { ...item.metadata, taskCode: 'K7M3P' };
+  ui.render();
+  assert.equal(copyTarget()?.props.accessibilityLabel, 'K7M3P');
   ui.press('Xem nhiệm vụ');
   await opening;
   ui.render();

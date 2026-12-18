@@ -1,4 +1,5 @@
 import { reporterDisplayLabel } from '../../src/api/report-display-code';
+import { readPm13Code } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
@@ -318,6 +319,7 @@ export default function ReporterHomeScreen() {
       ) : (
         <View style={styles.reportList}>
           {reports.slice(0, 3).map((report) => {
+            const reportCode = readPm13Code(report.reportCode);
             const itemProgress = deriveHomeReportProgress(report, progressById[report.id] ?? null);
             const progressColor = progressColors[itemProgress.tone];
             return (
@@ -353,7 +355,9 @@ export default function ReporterHomeScreen() {
                   />
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
-                      <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
+                      {reportCode
+                        ? <DisplayCodeText value={reportCode} label={reportCode} style={[typography.caption, styles.reportCode]} />
+                        : <Text style={[typography.caption, styles.reportCode]}>{reporterDisplayLabel()}</Text>}
                       {itemProgress.needsSupplement && <View style={[styles.routingChip, styles.warningChip]}>
                         <Text style={[typography.caption, { color: colors.attention }]}>Cần bổ sung</Text>
                       </View>}

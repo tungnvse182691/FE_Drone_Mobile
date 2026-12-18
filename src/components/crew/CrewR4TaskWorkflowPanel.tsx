@@ -42,7 +42,7 @@ import {
   type CrewR4WorkDraft, type CrewR4WorkFields,
 } from '../../api/crewR4WorkDraft';
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
-import { displayCode } from '../../utils/display-code';
+import { displayCode, readPm13Code } from '../../utils/display-code';
 import { CREW_SYNC } from '../../constants/routes';
 import { crewTaskKindPresentation, crewTaskScopeLabel } from './crewHomeTones';
 import { CrewSubmissionProgress } from './CrewSubmissionProgress';
@@ -459,7 +459,7 @@ export function CrewR4TaskWorkflowPanel({
   const detail = flow.detail;
   const taskScopeLabel = detail && crewTaskScopeLabel(detail);
   const codeLabel = detail
-    ? (detail.taskCode?.trim() || crewTaskKindPresentation({ rawMode: detail.kind, title: '' }).label)
+    ? (readPm13Code(detail.taskCode) ?? crewTaskKindPresentation({ rawMode: detail.kind, title: '' }).label)
     : 'Chi tiết nhiệm vụ';
   const submittedScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId, detail?.state, detail?.version]);
   const primaryAction = detail

@@ -1,4 +1,4 @@
-import { displayCode } from '../../utils/display-code';
+import { readPm13Code } from '../../utils/display-code';
 import { DisplayCodeText } from '../DisplayCodeText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
@@ -59,31 +59,34 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
     </View>:null}
     {error?<Text accessibilityLiveRegion="polite" style={{color:colors.error}}>{error}</Text>:null}
     {!loading&&!error&&!rows.length?<Text style={[typography.bodyMd,{color:colors.secondary}]}>Chưa có hồ sơ lưu trên thiết bị.</Text>:null}
-    {visible.map(({latest:row,versions,hasCommand})=><View key={JSON.stringify([row.projectId,row.taskId])} style={styles.draftRow}>
-      <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{row.taskKind ?? 'Hồ sơ nhiệm vụ'}</Text></View>
-      {row.taskCode ? <DisplayCodeText value={row.taskCode} label={`Mã nhiệm vụ: ${displayCode(row.taskCode, { peers: rows.map(item => item.taskCode) })}`} style={styles.technicalCode}/> : <Text style={styles.secondaryText}>Chưa lưu mã nhiệm vụ</Text>}
-      <Text style={[typography.caption,styles.secondaryText]}>
-        {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
-      </Text>
-      {row.updatedAt ? <Text style={[typography.caption,styles.secondaryText]}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
-      <Text style={[typography.bodyMd,styles.stateText]}>{row.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':row.hasCommand?'Có lịch sử gửi · xem bản lưu gốc để đối soát':row.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
-      {hasCommand&&!row.hasCommand?<Text style={typography.caption}>Bản lưu cũ có lịch sử gửi</Text>:null}
-      {versions>1?<>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${versions} bản lưu`} accessibilityState={{expanded:showVersions.includes(row.id)}} style={styles.versionsButton} onPress={()=>setShowVersions(keys=>keys.includes(row.id)?keys.filter(key=>key!==row.id):[...keys,row.id])}>
-          <Text style={styles.taskTitle}>{versions} bản lưu được giữ trên máy</Text><MaterialIcons name={showVersions.includes(row.id)?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
-        </Pressable>
-        {showVersions.includes(row.id)?rows.filter(value=>value.projectId===row.projectId&&value.taskId===row.taskId).map((version,index)=><View key={version.id} style={styles.version}>
-          <Text style={styles.taskTitle}>Bản lưu {index+1}</Text>
-          <Text style={styles.secondaryText}>{version.measurements} số đo · {version.photos} ảnh · {version.verifiedPhotos} ảnh đã xác minh</Text>
-          <Text style={styles.secondaryText}>{version.updatedAt?new Date(version.updatedAt).toLocaleString('vi-VN'):'Chưa có thời điểm lưu'}</Text>
-          <Text style={styles.secondaryText}>{version.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':version.hasCommand?'Có lịch sử gửi':version.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
-          <Button appearance="warm" title={`Xem bản lưu ${index+1}`} variant="text" style={styles.openButton} onPress={()=>{if(sameQueueIdentity(identity))setPreview(version);}}/>
-        </View>):null}
-      </>:null}
-      <View style={styles.actions}>
-        {versions===1?<Button appearance="warm" title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
-      </View>
-    </View>)}
+    {visible.map(({latest:row,versions,hasCommand}) => {
+      const taskCode = readPm13Code(row.taskCode);
+      return <View key={JSON.stringify([row.projectId,row.taskId])} style={styles.draftRow}>
+        <View style={styles.draftHeading}><MaterialIcons name="description" size={22} color={colors.brandGold}/><Text style={[styles.taskTitle,{flex:1}]}>{row.taskKind ?? 'Hồ sơ nhiệm vụ'}</Text></View>
+        {taskCode ? <DisplayCodeText value={taskCode} label={`Mã nhiệm vụ: ${taskCode}`} style={styles.technicalCode}/> : <Text style={styles.secondaryText}>Chưa lưu mã nhiệm vụ</Text>}
+        <Text style={[typography.caption,styles.secondaryText]}>
+          {row.measurements} số đo · {row.photos} ảnh{row.verifiedPhotos > 0 ? ` · ${row.verifiedPhotos} ảnh đã xác minh` : ''}
+        </Text>
+        {row.updatedAt ? <Text style={[typography.caption,styles.secondaryText]}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
+        <Text style={[typography.bodyMd,styles.stateText]}>{row.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':row.hasCommand?'Có lịch sử gửi · xem bản lưu gốc để đối soát':row.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
+        {hasCommand&&!row.hasCommand?<Text style={typography.caption}>Bản lưu cũ có lịch sử gửi</Text>:null}
+        {versions>1?<>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${versions} bản lưu`} accessibilityState={{expanded:showVersions.includes(row.id)}} style={styles.versionsButton} onPress={()=>setShowVersions(keys=>keys.includes(row.id)?keys.filter(key=>key!==row.id):[...keys,row.id])}>
+            <Text style={styles.taskTitle}>{versions} bản lưu được giữ trên máy</Text><MaterialIcons name={showVersions.includes(row.id)?'expand-less':'expand-more'} size={22} color={colors.brandGold}/>
+          </Pressable>
+          {showVersions.includes(row.id)?rows.filter(value=>value.projectId===row.projectId&&value.taskId===row.taskId).map((version,index)=><View key={version.id} style={styles.version}>
+            <Text style={styles.taskTitle}>Bản lưu {index+1}</Text>
+            <Text style={styles.secondaryText}>{version.measurements} số đo · {version.photos} ảnh · {version.verifiedPhotos} ảnh đã xác minh</Text>
+            <Text style={styles.secondaryText}>{version.updatedAt?new Date(version.updatedAt).toLocaleString('vi-VN'):'Chưa có thời điểm lưu'}</Text>
+            <Text style={styles.secondaryText}>{version.assessmentConfirmed?'Đánh giá trước sửa đã xác nhận':version.hasCommand?'Có lịch sử gửi':version.currentSession?'Nháp chưa gửi':'Nháp từ lần đăng nhập trước'}</Text>
+            <Button appearance="warm" title={`Xem bản lưu ${index+1}`} variant="text" style={styles.openButton} onPress={()=>{if(sameQueueIdentity(identity))setPreview(version);}}/>
+          </View>):null}
+        </>:null}
+        <View style={styles.actions}>
+          {versions===1?<Button appearance="warm" title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
+        </View>
+      </View>;
+    })}
     {groups.length>3?<Pressable
       accessibilityRole="button"
       accessibilityLabel={expanded?'Thu gọn':`Xem thêm ${groups.length-3} nhiệm vụ`}

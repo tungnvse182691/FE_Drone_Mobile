@@ -14,6 +14,7 @@ import { operatorAppearance } from '../../src/components/drone/appearance';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
 import { groupDroneB6Legs } from '../../src/api/droneB6Geometry';
+import { readPm13Code } from '../../src/utils/display-code';
 import {
   droneB6MissionKey,
   listDroneMissionsM15,
@@ -21,6 +22,11 @@ import {
   scheduleDroneB6Deadline,
   type DroneMissionSummaryM15,
 } from '../../src/api/droneB6Api';
+
+function missionCodeLabel(value: DroneMissionSummaryM15['missionCode']): string {
+  const code = readPm13Code(value);
+  return code ? `Mã chuyến ${code}` : 'Chuyến bay khảo sát';
+}
 
 function missionStateLabel(mission: DroneMissionSummaryM15): string {
   const key = mission.state?.toUpperCase();
@@ -297,7 +303,7 @@ export default function DroneRequestsScreen() {
                       <Text style={[styles.b6StateText, isOverdue(mission) && styles.b6Overdue]}>{stateLabel}</Text>
                       <Text style={styles.b6Title}>{title}</Text>
                       <Text style={styles.b6Caption}>
-                        {mission.missionCode?.trim() ? `Mã chuyến ${mission.missionCode.trim()}` : 'Chuyến bay khảo sát'}
+                        {missionCodeLabel(mission.missionCode)}
                       </Text>
                       {mission.projectName?.trim() ? <Text style={styles.b6Caption}>Dự án: {mission.projectName}</Text> : null}
                       {mission.droneName?.trim() ? <Text style={styles.b6Caption}>Thiết bị bay: {mission.droneName.trim()}</Text> : null}
@@ -342,7 +348,7 @@ export default function DroneRequestsScreen() {
                   <View style={styles.b6Copy}>
                     <Text style={styles.b6Title}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
                     <Text style={styles.b6Caption}>
-                      {mission.missionCode?.trim() ? `Mã chuyến ${mission.missionCode.trim()}` : 'Chuyến bay khảo sát'}
+                      {missionCodeLabel(mission.missionCode)}
                     </Text>
                     <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
                   </View>

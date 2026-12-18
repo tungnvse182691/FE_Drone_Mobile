@@ -1,4 +1,5 @@
 import { reporterDisplayLabel } from '../../src/api/report-display-code';
+import { readPm13Code } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
@@ -67,6 +68,7 @@ export default function ReporterReportDetailScreen() {
   }, [enabled, refetch, refetchProgress]));
   // A failed ownership check must hide previously loaded detail and its controls.
   const report = enabled && !query.isError && query.data?.report?.id === reportId ? query.data.report : undefined;
+  const reportCode = readPm13Code(report?.reportCode);
   const rawProgressData = enabled && !progressQuery.isError ? (progressQuery.data as unknown) : undefined;
   const m13Progress: ReporterProgressResponseDto | null =
     rawProgressData &&
@@ -138,7 +140,9 @@ export default function ReporterReportDetailScreen() {
             </Card>
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
-              <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
+              {reportCode
+                ? <DisplayCodeText value={reportCode} label={reportCode} style={[typography.caption, styles.reportCode]} />
+                : <Text style={[typography.caption, styles.reportCode]}>{reporterDisplayLabel()}</Text>}
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
                 {reportProgress?.label}

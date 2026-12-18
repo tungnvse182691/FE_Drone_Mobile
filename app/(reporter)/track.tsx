@@ -1,4 +1,5 @@
 import { reporterDisplayLabel } from '../../src/api/report-display-code';
+import { readPm13Code } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
@@ -142,6 +143,7 @@ export default function ReporterTrackScreen() {
     : null;
 
   const renderReport = ({ item: report }: { item: OwnReportDto }) => {
+    const reportCode = readPm13Code(report.reportCode);
     const m13 = progressById[report.id];
     const progress = deriveHomeReportProgress(report, m13);
     return (
@@ -162,7 +164,9 @@ export default function ReporterTrackScreen() {
                 color={colors.secondary} accessible={false} />} />
           </View>
           <View style={styles.reportCopy}>
-            <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
+            {reportCode
+              ? <DisplayCodeText value={reportCode} label={reportCode} style={[typography.caption, styles.reportCode]} />
+              : <Text style={[typography.caption, styles.reportCode]}>{reporterDisplayLabel()}</Text>}
             <Text style={[typography.labelLg, styles.description]} numberOfLines={2}>
               {report.description || 'Chưa có mô tả'}
             </Text>

@@ -10,6 +10,7 @@ import { decodeFieldDraft } from '../../api/crewFieldDraft';
 import type { CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
+import { readPm13Code } from '../../utils/display-code';
 
 /** Exact retained row, read-only. Never selects a different generation, restores,
  * reads media bytes or interprets a stored command as its current outcome. */
@@ -50,14 +51,15 @@ export function CrewDraftPreview({ identity, row, onClose }: { identity: QueueId
     return () => { active = false; };
   }, [identity, row, revision]);
   if (!sameQueueIdentity(identity)) return null;
+  const taskCode = readPm13Code(row.taskCode);
 
   return <Modal visible animationType="none" onRequestClose={onClose}>
     <StatusBar style="light"/>
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết bản lưu" showBack onBack={onClose}/> }>
       <View style={styles.heading}>
-        <Text style={styles.title}>{row.taskCode || 'Bản lưu trên thiết bị'}</Text>
+        <Text style={styles.title}>{taskCode ?? 'Bản lưu trên thiết bị'}</Text>
         <Text style={styles.caption}>{row.taskKind || 'Chưa có loại nhiệm vụ trong bản lưu'}</Text>
-        {!row.taskCode ? <Text style={styles.caption}>Chưa lưu mã nhiệm vụ</Text> : null}
+        {!taskCode ? <Text style={styles.caption}>Chưa lưu mã nhiệm vụ</Text> : null}
         <Text style={styles.caption}>Nội dung bản lưu gốc · chỉ xem. Kết quả đồng bộ hiện hành nằm trong Hàng đợi & lịch sử.</Text>
         {row.updatedAt ? <Text style={styles.caption}>Lưu lúc {new Date(row.updatedAt).toLocaleString('vi-VN')}</Text> : null}
       </View>

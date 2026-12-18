@@ -47,7 +47,7 @@ import {
   groupDroneB6Legs,
 } from '../../src/api/droneB6Geometry';
 import { operatorAppearance } from '../../src/components/drone/appearance';
-import { displayCode } from '../../src/utils/display-code';
+import { displayCode, readPm13Code } from '../../src/utils/display-code';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 const B6_OFFERED_STATES = new Set(['OFFERED', 'ASSIGNED', 'REASSIGNED']);
 
@@ -445,6 +445,7 @@ export default function DroneRequestDetailScreen() {
     ? getDroneB6LegClip(b6Mission, b6Preview.legId)
     : null;
   const routeTitle = b6Mission?.routeName?.trim() || 'Chi tiết chuyến bay';
+  const missionCode = readPm13Code(b6Mission?.missionCode);
   const routeLengthLabel =
     b6MiniGeometry && b6MiniGeometry.totalLengthM > 0
       ? b6MiniGeometry.totalLengthM >= 1000
@@ -552,22 +553,20 @@ export default function DroneRequestDetailScreen() {
             <View style={styles.b6Overview}>
               <Text style={[typography.caption, styles.codeLabel]}>{b6MissionStateLabel(b6Mission.state)}</Text>
               <Text accessibilityRole="header" style={styles.b6RouteTitle}>{routeTitle}</Text>
-              <AnimatedPressable
-                testID="b6-copy-mission-id"
+              {missionCode ? <AnimatedPressable
+                testID="b6-copy-mission-code"
                 accessibilityRole="button"
                 accessibilityLabel="Sao chép mã chuyến bay"
                 onPress={() => {
                   if (!b6Scope.capture()()) return;
-                  Clipboard.setString(b6Mission.missionId);
+                  Clipboard.setString(missionCode);
                   AccessibilityInfo.announceForAccessibility('Đã sao chép mã chuyến bay');
                 }}
                 style={styles.b6CopyCode}
               >
-                <Text style={styles.b6Code}>
-                  {b6Mission.missionCode?.trim() ? `Mã chuyến ${b6Mission.missionCode.trim()}` : 'Chuyến bay khảo sát'}
-                </Text>
+                <Text style={styles.b6Code}>{`Mã chuyến ${missionCode}`}</Text>
                 <MaterialIcons name="content-copy" size={16} color={colors.accentText} />
-              </AnimatedPressable>
+              </AnimatedPressable> : <View style={styles.b6CopyCode}><Text style={styles.b6Code}>Chuyến bay khảo sát</Text></View>}
 
             {/* Map legend (Preview lines 2376–2380) */}
             <View style={styles.b6LegendRow}>

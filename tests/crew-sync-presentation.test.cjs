@@ -385,12 +385,12 @@ test('child route accepts only Crew presentation sections',()=>{
  }
 });
 test('each retained draft opens its own exact read-only presentation without legacy field-review route',async()=>{
- const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:'FIELD-12345678123412341234123456789abc',taskKind:'Chỉ đo kiểm',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
+ const rows=[0,1].map(i=>({id:'row'+i,projectId:'project',taskId:'task',taskCode:i===0?'K7M3P':'FIELD-12345678123412341234123456789abc',taskKind:'Chỉ đo kiểm',measurements:i+1,photos:i,verifiedPhotos:0,currentSession:i===0,hasCommand:false}));
  let activeSession=true;
  const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>activeSession},
   '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>rows,readCrewLocalTaskCode:async()=>null,groupCrewLocalDrafts:()=>[{latest:rows[0],versions:2,hasCommand:false}]},
- }});s.render();await s.flush();assert.match(texts(s),/Chỉ đo kiểm/);assert.match(texts(s),/Mã nhiệm vụ: FIELD-12345678/);
+ }});s.render();await s.flush();assert.match(texts(s),/Chỉ đo kiểm/);assert.match(texts(s),/Mã nhiệm vụ: K7M3P/);
  assert.equal(s.nodes().find(n=>n.props.value===rows[0].taskCode).props.value,rows[0].taskCode);
  assert.ok(!s.nodes().some(n=>n.props.title==='Mở hồ sơ'));
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem 2 bản lưu').props.onPress();s.render();
@@ -410,14 +410,15 @@ test('each retained draft opens its own exact read-only presentation without leg
  singlePreview.props.onClose();one.render();assert.ok(!one.nodes().some(n=>n.type==='CrewDraftPreview'));
  singleSession=false;one.press('Xem bản lưu gốc');one.render();assert.equal(one.nodes().length,0);assert.equal(one.nav.length,0);one.unmount();
 });
-test('local drafts without a server code avoid exposing the task UUID',async()=>{
+for (const storedCode of [undefined, 'AB123', '33000000-0000-4000-8000-000000000000']) test(`local drafts reject a missing or invalid PM13 code (${storedCode}) without exposing or copying it`,async()=>{
  const taskId='33000000-0000-4000-8000-000000000000';
- const row={id:'row-no-code',projectId:'project',taskId,taskKind:'Chỉ đo kiểm',measurements:1,photos:0,verifiedPhotos:0,currentSession:true,hasCommand:false};
+ const row={id:'row-no-code',projectId:'project',taskId,taskCode:storedCode,taskKind:'Chỉ đo kiểm',measurements:1,photos:0,verifiedPhotos:0,currentSession:true,hasCommand:false};
  const s=screen('src/components/crew/CrewLocalDraftPanel.tsx',{exportName:'CrewLocalDraftPanel',props:{identity},modules:{
   '../Card':{Card:'Card'},'../Button':{Button:'Button'},'./CrewDraftPreview':{CrewDraftPreview:'CrewDraftPreview'},'../../offline/upload-queue':{sameQueueIdentity:()=>true},
   '../../api/crewLocalDrafts':{readCrewLocalDrafts:async()=>[row],groupCrewLocalDrafts:()=>[{latest:row,versions:1,hasCommand:false}]},
  }});s.render();await s.flush();
- assert.match(texts(s),/Chưa lưu mã nhiệm vụ/);assert.doesNotMatch(texts(s),new RegExp(taskId));
+ assert.match(texts(s),/Chưa lưu mã nhiệm vụ/);assert.doesNotMatch(texts(s),/33000000|AB123/);
+ assert.equal(s.nodes().some(n=>n.type==='DisplayCodeText'||n.props.accessibilityLabel==='Sao chép mã'),false);
  const previewSource=fs.readFileSync('src/components/crew/CrewDraftPreview.tsx','utf8');assert.doesNotMatch(previewSource,/Tham chiếu: \{row\.taskId\}/);
  s.unmount();
 });
@@ -449,6 +450,31 @@ function reader(db,current=()=>true){
 const key='t05b:'+JSON.stringify(['api','crew','project','task']);
 const row={id:key+':'+JSON.stringify('current')+':generation-1',projectId:'project',taskId:'task'};
 const draft={actor:'crew',scope:'current',environment:'api',projectId:'project',taskId:'task',measurements:[{type:'Area',value:2,unit:'m²',notes:'private'}],captures:[{purpose:'BEFORE',verified:true,uri:'private-uri',checksum:'private-checksum',capturedAt:null}],command:{body:'private-command'}};
+test('read-only preview validates code metadata and still reads the exact retained generation', async () => {
+ const resourceId = '33000000-0000-4000-8000-000000000000';
+ const reads = [];
+ const props = { identity, row: { ...row, taskCode: resourceId }, onClose() {} };
+ const s = screen('src/components/crew/CrewDraftPreview.tsx', { exportName: 'CrewDraftPreview', props, modules: {
+  '../AppHeader': { AppHeader: 'AppHeader' },
+  '../SafeAreaScreen': { SafeAreaScreen: 'SafeAreaScreen' },
+  '../Button': { Button: 'Button' },
+  '../../offline/upload-queue': { sameQueueIdentity: () => true },
+  '../../offline/database': { openDatabase: () => ({ getFirstAsync: async (_, ...args) => {
+   reads.push(args);
+   return { payload: JSON.stringify(draft) };
+  } }) },
+  '../../api/crewFieldDraft': { decodeFieldDraft: JSON.parse },
+ } });
+ s.render(); await s.flush();
+ assert.match(texts(s), /Bản lưu trên thiết bị/);
+ assert.match(texts(s), /Số đo · 1/);
+ assert.doesNotMatch(texts(s), /33000000|private-uri|private-command/);
+ props.row = { ...row, taskCode: 'K7M3P' };
+ s.render(); await s.flush();
+ assert.match(texts(s), /K7M3P/);
+ assert.deepEqual(reads, Array.from({ length: 2 }, () => [row.id, 'T05B_FIELD']));
+ s.unmount();
+});
 test('exact draft presentation queries by ID and kind, returns no URI, command, scope or transport metadata',async()=>{
  const calls=[],read=reader({getFirstAsync:async(...args)=>{calls.push(args);return {payload:JSON.stringify(draft)};}});
  const result=await read(identity,row);assert.equal(calls.length,1);assert.deepEqual(calls[0].slice(1),[row.id,'T05B_FIELD']);

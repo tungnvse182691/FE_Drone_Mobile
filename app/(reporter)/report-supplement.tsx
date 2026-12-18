@@ -1,4 +1,5 @@
 import { reporterDisplayLabel } from '../../src/api/report-display-code';
+import { readPm13Code } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { preserveReporterPhoto } from '../../src/api/reporterLocalMedia';
@@ -115,6 +116,7 @@ export default function ReporterReportSupplementScreen() {
   const [cameraReady, setCameraReady] = useState(false);
 
   const [report, setReport] = useState<OwnReportDto | null>(null);
+  const reportCode = readPm13Code(report?.reportCode);
   const routingStatus = parseM12RoutingStatus(report?.routingStatus);
   const newWriteBlocked = (!frozen || reportDraft?.commandOutcome === 'PREPARED') && routingStatus !== 'UNASSIGNED';
   const dispatchedLocked = legacyDispatchConflict ||
@@ -513,7 +515,9 @@ export default function ReporterReportSupplementScreen() {
               Phản ánh gốc
             </Text>
           </View>
-          <DisplayCodeText value={report.reportCode?.trim() || report.id} label={reporterDisplayLabel(report.reportCode)} style={[typography.caption, styles.reportCode]} />
+          {reportCode
+            ? <DisplayCodeText value={reportCode} label={reportCode} style={[typography.caption, styles.reportCode]} />
+            : <Text style={[typography.caption, styles.reportCode]}>{reporterDisplayLabel()}</Text>}
           <Text style={[typography.bodyMd, styles.cardText]} numberOfLines={2}>
             {report.description?.trim() || 'Chưa có mô tả'}
           </Text>
