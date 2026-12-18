@@ -347,7 +347,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
         if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: harnessOpts.bottomInset ?? 0, left: 0, right: 0 }) };
         if (name.endsWith('/api/client') || name === './client') return { apiClient: client, API_BASE_URL: client.defaults.baseURL };
         if (name.endsWith('/store/auth')) return { useAuthStore };
-        if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: () => JSON.stringify([actorId, 'sid-1']) };
+        if (name.endsWith('/api/authApi')) return { passwordSessionIdentity: token => token ? queueIdentity.scope : null };
         if (name.endsWith('/utils/uuid')) return { uuidv4: () => `00000000-0000-4000-8000-${String(uuidSeq++).padStart(12, '0')}` };
         if (name.endsWith('/design-tokens')) return require('./helpers/design-tokens.cjs');
         if (name.endsWith('/SafeAreaScreen')) return { SafeAreaScreen: ({ children, ...props }) => react.createElement('SafeAreaScreen', props, children) };
@@ -3335,6 +3335,101 @@ function createTempSqlitePort(prefix) {
     },
   };
 }
+
+test('[R4 Hoàn thành] lazy M02 pages reconcile local assignments and zero-findings history', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-completed-');
+  t.after(cleanup);
+  const { scope } = await seedStoredOfflineBundle(tmpDir, port, CREW_A);
+  await port.runAsync("UPDATE local_draft SET updated_at = ? WHERE kind = 'crew_r4_bundle'", '2026-12-15T12:00:00Z');
+  const candidateId = n => `70000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const [zero, submitted, forbidden, replaced, foreign, otherAccount] = [70, 71, 72, 73, 74, 75].map(candidateId);
+  const completed = (taskId, taskCode, fields = {}) => ({ ...makeR4TaskSummary({ taskId, taskCode, state: 'COMPLETED',
+    kind: 'FIELD', version: 'AAAAAAAAAAM=', actions: [], ...fields }), defects: [] });
+  const online = { onLine: true };
+  let resolveOld;
+  let holdNext = false;
+  const shared = { sqlitePort: port, documentPath: tmpDir, globals: { navigator: online } };
+  const h = createCrewUiHarness(config => {
+    if (config.url === '/me/crew-tasks') return ok(config, { items: [], nextCursor: null });
+    assert.match(config.url, new RegExp(`^/projects/${PROJECT_ID}/crew-tasks/`));
+    const taskId = config.url.split('/').at(-1);
+    if (holdNext) {
+      holdNext = false;
+      return new Promise(resolve => { resolveOld = () => resolve(ok(config, completed(taskId, 'XWDCM'))); });
+    }
+    if (taskId === forbidden) throw problem(config, 403, 'access_forbidden');
+    if (taskId === submitted) return ok(config, completed(taskId, 'WAIT1', { state: 'SUBMITTED' }));
+    if (taskId === replaced) return ok(config, completed(taskId, 'WRONG1', { assignmentId: ASSIGN_B }));
+    if (taskId === foreign) return ok(config, completed(taskId, 'WRONG2', { crewId: CREW_B }));
+    if (taskId === zero) return ok(config, completed(taskId, 'ZER2A', { kind: 'SURVEY' }));
+    assert.equal(taskId, TASK_ID);
+    return ok(config, completed(taskId, 'XWDCM'));
+  }, CREW_A, shared);
+  const store = h.loadTs('src/api/crewTaskR4BundleStore.ts');
+  // M02 already superseded the M05 snapshot on the device before this tab was opened.
+  await store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID, TASK_ID, completed(TASK_ID, 'XWDCM'));
+  const finishKey = (actor, task) => `crew-r4-finish:${JSON.stringify([`part-${actor}`, PROJECT_ID, task, ASSIGN_A, 1])}`;
+  const draftKey = task => JSON.stringify(['crew-r4-work', `part-${CREW_A}`, PROJECT_ID, task, ASSIGN_A, 1, SNAPSHOT_1, 'point:x']);
+  const save = (id, kind, payload, updatedAt) => port.runAsync('INSERT INTO local_draft VALUES (?, ?, ?, ?, ?)',
+    id, kind, JSON.stringify(payload), updatedAt, updatedAt);
+  for (const [index, task] of [submitted, forbidden, replaced, foreign].entries()) {
+    await save(draftKey(task), 'crew_r4_work', {}, `2026-12-1${9 - index}T12:00:00Z`);
+  }
+  await save(finishKey(CREW_A, zero), 'crew-r4-finish', { request: { zeroFindings: true, resultIds: [] } }, '2026-12-12T12:00:00Z');
+  await save(finishKey(CREW_B, otherAccount), 'crew-r4-finish', {}, '2026-12-20T12:00:00Z');
+
+  h.renderComponent(h.loadTs('app/(crew)/tasks.tsx').default);
+  await h.flush();
+  const control = label => h.collectNodes().find(node => node.props.accessibilityLabel === label || node.props.title === label);
+  const readbacks = () => h.httpCalls.filter(call => call.url !== '/me/crew-tasks');
+  assert.equal(readbacks().length, 0);
+  control('Hoàn thành').props.onPress();
+  await h.flush();
+  assert.equal(readbacks().length, 4, 'History checks a bounded first page only after selecting the tab');
+  assert.doesNotMatch(h.allText(), /WAIT1|WRONG1|WRONG2/);
+  assert.ok(control('Tải thêm'), 'Pagination remains available after an empty verified page');
+  control('Tải thêm').props.onPress();
+  await h.flush();
+  assert.equal(readbacks().length, 6, 'Only one M02 per scoped candidate');
+  assert.match(h.allText(), /XWDCM/);
+  assert.match(h.allText(), /ZER2A/);
+  assert.ok(readbacks().every(call => call.method === 'GET' && !call.url.endsWith(otherAccount)));
+
+  control('Nhập đúng mã nhiệm vụ hoặc UUID').props.onChangeText('xwdcm');
+  await h.flush();
+  await new Promise(resolve => setTimeout(resolve, 370));
+  await h.flush();
+  assert.match(h.allText(), /XWDCM/);
+  assert.doesNotMatch(h.allText(), /ZER2A/);
+  assert.equal(readbacks().length, 6, 'Search filters the same verified pages');
+
+  control('Nhập đúng mã nhiệm vụ hoặc UUID').props.onChangeText(zero.replaceAll('-', '').toUpperCase());
+  await h.flush();
+  await new Promise(resolve => setTimeout(resolve, 370));
+  await h.flush();
+  assert.match(h.allText(), /ZER2A/);
+  assert.doesNotMatch(h.allText(), /XWDCM/);
+  assert.equal(readbacks().length, 6);
+
+  online.onLine = false;
+  control('Tải lại nhiệm vụ').props.onPress();
+  await h.flush();
+  assert.ok(h.collectNodes().some(node => node.type === 'EmptyState' && /Cần kết nối mạng/.test(node.props.message)));
+  assert.doesNotMatch(h.allText(), /XWDCM|ZER2A/);
+  assert.equal(readbacks().length, 6, 'Offline refresh makes no M02 request and exposes no unverified card');
+  online.onLine = true;
+  control('Nhập đúng mã nhiệm vụ hoặc UUID').props.onChangeText('');
+  await h.flush();
+  holdNext = true;
+  control('Tải lại nhiệm vụ').props.onPress();
+  await h.flush(3);
+  assert.equal(typeof resolveOld, 'function');
+  h.changeSession(CREW_A, 'history-session-2');
+  resolveOld();
+  await h.flush();
+  assert.doesNotMatch(h.allText(), /XWDCM|ZER2A/);
+  assert.equal(readbacks().length, 14, 'The new session checks its own bounded first page');
+});
 
 test('[XWDCM] First FIELD capture and draft retry confirm only the bound source after a session change', async (t) => {
   const cases = [

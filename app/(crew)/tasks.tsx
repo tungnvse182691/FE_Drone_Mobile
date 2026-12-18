@@ -26,15 +26,18 @@ import {
 } from '../../src/api/crewTaskR4Api';
 import {
   buildCrewR4AccountScope,
+  listCrewR4CompletionCandidates,
   listStoredCrewR4TaskBundles,
   openDefaultCrewR4SqlitePort,
+  type CrewR4CompletionCandidate,
 } from '../../src/api/crewTaskR4BundleStore';
+import { readCrewR4TaskAuthority } from '../../src/api/crewTaskR4AuthorityRead';
 import {
   currentQueueIdentity,
   sameQueueIdentity,
   type QueueIdentity,
 } from '../../src/offline/upload-queue';
-import { crewTaskFromR4Summary } from '../../src/hooks/useCrewR4TaskFlow';
+import { crewTaskFromR4Summary, detectCrewR4Online } from '../../src/hooks/useCrewR4TaskFlow';
 import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
 import { RoleCode } from '../../src/types/enums';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
@@ -131,7 +134,7 @@ function matchesOfflineCrewSearch(task: CrewTask, search: string): boolean {
 
 type R4InboxPage = M01CrewTaskListResponse & { asOf: string };
 
-export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection = false, searchPending = false) {
+export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection = false, searchPending = false, active = true) {
   const client = useQueryClient();
   const identity = useCrewIdentity();
   const environment = apiClient.defaults?.baseURL ?? '';
@@ -145,7 +148,7 @@ export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection
     ? ['crew-r4-inbox', identity.scope ?? '', environment, normalizedSearch]
     : ['crew-r4-inbox', identity.scope ?? '', environment];
   const inputValid = validationMessage === null;
-  const readEnabled = identity.enabled && inputValid && !searchPending;
+  const readEnabled = active && identity.enabled && inputValid && !searchPending;
   const query = useInfiniteQuery<R4InboxPage>({
     queryKey,
     initialPageParam: undefined as string | undefined,
@@ -250,6 +253,45 @@ export function useCrewInbox(filters: CrewR4InboxFilters = {}, recoverConnection
 export function isCrewInboxOfflineFallbackError(error: unknown): boolean {
   const status = (error as { response?: { status?: number } } | null)?.response?.status;
   return crewLocalReadUnavailable(error) || status === 408 || status === 429 || (status != null && status >= 500);
+}
+
+const COMPLETED_PAGE_SIZE = 4;
+type CompletedCursor = { candidates: CrewR4CompletionCandidate[]; offset: number };
+type CompletedPage = { tasks: CrewTask[]; next?: CompletedCursor; asOf: string };
+
+async function readCompletedCrewTasks(identity: QueueIdentity, signal: AbortSignal, cursor?: CompletedCursor): Promise<CompletedPage> {
+  const check = () => {
+    signal.throwIfAborted();
+    if (!sameQueueIdentity(identity)) throw Error('crew_inbox_session_changed');
+  };
+  check();
+  if (!detectCrewR4Online()) throw Error('crew_completed_offline');
+  const offset = cursor?.offset ?? 0;
+  let candidates = cursor?.candidates;
+  if (!candidates) {
+    const port = await openDefaultCrewR4SqlitePort();
+    check();
+    candidates = await listCrewR4CompletionCandidates(port, { ...identity, actorId: identity.actor });
+    check();
+  }
+  const nextOffset = offset + COMPLETED_PAGE_SIZE;
+  const tasks = await Promise.all(candidates.slice(offset, nextOffset).map(async ({ projectId, taskId, assignmentIds }) => {
+    try {
+      const { data } = await readCrewR4TaskAuthority(identity, projectId, taskId);
+      check();
+      if (data.state !== 'COMPLETED' || !isCrewResourceId(data.assignmentId) ||
+          !assignmentIds.has(data.assignmentId.toLowerCase())) return null;
+      return crewTaskFromR4Summary(data);
+    } catch (error) {
+      check();
+      const failure = classifyCrewR4Error(error);
+      if (failure.status === 403 || failure.status === 404 || failure.code === 'assignment_revoked') return null;
+      throw error;
+    }
+  }));
+  check();
+  return { tasks: tasks.filter(task => task !== null),
+    next: nextOffset < candidates.length ? { candidates, offset: nextOffset } : undefined, asOf: new Date().toISOString() };
 }
 
 export async function loadScopedOfflineCrewTasks(
@@ -460,6 +502,9 @@ export default function CrewTasksScreen() {
   const textWidth = width / Math.max(1, fontScale);
   const stackTabs = textWidth < 255;
   const [segment, setSegment] = useState<TaskSegment>('active');
+  const showingCompleted = segment === 'done';
+  const [completedVisit, setCompletedVisit] = useState<number | null>(null);
+  const completedVisitNumber = useRef(0);
   const [kindFilter, setKindFilter] = useState<TaskKindFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUPPLEMENTREQUIRED'>('ALL');
   const [acceptance, setAcceptance] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'REJECTED'>('ALL');
@@ -519,22 +564,42 @@ export default function CrewTasksScreen() {
     };
   }, [scope, inboxSessionKey, searchPending, trimmedSearch, inCurrentSession, currentInput]);
   const inbox = useCrewInbox({
-    statusGroup: segment === 'active' ? 'INCOMPLETE' : segment === 'done' ? 'COMPLETED' : 'OTHER',
+    statusGroup: segment === 'active' ? 'INCOMPLETE' : 'OTHER',
     status: statusFilter === 'ALL' ? undefined : statusFilter,
     kind: kindFilter === 'ALL' ? undefined : kindFilter,
     acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
-  }, true, searchPending);
+  }, true, searchPending, !showingCompleted);
   const queueIdentity = useMemo(
     () => (inbox.enabled ? currentQueueIdentity() : null),
     [inbox.enabled, inbox.scope, inbox.environment, inbox.user?.id],
   );
   const queueIdentityKey = queueIdentity ? JSON.stringify(queueIdentity) : '';
+  useFocusEffect(useCallback(() => {
+    if (!showingCompleted) return;
+    setCompletedVisit(++completedVisitNumber.current);
+    return () => setCompletedVisit(null);
+  }, [showingCompleted]));
+  const completed = useInfiniteQuery<CompletedPage>({
+    queryKey: ['crew-r4-completed', queueIdentityKey, completedVisit],
+    initialPageParam: undefined as CompletedCursor | undefined,
+    enabled: showingCompleted && completedVisit !== null && queueIdentity?.role === RoleCode.REPAIR_CREW,
+    queryFn: ({ pageParam, signal }) => {
+      if (!queueIdentity) throw Error('crew_inbox_session_changed');
+      return readCompletedCrewTasks(queueIdentity, signal, pageParam as CompletedCursor | undefined);
+    },
+    getNextPageParam: lastPage => lastPage.next,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    networkMode: 'always',
+  });
   const [offlineTasks, setOfflineTasks] = useState<CrewTask[]>([]);
   const [offlineScopeKey, setOfflineScopeKey] = useState('');
   const awaitingFirstInbox = inbox.query.isPending && !inbox.query.data;
   const offlineInboxError = inbox.query.isError && isCrewInboxOfflineFallbackError(inbox.query.error);
   const inboxDeniesSavedTasks = inbox.foreign || (inbox.query.isError && !offlineInboxError);
   const offlineFallbackEligible =
+    !showingCompleted &&
     inbox.enabled &&
     !!queueIdentity &&
     queueIdentity.role === RoleCode.REPAIR_CREW &&
@@ -551,8 +616,8 @@ export default function CrewTasksScreen() {
     setReceivingOpen(false);
   }, [inboxSessionKey]);
   useEffect(() => {
-    if (inboxDeniesSavedTasks) setSelectedDetail(null);
-  }, [inboxDeniesSavedTasks]);
+    if (!showingCompleted && inboxDeniesSavedTasks) setSelectedDetail(null);
+  }, [inboxDeniesSavedTasks, showingCompleted]);
   useFocusEffect(useCallback(() => {
     if (!offlineFallbackEligible || !queueIdentity) {
       setOfflineTasks([]);
@@ -586,7 +651,7 @@ export default function CrewTasksScreen() {
   const filteredOfflineTasks = useMemo(
     () => (usingOfflineFallback
       ? scopedOfflineTasks.filter(task => matchesOfflineCrewSearch(task, debouncedSearch) && matchesCrewR4Filters(task, {
-        statusGroup: segment === 'active' ? 'INCOMPLETE' : segment === 'done' ? 'COMPLETED' : 'OTHER',
+        statusGroup: segment === 'active' ? 'INCOMPLETE' : 'OTHER',
         status: statusFilter === 'ALL' ? undefined : statusFilter,
         kind: kindFilter === 'ALL' ? undefined : kindFilter,
         acceptance: acceptance === 'ALL' ? undefined : acceptance,
@@ -594,7 +659,18 @@ export default function CrewTasksScreen() {
       : []),
     [usingOfflineFallback, scopedOfflineTasks, segment, statusFilter, kindFilter, acceptance, debouncedSearch],
   );
-  const asOf = inbox.query.data?.pages[0]?.asOf;
+  const completedOnline = detectCrewR4Online();
+  const validationMessage = inbox.validationMessage;
+  const completedTasks = showingCompleted && completedVisit !== null && !completed.isError && completedOnline && queueIdentity && sameQueueIdentity(queueIdentity)
+    ? (completed.data?.pages ?? []).flatMap(page => page.tasks) : [];
+  const completedList = completedTasks.filter(task => matchesOfflineCrewSearch(task, debouncedSearch) && matchesCrewR4Filters(task, {
+    kind: kindFilter === 'ALL' ? undefined : kindFilter,
+    acceptance: acceptance === 'ALL' ? undefined : acceptance,
+  }));
+  const completedError = !queueIdentity ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
+    : !completedOnline ? 'Cần kết nối mạng để xác nhận hồ sơ đã hoàn thành.'
+    : completed.isError ? crewReadError(completed.error) : null;
+  const asOf = showingCompleted ? (!completedError ? completed.data?.pages.at(-1)?.asOf : undefined) : inbox.query.data?.pages[0]?.asOf;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
   const segments: { key: TaskSegment; label: string }[] = [
@@ -603,16 +679,17 @@ export default function CrewTasksScreen() {
     { key: 'other', label: 'Khác' },
   ];
   // Show scoped downloads while the first M01 result is pending or temporarily unavailable.
-  const list = searchPending ? [] : usingOfflineFallback ? filteredOfflineTasks : inbox.tasks;
+  const list = searchPending ? [] : showingCompleted ? completedList : usingOfflineFallback ? filteredOfflineTasks : inbox.tasks;
   const groups = crewTasksDueGroups(list, Date.now(), segment);
   const tabCount = (key: TaskSegment) => {
+    if (searchPending) return '—';
+    if (key === 'done') return showingCompleted && !completedError && !validationMessage && !completed.isPending && !completed.hasNextPage ? list.length : '—';
     const targetFilters: CrewR4InboxFilters = {
-      statusGroup: key === 'active' ? 'INCOMPLETE' : key === 'done' ? 'COMPLETED' : 'OTHER',
+      statusGroup: key === 'active' ? 'INCOMPLETE' : 'OTHER',
       status: key === 'active' && statusFilter !== 'ALL' ? statusFilter : undefined,
       kind: kindFilter === 'ALL' ? undefined : kindFilter,
       acceptance: acceptance === 'ALL' ? undefined : acceptance,
     };
-    if (searchPending) return '—';
     if (usingOfflineFallback) {
       const matched = scopedOfflineTasks.filter(task => matchesOfflineCrewSearch(task, debouncedSearch) && matchesCrewR4Filters(task, targetFilters));
       return crewTaskTabCount(key, segment, list, matched, true);
@@ -643,11 +720,21 @@ export default function CrewTasksScreen() {
   const closeTaskSheet = () => { setSelectedDetail(null); setReceivingOpen(false); };
   const openTask = (task: CrewTask) => {
     if (!canUseSearchResults() || !crewAssignmentCanOpen(task)) return;
+    if (showingCompleted && (!detectCrewR4Online() || !queueIdentity || !sameQueueIdentity(queueIdentity))) return;
     if (usingOfflineFallback && queueIdentity && !sameQueueIdentity(queueIdentity)) return;
     setSelectedDetail({ id: task.id, projectId: task.projectId, sessionKey: inboxSessionKey });
   };
-  const refresh = () => { if (canUseSearchResults()) void inbox.refresh(); };
-  const refreshDisabled = !inbox.enabled || inbox.query.isFetching || searchPending;
+  const refresh = () => {
+    if (!canUseSearchResults()) return;
+    if (showingCompleted) {
+      setSelectedDetail(null);
+      setCompletedVisit(++completedVisitNumber.current);
+    } else void inbox.refresh();
+  };
+  const listQuery = showingCompleted ? completed : inbox.query;
+  const listError = showingCompleted ? completedError : inbox.error;
+  const listPending = !listError && listQuery.isPending && inbox.enabled && !usingOfflineFallback;
+  const refreshDisabled = !inbox.enabled || listQuery.isFetching || searchPending;
   const searchLabel = 'Nhập đúng mã nhiệm vụ hoặc UUID';
 
   return <View style={styles.screen}>
@@ -670,9 +757,9 @@ export default function CrewTasksScreen() {
               style={[typography.bodyMd, v2.searchInput]} />
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Tải lại nhiệm vụ" disabled={refreshDisabled}
-            accessibilityState={{ busy: !!inbox.query.isFetching, disabled: refreshDisabled }}
+            accessibilityState={{ busy: !!listQuery.isFetching, disabled: refreshDisabled }}
             android_ripple={ripple} style={v2.iconButton} onPress={refresh}>
-            {inbox.query.isFetching ? <ActivityIndicator color={v2Palette.navy} /> : <MaterialIcons name="refresh" size={22} color={v2Palette.navy} />}
+            {listQuery.isFetching ? <ActivityIndicator color={v2Palette.navy} /> : <MaterialIcons name="refresh" size={22} color={v2Palette.navy} />}
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Bộ lọc" accessibilityState={{ expanded: filterOpen, selected: filtersApplied }}
             android_ripple={ripple} style={[v2.iconButton, filtersApplied && v2.filterSelected]} onPress={() => { Keyboard.dismiss(); setFilterOpen(true); }}>
@@ -692,13 +779,14 @@ export default function CrewTasksScreen() {
             </Pressable>;
           })}
         </View>
-        {(filtersApplied || inbox.stale) && <Text style={[typography.caption, v2.summaryCaption]}>
-          Đã tải theo bộ lọc · {loadedTime === '—' ? 'Chưa có thời gian tải' : 'Tải lúc ' + loadedTime}
+        {(showingCompleted || filtersApplied || inbox.stale) && <Text style={[typography.caption, v2.summaryCaption]}>
+          {showingCompleted ? 'Lịch sử từ nhiệm vụ đã lưu trên thiết bị này' : 'Đã tải theo bộ lọc'}
+          {loadedTime === '—' ? (showingCompleted ? '' : ' · Chưa có thời gian tải') : ' · Tải lúc ' + loadedTime}
         </Text>}
-        {inbox.validationMessage ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.error }]}>{inbox.validationMessage}</Text> : null}
+        {validationMessage ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.error }]}>{validationMessage}</Text> : null}
       </View>
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
-      {searchPending ? null : usingOfflineFallback ? <View style={styles.inboxNotice}>
+      {showingCompleted || searchPending ? null : usingOfflineFallback ? <View style={styles.inboxNotice}>
         <View style={styles.inboxNoticeMessage}>
           <MaterialIcons name={awaitingFirstInbox ? 'cloud-download' : 'cloud-off'} size={20} color={colors.secondary} />
           <Text style={[typography.bodyMd, styles.inboxNoticeText]} accessibilityLiveRegion="polite">
@@ -714,12 +802,14 @@ export default function CrewTasksScreen() {
           <Text style={[typography.labelSm, styles.inboxNoticeText]}>{inbox.query.isFetching ? 'Đang tải…' : 'Thử lại'}</Text>
         </CrewPressable>
       </View> : inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
-      {searchPending || (!inbox.validationMessage && inbox.query.isPending && inbox.enabled && !usingOfflineFallback) ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
+      {searchPending || (!validationMessage && listPending) ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
         </View>)}
-      </View> : inbox.validationMessage ? null : inbox.error && !usingOfflineFallback && !list.length ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={inbox.error} actionLabel="Thử lại" onAction={refresh} />
-        : !list.length ? <EmptyState icon="check-circle" title="Không có công việc trong bộ lọc này" message="Chuyển sang bộ lọc khác để xem danh sách công việc." />
+      </View> : validationMessage ? null : listError && !usingOfflineFallback && !list.length ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={listError} actionLabel="Thử lại" onAction={refresh} />
+        : !list.length ? <EmptyState icon="check-circle"
+          title={showingCompleted ? 'Chưa thấy công việc đã hoàn thành' : 'Không có công việc trong bộ lọc này'}
+          message={showingCompleted ? (completed.hasNextPage ? 'Tải thêm để kiểm tra các hồ sơ còn lại trên thiết bị.' : 'Không có hồ sơ đã lưu phù hợp với tìm kiếm hoặc bộ lọc.') : 'Chuyển sang bộ lọc khác để xem danh sách công việc.'} />
         : groups.map(group => <View key={group.label}>
           <View style={v2.groupHeading}><Text style={[typography.titleMd, v2.groupTitle, group.label === "Quá hạn" && v2.dueTextUrgent]}>{group.label}</Text><View style={v2.groupCount}><Text style={[typography.labelSm, v2.codeText]}>{group.tasks.length}</Text></View></View>
           {group.tasks.map(task => {
@@ -782,10 +872,11 @@ export default function CrewTasksScreen() {
           </View>;
           })}
         </View>)}
-      {!searchPending && inbox.query.hasNextPage && !inbox.error ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={inbox.query.isFetchingNextPage} disabled={inbox.query.isFetching}
-        onPress={() => { if (canUseSearchResults()) void inbox.query.fetchNextPage(); }} /></View> : null}
+      {!searchPending && !validationMessage && listQuery.hasNextPage && !listError ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={listQuery.isFetchingNextPage} disabled={listQuery.isFetching}
+        onPress={() => { if (canUseSearchResults()) void listQuery.fetchNextPage({ cancelRefetch: false }); }} /></View> : null}
     </SafeAreaScreen>
-    {selectedDetail && selectedDetail.sessionKey === inboxSessionKey && inbox.enabled && !inboxDeniesSavedTasks ? (() => {
+    {selectedDetail && selectedDetail.sessionKey === inboxSessionKey && inbox.enabled &&
+      (showingCompleted ? !completedError && completedVisit !== null : !inboxDeniesSavedTasks) ? (() => {
       const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
       return <CrewR4TaskWorkflowPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
         presentation="sheet" reduceMotion={reduceMotion} onClose={closeTaskSheet} />;

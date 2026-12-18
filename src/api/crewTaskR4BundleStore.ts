@@ -12,6 +12,7 @@
  */
 import { initDatabase, openDatabase } from '../offline/database';
 import * as SecureStore from 'expo-secure-store';
+import { isCrewResourceId } from './crewApi';
 import type {
   M05CrewTaskBundleResponse,
   M06EvidenceDownloadResponse,
@@ -224,6 +225,56 @@ export async function listStoredCrewR4TaskBundles(port: CrewR4SqlitePort, identi
 
 export async function listStoredCrewR4Tasks(port: CrewR4SqlitePort, identity: CrewR4AccountIdentity) {
   return (await listStoredCrewR4TaskBundles(port, identity)).map(({ task }) => task);
+}
+
+export interface CrewR4CompletionCandidate {
+  projectId: string;
+  taskId: string;
+  assignmentIds: Set<string>;
+}
+
+/** Discovery only. An older bundle can still identify a task whose latest M02 superseded it. */
+export async function listCrewR4CompletionCandidates(
+  port: CrewR4SqlitePort, identity: CrewR4AccountIdentity & { partition: string },
+): Promise<CrewR4CompletionCandidate[]> {
+  const scope = buildCrewR4AccountScope(identity);
+  const bundlePrefix = `${BUNDLE_ROW_PREFIX}${scope}:`;
+  const workPrefix = JSON.stringify(['crew-r4-work', identity.partition]).slice(0, -1) + ',';
+  const finishKind = 'crew-r4-finish';
+  const finishPrefix = `${finishKind}:${JSON.stringify([identity.partition]).slice(0, -1)},`;
+  const rows = await port.getAllAsync<{ id: string; kind: string; bundle: string | null }>(
+    `SELECT id, kind, CASE WHEN kind = ? THEN payload END AS bundle FROM local_draft
+     WHERE (kind = ? AND substr(id, 1, ?) = ?) OR (kind = ? AND substr(id, 1, ?) = ?)
+       OR (kind = ? AND substr(id, 1, ?) = ?) ORDER BY updated_at DESC, id`,
+    BUNDLE_DRAFT_KIND, BUNDLE_DRAFT_KIND, bundlePrefix.length, bundlePrefix,
+    'crew_r4_work', workPrefix.length, workPrefix, finishKind, finishPrefix.length, finishPrefix,
+  );
+  const candidates = new Map<string, CrewR4CompletionCandidate>();
+  for (const { id, kind, bundle } of rows) {
+    try {
+      let projectId: unknown, taskId: unknown, assignmentId: unknown;
+      if (bundle) {
+        const record = parseStoredBundle(bundle, scope);
+        if (!record || id !== bundleRowId(scope, record.projectId, record.taskId)) continue;
+        ({ projectId, taskId, assignmentId } = record);
+      } else if (kind === finishKind) {
+        [, projectId, taskId, assignmentId] = JSON.parse(id.slice(finishKind.length + 1));
+      } else if (kind === 'crew_r4_work') {
+        [, , projectId, taskId, assignmentId] = JSON.parse(id);
+      }
+      if (!isCrewResourceId(projectId) || !isCrewResourceId(taskId) || !isCrewResourceId(assignmentId)) continue;
+      const key = `${projectId.toLowerCase()}:${taskId.toLowerCase()}`;
+      let candidate = candidates.get(key);
+      if (!candidate) {
+        candidate = { projectId, taskId, assignmentIds: new Set() };
+        candidates.set(key, candidate);
+      }
+      candidate.assignmentIds.add(assignmentId.toLowerCase());
+    } catch {
+      // A damaged row cannot identify a candidate. Other retained records remain discoverable.
+    }
+  }
+  return [...candidates.values()];
 }
 
 function evidenceRowId(
