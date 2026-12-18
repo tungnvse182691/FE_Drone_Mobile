@@ -55,26 +55,48 @@ test('upload progress measures acknowledged bytes including partial last part', 
   const { mod, q } = await fixture();
   assert.equal(mod.uploadedRatio({ ...q.getState().items[0], partSizeBytes: 2, partETags: { 1: 'etag' } }), 2 / 3);
 });
-const { screen } = require('./helpers/roadfe-screen.cjs');
-test('retained failed ledger opens bounded camera flow and preserves verified evidence', async () => {
-  const s = screen('app/(reporter)/capture.tsx', { library: async () => ({ canceled: false, assets: [{ uri: 'file:///cache/new.jpg', fileName: 'new.jpg', mimeType: 'image/jpeg' }] }) });
-  s.h.login();
+const { capturePhoto, screen } = require('./helpers/roadfe-screen.cjs');
+test('photo status preserves failed and verified rows when returning to a bounded fresh camera flow', async () => {
+  const form = screen('app/(reporter)/report.tsx');
+  form.h.login();
+  const queue = form.uploads.useUploadsStore.getState();
+  const retainedIds = [];
   for (let i = 0; i < 3; i++) {
-    const id = await s.uploads.useUploadsStore.getState().enqueuePhoto({ uriLocal: `old-${i}.jpg`, fileName: 'old.jpg', mediaType: 'image/jpeg', sizeBytes: 3, checksumSha256: 'a'.repeat(64) });
-    s.h.rows.get(id).media_state = 'FAILED';
+    const id = await queue.enqueuePhoto({ uriLocal: `old-${i}.jpg`, fileName: 'old.jpg', mediaType: 'image/jpeg', sizeBytes: 3, checksumSha256: 'a'.repeat(64) });
+    form.h.rows.get(id).media_state = 'FAILED';
+    retainedIds.push(id);
   }
-  const before = JSON.stringify([...s.h.rows]);
-  s.render(); await s.flush();
-  assert.ok(s.nodes().some(n => n.props?.testID === 'capture-take-photo'));
-  assert.equal(s.nodes().some(n => n.props?.testID === 'capture-pick-photo'), false);
-  await s.tap('capture-take-photo'); await s.flush();
-  assert.ok(s.nav.includes('/(reporter)/report'));
-  assert.equal(s.uploads.useUploadsStore.getState().items.length, 3);
-  assert.equal(JSON.stringify([...s.h.rows]), before);
-  const verified = await s.uploads.useUploadsStore.getState().enqueuePhoto({uriLocal:'kept-verified.jpg',fileName:'kept.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'b'.repeat(64)});
-  s.uploads.useUploadsStore.setState({items:s.uploads.useUploadsStore.getState().items.map(i=>i.id===verified?{...i,mediaState:'VERIFIED'}:i)});
-  s.render();await s.flush();
-  assert.equal(s.nodes().find(n=>n.props?.title==='Mở phản ánh').props.disabled,false);
-  await s.press('Mở phản ánh');assert.equal(s.nav.at(-1),'/(reporter)/report');
-  assert.equal(JSON.stringify([...s.h.rows].slice(0,3)),before);s.unmount();
+  const verified = await queue.enqueuePhoto({ uriLocal: 'kept-verified.jpg', fileName: 'kept.jpg', mediaType: 'image/jpeg', sizeBytes: 3, checksumSha256: 'b'.repeat(64) });
+  Object.assign(form.h.rows.get(verified), { media_state: 'VERIFIED', file_id: 'existing-file', verified_version: '"v1"' });
+  retainedIds.push(verified);
+  const before = retainedIds.map(id => structuredClone(form.h.rows.get(id)));
+  form.render(); await form.flush(); await form.tap('open-photo-status');
+  assert.equal(form.nav.at(-1), '/(reporter)/uploads');
+  form.unmount();
+
+  const status = screen('app/(reporter)/uploads.tsx', { rows: form.h.rows });
+  status.h.login(); status.render(); await status.flush();
+  assert.equal(status.uploads.useUploadsStore.getState().items.length, 4);
+  const copy = status.nodes().flatMap(node => node.type === 'Text' ? node.props.children.flat(Infinity).join('') : [node.props.title ?? '']);
+  assert.ok(copy.includes('1/4 ảnh sẵn sàng'));
+  assert.ok(copy.includes('Máy chủ đã xác minh ảnh'));
+  assert.ok(!copy.includes('Dùng ảnh để phản ánh') && !copy.includes('Có thể dùng cho phản ánh'));
+  const back = status.nodes().find(n => n.props.title === 'Về màn gửi phản ánh');
+  assert.ok(back && !back.props.disabled);
+  await status.press('Về màn gửi phản ánh');
+  assert.equal(status.nav.at(-1), '/(reporter)/report');
+  assert.equal(status.h.calls.length, 0);
+  status.unmount();
+
+  const reopened = screen('app/(reporter)/report.tsx', { rows: status.h.rows });
+  reopened.h.login(); reopened.render(); await reopened.flush();
+  assert.equal(reopened.reporter.useReporterStore.getState().pendingDraft, null);
+  assert.equal(reopened.nodes().some(n => ['pick-photo', 'toggle-verified-photos'].includes(n.props.testID)), false);
+  await capturePhoto(reopened, 'file:///cache/new-a.jpg'); await reopened.flush();
+  await capturePhoto(reopened, 'file:///cache/new-b.jpg'); await reopened.flush();
+  assert.equal(reopened.reporter.useReporterStore.getState().pendingDraft.photos.length, 2);
+  assert.equal(reopened.nodes().some(n => n.props.testID === 'add-photo'), false);
+  assert.deepEqual(retainedIds.map(id => reopened.h.rows.get(id)), before);
+  assert.equal(reopened.h.calls.length, 0);
+  reopened.unmount();
 });

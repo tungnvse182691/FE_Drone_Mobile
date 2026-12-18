@@ -127,19 +127,49 @@ for(const source of ['camera'])for(const change of ['actor','session','environme
   if(change!=='unmount'){s.render();await s.flush();assert.doesNotMatch(JSON.stringify(s.nodes()),/late-native|private.jpg/);s.unmount();}
 });
 
-for(const outcome of ['denied','exception','late-session','unmount'])test('capture GPS '+outcome+' never fabricates or leaks location',async()=>{
-  const pending=deferred();let requests=0;
-  const s=screen('app/(reporter)/capture.tsx',{gps:{Accuracy:{High:1},
-    getForegroundPermissionsAsync:async()=>({status:outcome==='denied'?'denied':'granted'}),
-    requestForegroundPermissionsAsync:async()=>({status:'denied'}),
-    getCurrentPositionAsync:()=>{requests++;return outcome==='exception'||requests>1?Promise.reject(Error('fixture timeout')):pending.promise;}}});
-  s.h.login();s.render();await s.flush();
-  if(outcome==='late-session')s.h.login('REPORTER','B');else if(outcome==='unmount')s.unmount();
-  pending.resolve({coords:{latitude:10.12345,longitude:106.12345,accuracy:5}});
-  if(outcome!=='unmount'){s.render();await s.flush();assert.doesNotMatch(JSON.stringify(s.nodes()),/10.12345|106.12345/);s.unmount();}
-  if(outcome==='denied')assert.equal(requests,0);
-  assert.equal(s.h.rows.size,0);
-});
+for (const outcome of ['denied', 'exception', 'late-session', 'unmount']) {
+  test('report camera GPS ' + outcome + ' never fabricates or leaks location', async () => {
+    const subscription = deferred();
+    let watches = 0, onLateFix, removed = 0;
+    const s = screen('app/(reporter)/report.tsx', { gps: {
+      Accuracy: { High: 1 },
+      getForegroundPermissionsAsync: async () => ({ status: outcome === 'denied' ? 'denied' : 'granted' }),
+      requestForegroundPermissionsAsync: async () => ({ status: 'denied' }),
+      watchPositionAsync: async (_, onFix) => {
+        watches++;
+        if (outcome === 'exception') throw Error('fixture timeout');
+        if (watches === 1) { onLateFix = onFix; return subscription.promise; }
+        return { remove() {} };
+      },
+    } });
+    try {
+      s.h.login(); s.render(); await s.flush();
+      await s.tap('add-photo'); await s.flush();
+      assert.equal(watches, outcome === 'denied' ? 0 : 1);
+      if (outcome === 'late-session' || outcome === 'unmount') {
+        assert.equal(typeof onLateFix, 'function');
+        if (outcome === 'late-session') { s.h.login('REPORTER', 'B'); s.render(); }
+        else s.unmount();
+        onLateFix({ timestamp: Date.now(), coords: { latitude: 10.12345, longitude: 106.12345, accuracy: 5 } });
+        subscription.resolve({ remove() { removed++; } });
+        await s.flush();
+        assert.equal(removed, 1);
+        assert.equal(s.h.rows.size, 0);
+      }
+      if (outcome !== 'unmount') {
+        await s.tap('add-photo'); await s.flush();
+        await capturePhoto(s); await s.flush();
+        const draft = s.reporter.useReporterStore.getState().pendingDraft;
+        assert.equal(draft.coords, null);
+        assert.equal(draft.photos.length, 1);
+        assert.equal(draft.photos[0].photoLocation, null);
+        assert.equal(draft.photos[0].locationSource, 'UNKNOWN');
+        assert.doesNotMatch(JSON.stringify([s.nodes(), ...s.h.rows]), /10\.12345|106\.12345/);
+      }
+      assert.equal(s.h.calls.length, 0);
+    } finally { if (outcome !== 'unmount') s.unmount(); }
+  });
+}
 
 test('uploads render hides old environment rows before hydration effect finishes',async()=>{
   const s=screen('app/(reporter)/uploads.tsx');s.h.login();await s.uploads.useUploadsStore.getState().hydrate();

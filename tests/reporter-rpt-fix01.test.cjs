@@ -33,9 +33,26 @@ test('RPT draft database keeps one initialized handle and retries a failed initi
  await assert.rejects(st.restorePendingDraft());await st.restorePendingDraft();await st.restorePendingDraft();
  assert.equal(inits,2);assert.equal(opens,1);assert.equal(h.rows.get('historical'),row);
 });
-for(const file of ['capture','uploads'])test(`RPT ${file} hydrate failure has read-only retry`,async()=>{
- const s=screen(`app/(reporter)/${file}.tsx`);let count=0;s.uploads.useUploadsStore.getState().hydrate=async()=>{if(!count++)throw Error('private');};
- s.render();await s.flush();assert.match(text(s),/Chưa tải được hàng đợi/);await s.press('Thử tải lại');await s.flush();assert.equal(count,2);assert.equal(s.h.calls.length,0);
+test('RPT photo status opened from the report retries failed hydration with a local read only', async () => {
+ const form = screen(report);
+ form.h.login(); form.render(); await form.flush();
+ await form.tap('open-photo-status');
+ assert.equal(form.nav.at(-1), '/(reporter)/uploads');
+ form.unmount();
+ const s = screen('app/(reporter)/uploads.tsx', { rows: form.h.rows });
+ s.h.login();
+ let count = 0;
+ const store = s.uploads.useUploadsStore.getState();
+ const hydrate = store.hydrate;
+ store.hydrate = async (...args) => { if (!count++) throw Error('private hydrate error'); return hydrate(...args); };
+ s.render(); await s.flush();
+ assert.match(text(s), /Chưa tải được hàng đợi/);
+ assert.doesNotMatch(text(s), /private hydrate error/);
+ await s.press('Thử tải lại'); await s.flush();
+ assert.equal(count, 2);
+ assert.match(text(s), /Chưa có ảnh nào trong hàng đợi/);
+ assert.equal(s.h.calls.length, 0);
+ s.unmount();
 });
 test('RPT verified queue stays intact but cannot supply a new camera round',async()=>{
  const s=screen(report);s.h.login();const q=s.uploads.useUploadsStore.getState();const id=await q.enqueuePhoto({uriLocal:'a.jpg',fileName:'a.jpg',mediaType:'image/jpeg',sizeBytes:3,checksumSha256:'a'.repeat(64)});

@@ -7,13 +7,26 @@ function gpsWithFix(getFix){
  }};
 }
 async function capture(s,uri){s.render();s.nodes().find(n=>n.props?.testID==='add-photo')?.props.onPress();await s.flush();await capturePhoto(s,uri);await s.flush();}
+const reportId = 'fixture-report';
+const w09 = { requestId: 'fixture-w09', reasonCode: 'UNCLEAR_PHOTO', message: 'Chụp lại vị trí hư hại.' };
+function cameraOptions(page) {
+  if (page === 'report') return {};
+  return {
+    params: { reportId, supplementRequestId: w09.requestId },
+    api: {
+      getOwnReportReal: async () => ({ report: { id: reportId, evidence: [], routingStatus: 'UNASSIGNED' }, etag: '"v1"' }),
+      getReporterProgressReal: async () => ({ reportId, supplementRequest: w09, items: [], completed: 0, total: 0, complete: false }),
+    },
+  };
+}
 for(const page of ['report','report-supplement'])test('owner camera policy '+page+': primary GPS once, secondary null, durable restart and max2',async()=>{
  let gps=0,picks=0;
- const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>{picks++;return{canceled:true};},gps:gpsWithFix(()=>{gps++;return fix;})});
+ const s=screen(`app/(reporter)/${page}.tsx`,{...cameraOptions(page),pick:async()=>{picks++;return{canceled:true};},gps:gpsWithFix(()=>{gps++;return fix;})});
  s.h.login();s.render();await s.flush();assert.equal(gps,0);
  assert.ok(!s.nodes().some(n=>n.props.testID==='pick-photo'||n.props.testID==='toggle-verified-photos'||n.props.accessibilityLabel==='Chọn ảnh từ thư viện'));
  await capture(s,'file://first.jpg');await capture(s,'file://second.jpg');
  assert.equal(gps,1);const draft=s.reporter.useReporterStore.getState().pendingDraft;
+ if(page==='report-supplement'){assert.equal(draft.targetReportId,reportId);assert.equal(draft.supplementRequestId,w09.requestId);}
  assert.equal(draft.photos.length,2);assert.deepEqual({...draft.photos[0].photoLocation},fix);assert.equal(draft.photos[1].photoLocation,null);assert.equal(draft.photos[1].locationSource,'UNKNOWN');
  await capture(s,'file://third.jpg');assert.equal(gps,1);assert.equal(s.reporter.useReporterStore.getState().pendingDraft.photos.length,2);assert.equal(picks,0);
  const restored=await s.reporter.useReporterStore.getState().restoreStartedCommand();assert.equal(restored.photos.length,2);assert.equal(gps,1);s.unmount();
@@ -28,7 +41,7 @@ test('owner accuracy presentation uses vi-VN, finite nonnegative values, at most
  for(const v of [null,undefined,NaN,Infinity,-1,'12'])assert.equal(m.formatGpsAccuracy(v),'Chưa có thông tin');assert.equal(fix.accuracyMeters,9.00538441589668);
 });
 for(const page of ['report','report-supplement'])test('owner '+page+': delete primary retains secondary UNKNOWN, requires retake and acquires fresh GPS',async()=>{
- let gps=0;const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},gps:gpsWithFix(()=>({...fix,latitude:10.5+(gps++)/100}))});
+ let gps=0;const s=screen(`app/(reporter)/${page}.tsx`,{...cameraOptions(page),gps:gpsWithFix(()=>({...fix,latitude:10.5+(gps++)/100}))});
  s.h.login();s.render();await s.flush();await capture(s,'file://a.jpg');await capture(s,'file://b.jpg');
  const before=structuredClone(s.reporter.useReporterStore.getState().pendingDraft);await s.tap('remove-photo-0');await s.flush();
  let draft=s.reporter.useReporterStore.getState().pendingDraft;assert.equal(draft.coords,null);assert.equal(draft.photos[0].captureRole,'SECONDARY');assert.equal(draft.photos[0].photoLocation,null);

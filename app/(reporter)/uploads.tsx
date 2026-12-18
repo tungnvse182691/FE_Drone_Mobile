@@ -67,7 +67,6 @@ export default function ReporterUploadsScreen() {
 
   const pending = items.filter((item) => !isTerminalMediaState(item.mediaState)).length;
   const verifiedCount = items.filter((item) => item.mediaState === 'VERIFIED' && item.fileId && item.verifiedVersion && !item.lastErrorCode && !item.cancelState).length;
-  const canSubmit = verifiedCount > 0;
 
   const renderRow = (item: UploadQueueItem, index: number) => {
     const busy = busyItemIds.includes(item.id);
@@ -92,7 +91,7 @@ export default function ReporterUploadsScreen() {
             item.cancelState ? 'Cần kiểm tra kết quả hủy' :
             busy ? 'Đang xử lý ảnh…' :
             item.lastErrorCode || item.mediaState === 'FAILED' ? 'Chưa hoàn tất. Kiểm tra lại bên dưới.' :
-            item.mediaState === 'VERIFIED' ? 'Có thể dùng cho phản ánh' :
+            item.mediaState === 'VERIFIED' ? 'Máy chủ đã xác minh ảnh' :
             item.mediaState === 'VERIFYING' || item.mediaState === 'COMPLETE_REQUESTED' ? 'Đang kiểm tra ảnh trên máy chủ' :
             'Ảnh đang được chuẩn bị để gửi'}
         </Text>
@@ -196,7 +195,7 @@ export default function ReporterUploadsScreen() {
         /> : null}
         <Button
           variant="primary"
-          title={canSubmit ? 'Dùng ảnh để phản ánh' : 'Về màn gửi phản ánh'}
+          title="Về màn gửi phản ánh"
           onPress={() => router.push(REPORTER_REPORT)}
         />
         <Button
