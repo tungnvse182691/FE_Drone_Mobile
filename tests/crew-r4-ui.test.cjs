@@ -2197,6 +2197,8 @@ test('[R4 FIELD] five pending photos use serial guarded thumbnails and full prev
   const previewReads = [];
   const original = 'data:image/jpeg;base64,T1JJR0lOQUw=';
   const thumbnail = 'data:image/jpeg;base64,VEhVTUI=';
+  let finishThumbnailRead;
+  let pauseThumbnailRead = true;
   const flow = {
     detail: task, missingFileIds: [], loading: false, busy: false, workSessionScope: 'first-session',
     bundleRecord: { offlineReady: true, assignmentId: ASSIGN_A, round: 1,
@@ -2209,6 +2211,7 @@ test('[R4 FIELD] five pending photos use serial guarded thumbnails and full prev
     readWorkDraft: async () => draft,
     readWorkPhotoPreview: async (key, id) => {
       previewReads.push([key, id]);
+      if (pauseThumbnailRead) return new Promise(resolve => { finishThumbnailRead = resolve; });
       if (id === 'photo-4') throw Error('missing file');
       return original;
     },
@@ -2255,8 +2258,25 @@ test('[R4 FIELD] five pending photos use serial guarded thumbnails and full prev
   await h.flush();
   assert.deepEqual([tileStyle(1).width, tileStyle(1).height], [106, 77]);
   assert.equal(byLabel('Xem ảnh hiện trường 2'), undefined);
+  attachDecoder();
+  await h.flush();
+  assert.equal(previewReads.length, 1);
+  byLabel('Xem ảnh hiện trường 1').props.onPress();
+  await h.flush();
+  assert.equal(previewReads.length, 1, 'A tap joins the same scoped vault read already in flight');
+  pauseThumbnailRead = false;
+  finishThumbnailRead(original);
+  await h.flush();
+  assert.equal(byLabel('Ảnh hiện trường 1').props.source.uri, original);
+  assert.equal(decode.length, 0, 'No thumbnail competes with a full preview for this image');
+  byLabel('Đóng ảnh').props.onPress();
+  await h.flush();
+  assert.equal(decode.length, 1, 'The thumbnail resumes after closing the full preview');
+  decode.length = 0;
+  decoder().props.ref.current = null; // The screen harness does not detach native refs on unmount.
   byLabel('Về thông tin nhiệm vụ').props.onPress();
   await h.flush();
+  previewReads.length = 0;
   flow.readWorkDraft = async () => draft;
   byLabel('Xác minh điểm').props.onPress();
   await h.flush();
@@ -2416,7 +2436,7 @@ test('[R4 SURVEY] the original workspace opens one saved photo at a time and sep
       route: { centerline: [], sections: [] },
     } },
     readWorkDraft: async key => key === 'survey:0' ? draft : null,
-    readWorkPhotoPreview: async (...args) => { reads.push(args); return 'data:image/jpeg;base64,YQ=='; },
+    readWorkPhotoPreview: async (row, capture) => { reads.push([row, capture]); return 'data:image/jpeg;base64,YQ=='; },
     removeWorkPhoto: async (key, captureOriginId) => {
       removed.push([key, captureOriginId]);
       draft = { ...draft, captures: draft.captures.filter(photo => photo.evidence.captureOriginId !== captureOriginId) };
@@ -2472,9 +2492,10 @@ test('[R4 SURVEY] the original workspace opens one saved photo at a time and sep
   await press('Gửi ghi nhận');
   assert.equal(submitted.length, 1);
   assert.deepEqual(Array.from(submitted[0].entries[0].before, photo => photo.captureOriginId), ['photo-1', 'photo-2', 'photo-4', 'photo-5']);
-  submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 2000, totalBytes: 4000, totalPhotos: 4, activePhotos: [2] });
+  submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 2000, inFlightBytes: 750, totalBytes: 4000, totalPhotos: 4, activePhotos: [2] });
   await h.flush();
   assert.match(h.allText(), /Đang tải ảnh lên.*50%/);
+  assert.match(h.allText(), /750 B đang truyền, chờ xác nhận/);
   assert.equal(byLabel('Xem ảnh hiện trường').props.disabled, true);
   assert.equal(byLabel('Bỏ ảnh 1').props.disabled, true);
   assert.equal(submitted[0].skipFinalize, true);

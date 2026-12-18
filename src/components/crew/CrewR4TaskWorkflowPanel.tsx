@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -97,9 +97,10 @@ function CrewR4WorkCamera({ onClose, shooting, ...props }: React.ComponentProps<
 }
 
 type ReadWorkPhoto = NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
+type ReadLocalPhoto = (rowKey: string, captureOriginId: string, isActive?: () => boolean) => ReturnType<ReadWorkPhoto>;
 
 function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose, onRemove }: {
-  read: ReadWorkPhoto;
+  read: ReadLocalPhoto;
   rowKey: string;
   captureOriginId: string;
   label: string;
@@ -114,7 +115,7 @@ function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose, 
     ? result : null;
   useEffect(() => {
     let active = true;
-    void read(rowKey, captureOriginId).then((uri) => {
+    void read(rowKey, captureOriginId, () => active).then((uri) => {
       if (active) setResult({ read, rowKey, captureOriginId, uri });
     }, () => {
       if (active) setResult({ read, rowKey, captureOriginId, uri: null });
@@ -179,16 +180,21 @@ function thumbnailScript(request: number, base64: string): string {
   })(); true;`;
 }
 
-type ThumbnailRequest = { request: number; captureId: string; read: ReadWorkPhoto };
+type ThumbnailRequest = {
+  request: number; captureId: string; read: ReadWorkPhoto; scope: string;
+  decoder: WebView<{}>; reading?: ReturnType<ReadWorkPhoto>; skipDecode?: boolean;
+};
 type ThumbnailImages = Readonly<Record<string, string | null>>;
 const NO_THUMBNAILS: ThumbnailImages = {};
 
-function useCrewWorkThumbnails(scope: string | null, rowKey: string, captureIds: readonly string[], read?: ReadWorkPhoto) {
+function useCrewWorkThumbnails(scope: string | null, rowKey: string, captureIds: readonly string[],
+  paused: boolean, read?: ReadWorkPhoto) {
   const view = useRef<WebView<{}>>(null);
   const requestNumber = useRef(0);
   const pending = useRef<ThumbnailRequest | null>(null);
   const [ready, setReady] = useState<{ scope: string; view: WebView<{}> | null } | null>(null);
   const [failedScope, setFailedScope] = useState<string | null>(null);
+  const [handoffRevision, setHandoffRevision] = useState(0);
   const [result, setResult] = useState<{ scope: string; read: ReadWorkPhoto; images: ThumbnailImages } | null>(null);
   const images = scope && result?.scope === scope && result.read === read ? result.images : NO_THUMBNAILS;
   const next = captureIds.find(id => !Object.hasOwn(images, id));
@@ -204,23 +210,45 @@ function useCrewWorkThumbnails(scope: string | null, rowKey: string, captureIds:
 
   useEffect(() => {
     const decoder = ready?.view;
-    if (!scope || !next || !read || ready?.scope !== scope || !decoder || decoder !== view.current || pending.current) return;
-    const job = { request: ++requestNumber.current, captureId: next, read };
+    if (paused || !scope || !next || !read || ready?.scope !== scope || !decoder || decoder !== view.current || pending.current) return;
+    const job: ThumbnailRequest = { request: ++requestNumber.current, captureId: next, read, scope, decoder };
+    const releaseHandoff = () => {
+      pending.current = null;
+      setHandoffRevision(revision => revision + 1);
+    };
     const fail = () => {
       if (pending.current !== job) return;
+      if (job.skipDecode) { releaseHandoff(); return; }
       pending.current = null;
       setResult(current => ({ scope, read, images: {
         ...(current?.scope === scope && current.read === read ? current.images : NO_THUMBNAILS), [next]: null,
       } }));
     };
     pending.current = job;
-    void read(rowKey, next).then(uri => {
+    job.reading = read(rowKey, next);
+    void job.reading.then(uri => {
+      job.reading = undefined;
       if (pending.current !== job || view.current !== decoder) return;
+      if (job.skipDecode) { releaseHandoff(); return; }
       if (!uri?.startsWith(JPEG_DATA_PREFIX)) { fail(); return; }
       try { decoder.injectJavaScript(thumbnailScript(job.request, uri.slice(JPEG_DATA_PREFIX.length))); }
       catch { fail(); }
     }, fail);
-  }, [scope, rowKey, ready, read, next, result]);
+  }, [scope, rowKey, ready, read, next, result, paused, handoffRevision]);
+
+  const readPreview = useCallback<ReadLocalPhoto>(async (row, id, isActive) => {
+    if (!read) throw Error('crew_signed_photo_required');
+    const job = pending.current;
+    const reading = job?.reading;
+    if (job && reading && job.scope === scope && job.read === read && row === rowKey) {
+      job.skipDecode = true;
+      if (job.captureId === id) return reading;
+      // Let the single active vault read settle before starting a different full-size read.
+      await reading.catch(() => undefined);
+      if (isActive?.() === false || view.current !== job.decoder) throw Error('crew_r4_session_changed');
+    }
+    return read(row, id);
+  }, [read, rowKey, scope]);
 
   const failure = () => {
     pending.current = null;
@@ -253,7 +281,7 @@ function useCrewWorkThumbnails(scope: string | null, rowKey: string, captureIds:
         }} />
     </View>
   ) : null;
-  return { images, decoder };
+  return { images, decoder, readPreview };
 }
 
 const WORK_PHOTO_GAP = spacing.sm;
@@ -322,6 +350,14 @@ function CrewSubmittedPhotos({ load, read }: {
         captureOriginId={photo.captureOriginId} label={`Ảnh hồ sơ vòng ${photo.round}`} onClose={() => setSelected(null)} /> : null}
     </View>
   );
+}
+
+function CrewInFlightBytes({ bytes }: { bytes?: number }) {
+  if (!bytes) return null;
+  const unit = bytes >= 1_000_000 ? 'MB' : bytes >= 1000 ? 'KB' : 'B';
+  const scale = unit === 'MB' ? 1_000_000 : unit === 'KB' ? 1000 : 1;
+  const size = (bytes / scale).toLocaleString('vi-VN', { maximumFractionDigits: 1 });
+  return <Text style={[typography.caption, styles.muted]}>{size} {unit} đang truyền, chờ xác nhận</Text>;
 }
 
 function formatDateTimeVn(value?: string | null): string {
@@ -867,9 +903,10 @@ export function CrewR4TaskWorkflowPanel({
   const canCaptureBefore = photoActionsReady && !repair && beforePhotos.length < beforeMax;
   const canCaptureAfter = photoActionsReady && !!repair?.completedAt && afterPhotos.length < afterMax;
   const workCaptureIds = useMemo(() => workDraft?.captures.map(photo => photo.evidence.captureOriginId) ?? [], [workDraft]);
-  const { images: workThumbnails, decoder: thumbnailDecoder } = useCrewWorkThumbnails(
+  const { images: workThumbnails, decoder: thumbnailDecoder, readPreview: readWorkPhoto } = useCrewWorkThumbnails(
     workspaceOpen && !isSurvey && primaryAction?.kind === 'work' ? rowScope : null,
-    rowKey, workCaptureIds, flow.readWorkPhotoPreview,
+    rowKey, workCaptureIds, photoPreview?.scope === rowScope || sendingWork || flow.busy || photoBusy,
+    flow.readWorkPhotoPreview,
   );
 
   useEffect(() => {
@@ -1257,7 +1294,7 @@ export function CrewR4TaskWorkflowPanel({
       <ScrollView contentContainerStyle={styles.workPhotoScreenContent} keyboardShouldPersistTaps="handled">
         <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{photoPreview.label}</Text>
         <CrewLocalPhotoPreview key={JSON.stringify([rowScope, photoPreview.captureOriginId])}
-          read={flow.readWorkPhotoPreview} rowKey={rowKey} captureOriginId={photoPreview.captureOriginId}
+          read={readWorkPhoto} rowKey={rowKey} captureOriginId={photoPreview.captureOriginId}
           label={photoPreview.label} onClose={() => setPhotoPreview(null)}
           onRemove={canRemovePreview ? () => {
             removePhoto(workPhotoSelection.evidence.captureOriginId);
@@ -1279,7 +1316,11 @@ export function CrewR4TaskWorkflowPanel({
   const workProgress = workAction === 'finish'
     ? <CrewSubmissionProgress progress={{ phase: 'submitting' }} running />
     : rowSubmission && (workAction === 'submit' || (submissionError && rowSubmission.progress))
-      ? <CrewSubmissionProgress progress={rowSubmission.progress} running={workAction === 'submit'} checkingSaved={!!pending} />
+      ? <>
+        <CrewSubmissionProgress progress={rowSubmission.progress} running={workAction === 'submit'} checkingSaved={!!pending} />
+        {workAction === 'submit' && rowSubmission.progress?.phase === 'transferring'
+          ? <CrewInFlightBytes bytes={rowSubmission.progress.inFlightBytes} /> : null}
+      </>
       : null;
 
   const body = (
@@ -1391,7 +1432,11 @@ export function CrewR4TaskWorkflowPanel({
                   disabled={conditionBusy || flow.busy} onPress={() => { void changeConditionDraft(async () => {}); }} />
               ) : null}
               {conditionBusy && conditionTransfer?.scope === conditionScope ? (
-                <CrewSubmissionProgress progress={conditionTransfer.progress} running />
+                <>
+                  <CrewSubmissionProgress progress={conditionTransfer.progress} running />
+                  {conditionTransfer.progress.phase === 'transferring'
+                    ? <CrewInFlightBytes bytes={conditionTransfer.progress.inFlightBytes} /> : null}
+                </>
               ) : null}
             </View>
           ) : null}

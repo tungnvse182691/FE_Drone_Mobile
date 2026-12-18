@@ -98,6 +98,30 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return out;
 }
 
+// Large media benefits from joining bounded blocks instead of building a string per character.
+let base64Pairs: string[] | undefined;
+
+export function bytesToBase64ForMedia(bytes: Uint8Array): string {
+  const blockTriplets = 8192;
+  const end = bytes.length - bytes.length % 3;
+  if (!end) return bytesToBase64(bytes);
+  const pairs = base64Pairs ??= Array.from({ length: 4096 }, (_, i) => BASE64_ALPHABET[i >> 6] + BASE64_ALPHABET[i & 63]);
+  const blocks: string[] = [];
+  const triplets = new Array<string>(Math.min(blockTriplets, end / 3));
+  for (let offset = 0; offset < end;) {
+    const count = Math.min(blockTriplets, (end - offset) / 3);
+    triplets.length = count;
+    for (let i = 0; i < count; i++, offset += 3) {
+      const middle = bytes[offset + 1];
+      triplets[i] = pairs[(bytes[offset] << 4) | (middle >> 4)] +
+        pairs[((middle & 15) << 8) | bytes[offset + 2]];
+    }
+    blocks.push(triplets.join(''));
+  }
+  if (end < bytes.length) blocks.push(bytesToBase64(bytes.subarray(end)));
+  return blocks.join('');
+}
+
 export function base64ToBytes(input: string): Uint8Array {
   const clean = input.replace(/[\r\n\t ]/g, '').replace(/=+$/, '');
   const length = Math.floor((clean.length * 3) / 4);

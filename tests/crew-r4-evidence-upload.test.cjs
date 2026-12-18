@@ -48,12 +48,14 @@ function fixture(t) {
       state.events.push('URL'); assert.equal(id,(state.replacement ?? session).id); assert.match(key,/^[a-f0-9-]{36}$/i);
       state.onPartUrl?.(n, key);
       return {parts:[{partNumber:n,url:'https://storage.invalid/'+n,expiresAt:session.expiresAt}]};},
-    putCrewUploadPartBytes:async (url,b,mime)=>{
+    putCrewUploadPartBytes:async (url,b,mime,_signal,progress)=>{
       state.events.push('PUT');assert.equal(mime,input.mediaType);state.parts.push(...b);state.stage='UPLOADING';
+      state.onPut?.(b, progress);
       if(state.swap)state.current=false; return {etag:'part-'+url.slice(-1)};},
     completeCrewUpload:async (id,parts,checksum,version,key)=>{
       state.events.push('POST complete');assert.equal(id,(state.replacement ?? session).id);assert.equal(checksum,hash(bytes));
-      assert.deepEqual(parts,[1,2,3].map(n=>({partNumber:n,etag:'part-'+n})));
+      const numbers = Array.from({ length: Math.ceil(bytes.length / session.partSizeBytes) }, (_, index) => index + 1);
+      assert.deepEqual(parts,numbers.map(n=>({partNumber:n,etag:'part-'+n})));
       assert.match(key,/^[a-f0-9-]{36}$/i);
       state.completions.push({id,parts,checksum,version,key});
       if(state.beforeComplete)state.beforeComplete();
@@ -107,6 +109,58 @@ test('admitted capture sends nested M30 then exact binary parts, fresh version a
   assert.deepEqual(state.parts,[...bytes]);assert.equal(state.events.at(-1),'M29');
   assert.equal(state.completions[0].version,state.version);
   assert.doesNotMatch(sqlite.prepare('SELECT payload FROM local_draft').get().payload,/storage.invalid/);
+});
+test('Crew preview base64 matches binary input, padding and views across block boundaries', () => {
+  const source = ts.transpile(readFileSync('src/utils/base64.ts', 'utf8'), { module: ts.ModuleKind.CommonJS });
+  const base64 = {};
+  new Function('exports', source)(base64);
+  const input = Uint8Array.from({ length: 70_000 }, (_, i) => (i * 43 + (i >> 8)) & 255);
+  for (const length of [0, 1, 2, 3, 24575, 24576, 24577, 69996]) {
+    const view = input.subarray(2, 2 + length);
+    assert.equal(base64.bytesToBase64ForMedia(view), Buffer.from(view).toString('base64'));
+  }
+});
+
+test('part progress stays provisional, drops on failure and resumes from durable ACK without duplicate bytes', async (t) => {
+  const { load, input, state } = fixture(t);
+  const upload = load();
+  const events = [];
+  const measures = [];
+  const command = { ...input, onAcknowledged: n => events.push(['ack', n]),
+    onInFlight: n => events.push(['in-flight', n]), measure: stage => measures.push(stage) };
+  let put = 0;
+  let lateProgress;
+  state.onPut = (part, progress) => {
+    put++;
+    assert.equal(typeof progress, 'function');
+    progress(part.length);
+    progress(1);
+    if (put === 2) {
+      lateProgress = progress;
+      throw Error('put lost');
+    }
+  };
+  await assert.rejects(upload(command), /put lost/);
+  lateProgress(3);
+  assert.deepEqual(events, [['ack', 0], ['in-flight', 3], ['in-flight', 0], ['ack', 3], ['in-flight', 3], ['in-flight', 0]]);
+  events.length = 0;
+  await upload(command);
+  assert.deepEqual(events, [['ack', 3], ['in-flight', 3], ['in-flight', 0], ['ack', 6],
+    ['in-flight', 1], ['in-flight', 0], ['ack', 7]]);
+  assert.ok(['snapshot', 'hash', 'sessionSetup', 'partUrl', 'firstPut', 'put'].every(stage => measures.includes(stage)));
+});
+
+test('a full first part reuses the private hashed snapshot while a view still sends exact bytes', async (t) => {
+  const { load, input, state, session } = fixture(t);
+  session.partSizeBytes = 7;
+  const padded = Uint8Array.from([222, ...bytes, 223]);
+  const events = [];
+  state.onPut = (part) => events.push(part);
+  await load().transferCrewR4Evidence({ ...input, bytes: padded.subarray(1, -1),
+    measure: (stage, _ms, length) => { if (stage === 'partCopy') events.push(length); } });
+  assert.deepEqual(events.map(event => typeof event === 'number' ? event : Array.from(event)), [Array(7).fill(0)]);
+  assert.deepEqual(state.parts, [...bytes]);
+  assert.deepEqual([...padded], [222, ...bytes, 223]);
 });
 test('lost create survives reload with same UUID and body, changed capture cannot be replayed',async()=>{
   const {load,input,state}=fixture(); state.lostCreate=true;
@@ -413,10 +467,10 @@ for(const count of [3,6,10]) test('R4 pool releases VERIFYING slots and preserve
 test('R4 M30 VERIFYING frees the slot, then M28 and M29 run without repeating PUT',async()=>{
  const {load,input,state}=fixture(),api=load(),metrics=[];
  state.pending=true;
- const ticket=await api.transferCrewR4Evidence({...input,measure:m=>metrics.push(m)});
+ const ticket=await api.transferCrewR4Evidence({...input,measure:(stage,_ms,length)=>{if(stage==='put')metrics.push(length);}});
  assert.equal(ticket.status,'VERIFYING');
  assert.equal('bytes' in ticket,false);
- assert.equal(metrics.reduce((s,m)=>s+(m.putBytes||0),0),7);
+ assert.deepEqual(metrics,[3,3,1]);
  state.stage='VERIFIED';
  const [result]=await api.verifyCrewR4Transfers([ticket],input.assertCurrent);
  assert.equal(result.fileVersion,'file-v');assert.deepEqual(state.parts,[...bytes]);

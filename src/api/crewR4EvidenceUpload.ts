@@ -6,6 +6,9 @@ import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
 import { uuidv4 } from '../utils/uuid';
 import { expiredPartUrlReceipt, type RetiredPartUrlIssuance } from './uploadPartUrlRenewal';
 
+export type CrewR4UploadMeasure = (stage: 'vaultReadAndHash' | 'sourceSync' | 'admission' |
+  'snapshot' | 'hash' | 'sessionSetup' | 'partUrl' | 'partCopy' | 'firstPut' | 'put', ms: number, bytes?: number) => void;
+
 export interface CrewR4EvidenceUpload {
   identity: QueueIdentity;
   projectId: string;
@@ -18,8 +21,10 @@ export interface CrewR4EvidenceUpload {
   bytes: Uint8Array | null;
   lostBefore?: { sizeBytes: number; cancel: boolean };
   assertCurrent: () => void;
-  measure?: (sample: { putMs: number; putBytes: number }) => void;
+  measure?: CrewR4UploadMeasure;
   onAcknowledged?: (bytes: number) => void;
+  onPartStarted?: () => void;
+  onInFlight?: (bytes: number) => void;
 }
 
 type UploadBinding = Pick<crew.CrewUploadSessionDto, 'id' | 'fileId' | 'partSizeBytes'>;
@@ -65,12 +70,18 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
   const id = kind + ':' + JSON.stringify([identity.partition, projectId, captureOriginId]);
   if (active.has(id)) throw Error('crew_r4_upload_busy');
   active.add(id);
+  let bytes: Uint8Array | null = null;
+  const transferStarted = Date.now();
   try {
     // Snapshot the exact byte range, including when the caller supplies a view into a larger buffer.
-    const bytes = originalBytes ? new Uint8Array(originalBytes) : null;
+    bytes = originalBytes ? new Uint8Array(originalBytes) : null;
+    if (bytes) input.measure?.('snapshot', Date.now() - transferStarted, bytes.length);
+    const hashStarted = Date.now();
     const checksumSha256 = bytes ? await sha256BytesStrict(bytes) : expectedChecksum;
+    if (bytes) input.measure?.('hash', Date.now() - hashStarted, bytes.length);
     check();
     if (expectedChecksum !== checksumSha256) throw Error('crew_r4_checksum_mismatch');
+    const sessionStarted = Date.now();
     const upload = { projectId, targetId: uploadTargetId, purpose, mediaType, sizeBytes,
       checksumSha256, fileName: captureOriginId + (mediaType === 'image/png' ? '.png' : '.jpg') };
     const request = JSON.stringify({ admissionId, captureOriginId, upload });
@@ -124,6 +135,7 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
       return status;
     };
     let current = await read();
+    input.measure?.('sessionSetup', Date.now() - sessionStarted);
     const writable = () => current.status === 'PENDING' || current.status === 'UPLOADING';
     // M28 does not expose failureCode. A durable prior cancel can be replayed against FAILED
     // to recover its 200 receipt. BE only returns that receipt for an already cancelled session.
@@ -200,10 +212,11 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
     }
     if (writable()) {
       if (!bytes || record.cancelIntent) throw Error('crew_r4_upload_completion_pending');
+      const payload = bytes;
       const count = Math.ceil(sizeBytes / session.partSizeBytes);
       if (count > 10000 || record.parts.length > count ||
           record.parts.some((part,i) => part.partNumber !== i + 1 || !part.etag)) throw Error('crew_r4_parts_invalid');
-      const reportAcknowledged = () => input.onAcknowledged?.(Math.min(bytes.length, record.parts.length * session.partSizeBytes));
+      const reportAcknowledged = () => input.onAcknowledged?.(Math.min(payload.length, record.parts.length * session.partSizeBytes));
       const issuePart = async (n: number) => {
         if (!record.issuance || (record.issuance.expiresAt && Date.parse(record.issuance.expiresAt) <= Date.now())) {
           record.issuance = { key: uuidv4() };
@@ -229,7 +242,9 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
         }
       };
       reportAcknowledged();
+      let firstPut = true;
       for (let n = record.parts.length + 1; n <= count; n++) {
+        const urlStarted = Date.now();
         const { parts } = await issuePart(n);
         check();
         const part = parts[0];
@@ -239,10 +254,36 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
         record.issuance.expiresAt = part.expiresAt;
         await save(); // Never persist the presigned URL.
         if (Date.parse(part.expiresAt) <= Date.now()) throw Error('crew_r4_part_expired');
-        const chunk = bytes.slice((n - 1) * session.partSizeBytes, n * session.partSizeBytes);
+        input.measure?.('partUrl', Date.now() - urlStarted);
+        const copyStarted = Date.now();
+        // The storage adapter sends the backing ArrayBuffer. Multipart slices must own their exact range.
+        const chunk = count === 1 ? payload : payload.slice((n - 1) * session.partSizeBytes, n * session.partSizeBytes);
+        if (chunk !== payload) input.measure?.('partCopy', Date.now() - copyStarted, chunk.length);
         const started = Date.now();
-        const { etag } = await crew.putCrewUploadPartBytes(part.url, chunk, mediaType);
-        input.measure?.({ putMs: Date.now() - started, putBytes: chunk.byteLength });
+        if (firstPut) input.measure?.('firstPut', started - transferStarted);
+        firstPut = false;
+        let loaded = 0;
+        let sending = true;
+        const reportInFlight = input.onInFlight;
+        const report = (value: number) => {
+          try { check(); } catch { return; }
+          reportInFlight?.(value);
+        };
+        let etag: string;
+        try {
+          input.onPartStarted?.();
+          ({ etag } = await crew.putCrewUploadPartBytes(part.url, chunk, mediaType, undefined, reportInFlight ? value => {
+            const next = Math.min(chunk.length, value);
+            if (!sending || !Number.isFinite(next) || next <= loaded) return;
+            loaded = next;
+            report(loaded);
+          } : undefined));
+          input.measure?.('put', Date.now() - started, chunk.length);
+        } finally {
+          sending = false;
+          if (chunk !== payload) chunk.fill(0);
+          if (loaded) report(0);
+        }
         check();
         if (!etag?.trim()) throw Error('crew_r4_part_etag_missing');
         record.parts.push({ partNumber: n, etag });
@@ -285,6 +326,7 @@ export async function transferCrewR4Evidence(input: CrewR4EvidenceUpload) {
     }
     return { session, status: current.status, checksumSha256, mediaType, sizeBytes, lostBefore, version: current.version };
   } finally {
+    bytes?.fill(0);
     active.delete(id);
   }
 }

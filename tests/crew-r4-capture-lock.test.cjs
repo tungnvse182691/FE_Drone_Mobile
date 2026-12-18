@@ -140,6 +140,7 @@ function setup(t, kind = 'NORMAL') {
         if (readError) throw readError;
         const bytes = photos.get(sealed.get(photo.vault.assetId));
         if (!bytes) throw Error('Call to function readMediaRange has been rejected\n→ Caused by: media_path_invalid');
+        if (digest(bytes) !== photo.checksum) throw Error('media_checksum_changed');
         return bytes.slice();
       },
     },
