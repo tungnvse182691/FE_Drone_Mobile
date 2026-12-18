@@ -904,11 +904,171 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
   assert.equal(count('accepted-cold', 'plain-sha'), 1);
   assert.equal(count('accepted-cold', 'reference-disk-read+sha'), 2);
   assert.equal(count('accepted-warm', 'M06-metadata'), 0);
-  assert.equal(count('accepted-warm', 'reference-disk-read+sha'), 3);
+  assert.equal(count('accepted-warm', 'reference-disk-read+sha'), 2);
   assert.equal(count('network-loss', 'M06-content'), 1);
   assert.equal(count('retry-content', 'M06-content'), 1);
   assert.equal(count('retry-content', 'plain-sha'), 2);
   assert.equal(h.httpCalls.filter(({ method }) => method === 'POST').length, 1);
+});
+
+test('[FIELD manual] preparing an accepted task after reopen verifies a warm cache once before final readback', async (t) => {
+  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-manual-');
+  t.after(cleanup);
+  const photo = new Uint8Array(4 * 1024 * 1024).fill(73);
+  const digest = bytes => crypto.createHash('sha256').update(bytes).digest();
+  const hash = digest(photo).toString('hex');
+  const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['DOWNLOAD', 'WORK'] });
+  const bundle = { task, round: 1, snapshotId: SNAPSHOT_1, timeAnchorId: ANCHOR_1, deviceId: DEVICE_ID,
+    route: { centerline: [], sections: [] }, policy: { revisionId: REV_V1 }, photoRules: {}, defects: [], verificationTargets: [],
+    approvedItems: [], fastTrackWindows: [], evidenceRefs: [{ fileId: REF_FILE_1 }] };
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const evidenceUrl = taskUrl + '/evidence/' + REF_FILE_1;
+  const contentUrl = evidenceUrl + '/content?proof=fixture';
+  let heldContent;
+  let failContent = false;
+  let photoPath;
+  let phase;
+  const timings = {};
+  const measure = async (step, work) => {
+    if (!phase) return work();
+    const entry = timings[phase][step] ??= { count: 0, ms: 0 };
+    const start = performance.now();
+    entry.count++;
+    try { return await work(); } finally { entry.ms += performance.now() - start; }
+  };
+  const start = name => { phase = name; timings[name] = {}; return performance.now(); };
+  const elapsed = (name, began) => { timings[phase][name] = { count: 1, ms: performance.now() - began }; };
+  const countedPort = { ...port,
+    getFirstAsync: (...args) => measure('sqlite-read', () => port.getFirstAsync(...args)),
+    runAsync: (...args) => measure('sqlite-write', () => port.runAsync(...args)),
+  };
+  const h = createCrewUiHarness(async config => {
+    assert.equal(config.method, 'get');
+    if (config.url === taskUrl) return ok(config, { ...task, defects: [] });
+    if (config.url === taskUrl + '/bundle') return measure('M05', () => ok(config, bundle));
+    if (config.url === evidenceUrl) return measure('M06-metadata', () => ok(config, { contentUrl: '/api/v1' + contentUrl,
+      mediaType: 'image/jpeg', checksumSha256: hash, expiresAt: '2099-01-01T00:00:00Z' }));
+    if (config.url === contentUrl) return measure('M06-content', async () => {
+      if (heldContent) await heldContent;
+      if (failContent) throw Error('Network Error');
+      return ok(config, photo.buffer);
+    });
+    assert.fail('Unexpected FIELD request');
+  }, CREW_A, {
+    sqlitePort: countedPort,
+    expoFsMock: {
+      Paths: { document: tmpDir },
+      Directory: class {
+        constructor(...segments) { this.uri = path.join(...segments); }
+        get exists() { return fs.existsSync(this.uri); }
+        create() { fs.mkdirSync(this.uri, { recursive: true }); }
+      },
+      File: class {
+        constructor(parent, name) { this.uri = name ? path.join(parent.uri, name) : parent; }
+        get exists() { return fs.existsSync(this.uri); }
+        async bytes() { return measure('disk-read', () => fs.readFileSync(this.uri)); }
+        write(bytes) {
+          assert.equal(phase === 'cold' || phase === 'retry', true);
+          const began = performance.now();
+          fs.writeFileSync(this.uri, bytes);
+          photoPath = this.uri;
+          elapsed('disk-write', began);
+        }
+      },
+    },
+    expoCryptoMock: { CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+      digest: (_algo, bytes) => measure(bytes.length === photo.length ? 'photo-sha' : 'scope-sha',
+        () => Uint8Array.from(digest(bytes)).buffer),
+    },
+  });
+  const device = { id: DEVICE_ID, deviceId: DEVICE_ID };
+  h.loadTs('src/hooks/useCrewR4TaskFlow.ts', {
+    '../api/crewOfflineDevice': { inspectOfflineDevice: async () => ({ deviceId: DEVICE_ID, capability: {} }),
+      saveCrewR4BundleSource: async () => {},
+    },
+    '../api/crewOfflineWorkflow': { requireOfflineNativeAcceptance: async () => {}, validateDevice: () => {},
+      readOfflineResource: async () => device,
+    },
+    '../api/crewOfflineJournal': { openOfflineJournal: async identity => ({ list: async () => [
+      { identity, projectId: PROJECT_ID, proof: { kind: 'enrollment' }, phase: 'RECONCILED', receipt: device },
+    ] }) },
+  });
+  const { useCrewR4TaskFlow } = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
+  const { downloadCrewR4EvidenceContent } = h.loadTs('src/api/crewTaskR4Api.ts');
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  let flow;
+  h.renderComponent(() => {
+    flow = useCrewR4TaskFlow(PROJECT_ID, TASK_ID);
+    return panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' });
+  });
+  await h.flush(8);
+  const press = () => {
+    const button = h.collectNodes().find(node => node.type === 'Button' && node.props.title === 'Chuẩn bị ngoại tuyến');
+    assert.ok(button && !button.props.disabled);
+    button.props.onPress();
+  };
+  let releaseContent;
+  heldContent = new Promise(resolve => { releaseContent = resolve; });
+  let began = start('cold');
+  press();
+  await h.flush(8);
+  assert.match(h.allText(), /Đang tải 0\/1 ảnh đối chiếu/, JSON.stringify({ error: flow.error, calls: h.httpCalls.map(call => call.url), timings }));
+  elapsed('press-to-visible-progress', began);
+  assert.equal(flow.bundleRecord?.offlineReady ?? false, false);
+  releaseContent();
+  await h.flush(8);
+  assert.equal(flow.bundleRecord?.offlineReady, true);
+  elapsed('press-to-ready', began);
+
+  began = start('warm');
+  // Once ready the panel offers work. Invoke the same hook action to measure preparation with a warm disk cache.
+  await flow.downloadBundle({ downloadBytes: downloadCrewR4EvidenceContent });
+  await h.flush(8);
+  assert.equal(flow.bundleRecord?.offlineReady, true);
+  elapsed('action-to-ready', began);
+  const corrupt = Buffer.from(photo);
+  corrupt[0] ^= 1;
+  start('tamper-after-progress');
+  await flow.downloadBundle({ downloadBytes: downloadCrewR4EvidenceContent, onProgress: (done, total) => {
+    assert.equal(done, total);
+    fs.writeFileSync(photoPath, corrupt);
+  } });
+  await h.flush(8);
+  assert.equal(flow.bundleRecord?.offlineReady, false);
+  failContent = true;
+  began = start('corrupt-network-loss');
+  press();
+  await h.flush(8);
+  assert.equal(flow.bundleRecord?.offlineReady, false);
+  assert.match(h.allText(), /Đã lưu 0\/1 ảnh đối chiếu/);
+  elapsed('press-to-incomplete', began);
+  failContent = false;
+  began = start('retry');
+  press();
+  await h.flush(8);
+  assert.equal(flow.bundleRecord?.offlineReady, true);
+  elapsed('press-to-ready', began);
+  if (process.env.ROADGUARD_FIELD_TIMING === '1') t.diagnostic(JSON.stringify(timings));
+  const count = (name, step) => timings[name][step]?.count ?? 0;
+  for (const name of Object.keys(timings)) assert.equal(count(name, 'M05'), 1, name);
+  for (const name of ['cold', 'corrupt-network-loss', 'retry']) {
+    assert.equal(count(name, 'M06-metadata'), 1, name);
+    assert.equal(count(name, 'M06-content'), 1, name);
+  }
+  assert.equal(count('cold', 'disk-write'), 1);
+  assert.equal(count('cold', 'disk-read'), 2);
+  assert.equal(count('cold', 'photo-sha'), 3);
+  assert.equal(count('warm', 'M06-metadata'), 0);
+  assert.equal(count('warm', 'M06-content'), 0);
+  assert.equal(count('warm', 'disk-read'), 2);
+  assert.equal(count('warm', 'photo-sha'), 2);
+  assert.equal(count('tamper-after-progress', 'M06-content'), 0);
+  assert.equal(count('tamper-after-progress', 'disk-read'), 2);
+  assert.equal(count('corrupt-network-loss', 'disk-write'), 0);
+  assert.equal(count('retry', 'disk-write'), 1);
+  assert.equal(count('retry', 'disk-read'), 3);
+  assert.equal(count('retry', 'photo-sha'), 4);
+  assert.ok(h.httpCalls.every(call => call.method === 'GET'));
 });
 
 test('[MOCK][P0-01] finalizeCrewTaskR4 enforces SURVEY zeroFindings M09, NORMAL round 2 requiredResultIds-only M10 (no D1/D4), and 60m/120m GPS check', async () => {

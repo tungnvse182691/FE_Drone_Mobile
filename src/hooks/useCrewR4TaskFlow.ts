@@ -43,12 +43,11 @@ import {
   buildCrewR4AccountScope,
   createDefaultCrewR4LocalFileWriter,
   decryptCrewR4PreparedEvidence,
-  downloadAndVerifyCrewR4EvidenceRefs,
   openDefaultCrewR4SqlitePort,
   openCrewR4PreparationFiles,
   readCrewR4OfflineBundle,
   recordCrewR4BundleAuthority,
-  saveCrewR4FullBundle,
+  saveAndPrepareCrewR4Bundle,
   sha256BytesStrict,
   type CrewR4EvidenceSyncDeps,
   type CrewR4EvidenceSyncResult,
@@ -737,15 +736,11 @@ export async function prepareCrewTaskBundleOfflineR4(
   const sha256Bytes = params.sha256Bytes ?? sha256BytesStrict;
 
   params.assertCurrent?.();
-  await saveCrewR4FullBundle(params.port, params.accountScope, bundleRes.data, bundleRes.etag, {
-    fileExists: params.fileExists,
-    verifyFile: params.verifyFile,
-  });
-  return downloadAndVerifyCrewR4EvidenceRefs(
+  return saveAndPrepareCrewR4Bundle(
     params.port,
     params.accountScope,
-    params.projectId,
-    params.taskId,
+    bundleRes.data,
+    bundleRes.etag,
     {
       fetchEvidenceMeta: (projectId, taskId, fileId) => getCrewTaskEvidenceRefR4(projectId, taskId, fileId),
       downloadBytes: params.downloadBytes,

@@ -888,7 +888,7 @@ export async function saveCrewR4FullBundle(
   accountScope: string,
   bundle: M05CrewTaskBundleResponse,
   etag: string | null = null,
-  options: CrewR4ReadinessOptions = {},
+  options: CrewR4ReadinessOptions & Pick<CrewR4EvidenceSyncDeps, 'assertCurrent'> = {},
 ): Promise<CrewR4StoredBundleRecord> {
   const round =
     typeof bundle.round === 'number' && Number.isSafeInteger(bundle.round) && bundle.round >= 1
@@ -899,12 +899,15 @@ export async function saveCrewR4FullBundle(
   const key = bundleRowId(accountScope, bundle.task.projectId, bundle.task.taskId);
 
   return withTransaction(port, async (tx) => {
+    options.assertCurrent?.();
     const existing = await readLocalDraft<CrewR4StoredBundleRecord>(tx, key);
+    options.assertCurrent?.();
     if (existing && existing.accountScope === accountScope) {
       assertMonotonicBundleUpdate(existing, normalizedBundle);
     }
 
     const readiness = await computeReadiness(tx, accountScope, normalizedBundle, options);
+    options.assertCurrent?.();
     const sameGeneration = existing?.accountScope === accountScope && existing.assignmentId === bundle.task.assignmentId &&
       existing.round === round && existing.bundle.task.version === bundle.task.version;
     const failedDownloads = new Set(sameGeneration ? existing.mismatchedFileIds : []);
@@ -927,8 +930,21 @@ export async function saveCrewR4FullBundle(
     };
 
     await upsertLocalDraft(tx, key, BUNDLE_DRAFT_KIND, record);
+    options.assertCurrent?.();
     return record;
   });
+}
+
+/** The initial disk check from saving this M05 can only be reused by this preparation. */
+export async function saveAndPrepareCrewR4Bundle(
+  port: CrewR4SqlitePort,
+  accountScope: string,
+  bundle: M05CrewTaskBundleResponse,
+  etag: string | null,
+  deps: CrewR4EvidenceSyncDeps,
+): Promise<CrewR4EvidenceSyncResult> {
+  const saved = await saveCrewR4FullBundle(port, accountScope, bundle, etag, deps);
+  return syncCrewR4StoredEvidence(port, saved, deps, true);
 }
 
 /**
@@ -944,12 +960,21 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
   taskId: string,
   deps: CrewR4EvidenceSyncDeps,
 ): Promise<CrewR4EvidenceSyncResult> {
-  const key = bundleRowId(accountScope, projectId, taskId);
   const existing = await readStoredBundle(port, accountScope, projectId, taskId);
   if (!existing) {
     throw new Error('crew_r4_bundle_not_found');
   }
+  return syncCrewR4StoredEvidence(port, existing, deps);
+}
 
+async function syncCrewR4StoredEvidence(
+  port: CrewR4SqlitePort,
+  existing: CrewR4StoredBundleRecord,
+  deps: CrewR4EvidenceSyncDeps,
+  reuseSavedReadiness = false,
+): Promise<CrewR4EvidenceSyncResult> {
+  const { accountScope, projectId, taskId } = existing;
+  const key = bundleRowId(accountScope, projectId, taskId);
   const expected = {
     assignmentId: existing.assignmentId,
     round: existing.round,
@@ -961,17 +986,13 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
   const check = () => deps.assertCurrent?.();
   const mismatchedFileIds: string[] = [];
   const total = existing.bundle.evidenceRefs.length;
-  const options = { fileExists: deps.fileExists, verifyFile: deps.verifyFile };
-  const cached = await computeReadiness(port, accountScope, existing.bundle, options);
-  check();
-  let verified = total - cached.missingFileIds.length;
-  deps.onProgress?.(verified, total);
 
   // Each durable file can be reused after losing connectivity or restarting. Verify
   // the bundle generation in the same transaction as every evidence write.
   const currentBundle = async (tx: CrewR4SqlitePort) => {
     check();
     const current = await readStoredBundle(tx, accountScope, projectId, taskId);
+    check();
     if (!current) {
       throw new Error('crew_r4_bundle_not_found');
     }
@@ -987,6 +1008,12 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
 
     return current;
   };
+  const options = { fileExists: deps.fileExists, verifyFile: deps.verifyFile };
+  if (reuseSavedReadiness) await currentBundle(port);
+  const cached = reuseSavedReadiness ? existing : await computeReadiness(port, accountScope, existing.bundle, options);
+  check();
+  let verified = total - (cached.missingFileIds?.length ?? total);
+  deps.onProgress?.(verified, total);
   const statusOf = (error: unknown) => (error as { response?: { status?: number } })?.response?.status;
   for (const ref of existing.bundle.evidenceRefs) {
     if (cached.verifiedEvidence[ref.fileId]) continue;
@@ -1044,20 +1071,17 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
     }
     await withTransaction(port, async (tx) => {
       const current = await currentBundle(tx);
-      check();
       await upsertLocalDraft(tx, evidenceRowId(accountScope, projectId, taskId, current.assignmentId,
         current.round, ref.fileId), EVIDENCE_DRAFT_KIND, record);
+      check();
     });
     check();
     deps.onProgress?.(++verified, total);
   }
 
-  return withTransaction(port, async (tx) => {
+  const result = await withTransaction(port, async (tx): Promise<CrewR4EvidenceSyncResult> => {
     const current = await currentBundle(tx);
-    const readiness = await computeReadiness(tx, accountScope, current.bundle, {
-      fileExists: deps.fileExists,
-      verifyFile: deps.verifyFile,
-    });
+    const readiness = await computeReadiness(tx, accountScope, current.bundle, options);
     check();
 
     const failedDownloads = new Set([...(current.mismatchedFileIds ?? []), ...mismatchedFileIds]);
@@ -1076,6 +1100,7 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       verifiedEvidence: readiness.verifiedEvidence,
     };
     await upsertLocalDraft(tx, key, BUNDLE_DRAFT_KIND, updated);
+    check();
 
     return {
       record: updated,
@@ -1085,6 +1110,8 @@ export async function downloadAndVerifyCrewR4EvidenceRefs(
       mismatchedFileIds: [...mismatchedSet],
     };
   });
+  check();
+  return result;
 }
 
 /**

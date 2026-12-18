@@ -1043,6 +1043,51 @@ test('An offline read in flight cannot return authority from before a concurrent
   assert.equal(await opening, null);
 });
 
+test('M05 preparation stops before M06 if a newer round supersedes the bundle during save', async (t) => {
+  const store = loadBundleStore();
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const scope = store.buildCrewR4AccountScope({ environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const next = makeM05Bundle({ round: 2, task: { version: 'AAAAAAAAAAM=' }, evidenceRefs: [] });
+  const supersededAfterCommit = { ...port, execAsync: async sql => {
+    await port.execAsync(sql);
+    if (sql === 'COMMIT') await store.saveCrewR4FullBundle(port, scope, next);
+  } };
+  const unexpectedTransfer = async () => assert.fail('Checked generation must match before transfer');
+  await assert.rejects(store.saveAndPrepareCrewR4Bundle(supersededAfterCommit, scope, makeM05Bundle(), null, {
+    fetchEvidenceMeta: unexpectedTransfer, downloadBytes: unexpectedTransfer,
+    writeLocalFile: unexpectedTransfer, sha256Bytes,
+  }), /crew_r4_evidence_stale_bundle/);
+  assert.equal((await store.readCrewR4OfflineBundle(port, scope, PROJECT_ID, TASK_ID)).round, 2);
+});
+
+test('M06 rolls back final readiness if the session changes during the durable write', async (t) => {
+  const store = loadBundleStore();
+  const port = createSqlitePort(':memory:');
+  t.after(() => port.close());
+  const scope = store.buildCrewR4AccountScope({ environment: 'https://example.test', actorId: CREW_A, role: 'REPAIR_CREW' });
+  const initial = await store.saveCrewR4FullBundle(port, scope, makeM05Bundle({ evidenceRefs: [{ fileId: FILE_REF_1 }] }));
+  assert.equal(initial.offlineReady, false);
+  let current = true;
+  const switchDuringFinalWrite = { ...port, runAsync: async (sql, ...args) => {
+    const result = await port.runAsync(sql, ...args);
+    if (args[1] === 'crew_r4_bundle' && JSON.parse(args[2]).offlineReady) current = false;
+    return result;
+  } };
+  const bytes = Buffer.from('reference photo');
+  await assert.rejects(store.downloadAndVerifyCrewR4EvidenceRefs(switchDuringFinalWrite, scope, PROJECT_ID, TASK_ID, {
+    fetchEvidenceMeta: async () => ({ contentUrl: 'fixture', mediaType: 'image/jpeg', checksumSha256: await sha256Bytes(bytes), expiresAt: '2099-01-01T00:00:00Z' }),
+    downloadBytes: async () => bytes,
+    writeLocalFile: async () => 'fixture-reference',
+    verifyFile: async () => true,
+    sha256Bytes,
+    assertCurrent: () => { if (!current) throw Error('session_changed'); },
+  }), /session_changed/);
+  const saved = await port.getFirstAsync('SELECT payload FROM local_draft WHERE kind = ?', 'crew_r4_bundle');
+  assert.equal(JSON.parse(saved.payload).offlineReady, false);
+  assert.ok(await port.getFirstAsync('SELECT payload FROM local_draft WHERE kind = ?', 'crew_r4_evidence'));
+});
+
 test('M06 partial progress survives stop, retry skips intact bytes and renews expired proof once', async (t)=>{
  const store=loadBundleStore(), port=createSqlitePort(':memory:');
  t.after(()=>port.close());
