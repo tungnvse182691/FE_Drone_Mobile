@@ -266,7 +266,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
       useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
       View: 'View', Text: 'Text', Pressable: 'Pressable', ScrollView: 'ScrollView',
       TextInput: 'TextInput', Modal: 'Modal', KeyboardAvoidingView: 'KeyboardAvoidingView',
-      ActivityIndicator: 'ActivityIndicator', ImageBackground: 'ImageBackground',
+      ActivityIndicator: 'ActivityIndicator', Image: 'Image', ImageBackground: 'ImageBackground',
     };
 
     vm.runInNewContext(js, {
@@ -1807,6 +1807,104 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   await h.flush();
   assert.equal(finalized, true);
 });
+test('[R4 SURVEY] photo actions stay paired while editing and saved photos open on demand', async () => {
+  const h = createCrewUiHarness(async () => { throw Error('Unexpected HTTP in panel mock'); });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK'] });
+  const captures = Array.from({ length: 5 }, (_, index) => ({
+    phase: 'before', evidence: { captureOriginId: `photo-${index + 1}`, capture: {
+      latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-14T09:0${index}:00Z`,
+    } },
+  }));
+  let draft = { clientResultId: 'result-1', localDefectId: 'defect-1', captures };
+  const removed = [];
+  const submitted = [];
+  const reads = [];
+  let finishSubmission;
+  const flow = {
+    detail: task, missingFileIds: [], progress: null, loading: false, busy: false,
+    bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle: {
+      task, round: 1, snapshotId: SNAPSHOT_1, defects: [], verificationTargets: [], approvedItems: [], evidenceRefs: [],
+      route: { centerline: [], sections: [] },
+    } },
+    readWorkDraft: async key => key === 'survey:0' ? draft : null,
+    readWorkPhotoPreview: async (...args) => { reads.push(args); return 'data:image/jpeg;base64,YQ=='; },
+    removeWorkPhoto: async (key, captureOriginId) => {
+      removed.push([key, captureOriginId]);
+      draft = { ...draft, captures: draft.captures.filter(photo => photo.evidence.captureOriginId !== captureOriginId) };
+      return draft;
+    },
+    submitWorkResult: input => new Promise(resolve => {
+      submitted.push(input);
+      finishSubmission = () => {
+        draft = { ...draft, terminal: true };
+        resolve(true);
+      };
+    }),
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
+  const byLabel = (label, root) => h.collectNodes(root).find(node => node.props.title === label || node.props.accessibilityLabel === label);
+  const press = async label => {
+    const control = byLabel(label);
+    assert.ok(control, label);
+    assert.notEqual(control.props.disabled, true, label);
+    control.props.onPress();
+    await h.flush();
+  };
+  const previews = () => h.collectNodes().filter(node => node.type === 'Image');
+
+  await press('Mở chuyến khảo sát');
+  assert.equal(byLabel('Mở chuyến khảo sát'), undefined);
+  assert.ok(byLabel('Thu gọn ghi nhận khảo sát'));
+  assert.match(h.allText(), /Đã chụp \(5\/5\)/);
+  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)'), undefined);
+  for (let photo = 1; photo <= 5; photo++) {
+    const pair = h.collectNodes().find(node => node.type === 'View' && Array.isArray(node.props.children) &&
+      node.props.children.some(child => child?.props?.accessibilityLabel === `Xem ảnh hiện trường ${photo}`));
+    assert.ok(pair, `Photo ${photo} has its own tile`);
+    assert.ok(byLabel(`Bỏ ảnh hiện trường ${photo}`, pair), `Remove action belongs to photo ${photo}`);
+  }
+  assert.deepEqual(reads, []);
+  assert.equal(previews().length, 0);
+  await press('Xem ảnh hiện trường 3');
+  assert.equal(previews().length, 1);
+  assert.equal(previews()[0].props.accessibilityLabel, 'Ảnh hiện trường 3');
+  assert.deepEqual(reads, [['survey:0', 'photo-3']]);
+  await press('Bỏ ảnh hiện trường 3');
+  assert.deepEqual(removed, [['survey:0', 'photo-3']]);
+  assert.equal(previews().length, 0);
+  assert.ok(byLabel('Thêm ảnh hiện trường (4/5)'));
+  await press('Thu gọn ghi nhận khảo sát');
+  await press('Mở chuyến khảo sát');
+
+  await press('Gửi ghi nhận');
+  assert.equal(submitted.length, 1);
+  assert.deepEqual(Array.from(submitted[0].entries[0].before, photo => photo.captureOriginId), ['photo-1', 'photo-2', 'photo-4', 'photo-5']);
+  submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 2000, totalBytes: 4000, totalPhotos: 4, activePhotos: [2] });
+  await h.flush();
+  assert.match(h.allText(), /Đang tải ảnh lên.*50%/);
+  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined);
+  assert.equal(byLabel('Bỏ ảnh hiện trường 1'), undefined);
+
+  finishSubmission();
+  await h.flush();
+  await press('Lỗi trước');
+  assert.match(h.allText(), /Ảnh hiện trường đã lưu \(4\/5\)/);
+  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined);
+  assert.equal(byLabel('Xem ảnh đã lưu').props.accessibilityState.expanded, false);
+  await press('Xem ảnh đã lưu');
+  assert.equal(byLabel('Thu gọn ảnh đã lưu').props.accessibilityState.expanded, true);
+  await press('Xem ảnh hiện trường 1');
+  assert.equal(previews().length, 1);
+  assert.equal(previews()[0].props.accessibilityLabel, 'Ảnh hiện trường 1');
+  assert.deepEqual(reads.at(-1), ['survey:0', 'photo-1']);
+  assert.equal(byLabel('Bỏ ảnh hiện trường 1'), undefined);
+  await press('Lỗi tiếp theo');
+  assert.equal(previews().length, 0);
+  await press('Lỗi trước');
+  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined, 'The saved gallery opens collapsed on return');
+});
+
 test('[PM12] SURVEY applies M05 measurement rules before queueing a discovery', async () => {
   const h = createCrewUiHarness(async () => { throw Error('Unexpected HTTP in panel mock'); }, CREW_A, { bottomInset: 36 });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');

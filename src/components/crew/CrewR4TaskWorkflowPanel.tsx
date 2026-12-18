@@ -451,6 +451,7 @@ export function CrewR4TaskWorkflowPanel({
   const [draftReadFailure, setDraftReadFailure] = useState<string | null>(null);
   const [draftReadRevision, setDraftReadRevision] = useState(0);
   const [photoPreview, setPhotoPreview] = useState<{ scope: string; captureOriginId: string; label: string } | null>(null);
+  const [surveySavedPhotosOpen, setSurveySavedPhotosOpen] = useState(false);
   const [submissionProgress, setSubmissionProgress] = useState<{ scope: string; progress: CrewR4SubmissionProgress | null } | null>(null);
   const [workAction, setWorkAction] = useState<'submit' | 'finish' | null>(null);
   const openedRecovery = useRef(false);
@@ -614,7 +615,10 @@ export function CrewR4TaskWorkflowPanel({
   const isRegularRepair = upperKind === 'NORMAL' && rowKey.startsWith('repair:');
   const rowScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
   const cameraTaskKey = `${rowScope}:${cameraPhase}`;
-  useEffect(() => { setPhotoPreview(null); }, [rowScope, workspaceOpen]);
+  useEffect(() => {
+    setPhotoPreview(null);
+    setSurveySavedPhotosOpen(false);
+  }, [rowScope, workspaceOpen]);
   const rowSubmission = submissionProgress?.scope === rowScope ? submissionProgress : null;
   const sendingWork = workAction !== null;
   const draftLoaded = loadedDraft?.scope === rowScope;
@@ -672,6 +676,8 @@ export function CrewR4TaskWorkflowPanel({
   const repairMode = repair?.mode ?? (isRegularRepair ? 'NORMAL' : fastTrackEnabled ? 'FAST_TRACK' : undefined);
   const recoveringCapture = !!workDraft?.pendingCapture || draftReadFailure === rowScope;
   const photoLocked = !!pending || !!workDraft?.terminal || legacyRepair || recoveringCapture;
+  const surveyPhotosReadOnly = upperKind === 'SURVEY' && (photoLocked || sendingWork);
+  const showSurveyPhotoTiles = upperKind === 'SURVEY' && !sendingWork && (!surveyPhotosReadOnly || surveySavedPhotosOpen);
   const photoActionsReady = draftLoaded && fieldsLoaded && !!rowKey && !photoLocked && !flow.busy && !photoBusy;
   const beforeMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'before', repairMode) : 5;
   const afterMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'after', repairMode) : 5;
@@ -825,6 +831,38 @@ export function CrewR4TaskWorkflowPanel({
     void updatePhotoDraft(() => removeWorkPhoto(rowKey, captureOriginId));
   };
 
+  const renderSurveyPhotoTiles = (photos: typeof beforePhotos, phase: 'before' | 'after', allowRemoval: boolean) => (
+    <View style={styles.choiceRow}>
+      {photos.map(({ captureOriginId }, index) => {
+        const phaseLabel = phase === 'after' ? 'sau sửa' : repairMode ? 'trước sửa' : 'hiện trường';
+        const label = `Ảnh ${phaseLabel} ${index + 1}`;
+        const tileLabel = phase === 'after' ? `Sau ${index + 1}` : repairMode ? `Trước ${index + 1}` : `Ảnh ${index + 1}`;
+        const selected = photoPreview?.scope === rowScope && photoPreview.captureOriginId === captureOriginId;
+        return (
+          <View key={captureOriginId} style={[styles.surveyPhotoTile, selected && styles.pairBtnSelected]}>
+            {flow.readWorkPhotoPreview ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${label.toLowerCase()}`}
+                accessibilityState={{ selected, disabled: photoBusy }} disabled={photoBusy}
+                style={({ pressed }) => [styles.surveyPhotoView, pressed && styles.pressed]}
+                onPress={() => setPhotoPreview({ scope: rowScope, captureOriginId, label })}>
+                <MaterialIcons name="photo" size={18} color={colors.accentText} />
+                <Text style={[typography.labelSm, styles.title]}>{tileLabel}</Text>
+              </Pressable>
+            ) : <Text style={[typography.labelSm, styles.surveyPhotoView, styles.title]}>{tileLabel}</Text>}
+            {allowRemoval && flow.removeWorkPhoto ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Bỏ ${label.toLowerCase()}`}
+                accessibilityState={{ disabled: !photoActionsReady }} disabled={!photoActionsReady}
+                style={({ pressed }) => [styles.surveyPhotoRemove, (pressed || !photoActionsReady) && styles.pressed]}
+                onPress={() => removePhoto(captureOriginId)}>
+                <MaterialIcons name="delete-outline" size={18} color={colors.secondary} />
+              </Pressable>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+
   const confirmBefore = () => {
     const confirmBeforePhotos = flow.confirmBeforePhotos;
     if (!photoActionsReady || !confirmBeforePhotos || !repairMode || repair || beforePhotos.length < 3 ||
@@ -845,6 +883,7 @@ export function CrewR4TaskWorkflowPanel({
     setWorkspaceError(null);
     const submit = async (entries: M07ResultEntry[]) => {
       setPhotoPreview(null);
+      setSurveySavedPhotosOpen(false);
       setWorkAction('submit');
       setSubmissionProgress((previous) => previous?.scope === rowScope ? previous : { scope: rowScope, progress: null });
       const sent = await flow.submitWorkResult({ entries, rowKey, skipFinalize: upperKind === 'SURVEY' || isNewDiscovery,
@@ -1372,13 +1411,14 @@ export function CrewR4TaskWorkflowPanel({
                 <>
                   <Button
                     appearance="warm"
-                    variant="primary"
-                    title={primaryAction.label}
+                    variant={upperKind === 'SURVEY' && workspaceOpen ? 'text' : 'primary'}
+                    title={upperKind === 'SURVEY' && workspaceOpen ? 'Thu gọn ghi nhận khảo sát' : primaryAction.label}
+                    icon={upperKind === 'SURVEY' && workspaceOpen ? <MaterialIcons name="expand-less" size={20} color={colors.accentText} /> : undefined}
                     disabled={flow.busy || sendingWork}
                     onPress={() => { void afterFieldsSaved(() => setWorkspaceOpen((v) => !v)); }}
                   />
                   {workspaceOpen ? (
-                    <View style={styles.subPanel}>
+                    <View style={[styles.subPanel, upperKind === 'SURVEY' && styles.surveyWorkspace]}>
                       <View style={styles.assignmentHeader}>
                         <View style={styles.glyphBox}>
                           <MaterialIcons name={r4KindIcon(detail.kind)} size={20} color={colors.accentText} />
@@ -1407,7 +1447,12 @@ export function CrewR4TaskWorkflowPanel({
                       ) : null}
 
                       {isNewDiscovery ? (
-                        <View style={styles.pairRow}>
+                        <View style={upperKind === 'SURVEY' ? styles.surveyRowControls : styles.pairRow}>
+                          {upperKind === 'SURVEY' ? (
+                            <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>
+                              {`${workDraft?.terminal || pending ? 'Lỗi' : 'Lỗi mới'} ${surveyRow + 1}`}
+                            </Text>
+                          ) : null}
                           {(upperKind === 'SURVEY' ? surveyRow : discoveryRow) > 0 ? (
                             <Button appearance="warm" variant="text" title="Lỗi trước" disabled={photoBusy || flow.busy}
                               onPress={() => { void afterFieldsSaved(() => {
@@ -1415,7 +1460,7 @@ export function CrewR4TaskWorkflowPanel({
                                 (upperKind === 'SURVEY' ? setSurveyRow : setDiscoveryRow)((index) => index - 1);
                               }); }} />
                           ) : null}
-                          <Text style={typography.labelSm}>{`Lỗi mới ${(upperKind === 'SURVEY' ? surveyRow : discoveryRow) + 1}`}</Text>
+                          {upperKind !== 'SURVEY' ? <Text style={typography.labelSm}>{`Lỗi mới ${discoveryRow + 1}`}</Text> : null}
                           {pending || workDraft?.terminal ? (
                             <Button appearance="warm" variant="text" title="Lỗi tiếp theo" disabled={photoBusy || flow.busy}
                               onPress={() => { void afterFieldsSaved(() => {
@@ -1446,26 +1491,28 @@ export function CrewR4TaskWorkflowPanel({
                       ) : null}
 
                       {fieldsLoaded && rowKey && !photoLocked && !repair && measurementFields.length > 0 ? (
-                        <View style={styles.measurementGroup}>
+                        <View style={[styles.measurementGroup, upperKind === 'SURVEY' && styles.photoPanel]}>
                           <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Số đo hiện trường</Text>
-                          {measurementFields.map(field => {
-                            const issue = pinnedMeasurements?.issues[field];
-                            const touched = touchedMeasurements?.scope === measurementScope && touchedMeasurements.fields[field];
-                            const integer = isCrewR4IntegerMeasurement(field);
-                            return <InputField key={field} appearance="warm" containerStyle={styles.formInput}
-                              label={MEASUREMENT_LABELS[field]} value={fields[field] ?? ''}
-                              keyboardType={integer ? 'number-pad' : 'decimal-pad'}
-                              placeholder={integer ? 'Nhập số nguyên dương' : 'Nhập số lớn hơn 0'}
-                              error={touched && issue ? MEASUREMENT_ERRORS[issue] : undefined}
-                              onBlur={() => setTouchedMeasurements(current => ({
-                                scope: measurementScope,
-                                fields: { ...(current?.scope === measurementScope ? current.fields : {}), [field]: true },
-                              }))}
-                              onChangeText={value => updateFields({ [field]: value })} />;
-                          })}
+                          <View style={upperKind === 'SURVEY' ? styles.surveyMeasurementFields : styles.measurementGroup}>
+                            {measurementFields.map(field => {
+                              const issue = pinnedMeasurements?.issues[field];
+                              const touched = touchedMeasurements?.scope === measurementScope && touchedMeasurements.fields[field];
+                              const integer = isCrewR4IntegerMeasurement(field);
+                              return <InputField key={field} appearance="warm" containerStyle={[styles.formInput, upperKind === 'SURVEY' && styles.surveyMeasurementField]}
+                                label={MEASUREMENT_LABELS[field]} value={fields[field] ?? ''}
+                                keyboardType={integer ? 'number-pad' : 'decimal-pad'}
+                                placeholder={upperKind === 'SURVEY' ? undefined : integer ? 'Nhập số nguyên dương' : 'Nhập số lớn hơn 0'}
+                                error={touched && issue ? MEASUREMENT_ERRORS[issue] : undefined}
+                                onBlur={() => setTouchedMeasurements(current => ({
+                                  scope: measurementScope,
+                                  fields: { ...(current?.scope === measurementScope ? current.fields : {}), [field]: true },
+                                }))}
+                                onChangeText={value => updateFields({ [field]: value })} />;
+                            })}
+                          </View>
                           {displayedVolume ? (
-                            <Text style={[typography.caption, styles.readyValue]}>
-                              Thể tích tính tự động: {displayedVolume} m³
+                            <Text style={[typography.caption, upperKind === 'SURVEY' ? styles.muted : styles.readyValue]}>
+                              Thể tích tính tự động: {upperKind === 'SURVEY' ? String(displayedVolume).replace('.', ',') : displayedVolume} m³
                             </Text>
                           ) : null}
                         </View>
@@ -1476,6 +1523,8 @@ export function CrewR4TaskWorkflowPanel({
                           {!measurementsAreOptional ? (
                             <Button appearance="warm" variant="text"
                               title={fastTrackExpanded ? 'Thu gọn điều kiện sửa nhanh' : fastTrackEnabled ? 'Xem điều kiện sửa nhanh đã chọn' : 'Xét điều kiện sửa nhanh'}
+                              icon={upperKind === 'SURVEY' ? <MaterialIcons name={fastTrackExpanded ? 'expand-less' : 'expand-more'} size={20} color={colors.accentText} /> : undefined}
+                              style={upperKind === 'SURVEY' ? styles.surveyDisclosureButton : undefined}
                               disabled={flow.busy || photoBusy || sendingWork}
                               onPress={() => setFastTrackDisclosure({ scope: measurementScope, expanded: !fastTrackExpanded })} />
                           ) : null}
@@ -1541,9 +1590,13 @@ export function CrewR4TaskWorkflowPanel({
                       {rowKey ? (
                         <View style={styles.photoPanel}>
                           <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>Ảnh hiện trường</Text>
-                          {repair || photoLocked ? (
+                          {repair || photoLocked || surveyPhotosReadOnly ? (
                             <Text style={[typography.caption, styles.muted]}>
                               {repair || legacyRepair ? 'Ảnh trước sửa đã khóa' : 'Ảnh hiện trường đã lưu'} ({beforePhotos.length}/{beforeMax})
+                            </Text>
+                          ) : upperKind === 'SURVEY' && beforePhotos.length >= beforeMax ? (
+                            <Text style={[typography.caption, styles.muted]}>
+                              {repairMode ? 'Ảnh trước sửa' : 'Đã chụp'} ({beforePhotos.length}/{beforeMax})
                             </Text>
                           ) : (
                             <Button
@@ -1555,7 +1608,7 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={() => openCamera('before')}
                             />
                           )}
-                          {repairMode && !repair && !photoLocked ? (
+                          {repairMode && !repair && !photoLocked && !surveyPhotosReadOnly ? (
                             <Button
                               appearance="warm" variant="secondary" title="Xác nhận ảnh trước sửa"
                               disabled={!photoActionsReady || !flow.confirmBeforePhotos || beforePhotos.length < 3 ||
@@ -1563,14 +1616,14 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={confirmBefore}
                             />
                           ) : null}
-                          {repair && !repair.completedAt && !photoLocked ? (
+                          {repair && !repair.completedAt && !photoLocked && !surveyPhotosReadOnly ? (
                             <Button
                               appearance="warm" variant="secondary" title="Đánh dấu đã sửa xong"
                               disabled={!photoActionsReady || !flow.completeRepair}
                               onPress={markRepairCompleted}
                             />
                           ) : null}
-                          {repair?.completedAt && !photoLocked ? (
+                          {repair?.completedAt && !photoLocked && !surveyPhotosReadOnly ? (
                             <Button
                               appearance="warm" variant="secondary"
                               icon={<MaterialIcons name="photo-camera" size={19} color={colors.accentText} />}
@@ -1579,26 +1632,44 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={() => openCamera('after')}
                             />
                           ) : null}
-                          {photoLocked && afterPhotos.length ? (
+                          {(photoLocked || surveyPhotosReadOnly) && afterPhotos.length ? (
                             <Text style={[typography.caption, styles.muted]}>Ảnh sau sửa đã lưu ({afterPhotos.length}/{afterMax})</Text>
                           ) : null}
-                          {flow.readWorkPhotoPreview && !!workDraft?.captures.length ? (
+                          {upperKind === 'SURVEY' && surveyPhotosReadOnly && !sendingWork &&
+                            flow.readWorkPhotoPreview && !!workDraft?.captures.length ? (
+                            <Pressable accessibilityRole="button" accessibilityState={{ expanded: surveySavedPhotosOpen }}
+                              accessibilityLabel={surveySavedPhotosOpen ? 'Thu gọn ảnh đã lưu' : 'Xem ảnh đã lưu'}
+                              style={({ pressed }) => [styles.surveyPhotosDisclosure, pressed && styles.pressed]}
+                              onPress={() => {
+                                setPhotoPreview(null);
+                                setSurveySavedPhotosOpen(!surveySavedPhotosOpen);
+                              }}>
+                              <Text style={[typography.labelLg, styles.surveyActionText]}>{surveySavedPhotosOpen ? 'Thu gọn ảnh đã lưu' : 'Xem ảnh đã lưu'}</Text>
+                              <MaterialIcons name={surveySavedPhotosOpen ? 'expand-less' : 'expand-more'} size={20} color={colors.accentText} />
+                            </Pressable>
+                          ) : null}
+                          {showSurveyPhotoTiles && !!workDraft?.captures.length ? (
                             <>
-                              <View style={styles.choiceRow}>
-                                {workDraft.captures.map(({ evidence, phase }, index) => {
-                                  const label = `Ảnh ${phase === 'after' ? 'sau sửa' : repairMode ? 'trước sửa' : 'hiện trường'} ${index + 1}`;
-                                  return <Button key={evidence.captureOriginId} appearance="warm" variant="text" title={`Xem ${label.toLowerCase()}`}
-                                    disabled={sendingWork}
-                                    onPress={() => setPhotoPreview({ scope: rowScope, captureOriginId: evidence.captureOriginId, label })} />;
-                                })}
-                              </View>
-                              {photoPreview?.scope === rowScope && workDraft.captures.some(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) ? (
-                                <CrewLocalPhotoPreview key={photoPreview.captureOriginId} read={flow.readWorkPhotoPreview} rowKey={rowKey}
-                                  captureOriginId={photoPreview.captureOriginId} label={photoPreview.label} onClose={() => setPhotoPreview(null)} />
-                              ) : null}
+                              {!!beforePhotos.length && renderSurveyPhotoTiles(beforePhotos, 'before', !surveyPhotosReadOnly && !repair)}
+                              {!!afterPhotos.length && renderSurveyPhotoTiles(afterPhotos, 'after', !surveyPhotosReadOnly)}
                             </>
                           ) : null}
-                          {!photoLocked && flow.removeWorkPhoto && !!workDraft?.captures.length ? (
+                          {upperKind !== 'SURVEY' && flow.readWorkPhotoPreview && !!workDraft?.captures.length ? (
+                            <View style={styles.choiceRow}>
+                              {workDraft.captures.map(({ evidence, phase }, index) => {
+                                const label = `Ảnh ${phase === 'after' ? 'sau sửa' : repairMode ? 'trước sửa' : 'hiện trường'} ${index + 1}`;
+                                return <Button key={evidence.captureOriginId} appearance="warm" variant="text" title={`Xem ${label.toLowerCase()}`}
+                                  disabled={sendingWork}
+                                  onPress={() => setPhotoPreview({ scope: rowScope, captureOriginId: evidence.captureOriginId, label })} />;
+                              })}
+                            </View>
+                          ) : null}
+                          {(upperKind !== 'SURVEY' || showSurveyPhotoTiles) && flow.readWorkPhotoPreview && photoPreview?.scope === rowScope &&
+                            workDraft?.captures.some(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) ? (
+                              <CrewLocalPhotoPreview key={photoPreview.captureOriginId} read={flow.readWorkPhotoPreview} rowKey={rowKey}
+                                captureOriginId={photoPreview.captureOriginId} label={photoPreview.label} onClose={() => setPhotoPreview(null)} />
+                          ) : null}
+                          {upperKind !== 'SURVEY' && !photoLocked && flow.removeWorkPhoto && !!workDraft?.captures.length ? (
                             <View style={styles.choiceRow}>
                               {!repair ? beforePhotos.map((photo, index) => (
                                 <Button key={photo.captureOriginId} appearance="warm" variant="text"
@@ -1962,6 +2033,19 @@ const styles = StyleSheet.create({
   pairBtnSelected: { borderColor: colors.primary, backgroundColor: colors.accentSoft },
   declineBox: { gap: spacing.sm, paddingTop: spacing.xs },
   measurementGroup: { gap: spacing.sm },
+  surveyWorkspace: { padding: 0, gap: spacing.md, backgroundColor: colors.surface },
+  surveyRowControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
+  surveyMeasurementFields: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: spacing.sm },
+  surveyMeasurementField: { flexBasis: '46%', flexGrow: 1, minWidth: 116 },
+  surveyDisclosureButton: { alignSelf: 'flex-start', paddingHorizontal: spacing.xs },
+  surveyPhotosDisclosure: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs, minHeight: 48 },
+  surveyActionText: { color: colors.accentText, flexShrink: 1 },
+  surveyPhotoTile: {
+    flexDirection: 'row', flexBasis: '47%', minWidth: 120, minHeight: 48, alignItems: 'stretch',
+    borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surfaceAlt,
+  },
+  surveyPhotoView: { flex: 1, minWidth: 0, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', padding: spacing.xs, gap: spacing.xs },
+  surveyPhotoRemove: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderLeftColor: colors.border },
   formInput: { marginBottom: 0 },
   fastTrackCard: { gap: spacing.sm, padding: spacing.sm },
   fastTrackCheckbox: {
