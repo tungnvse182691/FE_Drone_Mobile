@@ -102,24 +102,64 @@ function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }
   label: string;
   onClose: () => void;
 }) {
-  const [uri, setUri] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<{
+    read: typeof read; rowKey: string; captureOriginId: string; uri: string | null;
+  } | null>(null);
+  const shown = result && result.read === read && result.rowKey === rowKey && result.captureOriginId === captureOriginId
+    ? result : null;
   useEffect(() => {
     let active = true;
-    void read(rowKey, captureOriginId).then((value) => {
-      if (active) setUri(value);
+    void read(rowKey, captureOriginId).then((uri) => {
+      if (active) setResult({ read, rowKey, captureOriginId, uri });
     }, () => {
-      if (active) setFailed(true);
+      if (active) setResult({ read, rowKey, captureOriginId, uri: null });
     });
     return () => { active = false; };
   }, [read, rowKey, captureOriginId]);
   return (
     <View style={styles.photoPanel}>
-      {failed ? <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh đã lưu trên máy.</Text>
-        : uri ? <Image source={{ uri }} accessibilityLabel={label} resizeMode="contain"
-          style={styles.localPhotoImage} onError={() => { setUri(null); setFailed(true); }} />
-          : <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh trên máy" />}
+      {!shown ? <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh trên máy" />
+        : shown.uri ? <Image source={{ uri: shown.uri }} accessibilityLabel={label} resizeMode="contain"
+          style={styles.localPhotoImage}
+          onError={() => setResult((current) => current === shown ? { ...shown, uri: null } : current)} />
+          : <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh đã lưu trên máy.</Text>}
       <Button appearance="warm" variant="text" title="Đóng ảnh" onPress={onClose} />
+    </View>
+  );
+}
+
+function CrewWorkPhotoGrid({ photos, phaseLabel, onPreview, onRemove, disabled }: {
+  photos: readonly { captureOriginId: string }[];
+  phaseLabel: string;
+  onPreview?: (id: string, label: string) => void;
+  onRemove?: (id: string) => void;
+  disabled: boolean;
+}) {
+  if (!photos.length) return null;
+  return (
+    <View style={styles.photoGrid} testID="crew-work-photo-grid">
+      {photos.map(({ captureOriginId }, index) => {
+        const label = `Ảnh ${phaseLabel} ${index + 1}`;
+        const tile = <Text style={[typography.labelSm, styles.factValue]}>Ảnh {index + 1}</Text>;
+        return (
+          <View key={captureOriginId} style={styles.photoTile}>
+            {onPreview ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${label.toLowerCase()}`}
+                disabled={disabled} style={({ pressed }) => [styles.photoTilePreview, pressed && styles.pressed]}
+                onPress={() => onPreview(captureOriginId, label)}>
+                {tile}
+              </Pressable>
+            ) : <View accessible accessibilityLabel={label} style={styles.photoTilePreview}>{tile}</View>}
+            {onRemove ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Bỏ ${label.toLowerCase()}`}
+                disabled={disabled} style={({ pressed }) => [styles.photoTileRemove, pressed && styles.pressed]}
+                onPress={() => onRemove(captureOriginId)}>
+                <MaterialIcons name="close" size={20} color={colors.neutral} />
+              </Pressable>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -178,7 +218,8 @@ function r4StateLabel(state: string): string {
     ACCEPTED: 'Đã nhận nhiệm vụ',
     IN_PROGRESS: 'Đang thực hiện',
     SUPPLEMENTREQUIRED: 'Cần sửa lại',
-    SUBMITTED: 'Chờ gửi / Đã nộp',
+    QUEUED: 'Chờ đồng bộ',
+    SUBMITTED: 'Chờ duyệt kết quả',
     COMPLETED: 'Hoàn thành nhiệm vụ',
     DECLINED: 'Đã từ chối',
     REJECTED: 'Đã từ chối',
@@ -272,7 +313,7 @@ export function resolveCrewR4PrimaryAction(
     return { kind: 'work', label: 'Đo tại hiện trường' };
   }
 
-  if (upperState === 'SUBMITTED' || upperState === 'QUEUED') {
+  if (upperState === 'QUEUED') {
     return { kind: 'sync_queue', label: 'Xem hàng đợi', route: CREW_SYNC };
   }
 
@@ -417,7 +458,7 @@ export function CrewR4TaskWorkflowPanel({
   const [declineReason, setDeclineReason] = useState('');
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [submittedPhotosScope, setSubmittedPhotosScope] = useState<string | null>(null);
-  const [referenceOpen, setReferenceOpen] = useState(false);
+  const [openReferenceScope, setOpenReferenceScope] = useState<string | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [cameraPhase, setCameraPhase] = useState<'before' | 'after' | null>(null);
@@ -436,6 +477,7 @@ export function CrewR4TaskWorkflowPanel({
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoLock = useRef(false);
   const [selectedRow, setSelectedRow] = useState<string | null>(null);
+  const fieldReturnPoint = useRef<{ scope: string; key: string } | null>(null);
   const [surveyRow, setSurveyRow] = useState(0);
   const [discoveryRow, setDiscoveryRow] = useState(0);
   const [loadedDraft, setLoadedDraft] = useState<{ scope: string; value: CrewR4WorkDraft | null } | null>(null);
@@ -468,15 +510,26 @@ export function CrewR4TaskWorkflowPanel({
   const upperState = (detail?.state ?? '').toUpperCase();
   const upperKind = (detail?.kind ?? '').toUpperCase();
   const editable = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(upperState);
+  const submittedPhotosAvailable = ['SUBMITTED', 'COMPLETED', 'SUPPLEMENTREQUIRED'].includes(upperState);
+  const bundleTask = flow.bundleRecord?.bundle.task;
+  const offlineReady = flow.bundleRecord?.offlineReady && primaryAction?.kind !== 'prepare_offline' &&
+    detail && bundleTask && bundleTask.projectId === projectId && bundleTask.taskId === taskId &&
+    bundleTask.crewId === detail.crewId && bundleTask.assignmentId === detail.assignmentId &&
+    bundleTask.version === detail.version && bundleTask.revisionId === detail.revisionId &&
+    (detail.round == null || flow.bundleRecord.round === detail.round);
   const dueMs = detail?.endsAt ? Date.parse(detail.endsAt) : NaN;
-  const isOverdue = Number.isFinite(dueMs) && dueMs < Date.now() && !['COMPLETED', 'DECLINED', 'REJECTED', 'CANCELLED'].includes(upperState);
+  const isOverdue = Number.isFinite(dueMs) && dueMs < Date.now() &&
+    !['SUBMITTED', 'COMPLETED', 'DECLINED', 'REJECTED', 'CANCELLED'].includes(upperState);
   const refCount = flow.bundleRecord?.bundle.evidenceRefs.length ?? 0;
   const showReferenceButton =
     editable &&
-    Boolean(flow.bundleRecord?.offlineReady) &&
-    flow.bundleRecord?.assignmentId === detail?.assignmentId && flow.bundleRecord?.bundle.task?.version === detail?.version &&
+    offlineReady &&
     ['MEASURE', 'FIELD'].includes(upperKind) &&
     refCount > 0;
+  const referenceScope = JSON.stringify([submittedScope, flow.bundleRecord?.bundle.snapshotId, flow.bundleRecord?.round]);
+  const referenceOpen = openReferenceScope === referenceScope;
+  useEffect(() => { setOpenReferenceScope(null); }, [referenceScope]);
+  const fieldWorkspace = upperKind === 'FIELD' && primaryAction?.kind === 'work' && workspaceOpen;
   const sectionCount = flow.bundleRecord?.bundle.route.sections.length ?? 0;
 
   const bundle = flow.bundleRecord?.bundle;
@@ -554,25 +607,24 @@ export function CrewR4TaskWorkflowPanel({
       }
     }
   };
-  const targets = (upperKind === 'FIELD' || upperKind === 'NORMAL' ? bundle?.verificationTargets ?? [] : [])
-    .filter((target) => !progress || progress.pendingVerificationTargetIds.includes(target.pointId));
-  const repairs = upperKind === 'NORMAL'
-    ? (bundle?.approvedItems ?? []).filter((item) => !progress ||
-      progress.pendingDefectIds.includes(item.defectId) || progress.reworkDefectIds.includes(item.defectId))
-    : [];
+  const pointChoices = (upperKind === 'FIELD' || upperKind === 'NORMAL' ? bundle?.verificationTargets ?? [] : [])
+    .map((item, idx) => ({ pointId: item.pointId, key: `point:${item.pointId}`, label: item.note || `Điểm xác minh ${idx + 1}` }))
+    .filter(({ pointId }) => !progress || progress.pendingVerificationTargetIds.includes(pointId));
+  const repairChoices = (upperKind === 'NORMAL' ? bundle?.approvedItems ?? [] : [])
+    .map((item, idx) => ({ defectId: item.defectId, key: `repair:${item.defectId}`, label: `Hạng mục sửa chữa ${idx + 1}` }))
+    .filter(({ defectId }) => !progress || progress.pendingDefectIds.includes(defectId) || progress.reworkDefectIds.includes(defectId));
   const choices = [
-    ...targets.map((item, idx) => ({ key: `point:${item.pointId}`, label: item.note || `Điểm xác minh ${idx + 1}` })),
-    ...repairs.map((item, idx) => ({ key: `repair:${item.defectId}`, label: `Hạng mục sửa chữa ${idx + 1}` })),
+    ...pointChoices,
+    ...repairChoices,
     ...(upperKind === 'MEASURE' ? [
       ...(bundle?.defects ?? []).map((item, idx) => ({ key: `defect:${item.defectId}`,
-        label: item.defectCode?.trim()
-          ? `${defectTypeLabel(item.code)} · ${item.defectCode.trim()}`
-          : `${defectTypeLabel(item.code)} · Lỗi ${idx + 1}` })),
+        label: `${defectTypeLabel(item.code)} · ${readPm13Code(item.defectCode) ?? `Lỗi ${idx + 1}`}` })),
       { key: 'new-defect', label: 'Đo lỗi mới' },
     ] : []),
-    ...(upperKind === 'NORMAL' ? [{ key: 'new-defect', label: 'Ghi nhận lỗi mới' }] : []),
+    ...(upperKind === 'NORMAL' || upperKind === 'FIELD' ? [{ key: 'new-defect', label: 'Ghi nhận lỗi mới' }] : []),
   ];
-  const selectedChoice = choices.find((item) => item.key === selectedRow)?.key ?? (choices.length === 1 ? choices[0].key : '');
+  const selectedChoice = choices.find((item) => item.key === selectedRow)?.key ??
+    (upperKind === 'FIELD' ? (pointChoices.length === 1 ? pointChoices[0].key : '') : (choices.length === 1 ? choices[0].key : ''));
   useEffect(() => {
     if (!recoveryScope || openedRecovery.current || !detail || flow.busy) return;
     let parts: unknown;
@@ -611,6 +663,7 @@ export function CrewR4TaskWorkflowPanel({
   const rowKey = upperKind === 'SURVEY' ? `survey:${surveyRow}`
     : selectedChoice === 'new-defect' ? `new-defect:${discoveryRow}` : selectedChoice;
   const isSurvey = upperKind === 'SURVEY';
+  const showReturnToTask = workspaceOpen && !isSurvey;
   const isNewDiscovery = isSurvey || selectedChoice === 'new-defect';
   const isRegularRepair = upperKind === 'NORMAL' && rowKey.startsWith('repair:');
   const rowScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
@@ -645,9 +698,10 @@ export function CrewR4TaskWorkflowPanel({
   }
   const showMeasurements = requiresPinnedMeasurements
     ? !!pinnedMeasurements?.fields.length : upperKind === 'MEASURE' || (isNewDiscovery && showDiscoveryMeasurements);
-  const fastTrackRule = bundle?.policy?.rules?.find((rule) => rule.code === selectedCode && rule.mode === 'CONDITIONAL');
+  const fastTrackRule = upperKind === 'FIELD' ? undefined
+    : bundle?.policy?.rules?.find((rule) => rule.code === selectedCode && rule.mode === 'CONDITIONAL');
   const checkIds = fastTrackRule?.checkIds ?? [];
-  const measurementsAreOptional = isNewDiscovery && !requiresPinnedMeasurements && upperKind !== 'MEASURE';
+  const measurementsAreOptional = isNewDiscovery && !requiresPinnedMeasurements && upperKind !== 'MEASURE' && upperKind !== 'FIELD';
   const FastTrackGroup = isSurvey ? View : Card;
   const fastTrackExpanded = isSurvey || measurementsAreOptional || (fastTrackDisclosure?.scope === measurementScope
     ? fastTrackDisclosure.expanded : fastTrackEnabled);
@@ -671,10 +725,12 @@ export function CrewR4TaskWorkflowPanel({
       ? REJECTION_REASON_LABELS[rejected.code] : null);
   const legacyRepair = !workDraft?.submission && isCrewR4LegacyRepairDraft(workDraft);
   const repair = workDraft?.repair;
-  const repairMode = repair?.mode ?? (isRegularRepair ? 'NORMAL' : fastTrackEnabled ? 'FAST_TRACK' : undefined);
+  const repairMode = repair?.mode ?? (isRegularRepair ? 'NORMAL' : upperKind !== 'FIELD' && fastTrackEnabled ? 'FAST_TRACK' : undefined);
   const recoveringCapture = !!workDraft?.pendingCapture || draftReadFailure === rowScope;
+  const readingWorkDraft = !isSurvey && !!rowKey && !!flow.readWorkDraft && !recoveringCapture && (!draftLoaded || !fieldsLoaded);
   const photoLocked = !!pending || !!workDraft?.terminal || legacyRepair || recoveringCapture;
-  const photoActionsReady = draftLoaded && fieldsLoaded && !!rowKey && !photoLocked && !flow.busy && !photoBusy && !(isSurvey && sendingWork);
+  const photoActionsReady = draftLoaded && fieldsLoaded && !!rowKey && !photoLocked && !flow.busy && !photoBusy && !sendingWork;
+  const beforePhotoLabel = repairMode ? 'trước sửa' : upperKind === 'NORMAL' && isVerification ? 'tái xác minh' : 'hiện trường';
   const beforeMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'before', repairMode) : 5;
   const afterMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'after', repairMode) : 5;
   const canCaptureBefore = photoActionsReady && !repair && beforePhotos.length < beforeMax;
@@ -838,6 +894,9 @@ export function CrewR4TaskWorkflowPanel({
     if (!capture || !flow.readWorkPhotoPreview || sendingWork || photoBusy) return;
     setPhotoPreview({ scope: rowScope, captureOriginId: capture.evidence.captureOriginId });
   };
+  const openWorkPhoto = flow.readWorkPhotoPreview ? (captureOriginId: string, label: string) => {
+    setPhotoPreview({ scope: rowScope, captureOriginId, label });
+  } : undefined;
 
   const confirmBefore = () => {
     const confirmBeforePhotos = flow.confirmBeforePhotos;
@@ -962,6 +1021,40 @@ export function CrewR4TaskWorkflowPanel({
       setMapOpen(true);
     });
   };
+
+  const referencePhotos = showReferenceButton ? (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Xem ảnh đối chiếu của quản lý"
+        accessibilityState={{ expanded: referenceOpen }}
+        style={({ pressed }) => [styles.referenceLink, pressed && styles.pressed]}
+        onPress={() => setOpenReferenceScope(referenceOpen ? null : referenceScope)}
+      >
+        <MaterialIcons name="photo-library" size={22} color={colors.primaryDark} />
+        <View style={styles.headerTextCol}>
+          <Text style={[typography.labelLg, styles.title]}>Ảnh đối chiếu</Text>
+          <Text style={[typography.caption, styles.muted]}>
+            PM gửi ({refCount} ảnh) · Không tính vào bộ ảnh
+          </Text>
+        </View>
+        <MaterialIcons name={referenceOpen ? 'expand-less' : 'expand-more'} size={18} color={colors.secondary} />
+      </Pressable>
+      {referenceOpen ? (
+        <View style={styles.subPanel}>
+          {bundle?.evidenceRefs.map(({ fileId }, index) => {
+            const reference = flow.bundleRecord?.verifiedEvidence?.[fileId];
+            return reference ? (
+              <View key={fileId} style={styles.referenceFigure}>
+                <Image source={{ uri: reference.localPath }} resizeMode="contain"
+                  accessibilityLabel={`Ảnh đối chiếu ${index + 1}`} style={styles.referenceImage} />
+              </View>
+            ) : null;
+          })}
+        </View>
+      ) : null}
+    </>
+  ) : null;
 
   const toggleTimeline = () => {
     setTimelineOpen(!timelineOpen);
@@ -1203,10 +1296,10 @@ export function CrewR4TaskWorkflowPanel({
                   <Text
                     style={[
                       typography.labelSm,
-                      flow.bundleRecord?.offlineReady ? styles.readyValue : styles.pendingValue,
+                      offlineReady ? styles.readyValue : styles.pendingValue,
                     ]}
                   >
-                    {flow.bundleRecord?.offlineReady ? 'Sẵn sàng' : 'Chưa tải đủ'}
+                    {offlineReady ? 'Sẵn sàng' : 'Chưa tải đủ'}
                   </Text>
                 </View>
               ) : null}
@@ -1218,36 +1311,7 @@ export function CrewR4TaskWorkflowPanel({
               </Text>
             ) : null}
 
-            {/* Reference photo button (matching line 2564) */}
-            {showReferenceButton ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Xem ảnh đối chiếu của quản lý"
-                accessibilityState={{ expanded: referenceOpen }}
-                style={({ pressed }) => [styles.referenceLink, pressed && styles.pressed]}
-                onPress={() => setReferenceOpen((v) => !v)}
-              >
-                <MaterialIcons name="photo-library" size={22} color={colors.primaryDark} />
-                <View style={styles.headerTextCol}>
-                  <Text style={[typography.labelLg, styles.title]}>Ảnh đối chiếu</Text>
-                  <Text style={[typography.caption, styles.muted]}>
-                    PM gửi ({refCount} ảnh) · Không tính vào bộ ảnh
-                  </Text>
-                </View>
-                <MaterialIcons name={referenceOpen ? 'expand-less' : 'open-in-full'} size={18} color={colors.secondary} />
-              </Pressable>
-            ) : null}
-
-            {referenceOpen && showReferenceButton ? (
-              <View style={styles.subPanel}>
-                {Object.values(flow.bundleRecord?.verifiedEvidence ?? {}).map((reference, index) => (
-                  <View key={reference.fileId} style={styles.referenceFigure}>
-                    <Image source={{ uri: reference.localPath }} resizeMode="contain"
-                      accessibilityLabel={`Ảnh đối chiếu ${index + 1}`} style={styles.referenceImage} />
-                  </View>
-                ))}
-              </View>
-            ) : null}
+            {fieldWorkspace ? null : referencePhotos}
 
             {/* Offline prep checklist when awaiting bundle (matching line 2572) */}
             {primaryAction?.kind === 'prepare_offline' ? (
@@ -1384,39 +1448,65 @@ export function CrewR4TaskWorkflowPanel({
 
               {primaryAction?.kind === 'work' ? (
                 <>
-                  <Button
+                  {showReturnToTask ? <Button appearance="warm" variant="text" title="Về thông tin nhiệm vụ"
+                    disabled={flow.busy || sendingWork || photoBusy}
+                    onPress={() => { void afterFieldsSaved(() => {
+                      setOpenReferenceScope(null);
+                      setWorkspaceOpen(false);
+                    }); }} /> : <Button
                     appearance="warm"
                     variant="primary"
                     title={primaryAction.label}
                     disabled={flow.busy || sendingWork}
                     onPress={() => { void afterFieldsSaved(() => setWorkspaceOpen((v) => !v)); }}
-                  />
+                  />}
                   {workspaceOpen ? (
                     <View style={styles.subPanel}>
-                      <View style={styles.assignmentHeader}>
+                      {fieldWorkspace ? (
+                        <>
+                          <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>
+                            {isNewDiscovery ? 'Báo lỗi mới'
+                              : pointChoices.length === 1 ? pointChoices[0].label : 'Điểm xác minh hiện trường'}
+                          </Text>
+                          {!isNewDiscovery && pointChoices.length === 0 ? <Text style={[typography.caption, styles.muted]}>
+                            {progress ? 'Các điểm được giao đã có kết quả.' : 'Chưa có điểm xác minh trong gói đã tải.'}
+                          </Text> : null}
+                        </>
+                      ) : <View style={styles.assignmentHeader}>
                         <View style={styles.glyphBox}>
                           <MaterialIcons name={r4KindIcon(detail.kind)} size={20} color={colors.accentText} />
                         </View>
                         <Text accessibilityRole="header" style={[typography.titleMd, styles.title, styles.headerTextCol]}>
                           {upperKind === 'SURVEY'
                             ? 'Ghi nhận lỗi khảo sát'
-                            : upperKind === 'FIELD'
-                              ? 'Xác minh điểm hiện trường'
-                              : upperKind === 'NORMAL'
-                                ? `Nộp kết quả sửa chữa (Vòng ${flow.bundleRecord?.round ?? 1})`
-                                : 'Đo kiểm & đánh giá sửa nhanh'}
+                            : upperKind === 'NORMAL'
+                              ? `Gói sửa chữa · Vòng ${flow.bundleRecord?.round ?? 1}`
+                              : 'Đo kiểm hiện trường'}
                         </Text>
-                      </View>
+                      </View>}
 
-                      {choices.length > 0 ? (
+                      {(fieldWorkspace ? !isNewDiscovery && pointChoices.length > 1 : choices.length > 0) ? (
                         <View style={styles.choiceRow}>
-                          {choices.map((item) => (
+                          {(fieldWorkspace ? pointChoices : choices).map((item) => (
                             <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: selectedChoice === item.key }}
-                              disabled={photoBusy || flow.busy} onPress={() => { void afterFieldsSaved(() => selectRow(item.key)); }}
+                              disabled={photoBusy || flow.busy || sendingWork}
+                              onPress={() => { void afterFieldsSaved(() => selectRow(item.key)); }}
                               style={[styles.pairBtn, styles.wrappedChoice, selectedChoice === item.key && styles.pairBtnSelected]}>
                               <Text style={[typography.labelSm, styles.pairBtnText]}>{item.label}</Text>
                             </Pressable>
                           ))}
+                        </View>
+                      ) : null}
+
+                      {fieldWorkspace ? (
+                        <View style={styles.workspaceGroup}>
+                          <Pressable accessibilityRole="button" accessibilityLabel="Bản đồ" disabled={sendingWork}
+                            style={({ pressed }) => [styles.referenceLink, pressed && styles.pressed]} onPress={openMap}>
+                            <MaterialIcons name="map" size={22} color={colors.primaryDark} />
+                            <Text style={[typography.labelLg, styles.title, styles.headerTextCol]}>Bản đồ nhiệm vụ</Text>
+                            <MaterialIcons name="open-in-full" size={18} color={colors.secondary} />
+                          </Pressable>
+                          {isNewDiscovery ? null : referencePhotos}
                         </View>
                       ) : null}
 
@@ -1532,7 +1622,8 @@ export function CrewR4TaskWorkflowPanel({
                       ) : null}
 
                       {fieldsLoaded && upperKind === 'FIELD' && isVerification && !photoLocked ? (
-                        <View style={styles.pairRow}>
+                        <View style={styles.outcomes} testID="crew-field-outcomes">
+                          <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Kết luận xác minh</Text>
                           {([
                             ['CONFIRMED', 'Có lỗi'],
                             ['NO_DEFECT', 'Không có lỗi'],
@@ -1540,21 +1631,28 @@ export function CrewR4TaskWorkflowPanel({
                           ] as const).map(([val, lbl]) => (
                             <Pressable
                               key={val}
-                              accessibilityRole="button"
+                              accessibilityRole="radio"
                               accessibilityLabel={lbl}
-                              accessibilityState={{ selected: fieldOutcome === val }}
-                              style={[styles.pairBtn, fieldOutcome === val && styles.pairBtnSelected]}
+                              accessibilityState={{ checked: fieldOutcome === val }}
+                              disabled={photoBusy || flow.busy || sendingWork}
+                              style={[styles.outcome, fieldOutcome === val && styles.pairBtnSelected]}
                               onPress={() => updateFields({ fieldOutcome: val })}
                             >
-                              <Text style={[typography.labelSm, styles.pairBtnText]}>{lbl}</Text>
+                              <MaterialIcons name={fieldOutcome === val ? 'radio-button-checked' : 'radio-button-unchecked'}
+                                size={22} color={fieldOutcome === val ? colors.accentText : colors.secondary} />
+                              <Text style={[typography.bodyMd, styles.pairBtnText, styles.headerTextCol]}>{lbl}</Text>
                             </Pressable>
                           ))}
                         </View>
                       ) : null}
 
-                      {rowKey ? (
+                      {readingWorkDraft ? (
+                        <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc hồ sơ trên máy" />
+                      ) : rowKey ? (
                         <View style={styles.photoPanel}>
-                          <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>Ảnh hiện trường</Text>
+                          <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>
+                            {isSurvey ? 'Ảnh hiện trường' : `Ảnh ${beforePhotoLabel}`}
+                          </Text>
                           {repair || photoLocked ? (
                             <Text style={[typography.caption, styles.muted]}>
                               {repair || legacyRepair ? 'Ảnh trước sửa đã khóa' : 'Ảnh hiện trường đã lưu'} ({beforePhotos.length}/{beforeMax})
@@ -1569,6 +1667,10 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={() => openCamera('before')}
                             />
                           )}
+                          {!isSurvey ? <CrewWorkPhotoGrid photos={beforePhotos} phaseLabel={beforePhotoLabel}
+                            disabled={sendingWork || flow.busy || photoBusy}
+                            onPreview={openWorkPhoto}
+                            onRemove={photoActionsReady && flow.removeWorkPhoto && !repair ? removePhoto : undefined} /> : null}
                           {repairMode && !repair && !photoLocked ? (
                             <Button
                               appearance="warm" variant="secondary" title="Xác nhận ảnh trước sửa"
@@ -1584,6 +1686,9 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={markRepairCompleted}
                             />
                           ) : null}
+                          {repair?.completedAt && !isSurvey ? (
+                            <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Ảnh sau sửa</Text>
+                          ) : null}
                           {repair?.completedAt && !photoLocked ? (
                             <Button
                               appearance="warm" variant="secondary"
@@ -1596,24 +1701,17 @@ export function CrewR4TaskWorkflowPanel({
                           {photoLocked && afterPhotos.length ? (
                             <Text style={[typography.caption, styles.muted]}>Ảnh sau sửa đã lưu ({afterPhotos.length}/{afterMax})</Text>
                           ) : null}
-                          {!isSurvey && flow.readWorkPhotoPreview && !!workDraft?.captures.length ? (
-                            <>
-                              <View style={styles.choiceRow}>
-                                {workDraft.captures.map(({ evidence, phase }, index) => {
-                                  const label = `Ảnh ${phase === 'after' ? 'sau sửa' : repairMode ? 'trước sửa' : 'hiện trường'} ${index + 1}`;
-                                  return <Button key={evidence.captureOriginId} appearance="warm" variant="text" title={`Xem ${label.toLowerCase()}`}
-                                    disabled={sendingWork}
-                                    onPress={() => setPhotoPreview({ scope: rowScope, captureOriginId: evidence.captureOriginId, label })} />;
-                                })}
-                              </View>
-                              {photoPreview?.scope === rowScope && photoPreview.label &&
-                                workDraft.captures.some(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) ? (
-                                <CrewLocalPhotoPreview key={photoPreview.captureOriginId} read={flow.readWorkPhotoPreview} rowKey={rowKey}
-                                  captureOriginId={photoPreview.captureOriginId} label={photoPreview.label} onClose={() => setPhotoPreview(null)} />
-                              ) : null}
-                            </>
+                          {!isSurvey ? <CrewWorkPhotoGrid photos={afterPhotos} phaseLabel="sau sửa"
+                            disabled={sendingWork || flow.busy || photoBusy}
+                            onPreview={openWorkPhoto}
+                            onRemove={photoActionsReady && flow.removeWorkPhoto ? removePhoto : undefined} /> : null}
+                          {!isSurvey && flow.readWorkPhotoPreview && photoPreview?.scope === rowScope && photoPreview.label &&
+                            workDraft?.captures.some(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) ? (
+                            <CrewLocalPhotoPreview key={JSON.stringify([rowScope, photoPreview.captureOriginId])}
+                              read={flow.readWorkPhotoPreview} rowKey={rowKey} captureOriginId={photoPreview.captureOriginId}
+                              label={photoPreview.label} onClose={() => setPhotoPreview(null)} />
                           ) : null}
-                          {!photoLocked && flow.removeWorkPhoto && !!workDraft?.captures.length ? (
+                          {isSurvey && !photoLocked && flow.removeWorkPhoto && !!workDraft?.captures.length ? (
                             <View style={styles.choiceRow}>
                               {!repair ? beforePhotos.map((photo, index) => (
                                 <Button key={photo.captureOriginId} appearance="warm" variant="text"
@@ -1715,7 +1813,8 @@ export function CrewR4TaskWorkflowPanel({
                             title={verificationPending || submissionError?.code.startsWith('crew_r4_upload_completion_')
                               ? 'Tiếp tục kiểm tra' : pending ? 'Gửi lại hồ sơ đã lưu' : isNewDiscovery ? 'Gửi ghi nhận' : 'Gửi hồ sơ'}
                             disabled={sendingWork || flow.busy || photoBusy || recoveringCapture || !fieldsLoaded || !workDraft || !!workDraft.terminal ||
-                              (!pending && (beforePhotos.length < 3 || (!repair && !!pinnedMeasurementError) ||
+                              (!pending && (beforePhotos.length < 3 || (upperKind === 'FIELD' && isVerification && !fieldOutcome) ||
+                                (!repair && !!pinnedMeasurementError) ||
                                 (repairMode && (!repair?.completedAt || afterPhotos.length < 3)) || blockedNormalPhoto))}
                             onPress={() => { void handleSubmitWorkspace(); }}
                           />
@@ -1726,11 +1825,24 @@ export function CrewR4TaskWorkflowPanel({
                           ) : null}
                         </>
                       ) : null}
+                      {fieldWorkspace ? <Button appearance="warm" variant="text"
+                        title={isNewDiscovery ? 'Về điểm xác minh' : 'Báo lỗi mới'}
+                        disabled={flow.busy || photoBusy || sendingWork}
+                        onPress={() => { void afterFieldsSaved(() => {
+                          setOpenReferenceScope(null);
+                          if (isNewDiscovery) {
+                            const previousPoint = fieldReturnPoint.current;
+                            selectRow(previousPoint?.scope === referenceScope ? previousPoint.key : '');
+                          } else {
+                            fieldReturnPoint.current = { scope: referenceScope, key: selectedChoice };
+                            selectRow('new-defect');
+                          }
+                        }); }} /> : null}
                     </View>
                   ) : null}
                   {!workspaceOpen && sendingWork ? workProgress : null}
                   <View style={styles.pairRow}>
-                    <Pressable
+                    {!fieldWorkspace ? <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Bản đồ"
                       accessibilityState={{ disabled: sendingWork }}
@@ -1740,7 +1852,7 @@ export function CrewR4TaskWorkflowPanel({
                     >
                       <MaterialIcons name="map" size={18} color={colors.neutral} />
                       <Text style={[typography.labelLg, styles.pairBtnText]}>Bản đồ</Text>
-                    </Pressable>
+                     </Pressable> : null}
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Nhật ký"
@@ -1761,7 +1873,7 @@ export function CrewR4TaskWorkflowPanel({
                         surveyRow || progress?.receivedIds.length || workDraft?.terminal
                           ? 'Kết thúc chuyến khảo sát' : 'Kết thúc chuyến không phát hiện lỗi'}
                       disabled={sendingWork || flow.busy || photoBusy || conditionBusy || recoveringCapture || incidentsOpen || !!pending || (!!workDraft?.captures.length && !workDraft.terminal) ||
-                        !online || (upperKind === 'FIELD' && (!progress || targets.length > 0))}
+                        !online || (upperKind === 'FIELD' && (!progress || pointChoices.length > 0))}
                       onPress={() => {
                         void afterFieldsSaved(() => {
                           setPhotoPreview(null);
@@ -1811,8 +1923,7 @@ export function CrewR4TaskWorkflowPanel({
                 <Button appearance="warm" variant="text" title="Kiểm tra lại kết nối"
                   disabled={flow.busy || sendingWork || photoBusy} onPress={() => { void flow.refresh(); }} />
               ) : null}
-              {flow.readSubmittedPhotos && flow.readSubmittedPhotoPreview && (timelineOpen ||
-                ['SUBMITTED', 'COMPLETED', 'SUPPLEMENTREQUIRED'].includes(upperState)) ? (
+              {flow.readSubmittedPhotos && flow.readSubmittedPhotoPreview && submittedPhotosAvailable ? (
                 <>
                   <Button appearance="warm" variant="text" title={submittedPhotosScope === submittedScope ? 'Đóng ảnh hồ sơ' : 'Xem ảnh hồ sơ trên máy'}
                     onPress={() => setSubmittedPhotosScope((previous) => previous === submittedScope ? null : submittedScope)} />
@@ -1980,6 +2091,20 @@ const styles = StyleSheet.create({
   actionsWrap: { gap: spacing.sm, marginTop: spacing.xs },
   pairRow: { flexDirection: 'row', gap: spacing.sm },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  workspaceGroup: { gap: spacing.xs, paddingVertical: spacing.xs },
+  outcomes: { flexDirection: 'column', gap: spacing.xs, paddingVertical: spacing.xs },
+  outcome: {
+    flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm, padding: spacing.sm,
+    borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
+  },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  photoTile: {
+    width: '31%', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt,
+  },
+  photoTilePreview: { alignItems: 'center', justifyContent: 'center', minHeight: 48, padding: spacing.xs },
+  photoTileRemove: {
+    alignItems: 'center', justifyContent: 'center', minHeight: 48, borderTopWidth: 1, borderTopColor: colors.border,
+  },
   pairBtn: {
     flex: 1,
     minHeight: 48,

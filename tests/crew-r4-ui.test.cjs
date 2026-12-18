@@ -1179,6 +1179,7 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
     throw new Error('no network');
   });
   const panelMod = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  let submittedPhotoReads = 0;
 
   const makeFlow = (detail, bundleRecord = null, progress = null) => ({
     detail: { ...makeR4TaskSummary(), defects: [], ...detail },
@@ -1196,6 +1197,8 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
     downloadBundle: async () => {},
     loadProgress: async () => {},
     finishWork: async () => {},
+    readSubmittedPhotos: async () => { submittedPhotoReads++; return []; },
+    readSubmittedPhotoPreview: async () => assert.fail('The list is empty'),
   });
 
   const makeReadyBundle = (kind) => ({
@@ -1289,12 +1292,35 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
     assert.ok(!h.collectNodes().some(n => n.props?.accessibilityLabel === 'Xem ảnh đối chiếu của quản lý'));
   }
 
-  // 5. SUBMITTED -> Xem hàng đợi (navigates to /(crew)/sync)
+  const acceptedFlow = makeFlow({ state: 'ACCEPTED', kind: 'NORMAL', actions: ['WORK'] }, makeReadyBundle('NORMAL'));
+  const renderAccepted = () => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet', flowOverride: acceptedFlow,
+  });
+  h.renderComponent(renderAccepted);
+  h.collectNodes().find(node => node.props.accessibilityLabel === 'Nhật ký').props.onPress();
+  h.renderComponent(renderAccepted);
+  out = assertNoTechLeak('ACCEPTED-TIMELINE');
+  assert.match(out.text, /Nhật ký thực hiện/);
+  assert.doesNotMatch(out.buttonTitles, /Xem ảnh hồ sơ trên máy/);
+  assert.equal(submittedPhotoReads, 0);
+
+  // 5. An accepted M10 is waiting for review. A local queued task still opens Sync.
   h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
     projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
     flowOverride: makeFlow({ state: 'SUBMITTED', actions: [] }, makeReadyBundle('NORMAL')),
   }));
   out = assertNoTechLeak('SUBMITTED');
+  assert.match(out.buttonTitles, /Xem nhật ký|Đóng nhật ký/);
+  assert.match(out.buttonTitles, /Xem ảnh hồ sơ trên máy/);
+  assert.doesNotMatch(out.buttonTitles, /Xem hàng đợi|Nộp kết quả sửa chữa/);
+  assert.ok(h.collectNodes().some(node => node.type === 'CrewTaskStatus' && node.props.label === 'Chờ duyệt kết quả'));
+  assert.doesNotMatch(out.text, /Quá hạn/);
+
+  h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
+    flowOverride: makeFlow({ state: 'QUEUED', kind: 'NORMAL', actions: [] }, makeReadyBundle('NORMAL')),
+  }));
+  out = assertNoTechLeak('QUEUED');
   assert.match(out.buttonTitles, /Xem hàng đợi/);
   const queueBtn = h.collectNodes().find((n) => n.type === 'Button' && n.props?.title === 'Xem hàng đợi');
   assert.ok(queueBtn);
@@ -2061,6 +2087,9 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   };
   let submitted;
   let finalized = false;
+  const reads = [];
+  const removed = [];
+  let finishPreview;
   const flow = {
     detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
     bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle: {
@@ -2068,6 +2097,12 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
       verificationTargets: [{ pointId: 'first-point', note: 'Điểm đầu' }, { pointId: 'second-point', note: 'Điểm cuối' }],
     } },
     readWorkDraft: async (key) => key === 'point:second-point' ? state : null,
+    workSessionScope: 'session-one',
+    readWorkPhotoPreview: (key, id) => {
+      reads.push([key, id]);
+      return new Promise(resolve => { finishPreview = resolve; });
+    },
+    removeWorkPhoto: async (key, id) => { removed.push([key, id]); return state; },
     captureWorkPhoto: async () => state,
     submitWorkResult: async (args) => { submitted = args; return true; },
     finishWork: async () => { finalized = true; },
@@ -2076,12 +2111,36 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   const button = (title) => h.collectNodes().find((node) => node.type === 'Button' && node.props.title === title);
   button('Xác minh điểm').props.onPress();
   await h.flush();
+  const pressable = (label) => h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === label);
+  assert.equal(button('Xác minh điểm'), undefined);
+  assert.ok(button('Về thông tin nhiệm vụ'));
+  assert.equal(h.collectNodes().filter(node => node.props.accessibilityLabel === 'Bản đồ').length, 1);
   assert.equal(button('Thêm ảnh hiện trường (0/5)'), undefined);
   const target = h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Điểm cuối');
   assert.ok(target);
   target.props.onPress();
   await h.flush();
   assert.ok(button('Thêm ảnh hiện trường (3/5)'));
+  const outcomes = h.collectNodes().find((node) => node.props.testID === 'crew-field-outcomes');
+  assert.equal(outcomes.props.style.flexDirection, 'column');
+  for (const label of ['Có lỗi', 'Không có lỗi', 'Chưa đủ dữ liệu']) {
+    assert.ok(pressable(label).props.style.some(style => style.minHeight >= 48));
+  }
+  assert.equal(reads.length, 0, 'opening a row does not decrypt the photo set');
+  pressable('Xem ảnh hiện trường 2').props.onPress();
+  await h.flush();
+  assert.deepEqual(reads, [['point:second-point', 'origin-2']]);
+  pressable('Điểm đầu').props.onPress();
+  await h.flush();
+  finishPreview('data:image/jpeg;base64,OLD');
+  await h.flush();
+  assert.ok(button('Thêm ảnh hiện trường (0/5)'));
+  assert.equal(h.collectNodes().some(node => node.props.source?.uri?.endsWith(',OLD')), false);
+  pressable('Điểm cuối').props.onPress();
+  await h.flush();
+  pressable('Bỏ ảnh hiện trường 2').props.onPress();
+  await h.flush();
+  assert.deepEqual(removed, [['point:second-point', 'origin-2']]);
   h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Có lỗi').props.onPress();
   await h.flush();
   button('Gửi hồ sơ').props.onPress();
@@ -2103,6 +2162,143 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   await h.flush();
   assert.equal(finalized, true);
 });
+test('[R4 FIELD] a single point uses its heading and five pending photos remain readable but locked', async () => {
+  const h = createCrewUiHarness(() => assert.fail('Preview and draft are local'));
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['WORK'] });
+  const draft = {
+    clientResultId: 'result-one',
+    captures: Array.from({ length: 5 }, (_, index) => ({
+      phase: 'before', evidence: { captureOriginId: `photo-${index + 1}` },
+    })),
+  };
+  const previewReads = [];
+  const flow = {
+    detail: task, missingFileIds: [], loading: false, busy: false, workSessionScope: 'first-session',
+    bundleRecord: { offlineReady: true, assignmentId: ASSIGN_A, round: 1,
+      bundle: { task, snapshotId: SNAPSHOT_1, round: 1, route: { sections: [] },
+        evidenceRefs: [{ fileId: REF_FILE_1 }], verificationTargets: [{ pointId: 'only-point', note: 'Điểm được giao' }] },
+      verifiedEvidence: {
+        [REF_FILE_1]: { fileId: REF_FILE_1, localPath: 'file:///verified-reference.jpg' },
+        other: { fileId: 'other', localPath: 'file:///other-reference.jpg' },
+      } },
+    readWorkDraft: async () => draft,
+    readWorkPhotoPreview: async (key, id) => {
+      previewReads.push([key, id]);
+      if (id === 'photo-4') throw Error('missing file');
+      return 'data:image/jpeg;base64,MOCK';
+    },
+    captureWorkPhoto: async () => assert.fail('A sixth photo cannot be captured'),
+    removeWorkPhoto: async () => assert.fail('A pending photo is read-only'),
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+  const byLabel = (label) => h.collectNodes().find(node => node.props.accessibilityLabel === label || node.props.title === label);
+  byLabel('Xác minh điểm').props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Điểm được giao/);
+  assert.equal(byLabel('Điểm được giao'), undefined);
+  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)').props.disabled, true);
+  assert.equal(previewReads.length, 0);
+  byLabel('Xem ảnh đối chiếu của quản lý').props.onPress();
+  await h.flush();
+  assert.equal(byLabel('Ảnh đối chiếu 1').props.source.uri, 'file:///verified-reference.jpg');
+  assert.equal(byLabel('Ảnh đối chiếu 2'), undefined);
+  byLabel('Về thông tin nhiệm vụ').props.onPress();
+  await h.flush();
+  draft.submission = { entries: [] };
+  byLabel('Xác minh điểm').props.onPress();
+  await h.flush();
+  assert.equal(byLabel('Ảnh đối chiếu 1'), undefined);
+  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)'), undefined);
+  assert.equal(byLabel('Bỏ ảnh hiện trường 5'), undefined);
+  assert.ok(byLabel('Gửi lại hồ sơ đã lưu'));
+  byLabel('Xem ảnh hiện trường 4').props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Chưa đọc được ảnh đã lưu trên máy/);
+  byLabel('Đóng ảnh').props.onPress();
+  await h.flush();
+  byLabel('Xem ảnh hiện trường 5').props.onPress();
+  await h.flush();
+  assert.deepEqual(previewReads, [['point:only-point', 'photo-4'], ['point:only-point', 'photo-5']]);
+  assert.equal(h.collectNodes().find(node => node.type === 'Image').props.source.uri, 'data:image/jpeg;base64,MOCK');
+  flow.workSessionScope = 'second-session';
+  flow.readWorkDraft = async () => null;
+  await h.flush();
+  assert.equal(h.collectNodes().some(node => node.props.source?.uri?.includes('MOCK')), false);
+});
+
+test('[R4 FIELD] a new observation uses a separate draft and leaves the assigned point open', async () => {
+  const h = createCrewUiHarness(() => assert.fail('Unexpected HTTP in panel mock'));
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const { assertCrewR4NewWorkSubmission } = h.loadTs('src/api/crewR4WorkDraft.ts');
+  const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['WORK'] });
+  const coords = { latitude: 10.7, longitude: 106.6, accuracyMeters: 5 };
+  const captures = [1, 2, 3].map(index => ({
+    phase: 'before', evidence: { captureOriginId: `field-discovery-${index}`,
+      capture: { ...coords, capturedAt: `2026-12-14T09:0${index}:00Z` } },
+  }));
+  const draft = { clientResultId: 'discovery', localDefectId: 'separate-id', captures };
+  const bundle = {
+    task, snapshotId: SNAPSHOT_1, round: 1,
+    route: { sections: [], centerline: [[106.599, 10.7], [106.601, 10.7]] },
+    evidenceRefs: [], verificationTargets: [
+      { pointId: 'first-field-point', note: 'Điểm đầu' },
+      { pointId: ANCHOR_1, note: 'Điểm PM giao' },
+    ],
+    policy: { rules: [{ code: 'POTHOLE', mode: 'CONDITIONAL' }] },
+    measurementRules: [{ code: 'POTHOLE', requiredFields: ['lengthMm', 'widthMm', 'depthMm'], ruleVersion: 1 }],
+  };
+  const reads = [];
+  const commands = [];
+  const flow = {
+    detail: task, missingFileIds: [], loading: false, busy: false,
+    bundleRecord: { offlineReady: true, assignmentId: ASSIGN_A, round: 1, bundle },
+    readWorkDraft: async key => {
+      reads.push(key);
+      return key === 'new-defect:0' ? draft : null;
+    },
+    submitWorkResult: async command => {
+      assertCrewR4NewWorkSubmission(bundle, command.rowKey, draft, command.entries);
+      commands.push(command);
+      return true;
+    },
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+  const control = label => h.collectNodes().find(node => node.props.title === label || node.props.accessibilityLabel === label);
+  control('Xác minh điểm').props.onPress();
+  await h.flush();
+  control('Điểm PM giao').props.onPress();
+  await h.flush();
+  control('Không có lỗi').props.onPress();
+  await h.flush();
+  assert.ok(control('Báo lỗi mới'));
+  control('Báo lỗi mới').props.onPress();
+  await h.flush();
+  assert.equal(control('Không có lỗi'), undefined);
+  assert.equal(control('Xét điều kiện sửa nhanh'), undefined);
+  assert.equal(control('Gửi ghi nhận').props.disabled, true);
+  for (const [label, value] of [['Chiều dài (mm)', '300'], ['Chiều rộng (mm)', '250'], ['Chiều sâu (mm)', '40']]) {
+    const input = h.collectNodes().find(node => node.type === 'InputField' && node.props.label === label);
+    assert.ok(input, label);
+    input.props.onChangeText(value);
+    await h.flush();
+  }
+  assert.equal(control('Gửi ghi nhận').props.disabled, false);
+  control('Gửi ghi nhận').props.onPress();
+  await h.flush();
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].rowKey, 'new-defect:0');
+  assert.equal(commands[0].entries[0].kind, 'OBSERVATION');
+  assert.equal(commands[0].entries[0].localDefectId, 'separate-id');
+  assert.equal(commands[0].entries[0].verificationTargetId, undefined);
+  assert.equal(commands[0].entries[0].round, undefined);
+  assert.equal(commands[0].skipFinalize, true);
+  control('Về điểm xác minh').props.onPress();
+  await h.flush();
+  assert.ok(control('Không có lỗi'));
+  assert.equal(reads.at(-1), `point:${ANCHOR_1}`);
+});
+
 test('[R4 SURVEY] the original workspace opens one saved photo at a time and separates row receipt from trip completion', async () => {
   const h = createCrewUiHarness(async () => { throw Error('Unexpected HTTP in panel mock'); });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
@@ -2361,6 +2557,8 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
       detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
       bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle },
       readWorkDraft: async (key) => draft(key),
+      readWorkPhotoPreview: async () => 'data:image/jpeg;base64,MOCK',
+      removeWorkPhoto: async () => assert.fail('This regression does not discard evidence'),
       confirmBeforePhotos: async (key, mode) => {
         repair = { mode, beforeCaptureIds: draft(key).captures.map(({ evidence }) => evidence.captureOriginId) };
         return draft(key);
@@ -2395,8 +2593,17 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
     button('Xác nhận ảnh trước sửa').props.onPress();
     await h.flush();
     assert.equal(button('Thêm ảnh sau sửa (0/5)'), undefined);
+    if (kind === 'NORMAL') {
+      assert.ok(h.collectNodes().some(node => node.props.accessibilityLabel === 'Xem ảnh trước sửa 1'));
+      assert.ok(!h.collectNodes().some(node => node.props.accessibilityLabel === 'Bỏ ảnh trước sửa 1'));
+    }
     button('Đánh dấu đã sửa xong').props.onPress();
     await h.flush();
+    if (kind === 'NORMAL') {
+      assert.equal(h.collectNodes().filter(node => node.props.testID === 'crew-work-photo-grid').length, 2);
+      assert.ok(h.collectNodes().some(node => node.props.accessibilityLabel === 'Xem ảnh sau sửa 1'));
+      assert.ok(h.collectNodes().some(node => node.props.accessibilityLabel === 'Bỏ ảnh sau sửa 1'));
+    }
     button('Gửi ghi nhận').props.onPress();
     await h.flush();
     assert.equal(submitted[0].entries[0].kind, 'FAST_TRACK');
@@ -2411,6 +2618,49 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
     assert.notEqual(submitted[0].entries[0].localDefectId, submitted[1].entries[0].localDefectId);
     assert.equal(submitted[1].skipFinalize, true);
   }
+});
+
+test('[R4 MEASURE] uses the assigned defect and pinned measurements without revealing a legacy code UUID', async () => {
+  const h = createCrewUiHarness(() => assert.fail('Unexpected HTTP in panel mock'));
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'MEASURE', state: 'ACCEPTED', actions: ['WORK'] });
+  const defect = { defectId: ANCHOR_1, defectCode: REF_FILE_1, code: 'ALLIGATOR_CRACK' };
+  const bundle = { task, round: 1, snapshotId: SNAPSHOT_1, defects: [defect],
+    evidenceRefs: [], route: { sections: [] }, policy: { rules: [] },
+    measurementRules: [{ code: defect.code, requiredFields: ['areaM2'], ruleVersion: 1 }] };
+  const captures = [1, 2, 3].map(index => ({
+    phase: 'before', evidence: { captureOriginId: `measurement-${index}`, capture: {
+      latitude: 10.7, longitude: 106.6, accuracyMeters: 5, capturedAt: `2026-12-14T09:0${index}:00Z`,
+    } },
+  }));
+  let submitted;
+  const flow = {
+    detail: task, missingFileIds: [], loading: false, busy: false,
+    bundleRecord: { offlineReady: true, assignmentId: ASSIGN_A, round: 1, bundle },
+    readWorkDraft: async () => ({ clientResultId: 'measurement-result', captures }),
+    submitWorkResult: async args => { submitted = args; return true; },
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+  const button = title => h.collectNodes().find(node => node.type === 'Button' && node.props.title === title);
+  button('Đo tại hiện trường').props.onPress();
+  await h.flush();
+  assert.equal(button('Đo tại hiện trường'), undefined);
+  assert.ok(button('Về thông tin nhiệm vụ'));
+  assert.doesNotMatch(h.allText(), new RegExp(REF_FILE_1));
+  const assigned = h.collectNodes().find(node => node.type === 'Pressable' && node.props.accessibilityLabel?.endsWith(' · Lỗi 1'));
+  assigned.props.onPress();
+  await h.flush();
+  assert.equal(button('Gửi hồ sơ').props.disabled, true);
+  const area = h.collectNodes().find(node => node.type === 'InputField' && node.props.label === 'Diện tích (m²)');
+  area.props.onChangeText('2,125');
+  await h.flush();
+  assert.equal(button('Gửi hồ sơ').props.disabled, false);
+  button('Gửi hồ sơ').props.onPress();
+  await h.flush();
+  assert.equal(submitted.rowKey, `defect:${ANCHOR_1}`);
+  assert.equal(submitted.entries[0].kind, 'OBSERVATION');
+  assert.equal(submitted.entries[0].defectId, ANCHOR_1);
+  assert.equal(submitted.entries[0].measurements.areaM2, '2.125');
 });
 
 test('[MOCK][M03] the Crew screen reconciles acceptance even if the device is unavailable for bundle recovery', async () => {
@@ -2590,7 +2840,7 @@ test('[MOCK][P0.3] Crew keeps editable row fields through sheet close and isolat
     reopened.button('Điểm một').props.onPress();
     await reopened.flush();
     assert.equal(reopened.note().props.value, 'cần kiểm tra đoạn giữa');
-    assert.equal(reopened.button('Không có lỗi').props.accessibilityState.selected, true);
+    assert.equal(reopened.button('Không có lỗi').props.accessibilityState.checked, true);
   } finally {
     db.close();
   }
