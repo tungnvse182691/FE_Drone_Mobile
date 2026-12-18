@@ -218,11 +218,73 @@ test('Drone sync reports read errors without success and can reopen storage afte
  const identity={actor:id(1),environment:'fixture',session:'fixture',role:'DRONE_OPERATOR'};
  const s=drone('sync',{}, {exportName:'DroneSyncContent',expose:'DroneSyncContent',props:{identity},modules:{'expo-sqlite':{},
  '../../src/offline/database':{openDatabase:()=>{opens++;return{};},initDatabase:async()=>{if(failInit)throw Error('disk');}},
+ '../../src/api/droneB6Journal':{listDroneB6RecoveryItems:async()=>[]},
  '../../src/offline/upload-queue':{currentQueueIdentity:()=>identity,sameQueueIdentity:()=>true,createQueueReader:()=>({cancel(){},read:async()=>{reads++;if(failRead)throw Error('read');return[];}}),queueChecksumLabel:()=>''}}});
  s.render();await s.flush();failInit=false;
  const button=()=>s.nodes().find(n=>n.type==='Pressable'&&n.props.accessibilityLabel==='Đọc lại hàng đợi');assert.equal(button().props.disabled,false);
- await button().props.onPress();await s.flush();assert.ok(opens>=2);assert.ok(reads>0);assert.match(JSON.stringify(s.nodes()),/Không đọc được/);assert.doesNotMatch(JSON.stringify(s.nodes()),/Đã làm mới danh sách/);
+ await button().props.onPress();await s.flush();assert.ok(opens>=2);assert.ok(reads>0);assert.match(JSON.stringify(s.nodes()),/Chưa đọc đủ dữ liệu trên máy/);assert.doesNotMatch(JSON.stringify(s.nodes()),/Đã làm mới danh sách/);
  failRead=false;await button().props.onPress();await s.flush();assert.match(JSON.stringify(s.nodes()),/Đã làm mới danh sách/);s.unmount();
+});
+
+function mountRecoverySync(listMissions) {
+ const identity={actor:id(1),environment:'fixture',scope:'fixture',role:'DRONE_OPERATOR'};
+ const items=[{projectId:id(2),missionId:id(3),legId:id(4),state:'ATTACH_PENDING'},
+  {projectId:id(2),missionId:id(3),legId:id(5),state:'COMPLETE_PENDING'},
+  {projectId:id(6),missionId:id(3),legId:id(7),state:'TRANSFER_COMPLETE'}];
+ const reads=[];
+ let current=true;
+ const capture=()=>()=>current;
+ const sync=drone('sync',{}, {exportName:'DroneSyncContent',expose:'DroneSyncContent',props:{identity},modules:{
+  'expo-sqlite':{},
+  '../../src/hooks/useOperatorReadScope':{useOperatorReadScope:()=>({key:'fixture',capture})},
+  '../../src/offline/database':{openDatabase:()=>({}),initDatabase:async()=>{}},
+  '../../src/offline/upload-queue':{sameQueueIdentity:()=>current,createQueueReader:()=>({cancel(){},read:async()=>[]}),queueChecksumLabel:()=>''},
+  '../../src/api/droneB6Journal':{listDroneB6RecoveryItems:async()=>items},
+  '../../src/api/droneB6Api':{listDroneMissionsM15:(...args)=>{reads.push(args);return listMissions();}},
+ }});
+ const buttons=()=>sync.nodes().filter(n=>n.type==='Pressable'&&items.some(item=>n.props.key===`${item.projectId}:${item.missionId}:${item.legId}`));
+ return {sync,buttons,reads,endSession:()=>{current=false;}};
+}
+
+test('CP10 Sync uses one scoped M15 page for recovery codes and keeps the exact recovery route',async()=>{
+ const response=deferred();
+ const {sync,buttons,reads,endSession}=mountRecoverySync(()=>response.promise);
+ try {
+  sync.render();await sync.flush();
+  assert.deepEqual(reads,[[undefined,100]]);
+  assert.equal(buttons().length,3);
+  assert.ok(buttons().every(row=>JSON.stringify(row).includes('Chuyến bay khảo sát')));
+  response.resolve({items:[{projectId:id(2),missionId:id(3),missionCode:'K7M3P'},
+   {projectId:id(6),missionId:id(8),missionCode:'46HZQ'},{projectId:id(6),missionId:id(3),missionCode:'B6-00000000'}]});
+  await sync.flush();
+  assert.equal(buttons().length,3);
+  assert.ok(buttons().slice(0,2).every(row=>JSON.stringify(row).includes('K7M3P')));
+  assert.match(JSON.stringify(buttons()[2]),/Chuyến bay khảo sát/);
+  assert.doesNotMatch(JSON.stringify(buttons()),/46HZQ|B6-0000/);
+  const open=buttons()[1].props.onPress;open();
+  assert.deepEqual(JSON.parse(JSON.stringify(sync.nav[0].params)),{projectId:id(2),missionId:id(3),recoveryLegId:id(5)});
+  endSession();open();assert.equal(sync.nav.length,1);
+ } finally {sync.unmount();}
+});
+
+for(const scenario of ['offline','session ended'])test(`CP10 Sync keeps the recovery label when M15 is ${scenario}`,async()=>{
+ const response=deferred();
+ const {sync,buttons,reads,endSession}=mountRecoverySync(()=>response.promise);
+ try {
+  sync.render();await sync.flush();
+  assert.equal(reads.length,1);
+  if(scenario==='offline'){
+   response.reject(new Error('offline'));
+  }else{
+   endSession();
+   response.resolve({items:[{projectId:id(2),missionId:id(3),missionCode:'K7M3P'}]});
+  }
+  await sync.flush();
+  assert.equal(buttons().length,3);
+  assert.ok(buttons().every(row=>JSON.stringify(row).includes('Chuyến bay khảo sát')));
+  buttons()[0].props.onPress();
+  assert.equal(sync.nav.length,scenario==='offline'?1:0);
+ } finally {sync.unmount();}
 });
 
 test('Drone log does not fetch duplicate task data across an actor bounce',async()=>{

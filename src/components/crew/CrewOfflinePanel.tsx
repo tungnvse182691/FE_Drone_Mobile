@@ -1,4 +1,4 @@
-import { displayCode } from '../../utils/display-code';
+import { displayCode, readPm13Code } from '../../utils/display-code';
 import { DisplayCodeText } from '../DisplayCodeText';
 import { CrewOfflineNotice } from './CrewOfflineNotice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -71,8 +71,8 @@ function terminalMessage(record: OfflineJournalRecord): string {
   return 'Máy chủ chưa chấp nhận một số thao tác. Nhờ người phụ trách kiểm tra kết quả lần gửi này; dữ liệu trên máy được giữ nguyên.';
 }
 function snapshotCode(record: OfflineJournalRecord) {
-  const snapshot = (record.receipt as { snapshot?: { taskCode?: string; displayCode?: string } })?.snapshot;
-  return snapshot?.taskCode?.trim() || snapshot?.displayCode?.trim();
+  const snapshot = (record.receipt as { snapshot?: { taskCode?: string } })?.snapshot;
+  return readPm13Code(snapshot?.taskCode);
 }
 function recordHeading(record: OfflineJournalRecord, sources: OfflineJournalRecord[], identity: QueueIdentity): string {
   const kind = String(record.proof.kind);
@@ -81,10 +81,9 @@ function recordHeading(record: OfflineJournalRecord, sources: OfflineJournalReco
     snapshot: 'Dữ liệu nhiệm vụ', revocation: 'Thu hồi thiết bị', safety: 'An toàn hiện trường',
     'review-request': 'Yêu cầu xem xét lại', 'handover-export': 'Gói bàn giao đã tạo', 'handover-import': 'Hồ sơ nhận bàn giao',
   } as Record<string, string>)[kind] ?? 'Thao tác đã lưu';
-  const short = (code: string) => displayCode(code, {peers: sources.map(snapshotCode)});
-  if (kind === 'snapshot') return snapshotCode(record) ? short(snapshotCode(record)!) : base;
-  const source = crewOfflineTaskReference(record, sources, identity);
-  return source?.taskCode ? short(source.taskCode) : source ? `Tham chiếu nhiệm vụ ${displayCode(source.taskId)}` : base;
+  return (kind === 'snapshot'
+    ? snapshotCode(record)
+    : readPm13Code(crewOfflineTaskReference(record, sources, identity)?.taskCode)) ?? base;
 }
 const preparationKinds = new Set(['snapshot', 'enrollment', 'revocation']);
 const recoveryTimeoutMs = 8_000;
@@ -404,10 +403,10 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
   const taskCount = (snapshots: OfflineJournalRecord[]) => new Set(snapshots.map(record => JSON.stringify([record.projectId, (record.receipt as {taskId?: string})?.taskId ?? record.id]))).size;
   const renderRecord = (r: OfflineJournalRecord, commonSnapshotNotice = false) => {
     const signed = r.proof.kind==='signed-field-batch';
-    const fieldSource = signed ? signedFieldTaskSource(r, identity) : undefined;
     const taskReference = signed ? crewOfflineTaskReference(r, preparation, identity) : undefined;
-    const taskId = taskReference?.taskId ?? fieldSource?.taskId;
+    const taskId = taskReference?.taskId ?? (signed ? signedFieldTaskSource(r, identity)?.taskId : undefined);
     const metadata = taskPresentation[r.id];
+    const taskCode = readPm13Code(metadata?.taskCode) ?? readPm13Code(taskReference?.taskCode);
     const dossier = expandedRecords.includes(r.id) ? crewSignedDossierPresentation(r,preparation,identity) : undefined;
     const canSend = canSendSignedRecord(r);
     const canReconcile = canReconcileRecord(r);
@@ -432,7 +431,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
           <Text style={styles.description}>{dossier.evidenceCount} ảnh khai báo trong gói.{offlineRepairDossierTaskId(r)?' Ảnh sau sửa được lưu trong hồ sơ hoàn tất riêng.':''}</Text>
         </> : null}
         <DisplayCodeText value={r.id} label={`Mã thao tác: ${displayCode(r.id,{peers:records.map(record=>record.id)})}`} style={styles.description}/>
-        {taskId ? <Text style={styles.description}>Tham chiếu nhiệm vụ: {displayCode(taskId)}</Text> : null}
+        {taskCode ? <Text style={styles.description}>Mã nhiệm vụ: {taskCode}</Text> : null}
         {r.verifiedItems?.length && Number.isFinite(Date.parse(r.verifiedItems[r.verifiedItems.length - 1].serverReceivedAt)) ? <Text style={styles.description}>Máy chủ xác nhận lúc {new Date(r.verifiedItems[r.verifiedItems.length - 1].serverReceivedAt).toLocaleString('vi-VN')}</Text> : null}
         <Text style={styles.description}>Hồ sơ đã ký được giữ nguyên trên thiết bị.</Text>
       </View> : null}
@@ -440,7 +439,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     return <View key={r.id} style={styles.record}>
     <View style={styles.recordTitle}>
       <View style={styles.recordHeading}>
-        <Text style={styles.recordName}>{metadata?.taskCode ? displayCode(metadata.taskCode,{peers:Object.values(taskPresentation).map(value=>value.taskCode)}) : recordHeading(r, preparation, identity)}</Text>
+        <Text style={styles.recordName}>{taskCode ?? recordHeading(r, preparation, identity)}</Text>
         {taskReference ? <Text style={styles.description}>{metadata?.taskKind ?? taskReference.label}</Text> : null}
       </View>
       {!activeStage&&!checking&&!recordError?<View style={[styles.phaseBadge,confirmed&&styles.confirmedBadge]}>

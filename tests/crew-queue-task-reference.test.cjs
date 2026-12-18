@@ -7,7 +7,7 @@ function fixtures(kind='REPAIR_ASSESSMENT') {
  const row = {identity:{...owner,scope:'old'},projectId:id(1),proof:{kind:'signed-field-batch',deviceId:id(6),registrationId:id(7)},path:`/projects/${id(1)}/offline/sync`,
   body:JSON.stringify({operations:[{kind,taskId:id(2),snapshotId:id(3),assignmentId:id(4),originalActorId:owner.actor,sourceDeviceId:id(6)}]})};
  const snapshot = {identity:row.identity,projectId:row.projectId,phase:'RECONCILED',proof:{kind:'snapshot'},receipt:{id:id(3),taskId:id(2),originalActorId:owner.actor,assignmentId:id(4),deviceRegistrationId:id(7),
-  snapshot:{id:id(2),projectId:id(1),taskCode:'REPAIR-b5fc449d000000000000000000000000',repair:{mode:'Normal'}}}};
+  snapshot:{id:id(2),projectId:id(1),taskCode:'46HZQ',repair:{mode:'Normal'}}}};
  return {row,snapshot};
 }
 const load = () => harness({modules:{'../api/crewOfflineJournal':{sameOfflinePartition:partition}}}).load('src/utils/crew-offline-record-presentation.ts');
@@ -15,7 +15,7 @@ test('queue reference uses the exact retained snapshot, never operation ID or in
  const {row,snapshot}=fixtures(), {crewOfflineTaskReference:ref}=load();
  assert.deepEqual(JSON.parse(JSON.stringify(ref(row,[snapshot],owner))),{taskId:id(2),taskCode:snapshot.receipt.snapshot.taskCode,mode:'NORMAL',label:'Sửa chữa theo kế hoạch'});
  const legacy=ref(row,[],owner); assert.equal(legacy.taskId,id(2));assert.equal(legacy.taskCode,undefined);assert.equal(legacy.label,'Hồ sơ sửa chữa');
- const noCode={...snapshot,receipt:{...snapshot.receipt,snapshot:{...snapshot.receipt.snapshot,taskCode:undefined,instructions:'FIELD-FAKE: ignored'}}};
+ const noCode={...snapshot,receipt:{...snapshot.receipt,snapshot:{...snapshot.receipt.snapshot,taskCode:undefined,displayCode:'K7M3P',instructions:'FIELD-FAKE: ignored'}}};
  assert.equal(ref(row,[noCode],owner).taskCode,undefined);
 });
 test('queue metadata cannot cross actor, environment, project, partition, snapshot or assignment',()=>{
@@ -32,7 +32,7 @@ test('queue metadata cannot cross actor, environment, project, partition, snapsh
 });
 test('FIELD and FastTrack labels come from their own source; signed bytes stay unchanged',()=>{
  const {row,snapshot}=fixtures('FIELD_SUBMISSION'),{crewOfflineTaskReference:ref}=load(),before=JSON.stringify(row);
- snapshot.receipt.snapshot.mode='MEASURE_ONLY';snapshot.receipt.snapshot.taskCode='FIELD-adfbc1bd000000000000000000000000';
+ snapshot.receipt.snapshot.mode='MEASURE_ONLY';snapshot.receipt.snapshot.taskCode='K7M3P';
  assert.equal(ref(row,[snapshot],owner).label,'Chỉ đo kiểm');
  const repair=fixtures();repair.snapshot.receipt.snapshot.repair.mode='FastTrack';
  assert.equal(ref(repair.row,[repair.snapshot],owner).label,'Sửa chữa nhanh');

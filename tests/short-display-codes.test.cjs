@@ -30,10 +30,12 @@ test('G02 keeps Reporter convention and Operator short labels through the shared
 });
 
 const {screen}=require('./helpers/roadfe-screen.cjs');
-test('G02 uses the server taskCode independently of task UUID and retains distinct final digits',()=>{
+test('PM13 accepts a Crew taskCode only in the published five-character format',()=>{
  const {crewTaskDisplayCode,displayCode}=api();
- assert.equal(crewTaskDisplayCode({id:a,wo_code:'REPAIR-ffeeddcc000040008000000000000001',rawMode:'MEASURE_ONLY'}),'REPAIR-FFEEDDCC');
- assert.equal(crewTaskDisplayCode({id:a,rawMode:'NORMAL'}),'REPAIR-0012ABCD');
+ assert.equal(crewTaskDisplayCode({id:a,wo_code:'46HZQ',rawMode:'MEASURE_ONLY'}),'46HZQ');
+ for(const wo_code of [undefined,a,'REPAIR-ffeeddcc000040008000000000000001','IO1AB','abcde']){
+  assert.equal(crewTaskDisplayCode({id:a,wo_code,rawMode:'NORMAL'}),'Nhiệm vụ hiện trường');
+ }
  const x='00000000-0000-4000-8000-000000000001', y=x.slice(0,-1)+'2';
  assert.notEqual(displayCode(x,{peers:[x,y]}),displayCode(y,{peers:[x,y]}));
  assert.equal(displayCode(x,{peers:[x,y]}).length,32);
@@ -52,13 +54,17 @@ test('G02 offline headings are pure presentation of unchanged snapshot reference
  const code=ast.statements.filter(n=>ts.isFunctionDeclaration(n)&&['snapshotCode','recordHeading'].includes(n.name?.text)).map(n=>n.getText(ast)).join('\n');
  const h=harness(), identity={actor:a,environment:'api',role:'REPAIR_CREW',scope:'s'};
  const headingFn=vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+';recordHeading',{
-   displayCode:api().displayCode,crewOfflineTaskReference:h.load('src/utils/crew-offline-record-presentation.ts').crewOfflineTaskReference,
+   readPm13Code:api().readPm13Code,displayCode:api().displayCode,
+   crewOfflineTaskReference:h.load('src/utils/crew-offline-record-presentation.ts').crewOfflineTaskReference,
  });
  const heading=(row,rows)=>headingFn(row,rows,identity);
- const rows=[a,b].map(id=>({identity,projectId:a,phase:'RECONCILED',proof:{kind:'snapshot'},body:'{}',receipt:{id:a,taskId:id,assignmentId:a,originalActorId:a,deviceRegistrationId:a,snapshot:{id,projectId:a,taskCode:'FIELD-'+id.replaceAll('-','')}}}));
+ const rows=[a,b].map((id,i)=>({identity,projectId:a,phase:'RECONCILED',proof:{kind:'snapshot'},body:'{}',receipt:{id:a,taskId:id,assignmentId:a,originalActorId:a,deviceRegistrationId:a,snapshot:{id,projectId:a,taskCode:['46HZQ','K7M3P'][i]}}}));
  const before=JSON.stringify(rows);assert.notEqual(heading(rows[0],rows),heading(rows[1],rows));
  const command=taskId=>({identity,projectId:a,path:`/projects/${a}/offline/sync`,proof:{kind:'signed-field-batch',deviceId:a,registrationId:a},body:JSON.stringify({operations:[{kind:'FIELD_SUBMISSION',taskId,snapshotId:a,assignmentId:a,originalActorId:a,sourceDeviceId:a}]})});
  assert.ok(heading(command(a),rows).includes(heading(rows[0],rows)));
  assert.ok(heading(command(b),rows).includes(heading(rows[1],rows)));
+ const legacy={...rows[0],receipt:{...rows[0].receipt,snapshot:{...rows[0].receipt.snapshot,taskCode:undefined,displayCode:a}}};
+ assert.equal(heading(legacy,[legacy]),'Dữ liệu nhiệm vụ');
+ assert.equal(heading(command(a),[legacy]),'Hồ sơ hiện trường');
  assert.equal(heading({...command(b),identity:{...identity,actor:b}},rows),'Hồ sơ hiện trường');assert.equal(JSON.stringify(rows),before);
 });

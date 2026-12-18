@@ -1,10 +1,11 @@
 import { isCrewResourceId } from '../api/crewApi';
 import { sameOfflinePartition, type OfflineJournalRecord } from '../api/crewOfflineJournal';
 import type { QueueIdentity } from '../offline/upload-queue';
+import { readPm13Code } from './display-code';
 
 type TaskReference = { taskId: string; taskCode?: string; mode?: 'NORMAL' | 'MEASURE_ONLY' | 'CONDITIONAL_FT'; label: string };
 type Operation = { kind?: string; taskId?: string; snapshotId?: string; assignmentId?: string; originalActorId?: string; sourceDeviceId?: string };
-type Facts = { id?: string; projectId?: string; taskCode?: string; displayCode?: string; taskMode?: string; mode?: string; repair?: { mode?: string } };
+type Facts = { id?: string; projectId?: string; taskCode?: string; taskMode?: string; mode?: string; repair?: { mode?: string } };
 
 /** Read-only presentation provenance. This never grants editing or sync authority. */
 export function crewOfflineTaskReference(record: OfflineJournalRecord, sources: readonly OfflineJournalRecord[], owner: QueueIdentity): TaskReference | undefined {
@@ -31,7 +32,7 @@ export function crewOfflineTaskReference(record: OfflineJournalRecord, sources: 
   });
   // Ambiguous retained metadata cannot name a task. Legacy identity remains usable.
   const source = facts.length === 1 ? facts[0] : undefined;
-  const taskCode = source?.taskCode?.trim() || source?.displayCode?.trim() || undefined;
+  const taskCode = readPm13Code(source?.taskCode);
   const mode = field ? 'MEASURE_ONLY' : source?.repair?.mode === 'Normal' || source?.taskMode === 'NORMAL' || source?.mode === 'NORMAL' ? 'NORMAL'
     : source?.repair?.mode === 'FastTrack' || source?.taskMode === 'CONDITIONAL_FT' || source?.mode === 'CONDITIONAL_FT' ? 'CONDITIONAL_FT' : undefined;
   return { taskId: first.taskId, taskCode, mode, label: mode === 'MEASURE_ONLY' ? 'Chỉ đo kiểm'

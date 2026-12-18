@@ -13,7 +13,7 @@ import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
 import { useAuthStore } from '../../src/store/auth';
-import { crewTaskDisplayCode } from '../../src/utils/display-code';
+import { crewTaskDisplayCode, readPm13Code } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { useCrewInbox, CrewInboxState, CrewReceivingChoices, crewStatusLabel, crewDateTime } from './tasks';
 import { crewAssignmentCanOpen, crewTaskIsComplete, type CrewTask } from '../../src/api/crewApi';
@@ -374,6 +374,7 @@ export default function CrewHomeScreen() {
                 const kind = crewTaskKindPresentation(task);
                 const scopeLabel = crewTaskScopeLabel(task);
                 const canOpen = crewAssignmentCanOpen(task);
+                const taskCode = readPm13Code(task.wo_code);
                 return (
                   <CrewHomeTaskPressable
                     key={task.assignmentId || task.id}
@@ -395,8 +396,9 @@ export default function CrewHomeScreen() {
                       </View>
                       <View style={styles.taskInfo}>
                         <View style={styles.taskIdentity}>
-                          <DisplayCodeText value={task.wo_code || task.id} style={[typography.labelSm, styles.woCodeText]}
-                            label={crewTaskDisplayCode(task, inbox.tasks)} />
+                          {taskCode
+                            ? <DisplayCodeText value={taskCode} label={taskCode} style={[typography.labelSm, styles.woCodeText]} />
+                            : <Text style={[typography.labelSm, styles.woCodeText]}>{crewTaskDisplayCode(task)}</Text>}
                           <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
                         </View>
                         <Text style={[typography.titleMd, styles.taskTitle]}>{kind.title}</Text>

@@ -183,7 +183,7 @@ export function crewTaskFromR4Summary(summary: CrewR4TaskSummary): CrewTask {
     projectId: summary.projectId,
     assignmentId: summary.assignmentId,
     crewId: summary.crewId,
-    wo_code: summary.taskCode?.trim() || '',
+    wo_code: typeof summary.taskCode === 'string' ? summary.taskCode.trim() : '',
     title,
     route_code: '',
     section_name: '',

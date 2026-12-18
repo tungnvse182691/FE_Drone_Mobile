@@ -243,9 +243,9 @@ test('NORMAL queue reads retained task identity locally and opens the exact task
  const record={...pendingField,body:JSON.stringify({operations:['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'].map(kind=>({...source,kind}))})};
  const before=JSON.stringify(record),reads=[];
  const s=panel('queue',[record],()=>true,{modules:{'../../api/crewLocalDrafts':{readRetainedCrewTaskPresentation:async(i,target,current)=>{
-  reads.push([i,target,current()]);return {taskCode:'REPAIR-b5fc449d000000000000000000000000',taskKind:'Sửa chữa theo kế hoạch'};
+  reads.push([i,target,current()]);return {taskCode:'K7M3P',taskKind:'Sửa chữa theo kế hoạch'};
  }}}});
- s.render();await s.flush();assert.match(texts(s),/REPAIR-B5FC449D/);assert.match(texts(s),/Sửa chữa theo kế hoạch/);
+ s.render();await s.flush();assert.match(texts(s),/K7M3P/);assert.match(texts(s),/Sửa chữa theo kế hoạch/);
  assert.equal(reads[0][0].scope,record.identity.scope);assert.equal(reads[0][1].taskId,source.taskId);assert.equal(reads[0][2],true);
  s.press('Mở chi tiết nhiệm vụ');assert.deepEqual(JSON.parse(JSON.stringify(s.nav[0])),{pathname:'/(crew)/wo-detail',params:{id:source.taskId,projectId:record.projectId}});
  assert.equal(JSON.stringify(record),before);assert.doesNotMatch(texts(s),/Chỉnh số đo nháp/);s.unmount();

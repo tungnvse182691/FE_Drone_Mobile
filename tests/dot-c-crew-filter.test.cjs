@@ -3,14 +3,18 @@ const {screen,harness}=require('./helpers/roadfe-screen.cjs');
 const actor='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000-8000-000000000002';
 const kindLabels={SURVEY:'Khảo sát tuyến',MEASURE:'Đo kiểm hiện trường',FIELD:'Xác minh hiện trường',NORMAL:'Sửa chữa theo kế hoạch'};
 const componentMocks=Object.fromEntries(['AppHeader','Card','EmptyState','FAB'].map(name=>['../../src/components/'+name,{[name]:name}]));
-function fixture(modes,cache,motion=true,dimensions){
+function fixture(modes,cache,motion=true,dimensions,listTasks=async()=>({items:[],nextCursor:null})){
  const copied=[], queries=[];
- const api=harness({modules:{axios:require('axios')}}).load('src/api/crewApi.ts');
+ const timers=new Set();
+ let currentActor=actor,session='s1';
+ const apiHarness=harness({modules:{axios:require('axios')}});
+ const api=apiHarness.load('src/api/crewApi.ts');
+ const {classifyCrewR4Error}=apiHarness.load('src/api/crewTaskR4Api.ts');
  const rows=(modes??[['COMPLETED','MEASURE'],['COMPLETED','FIELD'],['COMPLETED','FUTURE'],['SUBMITTED','MEASURE'],['OFFERED','FIELD']])
   .map(([state,kind],i)=>({taskId:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000002'+i,projectId,crewId:actor,kind,state,version:'v1',endsAt:null}));
  const query={data:{pages:[{items:rows,asOf:'2026-11-23T02:30:00Z'}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
  const listeners=new Map();
- const s=screen('app/(crew)/tasks.tsx',{moduleFactories:{'react-native':({modules})=>({...modules['react-native'],...(dimensions?{useWindowDimensions:()=>dimensions}:{}),Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
+ const s=screen('app/(crew)/tasks.tsx',{timers:{setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn)},moduleFactories:{'react-native':({modules})=>({...modules['react-native'],...(dimensions?{useWindowDimensions:()=>dimensions}:{}),Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
   '../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
   '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){
     if(!cache||key[0]==='crew-task')return undefined;
@@ -18,9 +22,11 @@ function fixture(modes,cache,motion=true,dimensions){
     return {pages:[{items:cache(rows),asOf:'2026-11-23T02:30:00Z'}]};
   }}),useInfiniteQuery:options=>{queries.push(options);return query;}},
   'expo-router':{useRouter:()=>({push(){throw Error('unexpected navigation');}}),useFocusEffect(){},usePathname:()=>'/tasks'},
-  '../../src/api/authApi':{passwordSessionIdentity:t=>t?'["'+actor+'","s1"]':null},
+  '../../src/api/authApi':{passwordSessionIdentity:t=>t?JSON.stringify([currentActor,session]):null},
   '../../src/api/client':{apiClient:{defaults:{baseURL:'fixture-env'}}},
   '../../src/api/crewApi':api,
+  '../../src/components/crew/CrewR4TaskWorkflowPanel':{CrewR4TaskWorkflowPanel:'CrewR4TaskWorkflowPanel'},
+  '../../src/api/crewTaskR4Api':{listMyCrewTasksR4:listTasks,classifyCrewR4Error},
   ...componentMocks
  }});s.h.login('REPAIR_CREW',actor);
  const baseNodes=s.nodes;
@@ -33,7 +39,8 @@ function fixture(modes,cache,motion=true,dimensions){
  };
  const ids=()=>s.nodes().filter(n=>n.type==='View'&&rows.some(r=>r.assignmentId===n.props.key))
   .map(n=>rows.find(r=>r.assignmentId===n.props.key).taskId);
- s.render();return {s,query,rows,tap,ids,copied,listeners,queries};
+ const switchAccount=id=>{currentActor=id;session='s2';s.h.login('REPAIR_CREW',id);};
+ s.render();return {s,query,rows,tap,ids,copied,listeners,queries,timers,switchAccount};
 }
 
 test('Sheet slides only after OS permits motion, follows changes and removes subscription',async()=>{
@@ -206,11 +213,68 @@ test('Initial loading shows row skeletons; refresh keeps loaded rows',()=>{
  assert.ok(!JSON.stringify(f.s.nodes()).includes('Không có công việc trong bộ lọc này'));f.s.unmount();
 });
 
-test('Copy is a separate target from navigation and uses the full original code',()=>{
- const f=fixture();
- const copy=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ'));
- assert.ok(copy);copy.props.onPress();assert.equal(f.copied[0],f.rows[3].taskId);
+test('CP10 copies only the PM13 taskCode and keeps the task UUID for navigation',()=>{
+ const f=fixture([['ACCEPTED','MEASURE'],['ACCEPTED','NORMAL'],['ACCEPTED','FIELD']]);
+ f.rows[0].taskCode='46HZQ';
+ f.rows[2].taskCode='FIELD-0123456789';
+ f.s.render();
+ const copies=f.s.nodes().filter(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ'));
+ assert.deepEqual(copies.map(n=>n.props.accessibilityLabel),['Sao chép mã nhiệm vụ 46HZQ']);
+ copies[0].props.onPress();assert.deepEqual(f.copied,['46HZQ']);
+ assert.ok(!f.s.nodes().some(n=>n.type==='CrewR4TaskWorkflowPanel'));
+ const open=f.s.nodes().find(n=>n.props.accessibilityLabel==='Mở nhiệm vụ Đo kiểm hiện trường');
+ open.props.onPress();f.s.render();
+ const detail=f.s.nodes().find(n=>n.type==='CrewR4TaskWorkflowPanel');
+ assert.equal(detail.props.taskId,f.rows[0].taskId);
+ assert.equal(detail.props.projectId,projectId);
  assert.equal(f.s.h.calls.length,0);f.s.unmount();
+});
+
+test('CP10 keeps server compact-UUID results and their cursor, scoped to the current search',async()=>{
+ const reads=[];
+ const f=fixture([['ACCEPTED','MEASURE'],['ACCEPTED','FIELD']],undefined,true,undefined,async params=>{
+  reads.push(params);
+  return {items:[f.rows[1]],nextCursor:null};
+ });
+ try {
+  const input=()=>f.s.nodes().find(n=>n.type==='TextInput');
+  assert.equal(input().props.placeholder,'Nhập đúng mã nhiệm vụ hoặc UUID');
+  assert.equal(input().props.accessibilityLabel,input().props.placeholder);
+  const oldMore=f.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Tải thêm');
+  let moreCalls=0;f.query.fetchNextPage=()=>{moreCalls++;};
+  const search=f.rows[1].taskId.replaceAll('-','');
+  input().props.onChangeText(search);oldMore.props.onPress();
+  assert.equal(moreCalls,0);
+  f.s.render();assert.deepEqual(f.ids(),[]);
+  for(const timer of [...f.timers])timer();
+  f.query.data.pages=[{items:[f.rows[1]],nextCursor:'match-page-2'}];
+  f.s.render();
+  const options=f.queries.at(-1);
+  assert.equal(options.queryKey.at(-1),search);
+  assert.deepEqual(f.ids(),[f.rows[1].taskId]);
+  const cursor=options.getNextPageParam(f.query.data.pages[0],[],undefined,[undefined]);
+  await options.queryFn({pageParam:cursor,signal:new AbortController().signal});
+  assert.deepEqual(JSON.parse(JSON.stringify(reads)),[{cursor:'match-page-2',search}]);
+ } finally {f.s.unmount();}
+});
+
+test('CP10 discards a pending debounce and late M01 response after changing accounts',async()=>{
+ let resolve;
+ const f=fixture(undefined,undefined,true,undefined,()=>new Promise(done=>{resolve=done;}));
+ try {
+  const first=f.queries.at(-1).queryFn({signal:new AbortController().signal});
+  const input=()=>f.s.nodes().find(n=>n.type==='TextInput');
+  input().props.onChangeText('46HZQ');f.s.render();
+  const staleTimers=[...f.timers];
+  f.switchAccount('00000000-0000-4000-8000-000000000099');
+  f.s.render();staleTimers.forEach(timer=>timer());
+  resolve({items:f.rows,nextCursor:'foreign-page'});
+  await assert.rejects(first,/crew_inbox_session_changed/);
+  f.s.render();assert.equal(input().props.value,'');
+  assert.equal(f.queries.at(-1).enabled,true);
+  assert.equal(f.queries.at(-1).queryKey.includes('46HZQ'),false);
+  assert.deepEqual(f.ids(),[]);
+ } finally {f.s.unmount();}
 });
 
 test('Task cards show one status badge and distinguish assignment time from acceptance time',()=>{
@@ -235,13 +299,13 @@ test('Task cards show one status badge and distinguish assignment time from acce
 
 test('Home-style card keeps rejected history disabled while the original code remains copyable',()=>{
  const f=fixture();f.tap('Đã từ chối');
- f.rows.splice(0,f.rows.length,{...f.rows[0],state:'DECLINED'});
+ f.rows.splice(0,f.rows.length,{...f.rows[0],state:'DECLINED',taskCode:'46HZQ'});
  f.query.data.pages=[{items:f.rows}];f.s.render();
  const open=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Mở nhiệm vụ'));
  assert.ok(open);assert.equal(open.props.disabled,true);assert.equal(open.props.accessibilityState.disabled,true);
  open.props.onPress();assert.equal(f.s.h.calls.length,0);
  const copy=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ'));
- copy.props.onPress();assert.deepEqual(f.copied,[f.rows[0].taskId]);
+ copy.props.onPress();assert.deepEqual(f.copied,['46HZQ']);
  const status=f.s.nodes().find(n=>n.type==='CrewTaskStatus');assert.equal(status.props.status,'REJECTED');assert.equal(status.props.label,'Phân công đã từ chối');
  f.s.unmount();
 });

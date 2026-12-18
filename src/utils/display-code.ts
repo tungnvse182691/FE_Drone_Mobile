@@ -38,10 +38,12 @@ export function displayCode(value?: string | null, options: DisplayCodeOptions =
   return label(source.prefix, source.hex, length, uppercase);
 }
 
-type CrewCodeSource = { id: string; wo_code?: string | null; rawMode?: string };
-export function crewTaskDisplayCode(task: CrewCodeSource, peers: readonly CrewCodeSource[] = []): string {
-  const prefix = task.rawMode === 'NORMAL' || task.rawMode === 'CONDITIONAL_FT' ? 'REPAIR' : 'FIELD';
-  return displayCode(task.wo_code?.trim() ? task.wo_code : task.id, {
-    prefix, peers: peers.map(peer => peer.wo_code?.trim() ? peer.wo_code : peer.id),
-  });
+export function readPm13Code(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const code = value.trim();
+  return /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(code) ? code : undefined;
+}
+
+export function crewTaskDisplayCode(task: { wo_code?: string | null }): string {
+  return readPm13Code(task.wo_code) ?? 'Nhiệm vụ hiện trường';
 }

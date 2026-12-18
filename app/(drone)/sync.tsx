@@ -15,8 +15,9 @@ import { useAuthStore } from '../../src/store/auth';
 import { LocalState } from '../../src/types/enums';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { listDroneB6RecoveryItems, type DroneB6RecoveryItem } from '../../src/api/droneB6Journal';
+import { droneB6MissionKey, listDroneMissionsM15 } from '../../src/api/droneB6Api';
 import { DRONE_REQUEST_DETAIL } from '../../src/constants/routes';
-import { displayCode } from '../../src/utils/display-code';
+import { readPm13Code } from '../../src/utils/display-code';
 
 const RECOVERY_LABELS: Record<DroneB6RecoveryItem['state'], string> = {
   ATTACH_PENDING: 'Chờ đối soát việc gắn clip',
@@ -126,6 +127,7 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
   const [legacyExpanded, setLegacyExpanded] = useState(false);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
   const [recoveryItems, setRecoveryItems] = useState<DroneB6RecoveryItem[]>([]);
+  const [missionCodes, setMissionCodes] = useState<Map<string, string>>(() => new Map());
   const [recoveryReadFailed, setRecoveryReadFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [queueState, setQueueState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -185,6 +187,28 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
   }, [db, reader, scope.capture]);
 
   useFocusEffect(useCallback(() => { if (db) void reload(); }, [reload, db]));
+
+  const hasRecoveryItems = recoveryItems.length > 0;
+  useFocusEffect(useCallback(() => {
+    setMissionCodes(new Map());
+    const isCurrent = scope.capture();
+    if (!hasRecoveryItems || !isCurrent() || !sameQueueIdentity(identity)) return;
+    let cancelled = false;
+    // Keep offline recovery usable even when the mission is outside this page.
+    void listDroneMissionsM15(undefined, 100).then(({ items }) => {
+      if (cancelled || !isCurrent() || !sameQueueIdentity(identity)) return;
+      const codes = new Map<string, string>();
+      for (const item of items) {
+        const code = readPm13Code(item.missionCode);
+        if (code && typeof item.projectId === 'string' && typeof item.missionId === 'string') {
+          codes.set(droneB6MissionKey(item.projectId, item.missionId), code);
+        }
+      }
+      setMissionCodes(codes);
+    }).catch(() => { /* The local queue does not depend on M15. */ });
+    return () => { cancelled = true; };
+  }, [hasRecoveryItems, identity, scope.capture]));
+  const isCurrentRecoveryScope = scope.capture();
 
   const pendingQueue = useMemo(
     () => outboxRows.filter((row) => row.status !== LocalState.ACKED).map(describeItem),
@@ -359,7 +383,7 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
                   style={({ pressed }) => [styles.recoveryItem, pressed && styles.recoveryItemPressed]}
                   accessibilityRole="button"
                   onPress={() => {
-                    if (active() && scope.key) {
+                    if (active() && isCurrentRecoveryScope()) {
                       router.push({
                         pathname: DRONE_REQUEST_DETAIL,
                         params: {
@@ -375,7 +399,9 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
                     <MaterialIcons name="videocam" size={20} color={colors.accentText} />
                   </View>
                   <View style={styles.entryGrow}>
-                    <Text style={styles.recoveryCode}>{displayCode(item.missionId, { prefix: 'B6' })}</Text>
+                    <Text style={styles.recoveryCode}>
+                      {(isCurrentRecoveryScope() && missionCodes.get(droneB6MissionKey(item.projectId, item.missionId))) || 'Chuyến bay khảo sát'}
+                    </Text>
                     <Text style={styles.recoveryState}>{RECOVERY_LABELS[item.state]}</Text>
                     {'fileName' in item ? (
                       <Text numberOfLines={2} ellipsizeMode="middle" style={styles.recoveryMeta}>

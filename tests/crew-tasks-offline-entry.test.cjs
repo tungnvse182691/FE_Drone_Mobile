@@ -21,7 +21,7 @@ function makeBundle({
   project = projectId,
   taskId = taskIdA,
   assignmentId = assignmentIdA,
-  taskCode = 'FIELD-46HZQ',
+  taskCode = '46HZQ',
   kind = 'FIELD',
   state = 'IN_PROGRESS',
   version = 'AAAAAAAAAAI=',
@@ -56,6 +56,7 @@ function mountTasks({
   bundlesByScope = {},
   listBundlesImpl,
   sameIdentityImpl,
+  timers,
 } = {}) {
   const api = harness({ modules: { axios: require('axios') } }).load('src/api/crewApi.ts');
   const query = {
@@ -84,6 +85,7 @@ function mountTasks({
   } : null);
 
   const s = screen('app/(crew)/tasks.tsx', {
+    timers,
     moduleFactories: {
       'react-native': ({ modules }) => ({
         ...modules['react-native'],
@@ -102,11 +104,6 @@ function mountTasks({
       '@tanstack/react-query': {
         useQueryClient: () => ({ resetQueries() {}, getQueryData() { return undefined; } }),
         useInfiniteQuery: () => query,
-      },
-      'expo-router': {
-        useRouter: () => ({ push() {} }),
-        useFocusEffect() {},
-        usePathname: () => '/tasks',
       },
       '../../src/api/authApi': {
         passwordSessionIdentity: token => (token && currentActor ? JSON.stringify([currentActor, currentScopeTag]) : null),
@@ -164,12 +161,12 @@ function mountTasks({
 
 test('cold-start offline fallback shows current account stored bundles and opens exact (projectId, taskId) in CrewR4TaskWorkflowPanel', async () => {
   const scopeA = `https://api.example.test|${actorA}|REPAIR_CREW`;
-  const bundleA = makeBundle({ taskCode: 'FIELD-46HZQ', version: 'AAAAAAAAAAU=' });
+  const bundleA = makeBundle({ taskCode: '46HZQ', version: 'AAAAAAAAAAU=' });
   const foreignBundle = makeBundle({
     actor: actorB,
     taskId: taskIdB,
     assignmentId: assignmentIdB,
-    taskCode: 'FIELD-FOREIGN',
+    taskCode: 'A5QPM',
   });
   const f = mountTasks({
     actor: actorA,
@@ -183,8 +180,8 @@ test('cold-start offline fallback shows current account stored bundles and opens
   assert.equal(f.bundleCalls[0].id.actorId, actorA);
   assert.equal(f.scopeCalls[0], scopeA);
   assert.match(rendered, /Đang ngoại tuyến · hiển thị nhiệm vụ đã tải trên thiết bị/);
-  assert.match(rendered, /FIELD-46HZQ/);
-  assert.doesNotMatch(rendered, /FIELD-FOREIGN/);
+  assert.match(rendered, /46HZQ/);
+  assert.doesNotMatch(rendered, /A5QPM/);
 
   const openButton = f.s.nodes().find(
     n => n.type === 'Pressable' && n.props.accessibilityLabel === 'Mở nhiệm vụ Xác minh hiện trường',
@@ -203,7 +200,7 @@ test('cold-start offline fallback shows current account stored bundles and opens
 });
 
 test('the offline list rechecks authority when the task detail closes', async () => {
-  const allowed = makeBundle({ taskId: taskIdB, assignmentId: assignmentIdB, taskCode: 'FIELD-OTHER' });
+  const allowed = makeBundle({ taskId: taskIdB, assignmentId: assignmentIdB, taskCode: 'K7M3P' });
   let bundles = [makeBundle(), allowed];
   const f = mountTasks({
     queryState: { isError: true, error: networkError },
@@ -221,9 +218,36 @@ test('the offline list rechecks authority when the task detail closes', async ()
   f.s.render();
   await f.s.flush();
   assert.equal(f.bundleCalls.length, 2);
-  assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
-  assert.match(texts(f.s), /FIELD-OTHER/);
+  assert.doesNotMatch(texts(f.s), /46HZQ/);
+  assert.match(texts(f.s), /K7M3P/);
   f.s.unmount();
+});
+
+test('CP10 offline Tasks match the entire real code or compact UUID and show a label when code is missing', async () => {
+  const scope = `https://api.example.test|${actorA}|REPAIR_CREW`;
+  const callbacks = new Set();
+  const f = mountTasks({
+    queryState: { isError: true, error: networkError },
+    bundlesByScope: { [scope]: [makeBundle(), makeBundle({taskId:taskIdB,assignmentId:assignmentIdB,taskCode:null})] },
+    timers: {setTimeout(fn) { callbacks.add(fn); return fn; }, clearTimeout(fn) { callbacks.delete(fn); }},
+  });
+  const search = value => {
+    f.s.nodes().find(n=>n.type==='TextInput').props.onChangeText(value);
+    f.s.render();
+    for(const run of [...callbacks]) run();
+    f.s.render();
+  };
+  try {
+    await f.s.flush();
+    assert.match(texts(f.s),/46HZQ/);
+    assert.match(texts(f.s),/Nhiệm vụ hiện trường/);
+    search('46HZ'); assert.doesNotMatch(texts(f.s),/46HZQ/);
+    search('46hzq'); assert.match(texts(f.s),/46HZQ/);
+    search(taskIdB.replaceAll('-',''));
+    assert.match(texts(f.s),/Nhiệm vụ hiện trường/);
+    assert.doesNotMatch(texts(f.s),/46HZQ/);
+    assert.equal(f.s.nodes().some(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ')),false);
+  } finally {f.s.unmount();}
 });
 
 test('a pending first M01 shows the scoped download and a late 401 or 403 closes it', async () => {
@@ -236,7 +260,7 @@ test('a pending first M01 shows the scoped download and a late 401 or 403 closes
     await f.s.flush();
     assert.equal(f.bundleCalls.length, 1);
     assert.match(texts(f.s), /Đang cập nhật phân công/);
-    assert.match(texts(f.s), /FIELD-46HZQ/);
+    assert.match(texts(f.s), /46HZQ/);
     assert.doesNotMatch(texts(f.s), /Đang ngoại tuyến/);
     const open = f.s.nodes().find(n => n.props.accessibilityLabel === 'Mở nhiệm vụ Xác minh hiện trường');
     open.props.onPress();
@@ -245,7 +269,7 @@ test('a pending first M01 shows the scoped download and a late 401 or 403 closes
 
     Object.assign(f.query, { isPending: false, isFetching: false, isError: true, error: { response: { status } } });
     f.s.render();
-    assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
+    assert.doesNotMatch(texts(f.s), /46HZQ/);
     assert.ok(!f.s.nodes().some(n => n.type === 'CrewR4TaskWorkflowPanel'));
     f.s.unmount();
   }
@@ -258,10 +282,10 @@ test('a successful empty M01 supersedes a download shown during the cold start',
     bundlesByScope: { [scope]: [makeBundle()] },
   });
   await f.s.flush();
-  assert.match(texts(f.s), /FIELD-46HZQ/);
+  assert.match(texts(f.s), /46HZQ/);
   Object.assign(f.query, { isPending: false, isFetching: false, data: { pages: [{ items: [] }] } });
   f.s.render();
-  assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
+  assert.doesNotMatch(texts(f.s), /46HZQ/);
   assert.ok(f.s.nodes().some(n => n.type === 'EmptyState' && n.props.title === 'Không có công việc trong bộ lọc này'));
   f.s.unmount();
 });
@@ -270,8 +294,8 @@ test('offline fallback clears immediately on account switch/logout and discards 
   const scopeA = `https://api.example.test|${actorA}|REPAIR_CREW`;
   const scopeB = `https://api.example.test|${actorB}|REPAIR_CREW`;
   const gate = deferred();
-  const bundleA = makeBundle({ actor: actorA, taskId: taskIdA, assignmentId: assignmentIdA, taskCode: 'FIELD-46HZQ' });
-  const bundleB = makeBundle({ actor: actorB, taskId: taskIdB, assignmentId: assignmentIdB, taskCode: 'FIELD-ACCTB' });
+  const bundleA = makeBundle({ actor: actorA, taskId: taskIdA, assignmentId: assignmentIdA, taskCode: '46HZQ' });
+  const bundleB = makeBundle({ actor: actorB, taskId: taskIdB, assignmentId: assignmentIdB, taskCode: 'ACCTB' });
 
   let calls = 0;
   const f = mountTasks({
@@ -288,24 +312,24 @@ test('offline fallback clears immediately on account switch/logout and discards 
   });
 
   await f.s.flush();
-  assert.match(texts(f.s), /FIELD-46HZQ/);
+  assert.match(texts(f.s), /46HZQ/);
 
   // Switch to actorB while actorB's SQLite read is still pending: actorA's task must vanish immediately.
   f.switchAccount(actorB, 's2');
-  assert.doesNotMatch(texts(f.s), /FIELD-46HZQ/);
+  assert.doesNotMatch(texts(f.s), /46HZQ/);
 
   // Logout before actorB's SQLite read resolves: stale in-flight result must be discarded.
   f.switchAccount(null, 's3');
   gate.resolve([bundleB]);
   await f.s.flush();
-  assert.doesNotMatch(texts(f.s), /FIELD-46HZQ|FIELD-ACCTB/);
+  assert.doesNotMatch(texts(f.s), /46HZQ|ACCTB/);
   assert.equal(scopeA !== scopeB, true);
   f.s.unmount();
 });
 
 test('401 and 403 authoritative errors never load or display stored offline bundles', async () => {
   const scopeA = `https://api.example.test|${actorA}|REPAIR_CREW`;
-  const bundleA = makeBundle({ taskCode: 'FIELD-46HZQ' });
+  const bundleA = makeBundle({ taskCode: '46HZQ' });
 
   for (const status of [401, 403]) {
     const f = mountTasks({
@@ -315,7 +339,7 @@ test('401 and 403 authoritative errors never load or display stored offline bund
     });
     await f.s.flush();
     assert.equal(f.bundleCalls.length, 0, `HTTP ${status} must not query offline bundles`);
-    assert.doesNotMatch(texts(f.s), /FIELD-46HZQ|Đang ngoại tuyến/);
+    assert.doesNotMatch(texts(f.s), /46HZQ|Đang ngoại tuyến/);
     assert.ok(
       f.s.nodes().some(n => n.type === 'EmptyState' && n.props.title === 'Lỗi tải danh sách nhiệm vụ'),
       `HTTP ${status} should display error EmptyState`,
@@ -329,7 +353,7 @@ test('online M01 success never mixes stale offline bundles into the task list', 
   const staleOfflineBundle = makeBundle({
     taskId: taskIdB,
     assignmentId: assignmentIdB,
-    taskCode: 'FIELD-STALE-OFFLINE',
+    taskCode: '2Y6TR',
     version: 'AAAAAAAAAAE=',
   });
   const onlineSummary = {
@@ -337,7 +361,7 @@ test('online M01 success never mixes stale offline bundles into the task list', 
     taskId: taskIdA,
     assignmentId: assignmentIdA,
     crewId: actorA,
-    taskCode: 'FIELD-ONLINE-NEW',
+    taskCode: '7A3MZ',
     kind: 'FIELD',
     state: 'ACCEPTED',
     version: 'AAAAAAAAAAk=',
@@ -356,8 +380,8 @@ test('online M01 success never mixes stale offline bundles into the task list', 
   });
   await withItems.s.flush();
   assert.equal(withItems.bundleCalls.length, 0);
-  assert.match(texts(withItems.s), /FIELD-ONLINE-NEW/);
-  assert.doesNotMatch(texts(withItems.s), /FIELD-STALE-OFFLINE/);
+  assert.match(texts(withItems.s), /7A3MZ/);
+  assert.doesNotMatch(texts(withItems.s), /2Y6TR/);
   withItems.s.unmount();
 
   // Case 2: Online M01 returns empty list -> authoritative empty, never backfill offline bundle.
@@ -371,7 +395,7 @@ test('online M01 success never mixes stale offline bundles into the task list', 
   });
   await emptyOnline.s.flush();
   assert.equal(emptyOnline.bundleCalls.length, 0);
-  assert.doesNotMatch(texts(emptyOnline.s), /FIELD-STALE-OFFLINE/);
+  assert.doesNotMatch(texts(emptyOnline.s), /2Y6TR/);
   assert.ok(emptyOnline.s.nodes().some(n => n.type === 'EmptyState' && n.props.title === 'Không có công việc trong bộ lọc này'));
   emptyOnline.s.unmount();
 });
