@@ -1,5 +1,5 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
+import { useVietnamMidnightRefresh, vietnamDayKey } from '../../src/hooks/useVietnamMidnightRefresh';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -12,6 +12,7 @@ import { OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow
 import { EmptyState } from '../../src/components/EmptyState';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
+import { groupDroneB6Legs } from '../../src/api/droneB6Geometry';
 import {
   droneB6MissionKey,
   listDroneMissionsM15,
@@ -26,45 +27,35 @@ import { operatorAppearance } from '../../src/components/drone/appearance';
 
 type HomeScopeFilter =
   | { kind: 'initial' }
+  | { kind: 'today' }
   | { kind: 'all' }
-  | { kind: 'gap' }
+  | { kind: 'overdue' }
   | { kind: 'waiting' }
   | { kind: 'nodue' }
   | { kind: 'date'; dayKey: string };
 
 const WEEKDAYS_SHORT = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] as const;
 
-function toLocalDayKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
 function parseMissionDayKey(iso: string | null | undefined): string | null {
-  if (!iso) return null;
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return toLocalDayKey(parsed);
+  const time = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(time) ? vietnamDayKey(time) : null;
 }
 
-function startOfWeekMonday(base: Date): Date {
-  const copy = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-  const day = copy.getDay(); // 0 = Sun, 1 = Mon, ...
-  const diff = day === 0 ? -6 : 1 - day;
-  copy.setDate(copy.getDate() + diff);
-  return copy;
+// Calendar arithmetic uses UTC dates to represent Vietnam calendar days.
+function startOfWeekMonday(dayKey: string): Date {
+  const date = new Date(`${dayKey}T00:00:00Z`);
+  return addDays(date, -((date.getUTCDay() + 6) % 7));
 }
 
 function addDays(base: Date, days: number): Date {
-  const copy = new Date(base.getFullYear(), base.getMonth(), base.getDate());
-  copy.setDate(copy.getDate() + days);
+  const copy = new Date(base.getTime());
+  copy.setUTCDate(copy.getUTCDate() + days);
   return copy;
 }
 
 function formatMonthYear(date: Date): string {
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  return `Tháng ${m}/${date.getFullYear()}`;
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  return `Tháng ${m}/${date.getUTCFullYear()}`;
 }
 
 function formatShortDay(dayKey: string): string {
@@ -77,9 +68,8 @@ function isWaitingState(state: string): boolean {
   return key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED';
 }
 
-function isGapState(state: string): boolean {
-  const key = state?.toUpperCase();
-  return key === 'NEEDS_SUPPLEMENT' || key === 'SUPPLEMENT_REQUIRED' || key === 'COVERAGE_GAP';
+function isOverdue(mission: DroneMissionSummaryM15): boolean {
+  return mission.isLate === true && !mission.firstSubmittedAt;
 }
 
 function isTerminalOtherState(state: string): boolean {
@@ -87,14 +77,13 @@ function isTerminalOtherState(state: string): boolean {
   return key === 'COMPLETED' || key === 'DECLINED' || key === 'CANCELLED';
 }
 
-function missionStateLabel(state: string): string {
-  const key = state?.toUpperCase();
+function missionStateLabel(mission: DroneMissionSummaryM15): string {
+  const key = mission.state?.toUpperCase();
   if (key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED') return 'Chờ tiếp nhận';
-  if (key === 'ACCEPTED') return 'Đã nhận';
+  if (key === 'ACCEPTED') return mission.firstSubmittedAt ? 'Đã nộp clip' : 'Đã nhận';
   if (key === 'CHECKING') return 'Đang kiểm tra';
   if (key === 'IN_PROGRESS') return 'Đang thực hiện';
-  if (isGapState(key)) return 'Cần nộp bù';
-  if (key === 'COMPLETED') return 'Đạt độ phủ';
+  if (key === 'COMPLETED') return 'Hoàn tất';
   if (key === 'DECLINED') return 'Đã từ chối';
   if (key === 'CANCELLED') return 'Đã hủy';
   return 'Đang cập nhật';
@@ -106,7 +95,7 @@ function dueOrder(value: string | null | undefined) {
 }
 
 const dueFormat = new Intl.DateTimeFormat('vi-VN', {
-  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
+  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
 function formatDue(value: string | null | undefined) {
@@ -114,12 +103,9 @@ function formatDue(value: string | null | undefined) {
   return Number.isFinite(due) ? `Hạn ${dueFormat.format(due)}` : 'Chưa có hạn';
 }
 
-function missionStateTone(state: string): { bg: string; ink: string } {
-  const key = state?.toUpperCase();
-  if (key === 'COMPLETED') return { bg: colors.shell, ink: colors.positive };
-  if (key === 'NEEDS_SUPPLEMENT' || key === 'SUPPLEMENT_REQUIRED' || key === 'COVERAGE_GAP') {
-    return { bg: colors.shell, ink: colors.negative };
-  }
+function missionStateTone(mission: DroneMissionSummaryM15): { bg: string; ink: string } {
+  const key = mission.state?.toUpperCase();
+  if (mission.firstSubmittedAt || key === 'COMPLETED') return { bg: colors.shell, ink: colors.positive };
   if (key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED') {
     return { bg: colors.accentSoft, ink: colors.accentText };
   }
@@ -141,8 +127,10 @@ export default function DroneHomeScreen() {
   const b6Serial = useRef(0);
 
   const [today, setToday] = useState(() => new Date());
-  const todayKey = useMemo(() => toLocalDayKey(today), [today]);
-  const [weekStart, setWeekStart] = useState<Date>(() => startOfWeekMonday(today));
+  const todayKey = vietnamDayKey(today.getTime());
+  const currentWeek = useMemo(() => startOfWeekMonday(todayKey), [todayKey]);
+  const [selectedWeek, setSelectedWeek] = useState<Date | null>(null);
+  const weekStart = selectedWeek ?? currentWeek;
   const [scopeFilter, setScopeFilter] = useState<HomeScopeFilter>({ kind: 'initial' });
   const [receivingOpen, setReceivingOpen] = useState(false);
 
@@ -208,11 +196,11 @@ export default function DroneHomeScreen() {
     () =>
       Array.from({ length: 7 }, (_, idx) => {
         const date = addDays(weekStart, idx);
-        const dayKey = toLocalDayKey(date);
+        const dayKey = date.toISOString().slice(0, 10);
         return {
           idx,
           label: WEEKDAYS_SHORT[idx],
-          dayNum: String(date.getDate()).padStart(2, '0'),
+          dayNum: String(date.getUTCDate()).padStart(2, '0'),
           dayKey,
           isToday: dayKey === todayKey,
         };
@@ -232,22 +220,23 @@ export default function DroneHomeScreen() {
   const waitingMissions = b6Missions
     .filter(mission => isWaitingState(mission.state))
     .sort((a, b) => dueOrder(a.dueAt) - dueOrder(b.dueAt));
-  const gapMissions = b6Missions.filter((m) => isGapState(m.state));
+  const overdueMissions = b6Missions.filter(isOverdue);
   const noDueMissions = b6Missions.filter((m) => !parseMissionDayKey(m.dueAt) && !isTerminalOtherState(m.state));
 
-  const progressDone = todayMissions.filter((mission) => mission.state?.toUpperCase() === 'COMPLETED').length;
-  const progressTotal = todayMissions.length;
+  const dueMissions = todayMissions.filter(mission => !['DECLINED', 'CANCELLED'].includes(mission.state?.toUpperCase()));
+  const progressDone = dueMissions.filter(mission => mission.firstSubmittedAt).length;
+  const progressTotal = dueMissions.length;
   const hasMissionData = b6Missions.length > 0 || (!b6Loading && !b6Error);
   const progressRatio = progressTotal > 0 ? Math.min(1, progressDone / progressTotal) : 0;
 
   let scopedMissions = b6Missions;
   let listHeading = 'Chuyến bay khảo sát';
-  if (scopeFilter.kind === 'initial' && todayMissions.length > 0) {
+  if (scopeFilter.kind === 'today' || (scopeFilter.kind === 'initial' && todayMissions.length > 0)) {
     scopedMissions = todayMissions;
     listHeading = 'Chuyến bay hôm nay';
-  } else if (scopeFilter.kind === 'gap') {
-    scopedMissions = gapMissions;
-    listHeading = 'Chuyến cần nộp bù độ phủ';
+  } else if (scopeFilter.kind === 'overdue') {
+    scopedMissions = overdueMissions;
+    listHeading = 'Chuyến quá hạn';
   } else if (scopeFilter.kind === 'waiting') {
     scopedMissions = waitingMissions;
     listHeading = 'Chuyến chờ tiếp nhận';
@@ -263,13 +252,12 @@ export default function DroneHomeScreen() {
   }
 
   const sortedMissions = [...scopedMissions].sort((a, b) => {
-    const aDone = a.state?.toUpperCase() === 'COMPLETED' ? 1 : 0;
-    const bDone = b.state?.toUpperCase() === 'COMPLETED' ? 1 : 0;
-    if (aDone !== bDone) return aDone - bDone;
+    const submissionOrder = Number(Boolean(a.firstSubmittedAt)) - Number(Boolean(b.firstSubmittedAt));
+    if (submissionOrder !== 0) return submissionOrder;
     return dueOrder(a.dueAt) - dueOrder(b.dueAt);
   });
 
-  const firstGap = gapMissions[0] ?? null;
+  const hasSubmittedMissions = b6Missions.some(mission => mission.firstSubmittedAt);
 
   const toggleFilter = (next: HomeScopeFilter) => {
     setScopeFilter((prev) => {
@@ -299,8 +287,8 @@ export default function DroneHomeScreen() {
           <View style={[overview.heading, styles.overviewHeading]}>
             <Text style={overview.title}>{progressTotal > 0 ? 'Tiến độ hôm nay' : 'Lịch bay hôm nay'}</Text>
             {hasMissionData && !b6Error && progressTotal > 0 ? (
-              <Text style={overview.description} accessibilityLabel={`${progressDone}/${progressTotal} chuyến đạt độ phủ`}>
-                <Text style={overview.metric}>{`${progressDone}/${progressTotal}`}</Text>{' chuyến đạt độ phủ'}
+              <Text style={overview.description} accessibilityLabel={`${progressDone}/${progressTotal} chuyến đến hạn đã nộp clip`}>
+                <Text style={overview.metric}>{`${progressDone}/${progressTotal}`}</Text>{' chuyến đến hạn đã nộp clip'}
               </Text>
             ) : (
               <Text style={overview.description}>
@@ -321,17 +309,17 @@ export default function DroneHomeScreen() {
           {hasMissionData ? <View style={[overview.panel, overview.stats, dark && overview.darkPanel]}>
             <AnimatedPressable
               testID="b6-scope-gap"
-              onPress={() => toggleFilter({ kind: 'gap' })}
+              onPress={() => toggleFilter({ kind: 'overdue' })}
               accessibilityRole="button"
-              accessibilityState={{ selected: scopeFilter.kind === 'gap' }}
-              accessibilityLabel={`Cần nộp bù: ${gapMissions.length}`}
-              style={[overview.statCell, scopeFilter.kind === 'gap' && overview.statSelected]}
+              accessibilityState={{ selected: scopeFilter.kind === 'overdue' }}
+              accessibilityLabel={`Quá hạn: ${overdueMissions.length}`}
+              style={[overview.statCell, scopeFilter.kind === 'overdue' && overview.statSelected]}
             >
               <View style={overview.statMetric}>
                 <MaterialIcons name="warning-amber" size={16} color={colors.negative} />
-                <Text style={overview.statCount}>{gapMissions.length}</Text>
+                <Text style={overview.statCount}>{overdueMissions.length}</Text>
               </View>
-              <Text style={overview.statLabel}>Cần nộp bù</Text>
+              <Text style={overview.statLabel}>Quá hạn</Text>
             </AnimatedPressable>
             <AnimatedPressable
               testID="b6-scope-waiting"
@@ -373,8 +361,8 @@ export default function DroneHomeScreen() {
             <AnimatedPressable
               testID="b6-cal-today"
               onPress={() => {
-                setWeekStart(startOfWeekMonday(today));
-                setScopeFilter({ kind: 'date', dayKey: todayKey });
+                setSelectedWeek(null);
+                setScopeFilter({ kind: 'today' });
               }}
               accessibilityRole="button"
               accessibilityLabel="Về tuần hôm nay"
@@ -384,7 +372,7 @@ export default function DroneHomeScreen() {
             </AnimatedPressable>
             <AnimatedPressable
               testID="b6-cal-prev"
-              onPress={() => setWeekStart((prev) => addDays(prev, -7))}
+              onPress={() => setSelectedWeek(prev => addDays(prev ?? currentWeek, -7))}
               accessibilityRole="button"
               accessibilityLabel="Tuần trước"
               style={styles.b6IconPress}
@@ -393,7 +381,7 @@ export default function DroneHomeScreen() {
             </AnimatedPressable>
             <AnimatedPressable
               testID="b6-cal-next"
-              onPress={() => setWeekStart((prev) => addDays(prev, 7))}
+              onPress={() => setSelectedWeek(prev => addDays(prev ?? currentWeek, 7))}
               accessibilityRole="button"
               accessibilityLabel="Tuần sau"
               style={styles.b6IconPress}
@@ -408,6 +396,7 @@ export default function DroneHomeScreen() {
               (m) => parseMissionDayKey(m.dueAt) === day.dayKey && !isTerminalOtherState(m.state),
             );
             const selected = (scopeFilter.kind === 'date' && scopeFilter.dayKey === day.dayKey)
+              || (scopeFilter.kind === 'today' && day.isToday)
               || (scopeFilter.kind === 'initial' && day.isToday && todayMissions.length > 0);
             return (
               <AnimatedPressable
@@ -432,7 +421,6 @@ export default function DroneHomeScreen() {
         </View>
       </View>
 
-      {/* 2 lối tắt: Nhận chuyến & Nộp clip bù */}
       <View style={[styles.quickLinks, width / fontScale < 270 && styles.quickLinksStack]}>
         <AnimatedPressable
           testID="b6-quick-accept"
@@ -452,22 +440,18 @@ export default function DroneHomeScreen() {
 
         <AnimatedPressable
           testID="b6-quick-supplement"
-          disabled={!firstGap}
+          disabled={!hasSubmittedMissions}
           onPress={() => {
-            if (!firstGap) return;
-            router.push({
-              pathname: '/(drone)/request-detail',
-              params: { projectId: firstGap.projectId, missionId: firstGap.missionId },
-            });
+            if (hasSubmittedMissions) router.push({ pathname: '/(drone)/requests', params: { filter: 'submitted' } });
           }}
           accessibilityRole="button"
-          accessibilityState={{ disabled: !firstGap }}
-          accessibilityLabel="Nộp clip bù"
-          style={[styles.quickLink, styles.quickLinkSecondary, !firstGap && styles.quickLinkDisabled]}
+          accessibilityState={{ disabled: !hasSubmittedMissions }}
+          accessibilityLabel="Kiểm tra chặng bay"
+          style={[styles.quickLink, styles.quickLinkSecondary, !hasSubmittedMissions && styles.quickLinkDisabled]}
         >
-          <MaterialIcons name="cloud-upload" size={18} color={firstGap ? colors.primaryDark : colors.secondary} />
-          <Text style={[styles.quickLinkSecondaryText, !firstGap && styles.quickLinkDisabledText]}>
-            Nộp clip bù
+          <MaterialIcons name="fact-check" size={18} color={hasSubmittedMissions ? colors.primaryDark : colors.secondary} />
+          <Text style={[styles.quickLinkSecondaryText, !hasSubmittedMissions && styles.quickLinkDisabledText]}>
+            Kiểm tra chặng bay
           </Text>
         </AnimatedPressable>
       </View>
@@ -528,8 +512,8 @@ export default function DroneHomeScreen() {
         <View style={styles.taskList}>
           {sortedMissions.slice(0, 10).map((mission, idx) => {
             const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
-            const stateLabel = missionStateLabel(mission.state);
-            const tone = missionStateTone(mission.state);
+            const stateLabel = missionStateLabel(mission);
+            const tone = missionStateTone(mission);
             const title = mission.routeName?.trim() || 'Tuyến khảo sát';
             const dueLabel = formatDue(mission.dueAt);
             return (
@@ -543,11 +527,11 @@ export default function DroneHomeScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Chuyến bay ${idx + 1}, ${title}, ${stateLabel}`}
               >
-                <DroneMissionArt needsCoverage={isGapState(mission.state)} />
+                <DroneMissionArt needsCoverage={isOverdue(mission)} />
                 <View style={styles.taskBody}>
                   <View style={styles.taskMetadata}>
                     <View style={[styles.statusChip, { backgroundColor: tone.bg }]}>
-                      <MaterialIcons name={isGapState(mission.state) ? 'warning-amber' : 'schedule'} size={13} color={tone.ink} />
+                      <MaterialIcons name="schedule" size={13} color={tone.ink} />
                       <Text style={[styles.statusText, { color: tone.ink }]}>{stateLabel}</Text>
                     </View>
                     {mission.isLate === true ? (
@@ -574,7 +558,7 @@ export default function DroneHomeScreen() {
                   ) : null}
                   <View style={styles.taskFact}>
                     <MaterialIcons name="schedule" size={13} color={colors.muted} />
-                    <Text style={styles.segmentText}>{`${dueLabel} · ${mission.legs.length} chặng`}</Text>
+                    <Text style={styles.segmentText}>{`${dueLabel} · ${groupDroneB6Legs(mission.legs, mission.planMode).length} chặng`}</Text>
                   </View>
                 </View>
               </AnimatedPressable>

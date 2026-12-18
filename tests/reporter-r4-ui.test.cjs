@@ -975,10 +975,14 @@ function reporterProgressListScreen(file, options = {}) {
   const s = screen(`app/(reporter)/${file}.tsx`, {
     params: { filter: options.filter },
     modules: {
-      '@tanstack/react-query': { useInfiniteQuery: () => query },
+      '@tanstack/react-query': { useInfiniteQuery: ({ search }) => search ? {
+        ...query,
+        hasNextPage: false,
+        data: { pages: [{ items: reports.filter(report => report.id === search) }] },
+      } : query },
       '../../src/api/authApi': { passwordSessionIdentity: () => 'reporter:session' },
       '../../src/api/reporterApi': {
-        reporterReportsOptions: () => ({}),
+        reporterReportsOptions: (_scope, search) => ({ search }),
         canShowReportPages: () => true,
         reportItemsFromPages: (pages) => pages.flatMap((page) => page.items),
         getReporterProgressReal: async (id) => {
@@ -1104,20 +1108,25 @@ test('Track supplement filter shows a request from the second page and opens tha
   s.unmount();
 });
 
-test('Track searches loaded descriptions without accents and keeps the load-more action', async () => {
-  const { s } = reporterProgressListScreen('track', { count: 3, hasNextPage: true });
+test('Track shows only the committed server search results and restores pagination when cleared', async () => {
+  const { s, reports } = reporterProgressListScreen('track', { count: 3, hasNextPage: true });
   s.render();
   await s.flush();
-  const search = () => s.nodes().find(n => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
-  search().props.onChangeText('vet nut mat duong 2');
+  const search = () => s.nodes().find(n => n.type === 'TextInput' && n.props.accessibilityLabel === 'Nhập đúng mã phản ánh hoặc UUID');
+  search().props.onChangeText(reports[1].id);
+  s.render();
+  assert.match(textOf(s), /Đang tìm phản ánh/);
+  assert.doesNotMatch(textOf(s), /Vết nứt mặt đường/);
+  assert.ok(!s.nodes().some(n => n.props?.title === 'Tải thêm phản ánh'));
+  await new Promise(resolve => setTimeout(resolve, 350));
   s.render();
   assert.match(textOf(s), /Vết nứt mặt đường 2/);
   assert.doesNotMatch(textOf(s), /Vết nứt mặt đường [13]/);
-  assert.ok(s.nodes().some(n => n.props?.title === 'Tải thêm phản ánh'));
   s.nodes().find(n => n.props?.accessibilityLabel === 'Xóa tìm kiếm').props.onPress();
   s.render();
   assert.equal(search().props.value, '');
   assert.match(textOf(s), /Vết nứt mặt đường 1/);
+  assert.ok(s.nodes().some(n => n.props?.title === 'Tải thêm phản ánh'));
   s.unmount();
 });
 
@@ -1466,7 +1475,7 @@ test('R4 Reporter never claims the draft was saved when protected storage is una
 // R07: Reporter Track search-empty vs filter-empty vs account-empty states
 // ===========================================================================
 
-test('R07 RED/GREEN: Track distinguishes PM13 server search-empty, local search-empty, filter-empty, account-empty, loading, error, and unauthenticated states', async () => {
+test('R07 RED/GREEN: Track distinguishes pending search, PM13 server search-empty, filter-empty, account-empty, loading, error, and unauthenticated states', async () => {
   const sampleReport = {
     id: '90000000-0000-4000-8000-000000000001',
     reportCode: 'PA-2026-0001',
@@ -1528,7 +1537,7 @@ test('R07 RED/GREEN: Track distinguishes PM13 server search-empty, local search-
   });
 
   const findEmptyStates = () => s.nodes().filter((n) => n.type === 'EmptyState');
-  const findSearchInput = () => s.nodes().find((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
+  const findSearchInput = () => s.nodes().find((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Nhập đúng mã phản ánh hoặc UUID');
 
   // 1) Initial authenticated state with 1 report
   s.h.login();
@@ -1537,15 +1546,14 @@ test('R07 RED/GREEN: Track distinguishes PM13 server search-empty, local search-
   assert.equal(findEmptyStates().length, 0);
   assert.match(textOf(s), /Ổ gà sâu trên tuyến ĐH\.05/);
 
-  // 2) Local search returns 0 results (immediately before 300ms debounce)
+  // 2) The old query is hidden while the new search waits for debounce.
   findSearchInput().props.onChangeText('khong-ton-tai');
   s.render();
   await s.flush();
   let empties = findEmptyStates();
-  assert.equal(empties.length, 1, 'local search-empty must render exactly 1 EmptyState');
-  assert.notEqual(empties[0].props.message, 'Bạn chưa gửi phản ánh nào bằng email này.', 'local search-empty must never claim account has no reports');
-  assert.equal(empties[0].props.title, 'Không tìm thấy phản ánh phù hợp');
-  assert.equal(empties[0].props.actionLabel, 'Xóa tìm kiếm');
+  assert.equal(empties.length, 0);
+  assert.match(textOf(s), /Đang tìm phản ánh/);
+  assert.doesNotMatch(textOf(s), /Ổ gà sâu trên tuyến/);
 
   // 3) PM13 server search returns 0 results (after 300ms debounce -> reports.length === 0)
   await new Promise((resolve) => setTimeout(resolve, 350));
@@ -1569,6 +1577,7 @@ test('R07 RED/GREEN: Track distinguishes PM13 server search-empty, local search-
 
   // 4) Switching filter while server search returned 0 results still works cleanly and never shows account-empty
   findSearchInput().props.onChangeText('khong-ton-tai');
+  s.render();
   await new Promise((resolve) => setTimeout(resolve, 350));
   s.render();
   await s.flush();
@@ -1696,7 +1705,7 @@ test('CP02B RED/GREEN: Track isolates debounced search across account switch (pe
     }
     if (scope === 'scope:token-b') {
       if (search === '') return [reportB];
-      if (search === 'tài khoản B') return [reportB];
+      if (search === reportB.reportCode) return [reportB];
       return [];
     }
     if (scope === 'scope:token-c') {
@@ -1760,7 +1769,7 @@ test('CP02B RED/GREEN: Track isolates debounced search across account switch (pe
   };
   const findEmptyStates = () => s.nodes().filter((n) => n.type === 'EmptyState');
   const findSearchInput = () =>
-    s.nodes().find((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Tìm mã hoặc mô tả phản ánh');
+    s.nodes().find((n) => n.type === 'TextInput' && n.props.accessibilityLabel === 'Nhập đúng mã phản ánh hoặc UUID');
 
   // --- Scenario 1: Account switch while 300ms debounce timer is pending ---
   loginAs('user-a', 'token-a');
@@ -1851,7 +1860,7 @@ test('CP02B RED/GREEN: Track isolates debounced search across account switch (pe
   s.render();
   await s.flush();
   queryCalls.length = 0;
-  findSearchInput().props.onChangeText('tài khoản B');
+  findSearchInput().props.onChangeText(` ${reportB.reportCode} `);
   s.render();
   await s.flush();
   assert.equal(activeTimers.size, 1);
@@ -1859,7 +1868,7 @@ test('CP02B RED/GREEN: Track isolates debounced search across account switch (pe
   s.render();
   await s.flush();
   assert.ok(
-    queryCalls.some((c) => c.scope === 'scope:token-b' && c.search === 'tài khoản B'),
+    queryCalls.some((c) => c.scope === 'scope:token-b' && c.search === reportB.reportCode),
     'debounce must still send trimmed search term for active session',
   );
   assert.match(textOf(s), /Phản ánh của tài khoản B/);

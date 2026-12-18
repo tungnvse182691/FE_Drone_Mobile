@@ -3,7 +3,7 @@ import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import { ReporterReportThumbnail } from '../../src/components/reporter/ReporterReportThumbnail';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -40,9 +40,7 @@ const FILTERS = [
 ] as const;
 type TrackFilter = (typeof FILTERS)[number]['id'];
 
-function searchKey(value: string) {
-  return value.toLocaleLowerCase('vi-VN').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
-}
+type ScopedSearch = { scope: string | null; value: string };
 
 function normalizeTrackFilter(raw: unknown): TrackFilter {
   if (raw === 'supplement' || raw === 'in_progress' || raw === 'completed') return raw;
@@ -53,7 +51,8 @@ export default function ReporterTrackScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ filter?: string }>();
   const [activeFilter, setActiveFilter] = useState<TrackFilter>(() => normalizeTrackFilter(params.filter));
-  const [searchInput, setSearchInput] = useState<{ scope: string | null; value: string }>({ scope: null, value: '' });
+  const [searchInput, setSearchInput] = useState<ScopedSearch>({ scope: null, value: '' });
+  const latestSearch = useRef<ScopedSearch>(searchInput);
   const [filterOpen, setFilterOpen] = useState(false);
   useEffect(() => {
     setActiveFilter(normalizeTrackFilter(params.filter));
@@ -63,52 +62,64 @@ export default function ReporterTrackScreen() {
   const token = useAuthStore(state => state.token);
   const status = useAuthStore(state => state.status);
   const scope = passwordSessionIdentity(token);
+  const enabled = isReporterSession({ user, token, status }) && !!scope;
+  const inCurrentSession = useCallback(() => {
+    const current = useAuthStore.getState();
+    return !!scope && isReporterSession(current) && passwordSessionIdentity(current.token) === scope;
+  }, [scope]);
   const search = searchInput.scope === scope ? searchInput.value : '';
-  const [debouncedSearchState, setDebouncedSearchState] = useState<{ scope: string | null; value: string }>({ scope: null, value: '' });
+  const [debouncedSearchState, setDebouncedSearchState] = useState<ScopedSearch>({ scope: null, value: '' });
   const debouncedSearch = debouncedSearchState.scope === scope ? debouncedSearchState.value : '';
+  const trimmedSearch = search.trim();
+  const searchPending = trimmedSearch !== debouncedSearch;
   const setSearch = (value: string) => {
-    setSearchInput({ scope, value });
+    if (!inCurrentSession()) return;
+    latestSearch.current = { scope, value };
+    setSearchInput(latestSearch.current);
     if (!value.trim()) setDebouncedSearchState({ scope, value: '' });
   };
   useEffect(() => {
     setSearchInput((prev) => (prev.scope === scope ? prev : { scope, value: '' }));
+    setDebouncedSearchState((prev) => (prev.scope === scope ? prev : { scope, value: '' }));
   }, [scope]);
   useEffect(() => {
-    const trimmed = search.trim();
-    if (!trimmed) {
-      setDebouncedSearchState({ scope, value: '' });
-      return;
-    }
-    const timer = setTimeout(() => setDebouncedSearchState({ scope, value: trimmed }), 300);
-    return () => clearTimeout(timer);
-  }, [scope, search]);
-  const hasActiveSearch = Boolean(search.trim() || debouncedSearch.trim());
+    if (!enabled || !searchPending || !trimmedSearch) return;
+    let sessionChanged = false;
+    const unsubscribe = useAuthStore.subscribe(() => {
+      if (!inCurrentSession()) sessionChanged = true;
+    });
+    const timer = setTimeout(() => {
+      if (!sessionChanged && inCurrentSession() && latestSearch.current.scope === scope && latestSearch.current.value.trim() === trimmedSearch) {
+        setDebouncedSearchState({ scope, value: trimmedSearch });
+      }
+    }, 300);
+    return () => { clearTimeout(timer); unsubscribe(); };
+  }, [enabled, inCurrentSession, scope, searchPending, trimmedSearch]);
+  const hasActiveSearch = Boolean(trimmedSearch);
   const hasActiveFilter = activeFilter !== 'all';
-  const enabled = isReporterSession({ user, token, status }) && !!scope;
-  const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest', debouncedSearch), enabled });
+  const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest', debouncedSearch), enabled: enabled && !searchPending });
   const { refetch } = query;
   const reports = useMemo(
-    () => (enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : []),
-    [enabled, query.isError, query.isFetchNextPageError, query.error, query.data?.pages],
+    () => (enabled && !searchPending && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : []),
+    [enabled, searchPending, query.isError, query.isFetchNextPageError, query.error, query.data?.pages],
   );
 
-  const reportIds = useMemo(() => reports.map(report => report.id), [reports]);
   const { byId: progressById, pending: progressPending, failed: progressFailed, reload } =
     useReporterListProgress(enabled ? scope : null, reports, getReporterProgressReal);
+  const inCurrentQuery = useCallback(() => {
+    const currentSearch = latestSearch.current.scope === scope ? latestSearch.current.value.trim() : '';
+    return inCurrentSession() && currentSearch === debouncedSearch;
+  }, [debouncedSearch, inCurrentSession, scope]);
   const load = useCallback(() => {
-    if (!enabled) return;
+    if (!enabled || !inCurrentQuery()) return;
     reload();
     void refetch();
-  }, [enabled, reload, refetch]);
+  }, [enabled, inCurrentQuery, reload, refetch]);
   useFocusEffect(load);
 
   const supplementCount = reports.filter(report => reportNeedsSupplement(progressById[report.id])).length;
-  const searchTerm = searchKey(search);
   const visibleReports = useMemo(() => {
     return reports.filter(report => {
-      const codeLabel = report.reportCode?.trim() ?? '';
-      if (searchTerm && !searchKey(codeLabel).includes(searchTerm)
-        && !searchKey(report.description ?? '').includes(searchTerm)) return false;
       if (activeFilter === 'all') return true;
       const m13 = progressById[report.id] ?? null;
       const done = isReportCompleted(report, m13);
@@ -117,7 +128,7 @@ export default function ReporterTrackScreen() {
       if (activeFilter === 'supplement') return needsSupplement;
       return isReportInProgress(report, m13);
     });
-  }, [reports, searchTerm, activeFilter, progressById]);
+  }, [reports, activeFilter, progressById]);
 
   const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(() => new Set());
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: OwnReportDto }[] }) => {
@@ -125,7 +136,7 @@ export default function ReporterTrackScreen() {
   }, []);
 
   const loading = enabled && query.isFetching && !query.isFetchingNextPage;
-  const error = query.isError && enabled ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
+  const error = query.isError && enabled && !searchPending ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
   const progressNotice = progressPending ? 'Đang đọc cập nhật phản ánh…'
     : progressFailed ? 'Chưa đọc được cập nhật của một số phản ánh. Hãy làm mới để thử lại.'
     : null;
@@ -205,14 +216,14 @@ export default function ReporterTrackScreen() {
             {enabled ? <View style={styles.searchRow}>
               <View style={styles.searchBox}>
                 <MaterialIcons name="search" size={21} color={colors.secondary} />
-                <TextInput accessibilityLabel="Tìm mã hoặc mô tả phản ánh" placeholder="Tìm mã hoặc mô tả"
-                  value={search} onChangeText={setSearch} returnKeyType="search" autoCorrect={false}
+                <TextInput accessibilityLabel="Nhập đúng mã phản ánh hoặc UUID" placeholder="Nhập mã phản ánh hoặc UUID"
+                  value={search} onChangeText={setSearch} returnKeyType="search" autoCorrect={false} autoCapitalize="none" maxLength={80}
                   placeholderTextColor={colors.muted} style={[typography.bodyMd, styles.searchInput]} />
                 {search ? <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => setSearch('')}
                   style={styles.clearSearch}><MaterialIcons name="close" size={19} color={colors.secondary} /></Pressable> : null}
               </View>
               <Pressable testID="refresh-reports" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
-                accessibilityState={{ disabled: loading, busy: loading }} disabled={loading}
+                accessibilityState={{ disabled: loading || searchPending, busy: loading || searchPending }} disabled={loading || searchPending}
                 onPress={load} style={styles.utilityButton}>
                 {loading ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialIcons name="refresh" size={22} color={colors.neutral} />}
               </Pressable>
@@ -229,12 +240,12 @@ export default function ReporterTrackScreen() {
               </View>
             ) : null}
 
-            {enabled && query.isPending ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
+            {enabled && (query.isPending || searchPending) ? <View style={styles.loadingRow} accessibilityLiveRegion="polite">
               <ActivityIndicator size="small" color={colors.brandGold} />
-              <Text style={[typography.bodyMd, styles.metaText]}>Đang tải phản ánh…</Text>
+              <Text style={[typography.bodyMd, styles.metaText]}>{searchPending ? 'Đang tìm phản ánh…' : 'Đang tải phản ánh…'}</Text>
             </View> : null}
             {!enabled ? <Text>Vui lòng đăng nhập để xem phản ánh của bạn.</Text> : null}
-            {enabled && !query.isPending && !error && !hasActiveSearch && !hasActiveFilter && reports.length === 0 ? (
+            {enabled && !searchPending && !query.isPending && !error && !hasActiveSearch && !hasActiveFilter && reports.length === 0 && !query.hasNextPage ? (
               <EmptyState
                 icon="inbox"
                 title="Chưa có phản ánh nào"
@@ -270,12 +281,12 @@ export default function ReporterTrackScreen() {
             {enabled && progressNotice ? <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.metaText]}>
               {progressNotice}
             </Text> : null}
-            {enabled && !query.isPending && !error && !progressNotice && (hasActiveSearch || hasActiveFilter) && visibleReports.length === 0 ? (
+            {enabled && !searchPending && !query.isPending && !error && !progressNotice && (hasActiveSearch || hasActiveFilter) && visibleReports.length === 0 ? (
               hasActiveSearch && !hasActiveFilter ? (
                 <EmptyState
                   icon="search"
                   title="Không tìm thấy phản ánh phù hợp"
-                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp với từ khóa trong các trang đã tải.' : 'Thử từ khóa khác hoặc xóa tìm kiếm để xem tất cả phản ánh.'}
+                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Kiểm tra mã phản ánh hoặc UUID đã nhập.'}
                   actionLabel="Xóa tìm kiếm"
                   onAction={() => setSearch('')}
                 />
@@ -283,7 +294,7 @@ export default function ReporterTrackScreen() {
                 <EmptyState
                   icon="search"
                   title="Không tìm thấy phản ánh phù hợp"
-                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Thử đổi từ khóa hoặc bộ lọc.'}
+                  message={query.hasNextPage ? 'Chưa có phản ánh phù hợp trong các trang đã tải.' : 'Kiểm tra mã, UUID hoặc đổi bộ lọc.'}
                   actionLabel="Xem tất cả phản ánh"
                   onAction={() => { setSearch(''); setActiveFilter('all'); }}
                 />
@@ -300,10 +311,10 @@ export default function ReporterTrackScreen() {
 
           </View>
         )}
-        ListFooterComponent={enabled && query.hasNextPage ? (
+        ListFooterComponent={enabled && !searchPending && canShowReportPages(query) && query.hasNextPage ? (
           <View style={styles.footer}>
             <Button variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage}
-              disabled={query.isFetching} onPress={() => void query.fetchNextPage()} />
+              disabled={query.isFetching} onPress={() => { if (inCurrentQuery()) void query.fetchNextPage(); }} />
           </View>
         ) : undefined}
         ItemSeparatorComponent={ReportSeparator}

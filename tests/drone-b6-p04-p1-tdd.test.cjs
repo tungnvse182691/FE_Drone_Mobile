@@ -470,7 +470,8 @@ test('P0.4 detail exposes upload only for eligible legs and uses the M19 current
 
 test('P1 Home reads later M15 pages and counts only missions due today in today’s progress', async () => {
   const cursors = [];
-  const future = new Date();
+  const now = new Date();
+  const future = new Date(now);
   future.setDate(future.getDate() + 3);
   const s = mountDroneScreen('home', {
     modules: { '../../src/api/droneB6Api': {
@@ -479,14 +480,14 @@ test('P1 Home reads later M15 pages and counts only missions due today in today�
         cursors.push(cursor);
         return cursor === 'second-page'
           ? { items: [{ projectId: P1, missionId: M2, routeName: 'Tuyến đến hạn hôm nay', state: 'IN_PROGRESS', dueAt: new Date().toISOString(), legs: [] }], nextCursor: null }
-          : { items: [{ projectId: P1, missionId: M1, routeName: 'Tuyến có hạn trong tương lai', state: 'COMPLETED', dueAt: future.toISOString(), legs: [] }], nextCursor: 'second-page' };
+          : { items: [{ projectId: P1, missionId: M1, routeName: 'Tuyến có hạn trong tương lai', state: 'ACCEPTED', dueAt: future.toISOString(), firstSubmittedAt: now.toISOString(), legs: [] }], nextCursor: 'second-page' };
       },
     } },
   });
   s.render();
   await s.flush();
   assert.deepEqual(cursors, [null, 'second-page']);
-  assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '0/1 chuyến đạt độ phủ'));
+  assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '0/1 chuyến đến hạn đã nộp clip'));
   s.unmount();
 });
 
@@ -1277,7 +1278,8 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
                 projectName: 'Dự án Bình Chánh',
                 dueAt: todayIso,
                 legs: [{ legId: LEG1_ID, fromM: 0, toM: 3000, stripId: 'A' }],
-                state: 'COMPLETED',
+                state: 'ACCEPTED',
+                firstSubmittedAt: todayIso,
                 version: 'v1',
               },
               {
@@ -1299,7 +1301,7 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
                 projectName: 'Dự án Tân Kiên',
                 dueAt: null,
                 legs: [{ legId: LEG3_ID, fromM: 0, toM: 22, stripId: 'A' }],
-                state: 'NEEDS_SUPPLEMENT',
+                state: 'ACCEPTED',
                 version: 'v3',
               },
             ],
@@ -1323,9 +1325,9 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
   const txt = allText(s);
   assert.doesNotMatch(txt, /Không thể tải danh sách nhiệm vụ|Không tải được dữ liệu/);
 
-  // Preview 390 layout: Tiến độ hôm nay, Lịch tuần, 2 quick links (Nhận chuyến, Nộp clip bù), mission list
+  // Keep the approved progress, week, quick actions and mission cards.
   assert.match(txt, /Tiến độ hôm nay/);
-  assert.match(txt, /1\/2/); // 1 completed of 2 due today
+  assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '1/2 chuyến đến hạn đã nộp clip'));
   const header = s.nodes().find(n => n.props?.header?.props?.variant === 'operatorCompact');
   assert.ok(header?.props.header.props.subtitle);
   assert.ok(!s.nodes().some(n => n.props?.testID === 'operator-home-terrain-hero'));
@@ -1340,9 +1342,9 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
   assert.notEqual(week.props.style.flexWrap, 'wrap');
   assert.match(days.at(-1).props.accessibilityLabel, /^CN ngày /);
   assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-quick-accept'), 'Must render Nhận chuyến shortcut');
-  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-quick-supplement'), 'Must render Nộp clip bù shortcut');
+  assert.ok(s.nodes().find((n) => n.props?.testID === 'b6-quick-supplement'), 'Must render the review shortcut');
   assert.match(txt, /Nhận chuyến/);
-  assert.match(txt, /Nộp clip bù/);
+  assert.match(txt, /Kiểm tra chặng bay/);
   assert.match(txt, /ĐH\.05 Vĩnh Lộc B/);
   assert.match(txt, /Cầu Bà Lát Km01\+850/);
   assert.doesNotMatch(txt, /Tân Kiên Km03\+100/, 'A mission without a due date stays outside the selected day');
@@ -1361,11 +1363,11 @@ test('P1 Home prioritizes M15 (200) when /me/survey-tasks returns 503: zero lega
     params: { projectId: P1, missionId: M2 },
   });
 
-  // Quick link Nộp clip bù navigates to gap mission detail
+  // M15 only identifies submitted missions. M16 resolves the current leg when opened.
   await s.tap('b6-quick-supplement');
   assert.deepEqual(JSON.parse(JSON.stringify(routes.at(-1))), {
-    pathname: '/(drone)/request-detail',
-    params: { projectId: P2, missionId: M3 },
+    pathname: '/(drone)/requests',
+    params: { filter: 'submitted' },
   });
 
   s.unmount();

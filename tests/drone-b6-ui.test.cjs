@@ -192,9 +192,11 @@ test('P0-05 Home: loads M15 B6 missions, keeps duplicate names distinct by (proj
 
 test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambiguates duplicate names, shows error + retry with zero fallback', async () => {
   const routes = [];
+  const searches = [];
   let legacyCalls = 0;
   let m15Calls = 0;
   let failM15 = false;
+  let pendingSearch;
 
   const s = drone(
     'requests',
@@ -206,6 +208,14 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
     },
     {
       params: { mode: 'b6' },
+      timers: {
+        setTimeout: (fn, delay) => {
+          assert.equal(delay, 300);
+          pendingSearch = fn;
+          return fn;
+        },
+        clearTimeout: (fn) => { if (pendingSearch === fn) pendingSearch = undefined; },
+      },
       moduleFactories: {
         'expo-router': ({ modules }) => ({
           ...modules['expo-router'],
@@ -216,10 +226,12 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
         '../../src/api/droneB6Api': {
           DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
           droneB6MissionKey: (p, m) => `${p}:${m}`,
-          listDroneMissionsM15: async () => {
+          listDroneMissionsM15: async (_cursor, _limit, search) => {
             m15Calls++;
+            searches.push(search);
             if (failM15) throw new Error('b6_unavailable');
-            return duplicateMissionsFixture();
+            const page = duplicateMissionsFixture();
+            return search ? { ...page, items: page.items.filter(mission => mission.missionId === search) } : page;
           },
         },
       },
@@ -238,14 +250,20 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
   assert.ok(row1 && row2, 'Both duplicate-name missions must render distinctly');
   assert.match(allText(s), /Mã chuyến K7M3P/);
   const search = s.nodes().find(node => node.props?.testID === 'b6-survey-search');
-  search.props.onChangeText('m8n4q');
+  search.props.onChangeText(M2);
   await s.flush();
+  assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
+  pendingSearch();
+  await s.flush();
+  assert.equal(searches.at(-1), M2);
   assert.ok(s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
   assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P1}-${M1}`));
 
   search.props.onChangeText('dai lan phai');
   await s.flush();
-  assert.ok(s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
+  pendingSearch();
+  await s.flush();
+  assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P2}-${M2}`));
   assert.ok(!s.nodes().some(node => node.props?.testID === `b6-mission-${P1}-${M1}`));
 
   row2.props.onPress();
@@ -265,7 +283,7 @@ test('P0-05 Requests B6 mode: calls ONLY M15 (zero /me/survey-tasks), disambigua
   failM15 = false;
   retry.props.onPress();
   await s.flush();
-  assert.equal(m15Calls, 3);
+  assert.equal(m15Calls, 5);
   assert.equal(legacyCalls, 0);
   s.unmount();
 });
