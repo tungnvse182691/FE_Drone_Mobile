@@ -57,6 +57,30 @@ const stageLabels: Record<B6UploadStage, string> = {
   ATTACH: 'Đang gắn clip vào chặng…',
 };
 
+const b6AttachRejectionCopy = {
+  geometry_changed: {
+    title: 'Tuyến bay đã thay đổi',
+    message: 'Mở chi tiết chuyến bay để tải lại tuyến và kiểm tra chặng trước khi tiếp tục.',
+    detailAction: 'Cập nhật tuyến bay',
+  },
+  stale_clip: {
+    title: 'Cần kiểm tra clip hiện hành',
+    message: 'Kiểm tra clip và yêu cầu thay clip trong chi tiết chuyến bay. Nếu vẫn cần thay, hãy dùng MP4 gốc khác với clip cũ.',
+    detailAction: 'Mở chi tiết chuyến bay',
+  },
+  source_conflict: {
+    title: 'Không thể dùng video cho chặng này',
+    message: 'Mở chi tiết chuyến bay để kiểm tra clip hiện hành và yêu cầu thay clip trước khi tiếp tục.',
+    detailAction: 'Mở chi tiết chuyến bay',
+  },
+  duplicate_source: {
+    title: 'Video đã được sử dụng cho chặng khác',
+    message: 'Hãy chọn một video MP4 gốc khác của chặng này.',
+    detailAction: 'Mở chi tiết chuyến bay',
+  },
+};
+type B6AttachRejection = keyof typeof b6AttachRejectionCopy;
+
 const logB6Timing = typeof __DEV__ !== 'undefined' && __DEV__
   ? (sample: Omit<B6UploadStepTiming, 'step'> & { step: B6UploadStepTiming['step'] | 'M18' }) => {
     console.info('[B6 upload timing]', sample);
@@ -141,6 +165,7 @@ export default function DroneUploadScreen() {
   const [b6Paused, setB6Paused] = useState(false);
   const [b6NeedsReload, setB6NeedsReload] = useState(false);
   const [b6RouteChanged, setB6RouteChanged] = useState(false);
+  const [b6AttachRejection, setB6AttachRejection] = useState<B6AttachRejection | null>(null);
   const [b6AttachAccepted, setB6AttachAccepted] = useState(false);
   const [b6AttachedClipId, setB6AttachedClipId] = useState<string | null>(null);
   const [b6OutcomeUnknown, setB6OutcomeUnknown] = useState(false);
@@ -158,6 +183,7 @@ export default function DroneUploadScreen() {
   }, [b6Scope.key]));
   const b6PendingAttach = useRef<AttachLegClipInputM18 | null>(null);
   const b6StaleAttach = useRef<AttachLegClipInputM18 | null>(null);
+  const b6RejectedVideoChecksums = useRef(new Set<string>());
 
   useEffect(() => {
     if (b6MissingIdentity || b6DataScope === b6Scope.key) return;
@@ -171,6 +197,7 @@ export default function DroneUploadScreen() {
     setB6UploadTargetId('');
     setB6NeedsReload(false);
     setB6RouteChanged(false);
+    setB6AttachRejection(null);
     setB6AttachAccepted(false);
     setB6AttachedClipId(null);
     setB6OutcomeUnknown(false);
@@ -181,6 +208,7 @@ export default function DroneUploadScreen() {
     setB6CoverageUnavailable(false);
     b6PendingAttach.current = null;
     b6StaleAttach.current = null;
+    b6RejectedVideoChecksums.current.clear();
   }, [b6MissingIdentity, b6DataScope, b6Scope.key]);
 
   useEffect(() => {
@@ -218,15 +246,25 @@ export default function DroneUploadScreen() {
     return () => { active = false; };
   }, [b6MissingIdentity, b6ProjectId, b6MissionId, b6LegId, b6Scope.capture, params.geometryVersion, params.replacesClipId]);
 
+  const canPickDifferentB6Video = b6AttachRejection === 'duplicate_source' && b6PickedVideo !== null;
   const pickB6LocalFile = async () => {
     if (b6LockRef.current || b6RecoveryLoading || b6RecoveryOnly || b6Preparing || b6AttachAccepted ||
-        b6PendingAttach.current || b6RouteChanged) return;
+        b6PendingAttach.current || b6OutcomeUnknown || b6NeedsReload || b6RouteChanged ||
+        (b6AttachRejection && !canPickDifferentB6Video)) return;
     const isCurrent = b6Scope.capture();
     if (!isCurrent()) return;
     b6LockRef.current = true;
     setB6Preparing(true);
     setB6ErrorMessage(null);
     try {
+      if (canPickDifferentB6Video) {
+        const refreshed = await reloadB6MissionVersion();
+        if (!isCurrent()) return;
+        if (!refreshed) {
+          setB6ErrorMessage('Chưa xác nhận được quyền hoặc chặng bay. Hãy kiểm tra lại chuyến bay trước khi chọn video.');
+          return;
+        }
+      }
       const result = await DocumentPicker.getDocumentAsync({ type: ['video/mp4'], copyToCacheDirectory: false });
       if (!isCurrent() || result.canceled || !result.assets?.length) return;
       const asset = result.assets[0];
@@ -236,11 +274,16 @@ export default function DroneUploadScreen() {
         if (!isCurrent()) throw new Error('b6_upload_scope_changed');
       });
       if (!isCurrent()) return;
+      if (b6RejectedVideoChecksums.current.has(prepared.checksumSha256)) {
+        setB6ErrorMessage('Tệp vừa chọn trùng nội dung với video đã bị từ chối. Hãy chọn một MP4 gốc khác.');
+        return;
+      }
       const sizeBytes = prepared.source.sizeBytes;
       setB6PickedVideo({
         name, size: sizeBytes, mediaType: 'video/mp4', ...prepared,
         idempotencyKey: uuidv4(), progress: { parts: [] },
       });
+      setB6AttachRejection(null);
       setB6UploadedVideoFileId(null);
       setB6AttachedClipId(null);
       b6CoverageRead.current++;
@@ -347,7 +390,7 @@ export default function DroneUploadScreen() {
       setB6UploadTargetId(uploadTargetId);
       setB6NeedsReload(false);
       setB6ErrorMessage(null);
-      return { etag, geometryVersion, uploadTargetId };
+      return { etag, geometryVersion, uploadTargetId, hasPreviousClip: mission.clips.some(clip => clip.legId === params.legId) };
     } catch (error) {
       if (isCurrent()) {
         clearDeniedB6Coverage(error);
@@ -360,7 +403,7 @@ export default function DroneUploadScreen() {
 
   const handleB6AttachClip = async () => {
     if (
-      b6LockRef.current || b6RecoveryLoading || b6AttachAccepted || b6RouteChanged || b6MissingIdentity ||
+      b6LockRef.current || b6RecoveryLoading || b6AttachAccepted || b6RouteChanged || b6AttachRejection || b6MissingIdentity ||
       b6DataScope !== b6Scope.key || !params.projectId || !params.missionId || !params.legId
     ) return;
     const isCurrent = b6Scope.capture();
@@ -416,12 +459,13 @@ export default function DroneUploadScreen() {
       setB6ErrorMessage(message);
     };
 
-    const handleAttachFailure = async (request: AttachLegClipInputM18, error: unknown, exactReplay: boolean) => {
+    const handleAttachFailure = async (request: AttachLegClipInputM18, error: unknown, exactReplay: boolean, firstAttachment: boolean) => {
       assertCurrent();
-      const { kind, code, message } = classifyDroneB6WriteError(error);
+      const { kind, status, code, message } = classifyDroneB6WriteError(error);
       clearDeniedB6Coverage(error);
-      const bindingRejected = code === 'stale_clip' || code === 'geometry_changed' || code === 'source_conflict';
-      if (kind !== 'PRECONDITION_FAILED' && !bindingRejected && (exactReplay || kind === 'UNKNOWN_OUTCOME')) {
+      const rejection = kind === 'REJECTED' && status === 409 &&
+        (code === 'stale_clip' || code === 'geometry_changed' || code === 'source_conflict') ? code : null;
+      if (kind !== 'PRECONDITION_FAILED' && !rejection && (exactReplay || kind === 'UNKNOWN_OUTCOME')) {
         await reconcileUnknown(request, 'Chưa xác nhận được kết quả gửi. Bạn có thể kiểm tra lại bằng cùng yêu cầu.');
         return;
       }
@@ -440,9 +484,15 @@ export default function DroneUploadScreen() {
         setB6ErrorMessage(refreshed
           ? 'Đã tải phiên bản mới của chuyến bay. Bấm gắn clip để gửi yêu cầu mới với video đã xác minh.'
           : 'Chưa đối soát được phiên bản mới. Vui lòng kiểm tra lại chặng bay.');
-      } else if (bindingRejected) {
-        setB6RouteChanged(true);
-        setB6ErrorMessage('Máy chủ không chấp nhận video cho chặng này. Vui lòng kiểm tra lại chi tiết chuyến bay.');
+      } else if (rejection) {
+        // M18's published-frame conflict requires a previous clip on this leg.
+        const duplicateSource = rejection === 'source_conflict' && firstAttachment;
+        if (duplicateSource && b6PickedVideo) b6RejectedVideoChecksums.current.add(b6PickedVideo.checksumSha256);
+        setB6AttachRejection(duplicateSource ? 'duplicate_source' : rejection);
+      } else if (status === 401 || status === 403 || status === 404) {
+        setB6Etag('');
+        setB6NeedsReload(true);
+        setB6ErrorMessage('Phiên đăng nhập hoặc quyền gắn clip đã thay đổi. Hãy tải lại chuyến bay để kiểm tra.');
       } else {
         setB6ErrorMessage(message);
       }
@@ -465,7 +515,7 @@ export default function DroneUploadScreen() {
         await readB6Coverage();
         return;
       }
-      const dispatch = async (request: AttachLegClipInputM18, exactReplay: boolean) => {
+      const dispatch = async (request: AttachLegClipInputM18, exactReplay: boolean, firstAttachment = false) => {
         assertCurrent();
         const started = uploadRateNow();
         let result;
@@ -478,7 +528,7 @@ export default function DroneUploadScreen() {
             logB6Timing?.({ step: 'M18', elapsedMs: uploadRateNow() - started, ok: responseReceived });
           });
         } catch (error) {
-          await handleAttachFailure(request, error, exactReplay);
+          await handleAttachFailure(request, error, exactReplay, firstAttachment);
           return;
         }
         assertCurrent();
@@ -624,7 +674,7 @@ export default function DroneUploadScreen() {
       assertCurrent();
       b6StaleAttach.current = null;
       b6PendingAttach.current = request;
-      await dispatch(request, false);
+      await dispatch(request, false, !request.replacesClipId && !refreshed.hasPreviousClip);
     } catch (err) {
       if (!isCurrent() || transfer.signal.aborted) return;
       setB6StatusMessage(null);
@@ -644,6 +694,13 @@ export default function DroneUploadScreen() {
     } else {
       router.replace('/(drone)/requests');
     }
+  };
+
+  const openB6MissionDetail = () => {
+    const isCurrent = b6Scope.capture();
+    if (!isCurrent() || !b6ProjectId || !b6MissionId) return;
+    if (router.canGoBack()) router.back();
+    else router.replace({ pathname: '/(drone)/request-detail', params: { projectId: b6ProjectId, missionId: b6MissionId } });
   };
 
   if (!b6MissingIdentity && (!b6Scope.key || b6DataScope !== b6Scope.key)) {
@@ -681,7 +738,8 @@ export default function DroneUploadScreen() {
   const activeStage = b6Preparing ? 'PREPARE' : b6Submitting && !b6Paused ? b6Stage : null;
   const transferring = activeStage === 'TRANSFER';
   const busy = b6RecoveryLoading || b6Preparing || b6Submitting;
-  const checkingReceipt = b6OutcomeUnknown || (b6RecoveryOnly && !b6UploadedVideoFileId);
+  const checkingReceipt = b6OutcomeUnknown || (b6RecoveryOnly && !b6UploadedVideoFileId && !b6AttachRejection);
+  const attachRejectionCopy = b6AttachRejection ? b6AttachRejectionCopy[b6AttachRejection] : null;
   const showSpinner = busy && !transferring && !b6AttachAccepted;
   const showProgress = !b6AttachAccepted && size > 0 && (transferring || b6Paused || acknowledged > 0);
   const uploadStatus = b6AttachAccepted ? 'Máy chủ đã tiếp nhận clip'
@@ -691,6 +749,7 @@ export default function DroneUploadScreen() {
     : activeStage ? stageLabels[activeStage]
     : b6Submitting && b6Paused ? 'Đang tạm dừng…'
     : b6RouteChanged ? 'Chặng bay đã thay đổi'
+    : attachRejectionCopy ? attachRejectionCopy.title
     : b6OutcomeUnknown ? 'Chờ đối soát yêu cầu gắn clip'
     : b6ErrorMessage ? 'Cần kiểm tra lại'
     : b6Paused ? 'Đã tạm dừng'
@@ -714,9 +773,13 @@ export default function DroneUploadScreen() {
     : busy || b6AttachAccepted ? null
     : b6RouteChanged ? { id: 'b6-back-to-mission', title: 'Quay lại chi tiết chuyến bay', onPress: handleBack }
     : b6NeedsReload && !checkingReceipt ? { id: 'b6-reload-mission', title: 'Tải lại chuyến bay', onPress: reloadB6MissionVersion }
+    : attachRejectionCopy ? canPickDifferentB6Video && !b6RecoveryOnly && !checkingReceipt
+      ? { id: 'b6-pick-other-video', title: 'Chọn video khác', onPress: pickB6LocalFile }
+      : { id: 'b6-back-to-mission', title: attachRejectionCopy.detailAction, onPress: openB6MissionDetail }
     : checkingReceipt || b6PickedVideo || b6UploadedVideoFileId ? { id: 'b6-submit-clip', title: submitLabel, onPress: handleB6AttachClip }
     : null;
-  const canPickVideo = !busy && !checkingReceipt && !b6RecoveryOnly && !b6AttachAccepted && !b6RouteChanged;
+  const canPickVideo = !busy && !checkingReceipt && !b6RecoveryOnly && !b6AttachAccepted &&
+    !b6RouteChanged && !b6NeedsReload && !b6AttachRejection;
   const readyFiles = Boolean(b6PickedVideo);
   const verifiedVideo = Boolean(b6UploadedVideoFileId);
   const legSteps = [
@@ -758,7 +821,7 @@ export default function DroneUploadScreen() {
             ? 'Đang gắn clip vào chặng…'
             : checkingReceipt
               ? 'Chờ đối soát yêu cầu'
-              : 'Chờ gửi lên máy chủ',
+              : b6AttachRejection ? 'Máy chủ đã từ chối gắn clip' : 'Chờ gửi lên máy chủ',
       done: b6AttachAccepted,
     },
     {
@@ -829,7 +892,7 @@ export default function DroneUploadScreen() {
                     <Text style={styles.caption}>{formatVideoBytes(b6PickedVideo.size)}</Text>
                   </View>
                 </View>
-              ) : !busy && !b6AttachAccepted && !checkingReceipt && !b6RouteChanged ? (
+              ) : canPickVideo ? (
                 <Text style={styles.caption}>Nếu đang tải dở, hãy chọn lại đúng video MP4 gốc để tiếp tục.</Text>
               ) : null}
             </View>
@@ -855,8 +918,8 @@ export default function DroneUploadScreen() {
                     </View>
                   </>
                 )}
-                {b6ErrorMessage && !b6AttachAccepted && (
-                  <Text accessibilityRole="alert" style={styles.error}>{b6ErrorMessage}</Text>
+                {(b6ErrorMessage || (attachRejectionCopy && !b6RouteChanged)) && !b6AttachAccepted && (
+                  <Text accessibilityRole="alert" style={styles.error}>{b6ErrorMessage ?? attachRejectionCopy?.message}</Text>
                 )}
               </View>
             )}

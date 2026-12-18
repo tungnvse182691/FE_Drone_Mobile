@@ -120,9 +120,10 @@ function mountDroneScreen(file, options = {}) {
 // P0.4 · Drone nộp clip thật từ bộ chọn tệp (UI-driven TDD)
 // =============================================================================
 
-for (const recovery of ['exact replay', 'observed receipt', 'denied read then stale replay']) test(`B6 same-account restart resumes multipart with ${recovery}`, withTestFixture('b6-restart', async fixture => {
+for (const recovery of ['exact replay', 'observed receipt', 'denied read then stale replay', 'source conflict on exact replay']) test(`B6 same-account restart resumes multipart with ${recovery}`, withTestFixture('b6-restart', async fixture => {
   const remoteAccepted = recovery === 'observed receipt';
   const staleReplay = recovery === 'denied read then stale replay';
+  const rejectedReplay = recovery === 'source conflict on exact replay';
   const databasePath = path.join(fixture.directory(), 'journal.db');
   const bytes = originalMp4Bytes(0, 17, 42, 255, 127);
   const sourceUri = 'content://fixture/drone.mp4';
@@ -173,6 +174,9 @@ for (const recovery of ['exact replay', 'observed receipt', 'denied read then st
         }
         if (staleReplay && calls.filter(call => call[1] === clipPath).length === 2) {
           throw Object.assign(Error('stale write'), { isAxiosError: true, response: { status: 412 } });
+        }
+        if (rejectedReplay) {
+          throw Object.assign(Error('source conflict'), { isAxiosError: true, response: { status: 409, data: { code: 'source_conflict' } } });
         }
         return { status: 202, headers: { etag: '"e2"' }, data: { clipId: CLIP3_ID, legId: LEG1_ID, state: 'VALIDATING', version: 'e2' } };
       }
@@ -247,6 +251,7 @@ for (const recovery of ['exact replay', 'observed receipt', 'denied read then st
   assert.doesNotMatch(second.disk.prepare('SELECT payload FROM local_draft').all().map(row => row.payload).join(''), /content:\/\/|storage\.invalid|signedUrl/i);
   second.s.unmount();
 
+  const putsBeforeRecovery = calls.filter(call => call[0] === 'PUT').length;
   showServerClip = remoteAccepted;
   const third = launch({ etag: '"new-etag"', recoverPendingClip: 'yes', sid: 'relogin-2' });
   await third.s.flush();
@@ -265,9 +270,19 @@ for (const recovery of ['exact replay', 'observed receipt', 'denied read then st
   const attaches = calls.filter(call => call[1] === clipPath);
   assert.equal(attaches.length, remoteAccepted ? 1 : 2);
   if (!remoteAccepted) assert.deepEqual(attaches[1], attaches[0]);
+  assert.equal(calls.filter(call => call[0] === 'PUT').length, putsBeforeRecovery, 'recovery never sends the verified bytes again');
+  if (rejectedReplay) {
+    assert.ok(third.disk.prepare('SELECT payload FROM local_draft').all().some(row => JSON.parse(row.payload).state === 'REJECTED'));
+    assert.match(allText(third.s), /Không thể dùng video cho chặng này/);
+    assert.doesNotMatch(allText(third.s), /Video đã được sử dụng cho chặng khác|Chọn video khác|Máy chủ đã tiếp nhận clip/);
+    const controls = third.s.nodes().map(node => node.props?.testID);
+    assert.ok(controls.includes('b6-back-to-mission'));
+    assert.ok(!controls.some(id => ['b6-submit-clip', 'b6-pick-video', 'b6-pick-other-video'].includes(id)));
+    third.s.unmount();
+    return;
+  }
   if (staleReplay) {
     assert.ok(third.disk.prepare('SELECT payload FROM local_draft').all().some(row => JSON.parse(row.payload).state === 'REJECTED'));
-    const transferCount = calls.filter(call => call[0] === 'PUT').length;
     third.s.unmount();
     const resumed = launch({ etag: '"new-etag"', recoverPendingClip: 'yes', sid: 'relogin-3' });
     await resumed.s.flush();
@@ -279,7 +294,7 @@ for (const recovery of ['exact replay', 'observed receipt', 'denied read then st
     assert.equal(next[3]['If-Match'], '"new-etag"');
     assert.notEqual(next[3]['Idempotency-Key'], attaches[0][3]['Idempotency-Key']);
     assert.equal(calls.filter(call => call[1] === '/uploads').length, 1);
-    assert.equal(calls.filter(call => call[0] === 'PUT').length, transferCount);
+    assert.equal(calls.filter(call => call[0] === 'PUT').length, putsBeforeRecovery);
     assert.match(allText(resumed.s), /Máy chủ đã tiếp nhận clip/);
     resumed.s.unmount();
     return;
@@ -887,6 +902,162 @@ for (const changed of ['geometry', 'target', 'leg', 'replacement', 'permission']
   assert.equal(uploads, 1);
   assert.equal(attaches, 0);
   s.unmount();
+});
+
+for (const scenario of [
+  { name: 'duplicate source', code: 'source_conflict', title: 'Video đã được sử dụng cho chặng khác', action: 'Chọn video khác' },
+  { name: 'replacement source conflict', code: 'source_conflict', replacesClipId: CLIP3_ID, title: 'Không thể dùng video cho chặng này', action: 'Mở chi tiết chuyến bay' },
+  { name: 'stale clip', code: 'stale_clip', replacesClipId: CLIP3_ID, title: 'Cần kiểm tra clip hiện hành', action: 'Mở chi tiết chuyến bay' },
+  { name: 'changed geometry', code: 'geometry_changed', title: 'Tuyến bay đã thay đổi', action: 'Cập nhật tuyến bay' },
+  { name: 'denied M18', code: 'access_forbidden', status: 403, title: 'Cần kiểm tra lại', action: 'Tải lại chuyến bay' },
+  { name: 'denied before choosing again', code: 'source_conflict', beforePick: 'denied', title: 'Video đã được sử dụng cho chặng khác', action: 'Chọn video khác' },
+  { name: 'session changes while checking before choosing again', code: 'source_conflict', beforePick: 'switch', title: 'Video đã được sử dụng cho chặng khác', action: 'Chọn video khác' },
+]) test(`B6 M18 ${scenario.name} protects the verified upload and shows the correct next action`, async () => {
+  const { code, status = 409, replacesClipId, beforePick, title, action } = scenario;
+  const firstBytes = originalMp4Bytes(1, 2, 3);
+  const fileBytesByUri = new Map([
+    ['file:///first.mp4', firstBytes], ['file:///renamed.mp4', firstBytes],
+    ['file:///different.mp4', originalMp4Bytes(4, 5, 6)],
+  ]);
+  const uploads = [], attachments = [], navigation = [];
+  let picks = 0, missionReads = 0, coverageReads = 0;
+  const checkStarted = deferred(), checkResult = deferred();
+  const harnessModules = {
+    axios: { __esModule: true, default: { create: () => ({}), isAxiosError: error => error?.isAxiosError === true } },
+  };
+  const h = harness({ modules: harnessModules });
+  const missionPath = `/projects/${P1}/drone-missions/${M1}`;
+  const clipPath = `${missionPath}/legs/${LEG1_ID}/clips`;
+  const mission = writableM16({ replacesClipId });
+  const m16Response = { headers: { etag: mission.etag }, data: mission.data };
+  h.client.get = async url => {
+    if (url === `${missionPath}/coverage`) {
+      coverageReads++;
+      return { data: { missionId: M1, legs: [], missingIntervals: [], complete: false } };
+    }
+    assert.equal(url, missionPath);
+    if (++missionReads > 1 && beforePick === 'denied') {
+      throw Object.assign(Error('forbidden'), { response: { status: 403 } });
+    }
+    if (missionReads > 1 && beforePick === 'switch') {
+      checkStarted.resolve();
+      return checkResult.promise;
+    }
+    return m16Response;
+  };
+  h.client.post = async (url, body, config) => {
+    assert.equal(url, clipPath);
+    attachments.push({ body, headers: config.headers });
+    if (attachments.length === 1) {
+      throw Object.assign(Error(code), { isAxiosError: true, response: { status, data: { code, detail: code } } });
+    }
+    return { status: 202, headers: {}, data: { clipId: CLIP3_ID, legId: LEG1_ID, state: 'VALIDATING' } };
+  };
+  const params = {
+    projectId: P1, missionId: M1, legId: LEG1_ID, uploadTargetId: UPLOAD_TARGET_ID,
+    geometryVersion: 'g-1', etag: '"v1"', replacesClipId,
+    supplementAction: replacesClipId ? 'REPLACE_VIDEO' : undefined,
+  };
+  const s = mountDroneScreen('upload', {
+    harness: h, params, fileBytesByUri,
+    moduleFactories: {
+      '../../src/hooks/useOperatorReadScope': ({ react }) => {
+        harnessModules.react = react;
+        return h.load('src/hooks/useOperatorReadScope.ts');
+      },
+    },
+    pick: async () => {
+      const name = ['first.mp4', null, 'renamed.mp4', 'different.mp4', 'first.mp4'][picks++];
+      return name ? { canceled: false, assets: [{ name, uri: `file:///${name}` }] } : { canceled: true };
+    },
+    modules: {
+      'expo-router': {
+        useRouter: () => ({ canGoBack: () => false, replace: value => navigation.push(value) }),
+        useLocalSearchParams: () => params, useFocusEffect: () => {},
+      },
+      '../../src/api/droneB6Api': {
+        uploadB6MissionFileM25ToM29: async (input, { onProgress }) => {
+          uploads.push(input.checksumSha256);
+          onProgress({ phase: 'VERIFY', acknowledgedBytes: input.source.sizeBytes });
+          return { fileId: uploads.length === 1 ? M2 : M3 };
+        },
+      },
+    },
+  });
+  const control = id => s.nodes().find(node => node.props?.testID === id);
+  const alternative = () => control('b6-pick-other-video');
+  try {
+    s.render();
+    await s.flush();
+    await s.tap('b6-pick-video');
+    await s.flush();
+    await s.tap('b6-submit-clip');
+    await s.flush();
+    assert.ok(allText(s).includes(title));
+    assert.match(allText(s), /100%/);
+    assert.doesNotMatch(allText(s), /Máy chủ đã tiếp nhận clip|source_conflict|geometry_changed|stale_clip|access_forbidden/);
+    assert.equal(coverageReads, 0);
+    assert.equal(attachments.length, 1);
+    assert.equal(attachments[0].body.replacesClipId, replacesClipId);
+    assert.equal(control('b6-submit-clip'), undefined);
+    assert.equal(control('b6-pick-video'), undefined);
+    if (action !== 'Chọn video khác') {
+      assert.equal(alternative(), undefined);
+      const next = control(status === 403 ? 'b6-reload-mission' : 'b6-back-to-mission');
+      assert.equal(next?.props.accessibilityLabel, action);
+      if (status !== 403) {
+        await s.tap('b6-back-to-mission');
+        assert.equal(navigation[0]?.pathname, '/(drone)/request-detail');
+        assert.equal(navigation[0]?.params.missionId, M1);
+      }
+      return;
+    }
+    assert.equal(alternative()?.props.accessibilityLabel, action);
+    await s.tap('b6-pick-other-video');
+    if (beforePick === 'switch') {
+      await checkStarted.promise;
+      h.login('DRONE_OPERATOR', M3);
+      checkResult.resolve(m16Response);
+    }
+    await s.flush();
+    assert.equal(attachments.length, 1);
+    assert.equal(uploads.length, 1);
+    assert.equal(control('b6-submit-clip'), undefined);
+    if (beforePick) {
+      assert.equal(picks, 1, 'M16 denied or stale scope must not open the picker');
+      assert.equal(alternative(), undefined);
+      if (beforePick === 'denied') assert.ok(control('b6-reload-mission'));
+      else assert.ok(!allText(s).includes(title));
+      return;
+    }
+    assert.equal(picks, 2, 'cancel returns to the same rejection');
+    assert.ok(allText(s).includes(title));
+    await s.tap('b6-pick-other-video');
+    await s.flush();
+    assert.match(allText(s), /trùng nội dung/);
+    assert.ok(allText(s).includes(title));
+    assert.equal(control('b6-submit-clip'), undefined);
+    await s.tap('b6-pick-other-video');
+    await s.flush();
+    assert.match(allText(s), /different\.mp4/);
+    assert.equal(attachments.length, 1, 'choosing the new file must not automatically dispatch M18');
+    assert.equal(uploads.length, 1, 'choosing the new file must not automatically send bytes');
+    await s.tap('b6-pick-video');
+    await s.flush();
+    assert.match(allText(s), /trùng nội dung/);
+    assert.match(allText(s), /different\.mp4/, 'reselecting the rejected bytes preserves the valid new selection');
+    await s.tap('b6-submit-clip');
+    await s.flush();
+    assert.equal(uploads.length, 2);
+    assert.notEqual(uploads[0], uploads[1]);
+    assert.equal(attachments.length, 2);
+    assert.equal(attachments[1].body.videoFileId, M3);
+    assert.notEqual(attachments[0].headers['Idempotency-Key'], attachments[1].headers['Idempotency-Key']);
+    assert.match(allText(s), /Máy chủ đã tiếp nhận clip/);
+  } finally {
+    checkResult.resolve(m16Response);
+    s.unmount();
+  }
 });
 
 test('P0.4-6 Child sub-leg supplement attaches only to sub-leg via picker', async () => {
