@@ -93,8 +93,19 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
 
   const api = h.load('src/api/droneB6Api.ts');
   const timing = [];
+  const milestones = [];
   await api.uploadB6MissionFileM25ToM29(input, {
     progress, concurrency: 2, onProgress: event => timing.push(event),
+    sendStartedAt: 0,
+    onTiming(event) {
+      if (event.step === 'firstPut' || event.step === 'firstPartAck') {
+        assert.equal(event.resumed, true);
+        assert.ok(event.elapsedMs >= 0);
+        milestones.push(event.step);
+        if (event.step === 'firstPut') assert.equal(attempts.length, 0);
+        if (event.step === 'firstPartAck') assert.ok(checkpoints.at(-1).includes(73));
+      }
+    },
     async checkpoint(snapshot) {
       assert.equal(writing, false, 'Concurrent writes can lose acknowledged parts');
       writing = true;
@@ -118,6 +129,7 @@ test('M26–M29 resume exactly the 25 missing ACKs with two independent PUTs and
     },
   });
   assert.equal(peak, 2);
+  assert.deepEqual(milestones, ['firstPut', 'firstPartAck']);
   assert.deepEqual(attempts, [2, ...Array.from({ length: 24 }, (_, n) => n + 73)]);
   assert.ok(requests.every(batch => batch.length <= 8));
   assert.ok(checkpoints.some(parts => parts.includes(73) && !parts.includes(2)));
@@ -213,6 +225,84 @@ test('original MP4 preparation rejects a subtitle renamed to MP4 before the nati
   assert.equal(hashed, false);
 });
 
+function nativeMp4(bytes) {
+  bytes.set(Buffer.from('000000106674797069736f6d00000000', 'hex'));
+  const io = { opens: 0, closes: 0, reads: [] };
+  const file = {
+    size: bytes.length,
+    read(offset, length) { return bytes.subarray(offset, offset + length); },
+    open() {
+      io.opens++;
+      return {
+        offset: 0,
+        async readBytes(length) {
+          io.reads.push([this.offset, length]);
+          const chunk = file.read(this.offset, length);
+          this.offset += chunk.byteLength;
+          return chunk;
+        },
+        close() { io.closes++; },
+      };
+    },
+  };
+  return { file, io };
+}
+
+test('native MP4 ranges reuse complete reads, assemble short reads and close on EOF, growth or scope loss', async () => {
+  const { prepareDroneB6File } = harness().load('src/api/droneB6FileSource.ts');
+  const bytes = new Uint8Array(4096 + partSizeBytes).fill(42);
+  const { file, io } = nativeMp4(bytes);
+  file.digest = async algorithm => {
+    assert.equal(algorithm, 'SHA-256');
+    return checksumSha256;
+  };
+  let current = true;
+  const steps = [];
+  const { source, checksumSha256: digest } = await prepareDroneB6File(undefined, file, () => {
+    if (!current) throw Error('scope changed');
+  }, sample => steps.push(sample.step));
+  assert.equal(digest, checksumSha256);
+  const nativeChunk = bytes.subarray(4096);
+  file.read = () => nativeChunk;
+  assert.ok(await source.readRange(4096, bytes.length) === nativeChunk, 'Return the native part view without copying');
+  assert.deepEqual(io.reads, [[0, 4096], [4096, partSizeBytes]]);
+
+  file.read = (offset, length) => bytes.subarray(offset, offset + Math.min(length, 3));
+  assert.deepEqual([...await source.readRange(14, 22)], [...bytes.subarray(14, 22)]);
+  assert.deepEqual(io.reads.slice(-3), [[14, 8], [17, 5], [20, 2]]);
+  file.read = () => nativeChunk.subarray(0, 0);
+  await assert.rejects(source.readRange(0, 8), /b6_file_size_changed/);
+  file.read = (offset, length) => {
+    file.size++;
+    return bytes.subarray(offset, offset + length);
+  };
+  await assert.rejects(source.readRange(0, 8), /b6_file_size_changed/);
+  file.size = bytes.length;
+  file.read = (offset, length) => {
+    current = false;
+    return bytes.subarray(offset, offset + length);
+  };
+  await assert.rejects(source.readRange(0, 8), /scope changed/);
+  assert.equal(io.opens, 6);
+  assert.equal(io.closes, io.opens);
+  assert.deepEqual(steps, ['mp4Header', 'sha256Native']);
+});
+
+test('native MP4 JS fallback keeps one handle for bounded SHA-256 reads', async () => {
+  const { prepareDroneB6File } = harness().load('src/api/droneB6FileSource.ts');
+  const chunkSize = 256 * 1024;
+  const bytes = new Uint8Array(2 * chunkSize + 19).fill(147);
+  const { file, io } = nativeMp4(bytes);
+  const steps = [];
+  const prepared = await prepareDroneB6File(undefined, file, () => {}, sample => steps.push(sample.step));
+  const realDigest = require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  assert.equal(prepared.checksumSha256, realDigest);
+  assert.deepEqual(io.reads, [[0, 4096], [0, chunkSize], [chunkSize, chunkSize], [2 * chunkSize, 19]]);
+  assert.equal(io.opens, 2);
+  assert.equal(io.closes, 2);
+  assert.deepEqual(steps, ['mp4Header', 'sha256Js']);
+});
+
 async function verifyM27LostResponse(applied) {
   const h = harness();
   const events = [];
@@ -256,8 +346,16 @@ async function verifyM27LostResponse(applied) {
     events.push('M29');
     return { data: { ...metadata, sizeBytes } };
   };
+  const milestones = [];
   const options = {
     progress,
+    sendStartedAt: 0,
+    onTiming(event) {
+      if (event.step === 'firstPut' || event.step === 'firstPartAck') {
+        assert.equal(event.resumed, false);
+        milestones.push(event.step);
+      }
+    },
     verificationDelaysMs: [0],
     async checkpoint(value) { checkpoint = structuredClone(value); },
     async putPart() { events.push('PUT'); return '"1"'; },
@@ -265,10 +363,12 @@ async function verifyM27LostResponse(applied) {
   const api = h.load('src/api/droneB6Api.ts');
   await assert.rejects(api.uploadB6MissionFileM25ToM29(smallInput, options), /response lost/);
   assert.deepEqual(events, ['M25', 'M26', 'PUT', 'M28', 'M27']);
+  assert.deepEqual(milestones, ['firstPut', 'firstPartAck']);
   assert.equal(checkpoint.completed, undefined);
   events.length = 0;
   const result = await api.uploadB6MissionFileM25ToM29(smallInput, { ...options, progress: checkpoint });
   assert.deepEqual(events, applied ? ['M28', 'M28', 'M29'] : ['M28', 'M27', 'M28', 'M29']);
+  assert.deepEqual(milestones, ['firstPut', 'firstPartAck']);
   assert.equal(checkpoint.completed, true);
   assert.equal(result.fileId, session.fileId);
 }

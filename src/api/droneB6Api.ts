@@ -589,6 +589,7 @@ export interface B6FullUploadOptions {
   verificationDelaysMs?: readonly number[];
   onProgress?: (sample: B6UploadTiming) => void;
   onTiming?: (sample: B6UploadStepTiming) => void;
+  sendStartedAt?: number;
   putPart?: (
     url: string,
     bytes: Uint8Array,
@@ -617,10 +618,11 @@ export interface B6UploadTiming {
 }
 
 export interface B6UploadStepTiming {
-  step: 'M25' | 'M26' | 'readRange' | 'PUT' | 'journal' | 'M27' | 'M28' | 'M29';
+  step: 'M25' | 'M26' | 'readRange' | 'PUT' | 'journal' | 'M27' | 'M28' | 'M29' | 'firstPut' | 'firstPartAck';
   elapsedMs: number;
   ok: boolean;
   partNumber?: number;
+  resumed?: boolean;
 }
 
 const PART_URL_WINDOW = 4;
@@ -648,9 +650,9 @@ export async function uploadB6MissionFileM25ToM29(
   options: B6FullUploadOptions = {},
 ): Promise<{ uploadId: string; fileId: string; version: string }> {
   const progress = options.progress ?? { parts: [] };
+  const now = () => globalThis.performance?.now() ?? Date.now();
   const timed = async <T>(step: B6UploadStepTiming['step'], operation: () => Promise<T>, partNumber?: number): Promise<T> => {
     if (!options.onTiming) return operation();
-    const now = () => globalThis.performance?.now() ?? Date.now();
     const started = now();
     let ok = false;
     try {
@@ -676,6 +678,12 @@ export async function uploadB6MissionFileM25ToM29(
   assertCurrent();
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new Error('b6_file_size_invalid');
   const savedSession = progress.session;
+  const milestones = new Set<'firstPut' | 'firstPartAck'>();
+  const reportMilestone = (step: 'firstPut' | 'firstPartAck') => {
+    if (!options.onTiming || options.sendStartedAt === undefined || milestones.has(step)) return;
+    milestones.add(step);
+    options.onTiming({ step, elapsedMs: now() - options.sendStartedAt, resumed: !!savedSession, ok: true });
+  };
   const session = savedSession ?? await timed('M25', () => createB6MissionUploadSessionM25(
     {
       purpose: input.purpose,
@@ -784,6 +792,7 @@ export async function uploadB6MissionFileM25ToM29(
       acknowledged.add(partNumber);
       acknowledgedBytes += byteLength;
       newlyAcknowledgedBytes += byteLength;
+      reportMilestone('firstPartAck');
       report('TRANSFER', transferStarted);
     });
     return checkpoints;
@@ -808,6 +817,8 @@ export async function uploadB6MissionFileM25ToM29(
         sending.set(partNumber, slice.byteLength);
         report('TRANSFER', transferStarted);
         const headers = { 'Content-Type': input.mediaType };
+        assertCurrent();
+        reportMilestone('firstPut');
         etag = await timed('PUT', () => options.putPart
           ? options.putPart(url, slice, input.mediaType, headers, options.signal)
           : putDroneStorageBytes(url, slice, input.mediaType, options.signal), partNumber);

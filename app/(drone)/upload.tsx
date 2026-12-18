@@ -17,7 +17,7 @@ import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { Button } from '../../src/components/Button';
 import { warmColors as colors, radius, warmTypography as typography } from '../../src/design-tokens';
 import { uuidv4 } from '../../src/utils/uuid';
-import { prepareDroneB6File } from '../../src/api/droneB6FileSource';
+import { prepareDroneB6File, type B6FilePreparationTiming } from '../../src/api/droneB6FileSource';
 import { describeDroneB6Clip, getDroneB6LegUpload, normalizeDroneSupplementAction } from '../../src/api/droneB6LegUpload';
 import { isDroneB6MissionEtag } from '../../src/api/droneB6Etag';
 import { droneB6StripLabel } from '../../src/api/droneB6Geometry';
@@ -81,11 +81,26 @@ const b6AttachRejectionCopy = {
 };
 type B6AttachRejection = keyof typeof b6AttachRejectionCopy;
 
+type B6ScreenTimingStep = 'picker' | 'prepareSelectedFile' | 'pickReadTransfer' | 'sendM16' | 'sendReadTransfer' | 'sendCheckpoint' | 'M18';
+type B6ScreenTiming = { step: B6ScreenTimingStep; elapsedMs: number; ok: boolean };
 const logB6Timing = typeof __DEV__ !== 'undefined' && __DEV__
-  ? (sample: Omit<B6UploadStepTiming, 'step'> & { step: B6UploadStepTiming['step'] | 'M18' }) => {
+  ? (sample: B6UploadStepTiming | B6FilePreparationTiming | B6ScreenTiming) => {
     console.info('[B6 upload timing]', sample);
   }
   : undefined;
+
+async function timeB6ScreenStep<T>(step: B6ScreenTimingStep, operation: () => Promise<T>) {
+  if (!logB6Timing) return operation();
+  const started = uploadRateNow();
+  let ok = false;
+  try {
+    const result = await operation();
+    ok = true;
+    return result;
+  } finally {
+    logB6Timing({ step, elapsedMs: uploadRateNow() - started, ok });
+  }
+}
 
 function b6UploadFailureMessage(error: unknown): string {
   if (error instanceof DroneB6JournalError) {
@@ -256,6 +271,8 @@ export default function DroneUploadScreen() {
     b6LockRef.current = true;
     setB6Preparing(true);
     setB6ErrorMessage(null);
+    let selectionStartedAt: number | undefined;
+    let selectionReady = false;
     try {
       if (canPickDifferentB6Video) {
         const refreshed = await reloadB6MissionVersion();
@@ -265,14 +282,17 @@ export default function DroneUploadScreen() {
           return;
         }
       }
-      const result = await DocumentPicker.getDocumentAsync({ type: ['video/mp4'], copyToCacheDirectory: false });
+      const result = await timeB6ScreenStep('picker', () => DocumentPicker.getDocumentAsync({
+        type: ['video/mp4'], copyToCacheDirectory: false,
+      }));
       if (!isCurrent() || result.canceled || !result.assets?.length) return;
+      selectionStartedAt = logB6Timing ? uploadRateNow() : undefined;
       const asset = result.assets[0];
       const name = b6UploadFileName(asset.name.trim());
       if (!/\.mp4$/i.test(name)) throw new Error('b6_original_mp4_required');
       const prepared = await prepareDroneB6File(asset.file, asset.file ? null : new File(asset.uri), () => {
         if (!isCurrent()) throw new Error('b6_upload_scope_changed');
-      });
+      }, logB6Timing);
       if (!isCurrent()) return;
       if (b6RejectedVideoChecksums.current.has(prepared.checksumSha256)) {
         setB6ErrorMessage('Tệp vừa chọn trùng nội dung với video đã bị từ chối. Hãy chọn một MP4 gốc khác.');
@@ -298,10 +318,10 @@ export default function DroneUploadScreen() {
           const journal = openDroneB6Journal({ projectId: b6ProjectId, missionId: b6MissionId, legId: b6LegId }, () => {
             if (!isCurrent()) throw new Error('b6_upload_scope_changed');
           });
-          const saved = await journal.readTransfer(
+          const saved = await timeB6ScreenStep('pickReadTransfer', () => journal.readTransfer(
             { uploadTargetId: b6UploadTargetId, geometryVersion: b6GeometryVersion },
             { purpose: 'SURVEY_VIDEO', checksumSha256: prepared.checksumSha256, mediaType: 'video/mp4', sizeBytes },
-          );
+          ));
           const partSize = saved?.progress.session?.partSizeBytes;
           if (isCurrent() && saved && partSize) {
             const bytes = saved.progress.parts.reduce((sum, { partNumber }) =>
@@ -310,8 +330,10 @@ export default function DroneUploadScreen() {
           }
         } catch (error) {
           if (isCurrent()) setB6ErrorMessage(b6UploadFailureMessage(error));
+          return;
         }
       }
+      selectionReady = isCurrent();
     } catch (error) {
       if (isCurrent()) {
         setB6Stage('PREPARE');
@@ -320,6 +342,9 @@ export default function DroneUploadScreen() {
           : 'Không đọc được tệp đã chọn. Hãy chọn lại đúng video MP4 gốc để tiếp tục.');
       }
     } finally {
+      if (selectionStartedAt !== undefined) {
+        logB6Timing?.({ step: 'prepareSelectedFile', elapsedMs: uploadRateNow() - selectionStartedAt, ok: selectionReady });
+      }
       b6LockRef.current = false;
       setB6Preparing(false);
     }
@@ -408,6 +433,7 @@ export default function DroneUploadScreen() {
     ) return;
     const isCurrent = b6Scope.capture();
     if (!isCurrent()) return;
+    const sendStartedAt = logB6Timing ? uploadRateNow() : undefined;
     const transfer = new AbortController();
     b6TransferAbort.current = transfer;
     const assertCurrent = () => {
@@ -596,7 +622,11 @@ export default function DroneUploadScreen() {
 
       if (!effectiveVideoId && (!isDroneB6MissionEtag(b6Etag) || !effectiveUploadTargetId || !effectiveGeometryVersion)) {
         setB6StatusMessage('Đang tải phiên bản mới nhất của chuyến bay...');
+        const started = logB6Timing ? uploadRateNow() : undefined;
         const refreshed = await reloadB6MissionVersion();
+        if (started !== undefined) {
+          logB6Timing?.({ step: 'sendM16', elapsedMs: uploadRateNow() - started, ok: !!refreshed });
+        }
         assertCurrent();
         if (!refreshed || !refreshed.etag) {
           setB6StatusMessage(null);
@@ -613,12 +643,13 @@ export default function DroneUploadScreen() {
         const { checksumSha256, mediaType, source, size: sizeBytes } = b6PickedVideo;
         const file = { purpose: 'SURVEY_VIDEO' as const, checksumSha256, mediaType, sizeBytes };
         try {
-          const upload = await journal.readTransfer(context, file) ?? {
+          const upload = await timeB6ScreenStep('sendReadTransfer', () => journal.readTransfer(context, file)) ?? {
             fileName: b6PickedVideo.name, idempotencyKey: b6PickedVideo.idempotencyKey,
             progress: journal.persistent ? { parts: [] } : b6PickedVideo.progress,
           };
           const checkpoint = (progress: B6UploadProgress) => journal.saveTransfer(context, file, { ...upload, progress });
-          await checkpoint(upload.progress);
+          assertCurrent();
+          await timeB6ScreenStep('sendCheckpoint', () => checkpoint(upload.progress));
           assertCurrent();
           setB6Rate(null);
           const uploaded = await uploadB6MissionFileM25ToM29({
@@ -628,6 +659,7 @@ export default function DroneUploadScreen() {
             progress: upload.progress, assertCurrent, checkpoint, signal: transfer.signal,
             verificationDelaysMs: journal.persistent ? [1000, 2000, 4000, 8000, 15000] : [],
             onTiming: logB6Timing,
+            sendStartedAt,
             onProgress: sample => {
               assertCurrent();
               setB6Stage(sample.phase);
