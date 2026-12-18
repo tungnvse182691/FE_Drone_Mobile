@@ -21,6 +21,7 @@ export type DroneB6TransferRecord = { fileName: string; idempotencyKey: string; 
 export type DroneB6AttachRecord = {
   state: 'PENDING' | 'ACCEPTED' | 'ACCEPTED_PENDING_CHECK' | 'REJECTED';
   request: AttachLegClipInputM18;
+  staleVersion?: true;
 };
 export type DroneB6ResponseRecord = {
   state: 'PENDING' | 'ACCEPTED' | 'REJECTED';
@@ -75,15 +76,20 @@ function transferRecord(record: DroneB6TransferRecord, file: FileIdentity): Dron
 }
 
 function attachRecord(record: DroneB6AttachRecord): DroneB6AttachRecord {
-  const { state, request } = record;
+  const { state, request, staleVersion } = record;
   const { videoFileId, telemetryFileId, replacesClipId, geometryVersion, ifMatch, idempotencyKey } = request;
   if (
     !['PENDING', 'ACCEPTED', 'ACCEPTED_PENDING_CHECK', 'REJECTED'].includes(state) ||
     !uuid(videoFileId) || (telemetryFileId != null && !uuid(telemetryFileId)) ||
     (replacesClipId != null && !uuid(replacesClipId)) || !wireValue(geometryVersion) ||
-    !isDroneB6MissionEtag(ifMatch) || !uuid(idempotencyKey)
+    !isDroneB6MissionEtag(ifMatch) || !uuid(idempotencyKey) ||
+    (staleVersion !== undefined && (staleVersion !== true || state !== 'REJECTED'))
   ) throw new DroneB6JournalError('b6_journal_attach_invalid');
-  return { state, request: { videoFileId, telemetryFileId, replacesClipId, geometryVersion, ifMatch, idempotencyKey } };
+  return {
+    state,
+    request: { videoFileId, telemetryFileId, replacesClipId, geometryVersion, ifMatch, idempotencyKey },
+    ...(staleVersion ? { staleVersion } : {}),
+  };
 }
 
 /** Index of local checkpoints only. The mission screen reauthorizes the chặng through M16. */

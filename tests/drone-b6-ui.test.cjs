@@ -864,6 +864,11 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
             fileId: REPLACEMENT_VIDEO_ID,
             version: 'f1',
           }),
+          getDroneMissionDetailM16: async () => ({ ...missionDetailFixture({
+            state: 'IN_PROGRESS',
+            clips: [{ legId: LEG3_ID, clipId: CLIP3_ID, state: 'SUPPLEMENT_REQUIRED' }],
+            supplements: [{ legId: LEG3_ID, action: 'REPLACE_VIDEO', replacesClipId: CLIP3_ID }],
+          }), etag: '"v3"' }),
           attachLegClipM18: async (p, m, legId, input) => {
             m18Posts.push({ p, m, legId, input });
             return {
@@ -930,6 +935,7 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
         uploadTargetId: UPLOAD_TARGET_ID,
         geometryVersion: 'g-22m-v1',
         etag: '"v4"',
+        supplementAction: 'PARTIAL_REFILM',
       },
       modules: {
         '../../src/api/droneB6Api': {
@@ -939,6 +945,11 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
             fileId: SUBLEG_VIDEO_ID,
             version: 'f2',
           }),
+          getDroneMissionDetailM16: async () => ({ ...missionDetailFixture({
+            state: 'IN_PROGRESS',
+            legs: [{ legId: SUBLEG_ID, parentLegId: LEG3_ID, stripId: 'A', fromM: 16, toM: 17 }],
+            supplements: [{ legId: SUBLEG_ID, action: 'PARTIAL_REFILM' }],
+          }), etag: '"v4"' }),
           attachLegClipM18: async (p, m, legId, input) => {
             m18Posts.push({ p, m, legId, input });
             return {
