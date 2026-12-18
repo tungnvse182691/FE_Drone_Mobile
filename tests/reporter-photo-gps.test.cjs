@@ -2,6 +2,7 @@ const {seedLegacyDraft}=require('./helpers/roadfe-screen.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen,harness,deferred}=require('./helpers/roadfe-screen.cjs');
 const {mediaRuntime,jpeg}=require('./helpers/reporter-media.cjs');
+const {voluntarySupplementReads}=require('./helpers/reporter-capture-fixture.cjs');
 const {photo}=require('./helpers/photo-exif.cjs');
 const fix={latitude:10.5,longitude:106.25,accuracyMeters:5};
 test('gallery keeps original EXIF, missing metadata stays null; camera keeps its own fix',async()=>{
@@ -16,7 +17,7 @@ test('gallery keeps original EXIF, missing metadata stays null; camera keeps its
 for(const withFix of [false,true])test('supplement shutter uses only its pre-shutter GPS: '+withFix,async()=>{
  const d=deferred();let sendFix,removed=0,captures=0;
  const s=screen('app/(reporter)/report-supplement.tsx',{
-  api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},
+  api:voluntarySupplementReads('fixture-report'),
   gps:{Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(_,fn)=>{sendFix=fn;return {remove(){removed++;}};}},
  });
  s.h.login();s.render();await s.flush();s.input('Nội dung bổ sung','GPS test');await s.tap('add-photo');await s.flush();

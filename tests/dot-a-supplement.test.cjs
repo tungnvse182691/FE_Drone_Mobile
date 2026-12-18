@@ -1,5 +1,5 @@
 const { withTestFixture } = require('./helpers/test-fixture.cjs');
-const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
+const {cameraDraftFixture,voluntarySupplementReads}=require('./helpers/reporter-capture-fixture.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
@@ -33,8 +33,8 @@ for (const [status, code, outcome] of [
 
 for (const failure of [{ status: 409, code: 'source_not_ready' }, { status: 412, code: 'concurrency_conflict' }, { code: 'ERR_NETWORK' }])
 test(`A3 restored unknown and ${failure.code} UI never claim definitive rejection or unsent command`, async () => {
-  const read = async () => ({ report: { id: 'fixture-report', evidence: [{ fileId: 'file', fileVersion: 'fv' }], createdAt: '2026-10-30' }, etag: '"v1"' });
-  const s = screen('app/(reporter)/report-supplement.tsx', { api: { getOwnReportReal: read }, pick: async () => ({ canceled: false, assets: [{ uri: 'content://test-provider/a.jpg', name: 'a.jpg', mimeType: 'image/jpeg' }] }) });
+  const api = voluntarySupplementReads('fixture-report', { report: { evidence: [{ fileId: 'file', fileVersion: 'fv' }], createdAt: '2026-10-30' } });
+  const s = screen('app/(reporter)/report-supplement.tsx', { api, pick: async () => ({ canceled: false, assets: [{ uri: 'content://test-provider/a.jpg', name: 'a.jpg', mimeType: 'image/jpeg' }] }) });
   s.h.login(); let sends = 0;
   s.h.api.submitReportSupplementReal = async () => { sends++; throw { code: 'ERR_NETWORK' }; };
   s.render(); await s.flush(); s.input('Nội dung bổ sung', 'Supplement fixture'); await capturePhoto(s); await s.flush();
@@ -50,7 +50,7 @@ test(`A3 restored unknown and ${failure.code} UI never claim definitive rejectio
   assert.match(JSON.stringify(s.nodes()), /không xác nhận kết quả lệnh/);
   assert.equal(sends, 2); assert.deepEqual(s.reporter.useReporterStore.getState().pendingDraft, old);
   s.unmount();
-  const restored = screen('app/(reporter)/report-supplement.tsx', { rows: s.h.rows, api: { getOwnReportReal: read } });
+  const restored = screen('app/(reporter)/report-supplement.tsx', { rows: s.h.rows, api });
   restored.h.login(); restored.render(); await restored.flush();
   assert.match(JSON.stringify(restored.nodes()), /Kết quả gửi chưa được xác nhận/);
   assert.equal(restored.h.calls.some(c => c[0] === 'supplement' || c[0] === 'report'), false);

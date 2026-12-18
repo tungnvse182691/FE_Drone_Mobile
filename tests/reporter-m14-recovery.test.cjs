@@ -8,6 +8,7 @@ const request = { requestId: 'w09-current', reasonCode: 'UNCLEAR_PHOTO', message
 const editTitle = 'Nội dung bổ sung';
 const sendTitle = 'Gửi bổ sung';
 const replayTitle = 'Đối soát lần gửi bổ sung';
+const readbackTitle = 'Đối soát hồ sơ đã gửi';
 const startRequestTitle = 'Tạo nháp theo yêu cầu';
 const renewTitle = 'Tạo bản bổ sung mới để xem lại';
 
@@ -16,11 +17,13 @@ function fixture({ rows, activeRequest = request, routingStatus = 'UNASSIGNED', 
   const reads = [];
   const readReport = async id => {
     reads.push(['M12', id]);
-    return { report: { id: server.resourceId, routingStatus: server.routingStatus, evidence: server.evidence,
+    return { report: { id: server.resourceId, evidence: server.evidence,
+      ...(server.routingStatus === undefined ? {} : { routingStatus: server.routingStatus }),
       createdAt: '2026-12-14T01:00:00Z' }, etag: server.etag };
   };
   const readProgress = async id => {
     reads.push(['M13', id]);
+    if (server.progressError) throw server.progressError;
     return { reportId: server.progressReportId, supplementRequest: server.activeRequest, items: [], completed: 0, total: 0, complete: false };
   };
   const api = { getOwnReportReal: readReport, getReporterProgressReal: readProgress };
@@ -74,6 +77,56 @@ test('M14 lost W09 reply replays the original command after restart and same-Rep
   assert.deepEqual(commands[1], [reportId, old.request, old.commandKey, '"v1"']);
   assert.equal(resumed.store().pendingDraft, null);
   assert.equal(resumed.archived(old.id).resultReportId, reportId);
+  assert.equal(resumed.s.nav.at(-1).params.reportId, reportId);
+  resumed.s.unmount();
+});
+
+test('M14 unknown W09 outcome retains its original command when M13 belongs to a different Report', async () => {
+  const f = fixture({ routeRequestId: request.requestId });
+  await f.seed({ submitRequested: true });
+  const commands = [];
+  f.s.h.api.submitReportSupplementReal = async (...args) => {
+    commands.push(structuredClone(args));
+    throw { code: 'ERR_NETWORK' };
+  };
+  await assert.rejects(f.store().submitPendingDraft());
+  const original = structuredClone(f.store().pendingDraft);
+  Object.assign(f.server, { activeRequest: null, etag: '"v2"', progressReportId: 'different-report' });
+  await f.load();
+  assert.equal(f.button(replayTitle), undefined);
+  assert.equal(f.button(sendTitle)?.props.disabled, true);
+  await assert.rejects(f.store().submitPendingDraft(), { code: 'draft_locked' });
+  assert.deepEqual(commands, [[reportId, original.request, original.commandKey, '"v1"']]);
+  assert.deepEqual(structuredClone(f.store().pendingDraft), original);
+  f.s.unmount();
+});
+
+test('a received M14 receipt requires same-Report evidence readback without another POST or M13 write authority', async () => {
+  const f = fixture({ routeRequestId: request.requestId });
+  await f.seed({ submitRequested: true });
+  let posts = 0;
+  f.s.h.api.submitReportSupplementReal = async () => { posts++; return { report: { id: reportId } }; };
+  await assert.rejects(f.store().submitPendingDraft(), { code: 'source_not_ready', stage: 'readback' });
+  const pending = structuredClone(f.store().pendingDraft);
+  assert.equal(pending.resultReportId, reportId);
+  f.s.unmount();
+
+  const resumed = fixture({ rows: f.s.h.rows, routeRequestId: request.requestId,
+    activeRequest: null, routingStatus: 'ASSIGNED', evidence: pending.request.evidence });
+  resumed.server.progressError = { status: 503 };
+  resumed.s.h.api.submitReportSupplementReal = async () => { posts++; throw Error('unexpected POST'); };
+  await resumed.load();
+  assert.equal(resumed.button(readbackTitle)?.props.disabled, false);
+  resumed.server.resourceId = 'different-report';
+  await assert.rejects(resumed.store().submitPendingDraft(), { code: 'source_not_ready', stage: 'readback' });
+  assert.deepEqual(structuredClone(resumed.store().pendingDraft), pending);
+  assert.equal(resumed.archived(pending.id), undefined);
+  resumed.server.resourceId = reportId;
+  await resumed.s.press(readbackTitle);
+  await resumed.s.flush();
+  assert.equal(posts, 1);
+  assert.equal(resumed.store().pendingDraft, null);
+  assert.equal(resumed.archived(pending.id).resultReportId, reportId);
   assert.equal(resumed.s.nav.at(-1).params.reportId, reportId);
   resumed.s.unmount();
 });
@@ -224,10 +277,18 @@ test('an interrupted replacement keeps the old W09 command recoverable after a n
   assert.deepEqual((await recovery.listHistoricalReporterCommands()).map(command => command.id), [replacement.id]);
 });
 
-for (const [routingStatus, activeRequest] of [[null, null], ['ASSIGNED', request]])
-test(`M14 deep link cannot start a new mutation with routing ${routingStatus}`, async () => {
-  const f = fixture({ routingStatus, activeRequest });
+for (const [label, activeRequest, response] of [
+  ['M12 missing routing', null, { routingStatus: undefined }],
+  ['M12 invalid routing', request, { routingStatus: 'NEEDS_SUPPLEMENT' }],
+  ['M12 assigned routing', request, { routingStatus: 'ASSIGNED' }],
+  ['M13 failed', null, { progressError: { status: 503 } }],
+  ['M13 wrong Report', null, { progressReportId: 'different-report' }],
+]) test(`M14 deep link cannot start a new mutation with ${label}`, async () => {
+  const f = fixture({ activeRequest, routeRequestId: activeRequest?.requestId });
   await f.seed({ requested: Boolean(activeRequest), submitRequested: true });
+  Object.assign(f.server, response);
+  const original = JSON.parse(JSON.stringify(f.store().pendingDraft));
+  const persisted = [...f.s.h.rows];
   let posts = 0;
   f.s.h.api.submitReportSupplementReal = async () => { posts++; throw Error('unexpected POST'); };
   await f.load();
@@ -235,6 +296,9 @@ test(`M14 deep link cannot start a new mutation with routing ${routingStatus}`, 
   await f.s.press(sendTitle);
   await f.s.flush();
   assert.equal(posts, 0);
+  assert.deepEqual(structuredClone(f.store().pendingDraft), original);
+  assert.deepEqual([...f.s.h.rows], persisted);
+  assert.deepEqual(f.reads, [['M12', reportId], ['M13', reportId]]);
   f.s.unmount();
 });
 

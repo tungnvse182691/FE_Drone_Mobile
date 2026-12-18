@@ -355,6 +355,9 @@ test('Đợt 06 detail uses only its own publicStatus and separates W09 and volu
   progress = { ...progress, reportId, publicStatus: 'PROCESSING' };
   s.render();
   assert.ok(hasText('Đang xử lý'));
+  assert.ok(!hasButton('Bổ sung theo yêu cầu'));
+  report.routingStatus = 'UNASSIGNED';
+  s.render();
   assert.ok(hasButton('Bổ sung theo yêu cầu'));
   assert.ok(hasAfterPreview());
   s.unmount();

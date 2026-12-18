@@ -47,6 +47,7 @@ export default function ReporterReportDetailScreen() {
       const trace = createCrewEvidencePreviewTrace('Reporter');
       const endReport = trace?.begin('report-detail');
       const result = await getOwnReportReal(reportId, signal).finally(() => endReport?.());
+      if (result.report.id !== reportId) throw new Error('report_scope_mismatch');
       const endBinding = trace?.begin('local-binding');
       const evidence = await resolveReporterEvidence(result.report).finally(() => endBinding?.());
       return { ...result, report: { ...result.report, evidence } };
@@ -83,9 +84,14 @@ export default function ReporterReportDetailScreen() {
   const location = reportLocation(originalEvidence);
   const loading = enabled && (query.isFetching || Boolean(progressQuery.isFetching));
   const publication = publishedRepairProgress(report?.repairProgress);
-  // M12 routing governs this voluntary M14 entry. The server checks the
-  // current dispatch state again on submit. W09 uses its own M13 request.
-  const canAddSupplement = !!query.data?.etag && parseM12RoutingStatus(report?.routingStatus) === 'UNASSIGNED';
+  const canAddSupplement = !loading && !!m13Progress && !!query.data?.etag &&
+    parseM12RoutingStatus(report?.routingStatus) === 'UNASSIGNED';
+  const openSupplement = (supplementRequestId?: string) => {
+    const current = useAuthStore.getState();
+    if (!canAddSupplement || !report || !isReporterSession(current) || passwordSessionIdentity(current.token) !== scope) return;
+    router.push({ pathname: REPORTER_REPORT_SUPPLEMENT,
+      params: { reportId: report.id, ...(supplementRequestId ? { supplementRequestId } : {}) } });
+  };
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
   const load = () => {
     if (enabled) {
@@ -161,21 +167,12 @@ export default function ReporterReportDetailScreen() {
                     {progressView.supplementRequest.message}
                   </Text>
                 ) : null}
-                <View testID="w09-supplement-cta">
-                <Button
-                  variant="primary"
-                  title="Bổ sung theo yêu cầu"
-                  onPress={() =>
-                    router.push({
-                      pathname: REPORTER_REPORT_SUPPLEMENT,
-                      params: {
-                        reportId: report.id,
-                        supplementRequestId: progressView.supplementRequest!.requestId,
-                      },
-                    })
-                  }
-                />
-                </View>
+                {canAddSupplement ? (
+                  <View testID="w09-supplement-cta">
+                    <Button variant="primary" title="Bổ sung theo yêu cầu"
+                      onPress={() => openSupplement(progressView.supplementRequest?.requestId)} />
+                  </View>
+                ) : null}
               </Card>
               </View>
             ) : null}
@@ -301,12 +298,7 @@ export default function ReporterReportDetailScreen() {
               <Button
                 variant="primary"
                 title="Bổ sung thông tin"
-                onPress={() =>
-                  router.push({
-                    pathname: REPORTER_REPORT_SUPPLEMENT,
-                    params: { reportId: report.id },
-                  })
-                }
+                onPress={() => openSupplement()}
               />
             ) : null}
           </>

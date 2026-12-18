@@ -1,4 +1,4 @@
-const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
+const {cameraDraftFixture,voluntarySupplementReads}=require('./helpers/reporter-capture-fixture.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { harness, screen, capturePhoto } = require('./helpers/roadfe-screen.cjs');
@@ -55,11 +55,11 @@ test('rejection recovery requires matching report, absent sent evidence and stab
   }
 });
 test('supplement UI explicitly renews a proven rejection without sending the new command', async () => {
-  const read = async () => ({ report: { id: 'fixture-report', evidence: [], createdAt: '2026-10-29', routingStatus: 'UNASSIGNED' }, etag: '"v2"' });
-  const s = screen('app/(reporter)/report-supplement.tsx', { api: { getOwnReportReal: read }, pick: async () => ({ canceled: false, assets: [{ uri: 'content://test-provider/a.jpg', name: 'a.jpg', mimeType: 'image/jpeg' }] }) });
+  const api = voluntarySupplementReads('fixture-report', { report: { createdAt: '2026-10-29' }, etag: '"v2"' });
+  const s = screen('app/(reporter)/report-supplement.tsx', { api, pick: async () => ({ canceled: false, assets: [{ uri: 'content://test-provider/a.jpg', name: 'a.jpg', mimeType: 'image/jpeg' }] }) });
   s.h.login(); let posts = 0;
   s.h.api.submitReportSupplementReal = async () => { posts++; throw { status: 412, code: 'concurrency_conflict' }; };
-  s.h.api.getOwnReportReal = async () => ({ ...await read(), etag: '"v3"' });
+  Object.assign(s.h.api, voluntarySupplementReads('fixture-report', { etag: '"v3"' }));
   s.render(); await s.flush(); s.input('Nội dung bổ sung', 'Additional damage'); await capturePhoto(s); await s.flush();
   await s.press('Gửi bổ sung'); await s.flush();
   const old = s.reporter.useReporterStore.getState().pendingDraft.commandKey;

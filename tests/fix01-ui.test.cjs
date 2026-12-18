@@ -1,4 +1,4 @@
-const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
+const {cameraDraftFixture,voluntarySupplementReads}=require('./helpers/reporter-capture-fixture.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {screen,deferred,capturePhoto} = require('./helpers/roadfe-screen.cjs');
@@ -54,7 +54,7 @@ for(const change of ['actor','logout','session','environment','aba','unmount'])t
 });
 
 for(const file of ['report','report-supplement'])for(const change of ['actor','logout','session','environment','aba','unmount'])test(file+' queued autosave '+(change==='unmount'?'survives unmount in the same draft':'cannot cross '+change),async()=>{
-  const s=screen(`app/(reporter)/${file}.tsx`);
+  const s=screen(`app/(reporter)/${file}.tsx`,file==='report-supplement'?{api:voluntarySupplementReads('fixture-report')}:{});
   s.h.login();
   await s.reporter.useReporterStore.getState().savePendingDraft(cameraDraftFixture({...input,...(file==='report-supplement'?{targetReportId:'fixture-report',ifMatch:'v1'}:{})}));
   s.render();await s.flush();

@@ -6,21 +6,28 @@ const {screen,deferred}=require('./helpers/roadfe-screen.cjs');
 // Executes shipped screens and API helpers with deterministic query/native boundaries.
 // These are logic tests, not Android rendering or HTTP verification.
 const id='89e9b452-1111-4111-8111-123456789abc';
+const otherId='7ba917d4-1111-4111-8111-123456789abc';
 const report=(patch={})=>({id,description:'Nứt tấm bê tông gần cầu',createdAt:'2026-11-12T03:00:00Z',
- version:'v1',routingStatus:'ASSIGNED',evidence:[{id:'e1'}],supplements:[],publicUpdates:[],...patch});
+ version:'v1',reportCode:'AB123',routingStatus:'ASSIGNED',evidence:[{id:'e1'}],supplements:[],publicUpdates:[],...patch});
+const progress=(patch={})=>({reportId:id,supplementRequest:null,items:[],completed:0,total:0,complete:false,...patch});
+const trackData=(...items)=>({pages:[{items,nextCursor:null}]});
 const text=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join(' ');
 const cards=s=>s.nodes().filter(n=>n.type==='AnimatedPressable'&&n.props.accessibilityLabel?.startsWith('Xem chi tiết phản ánh'));
-function fixture(file='track',patch={}){
+function fixture(file='track',patch={},progressPatch={}){
  let s,configs=[],refreshes=0,more=0;
  const result={data:file==='track'?{pages:[{items:[report()],nextCursor:null}]}:{report:report()},
   isPending:false,isError:false,isFetching:false,isFetchingNextPage:false,hasNextPage:false,
   refetch:async()=>{refreshes++;},fetchNextPage:async()=>{more++;},...patch};
  const actual=()=>s.h.load('src/api/reporterApi.ts');
- const hook=config=>{configs.push(config);return result;};
+ const hook=config=>{
+  configs.push(config);
+  return config.queryKey[0]==='reporter-progress-m13' ? {isError:false,...progressPatch} : result;
+ };
  s=screen(`app/(reporter)/${file}.tsx`,{params:{reportId:id},api:{
   reporterReportsOptions:(...args)=>actual().reporterReportsOptions(...args),
   reportItemsFromPages:(...args)=>actual().reportItemsFromPages(...args),
   canShowReportPages:(...args)=>actual().canShowReportPages(...args),
+  ...progressPatch.api,
  },modules:{'@tanstack/react-query':{useInfiniteQuery:hook,useQuery:hook},
  '../../src/components/EmptyState':{EmptyState:'EmptyState'},
  '../../src/components/Card':{Card:'Card'},
@@ -29,22 +36,23 @@ function fixture(file='track',patch={}){
  return {s,result,configs,actual,refreshes:()=>refreshes,more:()=>more};
 }
 
-test('own-report cards show short code, bounded description, date, evidence count and routing',()=>{
- const {s}=fixture();
+test('own-report cards show the server code, bounded description, date, evidence count and public status',()=>{
+ const {s}=fixture('track',{data:trackData(report({publicStatus:'PROCESSING'}))});
  assert.match(text(s),/Nứt tấm bê tông gần cầu/);
  assert.match(text(s),/12\/11\/2026/);assert.match(text(s),/1 ảnh hiện trường/);
- assert.match(text(s),/Đã phân tuyến/);
+ assert.match(text(s),/Đang xử lý/);
  const description=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('Nứt tấm bê tông gần cầu'));
  assert.equal(description.props.numberOfLines,2);
- assert.match(text(s),/#HH-89E9B452/);
+ assert.match(text(s),/AB123/);
  assert.ok(!text(s).includes(id));
  assert.doesNotMatch(text(s),/%|hoàn thành|tiến độ/i);
- assert.equal(s.nodes().filter(n=>n.type==='TextInput'&&n.props.accessibilityLabel==='Tìm mã hoặc mô tả phản ánh').length,1);s.unmount();
+ assert.equal(s.nodes().filter(n=>n.type==='TextInput'&&n.props.accessibilityLabel==='Nhập đúng mã phản ánh hoặc UUID').length,1);s.unmount();
 });
-for(const [routingStatus,label] of [['ASSIGNED','Đã phân tuyến'],['UNASSIGNED','Chưa phân tuyến'],['FUTURE','Chưa có thông tin phân tuyến'],[undefined,'Chưa có thông tin phân tuyến']]){
- test(`card routing stays neutral for ${routingStatus}`,()=>{
-  const {s}=fixture('track',{data:{pages:[{items:[report({routingStatus})],nextCursor:null}]}});
-  assert.match(text(s),new RegExp(label));assert.doesNotMatch(text(s),/FUTURE|hoàn thành|đang sửa/i);s.unmount();
+for(const routingStatus of ['ASSIGNED','UNASSIGNED','FUTURE',undefined]){
+ test(`card status stays unknown in the absence of a public status with routing ${routingStatus}`,()=>{
+  const {s}=fixture('track',{data:trackData(report({routingStatus,reportCode:undefined}))});
+  assert.match(text(s),/Chưa xác định/);assert.match(text(s),/Phản ánh hiện trường/);
+  assert.ok(!text(s).includes(id));assert.doesNotMatch(text(s),/FUTURE|phân tuyến|hoàn thành|đang sửa|#HH/i);s.unmount();
  });
 }
 test('card opens real UUID and refresh/pagination remain explicit actions',async()=>{
@@ -149,6 +157,41 @@ test('screen query keys partition both list and detail on account/session change
   assert.notEqual(JSON.stringify(f.configs.at(-1).queryKey),first);assert.doesNotMatch(text(f.s),/Nứt tấm/);f.s.unmount();
  }
 });
+test('a previously rendered Track card cannot navigate after an account switch',()=>{
+ const {s}=fixture();
+ const open=cards(s)[0].props.onPress;
+ s.h.login('REPORTER','actor-b');
+ open();
+ assert.deepEqual(s.nav,[]);
+ s.unmount();
+});
+test('Detail rejects a wrong-Report M12 read before resolving evidence',async()=>{
+ const mismatch=report({id:otherId});
+ Object.defineProperty(mismatch,'evidence',{get:()=>assert.fail('Wrong-Report evidence was read')});
+ const f=fixture('report-detail',{}, {api:{getOwnReportReal:async()=>({report:mismatch,etag:'"v1"'})}});
+ const read=f.configs.find(config=>config.queryKey[0]==='reporter-detail').queryFn;
+ await assert.rejects(read({signal:new AbortController().signal}),{message:'report_scope_mismatch'});
+ f.s.unmount();
+});
+test('Detail scopes public status, AFTER evidence and Supplement to the requested Report',()=>{
+ const r=report({routingStatus:'UNASSIGNED'});
+ const f=fixture('report-detail',{data:{report:r,etag:'"v1"'}},{data:progress({reportId:otherId,
+  publicStatus:'REPAIRED',afterPhotoIds:['wrong-photo'],supplementRequest:{requestId:'foreign-request'}})});
+ assert.match(text(f.s),/Chưa xác định/);
+ assert.doesNotMatch(text(f.s),/Đã sửa xong|Ảnh hoàn công/);
+ assert.ok(!f.s.nodes().some(n=>n.props.title==='Bổ sung thông tin'||n.props.title==='Bổ sung theo yêu cầu'));
+ f.s.unmount();
+});
+test('Detail keeps a W09 notice visible but offers the CTA only with valid M12 authority',()=>{
+ const m13=progress({supplementRequest:{requestId:'own-request',reasonCode:'UNCLEAR_PHOTO'}});
+ for(const [routingStatus,etag,allowed] of [['UNASSIGNED','"v1"',true],['ASSIGNED','"v1"',false],['UNASSIGNED','',false]]){
+  const {s}=fixture('report-detail',{data:{report:report({routingStatus}),etag}},{data:m13});
+  assert.ok(s.nodes().some(n=>n.props.testID==='w09-supplement-banner'));
+  assert.equal(s.nodes().some(n=>n.props.title==='Bổ sung theo yêu cầu'),allowed);
+  assert.ok(!s.nodes().some(n=>n.props.title==='Bổ sung thông tin'));
+  s.unmount();
+ }
+});
 test('real API215 pagination and late results stay in their original query partition',async()=>{
  const f=fixture(),calls=[],pending=deferred();const api=f.actual();
  f.s.h.client.get=async(path,options)=>{calls.push([path,options.params]);
@@ -168,7 +211,7 @@ test('real API215 pagination and late results stay in their original query parti
 });
 test('detail presents only published BE updates and retains supplement/evidence context',async()=>{
  const update={id:'publication-id',summary:'Ban quản lý đã công bố thông tin khảo sát',publishedAt:'2026-11-12T04:00:00Z',evidenceIds:['public-evidence']};
- const f=fixture('report-detail',{data:{report:report({publicUpdates:[update],supplements:[{id:'s',description:'Bổ sung vị trí',createdAt:'2026-11-12T04:00:00Z'}]})}});
+ const f=fixture('report-detail',{data:{etag:'"v1"',report:report({routingStatus:'UNASSIGNED',publicUpdates:[update],supplements:[{id:'s',description:'Bổ sung vị trí',createdAt:'2026-11-12T04:00:00Z'}]})}},{data:progress()});
  assert.match(text(f.s),/Cập nhật từ Ban quản lý dự án/);assert.match(text(f.s),/Công bố lúc/);
  const descriptions=f.s.nodes().filter(n=>typeof n.type==='function'&&n.type.name==='ExpandableDescription');
  assert.deepEqual(descriptions.map(n=>n.props.value),['Nứt tấm bê tông gần cầu','Bổ sung vị trí',update.summary]);
@@ -179,19 +222,44 @@ test('detail presents only published BE updates and retains supplement/evidence 
  const empty=fixture('report-detail');assert.doesNotMatch(text(empty.s),/Cập nhật từ Ban quản lý dự án|Công bố lúc/);empty.s.unmount();
 });
 
-for(const file of ['track','report-detail']){
+for(const [publicStatus,label,repairStatus,oldLabel] of [
+ ['PROCESSING','Đang xử lý','NOT_STARTED','Chưa sửa'],
+ ['ACCEPTED','Đã tiếp nhận','IN_PROGRESS','Đang sửa'],
+ ['REPAIRED','Đã sửa xong','ACCEPTED','Đã nghiệm thu'],
+ ['REJECTED','Bị từ chối','ACCEPTED','Đã nghiệm thu'],
+]) test(`Track uses ${publicStatus} instead of the separate ${repairStatus} milestone`,()=>{
+ const {s}=fixture('track',{data:trackData(report({publicStatus,repairProgress:{status:repairStatus,publishedAt:'2026-11-13T09:30:00Z'}}))});
+ assert.match(text(s),new RegExp(label));assert.doesNotMatch(text(s),new RegExp(oldLabel));s.unmount();
+});
+test('Track clears the withdrawn public status even when publication history says accepted',()=>{
+ const r=report({publicStatus:'REPAIRED',repairProgress:{status:'ACCEPTED',publishedAt:'2026-11-13T09:30:00Z'},
+  publicUpdates:[{id:'old',summary:'Đã nghiệm thu',publishedAt:'2026-11-13T09:30:00Z',evidenceIds:[]}]});
+ const f=fixture('track',{data:trackData(r)});
+ assert.match(text(f.s),/Đã sửa xong/);
+ r.publicStatus=undefined;f.s.render();
+ assert.match(text(f.s),/Chưa xác định/);assert.doesNotMatch(text(f.s),/Đã sửa xong|Đã nghiệm thu/);f.s.unmount();
+});
+for(const [publicStatus,repairProgress] of [[null,null],[undefined,undefined],
+ ['FUTURE',{status:'FUTURE',publishedAt:'2026-11-13T09:30:00Z'}],['ACCEPTED?',{status:'ACCEPTED',publishedAt:'invalid'}]]){
+ test(`Track keeps unknown status for ${String(publicStatus)} even with separate repair progress`,()=>{
+  const {s}=fixture('track',{data:trackData(report({publicStatus,repairProgress}))});
+  assert.match(text(s),/Chưa xác định/);assert.doesNotMatch(text(s),/FUTURE|ACCEPTED|Đã nghiệm thu/);s.unmount();
+ });
+}
+{
+ const file='report-detail';
  for(const [status,label] of [['NOT_STARTED','Chưa sửa'],['IN_PROGRESS','Đang sửa'],['ACCEPTED','Đã nghiệm thu']]){
   test(`${file} displays only the current published repair milestone: ${status}`,()=>{
    const r=report({repairProgress:{status,publishedAt:'2026-11-13T09:30:00Z'}});
-   const {s}=fixture(file,{data:file==='track'?{pages:[{items:[r],nextCursor:null}]}:{report:r}});
+   const {s}=fixture(file,{data:{report:r}});
    assert.match(text(s),new RegExp(label));
-   if(file==='report-detail')assert.match(text(s),/Công bố lúc .*13\/11\/2026/);
+   assert.match(text(s),/Công bố lúc .*13\/11\/2026/);
    s.unmount();
   });
  }
  test(`${file} clears withdrawn progress even when publication history says accepted`,()=>{
   const r=report({repairProgress:{status:'ACCEPTED',publishedAt:'2026-11-13T09:30:00Z'},publicUpdates:[{id:'old',summary:'Đã nghiệm thu',publishedAt:'2026-11-13T09:30:00Z',evidenceIds:[]}]});
-  const f=fixture(file,{data:file==='track'?{pages:[{items:[r],nextCursor:null}]}:{report:r}});
+  const f=fixture(file,{data:{report:r}});
   assert.ok(f.s.nodes().some(n=>n.props.testID==='repair-progress'));
   r.repairProgress=null;f.s.render();
   assert.ok(!f.s.nodes().some(n=>n.props.testID==='repair-progress'));f.s.unmount();
@@ -199,7 +267,7 @@ for(const file of ['track','report-detail']){
  for(const repairProgress of [null,undefined,{status:'FUTURE',publishedAt:'2026-11-13T09:30:00Z'},{status:'ACCEPTED',publishedAt:'invalid'}]){
   test(`${file} has no invented milestone for ${JSON.stringify(repairProgress)}`,()=>{
    const r=report({repairProgress});
-   const {s}=fixture(file,{data:file==='track'?{pages:[{items:[r],nextCursor:null}]}:{report:r}});
+   const {s}=fixture(file,{data:{report:r}});
    assert.ok(!s.nodes().some(n=>n.props.testID==='repair-progress'));s.unmount();
   });
  }

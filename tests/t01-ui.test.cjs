@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const ts=require('typescript');
+const {harness}=require('./helpers/roadfe-screen.cjs');
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r));};
 
@@ -11,6 +12,7 @@ const settle=async()=>{for(let i=0;i<5;i++)await new Promise(r=>setImmediate(r))
 // This is hook logic coverage, not React rendering or Android acceptance.
 function mountSupplement(draft) {
   const report=deferred(),effects=[],states=[];
+  const {parseM12RoutingStatus}=harness().load('src/api/reporterR4Api.ts');
   let gpsRequests=0;
   const state={pendingDraft:null,restoreStartedCommand:async()=>{state.pendingDraft=draft;return draft;}};
   const store=selector=>selector(state);store.getState=()=>state;
@@ -30,7 +32,9 @@ function mountSupplement(draft) {
       if(name.endsWith('/store/reporter'))return {useReporterStore:store,useReporterDraftScope:()=>({key:'fixture-scope',capture:()=>()=>true}),reporterFailureMessage:()=> 'fixture error'};
       if(name.endsWith('/store/uploads'))return {useUploadsStore:selector=>selector({items:[]}),reporterContext:()=>({partition:'fixture'})};
       if(name.endsWith('/store/auth'))return {useAuthStore:auth};
-      if(name.endsWith('/api/reporterApi'))return {getOwnReportReal:()=>report.promise};
+      if(name.endsWith('/api/reporterR4Api'))return {parseM12RoutingStatus};
+      if(name.endsWith('/api/reporterApi'))return {getOwnReportReal:()=>report.promise,
+        getReporterProgressReal:async()=>({reportId:'fixture-report',supplementRequest:null})};
       if(name.endsWith('/api/photoLocation'))return load('src/api/photoLocation.ts');
       if(name.endsWith('/api/uploads'))return {isReporterSession:()=>true};
       if(name.endsWith('/types/position'))return {isZeroCoordinate:()=>false};
@@ -45,7 +49,7 @@ function mountSupplement(draft) {
 for(const coords of [null,{latitude:10,longitude:106,accuracyMeters:5}]) test(`frozen supplement restores ${coords?'coordinates':'null'} with the camera closed`,async()=>{
   const draft={targetReportId:'fixture-report',description:'fixture',photos:[],coords,ifMatch:'"fixture-version"',request:{description:'fixture',evidence:[]}};
   const h=mountSupplement(draft);await settle();
-  h.report.resolve({report:{id:'fixture-report'},etag:'"new-version"'});await settle();
+  h.report.resolve({report:{id:'fixture-report',routingStatus:'UNASSIGNED'},etag:'"new-version"'});await settle();
   const source=fs.readFileSync(path.join(__dirname,'../app/(reporter)/report-supplement.tsx'),'utf8');
   const stateNames=[...source.matchAll(/const \[([^,]+),[^\]]+\] = useState/g)].map(match=>match[1]);
   const index=stateNames.indexOf('coords');assert.ok(index>=0);

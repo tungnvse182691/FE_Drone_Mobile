@@ -3,6 +3,12 @@ const DEFAULT_CAPTURE_GPS = { latitude: 10.77, longitude: 106.7, accuracyMeters:
 
 exports.DEFAULT_CAPTURE_GPS = DEFAULT_CAPTURE_GPS;
 
+// Opt-in fixture for an unassigned Report with a successful, empty W09 read.
+exports.voluntarySupplementReads = (reportId, { report, etag = '"v1"' } = {}) => ({
+  getOwnReportReal: async () => ({ report: { id: reportId, evidence: [], routingStatus: 'UNASSIGNED', ...report }, etag }),
+  getReporterProgressReal: async () => ({ reportId, supplementRequest: null, items: [], completed: 0, total: 0, complete: false }),
+});
+
 exports.validCaptureGpsMock = (fix = { latitude: 10.77, longitude: 106.7, accuracy: 12 }) => ({
   Accuracy: { High: 4, Balanced: 3 },
   getForegroundPermissionsAsync: async () => ({ status: 'granted' }),

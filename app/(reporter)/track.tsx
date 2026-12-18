@@ -148,9 +148,9 @@ export default function ReporterTrackScreen() {
       <AnimatedPressable
         style={styles.reportTouch}
         android_ripple={{ color: reporterAppearance.pressed, foreground: true }}
-        onPress={() =>
-          router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })
-        }
+        onPress={() => {
+          if (inCurrentQuery()) router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } });
+        }}
         accessibilityRole="button"
         accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
       >

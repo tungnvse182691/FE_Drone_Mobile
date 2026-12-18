@@ -1,10 +1,11 @@
-const {cameraDraftFixture}=require('./helpers/reporter-capture-fixture.cjs');
+const {cameraDraftFixture,voluntarySupplementReads}=require('./helpers/reporter-capture-fixture.cjs');
 const {capturePhoto}=require('./helpers/roadfe-screen.cjs');
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {screen,harness,deferred}=require('./helpers/roadfe-screen.cjs');
 const report='app/(reporter)/report.tsx';
 const text=s=>JSON.stringify(s.nodes());
+const supplementApi=voluntarySupplementReads('fixture-report');
 test('RPT restore failure is actionable, retry reads only and empty restore opens form',async()=>{
  const s=screen(report);let count=0;
  s.reporter.useReporterStore.getState().restorePendingDraft=async()=>{if(!count++)throw Error('private detail');return null;};
@@ -49,7 +50,9 @@ test('RPT old restore completion cannot show private draft after account switch'
  s.render();s.h.login('REPORTER','B');s.render();await s.flush();d.resolve({description:'PRIVATE_A',photos:[],coords:null});await s.flush();assert.doesNotMatch(text(s),/PRIVATE_A/);
 });
 test('RPT supplement 412 exposes GET review without rebasing command',async()=>{
- let reads=0;const s=screen('app/(reporter)/report-supplement.tsx',{api:{getOwnReportReal:async()=>{reads++;return {report:{id:'fixture-report',description:'server',createdAt:'2026-10-29',evidence:[]},etag:'"v2"'};}},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
+ let reads=0;
+ const api=voluntarySupplementReads('fixture-report',{report:{description:'server',createdAt:'2026-10-29'},etag:'"v2"'});
+ const s=screen('app/(reporter)/report-supplement.tsx',{api:{...api,getOwnReportReal:async()=>{reads++;return api.getOwnReportReal();}},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
  s.h.login();s.render();await s.flush();s.input('Nội dung bổ sung','Nội dung bổ sung');await capturePhoto(s);await s.flush();
  // Use the real journal/store: a bare status thrown above persistence is not
  // evidence that a first dispatch was definitively rejected by the server.
@@ -61,13 +64,13 @@ test('RPT supplement 412 exposes GET review without rebasing command',async()=>{
 });
 
 for(const page of ['report','report-supplement'])test(`RPT ${page} camera exception shows safe actionable error`,async()=>{
- const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>{throw Error('private path');}});
+ const s=screen(`app/(reporter)/${page}.tsx`,{api:page==='report-supplement'?supplementApi:undefined,pick:async()=>{throw Error('private path');}});
  s.h.login();s.render();await s.flush();await capturePhoto(s,undefined,async()=>{throw Error('private path');});await s.flush();
  assert.match(text(s),/Không chụp được ảnh/);assert.doesNotMatch(text(s),/private path/);assert.equal(s.h.calls.length,0);
 });
 
 test('RPT supplement conflict blocks handler replay until a supported reconciliation decision',async()=>{
- const s=screen('app/(reporter)/report-supplement.tsx',{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
+ const s=screen('app/(reporter)/report-supplement.tsx',{api:supplementApi,pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
  s.h.login();s.render();await s.flush();s.input('Nội dung bổ sung','Thông tin bổ sung');await capturePhoto(s);await s.flush();
  let posts=0;s.h.api.submitReportSupplementReal=async()=>{posts++;throw {status:412,code:'concurrency_conflict'};};
  await s.press('Gửi bổ sung');await s.flush();await s.press('Gửi bổ sung');await s.flush();assert.equal(posts,1);
@@ -124,18 +127,18 @@ test('RPT unknown POST survives store restart with identical body/key and no aut
 });
 
 for(const page of ['report','report-supplement'])test(`RPT ${page} two captures from camera produce two distinct durable photos`,async()=>{
- const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
+ const s=screen(`app/(reporter)/${page}.tsx`,{api:page==='report-supplement'?supplementApi:undefined,pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]})});
  s.h.login();s.render();await s.flush();await capturePhoto(s);await s.flush();await capturePhoto(s);await s.flush();const draft=s.reporter.useReporterStore.getState().pendingDraft;assert.equal(draft.photos.length,2);assert.notEqual(draft.photos[0].uri,draft.photos[1].uri);assert.equal(draft.photos[1].photoLocation,null);
 });
 for(const page of ['report','report-supplement'])test(`RPT ${page} camera permission exception is safely shown`,async()=>{
- const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},modules:{'expo-camera':{CameraView:'CameraView',useCameraPermissions:()=>[{granted:false},async()=>{throw Error('private native error');}]}}});
+ const s=screen(`app/(reporter)/${page}.tsx`,{api:page==='report-supplement'?supplementApi:undefined,modules:{'expo-camera':{CameraView:'CameraView',useCameraPermissions:()=>[{granted:false},async()=>{throw Error('private native error');}]}}});
  s.h.login();s.render();await s.flush();if(page==='report')await s.press('Cấp quyền');else await s.tap('add-photo');await s.flush();assert.match(text(s),/Không mở được camera/);assert.doesNotMatch(text(s),/private native error/);
 });
 
 for(const page of ['report','report-supplement'])test(`takeover ${page} third capture allocates no media and removed primary can be retaken`,async()=>{
  const {mediaRuntime}=require('./helpers/reporter-media.cjs');let sealed=0;
  const r=mediaRuntime({autoSources:true});r.modules['./reporterMediaVault']={sealReporterPhoto:async()=>{sealed++;return undefined;}};
- const s=screen(`app/(reporter)/${page}.tsx`,{api:{getOwnReportReal:async()=>({report:{id:'fixture-report',evidence:[]},etag:'"v1"'})},pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]}),modules:{'../../src/api/reporterLocalMedia':r.load()}});
+ const s=screen(`app/(reporter)/${page}.tsx`,{api:page==='report-supplement'?supplementApi:undefined,pick:async()=>({canceled:false,assets:[{uri:'content://test-provider/a.jpg',name:'a.jpg',mimeType:'image/jpeg'}]}),modules:{'../../src/api/reporterLocalMedia':r.load()}});
  s.h.login();s.render();await s.flush();await capturePhoto(s);await s.flush();
  assert.equal(sealed,0);const before=[...r.files.keys()];
  await capturePhoto(s);await s.flush();const afterTwo=[...r.files.keys()];await capturePhoto(s);await s.flush();assert.equal(sealed,0);assert.deepEqual([...r.files.keys()],afterTwo);
