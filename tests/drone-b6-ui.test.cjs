@@ -2,6 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { DatabaseSync } = require('node:sqlite');
 const { drone, id } = require('./package45-drone.test.cjs');
 const { harness, deferred, screen } = require('./helpers/roadfe-screen.cjs');
 const { originalMp4Bytes } = require('./helpers/drone-b6-original-mp4.cjs');
@@ -94,6 +95,29 @@ function missionDetailFixture(overrides = {}) {
     },
     etag: '"v1"',
   };
+}
+
+function responseJournalFixture(t, { os = 'android', environment = 'bare', afterWrite } = {}) {
+  const disk = new DatabaseSync(':memory:');
+  t.after(() => disk.close());
+  disk.exec('CREATE TABLE local_draft(id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
+  const h = harness({ modules: {
+    'expo-constants': { __esModule: true, default: { executionEnvironment: environment }, ExecutionEnvironment: { StoreClient: 'storeClient' } },
+    'react-native': { Platform: { OS: os, select: choices => choices[os] } },
+    '../offline/database': {
+      initDatabase: async () => {},
+      openDatabase: () => ({
+        getAllAsync: async (sql, ...args) => disk.prepare(sql).all(...args),
+        runAsync: async (sql, ...args) => {
+          const result = disk.prepare(sql).run(...args);
+          afterWrite?.();
+          return result;
+        },
+      }),
+    },
+  } });
+  h.login('DRONE_OPERATOR', id(1));
+  return h.load('src/api/droneB6Journal.ts');
 }
 
 test('P0-05 Home: loads M15 B6 missions, keeps duplicate names distinct by (projectId, missionId), navigates to B6 requests & detail, no fallback on error', async () => {
@@ -293,8 +317,9 @@ test('P0-05 Request Detail B6: missing projectId/missionId guides back without i
   s.unmount();
 });
 
-test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLINE + opens survey-map with BOTH projectId and missionId', async () => {
+test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLINE + opens survey-map with BOTH projectId and missionId', async (t) => {
   const routes = [];
+  const journal = responseJournalFixture(t);
   const acceptDeferred = deferred();
   const m17Calls = [];
   let m16Calls = 0;
@@ -314,6 +339,7 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
         }),
       },
       modules: {
+        '../../src/api/droneB6Journal': journal,
         '../../src/api/droneB6Api': {
           DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
           getDroneMissionDetailM16: async (p, m) => {
@@ -339,6 +365,8 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
             return { items: [{ droneId: DRONE_ID, displayName: 'M350 RTK · 26' }], nextCursor: null };
           },
           respondToDroneMissionM17: async (p, m, input) => {
+            const saved = await journal.openDroneB6ResponseJournal({ projectId: p, missionId: m }, () => {}).readResponse();
+            assert.deepEqual(saved, { state: 'PENDING', request: { ...input } });
             m17Calls.push({ p, m, input });
             return acceptDeferred.promise;
           },
@@ -400,7 +428,7 @@ test('P0-05 Request Detail B6: M16 + M32 + M17 ACCEPT (double-tap safe) + DECLIN
 
   missionState = 'IN_PROGRESS';
   acceptDeferred.resolve({
-    data: { missionId: M1, routeId: ROUTE_ID, legs: [], state: 'IN_PROGRESS', version: 'v2' },
+    data: { missionId: M1, routeId: ROUTE_ID, legs: [], state: 'ACCEPTED', version: 'v2', droneId: DRONE_ID },
     etag: '"v2"',
   });
   await s.flush();
@@ -984,8 +1012,9 @@ test('P0-05 D-06c1 & D-06c2 UI in Upload B6 mode: REPLACE_VIDEO attaches a new o
   sSubLeg.unmount();
 });
 
-test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuses Idempotency-Key after UNKNOWN_OUTCOME lost response', async () => {
+test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuses Idempotency-Key after UNKNOWN_OUTCOME lost response', async (t) => {
   const m17Calls = [];
+  const journal = responseJournalFixture(t);
   let failOnce = true;
 
   const s = drone(
@@ -994,6 +1023,7 @@ test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuse
     {
       params: { projectId: P2, missionId: M2 },
       modules: {
+        '../../src/api/droneB6Journal': journal,
         '../../src/api/droneB6Api': {
           DRONE_B6_INTEGRATION_STATUS: 'MOCK_ONLY_B6',
           getDroneMissionDetailM16: async () => missionDetailFixture({ missionId: M2 }),
@@ -1039,11 +1069,214 @@ test('P0-05 Request Detail B6: M17 DECLINE sends droneId:null + reason and reuse
   assert.match(allText(s), /Mất phản hồi/);
 
   // Retry must reuse the exact same Idempotency-Key
-  await s.tap('b6-decline-mission');
+  assert.ok(!s.nodes().some(node => node.props?.testID === 'b6-open-decline' || node.props?.testID === 'b6-accept-mission'));
+  await s.tap('b6-reconcile-response');
   await s.flush();
   assert.equal(m17Calls.length, 2);
   assert.equal(m17Calls[1].idempotencyKey, m17Calls[0].idempotencyKey, 'Retry after UNKNOWN_OUTCOME must reuse Idempotency-Key');
   s.unmount();
+});
+
+const savedDecline = {
+  decision: 'DECLINE', droneId: null, reason: 'Gió giật mạnh', ifMatch: '"v1"', idempotencyKey: id(17),
+};
+
+function responseScreen(journal, api) {
+  return drone('request-detail', {}, {
+    params: { projectId: P1, missionId: M1 },
+    modules: {
+      '../../src/api/droneB6Journal': journal,
+      '../../src/api/droneB6Api': {
+        getDroneMissionDetailM16: async () => missionDetailFixture(),
+        listEligibleDronesM32: async () => ({ items: [{ droneId: DRONE_ID, displayName: 'Thiết bị' }], nextCursor: null }),
+        getDroneMissionCoverageM19: async () => ({ missionId: M1, legs: [], missingIntervals: [], complete: false }),
+        classifyDroneB6WriteError: (error) => ({ kind: error.status ? 'REJECTED' : 'UNKNOWN_OUTCOME', status: error.status, message: error.message }),
+        ...api,
+      },
+    },
+  });
+}
+
+for (const [description, options] of [['Expo Go', { environment: 'storeClient' }], ['web', { os: 'web' }]]) {
+  test(`M17 requires a durable response journal on ${description}`, async (t) => {
+    const journal = responseJournalFixture(t, options);
+    const responses = [];
+    const s = responseScreen(journal, {
+      respondToDroneMissionM17: async (_p, _m, input) => { responses.push(input); },
+    });
+    t.after(() => s.unmount());
+    s.render();
+    await s.flush();
+    await s.tap('b6-open-decline');
+    await s.flush();
+    s.nodes().find((node) => node.props?.testID === 'b6-decline-reason-input').props.onChangeText(savedDecline.reason);
+    await s.flush();
+    await s.tap('b6-decline-mission');
+    await s.flush();
+    assert.deepEqual(responses, []);
+    assert.match(allText(s), /chưa thể lưu phản hồi/i);
+  });
+}
+
+test('M17 carries the same saved response through denied M16, denied replay and a restart', async (t) => {
+  const journal = responseJournalFixture(t);
+  const saved = journal.openDroneB6ResponseJournal({ projectId: P1, missionId: M1 }, () => {});
+  await saved.saveResponse({ state: 'PENDING', request: savedDecline });
+  const responses = [];
+  let allowRead = true;
+  let allowRespond = false;
+  let restoreRead = false;
+  const openScreen = () => responseScreen(journal, {
+    getDroneMissionDetailM16: async () => {
+      if (!allowRead) {
+        if (restoreRead) allowRead = true;
+        throw Object.assign(new Error('Quyền truy cập đã thay đổi'), { status: 403 });
+      }
+      return missionDetailFixture();
+    },
+    respondToDroneMissionM17: async (_p, _m, request) => {
+      responses.push(request);
+      if (!allowRespond) throw Object.assign(new Error('Quyền phản hồi đã thay đổi'), { status: 404 });
+      return { data: { missionId: M1, state: 'DECLINED', version: 'v2' }, etag: '"v2"' };
+    },
+  });
+  const s = openScreen();
+  s.render();
+  await s.flush();
+  allowRead = false;
+  restoreRead = true;
+  await s.tap('b6-reconcile-response');
+  await s.flush();
+  assert.deepEqual(responses, []);
+  assert.deepEqual(await saved.readResponse(), { state: 'PENDING', request: savedDecline });
+  await s.tap('b6-reconcile-response');
+  await s.flush();
+  assert.deepEqual(responses, [savedDecline]);
+  assert.deepEqual(await saved.readResponse(), { state: 'PENDING', request: savedDecline });
+  s.unmount();
+
+  const restarted = openScreen();
+  t.after(() => restarted.unmount());
+  allowRespond = true;
+  restarted.render();
+  await restarted.flush();
+  await restarted.tap('b6-reconcile-response');
+  await restarted.flush();
+  assert.deepEqual(responses, [savedDecline, savedDecline]);
+  assert.deepEqual(await saved.readResponse(), { state: 'ACCEPTED', request: savedDecline });
+});
+
+test('M17 checks an exact receipt after M16 has moved beyond OFFERED', async (t) => {
+  const journal = responseJournalFixture(t);
+  const saved = journal.openDroneB6ResponseJournal({ projectId: P1, missionId: M1 }, () => {});
+  await saved.saveResponse({ state: 'PENDING', request: savedDecline });
+  const responses = [];
+  let detailMissionId = M1;
+  let receiptMissionId = M2;
+  const s = responseScreen(journal, {
+    getDroneMissionDetailM16: async () => {
+      const detail = missionDetailFixture({ missionId: detailMissionId, state: 'DECLINED' });
+      detailMissionId = M1;
+      return detail;
+    },
+    respondToDroneMissionM17: async (_p, _m, request) => {
+      responses.push(request);
+      return { data: { missionId: receiptMissionId, state: 'DECLINED', version: 'v2' }, etag: '"v2"' };
+    },
+  });
+  t.after(() => s.unmount());
+  s.render();
+  await s.flush();
+  assert.deepEqual(await saved.readResponse(), { state: 'PENDING', request: savedDecline });
+  detailMissionId = M2;
+  await s.tap('b6-reconcile-response');
+  await s.flush();
+  assert.deepEqual(responses, []);
+  assert.deepEqual(await saved.readResponse(), { state: 'PENDING', request: savedDecline });
+  await s.tap('b6-reconcile-response');
+  await s.flush();
+  assert.deepEqual(await saved.readResponse(), { state: 'PENDING', request: savedDecline });
+  receiptMissionId = M1;
+  await s.tap('b6-reconcile-response');
+  await s.flush();
+  assert.deepEqual(responses, [savedDecline, savedDecline]);
+  assert.deepEqual(await saved.readResponse(), { state: 'ACCEPTED', request: savedDecline });
+});
+
+test('M17 leaves a just-persisted command pending if the session changes before POST', async (t) => {
+  let s;
+  const journal = responseJournalFixture(t, { afterWrite: () => s.h.logout() });
+  const postRequests = [];
+  s = responseScreen(journal, {
+    respondToDroneMissionM17: async (_p, _m, request) => { postRequests.push(request); },
+  });
+  t.after(() => s.unmount());
+  s.render();
+  await s.flush();
+  await s.tap('b6-open-decline');
+  await s.flush();
+  s.nodes().find((node) => node.props?.testID === 'b6-decline-reason-input').props.onChangeText(savedDecline.reason);
+  await s.flush();
+  await s.tap('b6-decline-mission');
+  await s.flush();
+  const saved = await journal.openDroneB6ResponseJournal({ projectId: P1, missionId: M1 }, () => {}).readResponse();
+  assert.equal(saved?.state, 'PENDING');
+  assert.equal(saved?.request.reason, savedDecline.reason);
+  assert.deepEqual(postRequests, []);
+});
+
+test('M16 detail dates use Vietnam local time across midnight', async (t) => {
+  const timezone = process.env.TZ;
+  process.env.TZ = 'UTC';
+  t.after(() => { if (timezone === undefined) delete process.env.TZ; else process.env.TZ = timezone; });
+  const s = responseScreen(responseJournalFixture(t), {
+    getDroneMissionDetailM16: async () => missionDetailFixture({
+      assignedAt: '2026-12-17T17:30:00Z', acceptedAt: '2026-12-17T18:45:00Z', dueAt: null, firstSubmittedAt: 'invalid',
+    }),
+  });
+  t.after(() => s.unmount());
+  s.render();
+  await s.flush();
+  assert.match(allText(s), /18\/12\/2026 00:30/);
+  assert.match(allText(s), /18\/12\/2026 01:45/);
+  assert.match(allText(s), /Hạn hoàn thành\nChưa có hạn/);
+  assert.match(allText(s), /Nộp đủ lần đầu\nChưa có dữ liệu/);
+});
+
+test('M16 position plan groups equal chainage and keeps each upload bound to its leg', async (t) => {
+  const centerLegId = id(308);
+  const legs = [
+    { legId: LEG3_ID, fromM: 0, toM: 10, stripId: 'RIGHT_EDGE' },
+    { legId: centerLegId, fromM: 10, toM: 22, stripId: 'CENTER' },
+    { legId: SUBLEG_ID, fromM: 3, toM: 5, stripId: 'LEFT_EDGE', parentLegId: LEG1_ID },
+    { legId: LEG1_ID, fromM: 0, toM: 10, stripId: 'LEFT_EDGE' },
+  ];
+  const s = responseScreen(responseJournalFixture(t), {
+    getDroneMissionDetailM16: async () => missionDetailFixture({ state: 'IN_PROGRESS', planMode: 'MISSION_POSITIONS', legs }),
+  });
+  t.after(() => s.unmount());
+  s.render();
+  await s.flush();
+  const nodes = s.nodes();
+  const groups = nodes.filter((node) => node.props?.testID === 'b6-position-group');
+  assert.equal(groups.length, 2);
+  assert.deepEqual(nodes.filter((node) => node.props?.testID?.startsWith('b6-select-leg-')).map((node) => node.props.testID),
+    [LEG1_ID, SUBLEG_ID, LEG3_ID, centerLegId].map(legId => `b6-select-leg-${legId}`));
+  assert.match(allText(s), /Lý trình 0–10 m[\s\S]*Mép trái[\s\S]*Chặng con bổ sung[\s\S]*Mép phải[\s\S]*Lý trình 10–22 m[\s\S]*Giữa đường/);
+  await s.tap(`b6-attach-leg-${SUBLEG_ID}`);
+  assert.equal(s.nav.at(-1).params.legId, SUBLEG_ID);
+  assert.equal(s.nav.at(-1).params.parentLegId, LEG1_ID);
+  assert.equal(s.nav.at(-1).params.uploadTargetId, UPLOAD_TARGET_ID);
+
+  const legacy = responseScreen(responseJournalFixture(t), {
+    getDroneMissionDetailM16: async () => missionDetailFixture({ state: 'IN_PROGRESS', planMode: null, legs }),
+  });
+  t.after(() => legacy.unmount());
+  legacy.render();
+  await legacy.flush();
+  assert.equal(legacy.nodes().filter((node) => node.props?.testID === 'b6-position-group').length, 0);
+  assert.deepEqual(legacy.nodes().filter((node) => node.props?.testID?.startsWith('b6-select-leg-')).map((node) => node.props.testID),
+    legs.map(({ legId }) => `b6-select-leg-${legId}`));
 });
 
 test('P0-05 Survey Map B6: renders 2 open edge LineStrings for 9km route, leg highlight, M19 gaps, and readable fallbackSummary without accessPoint', async () => {

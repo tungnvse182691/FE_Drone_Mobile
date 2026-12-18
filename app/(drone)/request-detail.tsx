@@ -42,25 +42,14 @@ import {
   buildDroneMapFallbackSummary,
   buildDroneTwoEdgeGeometry,
   buildLegNavigationTarget,
+  droneB6PositionLabel,
   droneB6StripLabel,
+  groupDroneB6Legs,
 } from '../../src/api/droneB6Geometry';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { displayCode } from '../../src/utils/display-code';
 import { warmColors as colors, radius, spacing, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
 const B6_OFFERED_STATES = new Set(['OFFERED', 'ASSIGNED', 'REASSIGNED']);
-
-function reconcileB6ResponseWithMission(
-  detail: DroneMissionDetailM16,
-  request: DroneMissionResponseInputM17,
-): 'PENDING' | 'ACCEPTED' | 'REJECTED' {
-  const state = detail.state?.toUpperCase();
-  if (B6_OFFERED_STATES.has(state)) return 'PENDING';
-  if (request.decision === 'ACCEPT' && (state === 'ACCEPTED' || state === 'IN_PROGRESS')) {
-    if (!detail.droneId || !request.droneId || detail.droneId === request.droneId) return 'ACCEPTED';
-  }
-  if (request.decision === 'DECLINE' && state === 'DECLINED') return 'ACCEPTED';
-  return 'REJECTED';
-}
 
 function b6MissionStateLabel(state: string): string {
   const key = state?.toUpperCase();
@@ -84,7 +73,10 @@ function formatOptionalDateTime(iso: string | null | undefined, emptyText: strin
   if (!iso) return emptyText;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return emptyText;
-  return `${parsed.toLocaleDateString('vi-VN')} ${parsed.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
+  const timeZone = 'Asia/Ho_Chi_Minh';
+  const date = parsed.toLocaleDateString('vi-VN', { timeZone });
+  const time = parsed.toLocaleTimeString('vi-VN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  return `${date} ${time}`;
 }
 
 export default function DroneRequestDetailScreen() {
@@ -116,7 +108,7 @@ export default function DroneRequestDetailScreen() {
   const [b6ActionNotice, setB6ActionNotice] = useState<string | null>(null);
   const [b6Submitting, setB6Submitting] = useState(false);
   const b6SubmittingLock = useRef(false);
-  const b6PendingResponse = useRef<{ scopeKey: string | null; request: DroneMissionResponseInputM17 } | null>(null);
+  const [b6PendingResponseScope, setB6PendingResponseScope] = useState<string | null>(null);
   const b6Serial = useRef(0);
   const [b6RecoveryLegs, setB6RecoveryLegs] = useState<string[]>([]);
   const [b6Preview, setB6Preview] = useState<{ legId: string; clipId: string; videoFileId: string; legTitle: string } | null>(null);
@@ -173,13 +165,15 @@ export default function DroneRequestDetailScreen() {
       setB6ResponseSheet(null);
       setB6ActionError(null);
       setB6ActionNotice(null);
-      b6PendingResponse.current = null;
+      setB6Submitting(false);
+      setB6PendingResponseScope(null);
       b6LoadedScope.current = b6Scope.key;
     }
     setB6DetailScope(b6Scope.key);
     try {
       const detail = await getDroneMissionDetailM16(b6ProjectId, b6MissionId);
       if (!isCurrent() || request !== b6Serial.current) return;
+      if (detail.data.missionId !== b6MissionId) throw new Error('b6_mission_mismatch');
       setB6Mission(detail.data);
       setB6Etag(detail.etag);
       setB6SelectedLegId((prev) =>
@@ -201,8 +195,6 @@ export default function DroneRequestDetailScreen() {
         if (!isCurrent() || request !== b6Serial.current) return;
         setB6RecoveryLegs(recovered.filter((legId) => legId !== null));
       }
-      let pendingResponse: DroneMissionResponseInputM17 | null =
-        b6PendingResponse.current?.scopeKey === b6Scope.key ? b6PendingResponse.current.request : null;
       if (hasNativeDroneB6Journal) {
         const responseJournal = openDroneB6ResponseJournal({ projectId: b6ProjectId, missionId: b6MissionId }, () => {
           if (!isCurrent() || request !== b6Serial.current) throw new Error('b6_response_scope_changed');
@@ -210,35 +202,18 @@ export default function DroneRequestDetailScreen() {
         try {
           const saved = await responseJournal.readResponse();
           if (!isCurrent() || request !== b6Serial.current) return;
-          if (saved?.state === 'PENDING') {
-            const outcome = reconcileB6ResponseWithMission(detail.data, saved.request);
-            if (outcome === 'PENDING') {
-              pendingResponse = saved.request;
-              b6PendingResponse.current = { scopeKey: b6Scope.key, request: saved.request };
-              if (saved.request.decision === 'ACCEPT' && saved.request.droneId) {
-                setB6SelectedDroneId(saved.request.droneId);
-              } else if (saved.request.decision === 'DECLINE' && saved.request.reason) {
-                setB6DeclineReason(saved.request.reason);
-              }
-            } else {
-              await responseJournal.saveResponse({ state: outcome, request: saved.request });
-              if (!isCurrent() || request !== b6Serial.current) return;
-              pendingResponse = null;
-              b6PendingResponse.current = null;
-            }
+          const pending = saved?.state === 'PENDING' ? saved.request : null;
+          setB6PendingResponseScope(pending ? b6Scope.key : null);
+          setB6SelectedDroneId(pending?.droneId ?? null);
+          if (pending?.decision === 'DECLINE') {
+            setB6DeclineReason(pending.reason ?? '');
           }
         } catch {
-          // Keep in-memory state if native journal is unavailable
-        }
-      } else if (pendingResponse) {
-        const outcome = reconcileB6ResponseWithMission(detail.data, pendingResponse);
-        if (outcome !== 'PENDING') {
-          pendingResponse = null;
-          b6PendingResponse.current = null;
+          // Mission detail can still be read when local response storage is unavailable.
         }
       }
+      if (!isCurrent() || request !== b6Serial.current) return;
       if (B6_OFFERED_STATES.has(detail.data.state?.toUpperCase())) {
-        if (!pendingResponse) setB6SelectedDroneId(null);
         void loadB6Drones(null, request);
       }
       try {
@@ -285,131 +260,114 @@ export default function DroneRequestDetailScreen() {
     return clip?.clipId === b6Preview.clipId && clip.videoFileId === b6Preview.videoFileId;
   }, [b6Scope.capture, b6Preview, b6ProjectId, b6MissionId]);
 
-  const handleB6Respond = async (decision: 'ACCEPT' | 'DECLINE') => {
+  const handleB6Respond = async (decision?: 'ACCEPT' | 'DECLINE') => {
     const isCurrent = b6Scope.capture();
     if (b6SubmittingLock.current || !b6Mission || b6DetailScope !== b6Scope.key || !isCurrent()) return;
-    if (!B6_OFFERED_STATES.has(b6Mission.state.toUpperCase())) return;
-    if (b6PendingResponse.current?.scopeKey !== b6Scope.key) b6PendingResponse.current = null;
+    if (decision && b6Mission.state.toUpperCase() !== 'OFFERED') return;
     const droneId = decision === 'ACCEPT' ? b6SelectedDroneId : null;
     const reason = decision === 'DECLINE' ? b6DeclineReason.trim() : null;
 
     b6SubmittingLock.current = true;
-    let responseJournal: ReturnType<typeof openDroneB6ResponseJournal> | null = null;
+    setB6Submitting(true);
+    setB6ActionError(null);
+    setB6ActionNotice(null);
     let releaseJournal: (() => void) | null = null;
-    let journalReady = false;
-    let previous = b6PendingResponse.current?.request ?? null;
 
     try {
-      if (hasNativeDroneB6Journal) {
-        try {
-          responseJournal = openDroneB6ResponseJournal({ projectId: b6ProjectId, missionId: b6MissionId }, () => {
-            if (!isCurrent()) throw new Error('b6_response_scope_changed');
-          });
-          releaseJournal = responseJournal.acquire();
-          const saved = await responseJournal.readResponse();
-          if (!isCurrent()) return;
-          journalReady = true;
-          if (saved?.state === 'PENDING') {
-            previous = saved.request;
-            b6PendingResponse.current = { scopeKey: b6Scope.key, request: saved.request };
-          }
-        } catch (err) {
-          releaseJournal?.();
-          releaseJournal = null;
-          if (err instanceof DroneB6JournalError && err.message === 'b6_journal_unavailable') {
-            responseJournal = null;
-          } else if (err instanceof DroneB6JournalError && err.message === 'b6_journal_busy') {
-            return;
-          } else {
-            if (!isCurrent()) return;
-            setB6ActionError('Không đọc được trạng thái phản hồi đã lưu trên máy. Vui lòng thử lại.');
-            return;
-          }
-        }
-      }
+      const responseJournal = openDroneB6ResponseJournal({ projectId: b6ProjectId, missionId: b6MissionId }, () => {
+        if (!isCurrent()) throw new DroneB6JournalError('b6_journal_scope_changed');
+      });
+      releaseJournal = responseJournal.acquire();
+      const saved = await responseJournal.readResponse();
+      if (!isCurrent()) return;
+      const previous = saved?.state === 'PENDING' ? saved.request : null;
+      setB6PendingResponseScope(previous ? b6Scope.key : null);
 
-      if (previous && (previous.decision !== decision || previous.droneId !== droneId || previous.reason !== reason)) {
-        setB6ActionError('Vui lòng kiểm tra lại chuyến bay trước khi gửi một phản hồi khác.');
-        return;
-      }
-      if (!previous && !isDroneB6MissionEtag(b6Etag)) {
-        setB6ActionError('Chưa xác nhận được phiên bản chuyến bay. Vui lòng thử lại sau khi tải chi tiết.');
-        await loadB6Mission();
-        return;
-      }
-      if (decision === 'ACCEPT' && !previous && !b6Drones.some(drone => drone.droneId === droneId)) {
-        setB6ActionError('Vui lòng chọn máy bay hợp lệ trước khi nhận chuyến bay.');
-        return;
-      }
-      if (decision === 'DECLINE' && !b6DeclineReason.trim()) {
-        setB6ActionError('Vui lòng nhập lý do từ chối chuyến bay.');
-        return;
-      }
-      if (decision === 'DECLINE' && b6DeclineReason.trim().length > 1000) {
-        setB6ActionError('Lý do từ chối tối đa 1.000 ký tự.');
+      if (previous && decision) {
+        setB6ResponseSheet(null);
+        setB6ActionError('Vui lòng đối soát phản hồi đã lưu trước khi gửi phản hồi khác.');
         return;
       }
 
-      setB6Submitting(true);
-      setB6ActionError(null);
-      setB6ActionNotice(null);
-
+      let request: DroneMissionResponseInputM17;
       if (previous) {
-        const latest = await getDroneMissionDetailM16(b6ProjectId, b6MissionId);
-        if (!isCurrent()) return;
-        const outcome = reconcileB6ResponseWithMission(latest.data, previous);
-        if (outcome !== 'PENDING') {
-          if (journalReady && responseJournal) {
-            await responseJournal.saveResponse({ state: outcome, request: previous }).catch(() => {});
-          }
-          b6PendingResponse.current = null;
+        try {
+          const latest = await getDroneMissionDetailM16(b6ProjectId, b6MissionId);
           if (!isCurrent()) return;
-          setB6ResponseSheet(null);
-          if (outcome === 'ACCEPTED') {
-            setB6ActionNotice(previous.decision === 'ACCEPT' ? 'Đã nhận chuyến bay.' : 'Đã từ chối chuyến bay.');
-          } else {
-            setB6ActionError('Trạng thái chuyến bay đã thay đổi trên máy chủ.');
-          }
+          if (latest.data.missionId !== b6MissionId) throw new Error('b6_mission_mismatch');
+        } catch {
+          if (!isCurrent()) return;
+          setB6ActionError('Chưa thể kiểm tra phản hồi đã lưu. Vui lòng tải lại chi tiết chuyến bay.');
           await loadB6Mission();
           return;
         }
-      }
-
-      const request: DroneMissionResponseInputM17 = previous ?? {
-        decision, droneId, reason, ifMatch: b6Etag, idempotencyKey: uuidv4(),
-      };
-      if (!previous && journalReady && responseJournal) {
+        request = previous;
+      } else {
+        if (!decision) return;
+        if (!isDroneB6MissionEtag(b6Etag)) {
+          setB6ActionError('Chưa xác nhận được phiên bản chuyến bay. Vui lòng thử lại sau khi tải chi tiết.');
+          await loadB6Mission();
+          return;
+        }
+        if (decision === 'ACCEPT' && !b6Drones.some(drone => drone.droneId === droneId)) {
+          setB6ActionError('Vui lòng chọn máy bay hợp lệ trước khi nhận chuyến bay.');
+          return;
+        }
+        if (decision === 'DECLINE' && !reason) {
+          setB6ActionError('Vui lòng nhập lý do từ chối chuyến bay.');
+          return;
+        }
+        if (reason && reason.length > 1000) {
+          setB6ActionError('Lý do từ chối tối đa 1.000 ký tự.');
+          return;
+        }
+        request = { decision, droneId, reason, ifMatch: b6Etag, idempotencyKey: uuidv4() };
         await responseJournal.saveResponse({ state: 'PENDING', request });
+        if (!isCurrent()) return;
+        setB6PendingResponseScope(b6Scope.key);
+        setB6ResponseSheet(null);
       }
-      b6PendingResponse.current = { scopeKey: b6Scope.key, request };
 
-      await respondToDroneMissionM17(b6ProjectId, b6MissionId, request);
-      if (journalReady && responseJournal) {
-        await responseJournal.saveResponse({ state: 'ACCEPTED', request }).catch(() => {});
+      let receipt: Awaited<ReturnType<typeof respondToDroneMissionM17>>;
+      try {
+        receipt = await respondToDroneMissionM17(b6ProjectId, b6MissionId, request);
+      } catch (err) {
+        if (!isCurrent()) return;
+        const result = classifyDroneB6WriteError(err);
+        // The server checks access before looking up the original receipt.
+        const operationRejected = result.kind === 'PRECONDITION_FAILED' || result.status === 422 ||
+          (result.status === 409 && result.code === 'invalid_state');
+        if (operationRejected) {
+          await responseJournal.saveResponse({ state: 'REJECTED', request });
+          if (!isCurrent()) return;
+          setB6PendingResponseScope(null);
+        }
+        setB6ActionError(result.message);
+        await loadB6Mission();
+        return;
       }
-      b6PendingResponse.current = null;
       if (!isCurrent()) return;
+      const expectedState = request.decision === 'ACCEPT' ? 'ACCEPTED' : 'DECLINED';
+      if (receipt?.data?.missionId !== b6MissionId || receipt.data.state !== expectedState ||
+          (receipt.data.droneId ?? null) !== request.droneId || !isDroneB6MissionEtag(receipt.etag)) {
+        setB6ActionError('Chưa xác nhận được phản hồi từ máy chủ. Vui lòng thử đối soát lại.');
+        await loadB6Mission();
+        return;
+      }
+      await responseJournal.saveResponse({ state: 'ACCEPTED', request });
+      if (!isCurrent()) return;
+      setB6PendingResponseScope(null);
       setB6ResponseSheet(null);
-      setB6ActionNotice(decision === 'ACCEPT' ? 'Đã nhận chuyến bay.' : 'Đã từ chối chuyến bay.');
+      setB6ActionNotice(request.decision === 'ACCEPT' ? 'Đã nhận chuyến bay.' : 'Đã từ chối chuyến bay.');
       await loadB6Mission();
     } catch (err) {
-      const classified = classifyDroneB6WriteError(err);
-      const pendingReq = b6PendingResponse.current?.request;
-      if (classified.kind !== 'UNKNOWN_OUTCOME') {
-        if (pendingReq && journalReady && responseJournal) {
-          await responseJournal.saveResponse({ state: 'REJECTED', request: pendingReq }).catch(() => {});
-        }
-        b6PendingResponse.current = null;
-      }
       if (!isCurrent()) return;
-      setB6ActionError(classified.message);
-      if (classified.kind === 'PRECONDITION_FAILED' || classified.kind === 'UNKNOWN_OUTCOME' || classified.status === 403) {
-        await loadB6Mission();
-      }
+      if (err instanceof DroneB6JournalError && err.message === 'b6_journal_busy') return;
+      setB6ActionError('Chưa thể lưu phản hồi trên thiết bị. Vui lòng thử lại.');
     } finally {
       releaseJournal?.();
       b6SubmittingLock.current = false;
-      setB6Submitting(false);
+      if (isCurrent()) setB6Submitting(false);
     }
   };
 
@@ -469,13 +427,16 @@ export default function DroneRequestDetailScreen() {
   }
 
   const canRespond = Boolean(
-    b6Mission && ['OFFERED', 'ASSIGNED', 'REASSIGNED'].includes(b6Mission.state?.toUpperCase()),
+    b6Mission?.state?.toUpperCase() === 'OFFERED',
   );
+  const hasPendingResponse = Boolean(b6Scope.key && b6PendingResponseScope === b6Scope.key);
+  const canStartResponse = canRespond && !hasPendingResponse;
   const isDeclinedOrCancelled = Boolean(
     b6Mission && ['DECLINED', 'CANCELLED'].includes(b6Mission.state?.toUpperCase()),
   );
   const { submitted, checked } = b6Mission ? getDroneB6ClipCounts(b6Mission, b6Coverage) : { submitted: 0, checked: 0 };
   const totalLegs = b6Mission?.legs.length ?? 0;
+  const hasPositionPlan = b6Mission?.planMode === 'MISSION_POSITIONS';
   const selectedDroneName = b6Mission?.droneName?.trim()
     || (canRespond && b6Drones.find(drone => drone.droneId === b6SelectedDroneId)?.displayName)
     || (canRespond ? 'Chưa chọn' : 'Chưa có tên thiết bị');
@@ -728,7 +689,7 @@ export default function DroneRequestDetailScreen() {
           </Card>
 
           {/* Response card (Preview lines 2316–2335) */}
-          {canRespond ? (
+          {canStartResponse ? (
             <Card style={styles.scopeCard}>
               <Text style={[typography.titleMd, styles.sectionTitle]}>Phản hồi chuyến bay</Text>
               <AnimatedPressable testID="b6-pick-equipment" accessibilityRole="button" disabled={b6Submitting}
@@ -765,7 +726,15 @@ export default function DroneRequestDetailScreen() {
             </Card>
           ) : null}
 
-          {canRespond && b6ResponseSheet === 'equipment' && (
+          {hasPendingResponse && (
+            <Card style={styles.scopeCard}>
+              <AnimatedPressable testID="b6-reconcile-response" accessibilityRole="button"
+                disabled={b6Submitting} onPress={() => void handleB6Respond()} style={styles.b6SecondaryBtn}>
+                <Text style={styles.b6SecondaryBtnText}>{b6Submitting ? 'Đang đối soát…' : 'Đối soát phản hồi'}</Text>
+              </AnimatedPressable>
+            </Card>
+          )}
+          {canStartResponse && b6ResponseSheet === 'equipment' && (
             <DroneSheet title="Chọn thiết bị bay" testID="b6-equipment-sheet" onClose={() => setB6ResponseSheet(null)}>
               {b6Drones.map(droneItem => {
                 const selected = b6SelectedDroneId === droneItem.droneId;
@@ -794,7 +763,7 @@ export default function DroneRequestDetailScreen() {
               )}
             </DroneSheet>
           )}
-          {canRespond && b6ResponseSheet === 'decline' && (
+          {canStartResponse && b6ResponseSheet === 'decline' && (
             <DroneSheet title="Từ chối chuyến bay" testID="b6-decline-sheet" onClose={() => { if (!b6Submitting) setB6ResponseSheet(null); }}>
               <Text style={styles.techNote}>Nhập lý do để xác nhận từ chối chuyến bay.</Text>
               <TextInput testID="b6-decline-reason-input" value={b6DeclineReason} onChangeText={setB6DeclineReason}
@@ -808,7 +777,7 @@ export default function DroneRequestDetailScreen() {
               </AnimatedPressable>
             </DroneSheet>
           )}
-          {b6ActionError && b6ResponseSheet !== 'decline' ? (
+          {b6ActionError && (!canStartResponse || b6ResponseSheet !== 'decline') ? (
             <Card style={styles.scopeCard}>
               <Text accessibilityRole="alert" style={styles.infoText}>{b6ActionError}</Text>
             </Card>
@@ -837,100 +806,117 @@ export default function DroneRequestDetailScreen() {
             {recoveryLegId && !b6Mission.legs.some(leg => leg.legId === recoveryLegId) ? (
               <Text style={styles.techNote}>Chặng đã lưu không còn trong chuyến hiện tại. Tiến trình trên máy vẫn được giữ.</Text>
             ) : null}
-            {b6Mission.legs.map((leg, idx) => {
-              const clip = getDroneB6LegClip(b6Mission, leg.legId);
-              const covLeg = b6Coverage?.legs.find(l => l.legId === leg.legId && l.clipId === clip?.clipId);
-              const videoFileId = Platform.OS !== 'web' && b6Mission.missionId === b6MissionId ? clip?.videoFileId : null;
-              const supplement = b6Mission.supplements.find((sup) => sup.legId === leg.legId);
-              const upload = getDroneB6LegUpload(b6Mission, leg.legId, b6Coverage);
-              const recoverPendingClip = b6RecoveryLegs.includes(leg.legId);
-              const uploadLabel = recoverPendingClip ? 'Kiểm tra lại yêu cầu'
-                : upload?.action === 'REPLACE_VIDEO' ? 'Thay MP4 của chặng' : 'Tải & gắn clip chặng này';
-              const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason ?? clip?.reason);
-              const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg, b6MiniGeometry?.totalLengthM);
-              const isSelected = b6SelectedLeg?.legId === leg.legId;
-              return (
-                <View key={leg.legId} style={[styles.b6LegCard, isSelected && styles.b6LegSelected]}>
-                  <AnimatedPressable
-                    testID={`b6-select-leg-${leg.legId}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Chọn chặng ${idx + 1} trên bản đồ`}
-                    accessibilityState={{ selected: isSelected }}
-                    onPress={() => setB6SelectedLegId(leg.legId)}
-                    style={styles.b6LegHeader}
-                  >
-                    <Text style={[typography.bodyMd, styles.medium]}>
-                      {`Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m${leg.parentLegId ? ' (Chặng con bổ sung)' : ''}`}
-                    </Text>
-                    <Text style={styles.techNote}>
-                      {`${droneB6StripLabel(leg.stripId)} · ${clipDescription.label}`}
-                    </Text>
-                  </AnimatedPressable>
-                  {leg.legId === recoveryLegId ? <Text style={styles.techNote}>Chặng mở từ Đồng bộ clip</Text> : null}
-                  {clipDescription.message && <Text style={styles.techNote}>{clipDescription.message}</Text>}
-                  {supplement ? (
-                    <Text style={styles.techNote}>
-                      {`Yêu cầu bổ sung (${b6SupplementLabel(supplement.action)}): ${supplement.reason}`}
-                    </Text>
-                  ) : null}
-                  <View style={styles.b6LegActions}>
-                    {clip && videoFileId ? (
-                      <AnimatedPressable
-                        testID={`b6-preview-clip-${leg.legId}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Xem clip chặng ${idx + 1} · ${droneB6StripLabel(leg.stripId)}`}
-                        onPress={() => setB6Preview({ legId: leg.legId, clipId: clip.clipId, videoFileId, legTitle: `Chặng ${idx + 1}` })}
-                        style={[styles.b6SecondaryBtn, styles.b6PreviewButton]}
-                      >
-                        <MaterialIcons name="play-circle-outline" size={18} color={colors.accentText} />
-                        <Text style={styles.b6SecondaryBtnText}>Xem clip đã nộp</Text>
-                      </AnimatedPressable>
+            {groupDroneB6Legs(b6Mission.legs, b6Mission.planMode).map(group => {
+              const firstLeg = group[0];
+              const legRows = group.map(leg => {
+                const idx = b6Mission.legs.indexOf(leg);
+                const stripLabel = hasPositionPlan ? droneB6PositionLabel(leg.stripId) : droneB6StripLabel(leg.stripId);
+                const clip = getDroneB6LegClip(b6Mission, leg.legId);
+                const covLeg = b6Coverage?.legs.find(l => l.legId === leg.legId && l.clipId === clip?.clipId);
+                const videoFileId = Platform.OS !== 'web' && b6Mission.missionId === b6MissionId ? clip?.videoFileId : null;
+                const supplement = b6Mission.supplements.find((sup) => sup.legId === leg.legId);
+                const upload = getDroneB6LegUpload(b6Mission, leg.legId, b6Coverage);
+                const recoverPendingClip = b6RecoveryLegs.includes(leg.legId);
+                const uploadLabel = recoverPendingClip ? 'Kiểm tra lại yêu cầu'
+                  : upload?.action === 'REPLACE_VIDEO' ? 'Thay MP4 của chặng' : 'Tải & gắn clip chặng này';
+                const clipDescription = describeDroneB6Clip(covLeg?.state ?? clip?.state, covLeg?.reason ?? clip?.reason);
+                const nav = buildLegNavigationTarget(b6Mission.route.centerline, leg, b6MiniGeometry?.totalLengthM);
+                const isSelected = b6SelectedLeg?.legId === leg.legId;
+                return (
+                  <View key={leg.legId} style={[
+                    styles.b6LegCard,
+                    hasPositionPlan && leg.parentLegId && styles.b6PositionChild,
+                    isSelected && styles.b6LegSelected,
+                  ]}>
+                    <AnimatedPressable
+                      testID={`b6-select-leg-${leg.legId}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Chọn chặng ${idx + 1} trên bản đồ`}
+                      accessibilityState={{ selected: isSelected }}
+                      onPress={() => setB6SelectedLegId(leg.legId)}
+                      style={styles.b6LegHeader}
+                    >
+                      <Text style={[typography.bodyMd, styles.medium]}>
+                        {`Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m${leg.parentLegId ? ' (Chặng con bổ sung)' : ''}`}
+                      </Text>
+                      <Text style={styles.techNote}>
+                        {`${stripLabel} · ${clipDescription.label}`}
+                      </Text>
+                    </AnimatedPressable>
+                    {leg.legId === recoveryLegId ? <Text style={styles.techNote}>Chặng mở từ Đồng bộ clip</Text> : null}
+                    {clipDescription.message && <Text style={styles.techNote}>{clipDescription.message}</Text>}
+                    {supplement ? (
+                      <Text style={styles.techNote}>
+                        {`Yêu cầu bổ sung (${b6SupplementLabel(supplement.action)}): ${supplement.reason}`}
+                      </Text>
                     ) : null}
-                    {upload || recoverPendingClip ? (
-                      <AnimatedPressable
-                        testID={`b6-attach-leg-${leg.legId}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={uploadLabel}
-                        onPress={() =>
-                          router.push({
-                            pathname: DRONE_UPLOAD,
-                            params: {
-                              projectId: b6ProjectId,
-                              missionId: b6MissionId,
-                              legId: leg.legId,
-                              legDisplay: `Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m`,
-                              stripDisplay: leg.stripId,
-                              parentLegId: leg.parentLegId ?? '',
-                              uploadTargetId: b6Mission.uploadTargetId,
-                              geometryVersion: b6Mission.route.geometryVersion,
-                              etag: b6Etag,
-                              supplementAction: upload?.action ?? '',
-                              replacesClipId: upload?.replacesClipId ?? '',
-                              recoverPendingClip: recoverPendingClip ? 'yes' : undefined,
-                            },
-                          })
-                        }
-                        style={styles.b6PrimaryBtn}
-                      >
-                        <Text style={styles.b6PrimaryBtnText}>
-                          {uploadLabel}
-                        </Text>
-                      </AnimatedPressable>
-                    ) : null}
-                    {nav ? (
-                      <AnimatedPressable
-                        testID={`b6-nav-leg-${leg.legId}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Dẫn đường tim tuyến (${leg.fromM} m)`}
-                        onPress={() => void Linking.openURL(nav.googleMapsUrl).catch(() => {})}
-                        style={styles.b6SecondaryBtn}
-                      >
-                        <Text style={styles.b6SecondaryBtnText}>{`Dẫn đường tim tuyến (${leg.fromM} m)`}</Text>
-                      </AnimatedPressable>
-                    ) : null}
+                    <View style={styles.b6LegActions}>
+                      {clip && videoFileId ? (
+                        <AnimatedPressable
+                          testID={`b6-preview-clip-${leg.legId}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Xem clip chặng ${idx + 1} · ${stripLabel}`}
+                          onPress={() => setB6Preview({ legId: leg.legId, clipId: clip.clipId, videoFileId, legTitle: `Chặng ${idx + 1}` })}
+                          style={[styles.b6SecondaryBtn, styles.b6PreviewButton]}
+                        >
+                          <MaterialIcons name="play-circle-outline" size={18} color={colors.accentText} />
+                          <Text style={styles.b6SecondaryBtnText}>Xem clip đã nộp</Text>
+                        </AnimatedPressable>
+                      ) : null}
+                      {upload || recoverPendingClip ? (
+                        <AnimatedPressable
+                          testID={`b6-attach-leg-${leg.legId}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={uploadLabel}
+                          onPress={() =>
+                            router.push({
+                              pathname: DRONE_UPLOAD,
+                              params: {
+                                projectId: b6ProjectId,
+                                missionId: b6MissionId,
+                                legId: leg.legId,
+                                legDisplay: `Chặng ${idx + 1} · ${leg.fromM}–${leg.toM} m`,
+                                stripDisplay: leg.stripId,
+                                parentLegId: leg.parentLegId ?? '',
+                                uploadTargetId: b6Mission.uploadTargetId,
+                                geometryVersion: b6Mission.route.geometryVersion,
+                                etag: b6Etag,
+                                supplementAction: upload?.action ?? '',
+                                replacesClipId: upload?.replacesClipId ?? '',
+                                recoverPendingClip: recoverPendingClip ? 'yes' : undefined,
+                              },
+                            })
+                          }
+                          style={styles.b6PrimaryBtn}
+                        >
+                          <Text style={styles.b6PrimaryBtnText}>
+                            {uploadLabel}
+                          </Text>
+                        </AnimatedPressable>
+                      ) : null}
+                      {nav ? (
+                        <AnimatedPressable
+                          testID={`b6-nav-leg-${leg.legId}`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Dẫn đường tim tuyến (${leg.fromM} m)`}
+                          onPress={() => void Linking.openURL(nav.googleMapsUrl).catch(() => {})}
+                          style={styles.b6SecondaryBtn}
+                        >
+                          <Text style={styles.b6SecondaryBtnText}>{`Dẫn đường tim tuyến (${leg.fromM} m)`}</Text>
+                        </AnimatedPressable>
+                      ) : null}
+                    </View>
                   </View>
+                );
+              });
+              return hasPositionPlan ? (
+                <View key={firstLeg.legId} testID="b6-position-group" style={styles.b6PositionGroup}>
+                  <Text accessibilityRole="header" style={[typography.labelLg, styles.medium]}>
+                    {`Lý trình ${firstLeg.fromM}–${firstLeg.toM} m`}
+                  </Text>
+                  {legRows}
                 </View>
-              );
+              ) : <React.Fragment key={firstLeg.legId}>{legRows}</React.Fragment>;
             })}
           </Card>
           {b6Preview && currentPreviewClip?.clipId === b6Preview.clipId && currentPreviewClip.videoFileId === b6Preview.videoFileId ? (
@@ -999,6 +985,8 @@ const styles = StyleSheet.create({
   b6ActionGap: { gap: 10, marginTop: 8 },
   b6Input: { ...typography.bodyMd, minHeight: 82, borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, color: colors.neutral, backgroundColor: colors.shell, textAlignVertical: 'top' },
   b6LegCard: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 12, gap: 6 },
+  b6PositionGroup: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, marginTop: spacing.sm, padding: spacing.sm },
+  b6PositionChild: { marginLeft: spacing.sm },
   b6LegActions: { gap: 8, marginTop: 6 },
   b6PrimaryBtn: { minHeight: 48, borderRadius: 12, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   b6PrimaryBtnText: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.onPrimary },

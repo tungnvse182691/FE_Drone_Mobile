@@ -33,6 +33,52 @@ export interface DroneLegRange {
   parentLegId?: string | null;
 }
 
+const MISSION_POSITIONS = ['LEFT_EDGE', 'LEFT_LANE', 'CENTER', 'RIGHT_LANE', 'RIGHT_EDGE'];
+
+export function droneB6PositionLabel(stripId: string): string {
+  switch (stripId) {
+    case 'LEFT_EDGE': return 'Mép trái';
+    case 'LEFT_LANE': return 'Làn trái';
+    case 'CENTER': return 'Giữa đường';
+    case 'RIGHT_LANE': return 'Làn phải';
+    case 'RIGHT_EDGE': return 'Mép phải';
+    default: return 'Vị trí chưa xác định';
+  }
+}
+
+export function groupDroneB6Legs(legs: readonly DroneLegRange[], planMode?: string | null): DroneLegRange[][] {
+  if (planMode !== 'MISSION_POSITIONS') return legs.map(leg => [leg]);
+
+  const rank = (leg: DroneLegRange) => {
+    const index = MISSION_POSITIONS.indexOf(leg.stripId);
+    return index < 0 ? MISSION_POSITIONS.length : index;
+  };
+  const ordered = [...legs].sort((a, b) => a.fromM - b.fromM || a.toM - b.toM || rank(a) - rank(b));
+  const children = new Map<string, DroneLegRange[]>();
+  const groups = new Map<string, DroneLegRange[]>();
+  const placed = new Set<DroneLegRange>();
+  for (const leg of ordered) {
+    if (!leg.parentLegId) continue;
+    const siblings = children.get(leg.parentLegId) ?? [];
+    siblings.push(leg);
+    children.set(leg.parentLegId, siblings);
+  }
+  const append = (leg: DroneLegRange, group: DroneLegRange[]) => {
+    if (placed.has(leg)) return;
+    placed.add(leg);
+    group.push(leg);
+    for (const child of children.get(leg.legId) ?? []) append(child, group);
+  };
+  for (const leg of ordered) {
+    if (leg.parentLegId) continue;
+    const key = `${leg.fromM}:${leg.toM}`;
+    const group = groups.get(key) ?? [];
+    append(leg, group);
+    groups.set(key, group);
+  }
+  return [...groups.values(), ...legs.filter(leg => !placed.has(leg)).map(leg => [leg])];
+}
+
 export interface DroneMissingInterval {
   stripId: string;
   fromM: number;

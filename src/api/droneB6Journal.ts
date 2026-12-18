@@ -310,6 +310,7 @@ export function openDroneB6ResponseJournal(mission: { projectId: string; mission
   const actorId = identity ? (JSON.parse(identity) as [string, string])[0] : '';
   const guard = () => {
     if (!scope || operatorReadScope(resource) !== scope) throw new DroneB6JournalError('b6_journal_scope_changed');
+    if (!hasNativeDroneB6Journal) throw new DroneB6JournalError('b6_journal_unavailable');
     assertCurrent();
   };
   const persistent = hasNativeDroneB6Journal;
@@ -333,7 +334,6 @@ export function openDroneB6ResponseJournal(mission: { projectId: string; mission
 
   const findResponse = async () => {
     guard();
-    if (!persistent) return { pending: undefined, current: undefined, latest: undefined };
     const db = await getDatabase();
     try {
       const suffix = ',"respond"]';
@@ -359,17 +359,16 @@ export function openDroneB6ResponseJournal(mission: { projectId: string; mission
     }
   };
 
-  const write = async (id: string, value: unknown, expected?: string | null) => {
+  const write = async (id: string, value: DroneB6ResponseRecord, expected: string | null) => {
     guard();
-    if (!persistent) return;
     const db = await getDatabase();
     const now = new Date().toISOString();
     const payload = JSON.stringify(value);
     let result;
     try {
-      if (expected === null || expected === undefined) {
+      if (expected === null) {
         result = await db.runAsync(
-          'INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at',
+          'INSERT INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING',
           id, RESPONSE_KIND, payload, now, now,
         );
       } else {
@@ -399,7 +398,6 @@ export function openDroneB6ResponseJournal(mission: { projectId: string; mission
       return (rows.pending ?? rows.current ?? rows.latest)?.value ?? null;
     },
     async saveResponse(record: DroneB6ResponseRecord): Promise<void> {
-      if (!persistent) return;
       const next = responseRecord(record);
       const rows = await findResponse();
       const current = rows.pending ?? rows.current;

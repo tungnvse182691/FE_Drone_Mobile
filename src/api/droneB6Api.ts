@@ -85,6 +85,7 @@ export interface DroneMissionSummaryM15 extends DroneMissionReadFields {
   routeId: string;
   routeName?: string | null;
   projectName?: string | null;
+  planMode?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -137,6 +138,7 @@ export interface DroneMissionDetailM16 extends DroneMissionReadFields {
   missionCode?: string | null;
   routeId: string;
   routeName?: string | null;
+  planMode?: string | null;
   legs: DroneLegRange[];
   state: string;
   version: string;
@@ -277,6 +279,7 @@ export async function listDroneMissionsM15(
         routeId: item.routeId,
         routeName: typeof item.routeName === 'string' ? item.routeName : null,
         projectName: typeof item.projectName === 'string' ? item.projectName : null,
+        planMode: typeof item.planMode === 'string' ? item.planMode : null,
         ...missionReadFields(item),
         legs: Array.isArray(item.legs) ? item.legs : [],
         state: item.state,
@@ -310,6 +313,7 @@ export async function getDroneMissionDetailM16(
     missionCode: typeof raw.missionCode === 'string' && raw.missionCode.trim() ? raw.missionCode.trim() : null,
     routeId: raw.routeId,
     routeName: typeof raw.routeName === 'string' ? raw.routeName : null,
+    planMode: typeof raw.planMode === 'string' ? raw.planMode : null,
     ...missionReadFields(raw),
     legs: Array.isArray(raw.legs) ? raw.legs : [],
     state: raw.state,
