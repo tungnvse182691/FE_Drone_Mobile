@@ -56,6 +56,7 @@ import {
   type CrewR4SqlitePort,
   type CrewR4StoredBundleRecord,
 } from '../api/crewTaskR4BundleStore';
+import { readCrewR4TaskAuthority } from '../api/crewTaskR4AuthorityRead';
 import {
   inspectOfflineDevice,
   prepareCrewR4DeviceEnrollment,
@@ -242,7 +243,12 @@ export function detectCrewR4Online(): boolean {
  */
 export async function resolveRegisteredCrewR4Device(
   projectId: string,
-  options: { isOnline?: boolean; identity?: QueueIdentity | null; expectedRegistrationId?: string } = {},
+  options: {
+    isOnline?: boolean;
+    identity?: QueueIdentity | null;
+    expectedRegistrationId?: string;
+    workSource?: { bundle: M05CrewTaskBundleResponse; assertCurrent: () => void };
+  } = {},
 ): Promise<CrewR4ResolvedDevice> {
   const online = options.isOnline ?? detectCrewR4Online();
   if (!online) {
@@ -252,14 +258,21 @@ export async function resolveRegisteredCrewR4Device(
   if (!identity) {
     throw new Error('crew_session_invalid');
   }
+  const work = options.workSource;
+  if (work && !options.expectedRegistrationId) throw Error('offline_registration_reconciliation_required');
   const probe = await inspectOfflineDevice(identity);
+  work?.assertCurrent();
   await requireOfflineNativeAcceptance(identity, probe.capability, true);
+  work?.assertCurrent();
   if (!probe.deviceId) {
     throw new Error('BLOCKED_NATIVE');
   }
+  if (work && probe.deviceId !== work.bundle.deviceId) throw Error('offline_device_mismatch');
 
   const journal = await openOfflineJournal(identity);
+  work?.assertCurrent();
   const rows = await journal.list();
+  work?.assertCurrent();
   const owned = (r: OfflineJournalRecord) =>
     r.identity.actor === identity.actor &&
     r.identity.role === identity.role &&
@@ -310,6 +323,10 @@ export async function resolveRegisteredCrewR4Device(
     throw new Error('offline_device_invalid_or_revoked');
   }
   const registrationId = storedDevice.id;
+  if (work) {
+    validateDevice(storedDevice, identity, registrationId, probe.deviceId);
+    if (storedDevice.projectId !== projectId) throw Error('offline_device_source_mismatch');
+  }
 
   if (
     rows.some(
@@ -331,9 +348,13 @@ export async function resolveRegisteredCrewR4Device(
   );
   validateDevice(liveDevice, identity, registrationId, probe.deviceId);
   crewReadGuard(identity);
-  if (!owned(registrationRecord)) {
+  work?.assertCurrent();
+  if (work && (liveDevice.projectId !== projectId || liveDevice.signingPublicKey !== storedDevice.signingPublicKey ||
+    liveDevice.encryptionPublicKey !== storedDevice.encryptionPublicKey)) throw Error('offline_device_source_mismatch');
+  if (work || !owned(registrationRecord)) {
     const keys = await crewOfflineNative(identity)?.publicKeys(deviceBinding(identity, probe.deviceId));
     crewReadGuard(identity);
+    work?.assertCurrent();
     if (!keys || liveDevice.signingPublicKey !== keys.signingPublicKey || liveDevice.encryptionPublicKey !== keys.encryptionPublicKey ||
       liveDevice.keyFingerprint !== storedDevice.keyFingerprint) throw Error('offline_device_key_mismatch');
     const proof = { kind: 'session-confirm', registrationId, confirmedScope: identity.scope, snapshotIds: [], revokedSnapshotIds: [] };
@@ -342,14 +363,62 @@ export async function resolveRegisteredCrewR4Device(
       await journal.confirmSession({
         id: uuidv4(), identity, projectId, path: offlineProjectPath(projectId) + '/devices/' + registrationId,
         key: uuidv4(), body: JSON.stringify({ registrationId, confirmedScope: identity.scope, snapshotIds: [], revokedSnapshotIds: [] }), proof,
-      }, liveDevice);
+      }, liveDevice, work);
       crewReadGuard(identity);
+      work?.assertCurrent();
     }
   }
   return {
     deviceId: liveDevice.deviceId,
     registrationId: liveDevice.id,
   };
+}
+
+async function confirmCrewR4WorkSession(
+  identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, assertCurrent: () => void,
+  journal: Awaited<ReturnType<typeof openOfflineJournal>>, registrationFromPending?: string,
+) {
+  assertCurrent();
+  if (!detectCrewR4Online()) throw Error('offline_session_changed');
+  const task = bundle.task;
+  const registrationId = await journal.readR4WorkRegistrationForConfirmation(bundle);
+  assertCurrent();
+  if (registrationFromPending !== undefined && registrationFromPending !== registrationId) {
+    throw Error('offline_r4_source_required');
+  }
+  const { data } = await readCrewR4TaskAuthority(identity, task.projectId, task.taskId);
+  assertCurrent();
+  if (data.assignmentId !== task.assignmentId || data.version !== task.version || data.revisionId !== task.revisionId ||
+    data.kind !== task.kind || data.routeId !== task.routeId || data.round !== bundle.round ||
+    data.state !== 'ACCEPTED' || !data.actions.includes('WORK')) {
+    throw Error('offline_r4_source_required');
+  }
+  await resolveRegisteredCrewR4Device(task.projectId, {
+    identity, expectedRegistrationId: registrationId, workSource: { bundle, assertCurrent },
+  });
+  assertCurrent();
+}
+
+async function readCrewR4WorkSource(
+  identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, assertCurrent: () => void,
+) {
+  const { projectId, taskId } = bundle.task;
+  const journal = await openOfflineJournal(identity);
+  assertCurrent();
+  const source = await journal.readR4TaskSource(projectId, taskId).catch(async (error: unknown) => {
+    assertCurrent();
+    if ((error as Error)?.message !== 'offline_session_changed') throw error;
+    await confirmCrewR4WorkSession(identity, bundle, assertCurrent, journal);
+    return journal.readR4TaskSource(projectId, taskId);
+  });
+  assertCurrent();
+  if (source && (source.snapshotId !== bundle.snapshotId || source.timeAnchorId !== bundle.timeAnchorId ||
+    source.assignmentId !== bundle.task.assignmentId || source.round !== bundle.round ||
+    source.taskVersion !== bundle.task.version || source.revisionId !== bundle.task.revisionId ||
+    source.deviceId !== bundle.deviceId || source.state !== 'ACCEPTED')) {
+    throw Error('offline_r4_source_required');
+  }
+  return source;
 }
 
 /**
@@ -2000,26 +2069,30 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   }, [detail, busy, getWorkContext, etag, refresh]);
 
   const readWorkDraft = useCallback(async (rowKey: string) => {
-    const { identity, bundle, authority, assertCurrent } = getWorkContext();
+    const { identity, bundle, assertCurrent } = getWorkContext();
+    let draft: CrewR4WorkDraft | null;
     try {
-      const draft = await recoverCrewR4WorkDraft(identity, bundle, rowKey);
-      assertCurrent();
-      return draft;
+      draft = await recoverCrewR4WorkDraft(identity, bundle, rowKey, assertCurrent);
     } catch (error) {
       assertCurrent();
       const code = (error as Error)?.message;
       if (code !== 'offline_session_changed' && code !== 'offline_verified_device_not_downloaded') throw error;
-      if (authority.mode !== 'server' || !detectCrewR4Online()) throw Error('offline_session_changed');
       const pending = (await readCrewR4WorkDraft(identity, bundle, rowKey))?.pendingCapture;
       assertCurrent();
       if (!pending) throw error;
-      const device = await resolveRegisteredCrewR4Device(bundle.task.projectId, {
-        identity, expectedRegistrationId: pending.capture.registrationId,
-      });
+      const journal = await openOfflineJournal(identity);
       assertCurrent();
-      if (device.deviceId !== bundle.deviceId) throw Error('offline_device_mismatch');
-      return recoverCrewR4WorkDraft(identity, bundle, rowKey);
+      await confirmCrewR4WorkSession(identity, bundle, assertCurrent, journal, pending.capture.registrationId);
+      const recovered = await recoverCrewR4WorkDraft(identity, bundle, rowKey, assertCurrent);
+      assertCurrent();
+      return recovered;
     }
+    assertCurrent();
+    if (!draft?.captures.length && !draft?.submission && !draft?.terminal) {
+      await readCrewR4WorkSource(identity, bundle, assertCurrent);
+    }
+    assertCurrent();
+    return draft;
   }, [getWorkContext]);
 
   const readWorkFields = useCallback(async (rowKey: string) => {
@@ -2050,12 +2123,13 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
   }, [getSubmittedContext]);
 
   const getEditableWorkContext = useCallback(async () => {
-    const { identity, bundle, assertCurrent } = getWorkContext();
+    const work = getWorkContext();
+    const { identity, bundle, assertCurrent } = work;
     if (activeCrewSync.has(crewSyncScope(identity, bundle)) || await crewR4FinalJournal(identity, bundle).read()) {
       throw Error('crew_r4_finish_pending');
     }
     assertCurrent();
-    return { identity, bundle, assertCurrent };
+    return work;
   }, [getWorkContext]);
 
   const saveWorkFields = useCallback(async (rowKey: string, fields: CrewR4WorkFields) => {
@@ -2070,17 +2144,17 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     operationLock.current = true;
     try {
       const { identity, bundle, assertCurrent } = await getEditableWorkContext();
-      const journal = await openOfflineJournal(identity);
-      const source = await journal.readR4TaskSource(projectId, taskId);
+      const source = await readCrewR4WorkSource(identity, bundle, assertCurrent);
       assertCurrent();
-      if (!source || source.snapshotId !== bundle.snapshotId || source.assignmentId !== bundle.task.assignmentId ||
-        source.round !== bundle.round || source.taskVersion !== bundle.task.version) throw Error('offline_r4_source_required');
-      return await stageCrewR4WorkPhoto({ identity, bundle, rowKey,
-        registrationId: source.deviceRegistrationId, phase, omitGps, photo, metadata });
+      if (!source) throw Error('offline_r4_source_required');
+      const draft = await stageCrewR4WorkPhoto({ identity, bundle, rowKey,
+        registrationId: source.deviceRegistrationId, phase, omitGps, photo, metadata, assertCurrent });
+      assertCurrent();
+      return draft;
     } finally {
       operationLock.current = false;
     }
-  }, [getEditableWorkContext, projectId, taskId]);
+  }, [getEditableWorkContext]);
 
   const updateWorkCaptureSet = useCallback(async (update: () => Promise<CrewR4WorkDraft>) => {
     if (operationLock.current) throw Error('crew_work_busy');

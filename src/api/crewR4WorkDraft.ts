@@ -155,13 +155,13 @@ export async function writeCrewR4WorkFields(identity: QueueIdentity, bundle: M05
   crewReadGuard(identity);
 }
 
-export async function writeCrewR4WorkDraft(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string, draft: CrewR4WorkDraft, expected: CrewR4WorkDraft | null) {
-  return persistCrewR4WorkDraft(identity, bundle, rowKey, draft, expected);
+export async function writeCrewR4WorkDraft(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string, draft: CrewR4WorkDraft, expected: CrewR4WorkDraft | null, assertCurrent?: () => void) {
+  return persistCrewR4WorkDraft(identity, bundle, rowKey, draft, expected, false, assertCurrent);
 }
 
 async function persistCrewR4WorkDraft(
   identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string,
-  draft: CrewR4WorkDraft, expected: CrewR4WorkDraft | null, repairTransition = false,
+  draft: CrewR4WorkDraft, expected: CrewR4WorkDraft | null, repairTransition = false, assertCurrent?: () => void,
 ) {
   crewReadGuard(identity);
   const original = expected?.repair;
@@ -176,7 +176,7 @@ async function persistCrewR4WorkDraft(
   if ((!next?.completedAt && draft.captures.some((photo) => photo.phase === 'after')) &&
     (!expected || !isCrewR4LegacyRepairDraft(expected))) throw Error('crew_repair_not_completed');
 
-  return persistCaptureDraft(identity, draftId(identity, bundle, rowKey), 'crew_r4_work', draft, expected);
+  return persistCaptureDraft(identity, draftId(identity, bundle, rowKey), 'crew_r4_work', draft, expected, assertCurrent);
 }
 
 async function persistCaptureDraft<Draft>(
@@ -225,10 +225,12 @@ export const emptyCrewR4WorkDraft = (): CrewR4WorkDraft => ({
   captures: [],
 });
 
-async function locateSignedCapture(identity: QueueIdentity, projectId: string, capture: StoredCapture<CapturePhase>, allowPrepare = false) {
+async function locateSignedCapture(identity: QueueIdentity, projectId: string, capture: StoredCapture<CapturePhase>, allowPrepare = false,
+  assertCurrent?: () => void) {
   const journal = await openOfflineJournal(identity);
   const rows = await journal.list();
   crewReadGuard(identity);
+  assertCurrent?.();
   const existing = rows.find((r) => r.projectId === projectId && r.proof.kind === 'signed-crew-capture-v3-batch' &&
     Array.isArray(r.proof.descriptors) && r.proof.descriptors.some((d) => d.originId === capture.originId));
   if (!existing) {
@@ -419,7 +421,8 @@ async function finishStagedCrewR4Photo<Draft extends CaptureDraft<CapturePhase>>
   }
 
   check();
-  const prepared = await locateSignedCapture(identity, projectId, capture, true);
+  const prepared = await locateSignedCapture(identity, projectId, capture, true, assertCurrent);
+  check();
   if (recovering) await verifySignedCapture(identity, capture, prepared, device.signingPublicKey);
   check();
   const updated = { ...draft, captures: [...draft.captures, capture], pendingCapture: undefined };
@@ -428,15 +431,16 @@ async function finishStagedCrewR4Photo<Draft extends CaptureDraft<CapturePhase>>
   return updated;
 }
 
-export async function recoverCrewR4WorkDraft(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string) {
+export async function recoverCrewR4WorkDraft(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string, assertCurrent?: () => void) {
   const draft = await readCrewR4WorkDraft(identity, bundle, rowKey);
+  assertCurrent?.();
   if (!draft?.pendingCapture) return draft;
   const key = draftId(identity, bundle, rowKey);
   if (activeCaptures.has(key)) throw Error('crew_work_busy');
   activeCaptures.add(key);
   try {
     return await finishStagedCrewR4Photo(identity, bundle, draft, true,
-      (updated, expected) => writeCrewR4WorkDraft(identity, bundle, rowKey, updated, expected));
+      (updated, expected) => writeCrewR4WorkDraft(identity, bundle, rowKey, updated, expected, assertCurrent), assertCurrent);
   } finally {
     activeCaptures.delete(key);
   }
@@ -698,11 +702,14 @@ export async function stageCrewR4WorkPhoto(params: {
   omitGps: boolean;
   photo: CameraCapturedPicture;
   metadata?: CaptureMetadata;
+  assertCurrent?: () => void;
 }) {
-  const { identity, bundle, rowKey, registrationId, phase, omitGps, photo, metadata } = params;
+  const { identity, bundle, rowKey, registrationId, phase, omitGps, photo, metadata, assertCurrent } = params;
   await requireCrewR4CaptureSource(identity, bundle, registrationId);
+  assertCurrent?.();
 
   const currentDraft = await readCrewR4WorkDraft(identity, bundle, rowKey);
+  assertCurrent?.();
   const draft = currentDraft ?? emptyCrewR4WorkDraft();
   assertEditableDraft(draft);
   if (phase === 'before' && draft.repair) throw Error('photo_set_locked');
@@ -727,7 +734,7 @@ export async function stageCrewR4WorkPhoto(params: {
   }
   const capture = await prepareCrewR4StoredCapture(identity, bundle, draft, registrationId, phase, photo.uri, capturedAt, gps);
   return stageCrewR4Capture(identity, bundle, draftId(identity, bundle, rowKey), draft, currentDraft, capture, photo.uri,
-    (updated, expected) => writeCrewR4WorkDraft(identity, bundle, rowKey, updated, expected));
+    (updated, expected) => writeCrewR4WorkDraft(identity, bundle, rowKey, updated, expected, assertCurrent), assertCurrent);
 }
 
 async function requireCrewR4CaptureSource(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, registrationId: string) {

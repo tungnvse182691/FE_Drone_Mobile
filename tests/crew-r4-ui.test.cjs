@@ -2963,6 +2963,137 @@ function createTempSqlitePort(prefix) {
   };
 }
 
+test('[XWDCM] First FIELD capture and draft retry confirm only the bound source after a session change', async (t) => {
+  const cases = [
+    { name: 'online first photo' },
+    { name: 'online empty draft retry', retry: true },
+    { name: 'same session offline', sameSession: true, offline: true },
+    { name: 'new session offline', offline: true, error: /offline_session_changed/ },
+    { name: 'offline draft retry', offline: true, retry: true, error: /offline_session_changed/ },
+    { name: 'retry after connection returns', offline: true, reconnect: true, retry: true },
+    { name: 'superseded M02', replacement: true, error: /offline_r4_source_required/ },
+    { name: 'missing round in M02', missingRound: true, error: /offline_r4_source_required/ },
+    { name: 'revoked assignment', revokedAssignment: true, error: /403/ },
+    { name: 'saved source changes during GET', replaceSource: true, error: /offline_r4_source_required/ },
+    { name: 'wrong enrollment', wrongEnrollment: true, error: /offline_registration_reconciliation_required/ },
+    { name: 'wrong installation', wrongDevice: true, error: /offline_device_mismatch/ },
+    { name: 'revoked registration', revoked: true, error: /offline_device_invalid_or_revoked/ },
+    { name: 'session changes during GET', switchOnDevice: true, error: /session_changed|crew_session_invalid/ },
+  ];
+  for (const scenario of cases) await t.test(scenario.name, async (st) => {
+    const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-xwdcm-');
+    st.after(cleanup);
+    port.withExclusiveTransactionAsync = async (fn) => {
+      port.raw.exec('BEGIN IMMEDIATE');
+      try {
+        await fn(port);
+        port.raw.exec('COMMIT');
+      } catch (error) {
+        port.raw.exec('ROLLBACK');
+        throw error;
+      }
+    };
+    const { bundle } = await seedStoredOfflineBundle(tmpDir, port, CREW_A, { task: { kind: 'FIELD' } });
+    const registrationId = '70000000-0000-4000-8000-000000000111';
+    const device = {
+      id: registrationId, projectId: PROJECT_ID, deviceId: DEVICE_ID, actorId: CREW_A, role: 'RepairCrew',
+      signingPublicKey: 'signing-fixture', encryptionPublicKey: 'encryption-fixture', keyFingerprint: 'fixture-fingerprint',
+      registeredAt: bundle.serverTime, revision: 1, revokedAt: null,
+    };
+    const oldOwner = { actor: CREW_A, role: 'REPAIR_CREW', environment: 'http://mock.local/api/v1',
+      scope: JSON.stringify([CREW_A, 'sid-1']), partition: `part-${CREW_A}` };
+    const taskPath = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+    const devicePath = `/projects/${PROJECT_ID}/offline/devices`;
+    let detailReads = 0;
+    let deviceReads = 0;
+    const navigator = { onLine: !scenario.offline };
+    const h = createCrewUiHarness(async (config) => {
+      assert.equal(config.method, 'get');
+      if (config.url === taskPath) {
+        detailReads++;
+        if (scenario.revokedAssignment && detailReads > 1) throw problem(config, 403, 'assignment_revoked');
+        const replacement = scenario.replacement && detailReads > 1 ? { assignmentId: ASSIGN_B } : {};
+        const round = scenario.missingRound && detailReads > 1 ? undefined : bundle.round;
+        return ok(config, { ...bundle.task, ...replacement, round, defects: bundle.defects }, 200, `"${bundle.task.version}"`);
+      }
+      assert.equal(config.url, `${devicePath}/${registrationId}`);
+      deviceReads++;
+      if (scenario.switchOnDevice) h.changeSession(CREW_A, 'sid-3');
+      if (scenario.replaceSource) {
+        const journal = await journals.openOfflineJournal(owner);
+        await journal.saveR4TaskSource(offlineDevice.validateCrewR4BundlePayload({
+          ...bundle, task: { ...bundle.task, assignmentId: ASSIGN_B, version: 'AAAAAAAAAAM=' },
+        }, owner, PROJECT_ID, registrationId, DEVICE_ID));
+      }
+      return ok(config, { ...device, revokedAt: scenario.revoked ? bundle.serverTime : null });
+    }, CREW_A, { sqlitePort: port, documentPath: tmpDir, globals: { navigator } });
+    const journals = h.loadTs('src/api/crewOfflineJournal.ts');
+    const oldJournal = await journals.openOfflineJournal(oldOwner);
+    const enrollment = await oldJournal.prepare({
+      id: '70000000-0000-4000-8000-000000000112', identity: oldOwner, projectId: PROJECT_ID, path: devicePath, key: 'fixture-enrollment',
+      body: JSON.stringify({ deviceId: DEVICE_ID, signingPublicKey: device.signingPublicKey, encryptionPublicKey: device.encryptionPublicKey }),
+      proof: { kind: 'enrollment', r4: true },
+    });
+    const inFlight = await oldJournal.transition(enrollment, 'IN_FLIGHT');
+    const received = await oldJournal.transition(inFlight, 'RECEIVED', device);
+    await oldJournal.transition(received, 'RECONCILED', device);
+    const offlineDevice = h.loadTs('src/api/crewOfflineDevice.ts');
+    await oldJournal.saveR4TaskSource(offlineDevice.validateCrewR4BundlePayload(
+      bundle, oldOwner, PROJECT_ID, scenario.wrongEnrollment ? ASSIGN_B : registrationId, DEVICE_ID,
+    ));
+    const owner = { ...oldOwner, scope: JSON.stringify([CREW_A, 'sid-2']) };
+    if (!scenario.sameSession) h.changeSession(CREW_A, 'sid-2');
+    const drafts = h.loadTs('src/api/crewR4WorkDraft.ts');
+    let staged = 0;
+    const flow = h.loadTs('src/hooks/useCrewR4TaskFlow.ts', {
+      '../api/crewOfflineDevice': { ...offlineDevice,
+        inspectOfflineDevice: async () => ({ deviceId: scenario.wrongDevice ? ASSIGN_B : DEVICE_ID }),
+        crewOfflineNative: () => ({ publicKeys: async () => device }),
+      },
+      '../api/crewOfflineWorkflow': { ...h.loadTs('src/api/crewOfflineWorkflow.ts'), requireOfflineNativeAcceptance: async () => {} },
+      '../api/crewR4WorkDraft': { ...drafts,
+        stageCrewR4WorkPhoto: async (input) => {
+          assert.equal(input.registrationId, registrationId);
+          const journal = await journals.openOfflineJournal(input.identity);
+          assert.equal((await journal.readR4TaskSource(PROJECT_ID, TASK_ID)).snapshotId, bundle.snapshotId);
+          staged++;
+        },
+      },
+    });
+    let current;
+    h.renderComponent(() => { current = flow.useCrewR4TaskFlow(PROJECT_ID, TASK_ID); return null; });
+    await h.flush(6);
+    assert.equal(current.access, scenario.offline ? 'offline' : 'server');
+    assert.equal(current.bundleRecord?.offlineReady, true);
+    const row = `field:${bundle.defects[0].defectId}`;
+    const invoke = () => scenario.retry ? current.readWorkDraft(row) :
+      current.captureWorkPhoto({ uri: 'file:///fixture.jpg' }, undefined, 'before', false, row);
+    if (scenario.reconnect) {
+      await assert.rejects(invoke, /offline_session_changed/);
+      assert.equal(h.httpCalls.length, 0);
+      navigator.onLine = true;
+    }
+    if (scenario.error) await assert.rejects(invoke, scenario.error);
+    else await invoke();
+    assert.equal(staged, scenario.error || scenario.retry ? 0 : 1);
+    assert.equal(detailReads, scenario.reconnect ? 1 : scenario.offline ? 0 : 2);
+    assert.equal(deviceReads, (scenario.offline && !scenario.reconnect) || scenario.replacement || scenario.missingRound || scenario.revokedAssignment ||
+      scenario.wrongEnrollment || scenario.wrongDevice ? 0 : 1);
+
+    const currentOwner = scenario.switchOnDevice ? { ...owner, scope: JSON.stringify([CREW_A, 'sid-3']) } :
+      scenario.sameSession ? oldOwner : owner;
+    const journal = await journals.openOfflineJournal(currentOwner);
+    const confirms = (await journal.list()).filter((record) => record.proof.kind === 'session-confirm');
+    assert.equal(confirms.length, scenario.error || scenario.sameSession ? 0 : 1);
+    if (confirms.length) assert.equal(confirms[0].proof.registrationId, registrationId);
+    if (scenario.retry && !scenario.error) {
+      await current.captureWorkPhoto({ uri: 'file:///fixture.jpg' }, undefined, 'before', false, row);
+      assert.equal(staged, 1);
+      assert.equal(deviceReads, 1);
+    }
+  });
+});
+
 test('[P1][46HZQ] Offline open from Home/Tasks sheet AND Sync screen opens promptly even while M02 hangs or times out, and skips HTTP when navigator.onLine is false', async (t) => {
   const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-p1-open-');
   t.after(cleanup);
