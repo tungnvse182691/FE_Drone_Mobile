@@ -140,7 +140,7 @@ test('local assessment status matches actual serialized offline protocol operati
  assert.equal((await module.exports.readCrewLocalDrafts(i))[0].assessmentConfirmed,false);
 });
 
-test('local panel labels exact assessment, keeps newer unsent draft separate from old command history and full navigation ID',async()=>{
+test('local panel separates assessment and unsent draft history and opens the exact retained draft read-only',async()=>{
  const {screen}=require('./helpers/roadfe-screen.cjs');
  const identity={actor:'actor',scope:'session',environment:'api'};
  const grouped=[{latest:{id:'confirmed',projectId:'project',taskId:'full-task-identifier',photos:1,measurements:1,currentSession:true,hasCommand:false,assessmentConfirmed:true,taskCode:'LONG-'.repeat(15),taskKind:'Chỉ đo kiểm'},versions:1,hasCommand:false},
@@ -150,7 +150,14 @@ test('local panel labels exact assessment, keeps newer unsent draft separate fro
  const value=s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
  assert.match(value,/Đánh giá trước sửa đã xác nhận/);assert.match(value,/Nháp chưa gửi/);assert.match(value,/Bản lưu cũ có lịch sử gửi/);assert.doesNotMatch(value,/Nhiệm vụ đã hoàn thành/);
  const codes=s.nodes().filter(n=>n.props.value==='LONG-'.repeat(15));assert.equal(codes.length,2);assert.match(value,/Chỉ đo kiểm/);assert.match(value,/Sửa chữa theo kế hoạch/);
- const buttons=s.nodes().filter(n=>n.props.title==='Mở hồ sơ');buttons[0].props.onPress();assert.equal(s.nav[0].params.id,'full-task-identifier');s.unmount();
+ assert.ok(!s.nodes().some(n=>n.props.title==='Mở hồ sơ'));
+ s.press('Xem bản lưu gốc');s.render();
+ const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');
+ assert.equal(preview.props.row.id,'confirmed');
+ assert.equal(preview.props.row.taskId,'full-task-identifier');
+ assert.equal(preview.props.identity,identity);
+ assert.equal(s.nav.length,0);
+ s.unmount();
 });
 
 
