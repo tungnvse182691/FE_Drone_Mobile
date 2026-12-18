@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Modal, Platfo
 import { useRouter } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
+import { WebView } from 'react-native-webview';
 import { SafeAreaScreen } from '../SafeAreaScreen';
 import { AppHeader } from '../AppHeader';
 import { Card } from '../Card';
@@ -95,13 +96,17 @@ function CrewR4WorkCamera({ onClose, shooting, ...props }: React.ComponentProps<
   </SafeAreaView>;
 }
 
-function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }: {
-  read: NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
+type ReadWorkPhoto = NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
+
+function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose, onRemove }: {
+  read: ReadWorkPhoto;
   rowKey: string;
   captureOriginId: string;
   label: string;
   onClose: () => void;
+  onRemove?: () => void;
 }) {
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [result, setResult] = useState<{
     read: typeof read; rowKey: string; captureOriginId: string; uri: string | null;
   } | null>(null);
@@ -124,41 +129,166 @@ function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose }
           onError={() => setResult((current) => current === shown ? { ...shown, uri: null } : current)} />
           : <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh đã lưu trên máy.</Text>}
       <Button appearance="warm" variant="text" title="Đóng ảnh" onPress={onClose} />
+      {onRemove ? confirmRemove ? (
+        <>
+          <Text style={[typography.bodyMd, styles.title]}>Bỏ {label.toLowerCase()} khỏi hồ sơ này?</Text>
+          <Button appearance="warm" variant="secondary" title="Xác nhận bỏ ảnh" onPress={onRemove} />
+          <Button appearance="warm" variant="text" title="Giữ ảnh" onPress={() => setConfirmRemove(false)} />
+        </>
+      ) : <Button appearance="warm" variant="text" title="Bỏ ảnh này" onPress={() => setConfirmRemove(true)} /> : null}
     </View>
   );
 }
 
-function CrewWorkPhotoGrid({ photos, phaseLabel, onPreview, onRemove, disabled }: {
+// The decoder receives one verified JPEG at a time. The page has no network or storage access,
+// and only a small, metadata-free JPEG crosses back to React for the mounted row.
+const THUMBNAIL_DOCUMENT = { html: `<!doctype html><meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; img-src blob:">` };
+const JPEG_DATA_PREFIX = 'data:image/jpeg;base64,';
+const THUMBNAIL_MAX_LENGTH = 180_000;
+
+function thumbnailScript(request: number, base64: string): string {
+  return `(() => {
+    let url;
+    const image = new Image();
+    const canvas = document.createElement('canvas');
+    function finish(uri) {
+      image.onload = image.onerror = null;
+      if (url) URL.revokeObjectURL(url);
+      image.removeAttribute('src');
+      canvas.width = canvas.height = 0;
+      window.ReactNativeWebView.postMessage(JSON.stringify({ request: ${request}, uri }));
+    }
+    try {
+      url = URL.createObjectURL(new Blob([Uint8Array.from(atob(${JSON.stringify(base64)}), c => c.charCodeAt(0))], { type: 'image/jpeg' }));
+      image.onerror = () => finish(null);
+      image.onload = () => {
+        let uri = null;
+        try {
+          const width = image.naturalWidth, height = image.naturalHeight;
+          const scale = Math.min(1, 320 / Math.max(width, height));
+          canvas.width = Math.max(1, Math.round(width * scale));
+          canvas.height = Math.max(1, Math.round(height * scale));
+          canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+          uri = canvas.toDataURL('image/jpeg', 0.78);
+        } catch {}
+        finish(uri);
+      };
+      image.src = url;
+    } catch { finish(null); }
+  })(); true;`;
+}
+
+type ThumbnailRequest = { request: number; captureId: string; read: ReadWorkPhoto };
+type ThumbnailImages = Readonly<Record<string, string | null>>;
+const NO_THUMBNAILS: ThumbnailImages = {};
+
+function useCrewWorkThumbnails(scope: string | null, rowKey: string, captureIds: readonly string[], read?: ReadWorkPhoto) {
+  const view = useRef<WebView<{}>>(null);
+  const requestNumber = useRef(0);
+  const pending = useRef<ThumbnailRequest | null>(null);
+  const [ready, setReady] = useState<{ scope: string; view: WebView<{}> | null } | null>(null);
+  const [failedScope, setFailedScope] = useState<string | null>(null);
+  const [result, setResult] = useState<{ scope: string; read: ReadWorkPhoto; images: ThumbnailImages } | null>(null);
+  const images = scope && result?.scope === scope && result.read === read ? result.images : NO_THUMBNAILS;
+  const next = captureIds.find(id => !Object.hasOwn(images, id));
+  useEffect(() => () => { pending.current = null; }, [scope]);
+  useEffect(() => {
+    setResult(current => {
+      if (!current || current.scope !== scope || current.read !== read) return null;
+      const entries = Object.entries(current.images);
+      const kept = entries.filter(([id]) => captureIds.includes(id));
+      return kept.length === entries.length ? current : { ...current, images: Object.fromEntries(kept) };
+    });
+  }, [scope, read, captureIds]);
+
+  useEffect(() => {
+    const decoder = ready?.view;
+    if (!scope || !next || !read || ready?.scope !== scope || !decoder || decoder !== view.current || pending.current) return;
+    const job = { request: ++requestNumber.current, captureId: next, read };
+    const fail = () => {
+      if (pending.current !== job) return;
+      pending.current = null;
+      setResult(current => ({ scope, read, images: {
+        ...(current?.scope === scope && current.read === read ? current.images : NO_THUMBNAILS), [next]: null,
+      } }));
+    };
+    pending.current = job;
+    void read(rowKey, next).then(uri => {
+      if (pending.current !== job || view.current !== decoder) return;
+      if (!uri?.startsWith(JPEG_DATA_PREFIX)) { fail(); return; }
+      try { decoder.injectJavaScript(thumbnailScript(job.request, uri.slice(JPEG_DATA_PREFIX.length))); }
+      catch { fail(); }
+    }, fail);
+  }, [scope, rowKey, ready, read, next, result]);
+
+  const failure = () => {
+    pending.current = null;
+    setFailedScope(scope);
+  };
+  const decoder = Platform.OS !== 'web' && scope && read && (next || pending.current) && failedScope !== scope ? (
+    <View style={styles.thumbnailDecoder} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <WebView<{}> key={scope} ref={view} source={THUMBNAIL_DOCUMENT} testID="crew-thumbnail-decoder"
+        originWhitelist={['*']} onShouldStartLoadWithRequest={request => request.url === 'about:blank'}
+        cacheEnabled={false} domStorageEnabled={false} allowFileAccess={false} mixedContentMode="never"
+        setSupportMultipleWindows={false} onError={failure} onRenderProcessGone={failure} onContentProcessDidTerminate={failure}
+        onLoad={() => setReady({ scope, view: view.current })}
+        onMessage={({ nativeEvent: { data } }) => {
+          const job = pending.current;
+          if (!job || ready?.scope !== scope || ready.view !== view.current) return;
+          if (data.length > THUMBNAIL_MAX_LENGTH + 100) { failure(); return; }
+          try {
+            const message = JSON.parse(data);
+            if (message?.request !== job.request) return;
+            const uri = typeof message.uri === 'string' && message.uri.length <= THUMBNAIL_MAX_LENGTH &&
+              /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(message.uri) ? message.uri : null;
+            pending.current = null;
+            setResult(current => ({
+              scope, read, images: {
+                ...(current?.scope === scope && current.read === read ? current.images : NO_THUMBNAILS),
+                ...(job.read === read && captureIds.includes(job.captureId) ? { [job.captureId]: uri } : {}),
+              },
+            }));
+          } catch { failure(); }
+        }} />
+    </View>
+  ) : null;
+  return { images, decoder };
+}
+
+const WORK_PHOTO_GAP = spacing.sm;
+
+function CrewWorkPhotoGrid({ photos, images, phaseLabel, gridWidth, onPreview, disabled }: {
   photos: readonly { captureOriginId: string }[];
+  images: ThumbnailImages;
   phaseLabel: string;
+  gridWidth: number;
   onPreview?: (id: string, label: string) => void;
-  onRemove?: (id: string) => void;
   disabled: boolean;
 }) {
   if (!photos.length) return null;
+  // Give the touchable and its image the same measured bounds, including on wrapped rows.
+  const width = Math.max(48, Math.floor((gridWidth - 2 * WORK_PHOTO_GAP) / 3));
+  const measuredTile = gridWidth > 0 ? { width, height: Math.max(48, Math.round(width / 1.38)) } : undefined;
   return (
     <View style={styles.photoGrid} testID="crew-work-photo-grid">
       {photos.map(({ captureOriginId }, index) => {
         const label = `Ảnh ${phaseLabel} ${index + 1}`;
-        const tile = <Text style={[typography.labelSm, styles.factValue]}>Ảnh {index + 1}</Text>;
-        return (
-          <View key={captureOriginId} style={styles.photoTile}>
-            {onPreview ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Xem ${label.toLowerCase()}`}
-                disabled={disabled} style={({ pressed }) => [styles.photoTilePreview, pressed && styles.pressed]}
-                onPress={() => onPreview(captureOriginId, label)}>
-                {tile}
-              </Pressable>
-            ) : <View accessible accessibilityLabel={label} style={styles.photoTilePreview}>{tile}</View>}
-            {onRemove ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Bỏ ${label.toLowerCase()}`}
-                disabled={disabled} style={({ pressed }) => [styles.photoTileRemove, pressed && styles.pressed]}
-                onPress={() => onRemove(captureOriginId)}>
-                <MaterialIcons name="close" size={20} color={colors.neutral} />
-              </Pressable>
-            ) : null}
-          </View>
-        );
+        const uri = images[captureOriginId];
+        const tile = <>
+          <MaterialIcons name="image" size={22} color={colors.secondary} accessible={false} />
+          {uri ? <Image source={{ uri }} resizeMode="cover" resizeMethod="resize" resizeMultiplier={1}
+            accessible={false} style={styles.photoTileImage} testID="crew-work-thumbnail" /> : null}
+          <View style={styles.photoTileBadge}><Text style={[typography.caption, styles.title]}>{index + 1}</Text></View>
+        </>;
+        return onPreview ? (
+          <Pressable key={captureOriginId} accessibilityRole="button" accessibilityLabel={`Xem ${label.toLowerCase()}`}
+            accessibilityState={{ disabled }} disabled={disabled}
+            style={({ pressed }) => [styles.photoTile, measuredTile, pressed && styles.pressed]}
+            onPress={() => onPreview(captureOriginId, label)}>
+            {tile}
+          </Pressable>
+        ) : <View key={captureOriginId} accessible accessibilityLabel={label} style={[styles.photoTile, measuredTile]}>{tile}</View>;
       })}
     </View>
   );
@@ -493,6 +623,7 @@ export function CrewR4TaskWorkflowPanel({
   const [draftReadFailure, setDraftReadFailure] = useState<string | null>(null);
   const [draftReadRevision, setDraftReadRevision] = useState(0);
   const [photoPreview, setPhotoPreview] = useState<{ scope: string; captureOriginId: string; label?: string } | null>(null);
+  const [workPhotoGridWidth, setWorkPhotoGridWidth] = useState(0);
   const [submissionProgress, setSubmissionProgress] = useState<{ scope: string; progress: CrewR4SubmissionProgress | null } | null>(null);
   const [workAction, setWorkAction] = useState<'submit' | 'finish' | null>(null);
   const openedRecovery = useRef(false);
@@ -735,6 +866,11 @@ export function CrewR4TaskWorkflowPanel({
   const afterMax = bundle ? crewR4WorkPhotoMax(bundle, rowKey, 'after', repairMode) : 5;
   const canCaptureBefore = photoActionsReady && !repair && beforePhotos.length < beforeMax;
   const canCaptureAfter = photoActionsReady && !!repair?.completedAt && afterPhotos.length < afterMax;
+  const workCaptureIds = useMemo(() => workDraft?.captures.map(photo => photo.evidence.captureOriginId) ?? [], [workDraft]);
+  const { images: workThumbnails, decoder: thumbnailDecoder } = useCrewWorkThumbnails(
+    workspaceOpen && !isSurvey && primaryAction?.kind === 'work' ? rowScope : null,
+    rowKey, workCaptureIds, flow.readWorkPhotoPreview,
+  );
 
   useEffect(() => {
     if (!workspaceOpen || !rowKey || !flow.readWorkDraft || primaryAction?.kind !== 'work') return;
@@ -895,8 +1031,13 @@ export function CrewR4TaskWorkflowPanel({
     setPhotoPreview({ scope: rowScope, captureOriginId: capture.evidence.captureOriginId });
   };
   const openWorkPhoto = flow.readWorkPhotoPreview ? (captureOriginId: string, label: string) => {
+    Keyboard.dismiss();
     setPhotoPreview({ scope: rowScope, captureOriginId, label });
   } : undefined;
+  const workPhotoSelection = !isSurvey && workspaceOpen && primaryAction?.kind === 'work' && photoPreview?.scope === rowScope && photoPreview.label
+    ? workDraft?.captures.find(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) : null;
+  const canRemovePreview = !!workPhotoSelection && photoActionsReady && !!flow.removeWorkPhoto &&
+    (workPhotoSelection.phase === 'after' || !repair);
 
   const confirmBefore = () => {
     const confirmBeforePhotos = flow.confirmBeforePhotos;
@@ -1111,6 +1252,19 @@ export function CrewR4TaskWorkflowPanel({
       onCapture={(photo, metadata) => { void capturePhoto(photo, metadata); }}
       onClose={closeCamera}
     />
+  ) : workPhotoSelection && photoPreview?.label && flow.readWorkPhotoPreview ? (
+    <SafeAreaView style={styles.workPhotoScreen}>
+      <ScrollView contentContainerStyle={styles.workPhotoScreenContent} keyboardShouldPersistTaps="handled">
+        <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{photoPreview.label}</Text>
+        <CrewLocalPhotoPreview key={JSON.stringify([rowScope, photoPreview.captureOriginId])}
+          read={flow.readWorkPhotoPreview} rowKey={rowKey} captureOriginId={photoPreview.captureOriginId}
+          label={photoPreview.label} onClose={() => setPhotoPreview(null)}
+          onRemove={canRemovePreview ? () => {
+            removePhoto(workPhotoSelection.evidence.captureOriginId);
+            setPhotoPreview(null);
+          } : undefined} />
+      </ScrollView>
+    </SafeAreaView>
   ) : null;
 
   const closeForeground = () => {
@@ -1118,6 +1272,7 @@ export function CrewR4TaskWorkflowPanel({
     else if (conditionCameraOpen) {
       if (!conditionBusy && !conditionShooting) setConditionCamera(null);
     }
+    else if (workPhotoSelection) setPhotoPreview(null);
     else closeCamera();
   };
 
@@ -1461,7 +1616,7 @@ export function CrewR4TaskWorkflowPanel({
                     onPress={() => { void afterFieldsSaved(() => setWorkspaceOpen((v) => !v)); }}
                   />}
                   {workspaceOpen ? (
-                    <View style={styles.subPanel}>
+                    <View style={fieldWorkspace ? styles.fieldWorkspace : styles.subPanel}>
                       {fieldWorkspace ? (
                         <>
                           <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>
@@ -1623,7 +1778,7 @@ export function CrewR4TaskWorkflowPanel({
 
                       {fieldsLoaded && upperKind === 'FIELD' && isVerification && !photoLocked ? (
                         <View style={styles.outcomes} testID="crew-field-outcomes">
-                          <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Kết luận xác minh</Text>
+                          <Text accessibilityRole="header" style={[typography.labelLg, styles.title, styles.outcomeHeading]}>Kết luận xác minh</Text>
                           {([
                             ['CONFIRMED', 'Có lỗi'],
                             ['NO_DEFECT', 'Không có lỗi'],
@@ -1633,9 +1788,9 @@ export function CrewR4TaskWorkflowPanel({
                               key={val}
                               accessibilityRole="radio"
                               accessibilityLabel={lbl}
-                              accessibilityState={{ checked: fieldOutcome === val }}
+                              accessibilityState={{ checked: fieldOutcome === val, disabled: photoBusy || flow.busy || sendingWork }}
                               disabled={photoBusy || flow.busy || sendingWork}
-                              style={[styles.outcome, fieldOutcome === val && styles.pairBtnSelected]}
+                              style={({ pressed }) => [styles.outcome, fieldOutcome === val && styles.pairBtnSelected, pressed && styles.pressed]}
                               onPress={() => updateFields({ fieldOutcome: val })}
                             >
                               <MaterialIcons name={fieldOutcome === val ? 'radio-button-checked' : 'radio-button-unchecked'}
@@ -1649,28 +1804,32 @@ export function CrewR4TaskWorkflowPanel({
                       {readingWorkDraft ? (
                         <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc hồ sơ trên máy" />
                       ) : rowKey ? (
-                        <View style={styles.photoPanel}>
-                          <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>
-                            {isSurvey ? 'Ảnh hiện trường' : `Ảnh ${beforePhotoLabel}`}
-                          </Text>
+                        <View style={isSurvey ? styles.photoPanel : styles.workPhotoSection}
+                          testID={isSurvey ? undefined : 'crew-work-photo-section'}
+                          onLayout={isSurvey ? undefined : ({ nativeEvent }) => setWorkPhotoGridWidth(nativeEvent.layout.width)}>
+                          <View style={styles.photoHeading}>
+                            <Text accessibilityRole="header" style={[typography.titleMd, styles.title, styles.headerTextCol]}>
+                              {isSurvey ? 'Ảnh hiện trường' : `Ảnh ${beforePhotoLabel}`}
+                            </Text>
+                            {!isSurvey ? <Text style={[typography.labelSm, styles.title]}>{beforePhotos.length}/{beforeMax}</Text> : null}
+                          </View>
+                          {!isSurvey ? <CrewWorkPhotoGrid photos={beforePhotos} images={workThumbnails} phaseLabel={beforePhotoLabel} gridWidth={workPhotoGridWidth}
+                            disabled={sendingWork || flow.busy || photoBusy} onPreview={openWorkPhoto} /> : null}
                           {repair || photoLocked ? (
                             <Text style={[typography.caption, styles.muted]}>
-                              {repair || legacyRepair ? 'Ảnh trước sửa đã khóa' : 'Ảnh hiện trường đã lưu'} ({beforePhotos.length}/{beforeMax})
+                              {repair || legacyRepair ? 'Ảnh trước sửa đã khóa' : 'Ảnh hiện trường đã lưu'}{isSurvey ? ` (${beforePhotos.length}/${beforeMax})` : ''}
                             </Text>
                           ) : (
                             <Button
                               appearance="warm" variant="secondary"
                               icon={<MaterialIcons name="photo-camera" size={19} color={colors.accentText} />}
-                              title={repairMode ? 'Thêm ảnh trước sửa (' + beforePhotos.length + '/' + beforeMax + ')' :
-                                'Thêm ảnh hiện trường (' + beforePhotos.length + '/' + beforeMax + ')'}
+                              style={!isSurvey && beforePhotos.length > 0 ? styles.addWorkPhoto : undefined}
+                              title={isSurvey ? (repairMode ? 'Thêm ảnh trước sửa' : 'Thêm ảnh hiện trường') + ` (${beforePhotos.length}/${beforeMax})`
+                                : beforePhotos.length < beforeMax ? 'Chụp thêm' : 'Đã đủ ảnh'}
                               disabled={!canCaptureBefore || !flow.captureWorkPhoto}
                               onPress={() => openCamera('before')}
                             />
                           )}
-                          {!isSurvey ? <CrewWorkPhotoGrid photos={beforePhotos} phaseLabel={beforePhotoLabel}
-                            disabled={sendingWork || flow.busy || photoBusy}
-                            onPreview={openWorkPhoto}
-                            onRemove={photoActionsReady && flow.removeWorkPhoto && !repair ? removePhoto : undefined} /> : null}
                           {repairMode && !repair && !photoLocked ? (
                             <Button
                               appearance="warm" variant="secondary" title="Xác nhận ảnh trước sửa"
@@ -1686,31 +1845,29 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={markRepairCompleted}
                             />
                           ) : null}
-                          {repair?.completedAt && !isSurvey ? (
-                            <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Ảnh sau sửa</Text>
-                          ) : null}
+                          {!isSurvey && (repair?.completedAt || afterPhotos.length > 0) ? <>
+                            <View style={styles.photoHeading}>
+                              <Text accessibilityRole="header" style={[typography.titleMd, styles.title, styles.headerTextCol]}>Ảnh sau sửa</Text>
+                              <Text style={[typography.labelSm, styles.title]}>{afterPhotos.length}/{afterMax}</Text>
+                            </View>
+                            <CrewWorkPhotoGrid photos={afterPhotos} images={workThumbnails} phaseLabel="sau sửa" gridWidth={workPhotoGridWidth}
+                              disabled={sendingWork || flow.busy || photoBusy} onPreview={openWorkPhoto} />
+                          </> : null}
                           {repair?.completedAt && !photoLocked ? (
                             <Button
                               appearance="warm" variant="secondary"
                               icon={<MaterialIcons name="photo-camera" size={19} color={colors.accentText} />}
-                              title={'Thêm ảnh sau sửa (' + afterPhotos.length + '/' + afterMax + ')'}
+                              style={!isSurvey && afterPhotos.length > 0 ? styles.addWorkPhoto : undefined}
+                              title={isSurvey ? `Thêm ảnh sau sửa (${afterPhotos.length}/${afterMax})`
+                                : afterPhotos.length < afterMax ? 'Chụp thêm ảnh sau sửa' : 'Đã đủ ảnh sau sửa'}
                               disabled={!canCaptureAfter || !flow.captureWorkPhoto}
                               onPress={() => openCamera('after')}
                             />
                           ) : null}
                           {photoLocked && afterPhotos.length ? (
-                            <Text style={[typography.caption, styles.muted]}>Ảnh sau sửa đã lưu ({afterPhotos.length}/{afterMax})</Text>
+                            <Text style={[typography.caption, styles.muted]}>Ảnh sau sửa đã lưu{isSurvey ? ` (${afterPhotos.length}/${afterMax})` : ''}</Text>
                           ) : null}
-                          {!isSurvey ? <CrewWorkPhotoGrid photos={afterPhotos} phaseLabel="sau sửa"
-                            disabled={sendingWork || flow.busy || photoBusy}
-                            onPreview={openWorkPhoto}
-                            onRemove={photoActionsReady && flow.removeWorkPhoto ? removePhoto : undefined} /> : null}
-                          {!isSurvey && flow.readWorkPhotoPreview && photoPreview?.scope === rowScope && photoPreview.label &&
-                            workDraft?.captures.some(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) ? (
-                            <CrewLocalPhotoPreview key={JSON.stringify([rowScope, photoPreview.captureOriginId])}
-                              read={flow.readWorkPhotoPreview} rowKey={rowKey} captureOriginId={photoPreview.captureOriginId}
-                              label={photoPreview.label} onClose={() => setPhotoPreview(null)} />
-                          ) : null}
+                          {thumbnailDecoder}
                           {isSurvey && !photoLocked && flow.removeWorkPhoto && !!workDraft?.captures.length ? (
                             <View style={styles.choiceRow}>
                               {!repair ? beforePhotos.map((photo, index) => (
@@ -2044,6 +2201,8 @@ const styles = StyleSheet.create({
   referenceFigure: { overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
   referenceImage: { width: '100%', height: 160 },
   localPhotoImage: { width: '100%', height: 260 },
+  workPhotoScreen: { flex: 1, backgroundColor: colors.background },
+  workPhotoScreenContent: { padding: spacing.md, gap: spacing.sm },
   bodyWrap: { gap: spacing.sm },
   card: { gap: spacing.sm, marginBottom: spacing.md },
   sheetBody: { padding: 0, borderWidth: 0, borderRadius: 0, shadowOpacity: 0, elevation: 0, marginBottom: 0 },
@@ -2092,19 +2251,27 @@ const styles = StyleSheet.create({
   pairRow: { flexDirection: 'row', gap: spacing.sm },
   choiceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   workspaceGroup: { gap: spacing.xs, paddingVertical: spacing.xs },
+  fieldWorkspace: { gap: spacing.sm, paddingVertical: spacing.xs },
   outcomes: { flexDirection: 'column', gap: spacing.xs, paddingVertical: spacing.xs },
+  outcomeHeading: { marginBottom: spacing.xs },
   outcome: {
-    flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm, padding: spacing.sm,
+    flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: spacing.sm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs,
     borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
   },
-  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  workPhotoSection: { gap: spacing.sm, paddingVertical: spacing.xs },
+  photoHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
+  photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: WORK_PHOTO_GAP },
   photoTile: {
-    width: '31%', borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt,
+    width: '31%', height: 74, minWidth: 48, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
+    borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt,
   },
-  photoTilePreview: { alignItems: 'center', justifyContent: 'center', minHeight: 48, padding: spacing.xs },
-  photoTileRemove: {
-    alignItems: 'center', justifyContent: 'center', minHeight: 48, borderTopWidth: 1, borderTopColor: colors.border,
+  photoTileImage: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
+  photoTileBadge: {
+    position: 'absolute', bottom: spacing.xs, left: spacing.xs, minWidth: 20, alignItems: 'center',
+    paddingHorizontal: spacing.xs, borderRadius: radius.full, backgroundColor: colors.surface,
   },
+  addWorkPhoto: { marginTop: spacing.xs },
+  thumbnailDecoder: { position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' },
   pairBtn: {
     flex: 1,
     minHeight: 48,

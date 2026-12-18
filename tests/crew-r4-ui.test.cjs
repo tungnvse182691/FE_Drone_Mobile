@@ -343,6 +343,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
           };
         }
         if (name === '@expo/vector-icons') return { MaterialIcons: 'MaterialIcons' };
+        if (name === 'react-native-webview') return { WebView: 'WebView' };
         if (name === 'react-native-safe-area-context') return { SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: harnessOpts.bottomInset ?? 0, left: 0, right: 0 }) };
         if (name.endsWith('/api/client') || name === './client') return { apiClient: client, API_BASE_URL: client.defaults.baseURL };
         if (name.endsWith('/store/auth')) return { useAuthStore };
@@ -2115,30 +2116,51 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   assert.equal(button('Xác minh điểm'), undefined);
   assert.ok(button('Về thông tin nhiệm vụ'));
   assert.equal(h.collectNodes().filter(node => node.props.accessibilityLabel === 'Bản đồ').length, 1);
-  assert.equal(button('Thêm ảnh hiện trường (0/5)'), undefined);
+  assert.equal(button('Chụp thêm'), undefined);
   const target = h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Điểm cuối');
   assert.ok(target);
   target.props.onPress();
   await h.flush();
-  assert.ok(button('Thêm ảnh hiện trường (3/5)'));
+  assert.ok(button('Chụp thêm'));
+  const photoSection = h.collectNodes().find(node => node.props.testID === 'crew-work-photo-section');
+  photoSection.props.onLayout({ nativeEvent: { layout: { width: 306 } } });
+  await h.flush();
+  for (let index = 1; index <= 3; index++) {
+    const style = Object.assign({}, ...pressable(`Xem ảnh hiện trường ${index}`).props.style({ pressed: false }).filter(Boolean));
+    assert.deepEqual([style.width, style.height], [96, 70]);
+  }
   const outcomes = h.collectNodes().find((node) => node.props.testID === 'crew-field-outcomes');
   assert.equal(outcomes.props.style.flexDirection, 'column');
   for (const label of ['Có lỗi', 'Không có lỗi', 'Chưa đủ dữ liệu']) {
-    assert.ok(pressable(label).props.style.some(style => style.minHeight >= 48));
+    assert.ok(pressable(label).props.style({ pressed: false }).some(style => style?.minHeight >= 48));
   }
   assert.equal(reads.length, 0, 'opening a row does not decrypt the photo set');
   pressable('Xem ảnh hiện trường 2').props.onPress();
   await h.flush();
   assert.deepEqual(reads, [['point:second-point', 'origin-2']]);
+  button('Đóng ảnh').props.onPress();
+  await h.flush();
   pressable('Điểm đầu').props.onPress();
   await h.flush();
   finishPreview('data:image/jpeg;base64,OLD');
   await h.flush();
-  assert.ok(button('Thêm ảnh hiện trường (0/5)'));
+  assert.ok(button('Chụp thêm'));
+  assert.equal(h.collectNodes().some(node => node.props.testID === 'crew-work-photo-grid'), false);
   assert.equal(h.collectNodes().some(node => node.props.source?.uri?.endsWith(',OLD')), false);
   pressable('Điểm cuối').props.onPress();
   await h.flush();
-  pressable('Bỏ ảnh hiện trường 2').props.onPress();
+  pressable('Xem ảnh hiện trường 2').props.onPress();
+  await h.flush();
+  button('Bỏ ảnh này').props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Bỏ ảnh hiện trường 2 khỏi hồ sơ này\?/);
+  assert.deepEqual(removed, []);
+  button('Giữ ảnh').props.onPress();
+  await h.flush();
+  assert.equal(button('Xác nhận bỏ ảnh'), undefined);
+  button('Bỏ ảnh này').props.onPress();
+  await h.flush();
+  button('Xác nhận bỏ ảnh').props.onPress();
   await h.flush();
   assert.deepEqual(removed, [['point:second-point', 'origin-2']]);
   h.collectNodes().find((node) => node.type === 'Pressable' && node.props.accessibilityLabel === 'Có lỗi').props.onPress();
@@ -2162,7 +2184,7 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   await h.flush();
   assert.equal(finalized, true);
 });
-test('[R4 FIELD] a single point uses its heading and five pending photos remain readable but locked', async () => {
+test('[R4 FIELD] five pending photos use serial guarded thumbnails and full preview stays read-only', async () => {
   const h = createCrewUiHarness(() => assert.fail('Preview and draft are local'));
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
   const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['WORK'] });
@@ -2173,6 +2195,8 @@ test('[R4 FIELD] a single point uses its heading and five pending photos remain 
     })),
   };
   const previewReads = [];
+  const original = 'data:image/jpeg;base64,T1JJR0lOQUw=';
+  const thumbnail = 'data:image/jpeg;base64,VEhVTUI=';
   const flow = {
     detail: task, missingFileIds: [], loading: false, busy: false, workSessionScope: 'first-session',
     bundleRecord: { offlineReady: true, assignmentId: ASSIGN_A, round: 1,
@@ -2186,18 +2210,66 @@ test('[R4 FIELD] a single point uses its heading and five pending photos remain 
     readWorkPhotoPreview: async (key, id) => {
       previewReads.push([key, id]);
       if (id === 'photo-4') throw Error('missing file');
-      return 'data:image/jpeg;base64,MOCK';
+      return original;
     },
     captureWorkPhoto: async () => assert.fail('A sixth photo cannot be captured'),
     removeWorkPhoto: async () => assert.fail('A pending photo is read-only'),
   };
   h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
   const byLabel = (label) => h.collectNodes().find(node => node.props.accessibilityLabel === label || node.props.title === label);
+  const decoder = () => h.collectNodes().find(node => node.props.testID === 'crew-thumbnail-decoder');
+  const thumbnails = () => h.collectNodes().filter(node => node.props.testID === 'crew-work-thumbnail');
+  const section = () => h.collectNodes().find(node => node.props.testID === 'crew-work-photo-section');
+  const tileStyle = index => Object.assign({}, ...byLabel(`Xem ảnh hiện trường ${index}`).props.style({ pressed: false }).filter(Boolean));
+  const decode = [];
+  const attachDecoder = () => {
+    decoder().props.ref.current = { injectJavaScript: script => decode.push(script) };
+    decoder().props.onLoad();
+  };
+  const deliverThumbnail = (script, { decline = false } = {}) => {
+    const revoked = [];
+    let result;
+    const canvas = { getContext: () => ({ drawImage: () => {} }), toDataURL: () => {
+      assert.equal(canvas.width, 320);
+      assert.equal(canvas.height, 240);
+      return thumbnail;
+    } };
+    vm.runInNewContext(script, {
+      atob, Blob, document: { createElement: () => canvas },
+      URL: { createObjectURL: () => 'blob:local', revokeObjectURL: url => revoked.push(url) },
+      Image: class {
+        naturalWidth = 4000; naturalHeight = 3000;
+        set src(url) { assert.equal(url, 'blob:local'); if (decline) this.onerror(); else this.onload(); }
+        removeAttribute() {}
+      },
+      window: { ReactNativeWebView: { postMessage: data => { result = { nativeEvent: { data } }; } } },
+    });
+    assert.deepEqual(revoked, ['blob:local']);
+    assert.equal(canvas.width, 0);
+    return result;
+  };
+  flow.readWorkDraft = async () => ({ ...draft, captures: draft.captures.slice(0, 1) });
+  byLabel('Xác minh điểm').props.onPress();
+  await h.flush();
+  section().props.onLayout({ nativeEvent: { layout: { width: 334 } } });
+  await h.flush();
+  assert.deepEqual([tileStyle(1).width, tileStyle(1).height], [106, 77]);
+  assert.equal(byLabel('Xem ảnh hiện trường 2'), undefined);
+  byLabel('Về thông tin nhiệm vụ').props.onPress();
+  await h.flush();
+  flow.readWorkDraft = async () => draft;
   byLabel('Xác minh điểm').props.onPress();
   await h.flush();
   assert.match(h.allText(), /Điểm được giao/);
   assert.equal(byLabel('Điểm được giao'), undefined);
-  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)').props.disabled, true);
+  assert.equal(byLabel('Đã đủ ảnh').props.disabled, true);
+  section().props.onLayout({ nativeEvent: { layout: { width: 334 } } });
+  await h.flush();
+  assert.equal(h.collectNodes().find(node => node.props.testID === 'crew-work-photo-grid').props.style.gap, 8);
+  for (let index = 1; index <= 5; index++) {
+    assert.deepEqual([tileStyle(index).width, tileStyle(index).height], [106, 77]);
+  }
+  assert.ok(h.collectNodes().indexOf(byLabel('Xem ảnh hiện trường 5')) < h.collectNodes().indexOf(byLabel('Đã đủ ảnh')));
   assert.equal(previewReads.length, 0);
   byLabel('Xem ảnh đối chiếu của quản lý').props.onPress();
   await h.flush();
@@ -2209,9 +2281,28 @@ test('[R4 FIELD] a single point uses its heading and five pending photos remain 
   byLabel('Xác minh điểm').props.onPress();
   await h.flush();
   assert.equal(byLabel('Ảnh đối chiếu 1'), undefined);
-  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)'), undefined);
-  assert.equal(byLabel('Bỏ ảnh hiện trường 5'), undefined);
+  assert.equal(byLabel('Đã đủ ảnh'), undefined);
   assert.ok(byLabel('Gửi lại hồ sơ đã lưu'));
+  assert.equal(decoder().props.cacheEnabled, false);
+  assert.equal(decoder().props.onShouldStartLoadWithRequest({ url: 'https://example.invalid/' }), false);
+  attachDecoder();
+  await h.flush();
+  assert.deepEqual(previewReads, [['point:only-point', 'photo-1']]);
+  assert.equal(decode.length, 1, 'Only one original goes to the decoder at a time');
+  decoder().props.onMessage(deliverThumbnail(decode.shift()));
+  await h.flush();
+  assert.deepEqual(thumbnails().map(node => node.props.source.uri), [thumbnail]);
+  assert.equal(thumbnails()[0].props.resizeMode, 'cover');
+  assert.deepEqual([thumbnails()[0].props.style.width, thumbnails()[0].props.style.height], ['100%', '100%']);
+  assert.deepEqual(previewReads.map(([, id]) => id), ['photo-1', 'photo-2']);
+  decoder().props.onMessage(deliverThumbnail(decode.shift(), { decline: true }));
+  await h.flush();
+  assert.equal(thumbnails().length, 1, 'A decode failure leaves an accessible preview tile');
+  decoder().props.onMessage(deliverThumbnail(decode.shift()));
+  await h.flush();
+  assert.deepEqual(previewReads.map(([, id]) => id), ['photo-1', 'photo-2', 'photo-3', 'photo-4', 'photo-5']);
+  const inFlightCallback = decoder().props.onMessage;
+  const inFlightResult = deliverThumbnail(decode.shift());
   byLabel('Xem ảnh hiện trường 4').props.onPress();
   await h.flush();
   assert.match(h.allText(), /Chưa đọc được ảnh đã lưu trên máy/);
@@ -2219,12 +2310,16 @@ test('[R4 FIELD] a single point uses its heading and five pending photos remain 
   await h.flush();
   byLabel('Xem ảnh hiện trường 5').props.onPress();
   await h.flush();
-  assert.deepEqual(previewReads, [['point:only-point', 'photo-4'], ['point:only-point', 'photo-5']]);
-  assert.equal(h.collectNodes().find(node => node.type === 'Image').props.source.uri, 'data:image/jpeg;base64,MOCK');
+  assert.deepEqual(previewReads.slice(5), [['point:only-point', 'photo-4'], ['point:only-point', 'photo-5']]);
+  assert.equal(byLabel('Ảnh hiện trường 5').props.source.uri, original);
+  assert.equal(byLabel('Bỏ ảnh này'), undefined);
   flow.workSessionScope = 'second-session';
   flow.readWorkDraft = async () => null;
   await h.flush();
-  assert.equal(h.collectNodes().some(node => node.props.source?.uri?.includes('MOCK')), false);
+  inFlightCallback(inFlightResult);
+  await h.flush();
+  assert.equal(thumbnails().length, 0);
+  assert.equal(h.collectNodes().some(node => node.props.source?.uri === original), false);
 });
 
 test('[R4 FIELD] a new observation uses a separate draft and leaves the assigned point open', async () => {
@@ -2592,17 +2687,24 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
     await h.flush();
     button('Xác nhận ảnh trước sửa').props.onPress();
     await h.flush();
-    assert.equal(button('Thêm ảnh sau sửa (0/5)'), undefined);
+    assert.equal(button(kind === 'SURVEY' ? 'Thêm ảnh sau sửa (0/5)' : 'Chụp thêm ảnh sau sửa'), undefined);
+    const photoControl = label => h.collectNodes().find(node => node.props.accessibilityLabel === label);
     if (kind === 'NORMAL') {
-      assert.ok(h.collectNodes().some(node => node.props.accessibilityLabel === 'Xem ảnh trước sửa 1'));
-      assert.ok(!h.collectNodes().some(node => node.props.accessibilityLabel === 'Bỏ ảnh trước sửa 1'));
+      photoControl('Xem ảnh trước sửa 1').props.onPress();
+      await h.flush();
+      assert.equal(button('Bỏ ảnh này'), undefined);
+      button('Đóng ảnh').props.onPress();
+      await h.flush();
     }
     button('Đánh dấu đã sửa xong').props.onPress();
     await h.flush();
     if (kind === 'NORMAL') {
       assert.equal(h.collectNodes().filter(node => node.props.testID === 'crew-work-photo-grid').length, 2);
-      assert.ok(h.collectNodes().some(node => node.props.accessibilityLabel === 'Xem ảnh sau sửa 1'));
-      assert.ok(h.collectNodes().some(node => node.props.accessibilityLabel === 'Bỏ ảnh sau sửa 1'));
+      photoControl('Xem ảnh sau sửa 1').props.onPress();
+      await h.flush();
+      assert.ok(button('Bỏ ảnh này'));
+      button('Đóng ảnh').props.onPress();
+      await h.flush();
     }
     button('Gửi ghi nhận').props.onPress();
     await h.flush();
