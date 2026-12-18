@@ -1807,7 +1807,7 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   await h.flush();
   assert.equal(finalized, true);
 });
-test('[R4 SURVEY] photo actions stay paired while editing and saved photos open on demand', async () => {
+test('[R4 SURVEY] the original workspace opens one saved photo at a time and separates row receipt from trip completion', async () => {
   const h = createCrewUiHarness(async () => { throw Error('Unexpected HTTP in panel mock'); });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
   const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK'] });
@@ -1820,6 +1820,7 @@ test('[R4 SURVEY] photo actions stay paired while editing and saved photos open 
   const removed = [];
   const submitted = [];
   const reads = [];
+  let finishes = 0;
   let finishSubmission;
   const flow = {
     detail: task, missingFileIds: [], progress: null, loading: false, busy: false,
@@ -1837,10 +1838,13 @@ test('[R4 SURVEY] photo actions stay paired while editing and saved photos open 
     submitWorkResult: input => new Promise(resolve => {
       submitted.push(input);
       finishSubmission = () => {
-        draft = { ...draft, terminal: true };
+        draft = { ...draft, submission: { entries: input.entries }, terminal: true };
+        flow.progress = { taskId: TASK_ID, assignmentId: ASSIGN_A, round: 1, receivedIds: ['result-1'], submitted: false };
+        flow.notice = 'Đã gửi kết quả và đối soát tiến độ.';
         resolve(true);
       };
     }),
+    finishWork: async () => { finishes++; },
   };
   h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
   const byLabel = (label, root) => h.collectNodes(root).find(node => node.props.title === label || node.props.accessibilityLabel === label);
@@ -1854,27 +1858,28 @@ test('[R4 SURVEY] photo actions stay paired while editing and saved photos open 
   const previews = () => h.collectNodes().filter(node => node.type === 'Image');
 
   await press('Mở chuyến khảo sát');
-  assert.equal(byLabel('Mở chuyến khảo sát'), undefined);
-  assert.ok(byLabel('Thu gọn ghi nhận khảo sát'));
-  assert.match(h.allText(), /Đã chụp \(5\/5\)/);
-  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)'), undefined);
-  for (let photo = 1; photo <= 5; photo++) {
-    const pair = h.collectNodes().find(node => node.type === 'View' && Array.isArray(node.props.children) &&
-      node.props.children.some(child => child?.props?.accessibilityLabel === `Xem ảnh hiện trường ${photo}`));
-    assert.ok(pair, `Photo ${photo} has its own tile`);
-    assert.ok(byLabel(`Bỏ ảnh hiện trường ${photo}`, pair), `Remove action belongs to photo ${photo}`);
-  }
+  assert.equal(byLabel('Mở chuyến khảo sát').props.variant, 'primary');
+  assert.match(h.allText(), /Ghi nhận lỗi khảo sát.*Lỗi mới 1/);
+  assert.equal(byLabel('Thêm ảnh hiện trường (5/5)').props.disabled, true);
+  assert.ok(byLabel('Bỏ ảnh 5'));
+  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined);
   assert.deepEqual(reads, []);
   assert.equal(previews().length, 0);
-  await press('Xem ảnh hiện trường 3');
+  await press('Xem ảnh hiện trường');
   assert.equal(previews().length, 1);
-  assert.equal(previews()[0].props.accessibilityLabel, 'Ảnh hiện trường 3');
-  assert.deepEqual(reads, [['survey:0', 'photo-3']]);
-  await press('Bỏ ảnh hiện trường 3');
+  assert.equal(previews()[0].props.accessibilityLabel, 'Ảnh hiện trường 1/5');
+  assert.equal(byLabel('Ảnh liền trước').props.disabled, true);
+  assert.deepEqual(reads, [['survey:0', 'photo-1']]);
+  await press('Ảnh kế tiếp');
+  await press('Ảnh kế tiếp');
+  assert.equal(previews().length, 1);
+  assert.deepEqual(reads, [['survey:0', 'photo-1'], ['survey:0', 'photo-2'], ['survey:0', 'photo-3']]);
+  await press('Bỏ ảnh 3');
   assert.deepEqual(removed, [['survey:0', 'photo-3']]);
   assert.equal(previews().length, 0);
   assert.ok(byLabel('Thêm ảnh hiện trường (4/5)'));
-  await press('Thu gọn ghi nhận khảo sát');
+  await press('Mở chuyến khảo sát');
+  assert.doesNotMatch(h.allText(), /Ghi nhận lỗi khảo sát/);
   await press('Mở chuyến khảo sát');
 
   await press('Gửi ghi nhận');
@@ -1883,26 +1888,28 @@ test('[R4 SURVEY] photo actions stay paired while editing and saved photos open 
   submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 2000, totalBytes: 4000, totalPhotos: 4, activePhotos: [2] });
   await h.flush();
   assert.match(h.allText(), /Đang tải ảnh lên.*50%/);
-  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined);
-  assert.equal(byLabel('Bỏ ảnh hiện trường 1'), undefined);
+  assert.equal(byLabel('Xem ảnh hiện trường').props.disabled, true);
+  assert.equal(byLabel('Bỏ ảnh 1').props.disabled, true);
+  assert.equal(submitted[0].skipFinalize, true);
 
   finishSubmission();
   await h.flush();
+  assert.match(h.allText(), /Đã gửi kết quả và đối soát tiến độ/);
+  assert.doesNotMatch(h.allText(), /Hoàn thành nhiệm vụ|Đã hoàn thành|Đã kết thúc chuyến/);
+  assert.equal(finishes, 0);
   await press('Lỗi trước');
   assert.match(h.allText(), /Ảnh hiện trường đã lưu \(4\/5\)/);
-  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined);
-  assert.equal(byLabel('Xem ảnh đã lưu').props.accessibilityState.expanded, false);
-  await press('Xem ảnh đã lưu');
-  assert.equal(byLabel('Thu gọn ảnh đã lưu').props.accessibilityState.expanded, true);
-  await press('Xem ảnh hiện trường 1');
+  assert.equal(previews().length, 0);
+  await press('Xem ảnh hiện trường');
   assert.equal(previews().length, 1);
-  assert.equal(previews()[0].props.accessibilityLabel, 'Ảnh hiện trường 1');
+  assert.equal(previews()[0].props.accessibilityLabel, 'Ảnh hiện trường 1/4');
   assert.deepEqual(reads.at(-1), ['survey:0', 'photo-1']);
-  assert.equal(byLabel('Bỏ ảnh hiện trường 1'), undefined);
+  assert.equal(byLabel('Bỏ ảnh 1'), undefined);
+  assert.equal(byLabel('Gửi ghi nhận').props.disabled, true);
   await press('Lỗi tiếp theo');
   assert.equal(previews().length, 0);
-  await press('Lỗi trước');
-  assert.equal(byLabel('Xem ảnh hiện trường 1'), undefined, 'The saved gallery opens collapsed on return');
+  await press('Kết thúc chuyến khảo sát');
+  assert.equal(finishes, 1);
 });
 
 test('[PM12] SURVEY applies M05 measurement rules before queueing a discovery', async () => {
@@ -1945,20 +1952,21 @@ test('[PM12] SURVEY applies M05 measurement rules before queueing a discovery', 
   button('Mở chuyến khảo sát').props.onPress();
   await h.flush();
 
-  assert.ok(field('Chiều dài (mm)'), 'M05 required inputs are visible without opening Fast Track');
+  assert.ok(field('Chiều dài (mm)'), 'M05 required inputs are visible before any Fast Track choice');
   assert.equal(field('Chiều dài (mm)').props.error, undefined, 'An untouched measurement starts neutral');
-  assert.equal(field('Chiều dài (mm)').props.appearance, 'warm');
+  assert.equal(field('Chiều dài (mm)').props.appearance, 'default', 'SURVEY keeps the reference input style');
   const sheet = h.collectNodes().find(node => node.type === 'View' && node.props.accessibilityViewIsModal);
   assert.equal(sheet.props.style[1].marginBottom, 36, 'The task sheet leaves room for Android navigation');
   assert.equal(button('Gửi ghi nhận').props.disabled, true);
   assert.doesNotMatch(h.allText(), /Kiểm tra các ô số đo trước khi gửi|\bSAFE\b/);
-  assert.equal(safety(), undefined, 'Safety confirmation is scoped to Fast Track');
-  button('Xét điều kiện sửa nhanh').props.onPress();
+  assert.equal(button('Xét điều kiện sửa nhanh'), undefined);
+  assert.equal(safety().props.accessibilityState.checked, false);
+  safety().props.onPress();
+  await h.flush();
+  assert.equal(safety().props.accessibilityState.checked, true);
+  safety().props.onPress();
   await h.flush();
   assert.equal(safety().props.accessibilityState.checked, false);
-  button('Thu gọn điều kiện sửa nhanh').props.onPress();
-  await h.flush();
-  assert.equal(safety(), undefined);
   await blur('Chiều dài (mm)');
   assert.equal(field('Chiều dài (mm)').props.error, 'Bắt buộc nhập.');
   assert.equal(field('Chiều rộng (mm)').props.error, undefined, 'Only the interacted field shows its error');
@@ -1981,7 +1989,7 @@ test('[PM12] SURVEY applies M05 measurement rules before queueing a discovery', 
   await select('Nứt da cá sấu');
   assert.equal(field('Chiều dài vết nứt (m)'), undefined);
   assert.equal(field('Diện tích (m²)').props.error, undefined);
-  assert.equal(button('Xét điều kiện sửa nhanh'), undefined, 'No section without an applicable pinned rule');
+  assert.equal(safety(), undefined, 'No checklist without an applicable pinned rule');
   assert.equal(button('Gửi ghi nhận').props.disabled, true);
   await input('Diện tích (m²)', '1234567890123456789012345678,9');
   assert.equal(field('Diện tích (m²)').props.error, undefined, 'Input is not flagged before first blur');
