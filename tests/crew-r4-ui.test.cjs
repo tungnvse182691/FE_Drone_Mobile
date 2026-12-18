@@ -226,7 +226,10 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
     token: 'mock-jwt-token',
     status: 'AUTHENTICATED',
   };
-  const useAuthStore = Object.assign((sel) => sel(authState), { getState: () => authState });
+  const useAuthStore = Object.assign((sel) => sel(authState), {
+    getState: () => authState,
+    subscribe: () => () => {},
+  });
 
   let queueIdentity = { actor: actorId, role: 'REPAIR_CREW', environment: client.defaults.baseURL,
     scope: JSON.stringify([actorId, 'sid-1']), partition: `part-${actorId}` };
@@ -470,8 +473,10 @@ test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/insp
   assert.equal(h.httpCalls.some((c) => c.url.includes('inspection-tasks')), false);
 
   const listControls = h.collectNodes();
-  const searchIndex = listControls.findIndex(n => n.props?.placeholder === 'Tìm mã, tên hoặc tuyến');
-  assert.ok(searchIndex >= 0, 'Search must advertise the code, title and route supported by the Crew query');
+  const searchLabel = 'Nhập đúng mã nhiệm vụ hoặc UUID';
+  const searchIndex = listControls.findIndex(n => n.props?.placeholder === searchLabel);
+  assert.ok(searchIndex >= 0, 'Search must advertise the exact task code or UUID supported by M01');
+  assert.equal(listControls[searchIndex].props.accessibilityLabel, searchLabel);
   const tabIndex = listControls.findIndex(n => n.props?.accessibilityRole === 'tab');
   assert.ok(tabIndex > searchIndex, 'The search and filters must appear before the task segments');
 
