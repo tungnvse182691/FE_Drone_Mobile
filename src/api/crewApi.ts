@@ -1120,20 +1120,22 @@ export async function getFieldInspectionTaskDetailReal(
   projectId: string,
   taskId: string,
   signal?: AbortSignal,
+  { trackAssignmentEnd = true }: { trackAssignmentEnd?: boolean } = {},
 ): Promise<{ data: FieldTaskViewFact; etag: string }> {
   if (!isCrewResourceId(projectId) || !isCrewResourceId(taskId)) throw new Error('crew_identity_missing');
   const owner = currentQueueIdentity();
-  const revision = owner ? crewAssignmentEndRevision(owner, projectId, taskId) : 0;
+  const revision = trackAssignmentEnd && owner ? crewAssignmentEndRevision(owner, projectId, taskId) : 0;
   const response = await apiClient.get<FieldTaskViewFact>(
     `/projects/${projectId}/field-inspection-tasks/${taskId}`, { signal },
   ).catch(async error => {
-    if (owner?.role === 'REPAIR_CREW' && !signal?.aborted && sameQueueIdentity(owner) && isCrewAssignmentEnded(error)) {
+    if (trackAssignmentEnd && owner?.role === 'REPAIR_CREW' && !signal?.aborted && sameQueueIdentity(owner) && isCrewAssignmentEnded(error)) {
       // The current process remains locked if durable storage is unavailable.
       await recordCrewAssignmentEnded(owner, projectId, taskId).catch(() => {});
     }
     throw error;
   });
-  if (owner && (!sameQueueIdentity(owner) || revision !== crewAssignmentEndRevision(owner, projectId, taskId))) {
+  signal?.throwIfAborted();
+  if (owner && (!sameQueueIdentity(owner) || (trackAssignmentEnd && revision !== crewAssignmentEndRevision(owner, projectId, taskId)))) {
     throw Error('crew_task_read_superseded');
   }
   // Read contract requires the actual strong ETag, not a generated fallback.
