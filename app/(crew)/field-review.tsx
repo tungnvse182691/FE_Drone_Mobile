@@ -26,7 +26,7 @@ import { fastTrackP1MeasurementProblem, fastTrackP1MeasurementRules, type FastTr
 import { readOfflineCrewTask } from '../../src/api/crewOfflineField';
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
-import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_FIELD_REVIEW, CREW_SYNC_DETAILS, CREW_WO_DETAIL } from '../../src/constants/routes';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { InputField } from '../../src/components/InputField';
 import { Toast } from '../../src/components/Toast';
@@ -505,7 +505,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const [repairRecovery,setRepairRecovery]=useState<RepairJournalRecord|null>(null);
   const [repairRecoveryConfirmed,setRepairRecoveryConfirmed]=useState<{key:string;context:string}|null>(null);
   const [notice,setNoticeText]=useState(''),[noticeRevision,setNoticeRevision]=useState(0),[noticeDetail,setNoticeDetail]=useState('');
-  const setNotice=useCallback((message:string)=>{setNoticeText(message);setNoticeRevision(value=>value+1);},[]);
+  const [pointsPending,setPointsPending]=useState(false);
+  const setNotice=useCallback((message:string)=>{setPointsPending(false);setNoticeText(message);setNoticeRevision(value=>value+1);},[]);
   const [fieldSupplementReason,setFieldSupplementReason]=useState<string|null>(null);
   const [localRecoveryBlocked,setLocalRecoveryBlocked]=useState(false);
   const [resumableScope,setResumableScope]=useState<string|null>(null);
@@ -911,6 +912,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       else if(saved.command?.phase==='confirmed')await load(true);
     }catch(e){if(current(c)&&uploadCancelSequence.current===cancelSequence){
       setNotice(fieldErrorMessage(e));
+      const response = (e as {response?:{status?:number;data?:{code?:string}}})?.response;
+      setPointsPending(response?.status === 409 && response.data?.code === 'field_point_work_pending');
       setNoticeDetail(safeFieldErrorDetail(e));
       try{const saved=await loadFieldDraft(c,await openFieldRuntime(c));if(current(c)){setDraft(saved);await loadRepairRecovery(c,saved.result?.id);}}catch{/* keep explicit error; never reset an unresolved command */}
     }}finally{busyRef.current=false;if(current(c)){setBusy(false);setBusyAction('');setUploadingCaptureId(null);}}
@@ -1474,6 +1477,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           {locationProof?.checklist==='SLAB_MARKINGS_CONFIRMED'?(taskReadOnly?<Text style={styles.muted}>Ký hiệu tấm: {locationProof.observedSlabId||'Chưa có'}</Text>:<InputField appearance="warm" label="Ký hiệu tấm đã đối chiếu thực tế" value={locationProof.observedSlabId??''} onChangeText={value=>{if(!busy&&!measurementFrozen)setLocationProof({...locationProof,observedSlabId:value});}}/>):null}
 
               {!taskReadOnly?<Button appearance="warm" variant="primary" title="Lưu vị trí" loading={busy&&busyAction==='save'} disabled={busy||cancelling||measurementFrozen||!!positionInputError} onPress={()=>void run('save')}/>:null}
+              {pointsPending && <Button appearance="warm" variant="secondary" title="Kiểm tra các điểm hiện trường" disabled={busy || cancelling}
+                onPress={() => router.push({pathname: CREW_WO_DETAIL, params: {id: task.id, projectId: task.projectId, showPoints: '1'}})} />}
               {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
             </View></CrewContentTransition>
           </SafeAreaScreen>
@@ -1489,7 +1494,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </CrewPressable>
         {showEvidenceSection?<Modal visible presentationStyle="fullScreen" animationType={reduced?'none':'slide'} onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
           <SafeAreaProvider><FieldEvidenceScreen header={<><AppHeader subtitle="Ảnh bằng chứng" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>
-            {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
+            {pointsPending && <Button appearance="warm" variant="secondary" title="Kiểm tra các điểm hiện trường" disabled={busy || cancelling}
+                onPress={() => router.push({pathname: CREW_WO_DETAIL, params: {id: task.id, projectId: task.projectId, showPoints: '1'}})} />}
+              {notice?<FieldNotice model={fieldNoticeModel(notice,undefined,noticeDetail)} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
           </>}>
             <ScrollView testID="field-evidence-scroll" style={styles.evidenceScroll} contentContainerStyle={styles.evidenceScrollContent} showsVerticalScrollIndicator={false}>
               {evidenceCard}

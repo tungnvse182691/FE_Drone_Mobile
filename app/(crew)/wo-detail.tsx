@@ -54,6 +54,7 @@ import { useCrewFieldTaskRecovery } from '../../src/hooks/useCrewFieldTaskRecove
 import { CrewFastTrackEligibility } from '../../src/components/crew/CrewFastTrackEligibility';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewTechnicalDetails } from '../../src/components/crew/CrewTechnicalDetails';
+import { CrewFieldPointWorkflow } from '../../src/components/crew/CrewFieldPointWorkflow';
 import { crewLocationReferences, crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { crewDefectCoordinates } from '../../src/utils/crew-map-geometry';
 
@@ -65,6 +66,7 @@ function fieldTaskActionMessage(error: unknown, phase: 'journal' | 'read' | 'rec
   const code = errorResponse?.data?.code;
   const context = phase === 'journal' ? 'Không đọc được nhật ký lệnh.' : phase === 'read' ? 'Không đọc được dữ liệu nhiệm vụ.' :
     phase === 'reconcile' ? 'Không đối soát được lệnh đã lưu.' : 'Không gửi/xác nhận được thao tác.';
+  if (code === 'field_point_work_pending') return 'Còn điểm hiện trường cần xử lý. Kiểm tra các điểm trước khi tiếp tục.';
   if (code === 'idempotency_key_reused') {
     return context + ' Khóa lệnh đã được sử dụng. Giữ nguyên lệnh cũ để đối soát.';
   }
@@ -96,11 +98,23 @@ export function crewRepairPlanLabel(value?: string | null): string {
 }
 
 export default function CrewWoDetailScreen() {
-  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string}>();
+  const params=useLocalSearchParams<{offline?:string;id?:string;projectId?:string;lateClaim?:string;assignmentId?:string;normalItemId?:string;normalPackageId?:string;pointId?:string;pointAssignmentId?:string;showPoints?:string}>();
+  const fromPoint = params.pointId !== undefined || params.pointAssignmentId !== undefined;
+  const fromGroup = params.normalItemId !== undefined || params.normalPackageId !== undefined;
+  const matchesGroup = (task: CrewTask) => {
+    if (fromPoint) return !fromGroup && typeof params.pointId === 'string' && isCrewResourceId(params.pointId) &&
+      typeof params.pointAssignmentId === 'string' && isCrewResourceId(params.pointAssignmentId) &&
+      params.pointAssignmentId === task.detail?.assignmentId && task.id === params.id && task.projectId === params.projectId;
+    if (!fromGroup) return true;
+    const ctx = task.detail?.repairContext;
+    return !!ctx && [[params.assignmentId, task.detail?.assignmentId], [params.normalItemId, ctx.itemId],
+      [params.normalPackageId, ctx.packageId]].every(([given, actual]) => typeof given === 'string' && !!actual && given.toLowerCase() === actual.toLowerCase());
+  };
+  const changed = <Text accessibilityRole="alert" style={typography.bodyMd}>Phân công đã thay đổi. Quay lại nhóm để tải lại nhiệm vụ.</Text>;
   if(params.offline==='1')return <CrewOfflineFieldTask key={JSON.stringify([params.projectId,params.id])} projectId={typeof params.projectId==='string'?params.projectId:''} taskId={typeof params.id==='string'?params.id:''}/>;
-  return <CrewTaskBoundary operational={false} localDraft retainPresentation localDraftFallback={(task, refresh, refreshing) =>
-    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource, trace, revalidation) => <CrewFieldActions
-    key={JSON.stringify([task.detail?.assignmentId, task.etag])} task={task} editorRevision={editorRevision} onlineSource={onlineSource}
+  return <CrewTaskBoundary operational={false} localDraft={!fromGroup && !fromPoint} retainPresentation localDraftFallback={(task, refresh, refreshing) => !matchesGroup(task) ? changed :
+    <CrewLocalDraftContinuation task={task} refresh={refresh} refreshing={refreshing} />}>{(task, editorRevision, onlineSource, trace, revalidation) => !matchesGroup(task) ? changed : <CrewFieldActions
+    key={JSON.stringify([task.detail?.assignmentId, task.etag, params.pointId])} requestedPoint={params.pointId} showPoints={params.showPoints==='1' || fromPoint} task={task} editorRevision={editorRevision} onlineSource={onlineSource}
     revalidation={revalidation} openLateClaim={params.lateClaim==='1'} trace={trace} />}</CrewTaskBoundary>;
 }
 
@@ -208,8 +222,8 @@ export function crewDetailPresentation(status: string | null | undefined, comman
     fieldLabel: state?.fieldLabel && !reviewBlock ? state.fieldLabel : null };
 }
 
-function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = false, trace, revalidation }: {
-  task: CrewTask; editorRevision?: number; onlineSource?: CrewRepairPresentationSource; openLateClaim?: boolean; trace?: CrewTaskOpenTrace;
+function CrewFieldActions({ task, requestedPoint, showPoints, editorRevision, onlineSource, openLateClaim = false, trace, revalidation }: {
+  task: CrewTask; requestedPoint?: string; showPoints?: boolean; editorRevision?: number; onlineSource?: CrewRepairPresentationSource; openLateClaim?: boolean; trace?: CrewTaskOpenTrace;
   revalidation?: { unavailable: boolean; refresh: () => void };
 }) {
   const router = useRouter();
@@ -390,6 +404,8 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
           <Chip variant="measure-only" label={crewModeLabel(fresh.rawMode)} uppercase={false} />
         </View>
       </Card>
+      {showPoints && fresh.detail?.assignmentId === task.detail?.assignmentId ?
+        <CrewFieldPointWorkflow task={fresh} initialPointId={requestedPoint} /> : null}
       {revalidation ? <Card style={[styles.card, styles.detailCard]}>
         <Text style={styles.detailStateHint} accessibilityLiveRegion="polite">{revalidation.unavailable
           ? 'Đang xem thông tin đã tải. Kết nối lại để thao tác.'
@@ -458,6 +474,7 @@ function CrewFieldActions({ task, editorRevision, onlineSource, openLateClaim = 
           onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>
       <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
+      {!showPoints && fresh.detail?.assignmentId ? <CrewFieldPointWorkflow key={`field-points:${fresh.detail.assignmentId}:${fresh.etag}`} task={fresh} /> : null}
       {fresh.detail?.assignmentId && (discoveryParentOpen(fresh.detail.status) || !!fresh.detail.firstStartOriginId) ?
         <Card style={styles.detailDiscoveryCard}>
           <CrewPressable accessibilityRole="button" accessibilityLabel={discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}

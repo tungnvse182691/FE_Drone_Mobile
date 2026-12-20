@@ -124,6 +124,15 @@ test('API-095 freezes different GPS per photo and keeps body, origin and headers
   assert.equal(result.command.phase, 'confirmed');
 });
 
+test('point work pending retains the parent submission for reconciliation', async () => {
+  const h = fieldHarness();
+  const failure = { response: { status: 409, data: { code: 'field_point_work_pending' } } };
+  h.runtime.api.submitFieldTaskReal = async () => { throw failure; };
+  await assert.rejects(h.m.submitFieldDraft(h.draft, h.runtime), error => error === failure);
+  assert.equal(h.stored().command.phase, 'pending');
+  assert.match(h.m.fieldErrorMessage(failure), /điểm hiện trường/);
+});
+
 test('API-096 snapshot inconsistency keeps the acknowledged command and never sends another POST', async () => {
   const h = fieldHarness();
   const failure = { response: { status: 409, data: { code: 'field_submission_snapshot_inconsistent' } } };

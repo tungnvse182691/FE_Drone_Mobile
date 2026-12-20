@@ -1274,6 +1274,8 @@ export function fieldErrorMessage(error: unknown): string {
   const code = (error as {code?:unknown})?.code;
   const uploadStage = (error as {uploadStage?:unknown})?.uploadStage;
   const message=(error as Error)?.message;
+  if (status === 409 && response?.data?.code === 'field_point_work_pending')
+    return 'Còn điểm hiện trường cần xử lý trước khi nộp nhiệm vụ. Ảnh, số đo và lệnh gửi vẫn được giữ trên máy.';
   if (status === 409 && response?.data?.code === 'field_submission_snapshot_inconsistent')
     return 'Dữ liệu hồ sơ trên máy chủ cần đối soát. Báo quản trị viên kiểm tra và giữ nguyên hồ sơ, ảnh và lệnh đã lưu.';
   if (status === 403 && response?.data?.code === 'field_assignment_reassigned' ||

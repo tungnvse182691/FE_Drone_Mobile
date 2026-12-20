@@ -15,6 +15,7 @@ import { apiClient } from '../../src/api/client';
 import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from '../../src/api/crewApi';
 import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice';
+import { resolveCrewPointNotification } from '../../src/api/crewPointNotification';
 import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
 import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/upload-queue';
 import { CREW_TASKS, CREW_WO_DETAIL } from '../../src/constants/routes';
@@ -79,17 +80,20 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     onSuccess: () => { void client.invalidateQueries({ queryKey, exact: true }); },
   });
   const opening = useMutation({
-    mutationFn: async ({ target }: { selection: { id: string }; target: MobileNotificationTarget; openTrace?: string }) => {
+    mutationFn: async ({ target, selection }: { selection: { id: string }; target: MobileNotificationTarget; openTrace?: string }) => {
       const owner = currentQueueIdentity();
       if (!owner || owner.role !== 'REPAIR_CREW') throw Error('crew_notice_session_invalid');
+      if (target.kind === 'crew-point-source') {
+        return { owner, params: await resolveCrewPointNotification(owner, selection.id, target) };
+      }
       const task = await getFieldInspectionTaskDetailReal(target.projectId, target.taskId);
       if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
       validateCrewTaskDetail(task.data, task.etag, target.projectId, target.taskId, owner.actor);
-      return owner;
+      return { owner, params: { id: target.taskId, projectId: target.projectId } };
     },
-    onSuccess: (owner, { selection, target, openTrace }) => {
+    onSuccess: ({ owner, params }, { selection, openTrace }) => {
       if (selectedNotice.current !== selection || !sameQueueIdentity(owner)) return;
-      router.push({ pathname: CREW_WO_DETAIL, params: { id: target.taskId, projectId: target.projectId, ...(openTrace ? { openTrace } : {}) } });
+      router.push({ pathname: CREW_WO_DETAIL, params: { ...params, ...(openTrace ? { openTrace } : {}) } });
     },
   });
   const items = enabled && !feed.isError ? feed.data?.pages.flatMap(page => page.items) ?? [] : [];
@@ -98,7 +102,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const target = detail.isSuccess ? detail.data.target : null;
   const openingDenied = isCrewAssignmentEnded(opening.error);
   const canOpenTask = target && !openingDenied &&
-    (target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
+    (target.kind === 'crew-point-source' || target.kind === 'crew-task' || (target.kind === 'crew-assignment-ended' && !detail.data?.ended));
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Thông báo" showBack fallbackRoute={CREW_TASKS} />}>
     <View style={styles.list}>
       {feed.isPending || feed.isError || !items.length ? <Card style={styles.emptyCard}>
@@ -161,12 +165,13 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
               onPress={() => acknowledgment.mutate(item.id)} /> : null}
           </> : null}
           {canOpenTask ? <Button appearance="warm" variant="primary"
-            title="Xem nhiệm vụ" loading={opening.isPending} onPress={() => {
+            title={target.kind === 'crew-point-source' ? 'Xem điểm hiện trường' : 'Xem nhiệm vụ'} loading={opening.isPending} onPress={() => {
               const selection = selectedNotice.current;
               if (selection?.id === item.id) opening.mutate({ selection, target, ...crewTaskOpenParam('notification') });
             }} /> : null}
           {opening.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">
-            {openingDenied ? CREW_ASSIGNMENT_ENDED : 'Chưa mở được nhiệm vụ. Vui lòng thử lại.'}
+            {target?.kind === 'crew-point-source' ? 'Chưa xác minh được điểm hiện trường hoặc lượt giao hiện tại.' :
+              openingDenied ? CREW_ASSIGNMENT_ENDED : 'Chưa mở được nhiệm vụ. Vui lòng thử lại.'}
           </Text> : null}
           {acknowledgment.isError ? <Text style={styles.error} accessibilityLiveRegion="polite">Chưa xác nhận đã đọc. Thử lại để đối soát.</Text> : null}
         </View>}

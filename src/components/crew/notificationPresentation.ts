@@ -4,6 +4,41 @@ export type CrewNoticeAppearance = 'assigned' | 'ended' | 'review' | 'revision' 
 
 const noticeCopy = [
   {
+    eventCodes: ['field.point.supplement_requested.v1'],
+    legacyMessage: 'PM yêu cầu bổ sung hồ sơ của một điểm sửa. Không gia hạn quyền thi công.',
+    title: 'Điểm sửa cần bổ sung',
+    body: 'Quản lý dự án yêu cầu bổ sung hồ sơ điểm sửa. Thời hạn thi công vẫn giữ nguyên.',
+    appearance: 'revision',
+  },
+  {
+    eventCodes: ['field.point.stopped.v1'],
+    legacyMessage: 'PM stopped this execution. Preserve all performed-work facts; do not resume under the old start.',
+    title: 'Dừng thi công tại điểm sửa',
+    body: 'Quản lý dự án đã yêu cầu dừng. Giữ lại hồ sơ công việc đã thực hiện và không tiếp tục theo lượt thi công cũ.',
+    appearance: 'ended',
+  },
+  {
+    eventCodes: ['field.point.result_rejected.v1'],
+    legacyMessage: 'PM rejected this result. Open its protected history; no new execution is authorized.',
+    title: 'Kết quả điểm sửa chưa được chấp nhận',
+    body: 'Xem lịch sử điểm sửa để biết chi tiết. Bạn chưa được phép thi công lại.',
+    appearance: 'revision',
+  },
+  {
+    eventCodes: ['field.point.disposition.v1'],
+    legacyMessage: 'PM recorded a non-success disposition. Any NORMAL continuation requires its own approval and assignment.',
+    title: 'Điểm sửa chưa đạt yêu cầu',
+    body: 'Để tiếp tục theo quy trình thông thường, cần có phê duyệt và phân công riêng.',
+    appearance: 'review',
+  },
+  {
+    eventCodes: ['field.observation.reviewed.v1'],
+    legacyMessage: 'PM đã xem xét hoặc điều chỉnh liên kết nguồn hiện trường; mở hồ sơ để xem chi tiết.',
+    title: 'Ghi nhận hiện trường có quyết định mới',
+    body: 'Quản lý dự án đã xem xét hoặc điều chỉnh liên kết của ghi nhận hiện trường.',
+    appearance: 'review',
+  },
+  {
     eventCodes: ['field.task.assigned.v1', 'repair.work.assigned.v1'],
     legacyMessage: 'A task has been assigned. Open the protected task to review its current scope.',
     title: 'Nhiệm vụ được giao',

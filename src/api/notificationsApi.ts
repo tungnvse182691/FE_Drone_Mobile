@@ -32,6 +32,7 @@ export interface MobileNotificationScope {
   priority?: string; priorityReasonCode?: string | null; priorityEvaluatedAt?: string | null;
 }
 export type MobileNotificationTarget =
+  | { kind: 'crew-point-source'; projectId: string; pointId: string; eventCode: string }
   | { kind: 'crew-task' | 'crew-assignment-ended' | 'operator-task'; taskId: string; projectId: string }
   | { kind: 'operator-assessment'; taskId: string; projectId: string; datasetId: string; assessmentId: string };
 
@@ -102,6 +103,14 @@ export async function readNotificationTarget(id: string): Promise<MobileNotifica
   try {
     await readNotification(id); g.check();
     const s = await readNotificationScope(id); g.check();
+    // These sources have no navigation task in H6. Resolve the parent via a protected point read.
+    if (g.role === 'REPAIR_CREW' && s.projectId && s.occurrenceId && s.eventCode &&
+        s.taskId == null && s.taskProjectId == null &&
+        ((s.sourceKind === 'FieldRepairPoint' && ['field.point.supplement_requested.v1', 'field.point.stopped.v1',
+          'field.point.result_rejected.v1', 'field.point.disposition.v1'].includes(s.eventCode)) ||
+         (s.sourceKind === 'FieldObservation' && s.eventCode === 'field.observation.reviewed.v1'))) {
+      return { kind: 'crew-point-source', projectId: s.projectId, pointId: s.sourceId, eventCode: s.eventCode };
+    }
     if (!s.taskId || !s.taskProjectId || s.projectId !== s.taskProjectId || !s.eventCode) return null;
     const base = { taskId: s.taskId, projectId: s.taskProjectId };
     if (g.role === 'REPAIR_CREW') {
